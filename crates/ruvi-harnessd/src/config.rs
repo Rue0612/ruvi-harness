@@ -1,6 +1,6 @@
-//! The plugin's settings: the `config` table of its `[[plugin]]` entry in
-//! Ruvi's `config.toml`. Every key is optional; the defaults are documented
-//! in the README.
+//! Harness settings: defaults and deserialization for the plugin/daemon
+//! configuration table. Every key is optional; defaults are documented in the
+//! README.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -14,7 +14,7 @@ pub const DEFAULT_CHECKPOINT_EMAIL: &str = "ruvi-harness@localhost";
 /// Default message of a checkpoint commit made without one.
 pub const DEFAULT_CHECKPOINT_MESSAGE: &str = "Checkpoint";
 
-/// The plugin's settings.
+/// The harness settings.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HarnessConfig {
@@ -38,7 +38,7 @@ impl Default for HarnessConfig {
 
 impl HarnessConfig {
     /// Reads the settings. A bad table (an unknown key, a wrong type) gives
-    /// the defaults and the reason, so the plugin still works and the user
+    /// the defaults and the reason, so the harness still works and the user
     /// learns what to fix.
     #[must_use]
     pub fn from_value(value: &Value) -> (Self, Option<String>) {

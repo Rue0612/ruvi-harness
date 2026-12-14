@@ -3,14 +3,15 @@
 //! `:Agent new {name}` creates a worktree on a new `ruvi/agent/{name}-{n}`
 //! branch, outside the project; `:Agent list`, `:Agent open {id}`,
 //! `:Agent checkpoint {id} [message]`, `:Agent remove {id}` and
-//! `:Agent discard {id}` work with them. The git work is in
-//! [`crate::worktrees`]; this module parses the command and runs it.
+//! `:Agent discard {id}` work with them. The git work lives in
+//! [`ruvi_harnessd::worktrees`]; this module parses the command and runs it.
 
 use std::path::{Path, PathBuf};
 
-use crate::config::HarnessConfig;
+use ruvi_harnessd::config::HarnessConfig;
+use ruvi_harnessd::worktrees::{AgentWorktree, BRANCH_PREFIX, WorktreeError, WorktreeStore};
+
 use crate::protocol::Level;
-use crate::worktrees::{AgentWorktree, BRANCH_PREFIX, WorktreeError, WorktreeStore};
 
 /// Name of the command this plugin adds.
 pub const COMMAND_NAME: &str = "Agent";

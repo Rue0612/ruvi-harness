@@ -1,0 +1,20 @@
+[package]
+name = "collective"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Editor-agnostic bio-temporal AST memory, TaskCapsule store, 0-token code cartography, and MCP CLI"
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

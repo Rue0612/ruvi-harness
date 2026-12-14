@@ -1,0 +1,26 @@
+[package]
+name = "ruvi-harnessd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "User-level zero-trust supervisor daemon for ruvi-harness (0700 Unix socket, SO_PEERCRED, worktrees, global quotas)"
+publish = false
+
+[dependencies]
+collective.workspace = true
+ruvi-harness-sandbox.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

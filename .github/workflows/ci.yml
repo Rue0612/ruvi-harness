@@ -60,11 +60,11 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Rustdoc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --locked --document-private-items
+        run: cargo doc --workspace --no-deps --locked --document-private-items
 
   test:
     name: Tests (${{ matrix.os }})
@@ -83,8 +83,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Test
-        run: cargo test --locked
+      - name: Workspace tests
+        run: cargo test --workspace --locked
+      - name: Standalone collective tests
+        run: cargo test -p collective --locked
 
   msrv:
     name: MSRV
@@ -105,7 +107,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check on Rust ${{ env.RUSTUP_TOOLCHAIN }}
-        run: cargo check --locked
+        run: cargo check --workspace --locked
 
   deny:
     name: cargo-deny
@@ -137,13 +139,16 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The same command as `run.build` in ruvi-plugin.toml.
-      - name: Build
-        run: cargo build --release --locked
-      - name: Smoke test
+      - name: Build workspace
+        run: cargo build --workspace --release --locked
+      - name: Smoke test binaries
         run: |
           ./target/release/ruvi-harness --version
           ./target/release/ruvi-harness --help
+          ./target/release/ruvi-harnessd --version
+          ./target/release/ruvi-harnessd --help
+          ./target/release/collective --version
+          ./target/release/collective --help
 
   file-size:
     name: File and function size

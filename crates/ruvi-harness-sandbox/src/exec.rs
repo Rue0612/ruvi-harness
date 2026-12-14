@@ -1,9 +1,9 @@
-//! `ruvi-harness sandbox-exec [rules] -- program args`: the agent trampoline.
+//! `sandbox-exec [rules] -- program args`: the agent sandbox trampoline.
 //!
-//! The harness starts each agent through this mode of its own program. The
-//! trampoline applies the rules to itself (Landlock; they are inherited and
-//! cannot be lifted), writes one report line on stderr, and then replaces
-//! itself with the program (`exec`), which keeps the rules.
+//! The harness starts each agent through this mode. The trampoline applies the
+//! rules to itself (Landlock; they are inherited and cannot be lifted), writes
+//! one report line on stderr, and then replaces itself with the program
+//! (`exec`), which keeps the rules.
 
 use std::ffi::OsString;
 

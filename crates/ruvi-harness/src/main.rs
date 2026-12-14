@@ -1,15 +1,15 @@
-//! `ruvi-harness`: the agent harness plugin for the Ruvi editor.
+//! `ruvi-harness`: thin external Ruvi plugin for the AI harness.
 //!
 //! - `ruvi-harness` (no arguments): plugin mode, started by Ruvi.
 //! - `ruvi-harness sandbox-exec ...`: applies an agent's sandbox, then runs
-//!   the agent (the harness starts this itself).
+//!   the agent (delegating to `ruvi-harness-sandbox`).
 
 use std::process::ExitCode;
 
 use ruvi_harness::{plugin, sandbox};
 
 const USAGE: &str = "\
-ruvi-harness: one git worktree per AI agent, for the Ruvi editor.
+ruvi-harness: thin Ruvi plugin for isolated AI agent worktrees and sandboxes.
 
 Usage:
   ruvi-harness                     plugin mode (Ruvi starts this)
