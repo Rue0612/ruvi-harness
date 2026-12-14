@@ -36,6 +36,7 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 - [ ] Define and implement the `ruvi-harness-driver` stdio JSON-RPC protocol covering external drivers (`ruvi-antigravity`, `ruvi-claude`, `ruvi-opencode`, and community drivers).
 - [ ] Implement deterministic `TaskCapsule` updates on every turn and first-class `QuotaExhausted` pause/resume/handoff (`on_quota_exhausted = "ask" | "wait" | "fallback"`).
 - [ ] Add Release workflow building prebuilt binaries + `SHA256SUMS` for `ruvi-harness`, `ruvi-harnessd`, and `collective` (ADR 0014).
+- [ ] Update `README.md` and re-record `docs/demo.gif` from a real run to showcase all shipped `v0` capabilities, commands, configuration, security model, and verification steps.
 
 ---
 
@@ -59,6 +60,7 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 
 ### Wave 1.4 — Embedded MCP Server & External Tool Interop
 - [ ] Expose full `collective` caches (`harness_resume_capsule`, Code Graph, AST Explanation Cache, `(tree_hash, cmd)` Verification Cache, Blackboard) over `ruvi-harness mcp connect` / `collective mcp` so standalone tools (such as Claude Duet) share caches and write Git tree deltas back into the capsule.
+- [ ] Update `README.md` and re-record `docs/demo.gif` from a real run to showcase all shipped `v1` capabilities, commands, configuration, and MCP usage.
 
 ---
 
@@ -76,6 +78,7 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 
 ### Wave 2.3 — Adaptive Orchestrator UI
 - [ ] Ship Focus Mode (single active task chat + inline worker drill-down) and on-demand Orchestrator Drawer in TUI using Ruvi's frontend-agnostic tree model (ADR 0010), ready for future `ruvi-gui` and remote companion sidebars.
+- [ ] Update `README.md` and re-record `docs/demo.gif` from a real run to showcase all shipped `v2` capabilities, multi-agent coordination, and adaptive UI workflows.
 
 ---
 
@@ -93,3 +96,4 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 - [ ] Add automated CI red-team regression suite covering: null-byte proxy bypass, Overpatch symlink escape, missing-config `bwrap` creation (CVE-2026-25725), UDP/DNS exfiltration from Zone C, canary token kill-switch trigger, and cross-project global quota breach.
 - [ ] Add CI token-efficiency benchmarks measuring `UNCHANGED` skips, MicroCompact savings, and `TaskCapsule` handoff size.
 - [ ] Evaluate `collective` format stability for standalone repository extraction (`git subtree split`).
+- [ ] Update `README.md` and re-record `docs/demo.gif` from a real run to showcase all shipped `v3` capabilities, remote transport, cognitive routing, and CI security proofs.
