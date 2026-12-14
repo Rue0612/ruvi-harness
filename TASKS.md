@@ -19,10 +19,10 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 - [x] Add `file_size_limits` workspace test and update `.github/workflows/ci.yml` for `--workspace` + standalone `cargo test -p collective --locked`.
 
 ### Wave 0.2 — Zone A & Zone C Top-Level Sandbox + Egress Proxy + Canary Guard
-- [ ] Implement top-level `bwrap --unshare-all` + `Landlock` launcher in `ruvi-harness-sandbox` for Zone A (agents/drivers without `--share-net`, bridged to per-agent `proxy.sock`) and Zone C (offline zero-network console with fresh PID/IPC, `--die-with-parent`, pre-mounted empty RO overlays for missing config/hook paths, `rlimit` + timeout + full process-tree kill).
+- [x] Implement top-level `bwrap --unshare-all` + `Landlock` launcher in `ruvi-harness-sandbox` for Zone A (agents/drivers without `--share-net`, bridged to per-agent `proxy.sock`) and Zone C (offline zero-network console with fresh PID/IPC, `--die-with-parent`, pre-mounted empty RO overlays for missing config/hook paths, `rlimit` + timeout + full process-tree kill).
 - [ ] Implement single-parse strict ASCII Egress Allowlist Proxy in `ruvi-harness-sandbox` (rejecting `\0`, control chars, IP literals, userinfo, RFC1918/loopback) + proxy-side API key injection.
-- [ ] Implement Secret Scanner, Canary `.env` generator, and instant Canary Kill-Switch.
-- [ ] Implement symlink-safe component-wise path canonicalizer (preventing "Overpatch" symlink escapes).
+- [x] Implement Secret Scanner, Canary `.env` generator, and instant Canary Kill-Switch base (`CanaryRegistry`, `SecretScanner`, canary `.env` overlay).
+- [x] Implement symlink-safe component-wise path canonicalizer (preventing "Overpatch" symlink escapes).
 - [ ] Implement Console Policy Broker (Tier 0 Native / Tier 1 Offline Allowlist / Tier 2 `ui/confirm` Escalation) and Plan vs. Build tool-schema enforcement.
 
 ### Wave 0.3 — `ruvi-harnessd` Supervisor Protocol, Global Quotas & Worktree Hardening

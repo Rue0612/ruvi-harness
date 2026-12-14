@@ -1,4 +1,4 @@
-//! The agent's allow list and the trampoline arguments.
+//! The agent's allow list, resource caps, and the trampoline arguments.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -61,8 +61,14 @@ fn path_dirs_and_toolchains_are_runnable_once_each() {
 }
 
 #[test]
-fn args_round_trip() {
-    let policy = agent(true);
+fn args_round_trip_including_resource_limits() {
+    let mut policy = agent(true);
+    policy.limits = ResourceLimits {
+        cpu_secs: Some(60),
+        fsize_bytes: Some(4096),
+        nofile: Some(128),
+        address_space_bytes: Some(1024 * 1024),
+    };
     let mut args = policy.to_args();
     args.extend(["cargo", "test", "--", "x"].map(OsString::from));
     let parsed = SandboxPolicy::parse_args(args).unwrap();
@@ -81,6 +87,17 @@ fn bad_args_are_refused() {
     assert_eq!(
         parse(&["--read"]),
         Err(ArgsError::MissingPath("--read".into()))
+    );
+    assert_eq!(
+        parse(&["--rlimit-cpu"]),
+        Err(ArgsError::MissingValue("--rlimit-cpu".into()))
+    );
+    assert_eq!(
+        parse(&["--rlimit-cpu", "abc", "--", "sh"]),
+        Err(ArgsError::InvalidNumber {
+            flag: "--rlimit-cpu".into(),
+            value: "abc".into(),
+        })
     );
     assert_eq!(
         parse(&["--root", "/"]),
