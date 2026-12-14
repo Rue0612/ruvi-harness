@@ -1,0 +1,43 @@
+# cargo-deny 0.22.3 configuration for ruvi-harness (same policy as Ruvi).
+
+[graph]
+all-features = true
+no-default-features = false
+
+[advisories]
+# No blanket ignores: every advisory is fixed, never silenced.
+ignore = []
+# Unmaintained and yanked crates fail the build, including transitive ones.
+unmaintained = "all"
+yanked = "deny"
+
+[licenses]
+confidence-threshold = 0.8
+# Rue's rule (2026-12-11): MIT or Apache-2.0 always. No copyleft (MPL, LGPL,
+# GPL) and no `exceptions` entries. The other permissive licenses below were
+# already here for crates that offer no MIT/Apache option (see PR 53).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "BSL-1.0",
+    "CC0-1.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Known upstream duplicates (platform shims); new ones show up as warnings.
+highlight = "all"
+allow-workspace = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

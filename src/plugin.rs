@@ -1,0 +1,253 @@
+//! Plugin mode: Ruvi starts `ruvi-harness` and talks to it over
+//! stdin/stdout. `:Agent` runs here; git work runs off the message loop and
+//! its result comes back as a `ui/notify` message.
+
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde_json::{Value, json};
+use tokio::io::BufReader;
+use tokio::sync::mpsc;
+
+use crate::commands::{self, COMMAND_NAME, Outcome};
+use crate::config::HarnessConfig;
+use crate::framing::{read_message, write_message};
+use crate::host::{Host, HostError};
+use crate::protocol::{
+    CommandRunParams, INVALID_PARAMS, InitializeParams, Level, METHOD_NOT_FOUND, NotifyParams,
+    PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams, methods,
+};
+
+/// The grant `ui/notify` and `tab/open` need; without it, messages go to
+/// Ruvi's log.
+const UI_GRANT: &str = "ui";
+
+/// Runs the plugin until Ruvi sends `exit` or closes stdin.
+pub async fn run() -> io::Result<()> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
+    let writer = tokio::spawn(async move {
+        let mut out = tokio::io::stdout();
+        // `Host::close` queues `null` last, so everything before it is written.
+        while let Some(message) = rx.recv().await {
+            if message.is_null() {
+                break;
+            }
+            if let Err(err) = write_message(&mut out, &message).await {
+                eprintln!("ruvi-harness: cannot write to Ruvi: {err}");
+                break;
+            }
+        }
+    });
+    let host = Host::new(tx);
+    let mut plugin = Plugin::new(host.clone());
+    let mut input = BufReader::new(tokio::io::stdin());
+    while let Some(message) = read_message(&mut input).await? {
+        if plugin.handle(&message) == Flow::Exit {
+            break;
+        }
+    }
+    host.close();
+    let _ = writer.await;
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flow {
+    Continue,
+    Exit,
+}
+
+/// What `initialize` told the plugin.
+#[derive(Clone, Debug)]
+struct Session {
+    root: Option<PathBuf>,
+    data_dir: PathBuf,
+    config: Arc<HarnessConfig>,
+}
+
+struct Plugin {
+    host: Host,
+    session: Option<Session>,
+    granted: Vec<String>,
+    /// Problems found in `initialize`, shown once Ruvi may be called.
+    problems: Vec<String>,
+    /// One `:Agent` at a time: two git commands on one repository can race.
+    busy: Arc<AtomicBool>,
+}
+
+impl Plugin {
+    fn new(host: Host) -> Self {
+        Self {
+            host,
+            session: None,
+            granted: Vec::new(),
+            problems: Vec::new(),
+            busy: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn handle(&mut self, message: &Value) -> Flow {
+        let Some(method) = message
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            self.host.complete(message);
+            return Flow::Continue;
+        };
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        match message.get("id").cloned() {
+            Some(id) => {
+                let result = self.request(&method, params);
+                self.host.respond(&id, result);
+                Flow::Continue
+            }
+            None => self.notification(&method),
+        }
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Result<Value, HostError> {
+        let invalid = |err: serde_json::Error| HostError {
+            code: INVALID_PARAMS,
+            message: err.to_string(),
+        };
+        match method {
+            methods::INITIALIZE => {
+                self.initialize(serde_json::from_value(params).map_err(invalid)?);
+                Ok(json!({ "protocolVersion": PROTOCOL_VERSION, "subscribe": [] }))
+            }
+            methods::SHUTDOWN => Ok(Value::Null),
+            methods::COMMAND_RUN => {
+                let run: CommandRunParams = serde_json::from_value(params).map_err(invalid)?;
+                self.command(&run);
+                Ok(Value::Null)
+            }
+            _ => Err(HostError {
+                code: METHOD_NOT_FOUND,
+                message: format!("unknown method {method}"),
+            }),
+        }
+    }
+
+    fn notification(&mut self, method: &str) -> Flow {
+        match method {
+            methods::INITIALIZED => {
+                for problem in std::mem::take(&mut self.problems) {
+                    self.tell_user(Level::Warn, &problem);
+                }
+            }
+            methods::EXIT => return Flow::Exit,
+            _ => {}
+        }
+        Flow::Continue
+    }
+
+    fn initialize(&mut self, params: InitializeParams) {
+        if params.protocol_version != PROTOCOL_VERSION {
+            eprintln!(
+                "ruvi-harness: Ruvi speaks plugin protocol {}, this plugin {PROTOCOL_VERSION}",
+                params.protocol_version
+            );
+        }
+        let missing: Vec<&str> = REQUIRED_GRANTS
+            .iter()
+            .copied()
+            .filter(|g| !params.granted.iter().any(|have| have == g))
+            .collect();
+        if !missing.is_empty() {
+            self.problems.push(format!(
+                "add {} to allow in its [[plugin]] entry (:help plugin-api)",
+                missing.join(", ")
+            ));
+        }
+        let (config, problem) = HarnessConfig::from_value(&params.config);
+        self.problems.extend(problem);
+        self.granted = params.granted;
+        self.session = Some(Session {
+            root: params.root,
+            data_dir: params.data_dir,
+            config: Arc::new(config),
+        });
+    }
+
+    /// Runs `:Agent` off the message loop. Ruvi gets its answer at once; the
+    /// result comes as a message.
+    fn command(&self, run: &CommandRunParams) {
+        if run.name != COMMAND_NAME {
+            self.tell_user(Level::Error, &format!("unknown command :{}", run.name));
+            return;
+        }
+        let sub = match commands::parse(&run.args) {
+            Ok(sub) => sub,
+            Err(err) => return self.tell_user(Level::Error, &format!(":{COMMAND_NAME}: {err}")),
+        };
+        let Some(Session {
+            root: Some(root),
+            data_dir,
+            config,
+        }) = self.session.clone()
+        else {
+            return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: no project is open"));
+        };
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: still busy"));
+        }
+        let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
+        tokio::spawn(async move {
+            let outcome =
+                tokio::task::spawn_blocking(move || commands::run(&sub, &root, &data_dir, &config))
+                    .await
+                    .unwrap_or_else(|err| Outcome {
+                        message: format!("failed: {err}"),
+                        level: Level::Error,
+                        open_tab: None,
+                    });
+            busy.store(false, Ordering::Release);
+            report(&plugin_host, ui, outcome).await;
+        });
+    }
+
+    fn has_ui(&self) -> bool {
+        self.granted.iter().any(|g| g == UI_GRANT)
+    }
+
+    /// Shows `message` in Ruvi, or logs it when the plugin may not.
+    fn tell_user(&self, level: Level, message: &str) {
+        let (host, ui, message) = (self.host.clone(), self.has_ui(), message.to_owned());
+        tokio::spawn(async move { show(&host, ui, level, message).await });
+    }
+}
+
+/// Opens the tab an outcome asks for, then shows its message.
+async fn report(host: &Host, ui: bool, outcome: Outcome) {
+    let Outcome {
+        mut message,
+        mut level,
+        open_tab,
+    } = outcome;
+    if let Some((root, title)) = open_tab.filter(|_| ui) {
+        let params = TabOpenParams { root, title };
+        if let Err(err) = host.request::<_, Value>(methods::TAB_OPEN, &params).await {
+            message = format!("cannot open a tab: {}", err.message);
+            level = Level::Error;
+        }
+    }
+    show(host, ui, level, message).await;
+}
+
+async fn show(host: &Host, ui: bool, level: Level, message: String) {
+    if !ui {
+        host.notify(methods::LOG, &json!({ "message": message, "level": level }));
+        return;
+    }
+    let params = NotifyParams { message, level };
+    if let Err(err) = host.request::<_, Value>(methods::UI_NOTIFY, &params).await {
+        eprintln!("ruvi-harness: cannot show a message: {err}");
+    }
+}
+
+#[cfg(test)]
+#[path = "plugin_tests.rs"]
+mod tests;
