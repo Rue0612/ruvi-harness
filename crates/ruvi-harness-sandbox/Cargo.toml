@@ -1,0 +1,22 @@
+[package]
+name = "ruvi-harness-sandbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Zero-trust OS sandbox, strict egress host validation, and console policy primitives for ruvi-harness"
+publish = false
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
+rustix.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

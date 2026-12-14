@@ -6,8 +6,8 @@ use std::process::Command;
 
 use super::{
     DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, EXECUTE_FLAG, HOME_TOOLCHAIN_DIRS, LOADER_DIRS,
-    NETWORK_FLAG, PROC_SELF, PROGRAM_SEPARATOR, READ_FLAG, RESOLV_CONF, SANDBOX_EXEC_ARG,
-    SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, WRITE_FLAG,
+    NETWORK_FLAG, NO_GLOBAL_CONFIG, PROC_SELF, PROGRAM_SEPARATOR, READ_FLAG, RESOLV_CONF,
+    SANDBOX_EXEC_ARG, SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, WRITE_FLAG,
 };
 
 /// The allow list of one sandboxed process. Everything not listed is denied.
@@ -107,8 +107,8 @@ impl AgentSandbox<'_> {
     }
 
     /// A command that runs `program` with `args` in this sandbox, in the
-    /// worktree, through the trampoline of `harness` (the plugin's own
-    /// program). The temporary directory must exist.
+    /// worktree, through the trampoline of `harness`. The temporary directory
+    /// must exist.
     #[must_use]
     pub fn command(&self, harness: &Path, program: &OsStr, args: &[OsString]) -> Command {
         let mut command = Command::new(harness);
@@ -120,7 +120,7 @@ impl AgentSandbox<'_> {
             .current_dir(self.worktree)
             .env("TMPDIR", self.tmp_dir)
             // The agent cannot read the home directory either.
-            .env("GIT_CONFIG_GLOBAL", crate::git::NO_GLOBAL_CONFIG);
+            .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG);
         command
     }
 }

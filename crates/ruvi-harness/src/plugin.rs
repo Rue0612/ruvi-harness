@@ -7,12 +7,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ruvi_harnessd::config::HarnessConfig;
 use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
 use crate::commands::{self, COMMAND_NAME, Outcome};
-use crate::config::HarnessConfig;
 use crate::framing::{read_message, write_message};
 use crate::host::{Host, HostError};
 use crate::protocol::{

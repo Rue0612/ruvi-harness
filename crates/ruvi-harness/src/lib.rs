@@ -1,0 +1,15 @@
+//! `ruvi-harness`: thin external Ruvi plugin for the zero-trust AI harness
+//! ecosystem (Ruvi ADRs 0008, 0013, and 0015).
+//!
+//! Speaks Ruvi's Plugin API v1 over `Content-Length`-framed JSON-RPC on
+//! stdin/stdout, bridges `:Agent` worktree commands to `ruvi-harnessd`, and
+//! exposes the `sandbox-exec` trampoline from `ruvi-harness-sandbox`.
+
+pub mod commands;
+mod framing;
+mod host;
+pub mod plugin;
+pub mod protocol;
+
+pub use ruvi_harness_sandbox as sandbox;
+pub use ruvi_harnessd::{config, git, worktrees};

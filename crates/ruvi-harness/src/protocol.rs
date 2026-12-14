@@ -30,7 +30,7 @@ pub mod methods {
 /// Grants this plugin needs, as named in a `[[plugin]]` `allow` list.
 pub const REQUIRED_GRANTS: &[&str] = &["ui", "exec", "git-write"];
 
-/// `initialize` parameters (Ruvi → plugin).
+/// `initialize` parameters (Ruvi -> plugin).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InitializeParams {

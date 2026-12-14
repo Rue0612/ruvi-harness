@@ -1,0 +1,12 @@
+//! `collective`: editor-agnostic bio-temporal AST memory, portable
+//! [`capsule::TaskCapsule`] persistence, 0-token code cartography, and MCP
+//! server foundation (Ruvi ADR 0016 & ADR 0017).
+//!
+//! By design this crate has **zero** dependency on `ruvi`, `ruvi-harnessd`,
+//! `ruvi-harness-sandbox`, or any LLM SDK, accepts a configurable data
+//! directory (`--data-dir`), and compiles/tests standalone so it can be
+//! extracted into its own repository once `v1`/`v2` formats stabilize.
+
+pub mod capsule;
+pub mod mcp;
+pub mod store;

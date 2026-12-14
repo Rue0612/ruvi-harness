@@ -1,14 +1,19 @@
 # Manifest read by Ruvi (`:help plugin-api`).
+# Prebuilt executables ship on GitHub Releases per Ruvi ADR 0014 (no run.build).
 
 [plugin]
 name        = "ruvi-harness"
 version     = "0.1.0"
 protocol    = 1
-description = "One git worktree and branch per AI agent, each agent confined to its own worktree"
+description = "Zero-trust AI coding harness for Ruvi: isolated worktrees, supervisor daemon, and bio-temporal collective memory"
 
 [run]
 command = ["target/release/ruvi-harness"]
-build   = ["cargo", "build", "--release", "--locked"]
+
+[release]
+assets = { x86_64-linux  = "ruvi-harness-x86_64-linux",
+           aarch64-linux = "ruvi-harness-aarch64-linux",
+           aarch64-macos = "ruvi-harness-aarch64-macos" }
 
 [activation]
 commands = [{ name = "Agent", desc = "Agent worktrees: new, list, open, checkpoint, remove, discard" }]
@@ -17,4 +22,6 @@ startup  = false
 [permissions]
 # ui: messages and opening a worktree in a tab; exec: run git and agents;
 # git-write: create worktrees and branches and make checkpoint commits.
+# Note: once `:Agent` routes through `ruvi-harnessd` (v0 Wave 0.3), these
+# grants narrow to UI/review/read + local daemon socket access (ADR 0015).
 request = ["ui", "exec", "git-write"]

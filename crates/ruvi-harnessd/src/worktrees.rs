@@ -1,17 +1,17 @@
-//! One git worktree per AI agent (Ruvi decisions 0005 and 0008).
+//! One git worktree per AI agent (Ruvi decisions 0005, 0008, and 0015).
 //!
 //! Every agent run gets its own worktree and branch, so several agents can
 //! change the same project at once without touching each other or the user's
 //! checkout. Worktrees live outside the project, under
-//! `<plugin data dir>/worktrees/<project key>/<id>`, so the file tree, picker
-//! and grep never see them. Branches are `ruvi/agent/<id>`, where `<id>` is
+//! `<data dir>/worktrees/<project key>/<id>`, so the file tree, picker and
+//! grep never see them. Branches are `ruvi/agent/<id>`, where `<id>` is
 //! `<agent>-<n>`.
 //!
 //! Git itself is the source of truth: [`WorktreeStore::list`] reads
 //! `git worktree list --porcelain` and keeps the entries on an agent branch.
 //! Nothing else is stored on disk.
 //!
-//! The plugin, not the agent, makes the commits on an agent's branch
+//! The harness, not the agent, makes the commits on an agent's branch
 //! ([`WorktreeStore::checkpoint`]): agents see the repository read-only.
 //!
 //! Every call runs `git` and blocks, so callers run them off the async
@@ -27,8 +27,8 @@ use crate::git::{Git, GitError};
 
 /// Prefix of every agent branch: `ruvi/agent/<id>`.
 pub const BRANCH_PREFIX: &str = "ruvi/agent/";
-/// Directory under the plugin's data directory that holds every project's
-/// agent worktrees.
+/// Directory under the data directory that holds every project's agent
+/// worktrees.
 pub const WORKTREES_DIR: &str = "worktrees";
 /// Longest agent name, in bytes.
 pub const MAX_AGENT_NAME_LEN: usize = 32;
@@ -41,8 +41,7 @@ const GIT_WORKTREES_DIR: &str = "worktrees";
 const GITDIR_FILE: &str = "gitdir";
 /// Name of the `.git` file at the top of a linked worktree.
 const DOT_GIT: &str = ".git";
-/// Permissions of the directories the plugin creates for worktrees (owner
-/// only).
+/// Permissions of the directories created for worktrees (owner only).
 #[cfg(unix)]
 const DIR_MODE: u32 = 0o700;
 
@@ -101,14 +100,13 @@ pub struct AgentWorktree {
 pub struct Removed {
     /// The worktree that was removed.
     pub worktree: AgentWorktree,
-    /// Why the branch could not be deleted, when it was kept. The plugin's
-    /// sandbox lets it create branches but not delete them (Ruvi's
-    /// `git-write` grant keeps `.git/packed-refs` and `.git/config`
-    /// read-only), so the user deletes it.
+    /// Why the branch could not be deleted, when it was kept. Ruvi's plugin
+    /// sandbox lets it create branches but not delete them (`.git/packed-refs`
+    /// and `.git/config` stay read-only), so the user deletes it.
     pub branch_kept: Option<GitError>,
 }
 
-/// Name and email of the commits the plugin makes on agent branches.
+/// Name and email of the commits the harness makes on agent branches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
     /// Author and committer name.
@@ -346,7 +344,7 @@ impl WorktreeStore {
         validate_agent_name(agent)?;
         let mut taken = self.agent_branches()?;
         // A leftover directory (e.g. a worktree removed by hand) also blocks a
-        // name: never write into a directory the plugin did not just create.
+        // name: never write into a directory the harness did not just create.
         if let Ok(dir) = std::fs::read_dir(&self.base) {
             taken.extend(
                 dir.flatten()

@@ -1,27 +1,23 @@
-//! Running `git` safely from the plugin.
+//! Running `git` safely from the harness daemon.
 //!
 //! Every call disables repository hooks and `core.fsmonitor`, reads no global
-//! config, never prompts,
-//! and returns git's trimmed stdout or a [`GitError`] with its stderr. Calls
-//! that touch an agent's worktree name its git directory and work tree
-//! explicitly (see [`Git::in_worktree`]): the `.git` file inside a worktree is
-//! written by the agent, so it is never trusted to say where the repository
-//! is.
+//! config, never prompts, and returns git's trimmed stdout or a [`GitError`]
+//! with its stderr. Calls that touch an agent's worktree name its git
+//! directory and work tree explicitly (see [`Git::in_worktree`]): the `.git`
+//! file inside a worktree is written by the agent, so it is never trusted to
+//! say where the repository is.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// `core.hooksPath` while the plugin runs git: repository hooks never run.
+pub use ruvi_harness_sandbox::NO_GLOBAL_CONFIG;
+
+/// `core.hooksPath` while the harness runs git: repository hooks never run.
 const NO_HOOKS: &str = "core.hooksPath=/dev/null";
-/// `core.fsmonitor` while the plugin runs git: a file system monitor program
+/// `core.fsmonitor` while the harness runs git: a file system monitor program
 /// set in the repository's config never runs.
 const NO_FSMONITOR: &str = "core.fsmonitor=false";
-/// `GIT_CONFIG_GLOBAL` for every git the harness starts: no global config.
-/// In the plugin sandbox the home directory cannot be read, and git stops on
-/// an unreadable `~/.gitconfig`; outside it, the result is the same, so a
-/// user's global settings never change what the harness does.
-pub const NO_GLOBAL_CONFIG: &str = "/dev/null";
 /// The git program, looked up in `$PATH`.
 const GIT_PROGRAM: &str = "git";
 

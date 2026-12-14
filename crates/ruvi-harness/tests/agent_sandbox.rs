@@ -74,6 +74,7 @@ fn as_agent(f: &Fixture, script: &str) -> Option<Output> {
     let args = [OsString::from("-c"), OsString::from(script)];
     let out = sandbox
         .command(Path::new(HARNESS), "sh".as_ref(), &args)
+        .env("LC_ALL", "C")
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
