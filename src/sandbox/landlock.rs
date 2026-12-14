@@ -1,0 +1,101 @@
+//! Landlock enforcement of a [`SandboxPolicy`] on Linux.
+
+use std::ffi::OsString;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+
+use landlock::{
+    ABI, Access, AccessFs, AccessNet, BitFlags, LandlockStatus, PathBeneath, PathFd, Ruleset,
+    RulesetAttr, RulesetCreated, RulesetCreatedAttr, Scope,
+};
+
+use super::SandboxPolicy;
+
+/// Newest Landlock ABI these rules were written and tested for (the same as
+/// Ruvi's plugin sandbox). Older kernels get what they support.
+const TARGET_ABI: ABI = ABI::V6;
+/// No core dumps: a crashing agent must not write its memory to disk.
+const CORE_DUMP_LIMIT: u64 = 0;
+/// Start of the error when the kernel enforces no Landlock rules.
+pub const LANDLOCK_OFF: &str = "Landlock is not available, so the agent would not be confined";
+
+/// Applies `policy` to this process for good. Answers the Landlock ABI the
+/// kernel enforced. Fails when the kernel enforces nothing: an agent never
+/// runs unconfined by surprise.
+pub fn apply(policy: &SandboxPolicy) -> Result<u32, String> {
+    no_core_dumps()?;
+    let all = AccessFs::from_all(TARGET_ABI);
+    let execute: BitFlags<AccessFs> = AccessFs::Execute.into();
+    let make_sock: BitFlags<AccessFs> = AccessFs::MakeSock.into();
+    let read = AccessFs::from_read(TARGET_ABI) & !execute;
+    // An agent never creates Unix sockets in the file system.
+    let write = all & !execute & !make_sock;
+    let mut ruleset = Ruleset::default()
+        .handle_access(all)
+        .map_err(|e| e.to_string())?
+        .scope(Scope::from_all(TARGET_ABI))
+        .map_err(|e| e.to_string())?;
+    if !policy.network {
+        ruleset = ruleset
+            .handle_access(AccessNet::from_all(TARGET_ABI))
+            .map_err(|e| e.to_string())?;
+    }
+    let mut created = ruleset.create().map_err(|e| e.to_string())?;
+    for (paths, access) in [
+        (&policy.read, read),
+        (&policy.write, write),
+        (&policy.execute, execute),
+    ] {
+        for path in paths {
+            created = allow(created, path, access)?;
+        }
+    }
+    let status = created.restrict_self().map_err(|e| e.to_string())?;
+    if !status.no_new_privs {
+        return Err("cannot set no_new_privs".to_owned());
+    }
+    match status.landlock {
+        LandlockStatus::Available { effective_abi, .. } => Ok(effective_abi as u32),
+        _ => Err(format!(
+            "{LANDLOCK_OFF} (Linux 5.13 or newer, with Landlock enabled)"
+        )),
+    }
+}
+
+/// Adds one allow rule. A path that cannot be opened is skipped: leaving out
+/// an allow rule only takes access away.
+fn allow(
+    created: RulesetCreated,
+    path: &Path,
+    access: BitFlags<AccessFs>,
+) -> Result<RulesetCreated, String> {
+    let Ok(fd) = PathFd::new(path) else {
+        return Ok(created);
+    };
+    // Directory-only rights on a file would make the kernel refuse the rule.
+    let access = if path.is_dir() {
+        access
+    } else {
+        access & AccessFs::from_file(TARGET_ABI)
+    };
+    if access.is_empty() {
+        return Ok(created);
+    }
+    created
+        .add_rule(PathBeneath::new(fd, access))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn no_core_dumps() -> Result<(), String> {
+    use rustix::process::{Resource, Rlimit, setrlimit};
+    let limit = Rlimit {
+        current: Some(CORE_DUMP_LIMIT),
+        maximum: Some(CORE_DUMP_LIMIT),
+    };
+    setrlimit(Resource::Core, limit).map_err(|e| format!("cannot limit core dumps: {e}"))
+}
+
+/// Replaces this process with the program. Returns only on failure.
+pub fn exec(program: &OsString, args: &[OsString]) -> std::io::Error {
+    std::process::Command::new(program).args(args).exec()
+}
