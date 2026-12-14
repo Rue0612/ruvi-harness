@@ -1,6 +1,7 @@
 //! Running `git` safely from the plugin.
 //!
-//! Every call disables repository hooks and `core.fsmonitor`, never prompts,
+//! Every call disables repository hooks and `core.fsmonitor`, reads no global
+//! config, never prompts,
 //! and returns git's trimmed stdout or a [`GitError`] with its stderr. Calls
 //! that touch an agent's worktree name its git directory and work tree
 //! explicitly (see [`Git::in_worktree`]): the `.git` file inside a worktree is
@@ -16,6 +17,11 @@ const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 /// `core.fsmonitor` while the plugin runs git: a file system monitor program
 /// set in the repository's config never runs.
 const NO_FSMONITOR: &str = "core.fsmonitor=false";
+/// `GIT_CONFIG_GLOBAL` for every git the harness starts: no global config.
+/// In the plugin sandbox the home directory cannot be read, and git stops on
+/// an unreadable `~/.gitconfig`; outside it, the result is the same, so a
+/// user's global settings never change what the harness does.
+pub const NO_GLOBAL_CONFIG: &str = "/dev/null";
 /// The git program, looked up in `$PATH`.
 const GIT_PROGRAM: &str = "git";
 
@@ -69,6 +75,7 @@ impl Git {
             .args(["-c", NO_HOOKS, "-c", NO_FSMONITOR])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
             .envs(env.iter().copied());
         let output = command.output().map_err(|e| GitError {
             command: args.first().copied().unwrap_or_default().to_owned(),

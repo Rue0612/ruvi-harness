@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{
-    AGENT_GLOBAL_GIT_CONFIG, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, EXECUTE_FLAG,
-    HOME_TOOLCHAIN_DIRS, LOADER_DIRS, NETWORK_FLAG, PROC_SELF, PROGRAM_SEPARATOR, READ_FLAG,
-    RESOLV_CONF, SANDBOX_EXEC_ARG, SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, WRITE_FLAG,
+    DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, EXECUTE_FLAG, HOME_TOOLCHAIN_DIRS, LOADER_DIRS,
+    NETWORK_FLAG, PROC_SELF, PROGRAM_SEPARATOR, READ_FLAG, RESOLV_CONF, SANDBOX_EXEC_ARG,
+    SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, WRITE_FLAG,
 };
 
 /// The allow list of one sandboxed process. Everything not listed is denied.
@@ -119,7 +119,8 @@ impl AgentSandbox<'_> {
             .args(args)
             .current_dir(self.worktree)
             .env("TMPDIR", self.tmp_dir)
-            .env("GIT_CONFIG_GLOBAL", AGENT_GLOBAL_GIT_CONFIG);
+            // The agent cannot read the home directory either.
+            .env("GIT_CONFIG_GLOBAL", crate::git::NO_GLOBAL_CONFIG);
         command
     }
 }

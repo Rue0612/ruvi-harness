@@ -81,9 +81,6 @@ pub const RESOLV_CONF: &str = "/etc/resolv.conf";
 /// Directory under the plugin's data directory with one private temporary
 /// directory per agent (`TMPDIR` points there).
 pub const AGENT_TMP_DIR: &str = "agent-tmp";
-/// Global git config of an agent: none, since the agent cannot read the
-/// user's home (git stops on an unreadable `~/.gitconfig`).
-pub const AGENT_GLOBAL_GIT_CONFIG: &str = "/dev/null";
 
 #[cfg(test)]
 #[path = "../sandbox_tests.rs"]
