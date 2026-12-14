@@ -234,7 +234,7 @@ async fn report(host: &Host, ui: bool, outcome: Outcome) {
             level = Level::Error;
         }
     }
-    show(host, ui, level, format!(":{COMMAND_NAME} {message}")).await;
+    show(host, ui, level, message).await;
 }
 
 async fn show(host: &Host, ui: bool, level: Level, message: String) {

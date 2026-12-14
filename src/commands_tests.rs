@@ -97,7 +97,10 @@ fn new_open_checkpoint_and_discard_in_a_real_repository() {
 
     let created = run(Subcommand::New("claude".into()));
     assert_eq!(created.level, Level::Info, "{}", created.message);
-    assert!(created.message.starts_with("claude-1: worktree "));
+    assert_eq!(
+        created.message,
+        "claude-1: new worktree on branch ruvi/agent/claude-1"
+    );
 
     let opened = run(Subcommand::Open("claude-1".into()));
     let (path, title) = opened.open_tab.expect("a tab to open");

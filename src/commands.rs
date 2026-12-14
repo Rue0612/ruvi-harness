@@ -136,12 +136,7 @@ fn run_in(
     Ok(match sub {
         Subcommand::New(name) => {
             let w = store.create(name)?;
-            Outcome::info(format!(
-                "{}: worktree {} on branch {}",
-                w.id,
-                w.path.display(),
-                w.branch
-            ))
+            Outcome::info(format!("{}: new worktree on branch {}", w.id, w.branch))
         }
         Subcommand::List => Outcome::info(list_text(&store.list()?)),
         Subcommand::Open(id) => {
@@ -151,7 +146,7 @@ fn run_in(
             }
             Outcome {
                 open_tab: Some((w.path.clone(), format!("{COMMAND_NAME} {}", w.id))),
-                ..Outcome::info(format!("{}: opened {}", w.id, w.path.display()))
+                ..Outcome::info(format!("{}: opened in a new tab", w.id))
             }
         }
         Subcommand::Checkpoint(id, message) => {
@@ -167,9 +162,11 @@ fn run_in(
             let removed = store.remove(id, matches!(sub, Subcommand::Discard(_)))?;
             match removed.branch_kept {
                 None => Outcome::info(format!("{id}: removed")),
-                Some(err) => Outcome::warn(format!(
-                    "{id}: worktree removed, branch {} kept (delete it with `git branch -D {}`): {}",
-                    removed.worktree.branch, removed.worktree.branch, err.message
+                // The plugin sandbox cannot delete branches (git rewrites
+                // `.git/packed-refs` for that); git's own message says why.
+                Some(_) => Outcome::warn(format!(
+                    "{id}: removed; delete its branch with `git branch -D {}`",
+                    removed.worktree.branch
                 )),
             }
         }

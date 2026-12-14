@@ -116,8 +116,8 @@ async fn agent_new_creates_a_worktree_and_says_so() {
     assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
     let logged = rx.recv().await.unwrap();
     let message = logged["params"]["message"].as_str().unwrap();
-    assert!(
-        message.starts_with(":Agent claude-1: worktree "),
-        "{message}"
+    assert_eq!(
+        message,
+        "claude-1: new worktree on branch ruvi/agent/claude-1"
     );
 }
