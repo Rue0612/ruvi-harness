@@ -8,8 +8,9 @@ use landlock::{
     ABI, Access, AccessFs, AccessNet, BitFlags, LandlockStatus, PathBeneath, PathFd, Ruleset,
     RulesetAttr, RulesetCreated, RulesetCreatedAttr, Scope,
 };
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
-use super::SandboxPolicy;
+use super::{ResourceLimits, SandboxPolicy};
 
 /// Newest Landlock ABI these rules were written and tested for (the same as
 /// Ruvi's plugin sandbox). Older kernels get what they support.
@@ -23,7 +24,7 @@ pub const LANDLOCK_OFF: &str = "Landlock is not available, so the agent would no
 /// kernel enforced. Fails when the kernel enforces nothing: an agent never
 /// runs unconfined by surprise.
 pub fn apply(policy: &SandboxPolicy) -> Result<u32, String> {
-    no_core_dumps()?;
+    apply_rlimits(&policy.limits)?;
     let all = AccessFs::from_all(TARGET_ABI);
     let execute: BitFlags<AccessFs> = AccessFs::Execute.into();
     let make_sock: BitFlags<AccessFs> = AccessFs::MakeSock.into();
@@ -86,13 +87,31 @@ fn allow(
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn no_core_dumps() -> Result<(), String> {
-    use rustix::process::{Resource, Rlimit, setrlimit};
+fn apply_rlimits(limits: &ResourceLimits) -> Result<(), String> {
+    set_capped_rlimit(Resource::Core, CORE_DUMP_LIMIT)?;
+    for (resource, cap) in [
+        (Resource::Cpu, limits.cpu_secs),
+        (Resource::Fsize, limits.fsize_bytes),
+        (Resource::Nofile, limits.nofile),
+        (Resource::As, limits.address_space_bytes),
+    ] {
+        if let Some(cap) = cap {
+            set_capped_rlimit(resource, cap)?;
+        }
+    }
+    Ok(())
+}
+
+fn set_capped_rlimit(resource: Resource, cap: u64) -> Result<(), String> {
+    let current = getrlimit(resource);
+    // Never exceed the inherited hard limit (unprivileged processes cannot
+    // raise hard rlimits, e.g. inside containers).
+    let effective = current.maximum.map_or(cap, |max| max.min(cap));
     let limit = Rlimit {
-        current: Some(CORE_DUMP_LIMIT),
-        maximum: Some(CORE_DUMP_LIMIT),
+        current: Some(effective),
+        maximum: Some(effective),
     };
-    setrlimit(Resource::Core, limit).map_err(|e| format!("cannot limit core dumps: {e}"))
+    setrlimit(resource, limit).map_err(|e| format!("cannot set resource limit: {e}"))
 }
 
 /// Replaces this process with the program. Returns only on failure.

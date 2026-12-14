@@ -1,0 +1,153 @@
+//! Unit tests for Zone A / Zone C bubblewrap argument generation and guards.
+
+use crate::bwrap_args::collect_worktree_guards_for_test;
+
+use super::*;
+
+#[test]
+fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path().join("worktree");
+    let git_dir = tmp.path().join("git");
+    let agent_tmp = tmp.path().join("tmp");
+    let proxy_dir = tmp.path().join("proxy");
+    let empty_ro = tmp.path().join("empty");
+    let canary_env = tmp.path().join("canary.env");
+    for d in [&wt, &git_dir, &agent_tmp, &proxy_dir, &empty_ro] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(wt.join(".env"), "SECRET=real\n").unwrap();
+    fs::write(&canary_env, "SECRET=RUVI_CANARY_deadbeef\n").unwrap();
+
+    let launcher = ZoneLauncher {
+        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+    };
+
+    let zone_a = ZoneASpec {
+        worktree: &wt,
+        git_common_dir: &git_dir,
+        tmp_dir: &agent_tmp,
+        proxy_socket_dir: &proxy_dir,
+        path_var: Some(OsStr::new("/usr/bin")),
+        home: None,
+        limits: ResourceLimits::console_defaults(),
+        extra_env: &[("HTTP_PROXY", "http://127.0.0.1:8080")],
+    };
+    let (a_args, a_guard) = launcher
+        .build_zone_a_args(&zone_a, &empty_ro, OsStr::new("claude"), &[])
+        .unwrap();
+    assert!(!a_args.iter().any(|a| a == "--share-net"));
+    assert!(a_args.iter().any(|a| a == "--unshare-all"));
+    assert!(a_args.iter().any(|a| a == "--clearenv"));
+    assert_eq!(a_guard.absent_dirs().len(), PROTECTED_WORKTREE_DIRS.len());
+    assert_eq!(a_guard.absent_files().len(), PROTECTED_WORKTREE_FILES.len());
+
+    let zone_c = ZoneCSpec {
+        worktree: &wt,
+        git_common_dir: &git_dir,
+        tmp_dir: &agent_tmp,
+        cargo_target_dir: None,
+        canary_env_file: Some(&canary_env),
+        path_var: Some(OsStr::new("/usr/bin")),
+        home: None,
+        limits: ResourceLimits::console_defaults(),
+        timeout: DEFAULT_CONSOLE_TIMEOUT,
+        extra_env: &[],
+    };
+    let (c_args, _c_guard) = launcher
+        .build_zone_c_args(
+            &zone_c,
+            &empty_ro,
+            OsStr::new("cargo"),
+            &[OsString::from("test")],
+        )
+        .unwrap();
+    assert!(!c_args.iter().any(|a| a == "--share-net"));
+    assert!(!c_args.iter().any(|a| a == "--network"));
+
+    // Canary .env overlay must appear after the worktree RW bind.
+    let wt_pos = c_args.iter().position(|a| a == wt.as_os_str()).unwrap();
+    let env_pos = c_args
+        .iter()
+        .position(|a| a == wt.join(".env").as_os_str())
+        .unwrap();
+    assert!(env_pos > wt_pos);
+}
+
+#[test]
+fn stub_guard_removes_only_empty_absent_stubs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path().join("wt");
+    let empty_dir = tmp.path().join("empty_guard");
+    fs::create_dir_all(&wt).unwrap();
+    fs::create_dir_all(&empty_dir).unwrap();
+
+    // Pre-existing config dir must NOT be touched by StubGuard.
+    fs::create_dir_all(wt.join(".claude")).unwrap();
+    fs::write(wt.join(".claude/keep.json"), "{}").unwrap();
+
+    let guard = collect_worktree_guards_for_test(&wt, &empty_dir, None).unwrap();
+    assert_eq!(guard.absent_dirs(), &[wt.join(".ruvi")]);
+    assert_eq!(
+        guard.absent_files(),
+        &[wt.join(".mcp.json"), wt.join(".envrc")]
+    );
+
+    // Simulate mount-point stubs created by bwrap on the host.
+    fs::create_dir_all(wt.join(".ruvi")).unwrap();
+    fs::write(wt.join(".mcp.json"), b"").unwrap();
+    fs::write(wt.join(".envrc"), b"").unwrap();
+    drop(guard);
+
+    assert!(wt.join(".claude/keep.json").exists());
+    assert!(!wt.join(".ruvi").exists());
+    assert!(!wt.join(".mcp.json").exists());
+    assert!(!wt.join(".envrc").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_protected_path_in_worktree_is_rejected() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path().join("wt");
+    let outside = tmp.path().join("outside");
+    let empty_dir = tmp.path().join("empty");
+    for d in [&wt, &outside, &empty_dir] {
+        fs::create_dir_all(d).unwrap();
+    }
+    symlink(&outside, wt.join(".claude")).unwrap();
+
+    let err = collect_worktree_guards_for_test(&wt, &empty_dir, None).unwrap_err();
+    assert!(matches!(err, SandboxError::PathEscape(_)));
+}
+
+#[test]
+fn run_zone_c_fails_closed_when_bwrap_missing_on_linux() {
+    let tmp = tempfile::tempdir().unwrap();
+    let launcher = ZoneLauncher {
+        trampoline: PathBuf::from("/nonexistent/trampoline"),
+        bubblewrap: None,
+    };
+    let spec = ZoneCSpec {
+        worktree: tmp.path(),
+        git_common_dir: tmp.path(),
+        tmp_dir: tmp.path(),
+        cargo_target_dir: None,
+        canary_env_file: None,
+        path_var: None,
+        home: None,
+        limits: ResourceLimits::console_defaults(),
+        timeout: DEFAULT_CONSOLE_TIMEOUT,
+        extra_env: &[],
+    };
+    let err = launcher
+        .run_zone_c(&spec, OsStr::new("true"), &[])
+        .unwrap_err();
+    #[cfg(target_os = "linux")]
+    assert!(matches!(err, SandboxError::BubblewrapMissing));
+    #[cfg(not(target_os = "linux"))]
+    assert!(matches!(err, SandboxError::UnsupportedPlatform));
+}

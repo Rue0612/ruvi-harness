@@ -18,5 +18,9 @@ rustix.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
+[[test]]
+name = "bwrap_zones"
+harness = false
+
 [lints]
 workspace = true

@@ -2,21 +2,44 @@
 //! (Ruvi ADRs 0006, 0008, 0009, and 0015).
 //!
 //! Pure security crate with zero UI, daemon, or LLM logic:
-//! - [`AgentSandbox`] / [`SandboxPolicy`]: pure allow-list construction and
-//!   trampoline argument codec.
+//! - [`AgentSandbox`] / [`SandboxPolicy`] / [`ResourceLimits`]: allow-list
+//!   construction, resource limits, and trampoline argument codec.
 //! - [`exec`]: Landlock sandbox trampoline (`sandbox-exec`), fail-closed on
 //!   unsupported kernels and platforms.
+//! - [`bwrap`]: top-level `bwrap --unshare-all` + Landlock launcher for Zones A
+//!   and C with read-only config/hook overlays, canary `.env` mounting, and
+//!   hard timeout process-tree kill.
+//! - [`canary`]: canary token generation, `.env` honeypot substitution, and
+//!   outbound secret scanning.
+//! - [`path_guard`]: symlink-safe component-wise path canonicalization
+//!   (preventing "Overpatch"-style symlink escapes).
 //! - [`zones`]: zero-trust three-zone (`Agent`, `Supervisor`, `Console`),
 //!   Tier 0/1/2 console policy, and single-parse strict ASCII [`zones::EgressHost`]
 //!   validation (closing SOCKS5/proxy null-byte allowlist bypasses).
 
+pub mod bwrap;
+mod bwrap_args;
+pub mod canary;
 pub mod exec;
 #[cfg(target_os = "linux")]
 mod landlock;
+pub mod path_guard;
 mod policy;
 pub mod zones;
 
-pub use self::policy::{AgentSandbox, ArgsError, SandboxPolicy, SandboxedCommand};
+pub use self::bwrap::{
+    BUBBLEWRAP_PROGRAM, DEFAULT_CONSOLE_TIMEOUT, PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES,
+    RunOutcome, SandboxError, ZoneASpec, ZoneCSpec, ZoneLauncher,
+};
+pub use self::canary::{
+    CANARY_PREFIX, CanaryRegistry, ScanVerdict, SecretScanner, build_canary_env,
+    is_sensitive_env_key, write_canary_env_file,
+};
+pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
+pub use self::policy::{
+    AgentSandbox, ArgsError, DEFAULT_CONSOLE_CPU_SECS, DEFAULT_CONSOLE_FSIZE_BYTES,
+    DEFAULT_CONSOLE_NOFILE, ResourceLimits, SandboxPolicy, SandboxedCommand,
+};
 pub use self::zones::{ConsoleTier, EgressHost, EgressHostError, Zone};
 
 /// First argument that turns `ruvi-harness` / `ruvi-harnessd` into the sandbox
@@ -30,6 +53,14 @@ pub const WRITE_FLAG: &str = "--write";
 pub const EXECUTE_FLAG: &str = "--execute";
 /// Trampoline option: allow TCP connections and listening.
 pub const NETWORK_FLAG: &str = "--network";
+/// Trampoline option: `RLIMIT_CPU` cap in seconds.
+pub const RLIMIT_CPU_FLAG: &str = "--rlimit-cpu";
+/// Trampoline option: `RLIMIT_FSIZE` cap in bytes.
+pub const RLIMIT_FSIZE_FLAG: &str = "--rlimit-fsize";
+/// Trampoline option: `RLIMIT_NOFILE` cap.
+pub const RLIMIT_NOFILE_FLAG: &str = "--rlimit-nofile";
+/// Trampoline option: `RLIMIT_AS` address space cap in bytes.
+pub const RLIMIT_AS_FLAG: &str = "--rlimit-as";
 /// Separates the trampoline options from the program and its arguments.
 pub const PROGRAM_SEPARATOR: &str = "--";
 /// Prefix of the line the trampoline writes on stderr before it runs the
