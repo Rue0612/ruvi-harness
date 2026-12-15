@@ -32,9 +32,9 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 - [x] Harden worktrees per ADR 0008: crash locks (`git worktree lock --reason <pid>` + dead-PID unlock on startup), `.worktreeinclude` support, and finished-worktree retention caps.
 
 ### Wave 0.4 — Unified `AgentBackend` (ACP + `ruvi-harness-driver`) & `TaskCapsule` Handoff
-- [ ] Define `AgentBackend` trait and native ACP client adapter (propose dependency to Rue before adding any crate per Rule 3).
-- [ ] Define and implement the `ruvi-harness-driver` stdio JSON-RPC protocol covering external drivers (`ruvi-antigravity`, `ruvi-claude`, `ruvi-opencode`, and community drivers).
-- [ ] Implement deterministic `TaskCapsule` updates on every turn and first-class `QuotaExhausted` pause/resume/handoff (`on_quota_exhausted = "ask" | "wait" | "fallback"`).
+- [x] Define `AgentBackend` trait and native ACP client adapter (propose dependency to Rue before adding any crate per Rule 3).
+- [x] Define and implement the `ruvi-harness-driver` stdio JSON-RPC protocol covering external drivers (`ruvi-antigravity`, `ruvi-claude`, `ruvi-opencode`, and community drivers).
+- [x] Implement deterministic `TaskCapsule` updates on every turn and first-class `QuotaExhausted` pause/resume/handoff (`on_quota_exhausted = "ask" | "wait" | "fallback"`).
 - [ ] Add Release workflow building prebuilt binaries + `SHA256SUMS` for `ruvi-harness`, `ruvi-harnessd`, and `collective` (ADR 0014).
 - [ ] Update `README.md` and re-record `docs/demo.gif` from a real run to showcase all shipped `v0` capabilities, commands, configuration, security model, and verification steps.
 

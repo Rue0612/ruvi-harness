@@ -69,6 +69,32 @@ pub struct ChecklistItem {
     pub done: bool,
 }
 
+/// Deterministic per-turn delta applied to a [`TaskCapsule`] at 0 LLM tokens.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnUpdate {
+    /// Provider id that executed the turn, if any.
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    /// Provider-specific session handle recorded for KV-cache resume.
+    #[serde(default)]
+    pub provider_session_id: Option<String>,
+    /// Latest ephemeral Git tree hash per canonical `repo_id`.
+    #[serde(default)]
+    pub repo_trees: BTreeMap<String, String>,
+    /// AST symbol pointers touched during this turn.
+    #[serde(default)]
+    pub touched_symbols: Vec<String>,
+    /// Verified build/test outcomes and pitfalls observed during this turn.
+    #[serde(default)]
+    pub verification_notes: Vec<String>,
+    /// Checklist item titles completed on this turn.
+    #[serde(default)]
+    pub completed_items: Vec<String>,
+    /// Update timestamp, in Unix epoch seconds.
+    #[serde(default)]
+    pub updated_at_epoch_secs: u64,
+}
+
 /// Portable, deterministic task state persisted by `collective`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskCapsule {
@@ -94,6 +120,18 @@ pub struct TaskCapsule {
     /// resuming on the same provider keeps KV-cache eligibility (ADR 0016).
     #[serde(default)]
     pub provider_sessions: BTreeMap<String, String>,
+    /// Number of deterministic turns recorded in this capsule.
+    #[serde(default)]
+    pub turn_count: u64,
+    /// Verified build/test results and Blackboard pitfalls captured cleanly.
+    #[serde(default)]
+    pub verification_notes: Vec<String>,
+    /// Provider currently active for this task, if any.
+    #[serde(default)]
+    pub active_provider: Option<String>,
+    /// Reason this task is paused (e.g. `QuotaExhausted` details), if frozen.
+    #[serde(default)]
+    pub paused_reason: Option<String>,
     /// Last update timestamp, in Unix epoch seconds.
     #[serde(default)]
     pub updated_at_epoch_secs: u64,
@@ -113,6 +151,10 @@ impl TaskCapsule {
             active_symbols: Vec::new(),
             checklist: Vec::new(),
             provider_sessions: BTreeMap::new(),
+            turn_count: 0,
+            verification_notes: Vec::new(),
+            active_provider: None,
+            paused_reason: None,
             updated_at_epoch_secs: 0,
         })
     }
@@ -123,6 +165,75 @@ impl TaskCapsule {
             return Err(CapsuleError::UnsupportedVersion(self.schema_version));
         }
         validate_task_id(&self.task_id)
+    }
+
+    /// Applies one deterministic turn delta at 0 LLM tokens, incrementing
+    /// `turn_count`, updating tree hashes, active symbols, verification notes,
+    /// completed checklist items, and provider session handles.
+    pub fn apply_turn_update(&mut self, update: &TurnUpdate) {
+        self.turn_count = self.turn_count.saturating_add(1);
+        self.paused_reason = None;
+        if let Some(provider) = &update.provider_id {
+            self.active_provider = Some(provider.clone());
+            if let Some(session_id) = &update.provider_session_id {
+                self.provider_sessions
+                    .insert(provider.clone(), session_id.clone());
+            }
+        }
+        for (repo_id, tree_hash) in &update.repo_trees {
+            if let Some(repo) = self
+                .attached_repos
+                .iter_mut()
+                .find(|r| r.repo_id == *repo_id)
+            {
+                if repo.base_tree.is_none() {
+                    repo.base_tree = Some(tree_hash.clone());
+                }
+                repo.current_tree = Some(tree_hash.clone());
+            }
+        }
+        push_unique(&mut self.active_symbols, &update.touched_symbols);
+        push_unique(&mut self.verification_notes, &update.verification_notes);
+        for title in &update.completed_items {
+            for item in &mut self.checklist {
+                if item.title == *title {
+                    item.done = true;
+                }
+            }
+        }
+        if update.updated_at_epoch_secs > 0 {
+            self.updated_at_epoch_secs = update.updated_at_epoch_secs;
+        }
+    }
+
+    /// Freezes task state on disk when an agent hits quota/rate limits without
+    /// discarding provider session handles, symbols, or tree snapshots.
+    pub fn freeze_for_quota(&mut self, reason: impl Into<String>, now_epoch_secs: u64) {
+        self.paused_reason = Some(reason.into());
+        if now_epoch_secs > 0 {
+            self.updated_at_epoch_secs = now_epoch_secs;
+        }
+    }
+
+    /// Clears `paused_reason`, optionally switches `active_provider`, and
+    /// returns the matching provider session handle when resuming on a provider
+    /// already present in `provider_sessions` (preserving KV-cache eligibility).
+    pub fn resume_handoff(&mut self, next_provider: Option<&str>) -> Option<&str> {
+        self.paused_reason = None;
+        if let Some(provider) = next_provider {
+            self.active_provider = Some(provider.to_owned());
+        }
+        self.active_provider
+            .as_deref()
+            .and_then(|provider| self.provider_sessions.get(provider).map(String::as_str))
+    }
+}
+
+fn push_unique(dst: &mut Vec<String>, items: &[String]) {
+    for item in items {
+        if !item.is_empty() && !dst.iter().any(|existing| existing == item) {
+            dst.push(item.clone());
+        }
     }
 }
 
@@ -158,6 +269,77 @@ mod tests {
         assert_eq!(
             bad.validate(),
             Err(CapsuleError::UnsupportedVersion(CAPSULE_SCHEMA_VERSION + 1))
+        );
+    }
+
+    #[test]
+    fn backwards_compatible_deserialization_without_new_v04_fields() {
+        let legacy_json = r#"{
+            "schema_version": 1,
+            "task_id": "legacy-1",
+            "goal": "Old format capsule",
+            "constraints": ["no-net"]
+        }"#;
+        let decoded: TaskCapsule = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(decoded.turn_count, 0);
+        assert_eq!(decoded.verification_notes, Vec::<String>::new());
+        assert_eq!(decoded.active_provider, None);
+        assert_eq!(decoded.paused_reason, None);
+        assert!(decoded.validate().is_ok());
+    }
+
+    #[test]
+    fn turn_update_quota_freeze_and_resume_preserve_handoff_state() {
+        let mut capsule = TaskCapsule::new("task-9", "Ship backend adapter").unwrap();
+        capsule.attached_repos.push(AttachedRepo {
+            repo_id: "ruvi-1234".to_owned(),
+            root: PathBuf::from("/repo"),
+            base_tree: None,
+            current_tree: None,
+        });
+        capsule.checklist.push(ChecklistItem {
+            title: "Wire ACP backend".to_owned(),
+            done: false,
+        });
+
+        let update = TurnUpdate {
+            provider_id: Some("claude".to_owned()),
+            provider_session_id: Some("sess-claude-1".to_owned()),
+            repo_trees: BTreeMap::from([("ruvi-1234".to_owned(), "tree-aaa".to_owned())]),
+            touched_symbols: vec!["backend::acp".to_owned(), "backend::acp".to_owned()],
+            verification_notes: vec!["cargo check: ok".to_owned()],
+            completed_items: vec!["Wire ACP backend".to_owned()],
+            updated_at_epoch_secs: 1_700_000_001,
+        };
+        capsule.apply_turn_update(&update);
+        assert_eq!(capsule.turn_count, 1);
+        assert_eq!(
+            capsule.attached_repos[0].base_tree.as_deref(),
+            Some("tree-aaa")
+        );
+        assert_eq!(
+            capsule.attached_repos[0].current_tree.as_deref(),
+            Some("tree-aaa")
+        );
+        assert_eq!(capsule.active_symbols, vec!["backend::acp"]);
+        assert!(capsule.checklist[0].done);
+
+        capsule.freeze_for_quota("HTTP 429 rate limit", 1_700_000_050);
+        assert_eq!(
+            capsule.paused_reason.as_deref(),
+            Some("HTTP 429 rate limit")
+        );
+        assert_eq!(
+            capsule.resume_handoff(Some("claude")),
+            Some("sess-claude-1")
+        );
+        assert_eq!(capsule.paused_reason, None);
+
+        // Cross-provider handoff keeps old provider session saved but returns None for the new one.
+        assert_eq!(capsule.resume_handoff(Some("opencode")), None);
+        assert_eq!(
+            capsule.provider_sessions.get("claude").map(String::as_str),
+            Some("sess-claude-1")
         );
     }
 }

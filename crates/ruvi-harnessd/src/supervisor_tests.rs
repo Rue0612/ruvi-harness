@@ -297,3 +297,93 @@ fn worktree_rpcs_use_trusted_config_policy_and_identity() {
         .unwrap();
     assert_eq!(removed["result"]["worktree"]["id"], "claude-1");
 }
+
+#[test]
+fn task_capsule_turn_quota_exhausted_and_resume_rpcs_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = crate::config::HarnessConfig {
+        on_quota_exhausted: crate::config::OnQuotaExhausted::Fallback,
+        fallback_backends: vec!["claude".to_owned(), "opencode".to_owned()],
+        ..crate::config::HarnessConfig::default()
+    };
+    let sup = Supervisor::with_config(tmp.path(), config);
+
+    let status = sup
+        .handle_request(&json!({ "jsonrpc": "2.0", "id": 1, "method": "daemon/status" }))
+        .unwrap();
+    assert_eq!(status["result"]["onQuotaExhausted"], "fallback");
+
+    sup.handle_request(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "task/create",
+        "params": { "taskId": "task-cap", "goal": "Migrate ACP" }
+    }))
+    .unwrap();
+
+    let recorded = sup
+        .handle_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "task/record_turn",
+            "params": {
+                "taskId": "task-cap",
+                "update": {
+                    "provider_id": "claude",
+                    "provider_session_id": "sess-99",
+                    "touched_symbols": ["src/backend/acp.rs#AcpBackend"],
+                    "verification_notes": ["cargo test -p ruvi-harnessd passed"],
+                    "updated_at_epoch_secs": 100
+                }
+            }
+        }))
+        .unwrap();
+    assert_eq!(recorded["result"]["capsule"]["turn_count"], 1);
+    assert_eq!(recorded["result"]["capsule"]["active_provider"], "claude");
+
+    let quota = sup
+        .handle_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "task/quota_exhausted",
+            "params": {
+                "taskId": "task-cap",
+                "event": {
+                    "provider_id": "claude",
+                    "reason": "429 rate limit",
+                    "retry_after_secs": 30,
+                    "http_status": 429,
+                    "recoverable": true
+                },
+                "nowEpochSecs": 200
+            }
+        }))
+        .unwrap();
+    assert_eq!(quota["result"]["decision"]["action"], "fallback");
+    assert_eq!(quota["result"]["decision"]["to_provider"], "opencode");
+    assert_eq!(
+        quota["result"]["capsule"]["paused_reason"],
+        "429 rate limit"
+    );
+
+    let resumed_same = sup
+        .handle_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "task/resume",
+            "params": { "taskId": "task-cap", "providerId": "claude" }
+        }))
+        .unwrap();
+    assert_eq!(resumed_same["result"]["providerSessionId"], "sess-99");
+    assert!(resumed_same["result"]["capsule"]["paused_reason"].is_null());
+
+    let missing = sup
+        .handle_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "task/resume",
+            "params": { "taskId": "does-not-exist", "providerId": "claude" }
+        }))
+        .unwrap();
+    assert_eq!(missing["error"]["code"], REGISTRY_ERROR);
+}

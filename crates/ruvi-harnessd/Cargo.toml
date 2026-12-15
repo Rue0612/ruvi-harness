@@ -9,6 +9,7 @@ description = "User-level zero-trust supervisor daemon for ruvi-harness (0700 Un
 publish = false
 
 [dependencies]
+agent-client-protocol-schema.workspace = true
 collective.workspace = true
 ruvi-harness-sandbox.workspace = true
 serde.workspace = true
@@ -22,6 +23,10 @@ rustix.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[[test]]
+name = "backend_protocols"
+harness = false
 
 [lints]
 workspace = true
