@@ -13,6 +13,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 const BRIDGE_IO_TIMEOUT: Duration = Duration::from_secs(30);
+/// Loopback address with a port chosen by the kernel.
+pub(crate) const LOOPBACK_ANY_PORT: &str = "127.0.0.1:0";
 
 /// Loopback forwarder run inside Zone A to bridge `127.0.0.1:<port>` (`HTTP_PROXY`)
 /// onto the mounted per-agent `proxy.sock` without needing host networking.
@@ -26,8 +28,18 @@ pub struct LoopbackNetBridge {
 impl LoopbackNetBridge {
     /// Binds `127.0.0.1:0` and relays every connection to `proxy_socket`.
     pub fn start(proxy_socket: impl Into<PathBuf>) -> io::Result<Self> {
+        Self::from_listener(TcpListener::bind(LOOPBACK_ANY_PORT)?, proxy_socket)
+    }
+
+    /// Relays every connection accepted on an already bound `listener` to
+    /// `proxy_socket`. The Zone A trampoline binds before it applies Landlock
+    /// (which then forbids binding) and starts the relay afterwards, so the
+    /// relay threads run confined.
+    pub fn from_listener(
+        listener: TcpListener,
+        proxy_socket: impl Into<PathBuf>,
+    ) -> io::Result<Self> {
         let proxy_socket = proxy_socket.into();
-        let listener = TcpListener::bind("127.0.0.1:0")?;
         let local_addr = listener.local_addr()?;
         let shutdown = Arc::new(AtomicBool::new(false));
         let thread_shutdown = Arc::clone(&shutdown);

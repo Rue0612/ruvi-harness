@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::bwrap_args::{LaunchInputs, build_bwrap_args};
+use crate::egress_proxy::DEFAULT_PROXY_SOCKET_NAME;
 use crate::path_guard::PathEscapeError;
 use crate::policy::{
     ResourceLimits, SandboxPolicy, append_search_and_toolchain_paths, dedup_policy,
@@ -110,6 +111,7 @@ impl ZoneASpec<'_> {
             self.tmp_dir,
         );
         policy.write.push(self.proxy_socket_dir.to_path_buf());
+        policy.proxy_socket = Some(self.proxy_socket_dir.join(DEFAULT_PROXY_SOCKET_NAME));
         append_search_and_toolchain_paths(&mut policy, self.worktree, self.path_var, self.home);
         dedup_policy(&mut policy);
         policy
@@ -184,6 +186,11 @@ impl StubGuard {
 
     pub(crate) fn push_absent_file(&mut self, path: PathBuf) {
         self.absent_files.push(path);
+    }
+
+    /// Removes `dir` (the empty read-only overlay source) on drop.
+    pub(crate) fn own_empty_ro_dir(&mut self, dir: PathBuf) {
+        self.empty_ro_dir = Some(dir);
     }
 
     /// Paths of absent directories tracked for post-exit cleanup.
@@ -313,7 +320,7 @@ impl ZoneLauncher {
             empty_ro_dir: &empty_ro_dir,
         };
         let (bwrap_args, mut guard) = build_bwrap_args(&self.trampoline, &inputs, program, args)?;
-        guard.empty_ro_dir = Some(empty_ro_dir);
+        guard.own_empty_ro_dir(empty_ro_dir);
 
         let mut command = std::process::Command::new(bwrap_bin);
         command
@@ -339,7 +346,7 @@ impl ZoneLauncher {
 }
 
 #[cfg(target_os = "linux")]
-fn create_empty_guard_dir() -> io::Result<PathBuf> {
+pub(crate) fn create_empty_guard_dir() -> io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     use std::sync::atomic::Ordering;
     let seq = GUARD_SEQ.fetch_add(1, Ordering::Relaxed);

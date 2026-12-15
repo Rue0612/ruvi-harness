@@ -69,6 +69,7 @@ fn args_round_trip_including_resource_limits() {
         nofile: Some(128),
         address_space_bytes: Some(1024 * 1024),
     };
+    policy.proxy_socket = Some(PathBuf::from("/data/agents/a-1/proxy.sock"));
     let mut args = policy.to_args();
     args.extend(["cargo", "test", "--", "x"].map(OsString::from));
     let parsed = SandboxPolicy::parse_args(args).unwrap();
@@ -102,6 +103,10 @@ fn bad_args_are_refused() {
     assert_eq!(
         parse(&["--root", "/"]),
         Err(ArgsError::Unknown("--root".into()))
+    );
+    assert_eq!(
+        parse(&["--proxy-socket"]),
+        Err(ArgsError::MissingPath("--proxy-socket".into()))
     );
     assert_eq!(parse(&["--read", "/a"]), Err(ArgsError::NoProgram));
     assert_eq!(parse(&["--"]), Err(ArgsError::NoProgram));

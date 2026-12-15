@@ -5,8 +5,8 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 
 use landlock::{
-    ABI, Access, AccessFs, AccessNet, BitFlags, LandlockStatus, PathBeneath, PathFd, Ruleset,
-    RulesetAttr, RulesetCreated, RulesetCreatedAttr, Scope,
+    ABI, Access, AccessFs, AccessNet, BitFlags, LandlockStatus, NetPort, PathBeneath, PathFd,
+    Ruleset, RulesetAttr, RulesetCreated, RulesetCreatedAttr, Scope,
 };
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
@@ -23,7 +23,10 @@ pub const LANDLOCK_OFF: &str = "Landlock is not available, so the agent would no
 /// Applies `policy` to this process for good. Answers the Landlock ABI the
 /// kernel enforced. Fails when the kernel enforces nothing: an agent never
 /// runs unconfined by surprise.
-pub fn apply(policy: &SandboxPolicy) -> Result<u32, String> {
+///
+/// Without the network, `connect_port` is the one TCP port the process may
+/// still connect to: the loopback relay of its egress proxy (Zone A).
+pub fn apply(policy: &SandboxPolicy, connect_port: Option<u16>) -> Result<u32, String> {
     apply_rlimits(&policy.limits)?;
     let all = AccessFs::from_all(TARGET_ABI);
     let execute: BitFlags<AccessFs> = AccessFs::Execute.into();
@@ -42,6 +45,11 @@ pub fn apply(policy: &SandboxPolicy) -> Result<u32, String> {
             .map_err(|e| e.to_string())?;
     }
     let mut created = ruleset.create().map_err(|e| e.to_string())?;
+    if let (false, Some(port)) = (policy.network, connect_port) {
+        created = created
+            .add_rule(NetPort::new(port, AccessNet::ConnectTcp))
+            .map_err(|e| format!("proxy port {port}: {e}"))?;
+    }
     for (paths, access) in [
         (&policy.read, read),
         (&policy.write, write),

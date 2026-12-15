@@ -195,6 +195,7 @@ fn confined_landlock_plugin_can_talk_to_daemon_sock_without_network_grant() {
         write: vec![data.clone()],
         execute: LOADER_DIRS.iter().map(Into::into).collect(),
         network: false,
+        proxy_socket: None,
         limits: ruvi_harness::sandbox::ResourceLimits::default(),
     };
     policy.read.push(exe_dir.clone());
