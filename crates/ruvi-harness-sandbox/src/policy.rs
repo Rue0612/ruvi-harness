@@ -7,9 +7,9 @@ use std::process::Command;
 
 use super::{
     DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, EXECUTE_FLAG, HOME_TOOLCHAIN_DIRS, LOADER_DIRS,
-    NETWORK_FLAG, NO_GLOBAL_CONFIG, PROC_SELF, PROGRAM_SEPARATOR, READ_FLAG, RESOLV_CONF,
-    RLIMIT_AS_FLAG, RLIMIT_CPU_FLAG, RLIMIT_FSIZE_FLAG, RLIMIT_NOFILE_FLAG, SANDBOX_EXEC_ARG,
-    SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, WRITE_FLAG,
+    NETWORK_FLAG, NO_GLOBAL_CONFIG, PROC_SELF, PROGRAM_SEPARATOR, PROXY_SOCKET_FLAG, READ_FLAG,
+    RESOLV_CONF, RLIMIT_AS_FLAG, RLIMIT_CPU_FLAG, RLIMIT_FSIZE_FLAG, RLIMIT_NOFILE_FLAG,
+    SANDBOX_EXEC_ARG, SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, WRITE_FLAG,
 };
 
 /// Default CPU time limit (in seconds) for Zone C console commands.
@@ -56,6 +56,9 @@ pub struct SandboxPolicy {
     pub execute: Vec<PathBuf>,
     /// TCP connections and listening are allowed.
     pub network: bool,
+    /// Egress proxy socket relayed on a loopback port inside the sandbox (Zone
+    /// A). The program may then connect to that one port and no other.
+    pub proxy_socket: Option<PathBuf>,
     /// Optional `rlimit` resource caps enforced before `exec`.
     pub limits: ResourceLimits,
 }
@@ -218,6 +221,10 @@ impl SandboxPolicy {
         if self.network {
             args.push(OsString::from(NETWORK_FLAG));
         }
+        if let Some(socket) = &self.proxy_socket {
+            args.push(OsString::from(PROXY_SOCKET_FLAG));
+            args.push(socket.as_os_str().to_owned());
+        }
         for (flag, value) in [
             (RLIMIT_CPU_FLAG, self.limits.cpu_secs),
             (RLIMIT_FSIZE_FLAG, self.limits.fsize_bytes),
@@ -251,6 +258,9 @@ impl SandboxPolicy {
                     });
                 }
                 Some(NETWORK_FLAG) => policy.network = true,
+                Some(PROXY_SOCKET_FLAG) => {
+                    policy.proxy_socket = Some(next_path(&mut args, PROXY_SOCKET_FLAG)?);
+                }
                 Some(READ_FLAG) => policy.read.push(next_path(&mut args, READ_FLAG)?),
                 Some(WRITE_FLAG) => policy.write.push(next_path(&mut args, WRITE_FLAG)?),
                 Some(EXECUTE_FLAG) => policy.execute.push(next_path(&mut args, EXECUTE_FLAG)?),

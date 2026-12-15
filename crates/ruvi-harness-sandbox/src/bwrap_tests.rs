@@ -40,6 +40,13 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
     assert!(!a_args.iter().any(|a| a == "--share-net"));
     assert!(a_args.iter().any(|a| a == "--unshare-all"));
     assert!(a_args.iter().any(|a| a == "--clearenv"));
+    let relayed = proxy_dir.join(crate::DEFAULT_PROXY_SOCKET_NAME);
+    assert!(
+        a_args
+            .windows(2)
+            .any(|w| w[0] == crate::PROXY_SOCKET_FLAG && w[1] == relayed.as_os_str()),
+        "Zone A relays its proxy socket: {a_args:?}"
+    );
     assert_eq!(a_guard.absent_dirs().len(), PROTECTED_WORKTREE_DIRS.len());
     assert_eq!(a_guard.absent_files().len(), PROTECTED_WORKTREE_FILES.len());
 

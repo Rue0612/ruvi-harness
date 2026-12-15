@@ -36,14 +36,17 @@ mod egress_proxy_parse;
 mod egress_tls;
 pub mod exec;
 #[cfg(target_os = "linux")]
+mod exec_relay;
+#[cfg(target_os = "linux")]
 mod landlock;
 pub mod path_guard;
 mod policy;
+mod zone_a;
 pub mod zones;
 
 pub use self::bwrap::{
     BUBBLEWRAP_PROGRAM, DEFAULT_CONSOLE_TIMEOUT, PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES,
-    RunOutcome, SandboxError, ZoneASpec, ZoneCSpec, ZoneLauncher,
+    RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneLauncher,
 };
 pub use self::canary::{
     CANARY_PREFIX, CanaryRegistry, ScanVerdict, SecretScanner, build_canary_env,
@@ -86,8 +89,15 @@ pub const RLIMIT_FSIZE_FLAG: &str = "--rlimit-fsize";
 pub const RLIMIT_NOFILE_FLAG: &str = "--rlimit-nofile";
 /// Trampoline option: `RLIMIT_AS` address space cap in bytes.
 pub const RLIMIT_AS_FLAG: &str = "--rlimit-as";
+/// Trampoline option: the agent's egress proxy socket. The trampoline relays a
+/// loopback TCP port to it and points the proxy variables
+/// ([`PROXY_ENV_VARS`]) of the program at that port (Zone A).
+pub const PROXY_SOCKET_FLAG: &str = "--proxy-socket";
 /// Separates the trampoline options from the program and its arguments.
 pub const PROGRAM_SEPARATOR: &str = "--";
+/// Environment variables the trampoline sets to the loopback proxy address
+/// when it relays a proxy socket (both spellings: tools read one or the other).
+pub const PROXY_ENV_VARS: &[&str] = &["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"];
 /// Prefix of the line the trampoline writes on stderr before it runs the
 /// program, so the supervisor log shows what the kernel enforced.
 pub const REPORT_PREFIX: &str = "ruvi-harness sandbox:";

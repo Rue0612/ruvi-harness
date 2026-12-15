@@ -22,11 +22,13 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use ruvi_harness_sandbox::{
-        CanaryRegistry, DEFAULT_CONSOLE_TIMEOUT, ResourceLimits, SANDBOX_EXEC_ARG, ScanVerdict,
-        SecretScanner, ZoneCSpec, ZoneLauncher, write_canary_env_file,
+        CanaryRegistry, DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
+        EgressProxyServer, ResourceLimits, SANDBOX_EXEC_ARG, ScanVerdict, SecretScanner, ZoneASpec,
+        ZoneCSpec, ZoneLauncher, write_canary_env_file,
     };
 
     const PROBE_NET_ARG: &str = "probe-net";
+    const PROBE_PROXY_ARG: &str = "probe-proxy";
 
     pub fn main() {
         let mut args = std::env::args_os().skip(1);
@@ -38,6 +40,10 @@ mod linux {
             Some(arg) if arg == PROBE_NET_ARG => {
                 let code = run_net_probe(args);
                 std::process::exit(code);
+            }
+            Some(arg) if arg == PROBE_PROXY_ARG => {
+                zone_a::run_proxy_probe();
+                std::process::exit(0);
             }
             _ => run_tests(),
         }
@@ -95,6 +101,9 @@ mod linux {
 
         zone_c_timeout_kills_hung_process_tree(&launcher);
         println!("test zone_c_timeout_kills_hung_process_tree ... ok");
+
+        zone_a::reaches_only_its_proxy_relay(&launcher);
+        println!("test zone_a_reaches_only_its_proxy_relay ... ok");
     }
 
     fn preflight_ok(launcher: &ZoneLauncher, in_ci: bool) -> bool {
@@ -288,6 +297,121 @@ mod linux {
                 timeout,
                 extra_env: &[("LC_ALL", "C")],
             }
+        }
+    }
+
+    /// Zone A: the agent reaches the host only through its proxy relay.
+    mod zone_a {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Output, Stdio};
+        use std::sync::Arc;
+
+        use super::{
+            CanaryRegistry, DEFAULT_PROXY_SOCKET_NAME, Duration, EgressPolicy, EgressProxyServer,
+            Fixture, Instant, OsString, PROBE_PROXY_ARG, ResourceLimits, TcpListener, TcpStream,
+            ZoneASpec, ZoneLauncher,
+        };
+
+        /// Longest the Zone A probe may take: a hang fails the test instead of
+        /// stalling CI.
+        const PROBE_DEADLINE: Duration = Duration::from_secs(20);
+        /// Poll interval while waiting for the probe.
+        const PROBE_POLL: Duration = Duration::from_millis(20);
+
+        fn output_within(command: &mut std::process::Command, deadline: Duration) -> Output {
+            let mut child = command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let started = Instant::now();
+            while child.try_wait().unwrap().is_none() {
+                if started.elapsed() > deadline {
+                    let _ = child.kill();
+                    let output = child.wait_with_output().unwrap();
+                    panic!(
+                        "Zone A probe hung: stdout={} stderr={}",
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                }
+                std::thread::sleep(PROBE_POLL);
+            }
+            child.wait_with_output().unwrap()
+        }
+
+        /// Inside the sandbox: talks to the relay named by `HTTP_PROXY`, then
+        /// tries another loopback port and a listening socket.
+        pub fn run_proxy_probe() {
+            let proxy = std::env::var("HTTP_PROXY").expect("HTTP_PROXY set by the trampoline");
+            let addr = proxy.strip_prefix("http://").expect("http proxy url");
+            let mut stream = TcpStream::connect(addr).expect("relay reachable");
+            stream.set_read_timeout(Some(PROBE_DEADLINE)).unwrap();
+            stream
+                .write_all(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+                .unwrap();
+            let mut status = String::new();
+            BufReader::new(&stream).read_line(&mut status).unwrap();
+            println!("PROXY_STATUS {}", status.trim_end());
+
+            let port: u16 = addr.rsplit(':').next().unwrap().parse().unwrap();
+            let other = port.checked_add(1).unwrap_or(port - 1);
+            let other_kind = TcpStream::connect(("127.0.0.1", other)).map(drop);
+            println!("OTHER_PORT {other_kind:?}");
+            let listen = TcpListener::bind("127.0.0.1:0").map(drop);
+            println!("LISTEN {listen:?}");
+        }
+
+        pub fn reaches_only_its_proxy_relay(launcher: &ZoneLauncher) {
+            let f = Fixture::new();
+            let proxy_dir = f.tmp_root.join("proxy");
+            let _proxy = EgressProxyServer::start(
+                proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),
+                EgressPolicy::new([]),
+                Arc::new(CanaryRegistry::new()),
+                None,
+            )
+            .unwrap();
+            let exe_dir = launcher.trampoline.parent().unwrap().to_path_buf();
+            let mut paths = vec![exe_dir];
+            paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+            let path_var = std::env::join_paths(paths).unwrap();
+            let spec = ZoneASpec {
+                worktree: &f.worktree,
+                git_common_dir: &f.git_dir,
+                tmp_dir: &f.agent_tmp,
+                proxy_socket_dir: &proxy_dir,
+                path_var: Some(&path_var),
+                home: None,
+                limits: ResourceLimits::console_defaults(),
+                extra_env: &[("LC_ALL", "C")],
+            };
+            let (mut command, guard) = launcher
+                .zone_a_command(
+                    &spec,
+                    launcher.trampoline.as_os_str(),
+                    &[OsString::from(PROBE_PROXY_ARG)],
+                )
+                .unwrap();
+            let output = output_within(&mut command, PROBE_DEADLINE);
+            drop(guard);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "stdout={stdout} stderr={stderr}");
+            assert!(stderr.contains("proxy relay 127.0.0.1:"), "{stderr}");
+            assert!(
+                stdout.contains("PROXY_STATUS HTTP/1.1 403"),
+                "the relay reaches the proxy, which denies unlisted hosts: {stdout}"
+            );
+            assert!(
+                stdout.contains("OTHER_PORT Err(Os { code: 13, kind: PermissionDenied"),
+                "Landlock denies every other port: {stdout}"
+            );
+            assert!(
+                stdout.contains("LISTEN Err(Os { code: 13, kind: PermissionDenied"),
+                "Landlock denies listening: {stdout}"
+            );
         }
     }
 }
