@@ -28,6 +28,8 @@ pub mod canary;
 pub mod console;
 #[cfg(unix)]
 mod egress_bridge;
+#[cfg(unix)]
+mod egress_forward;
 pub mod egress_proxy;
 mod egress_proxy_parse;
 pub mod exec;
