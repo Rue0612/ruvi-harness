@@ -116,6 +116,7 @@ fn serve(
     config_path: &std::path::Path,
 ) -> ExitCode {
     use ruvi_harnessd::config::HarnessConfig;
+    use ruvi_harnessd::connection::serve_connection;
     use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
     use ruvi_harnessd::supervisor::Supervisor;
     use ruvi_harnessd::trusted_config::load_trusted_config;
@@ -147,34 +148,7 @@ fn serve(
             }
         };
         let client_sup = supervisor.clone();
-        std::thread::spawn(move || handle_client(&client_sup, stream));
-    }
-}
-
-#[cfg(unix)]
-fn handle_client(
-    supervisor: &ruvi_harnessd::supervisor::Supervisor,
-    stream: std::os::unix::net::UnixStream,
-) {
-    use std::io::{BufRead, BufReader, Write};
-
-    let Ok(mut writer) = stream.try_clone() else {
-        return;
-    };
-    let reader = BufReader::new(stream);
-    for line in reader.lines().map_while(Result::ok) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(msg) = serde_json::from_str(trimmed) else {
-            continue;
-        };
-        if let Some(response) = supervisor.handle_request(&msg)
-            && (writeln!(writer, "{response}").is_err() || writer.flush().is_err())
-        {
-            break;
-        }
+        std::thread::spawn(move || serve_connection(&client_sup, stream));
     }
 }
 

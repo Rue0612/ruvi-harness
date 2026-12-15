@@ -13,12 +13,13 @@ use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
-use crate::commands::{self, COMMAND_NAME, Outcome};
+use crate::commands::{self, COMMAND_NAME, ConfirmAsk, Outcome};
+use crate::confirm;
 use crate::framing::{read_message, write_message};
 use crate::host::{Host, HostError};
 use crate::protocol::{
-    CommandRunParams, INVALID_PARAMS, InitializeParams, Level, METHOD_NOT_FOUND, NotifyParams,
-    PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams, methods,
+    CommandRunParams, ConfirmResult, INVALID_PARAMS, InitializeParams, Level, METHOD_NOT_FOUND,
+    NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams, methods,
 };
 
 /// The grant `ui/notify` and `tab/open` need; without it, messages go to
@@ -196,9 +197,13 @@ impl Plugin {
         }
         let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
         let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
+        let (asker, runtime) = (self.host.clone(), tokio::runtime::Handle::current());
         tokio::spawn(async move {
             let outcome = tokio::task::spawn_blocking(move || {
-                commands::run_via_daemon(&sub, &root, &socket_path)
+                let mut ask = |params: &Value| ask_user(&runtime, &asker, params);
+                // Without the ui grant there is no dialog, so tools are denied.
+                let confirm: Option<&mut ConfirmAsk<'_>> = ui.then_some(&mut ask);
+                commands::run_via_daemon(&sub, &root, &socket_path, confirm)
             })
             .await
             .unwrap_or_else(|err| Outcome {
@@ -221,6 +226,28 @@ impl Plugin {
     fn tell_user(&self, level: Level, message: &str) {
         let (host, ui, message) = (self.host.clone(), self.has_ui(), message.to_owned());
         tokio::spawn(async move { show(&host, ui, level, message).await });
+    }
+}
+
+/// Asks you in Ruvi's choice dialog whether an agent may run a tool. Runs on
+/// a blocking thread; no answer before the daemon stops waiting is a no.
+fn ask_user(runtime: &tokio::runtime::Handle, host: &Host, ask: &Value) -> bool {
+    let (dialog, wait) = (confirm::dialog(ask), confirm::wait(ask));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let host = host.clone();
+    runtime.spawn(async move {
+        let answer = host
+            .request::<_, ConfirmResult>(methods::UI_CONFIRM, &dialog)
+            .await;
+        let _ = tx.send(answer);
+    });
+    match rx.recv_timeout(wait) {
+        Ok(Ok(result)) => confirm::allowed(&result),
+        Ok(Err(err)) => {
+            eprintln!("ruvi-harness: cannot ask about a tool: {}", err.message);
+            false
+        }
+        Err(_) => false,
     }
 }
 

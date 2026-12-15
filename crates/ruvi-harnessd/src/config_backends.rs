@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use ruvi_harness_sandbox::EgressHost;
 use serde::{Deserialize, Serialize};
 
+use crate::backend::permission::DEFAULT_PERMISSION_TIMEOUT;
 use crate::backend::{BackendKind, DEFAULT_TURN_TIMEOUT};
 use crate::trusted_config::HOME_ENV;
 
@@ -55,6 +56,10 @@ pub struct BackendConfig {
     /// Wall-clock limit of one prompt turn, in seconds.
     #[serde(default = "default_turn_timeout_secs")]
     pub turn_timeout_secs: u64,
+    /// How long to wait for your answer when the agent asks to run a tool,
+    /// in seconds; no answer in time denies the tool (harness ADR `0004`).
+    #[serde(default = "default_permission_timeout_secs")]
+    pub permission_timeout_secs: u64,
 }
 
 /// A host file placed in the agent's private home.
@@ -86,6 +91,10 @@ pub struct InjectHeader {
 
 const fn default_turn_timeout_secs() -> u64 {
     DEFAULT_TURN_TIMEOUT.as_secs()
+}
+
+const fn default_permission_timeout_secs() -> u64 {
+    DEFAULT_PERMISSION_TIMEOUT.as_secs()
 }
 
 /// Why a backend table cannot be used.
@@ -128,9 +137,9 @@ pub enum BackendConfigError {
         /// Offending key.
         key: String,
     },
-    /// `turn_timeout_secs` is zero.
-    #[error("backend `{0}`: `turn_timeout_secs` must be at least 1")]
-    ZeroTimeout(String),
+    /// A timeout (named second) is zero.
+    #[error("backend `{0}`: `{1}` must be at least 1")]
+    ZeroTimeout(String, &'static str),
 }
 
 impl BackendConfig {
@@ -140,7 +149,16 @@ impl BackendConfig {
             return Err(BackendConfigError::EmptyCommand(id.to_owned()));
         }
         if self.turn_timeout_secs == 0 {
-            return Err(BackendConfigError::ZeroTimeout(id.to_owned()));
+            return Err(BackendConfigError::ZeroTimeout(
+                id.to_owned(),
+                "turn_timeout_secs",
+            ));
+        }
+        if self.permission_timeout_secs == 0 {
+            return Err(BackendConfigError::ZeroTimeout(
+                id.to_owned(),
+                "permission_timeout_secs",
+            ));
         }
         self.parsed_hosts(id)?;
         if let Some(inject) = self

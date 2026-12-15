@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::worktrees::{AgentWorktree, BRANCH_PREFIX, WorktreeError, WorktreeStore};
 
-use crate::protocol::Level;
+use crate::protocol::{Level, METHOD_NOT_FOUND};
 
 /// Name of the command this plugin adds.
 pub const COMMAND_NAME: &str = "Agent";
@@ -24,6 +24,15 @@ const SUBCOMMANDS: &str =
     "new, list, open, checkpoint, remove, discard, start, prompt, cancel, stop, running";
 
 /// What in-process runs answer for agent commands.
+/// Asks you whether an agent may run a tool: gets the daemon's
+/// `agent/confirm` params, returns `true` to allow it once (harness ADR
+/// `0004`).
+pub type ConfirmAsk<'a> = dyn FnMut(&serde_json::Value) -> bool + 'a;
+
+/// The daemon's ask when an agent wants to run a tool.
+#[cfg(unix)]
+const AGENT_CONFIRM: &str = ruvi_harnessd::peer::AGENT_CONFIRM;
+
 const AGENTS_NEED_DAEMON: &str = "agents run only through ruvi-harnessd";
 
 /// One `:Agent` subcommand.
@@ -162,14 +171,24 @@ fn list_text(list: &[AgentWorktree]) -> String {
 /// trusted `~/.config/ruvi/config.toml` settings.
 #[cfg(unix)]
 #[must_use]
-pub fn run_via_daemon(sub: &Subcommand, project_root: &Path, socket_path: &Path) -> Outcome {
+pub fn run_via_daemon(
+    sub: &Subcommand,
+    project_root: &Path,
+    socket_path: &Path,
+    confirm: Option<&mut ConfirmAsk<'_>>,
+) -> Outcome {
     let client = ruvi_harnessd::client::DaemonClient::new(socket_path);
-    run_via_client(&client, sub, project_root).unwrap_or_else(Outcome::warn)
+    run_via_client(&client, sub, project_root, confirm).unwrap_or_else(Outcome::warn)
 }
 
 #[cfg(not(unix))]
 #[must_use]
-pub fn run_via_daemon(_sub: &Subcommand, _project_root: &Path, _socket_path: &Path) -> Outcome {
+pub fn run_via_daemon(
+    _sub: &Subcommand,
+    _project_root: &Path,
+    _socket_path: &Path,
+    _confirm: Option<&mut ConfirmAsk<'_>>,
+) -> Outcome {
     Outcome::warn("ruvi-harnessd local Unix socket requires Unix (use WSL on Windows)".to_owned())
 }
 
@@ -183,6 +202,7 @@ fn run_via_client(
     client: &ruvi_harnessd::client::DaemonClient,
     sub: &Subcommand,
     project_root: &Path,
+    confirm: Option<&mut ConfirmAsk<'_>>,
 ) -> Result<Outcome, String> {
     use serde_json::{Value, json};
 
@@ -254,13 +274,9 @@ fn run_via_client(
             let branch = res["agent"]["branch"].as_str().unwrap_or_default();
             Outcome::info(format!("{id}: {backend} started on branch {branch}"))
         }
-        Subcommand::Prompt(id, text) => prompt_outcome(
-            id,
-            &call(
-                "agent/prompt",
-                &json!({ "repoPath": project_root, "id": id, "prompt": text }),
-            )?,
-        ),
+        Subcommand::Prompt(id, text) => {
+            prompt_outcome(id, &send_prompt(client, project_root, id, text, confirm)?)
+        }
         Subcommand::Cancel(id) => {
             call(
                 "agent/cancel",
@@ -277,6 +293,37 @@ fn run_via_client(
             Outcome::info(running_text(&res))
         }
     })
+}
+
+/// Sends `agent/prompt`, answering the daemon's `agent/confirm` asks with
+/// `confirm` when there is one; without it the daemon denies every tool.
+#[cfg(unix)]
+fn send_prompt(
+    client: &ruvi_harnessd::client::DaemonClient,
+    project_root: &Path,
+    id: &str,
+    text: &str,
+    confirm: Option<&mut ConfirmAsk<'_>>,
+) -> Result<serde_json::Value, String> {
+    use serde_json::json;
+
+    let params = json!({
+        "repoPath": project_root,
+        "id": id,
+        "prompt": text,
+        "confirm": confirm.is_some(),
+    });
+    match confirm {
+        Some(ask_user) => client.call_answering("agent/prompt", &params, &mut |method, ask| {
+            if method == AGENT_CONFIRM {
+                Ok(json!({ "allow": ask_user(ask) }))
+            } else {
+                Err((METHOD_NOT_FOUND, format!("unknown ask `{method}`")))
+            }
+        }),
+        None => client.call("agent/prompt", &params),
+    }
+    .map_err(|err| err.to_string())
 }
 
 /// What an `agent/prompt` answer shows: the agent's reply, or why it ended.

@@ -2,7 +2,8 @@
 //! [`agent_client_protocol_schema::v1`] types and [`StdioJsonRpc`].
 //!
 //! All incoming agent strings, tool updates, and permission requests are treated
-//! as untrusted (`session/request_permission` fails closed with `Cancelled` on
+//! as untrusted (`session/request_permission` goes to the caller's permission
+//! ask and otherwise fails closed with `Cancelled` on
 //! headless/unapproved tool requests; real OS confinement lives in Zone A/C).
 
 use std::collections::BTreeMap;
@@ -16,12 +17,14 @@ use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v1::{
     AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES, CancelNotification, ClientCapabilities, ContentBlock,
     Implementation, InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse,
-    PromptRequest as AcpPromptRequest, PromptResponse, RequestPermissionOutcome,
-    RequestPermissionResponse, SessionId, SessionNotification, SessionUpdate,
+    PermissionOptionKind, PromptRequest as AcpPromptRequest, PromptResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate,
 };
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::Value;
 
+use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest, deny_all};
 use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
 use super::{
     AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
@@ -168,6 +171,14 @@ impl AgentBackend for AcpBackend {
     }
 
     fn send_prompt(&mut self, req: &PromptRequest) -> Result<TurnReport, BackendError> {
+        self.send_prompt_asking(req, &mut deny_all)
+    }
+
+    fn send_prompt_asking(
+        &mut self,
+        req: &PromptRequest,
+        ask: &mut PermissionAsk<'_>,
+    ) -> Result<TurnReport, BackendError> {
         let mut full_prompt = String::new();
         // Informational context only; Plan-mode read-only enforcement lives in
         // schema omission (`filter_tools_for_mode`), fail-closed
@@ -192,7 +203,7 @@ impl AgentBackend for AcpBackend {
             AGENT_METHOD_NAMES.session_prompt,
             &params,
             turn_timeout,
-            |writer, msg| handle_prompt_incoming(writer, msg, &mut events),
+            |writer, msg| handle_prompt_incoming(writer, msg, &mut events, ask),
         );
 
         match outcome {
@@ -262,6 +273,7 @@ fn handle_prompt_incoming(
     writer: &mut RpcWriter,
     msg: &Value,
     events: &mut Vec<AgentEvent>,
+    ask: &mut PermissionAsk<'_>,
 ) -> Result<(), BackendError> {
     let Some(method) = msg.get("method").and_then(Value::as_str) else {
         return Ok(());
@@ -270,8 +282,7 @@ fn handle_prompt_incoming(
 
     if let Some(id) = msg.get("id") {
         if method == CLIENT_METHOD_NAMES.session_request_permission {
-            // Fail-closed: never auto-grant unapproved agent permission escalation.
-            let reply = RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled);
+            let reply = RequestPermissionResponse::new(permission_outcome(params, ask));
             writer.send_response(id, &serde_json::to_value(reply)?)?;
         } else {
             writer.send_error(id, RPC_METHOD_NOT_FOUND, &format!("unsupported `{method}`"))?;
@@ -327,4 +338,38 @@ fn is_quota_rpc_error(code: i64, message: &str) -> bool {
 
 fn message_mentions_429(code: i64, msg: &str) -> bool {
     code == i64::from(HTTP_TOO_MANY_REQUESTS) || code == RPC_RATE_LIMITED || msg.contains("429")
+}
+
+/// Asks `ask` about an ACP permission request. Allowing picks the agent's
+/// "allow once" option and never "allow always"; refusing picks "reject once".
+/// Without such an option, or when the request does not parse, the answer is
+/// `Cancelled`, which refuses.
+fn permission_outcome(params: Value, ask: &mut PermissionAsk<'_>) -> RequestPermissionOutcome {
+    let Ok(req) = serde_json::from_value::<RequestPermissionRequest>(params) else {
+        return RequestPermissionOutcome::Cancelled;
+    };
+    let fields = &req.tool_call.fields;
+    let tool = fields
+        .kind
+        .as_ref()
+        .and_then(|kind| serde_json::to_value(kind).ok())
+        .and_then(|kind| kind.as_str().map(str::to_owned))
+        .unwrap_or_else(|| req.tool_call.tool_call_id.0.to_string());
+    let request = PermissionRequest {
+        tool,
+        summary: fields.title.clone().unwrap_or_default(),
+        input: fields.raw_input.clone().unwrap_or(Value::Null),
+    };
+    let wanted = match ask(&request) {
+        PermissionDecision::Allow => PermissionOptionKind::AllowOnce,
+        PermissionDecision::Deny => PermissionOptionKind::RejectOnce,
+    };
+    req.options
+        .iter()
+        .find(|option| option.kind == wanted)
+        .map_or(RequestPermissionOutcome::Cancelled, |option| {
+            RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
+                option.option_id.clone(),
+            ))
+        })
 }

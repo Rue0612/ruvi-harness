@@ -25,6 +25,7 @@ pub mod methods {
     pub const LOG: &str = "log";
     pub const UI_NOTIFY: &str = "ui/notify";
     pub const TAB_OPEN: &str = "tab/open";
+    pub const UI_CONFIRM: &str = "ui/confirm";
 }
 
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
@@ -81,4 +82,28 @@ pub enum Level {
 pub struct TabOpenParams {
     pub root: PathBuf,
     pub title: String,
+}
+
+/// One answer in a `ui/confirm` dialog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ConfirmChoice {
+    pub id: String,
+    pub label: String,
+}
+
+/// `ui/confirm` parameters: a question in Ruvi's standard choice dialog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmParams {
+    pub title: String,
+    pub message: String,
+    pub choices: Vec<ConfirmChoice>,
+    pub cancel_id: Option<String>,
+}
+
+/// `ui/confirm` result.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct ConfirmResult {
+    #[serde(default)]
+    pub choice: Option<String>,
 }

@@ -1,6 +1,6 @@
 //! `agent/*` end to end: the daemon starts a fake driver (this test binary) in
-//! a real Zone A (`bwrap` + Landlock), prompts it, cancels a turn and stops
-//! it. `harness = false`, because the driver speaks JSON-RPC on stdout.
+//! a real Zone A (`bwrap` + Landlock), prompts it, forwards its tool asks to
+//! the client, cancels a turn and stops it. `harness = false`, because the driver speaks JSON-RPC on stdout.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use ruvi_harnessd::config::HarnessConfig;
+use ruvi_harnessd::peer::{AGENT_CONFIRM, PeerAsk};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
@@ -16,6 +17,8 @@ const ROLE_ENV: &str = "RUVI_AGENT_TEST_ROLE";
 const DRIVER_ROLE: &str = "zone_driver";
 /// Prompt that makes the fake driver wait for `driver/cancel`.
 const WAIT_PROMPT: &str = "wait for cancel";
+/// Prompt that makes the fake driver ask to run a tool.
+const ASK_PROMPT: &str = "ask to run a tool";
 /// Home file target and contents checked inside the zone.
 const LOGIN_TARGET: &str = ".fake/login.json";
 const LOGIN_TEXT: &str = "{\"token\":\"user-owned\"}";
@@ -44,7 +47,8 @@ fn main() {
     unknown_backend_is_an_error(&fx);
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
-    println!("agent_zone_a: all 3 checks passed");
+    tool_asks_reach_the_client(&fx);
+    println!("agent_zone_a: all 4 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -229,12 +233,83 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     println!("test start_prompt_cancel_and_stop ... ok");
 }
 
+/// The client end of a connection: answers every ask with `allow`.
+struct FakeClient {
+    allow: bool,
+    asked: Vec<Value>,
+}
+
+impl PeerAsk for FakeClient {
+    fn ask(&mut self, method: &str, params: &Value, _timeout: Duration) -> Option<Value> {
+        assert_eq!(method, AGENT_CONFIRM);
+        self.asked.push(params.clone());
+        Some(json!({ "allow": self.allow }))
+    }
+}
+
+/// Prompts with [`ASK_PROMPT`]; returns the agent's reply and what was asked.
+fn ask_turn(sup: &Supervisor, fx: &Fixture, id: &str, extra: &Value) -> (String, Vec<Value>) {
+    let mut params = json!({ "repoPath": fx.repo, "id": id, "prompt": ASK_PROMPT });
+    params
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let mut client = FakeClient {
+        allow: true,
+        asked: Vec::new(),
+    };
+    let msg = json!({ "jsonrpc": "2.0", "id": 3, "method": "agent/prompt", "params": params });
+    let resp = sup.handle_request_with(&msg, Some(&mut client)).unwrap();
+    let text = resp["result"]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    (text, client.asked)
+}
+
+fn tool_asks_reach_the_client(fx: &Fixture) {
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let started = call(
+        &sup,
+        "agent/start",
+        &json!({ "repoPath": fx.repo, "backend": BACKEND }),
+    )
+    .unwrap();
+    let id = started["agent"]["id"].as_str().unwrap().to_owned();
+
+    let (text, asked) = ask_turn(&sup, fx, &id, &json!({ "confirm": true }));
+    assert_eq!(text, "decision=allow");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["id"], id.as_str());
+    assert_eq!(asked[0]["backend"], BACKEND);
+    assert_eq!(asked[0]["tool"], "Bash");
+    assert_eq!(asked[0]["summary"], "Run: ls");
+    assert_eq!(asked[0]["input"], "{\"command\":\"ls\"}");
+
+    let (text, asked) = ask_turn(&sup, fx, &id, &json!({}));
+    assert_eq!(text, "decision=deny", "no confirm flag, no ask");
+    assert_eq!(asked.len(), 0);
+
+    let (text, asked) = ask_turn(&sup, fx, &id, &json!({ "confirm": true, "mode": "plan" }));
+    assert_eq!(text, "decision=deny", "plan mode runs no tools");
+    assert_eq!(asked.len(), 0);
+
+    call(
+        &sup,
+        "agent/stop",
+        &json!({ "repoPath": fx.repo, "id": id }),
+    )
+    .unwrap();
+    println!("test tool_asks_reach_the_client ... ok");
+}
+
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
 fn run_fake_driver() {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     let mut waiting: Option<Value> = None;
-    for line in stdin.lock().lines().map_while(Result::ok) {
+    let mut lines = stdin.lock().lines().map_while(Result::ok);
+    while let Some(line) = lines.next() {
         let msg: Value = serde_json::from_str(&line).unwrap();
         let id = msg.get("id").cloned();
         let reply = |out: &mut std::io::Stdout, id: &Value, result: Value| {
@@ -248,6 +323,21 @@ fn run_fake_driver() {
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == WAIT_PROMPT => waiting = id,
+            "driver/prompt" if msg["params"]["prompt"] == ASK_PROMPT => {
+                let ask = json!({ "jsonrpc": "2.0", "id": "driver-1",
+                    "method": "driver/request_permission", "params": {
+                        "sessionId": "s-1", "tool": "Bash", "summary": "Run: ls",
+                        "input": { "command": "ls" }, "toolUseId": "t-1" } });
+                writeln!(out, "{ask}").unwrap();
+                out.flush().unwrap();
+                let answer: Value = serde_json::from_str(&lines.next().unwrap()).unwrap();
+                let decision = answer["result"]["decision"].as_str().unwrap_or("none");
+                emit(
+                    &mut out,
+                    &json!({ "type": "text_delta", "text": format!("decision={decision}") }),
+                );
+                reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
+            }
             "driver/prompt" => {
                 emit(
                     &mut out,

@@ -6,11 +6,14 @@
 //! ([`trusted_config`]), global cross-project quotas ([`quotas`]), the
 //! many-to-many `Task <-> Repository` registry ([`registry`]), the `0700` +
 //! `SO_PEERCRED` local Unix socket boundary ([`socket`]), the daemon client
-//! ([`client`]), and the supervisor dispatcher ([`supervisor`]), backed by
+//! ([`client`]), per-connection serving with asks back to the client
+//! ([`connection`], [`peer`]), and the supervisor dispatcher ([`supervisor`]), backed by
 //! [`collective`] and [`ruvi_harness_sandbox`]. Also hosts the unified agent
 //! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
 
+#[cfg(unix)]
+pub mod agent_confirm;
 #[cfg(unix)]
 pub mod agents;
 pub mod backend;
@@ -18,7 +21,10 @@ pub mod backend;
 pub mod client;
 pub mod config;
 pub mod config_backends;
+#[cfg(unix)]
+pub mod connection;
 pub mod git;
+pub mod peer;
 pub mod quotas;
 pub mod registry;
 #[cfg(unix)]

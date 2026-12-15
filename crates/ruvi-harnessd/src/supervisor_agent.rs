@@ -8,8 +8,11 @@ use ruvi_harness_sandbox::ExecutionMode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent_confirm::{ConfirmContext, decide};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
+use crate::backend::permission::PermissionRequest;
 use crate::backend::{AgentEvent, PromptRequest, TurnReport};
+use crate::peer::PeerAsk;
 use crate::supervisor::{
     AGENT_ERROR, INVALID_PARAMS, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
@@ -38,6 +41,10 @@ struct AgentPromptParams {
     prompt: String,
     #[serde(default, with = "optional_mode")]
     mode: Option<ExecutionMode>,
+    /// Ask the client with `agent/confirm` when a tool needs permission
+    /// (harness ADR `0004`); without it every such tool is denied.
+    #[serde(default)]
+    confirm: bool,
 }
 
 mod optional_mode {
@@ -112,20 +119,35 @@ impl Supervisor {
         }
     }
 
-    pub(crate) fn handle_agent_prompt(&self, params: Value) -> RpcResult {
+    pub(crate) fn handle_agent_prompt(
+        &self,
+        params: Value,
+        peer: Option<&mut dyn PeerAsk>,
+    ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
+        let mode = req.mode.unwrap_or(ExecutionMode::Build);
+        let ctx = ConfirmContext {
+            info: &slot.info,
+            mode,
+            timeout: slot.permission_timeout,
+        };
+        let mut peer = if req.confirm { peer } else { None };
+        let mut ask = |request: &PermissionRequest| decide(&ctx, peer.as_deref_mut(), request);
         let report = {
             let mut backend = slot
                 .backend
                 .lock()
                 .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
             backend
-                .send_prompt(&PromptRequest {
-                    session_id: slot.info.session_id.clone(),
-                    prompt: req.prompt,
-                    mode: req.mode.unwrap_or(ExecutionMode::Build),
-                })
+                .send_prompt_asking(
+                    &PromptRequest {
+                        session_id: slot.info.session_id.clone(),
+                        prompt: req.prompt,
+                        mode,
+                    },
+                    &mut ask,
+                )
                 .map_err(err_code(AGENT_ERROR))?
         };
         let quota_problem = self.record_turn_usage(&report).err().map(|(_, msg)| msg);
