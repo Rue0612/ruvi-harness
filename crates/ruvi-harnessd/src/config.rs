@@ -1,11 +1,15 @@
 //! Harness settings: defaults and deserialization for the plugin/daemon
-//! configuration table. Every key is optional; defaults are documented in the
-//! README.
+//! configuration table (`[plugin.config]` for `ruvi-harness` inside
+//! `~/.config/ruvi/config.toml`). Every key is optional.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::worktrees::Identity;
+use crate::quotas::{
+    DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
+    DEFAULT_MAX_SESSION_COST_MICROS, DEFAULT_MAX_SESSION_TOKENS, GlobalQuotas,
+};
+use crate::worktrees::{DEFAULT_MAX_FINISHED_WORKTREES, Identity, RetentionPolicy};
 
 /// Default author and committer name of checkpoint commits.
 pub const DEFAULT_CHECKPOINT_NAME: &str = "Ruvi harness";
@@ -14,8 +18,39 @@ pub const DEFAULT_CHECKPOINT_EMAIL: &str = "ruvi-harness@localhost";
 /// Default message of a checkpoint commit made without one.
 pub const DEFAULT_CHECKPOINT_MESSAGE: &str = "Checkpoint";
 
-/// The harness settings.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+/// Post-turn write application policy configured in trusted user config
+/// (`docs/decisions/0001-opt-in-write-policy.md`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WritePolicy {
+    /// Isolated worktree per agent; main checkout updated only after review
+    /// acceptance or explicit `git merge`.
+    #[default]
+    Review,
+    /// Isolated worktree per agent; daemon creates a backup checkpoint and
+    /// automatically applies conflict-free diffs without interactive review.
+    AutoApply,
+    /// Single-agent edits target the main checkout directly, automatically
+    /// promoting concurrent agents into isolated worktrees whenever 2 or more
+    /// agents share a repository.
+    Direct,
+}
+
+impl WritePolicy {
+    /// Reports whether an agent on a repository with
+    /// `active_agents_on_repo` concurrent agents must use an isolated Git
+    /// worktree.
+    #[must_use]
+    pub const fn requires_worktree(self, active_agents_on_repo: usize) -> bool {
+        match self {
+            Self::Review | Self::AutoApply => true,
+            Self::Direct => active_agents_on_repo > 1,
+        }
+    }
+}
+
+/// Trusted harness settings owned by `ruvi-harnessd`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HarnessConfig {
     /// Author and committer name of checkpoint commits.
@@ -24,6 +59,20 @@ pub struct HarnessConfig {
     pub checkpoint_email: String,
     /// Message of a checkpoint commit made without one.
     pub checkpoint_message: String,
+    /// Opt-in post-turn write policy (`review`, `auto_apply`, or `direct`).
+    pub write_policy: WritePolicy,
+    /// Global maximum concurrent agents across all projects and clients.
+    pub max_global_agents: usize,
+    /// Global maximum concurrent Zone C console commands across all projects.
+    pub max_global_commands: usize,
+    /// Aggregate disk budget across worktrees and caches, in bytes.
+    pub max_disk_bytes: u64,
+    /// Aggregate session token budget before tripping the circuit breaker.
+    pub max_session_tokens: u64,
+    /// Aggregate session cost budget in USD microdollars.
+    pub max_session_cost_micros: u64,
+    /// Maximum clean, merged, unlocked worktrees kept per repository.
+    pub max_finished_worktrees: usize,
 }
 
 impl Default for HarnessConfig {
@@ -32,14 +81,20 @@ impl Default for HarnessConfig {
             checkpoint_name: DEFAULT_CHECKPOINT_NAME.to_owned(),
             checkpoint_email: DEFAULT_CHECKPOINT_EMAIL.to_owned(),
             checkpoint_message: DEFAULT_CHECKPOINT_MESSAGE.to_owned(),
+            write_policy: WritePolicy::default(),
+            max_global_agents: DEFAULT_MAX_GLOBAL_AGENTS,
+            max_global_commands: DEFAULT_MAX_GLOBAL_COMMANDS,
+            max_disk_bytes: DEFAULT_MAX_DISK_BYTES,
+            max_session_tokens: DEFAULT_MAX_SESSION_TOKENS,
+            max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
+            max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
         }
     }
 }
 
 impl HarnessConfig {
-    /// Reads the settings. A bad table (an unknown key, a wrong type) gives
-    /// the defaults and the reason, so the harness still works and the user
-    /// learns what to fix.
+    /// Reads settings from a JSON value. A bad table (unknown key or wrong
+    /// type) returns defaults plus the error reason.
     #[must_use]
     pub fn from_value(value: &Value) -> (Self, Option<String>) {
         if value.is_null() {
@@ -51,12 +106,32 @@ impl HarnessConfig {
         }
     }
 
-    /// Who checkpoint commits are made by.
+    /// Identity used when making checkpoint commits.
     #[must_use]
     pub fn identity(&self) -> Identity {
         Identity {
             name: self.checkpoint_name.clone(),
             email: self.checkpoint_email.clone(),
+        }
+    }
+
+    /// Cross-project global quota limits derived from this config.
+    #[must_use]
+    pub const fn global_quotas(&self) -> GlobalQuotas {
+        GlobalQuotas {
+            max_global_agents: self.max_global_agents,
+            max_global_commands: self.max_global_commands,
+            max_disk_bytes: self.max_disk_bytes,
+            max_session_tokens: self.max_session_tokens,
+            max_session_cost_micros: self.max_session_cost_micros,
+        }
+    }
+
+    /// Finished-worktree retention policy derived from this config.
+    #[must_use]
+    pub const fn retention_policy(&self) -> RetentionPolicy {
+        RetentionPolicy {
+            max_finished_worktrees: self.max_finished_worktrees,
         }
     }
 }
@@ -79,10 +154,27 @@ mod tests {
 
     #[test]
     fn keys_override_the_defaults_one_by_one() {
-        let (config, problem) = HarnessConfig::from_value(&json!({ "checkpoint_name": "Rue" }));
+        let (config, problem) = HarnessConfig::from_value(&json!({
+            "checkpoint_name": "Rue",
+            "write_policy": "auto_apply",
+            "max_global_agents": 8,
+            "max_finished_worktrees": 3,
+        }));
         assert_eq!(problem, None);
         assert_eq!(config.checkpoint_name, "Rue");
         assert_eq!(config.checkpoint_email, DEFAULT_CHECKPOINT_EMAIL);
+        assert_eq!(config.write_policy, WritePolicy::AutoApply);
+        assert_eq!(config.global_quotas().max_global_agents, 8);
+        assert_eq!(config.retention_policy().max_finished_worktrees, 3);
+    }
+
+    #[test]
+    fn direct_write_policy_requires_worktree_only_for_multiple_concurrent_agents() {
+        assert!(WritePolicy::Review.requires_worktree(1));
+        assert!(WritePolicy::AutoApply.requires_worktree(1));
+        assert!(!WritePolicy::Direct.requires_worktree(0));
+        assert!(!WritePolicy::Direct.requires_worktree(1));
+        assert!(WritePolicy::Direct.requires_worktree(2));
     }
 
     #[test]
@@ -90,6 +182,7 @@ mod tests {
         for bad in [
             json!({ "checkpoint_nam": "x" }),
             json!({ "checkpoint_name": 1 }),
+            json!({ "write_policy": "unsafe_everything" }),
         ] {
             let (config, problem) = HarnessConfig::from_value(&bad);
             assert_eq!(config, HarnessConfig::default());

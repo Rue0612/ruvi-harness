@@ -27,8 +27,15 @@ pub mod methods {
     pub const TAB_OPEN: &str = "tab/open";
 }
 
-/// Grants this plugin needs, as named in a `[[plugin]]` `allow` list.
-pub const REQUIRED_GRANTS: &[&str] = &["ui", "exec", "git-write"];
+/// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
+/// as named in a `[[plugin]]` `allow` list.
+pub const REQUIRED_GRANTS: &[&str] = &[
+    "ui",
+    "review",
+    "editor-read",
+    "project-read",
+    "listen-local",
+];
 
 /// `initialize` parameters (Ruvi -> plugin).
 #[derive(Clone, Debug, Deserialize)]

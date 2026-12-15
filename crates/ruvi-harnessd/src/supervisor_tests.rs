@@ -224,3 +224,76 @@ fn task_and_worktree_rpcs_persist_capsule_and_enforce_hardening() {
         [] as [collective::capsule::AttachedRepo; 0]
     );
 }
+
+#[test]
+fn worktree_rpcs_use_trusted_config_policy_and_identity() {
+    use crate::config::{HarnessConfig, WritePolicy};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let repo = init_repo(&tmp.path().join("repo"));
+    let cfg = HarnessConfig {
+        checkpoint_name: "Trusted User".to_owned(),
+        checkpoint_email: "trusted@example.invalid".to_owned(),
+        checkpoint_message: "Trusted default msg".to_owned(),
+        write_policy: WritePolicy::Direct,
+        ..HarnessConfig::default()
+    };
+    let sup = Supervisor::with_config(&data, cfg);
+
+    let status = sup
+        .handle_request(&json!({ "jsonrpc": "2.0", "id": 1, "method": "daemon/status" }))
+        .unwrap();
+    assert_eq!(status["result"]["writePolicy"], "direct");
+
+    let created = sup
+        .handle_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "worktree/new",
+            "params": { "repoPath": repo, "agent": "claude" }
+        }))
+        .unwrap();
+    let wt_path = PathBuf::from(created["result"]["worktree"]["path"].as_str().unwrap());
+    std::fs::write(wt_path.join("edit.txt"), "ok\n").unwrap();
+
+    let ck = sup
+        .handle_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "worktree/checkpoint",
+            "params": { "repoPath": repo, "id": "claude-1" }
+        }))
+        .unwrap();
+    assert!(ck["result"]["commit"].as_str().is_some());
+
+    let listed = sup
+        .handle_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "worktree/list",
+            "params": { "repoPath": repo }
+        }))
+        .unwrap();
+    assert_eq!(listed["result"]["worktrees"].as_array().unwrap().len(), 1);
+
+    let fetched = sup
+        .handle_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "worktree/get",
+            "params": { "repoPath": repo, "id": "claude-1" }
+        }))
+        .unwrap();
+    assert_eq!(fetched["result"]["worktree"]["id"], "claude-1");
+
+    let removed = sup
+        .handle_request(&json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "worktree/remove",
+            "params": { "repoPath": repo, "id": "claude-1", "discard": true }
+        }))
+        .unwrap();
+    assert_eq!(removed["result"]["worktree"]["id"], "claude-1");
+}

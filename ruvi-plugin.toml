@@ -20,8 +20,7 @@ commands = [{ name = "Agent", desc = "Agent worktrees: new, list, open, checkpoi
 startup  = false
 
 [permissions]
-# ui: messages and opening a worktree in a tab; exec: run git and agents;
-# git-write: create worktrees and branches and make checkpoint commits.
-# Note: once `:Agent` routes through `ruvi-harnessd` (v0 Wave 0.3), these
-# grants narrow to UI/review/read + local daemon socket access (ADR 0015).
-request = ["ui", "exec", "git-write"]
+# Narrowed zero-trust thin-plugin grants (ADR 0015):
+# `:Agent` forwards requests over `daemon.sock` inside Ruvi's plugin data dir
+# (`listen-local`) to `ruvi-harnessd`; no `exec`, `network`, or `git-write` in the editor sandbox.
+request = ["ui", "review", "editor-read", "project-read", "listen-local"]
