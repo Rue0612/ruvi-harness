@@ -46,6 +46,11 @@ When `ruvi-harness` runs as a Ruvi plugin, `:Agent` forwards commands over `daem
 | `:Agent checkpoint {id} [message]` | Commits all changes in `{id}`'s worktree onto `ruvi/agent/{id}` using trusted identity and message defaults. |
 | `:Agent remove {id}` | Removes the worktree and deletes its branch unless uncommitted changes or unmerged commits would be lost. |
 | `:Agent discard {id}` | Force-removes the worktree and branch, discarding uncommitted changes and unmerged commits. |
+| `:Agent start {backend}` | Starts an agent from the configured backend `{backend}` in a new worktree, inside Zone A with its own egress proxy (see [Agent backends](#agent-backends)). |
+| `:Agent prompt {id} {text}` | Sends `{text}` to the running agent `{id}` and shows its reply when the turn ends. |
+| `:Agent cancel {id}` | Stops the turn the agent is on; works while a prompt runs. |
+| `:Agent stop {id}` | Ends the agent, its proxy and its private home. The worktree stays. |
+| `:Agent running` | Lists the running agents. |
 
 ### CLI & Daemon Binaries
 
@@ -70,6 +75,7 @@ ruvi-harnessd sandbox-exec [--read P] [--write P] [--execute P] [--network] -- P
   - `task/create`, `task/list`, `task/attach_repo`, `task/detach_repo`, `task/record_turn`, `task/quota_exhausted`, `task/resume`
   - `repo/list`
   - `worktree/new`, `worktree/list`, `worktree/get`, `worktree/checkpoint`, `worktree/remove`, `worktree/unlock_stale`, `worktree/prune_finished`
+  - `agent/start {repoPath, backend}`, `agent/prompt {repoPath, id, prompt, mode?}`, `agent/cancel {repoPath, id}`, `agent/stop {repoPath, id}`, `agent/list`
 - **Unified Agent Control Plane (in-daemon `AgentBackend`):** speaks native **ACP v1** (`initialize`, `session/new`, `session/prompt`, `session/cancel`, fail-closed `session/request_permission => Cancelled`) and the out-of-tree **`ruvi-harness-driver` v1** protocol (`driver/{initialize,session_open,prompt,cancel,fork,shutdown,event}`) over bounded (`4 MiB`) stdio JSON-RPC 2.0.
 - **Standalone `collective mcp` Tools (`2024-11-05`):** `collective_list_capsules`, `collective_read_capsule`.
 
@@ -138,11 +144,43 @@ max_finished_worktrees = 8
 
 Unknown keys or wrong types inside `[plugin.config]` are rejected safely (logged once while falling back to safe defaults).
 
+### Agent backends
+
+`:Agent start {backend}` launches the backend named in `[plugin.config.backends.<id>]` ([decision 0003](./docs/decisions/0003-agent-launch-and-login.md)). Two examples:
+
+```toml
+# API key: the proxy adds the header, the agent never sees the key.
+[plugin.config.backends.claude-api]
+kind         = "driver"
+command      = ["~/.local/bin/ruvi-claude-driver"]
+egress_hosts = ["api.anthropic.com"]
+env          = { ANTHROPIC_BASE_URL = "http://api.anthropic.com", ANTHROPIC_API_KEY = "placeholder" }
+inject       = [{ host = "api.anthropic.com", header = "x-api-key", value_file = "~/.config/ruvi/anthropic-key" }]
+
+# Subscription: claude logs in itself; its login file is mounted read-only.
+[plugin.config.backends.claude]
+kind         = "driver"
+command      = ["~/.local/bin/ruvi-claude-driver"]
+egress_hosts = ["api.anthropic.com"]
+home_files   = [{ source = "~/.claude/.credentials.json", target = ".claude/.credentials.json" }]
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `kind` | required | Stdio protocol: `"driver"` (`ruvi-harness-driver` v1) or `"acp"` (ACP v1) |
+| `command` | required | Program and arguments run inside Zone A; a leading `~/` means your home directory |
+| `egress_hosts` | `[]` | Hosts the agent may reach through its egress proxy (port 443) |
+| `env` | `{}` | Plain variables for the agent, which can read them, so never secrets. `HOME`, `PATH`, `TMPDIR`, `GIT_CONFIG_GLOBAL` and the proxy variables are reserved |
+| `tool_paths` | `[]` | Extra host directories the agent may read and execute |
+| `home_files` | `[]` | `{ source, target, copy = false }`: host file placed at `target` in the agent's private home, mounted read-only unless `copy = true` |
+| `inject` | `[]` | `{ host, header, value_file }`: header the proxy adds on a credential host, value read from the file at start; `host` must be in `egress_hosts` |
+| `turn_timeout_secs` | `1800` | Wall-clock limit of one prompt turn |
+
 ## Security Model
 
 Built around a **zero-trust "virus model"** across three isolated OS zones (see [`ARCHITECTURE.md`](./ARCHITECTURE.md) §3 and §7):
 
-- **Zone A (Agents & External Drivers):** Top-level `bwrap --unshare-all` (without `--share-net`) + Landlock with writable access restricted to the assigned worktree and temporary directory. Network access uses a local loopback bridge (`LoopbackNetBridge`) that the sandbox trampoline runs inside the zone: it binds a loopback port before Landlock applies, Landlock then lets the agent connect to that one port and no other (no listening, no other TCP), and the agent finds it through `HTTP_PROXY`/`HTTPS_PROXY`. The bridge forwards exclusively to Zone B's **Egress Allowlist Proxy**, which validates hostnames with a single-parse strict ASCII parser (`EgressHost` — blocking null bytes, IP literals, userinfo smuggling, loopback/RFC1918/IMDS endpoints), checks DNS resolutions against public-routable IP ranges, and injects real API keys only proxy-side on credential hosts: the agent sends plain `http://` with a placeholder, and the proxy re-originates the request over verified TLS on port 443, replacing the placeholder with the real key ([decision 0002](./docs/decisions/0002-credential-hosts-tls-origination.md)).
+- **Zone A (Agents & External Drivers):** Top-level `bwrap --unshare-all` (without `--share-net`) + Landlock with writable access restricted to the assigned worktree and temporary directory. Network access uses a local loopback bridge (`LoopbackNetBridge`) that the sandbox trampoline runs inside the zone: it binds a loopback port before Landlock applies, Landlock then lets the agent connect to that one port and no other (no listening, no other TCP), and the agent finds it through `HTTP_PROXY`/`HTTPS_PROXY`. The bridge forwards exclusively to Zone B's **Egress Allowlist Proxy**, which validates hostnames with a single-parse strict ASCII parser (`EgressHost` — blocking null bytes, IP literals, userinfo smuggling, loopback/RFC1918/IMDS endpoints), checks DNS resolutions against public-routable IP ranges, and injects real API keys only proxy-side on credential hosts: the agent sends plain `http://` with a placeholder, and the proxy re-originates the request over verified TLS on port 443, replacing the placeholder with the real key ([decision 0002](./docs/decisions/0002-credential-hosts-tls-origination.md)). A Claude subscription is the exception: the unmodified `claude` logs in itself and reads its own credential file through a read-only mount, because the harness may not store or intermediate a Claude.ai login ([decision 0003](./docs/decisions/0003-agent-launch-and-login.md)). Each agent gets a private `HOME`, its own proxy and a global quota lease.
 - **Zone B (`ruvi-harnessd` Supervisor TCB):** Binds zero TCP ports by default — listens only on a `0700` directory / `0600` Unix domain socket (`daemon.sock`) authenticated via kernel `SO_PEERCRED` same-UID checks. Resolves worktree Git directories from canonical repository records (never trusting worktree `.git` files) and invokes Git with `GIT_CONFIG_GLOBAL=/dev/null` and hooks disabled. Enforces crash-safe worktree locks (`pid` detection on startup), size/symlink-bounded `.worktreeinclude` copy, and `confine_path` component-wise symlink verification.
 - **Zone C (Offline Console Sandbox):** Executes Tier 1 allowlisted build/test commands inside top-level `bwrap --unshare-all` with **zero network (no TCP/UDP/DNS)**, fresh PID/IPC namespaces, `--die-with-parent`, pre-mounted read-only overlays over missing config/hook paths, honeypot canary `.env` tokens (any outbound leak trips the proxy canary kill-switch), `rlimit` caps, and hard timeouts with full process-tree kill. Tier 0 operations stay in pure Rust without spawning a shell, Tier 2 requires explicit `ui/confirm` approval, and Plan mode omits write tools from active schemas while `AcpBackend` denies unexpected `session/request_permission` requests (`Cancelled`).
 
@@ -164,6 +202,7 @@ Real multi-process and kernel isolation integration tests live in:
 - [`crates/ruvi-harness-sandbox/tests/landlock_trampoline.rs`](./crates/ruvi-harness-sandbox/tests/landlock_trampoline.rs)
 - [`crates/ruvi-harness/tests/agent_sandbox.rs`](./crates/ruvi-harness/tests/agent_sandbox.rs)
 - [`crates/ruvi-harness/tests/daemon_ipc.rs`](./crates/ruvi-harness/tests/daemon_ipc.rs) (`daemon.sock` end-to-end thin plugin <-> `ruvi-harnessd` + Landlock)
+- [`crates/ruvi-harnessd/tests/agent_zone_a.rs`](./crates/ruvi-harnessd/tests/agent_zone_a.rs) (`agent/start`, `prompt`, `cancel` and `stop` with a driver inside a real Zone A: worktree cwd, read-only login file, proxy relay, no host files, cleanup)
 - [`crates/ruvi-harnessd/tests/backend_protocols.rs`](./crates/ruvi-harnessd/tests/backend_protocols.rs) (ACP v1, `ruvi-harness-driver` v1, fail-closed permission denial, `4 MiB` cap, batch rejection, timeout)
 - [`crates/ruvi-harness/tests/file_size_limits.rs`](./crates/ruvi-harness/tests/file_size_limits.rs) (500-line `.rs` file gate)
 
