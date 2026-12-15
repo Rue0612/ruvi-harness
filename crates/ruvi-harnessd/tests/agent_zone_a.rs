@@ -147,7 +147,7 @@ fn failed_start_leaves_nothing_behind(fx: &Fixture) {
         &json!({ "repoPath": fx.repo, "backend": BACKEND }),
     )
     .unwrap_err();
-    assert!(!err.is_empty());
+    assert_ne!(err, String::new(), "a failed start explains why");
     assert_eq!(fx.worktree_count(&sup), before, "worktree removed");
     let status = call(&sup, "daemon/status", &Value::Null).unwrap();
     assert_eq!(
@@ -223,7 +223,7 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     )
     .unwrap();
     let list = call(&sup, "agent/list", &Value::Null).unwrap();
-    assert!(list["agents"].as_array().unwrap().is_empty());
+    assert_eq!(list["agents"], json!([]));
     assert!(!log.exists(), "agent dir removed on stop");
     assert!(worktree.exists(), "the worktree stays for review");
     println!("test start_prompt_cancel_and_stop ... ok");
