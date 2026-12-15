@@ -2,7 +2,7 @@
 //! ecosystem (Ruvi ADRs 0008, 0013, and 0015).
 //!
 //! Speaks Ruvi's Plugin API v1 over `Content-Length`-framed JSON-RPC on
-//! stdin/stdout, bridges `:Agent` worktree commands to `ruvi-harnessd`, and
+//! stdin/stdout, bridges `:Harness` worktree commands to `ruvi-harnessd`, and
 //! exposes the `sandbox-exec` trampoline from `ruvi-harness-sandbox`.
 
 pub mod commands;

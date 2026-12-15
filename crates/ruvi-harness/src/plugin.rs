@@ -1,5 +1,5 @@
 //! Plugin mode: Ruvi starts `ruvi-harness` and talks to it over
-//! stdin/stdout. `:Agent` forwards requests over `daemon.sock` to
+//! stdin/stdout. `:Harness` forwards requests over `daemon.sock` to
 //! `ruvi-harnessd` off the message loop, returning results via `ui/notify`
 //! (`ui/tab/open`).
 
@@ -74,7 +74,7 @@ struct Plugin {
     granted: Vec<String>,
     /// Problems found in `initialize`, shown once Ruvi may be called.
     problems: Vec<String>,
-    /// One git-changing `:Agent` at a time: two git commands on one
+    /// One git-changing `:Harness` at a time: two git commands on one
     /// repository can race. Prompts, cancel and stop do not take it.
     busy: Arc<AtomicBool>,
 }
@@ -173,7 +173,7 @@ impl Plugin {
         });
     }
 
-    /// Runs `:Agent` off the message loop. Ruvi gets its answer at once; the
+    /// Runs `:Harness` off the message loop. Ruvi gets its answer at once; the
     /// result comes as a message.
     fn command(&self, run: &CommandRunParams) {
         if run.name != COMMAND_NAME {
