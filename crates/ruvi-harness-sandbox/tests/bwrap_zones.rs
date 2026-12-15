@@ -386,6 +386,8 @@ mod linux {
                 home: None,
                 limits: ResourceLimits::console_defaults(),
                 extra_env: &[("LC_ALL", "C")],
+                tool_paths: &[],
+                read_only_files: &[],
             };
             let (mut command, guard) = launcher
                 .zone_a_command(

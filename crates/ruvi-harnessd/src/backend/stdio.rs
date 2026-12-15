@@ -8,6 +8,7 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -44,8 +45,12 @@ enum LineFrame {
 
 /// Write handle passed to incoming-message handlers during `call_with_handler`
 /// so client-side replies can be sent mid-turn without borrow conflicts.
+///
+/// Clones share the child's stdin, so another thread can send a notification
+/// (such as a cancel) while a call is waiting for its response.
+#[derive(Clone)]
 pub struct RpcWriter {
-    stdin: Option<ChildStdin>,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
 }
 
 impl RpcWriter {
@@ -80,17 +85,23 @@ impl RpcWriter {
     }
 
     fn write_json(&mut self, value: &Value) -> Result<(), BackendError> {
-        let Some(stdin) = self.stdin.as_mut() else {
+        let encoded = serde_json::to_string(value)?;
+        let mut guard = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(stdin) = guard.as_mut() else {
             return Err(BackendError::TransportClosed);
         };
-        let encoded = serde_json::to_string(value)?;
         writeln!(stdin, "{encoded}")?;
         stdin.flush()?;
         Ok(())
     }
 
     fn close(&mut self) {
-        drop(self.stdin.take());
+        let taken = self
+            .stdin
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(taken);
     }
 }
 
@@ -108,10 +119,20 @@ impl StdioJsonRpc {
     /// Spawns `command` with piped stdin/stdout and null stderr, starting a
     /// bounded reader thread.
     pub fn spawn(command: &mut Command, timeout: Duration) -> Result<Self, BackendError> {
+        Self::spawn_with_stderr(command, timeout, Stdio::null())
+    }
+
+    /// [`Self::spawn`] sending the child's stderr to `stderr` (such as a log
+    /// file) instead of discarding it.
+    pub fn spawn_with_stderr(
+        command: &mut Command,
+        timeout: Duration,
+        stderr: Stdio,
+    ) -> Result<Self, BackendError> {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(stderr);
         let mut child = command.spawn().map_err(BackendError::SpawnFailed)?;
         let stdin = child.stdin.take().ok_or(BackendError::TransportClosed)?;
         let stdout = child.stdout.take().ok_or(BackendError::TransportClosed)?;
@@ -121,7 +142,9 @@ impl StdioJsonRpc {
 
         Ok(Self {
             child: Some(child),
-            writer: RpcWriter { stdin: Some(stdin) },
+            writer: RpcWriter {
+                stdin: Arc::new(Mutex::new(Some(stdin))),
+            },
             rx,
             reader: Some(reader),
             next_id: 1,
@@ -134,13 +157,32 @@ impl StdioJsonRpc {
         self.writer.send_notification(method, params)
     }
 
+    /// A writer sharing this session's stdin, usable from another thread while
+    /// a call is in flight (for example to send a cancel notification).
+    #[must_use]
+    pub fn writer(&self) -> RpcWriter {
+        self.writer.clone()
+    }
+
     /// Sends a JSON-RPC request and processes any intermediate incoming
     /// notifications/requests through `on_incoming` until the response matching
-    /// our request `id` arrives or the overall wall-clock timeout expires.
+    /// our request `id` arrives or the session's wall-clock timeout expires.
     pub fn call_with_handler(
         &mut self,
         method: &str,
         params: &Value,
+        on_incoming: impl FnMut(&mut RpcWriter, &Value) -> Result<(), BackendError>,
+    ) -> Result<Value, BackendError> {
+        self.call_with_timeout(method, params, self.timeout, on_incoming)
+    }
+
+    /// [`Self::call_with_handler`] with its own wall-clock `timeout`, for calls
+    /// such as a prompt turn that run much longer than ordinary requests.
+    pub fn call_with_timeout(
+        &mut self,
+        method: &str,
+        params: &Value,
+        timeout: Duration,
         mut on_incoming: impl FnMut(&mut RpcWriter, &Value) -> Result<(), BackendError>,
     ) -> Result<Value, BackendError> {
         let id = self.next_id;
@@ -153,7 +195,7 @@ impl StdioJsonRpc {
         });
         self.writer.write_json(&request)?;
 
-        let deadline = Instant::now() + self.timeout;
+        let deadline = Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {

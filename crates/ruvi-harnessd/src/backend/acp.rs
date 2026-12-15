@@ -7,8 +7,9 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::path::PathBuf;
-use std::process::Command;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use agent_client_protocol_schema::ProtocolVersion;
@@ -23,8 +24,9 @@ use serde_json::Value;
 
 use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
 use super::{
-    AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, PromptRequest,
-    QuotaExhaustedEvent, SessionHandle, SessionOpenRequest, TurnReport,
+    AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
+    DEFAULT_TURN_TIMEOUT, PromptRequest, QuotaExhaustedEvent, SessionHandle, SessionOpenRequest,
+    TurnReport,
 };
 
 /// Native ACP JSON-RPC error code conventionally used or custom rate-limit code.
@@ -35,10 +37,10 @@ const HTTP_TOO_MANY_REQUESTS: u16 = 429;
 /// Client adapter speaking standard ACP v1 over stdio JSON-RPC 2.0.
 pub struct AcpBackend {
     provider_id: String,
-    program: PathBuf,
-    args: Vec<OsString>,
-    envs: Vec<(OsString, OsString)>,
+    command: Command,
     timeout: Duration,
+    turn_timeout: Duration,
+    stderr_log: Option<PathBuf>,
     transport: Option<StdioJsonRpc>,
     pending_contexts: BTreeMap<String, String>,
 }
@@ -48,15 +50,24 @@ impl AcpBackend {
     #[must_use]
     pub fn new(
         provider_id: impl Into<String>,
-        program: impl Into<PathBuf>,
+        program: impl AsRef<Path>,
         args: Vec<OsString>,
     ) -> Self {
+        let mut command = Command::new(program.as_ref());
+        command.args(args);
+        Self::from_command(provider_id, command)
+    }
+
+    /// Configures a backend launched by a ready `command`, such as the Zone A
+    /// `bwrap` command from `ZoneLauncher::zone_a_command`.
+    #[must_use]
+    pub fn from_command(provider_id: impl Into<String>, command: Command) -> Self {
         Self {
             provider_id: provider_id.into(),
-            program: program.into(),
-            args,
-            envs: Vec::new(),
+            command,
             timeout: DEFAULT_RPC_TIMEOUT,
+            turn_timeout: DEFAULT_TURN_TIMEOUT,
+            stderr_log: None,
             transport: None,
             pending_contexts: BTreeMap::new(),
         }
@@ -65,7 +76,7 @@ impl AcpBackend {
     /// Appends environment variables passed to the ACP subprocess.
     #[must_use]
     pub fn with_env(mut self, envs: Vec<(OsString, OsString)>) -> Self {
-        self.envs = envs;
+        self.command.envs(envs);
         self
     }
 
@@ -76,14 +87,31 @@ impl AcpBackend {
         self
     }
 
+    /// Appends the backend's stderr to `path` instead of discarding it.
+    #[must_use]
+    pub fn with_stderr_log(mut self, path: PathBuf) -> Self {
+        self.stderr_log = Some(path);
+        self
+    }
+
+    /// Overrides the wall-clock limit of one prompt turn.
+    #[must_use]
+    pub const fn with_turn_timeout(mut self, timeout: Duration) -> Self {
+        self.turn_timeout = timeout;
+        self
+    }
+
     fn ensure_transport(&mut self) -> Result<&mut StdioJsonRpc, BackendError> {
         if self.transport.is_none() {
-            let mut cmd = Command::new(&self.program);
-            cmd.args(&self.args);
-            for (k, v) in &self.envs {
-                cmd.env(k, v);
-            }
-            self.transport = Some(StdioJsonRpc::spawn(&mut cmd, self.timeout)?);
+            let stderr = match &self.stderr_log {
+                Some(path) => Stdio::from(OpenOptions::new().create(true).append(true).open(path)?),
+                None => Stdio::null(),
+            };
+            self.transport = Some(StdioJsonRpc::spawn_with_stderr(
+                &mut self.command,
+                self.timeout,
+                stderr,
+            )?);
         }
         self.transport.as_mut().ok_or(BackendError::TransportClosed)
     }
@@ -159,9 +187,11 @@ impl AgentBackend for AcpBackend {
         );
         let params = serde_json::to_value(acp_req)?;
         let mut events = Vec::new();
-        let outcome = self.ensure_transport()?.call_with_handler(
+        let turn_timeout = self.turn_timeout;
+        let outcome = self.ensure_transport()?.call_with_timeout(
             AGENT_METHOD_NAMES.session_prompt,
             &params,
+            turn_timeout,
             |writer, msg| handle_prompt_incoming(writer, msg, &mut events),
         );
 
@@ -204,11 +234,13 @@ impl AgentBackend for AcpBackend {
         }
     }
 
-    fn cancel(&mut self, session_id: &str) -> Result<(), BackendError> {
+    fn cancel_handle(&mut self, session_id: &str) -> Result<CancelHandle, BackendError> {
         let note = CancelNotification::new(SessionId::new(session_id));
-        let params = serde_json::to_value(note)?;
-        self.ensure_transport()?
-            .send_notification(AGENT_METHOD_NAMES.session_cancel, &params)
+        Ok(CancelHandle {
+            params: serde_json::to_value(note)?,
+            writer: self.ensure_transport()?.writer(),
+            method: AGENT_METHOD_NAMES.session_cancel,
+        })
     }
 
     fn shutdown(&mut self) -> Result<(), BackendError> {

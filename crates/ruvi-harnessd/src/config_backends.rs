@@ -1,0 +1,206 @@
+//! Agent backends in trusted config: `[plugin.config.backends.<id>]` tables
+//! that say how `agent/start` launches each agent in Zone A (harness ADR
+//! `0003`).
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+use ruvi_harness_sandbox::EgressHost;
+use serde::{Deserialize, Serialize};
+
+use crate::backend::{BackendKind, DEFAULT_TURN_TIMEOUT};
+use crate::trusted_config::HOME_ENV;
+
+/// Prefix of a config path relative to the user's home directory.
+const HOME_PREFIX: &str = "~/";
+/// Environment variables the harness sets itself in Zone A.
+const RESERVED_ENV: &[&str] = &[
+    "HOME",
+    "PATH",
+    "TMPDIR",
+    "GIT_CONFIG_GLOBAL",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "https_proxy",
+];
+
+/// One agent backend the daemon can start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackendConfig {
+    /// Protocol spoken on stdio: `"driver"` or `"acp"`.
+    pub kind: BackendKind,
+    /// Program and arguments, run inside Zone A. A leading `~/` means the
+    /// home directory.
+    pub command: Vec<String>,
+    /// Hosts the agent may reach through the egress proxy (port 443).
+    #[serde(default)]
+    pub egress_hosts: Vec<String>,
+    /// Plain environment variables for the agent. The agent can read them, so
+    /// they never hold secrets (use `inject`).
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Extra host paths the agent may read and execute, such as the
+    /// directory of a tool that lives outside `$PATH`.
+    #[serde(default)]
+    pub tool_paths: Vec<String>,
+    /// Files placed in the agent's private home directory.
+    #[serde(default)]
+    pub home_files: Vec<HomeFile>,
+    /// Headers the proxy adds for a host, read from a file at start. Each
+    /// `host` must also be in `egress_hosts`.
+    #[serde(default)]
+    pub inject: Vec<InjectHeader>,
+    /// Wall-clock limit of one prompt turn, in seconds.
+    #[serde(default = "default_turn_timeout_secs")]
+    pub turn_timeout_secs: u64,
+}
+
+/// A host file placed in the agent's private home.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomeFile {
+    /// File on the host (a leading `~/` means the home directory).
+    pub source: String,
+    /// Path inside the agent's home, relative and without `..`.
+    pub target: String,
+    /// `true` copies the file (the agent may change its copy); `false`, the
+    /// default, mounts it read-only.
+    #[serde(default)]
+    pub copy: bool,
+}
+
+/// A header the egress proxy injects, so the agent never holds the value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InjectHeader {
+    /// Credential host (harness ADR `0002`).
+    pub host: String,
+    /// Header name, such as `x-api-key`.
+    pub header: String,
+    /// File holding the header value (a leading `~/` means the home
+    /// directory); surrounding whitespace is trimmed.
+    pub value_file: String,
+}
+
+const fn default_turn_timeout_secs() -> u64 {
+    DEFAULT_TURN_TIMEOUT.as_secs()
+}
+
+/// Why a backend table cannot be used.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BackendConfigError {
+    /// `command` is empty.
+    #[error("backend `{0}`: `command` is empty")]
+    EmptyCommand(String),
+    /// An egress host is not a valid public host name.
+    #[error("backend `{id}`: egress host `{host}`: {reason}")]
+    BadHost {
+        /// Backend id.
+        id: String,
+        /// Offending host.
+        host: String,
+        /// Parser explanation.
+        reason: String,
+    },
+    /// An injected header names a host missing from `egress_hosts`.
+    #[error("backend `{id}`: inject host `{host}` is not in `egress_hosts`")]
+    InjectHostNotAllowed {
+        /// Backend id.
+        id: String,
+        /// Offending host.
+        host: String,
+    },
+    /// A home file target is absolute or leaves the home directory.
+    #[error("backend `{id}`: home file target `{target}` must be relative, without `..`")]
+    BadTarget {
+        /// Backend id.
+        id: String,
+        /// Offending target.
+        target: String,
+    },
+    /// `env` sets a variable the harness owns.
+    #[error("backend `{id}`: `env` cannot set `{key}` (the harness sets it)")]
+    ReservedEnv {
+        /// Backend id.
+        id: String,
+        /// Offending key.
+        key: String,
+    },
+    /// `turn_timeout_secs` is zero.
+    #[error("backend `{0}`: `turn_timeout_secs` must be at least 1")]
+    ZeroTimeout(String),
+}
+
+impl BackendConfig {
+    /// Checks the table before any process starts.
+    pub fn validate(&self, id: &str) -> Result<(), BackendConfigError> {
+        if self.command.is_empty() {
+            return Err(BackendConfigError::EmptyCommand(id.to_owned()));
+        }
+        if self.turn_timeout_secs == 0 {
+            return Err(BackendConfigError::ZeroTimeout(id.to_owned()));
+        }
+        self.parsed_hosts(id)?;
+        if let Some(inject) = self
+            .inject
+            .iter()
+            .find(|i| !self.egress_hosts.contains(&i.host))
+        {
+            return Err(BackendConfigError::InjectHostNotAllowed {
+                id: id.to_owned(),
+                host: inject.host.clone(),
+            });
+        }
+        if let Some(file) = self
+            .home_files
+            .iter()
+            .find(|f| !is_plain_relative(&f.target))
+        {
+            return Err(BackendConfigError::BadTarget {
+                id: id.to_owned(),
+                target: file.target.clone(),
+            });
+        }
+        if let Some(key) = self.env.keys().find(|k| RESERVED_ENV.contains(&k.as_str())) {
+            return Err(BackendConfigError::ReservedEnv {
+                id: id.to_owned(),
+                key: key.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// The egress hosts, parsed.
+    pub fn parsed_hosts(&self, id: &str) -> Result<Vec<EgressHost>, BackendConfigError> {
+        self.egress_hosts
+            .iter()
+            .map(|host| {
+                EgressHost::parse(host).map_err(|err| BackendConfigError::BadHost {
+                    id: id.to_owned(),
+                    host: host.clone(),
+                    reason: err.to_string(),
+                })
+            })
+            .collect()
+    }
+}
+
+/// Expands a leading `~/` to `$HOME`; other paths are returned unchanged.
+#[must_use]
+pub fn expand_home(raw: &str) -> PathBuf {
+    match (raw.strip_prefix(HOME_PREFIX), std::env::var_os(HOME_ENV)) {
+        (Some(rest), Some(home)) if !home.is_empty() => Path::new(&home).join(rest),
+        _ => PathBuf::from(raw),
+    }
+}
+
+fn is_plain_relative(target: &str) -> bool {
+    let path = Path::new(target);
+    !target.is_empty() && path.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+#[cfg(test)]
+#[path = "config_backends_tests.rs"]
+mod tests;
