@@ -32,5 +32,9 @@ harness = false
 name = "agent_zone_a"
 harness = false
 
+[[test]]
+name = "backend_permissions"
+harness = false
+
 [lints]
 workspace = true

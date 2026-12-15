@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 pub mod acp;
 pub mod driver;
 pub mod lifecycle;
+pub mod permission;
 pub mod stdio;
 
 /// Default wall-clock limit for one prompt turn, which runs far longer than an
@@ -278,7 +279,18 @@ pub trait AgentBackend {
     /// Opens a session (or attaches to a resume session handle).
     fn open_session(&mut self, req: &SessionOpenRequest) -> Result<SessionHandle, BackendError>;
     /// Sends one prompt turn and streams events until completion or exhaustion.
+    /// Tool permission asks are denied.
     fn send_prompt(&mut self, req: &PromptRequest) -> Result<TurnReport, BackendError>;
+    /// Like [`Self::send_prompt`], but each tool permission ask goes to `ask`.
+    /// Backends that never ask ignore it.
+    fn send_prompt_asking(
+        &mut self,
+        req: &PromptRequest,
+        ask: &mut permission::PermissionAsk<'_>,
+    ) -> Result<TurnReport, BackendError> {
+        let _ = ask;
+        self.send_prompt(req)
+    }
     /// Requests cancellation of an in-flight turn for `session_id`.
     fn cancel(&mut self, session_id: &str) -> Result<(), BackendError> {
         self.cancel_handle(session_id)?.send()

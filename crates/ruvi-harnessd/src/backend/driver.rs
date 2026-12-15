@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest, deny_all};
 use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
 use super::{
     AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
@@ -41,7 +42,17 @@ pub mod methods {
     pub const SHUTDOWN: &str = "driver/shutdown";
     /// Streaming notification emitted by a driver during `driver/prompt`.
     pub const EVENT: &str = "driver/event";
+    /// Request from the driver: may the agent run this tool (harness ADR
+    /// `0004`)?
+    pub const REQUEST_PERMISSION: &str = "driver/request_permission";
 }
+
+/// `decision` value that lets a tool run.
+const DECISION_ALLOW: &str = "allow";
+/// `decision` value that refuses a tool.
+const DECISION_DENY: &str = "deny";
+/// Message sent with a refusal.
+const DENY_MESSAGE: &str = "denied in Ruvi";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -227,6 +238,14 @@ impl AgentBackend for DriverBackend {
     }
 
     fn send_prompt(&mut self, req: &PromptRequest) -> Result<TurnReport, BackendError> {
+        self.send_prompt_asking(req, &mut deny_all)
+    }
+
+    fn send_prompt_asking(
+        &mut self,
+        req: &PromptRequest,
+        ask: &mut PermissionAsk<'_>,
+    ) -> Result<TurnReport, BackendError> {
         let params = serde_json::to_value(DriverPromptParams {
             session_id: &req.session_id,
             prompt: &req.prompt,
@@ -240,8 +259,12 @@ impl AgentBackend for DriverBackend {
             &params,
             turn_timeout,
             |writer, msg| {
-                if let (Some(id), Some(_method)) = (msg.get("id"), msg.get("method")) {
-                    writer.send_error(id, RPC_METHOD_NOT_FOUND, "method not handled")?;
+                if let (Some(id), Some(method)) = (msg.get("id"), msg.get("method")) {
+                    if method.as_str() == Some(methods::REQUEST_PERMISSION) {
+                        writer.send_response(id, &permission_answer(msg, ask))?;
+                    } else {
+                        writer.send_error(id, RPC_METHOD_NOT_FOUND, "method not handled")?;
+                    }
                     return Ok(());
                 }
                 if msg.get("method").and_then(Value::as_str) == Some(methods::EVENT)
@@ -287,4 +310,17 @@ fn reject_unexpected_incoming(writer: &mut RpcWriter, msg: &Value) -> Result<(),
         writer.send_error(id, RPC_METHOD_NOT_FOUND, "method not handled")?;
     }
     Ok(())
+}
+
+/// Answers `driver/request_permission`; a request that does not parse is
+/// refused without asking.
+fn permission_answer(msg: &Value, ask: &mut PermissionAsk<'_>) -> Value {
+    let request = msg
+        .get("params")
+        .cloned()
+        .and_then(|params| serde_json::from_value::<PermissionRequest>(params).ok());
+    match request.map(|req| ask(&req)) {
+        Some(PermissionDecision::Allow) => json!({ "decision": DECISION_ALLOW }),
+        _ => json!({ "decision": DECISION_DENY, "message": DENY_MESSAGE }),
+    }
 }
