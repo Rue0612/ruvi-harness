@@ -85,10 +85,9 @@ impl<'a> SocketPeer<'a> {
             if remaining.is_zero() {
                 return None;
             }
-            self.reader
-                .get_ref()
-                .set_read_timeout(Some(remaining))
-                .ok()?;
+            // macOS refuses a timeout once the client has closed its end;
+            // the read below then returns the buffered lines and EOF.
+            let _ = self.reader.get_ref().set_read_timeout(Some(remaining));
             let mut line = String::new();
             if self.reader.read_line(&mut line).ok()? == 0 {
                 return None;
