@@ -1,6 +1,7 @@
 //! Plugin mode: Ruvi starts `ruvi-harness` and talks to it over
-//! stdin/stdout. `:Agent` runs here; git work runs off the message loop and
-//! its result comes back as a `ui/notify` message.
+//! stdin/stdout. `:Agent` forwards requests over `daemon.sock` to
+//! `ruvi-harnessd` off the message loop, returning results via `ui/notify`
+//! (`ui/tab/open`).
 
 use std::io;
 use std::path::PathBuf;
@@ -64,7 +65,6 @@ enum Flow {
 struct Session {
     root: Option<PathBuf>,
     data_dir: PathBuf,
-    config: Arc<HarnessConfig>,
 }
 
 struct Plugin {
@@ -162,13 +162,12 @@ impl Plugin {
                 missing.join(", ")
             ));
         }
-        let (config, problem) = HarnessConfig::from_value(&params.config);
+        let (_, problem) = HarnessConfig::from_value(&params.config);
         self.problems.extend(problem);
         self.granted = params.granted;
         self.session = Some(Session {
             root: params.root,
             data_dir: params.data_dir,
-            config: Arc::new(config),
         });
     }
 
@@ -186,7 +185,6 @@ impl Plugin {
         let Some(Session {
             root: Some(root),
             data_dir,
-            config,
         }) = self.session.clone()
         else {
             return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: no project is open"));
@@ -194,16 +192,18 @@ impl Plugin {
         if self.busy.swap(true, Ordering::AcqRel) {
             return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: still busy"));
         }
+        let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
         let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
         tokio::spawn(async move {
-            let outcome =
-                tokio::task::spawn_blocking(move || commands::run(&sub, &root, &data_dir, &config))
-                    .await
-                    .unwrap_or_else(|err| Outcome {
-                        message: format!("failed: {err}"),
-                        level: Level::Error,
-                        open_tab: None,
-                    });
+            let outcome = tokio::task::spawn_blocking(move || {
+                commands::run_via_daemon(&sub, &root, &socket_path)
+            })
+            .await
+            .unwrap_or_else(|err| Outcome {
+                message: format!("failed: {err}"),
+                level: Level::Error,
+                open_tab: None,
+            });
             busy.store(false, Ordering::Release);
             report(&plugin_host, ui, outcome).await;
         });

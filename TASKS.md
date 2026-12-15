@@ -26,10 +26,10 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 - [x] Implement Console Policy Broker (Tier 0 Native / Tier 1 Offline Allowlist / Tier 2 `ui/confirm` Escalation) and Plan vs. Build tool-schema enforcement.
 
 ### Wave 0.3 — `ruvi-harnessd` Supervisor Protocol, Global Quotas & Worktree Hardening
-- [ ] Wire `ruvi-harness` thin plugin ↔ `ruvi-harnessd` over `daemon.sock` (`0700` + `SO_PEERCRED`), reducing Ruvi plugin grants to `ui`, `review`, `editor-read`, `project-read`, and `listen-local`/socket access.
-- [ ] Enforce global cross-project quotas (`max_global_agents`, `max_global_commands`, disk and token/cost budgets) reading `~/.config/ruvi/config.toml` directly (TCB; zero trust in repo-local configs).
-- [ ] Implement N:N `Task ↔ Repository` registry and `RepoCollective` keying by canonical repository identity.
-- [ ] Harden worktrees per ADR 0008: crash locks (`git worktree lock --reason <pid>` + dead-PID unlock on startup), `.worktreeinclude` support, and finished-worktree retention caps.
+- [x] Wire `ruvi-harness` thin plugin ↔ `ruvi-harnessd` over `daemon.sock` (`0700` + `SO_PEERCRED`), reducing Ruvi plugin grants to `ui`, `review`, `editor-read`, `project-read`, and `listen-local`/socket access.
+- [x] Enforce global cross-project quotas (`max_global_agents`, `max_global_commands`, disk and token/cost budgets) reading `~/.config/ruvi/config.toml` directly (TCB; zero trust in repo-local configs).
+- [x] Implement N:N `Task ↔ Repository` registry and `RepoCollective` keying by canonical repository identity.
+- [x] Harden worktrees per ADR 0008: crash locks (`git worktree lock --reason <pid>` + dead-PID unlock on startup), `.worktreeinclude` support, and finished-worktree retention caps.
 
 ### Wave 0.4 — Unified `AgentBackend` (ACP + `ruvi-harness-driver`) & `TaskCapsule` Handoff
 - [ ] Define `AgentBackend` trait and native ACP client adapter (propose dependency to Rue before adding any crate per Rule 3).

@@ -1,5 +1,8 @@
-//! The plugin's answers to Ruvi's messages, and one `:Agent` end to end.
+//! The plugin's answers to Ruvi's messages, and `:Agent` routed over
+//! `daemon.sock` to `ruvi-harnessd`.
 
+#[cfg(unix)]
+use std::io::{BufRead, BufReader, Write};
 use std::process::Command;
 
 use serde_json::json;
@@ -31,11 +34,10 @@ async fn initialize_answers_protocol_1_and_subscribes_to_nothing() {
         answer["result"],
         json!({ "protocolVersion": 1, "subscribe": [] })
     );
-    let config = &plugin.session.as_ref().unwrap().config;
-    assert_eq!(
-        config.checkpoint_message, "Saved",
-        "the config table is read"
-    );
+    let session = plugin.session.as_ref().unwrap();
+    assert_eq!(session.data_dir, data.path());
+    assert_eq!(session.root.as_deref(), Some(std::path::Path::new("/p")));
+    assert_eq!(plugin.problems, [] as [String; 0]);
 }
 
 #[tokio::test]
@@ -49,7 +51,7 @@ async fn unknown_requests_get_method_not_found() {
 async fn missing_grants_are_logged_once_initialized() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
-    initialize(&mut plugin, &["exec"], data.path(), &json!("/p"));
+    initialize(&mut plugin, &["listen-local"], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "method": "initialized" }));
     let logged = rx.recv().await.unwrap();
@@ -58,7 +60,10 @@ async fn missing_grants_are_logged_once_initialized() {
         "no ui grant, so it goes to the log"
     );
     let message = logged["params"]["message"].as_str().unwrap();
-    assert!(message.contains("ui, git-write"), "{message}");
+    assert!(
+        message.contains("ui, review, editor-read, project-read"),
+        "{message}"
+    );
 }
 
 #[tokio::test]
@@ -87,10 +92,33 @@ async fn bad_arguments_answer_at_once_and_explain() {
 }
 
 #[tokio::test]
-async fn agent_new_creates_a_worktree_and_says_so() {
+async fn agent_warns_clearly_when_daemon_is_not_running() {
+    let (mut plugin, mut rx) = plugin();
+    let data = tempfile::tempdir().unwrap();
+    initialize(&mut plugin, &[], data.path(), &json!(data.path()));
+    let _ = rx.recv().await;
+    plugin.handle(&json!({ "id": 5, "method": "command/run",
+        "params": { "name": "Agent", "args": "list" } }));
+    assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
+    let logged = rx.recv().await.unwrap();
+    assert_eq!(logged["params"]["level"], "warn");
+    let message = logged["params"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("ruvi-harnessd is not running"),
+        "{message}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn agent_new_creates_a_worktree_via_daemon_socket() {
+    use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+    use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
+
     let (mut plugin, mut rx) = plugin();
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("project");
+    let data = tmp.path().join("data");
     std::fs::create_dir_all(&repo).unwrap();
     for args in [
         &["init", "--quiet"][..],
@@ -100,6 +128,7 @@ async fn agent_new_creates_a_worktree_and_says_so() {
             .arg("-C")
             .arg(&repo)
             .args(args)
+            .env("GIT_CONFIG_GLOBAL", crate::git::NO_GLOBAL_CONFIG)
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
             .env("GIT_COMMITTER_NAME", "t")
@@ -109,12 +138,30 @@ async fn agent_new_creates_a_worktree_and_says_so() {
             .success();
         assert!(ok);
     }
-    initialize(&mut plugin, &[], &tmp.path().join("data"), &json!(repo));
+
+    let listener = DaemonSocket::bind(data.join(DEFAULT_SOCKET_NAME)).unwrap();
+    let sup = Supervisor::new(&data, GlobalQuotas::default());
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept_verified().unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            if let Some(resp) = sup.handle_request(&msg) {
+                writeln!(writer, "{resp}").unwrap();
+                writer.flush().unwrap();
+            }
+        }
+    });
+
+    initialize(&mut plugin, &[], &data, &json!(repo));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "id": 4, "method": "command/run",
         "params": { "name": "Agent", "args": "new claude" } }));
     assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
     let logged = rx.recv().await.unwrap();
+    server.join().unwrap();
     let message = logged["params"]["message"].as_str().unwrap();
     assert_eq!(
         message,

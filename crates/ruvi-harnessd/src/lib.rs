@@ -2,13 +2,22 @@
 //! Computing Base — Ruvi ADR 0015).
 //!
 //! Owns Git worktrees ([`worktrees`]), safe hook-free Git execution ([`git`]),
-//! harness configuration ([`config`]), the `0700` + `SO_PEERCRED` local Unix
-//! socket boundary ([`socket`]), and the supervisor state/quotas foundation
-//! ([`supervisor`]), backed by [`collective`] and [`ruvi_harness_sandbox`].
+//! harness configuration ([`config`]) loaded directly from trusted user TOML
+//! ([`trusted_config`]), global cross-project quotas ([`quotas`]), the
+//! many-to-many `Task <-> Repository` registry ([`registry`]), the `0700` +
+//! `SO_PEERCRED` local Unix socket boundary ([`socket`]), the daemon client
+//! ([`client`]), and the supervisor dispatcher ([`supervisor`]), backed by
+//! [`collective`] and [`ruvi_harness_sandbox`].
 
+#[cfg(unix)]
+pub mod client;
 pub mod config;
 pub mod git;
+pub mod quotas;
+pub mod registry;
 #[cfg(unix)]
 pub mod socket;
 pub mod supervisor;
+mod supervisor_worktree;
+pub mod trusted_config;
 pub mod worktrees;

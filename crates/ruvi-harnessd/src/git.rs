@@ -62,9 +62,8 @@ impl Git {
         }
     }
 
-    /// Runs `git <args>` with extra environment variables; returns its
-    /// trimmed stdout.
-    pub fn run_with_env(&self, args: &[&str], env: &[(&str, &str)]) -> Result<String, GitError> {
+    /// Runs `git <args>` with extra environment variables; returns raw stdout bytes.
+    fn execute(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, GitError> {
         let mut command = Command::new(GIT_PROGRAM);
         command.args(self.location_args());
         command
@@ -78,13 +77,26 @@ impl Git {
             message: format!("could not run git: {e}"),
         })?;
         if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            Ok(output.stdout)
         } else {
             Err(GitError {
                 command: args.join(" "),
                 message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
             })
         }
+    }
+
+    /// Runs `git <args>` with extra environment variables; returns its
+    /// trimmed stdout.
+    pub fn run_with_env(&self, args: &[&str], env: &[(&str, &str)]) -> Result<String, GitError> {
+        let stdout = self.execute(args, env)?;
+        Ok(String::from_utf8_lossy(&stdout).trim().to_owned())
+    }
+
+    /// Runs `git <args>` and returns its raw, untrimmed stdout bytes (for `-z`
+    /// NUL-delimited listings).
+    pub fn run_raw_bytes(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
+        self.execute(args, &[])
     }
 
     /// Runs `git <args>`; returns its trimmed stdout.
