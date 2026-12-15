@@ -174,7 +174,7 @@ fn run_probe(role: &str) {
                     &mut reader,
                     &mut out,
                     methods::REQUEST_PERMISSION,
-                    json!({
+                    &json!({
                         "sessionId": SESSION, "tool": "Bash", "summary": "cargo test",
                         "input": { "command": "cargo test" }, "toolUseId": "toolu_1"
                     }),
@@ -221,7 +221,7 @@ fn acp_prompt(reader: &mut impl BufRead, out: &mut impl Write, all: bool) -> Val
         reader,
         out,
         "session/request_permission",
-        json!({
+        &json!({
             "sessionId": SESSION,
             "toolCall": { "toolCallId": "tc-1", "title": "cargo test", "kind": "execute",
                           "rawInput": { "command": "cargo test" } },
@@ -239,7 +239,7 @@ fn acp_prompt(reader: &mut impl BufRead, out: &mut impl Write, all: bool) -> Val
     serde_json::to_value(PromptResponse::new(StopReason::EndTurn)).unwrap()
 }
 
-fn ask(reader: &mut impl BufRead, out: &mut impl Write, method: &str, params: Value) -> Value {
+fn ask(reader: &mut impl BufRead, out: &mut impl Write, method: &str, params: &Value) -> Value {
     send(
         out,
         &json!({ "jsonrpc": JSONRPC_VERSION, "id": "probe-1", "method": method,
