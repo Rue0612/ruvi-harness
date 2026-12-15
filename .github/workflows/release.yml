@@ -1,0 +1,130 @@
+# Builds prebuilt release executables across Linux and macOS and publishes them
+# with SHA256SUMS on version tags (Ruvi ADR 0014).
+#
+# The full CI runs first, so a tag never ships an unverified commit. A manual
+# run builds and uploads the bundle without publishing a release.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build release executables (${{ matrix.target }})
+    needs: ci
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-linux
+            os: ubuntu-24.04
+          - target: aarch64-linux
+            os: ubuntu-24.04-arm
+          - target: aarch64-macos
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup toolchain install --no-self-update
+      # Restores the cache written by the CI release build on main.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Build workspace
+        run: cargo build --workspace --release --locked
+      - name: Smoke test binaries
+        run: |
+          ./target/release/ruvi-harness --version
+          ./target/release/ruvi-harness --help
+          ./target/release/ruvi-harnessd --version
+          ./target/release/ruvi-harnessd --help
+          ./target/release/collective --version
+          ./target/release/collective --help
+      - name: Stage platform executables
+        run: |
+          mkdir -p dist
+          install -m 0755 target/release/ruvi-harness "dist/ruvi-harness-${{ matrix.target }}"
+          install -m 0755 target/release/ruvi-harnessd "dist/ruvi-harnessd-${{ matrix.target }}"
+          install -m 0755 target/release/collective "dist/collective-${{ matrix.target }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  package:
+    name: Generate SHA256SUMS bundle
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: Verify executables and compute SHA256SUMS
+        run: |
+          for target in x86_64-linux aarch64-linux aarch64-macos; do
+            for bin in ruvi-harness ruvi-harnessd collective; do
+              test -f "dist/${bin}-${target}"
+            done
+          done
+          chmod 0755 dist/ruvi-harness-* dist/ruvi-harnessd-* dist/collective-*
+          (
+            cd dist
+            LC_ALL=C sha256sum ruvi-harness-* ruvi-harnessd-* collective-* > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish GitHub release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle
+          path: dist
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod 0755 dist/ruvi-harness-* dist/ruvi-harnessd-* dist/collective-*
+          (cd dist && sha256sum -c SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --generate-notes \
+            dist/*
