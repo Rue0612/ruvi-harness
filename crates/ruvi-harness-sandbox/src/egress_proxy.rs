@@ -43,11 +43,14 @@ pub struct EgressPolicy {
     pub allowed_hosts: BTreeSet<EgressHost>,
     /// Permitted destination TCP ports (defaults to `[443]`).
     pub allowed_ports: BTreeSet<u16>,
-    /// Proxy-side headers (such as API keys) injected per allowlisted host on
-    /// HTTP forward requests so agents never hold raw credentials.
+    /// Proxy-side headers (such as API keys) per credential host. Agents send
+    /// plain `http://` requests to these hosts and the proxy re-originates them
+    /// over TLS with these headers, so agents never hold raw credentials.
     pub injected_headers: BTreeMap<EgressHost, Vec<(String, String)>>,
     #[cfg(test)]
     pub(crate) test_upstream_override: Option<SocketAddr>,
+    #[cfg(test)]
+    pub(crate) test_tls_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
 }
 
 impl EgressPolicy {
@@ -62,6 +65,8 @@ impl EgressPolicy {
             injected_headers: BTreeMap::new(),
             #[cfg(test)]
             test_upstream_override: None,
+            #[cfg(test)]
+            test_tls_roots: Vec::new(),
         }
     }
 
@@ -72,7 +77,10 @@ impl EgressPolicy {
         self
     }
 
-    /// Registers a header injected by the proxy when forwarding to `host`.
+    /// Registers a header injected by the proxy when forwarding to `host`,
+    /// which makes `host` a credential host (harness ADR 0002): forward requests
+    /// to it are re-originated over TLS on port `443`, and the injected header
+    /// replaces any agent header of the same name.
     pub fn inject_header(
         &mut self,
         host: EgressHost,
@@ -83,6 +91,12 @@ impl EgressPolicy {
             .entry(host)
             .or_default()
             .push((name.into(), value.into()));
+    }
+
+    /// Returns `true` when the proxy injects headers for `host`.
+    #[must_use]
+    pub fn is_credential_host(&self, host: &EgressHost) -> bool {
+        self.injected_headers.contains_key(host)
     }
 
     /// Returns `true` iff both `host` and `port` are explicitly allowlisted.
@@ -141,7 +155,9 @@ impl EgressProxyServer {
 
         let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let killed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let tls = crate::egress_tls::TlsOriginator::for_policy(&policy)?;
         let ctx = Arc::new(ServerContext {
+            tls,
             policy,
             registry,
             on_kill_switch,
@@ -207,6 +223,7 @@ impl Drop for EgressProxyServer {
 
 #[cfg(unix)]
 struct ServerContext {
+    tls: crate::egress_tls::TlsOriginator,
     policy: EgressPolicy,
     registry: Arc<crate::canary::CanaryRegistry>,
     on_kill_switch: Option<KillSwitchCallback>,
@@ -217,7 +234,7 @@ struct ServerContext {
 fn handle_client(mut client: std::os::unix::net::UnixStream, ctx: &ServerContext) {
     use std::sync::atomic::Ordering;
 
-    use crate::egress_proxy_parse::{ProxyParseError, ProxyRequestKind, read_proxy_request};
+    use crate::egress_proxy_parse::{ProxyParseError, read_proxy_request};
 
     let _ = client.set_read_timeout(Some(PROXY_IO_TIMEOUT));
     let _ = client.set_write_timeout(Some(PROXY_IO_TIMEOUT));
@@ -249,16 +266,15 @@ fn handle_client(mut client: std::os::unix::net::UnixStream, ctx: &ServerContext
         return;
     }
 
-    let (host, port) = match &request.kind {
-        ProxyRequestKind::Connect { host, port, .. }
-        | ProxyRequestKind::Forward { host, port, .. } => (host, *port),
+    let route = match crate::egress_tls::route_request(&ctx.policy, &request.kind) {
+        Ok(route) => route,
+        Err(reason) => {
+            reply_error_and_close(&mut client, 403, "Forbidden", reason);
+            return;
+        }
     };
-    if !ctx.policy.is_allowed(host, port) {
-        reply_error_and_close(&mut client, 403, "Forbidden", "egress host/port denied");
-        return;
-    }
 
-    let Some(upstream_addr) = resolve_public_upstream(&ctx.policy, host, port) else {
+    let Some(upstream_addr) = resolve_public_upstream(&ctx.policy, route.host, route.port) else {
         reply_error_and_close(
             &mut client,
             403,
@@ -275,7 +291,11 @@ fn handle_client(mut client: std::os::unix::net::UnixStream, ctx: &ServerContext
     };
     let _ = upstream.set_read_timeout(Some(PROXY_IO_TIMEOUT));
     let _ = upstream.set_write_timeout(Some(PROXY_IO_TIMEOUT));
-    dispatch_to_upstream(client, upstream, &ctx.policy, request.kind);
+    if route.tls {
+        crate::egress_tls::relay_over_tls(client, upstream, &ctx.tls, &ctx.policy, &request.kind);
+    } else {
+        dispatch_to_upstream(client, upstream, request.kind);
+    }
 }
 
 #[cfg(unix)]
@@ -315,7 +335,6 @@ fn check_and_trip_kill_switch(
 fn dispatch_to_upstream(
     mut client: std::os::unix::net::UnixStream,
     mut upstream: std::net::TcpStream,
-    policy: &EgressPolicy,
     kind: crate::egress_proxy_parse::ProxyRequestKind,
 ) {
     use std::io::Write;
@@ -337,7 +356,7 @@ fn dispatch_to_upstream(
             crate::egress_bridge::relay_streams(client, upstream);
         }
         forward @ ProxyRequestKind::Forward { .. } => {
-            if crate::egress_forward::forward_http(&mut upstream, policy, &forward).is_err() {
+            if crate::egress_forward::forward_http(&mut upstream, &forward, &[]).is_err() {
                 reply_error_and_close(&mut client, 502, "Bad Gateway", "upstream write failed");
                 return;
             }
@@ -363,7 +382,7 @@ fn resolve_public_upstream(
 }
 
 #[cfg(unix)]
-fn reply_error_and_close(
+pub(crate) fn reply_error_and_close(
     stream: &mut std::os::unix::net::UnixStream,
     code: u16,
     reason: &str,

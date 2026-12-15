@@ -1,17 +1,19 @@
 //! Plain-HTTP absolute-form forwarding for the egress proxy (Ruvi ADR 0015).
 
-use crate::egress_proxy::EgressPolicy;
-use crate::egress_proxy_parse::DEFAULT_HTTP_PORT;
+use std::io::Write;
 
+use crate::egress_proxy_parse::{DEFAULT_HTTP_PORT, ProxyRequestKind};
+
+/// Writes a forward `request` to `upstream` in origin form.
+///
+/// `injected` headers replace agent headers of the same name. Callers pass
+/// them only for a TLS upstream ([`crate::egress_tls`]), so a credential never
+/// travels over plain TCP.
 pub(crate) fn forward_http(
-    upstream: &mut std::net::TcpStream,
-    policy: &EgressPolicy,
-    request: &crate::egress_proxy_parse::ProxyRequestKind,
+    upstream: &mut impl Write,
+    request: &ProxyRequestKind,
+    injected: &[(String, String)],
 ) -> std::io::Result<()> {
-    use std::io::Write;
-
-    use crate::egress_proxy_parse::ProxyRequestKind;
-
     let ProxyRequestKind::Forward {
         method,
         host,
@@ -28,19 +30,11 @@ pub(crate) fn forward_http(
     } else {
         format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n")
     };
-    for (name, val) in headers {
-        head.push_str(name);
+    for (name, val) in crate::egress_tls::merge_injected_headers(headers, injected) {
+        head.push_str(&name);
         head.push_str(": ");
-        head.push_str(val);
+        head.push_str(&val);
         head.push_str("\r\n");
-    }
-    if let Some(extra) = policy.injected_headers.get(host) {
-        for (name, val) in extra {
-            head.push_str(name);
-            head.push_str(": ");
-            head.push_str(val);
-            head.push_str("\r\n");
-        }
     }
     if !body.is_empty() {
         use std::fmt::Write as _;

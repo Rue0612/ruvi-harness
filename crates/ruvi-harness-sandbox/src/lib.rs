@@ -32,6 +32,8 @@ mod egress_bridge;
 mod egress_forward;
 pub mod egress_proxy;
 mod egress_proxy_parse;
+#[cfg(unix)]
+mod egress_tls;
 pub mod exec;
 #[cfg(target_os = "linux")]
 mod landlock;
