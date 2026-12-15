@@ -35,6 +35,7 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 - [x] Define `AgentBackend` trait and native ACP client adapter (propose dependency to Rue before adding any crate per Rule 3).
 - [x] Define and implement the `ruvi-harness-driver` stdio JSON-RPC protocol covering external drivers (`ruvi-antigravity`, `ruvi-claude`, `ruvi-opencode`, and community drivers).
 - [x] Implement deterministic `TaskCapsule` updates on every turn and first-class `QuotaExhausted` pause/resume/handoff (`on_quota_exhausted = "ask" | "wait" | "fallback"`).
+- [x] Start agents from trusted `[plugin.config.backends.<id>]` tables inside Zone A (`agent/start`, `agent/prompt`, `agent/cancel`, `agent/stop`, `agent/list`) with a private home, a per-agent egress proxy and a quota lease, and drive them from `:Agent start/prompt/cancel/stop/running` (decision 0003).
 - [x] Add Release workflow building prebuilt binaries + `SHA256SUMS` for `ruvi-harness`, `ruvi-harnessd`, and `collective` (ADR 0014).
 - [x] Update `README.md` and re-record `docs/demo.gif` from a real run to showcase all shipped `v0` capabilities, commands, configuration, security model, and verification steps.
 

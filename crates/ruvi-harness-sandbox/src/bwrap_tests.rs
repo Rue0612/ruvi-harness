@@ -33,6 +33,8 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         home: None,
         limits: ResourceLimits::console_defaults(),
         extra_env: &[("HTTP_PROXY", "http://127.0.0.1:8080")],
+        tool_paths: &[],
+        read_only_files: &[],
     };
     let (a_args, a_guard) = launcher
         .build_zone_a_args(&zone_a, &empty_ro, OsStr::new("claude"), &[])
@@ -157,4 +159,52 @@ fn run_zone_c_fails_closed_when_bwrap_missing_on_linux() {
     assert!(matches!(err, SandboxError::BubblewrapMissing));
     #[cfg(not(target_os = "linux"))]
     assert!(matches!(err, SandboxError::UnsupportedPlatform));
+}
+
+#[test]
+fn zone_a_mounts_tool_paths_and_read_only_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path().join("worktree");
+    let agent_tmp = tmp.path().join("tmp");
+    let proxy_dir = tmp.path().join("proxy");
+    let empty_ro = tmp.path().join("empty");
+    for d in [&wt, &agent_tmp, &proxy_dir, &empty_ro] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let tool = tmp.path().join("tools");
+    let login = tmp.path().join("login.json");
+    let placed = agent_tmp.join("home/login.json");
+    let launcher = ZoneLauncher {
+        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+    };
+    let spec = ZoneASpec {
+        worktree: &wt,
+        git_common_dir: tmp.path(),
+        tmp_dir: &agent_tmp,
+        proxy_socket_dir: &proxy_dir,
+        path_var: None,
+        home: None,
+        limits: ResourceLimits::console_defaults(),
+        extra_env: &[],
+        tool_paths: &[&tool],
+        read_only_files: &[(&login, &placed)],
+    };
+    let policy = spec.policy();
+    assert!(policy.execute.contains(&tool) && policy.read.contains(&tool));
+    assert!(policy.read.contains(&placed) && !policy.write.contains(&placed));
+    let (args, _guard) = launcher
+        .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])
+        .unwrap();
+    assert!(
+        args.windows(3).any(|w| w[0] == "--ro-bind"
+            && w[1] == login.as_os_str()
+            && w[2] == placed.as_os_str()),
+        "read-only file bind: {args:?}"
+    );
+    let bind_at = |dest: &Path| args.iter().position(|a| a == dest.as_os_str()).unwrap();
+    assert!(
+        bind_at(&agent_tmp) < bind_at(&placed),
+        "the file is mounted over its writable parent: {args:?}"
+    );
 }

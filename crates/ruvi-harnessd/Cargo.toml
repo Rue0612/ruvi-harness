@@ -28,5 +28,9 @@ tempfile.workspace = true
 name = "backend_protocols"
 harness = false
 
+[[test]]
+name = "agent_zone_a"
+harness = false
+
 [lints]
 workspace = true

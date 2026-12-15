@@ -10,6 +10,7 @@ use collective::store::{CollectiveStore, StoreError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agents::AgentTable;
 use crate::config::HarnessConfig;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
@@ -35,6 +36,8 @@ pub const QUOTA_EXHAUSTED: i64 = -32001;
 pub const REGISTRY_ERROR: i64 = -32002;
 /// JSON-RPC error code: git worktree operation failed.
 pub const WORKTREE_ERROR: i64 = -32003;
+/// JSON-RPC error code: an agent could not start or its backend failed.
+pub const AGENT_ERROR: i64 = -32004;
 
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;
@@ -52,6 +55,8 @@ pub struct Supervisor {
     pub(crate) config: HarnessConfig,
     initial_quotas: GlobalQuotas,
     state: Arc<Mutex<SupervisorState>>,
+    pub(crate) agents: AgentTable,
+    pub(crate) trampoline: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -130,7 +135,17 @@ impl Supervisor {
             config,
             initial_quotas,
             state: Arc::new(Mutex::new(state)),
+            agents: AgentTable::default(),
+            trampoline: std::env::current_exe().ok(),
         }
+    }
+
+    /// Uses `trampoline` as the `sandbox-exec` executable for agents
+    /// (default: this process's own executable).
+    #[must_use]
+    pub fn with_trampoline(mut self, trampoline: PathBuf) -> Self {
+        self.trampoline = Some(trampoline);
+        self
     }
 
     /// The underlying standalone [`CollectiveStore`].
@@ -202,6 +217,11 @@ impl Supervisor {
             "worktree/remove" => self.handle_worktree_remove(params),
             "worktree/unlock_stale" => self.handle_unlock_stale(params),
             "worktree/prune_finished" => self.handle_prune_finished(params),
+            "agent/start" => self.handle_agent_start(params),
+            "agent/prompt" => self.handle_agent_prompt(params),
+            "agent/cancel" => self.handle_agent_cancel(params),
+            "agent/stop" => self.handle_agent_stop(params),
+            "agent/list" => Ok(self.handle_agent_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
     }
@@ -210,6 +230,26 @@ impl Supervisor {
         self.state
             .lock()
             .map_err(|_| (INTERNAL_ERROR, "supervisor state lock poisoned".to_owned()))
+    }
+
+    pub(crate) fn acquire_agent_lease(&self, task_id: &str) -> Result<u64, RpcError> {
+        self.lock_state()?
+            .quotas
+            .acquire_agent(task_id)
+            .map_err(map_quota_error)
+    }
+
+    pub(crate) fn release_lease(&self, lease_id: u64) {
+        if let Ok(mut state) = self.lock_state() {
+            let _ = state.quotas.release(lease_id);
+        }
+    }
+
+    pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
+        self.lock_state()?
+            .quotas
+            .record_usage(tokens, cost_micros)
+            .map_err(map_quota_error)
     }
 
     fn handle_status(&self) -> RpcResult {

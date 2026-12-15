@@ -73,7 +73,8 @@ struct Plugin {
     granted: Vec<String>,
     /// Problems found in `initialize`, shown once Ruvi may be called.
     problems: Vec<String>,
-    /// One `:Agent` at a time: two git commands on one repository can race.
+    /// One git-changing `:Agent` at a time: two git commands on one
+    /// repository can race. Prompts, cancel and stop do not take it.
     busy: Arc<AtomicBool>,
 }
 
@@ -189,7 +190,8 @@ impl Plugin {
         else {
             return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: no project is open"));
         };
-        if self.busy.swap(true, Ordering::AcqRel) {
+        let uses_git = sub.uses_git();
+        if uses_git && self.busy.swap(true, Ordering::AcqRel) {
             return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: still busy"));
         }
         let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
@@ -204,7 +206,9 @@ impl Plugin {
                 level: Level::Error,
                 open_tab: None,
             });
-            busy.store(false, Ordering::Release);
+            if uses_git {
+                busy.store(false, Ordering::Release);
+            }
             report(&plugin_host, ui, outcome).await;
         });
     }

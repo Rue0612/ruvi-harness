@@ -6,8 +6,9 @@
 //! session forking.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
-use std::process::Command;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -15,8 +16,9 @@ use serde_json::{Value, json};
 
 use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
 use super::{
-    AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, ModelDescriptor,
-    PromptRequest, QuotaExhaustedEvent, SessionHandle, SessionOpenRequest, TurnReport,
+    AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
+    DEFAULT_TURN_TIMEOUT, ModelDescriptor, PromptRequest, QuotaExhaustedEvent, SessionHandle,
+    SessionOpenRequest, TurnReport,
 };
 
 /// Wire protocol version spoken with external `ruvi-harness-driver` binaries.
@@ -80,10 +82,10 @@ struct DriverPromptParams<'a> {
 /// Client adapter speaking `ruvi-harness-driver` v1 over [`StdioJsonRpc`].
 pub struct DriverBackend {
     provider_id: String,
-    program: PathBuf,
-    args: Vec<OsString>,
-    envs: Vec<(OsString, OsString)>,
+    command: Command,
     timeout: Duration,
+    turn_timeout: Duration,
+    stderr_log: Option<PathBuf>,
     transport: Option<StdioJsonRpc>,
 }
 
@@ -92,15 +94,24 @@ impl DriverBackend {
     #[must_use]
     pub fn new(
         provider_id: impl Into<String>,
-        program: impl Into<PathBuf>,
+        program: impl AsRef<Path>,
         args: Vec<OsString>,
     ) -> Self {
+        let mut command = Command::new(program.as_ref());
+        command.args(args);
+        Self::from_command(provider_id, command)
+    }
+
+    /// Configures a backend launched by a ready `command`, such as the Zone A
+    /// `bwrap` command from `ZoneLauncher::zone_a_command`.
+    #[must_use]
+    pub fn from_command(provider_id: impl Into<String>, command: Command) -> Self {
         Self {
             provider_id: provider_id.into(),
-            program: program.into(),
-            args,
-            envs: Vec::new(),
+            command,
             timeout: DEFAULT_RPC_TIMEOUT,
+            turn_timeout: DEFAULT_TURN_TIMEOUT,
+            stderr_log: None,
             transport: None,
         }
     }
@@ -108,7 +119,7 @@ impl DriverBackend {
     /// Appends environment variables passed to the driver subprocess.
     #[must_use]
     pub fn with_env(mut self, envs: Vec<(OsString, OsString)>) -> Self {
-        self.envs = envs;
+        self.command.envs(envs);
         self
     }
 
@@ -116,6 +127,20 @@ impl DriverBackend {
     #[must_use]
     pub const fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Appends the backend's stderr to `path` instead of discarding it.
+    #[must_use]
+    pub fn with_stderr_log(mut self, path: PathBuf) -> Self {
+        self.stderr_log = Some(path);
+        self
+    }
+
+    /// Overrides the wall-clock limit of one prompt turn.
+    #[must_use]
+    pub const fn with_turn_timeout(mut self, timeout: Duration) -> Self {
+        self.turn_timeout = timeout;
         self
     }
 
@@ -144,12 +169,15 @@ impl DriverBackend {
 
     fn ensure_transport(&mut self) -> Result<&mut StdioJsonRpc, BackendError> {
         if self.transport.is_none() {
-            let mut cmd = Command::new(&self.program);
-            cmd.args(&self.args);
-            for (k, v) in &self.envs {
-                cmd.env(k, v);
-            }
-            self.transport = Some(StdioJsonRpc::spawn(&mut cmd, self.timeout)?);
+            let stderr = match &self.stderr_log {
+                Some(path) => Stdio::from(OpenOptions::new().create(true).append(true).open(path)?),
+                None => Stdio::null(),
+            };
+            self.transport = Some(StdioJsonRpc::spawn_with_stderr(
+                &mut self.command,
+                self.timeout,
+                stderr,
+            )?);
         }
         self.transport.as_mut().ok_or(BackendError::TransportClosed)
     }
@@ -206,9 +234,11 @@ impl AgentBackend for DriverBackend {
         })?;
         let mut events = Vec::new();
         let mut quota_exhausted: Option<QuotaExhaustedEvent> = None;
-        let raw = self.ensure_transport()?.call_with_handler(
+        let turn_timeout = self.turn_timeout;
+        let raw = self.ensure_transport()?.call_with_timeout(
             methods::PROMPT,
             &params,
+            turn_timeout,
             |writer, msg| {
                 if let (Some(id), Some(_method)) = (msg.get("id"), msg.get("method")) {
                     writer.send_error(id, RPC_METHOD_NOT_FOUND, "method not handled")?;
@@ -235,9 +265,12 @@ impl AgentBackend for DriverBackend {
         })
     }
 
-    fn cancel(&mut self, session_id: &str) -> Result<(), BackendError> {
-        self.ensure_transport()?
-            .send_notification(methods::CANCEL, &json!({ "sessionId": session_id }))
+    fn cancel_handle(&mut self, session_id: &str) -> Result<CancelHandle, BackendError> {
+        Ok(CancelHandle {
+            writer: self.ensure_transport()?.writer(),
+            method: methods::CANCEL,
+            params: json!({ "sessionId": session_id }),
+        })
     }
 
     fn shutdown(&mut self) -> Result<(), BackendError> {

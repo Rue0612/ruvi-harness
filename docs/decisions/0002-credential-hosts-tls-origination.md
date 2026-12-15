@@ -47,6 +47,8 @@ certificate store.
 ## Alternatives rejected
 - **Read-only mount of the Claude Code credential file into Zone A:** simpler,
   but the agent can read the token and send it to any allowlisted host.
+  Still rejected for API keys; decision `0003` uses it for Claude
+  subscriptions, which the harness may not intermediate.
 - **Token in an environment variable for the driver:** same exposure as the
   file.
 - **`aws-lc-rs` provider (rustls' default, with post-quantum key exchange):**

@@ -6,6 +6,7 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use ruvi_harness_sandbox::ExecutionMode;
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,10 @@ pub mod acp;
 pub mod driver;
 pub mod lifecycle;
 pub mod stdio;
+
+/// Default wall-clock limit for one prompt turn, which runs far longer than an
+/// ordinary backend request (30 minutes).
+pub const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Transport flavor backing an [`AgentBackend`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +250,24 @@ pub enum BackendError {
     Json(#[from] serde_json::Error),
 }
 
+/// A ready-made cancel notification for one session. It shares the backend's
+/// stdin, so it can be sent from another thread while
+/// [`AgentBackend::send_prompt`] is still waiting for the turn to end.
+pub struct CancelHandle {
+    writer: stdio::RpcWriter,
+    method: &'static str,
+    params: serde_json::Value,
+}
+
+impl CancelHandle {
+    /// Asks the backend to stop the turn in flight.
+    pub fn send(&self) -> Result<(), BackendError> {
+        self.writer
+            .clone()
+            .send_notification(self.method, &self.params)
+    }
+}
+
 /// Unified control-plane trait implemented by both native ACP adapters and
 /// external `ruvi-harness-driver` processes.
 pub trait AgentBackend {
@@ -257,7 +280,11 @@ pub trait AgentBackend {
     /// Sends one prompt turn and streams events until completion or exhaustion.
     fn send_prompt(&mut self, req: &PromptRequest) -> Result<TurnReport, BackendError>;
     /// Requests cancellation of an in-flight turn for `session_id`.
-    fn cancel(&mut self, session_id: &str) -> Result<(), BackendError>;
+    fn cancel(&mut self, session_id: &str) -> Result<(), BackendError> {
+        self.cancel_handle(session_id)?.send()
+    }
+    /// A handle that cancels `session_id`'s turn from another thread.
+    fn cancel_handle(&mut self, session_id: &str) -> Result<CancelHandle, BackendError>;
     /// Gracefully closes transport and terminates the child process.
     fn shutdown(&mut self) -> Result<(), BackendError>;
 }

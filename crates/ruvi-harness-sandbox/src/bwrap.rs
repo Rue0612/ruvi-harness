@@ -93,6 +93,12 @@ pub struct ZoneASpec<'a> {
     pub limits: ResourceLimits,
     /// Explicit environment variables injected after `--clearenv`.
     pub extra_env: &'a [(&'a str, &'a str)],
+    /// Extra host paths made readable and executable (an agent's own binary
+    /// and the tools it runs that live outside `$PATH`).
+    pub tool_paths: &'a [&'a Path],
+    /// Host files mounted read-only at another path (`(source, destination)`),
+    /// such as an agent's own login file placed in its private home.
+    pub read_only_files: &'a [(&'a Path, &'a Path)],
 }
 
 impl ZoneASpec<'_> {
@@ -113,6 +119,15 @@ impl ZoneASpec<'_> {
         policy.write.push(self.proxy_socket_dir.to_path_buf());
         policy.proxy_socket = Some(self.proxy_socket_dir.join(DEFAULT_PROXY_SOCKET_NAME));
         append_search_and_toolchain_paths(&mut policy, self.worktree, self.path_var, self.home);
+        for tool in self.tool_paths {
+            policy.read.push(tool.to_path_buf());
+            policy.execute.push(tool.to_path_buf());
+        }
+        policy.read.extend(
+            self.read_only_files
+                .iter()
+                .map(|(_, dest)| dest.to_path_buf()),
+        );
         dedup_policy(&mut policy);
         policy
     }
@@ -267,6 +282,7 @@ impl ZoneLauncher {
             canary_env_file: None,
             path_var: spec.path_var,
             extra_env: spec.extra_env,
+            read_only_files: spec.read_only_files,
             empty_ro_dir,
         };
         build_bwrap_args(&self.trampoline, &inputs, program, args)
@@ -289,6 +305,7 @@ impl ZoneLauncher {
             canary_env_file: spec.canary_env_file,
             path_var: spec.path_var,
             extra_env: spec.extra_env,
+            read_only_files: &[],
             empty_ro_dir,
         };
         build_bwrap_args(&self.trampoline, &inputs, program, args)
@@ -317,6 +334,7 @@ impl ZoneLauncher {
             canary_env_file: spec.canary_env_file,
             path_var: spec.path_var,
             extra_env: spec.extra_env,
+            read_only_files: &[],
             empty_ro_dir: &empty_ro_dir,
         };
         let (bwrap_args, mut guard) = build_bwrap_args(&self.trampoline, &inputs, program, args)?;

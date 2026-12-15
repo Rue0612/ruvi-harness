@@ -45,6 +45,7 @@ pub(crate) struct LaunchInputs<'a> {
     pub canary_env_file: Option<&'a Path>,
     pub path_var: Option<&'a OsStr>,
     pub extra_env: &'a [(&'a str, &'a str)],
+    pub read_only_files: &'a [(&'a Path, &'a Path)],
     pub empty_ro_dir: &'a Path,
 }
 
@@ -72,6 +73,12 @@ pub(crate) fn build_bwrap_args(
         inputs.empty_ro_dir,
         inputs.canary_env_file,
     )?;
+    for (source, dest) in inputs.read_only_files {
+        binds.insert(
+            dest.to_path_buf(),
+            BindSource::ExactReadOnly(source.to_path_buf()),
+        );
+    }
 
     let mut ordered: Vec<(PathBuf, BindSource)> = binds.into_iter().collect();
     ordered.sort_by(|(a, _), (b, _)| {

@@ -11,16 +11,21 @@
 //! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
 
+#[cfg(unix)]
+pub mod agents;
 pub mod backend;
 #[cfg(unix)]
 pub mod client;
 pub mod config;
+pub mod config_backends;
 pub mod git;
 pub mod quotas;
 pub mod registry;
 #[cfg(unix)]
 pub mod socket;
 pub mod supervisor;
+#[cfg(unix)]
+mod supervisor_agent;
 mod supervisor_capsule;
 mod supervisor_worktree;
 pub mod trusted_config;

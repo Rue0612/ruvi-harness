@@ -1,0 +1,104 @@
+//! Tests for `[plugin.config.backends.<id>]` parsing and validation.
+
+use serde_json::json;
+
+use super::{BackendConfig, BackendConfigError, expand_home};
+use crate::backend::{BackendKind, DEFAULT_TURN_TIMEOUT};
+use crate::config::HarnessConfig;
+
+fn claude() -> BackendConfig {
+    serde_json::from_value(json!({
+        "kind": "driver",
+        "command": ["~/bin/ruvi-harness-claude-driver"],
+        "egress_hosts": ["api.anthropic.com"],
+        "env": { "ANTHROPIC_BASE_URL": "http://api.anthropic.com" },
+        "home_files": [{ "source": "~/.claude/.credentials.json", "target": ".claude/.credentials.json" }],
+        "inject": [{ "host": "api.anthropic.com", "header": "x-api-key", "value_file": "~/key" }],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_backend_table_reads_with_defaults() {
+    let (config, problem) = HarnessConfig::from_value(&json!({
+        "backends": { "claude": serde_json::to_value(claude()).unwrap() },
+    }));
+    assert_eq!(problem, None);
+    let backend = &config.backends["claude"];
+    assert_eq!(backend.kind, BackendKind::Driver);
+    assert_eq!(backend.turn_timeout_secs, DEFAULT_TURN_TIMEOUT.as_secs());
+    assert!(!backend.home_files[0].copy);
+    assert_eq!(backend.validate("claude"), Ok(()));
+}
+
+#[test]
+fn unknown_backend_keys_are_rejected() {
+    let (config, problem) = HarnessConfig::from_value(&json!({
+        "backends": { "x": { "kind": "acp", "command": ["a"], "secret": "no" } },
+    }));
+    assert!(config.backends.is_empty());
+    assert!(problem.is_some());
+}
+
+#[test]
+fn validation_rejects_unsafe_tables() {
+    let mut empty = claude();
+    empty.command.clear();
+    assert_eq!(
+        empty.validate("c"),
+        Err(BackendConfigError::EmptyCommand("c".to_owned()))
+    );
+
+    let mut stray = claude();
+    stray.egress_hosts.clear();
+    assert!(matches!(
+        stray.validate("c"),
+        Err(BackendConfigError::InjectHostNotAllowed { .. })
+    ));
+
+    let mut ip = claude();
+    ip.egress_hosts.push("127.0.0.1".to_owned());
+    assert!(matches!(
+        ip.validate("c"),
+        Err(BackendConfigError::BadHost { .. })
+    ));
+
+    for target in ["/etc/passwd", "../escape", ".claude/../../x", ""] {
+        let mut bad = claude();
+        bad.home_files[0].target = target.to_owned();
+        assert!(
+            matches!(bad.validate("c"), Err(BackendConfigError::BadTarget { .. })),
+            "{target}"
+        );
+    }
+
+    let mut proxy = claude();
+    proxy
+        .env
+        .insert("HTTPS_PROXY".to_owned(), "http://evil".to_owned());
+    assert!(matches!(
+        proxy.validate("c"),
+        Err(BackendConfigError::ReservedEnv { .. })
+    ));
+
+    let mut zero = claude();
+    zero.turn_timeout_secs = 0;
+    assert!(matches!(
+        zero.validate("c"),
+        Err(BackendConfigError::ZeroTimeout(_))
+    ));
+}
+
+#[test]
+fn only_a_leading_tilde_slash_expands() {
+    let home = std::env::var_os("HOME").unwrap();
+    assert_eq!(
+        expand_home("~/x/y"),
+        std::path::Path::new(&home).join("x/y")
+    );
+    assert_eq!(
+        expand_home("/abs/~/x"),
+        std::path::PathBuf::from("/abs/~/x")
+    );
+    assert_eq!(expand_home("~user/x"), std::path::PathBuf::from("~user/x"));
+}

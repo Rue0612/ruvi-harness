@@ -13,6 +13,21 @@ fn parse_subcommands() {
     assert_eq!(parse("remove a-1"), Ok(Subcommand::Remove("a-1".into())));
     assert_eq!(parse("discard a-1"), Ok(Subcommand::Discard("a-1".into())));
     assert_eq!(
+        parse("start claude"),
+        Ok(Subcommand::Start("claude".into()))
+    );
+    assert_eq!(
+        parse("prompt claude-1  fix the  parser "),
+        Ok(Subcommand::Prompt(
+            "claude-1".into(),
+            "fix the  parser".into()
+        )),
+        "the rest of the line is the prompt"
+    );
+    assert_eq!(parse("cancel a-1"), Ok(Subcommand::Cancel("a-1".into())));
+    assert_eq!(parse("stop a-1"), Ok(Subcommand::Stop("a-1".into())));
+    assert_eq!(parse("running"), Ok(Subcommand::Running));
+    assert_eq!(
         parse("checkpoint a-1"),
         Ok(Subcommand::Checkpoint("a-1".into(), None))
     );
@@ -31,10 +46,75 @@ fn parse_subcommands() {
         "checkpoint",
         "list x",
         "new a b",
-        "start a",
+        "start",
+        "start a b",
+        "prompt",
+        "prompt a-1",
+        "cancel",
+        "stop",
+        "running x",
     ] {
         assert!(parse(bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn only_git_commands_take_the_busy_flag() {
+    assert!(Subcommand::Start("c".into()).uses_git());
+    assert!(Subcommand::New("c".into()).uses_git());
+    for sub in [
+        Subcommand::Prompt("a".into(), "hi".into()),
+        Subcommand::Cancel("a".into()),
+        Subcommand::Stop("a".into()),
+        Subcommand::Running,
+    ] {
+        assert!(!sub.uses_git(), "{sub:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn prompt_answers_become_messages() {
+    use serde_json::json;
+    let reply = prompt_outcome(
+        "a-1",
+        &json!({ "text": " done \n", "report": { "stop_reason": "end_turn" } }),
+    );
+    assert_eq!(reply, Outcome::info("a-1: done".into()));
+    let empty = prompt_outcome(
+        "a-1",
+        &json!({ "text": "", "report": { "stop_reason": "cancelled" } }),
+    );
+    assert_eq!(empty.message, "a-1: turn ended (cancelled)");
+    let quota = prompt_outcome(
+        "a-1",
+        &json!({ "text": "ok", "quotaProblem": "over budget" }),
+    );
+    assert_eq!(quota, Outcome::warn("a-1: ok; over budget".into()));
+    let killed = prompt_outcome("a-1", &json!({ "text": "x", "proxyKilled": true }));
+    assert_eq!(killed.level, Level::Warn);
+    assert!(
+        killed.message.contains("egress proxy"),
+        "{}",
+        killed.message
+    );
+    assert_eq!(running_text(&json!({ "agents": [] })), "no running agents");
+    assert_eq!(
+        running_text(&json!({ "agents": [{ "id": "c-1", "backend": "claude" }] })),
+        "c-1 (claude)"
+    );
+}
+
+#[test]
+fn agents_need_the_daemon_in_process() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run(
+        &Subcommand::Running,
+        tmp.path(),
+        tmp.path(),
+        &HarnessConfig::default(),
+    );
+    assert_eq!(out.level, Level::Warn);
 }
 
 #[test]
