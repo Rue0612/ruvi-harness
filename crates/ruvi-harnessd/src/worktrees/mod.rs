@@ -25,6 +25,10 @@ use sha2::{Digest, Sha256};
 
 use crate::git::{Git, GitError};
 
+mod porcelain;
+
+use self::porcelain::{agent_worktrees, parse_porcelain};
+
 /// Prefix of every agent branch: `ruvi/agent/<id>`.
 pub const BRANCH_PREFIX: &str = "ruvi/agent/";
 /// Directory under the data directory that holds every project's agent
@@ -181,56 +185,6 @@ pub fn next_id(agent: &str, taken: &[String]) -> String {
         .map(|n| format!("{agent}-{n}"))
         .find(|id| !taken.iter().any(|t| t == id))
         .unwrap_or_default()
-}
-
-/// One entry of `git worktree list --porcelain`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct PorcelainEntry {
-    path: PathBuf,
-    /// Full ref, e.g. `refs/heads/main`; `None` when detached.
-    branch: Option<String>,
-    prunable: bool,
-}
-
-/// Parses `git worktree list --porcelain`: blocks separated by blank lines,
-/// each starting with `worktree <path>`.
-fn parse_porcelain(text: &str) -> Vec<PorcelainEntry> {
-    let mut entries = Vec::new();
-    let mut current: Option<PorcelainEntry> = None;
-    for line in text.lines() {
-        if let Some(path) = line.strip_prefix("worktree ") {
-            entries.extend(current.take());
-            current = Some(PorcelainEntry {
-                path: PathBuf::from(path),
-                ..PorcelainEntry::default()
-            });
-        } else if let Some(entry) = current.as_mut() {
-            if let Some(branch) = line.strip_prefix("branch ") {
-                entry.branch = Some(branch.to_owned());
-            } else if line == "prunable" || line.starts_with("prunable ") {
-                entry.prunable = true;
-            }
-        }
-    }
-    entries.extend(current);
-    entries
-}
-
-/// The agent worktrees among `entries`: those on a `ruvi/agent/` branch.
-fn agent_worktrees(entries: Vec<PorcelainEntry>) -> Vec<AgentWorktree> {
-    let prefix = format!("refs/heads/{BRANCH_PREFIX}");
-    entries
-        .into_iter()
-        .filter_map(|e| {
-            let id = e.branch.as_deref()?.strip_prefix(&prefix)?.to_owned();
-            Some(AgentWorktree {
-                branch: format!("{BRANCH_PREFIX}{id}"),
-                id,
-                path: e.path,
-                missing: e.prunable,
-            })
-        })
-        .collect()
 }
 
 /// Creates `dir` and its parents, owner-only on Unix.
@@ -460,5 +414,4 @@ impl WorktreeStore {
 }
 
 #[cfg(test)]
-#[path = "worktrees_tests.rs"]
 mod tests;

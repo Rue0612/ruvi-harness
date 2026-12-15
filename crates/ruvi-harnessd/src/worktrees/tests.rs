@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::porcelain::{agent_worktrees, parse_porcelain};
 use super::*;
 
 fn run_git(dir: &Path, args: &[&str]) -> String {
