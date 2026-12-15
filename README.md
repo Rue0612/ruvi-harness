@@ -5,13 +5,13 @@
 [![GitHub Stars](https://img.shields.io/github/stars/Rue0612/ruvi-harness?style=flat-square&logo=github&label=Stars)](https://github.com/Rue0612/ruvi-harness/stargazers)
 [![GitHub Sponsors](https://img.shields.io/github/sponsors/Rue0612?style=flat-square&logo=githubsponsors&logoColor=white&color=ea4aaa&label=Sponsor)](https://github.com/sponsors/Rue0612)
 
-The first-party zero-trust AI coding harness for [Ruvi](https://github.com/Rue0612/ruvi): **one git worktree and branch per AI agent**, **checkpoint commits made by the harness, not the agent**, **OS-enforced sandboxing**, and a **4-crate acyclic architecture** built for portable `TaskCapsule` handoffs and bio-temporal collective memory.
+The first-party zero-trust AI coding harness for [Ruvi](https://github.com/Rue0612/ruvi): **one isolated Git worktree and branch per AI agent**, **harness-owned checkpoints**, **Three-Zone `bwrap + Landlock` OS sandboxing**, **portable `TaskCapsule` handoffs**, and **global cross-project quotas** owned by a user-level daemon.
 
-> **Early stage (`v0` in progress):** `ruvi-harness` is under active development — expect rough edges and breaking changes.
+> **Milestone `v0` shipped (`v1`–`v3` in progress):**
 >
-> Today it ships the 4-crate workspace foundation, `:Agent` worktree management, real Linux Landlock sandboxing, `ruvi-harnessd`'s `0700` + `SO_PEERCRED` Unix socket foundation, and `collective`'s standalone `TaskCapsule` + MCP stub. See [`ARCHITECTURE.md`](./ARCHITECTURE.md) and [`TASKS.md`](./TASKS.md) for the full `v0` → `v3` plan (aligned with Ruvi ADRs `0008`, `0012`–`0018`).
+> `v0` delivers the full 4-crate acyclic workspace foundation: Three-Zone zero-trust sandboxing (`bwrap --unshare-all` + Landlock, strict ASCII egress allowlist proxy, secret/canary kill-switch, symlink-safe path confinement, Tier 0/1/2 console policy & Plan/Build tool filtering), the `ruvi-harnessd` supervisor (`0700` Unix socket + `SO_PEERCRED`, trusted TOML policy, global cross-project quotas, N:N `Task ↔ Repository`, crash-safe worktree locks & retention, unified `AgentBackend` for ACP v1 and `ruvi-harness-driver` v1, and deterministic `TaskCapsule` + `QuotaExhausted` pause/wait/fallback handoffs), the thin `ruvi-harness` plugin forwarding `:Agent` over `daemon.sock`, and the standalone `collective` CLI + MCP tool. See [`ARCHITECTURE.md`](./ARCHITECTURE.md) and [`TASKS.md`](./TASKS.md) for the full `v0` → `v3` roadmap (aligned with Ruvi ADRs `0005`, `0006`, `0008`, `0009`, `0010`, `0012`–`0018`, and [`docs/decisions/`](./docs/decisions/README.md)).
 
-![Demo GIF: :Agent new creates worktrees for two agents, an edit in claude-1's worktree is checkpointed onto its branch, and the project's own hello.py stays untouched](./docs/demo.gif)
+![Demo GIF: ruvi-harnessd starts Zone B on a 0700/600 daemon.sock with trusted policy, creates an isolated claude-1 worktree, blocks an escape write to the main repo via Landlock while committing the worktree edit onto ruvi/agent/claude-1, and persists TaskCapsule turns + QuotaExhausted fallback readable through standalone collective MCP](./docs/demo.gif)
 
 ## Workspace Architecture
 
@@ -19,120 +19,157 @@ The first-party zero-trust AI coding harness for [Ruvi](https://github.com/Rue06
 
 | Crate | Kind | Role |
 | :--- | :--- | :--- |
-| [`crates/collective`](./crates/collective) | lib + bin | Standalone bio-temporal AST memory, `TaskCapsule` store, 0-token code cartography, and MCP CLI (`--data-dir`). **Zero dependency** on `ruvi`, `ruvi-harnessd`, or LLM SDKs. |
-| [`crates/ruvi-harness-sandbox`](./crates/ruvi-harness-sandbox) | lib | Pure OS sandbox & security policy crate: Landlock trampoline (base for top-level `bwrap + Landlock`), strict ASCII `EgressHost` validator, canary/secret guards, and Zone A/C Tier 0/1/2 policy types. |
-| [`crates/ruvi-harnessd`](./crates/ruvi-harnessd) | lib + bin | User-level supervisor daemon (Zone B): `0700` Unix socket + `SO_PEERCRED`, global cross-project quotas, Git worktree manager, and upcoming N:N `Task ↔ Repository` + ACP/driver orchestrator. |
-| [`crates/ruvi-harness`](./crates/ruvi-harness) | lib + bin | Thin Ruvi external plugin translating Ruvi Plugin API v1 (`:Agent`, `ui/flow`, `review/*`, `tab/open`) and exposing the `sandbox-exec` trampoline. |
+| [`crates/collective`](./crates/collective) | lib + bin | Standalone `TaskCapsule` store and MCP CLI (`status`, `mcp`, `--data-dir`). Tracks deterministic per-turn state (`turn_count`, `provider_sessions`, `active_provider`, `paused_reason`). **Zero dependency** on `ruvi`, `ruvi-harnessd`, `ruvi-harness-sandbox`, or LLM SDKs. |
+| [`crates/ruvi-harness-sandbox`](./crates/ruvi-harness-sandbox) | lib | Pure security & OS confinement crate (`bwrap --unshare-all` + Landlock launcher for Zones A & C, Landlock trampoline, single-parse strict ASCII `EgressHost` allowlist proxy + key injection, `.env` canary generator & kill-switch, symlink-safe `confine_path`, Tier 0/1/2 `ConsolePolicyBroker`, and Plan vs. Build schema filtering). |
+| [`crates/ruvi-harnessd`](./crates/ruvi-harnessd) | lib + bin | User-level supervisor daemon (Zone B, TCB): `0700`/`0600` Unix socket + `SO_PEERCRED` verification, direct `~/.config/ruvi/config.toml` trusted policy reader, global cross-project quotas & budget circuit-breakers, N:N `Task ↔ Repository` + `RepoCollective` registry, hardened Git worktrees (crash locks, `.worktreeinclude`, retention pruning), unified `AgentBackend` (ACP v1 + `ruvi-harness-driver` v1), and `TaskCapsule` / `QuotaExhausted` lifecycle. |
+| [`crates/ruvi-harness`](./crates/ruvi-harness) | lib + bin | Thin Ruvi external plugin bridging Ruvi Plugin API v1 (`:Agent`, `ui/notify`, `tab/open`) over `daemon.sock` (`listen-local`) and exposing `sandbox-exec`. Keeps zero `exec`, `network`, or `git-write` grants inside the editor plugin sandbox. |
 
-## Why ruvi-harness?
+## Why `ruvi-harness`?
 
-Several agents changing one checkout step on each other, and an agent that can run commands can change anything you can. `ruvi-harness` keeps every agent in its own lane:
+- **One worktree per agent:** `:Agent new claude` checks out `ruvi/agent/claude-1` outside your repository, keeping your working tree, fuzzy file picker, and editor buffers untouched.
+- **Harness-owned commits:** Agents can read repository history but cannot commit, rewrite `.git`, or run repository hooks or `core.fsmonitor` programs. Checkpoints are committed only by `ruvi-harnessd` after worktree `.git` identity verification.
+- **Fail-closed Three-Zone sandboxing:** Every agent (`Zone A`) and offline console command (`Zone C`) runs inside top-level `bwrap --unshare-all` + Landlock with strict egress/canary protection; if the host kernel cannot enforce confinement, execution refuses to start rather than running unconfined.
+- **Unbypassable global quotas & `QuotaExhausted` continuity:** `ruvi-harnessd` enforces global agent/command concurrency, disk, token, and cost limits from trusted user config. Hitting a quota pauses cleanly into a portable `TaskCapsule` (`on_quota_exhausted = "ask" | "wait" | "fallback"`) readable across providers or via standalone `collective mcp`.
+- **Auditable engineering:** Rust 2024 edition, `#![forbid(unsafe_code)]` workspace-wide, `clippy::pedantic`, zero CVEs (`cargo deny`), zero npm, zero telemetry, every `.rs` file ≤ 500 lines and every function ≤ 100 lines.
 
-- **A worktree per agent:** `:Agent new claude` makes `ruvi/agent/claude-1`, checked out outside your project, so your checkout, the file tree, the picker, and project search never see an agent's half-done work.
-- **The harness commits, the agent does not:** checkpoints are made by the harness on the agent's branch. An agent can read the repository's history but cannot commit, move a branch, or touch `.git`.
-- **Fail-closed sandboxes:** agents are confined with Landlock (expanding in `v0` to top-level `bwrap --unshare-all` + Landlock across Zones A & C with an anti-null-byte egress proxy and canary kill-switch). If the kernel cannot enforce the sandbox, the agent refuses to start.
-- **No work lost by accident:** `:Agent remove` refuses while a worktree has uncommitted changes or its branch has commits your current branch lacks.
-- **Git is the source of truth:** the harness reads `git worktree list` and the `ruvi/agent/*` branches. Repository hooks and `core.fsmonitor` programs never run when it calls git.
-- **Zero telemetry:** 100% local by default, dual-licensed MIT OR Apache-2.0, `#![forbid(unsafe_code)]`, zero npm.
+## Commands & Interfaces
 
-## Commands
+### Editor Commands (`:Agent` in Ruvi)
+
+When `ruvi-harness` runs as a Ruvi plugin, `:Agent` forwards commands over `daemon.sock` to `ruvi-harnessd`:
 
 | Command | What it does |
 | --- | --- |
-| `:Agent new {name}` | Creates a worktree on a new branch `ruvi/agent/{name}-{n}`, from your current `HEAD`. `{n}` is the smallest free number. Names use `a-z`, `0-9` and `-` (at most 32 characters). |
-| `:Agent list` (or `:Agent`) | Lists the agents of this repository. One whose worktree folder was deleted by hand shows as "worktree gone, branch kept". |
-| `:Agent open {id}` | Opens the worktree in a new tab. |
-| `:Agent checkpoint {id} [message]` | Commits everything in the worktree (new files too) to its branch. |
-| `:Agent remove {id}` | Removes the worktree and its branch, only if no work would be lost. |
-| `:Agent discard {id}` | Removes them and throws away uncommitted changes and unmerged commits. |
+| `:Agent new {name}` | Creates an isolated worktree outside the project on `ruvi/agent/{name}-{n}` from current `HEAD` (`{name}` uses `a-z`, `0-9`, `-`, up to 32 chars). |
+| `:Agent list` (or `:Agent`) | Lists agent worktrees for the active repository (marking manually deleted checkouts as missing with branch kept). |
+| `:Agent open {id}` | Opens the worktree directory in a new Ruvi tab. |
+| `:Agent checkpoint {id} [message]` | Commits all changes in `{id}`'s worktree onto `ruvi/agent/{id}` using trusted identity and message defaults. |
+| `:Agent remove {id}` | Removes the worktree and deletes its branch unless uncommitted changes or unmerged commits would be lost. |
+| `:Agent discard {id}` | Force-removes the worktree and branch, discarding uncommitted changes and unmerged commits. |
 
-Each command runs in the background; the result shows on Ruvi's command line.
+### CLI & Daemon Binaries
 
-Ruvi's plugin sandbox lets the harness create branches but never delete one (git rewrites `.git/packed-refs` for that, and that file stays read-only). After `:Agent remove` inside Ruvi's sandbox, the harness tells you to run `git branch -D ruvi/agent/{id}` yourself until `:Agent` routes through `ruvi-harnessd`.
+```sh
+# Start Zone B supervisor daemon (binds $XDG_DATA_HOME/ruvi/harness/daemon.sock by default)
+ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH]
 
-## Quick Start
+# Standalone TaskCapsule inspection and stdio MCP server (0 external harness deps)
+collective [--data-dir PATH] status
+collective [--data-dir PATH] mcp
 
-Add the plugin to `~/.config/ruvi/config.toml`:
+# Landlock trampoline (invoked directly by Zone launchers or scripts)
+ruvi-harness sandbox-exec [--read P] [--write P] [--execute P] [--network] -- PROGRAM [ARGS]
+ruvi-harnessd sandbox-exec [--read P] [--write P] [--execute P] [--network] -- PROGRAM [ARGS]
+```
+
+### `ruvi-harnessd` & `collective` JSON-RPC Methods
+
+- **Supervisor (`daemon.sock` newline-delimited JSON-RPC 2.0):**
+  - `daemon/ping`, `daemon/status`
+  - `quota/acquire`, `quota/release`, `quota/record_usage`
+  - `task/create`, `task/list`, `task/attach_repo`, `task/detach_repo`, `task/record_turn`, `task/quota_exhausted`, `task/resume`
+  - `repo/list`
+  - `worktree/new`, `worktree/list`, `worktree/get`, `worktree/checkpoint`, `worktree/remove`, `worktree/unlock_stale`, `worktree/prune_finished`
+- **Unified Agent Control Plane (in-daemon `AgentBackend`):** speaks native **ACP v1** (`initialize`, `session/new`, `session/prompt`, `session/cancel`, fail-closed `session/request_permission => Cancelled`) and the out-of-tree **`ruvi-harness-driver` v1** protocol (`driver/{initialize,session_open,prompt,cancel,fork,shutdown,event}`) over bounded (`4 MiB`) stdio JSON-RPC 2.0.
+- **Standalone `collective mcp` Tools (`2024-11-05`):** `collective_list_capsules`, `collective_read_capsule`.
+
+## Quick Start & Prebuilt Releases (ADR 0014)
+
+Add the plugin to `~/.config/ruvi/config.toml` with the thin-plugin grants declared in [`ruvi-plugin.toml`](./ruvi-plugin.toml):
 
 ```toml
 [[plugin]]
 name    = "ruvi-harness"
 url     = "https://github.com/Rue0612/ruvi-harness"
 version = "0.1"
-allow   = ["ui", "exec", "git-write"]
+allow   = ["ui", "review", "editor-read", "project-read", "listen-local"]
 ```
 
-Then run `ruvi --sync` (or use `:Packages`). Tagged releases ship prebuilt platform executables verified by `SHA256SUMS` and pinned in `packages.lock` (Ruvi ADR 0014; Ruvi never builds plugins on install).
+Tagged GitHub Releases (`.github/workflows/release.yml`, gated on the full CI suite via `workflow_call`) ship **plain prebuilt executables** for **`x86_64-linux`**, **`aarch64-linux`**, and **`aarch64-macos`** (`ruvi-harness-<target>`, `ruvi-harnessd-<target>`, `collective-<target>`) alongside **`SHA256SUMS`** (Ruvi ADR 0014 — never archives, and Ruvi never runs builds on install).
+
+Start the supervisor daemon before invoking `:Agent` inside Ruvi:
+
+```sh
+ruvi-harnessd
+```
 
 For a developer checkout pinned by `rev`, build locally with Rust 1.89 or newer:
 
 ```sh
-cd ~/.local/share/ruvi/plugins/ruvi-harness/source
 cargo build --workspace --release --locked
 ```
 
-Requirements: `git` 2.31 or newer in `PATH`, and a project with at least one commit. Agent sandboxes need Linux 5.13 or newer with Landlock enabled; on macOS and Windows (outside WSL) worktrees and checkpoints work, but no agent is started without its sandbox.
+**Requirements:** Git 2.31+ in `PATH`, Linux 5.13+ with Landlock enabled and `bwrap` (`bubblewrap`) for full Zone A/C isolation (fails closed if OS confinement is unavailable), and Rust 1.89+ when building from source.
 
 ## Configuration
 
-Every key is optional; put them in a `[plugin.config]` table right after the plugin's `[[plugin]]` entry:
+Every setting lives in `[plugin.config]` for `ruvi-harness` inside `~/.config/ruvi/config.toml` (all keys optional). As Zone B TCB, `ruvi-harnessd` reads `~/.config/ruvi/config.toml` directly and **never trusts repository-local config files** for permissions, hooks, write policies, or quotas:
 
 ```toml
 [plugin.config]
-checkpoint_name    = "Ruvi harness"
-checkpoint_email   = "ruvi-harness@localhost"
-checkpoint_message = "Checkpoint"
+checkpoint_name        = "Ruvi harness"
+checkpoint_email       = "ruvi-harness@localhost"
+checkpoint_message     = "Checkpoint"
+write_policy           = "review"       # "review" | "auto_apply" | "direct"
+on_quota_exhausted     = "ask"          # "ask" | "wait" | "fallback"
+fallback_backends      = []
+max_global_agents      = 4
+max_global_commands    = 4
+max_disk_bytes         = 10737418240    # 10 GiB
+max_session_tokens     = 2000000
+max_session_cost_micros = 25000000      # $25.00 USD
+max_finished_worktrees = 8
 ```
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `checkpoint_name` | `"Ruvi harness"` | Author and committer name of checkpoint commits |
-| `checkpoint_email` | `"ruvi-harness@localhost"` | Author and committer email of checkpoint commits |
-| `checkpoint_message` | `"Checkpoint"` | Message of `:Agent checkpoint {id}` without a message |
+| `checkpoint_name` | `"Ruvi harness"` | Author and committer name on harness checkpoints |
+| `checkpoint_email` | `"ruvi-harness@localhost"` | Author and committer email on harness checkpoints |
+| `checkpoint_message` | `"Checkpoint"` | Default commit message when `:Agent checkpoint {id}` omits one |
+| `write_policy` | `"review"` | Post-turn edit policy: `"review"` (worktree), `"auto_apply"`, or `"direct"` (auto-isolates into worktrees when 2+ agents share a repo; [`docs/decisions/0001-opt-in-write-policy.md`](./docs/decisions/0001-opt-in-write-policy.md)) |
+| `on_quota_exhausted` | `"ask"` | Quota exhaustion action: `"ask"` (freeze & prompt user), `"wait"` (freeze & retry same provider keeping KV-cache), or `"fallback"` (hand off via `TaskCapsule` to `fallback_backends`) |
+| `fallback_backends` | `[]` | Ordered fallback provider ids when `on_quota_exhausted = "fallback"` |
+| `max_global_agents` | `4` | Global concurrent agent limit across all projects |
+| `max_global_commands` | `4` | Global concurrent Zone C console command limit across all projects |
+| `max_disk_bytes` | `10737418240` | Aggregate disk cap (bytes) before refusing new agent work |
+| `max_session_tokens` | `2000000` | Global session token circuit-breaker cap |
+| `max_session_cost_micros` | `25000000` | Global session cost cap in USD microdollars ($25.00) |
+| `max_finished_worktrees` | `8` | Clean, merged, unlocked finished worktrees kept per repository |
 
-An unknown key or a wrong type is reported once when the plugin starts, and the defaults are used.
-
-Worktrees live in the plugin's data directory, readable only by you:
-
-```
-~/.local/share/ruvi/plugin-data/ruvi-harness/worktrees/<project>-<hash>/<id>
-```
+Unknown keys or wrong types inside `[plugin.config]` are rejected safely (logged once while falling back to safe defaults).
 
 ## Security Model
 
-What a confined agent can and cannot do today (see [`ARCHITECTURE.md`](./ARCHITECTURE.md) §3 and §7 for the full three-zone zero-trust model and CVE defenses):
+Built around a **zero-trust "virus model"** across three isolated OS zones (see [`ARCHITECTURE.md`](./ARCHITECTURE.md) §3 and §7):
 
-| | Agent |
-| --- | --- |
-| Its own worktree | read, write, run programs |
-| Its own temporary directory (`TMPDIR`) | read, write |
-| The shared `.git` (history, other branches) | read only: no commits, no branch changes, no hooks or config |
-| Your project checkout and other agents' worktrees | nothing |
-| System directories, `PATH`, `~/.cargo`, `~/.rustup` | read and run |
-| Your home directory, keys, other files | nothing |
-| Network | only when the harness allows it for that agent |
-
-- The sandbox is applied by `ruvi-harness sandbox-exec` (and `ruvi-harnessd sandbox-exec`), which restricts itself with Landlock and then `exec`s the agent so the rules cannot be lifted. Core dumps are disabled.
-- If the kernel enforces no Landlock rules, the agent does not start. It never runs unconfined by surprise.
-- The harness never trusts the `.git` file inside a worktree (the agent can rewrite it): it resolves each worktree's git directory from the repository's own records and passes it to git explicitly.
-- Every git the harness starts reads no global git config and runs no hooks or `core.fsmonitor` program.
+- **Zone A (Agents & External Drivers):** Top-level `bwrap --unshare-all` (without `--share-net`) + Landlock with writable access restricted to the assigned worktree and temporary directory. Network access uses a local loopback bridge (`LoopbackNetBridge`) forwarded exclusively through Zone B's **Egress Allowlist Proxy**, which validates hostnames with a single-parse strict ASCII parser (`EgressHost` — blocking null bytes, IP literals, userinfo smuggling, loopback/RFC1918/IMDS endpoints), checks DNS resolutions against public-routable IP ranges, and injects real API keys only proxy-side on allowlisted hosts.
+- **Zone B (`ruvi-harnessd` Supervisor TCB):** Binds zero TCP ports by default — listens only on a `0700` directory / `0600` Unix domain socket (`daemon.sock`) authenticated via kernel `SO_PEERCRED` same-UID checks. Resolves worktree Git directories from canonical repository records (never trusting worktree `.git` files) and invokes Git with `GIT_CONFIG_GLOBAL=/dev/null` and hooks disabled. Enforces crash-safe worktree locks (`pid` detection on startup), size/symlink-bounded `.worktreeinclude` copy, and `confine_path` component-wise symlink verification.
+- **Zone C (Offline Console Sandbox):** Executes Tier 1 allowlisted build/test commands inside top-level `bwrap --unshare-all` with **zero network (no TCP/UDP/DNS)**, fresh PID/IPC namespaces, `--die-with-parent`, pre-mounted read-only overlays over missing config/hook paths, honeypot canary `.env` tokens (any outbound leak trips the proxy canary kill-switch), `rlimit` caps, and hard timeouts with full process-tree kill. Tier 0 operations stay in pure Rust without spawning a shell, Tier 2 requires explicit `ui/confirm` approval, and Plan mode omits write tools from active schemas while `AcpBackend` denies unexpected `session/request_permission` requests (`Cancelled`).
 
 ## Development & Verification
 
-```bash
+```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked --document-private-items
 cargo test --workspace --locked
 cargo test -p collective --locked
 cargo deny --locked check
 cargo build --workspace --release --locked
 ```
 
-Real Linux Landlock integration tests live in [`crates/ruvi-harness-sandbox/tests/landlock_trampoline.rs`](./crates/ruvi-harness-sandbox/tests/landlock_trampoline.rs) and [`crates/ruvi-harness/tests/agent_sandbox.rs`](./crates/ruvi-harness/tests/agent_sandbox.rs) (skipping cleanly on kernels without Landlock).
+Real multi-process and kernel isolation integration tests live in:
+
+- [`crates/ruvi-harness-sandbox/tests/bwrap_zones.rs`](./crates/ruvi-harness-sandbox/tests/bwrap_zones.rs) (`bwrap --unshare-all` Zone A/C network blocks, canary `.env`, timeout kill-tree, empty RO overlays)
+- [`crates/ruvi-harness-sandbox/tests/landlock_trampoline.rs`](./crates/ruvi-harness-sandbox/tests/landlock_trampoline.rs)
+- [`crates/ruvi-harness/tests/agent_sandbox.rs`](./crates/ruvi-harness/tests/agent_sandbox.rs)
+- [`crates/ruvi-harness/tests/daemon_ipc.rs`](./crates/ruvi-harness/tests/daemon_ipc.rs) (`daemon.sock` end-to-end thin plugin <-> `ruvi-harnessd` + Landlock)
+- [`crates/ruvi-harnessd/tests/backend_protocols.rs`](./crates/ruvi-harnessd/tests/backend_protocols.rs) (ACP v1, `ruvi-harness-driver` v1, fail-closed permission denial, `4 MiB` cap, batch rejection, timeout)
+- [`crates/ruvi-harness/tests/file_size_limits.rs`](./crates/ruvi-harness/tests/file_size_limits.rs) (500-line `.rs` file gate)
 
 ## Transparency & Sponsorship
 
-`ruvi-harness` is built the same way as Ruvi: AI-assisted, guided by ADRs, `#![forbid(unsafe_code)]`, small auditable files (≤500 lines), and tests that run the real binaries.
+`ruvi-harness` is built the same way as Ruvi: AI-assisted, guided by ADRs, `#![forbid(unsafe_code)]`, small auditable files (≤ 500 lines), and real multi-process tests.
 
 If Ruvi or its ecosystem saves you time, consider supporting development via **[GitHub Sponsors](https://github.com/sponsors/Rue0612)** — sponsorships go directly toward covering API/AI costs used to build and test the editor and its plugins.
 
