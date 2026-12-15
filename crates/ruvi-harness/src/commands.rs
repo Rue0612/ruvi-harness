@@ -3,9 +3,12 @@
 //! `:Agent new {name}` creates a worktree on a new `ruvi/agent/{name}-{n}`
 //! branch, outside the project; `:Agent list`, `:Agent open {id}`,
 //! `:Agent checkpoint {id} [message]`, `:Agent remove {id}` and
-//! `:Agent discard {id}` work with them. In plugin mode, commands forward
-//! over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available for
-//! direct in-process callers and tests.
+//! `:Agent discard {id}` work with them. `:Agent start {backend}` starts an
+//! agent from a configured backend in its own worktree, inside the Zone A
+//! sandbox; `:Agent prompt {id} {text}`, `:Agent cancel {id}`,
+//! `:Agent stop {id}` and `:Agent running` drive it. In plugin mode, commands
+//! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
+//! for direct in-process callers and tests, without agents.
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +20,11 @@ use crate::protocol::Level;
 /// Name of the command this plugin adds.
 pub const COMMAND_NAME: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "new, list, open, checkpoint, remove, discard";
+const SUBCOMMANDS: &str =
+    "new, list, open, checkpoint, remove, discard, start, prompt, cancel, stop, running";
+
+/// What in-process runs answer for agent commands.
+const AGENTS_NEED_DAEMON: &str = "agents run only through ruvi-harnessd";
 
 /// One `:Agent` subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +42,29 @@ pub enum Subcommand {
     Remove(String),
     /// Remove a worktree and its branch, throwing away its changes.
     Discard(String),
+    /// Start an agent from this configured backend, in a new worktree.
+    Start(String),
+    /// Send the text to a running agent and wait for its turn to end.
+    Prompt(String, String),
+    /// Stop the turn a running agent is on.
+    Cancel(String),
+    /// End a running agent. Its worktree stays.
+    Stop(String),
+    /// Show the running agents.
+    Running,
+}
+
+impl Subcommand {
+    /// Whether the command changes the repository with git, so it must not
+    /// run beside another such command. A prompt can run for minutes and
+    /// must leave room for `cancel` and `stop`.
+    #[must_use]
+    pub fn uses_git(&self) -> bool {
+        !matches!(
+            self,
+            Self::Prompt(..) | Self::Cancel(_) | Self::Stop(_) | Self::Running
+        )
+    }
 }
 
 /// What a command answers.
@@ -94,6 +124,18 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         }
         "remove" => one("an agent id").map(Subcommand::Remove),
         "discard" => one("an agent id").map(Subcommand::Discard),
+        "start" => one("a backend name").map(Subcommand::Start),
+        "prompt" => {
+            let (id, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            let text = text.trim();
+            if id.is_empty() || text.is_empty() {
+                return Err("prompt needs an agent id and the text to send".to_owned());
+            }
+            Ok(Subcommand::Prompt(id.to_owned(), text.to_owned()))
+        }
+        "cancel" => one("an agent id").map(Subcommand::Cancel),
+        "stop" => one("an agent id").map(Subcommand::Stop),
+        "running" if rest.is_empty() => Ok(Subcommand::Running),
         _ => Err(format!("unknown subcommand `{args}` ({SUBCOMMANDS})")),
     }
 }
@@ -203,7 +245,82 @@ fn run_via_client(
                 )),
             }
         }
+        Subcommand::Start(backend) => {
+            let res = call(
+                "agent/start",
+                &json!({ "repoPath": project_root, "backend": backend }),
+            )?;
+            let id = res["agent"]["id"].as_str().unwrap_or_default();
+            let branch = res["agent"]["branch"].as_str().unwrap_or_default();
+            Outcome::info(format!("{id}: {backend} started on branch {branch}"))
+        }
+        Subcommand::Prompt(id, text) => prompt_outcome(
+            id,
+            &call(
+                "agent/prompt",
+                &json!({ "repoPath": project_root, "id": id, "prompt": text }),
+            )?,
+        ),
+        Subcommand::Cancel(id) => {
+            call(
+                "agent/cancel",
+                &json!({ "repoPath": project_root, "id": id }),
+            )?;
+            Outcome::info(format!("{id}: asked to stop its turn"))
+        }
+        Subcommand::Stop(id) => {
+            call("agent/stop", &json!({ "repoPath": project_root, "id": id }))?;
+            Outcome::info(format!("{id}: stopped; its worktree stays"))
+        }
+        Subcommand::Running => {
+            let res = call("agent/list", &Value::Null)?;
+            Outcome::info(running_text(&res))
+        }
     })
+}
+
+/// What an `agent/prompt` answer shows: the agent's reply, or why it ended.
+#[cfg(unix)]
+fn prompt_outcome(id: &str, res: &serde_json::Value) -> Outcome {
+    if res["proxyKilled"].as_bool() == Some(true) {
+        return Outcome::warn(format!(
+            "{id}: the egress proxy cut the agent off because a secret tried to leave the sandbox"
+        ));
+    }
+    let text = res["text"].as_str().unwrap_or_default().trim();
+    let reason = res["report"]["stop_reason"].as_str().unwrap_or("done");
+    let mut outcome = if text.is_empty() {
+        Outcome::info(format!("{id}: turn ended ({reason})"))
+    } else {
+        Outcome::info(format!("{id}: {text}"))
+    };
+    if let Some(problem) = res["quotaProblem"].as_str() {
+        outcome = Outcome::warn(format!("{}; {problem}", outcome.message));
+    }
+    outcome
+}
+
+/// One-line summary of `agent/list`.
+#[cfg(unix)]
+fn running_text(res: &serde_json::Value) -> String {
+    let items: Vec<String> = res["agents"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|a| {
+            format!(
+                "{} ({})",
+                a["id"].as_str().unwrap_or_default(),
+                a["backend"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    if items.is_empty() {
+        "no running agents".to_owned()
+    } else {
+        items.join(", ")
+    }
 }
 
 /// Runs `sub` directly against the repository of `project_root`, with
@@ -262,6 +379,11 @@ fn run_in(
                 )),
             }
         }
+        Subcommand::Start(_)
+        | Subcommand::Prompt(..)
+        | Subcommand::Cancel(_)
+        | Subcommand::Stop(_)
+        | Subcommand::Running => Outcome::warn(AGENTS_NEED_DAEMON.to_owned()),
     })
 }
 

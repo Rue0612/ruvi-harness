@@ -81,7 +81,7 @@ async fn bad_arguments_answer_at_once_and_explain() {
     initialize(&mut plugin, &[], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "id": 3, "method": "command/run",
-        "params": { "name": "Agent", "args": "start" } }));
+        "params": { "name": "Agent", "args": "launch" } }));
     assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
     let logged = rx.recv().await.unwrap();
     let message = logged["params"]["message"].as_str().unwrap();

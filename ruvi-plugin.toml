@@ -16,7 +16,7 @@ assets = { x86_64-linux  = "ruvi-harness-x86_64-linux",
            aarch64-macos = "ruvi-harness-aarch64-macos" }
 
 [activation]
-commands = [{ name = "Agent", desc = "Agent worktrees: new, list, open, checkpoint, remove, discard" }]
+commands = [{ name = "Agent", desc = "Agents and their worktrees: new, list, open, checkpoint, remove, discard, start, prompt, cancel, stop, running" }]
 startup  = false
 
 [permissions]
