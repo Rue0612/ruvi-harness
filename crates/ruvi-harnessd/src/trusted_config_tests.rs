@@ -1,6 +1,6 @@
 //! Tests for direct TCB loading of `~/.config/ruvi/config.toml`.
 
-use crate::config::WritePolicy;
+use crate::config::{OnQuotaExhausted, WritePolicy};
 
 use super::*;
 
@@ -41,6 +41,8 @@ allow = ["ui", "review", "editor-read", "project-read", "listen-local"]
 [plugin.config]
 checkpoint_name = "Rue"
 write_policy = "auto_apply"
+on_quota_exhausted = "wait"
+fallback_backends = ["opencode", "antigravity"]
 max_global_agents = 6
 max_global_commands = 3
 max_finished_worktrees = 12
@@ -49,6 +51,8 @@ max_finished_worktrees = 12
     let parsed = parse_trusted_config(raw).unwrap();
     assert_eq!(parsed.checkpoint_name, "Rue");
     assert_eq!(parsed.write_policy, WritePolicy::AutoApply);
+    assert_eq!(parsed.on_quota_exhausted, OnQuotaExhausted::Wait);
+    assert_eq!(parsed.fallback_backends, ["opencode", "antigravity"]);
     assert_eq!(parsed.max_global_agents, 6);
     assert_eq!(parsed.max_global_commands, 3);
     assert_eq!(parsed.max_finished_worktrees, 12);

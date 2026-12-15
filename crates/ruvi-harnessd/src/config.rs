@@ -49,6 +49,22 @@ impl WritePolicy {
     }
 }
 
+/// Policy controlling what happens when an agent hits a quota or rate limit
+/// (`QuotaExhausted`, Ruvi ADR 0016).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnQuotaExhausted {
+    /// Freeze the capsule/worktree and prompt the user before retrying or
+    /// switching providers (default; never silently spends tokens elsewhere).
+    #[default]
+    Ask,
+    /// Freeze and advise waiting until the provider reset timer elapses.
+    Wait,
+    /// Automatically suggest or route handoff to the next configured fallback
+    /// backend in `fallback_backends`.
+    Fallback,
+}
+
 /// Trusted harness settings owned by `ruvi-harnessd`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -61,6 +77,10 @@ pub struct HarnessConfig {
     pub checkpoint_message: String,
     /// Opt-in post-turn write policy (`review`, `auto_apply`, or `direct`).
     pub write_policy: WritePolicy,
+    /// Action taken on `QuotaExhausted` (`ask`, `wait`, or `fallback`).
+    pub on_quota_exhausted: OnQuotaExhausted,
+    /// Ordered fallback backend identifiers allowed when `on_quota_exhausted = "fallback"`.
+    pub fallback_backends: Vec<String>,
     /// Global maximum concurrent agents across all projects and clients.
     pub max_global_agents: usize,
     /// Global maximum concurrent Zone C console commands across all projects.
@@ -82,6 +102,8 @@ impl Default for HarnessConfig {
             checkpoint_email: DEFAULT_CHECKPOINT_EMAIL.to_owned(),
             checkpoint_message: DEFAULT_CHECKPOINT_MESSAGE.to_owned(),
             write_policy: WritePolicy::default(),
+            on_quota_exhausted: OnQuotaExhausted::default(),
+            fallback_backends: Vec::new(),
             max_global_agents: DEFAULT_MAX_GLOBAL_AGENTS,
             max_global_commands: DEFAULT_MAX_GLOBAL_COMMANDS,
             max_disk_bytes: DEFAULT_MAX_DISK_BYTES,
@@ -157,6 +179,8 @@ mod tests {
         let (config, problem) = HarnessConfig::from_value(&json!({
             "checkpoint_name": "Rue",
             "write_policy": "auto_apply",
+            "on_quota_exhausted": "fallback",
+            "fallback_backends": ["opencode", "claude"],
             "max_global_agents": 8,
             "max_finished_worktrees": 3,
         }));
@@ -164,6 +188,8 @@ mod tests {
         assert_eq!(config.checkpoint_name, "Rue");
         assert_eq!(config.checkpoint_email, DEFAULT_CHECKPOINT_EMAIL);
         assert_eq!(config.write_policy, WritePolicy::AutoApply);
+        assert_eq!(config.on_quota_exhausted, OnQuotaExhausted::Fallback);
+        assert_eq!(config.fallback_backends, ["opencode", "claude"]);
         assert_eq!(config.global_quotas().max_global_agents, 8);
         assert_eq!(config.retention_policy().max_finished_worktrees, 3);
     }

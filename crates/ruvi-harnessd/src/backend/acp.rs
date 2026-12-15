@@ -1,0 +1,298 @@
+//! Native Agent Client Protocol (ACP) adapter built on
+//! [`agent_client_protocol_schema::v1`] types and [`StdioJsonRpc`].
+//!
+//! All incoming agent strings, tool updates, and permission requests are treated
+//! as untrusted (`session/request_permission` fails closed with `Cancelled` on
+//! headless/unapproved tool requests; real OS confinement lives in Zone A/C).
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+use agent_client_protocol_schema::ProtocolVersion;
+use agent_client_protocol_schema::v1::{
+    AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES, CancelNotification, ClientCapabilities, ContentBlock,
+    Implementation, InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse,
+    PromptRequest as AcpPromptRequest, PromptResponse, RequestPermissionOutcome,
+    RequestPermissionResponse, SessionId, SessionNotification, SessionUpdate,
+};
+use ruvi_harness_sandbox::ExecutionMode;
+use serde_json::Value;
+
+use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
+use super::{
+    AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, PromptRequest,
+    QuotaExhaustedEvent, SessionHandle, SessionOpenRequest, TurnReport,
+};
+
+/// Native ACP JSON-RPC error code conventionally used or custom rate-limit code.
+const RPC_METHOD_NOT_FOUND: i64 = -32601;
+const RPC_RATE_LIMITED: i64 = -32029;
+const HTTP_TOO_MANY_REQUESTS: u16 = 429;
+
+/// Client adapter speaking standard ACP v1 over stdio JSON-RPC 2.0.
+pub struct AcpBackend {
+    provider_id: String,
+    program: PathBuf,
+    args: Vec<OsString>,
+    envs: Vec<(OsString, OsString)>,
+    timeout: Duration,
+    transport: Option<StdioJsonRpc>,
+    pending_contexts: BTreeMap<String, String>,
+}
+
+impl AcpBackend {
+    /// Configures an ACP backend launching `program` with `args`.
+    #[must_use]
+    pub fn new(
+        provider_id: impl Into<String>,
+        program: impl Into<PathBuf>,
+        args: Vec<OsString>,
+    ) -> Self {
+        Self {
+            provider_id: provider_id.into(),
+            program: program.into(),
+            args,
+            envs: Vec::new(),
+            timeout: DEFAULT_RPC_TIMEOUT,
+            transport: None,
+            pending_contexts: BTreeMap::new(),
+        }
+    }
+
+    /// Appends environment variables passed to the ACP subprocess.
+    #[must_use]
+    pub fn with_env(mut self, envs: Vec<(OsString, OsString)>) -> Self {
+        self.envs = envs;
+        self
+    }
+
+    /// Overrides the per-RPC wall-clock timeout.
+    #[must_use]
+    pub const fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    fn ensure_transport(&mut self) -> Result<&mut StdioJsonRpc, BackendError> {
+        if self.transport.is_none() {
+            let mut cmd = Command::new(&self.program);
+            cmd.args(&self.args);
+            for (k, v) in &self.envs {
+                cmd.env(k, v);
+            }
+            self.transport = Some(StdioJsonRpc::spawn(&mut cmd, self.timeout)?);
+        }
+        self.transport.as_mut().ok_or(BackendError::TransportClosed)
+    }
+}
+
+impl AgentBackend for AcpBackend {
+    fn provider_id(&self) -> &str {
+        &self.provider_id
+    }
+
+    fn initialize(&mut self) -> Result<BackendCapabilities, BackendError> {
+        let req = InitializeRequest::new(ProtocolVersion::V1)
+            .client_capabilities(ClientCapabilities::new())
+            .client_info(Implementation::new(
+                "ruvi-harnessd",
+                env!("CARGO_PKG_VERSION"),
+            ));
+        let params = serde_json::to_value(req)?;
+        let raw = self.ensure_transport()?.call_with_handler(
+            AGENT_METHOD_NAMES.initialize,
+            &params,
+            reject_unexpected_incoming,
+        )?;
+        let resp: InitializeResponse = serde_json::from_value(raw)?;
+        let _ = resp.agent_capabilities;
+        Ok(BackendCapabilities {
+            provider_id: self.provider_id.clone(),
+            kind: BackendKind::Acp,
+            models: Vec::new(),
+            supports_fork: false,
+            supports_rollback: false,
+            supports_quota_signals: true,
+        })
+    }
+
+    fn open_session(&mut self, req: &SessionOpenRequest) -> Result<SessionHandle, BackendError> {
+        let acp_req = NewSessionRequest::new(&req.cwd);
+        let params = serde_json::to_value(acp_req)?;
+        let raw = self.ensure_transport()?.call_with_handler(
+            AGENT_METHOD_NAMES.session_new,
+            &params,
+            reject_unexpected_incoming,
+        )?;
+        let resp: NewSessionResponse = serde_json::from_value(raw)?;
+        let session_id = resp.session_id.0.to_string();
+        if let Some(ctx) = &req.capsule_context {
+            self.pending_contexts
+                .insert(session_id.clone(), ctx.clone());
+        }
+        Ok(SessionHandle {
+            provider_id: self.provider_id.clone(),
+            session_id,
+        })
+    }
+
+    fn send_prompt(&mut self, req: &PromptRequest) -> Result<TurnReport, BackendError> {
+        let mut full_prompt = String::new();
+        // Informational context only; Plan-mode read-only enforcement lives in
+        // schema omission (`filter_tools_for_mode`), fail-closed
+        // `session/request_permission` denial, and Zone A/C OS confinement.
+        if req.mode == ExecutionMode::Plan {
+            full_prompt.push_str("[Mode: READ-ONLY PLAN]\n");
+        }
+        if let Some(ctx) = self.pending_contexts.remove(&req.session_id) {
+            full_prompt.push_str(&ctx);
+            full_prompt.push('\n');
+        }
+        full_prompt.push_str(&req.prompt);
+
+        let acp_req = AcpPromptRequest::new(
+            SessionId::new(req.session_id.as_str()),
+            vec![ContentBlock::from(full_prompt)],
+        );
+        let params = serde_json::to_value(acp_req)?;
+        let mut events = Vec::new();
+        let outcome = self.ensure_transport()?.call_with_handler(
+            AGENT_METHOD_NAMES.session_prompt,
+            &params,
+            |writer, msg| handle_prompt_incoming(writer, msg, &mut events),
+        );
+
+        match outcome {
+            Ok(raw) => {
+                let resp: PromptResponse = serde_json::from_value(raw)?;
+                let stop_reason = serde_json::to_value(resp.stop_reason)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "end_turn".to_owned());
+                events.push(AgentEvent::Completed {
+                    stop_reason: stop_reason.clone(),
+                });
+                Ok(TurnReport {
+                    session_id: req.session_id.clone(),
+                    events,
+                    quota_exhausted: None,
+                    stop_reason: Some(stop_reason),
+                })
+            }
+            Err(BackendError::RpcError { code, message }) if is_quota_rpc_error(code, &message) => {
+                let http_status =
+                    message_mentions_429(code, &message).then_some(HTTP_TOO_MANY_REQUESTS);
+                let quota = QuotaExhaustedEvent {
+                    provider_id: self.provider_id.clone(),
+                    reason: message,
+                    retry_after_secs: None,
+                    http_status,
+                    recoverable: true,
+                };
+                events.push(AgentEvent::QuotaExhausted(quota.clone()));
+                Ok(TurnReport {
+                    session_id: req.session_id.clone(),
+                    events,
+                    quota_exhausted: Some(quota),
+                    stop_reason: Some("quota_exhausted".to_owned()),
+                })
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn cancel(&mut self, session_id: &str) -> Result<(), BackendError> {
+        let note = CancelNotification::new(SessionId::new(session_id));
+        let params = serde_json::to_value(note)?;
+        self.ensure_transport()?
+            .send_notification(AGENT_METHOD_NAMES.session_cancel, &params)
+    }
+
+    fn shutdown(&mut self) -> Result<(), BackendError> {
+        if let Some(mut transport) = self.transport.take() {
+            transport.shutdown()?;
+        }
+        Ok(())
+    }
+}
+
+fn reject_unexpected_incoming(writer: &mut RpcWriter, msg: &Value) -> Result<(), BackendError> {
+    if let (Some(id), Some(_method)) = (msg.get("id"), msg.get("method")) {
+        writer.send_error(id, RPC_METHOD_NOT_FOUND, "method not handled during setup")?;
+    }
+    Ok(())
+}
+
+fn handle_prompt_incoming(
+    writer: &mut RpcWriter,
+    msg: &Value,
+    events: &mut Vec<AgentEvent>,
+) -> Result<(), BackendError> {
+    let Some(method) = msg.get("method").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+
+    if let Some(id) = msg.get("id") {
+        if method == CLIENT_METHOD_NAMES.session_request_permission {
+            // Fail-closed: never auto-grant unapproved agent permission escalation.
+            let reply = RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled);
+            writer.send_response(id, &serde_json::to_value(reply)?)?;
+        } else {
+            writer.send_error(id, RPC_METHOD_NOT_FOUND, &format!("unsupported `{method}`"))?;
+        }
+        return Ok(());
+    }
+
+    if method == CLIENT_METHOD_NAMES.session_update
+        && let Ok(note) = serde_json::from_value::<SessionNotification>(params)
+    {
+        map_session_update(note.update, events);
+    }
+    Ok(())
+}
+
+fn map_session_update(update: SessionUpdate, events: &mut Vec<AgentEvent>) {
+    match update {
+        SessionUpdate::AgentMessageChunk(chunk) => {
+            if let ContentBlock::Text(text) = chunk.content {
+                events.push(AgentEvent::TextDelta { text: text.text });
+            }
+        }
+        SessionUpdate::ToolCall(tc) => {
+            let tool = tc.name.unwrap_or_else(|| tc.title.clone());
+            events.push(AgentEvent::ToolCall {
+                tool,
+                summary: tc.title,
+            });
+        }
+        SessionUpdate::ToolCallUpdate(tu) => {
+            let summary = tu
+                .fields
+                .title
+                .unwrap_or_else(|| tu.tool_call_id.0.to_string());
+            events.push(AgentEvent::ToolCall {
+                tool: tu.tool_call_id.0.to_string(),
+                summary,
+            });
+        }
+        _ => {}
+    }
+}
+
+fn is_quota_rpc_error(code: i64, message: &str) -> bool {
+    if message_mentions_429(code, message) {
+        return true;
+    }
+    let lower = message.to_ascii_lowercase();
+    ["rate limit", "rate_limit", "quota", "too many requests"]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+fn message_mentions_429(code: i64, msg: &str) -> bool {
+    code == i64::from(HTTP_TOO_MANY_REQUESTS) || code == RPC_RATE_LIMITED || msg.contains("429")
+}
