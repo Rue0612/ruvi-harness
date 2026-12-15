@@ -3,8 +3,9 @@
 //! `:Agent new {name}` creates a worktree on a new `ruvi/agent/{name}-{n}`
 //! branch, outside the project; `:Agent list`, `:Agent open {id}`,
 //! `:Agent checkpoint {id} [message]`, `:Agent remove {id}` and
-//! `:Agent discard {id}` work with them. The git work lives in
-//! [`ruvi_harnessd::worktrees`]; this module parses the command and runs it.
+//! `:Agent discard {id}` work with them. In plugin mode, commands forward
+//! over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available for
+//! direct in-process callers and tests.
 
 use std::path::{Path, PathBuf};
 
@@ -115,8 +116,98 @@ fn list_text(list: &[AgentWorktree]) -> String {
     items.join(", ")
 }
 
-/// Runs `sub` against the repository of `project_root`, with worktrees under
-/// `data_dir`. Blocks on git.
+/// Runs `sub` over `daemon.sock` against `ruvi-harnessd`, using the daemon's
+/// trusted `~/.config/ruvi/config.toml` settings.
+#[cfg(unix)]
+#[must_use]
+pub fn run_via_daemon(sub: &Subcommand, project_root: &Path, socket_path: &Path) -> Outcome {
+    let client = ruvi_harnessd::client::DaemonClient::new(socket_path);
+    run_via_client(&client, sub, project_root).unwrap_or_else(Outcome::warn)
+}
+
+#[cfg(not(unix))]
+#[must_use]
+pub fn run_via_daemon(_sub: &Subcommand, _project_root: &Path, _socket_path: &Path) -> Outcome {
+    Outcome::warn("ruvi-harnessd local Unix socket requires Unix (use WSL on Windows)".to_owned())
+}
+
+#[cfg(unix)]
+fn decode_field<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, String> {
+    serde_json::from_value(value).map_err(|err| err.to_string())
+}
+
+#[cfg(unix)]
+fn run_via_client(
+    client: &ruvi_harnessd::client::DaemonClient,
+    sub: &Subcommand,
+    project_root: &Path,
+) -> Result<Outcome, String> {
+    use serde_json::{Value, json};
+
+    let call =
+        |method: &str, params: &Value| client.call(method, params).map_err(|err| err.to_string());
+
+    Ok(match sub {
+        Subcommand::New(agent) => {
+            let res = call(
+                "worktree/new",
+                &json!({ "repoPath": project_root, "agent": agent }),
+            )?;
+            let w: AgentWorktree = decode_field(res["worktree"].clone())?;
+            Outcome::info(format!("{}: new worktree on branch {}", w.id, w.branch))
+        }
+        Subcommand::List => {
+            let res = call("worktree/list", &json!({ "repoPath": project_root }))?;
+            let list: Vec<AgentWorktree> = decode_field(res["worktrees"].clone())?;
+            Outcome::info(list_text(&list))
+        }
+        Subcommand::Open(id) => {
+            let res = call(
+                "worktree/get",
+                &json!({ "repoPath": project_root, "id": id }),
+            )?;
+            let w: AgentWorktree = decode_field(res["worktree"].clone())?;
+            if w.missing {
+                return Err(WorktreeError::Gone(w.id).to_string());
+            }
+            Outcome {
+                open_tab: Some((w.path.clone(), format!("{COMMAND_NAME} {}", w.id))),
+                ..Outcome::info(format!("{}: opened in a new tab", w.id))
+            }
+        }
+        Subcommand::Checkpoint(id, message) => {
+            let params = match message {
+                Some(msg) => json!({ "repoPath": project_root, "id": id, "message": msg }),
+                None => json!({ "repoPath": project_root, "id": id }),
+            };
+            let res = call("worktree/checkpoint", &params)?;
+            match res.get("commit").and_then(Value::as_str) {
+                Some(commit) => {
+                    Outcome::info(format!("{id}: committed {commit} on {BRANCH_PREFIX}{id}"))
+                }
+                None => Outcome::info(format!("{id}: nothing to commit")),
+            }
+        }
+        Subcommand::Remove(id) | Subcommand::Discard(id) => {
+            let discard = matches!(sub, Subcommand::Discard(_));
+            let res = call(
+                "worktree/remove",
+                &json!({ "repoPath": project_root, "id": id, "discard": discard }),
+            )?;
+            let w: AgentWorktree = decode_field(res["worktree"].clone())?;
+            match res.get("branchKept").and_then(Value::as_str) {
+                None => Outcome::info(format!("{id}: removed")),
+                Some(_) => Outcome::warn(format!(
+                    "{id}: removed; delete its branch with `git branch -D {}`",
+                    w.branch
+                )),
+            }
+        }
+    })
+}
+
+/// Runs `sub` directly against the repository of `project_root`, with
+/// worktrees under `data_dir`. Blocks on git.
 #[must_use]
 pub fn run(
     sub: &Subcommand,

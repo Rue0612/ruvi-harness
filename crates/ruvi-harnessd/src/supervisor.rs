@@ -1,6 +1,6 @@
-//! Core supervisor state, global cross-project quotas, N:N `Task <-> Repo`
-//! orchestration, worktree maintenance, and JSON-RPC dispatcher for
-//! `ruvi-harnessd` (Ruvi ADR 0015).
+//! Core supervisor state, trusted user policy, global cross-project quotas,
+//! N:N `Task <-> Repo` orchestration, worktree maintenance, and JSON-RPC
+//! dispatcher for `ruvi-harnessd` (Ruvi ADR 0015).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -10,10 +10,11 @@ use collective::store::{CollectiveStore, StoreError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::config::HarnessConfig;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
-use crate::worktrees::{DEFAULT_MAX_FINISHED_WORKTREES, RetentionPolicy, WorktreeStore};
+use crate::worktrees::WorktreeStore;
 
 /// Default agent name used when `task/attach_repo` provisions a worktree without
 /// an explicit agent label.
@@ -35,8 +36,8 @@ pub const REGISTRY_ERROR: i64 = -32002;
 /// JSON-RPC error code: git worktree operation failed.
 pub const WORKTREE_ERROR: i64 = -32003;
 
-type RpcError = (i64, String);
-type RpcResult = Result<Value, RpcError>;
+pub(crate) type RpcError = (i64, String);
+pub(crate) type RpcResult = Result<Value, RpcError>;
 
 #[derive(Debug)]
 struct SupervisorState {
@@ -47,7 +48,8 @@ struct SupervisorState {
 /// Top-level supervisor state for `ruvi-harnessd`.
 #[derive(Clone, Debug)]
 pub struct Supervisor {
-    collective: CollectiveStore,
+    pub(crate) collective: CollectiveStore,
+    pub(crate) config: HarnessConfig,
     initial_quotas: GlobalQuotas,
     state: Arc<Mutex<SupervisorState>>,
 }
@@ -99,31 +101,34 @@ struct TaskDetachParams {
     repo_id: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UnlockStaleParams {
-    repo_path: PathBuf,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PruneFinishedParams {
-    repo_path: PathBuf,
-    #[serde(default)]
-    max_finished: Option<usize>,
-}
-
 impl Supervisor {
-    /// Creates a new supervisor backed by `data_dir` and `quotas`.
+    /// Creates a new supervisor backed by `data_dir` and `quotas` using
+    /// default [`HarnessConfig`] identity and policy fields.
     #[must_use]
     pub fn new(data_dir: impl Into<PathBuf>, quotas: GlobalQuotas) -> Self {
+        let config = HarnessConfig {
+            max_global_agents: quotas.max_global_agents,
+            max_global_commands: quotas.max_global_commands,
+            max_disk_bytes: quotas.max_disk_bytes,
+            max_session_tokens: quotas.max_session_tokens,
+            max_session_cost_micros: quotas.max_session_cost_micros,
+            ..HarnessConfig::default()
+        };
+        Self::with_config(data_dir, config)
+    }
+
+    /// Creates a new supervisor configured directly from trusted `config`.
+    #[must_use]
+    pub fn with_config(data_dir: impl Into<PathBuf>, config: HarnessConfig) -> Self {
+        let initial_quotas = config.global_quotas();
         let state = SupervisorState {
-            quotas: QuotaEnforcer::new(quotas),
+            quotas: QuotaEnforcer::new(initial_quotas),
             registry: TaskRepoRegistry::new(),
         };
         Self {
             collective: CollectiveStore::new(data_dir),
-            initial_quotas: quotas,
+            config,
+            initial_quotas,
             state: Arc::new(Mutex::new(state)),
         }
     }
@@ -132,6 +137,12 @@ impl Supervisor {
     #[must_use]
     pub fn collective(&self) -> &CollectiveStore {
         &self.collective
+    }
+
+    /// Trusted configuration loaded by the daemon.
+    #[must_use]
+    pub const fn config(&self) -> &HarnessConfig {
+        &self.config
     }
 
     /// Configured global cross-project quotas.
@@ -181,6 +192,11 @@ impl Supervisor {
             "task/attach_repo" => self.handle_task_attach(params),
             "task/detach_repo" => self.handle_task_detach(params),
             "repo/list" => self.handle_repo_list(),
+            "worktree/new" => self.handle_worktree_new(params),
+            "worktree/list" => self.handle_worktree_list(params),
+            "worktree/get" => self.handle_worktree_get(params),
+            "worktree/checkpoint" => self.handle_worktree_checkpoint(params),
+            "worktree/remove" => self.handle_worktree_remove(params),
             "worktree/unlock_stale" => self.handle_unlock_stale(params),
             "worktree/prune_finished" => self.handle_prune_finished(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
@@ -200,6 +216,7 @@ impl Supervisor {
         Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
             "dataDir": self.collective.data_dir(),
+            "writePolicy": self.config.write_policy,
             "capsules": capsules,
             "quotas": quota_snapshot.limits,
             "quotaSnapshot": quota_snapshot,
@@ -335,32 +352,6 @@ impl Supervisor {
         Ok(json!({ "repos": state.registry.list_repos() }))
     }
 
-    fn handle_unlock_stale(&self, params: Value) -> RpcResult {
-        let req: UnlockStaleParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
-        let unlocked = store
-            .unlock_stale_locks()
-            .map_err(err_code(WORKTREE_ERROR))?;
-        Ok(json!({ "unlocked": unlocked }))
-    }
-
-    fn handle_prune_finished(&self, params: Value) -> RpcResult {
-        let req: PruneFinishedParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
-        let policy = RetentionPolicy {
-            max_finished_worktrees: req.max_finished.unwrap_or(DEFAULT_MAX_FINISHED_WORKTREES),
-        };
-        let removed: Vec<String> = store
-            .prune_finished(policy)
-            .map_err(err_code(WORKTREE_ERROR))?
-            .into_iter()
-            .map(|r| r.worktree.id)
-            .collect();
-        Ok(json!({ "removed": removed }))
-    }
-
     fn sync_capsule_repos(
         &self,
         task_id: &str,
@@ -370,19 +361,19 @@ impl Supervisor {
         let mut capsule = match self.collective.load_capsule(task_id) {
             Ok(existing) => existing,
             Err(StoreError::NotFound(_)) => {
-                TaskCapsule::new(task_id, goal).map_err(|e| (INTERNAL_ERROR, e.to_string()))?
+                TaskCapsule::new(task_id, goal).map_err(err_code(INTERNAL_ERROR))?
             }
             Err(err) => return Err((INTERNAL_ERROR, err.to_string())),
         };
         capsule.attached_repos = repos;
         self.collective
             .save_capsule(&capsule)
-            .map_err(|e| (INTERNAL_ERROR, e.to_string()))?;
+            .map_err(err_code(INTERNAL_ERROR))?;
         Ok(())
     }
 }
 
-fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, RpcError> {
+pub(crate) fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, RpcError> {
     serde_json::from_value(params).map_err(|e| (INVALID_PARAMS, e.to_string()))
 }
 
@@ -400,7 +391,7 @@ fn capsule_repos(task: &TaskRecord) -> Vec<collective::capsule::AttachedRepo> {
         .collect()
 }
 
-fn err_code<E: std::fmt::Display>(code: i64) -> impl FnOnce(E) -> RpcError {
+pub(crate) fn err_code<E: std::fmt::Display>(code: i64) -> impl FnOnce(E) -> RpcError {
     move |err| (code, err.to_string())
 }
 

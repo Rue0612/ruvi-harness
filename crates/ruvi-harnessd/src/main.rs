@@ -1,24 +1,21 @@
 //! `ruvi-harnessd`: user-level zero-trust supervisor daemon for `ruvi-harness`.
 //!
-//! - `ruvi-harnessd [--data-dir PATH] [--socket PATH]`: binds the `0700` Unix
-//!   socket (`SO_PEERCRED` verified) and serves local daemon JSON-RPC requests.
+//! - `ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH]`: binds
+//!   the `0700` Unix socket (`SO_PEERCRED` verified) after loading trusted user
+//!   policy directly from `~/.config/ruvi/config.toml`.
 //! - `ruvi-harnessd sandbox-exec ...`: runs the Landlock sandbox trampoline.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ruvi_harness_sandbox::SANDBOX_EXEC_ARG;
-
-const DATA_DIR_ENV: &str = "RUVI_HARNESS_DATA_DIR";
-const XDG_DATA_HOME_ENV: &str = "XDG_DATA_HOME";
-const HOME_ENV: &str = "HOME";
-const DEFAULT_SUBDIR: &str = "ruvi-harness";
+use ruvi_harnessd::trusted_config::{default_harness_data_dir, default_ruvi_config_path};
 
 const USAGE: &str = "\
 ruvi-harnessd: user-level zero-trust supervisor daemon for ruvi-harness.
 
 Usage:
-  ruvi-harnessd [--data-dir PATH] [--socket PATH]
+  ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH]
                                    bind the local 0700 Unix socket and serve requests
   ruvi-harnessd sandbox-exec [--read P] [--write P] [--execute P] [--network] -- PROGRAM [ARGS]
                                    run PROGRAM confined by the sandbox trampoline
@@ -29,6 +26,7 @@ enum Mode {
     Serve {
         data_dir: Option<PathBuf>,
         socket: Option<PathBuf>,
+        config: Option<PathBuf>,
     },
     Version,
     Help,
@@ -62,13 +60,22 @@ fn main() -> ExitCode {
             print!("{USAGE}");
             ExitCode::SUCCESS
         }
-        Mode::Serve { data_dir, socket } => serve(resolve_data_dir(data_dir), socket),
+        Mode::Serve {
+            data_dir,
+            socket,
+            config,
+        } => {
+            let data_dir = data_dir.unwrap_or_else(default_harness_data_dir);
+            let config_path = config.unwrap_or_else(default_ruvi_config_path);
+            serve(data_dir, socket, &config_path)
+        }
     }
 }
 
 fn parse_args(args: Vec<String>) -> Result<Mode, String> {
     let mut data_dir = None;
     let mut socket = None;
+    let mut config = None;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -86,35 +93,40 @@ fn parse_args(args: Vec<String>) -> Result<Mode, String> {
                     .ok_or_else(|| "`--socket` requires a path".to_owned())?;
                 socket = Some(PathBuf::from(value));
             }
+            "--config" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| "`--config` requires a path".to_owned())?;
+                config = Some(PathBuf::from(value));
+            }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    Ok(Mode::Serve { data_dir, socket })
-}
-
-fn resolve_data_dir(flag: Option<PathBuf>) -> PathBuf {
-    if let Some(dir) = flag {
-        return dir;
-    }
-    if let Some(env_dir) = std::env::var_os(DATA_DIR_ENV) {
-        return PathBuf::from(env_dir);
-    }
-    if let Some(xdg) = std::env::var_os(XDG_DATA_HOME_ENV) {
-        return PathBuf::from(xdg).join(DEFAULT_SUBDIR);
-    }
-    if let Some(home) = std::env::var_os(HOME_ENV) {
-        return PathBuf::from(home)
-            .join(".local")
-            .join("share")
-            .join(DEFAULT_SUBDIR);
-    }
-    PathBuf::from(DEFAULT_SUBDIR)
+    Ok(Mode::Serve {
+        data_dir,
+        socket,
+        config,
+    })
 }
 
 #[cfg(unix)]
-fn serve(data_dir: PathBuf, socket_override: Option<PathBuf>) -> ExitCode {
+fn serve(
+    data_dir: PathBuf,
+    socket_override: Option<PathBuf>,
+    config_path: &std::path::Path,
+) -> ExitCode {
+    use ruvi_harnessd::config::HarnessConfig;
     use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
-    use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
+    use ruvi_harnessd::supervisor::Supervisor;
+    use ruvi_harnessd::trusted_config::load_trusted_config;
+
+    let trusted_config = match load_trusted_config(config_path) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("ruvi-harnessd: {err}; using defaults");
+            HarnessConfig::default()
+        }
+    };
 
     let socket_path = socket_override.unwrap_or_else(|| data_dir.join(DEFAULT_SOCKET_NAME));
     let listener = match DaemonSocket::bind(&socket_path) {
@@ -124,7 +136,7 @@ fn serve(data_dir: PathBuf, socket_override: Option<PathBuf>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let supervisor = Supervisor::new(data_dir, GlobalQuotas::default());
+    let supervisor = Supervisor::with_config(data_dir, trusted_config);
     eprintln!("ruvi-harnessd: listening on {}", listener.path().display());
     loop {
         let (stream, _creds) = match listener.accept_verified() {
@@ -167,7 +179,11 @@ fn handle_client(
 }
 
 #[cfg(not(unix))]
-fn serve(_data_dir: PathBuf, _socket_override: Option<PathBuf>) -> ExitCode {
+fn serve(
+    _data_dir: PathBuf,
+    _socket_override: Option<PathBuf>,
+    _config_path: &std::path::Path,
+) -> ExitCode {
     eprintln!("ruvi-harnessd: local Unix daemon socket requires Unix (use WSL on Windows)");
     ExitCode::FAILURE
 }
