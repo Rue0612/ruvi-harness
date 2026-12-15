@@ -78,7 +78,7 @@ flowchart TD
     subgraph ZB["Zone B — ruvi-harnessd (User Supervisor · TCB · 0700 Unix Socket + SO_PEERCRED)"]
         QUOTA["Global Cross-Project Quotas + Autopilot Queue + Budget Circuit-Breaker"]
         MEM["collective: Bio-Temporal AST Memory + 0-Token Cartography + MVCC/Blackboard"]
-        PROXY["Egress Allowlist Proxy (Single-parse ASCII host · Secret/Canary Kill-Switch · API Key Injection)"]
+        PROXY["Egress Allowlist Proxy (Single-parse ASCII host · Secret/Canary Kill-Switch · API Key Injection over proxy-originated TLS)"]
         POLICY["Console Policy Broker (Tier 0 / Tier 1 / Tier 2) + Pre-LLM Verification"]
     end
 

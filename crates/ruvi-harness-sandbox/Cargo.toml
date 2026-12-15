@@ -9,7 +9,9 @@ description = "Zero-trust OS sandbox, strict egress host validation, and console
 publish = false
 
 [dependencies]
+rustls.workspace = true
 thiserror.workspace = true
+webpki-roots.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock.workspace = true

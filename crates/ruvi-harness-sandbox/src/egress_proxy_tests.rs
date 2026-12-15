@@ -74,7 +74,7 @@ fn null_byte_host_and_host_header_smuggling_are_rejected() {
 }
 
 #[test]
-fn forward_proxy_injects_api_key_for_allowlisted_host_and_blocks_others() {
+fn forward_proxy_relays_plain_http_without_credentials_and_blocks_others() {
     let captured_req = Arc::new(Mutex::new(String::new()));
     let captured_clone = Arc::clone(&captured_req);
     let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -95,10 +95,11 @@ fn forward_proxy_injects_api_key_for_allowlisted_host_and_blocks_others() {
 
     let tmp = tempfile::tempdir().unwrap();
     let allowed = EgressHost::parse("api.anthropic.com").unwrap();
-    let mut policy = EgressPolicy::new([allowed.clone()])
+    // No injected headers: a non-credential host stays plain HTTP end to end.
+    // Credential hosts are re-originated over TLS (egress_tls_tests.rs).
+    let policy = EgressPolicy::new([allowed])
         .with_ports([80])
         .with_test_upstream(upstream_addr);
-    policy.inject_header(allowed, "x-api-key", "real-host-key-0001");
 
     let proxy = EgressProxyServer::start(
         tmp.path().join("run").join(DEFAULT_PROXY_SOCKET_NAME),
@@ -109,8 +110,7 @@ fn forward_proxy_injects_api_key_for_allowlisted_host_and_blocks_others() {
     .unwrap();
     let bridge = LoopbackNetBridge::start(proxy.socket_path()).unwrap();
 
-    // Allowlisted host goes through LoopbackNetBridge -> proxy.sock -> upstream
-    // with x-api-key injected only on the proxy side.
+    // Allowlisted host goes through LoopbackNetBridge -> proxy.sock -> upstream.
     let mut ok_client = TcpStream::connect(bridge.local_addr()).unwrap();
     ok_client
         .write_all(
@@ -122,7 +122,7 @@ fn forward_proxy_injects_api_key_for_allowlisted_host_and_blocks_others() {
     assert!(ok_resp.contains("200 OK"), "{ok_resp}");
     assert!(ok_resp.ends_with("ok-from-upstream"), "{ok_resp}");
     let seen = captured_req.lock().unwrap().clone();
-    assert!(seen.contains("x-api-key: real-host-key-0001"), "{seen}");
+    assert!(!seen.contains("x-api-key"), "{seen}");
     assert!(seen.ends_with("\r\n\r\nhello"), "{seen}");
 
     // Non-allowlisted host must be blocked with 403.
