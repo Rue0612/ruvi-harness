@@ -11,6 +11,11 @@
 //!   hard timeout process-tree kill.
 //! - [`canary`]: canary token generation, `.env` honeypot substitution, and
 //!   outbound secret scanning.
+//! - [`console`]: Tier 0/1/2 console policy broker and Plan vs. Build tool
+//!   schema enforcement.
+//! - [`egress_proxy`]: single-parse strict ASCII egress allowlist proxy,
+//!   public-IP anti-DNS-rebinding filter, proxy-side API key injection, and
+//!   Zone A loopback forwarder.
 //! - [`path_guard`]: symlink-safe component-wise path canonicalization
 //!   (preventing "Overpatch"-style symlink escapes).
 //! - [`zones`]: zero-trust three-zone (`Agent`, `Supervisor`, `Console`),
@@ -20,6 +25,11 @@
 pub mod bwrap;
 mod bwrap_args;
 pub mod canary;
+pub mod console;
+#[cfg(unix)]
+mod egress_bridge;
+pub mod egress_proxy;
+mod egress_proxy_parse;
 pub mod exec;
 #[cfg(target_os = "linux")]
 mod landlock;
@@ -35,6 +45,17 @@ pub use self::canary::{
     CANARY_PREFIX, CanaryRegistry, ScanVerdict, SecretScanner, build_canary_env,
     is_sensitive_env_key, write_canary_env_file,
 };
+pub use self::console::{
+    ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, EscalationRequest, ExecutionMode,
+    OPAQUE_SHELL_PROGRAMS, TIER0_NATIVE_TOOLS, ToolAccess, ToolAuthError, ToolDescriptor,
+    authorize_tool_call, filter_tools_for_mode,
+};
+pub use self::egress_proxy::{
+    DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
+    KillSwitchCallback, MAX_PROXY_HEADER_BYTES, ProxyParseError, is_public_routable_ip,
+};
+#[cfg(unix)]
+pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
 pub use self::policy::{
     AgentSandbox, ArgsError, DEFAULT_CONSOLE_CPU_SECS, DEFAULT_CONSOLE_FSIZE_BYTES,
