@@ -100,6 +100,7 @@ async fn agent_new_creates_a_worktree_and_says_so() {
             .arg("-C")
             .arg(&repo)
             .args(args)
+            .env("GIT_CONFIG_GLOBAL", crate::git::NO_GLOBAL_CONFIG)
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
             .env("GIT_COMMITTER_NAME", "t")

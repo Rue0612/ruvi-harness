@@ -9,7 +9,8 @@
 //!
 //! Git itself is the source of truth: [`WorktreeStore::list`] reads
 //! `git worktree list --porcelain` and keeps the entries on an agent branch.
-//! Nothing else is stored on disk.
+//! Hardening extensions add PID crash locks ([`locks`]), `.worktreeinclude`
+//! copying ([`mod@include`]), and finished-worktree retention caps ([`retention`]).
 //!
 //! The harness, not the agent, makes the commits on an agent's branch
 //! ([`WorktreeStore::checkpoint`]): agents see the repository read-only.
@@ -21,11 +22,21 @@ use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::git::{Git, GitError};
 
+pub mod include;
+pub mod locks;
 mod porcelain;
+pub mod retention;
+
+pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
+pub use self::locks::{
+    LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
+};
+pub use self::retention::{DEFAULT_MAX_FINISHED_WORKTREES, RetentionPolicy};
 
 use self::porcelain::{agent_worktrees, parse_porcelain};
 
@@ -48,6 +59,14 @@ const DOT_GIT: &str = ".git";
 /// Permissions of the directories created for worktrees (owner only).
 #[cfg(unix)]
 const DIR_MODE: u32 = 0o700;
+
+fn format_lock_suffix(reason: &str) -> String {
+    if reason.is_empty() {
+        String::new()
+    } else {
+        format!(": {reason}")
+    }
+}
 
 /// Why a worktree operation failed.
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +96,14 @@ pub enum WorktreeError {
         "agent `{0}` has commits that are not merged (use `:Agent discard {0}` to throw them away)"
     )]
     Unmerged(String),
+    /// The worktree is locked by an active process or manual user lock.
+    #[error("agent `{id}` worktree is locked{}", format_lock_suffix(.reason))]
+    Locked {
+        /// Worktree identifier.
+        id: String,
+        /// Lock reason reported by Git.
+        reason: String,
+    },
     /// `git` failed.
     #[error(transparent)]
     Git(#[from] GitError),
@@ -86,7 +113,7 @@ pub enum WorktreeError {
 }
 
 /// One agent worktree.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentWorktree {
     /// `<agent>-<n>`; also the branch suffix and the directory name.
     pub id: String,
@@ -97,6 +124,10 @@ pub struct AgentWorktree {
     /// `true` when the worktree directory is gone and only the branch (with
     /// any committed work) is left.
     pub missing: bool,
+    /// Lock reason reported by `git worktree list --porcelain` (`Some("")` when
+    /// locked without a reason; `None` when unlocked).
+    #[serde(default)]
+    pub locked_reason: Option<String>,
 }
 
 /// What [`WorktreeStore::remove`] did.
@@ -123,7 +154,7 @@ pub struct Identity {
 #[derive(Clone, Debug)]
 pub struct WorktreeStore {
     /// The main worktree, where agent branches are merged.
-    repo_root: PathBuf,
+    pub(super) repo_root: PathBuf,
     /// The git directory shared by every worktree (`<repo_root>/.git`).
     common_dir: PathBuf,
     /// `<data_dir>/worktrees/<project key>`.
@@ -246,7 +277,7 @@ impl WorktreeStore {
         &self.base
     }
 
-    fn repo(&self) -> Git {
+    pub(super) fn repo(&self) -> Git {
         Git::in_dir(&self.repo_root)
     }
 
@@ -264,6 +295,7 @@ impl WorktreeStore {
                     branch: format!("{BRANCH_PREFIX}{id}"),
                     id,
                     missing: true,
+                    locked_reason: None,
                 });
             }
         }
@@ -293,7 +325,8 @@ impl WorktreeStore {
     }
 
     /// Creates a worktree for `agent` on a new branch `ruvi/agent/<id>` that
-    /// starts at the current `HEAD` of the main worktree.
+    /// starts at the current `HEAD` of the main worktree, copying any matching
+    /// `.worktreeinclude` files safely.
     pub fn create(&self, agent: &str) -> Result<AgentWorktree, WorktreeError> {
         validate_agent_name(agent)?;
         let mut taken = self.agent_branches()?;
@@ -313,11 +346,13 @@ impl WorktreeStore {
         self.repo().run(&[
             "worktree", "add", "--quiet", "-b", &branch, "--", &path_text, "HEAD",
         ])?;
+        include::copy_worktree_includes(&self.repo_root, &path, &self.repo())?;
         Ok(AgentWorktree {
             id,
             path,
             branch,
             missing: false,
+            locked_reason: None,
         })
     }
 
@@ -340,7 +375,7 @@ impl WorktreeStore {
     }
 
     /// Git run against the files of `worktree`.
-    fn worktree_git(&self, worktree: &AgentWorktree) -> Result<Git, WorktreeError> {
+    pub(super) fn worktree_git(&self, worktree: &AgentWorktree) -> Result<Git, WorktreeError> {
         if worktree.missing {
             return Err(WorktreeError::Gone(worktree.id.clone()));
         }
@@ -374,12 +409,18 @@ impl WorktreeStore {
         Ok(Some(git.run(&["rev-parse", "--short", "HEAD"])?))
     }
 
-    /// Removes the worktree `id`, then tries to delete its branch. Unless
-    /// `discard` is set, it refuses when the worktree has uncommitted changes
-    /// or the branch has commits the main worktree's `HEAD` does not have, so
-    /// no work is lost.
+    /// Removes the worktree `id`, then tries to delete its branch. Refuses if
+    /// locked. Unless `discard` is set, also refuses when the worktree has
+    /// uncommitted changes or the branch has commits the main worktree's `HEAD`
+    /// does not have, so no work is lost.
     pub fn remove(&self, id: &str, discard: bool) -> Result<Removed, WorktreeError> {
         let entry = self.get(id)?;
+        if let Some(reason) = entry.locked_reason {
+            return Err(WorktreeError::Locked {
+                id: id.to_owned(),
+                reason,
+            });
+        }
         if !discard {
             if !entry.missing
                 && !self
@@ -413,5 +454,7 @@ impl WorktreeStore {
     }
 }
 
+#[cfg(test)]
+mod hardening_tests;
 #[cfg(test)]
 mod tests;

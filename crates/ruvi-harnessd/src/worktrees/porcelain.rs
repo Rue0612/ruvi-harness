@@ -1,4 +1,4 @@
-//! Porcelain parsing for `git worktree list --porcelain`.
+//! Porcelain parser for `git worktree list --porcelain`.
 
 use std::path::PathBuf;
 
@@ -11,6 +11,8 @@ pub(super) struct PorcelainEntry {
     /// Full ref, e.g. `refs/heads/main`; `None` when detached.
     pub(super) branch: Option<String>,
     pub(super) prunable: bool,
+    /// `Some("")` when locked without a reason, `Some(reason)` with reason.
+    pub(super) locked_reason: Option<String>,
 }
 
 /// Parses `git worktree list --porcelain`: blocks separated by blank lines,
@@ -30,6 +32,10 @@ pub(super) fn parse_porcelain(text: &str) -> Vec<PorcelainEntry> {
                 entry.branch = Some(branch.to_owned());
             } else if line == "prunable" || line.starts_with("prunable ") {
                 entry.prunable = true;
+            } else if line == "locked" {
+                entry.locked_reason = Some(String::new());
+            } else if let Some(reason) = line.strip_prefix("locked ") {
+                entry.locked_reason = Some(reason.to_owned());
             }
         }
     }
@@ -49,6 +55,7 @@ pub(super) fn agent_worktrees(entries: Vec<PorcelainEntry>) -> Vec<AgentWorktree
                 id,
                 path: e.path,
                 missing: e.prunable,
+                locked_reason: e.locked_reason,
             })
         })
         .collect()

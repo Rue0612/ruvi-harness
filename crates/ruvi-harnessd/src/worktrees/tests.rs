@@ -13,6 +13,7 @@ fn run_git(dir: &Path, args: &[&str]) -> String {
         .arg("-C")
         .arg(dir)
         .args(args)
+        .env("GIT_CONFIG_GLOBAL", crate::git::NO_GLOBAL_CONFIG)
         .env("GIT_AUTHOR_NAME", "t")
         .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
         .env("GIT_COMMITTER_NAME", "t")
@@ -93,9 +94,10 @@ fn project_key_keeps_name_and_separates_same_named_projects() {
 }
 
 #[test]
-fn porcelain_keeps_only_agent_branches() {
+fn porcelain_keeps_only_agent_branches_and_parses_locks() {
     let text = "worktree /p\nHEAD 1\nbranch refs/heads/main\n\n\
-                worktree /w/claude-1\nHEAD 2\nbranch refs/heads/ruvi/agent/claude-1\n\n\
+                worktree /w/claude-1\nHEAD 2\nbranch refs/heads/ruvi/agent/claude-1\nlocked ruvi-harness:pid:42\n\n\
+                worktree /w/claude-2\nHEAD 5\nbranch refs/heads/ruvi/agent/claude-2\nlocked\n\n\
                 worktree /w/gone-1\nHEAD 3\nbranch refs/heads/ruvi/agent/gone-1\nprunable gitdir file points to non-existent location\n\n\
                 worktree /d\nHEAD 4\ndetached\n";
     let list = agent_worktrees(parse_porcelain(text));
@@ -107,12 +109,21 @@ fn porcelain_keeps_only_agent_branches() {
                 path: "/w/claude-1".into(),
                 branch: "ruvi/agent/claude-1".into(),
                 missing: false,
+                locked_reason: Some("ruvi-harness:pid:42".into()),
+            },
+            AgentWorktree {
+                id: "claude-2".into(),
+                path: "/w/claude-2".into(),
+                branch: "ruvi/agent/claude-2".into(),
+                missing: false,
+                locked_reason: Some(String::new()),
             },
             AgentWorktree {
                 id: "gone-1".into(),
                 path: "/w/gone-1".into(),
                 branch: "ruvi/agent/gone-1".into(),
                 missing: true,
+                locked_reason: None,
             },
         ]
     );

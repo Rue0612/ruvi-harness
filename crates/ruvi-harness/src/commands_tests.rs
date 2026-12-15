@@ -44,6 +44,7 @@ fn list_text_marks_missing_worktrees() {
         path: PathBuf::from(id),
         branch: format!("ruvi/agent/{id}"),
         missing,
+        locked_reason: None,
     };
     assert_eq!(list_text(&[]), "no agent worktrees");
     assert_eq!(
@@ -74,6 +75,7 @@ fn git(dir: &Path, args: &[&str]) {
         .arg("-C")
         .arg(dir)
         .args(args)
+        .env("GIT_CONFIG_GLOBAL", crate::git::NO_GLOBAL_CONFIG)
         .env("GIT_AUTHOR_NAME", "t")
         .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
         .env("GIT_COMMITTER_NAME", "t")
