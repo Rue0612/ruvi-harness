@@ -1,12 +1,12 @@
-//! `:Agent`: one git worktree and branch per AI agent.
+//! `:Harness`: one git worktree and branch per AI agent.
 //!
-//! `:Agent new {name}` creates a worktree on a new `ruvi/agent/{name}-{n}`
-//! branch, outside the project; `:Agent list`, `:Agent open {id}`,
-//! `:Agent checkpoint {id} [message]`, `:Agent remove {id}` and
-//! `:Agent discard {id}` work with them. `:Agent start {backend}` starts an
+//! `:Harness new {name}` creates a worktree on a new `ruvi/agent/{name}-{n}`
+//! branch, outside the project; `:Harness list`, `:Harness open {id}`,
+//! `:Harness checkpoint {id} [message]`, `:Harness remove {id}` and
+//! `:Harness discard {id}` work with them. `:Harness start {backend}` starts an
 //! agent from a configured backend in its own worktree, inside the Zone A
-//! sandbox; `:Agent prompt {id} {text}`, `:Agent cancel {id}`,
-//! `:Agent stop {id}` and `:Agent running` drive it. In plugin mode, commands
+//! sandbox; `:Harness prompt {id} {text}`, `:Harness cancel {id}`,
+//! `:Harness stop {id}` and `:Harness running` drive it. In plugin mode, commands
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
@@ -18,7 +18,9 @@ use ruvi_harnessd::worktrees::{AgentWorktree, BRANCH_PREFIX, WorktreeError, Work
 use crate::protocol::{Level, METHOD_NOT_FOUND};
 
 /// Name of the command this plugin adds.
-pub const COMMAND_NAME: &str = "Agent";
+pub const COMMAND_NAME: &str = "Harness";
+/// Title prefix of the tab that `open` shows an agent's worktree in.
+const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
 const SUBCOMMANDS: &str =
     "new, list, open, checkpoint, remove, discard, start, prompt, cancel, stop, running";
@@ -35,7 +37,7 @@ const AGENT_CONFIRM: &str = ruvi_harnessd::peer::AGENT_CONFIRM;
 
 const AGENTS_NEED_DAEMON: &str = "agents run only through ruvi-harnessd";
 
-/// One `:Agent` subcommand.
+/// One `:Harness` subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subcommand {
     /// Create a worktree for this agent name.
@@ -105,7 +107,7 @@ impl Outcome {
     }
 }
 
-/// Parses the text after `:Agent`. No subcommand means `list`.
+/// Parses the text after `:Harness`. No subcommand means `list`.
 pub fn parse(args: &str) -> Result<Subcommand, String> {
     let args = args.trim();
     let (sub, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
@@ -233,7 +235,7 @@ fn run_via_client(
                 return Err(WorktreeError::Gone(w.id).to_string());
             }
             Outcome {
-                open_tab: Some((w.path.clone(), format!("{COMMAND_NAME} {}", w.id))),
+                open_tab: Some((w.path.clone(), format!("{TAB_TITLE_PREFIX} {}", w.id))),
                 ..Outcome::info(format!("{}: opened in a new tab", w.id))
             }
         }
@@ -401,7 +403,7 @@ fn run_in(
                 return Err(WorktreeError::Gone(w.id));
             }
             Outcome {
-                open_tab: Some((w.path.clone(), format!("{COMMAND_NAME} {}", w.id))),
+                open_tab: Some((w.path.clone(), format!("{TAB_TITLE_PREFIX} {}", w.id))),
                 ..Outcome::info(format!("{}: opened in a new tab", w.id))
             }
         }

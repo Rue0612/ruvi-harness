@@ -11,11 +11,11 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 ### Wave 0.1 — Documentation & 4-Crate Acyclic Workspace *(PR 1 — current)*
 - [x] Author local `AGENTS.md`, `CLAUDE.md`, `ARCHITECTURE.md`, `TASKS.md`, and `docs/decisions/README.md`.
 - [x] Update `ruvi-plugin.toml` (remove legacy `run.build`, declare `[release] assets` per ADR 0014) and `README.md`.
-- [x] Refactor repository into the 4-crate acyclic Cargo workspace without regressing `:Agent` worktrees or Landlock sandbox tests:
+- [x] Refactor repository into the 4-crate acyclic Cargo workspace without regressing `:Harness` worktrees or Landlock sandbox tests:
   - `crates/collective` (lib + standalone CLI/MCP stub; zero Ruvi/daemon/LLM deps; `--data-dir`; `TaskCapsule` v0 foundation)
   - `crates/ruvi-harness-sandbox` (lib; migrated `sandbox/*` + real Landlock integration test + strict `EgressHost` validator & Zone/Tier types)
   - `crates/ruvi-harnessd` (bin + lib; migrated `worktrees`/`git`/`config` + `0700` Unix socket + `SO_PEERCRED` verification + `Supervisor` quota foundation)
-  - `crates/ruvi-harness` (bin + lib; thin Ruvi plugin keeping `:Agent` and `sandbox-exec` working)
+  - `crates/ruvi-harness` (bin + lib; thin Ruvi plugin keeping `:Harness` and `sandbox-exec` working)
 - [x] Add `file_size_limits` workspace test and update `.github/workflows/ci.yml` for `--workspace` + standalone `cargo test -p collective --locked`.
 
 ### Wave 0.2 — Zone A & Zone C Top-Level Sandbox + Egress Proxy + Canary Guard
@@ -35,7 +35,7 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 - [x] Define `AgentBackend` trait and native ACP client adapter (propose dependency to Rue before adding any crate per Rule 3).
 - [x] Define and implement the `ruvi-harness-driver` stdio JSON-RPC protocol covering external drivers (`ruvi-antigravity`, `ruvi-claude`, `ruvi-opencode`, and community drivers).
 - [x] Implement deterministic `TaskCapsule` updates on every turn and first-class `QuotaExhausted` pause/resume/handoff (`on_quota_exhausted = "ask" | "wait" | "fallback"`).
-- [x] Start agents from trusted `[plugin.config.backends.<id>]` tables inside Zone A (`agent/start`, `agent/prompt`, `agent/cancel`, `agent/stop`, `agent/list`) with a private home, a per-agent egress proxy and a quota lease, and drive them from `:Agent start/prompt/cancel/stop/running` (decision 0003).
+- [x] Start agents from trusted `[plugin.config.backends.<id>]` tables inside Zone A (`agent/start`, `agent/prompt`, `agent/cancel`, `agent/stop`, `agent/list`) with a private home, a per-agent egress proxy and a quota lease, and drive them from `:Harness start/prompt/cancel/stop/running` (decision 0003).
 - [x] Forward agents' tool-permission asks (driver `driver/request_permission`, ACP `session/request_permission`) to Ruvi's `ui/confirm` dialog through `agent/confirm`, one ask at a time; no answer, Plan mode or a closed connection denies, never allow-always (decision 0004).
 - [x] Add Release workflow building prebuilt binaries + `SHA256SUMS` for `ruvi-harness`, `ruvi-harnessd`, and `collective` (ADR 0014).
 - [x] Update `README.md` and re-record `docs/demo.gif` from a real run to showcase all shipped `v0` capabilities, commands, configuration, security model, and verification steps.

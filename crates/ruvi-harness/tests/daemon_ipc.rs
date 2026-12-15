@@ -1,4 +1,4 @@
-//! End-to-end thin-plugin `:Agent` IPC over `0700` `daemon.sock` (`SO_PEERCRED`),
+//! End-to-end thin-plugin `:Harness` IPC over `0700` `daemon.sock` (`SO_PEERCRED`),
 //! configured from trusted TOML, plus a real Linux Landlock narrowed-grant
 //! connectivity test (`sandbox-exec` with no `--network`).
 

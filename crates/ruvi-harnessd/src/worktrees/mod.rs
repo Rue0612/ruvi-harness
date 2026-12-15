@@ -88,12 +88,12 @@ pub enum WorktreeError {
     Gone(String),
     /// The worktree has uncommitted or untracked changes.
     #[error(
-        "agent `{0}` has uncommitted changes (use `:Agent checkpoint {0}` to keep them or `:Agent discard {0}` to throw them away)"
+        "agent `{0}` has uncommitted changes (use `:Harness checkpoint {0}` to keep them or `:Harness discard {0}` to throw them away)"
     )]
     Dirty(String),
     /// The agent branch has commits that the current branch does not have.
     #[error(
-        "agent `{0}` has commits that are not merged (use `:Agent discard {0}` to throw them away)"
+        "agent `{0}` has commits that are not merged (use `:Harness discard {0}` to throw them away)"
     )]
     Unmerged(String),
     /// The worktree is locked by an active process or manual user lock.

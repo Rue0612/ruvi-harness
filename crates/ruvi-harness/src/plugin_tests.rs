@@ -1,4 +1,4 @@
-//! The plugin's answers to Ruvi's messages, and `:Agent` routed over
+//! The plugin's answers to Ruvi's messages, and `:Harness` routed over
 //! `daemon.sock` to `ruvi-harnessd`.
 
 #[cfg(unix)]
@@ -81,12 +81,12 @@ async fn bad_arguments_answer_at_once_and_explain() {
     initialize(&mut plugin, &[], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "id": 3, "method": "command/run",
-        "params": { "name": "Agent", "args": "launch" } }));
+        "params": { "name": "Harness", "args": "launch" } }));
     assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
     let logged = rx.recv().await.unwrap();
     let message = logged["params"]["message"].as_str().unwrap();
     assert!(
-        message.starts_with(":Agent: unknown subcommand"),
+        message.starts_with(":Harness: unknown subcommand"),
         "{message}"
     );
 }
@@ -98,7 +98,7 @@ async fn agent_warns_clearly_when_daemon_is_not_running() {
     initialize(&mut plugin, &[], data.path(), &json!(data.path()));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "id": 5, "method": "command/run",
-        "params": { "name": "Agent", "args": "list" } }));
+        "params": { "name": "Harness", "args": "list" } }));
     assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
     let logged = rx.recv().await.unwrap();
     assert_eq!(logged["params"]["level"], "warn");
@@ -158,7 +158,7 @@ async fn agent_new_creates_a_worktree_via_daemon_socket() {
     initialize(&mut plugin, &[], &data, &json!(repo));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "id": 4, "method": "command/run",
-        "params": { "name": "Agent", "args": "new claude" } }));
+        "params": { "name": "Harness", "args": "new claude" } }));
     assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
     let logged = rx.recv().await.unwrap();
     server.join().unwrap();
@@ -169,7 +169,7 @@ async fn agent_new_creates_a_worktree_via_daemon_socket() {
     );
 }
 
-/// Runs `:Agent prompt` against a fake daemon that asks about one tool, and
+/// Runs `:Harness prompt` against a fake daemon that asks about one tool, and
 /// answers Ruvi's dialog with `choice`. Returns the shown message.
 #[cfg(unix)]
 async fn prompt_with_dialog_answer(choice: &str) -> String {
@@ -203,7 +203,7 @@ async fn prompt_with_dialog_answer(choice: &str) -> String {
     initialize(&mut plugin, &["ui"], tmp.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "id": 4, "method": "command/run",
-        "params": { "name": "Agent", "args": "prompt a-1 list files" } }));
+        "params": { "name": "Harness", "args": "prompt a-1 list files" } }));
     assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
     let dialog = rx.recv().await.unwrap();
     assert_eq!(dialog["method"], "ui/confirm");
