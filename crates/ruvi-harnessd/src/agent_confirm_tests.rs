@@ -74,6 +74,7 @@ fn only_an_explicit_yes_allows() {
             "tool": "Bash",
             "summary": "Run: cargo test",
             "input": "{\"command\":\"cargo test\"}",
+            "timeoutSecs": WAIT.as_secs(),
         })
     );
     for answer in [

@@ -168,3 +168,57 @@ async fn agent_new_creates_a_worktree_via_daemon_socket() {
         "claude-1: new worktree on branch ruvi/agent/claude-1"
     );
 }
+
+/// Runs `:Agent prompt` against a fake daemon that asks about one tool, and
+/// answers Ruvi's dialog with `choice`. Returns the shown message.
+#[cfg(unix)]
+async fn prompt_with_dialog_answer(choice: &str) -> String {
+    use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+
+    let (mut plugin, mut rx) = plugin();
+    let tmp = tempfile::tempdir().unwrap();
+    let listener = DaemonSocket::bind(tmp.path().join(DEFAULT_SOCKET_NAME)).unwrap();
+    let daemon = std::thread::spawn(move || {
+        let (stream, _) = listener.accept_verified().unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], "agent/prompt");
+        assert_eq!(request["params"]["confirm"], true);
+        let ask = json!({ "jsonrpc": "2.0", "id": "daemon-ask-1", "method": "agent/confirm",
+            "params": { "id": "a-1", "backend": "claude", "tool": "Bash",
+                "summary": "Run: ls", "input": "", "timeoutSecs": 60 } });
+        writeln!(writer, "{ask}").unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let answer: Value = serde_json::from_str(&line).unwrap();
+        let text = format!("allow={}", answer["result"]["allow"]);
+        let done = json!({ "jsonrpc": "2.0", "id": request["id"],
+            "result": { "text": text, "report": {}, "proxyKilled": false } });
+        writeln!(writer, "{done}").unwrap();
+    });
+
+    initialize(&mut plugin, &["ui"], tmp.path(), &json!("/p"));
+    let _ = rx.recv().await;
+    plugin.handle(&json!({ "id": 4, "method": "command/run",
+        "params": { "name": "Agent", "args": "prompt a-1 list files" } }));
+    assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
+    let dialog = rx.recv().await.unwrap();
+    assert_eq!(dialog["method"], "ui/confirm");
+    assert_eq!(dialog["params"]["title"], "Agent a-1: allow Bash?");
+    assert_eq!(dialog["params"]["cancelId"], "deny");
+    plugin.handle(&json!({ "id": dialog["id"], "result": { "choice": choice } }));
+    let shown = rx.recv().await.unwrap();
+    daemon.join().unwrap();
+    assert_eq!(shown["method"], "ui/notify");
+    shown["params"]["message"].as_str().unwrap().to_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn prompts_ask_ruvis_dialog_before_a_tool_runs() {
+    assert_eq!(prompt_with_dialog_answer("allow").await, "a-1: allow=true");
+    assert_eq!(prompt_with_dialog_answer("deny").await, "a-1: allow=false");
+}

@@ -10,15 +10,13 @@ use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::{Value, json};
 
 use crate::agents::AgentInfo;
-use crate::backend::permission::{PermissionDecision, PermissionRequest};
+use crate::backend::permission::{PermissionDecision, PermissionRequest, cut_chars as cut};
 use crate::peer::{AGENT_CONFIRM, PeerAsk};
 
 /// Longest tool summary sent to the client, in characters.
 pub const SUMMARY_LIMIT: usize = 200;
 /// Longest tool input sent to the client, as compact JSON, in characters.
 pub const INPUT_LIMIT: usize = 1500;
-/// Marks text cut to a limit.
-pub const CUT_MARKER: &str = "…";
 
 /// What one ask needs besides the request.
 pub struct ConfirmContext<'a> {
@@ -42,7 +40,7 @@ pub fn decide<'p>(
         (ExecutionMode::Build, Some(peer)) => {
             let answer = peer.ask(
                 AGENT_CONFIRM,
-                &confirm_params(ctx.info, request),
+                &confirm_params(ctx.info, request, ctx.timeout),
                 ctx.timeout,
             );
             if answer.as_ref().and_then(|a| a.get("allow")) == Some(&Value::Bool(true)) {
@@ -66,7 +64,7 @@ pub fn decide<'p>(
 
 /// The `agent/confirm` params for one request.
 #[must_use]
-pub fn confirm_params(info: &AgentInfo, request: &PermissionRequest) -> Value {
+pub fn confirm_params(info: &AgentInfo, request: &PermissionRequest, timeout: Duration) -> Value {
     let input = if request.input.is_null() {
         String::new()
     } else {
@@ -78,20 +76,8 @@ pub fn confirm_params(info: &AgentInfo, request: &PermissionRequest) -> Value {
         "tool": cut(&request.tool, SUMMARY_LIMIT),
         "summary": cut(&request.summary, SUMMARY_LIMIT),
         "input": input,
+        "timeoutSecs": timeout.as_secs(),
     })
-}
-
-/// `text` cut to `limit` characters, the last one being [`CUT_MARKER`].
-#[must_use]
-pub fn cut(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_owned();
-    }
-    let kept: String = text
-        .chars()
-        .take(limit.saturating_sub(CUT_MARKER.chars().count()))
-        .collect();
-    kept + CUT_MARKER
 }
 
 #[cfg(test)]

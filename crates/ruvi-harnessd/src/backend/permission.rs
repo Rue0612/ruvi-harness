@@ -44,3 +44,19 @@ pub type PermissionAsk<'a> = dyn FnMut(&PermissionRequest) -> PermissionDecision
 pub fn deny_all(_request: &PermissionRequest) -> PermissionDecision {
     PermissionDecision::Deny
 }
+
+/// Marks text cut to a limit.
+pub const CUT_MARKER: &str = "…";
+
+/// `text` cut to `limit` characters, the last one being [`CUT_MARKER`].
+#[must_use]
+pub fn cut_chars(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let kept: String = text
+        .chars()
+        .take(limit.saturating_sub(CUT_MARKER.chars().count()))
+        .collect();
+    kept + CUT_MARKER
+}
