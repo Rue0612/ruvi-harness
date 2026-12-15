@@ -358,7 +358,7 @@ impl TaskRepoRegistry {
                     return Err(RegistryError::PathEscape(err));
                 }
                 Err(err) => {
-                    if candidate.is_relative() || candidate.starts_with(root) {
+                    if targets_root(candidate, root) {
                         rooted_escape = Some(err);
                     }
                 }
@@ -373,6 +373,20 @@ impl TaskRepoRegistry {
             candidate: candidate.to_path_buf(),
         })
     }
+}
+
+fn targets_root(candidate: &Path, root: &Path) -> bool {
+    if candidate.is_relative() || candidate.starts_with(root) {
+        return true;
+    }
+    let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    if candidate.starts_with(&canon_root) {
+        return true;
+    }
+    candidate.ancestors().skip(1).any(|ancestor| {
+        !fs::symlink_metadata(ancestor).is_ok_and(|meta| meta.file_type().is_symlink())
+            && fs::canonicalize(ancestor).is_ok_and(|resolved| resolved.starts_with(&canon_root))
+    })
 }
 
 #[cfg(test)]

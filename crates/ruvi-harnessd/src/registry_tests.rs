@@ -135,5 +135,15 @@ fn authorize_path_allows_attached_worktree_and_rejects_unattached_or_escapes() {
             reg.authorize_path("task-safe", &wt.path.join("escape_link")),
             Err(RegistryError::PathEscape(_))
         ));
+
+        // Simulate macOS `/var -> /private/var`: access through a symlinked ancestor directory.
+        let alias_data = tmp.path().join("data-alias");
+        std::os::unix::fs::symlink(&data, &alias_data).unwrap();
+        let rel_wt = wt.path.strip_prefix(&data).unwrap();
+        let aliased_escape = alias_data.join(rel_wt).join("escape_link");
+        assert!(matches!(
+            reg.authorize_path("task-safe", &aliased_escape),
+            Err(RegistryError::PathEscape(_))
+        ));
     }
 }
