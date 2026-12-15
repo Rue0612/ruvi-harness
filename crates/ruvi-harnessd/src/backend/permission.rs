@@ -7,8 +7,13 @@
 //! untrusted text for display only. Anything but [`PermissionDecision::Allow`]
 //! denies, and the daemon never grants a tool for good.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// How long the daemon waits for an answer before it denies the tool.
+pub const DEFAULT_PERMISSION_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// One tool the agent wants to run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

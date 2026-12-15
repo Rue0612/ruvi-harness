@@ -3,6 +3,7 @@
 use serde_json::json;
 
 use super::{BackendConfig, BackendConfigError, expand_home};
+use crate::backend::permission::DEFAULT_PERMISSION_TIMEOUT;
 use crate::backend::{BackendKind, DEFAULT_TURN_TIMEOUT};
 use crate::config::HarnessConfig;
 
@@ -27,6 +28,10 @@ fn a_backend_table_reads_with_defaults() {
     let backend = &config.backends["claude"];
     assert_eq!(backend.kind, BackendKind::Driver);
     assert_eq!(backend.turn_timeout_secs, DEFAULT_TURN_TIMEOUT.as_secs());
+    assert_eq!(
+        backend.permission_timeout_secs,
+        DEFAULT_PERMISSION_TIMEOUT.as_secs()
+    );
     assert!(!backend.home_files[0].copy);
     assert_eq!(backend.validate("claude"), Ok(()));
 }
@@ -85,7 +90,17 @@ fn validation_rejects_unsafe_tables() {
     zero.turn_timeout_secs = 0;
     assert!(matches!(
         zero.validate("c"),
-        Err(BackendConfigError::ZeroTimeout(_))
+        Err(BackendConfigError::ZeroTimeout(_, "turn_timeout_secs"))
+    ));
+
+    let mut zero_ask = claude();
+    zero_ask.permission_timeout_secs = 0;
+    assert!(matches!(
+        zero_ask.validate("c"),
+        Err(BackendConfigError::ZeroTimeout(
+            _,
+            "permission_timeout_secs"
+        ))
     ));
 }
 

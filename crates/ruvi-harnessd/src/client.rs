@@ -11,6 +11,10 @@ use serde_json::{Value, json};
 const JSONRPC_VERSION: &str = "2.0";
 /// Single-request identifier used per short-lived socket call.
 const REQUEST_ID: u64 = 1;
+/// JSON-RPC "method not found", for asks this client doesn't answer.
+const METHOD_NOT_FOUND: i64 = -32601;
+/// JSON-RPC "internal error", when the daemon's error has no code.
+const INTERNAL_ERROR: i64 = -32603;
 
 /// Failure communicating with `ruvi-harnessd` over `daemon.sock`.
 #[derive(Debug, thiserror::Error)]
@@ -61,6 +65,24 @@ impl DaemonClient {
     /// Sends one JSON-RPC request (`method`, `params`) to `ruvi-harnessd` and
     /// returns the response `result`.
     pub fn call(&self, method: &str, params: &Value) -> Result<Value, ClientError> {
+        self.call_answering(method, params, &mut |ask, _| {
+            Err((
+                METHOD_NOT_FOUND,
+                format!("this client does not answer `{ask}`"),
+            ))
+        })
+    }
+
+    /// Like [`Self::call`], answering the daemon's asks (such as
+    /// `agent/confirm`, harness ADR `0004`) with `on_ask` while the request
+    /// runs. `on_ask` gets the ask's method and params and returns its
+    /// `result`, or an error code and message.
+    pub fn call_answering(
+        &self,
+        method: &str,
+        params: &Value,
+        on_ask: &mut AskHandler<'_>,
+    ) -> Result<Value, ClientError> {
         let mut stream =
             UnixStream::connect(&self.socket_path).map_err(|err| match err.kind() {
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
@@ -75,27 +97,66 @@ impl DaemonClient {
             "method": method,
             "params": params,
         });
-        let encoded = serde_json::to_string(&payload)?;
-        writeln!(stream, "{encoded}")?;
-        stream.flush()?;
+        write_line(&mut stream, &payload)?;
 
+        let mut writer = stream.try_clone()?;
         let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            return Err(ClientError::MalformedResponse);
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line)? == 0 {
+                return Err(ClientError::MalformedResponse);
+            }
+            let msg: Value = serde_json::from_str(line.trim())?;
+            match msg.get("method").and_then(Value::as_str) {
+                Some(ask) => {
+                    let ask_params = msg.get("params").cloned().unwrap_or(Value::Null);
+                    let answer = match on_ask(ask, &ask_params) {
+                        Ok(result) => {
+                            json!({ "jsonrpc": JSONRPC_VERSION, "id": msg["id"], "result": result })
+                        }
+                        Err((code, message)) => json!({
+                            "jsonrpc": JSONRPC_VERSION,
+                            "id": msg["id"],
+                            "error": { "code": code, "message": message },
+                        }),
+                    };
+                    write_line(&mut writer, &answer)?;
+                }
+                None => return response_result(&msg),
+            }
         }
-        let resp: Value = serde_json::from_str(line.trim())?;
-        if let Some(error) = resp.get("error") {
-            let code = error.get("code").and_then(Value::as_i64).unwrap_or(-32603);
-            let message = error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown daemon error")
-                .to_owned();
-            return Err(ClientError::DaemonError { code, message });
-        }
-        resp.get("result")
-            .cloned()
-            .ok_or(ClientError::MalformedResponse)
     }
 }
+
+/// Answers one ask from the daemon: its method and params in, its `result` or
+/// an error code and message out.
+pub type AskHandler<'a> = dyn FnMut(&str, &Value) -> Result<Value, (i64, String)> + 'a;
+
+fn write_line(stream: &mut UnixStream, value: &Value) -> Result<(), ClientError> {
+    let encoded = serde_json::to_string(value)?;
+    writeln!(stream, "{encoded}")?;
+    stream.flush()?;
+    Ok(())
+}
+
+fn response_result(resp: &Value) -> Result<Value, ClientError> {
+    if let Some(error) = resp.get("error") {
+        let code = error
+            .get("code")
+            .and_then(Value::as_i64)
+            .unwrap_or(INTERNAL_ERROR);
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown daemon error")
+            .to_owned();
+        return Err(ClientError::DaemonError { code, message });
+    }
+    resp.get("result")
+        .cloned()
+        .ok_or(ClientError::MalformedResponse)
+}
+
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod tests;

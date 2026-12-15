@@ -1,0 +1,114 @@
+//! Tests for turning tool-permission requests into `agent/confirm` asks.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use ruvi_harness_sandbox::ExecutionMode;
+use serde_json::{Value, json};
+
+use super::{ConfirmContext, INPUT_LIMIT, cut, decide};
+use crate::agents::AgentInfo;
+use crate::backend::permission::{PermissionDecision, PermissionRequest};
+use crate::peer::{AGENT_CONFIRM, PeerAsk};
+
+const WAIT: Duration = Duration::from_secs(1);
+
+struct FakePeer {
+    answer: Option<Value>,
+    asked: Vec<(String, Value)>,
+}
+
+impl PeerAsk for FakePeer {
+    fn ask(&mut self, method: &str, params: &Value, timeout: Duration) -> Option<Value> {
+        assert_eq!(timeout, WAIT);
+        self.asked.push((method.to_owned(), params.clone()));
+        self.answer.clone()
+    }
+}
+
+fn info() -> AgentInfo {
+    AgentInfo {
+        id: "wt-1".to_owned(),
+        backend: "claude".to_owned(),
+        repo_root: PathBuf::from("/r"),
+        worktree: PathBuf::from("/w"),
+        branch: "b".to_owned(),
+        session_id: "s".to_owned(),
+        log: PathBuf::from("/l"),
+    }
+}
+
+fn request() -> PermissionRequest {
+    PermissionRequest {
+        tool: "Bash".to_owned(),
+        summary: "Run: cargo test".to_owned(),
+        input: json!({ "command": "cargo test" }),
+    }
+}
+
+fn run(mode: ExecutionMode, answer: Option<Value>) -> (PermissionDecision, Vec<(String, Value)>) {
+    let info = info();
+    let ctx = ConfirmContext {
+        info: &info,
+        mode,
+        timeout: WAIT,
+    };
+    let mut peer = FakePeer {
+        answer,
+        asked: Vec::new(),
+    };
+    let decision = decide(&ctx, Some(&mut peer), &request());
+    (decision, peer.asked)
+}
+
+#[test]
+fn only_an_explicit_yes_allows() {
+    let (yes, asked) = run(ExecutionMode::Build, Some(json!({ "allow": true })));
+    assert_eq!(yes, PermissionDecision::Allow);
+    assert_eq!(asked[0].0, AGENT_CONFIRM);
+    assert_eq!(
+        asked[0].1,
+        json!({
+            "id": "wt-1",
+            "backend": "claude",
+            "tool": "Bash",
+            "summary": "Run: cargo test",
+            "input": "{\"command\":\"cargo test\"}",
+        })
+    );
+    for answer in [
+        None,
+        Some(json!({ "allow": false })),
+        Some(json!({ "allow": "yes" })),
+        Some(json!({})),
+    ] {
+        assert_eq!(
+            run(ExecutionMode::Build, answer).0,
+            PermissionDecision::Deny
+        );
+    }
+}
+
+#[test]
+fn plan_mode_and_no_client_deny_without_asking() {
+    let (plan, asked) = run(ExecutionMode::Plan, Some(json!({ "allow": true })));
+    assert_eq!(plan, PermissionDecision::Deny);
+    assert_eq!(asked.len(), 0, "plan mode never asks");
+
+    let info = info();
+    let ctx = ConfirmContext {
+        info: &info,
+        mode: ExecutionMode::Build,
+        timeout: WAIT,
+    };
+    assert_eq!(decide(&ctx, None, &request()), PermissionDecision::Deny);
+}
+
+#[test]
+fn long_input_is_cut_with_a_marker() {
+    let long = "x".repeat(INPUT_LIMIT * 2);
+    let cut_text = cut(&long, INPUT_LIMIT);
+    assert_eq!(cut_text.chars().count(), INPUT_LIMIT);
+    assert!(cut_text.ends_with('…'));
+    assert_eq!(cut("short", INPUT_LIMIT), "short");
+}

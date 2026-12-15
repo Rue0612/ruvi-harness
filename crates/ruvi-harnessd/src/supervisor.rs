@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::agents::AgentTable;
 use crate::config::HarnessConfig;
+use crate::peer::PeerAsk;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
@@ -175,6 +176,17 @@ impl Supervisor {
     /// Handles one daemon JSON-RPC request over the verified local socket.
     #[must_use]
     pub fn handle_request(&self, message: &Value) -> Option<Value> {
+        self.handle_request_with(message, None)
+    }
+
+    /// Like [`Self::handle_request`], with the client end of the connection
+    /// so a request can ask the client a question while it runs (harness ADR
+    /// `0004`). Only `agent/prompt` with `confirm: true` does.
+    pub fn handle_request_with(
+        &self,
+        message: &Value,
+        peer: Option<&mut dyn PeerAsk>,
+    ) -> Option<Value> {
         let id = message.get("id")?.clone();
         let Some(method) = message.get("method").and_then(Value::as_str) else {
             return Some(json!({
@@ -184,7 +196,7 @@ impl Supervisor {
             }));
         };
         let params = message.get("params").cloned().unwrap_or(Value::Null);
-        let result = self.dispatch(method, params);
+        let result = self.dispatch(method, params, peer);
         Some(match result {
             Ok(res) => json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": res }),
             Err((code, msg)) => json!({
@@ -195,7 +207,7 @@ impl Supervisor {
         })
     }
 
-    fn dispatch(&self, method: &str, params: Value) -> RpcResult {
+    fn dispatch(&self, method: &str, params: Value, peer: Option<&mut dyn PeerAsk>) -> RpcResult {
         match method {
             "daemon/ping" => Ok(json!({ "ok": true })),
             "daemon/status" => self.handle_status(),
@@ -218,7 +230,7 @@ impl Supervisor {
             "worktree/unlock_stale" => self.handle_unlock_stale(params),
             "worktree/prune_finished" => self.handle_prune_finished(params),
             "agent/start" => self.handle_agent_start(params),
-            "agent/prompt" => self.handle_agent_prompt(params),
+            "agent/prompt" => self.handle_agent_prompt(params, peer),
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
             "agent/list" => Ok(self.handle_agent_list()),

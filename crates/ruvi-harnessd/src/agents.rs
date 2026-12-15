@@ -76,6 +76,8 @@ pub struct AgentSlot {
     pub cancel: CancelHandle,
     /// Quota lease held while the agent runs.
     pub lease_id: u64,
+    /// How long a tool-permission ask waits before it counts as a no.
+    pub permission_timeout: Duration,
     resources: Mutex<Option<ZoneResources>>,
 }
 
@@ -297,6 +299,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         backend: Mutex::new(backend),
         cancel,
         lease_id: input.lease_id,
+        permission_timeout: Duration::from_secs(config.permission_timeout_secs),
         resources: Mutex::new(Some(ZoneResources {
             proxy,
             _guard: guard,
