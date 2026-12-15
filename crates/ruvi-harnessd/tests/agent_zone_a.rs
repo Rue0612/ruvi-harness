@@ -95,20 +95,18 @@ impl Fixture {
             .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
     }
 
-    fn call(&self, sup: &Supervisor, method: &str, params: &Value) -> Result<Value, String> {
-        let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        let resp = sup.handle_request(&msg).unwrap();
-        match resp.get("error") {
-            Some(err) => Err(err["message"].as_str().unwrap_or_default().to_owned()),
-            None => Ok(resp["result"].clone()),
-        }
-    }
-
     fn worktree_count(&self, sup: &Supervisor) -> usize {
-        let res = self
-            .call(sup, "worktree/list", &json!({ "repoPath": self.repo }))
-            .unwrap();
+        let res = call(sup, "worktree/list", &json!({ "repoPath": self.repo })).unwrap();
         res["worktrees"].as_array().unwrap().len()
+    }
+}
+
+fn call(sup: &Supervisor, method: &str, params: &Value) -> Result<Value, String> {
+    let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let resp = sup.handle_request(&msg).unwrap();
+    match resp.get("error") {
+        Some(err) => Err(err["message"].as_str().unwrap_or_default().to_owned()),
+        None => Ok(resp["result"].clone()),
     }
 }
 
@@ -130,13 +128,12 @@ fn git(dir: &Path, args: &[&str]) {
 
 fn unknown_backend_is_an_error(fx: &Fixture) {
     let sup = fx.supervisor(&std::env::current_exe().unwrap());
-    let err = fx
-        .call(
-            &sup,
-            "agent/start",
-            &json!({ "repoPath": fx.repo, "backend": "nope" }),
-        )
-        .unwrap_err();
+    let err = call(
+        &sup,
+        "agent/start",
+        &json!({ "repoPath": fx.repo, "backend": "nope" }),
+    )
+    .unwrap_err();
     assert!(err.contains("no backend `nope`"), "{err}");
     println!("test unknown_backend_is_an_error ... ok");
 }
@@ -144,16 +141,15 @@ fn unknown_backend_is_an_error(fx: &Fixture) {
 fn failed_start_leaves_nothing_behind(fx: &Fixture) {
     let sup = fx.supervisor(Path::new("/nonexistent/driver"));
     let before = fx.worktree_count(&sup);
-    let err = fx
-        .call(
-            &sup,
-            "agent/start",
-            &json!({ "repoPath": fx.repo, "backend": BACKEND }),
-        )
-        .unwrap_err();
+    let err = call(
+        &sup,
+        "agent/start",
+        &json!({ "repoPath": fx.repo, "backend": BACKEND }),
+    )
+    .unwrap_err();
     assert!(!err.is_empty());
     assert_eq!(fx.worktree_count(&sup), before, "worktree removed");
-    let status = fx.call(&sup, "daemon/status", &Value::Null).unwrap();
+    let status = call(&sup, "daemon/status", &Value::Null).unwrap();
     assert_eq!(
         status["quotaSnapshot"]["usage"]["active_agents"], 0,
         "{status}"
@@ -163,24 +159,22 @@ fn failed_start_leaves_nothing_behind(fx: &Fixture) {
 
 fn start_prompt_cancel_and_stop(fx: &Fixture) {
     let sup = fx.supervisor(&std::env::current_exe().unwrap());
-    let started = fx
-        .call(
-            &sup,
-            "agent/start",
-            &json!({ "repoPath": fx.repo, "backend": BACKEND }),
-        )
-        .unwrap();
+    let started = call(
+        &sup,
+        "agent/start",
+        &json!({ "repoPath": fx.repo, "backend": BACKEND }),
+    )
+    .unwrap();
     let id = started["agent"]["id"].as_str().unwrap().to_owned();
     let worktree = PathBuf::from(started["agent"]["worktree"].as_str().unwrap());
     let log = PathBuf::from(started["agent"]["log"].as_str().unwrap());
 
-    let turn = fx
-        .call(
-            &sup,
-            "agent/prompt",
-            &json!({ "repoPath": fx.repo, "id": id, "prompt": "check" }),
-        )
-        .unwrap();
+    let turn = call(
+        &sup,
+        "agent/prompt",
+        &json!({ "repoPath": fx.repo, "id": id, "prompt": "check" }),
+    )
+    .unwrap();
     let text = turn["text"].as_str().unwrap();
     let canonical = worktree.canonicalize().unwrap();
     assert!(
@@ -208,7 +202,7 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
         })
     };
     std::thread::sleep(CANCEL_DELAY);
-    fx.call(
+    call(
         &sup,
         "agent/cancel",
         &json!({ "repoPath": fx.repo, "id": id }),
@@ -220,15 +214,15 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
         "{cancelled}"
     );
 
-    let list = fx.call(&sup, "agent/list", &Value::Null).unwrap();
+    let list = call(&sup, "agent/list", &Value::Null).unwrap();
     assert_eq!(list["agents"].as_array().unwrap().len(), 1);
-    fx.call(
+    call(
         &sup,
         "agent/stop",
         &json!({ "repoPath": fx.repo, "id": id }),
     )
     .unwrap();
-    let list = fx.call(&sup, "agent/list", &Value::Null).unwrap();
+    let list = call(&sup, "agent/list", &Value::Null).unwrap();
     assert!(list["agents"].as_array().unwrap().is_empty());
     assert!(!log.exists(), "agent dir removed on stop");
     assert!(worktree.exists(), "the worktree stays for review");
