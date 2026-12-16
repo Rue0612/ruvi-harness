@@ -3,7 +3,7 @@
 
 [plugin]
 name        = "ruvi-harness"
-version     = "0.1.0"
+version     = "0.1.1"
 protocol    = 1
 description = "Zero-trust AI coding harness for Ruvi: isolated worktrees, supervisor daemon, and bio-temporal collective memory"
 

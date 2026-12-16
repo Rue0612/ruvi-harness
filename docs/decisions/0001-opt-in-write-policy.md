@@ -9,7 +9,7 @@ By default, agents work inside isolated Git worktrees (`ruvi/agent/<id>`) and ne
 At the same time, multiple concurrent AIs modifying the same working tree simultaneously would collide, corrupt builds, and lose work. Any relaxation of the review step must remain strictly opt-in from trusted user policy and never weaken OS sandboxing.
 
 ## Decision
-Add an explicit `write_policy` setting in `ruvi-harness`'s `[plugin.config]` table inside `~/.config/ruvi/config.toml` (read directly by `ruvi-harnessd` as Trusted Computing Base; never overridable by repository-local configs):
+Add an explicit `write_policy` setting in `ruvi-harness`'s `[plugins.ruvi-harness.config]` table inside `~/.config/ruvi/config.toml` (read directly by `ruvi-harnessd` as Trusted Computing Base; never overridable by repository-local configs):
 
 - **`"review"` *(default)*:** Each agent operates in its own isolated Git worktree (`ruvi/agent/<id>`). The user's main checkout is updated only after explicit `review/propose` acceptance or manual `git merge`.
 - **`"auto_apply"` *(recommended review-free flow)*:** Each agent still operates in its own isolated Git worktree while running, and once a turn completes, `ruvi-harnessd` records a backup checkpoint commit and automatically applies a conflict-free diff into the main checkout without triggering `review/propose`.

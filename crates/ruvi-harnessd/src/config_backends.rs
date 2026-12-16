@@ -1,4 +1,4 @@
-//! Agent backends in trusted config: `[plugin.config.backends.<id>]` tables
+//! Agent backends in trusted config: `[plugins.ruvi-harness.config.backends.<id>]` tables
 //! that say how `agent/start` launches each agent in Zone A (harness ADR
 //! `0003`).
 

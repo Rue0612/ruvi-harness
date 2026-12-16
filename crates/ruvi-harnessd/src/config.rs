@@ -1,5 +1,5 @@
 //! Harness settings: defaults and deserialization for the plugin/daemon
-//! configuration table (`[plugin.config]` for `ruvi-harness` inside
+//! configuration table (`[plugins.ruvi-harness.config]` for `ruvi-harness` inside
 //! `~/.config/ruvi/config.toml`). Every key is optional.
 
 use std::collections::BTreeMap;

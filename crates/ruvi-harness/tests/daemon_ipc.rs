@@ -109,10 +109,9 @@ fn agent_commands_round_trip_over_daemon_socket_using_trusted_toml_config() {
     std::fs::write(
         &config_path,
         r#"
-[[plugin]]
-name = "ruvi-harness"
+[plugins.ruvi-harness]
 url = "https://github.com/Rue0612/ruvi-harness"
-[plugin.config]
+[plugins.ruvi-harness.config]
 checkpoint_name = "Trusted Rue"
 checkpoint_email = "rue@example.invalid"
 checkpoint_message = "Trusted TOML checkpoint"

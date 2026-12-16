@@ -29,7 +29,7 @@ pub mod methods {
 }
 
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
-/// as named in a `[[plugin]]` `allow` list.
+/// as named in the plugin's `allow` list.
 pub const REQUIRED_GRANTS: &[&str] = &[
     "ui",
     "review",
@@ -48,7 +48,7 @@ pub struct InitializeParams {
     pub data_dir: PathBuf,
     #[serde(default)]
     pub root: Option<PathBuf>,
-    /// The `config` table of the plugin's `[[plugin]]` entry.
+    /// The `config` table of the plugin's `[plugins.<name>]` entry.
     #[serde(default)]
     pub config: Value,
 }

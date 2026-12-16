@@ -14,7 +14,7 @@ otherwise intermediate the Claude.ai login of a subscriber, so the harness
 cannot hold a subscription token and add it on the proxy side.
 
 ## Decision
-Each backend is a `[plugin.config.backends.<id>]` table in the trusted
+Each backend is a `[plugins.ruvi-harness.config.backends.<id>]` table in the trusted
 `~/.config/ruvi/config.toml`, read only by `ruvi-harnessd`:
 
 - `kind` (`"driver"` or `"acp"`), `command`, `egress_hosts`, plain `env`,
