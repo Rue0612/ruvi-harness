@@ -14,12 +14,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest, deny_all};
+use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest};
 use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
 use super::{
     AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
     DEFAULT_TURN_TIMEOUT, ModelDescriptor, PromptRequest, QuotaExhaustedEvent, SessionHandle,
-    SessionOpenRequest, TurnReport,
+    SessionOpenRequest, TurnHooks, TurnReport,
 };
 
 /// Wire protocol version spoken with external `ruvi-harness-driver` binaries.
@@ -237,14 +237,10 @@ impl AgentBackend for DriverBackend {
         })
     }
 
-    fn send_prompt(&mut self, req: &PromptRequest) -> Result<TurnReport, BackendError> {
-        self.send_prompt_asking(req, &mut deny_all)
-    }
-
-    fn send_prompt_asking(
+    fn send_prompt_hooked(
         &mut self,
         req: &PromptRequest,
-        ask: &mut PermissionAsk<'_>,
+        hooks: &mut dyn TurnHooks,
     ) -> Result<TurnReport, BackendError> {
         let params = serde_json::to_value(DriverPromptParams {
             session_id: &req.session_id,
@@ -261,7 +257,8 @@ impl AgentBackend for DriverBackend {
             |writer, msg| {
                 if let (Some(id), Some(method)) = (msg.get("id"), msg.get("method")) {
                     if method.as_str() == Some(methods::REQUEST_PERMISSION) {
-                        writer.send_response(id, &permission_answer(msg, ask))?;
+                        let mut ask = |request: &PermissionRequest| hooks.permission(request);
+                        writer.send_response(id, &permission_answer(msg, &mut ask))?;
                     } else {
                         writer.send_error(id, RPC_METHOD_NOT_FOUND, "method not handled")?;
                     }
@@ -274,6 +271,7 @@ impl AgentBackend for DriverBackend {
                     if let AgentEvent::QuotaExhausted(ref ev) = event {
                         quota_exhausted = Some(ev.clone());
                     }
+                    hooks.event(&event);
                     events.push(event);
                 }
                 Ok(())

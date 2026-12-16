@@ -19,6 +19,8 @@ struct FakePeer {
 }
 
 impl PeerAsk for FakePeer {
+    fn notify(&mut self, _method: &str, _params: &Value) {}
+
     fn ask(&mut self, method: &str, params: &Value, timeout: Duration) -> Option<Value> {
         assert_eq!(timeout, WAIT);
         self.asked.push((method.to_owned(), params.clone()));

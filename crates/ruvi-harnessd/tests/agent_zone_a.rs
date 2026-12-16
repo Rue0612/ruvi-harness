@@ -2,12 +2,16 @@
 //! a real Zone A (`bwrap` + Landlock), prompts it, forwards its tool asks to
 //! the client, cancels a turn and stops it. `harness = false`, because the driver speaks JSON-RPC on stdout.
 
+use std::io::Write;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::HarnessConfig;
-use ruvi_harnessd::peer::{AGENT_CONFIRM, PeerAsk};
+use ruvi_harnessd::connection::serve_connection;
+use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT, PeerAsk};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
@@ -20,6 +24,13 @@ const ROLE_ENV: &str = "RUVI_AGENT_TEST_ROLE";
 const DRIVER_ROLE: &str = "zone_driver";
 /// Prompt that makes the fake driver wait for `driver/cancel`.
 const WAIT_PROMPT: &str = "wait for cancel";
+/// Prompt that makes the fake driver emit several kinds of output.
+const STREAM_PROMPT: &str = "stream a reply";
+/// Prompt that makes the fake driver emit more output than one turn streams.
+const FLOOD_PROMPT: &str = "flood the client";
+/// Deltas the flood prompt emits, each of [`FLOOD_DELTA_BYTES`].
+const FLOOD_DELTAS: usize = 64;
+const FLOOD_DELTA_BYTES: usize = 64 * 1024;
 /// Prompt that makes the fake driver ask to run a tool.
 const ASK_PROMPT: &str = "ask to run a tool";
 /// Home file target and contents checked inside the zone.
@@ -27,6 +38,8 @@ const LOGIN_TARGET: &str = ".fake/login.json";
 const LOGIN_TEXT: &str = "{\"token\":\"user-owned\"}";
 /// Time the cancel test waits before cancelling.
 const CANCEL_DELAY: Duration = Duration::from_millis(300);
+/// Longest the turn after an abandoned one may take.
+const STALL_LIMIT: Duration = Duration::from_secs(30);
 const BACKEND: &str = "fake";
 /// Names a host directory the agent must not see (the main checkout).
 const PRIVATE_ENV: &str = "RUVI_AGENT_TEST_PRIVATE";
@@ -51,7 +64,9 @@ fn main() {
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
     tool_asks_reach_the_client(&fx);
-    println!("agent_zone_a: all 4 checks passed");
+    output_streams_before_the_response(&fx);
+    a_closed_client_does_not_stall_the_agent(&fx);
+    println!("agent_zone_a: all 6 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -248,6 +263,8 @@ impl PeerAsk for FakeClient {
         self.asked.push(params.clone());
         Some(json!({ "allow": self.allow }))
     }
+
+    fn notify(&mut self, _method: &str, _params: &Value) {}
 }
 
 /// Prompts with [`ASK_PROMPT`]; returns the agent's reply and what was asked.
@@ -304,4 +321,101 @@ fn tool_asks_reach_the_client(fx: &Fixture) {
     )
     .unwrap();
     println!("test tool_asks_reach_the_client ... ok");
+}
+
+/// Starts an agent and returns its id.
+fn start_agent(sup: &Supervisor, fx: &Fixture) -> String {
+    let started = call(
+        sup,
+        "agent/start",
+        &json!({ "repoPath": fx.repo, "backend": BACKEND }),
+    )
+    .unwrap();
+    started["agent"]["id"].as_str().unwrap().to_owned()
+}
+
+/// Serves `count` connections of `sup` on a fresh socket.
+fn serve(sup: &Supervisor, count: usize) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("d.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let sup = sup.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(count) {
+            serve_connection(&sup, stream.unwrap());
+        }
+    });
+    (dir, path)
+}
+
+fn output_streams_before_the_response(fx: &Fixture) {
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let id = start_agent(&sup, fx);
+    let (_dir, socket) = serve(&sup, 2);
+    let client = DaemonClient::new(socket);
+    let params = json!({ "repoPath": fx.repo, "id": id, "prompt": STREAM_PROMPT });
+
+    for turn in 1..=2 {
+        let mut seen = Vec::new();
+        let result = client
+            .call_streaming(
+                "agent/prompt",
+                &params,
+                &mut |method, _| Err((-32601, method.to_owned())),
+                &mut |method, note| {
+                    assert_eq!(method, AGENT_OUTPUT);
+                    seen.push(note.clone());
+                },
+            )
+            .unwrap();
+        let chunk =
+            |kind: &str, text: &str| json!({ "id": id, "turn": turn, "kind": kind, "text": text });
+        assert_eq!(
+            seen,
+            vec![
+                chunk("text", "one "),
+                chunk("tool", "Bash: Run: ls"),
+                chunk("text", "two"),
+                chunk("status", "slow down"),
+            ]
+        );
+        assert_eq!(result["text"], "one two", "the response is unchanged");
+    }
+    call(
+        &sup,
+        "agent/stop",
+        &json!({ "repoPath": fx.repo, "id": id }),
+    )
+    .unwrap();
+    println!("test output_streams_before_the_response ... ok");
+}
+
+fn a_closed_client_does_not_stall_the_agent(fx: &Fixture) {
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let id = start_agent(&sup, fx);
+    let (_dir, socket) = serve(&sup, 1);
+    let mut gone = UnixStream::connect(socket).unwrap();
+    let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "agent/prompt",
+        "params": { "repoPath": fx.repo, "id": id, "prompt": FLOOD_PROMPT } });
+    writeln!(gone, "{request}").unwrap();
+    drop(gone);
+
+    // The next turn needs the backend, which the abandoned turn holds until
+    // it ends.
+    let (done, next_turn) = std::sync::mpsc::channel();
+    let (next_sup, repo, next_id) = (sup.clone(), fx.repo.clone(), id.clone());
+    std::thread::spawn(move || {
+        std::thread::sleep(CANCEL_DELAY);
+        let params = json!({ "repoPath": repo, "id": next_id, "prompt": STREAM_PROMPT });
+        done.send(call(&next_sup, "agent/prompt", &params)).unwrap();
+    });
+    let turn = next_turn.recv_timeout(STALL_LIMIT).expect("agent stalled");
+    assert_eq!(turn.unwrap()["text"], "one two");
+    call(
+        &sup,
+        "agent/stop",
+        &json!({ "repoPath": fx.repo, "id": id }),
+    )
+    .unwrap();
+    println!("test a_closed_client_does_not_stall_the_agent ... ok");
 }

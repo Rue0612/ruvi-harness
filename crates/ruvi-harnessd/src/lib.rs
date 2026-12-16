@@ -14,6 +14,7 @@
 
 #[cfg(unix)]
 pub mod agent_confirm;
+pub mod agent_output;
 #[cfg(unix)]
 pub mod agents;
 pub mod backend;

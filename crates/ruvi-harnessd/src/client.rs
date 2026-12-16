@@ -83,6 +83,19 @@ impl DaemonClient {
         params: &Value,
         on_ask: &mut AskHandler<'_>,
     ) -> Result<Value, ClientError> {
+        self.call_streaming(method, params, on_ask, &mut |_, _| {})
+    }
+
+    /// Like [`Self::call_answering`], also passing the daemon's notifications
+    /// (such as `agent/output`, harness decision `0005`) to `on_note`, in the
+    /// order they arrive, before the call returns.
+    pub fn call_streaming(
+        &self,
+        method: &str,
+        params: &Value,
+        on_ask: &mut AskHandler<'_>,
+        on_note: &mut NoteHandler<'_>,
+    ) -> Result<Value, ClientError> {
         let mut stream =
             UnixStream::connect(&self.socket_path).map_err(|err| match err.kind() {
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
@@ -108,6 +121,9 @@ impl DaemonClient {
             }
             let msg: Value = serde_json::from_str(line.trim())?;
             match msg.get("method").and_then(Value::as_str) {
+                Some(note) if msg.get("id").is_none() => {
+                    on_note(note, msg.get("params").unwrap_or(&Value::Null));
+                }
                 Some(ask) => {
                     let ask_params = msg.get("params").cloned().unwrap_or(Value::Null);
                     let answer = match on_ask(ask, &ask_params) {
@@ -131,6 +147,9 @@ impl DaemonClient {
 /// Answers one ask from the daemon: its method and params in, its `result` or
 /// an error code and message out.
 pub type AskHandler<'a> = dyn FnMut(&str, &Value) -> Result<Value, (i64, String)> + 'a;
+
+/// Takes one notification from the daemon: its method and params.
+pub type NoteHandler<'a> = dyn FnMut(&str, &Value) + 'a;
 
 fn write_line(stream: &mut UnixStream, value: &Value) -> Result<(), ClientError> {
     let encoded = serde_json::to_string(value)?;

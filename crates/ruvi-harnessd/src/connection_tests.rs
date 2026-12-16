@@ -3,17 +3,20 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::SocketPeer;
-use crate::peer::{AGENT_CONFIRM, PeerAsk};
+use crate::peer::{AGENT_CONFIRM, AGENT_OUTPUT, PeerAsk};
 
 /// Long enough for a client thread to answer on a loaded CI machine.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 /// Short enough to keep the timeout test quick.
 const SHORT_WAIT: Duration = Duration::from_millis(200);
+/// Enough unread notifications to fill any socket buffer.
+const STALL_BYTES: usize = 256 * 1024;
+const STALL_NOTES: usize = 64;
 
 /// Runs `client` on the far end of a socket pair and asks it one question.
 fn ask_with(
@@ -110,4 +113,37 @@ fn silence_times_out_and_a_hang_up_is_none() {
 
     let hung_up = ask_with(|reader, writer| drop((reader, writer)), ANSWER_WAIT);
     assert_eq!(hung_up, None);
+}
+
+#[test]
+fn a_client_that_stops_reading_is_dropped() {
+    let (daemon, far) = UnixStream::pair().unwrap();
+    let mut writer = daemon.try_clone().unwrap();
+    let mut reader = BufReader::new(daemon.try_clone().unwrap());
+    let mut next = 0;
+    let mut peer = SocketPeer::new(&mut reader, &mut writer, &mut next);
+    daemon.set_write_timeout(Some(SHORT_WAIT)).unwrap();
+    let big = json!({ "text": "x".repeat(STALL_BYTES) });
+
+    let started = Instant::now();
+    for _ in 0..STALL_NOTES {
+        peer.notify(AGENT_OUTPUT, &big);
+    }
+    assert!(started.elapsed() < ANSWER_WAIT, "only one write may block");
+    assert_eq!(peer.ask(AGENT_CONFIRM, &json!({}), ANSWER_WAIT), None);
+    drop(far);
+}
+
+#[test]
+fn a_notification_has_no_id() {
+    let (daemon, far) = UnixStream::pair().unwrap();
+    let mut writer = daemon.try_clone().unwrap();
+    let mut reader = BufReader::new(daemon);
+    let mut next = 0;
+    SocketPeer::new(&mut reader, &mut writer, &mut next).notify(AGENT_OUTPUT, &json!({ "a": 1 }));
+    let note = read_ask(&mut BufReader::new(far));
+    assert_eq!(
+        note,
+        json!({ "jsonrpc": "2.0", "method": AGENT_OUTPUT, "params": { "a": 1 } })
+    );
 }

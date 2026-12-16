@@ -17,7 +17,7 @@ use ruvi_harnessd::backend::driver::{DRIVER_PROTOCOL_VERSION, DriverBackend, met
 use ruvi_harnessd::backend::permission::{PermissionDecision, PermissionRequest};
 use ruvi_harnessd::backend::stdio::JSONRPC_VERSION;
 use ruvi_harnessd::backend::{
-    AgentBackend, AgentEvent, PromptRequest, SessionOpenRequest, TurnReport,
+    AgentBackend, AgentEvent, PromptRequest, SessionOpenRequest, TurnHooks, TurnReport,
 };
 use serde_json::{Value, json};
 
@@ -37,7 +37,8 @@ fn main() {
     acp_allow_picks_allow_once();
     acp_deny_picks_reject_once();
     acp_never_picks_allow_always();
-    println!("backend_permissions: all 5 checks passed");
+    acp_hooks_see_events_during_the_turn();
+    println!("backend_permissions: all 6 checks passed");
 }
 
 fn driver_forwards_the_ask_and_its_answer() {
@@ -84,6 +85,35 @@ fn acp_deny_picks_reject_once() {
 fn acp_never_picks_allow_always() {
     let outcome = acp_outcome(ACP_ALWAYS_ONLY, PermissionDecision::Allow);
     assert_eq!(outcome, r#"{"outcome":"cancelled"}"#);
+}
+
+/// ACP maps `session/update` to events itself, so its live path is checked
+/// apart from the driver's.
+fn acp_hooks_see_events_during_the_turn() {
+    #[derive(Default)]
+    struct Seen(Vec<AgentEvent>);
+    impl TurnHooks for Seen {
+        fn permission(&mut self, _request: &PermissionRequest) -> PermissionDecision {
+            PermissionDecision::Deny
+        }
+        fn event(&mut self, event: &AgentEvent) {
+            self.0.push(event.clone());
+        }
+    }
+
+    let mut backend = AcpBackend::new("acp-perm", std::env::current_exe().unwrap(), Vec::new())
+        .with_env(vec![(OsString::from(ROLE_ENV), OsString::from("acp"))]);
+    backend.initialize().unwrap();
+    backend.open_session(&open_request()).unwrap();
+    let mut seen = Seen::default();
+    let report = backend
+        .send_prompt_hooked(&prompt(ACP_ALL_OPTIONS), &mut seen)
+        .unwrap();
+    let (completed, live) = report.events.split_last().unwrap();
+    assert!(matches!(completed, AgentEvent::Completed { .. }));
+    assert_eq!(seen.0, live);
+    assert_eq!(seen.0.len(), 1);
+    backend.shutdown().unwrap();
 }
 
 fn acp_outcome(options: &str, decision: PermissionDecision) -> String {

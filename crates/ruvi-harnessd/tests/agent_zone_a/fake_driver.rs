@@ -6,7 +6,10 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use super::{ASK_PROMPT, LOGIN_TARGET, LOGIN_TEXT, PRIVATE_ENV, WAIT_PROMPT};
+use super::{
+    ASK_PROMPT, BACKEND, FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, LOGIN_TARGET, LOGIN_TEXT,
+    PRIVATE_ENV, STREAM_PROMPT, WAIT_PROMPT,
+};
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
 pub fn run_fake_driver() {
@@ -28,6 +31,24 @@ pub fn run_fake_driver() {
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == WAIT_PROMPT => waiting = id,
+            "driver/prompt" if msg["params"]["prompt"] == STREAM_PROMPT => {
+                for event in [
+                    json!({ "type": "text_delta", "text": "one " }),
+                    json!({ "type": "tool_call", "tool": "Bash", "summary": "Run: ls" }),
+                    json!({ "type": "text_delta", "text": "two" }),
+                    json!({ "type": "quota_exhausted", "provider_id": BACKEND, "reason": "slow down" }),
+                ] {
+                    emit(&mut out, &event);
+                }
+                reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
+            }
+            "driver/prompt" if msg["params"]["prompt"] == FLOOD_PROMPT => {
+                let delta = "x".repeat(FLOOD_DELTA_BYTES);
+                for _ in 0..FLOOD_DELTAS {
+                    emit(&mut out, &json!({ "type": "text_delta", "text": delta }));
+                }
+                reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
+            }
             "driver/prompt" if msg["params"]["prompt"] == ASK_PROMPT => {
                 let ask = json!({ "jsonrpc": "2.0", "id": "driver-1",
                     "method": "driver/request_permission", "params": {

@@ -8,9 +8,9 @@ use ruvi_harness_sandbox::ExecutionMode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent_confirm::{ConfirmContext, decide};
+use crate::agent_confirm::ConfirmContext;
+use crate::agent_output::TurnRelay;
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
-use crate::backend::permission::PermissionRequest;
 use crate::backend::{AgentEvent, PromptRequest, TurnReport};
 use crate::peer::PeerAsk;
 use crate::supervisor::{
@@ -132,21 +132,21 @@ impl Supervisor {
             mode,
             timeout: slot.permission_timeout,
         };
-        let mut peer = if req.confirm { peer } else { None };
-        let mut ask = |request: &PermissionRequest| decide(&ctx, peer.as_deref_mut(), request);
         let report = {
             let mut backend = slot
                 .backend
                 .lock()
                 .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+            // Numbered under the lock, so numbers follow the order turns run.
+            let mut relay = TurnRelay::new(ctx, slot.next_turn(), peer, req.confirm);
             backend
-                .send_prompt_asking(
+                .send_prompt_hooked(
                     &PromptRequest {
                         session_id: slot.info.session_id.clone(),
                         prompt: req.prompt,
                         mode,
                     },
-                    &mut ask,
+                    &mut relay,
                 )
                 .map_err(err_code(AGENT_ERROR))?
         };

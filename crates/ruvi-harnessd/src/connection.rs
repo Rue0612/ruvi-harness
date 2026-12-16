@@ -1,8 +1,9 @@
 //! One client connection to `daemon.sock`: requests in, answers out, and the
-//! daemon's own asks back to the client while a request runs (harness ADR
-//! `0004`).
+//! daemon's own asks and notifications back to the client while a request runs
+//! (harness ADR `0004`, decision `0005`).
 
 use std::io::{self, BufRead, BufReader, Write};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,9 @@ const JSONRPC_VERSION: &str = "2.0";
 /// Prefix of the ids the daemon gives its own asks, so they can't collide with
 /// the client's request ids.
 const ASK_ID_PREFIX: &str = "daemon-ask-";
+/// How long one write may block on a client that is not reading before the
+/// daemon drops the connection.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Serves one accepted client until it hangs up.
 pub fn serve_connection(supervisor: &Supervisor, stream: UnixStream) {
@@ -53,9 +57,14 @@ pub fn serve_connection(supervisor: &Supervisor, stream: UnixStream) {
     }
 }
 
+/// Writes one message. A failed write may leave half a line behind, so it
+/// closes the connection: later writes then fail at once.
 fn write_line(writer: &mut UnixStream, value: &Value) -> io::Result<()> {
-    writeln!(writer, "{value}")?;
-    writer.flush()
+    let mut line = value.to_string();
+    line.push('\n');
+    writer.write_all(line.as_bytes()).inspect_err(|_| {
+        let _ = writer.shutdown(Shutdown::Both);
+    })
 }
 
 /// The client end of a connection, borrowed while one request runs.
@@ -72,6 +81,9 @@ impl<'a> SocketPeer<'a> {
         writer: &'a mut UnixStream,
         next_id: &'a mut u64,
     ) -> Self {
+        // macOS refuses once the client has closed its end; writes then fail
+        // at once anyway.
+        let _ = writer.set_write_timeout(Some(WRITE_TIMEOUT));
         Self {
             reader,
             writer,
@@ -118,6 +130,16 @@ impl PeerAsk for SocketPeer<'_> {
         let answer = self.await_answer(&id, Instant::now() + timeout);
         let _ = self.reader.get_ref().set_read_timeout(None);
         answer
+    }
+
+    fn notify(&mut self, method: &str, params: &Value) {
+        let note = json!({
+            "jsonrpc": JSONRPC_VERSION,
+            "method": method,
+            "params": params,
+        });
+        // A lost client only loses its live view; the turn goes on.
+        let _ = write_line(self.writer, &note);
     }
 }
 
