@@ -24,7 +24,7 @@ pub enum Source {
     Worktrees,
     /// Ids of the agents running now.
     Running,
-    /// Names of the configured agent backends.
+    /// Ids of the configured agents.
     Backends,
 }
 
@@ -98,7 +98,7 @@ pub fn backend_items(res: &Value) -> Vec<Item> {
         .iter()
         .map(|b| Item {
             name: text(b, "id"),
-            desc: format!("{} backend", text(b, "kind")),
+            desc: format!("{} agent", text(b, "kind")),
         })
         .collect()
 }

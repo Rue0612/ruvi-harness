@@ -3,8 +3,8 @@
 //! `:Harness new {name}` creates a worktree on a new `ruvi/agent/{name}-{n}`
 //! branch, outside the project; `:Harness list`, `:Harness open {id}`,
 //! `:Harness checkpoint {id} [message]`, `:Harness remove {id}` and
-//! `:Harness discard {id}` work with them. `:Harness start {backend}` starts an
-//! agent from a configured backend in its own worktree, inside the Zone A
+//! `:Harness discard {id}` work with them. `:Harness start {agent}` starts a
+//! configured agent in its own worktree, inside the Zone A
 //! sandbox; `:Harness prompt {id} {text}`, `:Harness cancel {id}`,
 //! `:Harness stop {id}` and `:Harness running` drive it. In plugin mode, commands
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
@@ -53,7 +53,7 @@ pub enum Subcommand {
     Remove(String),
     /// Remove a worktree and its branch, throwing away its changes.
     Discard(String),
-    /// Start an agent from this configured backend, in a new worktree.
+    /// Start this configured agent, in a new worktree.
     Start(String),
     /// Send the text to a running agent and wait for its turn to end.
     Prompt(String, String),
@@ -135,7 +135,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         }
         "remove" => one("an agent id").map(Subcommand::Remove),
         "discard" => one("an agent id").map(Subcommand::Discard),
-        "start" => one("a backend name").map(Subcommand::Start),
+        "start" => one("an agent name").map(Subcommand::Start),
         "prompt" => {
             let (id, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
             let text = text.trim();

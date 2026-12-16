@@ -65,7 +65,7 @@ pub enum OnQuotaExhausted {
     /// Freeze and advise waiting until the provider reset timer elapses.
     Wait,
     /// Automatically suggest or route handoff to the next configured fallback
-    /// backend in `fallback_backends`.
+    /// agent in `fallback_agents`.
     Fallback,
 }
 
@@ -83,8 +83,8 @@ pub struct HarnessConfig {
     pub write_policy: WritePolicy,
     /// Action taken on `QuotaExhausted` (`ask`, `wait`, or `fallback`).
     pub on_quota_exhausted: OnQuotaExhausted,
-    /// Ordered fallback backend identifiers allowed when `on_quota_exhausted = "fallback"`.
-    pub fallback_backends: Vec<String>,
+    /// Ordered fallback agent ids allowed when `on_quota_exhausted = "fallback"`.
+    pub fallback_agents: Vec<String>,
     /// Global maximum concurrent agents across all projects and clients.
     pub max_global_agents: usize,
     /// Global maximum concurrent Zone C console commands across all projects.
@@ -110,7 +110,7 @@ impl Default for HarnessConfig {
             checkpoint_message: DEFAULT_CHECKPOINT_MESSAGE.to_owned(),
             write_policy: WritePolicy::default(),
             on_quota_exhausted: OnQuotaExhausted::default(),
-            fallback_backends: Vec::new(),
+            fallback_agents: Vec::new(),
             max_global_agents: DEFAULT_MAX_GLOBAL_AGENTS,
             max_global_commands: DEFAULT_MAX_GLOBAL_COMMANDS,
             max_disk_bytes: DEFAULT_MAX_DISK_BYTES,
@@ -188,7 +188,7 @@ mod tests {
             "checkpoint_name": "Rue",
             "write_policy": "auto_apply",
             "on_quota_exhausted": "fallback",
-            "fallback_backends": ["opencode", "claude"],
+            "fallback_agents": ["opencode", "claude"],
             "max_global_agents": 8,
             "max_finished_worktrees": 3,
         }));
@@ -197,7 +197,7 @@ mod tests {
         assert_eq!(config.checkpoint_email, DEFAULT_CHECKPOINT_EMAIL);
         assert_eq!(config.write_policy, WritePolicy::AutoApply);
         assert_eq!(config.on_quota_exhausted, OnQuotaExhausted::Fallback);
-        assert_eq!(config.fallback_backends, ["opencode", "claude"]);
+        assert_eq!(config.fallback_agents, ["opencode", "claude"]);
         assert_eq!(config.global_quotas().max_global_agents, 8);
         assert_eq!(config.retention_policy().max_finished_worktrees, 3);
     }

@@ -20,7 +20,7 @@ fn the_dialog_names_the_agent_tool_and_input() {
     assert_eq!(params.title, "Agent wt-1: allow Bash?");
     assert_eq!(
         params.message,
-        "Run: cargo test\nTool: Bash\nInput: {\"command\":\"cargo test\"}\nBackend: claude"
+        "Run: cargo test\nTool: Bash\nInput: {\"command\":\"cargo test\"}\nAgent: claude"
     );
     let ids: Vec<&str> = params.choices.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, [DENY, ALLOW]);

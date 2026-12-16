@@ -15,6 +15,8 @@ use self::permission::{PermissionAsk, PermissionDecision, PermissionRequest, den
 
 pub mod acp;
 pub mod driver;
+#[cfg(test)]
+mod error_text_tests;
 pub mod lifecycle;
 pub mod permission;
 pub mod spawner;
@@ -218,10 +220,10 @@ pub struct TurnReport {
 #[derive(Debug, thiserror::Error)]
 pub enum BackendError {
     /// Subprocess failed to start.
-    #[error("failed to spawn agent backend: {0}")]
+    #[error("failed to spawn agent: {0}")]
     SpawnFailed(io::Error),
     /// Backend closed stdout unexpectedly before answering.
-    #[error("agent backend closed transport unexpectedly")]
+    #[error("agent closed transport unexpectedly")]
     TransportClosed,
     /// The agent process exited, so it can no longer take requests.
     #[error("agent exited ({status}); stop it and start a new one")]
@@ -230,22 +232,22 @@ pub enum BackendError {
         status: String,
     },
     /// Backend emitted a single line exceeding `MAX_JSONRPC_LINE_BYTES`.
-    #[error("agent backend message exceeded maximum frame limit ({limit} bytes)")]
+    #[error("agent message exceeded maximum frame limit ({limit} bytes)")]
     FrameTooLarge {
         /// Enforced frame cap in bytes.
         limit: usize,
     },
     /// Request exceeded the configured wall-clock RPC timeout.
-    #[error("agent backend timed out waiting for `{method}`")]
+    #[error("agent timed out waiting for `{method}`")]
     Timeout {
         /// Method that timed out.
         method: String,
     },
     /// Backend violated JSON-RPC 2.0 or schema framing rules.
-    #[error("agent backend protocol error: {0}")]
+    #[error("agent protocol error: {0}")]
     Protocol(String),
     /// Backend answered with a JSON-RPC error object.
-    #[error("backend rpc error ({code}): {message}")]
+    #[error("agent rpc error ({code}): {message}")]
     RpcError {
         /// JSON-RPC numeric error code.
         code: i64,

@@ -30,7 +30,7 @@ pub fn dialog(ask: &Value) -> ConfirmParams {
     if !field("input").is_empty() {
         lines.push(format!("Input: {}", field("input")));
     }
-    lines.push(format!("Backend: {}", field("backend")));
+    lines.push(format!("Agent: {}", field("backend")));
     ConfirmParams {
         title: cut_chars(&format!("Agent {id}: allow {tool}?"), TITLE_LIMIT),
         message: cut_chars(&lines.join("\n"), MESSAGE_LIMIT),

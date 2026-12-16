@@ -87,7 +87,7 @@ fn backends_show_their_kind() {
         backend_items(&res),
         [Item {
             name: "claude".into(),
-            desc: "driver backend".into()
+            desc: "driver agent".into()
         }]
     );
 }

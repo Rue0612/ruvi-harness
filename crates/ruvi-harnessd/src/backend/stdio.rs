@@ -234,7 +234,7 @@ impl StdioJsonRpc {
                     let err_msg = error
                         .get("message")
                         .and_then(Value::as_str)
-                        .unwrap_or("unknown backend error")
+                        .unwrap_or("unknown agent error")
                         .to_owned();
                     return Err(BackendError::RpcError {
                         code,
@@ -264,7 +264,7 @@ impl StdioJsonRpc {
             return err;
         };
         let status = status.to_string();
-        eprintln!("ruvi-harnessd: agent backend exited ({status})");
+        eprintln!("ruvi-harnessd: agent exited ({status})");
         BackendError::AgentExited { status }
     }
 

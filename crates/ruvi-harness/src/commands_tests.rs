@@ -204,3 +204,11 @@ fn new_open_checkpoint_and_discard_in_a_real_repository() {
     assert_eq!(discarded.message, "claude-1: removed");
     assert_eq!(run(Subcommand::List).message, "no agent worktrees");
 }
+
+/// Harness ADR `0007`: `:Harness start` with no name asks for an agent, the
+/// word the config uses.
+#[test]
+fn start_without_a_name_asks_for_an_agent() {
+    let err = parse("start").unwrap_err();
+    assert!(err.ends_with("an agent name"), "{err}");
+}

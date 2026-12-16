@@ -43,7 +43,7 @@ allow = ["ui", "review", "editor-read", "project-read", "listen-local"]
 checkpoint_name = "Rue"
 write_policy = "auto_apply"
 on_quota_exhausted = "wait"
-fallback_backends = ["opencode", "antigravity"]
+fallback_agents = ["opencode", "antigravity"]
 max_global_agents = 6
 max_global_commands = 3
 max_finished_worktrees = 12
@@ -57,7 +57,7 @@ command = ["claude-driver"]
     assert_eq!(parsed.checkpoint_name, "Rue");
     assert_eq!(parsed.write_policy, WritePolicy::AutoApply);
     assert_eq!(parsed.on_quota_exhausted, OnQuotaExhausted::Wait);
-    assert_eq!(parsed.fallback_backends, ["opencode", "antigravity"]);
+    assert_eq!(parsed.fallback_agents, ["opencode", "antigravity"]);
     assert_eq!(parsed.max_global_agents, 6);
     assert_eq!(parsed.max_global_commands, 3);
     assert_eq!(parsed.max_finished_worktrees, 12);
@@ -147,5 +147,23 @@ fn the_old_backends_table_names_the_agents_header() {
     assert!(
         err.contains("[plugin.ruvi-harness.config.agents.<id>]"),
         "{err}"
+    );
+}
+
+/// Harness ADR `0007`: the old key is refused with the key to write instead,
+/// so a fallback order is never dropped or reported as a generic unknown key.
+#[test]
+fn the_old_fallback_backends_key_names_fallback_agents() {
+    let err =
+        parse_trusted_config("[plugin.ruvi-harness.config]\nfallback_backends = [\"claude\"]\n")
+            .unwrap_err();
+    assert!(
+        matches!(err, TrustedConfigError::RenamedKey { .. }),
+        "{err}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "invalid trusted config: [plugin.ruvi-harness.config] fallback_backends \
+         is now fallback_agents"
     );
 }
