@@ -1,8 +1,9 @@
 # Builds prebuilt release executables across Linux and macOS and publishes them
 # with SHA256SUMS on version tags (Ruvi ADR 0014).
 #
-# The full CI runs first, so a tag never ships an unverified commit. A manual
-# run builds and uploads the bundle without publishing a release.
+# The Linux CI runs first, so a tag never ships an unverified commit. A manual
+# run builds and uploads the bundle without publishing a release. The macOS
+# tests run in their own job (`test-macos`) and gate only the macOS build.
 #
 # The release is published as soon as the Linux builds pass. The macOS build
 # runs in parallel on a runner that can be slow or unavailable, so it never
@@ -29,6 +30,9 @@ jobs:
   ci:
     name: CI
     uses: ./.github/workflows/ci.yml
+    # macOS tests run in the separate non-blocking `test-macos` job below.
+    with:
+      macos: "false"
 
   build:
     name: Build release executables (${{ matrix.target }})
@@ -76,9 +80,28 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  test-macos:
+    name: Tests (macos-latest)
+    needs: ci
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Workspace tests
+        run: cargo test --workspace --locked
+      - name: Standalone collective tests
+        run: cargo test -p collective --locked
+
   build-macos:
     name: Build release executables (${{ matrix.target }})
-    needs: ci
+    needs: [ci, test-macos]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
