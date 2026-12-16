@@ -46,7 +46,7 @@ pub mod zones;
 
 pub use self::bwrap::{
     BUBBLEWRAP_PROGRAM, DEFAULT_CONSOLE_TIMEOUT, PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES,
-    RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneLauncher,
+    RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneLauncher, is_mount_placeholder,
 };
 pub use self::canary::{
     CANARY_PREFIX, CanaryRegistry, ScanVerdict, SecretScanner, build_canary_env,

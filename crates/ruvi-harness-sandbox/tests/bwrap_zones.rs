@@ -311,6 +311,7 @@ mod linux {
             Fixture, Instant, OsString, PROBE_PROXY_ARG, ResourceLimits, TcpListener, TcpStream,
             ZoneASpec, ZoneLauncher,
         };
+        use ruvi_harness_sandbox::{PROTECTED_WORKTREE_FILES, is_mount_placeholder};
 
         /// Longest the Zone A probe may take: a hang fails the test instead of
         /// stalling CI.
@@ -397,7 +398,14 @@ mod linux {
                 )
                 .unwrap();
             let output = output_within(&mut command, PROBE_DEADLINE);
+            // The worktree store relies on recognising what `bwrap` left.
+            let stubs: Vec<_> = PROTECTED_WORKTREE_FILES
+                .iter()
+                .map(|name| f.worktree.join(name))
+                .collect();
+            assert!(stubs.iter().all(|p| is_mount_placeholder(p)), "{stubs:?}");
             drop(guard);
+            assert!(!stubs.iter().any(|p| p.exists()), "{stubs:?}");
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(output.status.success(), "stdout={stdout} stderr={stderr}");

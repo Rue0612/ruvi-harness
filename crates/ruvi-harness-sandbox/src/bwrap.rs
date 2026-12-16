@@ -185,6 +185,14 @@ impl ZoneCSpec<'_> {
     }
 }
 
+/// `true` when `path` looks like the host mount point `bwrap` creates to guard
+/// an absent protected file: a regular, empty file that nobody may write.
+#[must_use]
+pub fn is_mount_placeholder(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.len() == 0 && meta.permissions().readonly())
+}
+
 /// Cleans up mount-point stubs that `bwrap` had to create in a writable
 /// worktree when binding read-only guards over absent paths.
 #[derive(Debug, Default)]

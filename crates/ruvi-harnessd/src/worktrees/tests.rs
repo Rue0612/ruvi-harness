@@ -364,3 +364,63 @@ fn git_dir_of_comes_from_the_repository_records() {
         git_dir.display()
     );
 }
+
+/// Creates the empty mode-0444 mount points `bwrap` leaves on the host.
+#[cfg(unix)]
+fn plant_placeholders(worktree: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    for name in ruvi_harness_sandbox::PROTECTED_WORKTREE_FILES {
+        let path = worktree.join(name);
+        std::fs::write(&path, "").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn sandbox_placeholders_are_never_committed_or_counted_as_changes() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let wt = store.create("claude").unwrap();
+    plant_placeholders(&wt.path);
+    // A repository setting must not hide them from the filter.
+    run_git(&f.repo, &["config", "status.showUntrackedFiles", "no"]);
+    assert!(!store.is_dirty(&wt).unwrap());
+    assert_eq!(
+        store.checkpoint(&wt.id, "nothing", &identity()).unwrap(),
+        None
+    );
+
+    std::fs::write(wt.path.join("new.txt"), "new\n").unwrap();
+    store.checkpoint(&wt.id, "step", &identity()).unwrap();
+    let files = run_git(&wt.path, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(files, "new.txt");
+    for name in ruvi_harness_sandbox::PROTECTED_WORKTREE_FILES {
+        assert!(wt.path.join(name).exists(), "a live mount point stays");
+    }
+
+    let clean = store.create("claude").unwrap();
+    plant_placeholders(&clean.path);
+    store.remove(&clean.id, false).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn protected_files_with_real_content_or_writable_are_committed() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let wt = store.create("claude").unwrap();
+    // Empty but writable, and read-only but not empty: both are someone's.
+    std::fs::write(wt.path.join(".envrc"), "").unwrap();
+    std::fs::write(wt.path.join(".mcp.json"), "{}\n").unwrap();
+    let mut perms = std::fs::metadata(wt.path.join(".mcp.json"))
+        .unwrap()
+        .permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(wt.path.join(".mcp.json"), perms).unwrap();
+
+    assert!(store.is_dirty(&wt).unwrap());
+    store.checkpoint(&wt.id, "user files", &identity()).unwrap();
+    let files = run_git(&wt.path, &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(files, ".envrc\n.mcp.json");
+}
