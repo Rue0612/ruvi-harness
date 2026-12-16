@@ -22,6 +22,7 @@ pub mod methods {
     pub const SHUTDOWN: &str = "shutdown";
     pub const EXIT: &str = "exit";
     pub const COMMAND_RUN: &str = "command/run";
+    pub const COMMAND_COMPLETE: &str = "command/complete";
     pub const LOG: &str = "log";
     pub const UI_NOTIFY: &str = "ui/notify";
     pub const TAB_OPEN: &str = "tab/open";
@@ -56,6 +57,15 @@ pub struct InitializeParams {
 /// `command/run` parameters.
 #[derive(Clone, Debug, Deserialize)]
 pub struct CommandRunParams {
+    pub name: String,
+    #[serde(default)]
+    pub args: String,
+}
+
+/// `command/complete` parameters: what is typed after the command name, up to
+/// the cursor.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CommandCompleteParams {
     pub name: String,
     #[serde(default)]
     pub args: String,

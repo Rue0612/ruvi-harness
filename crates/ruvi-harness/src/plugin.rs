@@ -14,12 +14,14 @@ use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
 use crate::commands::{self, COMMAND_NAME, ConfirmAsk, Outcome};
+use crate::complete;
 use crate::confirm;
 use crate::framing::{read_message, write_message};
 use crate::host::{Host, HostError};
 use crate::protocol::{
-    CommandRunParams, ConfirmResult, INVALID_PARAMS, InitializeParams, Level, METHOD_NOT_FOUND,
-    NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams, methods,
+    CommandCompleteParams, CommandRunParams, ConfirmResult, INVALID_PARAMS, InitializeParams,
+    Level, METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams,
+    methods,
 };
 
 /// The grant `ui/notify` and `tab/open` need; without it, messages go to
@@ -101,6 +103,10 @@ impl Plugin {
         };
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         match message.get("id").cloned() {
+            Some(id) if method == methods::COMMAND_COMPLETE => {
+                self.complete(&id, params);
+                Flow::Continue
+            }
             Some(id) => {
                 let result = self.request(&method, params);
                 self.host.respond(&id, result);
@@ -218,6 +224,46 @@ impl Plugin {
         });
     }
 
+    /// Answers `command/complete` off the message loop: the daemon call can
+    /// take a moment, and Ruvi stops waiting after a second anyway. Anything
+    /// that goes wrong is an empty list, since completion is only a help.
+    fn complete(&self, id: &Value, params: Value) {
+        let host = self.host.clone();
+        let id = id.clone();
+        let request: CommandCompleteParams = match serde_json::from_value(params) {
+            Ok(request) => request,
+            Err(err) => {
+                host.respond(
+                    &id,
+                    Err(HostError {
+                        code: INVALID_PARAMS,
+                        message: err.to_string(),
+                    }),
+                );
+                return;
+            }
+        };
+        let source = (request.name == COMMAND_NAME)
+            .then(|| complete::source(&request.args))
+            .flatten();
+        let session = self.session.clone();
+        tokio::spawn(async move {
+            let items = match (source, session) {
+                (
+                    Some(source),
+                    Some(Session {
+                        root: Some(root),
+                        data_dir,
+                    }),
+                ) => tokio::task::spawn_blocking(move || complete_items(source, &root, &data_dir))
+                    .await
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            host.respond(&id, Ok(json!({ "items": items })));
+        });
+    }
+
     fn has_ui(&self) -> bool {
         self.granted.iter().any(|g| g == UI_GRANT)
     }
@@ -227,6 +273,27 @@ impl Plugin {
         let (host, ui, message) = (self.host.clone(), self.has_ui(), message.to_owned());
         tokio::spawn(async move { show(&host, ui, level, message).await });
     }
+}
+
+/// The values of `source` from the daemon; none when it does not answer.
+#[cfg(unix)]
+fn complete_items(
+    source: complete::Source,
+    root: &std::path::Path,
+    data_dir: &std::path::Path,
+) -> Vec<complete::Item> {
+    let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
+    let client = ruvi_harnessd::client::DaemonClient::new(socket_path);
+    complete::fetch(&client, source, root).unwrap_or_default()
+}
+
+#[cfg(not(unix))]
+fn complete_items(
+    _source: complete::Source,
+    _root: &std::path::Path,
+    _data_dir: &std::path::Path,
+) -> Vec<complete::Item> {
+    Vec::new()
 }
 
 /// Asks you in Ruvi's choice dialog whether an agent may run a tool. Runs on
