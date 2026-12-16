@@ -115,7 +115,6 @@ fn serve(
     socket_override: Option<PathBuf>,
     config_path: &std::path::Path,
 ) -> ExitCode {
-    use ruvi_harnessd::config::HarnessConfig;
     use ruvi_harnessd::connection::serve_connection;
     use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
     use ruvi_harnessd::supervisor::Supervisor;
@@ -124,8 +123,10 @@ fn serve(
     let trusted_config = match load_trusted_config(config_path) {
         Ok(cfg) => cfg,
         Err(err) => {
-            eprintln!("ruvi-harnessd: {err}; using defaults");
-            HarnessConfig::default()
+            // Fail closed: this file is trusted policy, so a malformed one must
+            // never silently become default policy.
+            eprintln!("ruvi-harnessd: {err} (in {})", config_path.display());
+            return ExitCode::FAILURE;
         }
     };
 

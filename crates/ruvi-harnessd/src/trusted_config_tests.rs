@@ -93,3 +93,69 @@ write_polcy = "direct"
         Err(TrustedConfigError::Parse(_))
     ));
 }
+
+#[test]
+fn plugins_table_form_is_read_including_backends_and_host_scalars() {
+    // The `[plugins]` table also holds host scalars (`max_restarts`) and other
+    // plugins; only `[plugins.ruvi-harness.config]` is the harness's.
+    let raw = r#"
+[plugins]
+max_restarts = 3
+
+[plugins.other-plugin]
+url = "https://example.invalid/other"
+[plugins.other-plugin.config]
+write_policy = "direct"
+
+[plugins.ruvi-harness]
+url = "https://github.com/Rue0612/ruvi-harness"
+allow = ["ui", "review"]
+[plugins.ruvi-harness.config]
+write_policy = "auto_apply"
+max_global_agents = 2
+[plugins.ruvi-harness.config.backends.claude]
+kind = "driver"
+command = ["claude-driver"]
+"#;
+    let parsed = parse_trusted_config(raw).unwrap();
+    assert_eq!(parsed.write_policy, WritePolicy::AutoApply);
+    assert_eq!(parsed.max_global_agents, 2);
+    assert!(parsed.backends.contains_key("claude"));
+}
+
+#[test]
+fn plugins_table_form_wins_over_legacy_entry() {
+    let raw = r#"
+[[plugin]]
+name = "ruvi-harness"
+[plugin.config]
+write_policy = "direct"
+
+[plugins.ruvi-harness.config]
+write_policy = "review"
+"#;
+    assert_eq!(
+        parse_trusted_config(raw).unwrap().write_policy,
+        WritePolicy::Review
+    );
+}
+
+#[test]
+fn plugins_entry_without_config_yields_defaults() {
+    let raw = "[plugins.ruvi-harness]\nurl = \"https://example.invalid\"\n";
+    assert_eq!(parse_trusted_config(raw).unwrap(), HarnessConfig::default());
+}
+
+#[test]
+fn malformed_plugins_section_is_an_error_not_defaults() {
+    // Regression: a section the loader did not understand used to fall back to
+    // defaults silently, dropping the user's backends and policy.
+    for bad in [
+        "[plugins]\nruvi-harness = 5\n",
+        "[plugins.ruvi-harness]\nconfig = \"oops\"\n",
+        "[plugins.ruvi-harness.config]\nwrite_polcy = \"direct\"\n",
+        "[[plugin]]\nname = \"ruvi-harness\"\nconfig = 7\n",
+    ] {
+        assert!(parse_trusted_config(bad).is_err(), "accepted: {bad}");
+    }
+}

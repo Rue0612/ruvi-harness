@@ -1,4 +1,4 @@
-//! Tests for `[plugin.config.backends.<id>]` parsing and validation.
+//! Tests for `[plugins.ruvi-harness.config.backends.<id>]` parsing and validation.
 
 use serde_json::json;
 
