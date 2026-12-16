@@ -2,7 +2,6 @@
 //! a real Zone A (`bwrap` + Landlock), prompts it, forwards its tool asks to
 //! the client, cancels a turn and stops it. `harness = false`, because the driver speaks JSON-RPC on stdout.
 
-use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -11,6 +10,10 @@ use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::peer::{AGENT_CONFIRM, PeerAsk};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
+
+#[path = "agent_zone_a/fake_driver.rs"]
+mod fake_driver;
+use fake_driver::run_fake_driver;
 
 /// Environment variable that turns this binary into the fake driver.
 const ROLE_ENV: &str = "RUVI_AGENT_TEST_ROLE";
@@ -301,94 +304,4 @@ fn tool_asks_reach_the_client(fx: &Fixture) {
     )
     .unwrap();
     println!("test tool_asks_reach_the_client ... ok");
-}
-
-/// The fake driver: speaks driver protocol v1 and reports what it sees.
-fn run_fake_driver() {
-    let stdin = std::io::stdin();
-    let mut out = std::io::stdout();
-    let mut waiting: Option<Value> = None;
-    let mut lines = stdin.lock().lines().map_while(Result::ok);
-    while let Some(line) = lines.next() {
-        let msg: Value = serde_json::from_str(&line).unwrap();
-        let id = msg.get("id").cloned();
-        let reply = |out: &mut std::io::Stdout, id: &Value, result: Value| {
-            let resp = json!({ "jsonrpc": "2.0", "id": id, "result": result });
-            writeln!(out, "{resp}").unwrap();
-            out.flush().unwrap();
-        };
-        match msg["method"].as_str().unwrap_or_default() {
-            "driver/initialize" => reply(&mut out, &id.unwrap(), json!({ "protocolVersion": 1 })),
-            "driver/session_open" => {
-                reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
-            }
-            "driver/prompt" if msg["params"]["prompt"] == WAIT_PROMPT => waiting = id,
-            "driver/prompt" if msg["params"]["prompt"] == ASK_PROMPT => {
-                let ask = json!({ "jsonrpc": "2.0", "id": "driver-1",
-                    "method": "driver/request_permission", "params": {
-                        "sessionId": "s-1", "tool": "Bash", "summary": "Run: ls",
-                        "input": { "command": "ls" }, "toolUseId": "t-1" } });
-                writeln!(out, "{ask}").unwrap();
-                out.flush().unwrap();
-                let answer: Value = serde_json::from_str(&lines.next().unwrap()).unwrap();
-                let decision = answer["result"]["decision"].as_str().unwrap_or("none");
-                emit(
-                    &mut out,
-                    &json!({ "type": "text_delta", "text": format!("decision={decision}") }),
-                );
-                reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
-            }
-            "driver/prompt" => {
-                emit(
-                    &mut out,
-                    &json!({ "type": "text_delta", "text": observations() }),
-                );
-                emit(
-                    &mut out,
-                    &json!({ "type": "usage", "input_tokens": 3, "output_tokens": 4, "cost_micros": 5 }),
-                );
-                reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
-            }
-            "driver/cancel" => {
-                if let Some(id) = waiting.take() {
-                    reply(&mut out, &id, json!({ "stopReason": "cancelled" }));
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn emit(out: &mut std::io::Stdout, event: &Value) {
-    let note = json!({ "jsonrpc": "2.0", "method": "driver/event", "params": event });
-    writeln!(out, "{note}").unwrap();
-    out.flush().unwrap();
-}
-
-fn observations() -> String {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let login_path = home.join(LOGIN_TARGET);
-    let login = std::fs::read_to_string(&login_path).ok();
-    let login_write = std::fs::OpenOptions::new().append(true).open(&login_path);
-    let host_file = std::fs::read_dir(std::env::var_os(PRIVATE_ENV).unwrap_or_default());
-    format!(
-        "cwd={} login={} login_write={} proxy={} host_file={}",
-        std::env::current_dir().unwrap_or_default().display(),
-        if login.as_deref() == Some(LOGIN_TEXT) {
-            "ok"
-        } else {
-            "missing"
-        },
-        if login_write.is_err() {
-            "denied"
-        } else {
-            "allowed"
-        },
-        std::env::var("HTTP_PROXY").unwrap_or_default(),
-        if host_file.is_err() {
-            "denied"
-        } else {
-            "readable"
-        },
-    )
 }
