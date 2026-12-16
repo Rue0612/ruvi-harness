@@ -15,10 +15,10 @@ use serde::Deserialize;
 use crate::config::HarnessConfig;
 
 /// Name of the harness plugin inside Ruvi's `config.toml`: the
-/// `[plugins.ruvi-harness]` table, or the `name` of a legacy `[[plugin]]` entry.
+/// `[plugin.ruvi-harness]` table (Ruvi ADR 0023).
 pub const HARNESS_PLUGIN_NAME: &str = "ruvi-harness";
-/// Key holding a plugin's options inside its `[plugins.<name>]` table
-/// (`[plugins.<name>.config]`).
+/// Key holding a plugin's options inside its `[plugin.<name>]` table
+/// (`[plugin.<name>.config]`).
 pub const PLUGIN_CONFIG_KEY: &str = "config";
 /// Filename of Ruvi's user configuration.
 pub const RUVI_CONFIG_FILE: &str = "config.toml";
@@ -51,31 +51,35 @@ pub enum TrustedConfigError {
     #[error("invalid trusted config: {0}")]
     Parse(#[from] toml::de::Error),
     /// The harness section exists but has the wrong shape (for example
-    /// `[plugins.ruvi-harness]` is not a table). Never ignored, so a typo cannot
+    /// `[plugin.ruvi-harness]` is not a table). Never ignored, so a typo cannot
     /// silently turn into default policy.
     #[error("invalid trusted config: `{section}` must be a table")]
     NotATable {
         /// Dotted name of the offending section.
         section: String,
     },
+    /// The harness is configured in a form Ruvi no longer reads (`[[plugin]]`
+    /// or `[plugins.ruvi-harness]`, before Ruvi ADR 0023). Refused rather than
+    /// ignored, so the policy written there never silently becomes defaults.
+    #[error(
+        "invalid trusted config: {form} is no longer read; rename it to [plugin.{HARNESS_PLUGIN_NAME}]"
+    )]
+    RemovedForm {
+        /// The header as the user wrote it.
+        form: String,
+    },
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct RuviConfigRoot {
-    /// Preferred form: `[plugins.<name>]` tables. The same table also holds
-    /// host scalar settings, so only the harness's own key is read.
+    /// `[plugin.<name>]` tables (Ruvi ADR 0023); a `[[plugin]]` array is the
+    /// removed form. Kept as a raw value so either shape can be reported.
+    #[serde(default)]
+    plugin: Option<toml::Value>,
+    /// `[plugins.<name>]` tables, the form Ruvi ADR 0023 replaced. Only the
+    /// harness's own key is looked at, to report it.
     #[serde(default)]
     plugins: toml::Table,
-    /// Legacy form: `[[plugin]]` entries (still accepted by Ruvi, deprecated).
-    #[serde(default)]
-    plugin: Vec<PluginEntry>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PluginEntry {
-    name: String,
-    #[serde(default)]
-    config: Option<toml::Value>,
 }
 
 /// Resolves the default trusted Ruvi configuration file path:
@@ -128,32 +132,49 @@ fn non_empty_env(name: &str) -> Option<std::ffi::OsString> {
 }
 
 /// Parses Ruvi's `config.toml` text and extracts the options of the
-/// `ruvi-harness` plugin, ignoring unrelated editor/plugin tables.
+/// `ruvi-harness` plugin (`[plugin.ruvi-harness.config]`), ignoring unrelated
+/// editor/plugin tables.
 ///
-/// The preferred `[plugins.ruvi-harness.config]` form wins over the legacy
-/// `[[plugin]]` entry named `ruvi-harness`. An absent section yields defaults; a
-/// present but malformed one is an error.
+/// An absent section yields defaults; a present but malformed one, or one in a
+/// form Ruvi no longer reads, is an error.
 pub fn parse_trusted_config(toml_text: &str) -> Result<HarnessConfig, TrustedConfigError> {
     let root: RuviConfigRoot = toml::from_str(toml_text)?;
-    if let Some(section) = root.plugins.get(HARNESS_PLUGIN_NAME) {
-        let toml::Value::Table(entry) = section else {
-            return Err(TrustedConfigError::NotATable {
-                section: format!("plugins.{HARNESS_PLUGIN_NAME}"),
-            });
-        };
-        return config_from(entry.get(PLUGIN_CONFIG_KEY).cloned(), || {
-            format!("plugins.{HARNESS_PLUGIN_NAME}.{PLUGIN_CONFIG_KEY}")
+    if root.plugins.contains_key(HARNESS_PLUGIN_NAME) {
+        return Err(TrustedConfigError::RemovedForm {
+            form: format!("[plugins.{HARNESS_PLUGIN_NAME}]"),
         });
     }
-    let Some(entry) = root
-        .plugin
-        .into_iter()
-        .find(|p| p.name == HARNESS_PLUGIN_NAME)
-    else {
+    let plugins = match root.plugin {
+        None => return Ok(HarnessConfig::default()),
+        Some(toml::Value::Table(plugins)) => plugins,
+        Some(toml::Value::Array(_)) => {
+            return Err(TrustedConfigError::RemovedForm {
+                form: REMOVED_ARRAY_FORM.to_owned(),
+            });
+        }
+        Some(_) => {
+            return Err(TrustedConfigError::NotATable {
+                section: PLUGIN_KEY.to_owned(),
+            });
+        }
+    };
+    let Some(section) = plugins.get(HARNESS_PLUGIN_NAME) else {
         return Ok(HarnessConfig::default());
     };
-    config_from(entry.config, || format!("plugin.{PLUGIN_CONFIG_KEY}"))
+    let toml::Value::Table(entry) = section else {
+        return Err(TrustedConfigError::NotATable {
+            section: format!("{PLUGIN_KEY}.{HARNESS_PLUGIN_NAME}"),
+        });
+    };
+    config_from(entry.get(PLUGIN_CONFIG_KEY).cloned(), || {
+        format!("{PLUGIN_KEY}.{HARNESS_PLUGIN_NAME}.{PLUGIN_CONFIG_KEY}")
+    })
 }
+
+/// Top-level key of Ruvi's `[plugin.<name>]` tables.
+const PLUGIN_KEY: &str = "plugin";
+/// The array-of-tables header Ruvi no longer reads.
+const REMOVED_ARRAY_FORM: &str = "[[plugin]]";
 
 /// Deserializes an optional `config` value, rejecting a non-table.
 fn config_from(

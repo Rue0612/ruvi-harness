@@ -87,13 +87,13 @@ ruvi-harnessd sandbox-exec [--read P] [--write P] [--execute P] [--network] -- P
 Add the plugin to `~/.config/ruvi/config.toml` with the thin-plugin grants declared in [`ruvi-plugin.toml`](./ruvi-plugin.toml):
 
 ```toml
-[plugins.ruvi-harness]
+[plugin.ruvi-harness]
 url     = "https://github.com/Rue0612/ruvi-harness"
 version = "0.1"
 allow   = ["ui", "review", "editor-read", "project-read", "listen-local"]
 ```
 
-(The older `[[plugin]]` array form with `name = "ruvi-harness"` and `[plugin.config]` is still read by `ruvi-harnessd`, but is deprecated in Ruvi. When both forms are present, `[plugins.ruvi-harness]` wins.)
+(The older `[[plugin]]` array and `[plugins.ruvi-harness]` forms are no longer read, as in Ruvi ([Ruvi ADR 0023](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0023-singular-plugin-tables.md)): `ruvi-harnessd` refuses to start and names `[plugin.ruvi-harness]` as the header to use, so the policy written there never silently becomes defaults.)
 
 Tagged GitHub Releases (`.github/workflows/release.yml`, gated on the full CI suite via `workflow_call`) ship **plain prebuilt executables** for **`x86_64-linux`**, **`aarch64-linux`**, and **`aarch64-macos`** (`ruvi-harness-<target>`, `ruvi-harnessd-<target>`, `collective-<target>`) alongside **`SHA256SUMS`**. A release is published as soon as the Linux builds pass; the `aarch64-macos` executables and a refreshed `SHA256SUMS` are attached later, once the macOS build passes, and a failed macOS build never blocks the release (Ruvi ADR 0014 — never archives, and Ruvi never runs builds on install).
 
@@ -113,10 +113,10 @@ cargo build --workspace --release --locked
 
 ## Configuration
 
-Every setting lives in `[plugins.ruvi-harness.config]` inside `~/.config/ruvi/config.toml` (all keys optional). As Zone B TCB, `ruvi-harnessd` reads `~/.config/ruvi/config.toml` directly and **never trusts repository-local config files** for permissions, hooks, write policies, or quotas:
+Every setting lives in `[plugin.ruvi-harness.config]` inside `~/.config/ruvi/config.toml` (all keys optional). As Zone B TCB, `ruvi-harnessd` reads `~/.config/ruvi/config.toml` directly and **never trusts repository-local config files** for permissions, hooks, write policies, or quotas:
 
 ```toml
-[plugins.ruvi-harness.config]
+[plugin.ruvi-harness.config]
 checkpoint_name        = "Ruvi harness"
 checkpoint_email       = "ruvi-harness@localhost"
 checkpoint_message     = "Checkpoint"
@@ -146,15 +146,15 @@ max_finished_worktrees = 8
 | `max_session_cost_micros` | `25000000` | Global session cost cap in USD microdollars ($25.00) |
 | `max_finished_worktrees` | `8` | Clean, merged, unlocked finished worktrees kept per repository |
 
-Unknown keys, wrong types, or a malformed `[plugins.ruvi-harness]` section make `ruvi-harnessd` refuse to start with an error naming the problem: this file is trusted policy, so it never silently falls back to defaults.
+Unknown keys, wrong types, or a malformed `[plugin.ruvi-harness]` section make `ruvi-harnessd` refuse to start with an error naming the problem: this file is trusted policy, so it never silently falls back to defaults.
 
 ### Agent backends
 
-`:Harness start {backend}` launches the backend named in `[plugins.ruvi-harness.config.backends.<id>]` ([decision 0003](./docs/decisions/0003-agent-launch-and-login.md)). Two examples:
+`:Harness start {backend}` launches the backend named in `[plugin.ruvi-harness.config.backends.<id>]` ([decision 0003](./docs/decisions/0003-agent-launch-and-login.md)). Two examples:
 
 ```toml
 # API key: the proxy adds the header, the agent never sees the key.
-[plugins.ruvi-harness.config.backends.claude-api]
+[plugin.ruvi-harness.config.backends.claude-api]
 kind         = "driver"
 command      = ["~/.local/bin/ruvi-claude-driver"]
 egress_hosts = ["api.anthropic.com"]
@@ -162,7 +162,7 @@ env          = { ANTHROPIC_BASE_URL = "http://api.anthropic.com", ANTHROPIC_API_
 inject       = [{ host = "api.anthropic.com", header = "x-api-key", value_file = "~/.config/ruvi/anthropic-key" }]
 
 # Subscription: claude logs in itself; its login file is mounted read-only.
-[plugins.ruvi-harness.config.backends.claude]
+[plugin.ruvi-harness.config.backends.claude]
 kind         = "driver"
 command      = ["~/.local/bin/ruvi-claude-driver"]
 egress_hosts = ["api.anthropic.com"]
