@@ -44,6 +44,10 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 
 ## `v1` — Token Efficiency, 0-Token Cartography & Embedded MCP Handoff
 
+### Wave 1.0 — Agent Chat Tab (decision 0005)
+- [x] Stream each turn from `ruvi-harnessd` as bounded `agent/output` notifications during `agent/prompt`, and deliver them to a `DaemonClient` callback.
+- [ ] Add `:Harness chat <id>`: a new tab rooted at the agent's worktree with a transcript buffer and a docked input box, fed by `editor/stream` and `ui/input/submit` (waits for Ruvi ADR 0022).
+
 ### Wave 1.1 — Zero-Token Code Cartography & Layered `ui/flow` Walkthroughs
 - [ ] Build local Rust indexing in `collective` (`tree-sitter` reusing Ruvi grammars + `gix` + LSP diagnostics) for call/type graphs, blast radius, and before-vs-after architectural diffs at **0 LLM tokens**.
 - [ ] Emit 5-cohort pointer-only interactive walkthroughs over Ruvi's `review/*` and layered `ui/flow/*` (`group`, `tags`, `filters`, focus-neighborhood dimming per ADR 0018 & `docs/harness-review-guide.md`).
@@ -79,7 +83,7 @@ Each wave is broken into small, reviewable pull requests obeying all rules in [`
 - [ ] Implement private `:HarnessTeach` mastery map (100% local) to skip concepts the developer already knows in walkthroughs.
 
 ### Wave 2.3 — Adaptive Orchestrator UI
-- [ ] Ship Focus Mode (single active task chat + inline worker drill-down) and on-demand Orchestrator Drawer in TUI using Ruvi's frontend-agnostic tree model (ADR 0010), ready for future `ruvi-gui` and remote companion sidebars.
+- [ ] Extend the v1 chat tab into multi-task Focus Mode (inline worker status + drill-down) and ship the on-demand Orchestrator Drawer in TUI using Ruvi's frontend-agnostic tree model (ADR 0010), ready for future `ruvi-gui` and remote companion sidebars.
 - [ ] Update `README.md` and re-record `docs/demo.gif` from a real run to showcase all shipped `v2` capabilities, multi-agent coordination, and adaptive UI workflows.
 
 ---
