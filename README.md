@@ -95,7 +95,7 @@ allow   = ["ui", "review", "editor-read", "project-read", "listen-local"]
 
 (The older `[[plugin]]` array form with `name = "ruvi-harness"` and `[plugin.config]` is still read by `ruvi-harnessd`, but is deprecated in Ruvi. When both forms are present, `[plugins.ruvi-harness]` wins.)
 
-Tagged GitHub Releases (`.github/workflows/release.yml`, gated on the full CI suite via `workflow_call`) ship **plain prebuilt executables** for **`x86_64-linux`**, **`aarch64-linux`**, and **`aarch64-macos`** (`ruvi-harness-<target>`, `ruvi-harnessd-<target>`, `collective-<target>`) alongside **`SHA256SUMS`** (Ruvi ADR 0014 — never archives, and Ruvi never runs builds on install).
+Tagged GitHub Releases (`.github/workflows/release.yml`, gated on the full CI suite via `workflow_call`) ship **plain prebuilt executables** for **`x86_64-linux`**, **`aarch64-linux`**, and **`aarch64-macos`** (`ruvi-harness-<target>`, `ruvi-harnessd-<target>`, `collective-<target>`) alongside **`SHA256SUMS`**. A release is published as soon as the Linux builds pass; the `aarch64-macos` executables and a refreshed `SHA256SUMS` are attached later, once the macOS build passes, and a failed macOS build never blocks the release (Ruvi ADR 0014 — never archives, and Ruvi never runs builds on install).
 
 Start the supervisor daemon before invoking `:Harness` inside Ruvi:
 
