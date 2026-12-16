@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::config_backends::BackendConfig;
+use crate::config_agents::AgentConfig;
 
 use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
@@ -97,8 +97,9 @@ pub struct HarnessConfig {
     pub max_session_cost_micros: u64,
     /// Maximum clean, merged, unlocked worktrees kept per repository.
     pub max_finished_worktrees: usize,
-    /// Agent backends `agent/start` can launch, by id.
-    pub backends: BTreeMap<String, BackendConfig>,
+    /// Agents `agent/start` can launch, by id
+    /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).
+    pub agents: BTreeMap<String, AgentConfig>,
 }
 
 impl Default for HarnessConfig {
@@ -116,7 +117,7 @@ impl Default for HarnessConfig {
             max_session_tokens: DEFAULT_MAX_SESSION_TOKENS,
             max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
-            backends: BTreeMap::new(),
+            agents: BTreeMap::new(),
         }
     }
 }

@@ -48,7 +48,7 @@ max_global_agents = 6
 max_global_commands = 3
 max_finished_worktrees = 12
 
-[plugin.ruvi-harness.config.backends.claude]
+[plugin.ruvi-harness.config.agents.claude]
 kind = "driver"
 command = ["claude-driver"]
 "#;
@@ -63,7 +63,7 @@ command = ["claude-driver"]
     assert_eq!(parsed.max_finished_worktrees, 12);
     assert_eq!(parsed.global_quotas().max_global_agents, 6);
     assert_eq!(parsed.retention_policy().max_finished_worktrees, 12);
-    assert!(parsed.backends.contains_key("claude"));
+    assert!(parsed.agents.contains_key("claude"));
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn removed_forms_are_refused_with_the_new_header() {
 #[test]
 fn malformed_plugin_section_is_an_error_not_defaults() {
     // Regression: a section the loader did not understand used to fall back to
-    // defaults silently, dropping the user's backends and policy.
+    // defaults silently, dropping the user's agents and policy.
     for bad in [
         "plugin = 5\n",
         "[plugin]\nruvi-harness = 5\n",
@@ -135,4 +135,17 @@ fn malformed_plugin_section_is_an_error_not_defaults() {
     ] {
         assert!(parse_trusted_config(bad).is_err(), "accepted: {bad}");
     }
+}
+
+#[test]
+fn the_old_backends_table_names_the_agents_header() {
+    let err = parse_trusted_config(
+        "[plugin.ruvi-harness.config.backends.claude]\nkind = \"driver\"\ncommand = [\"d\"]\n",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("[plugin.ruvi-harness.config.agents.<id>]"),
+        "{err}"
+    );
 }

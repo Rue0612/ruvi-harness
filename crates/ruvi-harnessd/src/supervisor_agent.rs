@@ -1,6 +1,6 @@
 //! `agent/*` JSON-RPC handlers on [`Supervisor`]: start an agent from a
-//! `[plugin.ruvi-harness.config.backends.<id>]` table in Zone A, send it prompts, cancel a
-//! turn and stop it (harness ADR `0003`).
+//! `[plugin.ruvi-harness.config.agents.<id>]` table in Zone A, send it prompts, cancel a
+//! turn and stop it (harness ADRs `0003` and `0006`).
 
 use std::path::PathBuf;
 
@@ -64,14 +64,13 @@ mod optional_mode {
 impl Supervisor {
     pub(crate) fn handle_agent_start(&self, params: Value) -> RpcResult {
         let req: AgentStartParams = parse_params(params)?;
-        let config = self.config.backends.get(&req.backend).ok_or_else(|| {
-            (
-                AGENT_ERROR,
-                format!("no backend `{}` in config", req.backend),
-            )
-        })?;
-        config
-            .validate(&req.backend)
+        let entry = self
+            .config
+            .agents
+            .get(&req.backend)
+            .ok_or_else(|| (AGENT_ERROR, format!("no agent `{}` in config", req.backend)))?;
+        let config = entry
+            .resolve(&req.backend, &self.sidecars_dir)
             .map_err(err_code(AGENT_ERROR))?;
         let trampoline = self.trampoline.clone().ok_or_else(|| {
             (
@@ -97,7 +96,7 @@ impl Supervisor {
             .join(&worktree.id);
         let launched = launch(&LaunchInputs {
             backend_id: &req.backend,
-            config,
+            config: &config,
             worktree: &worktree,
             repo_root: store.repo_root(),
             git_common_dir: store.common_dir(),
@@ -178,12 +177,12 @@ impl Supervisor {
         Ok(json!({ "stopped": slot.info }))
     }
 
-    /// The configured backends, for completion: id and kind only, never the
-    /// command, environment or credentials of a backend.
+    /// The configured agents, for completion: id and kind only, never the
+    /// command, environment or credentials of an agent.
     pub(crate) fn handle_backend_list(&self) -> Value {
         let backends: Vec<Value> = self
             .config
-            .backends
+            .agents
             .iter()
             .map(|(id, backend)| json!({ "id": id, "kind": backend.kind }))
             .collect();

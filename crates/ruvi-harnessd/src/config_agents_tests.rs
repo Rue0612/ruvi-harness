@@ -1,0 +1,162 @@
+//! Tests for `[plugin.ruvi-harness.config.agents.<id>]` tables and drivers
+//! installed by Ruvi (harness ADR `0006`).
+
+use std::path::Path;
+
+use serde_json::json;
+
+use super::{AgentConfig, AgentConfigError, HARNESS_PLUGIN_NAME};
+
+const URL: &str = "https://github.com/o/claude-driver";
+
+fn agent(value: serde_json::Value) -> AgentConfig {
+    serde_json::from_value(value).unwrap()
+}
+
+fn by_release() -> AgentConfig {
+    agent(json!({ "kind": "driver", "url": URL, "version": "0.1" }))
+}
+
+/// Lays out a sidecar the way Ruvi installs it.
+fn install(root: &Path, id: &str, url: &str, driver: &str) {
+    let dir = root.join(HARNESS_PLUGIN_NAME).join(id);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    std::fs::create_dir_all(dir.join("source")).unwrap();
+    std::fs::write(dir.join("bin").join("claude-driver"), b"").unwrap();
+    std::fs::write(
+        dir.join("installed.toml"),
+        format!(
+            "format = 1\nplugin = \"{HARNESS_PLUGIN_NAME}\"\nname = \"{id}\"\nurl = \"{url}\"\n\
+             version = \"0.1.0\"\nrev = \"abc\"\nexecutable = \"claude-driver\"\n\n\
+             [binary]\nplatform = \"x86_64-linux\"\nasset = \"a\"\nsha256 = \"00\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("source").join("ruvi-sidecar.toml"),
+        format!(
+            "[sidecar]\nexecutable = \"claude-driver\"\n\n\
+             [release]\nassets = {{ x86_64-linux = \"a\" }}\n\n{driver}"
+        ),
+    )
+    .unwrap();
+}
+
+const DEFAULTS: &str = "[driver]\negress_hosts = [\"api.anthropic.com\"]\n\
+                        tool_paths = [\"~/.local/share/claude\"]\n\
+                        home_files = [{ source = \"~/.claude/.credentials.json\", target = \".claude/.credentials.json\" }]\n";
+
+#[test]
+fn a_release_driver_runs_the_installed_executable_with_its_defaults() {
+    let tmp = tempfile::tempdir().unwrap();
+    install(tmp.path(), "claude", URL, DEFAULTS);
+    let mut entry = by_release();
+    entry.args = vec!["--verbose".to_owned()];
+    let config = entry.resolve("claude", tmp.path()).unwrap();
+    let program = tmp
+        .path()
+        .join(HARNESS_PLUGIN_NAME)
+        .join("claude")
+        .join("bin")
+        .join("claude-driver");
+    assert_eq!(
+        config.command,
+        [program.to_str().unwrap().to_owned(), "--verbose".to_owned()]
+    );
+    assert_eq!(config.egress_hosts, ["api.anthropic.com"]);
+    assert_eq!(config.tool_paths, ["~/.local/share/claude"]);
+    assert_eq!(config.home_files[0].target, ".claude/.credentials.json");
+}
+
+#[test]
+fn a_key_the_user_writes_replaces_the_driver_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    install(tmp.path(), "claude", URL, DEFAULTS);
+    let mut entry = by_release();
+    entry.home_files = Some(Vec::new());
+    entry.egress_hosts = Some(vec!["api.example.com".to_owned()]);
+    let config = entry.resolve("claude", tmp.path()).unwrap();
+    assert_eq!(config.home_files, Vec::new());
+    assert_eq!(config.egress_hosts, ["api.example.com"]);
+    assert_eq!(config.tool_paths, ["~/.local/share/claude"]);
+}
+
+#[test]
+fn a_driver_without_defaults_starts_with_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    install(tmp.path(), "claude", URL, "");
+    let config = by_release().resolve("claude", tmp.path()).unwrap();
+    assert_eq!(config.egress_hosts, Vec::<String>::new());
+    assert_eq!(config.home_files, Vec::new());
+}
+
+#[test]
+fn a_driver_not_installed_says_to_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let err = by_release().resolve("claude", tmp.path()).unwrap_err();
+    assert!(matches!(err, AgentConfigError::NotInstalled { .. }));
+    assert!(err.to_string().contains("ruvi --sync"), "{err}");
+}
+
+#[test]
+fn a_driver_from_another_url_says_to_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    install(tmp.path(), "claude", "https://github.com/x/fork", DEFAULTS);
+    let err = by_release().resolve("claude", tmp.path()).unwrap_err();
+    assert!(matches!(err, AgentConfigError::NotInstalled { .. }));
+    assert!(err.to_string().contains("x/fork"), "{err}");
+}
+
+#[test]
+fn unknown_driver_defaults_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    install(tmp.path(), "claude", URL, "[driver]\nsecret = \"no\"\n");
+    let err = by_release().resolve("claude", tmp.path()).unwrap_err();
+    assert!(matches!(err, AgentConfigError::BadInstall { .. }));
+}
+
+#[test]
+fn the_resolved_settings_are_still_checked() {
+    let tmp = tempfile::tempdir().unwrap();
+    install(
+        tmp.path(),
+        "claude",
+        URL,
+        "[driver]\nenv = { HOME = \"/x\" }\n",
+    );
+    let err = by_release().resolve("claude", tmp.path()).unwrap_err();
+    assert!(matches!(err, AgentConfigError::Backend(_)));
+}
+
+#[test]
+fn a_table_is_command_or_url_never_both_or_neither() {
+    let dir = Path::new("/nowhere");
+    for bad in [
+        json!({ "kind": "driver" }),
+        json!({ "kind": "driver", "command": ["d"], "url": URL, "version": "0.1" }),
+        json!({ "kind": "driver", "url": URL }),
+        json!({ "kind": "driver", "command": ["d"], "version": "0.1" }),
+        json!({ "kind": "driver", "command": ["d"], "args": ["x"] }),
+    ] {
+        let err = agent(bad.clone()).resolve("claude", dir).unwrap_err();
+        assert!(
+            matches!(err, AgentConfigError::Shape { .. }),
+            "{bad}: {err}"
+        );
+    }
+}
+
+#[test]
+fn an_agent_name_is_never_a_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let err = by_release().resolve("../claude", tmp.path()).unwrap_err();
+    assert!(matches!(err, AgentConfigError::Shape { .. }));
+}
+
+#[test]
+fn a_command_agent_keeps_working_without_ruvi() {
+    let config = agent(json!({ "kind": "acp", "command": ["~/bin/agent", "--acp"] }))
+        .resolve("local", Path::new("/nowhere"))
+        .unwrap();
+    assert_eq!(config.command, ["~/bin/agent", "--acp"]);
+}
