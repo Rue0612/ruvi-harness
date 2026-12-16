@@ -52,6 +52,8 @@ When `ruvi-harness` runs as a Ruvi plugin, `:Harness` forwards commands over `da
 | `:Harness stop {id}` | Ends the agent, its proxy and its private home. The worktree stays. |
 | `:Harness running` | Lists the running agents. |
 
+**Completion (Ruvi `:help plugin-completion`):** Typing `:Harness ` offers the subcommands at once, from the manifest. Once the plugin runs, the next word completes too: worktree ids for `open`, `checkpoint`, `remove` and `discard` (with their branch), running agent ids for `prompt`, `cancel` and `stop`, and backend names for `start` (the daemon's `backend/list` answers with names and kinds only, never commands or environment). `new` takes a free name, so it offers nothing. Ruvi gives up after one second, so a daemon that is not running just means no suggestions.
+
 ### CLI & Daemon Binaries
 
 ```sh
@@ -75,7 +77,7 @@ ruvi-harnessd sandbox-exec [--read P] [--write P] [--execute P] [--network] -- P
   - `task/create`, `task/list`, `task/attach_repo`, `task/detach_repo`, `task/record_turn`, `task/quota_exhausted`, `task/resume`
   - `repo/list`
   - `worktree/new`, `worktree/list`, `worktree/get`, `worktree/checkpoint`, `worktree/remove`, `worktree/unlock_stale`, `worktree/prune_finished`
-  - `agent/start {repoPath, backend}`, `agent/prompt {repoPath, id, prompt, mode?, confirm?}`, `agent/cancel {repoPath, id}`, `agent/stop {repoPath, id}`, `agent/list`
+  - `agent/start {repoPath, backend}`, `agent/prompt {repoPath, id, prompt, mode?, confirm?}`, `agent/cancel {repoPath, id}`, `agent/stop {repoPath, id}`, `agent/list`, `backend/list` (ids and kinds, for completion)
   - Daemon to client, during `agent/prompt` with `confirm: true`: `agent/confirm {id, backend, tool, summary, input, timeoutSecs}`, answered `{"allow": true}` to run the tool once; anything else, or no answer in time, denies ([decision 0004](./docs/decisions/0004-tool-permission-asks.md)).
 - **Unified Agent Control Plane (in-daemon `AgentBackend`):** speaks native **ACP v1** (`initialize`, `session/new`, `session/prompt`, `session/cancel`, `session/request_permission` answered with the agent's allow-once or reject-once option, never allow-always) and the out-of-tree **`ruvi-harness-driver` v1** protocol (`driver/{initialize,session_open,prompt,cancel,fork,shutdown,event}`) over bounded (`4 MiB`) stdio JSON-RPC 2.0.
 - **Standalone `collective mcp` Tools (`2024-11-05`):** `collective_list_capsules`, `collective_read_capsule`.

@@ -178,6 +178,18 @@ impl Supervisor {
         Ok(json!({ "stopped": slot.info }))
     }
 
+    /// The configured backends, for completion: id and kind only, never the
+    /// command, environment or credentials of a backend.
+    pub(crate) fn handle_backend_list(&self) -> Value {
+        let backends: Vec<Value> = self
+            .config
+            .backends
+            .iter()
+            .map(|(id, backend)| json!({ "id": id, "kind": backend.kind }))
+            .collect();
+        json!({ "backends": backends })
+    }
+
     pub(crate) fn handle_agent_list(&self) -> Value {
         json!({ "agents": self.agents.list() })
     }

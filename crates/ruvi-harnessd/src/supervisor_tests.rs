@@ -387,3 +387,31 @@ fn task_capsule_turn_quota_exhausted_and_resume_rpcs_round_trip() {
         .unwrap();
     assert_eq!(missing["error"]["code"], REGISTRY_ERROR);
 }
+
+#[test]
+fn backend_list_names_backends_without_their_secrets() {
+    use crate::config::HarnessConfig;
+
+    let mut config = HarnessConfig::default();
+    config.backends.insert(
+        "claude".to_owned(),
+        serde_json::from_value(json!({
+            "kind": "driver",
+            "command": ["/bin/claude-driver"],
+            "env": { "SECRET_LOOKING": "value" },
+        }))
+        .unwrap(),
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let sup = Supervisor::with_config(tmp.path(), config);
+
+    let answer = sup
+        .handle_request(&json!({ "jsonrpc": "2.0", "id": 1, "method": "backend/list" }))
+        .unwrap();
+
+    assert_eq!(
+        answer["result"],
+        json!({ "backends": [{ "id": "claude", "kind": "driver" }] }),
+        "completion needs ids and kinds only, never commands or env"
+    );
+}

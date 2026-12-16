@@ -222,3 +222,117 @@ async fn prompts_ask_ruvis_dialog_before_a_tool_runs() {
     assert_eq!(prompt_with_dialog_answer("allow").await, "a-1: allow=true");
     assert_eq!(prompt_with_dialog_answer("deny").await, "a-1: allow=false");
 }
+
+async fn complete(
+    plugin: &mut Plugin,
+    rx: &mut mpsc::UnboundedReceiver<Value>,
+    args: &str,
+) -> Value {
+    plugin.handle(&json!({ "id": 9, "method": "command/complete",
+        "params": { "name": "Harness", "args": args } }));
+    let answer = rx.recv().await.unwrap();
+    assert_eq!(answer["id"], 9);
+    answer
+}
+
+#[tokio::test]
+async fn completion_without_a_daemon_or_values_answers_an_empty_list() {
+    let (mut plugin, mut rx) = plugin();
+    let data = tempfile::tempdir().unwrap();
+    initialize(&mut plugin, &[], data.path(), &json!(data.path()));
+    let _ = rx.recv().await;
+    // No daemon is listening: completion is a help, so no error either.
+    assert_eq!(
+        complete(&mut plugin, &mut rx, "open ").await["result"],
+        json!({ "items": [] })
+    );
+    // `new` takes a free name; there is nothing to ask.
+    assert_eq!(
+        complete(&mut plugin, &mut rx, "new ").await["result"],
+        json!({ "items": [] })
+    );
+}
+
+#[tokio::test]
+async fn completion_rejects_params_it_cannot_read() {
+    let (mut plugin, mut rx) = plugin();
+    plugin.handle(&json!({ "id": 9, "method": "command/complete", "params": { "args": 3 } }));
+    assert_eq!(rx.recv().await.unwrap()["error"]["code"], INVALID_PARAMS);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn completion_asks_the_daemon_for_worktrees_and_backends() {
+    use ruvi_harnessd::config::HarnessConfig;
+    use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+    use ruvi_harnessd::supervisor::Supervisor;
+
+    let (mut plugin, mut rx) = plugin();
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, data) = (tmp.path().join("project"), tmp.path().join("data"));
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [
+        &["init", "--quiet"][..],
+        &["commit", "--quiet", "--allow-empty", "-m", "i"],
+    ] {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", crate::git::NO_GLOBAL_CONFIG)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+    let mut config = HarnessConfig::default();
+    config.backends.insert(
+        "claude".to_owned(),
+        serde_json::from_value(json!({ "kind": "driver", "command": ["/bin/d"] })).unwrap(),
+    );
+    let sup = Supervisor::with_config(&data, config);
+    let new = sup.handle_request(
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "worktree/new",
+        "params": { "repoPath": repo, "agent": "claude" } }),
+    );
+    assert!(new.unwrap().get("result").is_some());
+
+    let listener = DaemonSocket::bind(data.join(DEFAULT_SOCKET_NAME)).unwrap();
+    // One connection per completion request, as `DaemonClient` opens them.
+    let server = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let (stream, _) = listener.accept_verified().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
+                    continue;
+                };
+                if let Some(resp) = sup.handle_request(&msg) {
+                    writeln!(writer, "{resp}").unwrap();
+                    writer.flush().unwrap();
+                }
+            }
+        }
+    });
+
+    initialize(&mut plugin, &[], &data, &json!(repo));
+    let _ = rx.recv().await;
+    let worktrees = complete(&mut plugin, &mut rx, "open ").await;
+    assert_eq!(
+        worktrees["result"]["items"],
+        json!([{ "name": "claude-1", "desc": "ruvi/agent/claude-1" }])
+    );
+    let backends = complete(&mut plugin, &mut rx, "start cl").await;
+    assert_eq!(
+        backends["result"]["items"],
+        json!([{ "name": "claude", "desc": "driver backend" }])
+    );
+    // Nothing runs, so `stop` has no agents to offer.
+    let running = complete(&mut plugin, &mut rx, "stop ").await;
+    assert_eq!(running["result"]["items"], json!([]));
+    server.join().unwrap();
+}

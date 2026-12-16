@@ -6,6 +6,7 @@
 //! exposes the `sandbox-exec` trampoline from `ruvi-harness-sandbox`.
 
 pub mod commands;
+pub mod complete;
 pub mod confirm;
 mod framing;
 mod host;
