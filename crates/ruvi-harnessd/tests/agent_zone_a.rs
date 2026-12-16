@@ -105,7 +105,7 @@ impl Fixture {
 
     fn supervisor(&self, command: &Path) -> Supervisor {
         let (config, problem) = HarnessConfig::from_value(&json!({
-            "backends": { BACKEND: {
+            "agents": { BACKEND: {
                 "kind": "driver",
                 "command": [command],
                 "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo },

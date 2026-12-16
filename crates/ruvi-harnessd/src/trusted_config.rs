@@ -68,6 +68,16 @@ pub enum TrustedConfigError {
         /// The header as the user wrote it.
         form: String,
     },
+    /// A key of `[plugin.ruvi-harness.config]` that was renamed (harness ADR
+    /// `0006`). Refused rather than ignored, so the agents written there are
+    /// never silently dropped.
+    #[error("invalid trusted config: {from} is now {to}")]
+    RenamedKey {
+        /// The header as it was.
+        from: String,
+        /// The header to write instead.
+        to: String,
+    },
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -98,6 +108,21 @@ pub fn default_ruvi_config_path() -> PathBuf {
             .join(RUVI_CONFIG_FILE);
     }
     PathBuf::from(RUVI_CONFIG_FILE)
+}
+
+/// Ruvi's data home: `$XDG_DATA_HOME/ruvi` or `$HOME/.local/share/ruvi`.
+#[must_use]
+pub fn default_ruvi_data_dir() -> PathBuf {
+    if let Some(xdg) = non_empty_env(XDG_DATA_HOME_ENV) {
+        return PathBuf::from(xdg).join(RUVI_DIR_NAME);
+    }
+    if let Some(home) = non_empty_env(HOME_ENV) {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join(RUVI_DIR_NAME);
+    }
+    PathBuf::from(RUVI_DIR_NAME)
 }
 
 /// Resolves the default `ruvi-harnessd` data directory, aligned with Ruvi's
@@ -173,6 +198,10 @@ pub fn parse_trusted_config(toml_text: &str) -> Result<HarnessConfig, TrustedCon
 
 /// Top-level key of Ruvi's `[plugin.<name>]` tables.
 const PLUGIN_KEY: &str = "plugin";
+/// Key of the agent tables in the harness config (harness ADR `0006`).
+const AGENTS_KEY: &str = "agents";
+/// What [`AGENTS_KEY`] was called before harness ADR `0006`.
+const RENAMED_AGENTS_KEY: &str = "backends";
 /// The array-of-tables header Ruvi no longer reads.
 const REMOVED_ARRAY_FORM: &str = "[[plugin]]";
 
@@ -183,6 +212,13 @@ fn config_from(
 ) -> Result<HarnessConfig, TrustedConfigError> {
     match value {
         None => Ok(HarnessConfig::default()),
+        Some(toml::Value::Table(table)) if table.contains_key(RENAMED_AGENTS_KEY) => {
+            let base = section();
+            Err(TrustedConfigError::RenamedKey {
+                from: format!("[{base}.{RENAMED_AGENTS_KEY}.<id>]"),
+                to: format!("[{base}.{AGENTS_KEY}.<id>]"),
+            })
+        }
         Some(value @ toml::Value::Table(_)) => Ok(value.try_into()?),
         Some(_) => Err(TrustedConfigError::NotATable { section: section() }),
     }

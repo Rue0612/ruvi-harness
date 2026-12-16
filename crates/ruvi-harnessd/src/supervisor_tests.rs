@@ -393,7 +393,7 @@ fn backend_list_names_backends_without_their_secrets() {
     use crate::config::HarnessConfig;
 
     let mut config = HarnessConfig::default();
-    config.backends.insert(
+    config.agents.insert(
         "claude".to_owned(),
         serde_json::from_value(json!({
             "kind": "driver",

@@ -1,4 +1,6 @@
-//! Tests for `[plugin.ruvi-harness.config.backends.<id>]` parsing and validation.
+//! Tests for an agent's launch settings: parsing and validation.
+
+use std::path::Path;
 
 use serde_json::json;
 
@@ -22,10 +24,12 @@ fn claude() -> BackendConfig {
 #[test]
 fn a_backend_table_reads_with_defaults() {
     let (config, problem) = HarnessConfig::from_value(&json!({
-        "backends": { "claude": serde_json::to_value(claude()).unwrap() },
+        "agents": { "claude": serde_json::to_value(claude()).unwrap() },
     }));
     assert_eq!(problem, None);
-    let backend = &config.backends["claude"];
+    let backend = &config.agents["claude"]
+        .resolve("claude", Path::new("/nowhere"))
+        .unwrap();
     assert_eq!(backend.kind, BackendKind::Driver);
     assert_eq!(backend.turn_timeout_secs, DEFAULT_TURN_TIMEOUT.as_secs());
     assert_eq!(
@@ -39,9 +43,9 @@ fn a_backend_table_reads_with_defaults() {
 #[test]
 fn unknown_backend_keys_are_rejected() {
     let (config, problem) = HarnessConfig::from_value(&json!({
-        "backends": { "x": { "kind": "acp", "command": ["a"], "secret": "no" } },
+        "agents": { "x": { "kind": "acp", "command": ["a"], "secret": "no" } },
     }));
-    assert!(config.backends.is_empty());
+    assert!(config.agents.is_empty());
     assert!(problem.is_some());
 }
 

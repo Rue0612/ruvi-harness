@@ -21,6 +21,7 @@ pub mod backend;
 #[cfg(unix)]
 pub mod client;
 pub mod config;
+pub mod config_agents;
 pub mod config_backends;
 #[cfg(unix)]
 pub mod connection;

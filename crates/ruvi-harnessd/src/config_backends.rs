@@ -1,6 +1,6 @@
-//! Agent backends in trusted config: `[plugin.ruvi-harness.config.backends.<id>]` tables
-//! that say how `agent/start` launches each agent in Zone A (harness ADR
-//! `0003`).
+//! The launch settings of one agent: how `agent/start` runs it in Zone A
+//! (harness ADR `0003`), once its `[plugin.ruvi-harness.config.agents.<id>]`
+//! table is resolved (see [`crate::config_agents`], harness ADR `0006`).
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -89,11 +89,11 @@ pub struct InjectHeader {
     pub value_file: String,
 }
 
-const fn default_turn_timeout_secs() -> u64 {
+pub(crate) const fn default_turn_timeout_secs() -> u64 {
     DEFAULT_TURN_TIMEOUT.as_secs()
 }
 
-const fn default_permission_timeout_secs() -> u64 {
+pub(crate) const fn default_permission_timeout_secs() -> u64 {
     DEFAULT_PERMISSION_TIMEOUT.as_secs()
 }
 

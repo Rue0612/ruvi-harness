@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::agents::AgentTable;
 use crate::config::HarnessConfig;
+use crate::config_agents::default_sidecars_dir;
 use crate::peer::PeerAsk;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
@@ -58,6 +59,8 @@ pub struct Supervisor {
     state: Arc<Mutex<SupervisorState>>,
     pub(crate) agents: AgentTable,
     pub(crate) trampoline: Option<PathBuf>,
+    /// Ruvi's plugin sidecar directory, where agent drivers are installed.
+    pub(crate) sidecars_dir: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +141,7 @@ impl Supervisor {
             state: Arc::new(Mutex::new(state)),
             agents: AgentTable::default(),
             trampoline: std::env::current_exe().ok(),
+            sidecars_dir: default_sidecars_dir(),
         }
     }
 
@@ -146,6 +150,14 @@ impl Supervisor {
     #[must_use]
     pub fn with_trampoline(mut self, trampoline: PathBuf) -> Self {
         self.trampoline = Some(trampoline);
+        self
+    }
+
+    /// Looks for Ruvi-installed agent drivers in `dir` (default:
+    /// [`default_sidecars_dir`]).
+    #[must_use]
+    pub fn with_sidecars_dir(mut self, dir: PathBuf) -> Self {
+        self.sidecars_dir = dir;
         self
     }
 

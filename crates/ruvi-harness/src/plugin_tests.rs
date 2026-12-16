@@ -290,7 +290,7 @@ async fn completion_asks_the_daemon_for_worktrees_and_backends() {
         assert!(ok);
     }
     let mut config = HarnessConfig::default();
-    config.backends.insert(
+    config.agents.insert(
         "claude".to_owned(),
         serde_json::from_value(json!({ "kind": "driver", "command": ["/bin/d"] })).unwrap(),
     );

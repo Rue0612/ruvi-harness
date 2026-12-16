@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Decided by: Rue, 2026-12-15
+- The table is now `[plugin.ruvi-harness.config.agents.<id>]`, and a driver
+  can be installed by Ruvi instead of named by `command` (decision `0006`).
 
 ## Context
 `agent/start` launches a real coding agent (Claude Code through its driver,

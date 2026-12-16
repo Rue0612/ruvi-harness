@@ -46,13 +46,13 @@ When `ruvi-harness` runs as a Ruvi plugin, `:Harness` forwards commands over `da
 | `:Harness checkpoint {id} [message]` | Commits all changes in `{id}`'s worktree onto `ruvi/agent/{id}` using trusted identity and message defaults. |
 | `:Harness remove {id}` | Removes the worktree and deletes its branch unless uncommitted changes or unmerged commits would be lost. |
 | `:Harness discard {id}` | Force-removes the worktree and branch, discarding uncommitted changes and unmerged commits. |
-| `:Harness start {backend}` | Starts an agent from the configured backend `{backend}` in a new worktree, inside Zone A with its own egress proxy (see [Agent backends](#agent-backends)). |
+| `:Harness start {agent}` | Starts the configured agent `{agent}` in a new worktree, inside Zone A with its own egress proxy (see [Agents](#agents)). |
 | `:Harness prompt {id} {text}` | Sends `{text}` to the running agent `{id}` and shows its reply when the turn ends. When the agent asks to run a tool, Ruvi's choice dialog asks you: Deny or Allow once ([decision 0004](./docs/decisions/0004-tool-permission-asks.md)). |
 | `:Harness cancel {id}` | Stops the turn the agent is on; works while a prompt runs. |
 | `:Harness stop {id}` | Ends the agent, its proxy and its private home. The worktree stays. |
 | `:Harness running` | Lists the running agents. |
 
-**Completion (Ruvi `:help plugin-completion`):** Typing `:Harness ` offers the subcommands at once, from the manifest. Once the plugin runs, the next word completes too: worktree ids for `open`, `checkpoint`, `remove` and `discard` (with their branch), running agent ids for `prompt`, `cancel` and `stop`, and backend names for `start` (the daemon's `backend/list` answers with names and kinds only, never commands or environment). `new` takes a free name, so it offers nothing. Ruvi gives up after one second, so a daemon that is not running just means no suggestions.
+**Completion (Ruvi `:help plugin-completion`):** Typing `:Harness ` offers the subcommands at once, from the manifest. Once the plugin runs, the next word completes too: worktree ids for `open`, `checkpoint`, `remove` and `discard` (with their branch), running agent ids for `prompt`, `cancel` and `stop`, and agent names for `start` (the daemon's `backend/list` answers with names and kinds only, never commands or environment). `new` takes a free name, so it offers nothing. Ruvi gives up after one second, so a daemon that is not running just means no suggestions.
 
 ### CLI & Daemon Binaries
 
@@ -148,38 +148,54 @@ max_finished_worktrees = 8
 
 Unknown keys, wrong types, or a malformed `[plugin.ruvi-harness]` section make `ruvi-harnessd` refuse to start with an error naming the problem: this file is trusted policy, so it never silently falls back to defaults.
 
-### Agent backends
+### Agents
 
-`:Harness start {backend}` launches the backend named in `[plugin.ruvi-harness.config.backends.<id>]` ([decision 0003](./docs/decisions/0003-agent-launch-and-login.md)). Two examples:
+`:Harness start {agent}` launches the agent named in `[plugin.ruvi-harness.config.agents.<id>]` ([decisions 0003](./docs/decisions/0003-agent-launch-and-login.md) and [0006](./docs/decisions/0006-agents-installed-by-ruvi.md)). Install Claude Code, then list the agent:
+
+```toml
+# Ruvi downloads the driver's release on `ruvi --sync` (or `:Packages`),
+# checks its SHA-256 and pins it in packages.lock.
+[plugin.ruvi-harness.config.agents.claude]
+kind    = "driver"
+url     = "https://github.com/Rue0612/ruvi-harness-claude-driver"
+version = "0.1"
+```
+
+Only the agents you list are downloaded. The driver brings its own defaults for `egress_hosts`, `env`, `tool_paths` and `home_files` (the Claude driver allows `api.anthropic.com`, lets the agent run `claude` from `~/.local/share/claude` and mounts your Claude login read-only); any of these keys you write replaces that default whole. Two more examples:
 
 ```toml
 # API key: the proxy adds the header, the agent never sees the key.
-[plugin.ruvi-harness.config.backends.claude-api]
+[plugin.ruvi-harness.config.agents.claude-api]
 kind         = "driver"
-command      = ["~/.local/bin/ruvi-claude-driver"]
-egress_hosts = ["api.anthropic.com"]
+url          = "https://github.com/Rue0612/ruvi-harness-claude-driver"
+version      = "0.1"
+home_files   = []
 env          = { ANTHROPIC_BASE_URL = "http://api.anthropic.com", ANTHROPIC_API_KEY = "placeholder" }
 inject       = [{ host = "api.anthropic.com", header = "x-api-key", value_file = "~/.config/ruvi/anthropic-key" }]
 
-# Subscription: claude logs in itself; its login file is mounted read-only.
-[plugin.ruvi-harness.config.backends.claude]
-kind         = "driver"
-command      = ["~/.local/bin/ruvi-claude-driver"]
-egress_hosts = ["api.anthropic.com"]
-home_files   = [{ source = "~/.claude/.credentials.json", target = ".claude/.credentials.json" }]
+# A driver you build yourself: name it by path and write every setting.
+[plugin.ruvi-harness.config.agents.my-agent]
+kind         = "acp"
+command      = ["~/.local/bin/my-agent", "--acp"]
+egress_hosts = ["api.example.com"]
 ```
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `kind` | required | Stdio protocol: `"driver"` (`ruvi-harness-driver` v1) or `"acp"` (ACP v1) |
-| `command` | required | Program and arguments run inside Zone A; a leading `~/` means your home directory |
-| `egress_hosts` | `[]` | Hosts the agent may reach through its egress proxy (port 443) |
-| `env` | `{}` | Plain variables for the agent, which can read them, so never secrets. `HOME`, `PATH`, `TMPDIR`, `GIT_CONFIG_GLOBAL` and the proxy variables are reserved |
-| `tool_paths` | `[]` | Extra host directories the agent may read and execute |
-| `home_files` | `[]` | `{ source, target, copy = false }`: host file placed at `target` in the agent's private home, mounted read-only unless `copy = true` |
+| `url` | — | Repository of a driver Ruvi installs from its releases; needs `version`. Exclusive with `command` |
+| `version` | — | Release requirement, like a plugin's `version` (`"0.1"` takes any 0.1.x) |
+| `args` | `[]` | Arguments after the installed driver (with `url` only) |
+| `command` | — | Program and arguments of a driver you build yourself, run inside Zone A; a leading `~/` means your home directory. Exclusive with `url` |
+| `egress_hosts` | driver's, else `[]` | Hosts the agent may reach through its egress proxy (port 443) |
+| `env` | driver's, else `{}` | Plain variables for the agent, which can read them, so never secrets. `HOME`, `PATH`, `TMPDIR`, `GIT_CONFIG_GLOBAL` and the proxy variables are reserved |
+| `tool_paths` | driver's, else `[]` | Extra host directories the agent may read and execute |
+| `home_files` | driver's, else `[]` | `{ source, target, copy = false }`: host file placed at `target` in the agent's private home, mounted read-only unless `copy = true` |
 | `inject` | `[]` | `{ host, header, value_file }`: header the proxy adds on a credential host, value read from the file at start; `host` must be in `egress_hosts` |
 | `turn_timeout_secs` | `1800` | Wall-clock limit of one prompt turn |
 | `permission_timeout_secs` | `300` | How long the daemon waits for your answer when the agent asks to run a tool; no answer denies it |
+
+If the driver is not installed, or was installed from another `url`, `:Harness start` says to run `ruvi --sync`. The old `[plugin.ruvi-harness.config.backends.<id>]` header is refused with an error naming the new one.
 
 ## Security Model
 
