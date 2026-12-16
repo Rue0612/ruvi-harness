@@ -76,7 +76,7 @@ fn a_key_the_user_writes_replaces_the_driver_default() {
     entry.home_files = Some(Vec::new());
     entry.egress_hosts = Some(vec!["api.example.com".to_owned()]);
     let config = entry.resolve("claude", tmp.path()).unwrap();
-    assert!(config.home_files.is_empty());
+    assert_eq!(config.home_files, Vec::new());
     assert_eq!(config.egress_hosts, ["api.example.com"]);
     assert_eq!(config.tool_paths, ["~/.local/share/claude"]);
 }
@@ -86,8 +86,8 @@ fn a_driver_without_defaults_starts_with_none() {
     let tmp = tempfile::tempdir().unwrap();
     install(tmp.path(), "claude", URL, "");
     let config = by_release().resolve("claude", tmp.path()).unwrap();
-    assert!(config.egress_hosts.is_empty());
-    assert!(config.home_files.is_empty());
+    assert_eq!(config.egress_hosts, Vec::<String>::new());
+    assert_eq!(config.home_files, Vec::new());
 }
 
 #[test]

@@ -156,7 +156,7 @@ fn unknown_backend_is_an_error(fx: &Fixture) {
         &json!({ "repoPath": fx.repo, "backend": "nope" }),
     )
     .unwrap_err();
-    assert!(err.contains("no backend `nope`"), "{err}");
+    assert!(err.contains("no agent `nope`"), "{err}");
     println!("test unknown_backend_is_an_error ... ok");
 }
 
