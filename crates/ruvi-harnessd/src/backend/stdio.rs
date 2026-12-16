@@ -6,7 +6,7 @@
 //! drop or timeout.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::BackendError;
+use super::spawner::spawn_on_spawner_thread;
 
 /// Maximum permitted bytes for a single newline-delimited JSON-RPC message
 /// (4 MiB). Prevents unbounded allocation on hostile agent stdout.
@@ -133,7 +134,7 @@ impl StdioJsonRpc {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr);
-        let mut child = command.spawn().map_err(BackendError::SpawnFailed)?;
+        let mut child = spawn_on_spawner_thread(command).map_err(BackendError::SpawnFailed)?;
         let stdin = child.stdin.take().ok_or(BackendError::TransportClosed)?;
         let stdout = child.stdout.take().ok_or(BackendError::TransportClosed)?;
 
@@ -193,7 +194,9 @@ impl StdioJsonRpc {
             "method": method,
             "params": params,
         });
-        self.writer.write_json(&request)?;
+        self.writer
+            .write_json(&request)
+            .map_err(|err| self.explain_exit(err))?;
 
         let deadline = Instant::now() + timeout;
         loop {
@@ -217,7 +220,9 @@ impl StdioJsonRpc {
                         method: method.to_owned(),
                     });
                 }
-                Err(RecvTimeoutError::Disconnected) => return Err(BackendError::TransportClosed),
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(self.explain_exit(BackendError::TransportClosed));
+                }
             };
 
             if is_matching_response(&msg, id) {
@@ -238,8 +243,29 @@ impl StdioJsonRpc {
                 }
                 return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
             }
-            on_incoming(&mut self.writer, &msg)?;
+            on_incoming(&mut self.writer, &msg).map_err(|err| self.explain_exit(err))?;
         }
+    }
+
+    /// Turns a broken pipe or a closed transport into
+    /// [`BackendError::AgentExited`] when the child has exited, reaping it and
+    /// logging the exit on the daemon's stderr. Any other error is returned
+    /// unchanged.
+    fn explain_exit(&mut self, err: BackendError) -> BackendError {
+        let lost_child = match &err {
+            BackendError::TransportClosed => true,
+            BackendError::Io(io_err) => io_err.kind() == io::ErrorKind::BrokenPipe,
+            _ => false,
+        };
+        if !lost_child {
+            return err;
+        }
+        let Some(status) = self.child.as_mut().and_then(wait_for_exit) else {
+            return err;
+        };
+        let status = status.to_string();
+        eprintln!("ruvi-harnessd: agent backend exited ({status})");
+        BackendError::AgentExited { status }
     }
 
     /// Closes stdin, waits briefly for clean exit, and kills/reaps the child if
@@ -271,6 +297,19 @@ impl StdioJsonRpc {
 impl Drop for StdioJsonRpc {
     fn drop(&mut self) {
         let _ = self.shutdown();
+    }
+}
+
+/// The child's exit status, waiting up to [`SHUTDOWN_GRACE`] for a child that
+/// closed its pipes to finish exiting; `None` while it is still running.
+fn wait_for_exit(child: &mut Child) -> Option<ExitStatus> {
+    let wait_until = Instant::now() + SHUTDOWN_GRACE;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() < wait_until => thread::sleep(SHUTDOWN_POLL),
+            Ok(None) | Err(_) => return None,
+        }
     }
 }
 

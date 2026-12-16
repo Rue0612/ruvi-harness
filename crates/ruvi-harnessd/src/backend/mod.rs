@@ -15,6 +15,7 @@ pub mod acp;
 pub mod driver;
 pub mod lifecycle;
 pub mod permission;
+pub mod spawner;
 pub mod stdio;
 
 /// Default wall-clock limit for one prompt turn, which runs far longer than an
@@ -220,6 +221,12 @@ pub enum BackendError {
     /// Backend closed stdout unexpectedly before answering.
     #[error("agent backend closed transport unexpectedly")]
     TransportClosed,
+    /// The agent process exited, so it can no longer take requests.
+    #[error("agent exited ({status}); stop it and start a new one")]
+    AgentExited {
+        /// How the process ended, such as `exit status: 1` or `signal: 9`.
+        status: String,
+    },
     /// Backend emitted a single line exceeding `MAX_JSONRPC_LINE_BYTES`.
     #[error("agent backend message exceeded maximum frame limit ({limit} bytes)")]
     FrameTooLarge {

@@ -36,5 +36,9 @@ harness = false
 name = "backend_permissions"
 harness = false
 
+[[test]]
+name = "agent_spawn_thread"
+harness = false
+
 [lints]
 workspace = true
