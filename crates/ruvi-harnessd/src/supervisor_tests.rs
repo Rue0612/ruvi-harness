@@ -303,7 +303,7 @@ fn task_capsule_turn_quota_exhausted_and_resume_rpcs_round_trip() {
     let tmp = tempfile::tempdir().unwrap();
     let config = crate::config::HarnessConfig {
         on_quota_exhausted: crate::config::OnQuotaExhausted::Fallback,
-        fallback_backends: vec!["claude".to_owned(), "opencode".to_owned()],
+        fallback_agents: vec!["claude".to_owned(), "opencode".to_owned()],
         ..crate::config::HarnessConfig::default()
     };
     let sup = Supervisor::with_config(tmp.path(), config);

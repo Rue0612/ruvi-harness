@@ -122,7 +122,7 @@ checkpoint_email       = "ruvi-harness@localhost"
 checkpoint_message     = "Checkpoint"
 write_policy           = "review"       # "review" | "auto_apply" | "direct"
 on_quota_exhausted     = "ask"          # "ask" | "wait" | "fallback"
-fallback_backends      = []
+fallback_agents        = []
 max_global_agents      = 4
 max_global_commands    = 4
 max_disk_bytes         = 10737418240    # 10 GiB
@@ -137,8 +137,8 @@ max_finished_worktrees = 8
 | `checkpoint_email` | `"ruvi-harness@localhost"` | Author and committer email on harness checkpoints |
 | `checkpoint_message` | `"Checkpoint"` | Default commit message when `:Harness checkpoint {id}` omits one |
 | `write_policy` | `"review"` | Post-turn edit policy: `"review"` (worktree), `"auto_apply"`, or `"direct"` (auto-isolates into worktrees when 2+ agents share a repo; [`docs/decisions/0001-opt-in-write-policy.md`](./docs/decisions/0001-opt-in-write-policy.md)) |
-| `on_quota_exhausted` | `"ask"` | Quota exhaustion action: `"ask"` (freeze & prompt user), `"wait"` (freeze & retry same provider keeping KV-cache), or `"fallback"` (hand off via `TaskCapsule` to `fallback_backends`) |
-| `fallback_backends` | `[]` | Ordered fallback provider ids when `on_quota_exhausted = "fallback"` |
+| `on_quota_exhausted` | `"ask"` | Quota exhaustion action: `"ask"` (freeze & prompt user), `"wait"` (freeze & retry same provider keeping KV-cache), or `"fallback"` (hand off via `TaskCapsule` to `fallback_agents`) |
+| `fallback_agents` | `[]` | Ordered fallback agent ids (from `[plugin.ruvi-harness.config.agents.<id>]`) when `on_quota_exhausted = "fallback"`. The old name `fallback_backends` is refused with an error naming this one |
 | `max_global_agents` | `4` | Global concurrent agent limit across all projects |
 | `max_global_commands` | `4` | Global concurrent Zone C console command limit across all projects |
 | `max_disk_bytes` | `10737418240` | Aggregate disk cap (bytes) before refusing new agent work |

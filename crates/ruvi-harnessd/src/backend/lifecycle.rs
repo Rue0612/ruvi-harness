@@ -67,14 +67,14 @@ pub fn handle_quota_exhausted(
     task_id: &str,
     event: &QuotaExhaustedEvent,
     policy: OnQuotaExhausted,
-    fallback_backends: &[String],
+    fallback_agents: &[String],
     now_epoch_secs: u64,
 ) -> Result<(TaskCapsule, QuotaDecision), StoreError> {
     let mut capsule = store.load_capsule(task_id)?;
     capsule.freeze_for_quota(&event.reason, now_epoch_secs);
     store.save_capsule(&capsule)?;
 
-    let fallback_candidates: Vec<String> = fallback_backends
+    let fallback_candidates: Vec<String> = fallback_agents
         .iter()
         .filter(|candidate| candidate.as_str() != event.provider_id)
         .cloned()

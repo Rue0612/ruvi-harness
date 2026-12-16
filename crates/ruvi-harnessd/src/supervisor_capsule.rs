@@ -53,7 +53,7 @@ impl Supervisor {
             &req.task_id,
             &req.event,
             self.config.on_quota_exhausted,
-            &self.config.fallback_backends,
+            &self.config.fallback_agents,
             now,
         )
         .map_err(|err| map_store_error(&err))?;

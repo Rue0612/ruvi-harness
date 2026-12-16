@@ -121,3 +121,35 @@ fn only_a_leading_tilde_slash_expands() {
     );
     assert_eq!(expand_home("~user/x"), std::path::PathBuf::from("~user/x"));
 }
+
+/// Harness ADR `0007`: a config error names the table the user wrote, which is
+/// an agent table.
+#[test]
+fn config_errors_call_the_table_an_agent() {
+    let id = "c".to_owned();
+    let errors = [
+        BackendConfigError::EmptyCommand(id.clone()),
+        BackendConfigError::BadHost {
+            id: id.clone(),
+            host: "h".to_owned(),
+            reason: "r".to_owned(),
+        },
+        BackendConfigError::InjectHostNotAllowed {
+            id: id.clone(),
+            host: "h".to_owned(),
+        },
+        BackendConfigError::BadTarget {
+            id: id.clone(),
+            target: "t".to_owned(),
+        },
+        BackendConfigError::ReservedEnv {
+            id: id.clone(),
+            key: "HOME".to_owned(),
+        },
+        BackendConfigError::ZeroTimeout(id, "turn_timeout_secs"),
+    ];
+    for error in errors {
+        let text = error.to_string();
+        assert!(text.starts_with("agent `c`: "), "{text}");
+    }
+}

@@ -329,7 +329,7 @@ async fn completion_asks_the_daemon_for_worktrees_and_backends() {
     let backends = complete(&mut plugin, &mut rx, "start cl").await;
     assert_eq!(
         backends["result"]["items"],
-        json!([{ "name": "claude", "desc": "driver backend" }])
+        json!([{ "name": "claude", "desc": "driver agent" }])
     );
     // Nothing runs, so `stop` has no agents to offer.
     let running = complete(&mut plugin, &mut rx, "stop ").await;

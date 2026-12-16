@@ -101,10 +101,10 @@ pub(crate) const fn default_permission_timeout_secs() -> u64 {
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BackendConfigError {
     /// `command` is empty.
-    #[error("backend `{0}`: `command` is empty")]
+    #[error("agent `{0}`: `command` is empty")]
     EmptyCommand(String),
     /// An egress host is not a valid public host name.
-    #[error("backend `{id}`: egress host `{host}`: {reason}")]
+    #[error("agent `{id}`: egress host `{host}`: {reason}")]
     BadHost {
         /// Backend id.
         id: String,
@@ -114,7 +114,7 @@ pub enum BackendConfigError {
         reason: String,
     },
     /// An injected header names a host missing from `egress_hosts`.
-    #[error("backend `{id}`: inject host `{host}` is not in `egress_hosts`")]
+    #[error("agent `{id}`: inject host `{host}` is not in `egress_hosts`")]
     InjectHostNotAllowed {
         /// Backend id.
         id: String,
@@ -122,7 +122,7 @@ pub enum BackendConfigError {
         host: String,
     },
     /// A home file target is absolute or leaves the home directory.
-    #[error("backend `{id}`: home file target `{target}` must be relative, without `..`")]
+    #[error("agent `{id}`: home file target `{target}` must be relative, without `..`")]
     BadTarget {
         /// Backend id.
         id: String,
@@ -130,7 +130,7 @@ pub enum BackendConfigError {
         target: String,
     },
     /// `env` sets a variable the harness owns.
-    #[error("backend `{id}`: `env` cannot set `{key}` (the harness sets it)")]
+    #[error("agent `{id}`: `env` cannot set `{key}` (the harness sets it)")]
     ReservedEnv {
         /// Backend id.
         id: String,
@@ -138,7 +138,7 @@ pub enum BackendConfigError {
         key: String,
     },
     /// A timeout (named second) is zero.
-    #[error("backend `{0}`: `{1}` must be at least 1")]
+    #[error("agent `{0}`: `{1}` must be at least 1")]
     ZeroTimeout(String, &'static str),
 }
 

@@ -68,14 +68,14 @@ pub enum TrustedConfigError {
         /// The header as the user wrote it.
         form: String,
     },
-    /// A key of `[plugin.ruvi-harness.config]` that was renamed (harness ADR
-    /// `0006`). Refused rather than ignored, so the agents written there are
-    /// never silently dropped.
+    /// A key of `[plugin.ruvi-harness.config]` that was renamed (harness ADRs
+    /// `0006` and `0007`). Refused rather than ignored, so what is written
+    /// there is never silently dropped.
     #[error("invalid trusted config: {from} is now {to}")]
     RenamedKey {
-        /// The header as it was.
+        /// The header or key as it was.
         from: String,
-        /// The header to write instead.
+        /// The header or key to write instead.
         to: String,
     },
 }
@@ -202,6 +202,10 @@ const PLUGIN_KEY: &str = "plugin";
 const AGENTS_KEY: &str = "agents";
 /// What [`AGENTS_KEY`] was called before harness ADR `0006`.
 const RENAMED_AGENTS_KEY: &str = "backends";
+/// Key of the ordered fallback agent ids (harness ADR `0007`).
+const FALLBACK_KEY: &str = "fallback_agents";
+/// What [`FALLBACK_KEY`] was called before harness ADR `0007`.
+const RENAMED_FALLBACK_KEY: &str = "fallback_backends";
 /// The array-of-tables header Ruvi no longer reads.
 const REMOVED_ARRAY_FORM: &str = "[[plugin]]";
 
@@ -217,6 +221,12 @@ fn config_from(
             Err(TrustedConfigError::RenamedKey {
                 from: format!("[{base}.{RENAMED_AGENTS_KEY}.<id>]"),
                 to: format!("[{base}.{AGENTS_KEY}.<id>]"),
+            })
+        }
+        Some(toml::Value::Table(table)) if table.contains_key(RENAMED_FALLBACK_KEY) => {
+            Err(TrustedConfigError::RenamedKey {
+                from: format!("[{}] {RENAMED_FALLBACK_KEY}", section()),
+                to: FALLBACK_KEY.to_owned(),
             })
         }
         Some(value @ toml::Value::Table(_)) => Ok(value.try_into()?),
