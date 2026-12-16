@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -78,10 +79,16 @@ pub struct AgentSlot {
     pub lease_id: u64,
     /// How long a tool-permission ask waits before it counts as a no.
     pub permission_timeout: Duration,
+    turns: AtomicU64,
     resources: Mutex<Option<ZoneResources>>,
 }
 
 impl AgentSlot {
+    /// Numbers the agent's turns from 1.
+    pub fn next_turn(&self) -> u64 {
+        self.turns.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     /// `true` once the proxy's canary kill-switch tripped for this agent.
     pub fn proxy_killed(&self) -> bool {
         self.resources
@@ -300,6 +307,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         cancel,
         lease_id: input.lease_id,
         permission_timeout: Duration::from_secs(config.permission_timeout_secs),
+        turns: AtomicU64::new(0),
         resources: Mutex::new(Some(ZoneResources {
             proxy,
             _guard: guard,

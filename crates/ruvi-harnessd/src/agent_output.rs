@@ -1,0 +1,150 @@
+//! What a running turn sends back to the client: its output as `agent/output`
+//! notifications (harness decision `0005`) and its `agent/confirm` asks
+//! (harness ADR `0004`).
+//!
+//! The text is untrusted agent output, passed on as data and bounded per
+//! notification and per turn. The `agent/prompt` response still carries the
+//! whole reply.
+
+use serde_json::json;
+
+use crate::agent_confirm::{ConfirmContext, SUMMARY_LIMIT, decide};
+use crate::backend::permission::{PermissionDecision, PermissionRequest, cut_chars};
+use crate::backend::{AgentEvent, TurnHooks};
+use crate::peer::{AGENT_OUTPUT, PeerAsk};
+
+/// Most output text in one `agent/output` notification, in bytes.
+pub const CHUNK_LIMIT_BYTES: usize = 4 * 1024;
+/// Most output text streamed for one turn, in bytes.
+pub const TURN_OUTPUT_LIMIT_BYTES: usize = 1024 * 1024;
+/// `status` text sent once a turn reaches [`TURN_OUTPUT_LIMIT_BYTES`].
+const LIMIT_NOTICE: &str = "live output limit reached; the whole reply comes when the turn ends";
+
+/// The `kind` of one `agent/output` notification.
+#[derive(Clone, Copy)]
+enum OutputKind {
+    Text,
+    Tool,
+    Status,
+}
+
+impl OutputKind {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Tool => "tool",
+            Self::Status => "status",
+        }
+    }
+}
+
+/// The client's side of one turn.
+pub struct TurnRelay<'a, 'p> {
+    ctx: ConfirmContext<'a>,
+    turn: u64,
+    peer: Option<&'a mut (dyn PeerAsk + 'p)>,
+    confirm: bool,
+    streamed: usize,
+    limited: bool,
+}
+
+impl<'a, 'p> TurnRelay<'a, 'p> {
+    /// Relays turn number `turn` to `peer`. Tool asks reach the peer only
+    /// with `confirm`.
+    #[must_use]
+    pub fn new(
+        ctx: ConfirmContext<'a>,
+        turn: u64,
+        peer: Option<&'a mut (dyn PeerAsk + 'p)>,
+        confirm: bool,
+    ) -> Self {
+        Self {
+            ctx,
+            turn,
+            peer,
+            confirm,
+            streamed: 0,
+            limited: false,
+        }
+    }
+
+    /// Sends `text` in chunks, up to what is left of the turn's limit.
+    fn stream(&mut self, kind: OutputKind, text: &str) {
+        if self.limited {
+            return;
+        }
+        let left = TURN_OUTPUT_LIMIT_BYTES - self.streamed;
+        let mut rest = &text[..floor_boundary(text, left)];
+        self.limited = rest.len() < text.len();
+        self.streamed += rest.len();
+        while !rest.is_empty() {
+            let (chunk, tail) = rest.split_at(floor_boundary(rest, CHUNK_LIMIT_BYTES));
+            self.notify(kind, chunk);
+            rest = tail;
+        }
+        if self.limited {
+            self.notify(OutputKind::Status, LIMIT_NOTICE);
+        }
+    }
+
+    fn notify(&mut self, kind: OutputKind, text: &str) {
+        if let Some(peer) = self.peer.as_deref_mut() {
+            peer.notify(
+                AGENT_OUTPUT,
+                &json!({
+                    "id": self.ctx.info.id,
+                    "turn": self.turn,
+                    "kind": kind.name(),
+                    "text": text,
+                }),
+            );
+        }
+    }
+}
+
+impl TurnHooks for TurnRelay<'_, '_> {
+    fn permission(&mut self, request: &PermissionRequest) -> PermissionDecision {
+        let peer = if self.confirm {
+            self.peer.as_deref_mut()
+        } else {
+            None
+        };
+        decide(&self.ctx, peer, request)
+    }
+
+    fn event(&mut self, event: &AgentEvent) {
+        match event {
+            AgentEvent::TextDelta { text } => self.stream(OutputKind::Text, text),
+            AgentEvent::ToolCall { tool, summary } => {
+                self.stream(OutputKind::Tool, &tool_line(tool, summary));
+            }
+            AgentEvent::QuotaExhausted(quota) => self.stream(OutputKind::Status, &quota.reason),
+            AgentEvent::Usage { .. } | AgentEvent::Completed { .. } => {}
+        }
+    }
+}
+
+/// `tool: summary`, or the tool alone when the summary adds nothing.
+fn tool_line(tool: &str, summary: &str) -> String {
+    let tool = cut_chars(tool, SUMMARY_LIMIT);
+    let summary = cut_chars(summary, SUMMARY_LIMIT);
+    if summary.is_empty() || summary == tool {
+        tool
+    } else {
+        format!("{tool}: {summary}")
+    }
+}
+
+/// The longest prefix length of `text`, at most `max`, that ends on a
+/// character boundary.
+fn floor_boundary(text: &str, max: usize) -> usize {
+    let mut end = max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+#[cfg(test)]
+#[path = "agent_output_tests.rs"]
+mod tests;

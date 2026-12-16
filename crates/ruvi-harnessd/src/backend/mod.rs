@@ -11,6 +11,8 @@ use std::time::Duration;
 use ruvi_harness_sandbox::ExecutionMode;
 use serde::{Deserialize, Serialize};
 
+use self::permission::{PermissionAsk, PermissionDecision, PermissionRequest, deny_all};
+
 pub mod acp;
 pub mod driver;
 pub mod lifecycle;
@@ -276,6 +278,25 @@ impl CancelHandle {
     }
 }
 
+/// What a prompt turn needs from its caller while it runs.
+pub trait TurnHooks {
+    /// Decides one tool-permission ask.
+    fn permission(&mut self, request: &PermissionRequest) -> PermissionDecision;
+    /// Sees each event as the backend reports it, before the turn ends.
+    fn event(&mut self, event: &AgentEvent) {
+        let _ = event;
+    }
+}
+
+/// [`TurnHooks`] that only answers permission asks.
+struct AskOnly<'a, 'f>(&'a mut PermissionAsk<'f>);
+
+impl TurnHooks for AskOnly<'_, '_> {
+    fn permission(&mut self, request: &PermissionRequest) -> PermissionDecision {
+        (self.0)(request)
+    }
+}
+
 /// Unified control-plane trait implemented by both native ACP adapters and
 /// external `ruvi-harness-driver` processes.
 pub trait AgentBackend {
@@ -287,17 +308,23 @@ pub trait AgentBackend {
     fn open_session(&mut self, req: &SessionOpenRequest) -> Result<SessionHandle, BackendError>;
     /// Sends one prompt turn and streams events until completion or exhaustion.
     /// Tool permission asks are denied.
-    fn send_prompt(&mut self, req: &PromptRequest) -> Result<TurnReport, BackendError>;
+    fn send_prompt(&mut self, req: &PromptRequest) -> Result<TurnReport, BackendError> {
+        self.send_prompt_asking(req, &mut deny_all)
+    }
     /// Like [`Self::send_prompt`], but each tool permission ask goes to `ask`.
-    /// Backends that never ask ignore it.
     fn send_prompt_asking(
         &mut self,
         req: &PromptRequest,
-        ask: &mut permission::PermissionAsk<'_>,
+        ask: &mut PermissionAsk<'_>,
     ) -> Result<TurnReport, BackendError> {
-        let _ = ask;
-        self.send_prompt(req)
+        self.send_prompt_hooked(req, &mut AskOnly(ask))
     }
+    /// Like [`Self::send_prompt`], with asks and live events going to `hooks`.
+    fn send_prompt_hooked(
+        &mut self,
+        req: &PromptRequest,
+        hooks: &mut dyn TurnHooks,
+    ) -> Result<TurnReport, BackendError>;
     /// Requests cancellation of an in-flight turn for `session_id`.
     fn cancel(&mut self, session_id: &str) -> Result<(), BackendError> {
         self.cancel_handle(session_id)?.send()

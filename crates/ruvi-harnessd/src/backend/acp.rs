@@ -24,12 +24,12 @@ use agent_client_protocol_schema::v1::{
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::Value;
 
-use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest, deny_all};
+use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest};
 use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
 use super::{
     AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
     DEFAULT_TURN_TIMEOUT, PromptRequest, QuotaExhaustedEvent, SessionHandle, SessionOpenRequest,
-    TurnReport,
+    TurnHooks, TurnReport,
 };
 
 /// Native ACP JSON-RPC error code conventionally used or custom rate-limit code.
@@ -170,14 +170,10 @@ impl AgentBackend for AcpBackend {
         })
     }
 
-    fn send_prompt(&mut self, req: &PromptRequest) -> Result<TurnReport, BackendError> {
-        self.send_prompt_asking(req, &mut deny_all)
-    }
-
-    fn send_prompt_asking(
+    fn send_prompt_hooked(
         &mut self,
         req: &PromptRequest,
-        ask: &mut PermissionAsk<'_>,
+        hooks: &mut dyn TurnHooks,
     ) -> Result<TurnReport, BackendError> {
         let mut full_prompt = String::new();
         // Informational context only; Plan-mode read-only enforcement lives in
@@ -203,7 +199,7 @@ impl AgentBackend for AcpBackend {
             AGENT_METHOD_NAMES.session_prompt,
             &params,
             turn_timeout,
-            |writer, msg| handle_prompt_incoming(writer, msg, &mut events, ask),
+            |writer, msg| handle_prompt_incoming(writer, msg, &mut events, hooks),
         );
 
         match outcome {
@@ -233,7 +229,9 @@ impl AgentBackend for AcpBackend {
                     http_status,
                     recoverable: true,
                 };
-                events.push(AgentEvent::QuotaExhausted(quota.clone()));
+                let event = AgentEvent::QuotaExhausted(quota.clone());
+                hooks.event(&event);
+                events.push(event);
                 Ok(TurnReport {
                     session_id: req.session_id.clone(),
                     events,
@@ -273,7 +271,7 @@ fn handle_prompt_incoming(
     writer: &mut RpcWriter,
     msg: &Value,
     events: &mut Vec<AgentEvent>,
-    ask: &mut PermissionAsk<'_>,
+    hooks: &mut dyn TurnHooks,
 ) -> Result<(), BackendError> {
     let Some(method) = msg.get("method").and_then(Value::as_str) else {
         return Ok(());
@@ -282,7 +280,8 @@ fn handle_prompt_incoming(
 
     if let Some(id) = msg.get("id") {
         if method == CLIENT_METHOD_NAMES.session_request_permission {
-            let reply = RequestPermissionResponse::new(permission_outcome(params, ask));
+            let mut ask = |request: &PermissionRequest| hooks.permission(request);
+            let reply = RequestPermissionResponse::new(permission_outcome(params, &mut ask));
             writer.send_response(id, &serde_json::to_value(reply)?)?;
         } else {
             writer.send_error(id, RPC_METHOD_NOT_FOUND, &format!("unsupported `{method}`"))?;
@@ -293,36 +292,45 @@ fn handle_prompt_incoming(
     if method == CLIENT_METHOD_NAMES.session_update
         && let Ok(note) = serde_json::from_value::<SessionNotification>(params)
     {
-        map_session_update(note.update, events);
+        // An update without a title only repeats a call id: nothing to show live.
+        let untitled = matches!(
+            &note.update,
+            SessionUpdate::ToolCallUpdate(update) if update.fields.title.is_none()
+        );
+        if let Some(event) = map_session_update(note.update) {
+            if !untitled {
+                hooks.event(&event);
+            }
+            events.push(event);
+        }
     }
     Ok(())
 }
 
-fn map_session_update(update: SessionUpdate, events: &mut Vec<AgentEvent>) {
+fn map_session_update(update: SessionUpdate) -> Option<AgentEvent> {
     match update {
-        SessionUpdate::AgentMessageChunk(chunk) => {
-            if let ContentBlock::Text(text) = chunk.content {
-                events.push(AgentEvent::TextDelta { text: text.text });
-            }
-        }
+        SessionUpdate::AgentMessageChunk(chunk) => match chunk.content {
+            ContentBlock::Text(text) => Some(AgentEvent::TextDelta { text: text.text }),
+            _ => None,
+        },
         SessionUpdate::ToolCall(tc) => {
             let tool = tc.name.unwrap_or_else(|| tc.title.clone());
-            events.push(AgentEvent::ToolCall {
+            Some(AgentEvent::ToolCall {
                 tool,
                 summary: tc.title,
-            });
+            })
         }
         SessionUpdate::ToolCallUpdate(tu) => {
             let summary = tu
                 .fields
                 .title
                 .unwrap_or_else(|| tu.tool_call_id.0.to_string());
-            events.push(AgentEvent::ToolCall {
+            Some(AgentEvent::ToolCall {
                 tool: tu.tool_call_id.0.to_string(),
                 summary,
-            });
+            })
         }
-        _ => {}
+        _ => None,
     }
 }
 

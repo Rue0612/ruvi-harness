@@ -11,6 +11,14 @@ use super::{ClientError, DaemonClient};
 /// Serves one connection: reads the request, sends `asks` one at a time and
 /// collects their answers, then answers the request with them.
 fn fake_daemon(asks: Vec<Value>) -> (tempfile::TempDir, thread::JoinHandle<Vec<Value>>) {
+    fake_daemon_sending(Vec::new(), asks)
+}
+
+/// [`fake_daemon`] that first sends `notes`, which expect no answer.
+fn fake_daemon_sending(
+    notes: Vec<Value>,
+    asks: Vec<Value>,
+) -> (tempfile::TempDir, thread::JoinHandle<Vec<Value>>) {
     let dir = tempfile::tempdir().unwrap();
     let listener = UnixListener::bind(dir.path().join("d.sock")).unwrap();
     let handle = thread::spawn(move || {
@@ -20,6 +28,9 @@ fn fake_daemon(asks: Vec<Value>) -> (tempfile::TempDir, thread::JoinHandle<Vec<V
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         let request: Value = serde_json::from_str(&line).unwrap();
+        for note in notes {
+            writeln!(writer, "{note}").unwrap();
+        }
         let mut answers = Vec::new();
         for ask in asks {
             writeln!(writer, "{ask}").unwrap();
@@ -65,6 +76,39 @@ fn plain_calls_refuse_asks() {
     assert_eq!(result, json!({ "done": true }));
     let answers = daemon.join().unwrap();
     assert_eq!(answers[0]["error"]["code"], -32601);
+}
+
+#[test]
+fn notifications_arrive_in_order_and_are_never_answered() {
+    let note = |text: &str| json!({ "jsonrpc": "2.0", "method": "agent/output", "params": { "text": text } });
+    let ask = json!({ "jsonrpc": "2.0", "id": "daemon-ask-1", "method": "agent/confirm" });
+    let (dir, daemon) = fake_daemon_sending(vec![note("a"), note("b")], vec![ask]);
+    let client = DaemonClient::new(dir.path().join("d.sock"));
+    let mut seen = Vec::new();
+    let result = client
+        .call_streaming(
+            "agent/prompt",
+            &json!({}),
+            &mut |_, _| Ok(json!({ "allow": false })),
+            &mut |method, params| seen.push(format!("{method} {}", params["text"])),
+        )
+        .unwrap();
+    assert_eq!(result, json!({ "done": true }));
+    assert_eq!(seen, ["agent/output \"a\"", "agent/output \"b\""]);
+    // The first line back answers the ask: nothing was sent for the notes.
+    assert_eq!(daemon.join().unwrap()[0]["id"], "daemon-ask-1");
+}
+
+#[test]
+fn plain_calls_skip_notifications() {
+    let note = json!({ "jsonrpc": "2.0", "method": "agent/output", "params": {} });
+    let (dir, daemon) = fake_daemon_sending(vec![note], Vec::new());
+    let client = DaemonClient::new(dir.path().join("d.sock"));
+    assert_eq!(
+        client.call("agent/prompt", &json!({})).unwrap(),
+        json!({ "done": true })
+    );
+    assert_eq!(daemon.join().unwrap(), [] as [Value; 0]);
 }
 
 #[test]
