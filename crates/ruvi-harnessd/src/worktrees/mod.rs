@@ -27,6 +27,7 @@ use sha2::{Digest, Sha256};
 
 use crate::git::{Git, GitError};
 
+mod changes;
 pub mod include;
 pub mod locks;
 mod porcelain;
@@ -394,11 +395,15 @@ impl WorktreeStore {
         message: &str,
         identity: &Identity,
     ) -> Result<Option<String>, WorktreeError> {
-        let git = self.worktree_git(&self.get(id)?)?;
-        if git.run(&["status", "--porcelain"])?.is_empty() {
+        let worktree = self.get(id)?;
+        let git = self.worktree_git(&worktree)?;
+        let changes = changes::changes(&git, &worktree.path)?;
+        if !changes.dirty {
             return Ok(None);
         }
-        git.run(&["add", "--all"])?;
+        let mut add = vec!["add", "--all", "--", "."];
+        add.extend(changes.excludes.iter().map(String::as_str));
+        git.run(&add)?;
         let env = [
             ("GIT_AUTHOR_NAME", identity.name.as_str()),
             ("GIT_AUTHOR_EMAIL", identity.email.as_str()),
@@ -422,12 +427,7 @@ impl WorktreeStore {
             });
         }
         if !discard {
-            if !entry.missing
-                && !self
-                    .worktree_git(&entry)?
-                    .run(&["status", "--porcelain"])?
-                    .is_empty()
-            {
+            if self.is_dirty(&entry)? {
                 return Err(WorktreeError::Dirty(id.to_owned()));
             }
             let merged = self

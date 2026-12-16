@@ -54,10 +54,8 @@ impl WorktreeStore {
         if worktree.missing {
             return Ok(false);
         }
-        Ok(!self
-            .worktree_git(worktree)?
-            .run(&["status", "--porcelain"])?
-            .is_empty())
+        let git = self.worktree_git(worktree)?;
+        Ok(super::changes::changes(&git, &worktree.path)?.dirty)
     }
 
     /// Returns `true` when `worktree.branch` is an ancestor of `HEAD` in the
