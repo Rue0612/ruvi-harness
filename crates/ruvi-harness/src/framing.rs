@@ -6,7 +6,7 @@ use std::io;
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-/// Largest message accepted, in bytes; Ruvi's `plugins.max_message_len`
+/// Largest message accepted, in bytes; Ruvi's `plugin_host.max_message_len`
 /// default.
 pub const MAX_MESSAGE_LEN: usize = 8 * 1024 * 1024;
 

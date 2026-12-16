@@ -166,7 +166,7 @@ impl Plugin {
             .collect();
         if !missing.is_empty() {
             self.problems.push(format!(
-                "add {} to allow in its [plugins.ruvi-harness] table (:help plugin-api)",
+                "add {} to allow in its [plugin.ruvi-harness] table (:help plugin-api)",
                 missing.join(", ")
             ));
         }

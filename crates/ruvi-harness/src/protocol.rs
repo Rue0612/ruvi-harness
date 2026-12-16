@@ -49,7 +49,7 @@ pub struct InitializeParams {
     pub data_dir: PathBuf,
     #[serde(default)]
     pub root: Option<PathBuf>,
-    /// The `config` table of the plugin's `[plugins.<name>]` entry.
+    /// The `config` table of the plugin's `[plugin.<name>]` entry.
     #[serde(default)]
     pub config: Value,
 }

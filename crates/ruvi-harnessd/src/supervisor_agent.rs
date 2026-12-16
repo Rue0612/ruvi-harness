@@ -1,5 +1,5 @@
 //! `agent/*` JSON-RPC handlers on [`Supervisor`]: start an agent from a
-//! `[plugins.ruvi-harness.config.backends.<id>]` table in Zone A, send it prompts, cancel a
+//! `[plugin.ruvi-harness.config.backends.<id>]` table in Zone A, send it prompts, cancel a
 //! turn and stop it (harness ADR `0003`).
 
 use std::path::PathBuf;
