@@ -77,6 +77,21 @@ fn diff_safety_args_precede_the_pathspec_separator() {
 }
 
 #[test]
+fn blame_disables_ext_diff_and_textconv() {
+    // Verifies: `blame` gets exactly `--no-ext-diff --no-textconv` right after
+    // the subcommand.
+    // Why: textconv drivers come from untrusted repository attributes/config.
+    assert_eq!(
+        args(classify_git(&["blame", "src/lib.rs"])),
+        expected(
+            "blame",
+            &["--no-ext-diff", "--no-textconv"],
+            &["src/lib.rs"]
+        ),
+    );
+}
+
+#[test]
 fn mutating_subcommands_are_denied() {
     // Verifies: every mutating command gets the mutating message.
     // Why: the harness records changes itself; agents must not move history.

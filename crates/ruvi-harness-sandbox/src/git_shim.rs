@@ -26,9 +26,10 @@ pub const GIT_SHIM_ALLOWED_SUBCOMMANDS: &[&str] = &[
     "blame",
 ];
 
-/// Subcommands that print diffs and so can run external diff and textconv
-/// programs configured in the (untrusted) repository.
-pub const GIT_SHIM_DIFF_SUBCOMMANDS: &[&str] = &["diff", "log", "show"];
+/// Subcommands that print diffs or file contents and so can run external diff
+/// and textconv programs configured in the (untrusted) repository. `blame`
+/// runs textconv drivers from repository attributes and accepts both options.
+pub const GIT_SHIM_DIFF_SUBCOMMANDS: &[&str] = &["diff", "log", "show", "blame"];
 
 /// Subcommands that mutate the repository; they get their own deny message.
 pub const GIT_SHIM_MUTATING_SUBCOMMANDS: &[&str] = &[
