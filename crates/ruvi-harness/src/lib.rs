@@ -5,6 +5,10 @@
 //! stdin/stdout, bridges `:Harness` worktree commands to `ruvi-harnessd`, and
 //! exposes the `sandbox-exec` trampoline from `ruvi-harness-sandbox`.
 
+#[cfg(unix)]
+mod chat;
+#[cfg(unix)]
+mod chat_output;
 pub mod commands;
 pub mod complete;
 pub mod confirm;

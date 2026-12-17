@@ -27,6 +27,12 @@ pub mod methods {
     pub const UI_NOTIFY: &str = "ui/notify";
     pub const TAB_OPEN: &str = "tab/open";
     pub const UI_CONFIRM: &str = "ui/confirm";
+    pub const UI_INPUT_OPEN: &str = "ui/input/open";
+    pub const UI_INPUT_SUBMIT: &str = "ui/input/submit";
+    pub const UI_INPUT_CLOSED: &str = "ui/input/closed";
+    pub const EDITOR_STREAM_OPEN: &str = "editor/stream/open";
+    pub const EDITOR_STREAM_WRITE: &str = "editor/stream/write";
+    pub const EDITOR_STREAM_CLOSE: &str = "editor/stream/close";
 }
 
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
@@ -92,6 +98,9 @@ pub enum Level {
 pub struct TabOpenParams {
     pub root: PathBuf,
     pub title: String,
+    /// Show a transcript buffer the plugin owns (Ruvi ADR 0022).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub transcript: bool,
 }
 
 /// One answer in a `ui/confirm` dialog.
@@ -116,4 +125,73 @@ pub struct ConfirmParams {
 pub struct ConfirmResult {
     #[serde(default)]
     pub choice: Option<String>,
+}
+
+/// `tab/open` result. `buffer` is the transcript, when one was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct TabOpenResult {
+    pub tab: u64,
+    #[serde(default)]
+    pub buffer: Option<u64>,
+}
+
+/// `ui/input/open` parameters: a text box docked at the bottom of `tab`
+/// (Ruvi ADR 0022).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct InputOpenParams {
+    pub tab: u64,
+    pub prompt: String,
+    pub placeholder: String,
+}
+
+/// `ui/input/open` result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct InputOpenResult {
+    pub input: u64,
+}
+
+/// `ui/input/submit` notification: the user sent `text` from `input`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct InputSubmitParams {
+    pub input: u64,
+    pub text: String,
+}
+
+/// `ui/input/closed` notification: `input` went away with its tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct InputClosedParams {
+    pub input: u64,
+}
+
+/// A 0-based buffer position; `col` counts `char`s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Position {
+    pub line: usize,
+    pub col: usize,
+}
+
+/// `editor/stream/open` parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct StreamOpenParams {
+    pub buffer: u64,
+    pub at: Position,
+}
+
+/// `editor/stream/open` result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct StreamOpenResult {
+    pub stream: u64,
+}
+
+/// `editor/stream/write` parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StreamWriteParams {
+    pub stream: u64,
+    pub text: String,
+}
+
+/// `editor/stream/close` parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct StreamCloseParams {
+    pub stream: u64,
 }

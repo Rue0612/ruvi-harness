@@ -24,6 +24,7 @@ fn parse_subcommands() {
         )),
         "the rest of the line is the prompt"
     );
+    assert_eq!(parse("chat a-1"), Ok(Subcommand::Chat("a-1".into())));
     assert_eq!(parse("cancel a-1"), Ok(Subcommand::Cancel("a-1".into())));
     assert_eq!(parse("stop a-1"), Ok(Subcommand::Stop("a-1".into())));
     assert_eq!(parse("running"), Ok(Subcommand::Running));
@@ -50,6 +51,8 @@ fn parse_subcommands() {
         "start a b",
         "prompt",
         "prompt a-1",
+        "chat",
+        "chat a-1 hi",
         "cancel",
         "stop",
         "running x",
@@ -64,6 +67,7 @@ fn only_git_commands_take_the_busy_flag() {
     assert!(Subcommand::New("c".into()).uses_git());
     for sub in [
         Subcommand::Prompt("a".into(), "hi".into()),
+        Subcommand::Chat("a".into()),
         Subcommand::Cancel("a".into()),
         Subcommand::Stop("a".into()),
         Subcommand::Running,

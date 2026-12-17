@@ -19,7 +19,7 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 
 ### Wave 1.0 — Agent Chat Tab (decision 0005)
 - [x] Stream each turn from `ruvi-harnessd` as bounded `agent/output` notifications during `agent/prompt`, and deliver them to a `DaemonClient` callback.
-- [ ] Add `:Harness chat <id>`: a new tab rooted at the agent's worktree with a transcript buffer and a docked input box, fed by `editor/stream` and `ui/input/submit` (waits for Ruvi ADR 0022).
+- [x] Add `:Harness chat <id>`: a new tab rooted at the agent's worktree with a transcript buffer and a docked input box, fed by `editor/stream` and `ui/input/submit` (waits for Ruvi ADR 0022).
 
 ### Wave 1.1 — Zero-Token Code Cartography & Layered `ui/flow` Walkthroughs
 - [ ] Build local Rust indexing in `collective` (`tree-sitter` reusing Ruvi grammars + `gix` + LSP diagnostics) for call/type graphs, blast radius, and before-vs-after architectural diffs at **0 LLM tokens**.

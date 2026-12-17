@@ -13,7 +13,9 @@ use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
-use crate::commands::{self, COMMAND_NAME, ConfirmAsk, Outcome};
+#[cfg(unix)]
+use crate::chat::{self, Chats};
+use crate::commands::{self, COMMAND_NAME, ConfirmAsk, Outcome, Subcommand};
 use crate::complete;
 use crate::confirm;
 use crate::framing::{read_message, write_message};
@@ -79,6 +81,9 @@ struct Plugin {
     /// One git-changing `:Harness` at a time: two git commands on one
     /// repository can race. Prompts, cancel and stop do not take it.
     busy: Arc<AtomicBool>,
+    /// The open chat tabs.
+    #[cfg(unix)]
+    chats: Chats,
 }
 
 impl Plugin {
@@ -89,6 +94,8 @@ impl Plugin {
             granted: Vec::new(),
             problems: Vec::new(),
             busy: Arc::new(AtomicBool::new(false)),
+            #[cfg(unix)]
+            chats: Chats::default(),
         }
     }
 
@@ -112,7 +119,7 @@ impl Plugin {
                 self.host.respond(&id, result);
                 Flow::Continue
             }
-            None => self.notification(&method),
+            None => self.notification(&method, params),
         }
     }
 
@@ -139,8 +146,12 @@ impl Plugin {
         }
     }
 
-    fn notification(&mut self, method: &str) -> Flow {
+    fn notification(&mut self, method: &str, params: Value) -> Flow {
         match method {
+            #[cfg(unix)]
+            methods::UI_INPUT_SUBMIT => self.chats.submit(&self.host, params),
+            #[cfg(unix)]
+            methods::UI_INPUT_CLOSED => self.chats.closed(params),
             methods::INITIALIZED => {
                 for problem in std::mem::take(&mut self.problems) {
                     self.tell_user(Level::Warn, &problem);
@@ -197,11 +208,14 @@ impl Plugin {
         else {
             return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: no project is open"));
         };
+        let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
+        if let Subcommand::Chat(id) = sub {
+            return self.chat(id, root, socket_path);
+        }
         let uses_git = sub.uses_git();
         if uses_git && self.busy.swap(true, Ordering::AcqRel) {
             return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: still busy"));
         }
-        let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
         let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
         let (asker, runtime) = (self.host.clone(), tokio::runtime::Handle::current());
         tokio::spawn(async move {
@@ -222,6 +236,45 @@ impl Plugin {
             }
             report(&plugin_host, ui, outcome).await;
         });
+    }
+
+    /// Opens a chat tab with running agent `id`, off the message loop. The
+    /// tab needs the `ui` grant, and the agent must run.
+    #[cfg(unix)]
+    fn chat(&self, id: String, project_root: PathBuf, socket: PathBuf) {
+        if !self.has_ui() {
+            return self.tell_user(
+                Level::Warn,
+                &format!(":{COMMAND_NAME} chat needs the {UI_GRANT} grant"),
+            );
+        }
+        let (host, chats) = (self.host.clone(), self.chats.clone());
+        let target = chat::Target {
+            id,
+            project_root,
+            socket,
+        };
+        tokio::spawn(async move {
+            let lookup = target.clone();
+            let (level, message) =
+                match tokio::task::spawn_blocking(move || chat::locate(&lookup)).await {
+                    Ok(Ok(worktree)) => match chat::open(&host, &chats, target, worktree).await {
+                        Ok(message) => (Level::Info, message),
+                        Err(err) => (Level::Error, format!("cannot open a chat: {}", err.message)),
+                    },
+                    Ok(Err(problem)) => (Level::Warn, problem),
+                    Err(err) => (Level::Error, format!("failed: {err}")),
+                };
+            show(&host, true, level, message).await;
+        });
+    }
+
+    #[cfg(not(unix))]
+    fn chat(&self, _id: String, _project_root: PathBuf, _socket: PathBuf) {
+        self.tell_user(
+            Level::Warn,
+            "ruvi-harnessd local Unix socket requires Unix (use WSL on Windows)",
+        );
     }
 
     /// Answers `command/complete` off the message loop: the daemon call can
@@ -298,7 +351,7 @@ fn complete_items(
 
 /// Asks you in Ruvi's choice dialog whether an agent may run a tool. Runs on
 /// a blocking thread; no answer before the daemon stops waiting is a no.
-fn ask_user(runtime: &tokio::runtime::Handle, host: &Host, ask: &Value) -> bool {
+pub(crate) fn ask_user(runtime: &tokio::runtime::Handle, host: &Host, ask: &Value) -> bool {
     let (dialog, wait) = (confirm::dialog(ask), confirm::wait(ask));
     let (tx, rx) = std::sync::mpsc::channel();
     let host = host.clone();
@@ -326,7 +379,11 @@ async fn report(host: &Host, ui: bool, outcome: Outcome) {
         open_tab,
     } = outcome;
     if let Some((root, title)) = open_tab.filter(|_| ui) {
-        let params = TabOpenParams { root, title };
+        let params = TabOpenParams {
+            root,
+            title,
+            transcript: false,
+        };
         if let Err(err) = host.request::<_, Value>(methods::TAB_OPEN, &params).await {
             message = format!("cannot open a tab: {}", err.message);
             level = Level::Error;

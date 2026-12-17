@@ -5,8 +5,9 @@
 //! `:Harness checkpoint {id} [message]`, `:Harness remove {id}` and
 //! `:Harness discard {id}` work with them. `:Harness start {agent}` starts a
 //! configured agent in its own worktree, inside the Zone A
-//! sandbox; `:Harness prompt {id} {text}`, `:Harness cancel {id}`,
-//! `:Harness stop {id}` and `:Harness running` drive it. In plugin mode, commands
+//! sandbox; `:Harness prompt {id} {text}`, `:Harness chat {id}`,
+//! `:Harness cancel {id}`, `:Harness stop {id}` and `:Harness running` drive
+//! it. In plugin mode, commands
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
@@ -23,7 +24,7 @@ pub const COMMAND_NAME: &str = "Harness";
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
 const SUBCOMMANDS: &str =
-    "new, list, open, checkpoint, remove, discard, start, prompt, cancel, stop, running";
+    "new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running";
 
 /// What in-process runs answer for agent commands.
 /// Asks you whether an agent may run a tool: gets the daemon's
@@ -36,6 +37,8 @@ pub type ConfirmAsk<'a> = dyn FnMut(&serde_json::Value) -> bool + 'a;
 const AGENT_CONFIRM: &str = ruvi_harnessd::peer::AGENT_CONFIRM;
 
 const AGENTS_NEED_DAEMON: &str = "agents run only through ruvi-harnessd";
+/// What runs without Ruvi answer for `chat`: only the plugin opens its tab.
+const CHAT_NEEDS_RUVI: &str = "chat opens only inside Ruvi";
 
 /// One `:Harness` subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +60,8 @@ pub enum Subcommand {
     Start(String),
     /// Send the text to a running agent and wait for its turn to end.
     Prompt(String, String),
+    /// Open a chat tab with a running agent (harness decision `0005`).
+    Chat(String),
     /// Stop the turn a running agent is on.
     Cancel(String),
     /// End a running agent. Its worktree stays.
@@ -73,7 +78,7 @@ impl Subcommand {
     pub fn uses_git(&self) -> bool {
         !matches!(
             self,
-            Self::Prompt(..) | Self::Cancel(_) | Self::Stop(_) | Self::Running
+            Self::Prompt(..) | Self::Chat(_) | Self::Cancel(_) | Self::Stop(_) | Self::Running
         )
     }
 }
@@ -144,6 +149,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
             }
             Ok(Subcommand::Prompt(id.to_owned(), text.to_owned()))
         }
+        "chat" => one("an agent id").map(Subcommand::Chat),
         "cancel" => one("an agent id").map(Subcommand::Cancel),
         "stop" => one("an agent id").map(Subcommand::Stop),
         "running" if rest.is_empty() => Ok(Subcommand::Running),
@@ -279,6 +285,7 @@ fn run_via_client(
         Subcommand::Prompt(id, text) => {
             prompt_outcome(id, &send_prompt(client, project_root, id, text, confirm)?)
         }
+        Subcommand::Chat(_) => Outcome::warn(CHAT_NEEDS_RUVI.to_owned()),
         Subcommand::Cancel(id) => {
             call(
                 "agent/cancel",
@@ -428,6 +435,7 @@ fn run_in(
                 )),
             }
         }
+        Subcommand::Chat(_) => Outcome::warn(CHAT_NEEDS_RUVI.to_owned()),
         Subcommand::Start(_)
         | Subcommand::Prompt(..)
         | Subcommand::Cancel(_)

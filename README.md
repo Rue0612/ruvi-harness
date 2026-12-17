@@ -46,11 +46,12 @@ When `ruvi-harness` runs as a Ruvi plugin, `:Harness` forwards commands over `da
 | `:Harness discard {id}` | Force-removes the worktree and branch, discarding uncommitted changes and unmerged commits. |
 | `:Harness start {agent}` | Starts the configured agent `{agent}` in a new worktree, inside Zone A with its own egress proxy (see [Agents](#agents)). |
 | `:Harness prompt {id} {text}` | Sends `{text}` to the running agent `{id}` and shows its reply when the turn ends. When the agent asks to run a tool, Ruvi's choice dialog asks you: Deny or Allow once ([decision 0004](./docs/decisions/0004-tool-permission-asks.md)). |
+| `:Harness chat {id}` | Opens a new tab on the running agent's worktree with a read-only transcript and an input box docked at the bottom ([decision 0005](./docs/decisions/0005-v1-agent-chat-tab.md), Ruvi ADR 0022). `<CR>` sends the text as a prompt; the reply streams into the transcript as the agent writes it (plain text, control characters stripped, bounded per chunk and per turn). One turn at a time per tab; closing the tab mid-turn cancels the turn. Tool asks use the same dialog as `prompt`. |
 | `:Harness cancel {id}` | Stops the turn the agent is on; works while a prompt runs. |
 | `:Harness stop {id}` | Ends the agent, its proxy and its private home. The worktree stays. |
 | `:Harness running` | Lists the running agents. |
 
-**Completion (Ruvi `:help plugin-completion`):** Typing `:Harness ` offers the subcommands at once, from the manifest. Once the plugin runs, the next word completes too: worktree ids for `open`, `checkpoint`, `remove` and `discard` (with their branch), running agent ids for `prompt`, `cancel` and `stop`, and agent names for `start` (the daemon's `backend/list` answers with names and kinds only, never commands or environment). `new` takes a free name, so it offers nothing. Ruvi gives up after one second, so a daemon that is not running just means no suggestions.
+**Completion (Ruvi `:help plugin-completion`):** Typing `:Harness ` offers the subcommands at once, from the manifest. Once the plugin runs, the next word completes too: worktree ids for `open`, `checkpoint`, `remove` and `discard` (with their branch), running agent ids for `prompt`, `chat`, `cancel` and `stop`, and agent names for `start` (the daemon's `backend/list` answers with names and kinds only, never commands or environment). `new` takes a free name, so it offers nothing. Ruvi gives up after one second, so a daemon that is not running just means no suggestions.
 
 ### CLI & Daemon Binaries
 
