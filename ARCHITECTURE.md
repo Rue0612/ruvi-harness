@@ -20,11 +20,7 @@ Local harness-specific decisions are recorded in [`docs/decisions/`](./docs/deci
 
 ## 1. Design Goals & Engineering Invariants
 
-- **Rust 2024 edition**, `#![forbid(unsafe_code)]` workspace-wide, dual-licensed **MIT OR Apache-2.0**, `clippy::pedantic` with `-D warnings`, zero known CVEs (`cargo deny`), zero npm, prebuilt release binaries with `SHA256SUMS` (ADR 0014).
-- **Small auditable units:** `.rs` files ≤ 500 lines and functions ≤ 100 lines.
-- **Zero telemetry:** 100% local by default; no phone-home, no background analytics.
-- **Zero impact on Ruvi cold start:** Ruvi core remains AI-free and preserves its `< 15 ms` startup gate.
-- **Fail-closed security:** if OS sandboxing is unavailable or peer authentication fails, execution is refused rather than running unconfined by surprise.
+Engineering invariants (Rust 2024, `forbid(unsafe_code)`, `clippy::pedantic`, zero CVEs, zero npm, zero telemetry, small files, fail-closed sandboxing, zero impact on Ruvi's `< 15 ms` cold start) are the rules in `AGENTS.md`; distribution is §8.
 
 ### Core Capabilities
 
@@ -143,33 +139,39 @@ Following ADR 0016, non-transferable server-side LLM prompt KV-caches are cleanl
 Unbounded memory accumulation degrades reasoning accuracy (*Context Rot*, contradictions, token bloat), while naive truncation loses critical artifacts. `collective`'s three-layer **Bio-Temporal AST Memory Engine** (L0 volatile window + MicroCompact, L1 deterministic `TaskCapsule` + `Blackboard`, L2 AST-anchored Zettelkasten graph) incorporates peer-reviewed findings (2024–2026):
 
 1. **Titans: Learning to Memorize at Test Time** — Behrouz, Zhong, Mirrokni (Google Research, NeurIPS, [arXiv:2501.00663](https://arxiv.org/abs/2501.00663)).
+   - *Key finding:* long-horizon memory combines a **surprise metric** (memorize unexpected, high-signal events, not routine inputs) with an adaptive forgetting gate / weight decay against saturation.
    - *Application:* L2 promotes only **high-surprise** events (unexpected test failures, subtle invariants, human corrections), never routine file reads.
 2. **FadeMem: Biologically-Inspired Forgetting for Efficient Agent Memory** — Alibaba & Peking Univ. (ICASSP 2026, [arXiv:2601.18642](https://arxiv.org/abs/2601.18642)).
-   - *Application:* Ebbinghaus-curve differential exponential decay modulated by semantic relevance, access frequency, and time reduces storage by ~45% while improving multi-hop accuracy; unused low-relevance L2 notes decay smoothly while reinforced invariants gain stability.
+   - *Key finding:* Ebbinghaus-curve differential exponential decay modulated by semantic relevance, access frequency, and time cuts storage by ~45% while *improving* multi-hop accuracy over non-forgetting baselines.
+   - *Application:* unused low-relevance L2 notes decay smoothly while reinforced invariants gain stability.
 3. **FSFM: A Biologically-Inspired Framework for Selective Forgetting of Agent Memory** ([arXiv:2604.20300](https://arxiv.org/abs/2604.20300)).
+   - *Key finding:* a 4-way forgetting taxonomy (passive decay, active deletion, safety-triggered forgetting, adaptive reinforcement); selective pruning strengthens security and privacy.
    - *Application:* 4-way forgetting taxonomy including **safety-triggered forgetting** — any memory tainted by a canary/secret alert or untrusted-repository prompt injection is instantaneously quarantined/purged; trusted user rules remain strictly separated from untrusted agent notes.
 4. **Zep: A Temporal Knowledge Graph Architecture for Agent Memory (Graphiti)** ([arXiv:2501.13956](https://arxiv.org/abs/2501.13956)).
+   - *Key finding:* bi-temporal validity intervals (`valid_from`, `valid_until`, `ingested_at`) resolve contradictions by invalidating superseded facts instead of mixing stale and current claims.
    - *Application:* **bi-temporal validity intervals** anchored to `(git_tree_hash, ast_symbol_hash)`. Modifying an AST symbol immediately marks anchored facts invalid (`valid_until = old_hash`), eliminating stale hallucinations.
 5. **A-MEM: Agentic Memory for LLM Agents** (NeurIPS, [arXiv:2502.12110](https://arxiv.org/abs/2502.12110)).
+   - *Key finding:* Zettelkasten-style atomic notes with tags and relational links outperform flat vector dumps.
    - *Application:* **Zettelkasten-inspired** structured atomic notes linked directly to Code Graph nodes/symbols; context injection retrieves only notes in the immediate graph neighborhood of touched files (~40–100 tokens, including surgical rules extracted from `AGENTS.md` and `docs/decisions/`).
 6. **Context Rot, MicroCompact & Compaction Studies** (Anthropic Context Engineering, Chroma Context Rot, Factory Compaction Evaluation, *ObsDrop* / *ReCAP* 2025–2026).
+   - *Key finding:* free-form LLM compaction loses exact artifact tracking (modified paths, exact error codes), and mutating prompt prefixes destroys prompt-cache savings (~90% input discount).
    - *Application:* L0 maintains an immutable static prefix + surgical *MicroCompact* (replacing stale bulky tool outputs with 1-line cached pointers); L1 (`TaskCapsule`) tracks files, AST symbols, Git trees, and verification outcomes **deterministically at 0 LLM tokens**.
 
 ---
 
 ## 7. Threat Model & Real-World CVE Defenses
 
-`ruvi-harness` adopts the strongest patterns from real-world harnesses while explicitly closing documented vulnerabilities:
+`ruvi-harnessd` combines the multi-provider/worktree/remote control plane of **T3 Code**, the client-server/LSP/Plan-vs-Build discipline of **OpenCode**, the KV-cache/MicroCompact rigor of **Claude Code**, and the Rust/Landlock determinism of **OpenAI Codex CLI**, while closing their documented vulnerabilities:
 
 | Reference Harness | Adopted Strengths | Documented Flaws / CVEs Explicitly Prevented |
 | :--- | :--- | :--- |
 | **Claude Code** | Strict prompt-cache prefix engineering; 3-tier compaction (*MicroCompact* before Full Compact); worktree checkpoints. | • **SOCKS5 null-byte hostname allowlist bypass (v2.0.24–2.1.89, Apr 2026):** prevented by a single-parse strict ASCII domain validator (`EgressHost`) rejecting `\0`, control chars, IP literals, userinfo, and loopback/local hosts.<br>• **CVE-2026-25725 (missing `.claude/settings.json` creation inside `bwrap`):** prevented by pre-mounting empty read-only overlays over absent hook/config paths and forbidding repo-local permission escalation.<br>• **CVE-2025-59536 / CVE-2026-21852 (repo hooks/MCP RCE & auto-memory poisoning):** prevented by provenance quarantine and FSFM safety-triggered forgetting. |
-| **OpenAI Codex CLI** | Pure Rust core; OS-enforced offline sandbox (Landlock); deterministic structured patching; `AGENTS.md`. | • **"Overpatch" (fixed in v0.149.0):** path/symlink validation widened write scope to `/`. Prevented by strict component-wise canonicalization, symlink-escape rejection, and relying on kernel `bwrap + Landlock` as the hard boundary.<br>• **"Heapjack" (V8 shared heap token leak):** prevented by pure Rust `#![forbid(unsafe_code)]` with process separation across Zones A/B/C (zero JS runtime). |
-| **OpenCode** | Decoupled client-server daemon; native LSP integration; Plan vs. Build enforced by omitting write tools from schema; ACP + local Ollama support. | • Weak default out-of-the-box OS containment → mandatory top-level `bwrap + Landlock`.<br>• Provider-cache fragmentation and release bloat → thin out-of-tree drivers (ADR 0012) and 500-line file limits. |
+| **OpenAI Codex CLI** | Pure Rust core (`arg0` multi-tool); OS-enforced offline sandbox (Landlock/Seatbelt); deterministic structured patching (`apply_patch`); `AGENTS.md`. | • **"Overpatch" (fixed in v0.149.0):** path/symlink validation widened write scope to `/`. Prevented by strict component-wise canonicalization, symlink-escape rejection, and relying on kernel `bwrap + Landlock` as the hard boundary.<br>• **"Heapjack" (V8 shared heap token leak):** prevented by pure Rust `#![forbid(unsafe_code)]` with process separation across Zones A/B/C (zero JS runtime). |
+| **OpenCode** | Decoupled client-server daemon (TUI/Web/Desktop/IDE/SDK); native LSP integration; Plan vs. Build enforced by omitting write tools from schema; ACP + local Ollama support. | • Weak default OS containment (`--auto` exposes the host unless externally containerized) → mandatory top-level `bwrap + Landlock`.<br>• Provider-cache fragmentation and release bloat → thin out-of-tree drivers (ADR 0012) and 500-line file limits. |
 | **T3 Code** | Multi-provider control plane over user's existing CLIs/subscriptions; parallel Git worktrees; resilient persistent outbox queue; multi-surface & Tailscale remote access. | • Host-privilege orchestrator (`SECURITY.md`: upstream CLI sandbox escape exposes host) → `ruvi-harnessd` wraps **every** agent/driver in its own top-level `bwrap + Landlock`.<br>• Telemetry backlash → **zero telemetry**.<br>• No shared semantic cache or portable capsule across providers → `TaskCapsule` + shared local caches via MCP. |
 
 ---
 
 ## 8. Distribution & Release Model
 
-Per ADR 0014, Ruvi never builds plugins on install (`run.build` is removed from `ruvi-plugin.toml`). Tagged GitHub Releases publish prebuilt platform executables (`ruvi-harness-<target>`, `ruvi-harnessd-<target>`, `collective-<target>`) accompanied by `SHA256SUMS` pinned in Ruvi's `packages.lock`. Developers pinning a `rev` commit build locally with `cargo build --workspace --release --locked`.
+Prebuilt release executables with `SHA256SUMS`, never built on install (ADR 0014): see README, "Quick Start & Prebuilt Releases".

@@ -4,10 +4,10 @@ One short file per harness-local architectural decision, named
 `NNNN-short-title.md` (next free number, zero-padded to four digits, starting
 at `0001`).
 
-Cross-repository decisions shared with the Ruvi editor (including ADRs `0005`,
-`0006`, `0008`, `0009`, `0010`, and `0012`–`0018`) live in
-[`Rue0612/ruvi/docs/decisions/`](https://github.com/Rue0612/ruvi/tree/main/docs/decisions)
-and are summarized in [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md).
+Cross-repository decisions shared with the Ruvi editor live in
+[`Rue0612/ruvi/docs/decisions/`](https://github.com/Rue0612/ruvi/tree/main/docs/decisions);
+the header of [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md) lists the ones
+that apply here.
 
 Read both this directory and the referenced Ruvi ADRs before proposing changes
 to an area they cover. Reopen a decision only with new facts, and name them in

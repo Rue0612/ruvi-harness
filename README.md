@@ -7,9 +7,7 @@
 
 The first-party zero-trust AI coding harness for [Ruvi](https://github.com/Rue0612/ruvi): **one isolated Git worktree and branch per AI agent**, **harness-owned checkpoints**, **Three-Zone `bwrap + Landlock` OS sandboxing**, **portable `TaskCapsule` handoffs**, and **global cross-project quotas** owned by a user-level daemon.
 
-> **Milestone `v0` shipped (`v1`–`v3` in progress):**
->
-> `v0` delivers the full 4-crate acyclic workspace foundation: Three-Zone zero-trust sandboxing (`bwrap --unshare-all` + Landlock, strict ASCII egress allowlist proxy, secret/canary kill-switch, symlink-safe path confinement, Tier 0/1/2 console policy & Plan/Build tool filtering), the `ruvi-harnessd` supervisor (`0700` Unix socket + `SO_PEERCRED`, trusted TOML policy, global cross-project quotas, N:N `Task ↔ Repository`, crash-safe worktree locks & retention, unified `AgentBackend` for ACP v1 and `ruvi-harness-driver` v1, and deterministic `TaskCapsule` + `QuotaExhausted` pause/wait/fallback handoffs), the thin `ruvi-harness` plugin forwarding `:Harness` over `daemon.sock`, and the standalone `collective` CLI + MCP tool. See [`ARCHITECTURE.md`](./ARCHITECTURE.md) and [`TASKS.md`](./TASKS.md) for the full `v0` → `v3` roadmap (aligned with Ruvi ADRs `0005`, `0006`, `0008`, `0009`, `0010`, `0012`–`0018`, and [`docs/decisions/`](./docs/decisions/README.md)).
+> **Milestone `v0` shipped (`v1`–`v3` in progress):** the 4-crate workspace, Three-Zone sandboxing, the `ruvi-harnessd` supervisor, the thin `:Harness` plugin and the standalone `collective` CLI + MCP. Roadmap: [`TASKS.md`](./TASKS.md); design: [`ARCHITECTURE.md`](./ARCHITECTURE.md) and [`docs/decisions/`](./docs/decisions/README.md).
 
 ![Demo GIF: ruvi-harnessd starts Zone B on a 0700/600 daemon.sock with trusted policy, creates an isolated claude-1 worktree, blocks an escape write to the main repo via Landlock while committing the worktree edit onto ruvi/agent/claude-1, and persists TaskCapsule turns + QuotaExhausted fallback readable through standalone collective MCP](./docs/demo.gif)
 
@@ -113,23 +111,7 @@ cargo build --workspace --release --locked
 
 ## Configuration
 
-Every setting lives in `[plugin.ruvi-harness.config]` inside `~/.config/ruvi/config.toml` (all keys optional). As Zone B TCB, `ruvi-harnessd` reads `~/.config/ruvi/config.toml` directly and **never trusts repository-local config files** for permissions, hooks, write policies, or quotas:
-
-```toml
-[plugin.ruvi-harness.config]
-checkpoint_name        = "Ruvi harness"
-checkpoint_email       = "ruvi-harness@localhost"
-checkpoint_message     = "Checkpoint"
-write_policy           = "review"       # "review" | "auto_apply" | "direct"
-on_quota_exhausted     = "ask"          # "ask" | "wait" | "fallback"
-fallback_agents        = []
-max_global_agents      = 4
-max_global_commands    = 4
-max_disk_bytes         = 10737418240    # 10 GiB
-max_session_tokens     = 2000000
-max_session_cost_micros = 25000000      # $25.00 USD
-max_finished_worktrees = 8
-```
+Every setting lives in `[plugin.ruvi-harness.config]` inside `~/.config/ruvi/config.toml` (all keys optional). As Zone B TCB, `ruvi-harnessd` reads `~/.config/ruvi/config.toml` directly and **never trusts repository-local config files** for permissions, hooks, write policies, or quotas.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
