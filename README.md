@@ -142,7 +142,7 @@ max_finished_worktrees = 8
 | `max_global_agents` | `4` | Global concurrent agent limit across all projects |
 | `max_global_commands` | `4` | Global concurrent Zone C console command limit across all projects |
 | `max_disk_bytes` | `10737418240` | Aggregate disk cap (bytes) before refusing new agent work |
-| `max_session_tokens` | `2000000` | Global session token circuit-breaker cap |
+| `max_session_tokens` | `2000000` | Global session token circuit-breaker cap. Once reached, no new agent starts and running agents refuse new prompts until the daemon restarts; the turn that reaches it still finishes |
 | `max_session_cost_micros` | `25000000` | Global session cost cap in USD microdollars ($25.00) |
 | `max_finished_worktrees` | `8` | Clean, merged, unlocked finished worktrees kept per repository |
 

@@ -269,7 +269,9 @@ impl QuotaEnforcer {
         id
     }
 
-    fn check_session_budgets(&self) -> Result<(), QuotaError> {
+    /// Fails once the session token or cost circuit breaker has tripped. New
+    /// agents and new turns must pass this before they spend anything.
+    pub fn check_session_budgets(&self) -> Result<(), QuotaError> {
         if self.tokens_used >= self.limits.max_session_tokens {
             return Err(QuotaError::TokenBudgetExceeded {
                 used: self.tokens_used,
