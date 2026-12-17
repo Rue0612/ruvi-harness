@@ -23,7 +23,7 @@ pub const LABEL_LOCAL_TOOL: &str = "untrusted local tool note";
 #[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Provenance {
     /// An action the user took in the UI.
-    User,
+    User {},
     /// Something the daemon ran or computed itself.
     Derived {
         /// What was observed (for example a test result or a tree hash).
@@ -44,7 +44,7 @@ pub enum Provenance {
         blob: String,
     },
     /// Written by the standalone `collective` CLI or MCP, without the daemon.
-    LocalTool,
+    LocalTool {},
 }
 
 /// Whether a record may be treated as authoritative.
@@ -61,8 +61,8 @@ impl Provenance {
     #[must_use]
     pub fn trust(&self) -> Trust {
         match self {
-            Self::User | Self::Derived { .. } => Trust::Trusted,
-            Self::Agent { .. } | Self::Repo { .. } | Self::LocalTool => Trust::Untrusted,
+            Self::User {} | Self::Derived { .. } => Trust::Trusted,
+            Self::Agent { .. } | Self::Repo { .. } | Self::LocalTool {} => Trust::Untrusted,
         }
     }
 }
@@ -91,9 +91,9 @@ pub fn may_serve(
     }
     let same_task = note_task == requesting_task;
     match prov {
-        Provenance::User | Provenance::Derived { .. } | Provenance::Repo { .. } => true,
+        Provenance::User {} | Provenance::Derived { .. } | Provenance::Repo { .. } => true,
         Provenance::Agent { .. } => same_task || (status.promoted && status.user_confirmed),
-        Provenance::LocalTool => same_task,
+        Provenance::LocalTool {} => same_task,
     }
 }
 
@@ -113,8 +113,8 @@ pub fn may_promote(
         return false;
     }
     match prov {
-        Provenance::User | Provenance::Derived { .. } => true,
-        Provenance::Agent { .. } | Provenance::Repo { .. } | Provenance::LocalTool => {
+        Provenance::User {} | Provenance::Derived { .. } => true,
+        Provenance::Agent { .. } | Provenance::Repo { .. } | Provenance::LocalTool {} => {
             user_confirmed
         }
     }
@@ -124,11 +124,11 @@ pub fn may_promote(
 #[must_use]
 pub fn label(prov: &Provenance) -> &'static str {
     match prov {
-        Provenance::User => LABEL_USER,
+        Provenance::User {} => LABEL_USER,
         Provenance::Derived { .. } => LABEL_DERIVED,
         Provenance::Agent { .. } => LABEL_AGENT,
         Provenance::Repo { .. } => LABEL_REPO,
-        Provenance::LocalTool => LABEL_LOCAL_TOOL,
+        Provenance::LocalTool {} => LABEL_LOCAL_TOOL,
     }
 }
 

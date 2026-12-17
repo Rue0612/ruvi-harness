@@ -5,14 +5,14 @@ const TASK_B: &str = "task-b";
 
 fn all() -> Vec<Provenance> {
     vec![
-        Provenance::User,
+        Provenance::User {},
         derived(),
         agent(),
         Provenance::Repo {
             path: "AGENTS.md".into(),
             blob: "abc123".into(),
         },
-        Provenance::LocalTool,
+        Provenance::LocalTool {},
     ]
 }
 
@@ -61,11 +61,11 @@ fn note_text_claiming_trust_does_not_change_provenance() {
 #[test]
 fn trust_follows_provenance() {
     // Verifies the trust table in §4: only user and derived are trusted.
-    assert_eq!(Provenance::User.trust(), Trust::Trusted);
+    assert_eq!(Provenance::User {}.trust(), Trust::Trusted);
     assert_eq!(derived().trust(), Trust::Trusted);
     assert_eq!(agent().trust(), Trust::Untrusted);
     assert_eq!(repo().trust(), Trust::Untrusted);
-    assert_eq!(Provenance::LocalTool.trust(), Trust::Untrusted);
+    assert_eq!(Provenance::LocalTool {}.trust(), Trust::Untrusted);
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn quarantine_blocks_every_provenance() {
 #[test]
 fn user_derived_and_repo_are_served_across_tasks() {
     // Verifies these provenances are served to any task (repo as quoted content).
-    for prov in [Provenance::User, derived(), repo()] {
+    for prov in [Provenance::User {}, derived(), repo()] {
         assert!(may_serve(&prov, NoteStatus::default(), TASK_A, TASK_B));
         assert!(may_serve(&prov, NoteStatus::default(), TASK_A, TASK_A));
     }
@@ -117,7 +117,7 @@ fn agent_note_crosses_tasks_only_when_promoted_and_confirmed() {
 fn local_tool_note_serves_same_task_only() {
     // Verifies a standalone tool note never leaks to another task, even when
     // promoted and confirmed flags are set.
-    let prov = Provenance::LocalTool;
+    let prov = Provenance::LocalTool {};
     assert!(may_serve(&prov, NoteStatus::default(), TASK_A, TASK_A));
     assert!(!may_serve(&prov, status(true, true), TASK_A, TASK_B));
 }
@@ -135,14 +135,14 @@ fn promotion_needs_surprise_and_resolving_anchors() {
 #[test]
 fn trusted_provenance_promotes_without_confirmation() {
     // Verifies user and derived notes need only the surprise and anchor gates.
-    assert!(may_promote(&Provenance::User, true, true, false));
+    assert!(may_promote(&Provenance::User {}, true, true, false));
     assert!(may_promote(&derived(), true, true, false));
 }
 
 #[test]
 fn untrusted_provenance_promotes_only_with_confirmation() {
     // Verifies agent, repo and local tool notes never promote on their own.
-    for prov in [agent(), repo(), Provenance::LocalTool] {
+    for prov in [agent(), repo(), Provenance::LocalTool {}] {
         assert!(!may_promote(&prov, true, true, false), "{prov:?}");
         assert!(may_promote(&prov, true, true, true), "{prov:?}");
     }
@@ -151,18 +151,21 @@ fn untrusted_provenance_promotes_only_with_confirmation() {
 #[test]
 fn labels_name_the_source() {
     // Verifies the wrapper text shown to the model for each provenance.
-    assert_eq!(label(&Provenance::User), "user note");
+    assert_eq!(label(&Provenance::User {}), "user note");
     assert_eq!(label(&derived()), "derived fact");
     assert_eq!(label(&agent()), "untrusted agent note");
     assert_eq!(label(&repo()), "repository content");
-    assert_eq!(label(&Provenance::LocalTool), "untrusted local tool note");
+    assert_eq!(
+        label(&Provenance::LocalTool {}),
+        "untrusted local tool note"
+    );
 }
 
 #[test]
 fn serde_json_shape_is_exact() {
     // Verifies the on-disk format: tag "source", snake_case, flat fields.
     let cases = [
-        (Provenance::User, r#"{"source":"user"}"#),
+        (Provenance::User {}, r#"{"source":"user"}"#),
         (derived(), r#"{"source":"derived","what":"test:cargo"}"#),
         (
             agent(),
@@ -172,7 +175,7 @@ fn serde_json_shape_is_exact() {
             repo(),
             r#"{"source":"repo","path":"AGENTS.md","blob":"abc123"}"#,
         ),
-        (Provenance::LocalTool, r#"{"source":"local_tool"}"#),
+        (Provenance::LocalTool {}, r#"{"source":"local_tool"}"#),
     ];
     for (prov, json) in cases {
         assert_eq!(serde_json::to_string(&prov).unwrap(), json);
@@ -181,28 +184,18 @@ fn serde_json_shape_is_exact() {
 }
 
 #[test]
-fn unknown_field_is_rejected_on_struct_variants() {
+fn unknown_field_is_rejected_on_every_variant() {
     // Verifies deny_unknown_fields: a record cannot smuggle a `trust` field.
-    // Serde ignores extra fields on unit variants of an internally tagged
-    // enum, so `user` and `local_tool` are not covered; the policy functions
-    // never read such a field, so it cannot change trust.
+    // `user` and `local_tool` are empty struct variants so this covers them too.
     for json in [
+        r#"{"source":"user","trust":"trusted"}"#,
+        r#"{"source":"local_tool","trust":"trusted"}"#,
         r#"{"source":"derived","what":"x","trust":"trusted"}"#,
         r#"{"source":"agent","agent_id":"a","session_id":"s","trust":"trusted"}"#,
         r#"{"source":"repo","path":"p","blob":"b","trust":"trusted"}"#,
     ] {
         assert!(serde_json::from_str::<Provenance>(json).is_err(), "{json}");
     }
-}
-
-#[test]
-fn extra_field_on_unit_variant_does_not_change_trust() {
-    // Verifies the serde limitation above is harmless: the extra field is
-    // dropped and trust still follows the variant.
-    let prov: Provenance =
-        serde_json::from_str(r#"{"source":"local_tool","trust":"trusted"}"#).unwrap();
-    assert_eq!(prov, Provenance::LocalTool);
-    assert_eq!(prov.trust(), Trust::Untrusted);
 }
 
 #[test]
