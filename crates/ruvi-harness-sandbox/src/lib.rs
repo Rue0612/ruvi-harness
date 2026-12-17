@@ -13,6 +13,8 @@
 //!   outbound secret scanning.
 //! - [`console`]: Tier 0/1/2 console policy broker and Plan vs. Build tool
 //!   schema enforcement.
+//! - [`git_shim`]: pure classification policy of the Zone A `git` command shim
+//!   (read-only allow-list, mandatory safety arguments, fail-closed denies).
 //! - [`egress_proxy`]: single-parse strict ASCII egress allowlist proxy,
 //!   public-IP anti-DNS-rebinding filter, proxy-side API key injection, and
 //!   Zone A loopback forwarder.
@@ -37,6 +39,7 @@ mod egress_tls;
 pub mod exec;
 #[cfg(target_os = "linux")]
 mod exec_relay;
+pub mod git_shim;
 #[cfg(target_os = "linux")]
 mod landlock;
 pub mod path_guard;
@@ -63,6 +66,7 @@ pub use self::egress_proxy::{
 };
 #[cfg(unix)]
 pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};
+pub use self::git_shim::{GitShimDecision, classify_git};
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
 pub use self::policy::{
     AgentSandbox, ArgsError, DEFAULT_CONSOLE_CPU_SECS, DEFAULT_CONSOLE_FSIZE_BYTES,
