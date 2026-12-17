@@ -22,13 +22,13 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 - [x] Add `:Harness chat <id>`: a new tab rooted at the agent's worktree with a transcript buffer and a docked input box, fed by `editor/stream` and `ui/input/submit` (waits for Ruvi ADR 0022).
 
 ### Wave 1.1 — Zero-Token Code Cartography & Layered `ui/flow` Walkthroughs
-- [ ] Build local Rust indexing in `collective` (`tree-sitter` reusing Ruvi grammars + `gix` + LSP diagnostics) for call/type graphs, blast radius, and before-vs-after architectural diffs at **0 LLM tokens**.
+- [ ] Build local Rust indexing in `collective` (`syn` in a confined helper process, Rust only for v1, + git + diagnostics reused from Ruvi's LSP via `editor/diagnostics`; see `docs/cartography-design.md`) for call/type graphs, blast radius, and before-vs-after architectural diffs at **0 LLM tokens**.
 - [ ] Emit 5-cohort pointer-only interactive walkthroughs over Ruvi's `review/*` and layered `ui/flow/*` (`group`, `tags`, `filters`, focus-neighborhood dimming per ADR 0018 & `docs/harness-review-guide.md`).
 - [ ] Cache pointer-only on-demand LLM explanations by `(git_tree_hash, ast_symbol_hash)`.
 
 ### Wave 1.2 — Surgical Coding Tools & Deterministic Pre-LLM Verification
 - [ ] Implement Tier 0 surgical tools in `collective`: `repo_map`, `read_symbol`, `read_slice` with hash-based `UNCHANGED` skips, anchored surgical edits, and structured `cargo`/test output compactors.
-- [ ] Implement deterministic Pre-LLM Verification Loop (`tree-sitter` syntax check, formatter, LSP quickfix, background offline `cargo check`).
+- [ ] Implement deterministic Pre-LLM Verification Loop (`syn` syntax check in the confined helper, formatter, LSP quickfix, background offline `cargo check`).
 - [ ] Attach deterministic **Red→Green test proofs** and repository rule-gate badges to `review/propose`.
 - [ ] Mount read-only command shims (`git`, `cargo`, …) in Zone A: safe subcommands run for real (no hooks, no `core.fsmonitor`) and return compacted output with a handle to the full text; forbidden ones return one fixed line naming the alternative, never a silent rewrite ([`docs/memory-design.md`](./docs/memory-design.md) §8).
 - [ ] Record wasted tool calls (denied, failed, repeated) and their token cost in the flight recorder.

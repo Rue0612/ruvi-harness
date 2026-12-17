@@ -300,7 +300,8 @@ trusted config, not a client flag.
 
 An anchor ties a note to code. Kinds, fixed in the format now:
 
-- `file { path, blob }`: git blob hash of the file. Works **today** with `gix`.
+- `file { path, blob }`: git blob hash of the file. Works **today** with
+  `git ls-tree` (see `docs/cartography-design.md` §2).
 - `symbol { path, qualname, kind, hash }`: the symbol's stable identity
   (`qualname` + `kind`, for example `crate::store::CollectiveStore::save_capsule`,
   `fn`) separate from its content hash. Needs **Wave 1.1**.
