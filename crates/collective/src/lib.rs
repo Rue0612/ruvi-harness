@@ -10,4 +10,5 @@
 pub mod capsule;
 pub mod mcp;
 pub mod memory;
+pub mod stats;
 pub mod store;

@@ -4,6 +4,7 @@
 pub mod anchor;
 pub mod events;
 pub mod format;
+pub mod note;
 pub mod scoring;
 
 #[cfg(test)]
