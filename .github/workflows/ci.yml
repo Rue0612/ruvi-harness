@@ -73,6 +73,16 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps --locked --document-private-items
+      # Decision 0009: `syn` reads hostile source only in the confined
+      # `ruvi-harness-indexer` helper. Compile-time proc macros (serde,
+      # thiserror) are excluded; nothing the daemon links may be a parser.
+      - name: Daemon never links the parser
+        run: |
+          linked="$(cargo tree -p ruvi-harnessd -e normal,no-proc-macro --target all --locked --prefix none)"
+          if grep -E '^(syn|ruvi-harness-indexer) ' <<< "$linked"; then
+            echo "::error::ruvi-harnessd links syn or ruvi-harness-indexer (decision 0009)"
+            exit 1
+          fi
 
   test:
     name: Tests (ubuntu-24.04)
@@ -180,6 +190,8 @@ jobs:
           ./target/release/ruvi-harnessd --help
           ./target/release/collective --version
           ./target/release/collective --help
+          ./target/release/ruvi-harness-indexer --version
+          ./target/release/ruvi-harness-indexer --help
 
   file-size:
     name: File and function size

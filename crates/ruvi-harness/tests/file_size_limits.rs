@@ -1,6 +1,6 @@
 //! Rule (Rue, 2026-12-13): no giant source files.
 //!
-//! Every `.rs` file in the 4-crate workspace stays at or under
+//! Every `.rs` file in the workspace stays at or under
 //! [`MAX_FILE_LINES`] lines so it can be read and reviewed by hand. Tests kept
 //! in their own file count on their own. Functions have their own 100-line
 //! limit enforced by `clippy::too_many_lines` (see `clippy.toml`). See
@@ -18,6 +18,7 @@ const WORKSPACE_CRATES: &[&str] = &[
     "ruvi-harness-sandbox",
     "ruvi-harnessd",
     "ruvi-harness",
+    "ruvi-harness-indexer",
 ];
 
 fn crates_dir() -> PathBuf {

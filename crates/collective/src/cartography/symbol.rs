@@ -188,12 +188,9 @@ impl FileSymbols {
     /// record. The whole file is refused: a partial list is never kept.
     pub fn new(path: String, symbols: Vec<SymbolRecord>) -> Result<Self, SymbolError> {
         validate_path(&path)?;
-        if symbols.len() > MAX_SYMBOLS_PER_FILE {
-            return Err(SymbolError::TooManySymbols(symbols.len()));
-        }
+        validate_records(&symbols)?;
         let mut by_identity = HashMap::with_capacity(symbols.len());
         for (index, symbol) in symbols.iter().enumerate() {
-            validate_record(index, symbol)?;
             by_identity
                 .entry((symbol.qualname.clone(), symbol.kind))
                 .and_modify(|slot| {
@@ -271,6 +268,24 @@ impl FileSymbols {
         let kind = SymbolKind::from_name(symbol_kind)?;
         self.lookup(qualname, kind).ok().map(|symbol| &symbol.hash)
     }
+}
+
+/// Checks a symbol list against the per-file caps and the record rules,
+/// without a path. [`FileSymbols::new`] runs it; the parser helper runs it
+/// too, so it refuses a file itself instead of sending a list the daemon
+/// would refuse.
+///
+/// # Errors
+///
+/// [`SymbolError::TooManySymbols`] or the first invalid record's error.
+pub fn validate_records(symbols: &[SymbolRecord]) -> Result<(), SymbolError> {
+    if symbols.len() > MAX_SYMBOLS_PER_FILE {
+        return Err(SymbolError::TooManySymbols(symbols.len()));
+    }
+    for (index, symbol) in symbols.iter().enumerate() {
+        validate_record(index, symbol)?;
+    }
+    Ok(())
 }
 
 fn validate_record(index: usize, symbol: &SymbolRecord) -> Result<(), SymbolError> {

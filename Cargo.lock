@@ -765,6 +765,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruvi-harness-indexer"
+version = "0.1.2"
+dependencies = [
+ "collective",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "ruvi-harness-sandbox"
 version = "0.1.2"
 dependencies = [

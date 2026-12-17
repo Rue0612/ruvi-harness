@@ -5,6 +5,7 @@ members = [
     "crates/ruvi-harness-sandbox",
     "crates/ruvi-harnessd",
     "crates/ruvi-harness",
+    "crates/ruvi-harness-indexer",
 ]
 
 [workspace.package]
@@ -37,6 +38,11 @@ serde_json = "1.0"
 toml = { version = "1.1", default-features = false, features = ["std", "parse", "serde", "display"] }
 agent-client-protocol-schema = { version = "1", default-features = false }
 sha2 = "0.11"
+# Parser helper only (`ruvi-harness-indexer`, decision 0009): pinned exactly,
+# because the parser release is part of the `ast1` hash scheme.
+syn = { version = "=3.0.10", default-features = false, features = ["full", "parsing", "printing", "visit-mut"] }
+proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
+quote = { version = "1.0.47", default-features = false }
 thiserror = "2.0"
 tokio = { version = "1.53", features = ["rt", "macros", "io-util", "io-std", "sync"] }
 landlock = "0.4"
