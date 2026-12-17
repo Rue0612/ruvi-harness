@@ -30,12 +30,20 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 - [ ] Implement Tier 0 surgical tools in `collective`: `repo_map`, `read_symbol`, `read_slice` with hash-based `UNCHANGED` skips, anchored surgical edits, and structured `cargo`/test output compactors.
 - [ ] Implement deterministic Pre-LLM Verification Loop (`tree-sitter` syntax check, formatter, LSP quickfix, background offline `cargo check`).
 - [ ] Attach deterministic **Red→Green test proofs** and repository rule-gate badges to `review/propose`.
+- [ ] Mount read-only command shims (`git`, `cargo`, …) in Zone A: safe subcommands run for real (no hooks, no `core.fsmonitor`) and return compacted output with a handle to the full text; forbidden ones return one fixed line naming the alternative, never a silent rewrite ([`docs/memory-design.md`](./docs/memory-design.md) §8).
+- [ ] Record wasted tool calls (denied, failed, repeated) and their token cost in the flight recorder.
 
-### Wave 1.3 — Bio-Temporal AST Memory (L0/L1/L2) & `:HarnessStats`
-- [ ] Implement L0 immutable KV-cache prefix discipline + surgical *MicroCompact* (replacing stale bulky tool outputs with 1-line cached pointers).
-- [ ] Implement L2 AST-anchored Zettelkasten note graph (A-MEM) with surprise-gated promotion (Titans), bi-temporal `(git_tree_hash, ast_symbol_hash)` invalidation (Zep), Ebbinghaus decay (FadeMem), and provenance quarantine + safety-triggered forgetting (FSFM).
-- [ ] Add surgical rule injection from `AGENTS.md` and `docs/decisions/` scoped to touched graph neighborhoods.
-- [ ] Add `:HarnessStats` per-task token flight recorder and budget circuit-breakers.
+### Wave 1.3 — Memory (L0/L1/L2) & `:HarnessStats` ([`docs/memory-design.md`](./docs/memory-design.md), Ruvi ADR 0027)
+Depends on Wave 1.1 for `symbol` anchors (ships with `file` anchors before that) and on Wave 1.4 for the per-agent MCP socket.
+- [ ] Store memory as immutable note files (Markdown + TOML frontmatter) plus an append-only JSONL event log under `<data-dir>/repos/<repo_id>/memory/`, never in a worktree or Zone A; state derived from events; single writer; versioned `format.toml` with one migrator per step; derived index rebuilt, never migrated.
+- [ ] Assign provenance and trust in the daemon from the channel (`user`, `derived`, `agent`, `repo`, `local_tool`); no trust or threshold field in any request; agent notes stay in their task until promoted and confirmed.
+- [ ] Safety-triggered forgetting: reject writes that hit the secret scanner; quarantine then physically purge an agent session's notes on a canary alert; purge on repository detach or `forget`.
+- [ ] Validate notes per queried git tree from anchor hashes (`file { path, blob }`, `symbol { path, qualname, kind, hash }`); record invalidation events, never `[from, until)` intervals.
+- [ ] Compute surprise as `-log2 P(outcome)` (Laplace, last 32 observations per key) from daemon-observed outcomes; promote at ≥ 3 bits; FadeMem decay over active days with graph-distance relevance.
+- [ ] L0 under external agents: byte-stable injected content (first-prompt block, sorted MCP tool schemas) and source-side compaction of harness output with resolvable `output_read` handles. Native MicroCompact waits for v3.
+- [ ] Export notes to a user-chosen directory; read committed notes with `repo` provenance.
+- [ ] Add `:HarnessStats` per-turn token flight recorder (with token source `proxy`/`driver`/`unknown`) and budget circuit-breakers.
+- [ ] Run the benchmark gates: security invariants absolute; −50% cost-weighted input tokens per solved task with no drop in solve rate; p99 ≤ 50 ms with 100 simulated agents.
 
 ### Wave 1.4 — Embedded MCP Server & External Tool Interop
 - [ ] Expose full `collective` caches (`harness_resume_capsule`, Code Graph, AST Explanation Cache, `(tree_hash, cmd)` Verification Cache, Blackboard) over `ruvi-harness mcp connect` / `collective mcp` so standalone tools (such as Claude Duet) share caches and write Git tree deltas back into the capsule.
