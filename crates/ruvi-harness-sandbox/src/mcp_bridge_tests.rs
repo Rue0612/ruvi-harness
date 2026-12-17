@@ -90,7 +90,9 @@ fn passes_a_message_of_exactly_the_bound() {
         .unwrap();
     assert_eq!(line.len(), expected);
     writer.join().unwrap().unwrap();
-    ends.server.shutdown(std::net::Shutdown::Both).unwrap();
+    // Dropping closes the socket. An explicit `shutdown` fails with ENOTCONN on
+    // macOS once the bridge has already closed its end of the pair.
+    drop(ends.server);
     ends.bridge.join().unwrap().unwrap();
 }
 
