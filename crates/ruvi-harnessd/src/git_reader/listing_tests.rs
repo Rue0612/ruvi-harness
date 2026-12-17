@@ -143,6 +143,6 @@ fn diff_tree_rejects_malformed_output() {
     assert!(parse_diff_tree(no_marker.as_bytes()).is_err());
     let diff =
         parse_diff_tree(&diff_record("100644", "100644", ID_A, ID_B, 'M', "../x")).expect("diff");
-    assert!(diff.changes.is_empty());
+    assert_eq!(diff.changes, []);
     assert_eq!(diff.skipped.unsafe_paths, 1);
 }
