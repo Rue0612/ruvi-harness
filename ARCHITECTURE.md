@@ -12,6 +12,7 @@ This document is the canonical local architecture specification for `ruvi-harnes
 - [ADR 0015](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0015-harness-daemon-and-zero-trust-zones.md) (User-level `ruvi-harnessd`, zero-trust three-zone sandbox, N:N `Task ↔ Repository`)
 - [ADR 0016](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0016-portable-task-capsule-and-shared-caches.md) (Portable `TaskCapsule`, `QuotaExhausted` continuity, shared local caches via MCP)
 - [ADR 0017](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0017-bio-temporal-ast-memory-and-collective-crate.md) (Bio-Temporal AST Memory, zero-token cartography, collective versioning, standalone `collective` crate)
+- [ADR 0027](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0027-memory-engine-trust-storage-and-l0.md) (Memory engine: trust, storage, anchors, L0 under external agents; supersedes the memory part of 0017)
 - [ADR 0018](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0018-interactive-flow-map-layers.md) (Interactive layered maps and focus-neighborhood dimming in `ui/flow`)
 
 Local harness-specific decisions are recorded in [`docs/decisions/`](./docs/decisions/README.md).
@@ -134,28 +135,35 @@ Following ADR 0016, non-transferable server-side LLM prompt KV-caches are cleanl
 
 ---
 
-## 6. Scientific Foundation: Bio-Temporal AST Memory & Selective Forgetting
+## 6. Memory: Sources and Design
 
-Unbounded memory accumulation degrades reasoning accuracy (*Context Rot*, contradictions, token bloat), while naive truncation loses critical artifacts. `collective`'s three-layer **Bio-Temporal AST Memory Engine** (L0 volatile window + MicroCompact, L1 deterministic `TaskCapsule` + `Blackboard`, L2 AST-anchored Zettelkasten graph) incorporates peer-reviewed findings (2024–2026):
+The memory design (storage, trust, anchors, surprise, decay, agent access, L0
+under external agents, benchmark gates) lives in
+[`docs/memory-design.md`](./docs/memory-design.md) and Ruvi ADR 0027, which
+supersedes the memory part of ADR 0017. Each source below was checked against
+its full text on 2026-12-16; §1 of the design doc has the details.
 
-1. **Titans: Learning to Memorize at Test Time** — Behrouz, Zhong, Mirrokni (Google Research, NeurIPS, [arXiv:2501.00663](https://arxiv.org/abs/2501.00663)).
-   - *Key finding:* long-horizon memory combines a **surprise metric** (memorize unexpected, high-signal events, not routine inputs) with an adaptive forgetting gate / weight decay against saturation.
-   - *Application:* L2 promotes only **high-surprise** events (unexpected test failures, subtle invariants, human corrections), never routine file reads.
-2. **FadeMem: Biologically-Inspired Forgetting for Efficient Agent Memory** — Alibaba & Peking Univ. (ICASSP 2026, [arXiv:2601.18642](https://arxiv.org/abs/2601.18642)).
-   - *Key finding:* Ebbinghaus-curve differential exponential decay modulated by semantic relevance, access frequency, and time cuts storage by ~45% while *improving* multi-hop accuracy over non-forgetting baselines.
-   - *Application:* unused low-relevance L2 notes decay smoothly while reinforced invariants gain stability.
-3. **FSFM: A Biologically-Inspired Framework for Selective Forgetting of Agent Memory** ([arXiv:2604.20300](https://arxiv.org/abs/2604.20300)).
-   - *Key finding:* a 4-way forgetting taxonomy (passive decay, active deletion, safety-triggered forgetting, adaptive reinforcement); selective pruning strengthens security and privacy.
-   - *Application:* 4-way forgetting taxonomy including **safety-triggered forgetting** — any memory tainted by a canary/secret alert or untrusted-repository prompt injection is instantaneously quarantined/purged; trusted user rules remain strictly separated from untrusted agent notes.
-4. **Zep: A Temporal Knowledge Graph Architecture for Agent Memory (Graphiti)** ([arXiv:2501.13956](https://arxiv.org/abs/2501.13956)).
-   - *Key finding:* bi-temporal validity intervals (`valid_from`, `valid_until`, `ingested_at`) resolve contradictions by invalidating superseded facts instead of mixing stale and current claims.
-   - *Application:* **bi-temporal validity intervals** anchored to `(git_tree_hash, ast_symbol_hash)`. Modifying an AST symbol immediately marks anchored facts invalid (`valid_until = old_hash`), eliminating stale hallucinations.
-5. **A-MEM: Agentic Memory for LLM Agents** (NeurIPS, [arXiv:2502.12110](https://arxiv.org/abs/2502.12110)).
-   - *Key finding:* Zettelkasten-style atomic notes with tags and relational links outperform flat vector dumps.
-   - *Application:* **Zettelkasten-inspired** structured atomic notes linked directly to Code Graph nodes/symbols; context injection retrieves only notes in the immediate graph neighborhood of touched files (~40–100 tokens, including surgical rules extracted from `AGENTS.md` and `docs/decisions/`).
-6. **Context Rot, MicroCompact & Compaction Studies** (Anthropic Context Engineering, Chroma Context Rot, Factory Compaction Evaluation, *ObsDrop* / *ReCAP* 2025–2026).
-   - *Key finding:* free-form LLM compaction loses exact artifact tracking (modified paths, exact error codes), and mutating prompt prefixes destroys prompt-cache savings (~90% input discount).
-   - *Application:* L0 maintains an immutable static prefix + surgical *MicroCompact* (replacing stale bulky tool outputs with 1-line cached pointers); L1 (`TaskCapsule`) tracks files, AST symbols, Git trees, and verification outcomes **deterministically at 0 LLM tokens**.
+1. **Titans: Learning to Memorize at Test Time**: Behrouz, Zhong, Mirrokni (Google Research, NeurIPS 2025, [arXiv:2501.00663](https://arxiv.org/abs/2501.00663)).
+   - *Finding:* a neural memory updated at test time by a surprise signal (gradient of an associative-memory loss) with data-dependent forgetting.
+   - *Use:* an analogy only. Surprise in `collective` is the information content of a daemon-observed outcome given its history.
+2. **FadeMem: Biologically-Inspired Forgetting for Efficient Agent Memory**: Wei, Peng, Dong, Xie, Wang (Alibaba International Digital Commerce Group, Peking University; venue not confirmed; [arXiv:2601.18642](https://arxiv.org/abs/2601.18642)).
+   - *Finding:* differential exponential decay modulated by relevance, access frequency and recency cuts storage by 45% with better multi-hop F1 than Mem0 and MemGPT, on chat benchmarks.
+   - *Use:* the decay curve, over active days, with graph distance instead of embeddings; its parameters are starting points only.
+3. **FSFM: A Biologically-Inspired Framework for Selective Forgetting of Agent Memory**: Gu et al. (China Mobile, preprint, [arXiv:2604.20300](https://arxiv.org/abs/2604.20300)).
+   - *Finding:* a taxonomy of forgetting: passive decay, active deletion, safety-triggered, adaptive reinforcement. Its security results are not evidence about prompt injection.
+   - *Use:* the taxonomy; safety-triggered forgetting is triggered only by the daemon (secret scanner, canary alert, repository detach, user command).
+4. **Zep: A Temporal Knowledge Graph Architecture for Agent Memory**: Rasmussen et al. (Zep AI, [arXiv:2501.13956](https://arxiv.org/abs/2501.13956)).
+   - *Finding:* a bi-temporal model (when a fact held, when the system learned or retired it); new facts invalidate contradicted ones.
+   - *Use:* valid time is the git tree, checked per query from anchor hashes; transaction time is the event log.
+5. **A-MEM: Agentic Memory for LLM Agents**: Xu et al. (NeurIPS 2025, [arXiv:2502.12110](https://arxiv.org/abs/2502.12110)).
+   - *Finding:* Zettelkasten-style atomic notes with links beat the compared memory baselines.
+   - *Use:* atomic notes linked through the code graph, not by an LLM.
+6. **Compaction and caching.**
+   - Free-form compaction loses artifact tracking: Factory, "Evaluating Context Compression for AI Agents" (2025, vendor-run); Anthropic, "Effective context engineering for AI agents" (2025).
+   - Changing a prompt prefix invalidates the cache, and cache reads cost 0.1× base input on Anthropic: Anthropic prompt-caching docs; Cim, Topcu, Kandemir, "Break Later or Never: Prefix-Preserving Context Compaction for Coding Agents" (Research Square preprint, 2026). Clearing old tool results is itself such a change.
+   - Masking old observations matches LLM summarization at half the cost: Lindenbauer et al., "The Complexity Trap" ([arXiv:2508.21433](https://arxiv.org/abs/2508.21433), DL4C at NeurIPS 2025).
+   - Long inputs degrade reliability: Chroma, "Context Rot" (2025).
+   - *Use:* with external agents, L0 keeps injected content byte-stable and compacts the harness's own output at the source behind resolvable handles; L1 (`TaskCapsule`) tracks artifacts deterministically; native MicroCompact waits for v3.
 
 ---
 
