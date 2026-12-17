@@ -157,7 +157,7 @@ transcripts: those stay with the agent.
 - *Derived data* (indexes, code graph, symbol hashes, rankings) is **never
   migrated**: on a version mismatch it is deleted and rebuilt.
 
-**Versioning** follows Ruvi ADR 0026's model: `format.toml` holds the version;
+**Versioning** follows Ruvi ADR 0026's model: `format.json` holds the version;
 one migrator per step, run because the version is older, never because a read
 failed; the old directory is kept as `memory.v<N>.bak/` first; a newer version
 than the reader is refused read-only with a message naming the supported one;

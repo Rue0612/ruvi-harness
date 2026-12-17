@@ -3,6 +3,7 @@
 
 pub mod anchor;
 pub mod events;
+pub mod format;
 pub mod note;
 pub mod provenance;
 pub mod scoring;
