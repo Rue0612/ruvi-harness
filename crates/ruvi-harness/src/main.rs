@@ -3,6 +3,8 @@
 //! - `ruvi-harness` (no arguments): plugin mode, started by Ruvi.
 //! - `ruvi-harness sandbox-exec ...`: applies an agent's sandbox, then runs
 //!   the agent (delegating to `ruvi-harness-sandbox`).
+//! - `ruvi-harness mcp-bridge`: inside Zone A, joins stdio to the agent's MCP
+//!   socket.
 
 use std::process::ExitCode;
 
@@ -15,6 +17,7 @@ Usage:
   ruvi-harness                     plugin mode (Ruvi starts this)
   ruvi-harness sandbox-exec [--read P] [--write P] [--execute P] [--network] -- PROGRAM [ARGS]
                                    run PROGRAM confined to the given paths
+  ruvi-harness mcp-bridge          inside Zone A, join stdio to the agent's MCP socket
   ruvi-harness --version | --help
 ";
 
@@ -29,6 +32,11 @@ fn main() -> ExitCode {
         }
         Some(sandbox::SANDBOX_EXEC_ARG) => {
             let code = sandbox::exec::run(args);
+            ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX))
+        }
+        #[cfg(unix)]
+        Some(sandbox::mcp_bridge::MCP_BRIDGE_ARG) => {
+            let code = sandbox::mcp_bridge::run();
             ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX))
         }
         Some("--version" | "-V") => {

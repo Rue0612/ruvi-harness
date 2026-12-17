@@ -30,7 +30,12 @@ const RPC_METHOD_NOT_FOUND: i64 = -32601;
 pub mod methods {
     /// Initialize driver and return capabilities/model catalog.
     pub const INITIALIZE: &str = "driver/initialize";
-    /// Open or resume a driver session inside an isolated worktree.
+    /// Open or resume a driver session inside an isolated worktree. Params
+    /// are [`super::super::SessionOpenRequest`] in `snake_case`; the optional
+    /// `mcp_servers` (omitted when empty) lists daemon-generated stdio MCP
+    /// servers as `{"args": [..], "command": "/abs/path", "name": ".."}`,
+    /// which the driver passes to its agent (e.g. Claude Code
+    /// `--mcp-config`) and never merges with repository MCP config.
     pub const SESSION_OPEN: &str = "driver/session_open";
     /// Execute a prompt turn while streaming `driver/event` notifications.
     pub const PROMPT: &str = "driver/prompt";

@@ -4,11 +4,15 @@
 //!   the `0700` Unix socket (`SO_PEERCRED` verified) after loading trusted user
 //!   policy directly from `~/.config/ruvi/config.toml`.
 //! - `ruvi-harnessd sandbox-exec ...`: runs the Landlock sandbox trampoline.
+//! - `ruvi-harnessd mcp-bridge`: inside Zone A, joins stdio to the agent's MCP
+//!   socket.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ruvi_harness_sandbox::SANDBOX_EXEC_ARG;
+#[cfg(unix)]
+use ruvi_harness_sandbox::mcp_bridge::{self, MCP_BRIDGE_ARG};
 use ruvi_harnessd::trusted_config::{default_harness_data_dir, default_ruvi_config_path};
 
 const USAGE: &str = "\
@@ -19,6 +23,7 @@ Usage:
                                    bind the local 0700 Unix socket and serve requests
   ruvi-harnessd sandbox-exec [--read P] [--write P] [--execute P] [--network] -- PROGRAM [ARGS]
                                    run PROGRAM confined by the sandbox trampoline
+  ruvi-harnessd mcp-bridge         inside Zone A, join stdio to the agent's MCP socket
   ruvi-harnessd --version | --help
 ";
 
@@ -38,6 +43,10 @@ fn main() -> ExitCode {
     if first.as_ref().and_then(|a| a.to_str()) == Some(SANDBOX_EXEC_ARG) {
         let code = ruvi_harness_sandbox::exec::run(raw_args);
         return ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX));
+    }
+    #[cfg(unix)]
+    if first.as_ref().and_then(|a| a.to_str()) == Some(MCP_BRIDGE_ARG) {
+        return ExitCode::from(u8::try_from(mcp_bridge::run()).unwrap_or(u8::MAX));
     }
     let rest: Vec<String> = first
         .into_iter()

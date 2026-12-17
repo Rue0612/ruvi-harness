@@ -214,6 +214,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
 /// The agent's MCP directory is mounted read-only at the fixed in-zone path,
 /// so its MCP config can name one constant socket and the agent cannot unlink
 /// or replace the daemon's socket. Without a directory nothing is mounted.
+/// With one, the trampoline is executable for the `mcp-bridge`.
 #[test]
 fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
     let tmp = tempfile::tempdir().unwrap();
@@ -255,10 +256,18 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
         !spec.policy().write.iter().any(|p| p == &mcp_dir),
         "the agent gets no write right on its MCP directory"
     );
+    // The agent runs `<trampoline> mcp-bridge` as its MCP server, so Landlock
+    // must let it execute the trampoline, and only when it has an MCP socket.
+    let executes_trampoline = |args: &[std::ffi::OsString]| {
+        args.windows(2)
+            .any(|w| w[0] == crate::EXECUTE_FLAG && w[1] == launcher.trampoline.as_os_str())
+    };
+    assert!(executes_trampoline(&args), "{args:?}");
 
     spec.mcp_socket_dir = None;
     let (args, _guard) = launcher
         .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])
         .unwrap();
     assert!(!args.iter().any(|a| a == crate::ZONE_A_MCP_DIR), "{args:?}");
+    assert!(!executes_trampoline(&args), "{args:?}");
 }

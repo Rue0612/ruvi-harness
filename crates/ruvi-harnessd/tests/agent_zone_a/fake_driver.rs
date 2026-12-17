@@ -2,10 +2,8 @@
 //! on stdio and reports what it sees.
 
 use std::io::{BufRead, Write};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-
-use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
@@ -20,6 +18,7 @@ pub fn run_fake_driver() {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     let mut waiting: Option<Value> = None;
+    let mut mcp_server = Value::Null;
     let mut lines = stdin.lock().lines().map_while(Result::ok);
     while let Some(line) = lines.next() {
         let msg: Value = serde_json::from_str(&line).unwrap();
@@ -32,6 +31,7 @@ pub fn run_fake_driver() {
         match msg["method"].as_str().unwrap_or_default() {
             "driver/initialize" => reply(&mut out, &id.unwrap(), json!({ "protocolVersion": 1 })),
             "driver/session_open" => {
+                mcp_server = msg["params"]["mcp_servers"][0].clone();
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == WAIT_PROMPT => waiting = id,
@@ -81,7 +81,7 @@ pub fn run_fake_driver() {
             "driver/prompt" => {
                 emit(
                     &mut out,
-                    &json!({ "type": "text_delta", "text": observations() }),
+                    &json!({ "type": "text_delta", "text": observations(&mcp_server) }),
                 );
                 emit(&mut out, &usage());
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
@@ -107,7 +107,7 @@ fn emit(out: &mut std::io::Stdout, event: &Value) {
     out.flush().unwrap();
 }
 
-fn observations() -> String {
+fn observations(mcp_server: &Value) -> String {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let login_path = home.join(LOGIN_TARGET);
     let login = std::fs::read_to_string(&login_path).ok();
@@ -132,22 +132,36 @@ fn observations() -> String {
         } else {
             "readable"
         },
-        mcp_tool_count(),
+        mcp_tool_count(mcp_server),
     )
 }
 
-/// Asks the in-zone MCP socket for its tools; `-1` when it cannot be reached.
-fn mcp_tool_count() -> i64 {
-    let socket = Path::new(ZONE_A_MCP_DIR).join(MCP_SOCKET_NAME);
-    let Ok(mut stream) = UnixStream::connect(socket) else {
+/// Starts the MCP server the daemon named in `driver/session_open`, as an
+/// agent would, and asks it for its tools; `-1` when that fails.
+fn mcp_tool_count(server: &Value) -> i64 {
+    let Some(command) = server["command"].as_str() else {
+        return -1;
+    };
+    let args: Vec<&str> = server["args"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let Ok(mut child) = Command::new(command)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+    else {
         return -1;
     };
     let ask = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
-    if writeln!(stream, "{ask}").is_err() {
-        return -1;
-    }
     let mut line = String::new();
-    let _ = std::io::BufReader::new(&stream).read_line(&mut line);
+    if let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take())
+        && writeln!(stdin, "{ask}").is_ok()
+    {
+        let _ = std::io::BufReader::new(stdout).read_line(&mut line);
+    }
+    let _ = child.wait();
     serde_json::from_str::<Value>(&line)
         .ok()
         .and_then(|v| v["result"]["tools"].as_array().map(Vec::len))

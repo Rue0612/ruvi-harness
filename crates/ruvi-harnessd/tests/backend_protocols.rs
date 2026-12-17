@@ -59,6 +59,7 @@ fn test_acp_happy_path_and_fail_closed_permission() {
             model: None,
             resume_session_id: None,
             capsule_context: Some("Goal: audit crate".to_owned()),
+            mcp_servers: Vec::new(),
         })
         .expect("acp open_session");
     assert_eq!(session.session_id, "acp-sess-1");
@@ -113,6 +114,7 @@ fn test_acp_maps_429_error_to_quota_exhausted() {
             model: None,
             resume_session_id: None,
             capsule_context: None,
+            mcp_servers: Vec::new(),
         })
         .expect("acp session");
     let report = backend
@@ -152,6 +154,7 @@ fn test_driver_protocol_fork_and_quota_exhausted() {
             model: Some("claude-sonnet-4".to_owned()),
             resume_session_id: None,
             capsule_context: None,
+            mcp_servers: Vec::new(),
         })
         .expect("driver open_session");
     assert_eq!(session.session_id, "drv-sess-1");

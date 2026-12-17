@@ -22,8 +22,9 @@ use serde_json::{Value, json};
 use crate::agent_mcp_service::{AgentToolService, McpCaller};
 use crate::socket::{DaemonSocket, SocketError};
 
-/// Largest MCP message, newline excluded, an agent may send.
-pub const MAX_MCP_MESSAGE_BYTES: usize = 1024 * 1024;
+/// Largest MCP message, newline excluded, an agent may send; shared with the
+/// in-zone `mcp-bridge` so both ends enforce the same bound.
+pub use ruvi_harness_sandbox::mcp_bridge::MAX_MCP_MESSAGE_BYTES;
 /// Most connections one agent may hold open on its MCP socket at once.
 pub const MAX_MCP_CONNECTIONS: usize = 4;
 /// Longest the daemon waits to write an answer to a stuck agent.

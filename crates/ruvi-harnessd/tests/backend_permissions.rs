@@ -158,6 +158,7 @@ fn open_request() -> SessionOpenRequest {
         model: None,
         resume_session_id: None,
         capsule_context: None,
+        mcp_servers: Vec::new(),
     }
 }
 
