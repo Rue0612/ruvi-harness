@@ -77,6 +77,13 @@ pub struct AgentConfig {
     /// How long to wait for your answer to a tool ask, in seconds.
     #[serde(default = "default_permission_timeout_secs")]
     pub permission_timeout_secs: u64,
+    /// Most tokens each running agent may spend (harness ADR `0008`; never a
+    /// driver default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_session_tokens: Option<u64>,
+    /// Most each running agent may spend, in USD microdollars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_session_cost_micros: Option<u64>,
 }
 
 /// Defaults a driver gives in its `ruvi-sidecar.toml` under `[driver]`.
@@ -185,6 +192,8 @@ impl AgentConfig {
             inject: self.inject.clone(),
             turn_timeout_secs: self.turn_timeout_secs,
             permission_timeout_secs: self.permission_timeout_secs,
+            max_session_tokens: self.max_session_tokens,
+            max_session_cost_micros: self.max_session_cost_micros,
         };
         config.validate(id)?;
         Ok(config)

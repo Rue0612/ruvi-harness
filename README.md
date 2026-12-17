@@ -142,8 +142,8 @@ max_finished_worktrees = 8
 | `max_global_agents` | `4` | Global concurrent agent limit across all projects |
 | `max_global_commands` | `4` | Global concurrent Zone C console command limit across all projects |
 | `max_disk_bytes` | `10737418240` | Aggregate disk cap (bytes) before refusing new agent work |
-| `max_session_tokens` | `2000000` | Global session token circuit-breaker cap. Once reached, no new agent starts and running agents refuse new prompts until the daemon restarts; the turn that reaches it still finishes |
-| `max_session_cost_micros` | `25000000` | Global session cost cap in USD microdollars ($25.00) |
+| `max_session_tokens` | `2000000` | Global session token circuit-breaker cap, over all agents (per-agent caps are under [Agents](#agents)). Once reached, no new agent starts and running agents refuse new prompts until the daemon restarts; the turn that reaches it still finishes |
+| `max_session_cost_micros` | `25000000` | Global session cost cap in USD microdollars ($25.00), over all agents |
 | `max_finished_worktrees` | `8` | Clean, merged, unlocked finished worktrees kept per repository |
 
 Unknown keys, wrong types, or a malformed `[plugin.ruvi-harness]` section make `ruvi-harnessd` refuse to start with an error naming the problem: this file is trusted policy, so it never silently falls back to defaults.
@@ -194,6 +194,23 @@ egress_hosts = ["api.example.com"]
 | `inject` | `[]` | `{ host, header, value_file }`: header the proxy adds on a credential host, value read from the file at start; `host` must be in `egress_hosts` |
 | `turn_timeout_secs` | `1800` | Wall-clock limit of one prompt turn |
 | `permission_timeout_secs` | `300` | How long the daemon waits for your answer when the agent asks to run a tool; no answer denies it |
+| `max_session_cost_micros` | no cap | Most **each running agent** may spend, in USD microdollars (`5000000` is $5.00). Only your config sets it, never the driver |
+| `max_session_tokens` | no cap | Most tokens each running agent may spend. Refused on `kind = "acp"`, which reports no token counts |
+
+### Spend caps
+
+Set a cap per agent and keep the global one as the ceiling over all of them ([decision 0008](./docs/decisions/0008-per-agent-spend-cap.md)):
+
+```toml
+[plugin.ruvi-harness.config.agents.claude]
+max_session_cost_micros = 5000000   # $5.00 for each claude-N
+```
+
+- `claude-1` and `claude-2` each get the whole amount. Stopping an agent and starting another gives a fresh budget, so only the global `max_session_*` keys bound the total.
+- The turn that reaches a cap finishes and says so. The agent stays, with its worktree, and takes no more prompts; other agents are unaffected. To continue, start a new agent, or raise the cap and restart the daemon.
+- The cap is only as good as what the agent reports. An agent with a cap whose turn ends without the capped figure takes no more prompts. An agent without a cap that reports nothing keeps working, and each answer says the global cap is not counting it.
+- Cost is the better main cap: token counts include cache reads, which grow quickly. Claude Code's cost is its own estimate, not your bill, and needs driver 0.1.2 or later (earlier ones over-count).
+- This guards against runaway spend, **not against a hostile agent**, which could report less than it used, and a single long turn can pass the cap. Set a hard limit in your provider account.
 
 If the driver is not installed, or was installed from another `url`, `:Harness start` says to run `ruvi --sync`. The old `[plugin.ruvi-harness.config.backends.<id>]` header is refused with an error naming the new one.
 

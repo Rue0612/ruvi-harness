@@ -31,6 +31,7 @@ pub mod quotas;
 pub mod registry;
 #[cfg(unix)]
 pub mod socket;
+pub mod spend;
 pub mod supervisor;
 #[cfg(unix)]
 mod supervisor_agent;

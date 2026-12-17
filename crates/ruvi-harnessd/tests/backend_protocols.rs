@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v1::{
-    AgentCapabilities, ContentBlock, ContentChunk, Implementation, InitializeResponse,
+    AgentCapabilities, ContentBlock, ContentChunk, Cost, Implementation, InitializeResponse,
     NewSessionResponse, PromptRequest as AcpPromptRequest, PromptResponse,
     RequestPermissionOutcome, RequestPermissionResponse, SessionId, SessionNotification,
-    SessionUpdate, StopReason, ToolCall, ToolCallId,
+    SessionUpdate, StopReason, ToolCall, ToolCallId, UsageUpdate,
 };
 use ruvi_harness_sandbox::ExecutionMode;
 use ruvi_harnessd::backend::acp::AcpBackend;
@@ -80,6 +80,15 @@ fn test_acp_happy_path_and_fail_closed_permission() {
         report.events.get(1),
         Some(AgentEvent::ToolCall { summary, .. }) if summary == "read lib.rs"
     ));
+    // Cost only: `used` is what is in context, not what was consumed.
+    assert_eq!(
+        report.events.get(2),
+        Some(&AgentEvent::Usage {
+            input_tokens: None,
+            output_tokens: None,
+            cost_micros: Some(45_000),
+        })
+    );
 
     backend.cancel(&session.session_id).expect("acp cancel");
     backend.shutdown().expect("acp shutdown");
@@ -335,6 +344,15 @@ fn handle_acp_prompt_probe(
         &json!({ "jsonrpc": JSONRPC_VERSION, "method": "session/update", "params": tool_note }),
     );
 
+    let usage_note = SessionNotification::new(
+        SessionId::new("acp-sess-1"),
+        SessionUpdate::UsageUpdate(UsageUpdate::new(900, 200_000).cost(Cost::new(0.045, "USD"))),
+    );
+    write_rpc(
+        writer,
+        &json!({ "jsonrpc": JSONRPC_VERSION, "method": "session/update", "params": usage_note }),
+    );
+
     write_rpc(
         writer,
         &json!({
@@ -421,9 +439,9 @@ fn emit_driver_prompt_events(writer: &mut std::io::StdoutLock<'_>, id: Option<&V
             text: "running".to_owned(),
         },
         AgentEvent::Usage {
-            input_tokens: 120,
-            output_tokens: 45,
-            cost_micros: 800,
+            input_tokens: Some(120),
+            output_tokens: Some(45),
+            cost_micros: Some(800),
         },
         AgentEvent::QuotaExhausted(QuotaExhaustedEvent {
             provider_id: "ruvi-claude".to_owned(),

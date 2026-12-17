@@ -24,6 +24,7 @@ use agent_client_protocol_schema::v1::{
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::Value;
 
+use super::acp_cost::RunningCost;
 use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest};
 use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
 use super::{
@@ -46,6 +47,7 @@ pub struct AcpBackend {
     stderr_log: Option<PathBuf>,
     transport: Option<StdioJsonRpc>,
     pending_contexts: BTreeMap<String, String>,
+    costs: BTreeMap<String, RunningCost>,
 }
 
 impl AcpBackend {
@@ -73,6 +75,7 @@ impl AcpBackend {
             stderr_log: None,
             transport: None,
             pending_contexts: BTreeMap::new(),
+            costs: BTreeMap::new(),
         }
     }
 
@@ -195,12 +198,14 @@ impl AgentBackend for AcpBackend {
         let params = serde_json::to_value(acp_req)?;
         let mut events = Vec::new();
         let turn_timeout = self.turn_timeout;
+        let mut cost = self.costs.remove(&req.session_id).unwrap_or_default();
         let outcome = self.ensure_transport()?.call_with_timeout(
             AGENT_METHOD_NAMES.session_prompt,
             &params,
             turn_timeout,
-            |writer, msg| handle_prompt_incoming(writer, msg, &mut events, hooks),
+            |writer, msg| handle_prompt_incoming(writer, msg, &mut events, &mut cost, hooks),
         );
+        self.costs.insert(req.session_id.clone(), cost);
 
         match outcome {
             Ok(raw) => {
@@ -271,6 +276,7 @@ fn handle_prompt_incoming(
     writer: &mut RpcWriter,
     msg: &Value,
     events: &mut Vec<AgentEvent>,
+    cost: &mut RunningCost,
     hooks: &mut dyn TurnHooks,
 ) -> Result<(), BackendError> {
     let Some(method) = msg.get("method").and_then(Value::as_str) else {
@@ -297,7 +303,13 @@ fn handle_prompt_incoming(
             &note.update,
             SessionUpdate::ToolCallUpdate(update) if update.fields.title.is_none()
         );
-        if let Some(event) = map_session_update(note.update) {
+        let event = match note.update {
+            SessionUpdate::UsageUpdate(update) => {
+                update.cost.and_then(|total| cost.usage_event(&total))
+            }
+            other => map_session_update(other),
+        };
+        if let Some(event) = event {
             if !untitled {
                 hooks.event(&event);
             }

@@ -102,9 +102,9 @@ fn tool_lines_are_cut_and_usage_and_empty_text_send_nothing() {
     let long = "y".repeat(SUMMARY_LIMIT * 2);
     let notes = relay(&[
         AgentEvent::Usage {
-            input_tokens: 1,
-            output_tokens: 1,
-            cost_micros: 1,
+            input_tokens: Some(1),
+            output_tokens: Some(1),
+            cost_micros: Some(1),
         },
         delta(""),
         AgentEvent::ToolCall {
