@@ -139,6 +139,17 @@ instead of filtering it. Zed, Codex and OpenCode also use the CLI with
   `--attr-source=<empty tree>` stopped it). Fixed separately (PR
   `fix/git-hostile-config`).
 
+**Implementation** (`ruvi-harnessd::git_reader`): the persistent process is
+`cat-file --batch-command` (`info` answers type and size before `contents`
+reads the bytes), and it also answers commit → tree (`info <id>^{tree}`), so
+`rev-parse` needs no confined spawn of its own. Only full SHA-1 ids reach git.
+Each request has a wall-clock deadline: a watchdog kills a blocked git (for
+example on a FIFO planted in `objects/`) and the next read respawns it.
+Layouts the shim cannot serve (nested alternates, SHA-256) are refused rather
+than falling back to a; the fallback, if ever needed, is a separate decision.
+The version floor refuses distribution builds that backport the fix under an
+older version number.
+
 **What would change it:** c or d, only in a confined helper, after 12 months
 without a config, trust or pack advisory in the chosen `gix-*` set, with MSRV
 fitting ours, CI watching GitHub advisories too, and a measured §6 miss caused
