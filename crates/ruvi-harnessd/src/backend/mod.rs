@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use self::permission::{PermissionAsk, PermissionDecision, PermissionRequest, deny_all};
 
 pub mod acp;
+mod acp_cost;
 pub mod driver;
 #[cfg(test)]
 mod error_text_tests;
@@ -182,14 +183,18 @@ pub enum AgentEvent {
         /// Concise sanitized summary of the call.
         summary: String,
     },
-    /// Token/cost accounting update reported by a driver.
+    /// What this turn spent since the last such event: never a running total.
+    /// An absent figure is unknown, not zero.
     Usage {
-        /// Input tokens consumed on this step.
-        input_tokens: u64,
-        /// Output tokens generated on this step.
-        output_tokens: u64,
+        /// Input tokens consumed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_tokens: Option<u64>,
+        /// Output tokens generated.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_tokens: Option<u64>,
         /// Estimated cost in USD microdollars.
-        cost_micros: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_micros: Option<u64>,
     },
     /// Provider quota or rate limit was hit.
     QuotaExhausted(QuotaExhaustedEvent),

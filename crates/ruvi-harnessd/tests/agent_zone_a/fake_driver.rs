@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::{
-    ASK_PROMPT, BACKEND, COST_MICROS, FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, INPUT_TOKENS,
-    LOGIN_TARGET, LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, STREAM_PROMPT, WAIT_PROMPT,
+    ASK_PROMPT, BACKEND, COST_MICROS, FAIL_PROMPT, FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT,
+    INPUT_TOKENS, LOGIN_TARGET, LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT,
+    STREAM_PROMPT, WAIT_PROMPT,
 };
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
@@ -64,16 +65,22 @@ pub fn run_fake_driver() {
                 );
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
+            "driver/prompt" if msg["params"]["prompt"] == SILENT_PROMPT => {
+                reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
+            }
+            "driver/prompt" if msg["params"]["prompt"] == FAIL_PROMPT => {
+                emit(&mut out, &usage());
+                let error = json!({ "code": -32000, "message": "the model call failed" });
+                let resp = json!({ "jsonrpc": "2.0", "id": id, "error": error });
+                writeln!(out, "{resp}").unwrap();
+                out.flush().unwrap();
+            }
             "driver/prompt" => {
                 emit(
                     &mut out,
                     &json!({ "type": "text_delta", "text": observations() }),
                 );
-                emit(
-                    &mut out,
-                    &json!({ "type": "usage", "input_tokens": INPUT_TOKENS,
-                        "output_tokens": OUTPUT_TOKENS, "cost_micros": COST_MICROS }),
-                );
+                emit(&mut out, &usage());
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
             "driver/cancel" => {
@@ -84,6 +91,11 @@ pub fn run_fake_driver() {
             _ => {}
         }
     }
+}
+
+fn usage() -> Value {
+    json!({ "type": "usage", "input_tokens": INPUT_TOKENS,
+        "output_tokens": OUTPUT_TOKENS, "cost_micros": COST_MICROS })
 }
 
 fn emit(out: &mut std::io::Stdout, event: &Value) {

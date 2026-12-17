@@ -13,11 +13,15 @@ use crate::agent_output::TurnRelay;
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
 use crate::backend::{AgentEvent, PromptRequest, TurnReport};
 use crate::peer::PeerAsk;
+use crate::spend::Metered;
 use crate::supervisor::{
-    AGENT_ERROR, INVALID_PARAMS, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
-    parse_params,
+    AGENT_ERROR, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
+    err_code, parse_params,
 };
 use crate::worktrees::{WorktreeStore, project_key};
+
+/// Stop reason of a turn ended by `agent/cancel`, in both protocols.
+const STOP_CANCELLED: &str = "cancelled";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,41 +129,60 @@ impl Supervisor {
     ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
+        let (report, problem) = self.run_turn(&slot, req, peer)?;
+        Ok(json!({
+            "report": report,
+            "text": turn_text(&report),
+            "proxyKilled": slot.proxy_killed(),
+            "quotaProblem": problem,
+        }))
+    }
+
+    /// Runs one turn, unless a spend cap refuses it, and returns its report
+    /// with what the user should be told about spend.
+    fn run_turn(
+        &self,
+        slot: &AgentSlot,
+        req: AgentPromptParams,
+        peer: Option<&mut dyn PeerAsk>,
+    ) -> Result<(TurnReport, Option<String>), RpcError> {
         let mode = req.mode.unwrap_or(ExecutionMode::Build);
         let ctx = ConfirmContext {
             info: &slot.info,
             mode,
             timeout: slot.permission_timeout,
         };
-        let (report, quota_problem) = {
-            let mut backend = slot
-                .backend
-                .lock()
-                .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
-            // Under the lock, so a queued prompt sees what the turns before it
-            // spent.
-            self.check_session_budgets()?;
-            // Numbered under the lock, so numbers follow the order turns run.
-            let mut relay = TurnRelay::new(ctx, slot.next_turn(), peer, req.confirm);
-            let report = backend
-                .send_prompt_hooked(
-                    &PromptRequest {
-                        session_id: slot.info.session_id.clone(),
-                        prompt: req.prompt,
-                        mode,
-                    },
-                    &mut relay,
-                )
-                .map_err(err_code(AGENT_ERROR))?;
-            let quota_problem = self.record_turn_usage(&report).err().map(|(_, msg)| msg);
-            (report, quota_problem)
-        };
-        Ok(json!({
-            "report": report,
-            "text": turn_text(&report),
-            "proxyKilled": slot.proxy_killed(),
-            "quotaProblem": quota_problem,
-        }))
+        let mut backend = slot
+            .backend
+            .lock()
+            .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+        // Under the lock, so a queued prompt sees what the turns before it
+        // spent.
+        self.check_session_budgets()?;
+        if let Some(refusal) = slot.spend().refusal() {
+            return Err((QUOTA_EXHAUSTED, refusal));
+        }
+        // Numbered under the lock, so numbers follow the order turns run.
+        let relay = TurnRelay::new(ctx, slot.next_turn(), peer, req.confirm);
+        let mut metered = Metered::new(relay, |tokens, cost| {
+            // A tripped global cap is reported once the turn ends.
+            let _ = self.record_usage(tokens, cost);
+        });
+        let result = backend.send_prompt_hooked(
+            &PromptRequest {
+                session_id: slot.info.session_id.clone(),
+                prompt: req.prompt,
+                mode,
+            },
+            &mut metered,
+        );
+        let ended_normally = result.as_ref().is_ok_and(ended_normally);
+        let agent_problem = slot.spend().record(&metered.usage(), ended_normally);
+        let report = result.map_err(err_code(AGENT_ERROR))?;
+        let global_problem = self.check_session_budgets().err().map(|(_, msg)| msg);
+        let problems: Vec<String> = agent_problem.into_iter().chain(global_problem).collect();
+        let problem = (!problems.is_empty()).then(|| problems.join("; "));
+        Ok((report, problem))
     }
 
     pub(crate) fn handle_agent_cancel(&self, params: Value) -> RpcResult {
@@ -211,26 +234,11 @@ impl Supervisor {
             .map(|store| store.repo_root().to_path_buf())
             .map_err(err_code(WORKTREE_ERROR))
     }
+}
 
-    fn record_turn_usage(&self, report: &TurnReport) -> Result<(), RpcError> {
-        let (tokens, cost) = report
-            .events
-            .iter()
-            .fold((0_u64, 0_u64), |acc, ev| match ev {
-                AgentEvent::Usage {
-                    input_tokens,
-                    output_tokens,
-                    cost_micros,
-                } => (
-                    acc.0
-                        .saturating_add(*input_tokens)
-                        .saturating_add(*output_tokens),
-                    acc.1.saturating_add(*cost_micros),
-                ),
-                _ => acc,
-            });
-        self.record_usage(tokens, cost)
-    }
+/// Whether the turn ran to its own end, so it should have reported its spend.
+fn ended_normally(report: &TurnReport) -> bool {
+    report.quota_exhausted.is_none() && report.stop_reason.as_deref() != Some(STOP_CANCELLED)
 }
 
 /// The assistant's text for one turn, joined from its text deltas.

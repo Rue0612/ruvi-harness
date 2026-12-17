@@ -23,6 +23,7 @@ use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
 use crate::config_backends::{BackendConfig, expand_home};
+use crate::spend::AgentSpend;
 use crate::worktrees::AgentWorktree;
 
 /// Directory under the daemon data dir holding one directory per agent.
@@ -80,10 +81,16 @@ pub struct AgentSlot {
     /// How long a tool-permission ask waits before it counts as a no.
     pub permission_timeout: Duration,
     turns: AtomicU64,
+    spend: Mutex<AgentSpend>,
     resources: Mutex<Option<ZoneResources>>,
 }
 
 impl AgentSlot {
+    /// What this agent has spent, against its own cap.
+    pub fn spend(&self) -> std::sync::MutexGuard<'_, AgentSpend> {
+        self.spend.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Numbers the agent's turns from 1.
     pub fn next_turn(&self) -> u64 {
         self.turns.fetch_add(1, Ordering::Relaxed) + 1
@@ -308,6 +315,11 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         lease_id: input.lease_id,
         permission_timeout: Duration::from_secs(config.permission_timeout_secs),
         turns: AtomicU64::new(0),
+        spend: Mutex::new(AgentSpend::new(
+            &worktree.id,
+            backend_id,
+            config.spend_cap(),
+        )),
         resources: Mutex::new(Some(ZoneResources {
             proxy,
             _guard: guard,

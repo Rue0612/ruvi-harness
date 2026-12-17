@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::permission::DEFAULT_PERMISSION_TIMEOUT;
 use crate::backend::{BackendKind, DEFAULT_TURN_TIMEOUT};
+use crate::spend::SpendCap;
 use crate::trusted_config::HOME_ENV;
 
 /// Prefix of a config path relative to the user's home directory.
@@ -60,6 +61,12 @@ pub struct BackendConfig {
     /// in seconds; no answer in time denies the tool (harness ADR `0004`).
     #[serde(default = "default_permission_timeout_secs")]
     pub permission_timeout_secs: u64,
+    /// Most tokens one running agent may spend (harness ADR `0008`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_session_tokens: Option<u64>,
+    /// Most one running agent may spend, in USD microdollars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_session_cost_micros: Option<u64>,
 }
 
 /// A host file placed in the agent's private home.
@@ -137,12 +144,27 @@ pub enum BackendConfigError {
         /// Offending key.
         key: String,
     },
+    /// A token cap on an agent that cannot report tokens.
+    #[error(
+        "agent `{0}`: `max_session_tokens` needs token counts, which ACP does not report; \
+         use `max_session_cost_micros`"
+    )]
+    TokenCapOnAcp(String),
     /// A timeout (named second) is zero.
     #[error("agent `{0}`: `{1}` must be at least 1")]
     ZeroTimeout(String, &'static str),
 }
 
 impl BackendConfig {
+    /// The cap on each agent started from this table.
+    #[must_use]
+    pub const fn spend_cap(&self) -> SpendCap {
+        SpendCap {
+            tokens: self.max_session_tokens,
+            cost_micros: self.max_session_cost_micros,
+        }
+    }
+
     /// Checks the table before any process starts.
     pub fn validate(&self, id: &str) -> Result<(), BackendConfigError> {
         if self.command.is_empty() {
@@ -159,6 +181,9 @@ impl BackendConfig {
                 id.to_owned(),
                 "permission_timeout_secs",
             ));
+        }
+        if self.kind == BackendKind::Acp && self.max_session_tokens.is_some() {
+            return Err(BackendConfigError::TokenCapOnAcp(id.to_owned()));
         }
         self.parsed_hosts(id)?;
         if let Some(inject) = self

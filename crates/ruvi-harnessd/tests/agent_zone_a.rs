@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 
 #[path = "agent_zone_a/fake_driver.rs"]
 mod fake_driver;
+#[path = "agent_zone_a/spend.rs"]
+mod spend;
 use fake_driver::run_fake_driver;
 
 /// Environment variable that turns this binary into the fake driver.
@@ -31,6 +33,10 @@ const FLOOD_PROMPT: &str = "flood the client";
 /// Deltas the flood prompt emits, each of [`FLOOD_DELTA_BYTES`].
 const FLOOD_DELTAS: usize = 64;
 const FLOOD_DELTA_BYTES: usize = 64 * 1024;
+/// Prompt that ends the turn without reporting anything.
+const SILENT_PROMPT: &str = "say nothing";
+/// Prompt that reports usage and then fails the turn.
+const FAIL_PROMPT: &str = "spend and fail";
 /// Prompt that makes the fake driver ask to run a tool.
 const ASK_PROMPT: &str = "ask to run a tool";
 /// Home file target and contents checked inside the zone.
@@ -71,8 +77,11 @@ fn main() {
     tool_asks_reach_the_client(&fx);
     output_streams_before_the_response(&fx);
     a_closed_client_does_not_stall_the_agent(&fx);
-    a_tripped_spend_cap_refuses_the_next_prompt(&fx);
-    println!("agent_zone_a: all 7 checks passed");
+    spend::a_tripped_spend_cap_refuses_the_next_prompt(&fx);
+    spend::each_agent_has_its_own_cap(&fx);
+    spend::a_failed_turn_still_counts(&fx);
+    spend::a_capped_agent_that_reports_nothing_is_refused(&fx);
+    println!("agent_zone_a: all 10 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -110,23 +119,21 @@ impl Fixture {
     }
 
     fn supervisor(&self, command: &Path) -> Supervisor {
-        self.supervisor_with(command, &json!({}))
+        self.supervisor_with(command, &json!({}), &json!({}))
     }
 
-    /// Like [`Self::supervisor`], with `extra` top-level config keys.
-    fn supervisor_with(&self, command: &Path, extra: &Value) -> Supervisor {
-        let mut table = json!({
-            "agents": { BACKEND: {
-                "kind": "driver",
-                "command": [command],
-                "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo },
-                "home_files": [{ "source": self.login, "target": LOGIN_TARGET }],
-            }},
+    /// Like [`Self::supervisor`], with extra top-level keys and extra keys in
+    /// the agent's table.
+    fn supervisor_with(&self, command: &Path, top: &Value, agent: &Value) -> Supervisor {
+        let mut entry = json!({
+            "kind": "driver",
+            "command": [command],
+            "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo },
+            "home_files": [{ "source": self.login, "target": LOGIN_TARGET }],
         });
-        table
-            .as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
+        extend(&mut entry, agent);
+        let mut table = json!({ "agents": { BACKEND: entry } });
+        extend(&mut table, top);
         let (config, problem) = HarnessConfig::from_value(&table);
         assert_eq!(problem, None);
         Supervisor::with_config(&self.data, config)
@@ -137,6 +144,14 @@ impl Fixture {
         let res = call(sup, "worktree/list", &json!({ "repoPath": self.repo })).unwrap();
         res["worktrees"].as_array().unwrap().len()
     }
+}
+
+/// Adds the keys of `extra` to `object`.
+fn extend(object: &mut Value, extra: &Value) {
+    object
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
 }
 
 fn call(sup: &Supervisor, method: &str, params: &Value) -> Result<Value, String> {
@@ -434,35 +449,4 @@ fn a_closed_client_does_not_stall_the_agent(fx: &Fixture) {
     )
     .unwrap();
     println!("test a_closed_client_does_not_stall_the_agent ... ok");
-}
-
-/// The spend cap must stop an agent that is already running, not only refuse
-/// new ones: the turn that reaches the cap ends normally and reports it, and
-/// the next prompt never reaches the driver.
-fn a_tripped_spend_cap_refuses_the_next_prompt(fx: &Fixture) {
-    let sup = fx.supervisor_with(
-        &std::env::current_exe().unwrap(),
-        &json!({ "max_session_tokens": USAGE_TOKENS }),
-    );
-    let id = start_agent(&sup, fx);
-    let params = json!({ "repoPath": fx.repo, "id": id, "prompt": "check" });
-
-    let turn = call(&sup, "agent/prompt", &params).unwrap();
-    let problem = turn["quotaProblem"].as_str().unwrap_or_default();
-    assert!(problem.contains("token budget exceeded"), "{turn}");
-
-    let err = call(&sup, "agent/prompt", &params).expect_err("prompt past the cap");
-    assert!(err.contains("token budget exceeded"), "{err}");
-    let status = call(&sup, "daemon/status", &Value::Null).unwrap();
-    assert_eq!(
-        status["quotaSnapshot"]["usage"]["tokens_used"], USAGE_TOKENS,
-        "the refused prompt spent nothing: {status}"
-    );
-    call(
-        &sup,
-        "agent/stop",
-        &json!({ "repoPath": fx.repo, "id": id }),
-    )
-    .unwrap();
-    println!("test a_tripped_spend_cap_refuses_the_next_prompt ... ok");
 }
