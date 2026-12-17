@@ -57,8 +57,19 @@ validates before use. Named-constant caps: input size, bracket depth (a
 cheap pre-check in the helper before `syn` runs), output size, wall time
 (kill on expiry). A helper crash, timeout or cap hit means that file is
 skipped and the daemon is unaffected. Cost: one process spawn per batch of
-blobs (the helper takes many blobs per run), measured in §6. The indexer stays
-a pure `fn(path, bytes) -> records` in `collective`, which the helper wraps.
+blobs (the helper takes many blobs per run), measured in §6. The parser-free
+parts stay in `collective`: the `ast1` encoding, symbol records and their
+validation, and the frame format (`collective::cartography::wire`), so the
+daemon decodes and checks helper output without linking `syn`.
+
+**Wire format (Rue, 2026-12-17: JSON in length-prefixed frames, for now).**
+Each frame is a `u32le` length and a payload. stdin: one frame per blob, raw
+bytes. stdout: a JSON hello (`format`, `version`, `scheme`, `parser`; the
+daemon refuses any mismatch), then one JSON answer per blob, in order:
+`{"status":"ok","symbols":[…]}` or `{"status":"skipped","reason":…}`.
+JSON reuses the existing `serde_json` decoder instead of a hand-written
+binary one inside the TCB; a binary format is to be benchmarked against it
+during the §6 optimization work.
 
 **Rejected: `ra_ap_syntax` 0.0.372 (Rue, 2026-12-17).** It recovers from
 errors (`Parse::errors()`), but needs ~27 new crates (a pre-release `rowan`

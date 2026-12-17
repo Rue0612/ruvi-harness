@@ -9,11 +9,16 @@
 //! - [`symbol`]: harness symbol kinds, per-file symbol lists validated as
 //!   untrusted helper output, and `symbol` memory anchors that refuse
 //!   ambiguous identities (design §4, `docs/memory-design.md` §5).
+//! - [`wire`]: the length-prefixed frames between the daemon and the parser
+//!   helper (design §1), shared so both ends agree on one definition.
 
 pub mod ast1;
 pub mod symbol;
+pub mod wire;
 
 #[cfg(test)]
 mod ast1_tests;
 #[cfg(test)]
 mod symbol_tests;
+#[cfg(test)]
+mod wire_tests;

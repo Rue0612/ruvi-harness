@@ -1,0 +1,18 @@
+[package]
+name = "ruvi-harness-indexer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Confined Rust parser helper for ruvi-harness code cartography: blobs on stdin, symbol records on stdout"
+publish = false
+
+[dependencies]
+collective.workspace = true
+syn.workspace = true
+proc-macro2.workspace = true
+quote.workspace = true
+
+[lints]
+workspace = true

@@ -33,7 +33,7 @@ Engineering invariants (Rust 2024, `forbid(unsafe_code)`, `clippy::pedantic`, ze
 
 ---
 
-## 2. Four-Crate Acyclic Workspace
+## 2. Five-Crate Acyclic Workspace
 
 ```mermaid
 flowchart TD
@@ -41,11 +41,14 @@ flowchart TD
     SBX["ruvi-harness-sandbox (lib · top-level bwrap+Landlock · Egress Proxy · Canary/Secret Guard · Tier 0/1/2)"]
     DAEMON["ruvi-harnessd (bin + lib · User Supervisor · Global Quotas · N:N Task-Repo · ACP/Drivers · Remote Transport)"]
     PLUGIN["ruvi-harness (bin · Thin Ruvi Plugin · JSON-RPC to Ruvi <-> daemon.sock)"]
+    INDEXER["ruvi-harness-indexer (bin · confined syn parser helper · stdin blobs -> stdout symbols)"]
 
     DAEMON --> COLL
     DAEMON --> SBX
     PLUGIN --> DAEMON
     PLUGIN --> SBX
+    INDEXER --> COLL
+    DAEMON -. "spawns confined, never links" .-> INDEXER
 ```
 
 | Crate | Responsibility | Independence Boundary |
@@ -54,6 +57,7 @@ flowchart TD
 | **`crates/ruvi-harness-sandbox`** | Top-level `bwrap --unshare-all` + `Landlock` policy builder/launcher (Zones A & C), single-parse strict ASCII Egress Allowlist Proxy, Secret Scanner & Canary Token Kill-Switch, symlink-safe path canonicalization, Tier 0/1/2 console policy, `rlimit`/timeout/kill-tree. | Pure security crate with dedicated red-team CI tests; zero UI, daemon, or LLM logic. |
 | **`crates/ruvi-harnessd`** | User-level supervisor daemon (`0700` Unix socket + `SO_PEERCRED`), global cross-project quotas, Git worktree manager, N:N `Task ↔ Repository` orchestrator, `RepoCollective` registry, unified `AgentBackend` (native ACP + `ruvi-harness-driver`), `QuotaExhausted` pause/handoff, persistent Autopilot outbox queue, Time-Travel Fork & A/B Duel, multi-tier cognitive router, embedded MCP server, opt-in authenticated remote transport. | Trusted Computing Base (Zone B) reading `~/.config/ruvi/config.toml` directly; never trusts repo-local configs. |
 | **`crates/ruvi-harness`** | Thin external Ruvi plugin translating Ruvi's Plugin API v1 (`ui/flow`, `review/*`, `editor/*`, `ui/confirm`, `tab/open`) to/from `ruvi-harnessd` (and keeping `:Harness` + `sandbox-exec` compatible throughout `v0`). | Minimally privileged UI bridge — once `:Harness` migrates fully over `daemon.sock`, the Ruvi plugin needs only `ui`, `review`, `editor-read`, `project-read`, and local socket access (no `exec`, `network`, or `git-write` inside Ruvi's plugin sandbox). |
+| **`crates/ruvi-harness-indexer`** | Confined Rust parser helper for code cartography ([decision 0009](./docs/decisions/0009-parser-helper-crate.md), [`cartography-design.md`](./docs/cartography-design.md) §1, §4): reads blob bytes on stdin, writes `sha256-ast1` symbol records on stdout in the frames of `collective::cartography::wire`. | The only crate linking `syn`. Nothing depends on it; `ruvi-harnessd` runs it under `ruvi-harness-sandbox` and validates its output. CI checks that `cargo tree -p ruvi-harnessd` has no `syn`. |
 
 Out-of-tree provider drivers (`ruvi-antigravity`, `ruvi-claude`, `ruvi-opencode`, and community drivers in any language) live in separate repositories speaking `ruvi-harness-driver` JSON-RPC over stdio (ADR 0012).
 

@@ -8,7 +8,7 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 
 ## `v0` — Zero-Trust Daemon Foundation & Base Backends *(shipped; details in README and git history)*
 
-- [x] 0.1 Docs and the 4-crate acyclic workspace, with the `file_size_limits` test and standalone `collective` CI.
+- [x] 0.1 Docs and the 4-crate acyclic workspace (5 crates since decision 0009), with the `file_size_limits` test and standalone `collective` CI.
 - [x] 0.2 Zone A/C top-level `bwrap` + Landlock, strict egress proxy, secret scanner and canary kill-switch, symlink-safe paths, Tier 0/1/2 console broker, Plan vs. Build.
 - [x] 0.3 Plugin ↔ `ruvi-harnessd` over `daemon.sock`, global quotas from trusted config, N:N `Task ↔ Repository`, hardened worktrees (ADR 0008).
 - [x] 0.4 `AgentBackend` (ACP + `ruvi-harness-driver`), `TaskCapsule` + `QuotaExhausted`, agents in Zone A (decision 0003), tool-permission asks (decision 0004), release workflow (ADR 0014), README + demo GIF.
