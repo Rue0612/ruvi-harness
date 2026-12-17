@@ -112,27 +112,55 @@ has a year of releases, a known maintainer or wide use, and fuzzing.
 
 ## 2. Git access
 
-The index is computed per git tree. It needs the tree listing (`path →
-blob id`) and blob bytes.
+Priorities: security (rule 10), then tokens, then performance (100 agents on
+one daemon); rule 3 prefers few dependencies. The index needs four read-only
+operations: commit → tree id, tree listing (`path → blob id`), blob bytes,
+changed paths between two trees. Evidence and every source (checked
+2026-12-17, tests on git 2.56.1):
+[`cartography-git-access.md`](./cartography-git-access.md).
 
-| Option | Notes |
-|---|---|
-| a. **`git` CLI through the existing hardened runner** (`crates/ruvi-harnessd/src/git.rs`) | Already hooks-off, `core.fsmonitor=false`, no global config, explicit `--git-dir`/`--work-tree` for worktrees. `git ls-tree -r -z <tree>` + one long-lived `git cat-file --batch` per repo |
-| b. `gix` (gitoxide) | Pure Rust, MIT/Apache-2.0, no process spawn. But it is a large crate family (dozens of `gix-*` crates even with `default-features = false`). It re-implements config and trust logic that we would have to audit against rule 10, and it has a steady flow of 2026 advisories in exactly that area, such as [GHSA-p3hw-mv63-rf9w](https://github.com/advisories/GHSA-p3hw-mv63-rf9w) (submodule path traversal, fixed in 0.83) and a [reported Nov 2026 issue where a supplied repository's config stays trusted](https://hol.org/blog/gix-150678-trust-bypass) (≤ 0.90). |
+| Option | Security | Cost |
+|---|---|---|
+| a. git CLI on the real repo, current runner | `ls-tree`, `cat-file`, `rev-parse` ran no repo helper in a hostile-config test; `diff`, `log -p`, `status` did; replace refs and alternates were honored | 0 crates; 1.0–1.6 ms per spawn |
+| **b. git CLI over a harness-owned shim repo** (only `objects/info/alternates`), one persistent `cat-file --batch` per repo | Repo config, attributes and `refs/replace` never read: same hostile repo, nothing ran, real blob returned. No git advisory of 2023–2026 touches these commands (all need clone, checkout or submodules) | 0 crates; 51–75 µs per blob; confinement adds one ~3 ms spawn |
+| c. `gix-odb` + `gix-object` only | No config, trust or refs by construction; in-process hostile packs: 2026 advisories for crafted commit-graph and pack `.idx` abort the process | 54 crates, MSRV 1.95, breaking `0.x` monthly |
+| d. `gix` umbrella | Config/trust is the weak spot: 25 advisories in 2026, e.g. GHSA-4c7q (≤ 0.90.0, linked-worktree admin dirs = our layout); `Options::isolated()` still reads `.git/config` | 88 crates (105 with tree diff); the GHSA-4c7q fix needs 0.91, MSRV 1.95 |
+| e. `git2` | C parser in the daemon; 2026 libgit2 CVEs (delta allocation, PCRE overflow via revspec); libgit2 is GPL-2.0 + linking exception | 12 crates + C; against rule 3 |
 
-**Recommendation: a.** It adds no dependency and reuses hardening that is
-already tested. `git cat-file --batch` streams blobs, so spawn cost is paid
-once per repository. The daemon reads git and hands blobs to the indexer.
-`collective` stays git-free: its indexer is a pure function of
-`(path, blob id, bytes)`, which keeps it standalone (rule 4). The standalone
-`collective` CLI's own git access is a Wave 1.4 question.
+RustSec has none of the 2026 `gix` or libgit2 advisories, so `cargo deny
+check advisories` (rule 2) would pass c, d and e; they need another feed. The
+old `hol.org` citation could not be verified; official advisories replace it.
 
-`memory-design.md` §5 says `file` anchors work "today with `gix`". With this
-recommendation they use `git ls-tree` instead; the blob id is the same.
+**Recommendation: b.** No new crate, and it removes the config surface
+instead of filtering it. Zed, Codex and OpenCode also use the CLI with
+`core.fsmonitor=false` on repositories they do not trust.
 
-**What would change it:** profiling showing process I/O over the §6 budget,
-or a `gix` line with no advisories for a year and an audit of its
-config/trust handling.
+- **Reader rules:** only `rev-parse`, `ls-tree -r -z`, `cat-file --batch` /
+  `--batch-check` (size cap first) and `diff-tree --raw`; never `diff`,
+  `log -p`, `status`, `--textconv`. Always `--no-replace-objects`; ids checked
+  as hex; symlinks and submodules skipped; a git version floor
+  (CVE-2026-111760 is fixed in 2.50.2 … 2.56.1).
+- **Tokens:** backend-neutral. Tree diffs are `path → blob id` maps compared
+  in memory (0 tokens); text diffs never enter the index.
+- **Performance:** worktrees share one object store, so 100 agents share one
+  batch process per repository plus a blob-id cache. A cold 500-file index is
+  ~40 ms of git time; a spawn per blob would be 1.5 ms each.
+- **Confinement:** `ruvi-harness-sandbox` can run the reader (git dir
+  read-only, no network, no home; measured to work), now or later.
+- `collective` stays git-free: its indexer is a pure function of
+  `(path, blob id, bytes)` (rule 4); the standalone CLI is a Wave 1.4
+  question. `memory-design.md` §5's "works today with `gix`" becomes
+  `git ls-tree`; the blob id is the same.
+- Not part of this design: `git status` in `worktrees/changes.rs:31` ran a
+  `filter.<n>.clean` helper under the current flags (needs a hostile config;
+  `--attr-source=<empty tree>` stopped it). Worth a separate fix.
+
+**What would change it:** c or d, only in a confined helper, after 12 months
+without a config, trust or pack advisory in the chosen `gix-*` set, with MSRV
+fitting ours, CI watching GitHub advisories too, and a measured §6 miss caused
+by process I/O. A git advisory reachable by the four read commands makes
+confinement mandatory. A layout the shim cannot serve (SHA-256, nested
+alternates) falls back to a.
 
 ## 3. LSP signals
 
@@ -294,8 +322,10 @@ are already locked.
 2. **Languages in v1:** Rust only (recommended). Later languages are separate
    proposals: a pure-Rust parser if one qualifies (re-check `mesquite`), else
    tree-sitter in a confined helper.
-3. **Git access:** hardened `git` CLI (recommended) vs `gix`; update the
-   "works today with `gix`" line in `memory-design.md` §5.
+3. **Git access:** §2b, git CLI over a shim repo with one persistent
+   `cat-file --batch` (recommended) vs `gix-odb`, `gix` or `git2`; plus a git
+   version floor, the `memory-design.md` §5 "works today with `gix`" line, and
+   confining the reader now or later.
 4. **LSP:** move from 1.1 to Wave 1.2 (recommended).
 5. **Identity:** file-local `qualname` + harness `kind` enum; ambiguous
    symbols unanchorable (recommended) vs crate-level paths.
