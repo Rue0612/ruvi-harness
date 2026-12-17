@@ -111,6 +111,15 @@ fn validate_checks_paths_and_qualname() {
     };
     assert!(symbol("a::b").validate().is_ok());
     assert_eq!(symbol("").validate(), Err(AnchorError::EmptyQualname));
+    // An empty symbol kind would make two different symbols with the same
+    // qualname indistinguishable, so it is rejected like an empty qualname.
+    let no_kind = Anchor::Symbol {
+        path: "src/a.rs".into(),
+        qualname: "a::b".into(),
+        symbol_kind: String::new(),
+        hash: h('a'),
+    };
+    assert_eq!(no_kind.validate(), Err(AnchorError::EmptySymbolKind));
     assert!(Anchor::Repo.validate().is_ok());
 }
 

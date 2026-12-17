@@ -41,6 +41,9 @@ pub enum AnchorError {
     /// The symbol qualified name is empty.
     #[error("symbol qualname must not be empty")]
     EmptyQualname,
+    /// The symbol kind is empty.
+    #[error("symbol kind must not be empty")]
+    EmptySymbolKind,
 }
 
 /// A hash tagged with its algorithm, for example `sha1:<40 hex>`.
@@ -133,14 +136,23 @@ impl Anchor {
     ///
     /// Returns [`AnchorError::InvalidPath`] when a path is empty, absolute,
     /// contains `..`, a NUL byte or a backslash, and
-    /// [`AnchorError::EmptyQualname`] for an empty qualname.
+    /// [`AnchorError::EmptyQualname`] or [`AnchorError::EmptySymbolKind`] for
+    /// an empty qualname or symbol kind.
     pub fn validate(&self) -> Result<(), AnchorError> {
         match self {
             Self::File { path, .. } => validate_path(path),
-            Self::Symbol { path, qualname, .. } => {
+            Self::Symbol {
+                path,
+                qualname,
+                symbol_kind,
+                ..
+            } => {
                 validate_path(path)?;
                 if qualname.is_empty() {
                     return Err(AnchorError::EmptyQualname);
+                }
+                if symbol_kind.is_empty() {
+                    return Err(AnchorError::EmptySymbolKind);
                 }
                 Ok(())
             }
