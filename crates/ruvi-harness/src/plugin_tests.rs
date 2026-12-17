@@ -336,3 +336,42 @@ async fn completion_asks_the_daemon_for_worktrees_and_backends() {
     assert_eq!(running["result"]["items"], json!([]));
     server.join().unwrap();
 }
+
+/// The chat tab is a Ruvi screen: without the `ui` grant there is none, and
+/// the plugin says why instead of prompting the agent blind.
+#[tokio::test]
+async fn chat_needs_the_ui_grant() {
+    let (mut plugin, mut rx) = plugin();
+    let data = tempfile::tempdir().unwrap();
+    initialize(&mut plugin, &[], data.path(), &json!("/p"));
+    let _ = rx.recv().await;
+    plugin.handle(&json!({ "id": 6, "method": "command/run",
+        "params": { "name": "Harness", "args": "chat a-1" } }));
+    assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
+    let logged = rx.recv().await.unwrap();
+    assert_eq!(logged["params"]["level"], "warn");
+    let message = logged["params"]["message"].as_str().unwrap();
+    assert_eq!(message, ":Harness chat needs the ui grant");
+}
+
+/// With `ui` but no daemon, `chat` warns that the daemon is down and opens
+/// no tab.
+#[cfg(unix)]
+#[tokio::test]
+async fn chat_without_a_daemon_opens_no_tab() {
+    let (mut plugin, mut rx) = plugin();
+    let data = tempfile::tempdir().unwrap();
+    initialize(&mut plugin, &["ui"], data.path(), &json!("/p"));
+    let _ = rx.recv().await;
+    plugin.handle(&json!({ "id": 7, "method": "command/run",
+        "params": { "name": "Harness", "args": "chat a-1" } }));
+    assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
+    let shown = rx.recv().await.unwrap();
+    assert_eq!(shown["method"], "ui/notify");
+    assert_eq!(shown["params"]["level"], "warn");
+    let message = shown["params"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("ruvi-harnessd is not running"),
+        "{message}"
+    );
+}

@@ -13,6 +13,7 @@ fn each_subcommand_completes_the_values_it_takes() {
         ("remove ", Some(Source::Worktrees)),
         ("discard c", Some(Source::Worktrees)),
         ("prompt ", Some(Source::Running)),
+        ("chat c", Some(Source::Running)),
         ("cancel c", Some(Source::Running)),
         ("stop ", Some(Source::Running)),
         ("start ", Some(Source::Backends)),

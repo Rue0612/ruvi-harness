@@ -1,0 +1,310 @@
+//! The chat tab against a fake Ruvi (the host channel) and a fake daemon
+//! (a real `daemon.sock` served by a test thread).
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::thread::JoinHandle;
+
+use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+
+use super::*;
+
+const ID: &str = "a-1";
+const TAB: u64 = 1;
+const BUFFER: u64 = 7;
+const INPUT: u64 = 3;
+const STREAM: u64 = 9;
+
+fn target(dir: &Path) -> Target {
+    Target {
+        id: ID.to_owned(),
+        project_root: PathBuf::from("/p"),
+        socket: dir.join(DEFAULT_SOCKET_NAME),
+    }
+}
+
+/// The next message to Ruvi, which must be a `method` request or notice.
+async fn expect(rx: &mut mpsc::UnboundedReceiver<Value>, method: &str) -> Value {
+    let message = rx.recv().await.unwrap();
+    assert_eq!(message["method"], method, "{message}");
+    message
+}
+
+/// Ruvi's answer to `request`.
+fn answer(host: &Host, request: &Value, result: &Value) {
+    host.complete(&json!({ "jsonrpc": "2.0", "id": request["id"], "result": result }));
+}
+
+/// Expects the next transcript write, answers it, and returns its text.
+async fn written(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>) -> String {
+    let write = expect(rx, methods::EDITOR_STREAM_WRITE).await;
+    assert_eq!(write["params"]["stream"], STREAM);
+    answer(host, &write, &Value::Null);
+    write["params"]["text"].as_str().unwrap().to_owned()
+}
+
+/// Answers one daemon connection: its request and a writer.
+type Handler = Box<dyn FnOnce(&Value, &mut UnixStream) + Send>;
+
+/// A daemon that serves one connection per handler, in the order they
+/// connect, and gives each the request and a writer.
+fn daemon(dir: &Path, handlers: Vec<Handler>) -> JoinHandle<()> {
+    let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
+    std::thread::spawn(move || {
+        // One thread per connection: a turn may wait for a later call.
+        let served: Vec<JoinHandle<()>> = handlers
+            .into_iter()
+            .map(|handler| {
+                let (stream, _) = listener.accept_verified().unwrap();
+                std::thread::spawn(move || {
+                    let mut writer = stream.try_clone().unwrap();
+                    let mut line = String::new();
+                    BufReader::new(stream).read_line(&mut line).unwrap();
+                    let request: Value = serde_json::from_str(&line).unwrap();
+                    handler(&request, &mut writer);
+                })
+            })
+            .collect();
+        for connection in served {
+            connection.join().unwrap();
+        }
+    })
+}
+
+fn reply(writer: &mut UnixStream, request: &Value, result: &Value) {
+    let message = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result });
+    writeln!(writer, "{message}").unwrap();
+}
+
+/// Opens a chat through the fake Ruvi, answering its three requests.
+async fn open_chat(dir: &Path) -> (Host, mpsc::UnboundedReceiver<Value>, Chats) {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (host, chats) = (Host::new(tx), Chats::default());
+    let opening = tokio::spawn({
+        let (host, chats, target) = (host.clone(), chats.clone(), target(dir));
+        async move { open(&host, &chats, target, PathBuf::from("/wt/a-1")).await }
+    });
+    let tab = expect(&mut rx, methods::TAB_OPEN).await;
+    answer(&host, &tab, &json!({ "tab": TAB, "buffer": BUFFER }));
+    let input = expect(&mut rx, methods::UI_INPUT_OPEN).await;
+    answer(&host, &input, &json!({ "input": INPUT }));
+    let stream = expect(&mut rx, methods::EDITOR_STREAM_OPEN).await;
+    answer(&host, &stream, &json!({ "stream": STREAM }));
+    assert_eq!(
+        opening.await.unwrap().unwrap(),
+        "a-1: chat opened in a new tab"
+    );
+    (host, rx, chats)
+}
+
+/// The chat opens a transcript tab on the worktree, docks the input box in
+/// that tab and streams into that tab's transcript from its top: never a
+/// split or panel, never another buffer (decision 0005, Ruvi ADR 0022).
+#[tokio::test]
+async fn open_asks_for_a_transcript_tab_input_and_stream() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (host, chats) = (Host::new(tx), Chats::default());
+    let dir = tempfile::tempdir().unwrap();
+    let opening = tokio::spawn({
+        let (host, chats, target) = (host.clone(), chats.clone(), target(dir.path()));
+        async move { open(&host, &chats, target, PathBuf::from("/wt/a-1")).await }
+    });
+    let tab = expect(&mut rx, methods::TAB_OPEN).await;
+    assert_eq!(
+        tab["params"],
+        json!({ "root": "/wt/a-1", "title": "Chat a-1", "transcript": true })
+    );
+    answer(&host, &tab, &json!({ "tab": TAB, "buffer": BUFFER }));
+    let input = expect(&mut rx, methods::UI_INPUT_OPEN).await;
+    assert_eq!(input["params"]["tab"], TAB);
+    assert_eq!(input["params"]["prompt"], INPUT_PROMPT);
+    answer(&host, &input, &json!({ "input": INPUT }));
+    let stream = expect(&mut rx, methods::EDITOR_STREAM_OPEN).await;
+    assert_eq!(
+        stream["params"],
+        json!({ "buffer": BUFFER, "at": { "line": 0, "col": 0 } })
+    );
+    answer(&host, &stream, &json!({ "stream": STREAM }));
+    opening.await.unwrap().unwrap();
+    assert!(chats.lock().contains_key(&INPUT));
+}
+
+/// A Ruvi without transcript tabs answers no buffer: the chat fails instead
+/// of writing anywhere else.
+#[tokio::test]
+async fn open_fails_without_a_transcript_buffer() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (host, chats) = (Host::new(tx), Chats::default());
+    let dir = tempfile::tempdir().unwrap();
+    let opening = tokio::spawn({
+        let (host, chats, target) = (host.clone(), chats.clone(), target(dir.path()));
+        async move { open(&host, &chats, target, PathBuf::from("/wt")).await }
+    });
+    let tab = expect(&mut rx, methods::TAB_OPEN).await;
+    answer(&host, &tab, &json!({ "tab": TAB }));
+    let err = opening.await.unwrap().unwrap_err();
+    assert!(err.message.contains("ADR 0022"), "{}", err.message);
+    assert!(chats.lock().is_empty());
+}
+
+/// A submitted line is echoed, sent as one `agent/prompt` with tool asks on,
+/// and the turn's own output is streamed in order; another agent's output on
+/// the same connection is dropped.
+#[tokio::test]
+async fn submit_prompts_the_agent_and_streams_its_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = daemon(
+        dir.path(),
+        vec![Box::new(|request, writer| {
+            assert_eq!(request["method"], "agent/prompt");
+            assert_eq!(
+                request["params"],
+                json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "confirm": true })
+            );
+            for (id, text) in [(ID, "Hel"), ("b-2", "not mine"), (ID, "lo")] {
+                let note = json!({ "jsonrpc": "2.0", "method": "agent/output",
+                    "params": { "id": id, "turn": 1, "kind": "text", "text": text } });
+                writeln!(writer, "{note}").unwrap();
+            }
+            let result = json!({ "text": "Hello", "report": { "stop_reason": "end_turn" } });
+            reply(writer, request, &result);
+        })],
+    );
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(&host, json!({ "input": INPUT, "text": " hi there\n" }));
+    assert_eq!(written(&host, &mut rx).await, "\n> hi there\n\n");
+    assert_eq!(written(&host, &mut rx).await, "Hel");
+    assert_eq!(written(&host, &mut rx).await, "lo");
+    assert_eq!(written(&host, &mut rx).await, "\n[turn ended] end_turn\n");
+    served.join().unwrap();
+}
+
+/// Empty lines and inputs of no chat send nothing.
+#[tokio::test]
+async fn blank_or_unknown_submits_are_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(&host, json!({ "input": INPUT, "text": "  \n" }));
+    chats.submit(&host, json!({ "input": INPUT + 1, "text": "hi" }));
+    chats.submit(&host, json!({ "input": "bad" }));
+    assert!(rx.try_recv().is_err());
+}
+
+/// One turn at a time per chat: a second line while the agent works is
+/// refused in the transcript. Closing the tab mid-turn cancels the turn, so
+/// the agent does not keep working unseen.
+#[tokio::test]
+async fn busy_chats_refuse_and_closing_mid_turn_cancels() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cancelled_tx, cancelled_rx) = std::sync::mpsc::channel::<()>();
+    let served = daemon(
+        dir.path(),
+        vec![
+            Box::new(move |prompt, writer| {
+                assert_eq!(prompt["method"], "agent/prompt");
+                // The turn ends only once the cancel came in.
+                cancelled_rx.recv().unwrap();
+                reply(
+                    writer,
+                    prompt,
+                    &json!({ "report": { "stop_reason": "cancelled" } }),
+                );
+            }),
+            Box::new(move |cancel, writer| {
+                assert_eq!(cancel["method"], "agent/cancel");
+                assert_eq!(cancel["params"], json!({ "repoPath": "/p", "id": ID }));
+                reply(writer, cancel, &json!({ "cancelled": ID }));
+                cancelled_tx.send(()).unwrap();
+            }),
+        ],
+    );
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(&host, json!({ "input": INPUT, "text": "first" }));
+    assert_eq!(written(&host, &mut rx).await, "\n> first\n\n");
+    chats.submit(&host, json!({ "input": INPUT, "text": "second" }));
+    let busy = written(&host, &mut rx).await;
+    assert!(busy.starts_with("\n[busy] "), "{busy}");
+    chats.closed(json!({ "input": INPUT }));
+    assert!(chats.lock().is_empty());
+    served.join().unwrap();
+}
+
+/// Closing an idle chat's tab only forgets it: no daemon call.
+#[tokio::test]
+async fn closing_an_idle_chat_calls_nobody() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_host, _rx, chats) = open_chat(dir.path()).await;
+    chats.closed(json!({ "input": INPUT }));
+    assert!(chats.lock().is_empty());
+}
+
+/// Only a running agent of this project, in this worktree, can chat.
+#[test]
+fn is_running_matches_the_id_and_the_worktree() {
+    let list = json!({ "agents": [
+        { "id": "a-1", "worktree": "/other/a-1" },
+        { "id": "b-1", "worktree": "/wt/b-1" },
+    ] });
+    assert!(is_running(&list, "b-1", Path::new("/wt/b-1")));
+    assert!(!is_running(&list, "a-1", Path::new("/wt/a-1")));
+    assert!(!is_running(&json!({}), "b-1", Path::new("/wt/b-1")));
+}
+
+fn worktree_reply(request: &Value, writer: &mut UnixStream) {
+    assert_eq!(request["method"], "worktree/get");
+    let worktree = json!({ "id": ID, "path": "/wt/a-1", "branch": "ruvi/agent/a-1",
+        "missing": false });
+    reply(writer, request, &json!({ "worktree": worktree }));
+}
+
+/// A worktree with a running agent in it gives the tab's root.
+#[test]
+fn locate_finds_a_running_agents_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = daemon(
+        dir.path(),
+        vec![
+            Box::new(worktree_reply),
+            Box::new(|request, writer| {
+                assert_eq!(request["method"], "agent/list");
+                let agents = json!({ "agents": [{ "id": ID, "worktree": "/wt/a-1" }] });
+                reply(writer, request, &agents);
+            }),
+        ],
+    );
+    assert_eq!(locate(&target(dir.path())), Ok(PathBuf::from("/wt/a-1")));
+    served.join().unwrap();
+}
+
+/// A worktree whose agent is not running gets no tab, and says how to start one.
+#[test]
+fn locate_refuses_an_agent_that_is_not_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = daemon(
+        dir.path(),
+        vec![
+            Box::new(worktree_reply),
+            Box::new(|request, writer| reply(writer, request, &json!({ "agents": [] }))),
+        ],
+    );
+    let err = locate(&target(dir.path())).unwrap_err();
+    assert_eq!(err, "a-1: not running; start an agent with :Harness start");
+    served.join().unwrap();
+}
+
+/// An unknown id is the daemon's error, named with the id.
+#[test]
+fn locate_reports_an_unknown_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = daemon(
+        dir.path(),
+        vec![Box::new(|request, writer| {
+            let error = json!({ "jsonrpc": "2.0", "id": request["id"],
+                "error": { "code": -32000, "message": "no agent worktree `a-1`" } });
+            writeln!(writer, "{error}").unwrap();
+        })],
+    );
+    let err = locate(&target(dir.path())).unwrap_err();
+    assert_eq!(err, "a-1: no agent worktree `a-1`");
+    served.join().unwrap();
+}
