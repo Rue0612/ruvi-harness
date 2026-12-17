@@ -1,4 +1,9 @@
-//! Memory engine building blocks. See `docs/memory-design.md` for the design.
+//! Memory engine building blocks for Wave 1.3. See `docs/memory-design.md`
+//! for the storage, trust, anchor and scoring design these modules implement.
 
+pub mod anchor;
 pub mod events;
 pub mod scoring;
+
+#[cfg(test)]
+mod anchor_tests;
