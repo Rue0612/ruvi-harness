@@ -4,6 +4,7 @@
 pub mod anchor;
 pub mod events;
 pub mod note;
+pub mod provenance;
 pub mod scoring;
 
 #[cfg(test)]
