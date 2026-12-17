@@ -16,65 +16,99 @@ must be re-checked with `cargo deny` when a crate is actually added.
 
 ## 1. Parsing
 
-`tree-sitter` is the only realistic parser that is incremental,
-error-tolerant and multi-language. `syn` parses Rust only, fails on any
-syntax error, and does not keep comments or positions the way an editor
-needs. `rust-analyzer`'s `ra_ap_syntax` handles Rust only and ships about
-weekly as a huge set of unstable crates. Ruvi already uses `tree-sitter` 0.25,
-so the question is not *which* parser but *how its grammars reach the
-harness, and where it runs*.
+Rue's priorities: security first, then token efficiency, then performance;
+rule 3 prefers pure Rust; v1 is Rust-only and built into the harness. Rue
+rejected the first draft (C `tree-sitter` in a helper): "Why C? Why not
+Rust?". Repository source is attacker-controlled (rule 10), so the parser
+reads hostile bytes. Facts checked on 2026-12-17 on the
+[crates.io API](https://crates.io/api/v1/crates/ra_ap_syntax), the `.crate`
+tarballs and the upstream repositories.
 
-The runtime is C (`lib.c`, built with `cc`), and each grammar is generated C.
-Repository source is attacker-controlled input (rule 10, "virus model").
-Feeding it to a C parser inside the Zone B daemon puts a memory-safety bug
-one crafted file away from the TCB.
-
-How Ruvi loads grammars (read-only check of `Rue0612/ruvi` `origin/main`,
-`crates/ruvi-core/src/treesitter/language.rs`): each grammar is a package
-under `$XDG_DATA_HOME/ruvi/grammars/<name>/` with `grammar.toml` (upstream
-URL + commit), `src/` and `lib/<name>.so`. `tree-sitter-loader` 0.25
-*compiles the C source with the system C compiler on first load* and
-`dlopen`s the result (`libloading` 0.8).
-
-| Option | What runs in the TCB | Languages | Cost |
+| Option | Error recovery | Safety and maturity | Cost |
 |---|---|---|---|
-| a. Reuse Ruvi's installed `.so` grammars in the daemon | Native code from a user-writable directory, plus a runtime C compiler run | All Ruvi grammars | Needs `unsafe` or `tree-sitter-loader` (large dependency tree); breaks the "never run code from disk by surprise" spirit of rule 10 |
-| b. Statically link `tree-sitter` + fixed grammar crates into the daemon | The C parser, on hostile input | Fixed set (Rust first) | Simple and fast; C parser bugs become daemon bugs |
-| c. **Statically linked, in a confined helper process** | Nothing: the daemon never links tree-sitter | Fixed set (Rust first) | One long-lived helper per daemon, a small pipe protocol |
-| d. Option c, but the helper loads Ruvi's `.so` grammars read-only | Nothing | All Ruvi grammars | Needs `unsafe` (or `tree-sitter-loader`) in the helper; trusts Ruvi's build of each grammar |
+| **`ra_ap_syntax` 0.0.372**: rust-analyzer's parser + `rowan` CST. Pure Rust, MIT OR Apache-2.0 | Yes, by design | `rust-lang` org, 17 k stars, 4.5 M downloads. One `unsafe` line in the parser crates; `rowan` and `triomphe` use `unsafe` inside | ~27 new crates, MSRV 1.98, `0.0.N` versions, pre-release `rowan` |
+| `syn` 3.0.10 (dtolnay). Pure Rust, MIT OR Apache-2.0 | **None**: one `Err`, no tree | 3.5 G downloads, some `unsafe` | 0 new crates (already locked for proc macros), MSRV 1.71 |
+| tree-sitter 0.27.3 + `tree-sitter-rust` (first draft) | Yes | C: 24 k lines of runtime + a 206 k-line generated `parser.c` | C compiler, confined helper |
+| `mesquite` 0.26.1: safe-Rust port of the tree-sitter runtime + 58 grammars. MIT, MSRV 1.89, `forbid(unsafe_code)` | Yes | **New**: repo created 2026-10-08, 3 releases, ~1.2 k downloads, 1 star, one owner account. Self-reported 0.68-0.71x C parse time on Rust, unverified | Fails rule 3 today |
+| `tree-sitter-c2rust` 0.25.2; `rustc-ap-rustc_parse` 727 | Yes; n/a | c2rust: C transpiled, 26.7 k lines with ~1000 `unsafe` lines, last release 2025-02-21 (upstream is 0.27). rustc-ap: last release 2021-07-06 | Reject both |
 
-**Recommendation: c.**
+**Recommendation: `ra_ap_syntax`, in-process, for Rust in v1. No C, and no
+helper process, in the daemon.**
 
-- The helper is the `collective` binary started in a parse mode, inside
-  `bwrap --unshare-all` + Landlock + seccomp via `ruvi-harness-sandbox`: no
-  network, **no filesystem** (only the binary and its libraries mounted),
-  `rlimit` caps, `--die-with-parent`. Blob bytes go in over stdin; length-
-  prefixed JSON records come out over stdout. The daemon caps record count
-  and size and validates every record. A helper that dies or misbehaves is
-  restarted, and the blob is marked unparsed, never guessed.
-- Worst case if the parser is compromised: it can lie about the index of a
-  repository the attacker already controls. That can make blast radius wrong,
-  or make a `symbol` anchor match when it should not, so a stale note gets
-  served. Notes never grant permissions (`memory-design.md` §4), so the harm
-  is bounded. Option b's worst case is code execution in the TCB.
-- How the daemon avoids linking the parser: `collective` gets a `parser`
-  cargo feature that is off by default. The helper binary declares it in
-  `required-features`, and `ruvi-harnessd` depends on `collective` without
-  it. A CI check asserts the `ruvi-harnessd` binary has no `ts_parser_new`
-  symbol, so a feature-unification mistake fails CI instead of silently
-  putting C in the TCB.
-- Grammars: `tree-sitter-rust` only for v1, since the harness and Ruvi are
-  Rust. Each new language is a new dependency proposal. Keep the grammar's
-  upstream commit in line with Ruvi's pinned `rev` so the editor and the
-  harness see the same trees.
-- This **departs from TASKS.md** ("reusing Ruvi grammars"): we reuse Ruvi's
-  grammar *choice and pins*, not its compiled `.so` files. TASKS.md wording
-  changes if Rue agrees.
+- **Error recovery decides it.** The index must stay useful while agents edit.
+  rust-analyzer's [architecture doc](https://github.com/rust-lang/rust-analyzer/blob/master/docs/book/src/contributing/architecture.md)
+  states "parsing never fails, the parser produces `(T, Vec<Error>)`"; its
+  [syntax doc](https://github.com/rust-lang/rust-analyzer/blob/master/docs/book/src/contributing/syntax.md)
+  says the tree is lossless and stray input becomes an `ERROR` node.
+  `syn::parse_file` returns one `Err`: one unbalanced brace drops the whole
+  file from the index exactly when blast radius is wanted.
+- **Token efficiency.** Every `rowan` node has an exact byte `TextRange`, so
+  tools can return one symbol's source or signature instead of a file.
+  `Parse::errors()` is also the syntax check that `TASKS.md` plans for the
+  Pre-LLM Verification Loop (Wave 1.2): 0 tokens, one parser.
+- **Security.** No C compiler, no `dlopen`; `ra_ap_*`, `rowan` and `triomphe`
+  declare `build = false`. By grep, `ra_ap_parser` has one `unsafe` (a `u16`
+  to `SyntaxKind` transmute behind an `assert!`) and `ra_ap_syntax` none. The
+  rest sits in tree storage: `rowan` (38 lines, its own `Arc` and thin DSTs),
+  `triomphe` (~140), `smol_str` (~37), `hashbrown`. Our code keeps
+  `#![forbid(unsafe_code)]`, but the TCB is not `unsafe`-free: safe parser
+  logic over container code, against 24 k lines of C.
+- **Hostile input.** The parser's step limit *panics* ("the parser seems
+  stuck" at 15 M steps, [parser.rs](https://github.com/rust-lang/rust-analyzer/blob/master/crates/parser/src/parser.rs)),
+  and neither `ra_ap_parser` nor `syn` has a nesting limit (grepped), so
+  `((((…` can overflow the stack (an abort, not memory corruption).
+  Mitigations, all named constants: a maximum blob size; a maximum bracket
+  depth checked with `ra-ap-rustc_lexer` before parsing; a parse thread with a
+  fixed stack; `catch_unwind` (the workspace has no `panic = "abort"`) turning
+  a panic into "blob unparsed". Worst case of a parser bug: a wrong index of a
+  repository the attacker already controls; notes never grant permissions
+  (`memory-design.md` §4). The indexer stays a pure `fn(path, bytes) ->
+  records` in `collective` (no git, no I/O), so a sandboxed helper can wrap it
+  later without changing the data.
 
-**What would change it:** measured helper overhead above the §6 budget →
-b, accepting the risk. Demand for many languages in v1 → d. A pure-Rust
-tree-sitter runtime that is maintained, fuzzed and widely used → link it
-in-process.
+**Costs Rue should weigh:**
+
+- *MSRV.* 0.0.372 needs Rust 1.98; rust-analyzer's MSRV rose from 1.86 (June
+  2025) to 1.98 (Aug 2026), so every bump chases stable. The workspace has
+  `rust-version = "1.89"`, `rust-toolchain.toml` says `stable` (here 1.99.1).
+  No release needs 1.89 or 1.90, and the newest one under it (MSRV 1.88)
+  predates 2025-12-01, against rule 3's "last year". v1 needs `rust-version`
+  raised to 1.98.
+- *No stability promise.* `ra_ap_*` are auto-published as `0.0.N` with
+  `--exact` pins ([autopublish.yaml](https://github.com/rust-lang/rust-analyzer/blob/master/.github/workflows/autopublish.yaml)),
+  56 releases in 12 months; `rowan` is "deliberately kept under 1.0 and always
+  makes semver-incompatible upgrades" (architecture doc) and 0.0.372 uses its
+  pre-release `0.18.0-alpha.2`. Mitigation: exact-pin the four `ra_ap_*`
+  crates, bump on purpose, keep one thin wrapper module (parse, walk, ranges).
+- *More crates and no performance data.* About 27 new lockfile entries (§7),
+  six older than rule 3's one year. I found no published throughput, build
+  time or binary size for the parser crates; the §6 benchmark measures them.
+
+**Why not `syn` (the fallback).** It adds no crates (`syn`, `proc-macro2` and
+`unicode-ident` are already locked as proc-macro build dependencies) and has
+MSRV 1.71. But it has no recovery, its README says it represents "most stable
+Rust source and some unstable syntax", and its lexer turns `///` into
+`#[doc = "…"]` attributes ([`doc_comment`](https://github.com/dtolnay/proc-macro2/blob/master/src/parse.rs)),
+so a doc edit looks like an attribute edit and `ast1` (§4) could not ignore
+docs without ignoring real `#[doc]` attributes. It has no node kinds (the hash
+would be token-level) and needs `span-locations` for line and column.
+
+**Later languages.** No pure-Rust parser covers many languages and meets
+rule 3 today; the only multi-language one found is `mesquite`. Single-language
+ones exist: `oxc_parser` (JS/TS, 0.163.0, MSRV 1.98) and `ruff_python_parser`
+(Python, 0.0.24, "an internal component crate of Ruff"). Each language is its
+own proposal. Where nothing pure-Rust qualifies, tree-sitter stays the plan,
+**confined, never in the daemon**: static grammar crates in a helper under
+`ruvi-harness-sandbox` (`bwrap --unshare-all`, Landlock, seccomp, no network,
+no filesystem, `rlimit`s), length-prefixed records over pipes that the daemon
+validates, a `parser` cargo feature off by default, and a CI check that the
+daemon has no `ts_parser_new` symbol. Re-check `mesquite` first.
+
+**What would change it:** `syn` instead, if Rue refuses the MSRV bump, the
+crate count or the pre-release `rowan` (cost: a file with a syntax error is
+unparsed). A confined helper for Rust too, if fuzzing with hostile corpora
+finds a crash the caps cannot bound. `mesquite` for later languages, once it
+has a year of releases, a known maintainer or wide use, and fuzzing.
 
 ## 2. Git access
 
@@ -88,7 +122,7 @@ blob id`) and blob bytes.
 
 **Recommendation: a.** It adds no dependency and reuses hardening that is
 already tested. `git cat-file --batch` streams blobs, so spawn cost is paid
-once per repository. The daemon reads git and hands blobs to the helper.
+once per repository. The daemon reads git and hands blobs to the indexer.
 `collective` stays git-free: its indexer is a pure function of
 `(path, blob id, bytes)`, which keeps it standalone (rule 4). The standalone
 `collective` CLI's own git access is a Wave 1.4 question.
@@ -118,7 +152,7 @@ blast radius to be useful (for example, most real call edges unresolved).
 
 `symbol { path, qualname, kind, hash }`:
 
-- `kind`: a **harness-defined** enum, not a grammar node name, so a grammar
+- `kind`: a **harness-defined** enum, not a parser node name, so a parser
   update cannot change identity: `fn`, `method`, `struct`, `enum`, `union`,
   `trait`, `impl`, `const`, `static`, `type`, `mod`, `macro`.
 - `qualname`: the nesting path **inside the file**, `::`-joined:
@@ -129,30 +163,34 @@ blast radius to be useful (for example, most real call edges unresolved).
   gets wrong. Recommended: file-local.
 - Ambiguity (two items with the same `qualname` + `kind` in one file, for
   example `cfg` variants) makes the symbol **unanchorable**: the anchor is
-  refused (fail closed), never disambiguated by position.
+  refused (fail closed), never disambiguated by position. So is a symbol whose
+  node contains an `ERROR` node: a half-edited symbol never gets a hash.
 
 ### Content hash (exact normalization, scheme `ast1`)
 
 Over the symbol's node, including attributes and its signature:
 
-1. Walk the subtree in pre-order with a `TreeCursor`.
-2. Skip every node where `is_extra()` is true. In `tree-sitter-rust` these
-   are `line_comment` and `block_comment`, doc comments included.
-   Whitespace is never a node, so it is ignored without a rule.
-3. For a non-leaf node, emit `0x01, u32le(len(kind)), kind`; after its
-   children, emit `0x02`. For a leaf, emit `0x03, u32le(len(kind)), kind,
-   u32le(len(text)), text`, where `text` is the token's exact source bytes.
-   `kind` is the grammar's node-kind *name* (stable across grammar builds,
-   unlike numeric ids). Field names are not hashed.
-4. Prefix the stream with the domain tag `b"ruvi-symbol-hash\0ast1\0"` and the
-   grammar name. Hash with SHA-256.
+1. Walk the symbol's `rowan` node with `preorder_with_tokens()`.
+2. Skip every token with `SyntaxKind::is_trivia()`: `WHITESPACE` and
+   `COMMENT`. `///` doc comments are `COMMENT` tokens, so they are skipped;
+   `#[doc = "…"]` is an attribute node and is hashed.
+3. For a node, emit `0x01, u32le(len(kind)), kind`; after its children, emit
+   `0x02`. For a token, emit `0x03, u32le(len(kind)), kind, u32le(len(text)),
+   text`, where `text` is the token's exact source bytes. `kind` is the
+   `SyntaxKind` variant *name* from its derived `Debug`: numeric ids change
+   between releases and there is no `name()` API, so a parser bump can rename
+   kinds. A golden-hash test corpus in CI must fail on any such change and
+   force `ast2`. `rowan` has no field names, so none are hashed.
+4. Prefix the stream with the domain tag `b"ruvi-symbol-hash\0ast1\0"`, the
+   parser name and a fixed edition constant (`ra_ap_syntax`, 2024: the
+   edition changes lexing, e.g. `gen`). Hash with SHA-256.
 5. Text form: **`sha256-ast1:<64 lowercase hex>`**.
 
 Stability: rustfmt runs, re-indentation, comment and doc-comment edits →
 same hash. Any token change (body, signature, attribute, literal content)
 → new hash, same identity. A rename or a move to another file → new
 identity, so the anchor no longer resolves; relocating anchors by hash is
-out of scope. A grammar upgrade that renames node kinds → a new scheme
+out of scope. A parser upgrade that renames node kinds → a new scheme
 (`ast2`), since the scheme tag names normalization and algorithm together.
 Tagged strings are already the format (`memory-design.md` §3), so this is
 not a format change.
@@ -181,7 +219,7 @@ The index is **derived data**: rebuildable, never migrated
 (`memory-design.md` §3).
 
 - **Content-addressed per-blob cache:** parse output is keyed by
-  `(scheme, grammar, blob id)`. A tree's index is assembled from its blobs,
+  `(scheme, parser pin, blob id)`. A tree's index is assembled from its blobs,
   so a new tree re-parses only the changed blobs. Agent worktrees of one
   repository share almost all their blobs.
 - **v1: in memory only**, per repository, with LRU eviction by byte size
@@ -202,55 +240,71 @@ everything else:
 | Measure | Target |
 |---|---|
 | Query (symbol lookup, blast radius at default depth), p99 under 100 agents | ≤ 5 ms, served from memory, never waits on a parse |
-| Incremental re-index of one changed blob (helper round trip) | ≤ 10 ms p99 |
+| Incremental re-index of one changed blob (in-process parse + extract) | ≤ 10 ms p99 |
 | Cold index of a 100 kLOC Rust repository | ≤ 1 s wall time, off the request path. Queries before it finishes answer "index building", never block |
 | Daemon memory per indexed 100 kLOC | documented bound, measured |
 
 Each target is a named constant in the benchmark, measured on the harness
-and Ruvi repositories. A miss reopens §1c vs §1b with the numbers.
+and Ruvi repositories. A miss reopens the parser choice (§1) with the numbers.
 
 ## 7. New crates proposed (rule 3)
 
 `sha2` 0.11 is **already** in `Cargo.lock` (used by `ruvi-harnessd`) and is
-reused, with only a new `collective` edge. `cc` and `serde_json` (build
-dependencies of `tree-sitter`) are already present. No `gix`,
-`tree-sitter-loader` or `libloading`.
+reused, with only a new `collective` edge. Nothing here compiles C. Versions
+and dates are from the crates.io API on 2026-12-17; the transitive list is
+derived from crate metadata for Linux, and `cargo tree` gives the exact tree
+when the crates are added.
 
-| Crate | Version | License | Maintainer | Last release | Why std/existing deps can't | Features |
+| Crate | Version | License | Owner | Last release | Why std/existing deps can't | Features |
 |---|---|---|---|---|---|---|
-| `tree-sitter` | 0.27.x ([docs.rs](https://docs.rs/crate/tree-sitter/latest), [release](https://newreleases.io/project/github/tree-sitter/tree-sitter/release/v0.27.0)); Ruvi uses 0.25 | MIT ([crates.io](https://crates.io/crates/tree-sitter)) | tree-sitter org (GitHub) | 0.27.0, late 2026 | No parser in std or the lockfile | `default-features = false` if it builds without `std` (to verify), else default `std` only; never `wasm` |
-| `tree-sitter-rust` | 0.24.2 | MIT ([lib.rs](https://lib.rs/crates/tree-sitter-rust), [repo](https://github.com/tree-sitter/tree-sitter-rust)) | tree-sitter org | 2026-03-27 | The Rust grammar | none |
-| `tree-sitter-language` (transitive) | 0.1 | MIT | tree-sitter org | to check | Required by both above | none |
-| `streaming-iterator` (transitive) | 0.1.9 | MIT OR Apache-2.0 | sfackler | to check | Required by `tree-sitter` | none |
-| `regex`, `regex-syntax` (+ `regex-automata`, and with `perf` also `aho-corasick`, `memchr`), transitive | 1.x / 0.8 | MIT OR Apache-2.0 | rust-lang (BurntSushi) | active | Required by `tree-sitter` for query predicates | as `tree-sitter` sets them; drop `perf` if `std` can be off |
+| `ra_ap_syntax` + transitive `ra_ap_parser`, `ra_ap_stdx`, `ra_ap_edition` | `=0.0.372` (all four) | MIT OR Apache-2.0 | `rust-lang-owner` | 2026-12-15 | No Rust parser in std or the lockfile | none |
+| `rowan` (transitive) | 0.18.0-alpha.2 (pre-release) | MIT OR Apache-2.0 | `rust-lang-owner` | 2026-10-21 | Lossless syntax tree | none (`serde1` off) |
+| `ra-ap-rustc_lexer` (transitive; also the depth pre-check) | 0.180.0 | "MIT / Apache-2.0" (legacy spelling; `cargo deny` must accept it) | `rust-lang-owner` | 2026-11-01 | Rust tokenizer | none |
 
-All licenses are on the `deny.toml` allow list (MIT, Apache-2.0). Ruvi's
-lockfile already has all of them except `tree-sitter-rust`. The exact
-version, release date and maintainer
-list come from crates.io when the crates are added, followed by
-`cargo deny check advisories` and
-`cargo deny --offline check licenses bans sources` (rule 2), reported in
-the PR. All are linked only into the helper (feature `parser`), never into
-the daemon.
+Other new transitive crates (MIT and/or Apache-2.0; `unicode-properties` is
+`(MIT OR Apache-2.0) AND Unicode-3.0`, all allowed): `rustc-literal-escaper`,
+`rustc-hash` 2.1.5, `smol_str`, `triomphe`, `winnow` 0.7, `itertools` 0.15,
+`either`, `smallvec`, `tracing`, `tracing-core`, `unicode-properties`,
+`thin-vec`, `crossbeam-channel`, `crossbeam-utils`, `jod-thread` (the last
+four only for `ra_ap_stdx`); from `rowan`: `hashbrown` 0.14.5, `rustc-hash`
+1.1.0, `memoffset`, `text-size`, `countme`; and `drop_bomb`. That is 27 new
+entries; `memchr`, `unicode-ident`, `pin-project-lite`, `libc` and `autocfg`
+are already locked.
+
+- **Older than rule 3's one year** (small finished crates; owners rust-lang or
+  matklad, `memoffset` by RalfJung): `rustc-hash` 1.1.0 (2020-02), `drop_bomb`
+  0.1.6 (2021-09), `countme` 3.0.1 (2022-03), `text-size` 1.1.1 (2023-06),
+  `memoffset` 0.9.1 (2024-03), `hashbrown` 0.14.5 (2024-04). Approving §7 is
+  an explicit exception for these six.
+- **Duplicates** (`multiple-versions = "warn"`): `rustc-hash` 1 and 2, a third
+  `hashbrown`, `winnow` 0.7 beside the locked 1.0.
+- **Advisories:** RustSec has old, fixed entries for `hashbrown`, `memoffset`,
+  `smallvec` and `tracing`; the versions here are past the patched ones. I
+  could not read `crossbeam-*` and `thin-vec` (GitHub rate limit). The verdict
+  is `cargo deny check advisories` and `cargo deny --offline check licenses
+  bans sources` (rule 2), reported in the PR.
 
 ## 8. Decisions for Rue
 
-1. **Parser placement:** §1c (static grammars, confined helper, daemon
-   never links tree-sitter; recommended), or b (in-process), or d (helper
-   loads Ruvi `.so` grammars). Includes rewording TASKS.md's "reusing Ruvi
-   grammars".
-2. **Languages in v1:** Rust only (recommended); each further grammar is a
-   separate proposal.
+1. **Parser:** `ra_ap_syntax` in-process, pure Rust, no C in the daemon
+   (recommended); `syn` as the fallback; or a confined C `tree-sitter` helper.
+   Includes raising `rust-version` to 1.98 and rewording `TASKS.md` (lines 25,
+   31) and `ARCHITECTURE.md` (lines 29, 53), which say `tree-sitter` and
+   "reusing Ruvi grammars".
+2. **Languages in v1:** Rust only (recommended). Later languages are separate
+   proposals: a pure-Rust parser if one qualifies (re-check `mesquite`), else
+   tree-sitter in a confined helper.
 3. **Git access:** hardened `git` CLI (recommended) vs `gix`; update the
    "works today with `gix`" line in `memory-design.md` §5.
 4. **LSP:** move from 1.1 to Wave 1.2 (recommended).
 5. **Identity:** file-local `qualname` + harness `kind` enum; ambiguous
    symbols unanchorable (recommended) vs crate-level paths.
 6. **Hash:** the `ast1` normalization above, SHA-256, tag
-   `sha256-ast1:` (recommended) vs plain `sha256:`.
+   `sha256-ast1:` (recommended) vs plain `sha256:`, or a tokens-only scheme
+   that survives `SyntaxKind` renames.
 7. **Scheme upgrades:** a new `rehashed` event (source data) vs letting
-   symbol anchors invalidate on a grammar upgrade.
+   symbol anchors invalidate on a parser upgrade.
 8. **Storage:** in-memory per-blob cache for v1, disk only past the 1 s
    rebuild budget (recommended).
-9. **New crates:** approve §7 (`tree-sitter`, `tree-sitter-rust` and their
-   transitive crates).
+9. **New crates:** approve §7 (the four `ra_ap_*` crates, the pre-release
+   `rowan` and their transitive crates, including the six older than a year).
