@@ -9,4 +9,5 @@
 
 pub mod capsule;
 pub mod mcp;
+pub mod memory;
 pub mod store;
