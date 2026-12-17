@@ -558,9 +558,9 @@ memory alone.
 - **Harness `TASKS.md`:** Wave 1.3 rewritten to match, with its dependency on
   Wave 1.1 (symbol anchors) and Wave 1.4 (MCP socket); command shims and the
   wasted-calls metric added to Wave 1.2.
-- **Citation fixes** in `ARCHITECTURE.md` §6 and Ruvi
-  `docs/harness-architecture.md` §4 (FadeMem venue, ObsDrop, ReCAP,
-  MicroCompact) are left to the thread already moving those lines.
+- **Citation fixes** in `ARCHITECTURE.md` §6 (FadeMem venue, ObsDrop, ReCAP,
+  MicroCompact), which now points here. Ruvi's `docs/harness-architecture.md`
+  copy is being removed in favour of this repository's `ARCHITECTURE.md`.
 
 ## 10. Left open (cheap to decide later)
 
