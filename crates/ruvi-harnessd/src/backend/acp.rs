@@ -16,9 +16,9 @@ use std::time::Duration;
 use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v1::{
     AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES, CancelNotification, ClientCapabilities, ContentBlock,
-    Implementation, InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse,
-    PermissionOptionKind, PromptRequest as AcpPromptRequest, PromptResponse,
-    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    Implementation, InitializeRequest, InitializeResponse, McpServer, McpServerStdio,
+    NewSessionRequest, NewSessionResponse, PermissionOptionKind, PromptRequest as AcpPromptRequest,
+    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate,
 };
 use ruvi_harness_sandbox::ExecutionMode;
@@ -154,8 +154,7 @@ impl AgentBackend for AcpBackend {
     }
 
     fn open_session(&mut self, req: &SessionOpenRequest) -> Result<SessionHandle, BackendError> {
-        let acp_req = NewSessionRequest::new(&req.cwd);
-        let params = serde_json::to_value(acp_req)?;
+        let params = new_session_params(req)?;
         let raw = self.ensure_transport()?.call_with_handler(
             AGENT_METHOD_NAMES.session_new,
             &params,
@@ -263,6 +262,23 @@ impl AgentBackend for AcpBackend {
         }
         Ok(())
     }
+}
+
+/// `session/new` parameters: the worktree and the daemon's MCP servers, each
+/// as a stdio server (the only transport every ACP v1 agent supports).
+pub(crate) fn new_session_params(req: &SessionOpenRequest) -> Result<Value, BackendError> {
+    let servers = req
+        .mcp_servers
+        .iter()
+        .map(|server| {
+            McpServer::Stdio(
+                McpServerStdio::new(&server.name, &server.command).args(server.args.clone()),
+            )
+        })
+        .collect();
+    Ok(serde_json::to_value(
+        NewSessionRequest::new(&req.cwd).mcp_servers(servers),
+    )?)
 }
 
 fn reject_unexpected_incoming(writer: &mut RpcWriter, msg: &Value) -> Result<(), BackendError> {
@@ -393,3 +409,7 @@ fn permission_outcome(params: Value, ask: &mut PermissionAsk<'_>) -> RequestPerm
             ))
         })
 }
+
+#[cfg(test)]
+#[path = "acp_session_tests.rs"]
+mod session_tests;

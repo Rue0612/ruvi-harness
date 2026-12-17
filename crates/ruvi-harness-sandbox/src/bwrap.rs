@@ -284,10 +284,13 @@ impl ZoneLauncher {
         program: &OsStr,
         args: &[OsString],
     ) -> Result<(Vec<OsString>, StubGuard), SandboxError> {
-        let policy = spec.policy();
+        let mut policy = spec.policy();
         let mut read_only: Vec<(&Path, &Path)> = spec.read_only_files.to_vec();
         if let Some(mcp_dir) = spec.mcp_socket_dir {
             read_only.push((mcp_dir, Path::new(crate::ZONE_A_MCP_DIR)));
+            // The agent starts `<trampoline> mcp-bridge` as its MCP server.
+            policy.read.push(self.trampoline.clone());
+            policy.execute.push(self.trampoline.clone());
         }
         let inputs = LaunchInputs {
             policy: &policy,

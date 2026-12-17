@@ -9,6 +9,8 @@
 //! - [`bwrap`]: top-level `bwrap --unshare-all` + Landlock launcher for Zones A
 //!   and C with read-only config/hook overlays, canary `.env` mounting, and
 //!   hard timeout process-tree kill.
+//! - [`mcp_bridge`]: `mcp-bridge`, the bounded stdio ↔ MCP-socket bridge an
+//!   agent in Zone A starts as its MCP server.
 //! - [`canary`]: canary token generation, `.env` honeypot substitution, and
 //!   outbound secret scanning.
 //! - [`console`]: Tier 0/1/2 console policy broker and Plan vs. Build tool
@@ -42,6 +44,8 @@ mod exec_relay;
 pub mod git_shim;
 #[cfg(target_os = "linux")]
 mod landlock;
+#[cfg(unix)]
+pub mod mcp_bridge;
 pub mod path_guard;
 mod policy;
 mod zone_a;

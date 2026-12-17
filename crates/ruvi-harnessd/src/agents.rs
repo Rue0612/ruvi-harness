@@ -21,6 +21,7 @@ use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
 use crate::backend::acp::AcpBackend;
 use crate::backend::driver::DriverBackend;
+use crate::backend::mcp_server::McpServerSpec;
 use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
@@ -305,6 +306,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         model: None,
         resume_session_id: None,
         capsule_context: None,
+        mcp_servers: harness_mcp_servers(input.trampoline),
     })?;
     let cancel = backend.cancel_handle(&session.session_id)?;
     let info = AgentInfo {
@@ -358,6 +360,22 @@ fn start_servers(
         Arc::clone(&input.mcp_service),
     )?;
     Ok((proxy, mcp))
+}
+
+/// The daemon-generated MCP server list for an agent: the in-zone bridge to
+/// its own socket. Fails closed: without a usable bridge the agent starts
+/// with no MCP server at all, never with another one, and the log says why.
+fn harness_mcp_servers(trampoline: &Path) -> Vec<McpServerSpec> {
+    McpServerSpec::harness_bridge(trampoline).map_or_else(
+        || {
+            eprintln!(
+                "ruvi-harnessd: agent starts without MCP: trampoline {} is not an absolute path",
+                trampoline.display()
+            );
+            Vec::new()
+        },
+        |server| vec![server],
+    )
 }
 
 /// Agents run for a long time, so there is no CPU-time cap.

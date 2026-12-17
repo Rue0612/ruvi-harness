@@ -242,7 +242,7 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS.len();
     assert!(
         text.contains(&format!("mcp_tools={tools}")),
-        "the agent reaches its MCP socket at the fixed in-zone path: {text}"
+        "the agent reaches its MCP socket through the daemon-named bridge: {text}"
     );
     let mcp_socket = log.with_file_name("mcp").join(MCP_SOCKET_NAME);
     assert!(mcp_socket.exists(), "MCP socket on the host while running");
