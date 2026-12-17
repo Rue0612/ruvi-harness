@@ -48,7 +48,7 @@ tarballs.
   `syn`'s token buffer recurses unbounded), hence the caps below.
 - **`syn` also has `unsafe`** (its token `Cursor`), another reason to confine.
 
-**Confined helper (`ruvi-harness-sandbox`):** the daemon never links `syn`.
+**Confined helper (`ruvi-harness-indexer` crate, [decision 0009](./decisions/0009-parser-helper-crate.md); run by `ruvi-harness-sandbox`):** the daemon never links `syn`.
 It runs a helper under the same sandbox as agents (bwrap, Landlock,
 seccomp): no network, no writes, no filesystem beyond the binary. The daemon
 reads committed git blobs and sends the bytes on stdin; the helper writes one
