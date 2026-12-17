@@ -1,0 +1,234 @@
+//! Read-only git access for the code cartography (`docs/cartography-design.md`
+//! §2b, decided by Rue on 2026-12-17).
+//!
+//! Repository content is hostile, so git never sees the repository itself: it
+//! runs against a harness-owned shim (`shim`) whose only link to the
+//! repository is `objects/info/alternates`. Every git process runs confined
+//! (`confine`): only the shim and the real objects directory are readable,
+//! nothing is writable, no network, a clean environment, a wall-clock deadline
+//! (`watchdog`), and `--no-replace-objects`. Only four commands run:
+//!
+//! - `git version`, once, against the version floor (`version`);
+//! - one persistent `cat-file --batch-command` per repository (`batch`) for
+//!   commit → tree, object sizes (the size cap is checked first) and blob
+//!   bytes;
+//! - `ls-tree -r -z` and `diff-tree -r -z --raw` (`listing`), whose output is
+//!   size-capped and checked entry by entry.
+//!
+//! Only full [`ObjectId`]s reach git. Symlinks and submodules are skipped.
+
+mod batch;
+mod confine;
+mod error;
+mod listing;
+mod object_id;
+mod oneshot;
+mod shim;
+mod version;
+mod watchdog;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use self::batch::{BatchProcess, Query};
+pub use self::confine::{GIT_PROGRAM_NAME, READER_CPU_SECS, ReaderSandbox, find_git};
+pub use self::error::GitReadError;
+pub use self::listing::{
+    MAX_PATH_BYTES, MalformedOutput, Skipped, TreeChange, TreeDiff, TreeFile, TreeListing,
+};
+pub use self::object_id::{InvalidObjectId, OBJECT_ID_HEX_LEN, ObjectId};
+pub use self::shim::ShimError;
+pub use self::version::{GitRelease, PATCHED_RELEASES, is_patched, parse_git_version};
+
+/// Largest blob the reader returns; larger blobs are reported, not read. The
+/// indexer refuses larger blobs anyway.
+pub const MAX_BLOB_BYTES: u64 = collective::cartography::wire::MAX_BLOB_BYTES as u64;
+/// Largest `ls-tree` or `diff-tree` output accepted.
+pub const MAX_LISTING_BYTES: usize = 64 * 1024 * 1024;
+/// Largest `git version` output accepted.
+const MAX_VERSION_BYTES: usize = 256;
+/// Default wall-clock deadline of one git request.
+pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Object type of file contents.
+const KIND_BLOB: &str = "blob";
+/// Object type of a directory listing.
+const KIND_TREE: &str = "tree";
+
+/// Everything a reader is built from.
+#[derive(Clone, Debug)]
+pub struct GitReaderSpec {
+    /// Program that understands `sandbox-exec` (the daemon's own executable).
+    pub trampoline: PathBuf,
+    /// Absolute path of git.
+    pub git: PathBuf,
+    /// Harness-owned directory that holds one shim per repository.
+    pub shim_root: PathBuf,
+    /// The repository's real objects directory (`<common git dir>/objects`).
+    pub objects_dir: PathBuf,
+    /// Wall-clock deadline of each git request.
+    pub timeout: Duration,
+}
+
+impl GitReaderSpec {
+    /// A spec with git looked up in the daemon's `$PATH` and the default
+    /// deadline.
+    pub fn new(
+        trampoline: PathBuf,
+        shim_root: PathBuf,
+        objects_dir: PathBuf,
+    ) -> Result<Self, GitReadError> {
+        let path_var = std::env::var_os("PATH");
+        let git = find_git(path_var.as_deref()).ok_or(GitReadError::GitNotFound)?;
+        Ok(Self {
+            trampoline,
+            git,
+            shim_root,
+            objects_dir,
+            timeout: DEFAULT_REQUEST_TIMEOUT,
+        })
+    }
+}
+
+/// A blob read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BlobRead {
+    /// The blob's bytes.
+    Bytes(Vec<u8>),
+    /// The blob is larger than [`MAX_BLOB_BYTES`]; it was not read.
+    TooLarge {
+        /// Its size in bytes.
+        size: u64,
+    },
+}
+
+/// Read-only, confined access to one repository's objects.
+pub struct GitReader {
+    sandbox: ReaderSandbox,
+    timeout: Duration,
+    batch: Option<BatchProcess>,
+}
+
+impl GitReader {
+    /// Prepares the shim and checks git against the version floor. The batch
+    /// process starts on the first read.
+    pub fn open(spec: GitReaderSpec) -> Result<Self, GitReadError> {
+        let (shim, objects) = shim::prepare(&spec.shim_root, &spec.objects_dir)?;
+        let sandbox = ReaderSandbox {
+            trampoline: spec.trampoline,
+            git: spec.git,
+            shim,
+            objects,
+        };
+        let output = oneshot::run(
+            sandbox.command(&["version"]),
+            "version",
+            MAX_VERSION_BYTES,
+            spec.timeout,
+        )?;
+        let found = String::from_utf8_lossy(&output).trim().to_owned();
+        if !parse_git_version(&found).is_some_and(is_patched) {
+            return Err(GitReadError::GitTooOld { found });
+        }
+        Ok(Self {
+            sandbox,
+            timeout: spec.timeout,
+            batch: None,
+        })
+    }
+
+    /// The tree of `commit`.
+    pub fn tree_of(&mut self, commit: ObjectId) -> Result<ObjectId, GitReadError> {
+        let header = self.with_batch(|batch| batch.info(Query::TreeOf(commit)))?;
+        match header {
+            Some(header) if header.kind == KIND_TREE => Ok(header.id),
+            _ => Err(GitReadError::NotFound {
+                id: commit,
+                expected: "commit",
+            }),
+        }
+    }
+
+    /// The bytes of `blob`, unless it is larger than [`MAX_BLOB_BYTES`].
+    pub fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
+        self.with_batch(|batch| {
+            let header = batch.info(Query::Object(blob))?;
+            let Some(header) = header.filter(|h| h.kind == KIND_BLOB && h.id == blob) else {
+                return Err(GitReadError::NotFound {
+                    id: blob,
+                    expected: KIND_BLOB,
+                });
+            };
+            if header.size > MAX_BLOB_BYTES {
+                return Ok(BlobRead::TooLarge { size: header.size });
+            }
+            batch
+                .contents(blob, KIND_BLOB, header.size)
+                .map(BlobRead::Bytes)
+        })
+    }
+
+    /// The regular files of `tree`, recursively.
+    pub fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError> {
+        let output = self.run(
+            "ls-tree",
+            &["ls-tree", "-r", "-z", "--full-tree", tree.as_str()],
+        )?;
+        Ok(listing::parse_ls_tree(&output)?)
+    }
+
+    /// The regular files that differ between the trees `old` and `new`.
+    pub fn changed_files(
+        &mut self,
+        old: ObjectId,
+        new: ObjectId,
+    ) -> Result<TreeDiff, GitReadError> {
+        let args = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--raw",
+            "--no-renames",
+            "--no-abbrev",
+            "--no-ext-diff",
+            "--no-textconv",
+            old.as_str(),
+            new.as_str(),
+        ];
+        let output = self.run("diff-tree", &args)?;
+        Ok(listing::parse_diff_tree(&output)?)
+    }
+
+    fn run(&self, name: &'static str, args: &[&str]) -> Result<Vec<u8>, GitReadError> {
+        oneshot::run(
+            self.sandbox.command(args),
+            name,
+            MAX_LISTING_BYTES,
+            self.timeout,
+        )
+    }
+
+    /// Runs `read` on the batch process, starting it when needed; drops it
+    /// after any error so the next read starts a fresh one.
+    fn with_batch<T>(
+        &mut self,
+        read: impl FnOnce(&mut BatchProcess) -> Result<T, GitReadError>,
+    ) -> Result<T, GitReadError> {
+        let mut batch = match self.batch.take() {
+            Some(batch) => batch,
+            None => BatchProcess::spawn(&self.sandbox, self.timeout)?,
+        };
+        let result = read(&mut batch);
+        let keep = match &result {
+            Ok(_) | Err(GitReadError::NotFound { .. }) => true,
+            Err(_) => false,
+        };
+        if keep {
+            self.batch = Some(batch);
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+#[path = "batch_tests.rs"]
+mod batch_tests;
