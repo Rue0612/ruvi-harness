@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 pub const SHA1_ALGO: &str = "sha1";
 /// Algorithm tag for SHA-256 hashes.
 pub const SHA256_ALGO: &str = "sha256";
+/// Algorithm tag for symbol content hashes: SHA-256 over the `ast1`
+/// normalization (`docs/cartography-design.md` §4).
+pub const SHA256_AST1_ALGO: &str = "sha256-ast1";
 /// Number of lowercase hex digits in a SHA-1 digest.
 pub const SHA1_HEX_LEN: usize = 40;
 /// Number of lowercase hex digits in a SHA-256 digest.
@@ -67,7 +70,7 @@ impl TaggedHash {
             .ok_or(AnchorError::MalformedHash)?;
         let expected = match algo {
             SHA1_ALGO => SHA1_HEX_LEN,
-            SHA256_ALGO => SHA256_HEX_LEN,
+            SHA256_ALGO | SHA256_AST1_ALGO => SHA256_HEX_LEN,
             other => return Err(AnchorError::UnknownAlgorithm(other.to_owned())),
         };
         if hex.len() != expected {
@@ -87,6 +90,23 @@ impl TaggedHash {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Formats a SHA-256 digest as `<algo>:<lowercase hex>`.
+///
+/// Crate-private: `algo` must be a SHA-256 tag, which callers fix at compile
+/// time, so the result always passes [`TaggedHash::parse`].
+pub(crate) fn tagged_sha256(algo: &'static str, digest: &[u8]) -> TaggedHash {
+    use std::fmt::Write as _;
+    debug_assert!(matches!(algo, SHA256_ALGO | SHA256_AST1_ALGO));
+    debug_assert_eq!(digest.len() * 2, SHA256_HEX_LEN);
+    let mut text = String::with_capacity(algo.len() + 1 + SHA256_HEX_LEN);
+    text.push_str(algo);
+    text.push(HASH_SEPARATOR);
+    for byte in digest {
+        let _ = write!(text, "{byte:02x}");
+    }
+    TaggedHash(text)
 }
 
 impl TryFrom<String> for TaggedHash {
@@ -177,7 +197,7 @@ impl Anchor {
     }
 }
 
-fn validate_path(path: &str) -> Result<(), AnchorError> {
+pub(crate) fn validate_path(path: &str) -> Result<(), AnchorError> {
     if path.is_empty() {
         return Err(AnchorError::InvalidPath("empty"));
     }

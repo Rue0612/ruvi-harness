@@ -8,6 +8,7 @@
 //! extracted into its own repository once `v1`/`v2` formats stabilize.
 
 pub mod capsule;
+pub mod cartography;
 pub mod mcp;
 pub mod memory;
 pub mod stats;
