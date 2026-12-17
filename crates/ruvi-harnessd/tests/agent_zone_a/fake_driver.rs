@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::{
-    ASK_PROMPT, BACKEND, FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, LOGIN_TARGET, LOGIN_TEXT,
-    PRIVATE_ENV, STREAM_PROMPT, WAIT_PROMPT,
+    ASK_PROMPT, BACKEND, COST_MICROS, FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, INPUT_TOKENS,
+    LOGIN_TARGET, LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, STREAM_PROMPT, WAIT_PROMPT,
 };
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
@@ -71,7 +71,8 @@ pub fn run_fake_driver() {
                 );
                 emit(
                     &mut out,
-                    &json!({ "type": "usage", "input_tokens": 3, "output_tokens": 4, "cost_micros": 5 }),
+                    &json!({ "type": "usage", "input_tokens": INPUT_TOKENS,
+                        "output_tokens": OUTPUT_TOKENS, "cost_micros": COST_MICROS }),
                 );
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }

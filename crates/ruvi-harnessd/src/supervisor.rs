@@ -270,6 +270,13 @@ impl Supervisor {
         }
     }
 
+    pub(crate) fn check_session_budgets(&self) -> Result<(), RpcError> {
+        self.lock_state()?
+            .quotas
+            .check_session_budgets()
+            .map_err(map_quota_error)
+    }
+
     pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
         self.lock_state()?
             .quotas

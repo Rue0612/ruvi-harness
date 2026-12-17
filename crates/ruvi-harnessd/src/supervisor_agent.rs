@@ -131,14 +131,17 @@ impl Supervisor {
             mode,
             timeout: slot.permission_timeout,
         };
-        let report = {
+        let (report, quota_problem) = {
             let mut backend = slot
                 .backend
                 .lock()
                 .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+            // Under the lock, so a queued prompt sees what the turns before it
+            // spent.
+            self.check_session_budgets()?;
             // Numbered under the lock, so numbers follow the order turns run.
             let mut relay = TurnRelay::new(ctx, slot.next_turn(), peer, req.confirm);
-            backend
+            let report = backend
                 .send_prompt_hooked(
                     &PromptRequest {
                         session_id: slot.info.session_id.clone(),
@@ -147,9 +150,10 @@ impl Supervisor {
                     },
                     &mut relay,
                 )
-                .map_err(err_code(AGENT_ERROR))?
+                .map_err(err_code(AGENT_ERROR))?;
+            let quota_problem = self.record_turn_usage(&report).err().map(|(_, msg)| msg);
+            (report, quota_problem)
         };
-        let quota_problem = self.record_turn_usage(&report).err().map(|(_, msg)| msg);
         Ok(json!({
             "report": report,
             "text": turn_text(&report),
