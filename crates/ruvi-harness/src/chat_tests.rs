@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
@@ -46,22 +47,32 @@ async fn written(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>) -> String
 /// Answers one daemon connection: its request and a writer.
 type Handler = Box<dyn FnOnce(&Value, &mut UnixStream) + Send>;
 
-/// A daemon that serves one connection per handler, in the order they
-/// connect, and gives each the request and a writer.
-fn daemon(dir: &Path, handlers: Vec<Handler>) -> JoinHandle<()> {
+/// A daemon that serves one connection per handler and gives each the request
+/// and a writer. A connection gets the handler registered for its JSON-RPC
+/// method, never one picked by connection order: connections from separate
+/// tasks race, so their accept order is not the order of the calls.
+fn daemon(dir: &Path, handlers: Vec<(&'static str, Handler)>) -> JoinHandle<()> {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
+    let handlers = Arc::new(Mutex::new(handlers));
     std::thread::spawn(move || {
         // One thread per connection: a turn may wait for a later call.
-        let served: Vec<JoinHandle<()>> = handlers
-            .into_iter()
-            .map(|handler| {
+        let count = handlers.lock().unwrap().len();
+        let served: Vec<JoinHandle<()>> = (0..count)
+            .map(|_| {
                 let (stream, _) = listener.accept_verified().unwrap();
+                let handlers = Arc::clone(&handlers);
                 std::thread::spawn(move || {
                     let mut writer = stream.try_clone().unwrap();
                     let mut line = String::new();
                     BufReader::new(stream).read_line(&mut line).unwrap();
                     let request: Value = serde_json::from_str(&line).unwrap();
-                    handler(&request, &mut writer);
+                    let method = request["method"].as_str().unwrap().to_owned();
+                    let handler = {
+                        let mut pending = handlers.lock().unwrap();
+                        let at = pending.iter().position(|(m, _)| *m == method);
+                        pending.remove(at.unwrap_or_else(|| panic!("unexpected call {method}")))
+                    };
+                    (handler.1)(&request, &mut writer);
                 })
             })
             .collect();
@@ -155,20 +166,23 @@ async fn submit_prompts_the_agent_and_streams_its_output() {
     let dir = tempfile::tempdir().unwrap();
     let served = daemon(
         dir.path(),
-        vec![Box::new(|request, writer| {
-            assert_eq!(request["method"], "agent/prompt");
-            assert_eq!(
-                request["params"],
-                json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "confirm": true })
-            );
-            for (id, text) in [(ID, "Hel"), ("b-2", "not mine"), (ID, "lo")] {
-                let note = json!({ "jsonrpc": "2.0", "method": "agent/output",
+        vec![(
+            "agent/prompt",
+            Box::new(|request, writer| {
+                assert_eq!(request["method"], "agent/prompt");
+                assert_eq!(
+                    request["params"],
+                    json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "confirm": true })
+                );
+                for (id, text) in [(ID, "Hel"), ("b-2", "not mine"), (ID, "lo")] {
+                    let note = json!({ "jsonrpc": "2.0", "method": "agent/output",
                     "params": { "id": id, "turn": 1, "kind": "text", "text": text } });
-                writeln!(writer, "{note}").unwrap();
-            }
-            let result = json!({ "text": "Hello", "report": { "stop_reason": "end_turn" } });
-            reply(writer, request, &result);
-        })],
+                    writeln!(writer, "{note}").unwrap();
+                }
+                let result = json!({ "text": "Hello", "report": { "stop_reason": "end_turn" } });
+                reply(writer, request, &result);
+            }),
+        )],
     );
     let (host, mut rx, chats) = open_chat(dir.path()).await;
     chats.submit(&host, json!({ "input": INPUT, "text": " hi there\n" }));
@@ -200,22 +214,28 @@ async fn busy_chats_refuse_and_closing_mid_turn_cancels() {
     let served = daemon(
         dir.path(),
         vec![
-            Box::new(move |prompt, writer| {
-                assert_eq!(prompt["method"], "agent/prompt");
-                // The turn ends only once the cancel came in.
-                cancelled_rx.recv().unwrap();
-                reply(
-                    writer,
-                    prompt,
-                    &json!({ "report": { "stop_reason": "cancelled" } }),
-                );
-            }),
-            Box::new(move |cancel, writer| {
-                assert_eq!(cancel["method"], "agent/cancel");
-                assert_eq!(cancel["params"], json!({ "repoPath": "/p", "id": ID }));
-                reply(writer, cancel, &json!({ "cancelled": ID }));
-                cancelled_tx.send(()).unwrap();
-            }),
+            (
+                "agent/prompt",
+                Box::new(move |prompt, writer| {
+                    assert_eq!(prompt["method"], "agent/prompt");
+                    // The turn ends only once the cancel came in.
+                    cancelled_rx.recv().unwrap();
+                    reply(
+                        writer,
+                        prompt,
+                        &json!({ "report": { "stop_reason": "cancelled" } }),
+                    );
+                }),
+            ),
+            (
+                "agent/cancel",
+                Box::new(move |cancel, writer| {
+                    assert_eq!(cancel["method"], "agent/cancel");
+                    assert_eq!(cancel["params"], json!({ "repoPath": "/p", "id": ID }));
+                    reply(writer, cancel, &json!({ "cancelled": ID }));
+                    cancelled_tx.send(()).unwrap();
+                }),
+            ),
         ],
     );
     let (host, mut rx, chats) = open_chat(dir.path()).await;
@@ -264,12 +284,15 @@ fn locate_finds_a_running_agents_worktree() {
     let served = daemon(
         dir.path(),
         vec![
-            Box::new(worktree_reply),
-            Box::new(|request, writer| {
-                assert_eq!(request["method"], "agent/list");
-                let agents = json!({ "agents": [{ "id": ID, "worktree": "/wt/a-1" }] });
-                reply(writer, request, &agents);
-            }),
+            ("worktree/get", Box::new(worktree_reply)),
+            (
+                "agent/list",
+                Box::new(|request, writer| {
+                    assert_eq!(request["method"], "agent/list");
+                    let agents = json!({ "agents": [{ "id": ID, "worktree": "/wt/a-1" }] });
+                    reply(writer, request, &agents);
+                }),
+            ),
         ],
     );
     assert_eq!(locate(&target(dir.path())), Ok(PathBuf::from("/wt/a-1")));
@@ -283,8 +306,11 @@ fn locate_refuses_an_agent_that_is_not_running() {
     let served = daemon(
         dir.path(),
         vec![
-            Box::new(worktree_reply),
-            Box::new(|request, writer| reply(writer, request, &json!({ "agents": [] }))),
+            ("worktree/get", Box::new(worktree_reply)),
+            (
+                "agent/list",
+                Box::new(|request, writer| reply(writer, request, &json!({ "agents": [] }))),
+            ),
         ],
     );
     let err = locate(&target(dir.path())).unwrap_err();
@@ -298,11 +324,14 @@ fn locate_reports_an_unknown_id() {
     let dir = tempfile::tempdir().unwrap();
     let served = daemon(
         dir.path(),
-        vec![Box::new(|request, writer| {
-            let error = json!({ "jsonrpc": "2.0", "id": request["id"],
+        vec![(
+            "worktree/get",
+            Box::new(|request, writer| {
+                let error = json!({ "jsonrpc": "2.0", "id": request["id"],
                 "error": { "code": -32000, "message": "no agent worktree `a-1`" } });
-            writeln!(writer, "{error}").unwrap();
-        })],
+                writeln!(writer, "{error}").unwrap();
+            }),
+        )],
     );
     let err = locate(&target(dir.path())).unwrap_err();
     assert_eq!(err, "a-1: no agent worktree `a-1`");
