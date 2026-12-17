@@ -113,7 +113,7 @@ fn answers_every_blob_in_order_after_a_hello() {
     assert_eq!(results[3], BlobResult::Ok { symbols: vec![] });
     assert_eq!(results[4], skip(SkipReason::NotUtf8));
     assert_eq!(symbols(&results[5]).symbols()[0].qualname, "B");
-    assert!(run(&[]).is_empty());
+    assert_eq!(run(&[]), []);
 }
 
 #[test]
