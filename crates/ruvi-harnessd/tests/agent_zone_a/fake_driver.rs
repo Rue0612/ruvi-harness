@@ -2,7 +2,10 @@
 //! on stdio and reports what it sees.
 
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+
+use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
 
 use serde_json::{Value, json};
 
@@ -111,7 +114,7 @@ fn observations() -> String {
     let login_write = std::fs::OpenOptions::new().append(true).open(&login_path);
     let host_file = std::fs::read_dir(std::env::var_os(PRIVATE_ENV).unwrap_or_default());
     format!(
-        "cwd={} login={} login_write={} proxy={} host_file={}",
+        "cwd={} login={} login_write={} proxy={} host_file={} mcp_tools={}",
         std::env::current_dir().unwrap_or_default().display(),
         if login.as_deref() == Some(LOGIN_TEXT) {
             "ok"
@@ -129,5 +132,24 @@ fn observations() -> String {
         } else {
             "readable"
         },
+        mcp_tool_count(),
     )
+}
+
+/// Asks the in-zone MCP socket for its tools; `-1` when it cannot be reached.
+fn mcp_tool_count() -> i64 {
+    let socket = Path::new(ZONE_A_MCP_DIR).join(MCP_SOCKET_NAME);
+    let Ok(mut stream) = UnixStream::connect(socket) else {
+        return -1;
+    };
+    let ask = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    if writeln!(stream, "{ask}").is_err() {
+        return -1;
+    }
+    let mut line = String::new();
+    let _ = std::io::BufReader::new(&stream).read_line(&mut line);
+    serde_json::from_str::<Value>(&line)
+        .ok()
+        .and_then(|v| v["result"]["tools"].as_array().map(Vec::len))
+        .map_or(-1, |n| i64::try_from(n).unwrap_or(-1))
 }

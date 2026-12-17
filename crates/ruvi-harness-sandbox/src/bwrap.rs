@@ -85,6 +85,9 @@ pub struct ZoneASpec<'a> {
     pub tmp_dir: &'a Path,
     /// Directory containing only this agent's `proxy.sock` (mounted RW).
     pub proxy_socket_dir: &'a Path,
+    /// Host directory holding only this agent's MCP socket, mounted read-only
+    /// at [`crate::ZONE_A_MCP_DIR`]; `None` gives the agent no MCP endpoint.
+    pub mcp_socket_dir: Option<&'a Path>,
     /// Host `$PATH` directories made readable and executable.
     pub path_var: Option<&'a OsStr>,
     /// Optional `$HOME` for `.cargo` and `.rustup` read/execute access.
@@ -282,6 +285,10 @@ impl ZoneLauncher {
         args: &[OsString],
     ) -> Result<(Vec<OsString>, StubGuard), SandboxError> {
         let policy = spec.policy();
+        let mut read_only: Vec<(&Path, &Path)> = spec.read_only_files.to_vec();
+        if let Some(mcp_dir) = spec.mcp_socket_dir {
+            read_only.push((mcp_dir, Path::new(crate::ZONE_A_MCP_DIR)));
+        }
         let inputs = LaunchInputs {
             policy: &policy,
             worktree: spec.worktree,
@@ -290,7 +297,7 @@ impl ZoneLauncher {
             canary_env_file: None,
             path_var: spec.path_var,
             extra_env: spec.extra_env,
-            read_only_files: spec.read_only_files,
+            read_only_files: &read_only,
             empty_ro_dir,
         };
         build_bwrap_args(&self.trampoline, &inputs, program, args)

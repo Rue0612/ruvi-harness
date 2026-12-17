@@ -97,6 +97,12 @@ pub const RLIMIT_AS_FLAG: &str = "--rlimit-as";
 /// loopback TCP port to it and points the proxy variables
 /// ([`PROXY_ENV_VARS`]) of the program at that port (Zone A).
 pub const PROXY_SOCKET_FLAG: &str = "--proxy-socket";
+/// Fixed path inside Zone A where the agent's private MCP directory is
+/// mounted read-only. The directory holds only [`MCP_SOCKET_NAME`], served by
+/// the daemon for that one agent, so the socket itself names the caller.
+pub const ZONE_A_MCP_DIR: &str = "/run/ruvi-harness/mcp";
+/// File name of an agent's MCP socket, inside its MCP directory.
+pub const MCP_SOCKET_NAME: &str = "mcp.sock";
 /// Separates the trampoline options from the program and its arguments.
 pub const PROGRAM_SEPARATOR: &str = "--";
 /// Environment variables the trampoline sets to the loopback proxy address

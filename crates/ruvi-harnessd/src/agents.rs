@@ -12,11 +12,13 @@ use std::time::Duration;
 
 use ruvi_harness_sandbox::{
     CanaryRegistry, DEFAULT_CONSOLE_FSIZE_BYTES, DEFAULT_CONSOLE_NOFILE, DEFAULT_PROXY_SOCKET_NAME,
-    EgressHost, EgressPolicy, EgressProxyServer, ResourceLimits, StubGuard, ZoneASpec,
-    ZoneLauncher,
+    EgressHost, EgressPolicy, EgressProxyServer, MCP_SOCKET_NAME, ResourceLimits, StubGuard,
+    ZoneASpec, ZoneLauncher,
 };
 use serde::Serialize;
 
+use crate::agent_mcp::AgentMcpServer;
+use crate::agent_mcp_service::AgentToolService;
 use crate::backend::acp::AcpBackend;
 use crate::backend::driver::DriverBackend;
 use crate::backend::{
@@ -30,6 +32,8 @@ use crate::worktrees::AgentWorktree;
 pub const AGENTS_DIR: &str = "agents";
 /// Per-agent directory holding only its `proxy.sock`.
 const PROXY_DIR: &str = "proxy";
+/// Per-agent directory holding only its MCP socket.
+const MCP_DIR: &str = "mcp";
 /// Per-agent private `TMPDIR`.
 const TMP_DIR: &str = "tmp";
 /// The agent's private home, inside its `TMPDIR`.
@@ -64,6 +68,7 @@ pub struct AgentInfo {
 /// Processes and files that live as long as the agent.
 struct ZoneResources {
     proxy: EgressProxyServer,
+    mcp: AgentMcpServer,
     _guard: StubGuard,
     agent_dir: PathBuf,
 }
@@ -121,6 +126,7 @@ impl AgentSlot {
             .take();
         if let Some(mut res) = taken {
             res.proxy.shutdown();
+            res.mcp.shutdown();
             let _ = fs::remove_dir_all(&res.agent_dir);
         }
     }
@@ -194,6 +200,8 @@ pub struct LaunchInputs<'a> {
     pub trampoline: &'a Path,
     /// Quota lease taken for this agent.
     pub lease_id: u64,
+    /// MCP tools served to this agent on its own socket.
+    pub mcp_service: Arc<dyn AgentToolService>,
 }
 
 /// Why an agent could not start.
@@ -218,13 +226,17 @@ pub enum LaunchError {
     /// The backend failed to start or answer.
     #[error(transparent)]
     Backend(#[from] crate::backend::BackendError),
+    /// The agent's MCP socket could not be created.
+    #[error("cannot create the agent's MCP socket: {0}")]
+    McpSocket(#[from] crate::socket::SocketError),
     /// Filesystem or proxy failure.
     #[error(transparent)]
     Io(#[from] io::Error),
 }
 
-/// Starts the proxy and the backend in Zone A, then opens a session in the
-/// worktree.
+/// Starts the proxy, the MCP socket and the backend in Zone A, then opens a
+/// session in the worktree. Fails closed: without its proxy or its MCP socket
+/// the agent does not start.
 pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilities), LaunchError> {
     let LaunchInputs {
         backend_id,
@@ -241,13 +253,8 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     fs::create_dir_all(&proxy_dir)?;
     let read_only = place_home_files(config, &home)?;
 
-    let (policy, registry) = egress_policy(backend_id, config)?;
-    let proxy = EgressProxyServer::start(
-        proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),
-        policy,
-        Arc::new(registry),
-        None,
-    )?;
+    let mcp_dir = agent_dir.join(MCP_DIR);
+    let (proxy, mcp) = start_servers(input, &proxy_dir, &mcp_dir)?;
 
     let path_var = std::env::var_os(PATH_ENV);
     let tools: Vec<PathBuf> = tool_paths(config);
@@ -264,6 +271,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         git_common_dir: input.git_common_dir,
         tmp_dir: &tmp_dir,
         proxy_socket_dir: &proxy_dir,
+        mcp_socket_dir: Some(&mcp_dir),
         path_var: path_var.as_deref(),
         home: None,
         limits: agent_limits(),
@@ -322,11 +330,34 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         )),
         resources: Mutex::new(Some(ZoneResources {
             proxy,
+            mcp,
             _guard: guard,
             agent_dir,
         })),
     };
     Ok((slot, caps))
+}
+
+/// Starts the agent's egress proxy in `proxy_dir` and its MCP socket in
+/// `mcp_dir`, each a private directory with one socket.
+fn start_servers(
+    input: &LaunchInputs<'_>,
+    proxy_dir: &Path,
+    mcp_dir: &Path,
+) -> Result<(EgressProxyServer, AgentMcpServer), LaunchError> {
+    let (policy, registry) = egress_policy(input.backend_id, input.config)?;
+    let proxy = EgressProxyServer::start(
+        proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),
+        policy,
+        Arc::new(registry),
+        None,
+    )?;
+    let mcp = AgentMcpServer::start(
+        mcp_dir.join(MCP_SOCKET_NAME),
+        &input.worktree.id,
+        Arc::clone(&input.mcp_service),
+    )?;
+    Ok((proxy, mcp))
 }
 
 /// Agents run for a long time, so there is no CPU-time cap.

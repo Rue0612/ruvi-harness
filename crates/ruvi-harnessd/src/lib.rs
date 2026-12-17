@@ -7,13 +7,16 @@
 //! many-to-many `Task <-> Repository` registry ([`registry`]), the `0700` +
 //! `SO_PEERCRED` local Unix socket boundary ([`socket`]), the daemon client
 //! ([`client`]), per-connection serving with asks back to the client
-//! ([`connection`], [`peer`]), and the supervisor dispatcher ([`supervisor`]), backed by
+//! ([`connection`], [`peer`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
 //! [`collective`] and [`ruvi_harness_sandbox`]. Also hosts the unified agent
 //! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
 
 #[cfg(unix)]
 pub mod agent_confirm;
+#[cfg(unix)]
+pub mod agent_mcp;
+pub mod agent_mcp_service;
 pub mod agent_output;
 #[cfg(unix)]
 pub mod agents;

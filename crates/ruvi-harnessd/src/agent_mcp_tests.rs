@@ -1,0 +1,206 @@
+//! Tests for the per-agent MCP socket and the agent's narrowed tool set.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex};
+
+use collective::capsule::TaskCapsule;
+use collective::mcp::{McpHandler, TOOL_READ_CAPSULE};
+use collective::store::CollectiveStore;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::agent_mcp_service::AgentCapsuleTools;
+use crate::socket::{SOCKET_DIR_MODE, SOCKET_FILE_MODE};
+
+const AGENT: &str = "agent-a";
+const OTHER_AGENT: &str = "agent-b";
+/// Permission bits of a mode.
+const MODE_BITS: u32 = 0o777;
+
+/// A service that records who each message came from.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<McpCaller>>);
+
+impl AgentToolService for Recorder {
+    fn handle(&self, caller: &McpCaller, message: &Value) -> Option<Value> {
+        self.0.lock().unwrap().push(caller.clone());
+        let id = message.get("id")?;
+        Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} }))
+    }
+}
+
+fn capsule_tools(store: &CollectiveStore) -> Arc<dyn AgentToolService> {
+    Arc::new(AgentCapsuleTools::new(McpHandler::new(store.clone())))
+}
+
+/// Sends `message` as one line and reads one answer line.
+fn round_trip(stream: &UnixStream, message: &Value) -> Value {
+    let mut writer = stream;
+    writeln!(writer, "{message}").unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+/// `true` once the daemon closed `stream` (EOF or reset).
+fn closed(stream: &mut UnixStream) -> bool {
+    let mut byte = [0_u8; 1];
+    stream.read(&mut byte).map_or(true, |n| n == 0)
+}
+
+/// The socket and its directory are owner-only, so only the agent's Zone A
+/// mount (and the same user) can reach it, and stop leaves nothing behind:
+/// the socket file is gone and open connections are ended.
+#[test]
+fn socket_is_private_and_removed_on_shutdown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("mcp").join("mcp.sock");
+    let mut server = AgentMcpServer::start(&path, AGENT, Arc::new(Recorder::default())).unwrap();
+    let dir_mode = std::fs::metadata(path.parent().unwrap())
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(dir_mode & MODE_BITS, SOCKET_DIR_MODE);
+    let meta = std::fs::symlink_metadata(&path).unwrap();
+    assert!(meta.file_type().is_socket());
+    assert_eq!(meta.permissions().mode() & MODE_BITS, SOCKET_FILE_MODE);
+
+    let mut open = UnixStream::connect(&path).unwrap();
+    round_trip(
+        &open,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }),
+    );
+    server.shutdown();
+    assert!(!path.exists(), "socket removed on stop");
+    assert!(closed(&mut open), "open connections end on stop");
+}
+
+/// An agent sees only the allowlisted capsule tool, over the real socket.
+#[test]
+fn tools_list_over_the_socket() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = CollectiveStore::new(tmp.path().join("data"));
+    let path = tmp.path().join("mcp").join("mcp.sock");
+    let _server = AgentMcpServer::start(&path, AGENT, capsule_tools(&store)).unwrap();
+    let stream = UnixStream::connect(&path).unwrap();
+
+    let init = round_trip(
+        &stream,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }),
+    );
+    assert_eq!(init["result"]["serverInfo"]["name"], "collective");
+    let list = round_trip(
+        &stream,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    );
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, [TOOL_READ_CAPSULE]);
+}
+
+/// A message over the size bound is answered with an error and the
+/// connection is closed, so an agent cannot make the daemon buffer without
+/// limit.
+#[test]
+fn oversized_message_is_rejected_and_the_connection_closed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("mcp").join("mcp.sock");
+    let _server = AgentMcpServer::start(&path, AGENT, Arc::new(Recorder::default())).unwrap();
+    let mut stream = UnixStream::connect(&path).unwrap();
+    let mut huge = vec![b'x'; MAX_MCP_MESSAGE_BYTES + 1];
+    huge.push(b'\n');
+    // The daemon may close before reading the last bytes.
+    let _ = stream.write_all(&huge);
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).unwrap();
+    let answer: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(answer["error"]["code"], INVALID_REQUEST, "{answer}");
+    assert!(closed(&mut stream));
+}
+
+/// The caller comes from the socket: `agent_id` or `trust` fields in a
+/// request, anywhere, never change who the daemon thinks is asking.
+#[test]
+fn request_fields_do_not_change_the_caller() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("mcp").join("mcp.sock");
+    let recorder = Arc::new(Recorder::default());
+    let _server = AgentMcpServer::start(&path, AGENT, recorder.clone()).unwrap();
+    let stream = UnixStream::connect(&path).unwrap();
+    round_trip(
+        &stream,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "agent_id": OTHER_AGENT, "trust": "user",
+            "params": { "name": TOOL_READ_CAPSULE, "agent_id": OTHER_AGENT,
+                "_meta": { "agent_id": OTHER_AGENT, "trust": "user" },
+                "arguments": { "task_id": OTHER_AGENT, "agent_id": OTHER_AGENT } } }),
+    );
+    let seen = recorder.0.lock().unwrap().clone();
+    assert_eq!(seen, [McpCaller::new(AGENT)]);
+}
+
+/// One agent cannot hold more than [`MAX_MCP_CONNECTIONS`] connections, so it
+/// cannot exhaust the daemon's threads.
+#[test]
+fn connections_beyond_the_limit_are_closed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("mcp").join("mcp.sock");
+    let _server = AgentMcpServer::start(&path, AGENT, Arc::new(Recorder::default())).unwrap();
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+    let held: Vec<UnixStream> = (0..MAX_MCP_CONNECTIONS)
+        .map(|_| {
+            let stream = UnixStream::connect(&path).unwrap();
+            round_trip(&stream, &ping);
+            stream
+        })
+        .collect();
+    let mut extra = UnixStream::connect(&path).unwrap();
+    assert!(closed(&mut extra));
+    drop(held);
+}
+
+/// An agent reads its own task capsule, never another task's, whatever id it
+/// asks for.
+#[test]
+fn an_agent_reads_only_its_own_capsule() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = CollectiveStore::new(tmp.path());
+    for id in [AGENT, OTHER_AGENT] {
+        store
+            .save_capsule(&TaskCapsule::new(id, "goal").unwrap())
+            .unwrap();
+    }
+    let tools = capsule_tools(&store);
+    let caller = McpCaller::new(AGENT);
+    let read = |task: &str| {
+        tools
+            .handle(
+                &caller,
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": TOOL_READ_CAPSULE, "arguments": { "task_id": task } } }),
+            )
+            .unwrap()
+    };
+    assert!(read(AGENT).get("result").is_some(), "own capsule");
+    assert!(
+        read(OTHER_AGENT).get("error").is_some(),
+        "another task's capsule"
+    );
+    let list = tools
+        .handle(
+            &caller,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": collective::mcp::TOOL_LIST_CAPSULES } }),
+        )
+        .unwrap();
+    assert!(
+        list.get("error").is_some(),
+        "listing every capsule is not an agent tool"
+    );
+}

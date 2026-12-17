@@ -3,12 +3,15 @@
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use collective::mcp::McpHandler;
 use ruvi_harness_sandbox::ExecutionMode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_confirm::ConfirmContext;
+use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
 use crate::backend::{AgentEvent, PromptRequest, TurnReport};
@@ -107,6 +110,9 @@ impl Supervisor {
             agent_dir: agent_dir.clone(),
             trampoline: &trampoline,
             lease_id,
+            mcp_service: Arc::new(AgentCapsuleTools::new(McpHandler::new(
+                self.collective.clone(),
+            ))),
         });
         match launched {
             Ok((slot, capabilities)) => {

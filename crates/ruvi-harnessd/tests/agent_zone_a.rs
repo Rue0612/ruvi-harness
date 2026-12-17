@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use ruvi_harness_sandbox::MCP_SOCKET_NAME;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::connection::serve_connection;
@@ -238,6 +239,13 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     assert!(text.contains("login_write=denied"), "{text}");
     assert!(text.contains("proxy=http://127.0.0.1:"), "{text}");
     assert!(text.contains("host_file=denied"), "{text}");
+    let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS.len();
+    assert!(
+        text.contains(&format!("mcp_tools={tools}")),
+        "the agent reaches its MCP socket at the fixed in-zone path: {text}"
+    );
+    let mcp_socket = log.with_file_name("mcp").join(MCP_SOCKET_NAME);
+    assert!(mcp_socket.exists(), "MCP socket on the host while running");
     assert_eq!(turn["proxyKilled"], false);
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(
@@ -278,6 +286,7 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     let list = call(&sup, "agent/list", &Value::Null).unwrap();
     assert_eq!(list["agents"], json!([]));
     assert!(!log.exists(), "agent dir removed on stop");
+    assert!(!mcp_socket.exists(), "MCP socket removed on stop");
     assert!(worktree.exists(), "the worktree stays for review");
     println!("test start_prompt_cancel_and_stop ... ok");
 }

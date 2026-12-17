@@ -29,6 +29,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         git_common_dir: &git_dir,
         tmp_dir: &agent_tmp,
         proxy_socket_dir: &proxy_dir,
+        mcp_socket_dir: None,
         path_var: Some(OsStr::new("/usr/bin")),
         home: None,
         limits: ResourceLimits::console_defaults(),
@@ -183,6 +184,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
         git_common_dir: tmp.path(),
         tmp_dir: &agent_tmp,
         proxy_socket_dir: &proxy_dir,
+        mcp_socket_dir: None,
         path_var: None,
         home: None,
         limits: ResourceLimits::console_defaults(),
@@ -207,4 +209,56 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
         bind_at(&agent_tmp) < bind_at(&placed),
         "the file is mounted over its writable parent: {args:?}"
     );
+}
+
+/// The agent's MCP directory is mounted read-only at the fixed in-zone path,
+/// so its MCP config can name one constant socket and the agent cannot unlink
+/// or replace the daemon's socket. Without a directory nothing is mounted.
+#[test]
+fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path().join("worktree");
+    let agent_tmp = tmp.path().join("tmp");
+    let proxy_dir = tmp.path().join("proxy");
+    let mcp_dir = tmp.path().join("mcp");
+    let empty_ro = tmp.path().join("empty");
+    for d in [&wt, &agent_tmp, &proxy_dir, &mcp_dir, &empty_ro] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let launcher = ZoneLauncher {
+        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+    };
+    let mut spec = ZoneASpec {
+        worktree: &wt,
+        git_common_dir: tmp.path(),
+        tmp_dir: &agent_tmp,
+        proxy_socket_dir: &proxy_dir,
+        mcp_socket_dir: Some(&mcp_dir),
+        path_var: None,
+        home: None,
+        limits: ResourceLimits::console_defaults(),
+        extra_env: &[],
+        tool_paths: &[],
+        read_only_files: &[],
+    };
+    let (args, _guard) = launcher
+        .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])
+        .unwrap();
+    assert!(
+        args.windows(3).any(|w| w[0] == "--ro-bind"
+            && w[1] == mcp_dir.as_os_str()
+            && w[2] == crate::ZONE_A_MCP_DIR),
+        "MCP dir bind: {args:?}"
+    );
+    assert!(
+        !spec.policy().write.iter().any(|p| p == &mcp_dir),
+        "the agent gets no write right on its MCP directory"
+    );
+
+    spec.mcp_socket_dir = None;
+    let (args, _guard) = launcher
+        .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])
+        .unwrap();
+    assert!(!args.iter().any(|a| a == crate::ZONE_A_MCP_DIR), "{args:?}");
 }
