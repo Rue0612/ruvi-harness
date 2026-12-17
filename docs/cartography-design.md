@@ -1,8 +1,7 @@
 # Wave 1.1 code cartography: design and dependency proposal
 
-**Status:** proposal, partly decided. Items marked "Decided (Rue,
-2026-12-17)" are settled; section 8 lists what is left. No code lands before
-the open ones.
+**Status:** decided (Rue, 2026-12-17). Every item in section 8 is settled;
+implementation follows this document.
 
 Scope: `TASKS.md` Wave 1.1, item 1 (local symbol index, call/type graph,
 blast radius at 0 LLM tokens). Also covers the `symbol` anchor and
@@ -104,7 +103,7 @@ RustSec has none of the 2026 `gix` or libgit2 advisories, so `cargo deny
 check advisories` (rule 2) would pass c, d and e; they need another feed. The
 old `hol.org` citation could not be verified; official advisories replace it.
 
-**Recommendation: b.** No new crate, and it removes the config surface
+**Decided (Rue, 2026-12-17): b, confined from the start.** No new crate, and it removes the config surface
 instead of filtering it. Zed, Codex and OpenCode also use the CLI with
 `core.fsmonitor=false` on repositories they do not trust.
 
@@ -118,15 +117,16 @@ instead of filtering it. Zed, Codex and OpenCode also use the CLI with
 - **Performance:** worktrees share one object store, so 100 agents share one
   batch process per repository plus a blob-id cache. A cold 500-file index is
   ~40 ms of git time; a spawn per blob would be 1.5 ms each.
-- **Confinement:** `ruvi-harness-sandbox` can run the reader (git dir
-  read-only, no network, no home; measured to work), now or later.
+- **Confinement:** `ruvi-harness-sandbox` runs the reader from the start
+  (git dir read-only, no network, no home; measured to work).
 - `collective` stays git-free: its indexer is a pure function of
   `(path, blob id, bytes)` (rule 4); the standalone CLI is a Wave 1.4
   question. `memory-design.md` §5's "works today with `gix`" becomes
   `git ls-tree`; the blob id is the same.
 - Not part of this design: `git status` in `worktrees/changes.rs:31` ran a
   `filter.<n>.clean` helper under the current flags (needs a hostile config;
-  `--attr-source=<empty tree>` stopped it). Worth a separate fix.
+  `--attr-source=<empty tree>` stopped it). Fixed separately (PR
+  `fix/git-hostile-config`).
 
 **What would change it:** c or d, only in a confined helper, after 12 months
 without a config, trust or pack advisory in the chosen `gix-*` set, with MSRV
@@ -152,6 +152,8 @@ blast radius to be useful, or a Plugin API with symbol queries.
 ## 4. Symbols, graph and content hash
 
 ### Identity
+
+**Decided (Rue, 2026-12-17): file-local identity.**
 
 `symbol { path, qualname, kind, hash }`:
 
@@ -268,18 +270,17 @@ the result in the PR. `syn` 2.0.119 and 3.0.10 coexist in the lock today
 
 1. **Parser — Decided (Rue, 2026-12-17):** `syn` `=3.0.10` in a confined
    helper (§1); `ra_ap_syntax` rejected; tree-sitter deferred, same helper.
-   Still to do with it: update `TASKS.md` and `ARCHITECTURE.md` (lines 29, 53),
-   which say `tree-sitter` and "reusing Ruvi grammars".
+   `ARCHITECTURE.md` updated to match.
 2. **Languages in v1 — Decided (Rue, 2026-12-17):** Rust only, built in; no
    LSP server of the harness. Later languages are separate proposals.
-3. **Git access — Open:** §2b, git CLI over a shim repo with one persistent
-   `cat-file --batch` (recommended) vs `gix-odb`, `gix` or `git2`; plus a git
-   version floor, the `memory-design.md` §5 "works today with `gix`" line, and
-   confining the reader now or later.
+3. **Git access — Decided (Rue, 2026-12-17):** §2b, git CLI over a shim repo
+   with one persistent `cat-file --batch` per repository, confined by
+   `ruvi-harness-sandbox` from the start, with a git version floor; `gix-odb`,
+   `gix` and `git2` rejected for now; `memory-design.md` §5 updated.
 4. **LSP — Decided (Rue, 2026-12-17):** reuse Ruvi's running LSP through
    `editor/diagnostics` for diagnostics only (§3).
-5. **Identity — Open:** file-local `qualname` + harness `kind` enum; ambiguous
-   symbols unanchorable (recommended) vs crate-level paths.
+5. **Identity — Decided (Rue, 2026-12-17):** file-local `qualname` + harness
+   `kind` enum; ambiguous symbols unanchorable; crate-level paths rejected.
 6. **Hash — Decided (Rue, 2026-12-17):** `ast1` as in §4, SHA-256, tag
    `sha256-ast1:`, redefined over `syn`.
 7. **Scheme upgrades — Decided (Rue, 2026-12-17):** (a) a scheme change
