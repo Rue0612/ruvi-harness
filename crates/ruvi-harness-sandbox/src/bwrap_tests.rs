@@ -36,6 +36,8 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         extra_env: &[("HTTP_PROXY", "http://127.0.0.1:8080")],
         tool_paths: &[],
         read_only_files: &[],
+        shimmed_programs: &[],
+        hidden_dirs: &[],
     };
     let (a_args, a_guard) = launcher
         .build_zone_a_args(&zone_a, &empty_ro, OsStr::new("claude"), &[])
@@ -191,6 +193,8 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
         extra_env: &[],
         tool_paths: &[&tool],
         read_only_files: &[(&login, &placed)],
+        shimmed_programs: &[],
+        hidden_dirs: &[],
     };
     let policy = spec.policy();
     assert!(policy.execute.contains(&tool) && policy.read.contains(&tool));
@@ -242,6 +246,8 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
         extra_env: &[],
         tool_paths: &[],
         read_only_files: &[],
+        shimmed_programs: &[],
+        hidden_dirs: &[],
     };
     let (args, _guard) = launcher
         .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])

@@ -390,6 +390,8 @@ mod linux {
                 extra_env: &[("LC_ALL", "C")],
                 tool_paths: &[],
                 read_only_files: &[],
+                shimmed_programs: &[],
+                hidden_dirs: &[],
             };
             let (mut command, guard) = launcher
                 .zone_a_command(

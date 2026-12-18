@@ -49,6 +49,10 @@ pub trait CommandConsole: Send + Sync + Debug {
     fn run(&self, args: &[String]) -> Result<ConsoleRun, String>;
 }
 
+/// `_meta` key of a console tool result carrying the command's exit status
+/// (a number, or `null` after a signal or the time limit), for the shims.
+pub const EXIT_CODE_META: &str = "ruvi-harness/exitCode";
+
 /// The compact answer of a console tool and the full text it came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellAnswer {
@@ -56,6 +60,9 @@ pub struct ShellAnswer {
     pub compact: String,
     /// Everything the command wrote, for `output_read`.
     pub full: String,
+    /// The command's exit status; `None` when a signal or the time limit
+    /// ended it.
+    pub exit_code: Option<i32>,
 }
 
 /// Where one agent's console commands run. Shared by its console tools.
@@ -169,6 +176,7 @@ pub fn answer_with(program: &str, body: &str, run: &ConsoleRun) -> ShellAnswer {
     ShellAnswer {
         compact: format!("{body}{separator}{}", status_line(program, run)),
         full: format!("{}{}", run.stdout, run.stderr),
+        exit_code: if run.timed_out { None } else { run.exit_code },
     }
 }
 

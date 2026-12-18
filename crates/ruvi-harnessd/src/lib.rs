@@ -42,6 +42,7 @@ pub mod git_reader;
 pub mod peer;
 pub mod quotas;
 pub mod registry;
+pub mod shim;
 #[cfg(unix)]
 pub mod socket;
 pub mod spend;
