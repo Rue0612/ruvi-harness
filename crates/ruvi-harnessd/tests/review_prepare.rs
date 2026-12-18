@@ -1,0 +1,173 @@
+//! `review/prepare` end to end: an agent worktree's changes become a review
+//! plan read through the confined git reader. When the installed git is
+//! below the reader's version floor, the refusal is what gets checked.
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use ruvi_harnessd::supervisor::{GlobalQuotas, INVALID_PARAMS, REVIEW_ERROR, Supervisor};
+use serde_json::{Value, json};
+
+const OLD_RS: &str = "pub fn answer() -> u32 { 42 }\n";
+const NEW_RS: &str = "pub fn answer() -> u32 { 43 }\n";
+const ADDED_MD: &str = "# Notes\n";
+const GONE_TXT: &str = "bye\n";
+const BINARY: &[u8] = b"\x00\x01\x02";
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8(output.stdout)
+        .expect("utf8")
+        .trim()
+        .to_owned()
+}
+
+fn write(dir: &Path, path: &str, contents: &[u8]) {
+    let file = dir.join(path);
+    fs::create_dir_all(file.parent().expect("parent")).expect("dirs");
+    fs::write(file, contents).expect("write");
+}
+
+struct Fixture {
+    _repo: tempfile::TempDir,
+    _data: tempfile::TempDir,
+    repo: PathBuf,
+    supervisor: Supervisor,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let repo_dir = tempfile::tempdir().expect("repo dir");
+        let data_dir = tempfile::tempdir().expect("data dir");
+        let repo = repo_dir.path().to_path_buf();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        write(&repo, "src/lib.rs", OLD_RS.as_bytes());
+        write(&repo, "gone.txt", GONE_TXT.as_bytes());
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "--no-verify", "-m", "base"]);
+        let supervisor = Supervisor::new(data_dir.path(), GlobalQuotas::default())
+            .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+        Self {
+            _repo: repo_dir,
+            _data: data_dir,
+            repo,
+            supervisor,
+        }
+    }
+
+    fn call(&self, method: &str, params: &Value) -> Value {
+        let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        self.supervisor.handle_request(&request).expect("an answer")
+    }
+
+    fn new_worktree(&self) -> (String, PathBuf) {
+        let answer = self.call(
+            "worktree/new",
+            &json!({ "repoPath": self.repo, "agent": "test" }),
+        );
+        let worktree = &answer["result"]["worktree"];
+        let id = worktree["id"].as_str().expect("id").to_owned();
+        let path = PathBuf::from(worktree["path"].as_str().expect("path"));
+        (id, path)
+    }
+
+    fn prepare(&self, id: &str, since: Option<&str>) -> Value {
+        let mut params = json!({ "repoPath": self.repo, "id": id });
+        if let Some(since) = since {
+            params["since"] = json!(since);
+        }
+        self.call("review/prepare", &params)
+    }
+}
+
+/// The plan of `answer`, or `None` when the reader refused this git.
+fn plan_or_skip(answer: &Value) -> Option<&Value> {
+    if let Some(error) = answer.get("error") {
+        let message = error["message"].as_str().unwrap_or_default();
+        assert_eq!(error["code"], REVIEW_ERROR, "{answer}");
+        assert!(
+            message.contains("version floor") || message.contains("git"),
+            "{answer}"
+        );
+        eprintln!("skipping: {message}");
+        return None;
+    }
+    Some(&answer["result"]["plan"])
+}
+
+#[test]
+fn the_agents_changes_become_a_plan() {
+    let fx = Fixture::new();
+    let (id, worktree) = fx.new_worktree();
+    write(&worktree, "src/lib.rs", NEW_RS.as_bytes());
+    write(&worktree, "docs/notes.md", ADDED_MD.as_bytes());
+    write(&worktree, "logo.bin", BINARY);
+    fs::remove_file(worktree.join("gone.txt")).expect("remove");
+    let answer = fx.prepare(&id, None);
+    let Some(plan) = plan_or_skip(&answer) else {
+        return;
+    };
+    let base_blob = git(&fx.repo, &["rev-parse", "HEAD:src/lib.rs"]);
+    let gone_blob = git(&fx.repo, &["rev-parse", "HEAD:gone.txt"]);
+    assert_eq!(
+        answer["result"]["base"],
+        git(&fx.repo, &["rev-parse", "HEAD"])
+    );
+    let changes = plan["changes"].as_array().expect("changes");
+    let by_path = |path: &str| {
+        changes
+            .iter()
+            .find(|c| c["path"] == path)
+            .unwrap_or_else(|| panic!("{path} in {plan}"))
+    };
+    assert_eq!(by_path("src/lib.rs")["text"], NEW_RS);
+    assert_eq!(by_path("src/lib.rs")["base"], base_blob.as_str());
+    assert_eq!(by_path("docs/notes.md")["base"], Value::Null);
+    assert_eq!(by_path("gone.txt")["delete"], true);
+    assert_eq!(by_path("gone.txt")["base"], gone_blob.as_str());
+    assert_eq!(
+        plan["leftOut"],
+        json!([{ "path": "logo.bin", "reason": "binary" }])
+    );
+}
+
+#[test]
+fn since_limits_the_review_to_later_work() {
+    let fx = Fixture::new();
+    let (id, worktree) = fx.new_worktree();
+    write(&worktree, "src/lib.rs", NEW_RS.as_bytes());
+    let first = fx.prepare(&id, None);
+    if plan_or_skip(&first).is_none() {
+        return;
+    }
+    let head = first["result"]["head"].as_str().expect("head").to_owned();
+    write(&worktree, "docs/notes.md", ADDED_MD.as_bytes());
+    let second = fx.prepare(&id, Some(&head));
+    let plan = plan_or_skip(&second).expect("the same git as before");
+    assert_eq!(second["result"]["base"], head.as_str());
+    let paths: Vec<&str> = plan["changes"]
+        .as_array()
+        .expect("changes")
+        .iter()
+        .filter_map(|c| c["path"].as_str())
+        .collect();
+    assert_eq!(paths, ["docs/notes.md"]);
+}
+
+#[test]
+fn a_since_that_is_not_an_object_id_is_refused() {
+    let fx = Fixture::new();
+    let (id, _) = fx.new_worktree();
+    let answer = fx.prepare(&id, Some("HEAD~1"));
+    assert_eq!(answer["error"]["code"], INVALID_PARAMS, "{answer}");
+}

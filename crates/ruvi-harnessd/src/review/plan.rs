@@ -1,0 +1,109 @@
+//! Builds a [`ReviewPlan`] from the changed files between two trees.
+
+use super::{
+    BINARY_PROBE_BYTES, FileChange, LeftOut, LeftOutReason, MAX_REVIEW_BYTES, MAX_REVIEW_FILES,
+    ReviewPlan,
+};
+use crate::git_reader::{BlobRead, GitReadError, GitReader, ObjectId, TreeDiff};
+
+/// Where blob bytes come from: the confined [`GitReader`], or a map in tests.
+pub trait BlobSource {
+    /// The bytes of `blob`, unless it is too large to read.
+    ///
+    /// # Errors
+    /// When the blob cannot be read.
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError>;
+}
+
+impl BlobSource for GitReader {
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
+        Self::read_blob(self, blob)
+    }
+}
+
+/// One side of a change, read.
+enum Side {
+    Absent,
+    Text(String),
+    Left(LeftOutReason),
+}
+
+/// The review of `diff`: each changed regular file becomes a write, a
+/// delete, or a left-out entry.
+///
+/// # Errors
+/// When a blob cannot be read.
+pub fn build_plan(
+    source: &mut impl BlobSource,
+    diff: TreeDiff,
+) -> Result<ReviewPlan, GitReadError> {
+    let mut plan = ReviewPlan {
+        skipped: diff.skipped,
+        ..ReviewPlan::default()
+    };
+    let mut bytes = 0usize;
+    for change in diff.changes {
+        let path = change.path;
+        if plan.changes.len() >= MAX_REVIEW_FILES {
+            plan.left_out.push(left(path, LeftOutReason::ReviewFull));
+            continue;
+        }
+        let old = read_side(source, change.old)?;
+        let new = read_side(source, change.new)?;
+        let proposed = match (change.old, old, new) {
+            (_, Side::Left(reason), _) | (_, _, Side::Left(reason)) => Err(reason),
+            (Some(base), Side::Text(_), Side::Absent) => Ok(FileChange::Delete {
+                path: path.clone(),
+                base,
+            }),
+            (base, _, Side::Text(text)) => Ok(FileChange::Write {
+                path: path.clone(),
+                base,
+                text,
+            }),
+            // Both sides absent: git reported no regular file on either side.
+            (_, _, Side::Absent) => continue,
+        };
+        match proposed {
+            Ok(change) => {
+                let size = match &change {
+                    FileChange::Write { text, .. } => text.len(),
+                    FileChange::Delete { .. } => 0,
+                };
+                if bytes + size > MAX_REVIEW_BYTES {
+                    plan.left_out.push(left(path, LeftOutReason::ReviewFull));
+                } else {
+                    bytes += size;
+                    plan.changes.push(change);
+                }
+            }
+            Err(reason) => plan.left_out.push(left(path, reason)),
+        }
+    }
+    Ok(plan)
+}
+
+fn left(path: String, reason: LeftOutReason) -> LeftOut {
+    LeftOut { path, reason }
+}
+
+fn read_side(source: &mut impl BlobSource, blob: Option<ObjectId>) -> Result<Side, GitReadError> {
+    let Some(blob) = blob else {
+        return Ok(Side::Absent);
+    };
+    Ok(match source.read_blob(blob)? {
+        BlobRead::TooLarge { .. } => Side::Left(LeftOutReason::TooLarge),
+        BlobRead::Bytes(bytes) => {
+            as_text(bytes).map_or(Side::Left(LeftOutReason::Binary), Side::Text)
+        }
+    })
+}
+
+/// The blob as text, unless git would call it binary or it is not UTF-8.
+fn as_text(bytes: Vec<u8>) -> Option<String> {
+    let probe = &bytes[..bytes.len().min(BINARY_PROBE_BYTES)];
+    if probe.contains(&0) {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
