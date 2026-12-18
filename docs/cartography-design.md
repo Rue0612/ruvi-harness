@@ -314,6 +314,27 @@ everything else:
 Each target is a named constant in the benchmark, measured on the harness
 and Ruvi repositories. A miss reopens the parser choice (§1) with the numbers.
 
+*Measured (slice 4c, `cargo bench -p ruvi-harnessd --bench cartography`,
+2026-12-18, 4-core cloud container, release build, git reader and helper
+confined, one query thread):*
+
+| Measure | ruvi-harness (190 files, 34 kLOC) | Ruvi (365 files, 124 kLOC) |
+|---|---|---|
+| Cold index, scaled to 100 kLOC | 627 ms | 629 ms (781 ms measured) |
+| Graph build (per tree, §5) | 6 ms, 7.7 k edges | 23 ms, 45 k edges |
+| Blast radius p99, default depth | 0.06 ms | 0.33 ms |
+| One changed blob p99, spawn subtracted | 4.0 ms | 9.5–14.2 ms over runs |
+| Per-blob cache memory per 100 kLOC | 4.9 MiB | 4.0 MiB |
+| References resolved / ambiguous / unresolved | 29 % / 8 % / 63 % | 38 % / 15 % / 48 % |
+
+Only the one-blob target is missed, and only on Ruvi: the time grows with
+the file (`syn` parse ~3 µs per line, extraction ~1.7 µs per line, measured
+on Ruvi's 2,940-line `motions.rs`: 9 + 5 ms). Ruvi's 301 files within the
+500-line rule have a p99 of 4.5 ms; its 64 longer files make the miss.
+Helper spawn is 2–3 ms, so a batch averages ~2 ms per blob. Unresolved
+references are mostly names outside the tree (`std`, dependencies, methods
+on their types).
+
 ## 7. New crates (rule 3)
 
 **One new direct dependency, no new lockfile entries.** `sha2` 0.11 is
