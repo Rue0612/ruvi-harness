@@ -4,8 +4,13 @@
 //! confined helper process and git reads in the daemon; both hand this module
 //! plain values, so the crate stays standalone (`AGENTS.md` rule 4).
 //!
+//! - [`arch_diff`]: what changed between the graphs of two trees.
 //! - [`ast1`]: the `sha256-ast1` symbol content hash over a parser-neutral
 //!   token stream (design §4).
+//! - [`blast`]: blast radius, reverse reachability bounded by depth.
+//! - [`graph`]: the symbol graph of a tree, references resolved by name.
+//! - [`names`]: qualname segments, the crate and module a path implies, and
+//!   reference paths reduced to matchable keys.
 //! - [`refs`]: the raw, unresolved names each symbol uses and the file's
 //!   `use` imports, validated as untrusted helper output (design §4, Graph).
 //! - [`symbol`]: harness symbol kinds, per-file symbol lists validated as
@@ -14,13 +19,21 @@
 //! - [`wire`]: the length-prefixed frames between the daemon and the parser
 //!   helper (design §1), shared so both ends agree on one definition.
 
+pub mod arch_diff;
 pub mod ast1;
+pub mod blast;
+pub mod graph;
+pub mod names;
 pub mod refs;
 pub mod symbol;
 pub mod wire;
 
 #[cfg(test)]
 mod ast1_tests;
+#[cfg(test)]
+mod graph_tests;
+#[cfg(test)]
+mod names_tests;
 #[cfg(test)]
 mod refs_tests;
 #[cfg(test)]
