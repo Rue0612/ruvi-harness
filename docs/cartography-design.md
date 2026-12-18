@@ -9,7 +9,8 @@ symbol content hash that [`memory-design.md`](./memory-design.md) §5 needs:
 a stable identity (`qualname` + `kind`) kept apart from a content hash of the
 symbol's syntax tree that ignores whitespace, comments and docs, tagged like
 `sha256-ast1:`. Walkthroughs (item 2) and the explanation cache (item 3) will
-use this index; they are designed separately.
+use this index; they are designed in
+[`walkthrough-design.md`](./walkthrough-design.md).
 
 Facts checked on 2026-12-17. Crate versions come from public indexes and
 must be re-checked with `cargo deny` when a crate is actually added.
