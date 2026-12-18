@@ -1,0 +1,161 @@
+//! The per-blob symbol cache (`docs/cartography-design.md` §5): in memory
+//! only, keyed purely by content, least recently used entries evicted by
+//! byte size.
+//!
+//! A blob's symbols depend only on its bytes, the hash scheme and the parser
+//! pin, so agent worktrees of one repository share almost every entry, and a
+//! new tree re-parses only the blobs it changed.
+
+use std::collections::{BTreeMap, HashMap};
+use std::mem::size_of;
+use std::sync::Arc;
+
+use collective::cartography::ast1::{AST1_PARSER_PIN, AST1_SCHEME};
+use collective::cartography::symbol::SymbolRecord;
+
+use super::batch::BlobIndex;
+use crate::git_reader::ObjectId;
+
+/// Default byte budget of one cache. A 100 kLOC repository indexes to a few
+/// MiB of records, so this holds many trees' worth of distinct blobs.
+pub const DEFAULT_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// Bytes counted for every entry on top of its records (key, map slots,
+/// the shared pointer).
+const ENTRY_OVERHEAD_BYTES: usize = 128;
+
+/// What a cached answer depends on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BlobKey {
+    /// Hash scheme of the symbol hashes.
+    pub scheme: &'static str,
+    /// Exact parser release.
+    pub parser: &'static str,
+    /// The blob.
+    pub blob: ObjectId,
+}
+
+impl BlobKey {
+    /// The key of `blob` for the scheme and parser this build speaks.
+    #[must_use]
+    pub const fn current(blob: ObjectId) -> Self {
+        Self {
+            scheme: AST1_SCHEME,
+            parser: AST1_PARSER_PIN,
+            blob,
+        }
+    }
+}
+
+struct Entry {
+    index: Arc<BlobIndex>,
+    bytes: usize,
+    last_use: u64,
+}
+
+/// A least-recently-used map from blobs to their [`BlobIndex`], bounded by
+/// an estimate of the bytes it holds.
+pub struct BlobCache {
+    capacity: usize,
+    used: usize,
+    clock: u64,
+    entries: HashMap<BlobKey, Entry>,
+    by_use: BTreeMap<u64, BlobKey>,
+}
+
+impl BlobCache {
+    /// An empty cache holding at most about `capacity` bytes.
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            used: 0,
+            clock: 0,
+            entries: HashMap::new(),
+            by_use: BTreeMap::new(),
+        }
+    }
+
+    /// The cached answer for `key`, now the most recently used.
+    pub fn get(&mut self, key: &BlobKey) -> Option<Arc<BlobIndex>> {
+        let now = self.tick();
+        let entry = self.entries.get_mut(key)?;
+        self.by_use.remove(&entry.last_use);
+        entry.last_use = now;
+        self.by_use.insert(now, *key);
+        Some(Arc::clone(&entry.index))
+    }
+
+    /// Stores `index` for `key` (replacing any earlier answer) and evicts
+    /// the least recently used entries until the cache fits. An answer
+    /// larger than the whole budget is answered but not kept.
+    pub fn insert(&mut self, key: BlobKey, index: BlobIndex) -> Arc<BlobIndex> {
+        let index = Arc::new(index);
+        let bytes = cost(&index);
+        self.remove(&key);
+        if bytes > self.capacity {
+            return index;
+        }
+        let now = self.tick();
+        self.entries.insert(
+            key,
+            Entry {
+                index: Arc::clone(&index),
+                bytes,
+                last_use: now,
+            },
+        );
+        self.by_use.insert(now, key);
+        self.used += bytes;
+        while self.used > self.capacity {
+            let Some((_, oldest)) = self.by_use.pop_first() else {
+                break;
+            };
+            if let Some(entry) = self.entries.remove(&oldest) {
+                self.used -= entry.bytes;
+            }
+        }
+        index
+    }
+
+    /// Number of cached blobs.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether nothing is cached.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Estimated bytes held.
+    #[must_use]
+    pub const fn used_bytes(&self) -> usize {
+        self.used
+    }
+
+    fn remove(&mut self, key: &BlobKey) {
+        if let Some(entry) = self.entries.remove(key) {
+            self.by_use.remove(&entry.last_use);
+            self.used -= entry.bytes;
+        }
+    }
+
+    fn tick(&mut self) -> u64 {
+        self.clock += 1;
+        self.clock
+    }
+}
+
+/// Estimated bytes of one answer: its records and their strings.
+fn cost(index: &BlobIndex) -> usize {
+    let records = match index {
+        BlobIndex::Symbols(symbols) => symbols
+            .iter()
+            .map(|s| size_of::<SymbolRecord>() + s.qualname.len() + s.hash.as_str().len())
+            .sum(),
+        BlobIndex::Skipped(_) => 0,
+    };
+    ENTRY_OVERHEAD_BYTES + records
+}

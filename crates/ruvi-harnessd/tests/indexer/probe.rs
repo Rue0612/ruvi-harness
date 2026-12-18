@@ -1,0 +1,138 @@
+//! Misbehaving helpers played by the test binary.
+
+use std::io::{Read, Write};
+
+use collective::cartography::symbol::{LineSpan, SymbolKind, SymbolRecord};
+use collective::cartography::wire::{self, BlobResult, Hello, MAX_RESULT_BYTES, SkipReason};
+use collective::memory::anchor::TaggedHash;
+use ruvi_harnessd::cartography::BlobIndex;
+
+/// Environment variable that turns this binary into a probe helper.
+pub const ROLE_ENV: &str = "RUVI_INDEXER_TEST_ROLE";
+/// Hash of every symbol the probes report.
+const HASH: &str = "sha256-ast1:1111111111111111111111111111111111111111111111111111111111111111";
+/// How long the hanging probe sleeps (the runner kills it long before).
+const HANG_SECS: u64 = 600;
+
+/// What a probe does.
+#[derive(Clone, Copy, Debug)]
+pub enum Role {
+    /// Answers the first blob, then exits without answering the second.
+    CrashOnSecond,
+    /// Says hello, then never answers.
+    Hang,
+    /// Answers with bytes that are not JSON.
+    Garbage,
+    /// Announces an answer longer than the cap.
+    Oversized,
+    /// Reports a symbol with an empty qualname.
+    InvalidSymbols,
+    /// Skips every blob as a parse error.
+    SkipAll,
+    /// Says hello with another wire version.
+    WrongHello,
+    /// Exits before its hello.
+    Silent,
+}
+
+const ROLES: [Role; 8] = [
+    Role::CrashOnSecond,
+    Role::Hang,
+    Role::Garbage,
+    Role::Oversized,
+    Role::InvalidSymbols,
+    Role::SkipAll,
+    Role::WrongHello,
+    Role::Silent,
+];
+
+impl Role {
+    /// The value of [`ROLE_ENV`] for this role.
+    pub fn name(self) -> String {
+        format!("{self:?}")
+    }
+}
+
+/// The symbol every answering probe reports.
+fn record(qualname: &str) -> SymbolRecord {
+    SymbolRecord {
+        qualname: qualname.to_owned(),
+        kind: SymbolKind::Fn,
+        hash: TaggedHash::parse(HASH).expect("hash"),
+        lines: LineSpan { start: 1, end: 1 },
+    }
+}
+
+/// What the runner makes of a probe's good answer.
+pub fn ok_answer() -> BlobIndex {
+    BlobIndex::Symbols(vec![record("answer")])
+}
+
+fn send<T: serde::Serialize>(out: &mut impl Write, message: &T) {
+    wire::write_frame(out, &wire::encode_json(message).expect("encode")).expect("write");
+    out.flush().expect("flush");
+}
+
+/// Plays `name` on stdin and stdout.
+pub fn run(name: &str) {
+    let role = ROLES
+        .into_iter()
+        .find(|role| role.name() == name)
+        .expect("known role");
+    let mut input = std::io::stdin().lock();
+    let mut out = std::io::stdout().lock();
+    match role {
+        Role::Silent => return,
+        Role::WrongHello => {
+            let mut hello = Hello::current();
+            hello.version += 1;
+            send(&mut out, &hello);
+            return;
+        }
+        _ => send(&mut out, &Hello::current()),
+    }
+    let mut answered = 0;
+    while let Some(len) = wire::read_frame_len(&mut input).expect("frame") {
+        wire::skip_payload(&mut input, len).expect("payload");
+        answer(role, answered, &mut out);
+        answered += 1;
+    }
+    drain(&mut input);
+}
+
+fn answer(role: Role, answered: usize, out: &mut impl Write) {
+    let ok = BlobResult::Ok {
+        symbols: vec![record("answer")],
+    };
+    match role {
+        Role::CrashOnSecond if answered == 1 => std::process::exit(1),
+        Role::CrashOnSecond => send(out, &ok),
+        Role::Hang => std::thread::sleep(std::time::Duration::from_secs(HANG_SECS)),
+        Role::Garbage => {
+            wire::write_frame(out, b"not json").expect("write");
+            out.flush().expect("flush");
+        }
+        Role::Oversized => {
+            out.write_all(&(MAX_RESULT_BYTES + 1).to_le_bytes())
+                .expect("write");
+            out.flush().expect("flush");
+        }
+        Role::InvalidSymbols => send(
+            out,
+            &BlobResult::Ok {
+                symbols: vec![record("")],
+            },
+        ),
+        Role::SkipAll => send(
+            out,
+            &BlobResult::Skipped {
+                reason: SkipReason::ParseError,
+            },
+        ),
+        Role::WrongHello | Role::Silent => {}
+    }
+}
+
+fn drain(input: &mut impl Read) {
+    let _ = std::io::copy(input, &mut std::io::sink());
+}

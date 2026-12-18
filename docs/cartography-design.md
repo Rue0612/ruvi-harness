@@ -62,6 +62,17 @@ parts stay in `collective`: the `ast1` encoding, symbol records and their
 validation, and the frame format (`collective::cartography::wire`), so the
 daemon decodes and checks helper output without linking `syn`.
 
+*Implemented (slice 3, `ruvi-harnessd::cartography`):* the daemon finds the
+helper next to its own executable and runs it through its `sandbox-exec`
+trampoline, as the git reader does: read and execute only the loader
+directories and the helper, no writes, no network, a clean environment, and
+CPU and open-file rlimits. The `bwrap` namespaces of agents are not wrapped
+around it yet. A per-blob deadline kills a helper that stops answering; that
+blob and a crashed one are skipped and the rest of the batch goes to a fresh
+process. Answers are validated (`validate_records`) and kept in the
+in-memory LRU cache of §6, keyed by scheme, parser pin and blob id; a
+timeout is not cached, since it may not happen again.
+
 **Wire format (Rue, 2026-12-17: JSON in length-prefixed frames, for now).**
 Each frame is a `u32le` length and a payload. stdin: one frame per blob, raw
 bytes. stdout: a JSON hello (`format`, `version`, `scheme`, `parser`; the
