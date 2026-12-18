@@ -9,6 +9,7 @@
 
 pub mod capsule;
 pub mod cartography;
+pub mod compact;
 pub mod mcp;
 pub mod memory;
 pub mod stats;
