@@ -39,6 +39,10 @@ pub use self::listing::{
 pub use self::object_id::{InvalidObjectId, OBJECT_ID_HEX_LEN, ObjectId};
 pub use self::shim::ShimError;
 pub use self::version::{GitRelease, PATCHED_RELEASES, is_patched, parse_git_version};
+// Shared with the indexer runner (`crate::cartography`), which confines and
+// watches its helper process the same way.
+pub(crate) use self::confine::is_executable_file;
+pub(crate) use self::watchdog::Watchdog;
 
 /// Largest blob the reader returns; larger blobs are reported, not read. The
 /// indexer refuses larger blobs anyway.

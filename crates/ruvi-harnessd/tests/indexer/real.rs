@@ -1,0 +1,291 @@
+//! The real `ruvi-harness-indexer`, confined the way the daemon runs it.
+//!
+//! The helper is the one `cargo test --workspace` builds next to this test's
+//! directory. When it is missing (a `-p ruvi-harnessd` run), these checks are
+//! skipped, except in CI, where they must run.
+
+use std::cell::Cell;
+use std::path::PathBuf;
+
+use ruvi_harnessd::cartography::IndexerSandbox;
+
+/// Set by CI runners; a missing helper there is a failure, not a skip.
+const CI_ENV: &str = "CI";
+
+/// Runs every real-helper check, or explains why they were skipped.
+pub fn run_all() {
+    policy_reads_only_loaders_and_the_helper();
+    #[cfg(target_os = "linux")]
+    {
+        let Some(sandbox) = sandbox() else {
+            return;
+        };
+        linux::indexes_blobs_in_the_sandbox(&sandbox);
+        linux::indexes_a_tree_and_reuses_the_cache(&sandbox);
+    }
+}
+
+/// The helper next to the `deps` directory that holds this test.
+fn helper_path() -> PathBuf {
+    let exe = std::env::current_exe().expect("test executable");
+    let deps = exe.parent().expect("deps directory");
+    deps.parent()
+        .expect("target directory")
+        .join(ruvi_harnessd::cartography::INDEXER_PROGRAM_NAME)
+}
+
+/// The daemon's trampoline and the built helper, if there is one.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn sandbox() -> Option<IndexerSandbox> {
+    let trampoline = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
+    let Some(helper) = ruvi_harnessd::cartography::find_indexer(&trampoline) else {
+        assert!(
+            std::env::var_os(CI_ENV).is_none(),
+            "ruvi-harness-indexer was not built next to ruvi-harnessd"
+        );
+        eprintln!("skipping real-helper checks: run `cargo test --workspace`");
+        return None;
+    };
+    Some(IndexerSandbox { trampoline, helper })
+}
+
+/// The helper may read and run only the loader directories and itself, and
+/// may write nothing and reach no network.
+fn policy_reads_only_loaders_and_the_helper() {
+    let helper = helper_path();
+    let sandbox = IndexerSandbox {
+        trampoline: PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
+        helper: helper.clone(),
+    };
+    let policy = sandbox.policy();
+    assert_eq!(policy.write, Vec::<PathBuf>::new());
+    assert!(!policy.network);
+    assert!(policy.proxy_socket.is_none());
+    assert_eq!(policy.read, policy.execute);
+    assert_eq!(policy.read.last(), Some(&helper));
+    for dir in &policy.read[..policy.read.len() - 1] {
+        assert!(
+            ruvi_harness_sandbox::LOADER_DIRS
+                .iter()
+                .any(|loader| dir == &PathBuf::from(loader)),
+            "{}",
+            dir.display()
+        );
+    }
+    assert_eq!(
+        policy.limits.cpu_secs,
+        Some(ruvi_harnessd::cartography::INDEXER_CPU_SECS)
+    );
+    assert_eq!(
+        policy.limits.nofile,
+        Some(ruvi_harnessd::cartography::INDEXER_NOFILE)
+    );
+    let command = sandbox.command();
+    assert_eq!(command.get_envs().len(), 0, "environment is cleared");
+}
+
+/// Counts how many helper processes a closure started.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct Launches<'a> {
+    sandbox: &'a IndexerSandbox,
+    count: Cell<usize>,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+impl Launches<'_> {
+    fn launch(&self) -> std::process::Command {
+        self.count.set(self.count.get() + 1);
+        self.sandbox.command()
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::cell::Cell;
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+
+    use collective::cartography::symbol::SymbolKind;
+    use collective::cartography::wire::SkipReason;
+    use ruvi_harnessd::cartography::{
+        BlobCache, BlobIndex, DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, FileIndex, Indexer,
+        IndexerSandbox, SkipCause, index_blobs, index_tree,
+    };
+    use ruvi_harnessd::git_reader::{GitReadError, GitReader, GitReaderSpec, ObjectId};
+
+    use super::Launches;
+
+    const LIB_RS: &str = "pub fn answer() -> u32 {\n    42\n}\n\npub struct Point;\n";
+    const CHANGED_RS: &str = "pub fn answer() -> u32 {\n    7\n}\n\npub struct Point;\n";
+    const MAIN_RS: &str = "fn main() {}\n";
+    const BROKEN_RS: &str = "pub fn broken( {\n";
+
+    fn names(index: &BlobIndex) -> Vec<(String, SymbolKind)> {
+        match index {
+            BlobIndex::Symbols(records) => records
+                .iter()
+                .map(|r| (r.qualname.clone(), r.kind))
+                .collect(),
+            BlobIndex::Skipped(cause) => panic!("skipped: {cause:?}"),
+        }
+    }
+
+    /// Valid Rust gives its symbols and a parse error is skipped, through
+    /// the confined helper.
+    pub fn indexes_blobs_in_the_sandbox(sandbox: &IndexerSandbox) {
+        let launches = Launches {
+            sandbox,
+            count: Cell::new(0),
+        };
+        let answers = index_blobs(
+            &|| launches.launch(),
+            &[LIB_RS.as_bytes(), BROKEN_RS.as_bytes()],
+            DEFAULT_BLOB_TIMEOUT,
+        )
+        .expect("batch");
+        assert_eq!(
+            names(&answers[0]),
+            [
+                ("answer".to_owned(), SymbolKind::Fn),
+                ("Point".to_owned(), SymbolKind::Struct)
+            ]
+        );
+        assert_eq!(
+            answers[1],
+            BlobIndex::Skipped(SkipCause::Helper(SkipReason::ParseError))
+        );
+        assert_eq!(launches.count.get(), 1);
+    }
+
+    /// A repository built with the system git, outside any sandbox.
+    struct Repo {
+        dir: tempfile::TempDir,
+    }
+
+    impl Repo {
+        fn new() -> Self {
+            let repo = Self {
+                dir: tempfile::tempdir().expect("temp dir"),
+            };
+            repo.git(&["init", "-q", "-b", "main"]);
+            repo
+        }
+
+        fn path(&self) -> &Path {
+            self.dir.path()
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            let output = Command::new("git")
+                .current_dir(self.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .expect("run git");
+            assert!(output.status.success(), "git {args:?}: {output:?}");
+            String::from_utf8(output.stdout)
+                .expect("utf8")
+                .trim()
+                .to_owned()
+        }
+
+        fn write(&self, path: &str, contents: &str) {
+            let file = self.path().join(path);
+            fs::create_dir_all(file.parent().expect("parent")).expect("dirs");
+            fs::write(file, contents).expect("write");
+        }
+
+        fn commit(&self, message: &str) -> ObjectId {
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "--no-verify", "-m", message]);
+            ObjectId::parse(&self.git(&["rev-parse", "HEAD"])).expect("object id")
+        }
+    }
+
+    fn file_symbols(index: &FileIndex) -> usize {
+        match index {
+            FileIndex::Symbols(symbols) => symbols.symbols().len(),
+            FileIndex::Skipped(cause) => panic!("skipped: {cause:?}"),
+        }
+    }
+
+    /// A tree is indexed file by file; an unchanged blob in the next commit
+    /// comes from the cache, so only the changed one reaches a helper.
+    pub fn indexes_a_tree_and_reuses_the_cache(sandbox: &IndexerSandbox) {
+        let repo = Repo::new();
+        repo.write("src/lib.rs", LIB_RS);
+        repo.write("src/main.rs", MAIN_RS);
+        repo.write("src/broken.rs", BROKEN_RS);
+        repo.write("README.md", "# test\n");
+        std::os::unix::fs::symlink("src/lib.rs", repo.path().join("link.rs")).expect("symlink");
+        let first = repo.commit("first");
+        repo.write("src/lib.rs", CHANGED_RS);
+        let second = repo.commit("second");
+
+        let shims = tempfile::tempdir().expect("temp dir");
+        let spec = GitReaderSpec::new(
+            sandbox.trampoline.clone(),
+            shims.path().to_path_buf(),
+            repo.path().join(".git/objects"),
+        )
+        .expect("git in PATH");
+        let mut reader = match GitReader::open(spec) {
+            Ok(reader) => reader,
+            Err(GitReadError::GitTooOld { found }) => {
+                eprintln!("skipping tree check: {found} is below the reader's version floor");
+                return;
+            }
+            Err(err) => panic!("open: {err}"),
+        };
+        let mut cache = BlobCache::new(DEFAULT_CACHE_BYTES);
+        let launches = Launches {
+            sandbox,
+            count: Cell::new(0),
+        };
+        let launch = || launches.launch();
+
+        let tree = reader.tree_of(first).expect("tree");
+        let index = index_tree(
+            &mut Indexer {
+                reader: &mut reader,
+                cache: &mut cache,
+                launch: &launch,
+                timeout: DEFAULT_BLOB_TIMEOUT,
+            },
+            tree,
+        )
+        .expect("index");
+        assert_eq!(
+            index.files.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["src/broken.rs", "src/lib.rs", "src/main.rs"]
+        );
+        assert_eq!(file_symbols(&index.files["src/lib.rs"]), 2);
+        assert_eq!(file_symbols(&index.files["src/main.rs"]), 1);
+        assert!(matches!(
+            index.files["src/broken.rs"],
+            FileIndex::Skipped(SkipCause::Helper(SkipReason::ParseError))
+        ));
+        assert_eq!(index.other_files, 1);
+        assert_eq!(index.skipped.symlinks, 1);
+        assert_eq!(launches.count.get(), 1);
+        assert_eq!(cache.len(), 3);
+
+        let tree = reader.tree_of(second).expect("tree");
+        let index = index_tree(
+            &mut Indexer {
+                reader: &mut reader,
+                cache: &mut cache,
+                launch: &launch,
+                timeout: DEFAULT_BLOB_TIMEOUT,
+            },
+            tree,
+        )
+        .expect("index");
+        assert_eq!(file_symbols(&index.files["src/lib.rs"]), 2);
+        assert_eq!(launches.count.get(), 2, "only the changed blob was parsed");
+        assert_eq!(cache.len(), 4);
+    }
+}

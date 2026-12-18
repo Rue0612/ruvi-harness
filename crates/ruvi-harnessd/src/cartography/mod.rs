@@ -1,0 +1,30 @@
+//! Code cartography in the daemon (`docs/cartography-design.md`, Wave 1.1):
+//! the confined parser helper runs and the per-blob symbol cache.
+//!
+//! The daemon never parses source itself (decision 0009). It reads committed
+//! blobs with the confined [`git_reader`](crate::git_reader), sends them to
+//! `ruvi-harness-indexer` running in the sandbox ([`IndexerSandbox`]), checks
+//! every answer as untrusted ([`index_blobs`]), and keeps the results in
+//! memory, keyed by content ([`BlobCache`]). [`index_tree`] puts the three together for one tree.
+//!
+//! Fail closed: a blob the helper skips, crashes on, or does not answer in
+//! time yields no symbols. A crash or a missed deadline costs only that blob;
+//! the rest of the batch goes to a fresh helper process.
+
+mod batch;
+mod cache;
+mod helper;
+mod tree;
+
+pub use self::batch::{BlobIndex, DEFAULT_BLOB_TIMEOUT, IndexerError, SkipCause, index_blobs};
+pub use self::cache::{BlobCache, BlobKey, DEFAULT_CACHE_BYTES};
+pub use self::helper::{
+    INDEXER_CPU_SECS, INDEXER_NOFILE, INDEXER_PROGRAM_NAME, IndexerSandbox, find_indexer,
+};
+pub use self::tree::{
+    FileIndex, Indexer, MAX_BATCH_BYTES, RUST_SOURCE_SUFFIX, TreeIndex, TreeIndexError, index_tree,
+};
+
+#[cfg(test)]
+#[path = "cache_tests.rs"]
+mod cache_tests;

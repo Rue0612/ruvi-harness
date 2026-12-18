@@ -40,5 +40,9 @@ harness = false
 name = "agent_spawn_thread"
 harness = false
 
+[[test]]
+name = "indexer"
+harness = false
+
 [lints]
 workspace = true

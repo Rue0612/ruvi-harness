@@ -2,7 +2,9 @@
 //! Computing Base — Ruvi ADR 0015).
 //!
 //! Owns Git worktrees ([`worktrees`]), safe hook-free Git execution ([`git`]),
-//! confined read-only object access for the code cartography ([`git_reader`]),
+//! confined read-only object access for the code cartography ([`git_reader`])
+//! and the confined parser helper runs and per-blob symbol cache
+//! ([`cartography`]),
 //! harness configuration ([`config`]) loaded directly from trusted user TOML
 //! ([`trusted_config`]), global cross-project quotas ([`quotas`]), the
 //! many-to-many `Task <-> Repository` registry ([`registry`]), the `0700` +
@@ -22,6 +24,7 @@ pub mod agent_output;
 #[cfg(unix)]
 pub mod agents;
 pub mod backend;
+pub mod cartography;
 #[cfg(unix)]
 pub mod client;
 pub mod config;
