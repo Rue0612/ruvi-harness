@@ -1,6 +1,6 @@
 # `:HarnessStats` flight recorder: what is observed and how it is stored
 
-- Status: **proposal, waiting for Rue's decision** (no code until then)
+- Status: **accepted** (merged in #52); step 1 of §3 is `collective::stats::log`
 - Scope: `TASKS.md` Wave 1.2 "Record wasted tool calls (denied, failed,
   repeated) and their token cost in the flight recorder" and Wave 1.3
   `:HarnessStats`; `docs/memory-design.md` §8.
@@ -45,10 +45,12 @@ benchmark and `:HarnessStats`.
   - `{"v":1,"t":"injected","agent":"…","turn":3,"bytes":…,"what":"push_block|tool_result|output_read"}`
   - `{"v":1,"t":"wasted","agent":"…","turn":3,"tool":"…","reason":"denied|failed|repeated","bytes":…}`
 - No timestamps in records the benchmark compares (turn numbers order them);
-  one `{"v":1,"t":"start","at":"…"}` line per session for humans.
+  one `{"v":1,"t":"start","at_ms":…}` line per session for humans.
 - Tool names are cut to a named maximum and stripped of control characters;
   arguments and results are **never** stored, only their byte counts and, for
-  repeats, a SHA-256 of the canonical arguments and of the result.
+  repeats, a SHA-256 of the canonical arguments and of the result. Those two
+  hashes arrive with step 3 as optional fields: version 1 readers ignore
+  fields they do not know, so adding them needs no version bump.
 - A per-task size cap (named constant); past it the recorder writes one
   `{"t":"truncated"}` line and stops, so a runaway agent cannot fill the disk.
 - Deleted with the task's capsule; `forget`/purge rules of the memory design

@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+#[path = "stats_log.rs"]
+pub mod log;
+
 /// Where a turn's token counts came from. Counts are never guessed.
 ///
 /// `Unknown` means the harness does not intermediate the traffic (for example
@@ -169,7 +172,8 @@ impl TaskStats {
         self.wasted_calls
     }
 
-    /// Tokens spent on wasted calls.
+    /// Tokens spent on wasted calls. The flight recorder fills this with an
+    /// estimate derived from bytes (see [`log::estimate_tokens`]).
     #[must_use]
     pub fn wasted_tokens(&self) -> u64 {
         self.wasted_tokens
