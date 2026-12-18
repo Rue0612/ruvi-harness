@@ -31,7 +31,7 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 - [ ] Implement deterministic Pre-LLM Verification Loop (`syn` syntax check in the confined helper, formatter, LSP quickfix, background offline `cargo check`).
 - [ ] Attach deterministic **Red→Green test proofs** and repository rule-gate badges to `review/propose`.
 - [ ] Mount read-only command shims (`git`, `cargo`, …) in Zone A: safe subcommands run for real (no hooks, no `core.fsmonitor`) and return compacted output with a handle to the full text; forbidden ones return one fixed line naming the alternative, never a silent rewrite ([`docs/memory-design.md`](./docs/memory-design.md) §8).
-- [ ] Record wasted tool calls (denied, failed, repeated) and their token cost in the flight recorder (proposal in [`docs/flight-recorder-design.md`](./docs/flight-recorder-design.md)).
+- [ ] Record wasted tool calls (denied, failed, repeated) and their token cost in the flight recorder.
 
 ### Wave 1.3 — Memory (L0/L1/L2) & `:HarnessStats` ([`docs/memory-design.md`](./docs/memory-design.md), Ruvi ADR 0027)
 Depends on Wave 1.1 for `symbol` anchors (ships with `file` anchors before that) and on Wave 1.4 for the per-agent MCP socket.
