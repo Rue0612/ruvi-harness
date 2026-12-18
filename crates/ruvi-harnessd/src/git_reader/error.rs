@@ -14,6 +14,10 @@ pub enum GitReadError {
     /// No git program was found in `$PATH`.
     #[error("git was not found in PATH")]
     GitNotFound,
+    /// No `bwrap` program was found in `$PATH`: reader processes never run
+    /// without their namespaces.
+    #[error("bwrap (bubblewrap) was not found in PATH; install it to read repositories")]
+    BubblewrapNotFound,
     /// Git is older than the version floor, or its version is unknown.
     #[error("git {found} is below the reader's version floor (CVE-2026-111760); update git")]
     GitTooOld {

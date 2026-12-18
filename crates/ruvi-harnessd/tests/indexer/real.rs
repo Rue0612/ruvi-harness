@@ -11,6 +11,8 @@ use ruvi_harnessd::cartography::IndexerSandbox;
 
 /// Set by CI runners; a missing helper there is a failure, not a skip.
 const CI_ENV: &str = "CI";
+/// A `bwrap` path for checks that build a command without running it.
+const PLACEHOLDER_BWRAP: &str = "/usr/bin/bwrap";
 
 /// Runs every real-helper check, or explains why they were skipped.
 pub fn run_all() {
@@ -46,7 +48,18 @@ fn sandbox() -> Option<IndexerSandbox> {
         eprintln!("skipping real-helper checks: run `cargo test --workspace`");
         return None;
     };
-    Some(IndexerSandbox { trampoline, helper })
+    let Some(bubblewrap) =
+        ruvi_harness_sandbox::find_bubblewrap(std::env::var_os("PATH").as_deref())
+    else {
+        assert!(std::env::var_os(CI_ENV).is_none(), "bwrap is not installed");
+        eprintln!("skipping real-helper checks: bwrap is not installed");
+        return None;
+    };
+    Some(IndexerSandbox {
+        bubblewrap,
+        trampoline,
+        helper,
+    })
 }
 
 /// The helper may read and run only the loader directories and itself, and
@@ -54,9 +67,16 @@ fn sandbox() -> Option<IndexerSandbox> {
 fn policy_reads_only_loaders_and_the_helper() {
     let helper = helper_path();
     let sandbox = IndexerSandbox {
+        bubblewrap: PathBuf::from(PLACEHOLDER_BWRAP),
         trampoline: PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
         helper: helper.clone(),
     };
+    let command = sandbox.command();
+    assert_eq!(command.get_program(), PLACEHOLDER_BWRAP);
+    let args: Vec<_> = command.get_args().collect();
+    assert_eq!(args.first().copied(), Some("--unshare-all".as_ref()));
+    assert!(!args.contains(&"--share-net".as_ref()));
+    assert_eq!(args.last().copied(), Some(helper.as_os_str()));
     let policy = sandbox.policy();
     assert_eq!(policy.write, Vec::<PathBuf>::new());
     assert!(!policy.network);

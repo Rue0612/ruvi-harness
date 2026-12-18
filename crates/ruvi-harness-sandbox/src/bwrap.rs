@@ -439,7 +439,7 @@ fn wait_with_timeout(
     })
 }
 
-fn find_executable(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
+pub(crate) fn find_executable(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
     let path_var = path_var?;
     for dir in std::env::split_paths(path_var) {
         let candidate = dir.join(name);

@@ -1,15 +1,16 @@
 //! The confinement every reader git process runs in (`docs/cartography-design.md`
-//! §2b): the `sandbox-exec` trampoline with only the shim and the real objects
-//! directory readable, nothing writable but `/dev/null`, no network, no home
-//! directory, a clean environment and git's own safety switches.
+//! §2b): a `bwrap --unshare-all` helper around the `sandbox-exec` trampoline,
+//! with only the shim and the real objects directory readable, nothing
+//! writable but `/dev/null`, no network namespace (so no TCP, UDP or DNS), no
+//! home directory, a clean environment and git's own safety switches.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ruvi_harness_sandbox::{
-    DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, LOADER_DIRS, NO_GLOBAL_CONFIG,
-    ResourceLimits, SANDBOX_EXEC_ARG, SYSTEM_READ_DIRS, SandboxPolicy,
+    DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, HelperSpec, LOADER_DIRS,
+    NO_GLOBAL_CONFIG, ResourceLimits, SYSTEM_READ_DIRS, SandboxPolicy, helper_bwrap_args,
 };
 
 /// The git program name, looked up in `$PATH` by [`find_git`].
@@ -42,10 +43,14 @@ const READER_ENV: &[(&str, &str)] = &[
 ];
 /// Prefix of the option that names the git directory.
 const GIT_DIR_OPTION: &str = "--git-dir=";
+/// Working directory of the `bwrap` process itself (its child gets the shim).
+pub(crate) const LAUNCHER_WORKING_DIR: &str = "/";
 
 /// Where and how reader processes run.
 #[derive(Clone, Debug)]
 pub struct ReaderSandbox {
+    /// Absolute path of `bwrap`.
+    pub bubblewrap: PathBuf,
     /// Program that understands `sandbox-exec` (the daemon's own executable).
     pub trampoline: PathBuf,
     /// Absolute path of git.
@@ -85,17 +90,24 @@ impl ReaderSandbox {
     pub fn command(&self, args: &[&str]) -> Command {
         let mut git_dir = OsString::from(GIT_DIR_OPTION);
         git_dir.push(&self.shim);
-        let mut command = Command::new(&self.trampoline);
+        let mut git_args = vec![git_dir];
+        git_args.extend(SAFETY_ARGS.iter().chain(args).map(OsString::from));
+        let policy = self.policy();
+        let spec = HelperSpec {
+            policy: &policy,
+            working_dir: &self.shim,
+            env: READER_ENV,
+        };
+        let mut command = Command::new(&self.bubblewrap);
         command
-            .arg(SANDBOX_EXEC_ARG)
-            .args(self.policy().to_args())
-            .arg(&self.git)
-            .arg(git_dir)
-            .args(SAFETY_ARGS)
-            .args(args)
-            .current_dir(&self.shim)
-            .env_clear()
-            .envs(READER_ENV.iter().copied());
+            .args(helper_bwrap_args(
+                &self.trampoline,
+                &spec,
+                self.git.as_os_str(),
+                &git_args,
+            ))
+            .current_dir(LAUNCHER_WORKING_DIR)
+            .env_clear();
         command
     }
 }
