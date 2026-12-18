@@ -7,18 +7,21 @@
 //! returns [`CargoShimDecision::Run`], and then with exactly the returned
 //! arguments.
 //!
-//! The policy fails closed: an allow-list of build, test and lint
+//! The policy fails closed: an allow-list of check, test and lint
 //! subcommands, no global options or toolchain overrides, and no option that
 //! changes where cargo reads its configuration or writes its output. A
 //! forbidden command is never rewritten into another one; the agent gets one
 //! fixed line naming the alternative, so no agent-controlled text is echoed.
 
 /// Subcommands the shim runs for real, in Zone C.
-pub const CARGO_SHIM_ALLOWED_SUBCOMMANDS: &[&str] = &["build", "check", "clippy", "fmt", "test"];
+///
+/// `build` is left out: the console broker's Tier 1 rule (`console.rs`) runs
+/// `check`, `test`, `clippy` and `fmt` silently but asks before a `build`.
+pub const CARGO_SHIM_ALLOWED_SUBCOMMANDS: &[&str] = &["check", "clippy", "fmt", "test"];
 
 /// Subcommands whose compiler messages are requested as JSON, so the daemon
 /// can compact them with `collective::compact::cargo`.
-pub const CARGO_SHIM_JSON_SUBCOMMANDS: &[&str] = &["build", "check", "clippy"];
+pub const CARGO_SHIM_JSON_SUBCOMMANDS: &[&str] = &["check", "clippy"];
 
 /// Subcommands that need the network or change files outside the build; they
 /// get their own deny message.
@@ -83,10 +86,9 @@ const OPTION_VALUE_SEPARATOR: char = '=';
 pub const DENY_NETWORK: &str = "this cargo command needs the network or changes files outside the build and is not available to agents";
 /// Deny message: the subcommand is not on the allow-list.
 pub const DENY_UNKNOWN: &str =
-    "unsupported cargo subcommand; use check, build, test, clippy or fmt --check";
+    "unsupported cargo subcommand; use check, test, clippy or fmt --check";
 /// Deny message: no subcommand was given.
-pub const DENY_EMPTY: &str =
-    "no cargo subcommand given; use check, build, test, clippy or fmt --check";
+pub const DENY_EMPTY: &str = "no cargo subcommand given; use check, test, clippy or fmt --check";
 /// Deny message: an option or toolchain precedes the subcommand.
 pub const DENY_GLOBAL_OPTION: &str = "cargo global options and toolchain overrides are not available to agents; put the subcommand first";
 /// Deny message: an option changes configuration, toolchain or output paths.
@@ -101,7 +103,7 @@ pub const DENY_NUL: &str = "cargo arguments must not contain NUL bytes";
 /// How the daemon should compact the command's output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CargoOutputKind {
-    /// JSON compiler messages on stdout (`check`, `build`, `clippy`).
+    /// JSON compiler messages on stdout (`check`, `clippy`).
     CompilerJson,
     /// libtest text (`test`).
     TestText,
