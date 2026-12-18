@@ -114,3 +114,46 @@ fn unbalanced_groups_are_refused() {
     h.close_group().unwrap();
     assert_eq!(h.finish(), Err(Ast1Error::UnclosedGroups(1)));
 }
+
+#[test]
+fn member_encodings_splice_into_the_parent() {
+    // Verifies the identity the helper relies on to hash a braced parent
+    // without rendering its members twice: the parent's encoding is its
+    // header (members left out) minus the closing byte, then each member's
+    // encoding, then the closing byte. Hashing it matches feeding the whole
+    // stream to the hasher.
+    let member = |name: &str| {
+        let mut e = Ast1Encoder::new();
+        e.ident("fn").unwrap();
+        e.ident(name).unwrap();
+        e.open_group(Delimiter::Parenthesis);
+        e.close_group().unwrap();
+        e.open_group(Delimiter::Brace);
+        e.close_group().unwrap();
+        e.finish().unwrap()
+    };
+    let mut header = Ast1Encoder::new();
+    header.ident("impl").unwrap();
+    header.ident("S").unwrap();
+    header.open_group(Delimiter::Brace);
+    header.close_group().unwrap();
+    let header = header.finish().unwrap();
+
+    let (open, close) = header.split_at(header.len() - 1);
+    let spliced = [open, &member("a"), &member("b"), close].concat();
+
+    let mut h = Ast1Hasher::new();
+    h.ident("impl").unwrap();
+    h.ident("S").unwrap();
+    h.open_group(Delimiter::Brace);
+    feed_fn_a(&mut h);
+    h.ident("fn").unwrap();
+    h.ident("b").unwrap();
+    h.open_group(Delimiter::Parenthesis);
+    h.close_group().unwrap();
+    h.open_group(Delimiter::Brace);
+    h.close_group().unwrap();
+    h.close_group().unwrap();
+    assert_eq!(hash_encoded(&spliced), h.finish().unwrap());
+    assert_eq!(close, [GROUP_CLOSE_TAG]);
+}

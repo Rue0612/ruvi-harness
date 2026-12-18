@@ -1,6 +1,6 @@
 //! Tests for the bracket-depth pre-check.
 
-use crate::precheck::{MAX_BRACKET_DEPTH, within_depth};
+use crate::precheck::{MAX_BRACKET_DEPTH, outline, within_depth};
 
 fn nested(open: &str, close: &str, depth: usize) -> String {
     format!("{}{}", open.repeat(depth), close.repeat(depth))
@@ -83,4 +83,20 @@ fn lifetimes_and_raw_identifiers_are_not_literals() {
     ] {
         assert!(!within_depth(source.as_bytes()), "accepted: {source}");
     }
+}
+
+#[test]
+fn outline_marks_item_ends_member_ends_and_top_level_opens() {
+    // Verifies the offsets the parts are cut at: just after each top-level
+    // `}` or `;`, just after each member's end one level in, and just after
+    // each top-level `{`; brackets inside strings and comments do not count.
+    let source = "use a;\nimpl S {\n    fn f() { \"}\" }\n    const C: u8 = 1;\n}\n// }\n";
+    let outline = outline(source.as_bytes()).expect("shallow");
+    let after = |needle: &str| source.find(needle).expect("in source") + needle.len();
+    assert_eq!(
+        outline.ends,
+        vec![after("use a;"), source.rfind("}\n//").unwrap() + 1]
+    );
+    assert_eq!(outline.member_ends, vec![after("\"}\" }"), after("= 1;")]);
+    assert_eq!(outline.opens, vec![after("impl S {")]);
 }
