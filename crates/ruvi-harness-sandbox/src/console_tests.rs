@@ -208,3 +208,33 @@ fn broker_blocks_smuggling_and_path_escapes() {
         ConsoleDecision::Escalate(_)
     ));
 }
+
+/// The broker's read-only git list is the command shim's allow-list, so every
+/// subcommand the shim offers (`ls-files` and `blame` included) runs offline
+/// in Plan mode, and a mutating one still escalates.
+#[test]
+fn broker_allows_every_git_subcommand_the_shim_offers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path();
+    let evaluate = |subcommand: &str| {
+        ConsolePolicyBroker.evaluate(&ConsoleRequest {
+            mode: ExecutionMode::Plan,
+            program: "git",
+            args: &[subcommand.to_owned()],
+            cwd: wt,
+            worktree: wt,
+            writable_paths: &[],
+            wants_network: false,
+        })
+    };
+    for subcommand in crate::git_shim::GIT_SHIM_ALLOWED_SUBCOMMANDS {
+        assert!(
+            matches!(
+                evaluate(subcommand),
+                ConsoleDecision::AllowOfflineSandbox { .. }
+            ),
+            "{subcommand}"
+        );
+    }
+    assert!(matches!(evaluate("commit"), ConsoleDecision::Escalate(_)));
+}

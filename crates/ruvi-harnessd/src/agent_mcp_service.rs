@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
+use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
+use crate::agent_zone_c::ShellAnswer;
 
 /// JSON-RPC version string.
 const JSONRPC_VERSION: &str = "2.0";
@@ -21,7 +23,12 @@ const TOOLS_LIST: &str = "tools/list";
 const TOOLS_CALL: &str = "tools/call";
 /// Tools an agent may see and call: an allowlist, so a tool added to
 /// [`McpHandler`] stays hidden from agents until it is reviewed for them.
-pub const AGENT_TOOLS: &[&str] = &[TOOL_READ_CAPSULE, TOOL_OUTPUT_READ, TOOL_SHELL_CARGO];
+pub const AGENT_TOOLS: &[&str] = &[
+    TOOL_READ_CAPSULE,
+    TOOL_OUTPUT_READ,
+    TOOL_SHELL_CARGO,
+    TOOL_SHELL_GIT,
+];
 /// Line after a compact answer naming where the full output is.
 const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
 
@@ -55,13 +62,14 @@ pub trait AgentToolService: Send + Sync {
 
 /// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`], and
 /// only its own task capsule; plus `output_read` over this agent's own
-/// command outputs, and `shell_cargo` when given. One instance serves one
+/// command outputs, and `shell_cargo` and `shell_git` when given. One instance serves one
 /// agent.
 #[derive(Debug)]
 pub struct AgentCapsuleTools {
     handler: McpHandler,
     outputs: Mutex<OutputStore>,
     shell_cargo: Option<ShellCargo>,
+    shell_git: Option<ShellGit>,
 }
 
 impl AgentCapsuleTools {
@@ -73,6 +81,7 @@ impl AgentCapsuleTools {
             handler,
             outputs: Mutex::default(),
             shell_cargo: None,
+            shell_git: None,
         }
     }
 
@@ -83,6 +92,13 @@ impl AgentCapsuleTools {
         self
     }
 
+    /// Also serves `shell_git` through `tool`.
+    #[must_use]
+    pub fn with_shell_git(mut self, tool: ShellGit) -> Self {
+        self.shell_git = Some(tool);
+        self
+    }
+
     /// Keeps `text` as a full command output and returns the handle that
     /// `output_read` takes.
     pub fn store_output(&self, text: &str) -> String {
@@ -90,6 +106,18 @@ impl AgentCapsuleTools {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(text)
+    }
+
+    /// A console tool's answer: the compact text and a handle to the full
+    /// output, or its refusal line.
+    fn shell_result(&self, result: Result<ShellAnswer, String>) -> Value {
+        match result {
+            Ok(answer) => {
+                let handle = self.store_output(&answer.full);
+                tool_text(&format!("{}\n{FULL_OUTPUT_PREFIX}{handle}", answer.compact))
+            }
+            Err(line) => tool_error(&line),
+        }
     }
 
     /// Answers a call to a tool this service runs itself, or `None` for one
@@ -103,13 +131,11 @@ impl AgentCapsuleTools {
             }
             TOOL_SHELL_CARGO => Some(self.shell_cargo.as_ref().map_or_else(
                 || tool_error("shell_cargo is not available to this agent"),
-                |tool| match tool.execute(arguments) {
-                    Ok(answer) => {
-                        let handle = self.store_output(&answer.full);
-                        tool_text(&format!("{}\n{FULL_OUTPUT_PREFIX}{handle}", answer.compact))
-                    }
-                    Err(line) => tool_error(&line),
-                },
+                |tool| self.shell_result(tool.execute(arguments)),
+            )),
+            TOOL_SHELL_GIT => Some(self.shell_git.as_ref().map_or_else(
+                || tool_error("shell_git is not available to this agent"),
+                |tool| self.shell_result(tool.execute(arguments)),
             )),
             _ => None,
         }
@@ -130,6 +156,9 @@ impl AgentToolService for AgentCapsuleTools {
                     tools.push(agent_output_read::definition());
                     if self.shell_cargo.is_some() {
                         tools.push(agent_shell_cargo::definition());
+                    }
+                    if self.shell_git.is_some() {
+                        tools.push(agent_shell_git::definition());
                     }
                 }
                 Some(response)

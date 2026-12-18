@@ -12,13 +12,16 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use collective::compact::cargo::compact_cargo_json;
-use collective::compact::clean_line;
 use collective::compact::libtest::compact_test_output;
 use ruvi_harness_sandbox::{
     CargoOutputKind, CargoShimDecision, ConsoleDecision, ConsolePolicyBroker, ConsoleRequest,
     ExecutionMode, classify_cargo,
 };
 use serde_json::{Value, json};
+
+use crate::agent_zone_c::{
+    CommandConsole, ConsoleRun, ShellAnswer, answer_with, plain_lines, string_args,
+};
 
 /// Tool name: run one `cargo` command.
 pub const TOOL_SHELL_CARGO: &str = "shell_cargo";
@@ -54,41 +57,10 @@ impl TurnMode {
     }
 }
 
-/// What one Zone C `cargo` run produced.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CargoRun {
-    /// Exit code, or `None` when killed by a signal or the timeout.
-    pub exit_code: Option<i32>,
-    /// Standard output, lossily decoded.
-    pub stdout: String,
-    /// Standard error, lossily decoded.
-    pub stderr: String,
-    /// The run hit its wall-clock timeout.
-    pub timed_out: bool,
-}
-
-/// Runs `cargo` with exactly the given arguments in the agent's Zone C.
-pub trait CargoConsole: Send + Sync + Debug {
-    /// Runs `cargo <args>` at the worktree root; `Err` is a line for the agent.
-    ///
-    /// # Errors
-    /// When the run could not start (quota, sandbox).
-    fn run(&self, args: &[String]) -> Result<CargoRun, String>;
-}
-
-/// The compact answer and the full text it came from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CargoAnswer {
-    /// What the agent reads first.
-    pub compact: String,
-    /// Everything cargo wrote, for `output_read`.
-    pub full: String,
-}
-
 /// One agent's `shell_cargo` tool.
 #[derive(Debug)]
 pub struct ShellCargo {
-    console: Box<dyn CargoConsole>,
+    console: Box<dyn CommandConsole>,
     worktree: PathBuf,
     mode: std::sync::Arc<TurnMode>,
 }
@@ -98,7 +70,7 @@ impl ShellCargo {
     /// `console` and reading the turn's mode from `mode`.
     #[must_use]
     pub fn new(
-        console: Box<dyn CargoConsole>,
+        console: Box<dyn CommandConsole>,
         worktree: PathBuf,
         mode: std::sync::Arc<TurnMode>,
     ) -> Self {
@@ -113,8 +85,8 @@ impl ShellCargo {
     ///
     /// # Errors
     /// A fixed refusal line, or why the run could not start.
-    pub fn execute(&self, arguments: &Value) -> Result<CargoAnswer, String> {
-        let requested = string_args(arguments)?;
+    pub fn execute(&self, arguments: &Value) -> Result<ShellAnswer, String> {
+        let requested = string_args(TOOL_SHELL_CARGO, arguments)?;
         let requested: Vec<&str> = requested.iter().map(String::as_str).collect();
         let (args, output) = match classify_cargo(&requested) {
             CargoShimDecision::Run { args, output } => (args, output),
@@ -158,50 +130,16 @@ pub fn definition() -> Value {
     })
 }
 
-/// `args` as strings, or the line the agent reads.
-fn string_args(arguments: &Value) -> Result<Vec<String>, String> {
-    arguments
-        .get("args")
-        .and_then(Value::as_array)
-        .and_then(|items| {
-            items
-                .iter()
-                .map(|item| item.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-        })
-        .ok_or_else(|| format!("{TOOL_SHELL_CARGO} requires `args`, an array of strings"))
-}
-
 /// The compact rendering for `output`, then how the run ended.
-fn answer(run: &CargoRun, output: CargoOutputKind) -> CargoAnswer {
+fn answer(run: &ConsoleRun, output: CargoOutputKind) -> ShellAnswer {
     let body = match output {
         CargoOutputKind::CompilerJson => compact_cargo_json(&run.stdout).render(),
         CargoOutputKind::TestText => compact_test_output(&run.stdout).render(),
-        CargoOutputKind::Plain => plain_lines(&format!("{}\n{}", run.stdout, run.stderr)),
+        CargoOutputKind::Plain => {
+            plain_lines(&format!("{}\n{}", run.stdout, run.stderr), MAX_PLAIN_LINES)
+        }
     };
-    let status = if run.timed_out {
-        "cargo was stopped at its time limit".to_owned()
-    } else {
-        run.exit_code.map_or_else(
-            || "cargo was killed by a signal".to_owned(),
-            |code| format!("cargo exited with status {code}"),
-        )
-    };
-    let separator = if body.is_empty() { "" } else { "\n" };
-    CargoAnswer {
-        compact: format!("{body}{separator}{status}"),
-        full: format!("{}{}", run.stdout, run.stderr),
-    }
-}
-
-/// The first non-empty lines of plain output, cleaned and capped.
-fn plain_lines(text: &str) -> String {
-    text.lines()
-        .filter(|line| !line.trim().is_empty())
-        .take(MAX_PLAIN_LINES)
-        .map(clean_line)
-        .collect::<Vec<_>>()
-        .join("\n")
+    answer_with(CARGO_PROGRAM, &body, run)
 }
 
 #[cfg(test)]

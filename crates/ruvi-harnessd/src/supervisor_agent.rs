@@ -15,7 +15,9 @@ use crate::agent_confirm::ConfirmContext;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
-use crate::agent_shell_cargo_zone::{CommandLeases, ZoneCCargo};
+use crate::agent_shell_cargo_zone::ZoneCCargo;
+use crate::agent_shell_git::{ShellGit, ZoneCGit};
+use crate::agent_zone_c::{CommandLeases, ZoneCCommand};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
 use crate::backend::{AgentEvent, PromptRequest, TurnReport};
 use crate::peer::PeerAsk;
@@ -92,34 +94,45 @@ impl CommandLeases for Supervisor {
 }
 
 impl Supervisor {
-    /// The `shell_cargo` tool of the agent in `worktree`: Zone C runs under
-    /// this supervisor's console quota, with the agent's own target dir.
-    fn shell_cargo(
+    /// The console tools (`shell_cargo`, `shell_git`) of the agent in
+    /// `worktree`: Zone C runs under this supervisor's console quota, cargo
+    /// with the agent's own target dir.
+    fn console_tools(
         &self,
         worktree: &AgentWorktree,
         git_common_dir: &Path,
         agent_dir: &Path,
         trampoline: &Path,
         turn_mode: &Arc<TurnMode>,
-    ) -> ShellCargo {
+    ) -> AgentCapsuleTools {
         let path_var = std::env::var_os(PATH_ENV);
-        let console = ZoneCCargo {
+        let zone = Arc::new(ZoneCCommand {
             launcher: ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref()),
             leases: Arc::new(self.clone()),
             task_id: worktree.id.clone(),
             worktree: worktree.path.clone(),
             git_common_dir: git_common_dir.to_path_buf(),
             console_dir: agent_dir.join(CONSOLE_DIR),
-            target_dir: agent_dir.join(CARGO_TARGET_SUBDIR),
-            home: std::env::var_os(HOME_ENV).map(PathBuf::from),
             path_var,
             seq: AtomicU64::new(0),
+        });
+        let cargo = ZoneCCargo {
+            zone: Arc::clone(&zone),
+            target_dir: agent_dir.join(CARGO_TARGET_SUBDIR),
+            home: std::env::var_os(HOME_ENV).map(PathBuf::from),
         };
-        ShellCargo::new(
-            Box::new(console),
-            worktree.path.clone(),
-            Arc::clone(turn_mode),
-        )
+        let git = ZoneCGit { zone };
+        AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
+            .with_shell_cargo(ShellCargo::new(
+                Box::new(cargo),
+                worktree.path.clone(),
+                Arc::clone(turn_mode),
+            ))
+            .with_shell_git(ShellGit::new(
+                Box::new(git),
+                worktree.path.clone(),
+                Arc::clone(turn_mode),
+            ))
     }
 
     pub(crate) fn handle_agent_start(&self, params: Value) -> RpcResult {
@@ -164,17 +177,13 @@ impl Supervisor {
             agent_dir: agent_dir.clone(),
             trampoline: &trampoline,
             lease_id,
-            mcp_service: Arc::new(
-                AgentCapsuleTools::new(McpHandler::new(self.collective.clone())).with_shell_cargo(
-                    self.shell_cargo(
-                        &worktree,
-                        store.common_dir(),
-                        &agent_dir,
-                        &trampoline,
-                        &turn_mode,
-                    ),
-                ),
-            ),
+            mcp_service: Arc::new(self.console_tools(
+                &worktree,
+                store.common_dir(),
+                &agent_dir,
+                &trampoline,
+                &turn_mode,
+            )),
             turn_mode: Arc::clone(&turn_mode),
         });
         match launched {

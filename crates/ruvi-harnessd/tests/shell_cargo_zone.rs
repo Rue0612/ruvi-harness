@@ -2,37 +2,16 @@
 //! with the daemon's toolchain, the agent's own target dir and a console
 //! lease that is always returned.
 
+mod zone_c;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use ruvi_harness_sandbox::{ExecutionMode, ZoneLauncher};
+use ruvi_harness_sandbox::ExecutionMode;
 use ruvi_harnessd::agent_shell_cargo::{ShellCargo, TurnMode};
-use ruvi_harnessd::agent_shell_cargo_zone::{CommandLeases, ZoneCCargo};
+use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use serde_json::json;
-
-/// Leases handed out and returned, in order.
-#[derive(Debug, Default)]
-struct Leases(Mutex<Vec<String>>);
-
-impl CommandLeases for Leases {
-    fn acquire(&self, task_id: &str) -> Result<u64, String> {
-        self.0.lock().unwrap().push(format!("acquire {task_id}"));
-        Ok(1)
-    }
-
-    fn release(&self, lease_id: u64) {
-        self.0.lock().unwrap().push(format!("release {lease_id}"));
-    }
-}
-
-fn bwrap_works() -> bool {
-    Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "true"])
-        .status()
-        .is_ok_and(|s| s.success())
-}
+use zone_c::{Leases, zone, zone_c_available};
 
 fn write_crate(root: &Path, lib: &str) {
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -49,12 +28,7 @@ fn write_crate(root: &Path, lib: &str) {
 /// Each run takes one console lease and returns it.
 #[test]
 fn cargo_check_runs_in_zone_c() {
-    if !cfg!(target_os = "linux") || !bwrap_works() {
-        assert!(
-            std::env::var_os("GITHUB_ACTIONS").is_none() || !cfg!(target_os = "linux"),
-            "bwrap must work in CI"
-        );
-        println!("skipped shell_cargo_zone: bwrap is missing or not permitted");
+    if !zone_c_available("shell_cargo_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -62,22 +36,11 @@ fn cargo_check_runs_in_zone_c() {
     let git_dir = tmp.path().join("git");
     std::fs::create_dir_all(&git_dir).unwrap();
     write_crate(&worktree, "pub fn answer() -> u32 {\n    42\n}\n");
-    let path_var = std::env::var_os("PATH");
     let leases = Arc::new(Leases::default());
     let console = ZoneCCargo {
-        launcher: ZoneLauncher::new(
-            PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
-            path_var.as_deref(),
-        ),
-        leases: Arc::clone(&leases) as Arc<dyn CommandLeases>,
-        task_id: "probe-task".to_owned(),
-        worktree: worktree.clone(),
-        git_common_dir: git_dir,
-        console_dir: tmp.path().join("agent/console"),
+        zone: zone(&worktree, &git_dir, &tmp.path().join("agent"), &leases),
         target_dir: tmp.path().join("agent/target"),
         home: std::env::var_os("HOME").map(PathBuf::from),
-        path_var,
-        seq: AtomicU64::new(0),
     };
     let mode = Arc::new(TurnMode::default());
     mode.set(ExecutionMode::Build);

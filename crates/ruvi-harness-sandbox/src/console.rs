@@ -39,7 +39,9 @@ pub const OPAQUE_SHELL_PROGRAMS: &[&str] = &[
 
 const CARGO_TIER1_READONLY_SUBCOMMANDS: &[&str] = &["metadata"];
 const CARGO_TIER1_BUILD_SUBCOMMANDS: &[&str] = &["check", "test", "clippy", "doc", "fmt"];
-const GIT_TIER1_READONLY_SUBCOMMANDS: &[&str] = &["status", "diff", "log", "show", "rev-parse"];
+/// Read-only git subcommands: the command shim's own allow-list, so the shim
+/// never offers a subcommand the broker refuses.
+const GIT_TIER1_READONLY_SUBCOMMANDS: &[&str] = crate::git_shim::GIT_SHIM_ALLOWED_SUBCOMMANDS;
 const READONLY_SEARCH_PROGRAMS: &[&str] = &["rg", "fd"];
 const OFFLINE_TEST_RUNNERS: &[&str] = &["pytest", "ctest"];
 
