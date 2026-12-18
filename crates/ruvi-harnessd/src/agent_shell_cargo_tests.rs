@@ -7,16 +7,17 @@ use ruvi_harness_sandbox::cargo_shim::{CARGO_SHIM_JSON_ARG, CARGO_SHIM_OFFLINE_A
 use serde_json::json;
 
 use super::*;
+use crate::agent_zone_c::{CommandConsole, ConsoleRun};
 
 /// A console that records each run and answers with a canned result.
 #[derive(Debug, Default)]
 struct FakeConsole {
     runs: Arc<Mutex<Vec<Vec<String>>>>,
-    answer: CargoRun,
+    answer: ConsoleRun,
 }
 
-impl CargoConsole for FakeConsole {
-    fn run(&self, args: &[String]) -> Result<CargoRun, String> {
+impl CommandConsole for FakeConsole {
+    fn run(&self, args: &[String]) -> Result<ConsoleRun, String> {
         self.runs.lock().unwrap().push(args.to_vec());
         Ok(self.answer.clone())
     }
@@ -29,7 +30,7 @@ struct Fixture {
     mode: Arc<TurnMode>,
 }
 
-fn fixture(answer: CargoRun) -> Fixture {
+fn fixture(answer: ConsoleRun) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let runs = Arc::default();
     let mode = Arc::new(TurnMode::default());
@@ -50,8 +51,8 @@ fn fixture(answer: CargoRun) -> Fixture {
     }
 }
 
-fn ok_run(stdout: &str, stderr: &str) -> CargoRun {
-    CargoRun {
+fn ok_run(stdout: &str, stderr: &str) -> ConsoleRun {
+    ConsoleRun {
         exit_code: Some(0),
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
@@ -137,7 +138,7 @@ fn malformed_arguments_are_refused() {
 fn test_output_is_compacted_and_timeouts_are_named() {
     let libtest = "running 1 test\ntest a ... ok\n\ntest result: ok. 1 passed; 0 failed; \
                    0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
-    let fx = fixture(CargoRun {
+    let fx = fixture(ConsoleRun {
         exit_code: None,
         stdout: libtest.to_owned(),
         stderr: String::new(),

@@ -236,15 +236,14 @@ fn an_agent_reads_only_its_own_outputs() {
 /// handle, and `output_read` on that handle returns the full output.
 #[test]
 fn shell_cargo_answers_with_a_readable_handle() {
-    use crate::agent_shell_cargo::{
-        CargoConsole, CargoRun, ShellCargo, TOOL_SHELL_CARGO, TurnMode,
-    };
+    use crate::agent_shell_cargo::{ShellCargo, TOOL_SHELL_CARGO, TurnMode};
+    use crate::agent_zone_c::{CommandConsole, ConsoleRun};
 
     #[derive(Debug)]
     struct Fmt;
-    impl CargoConsole for Fmt {
-        fn run(&self, _args: &[String]) -> Result<CargoRun, String> {
-            Ok(CargoRun {
+    impl CommandConsole for Fmt {
+        fn run(&self, _args: &[String]) -> Result<ConsoleRun, String> {
+            Ok(ConsoleRun {
                 exit_code: Some(1),
                 stdout: "Diff in src/lib.rs\n".to_owned(),
                 stderr: String::new(),

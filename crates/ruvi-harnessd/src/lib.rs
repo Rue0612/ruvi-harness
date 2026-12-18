@@ -24,6 +24,8 @@ pub mod agent_output;
 pub mod agent_output_read;
 pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
+pub mod agent_shell_git;
+pub mod agent_zone_c;
 #[cfg(unix)]
 pub mod agents;
 pub mod backend;

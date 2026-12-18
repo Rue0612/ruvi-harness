@@ -1,0 +1,201 @@
+//! Runs an agent's console commands (`shell_cargo`, `shell_git`) for real:
+//! offline in Zone C (`bwrap --unshare-all` + Landlock), one global console
+//! lease per command and a fresh private `TMPDIR` each time.
+
+use std::ffi::{OsStr, OsString};
+use std::fmt::Debug;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use collective::compact::clean_line;
+use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ResourceLimits, ZoneCSpec, ZoneLauncher};
+
+/// Prefix of each command's private temporary directory.
+const COMMAND_DIR_PREFIX: &str = "cmd-";
+
+/// Takes and returns the global Zone C console leases (quota).
+pub trait CommandLeases: Send + Sync + Debug {
+    /// Takes one console lease for `task_id`.
+    ///
+    /// # Errors
+    /// When the global console quota is exhausted.
+    fn acquire(&self, task_id: &str) -> Result<u64, String>;
+    /// Returns a lease taken with [`CommandLeases::acquire`].
+    fn release(&self, lease_id: u64);
+}
+
+/// What one console command produced.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConsoleRun {
+    /// Exit code, or `None` when killed by a signal or the timeout.
+    pub exit_code: Option<i32>,
+    /// Standard output, lossily decoded.
+    pub stdout: String,
+    /// Standard error, lossily decoded.
+    pub stderr: String,
+    /// The run hit its wall-clock timeout.
+    pub timed_out: bool,
+}
+
+/// Runs one program with exactly the given arguments in the agent's Zone C.
+pub trait CommandConsole: Send + Sync + Debug {
+    /// Runs the program with `args` at the worktree root; `Err` is a line for
+    /// the agent.
+    ///
+    /// # Errors
+    /// When the run could not start (quota, sandbox).
+    fn run(&self, args: &[String]) -> Result<ConsoleRun, String>;
+}
+
+/// The compact answer of a console tool and the full text it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellAnswer {
+    /// What the agent reads first.
+    pub compact: String,
+    /// Everything the command wrote, for `output_read`.
+    pub full: String,
+}
+
+/// Where one agent's console commands run. Shared by its console tools.
+#[derive(Debug)]
+pub struct ZoneCCommand {
+    /// Builds and runs the sandbox.
+    pub launcher: ZoneLauncher,
+    /// Console quota.
+    pub leases: Arc<dyn CommandLeases>,
+    /// The agent's task id, which holds the leases.
+    pub task_id: String,
+    /// The agent's worktree, where commands run.
+    pub worktree: PathBuf,
+    /// Shared `.git` directory, mounted read-only.
+    pub git_common_dir: PathBuf,
+    /// Parent of the per-command temporary directories.
+    pub console_dir: PathBuf,
+    /// The daemon's `PATH`.
+    pub path_var: Option<OsString>,
+    /// Numbers the temporary directories.
+    pub seq: AtomicU64,
+}
+
+/// What differs between the programs a [`ZoneCCommand`] runs.
+#[derive(Clone, Copy, Debug)]
+pub struct CommandSetup<'a> {
+    /// Program name, resolved from the daemon's `PATH`.
+    pub program: &'a str,
+    /// A directory kept between commands and mounted read-write.
+    pub target_dir: Option<&'a Path>,
+    /// Home whose `.cargo` and `.rustup` the program may read.
+    pub home: Option<&'a Path>,
+    /// Environment set after Zone C clears it.
+    pub env: &'a [(&'a str, &'a str)],
+}
+
+/// Returns its console lease when dropped, whatever happens to the run.
+struct LeaseGuard<'a> {
+    leases: &'a dyn CommandLeases,
+    lease_id: u64,
+}
+
+impl Drop for LeaseGuard<'_> {
+    fn drop(&mut self) {
+        self.leases.release(self.lease_id);
+    }
+}
+
+impl ZoneCCommand {
+    /// Runs `setup.program` with `args` under one console lease, in a fresh
+    /// temporary directory that is removed afterwards.
+    ///
+    /// # Errors
+    /// A line for the agent when the run could not start.
+    pub fn run(&self, setup: &CommandSetup<'_>, args: &[String]) -> Result<ConsoleRun, String> {
+        let program = setup.program;
+        let lease_id = self.leases.acquire(&self.task_id)?;
+        let _lease = LeaseGuard {
+            leases: self.leases.as_ref(),
+            lease_id,
+        };
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+        let tmp_dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
+        let prepared = fs::create_dir_all(&tmp_dir)
+            .and_then(|()| setup.target_dir.map_or(Ok(()), fs::create_dir_all));
+        prepared.map_err(|err| format!("{program} could not start: {err}"))?;
+        let spec = ZoneCSpec {
+            worktree: &self.worktree,
+            git_common_dir: &self.git_common_dir,
+            tmp_dir: &tmp_dir,
+            cargo_target_dir: setup.target_dir,
+            canary_env_file: None,
+            path_var: self.path_var.as_deref(),
+            home: setup.home,
+            limits: ResourceLimits::console_defaults(),
+            timeout: DEFAULT_CONSOLE_TIMEOUT,
+            extra_env: setup.env,
+        };
+        let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let outcome = self
+            .launcher
+            .run_zone_c(&spec, OsStr::new(program), &os_args);
+        let _ = fs::remove_dir_all(&tmp_dir);
+        let outcome = outcome.map_err(|err| format!("{program} could not start: {err}"))?;
+        Ok(ConsoleRun {
+            exit_code: outcome.exit_code,
+            stdout: String::from_utf8_lossy(&outcome.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&outcome.stderr).into_owned(),
+            timed_out: outcome.timed_out,
+        })
+    }
+}
+
+/// How the run ended, as one line naming `program`.
+#[must_use]
+pub fn status_line(program: &str, run: &ConsoleRun) -> String {
+    if run.timed_out {
+        format!("{program} was stopped at its time limit")
+    } else {
+        run.exit_code.map_or_else(
+            || format!("{program} was killed by a signal"),
+            |code| format!("{program} exited with status {code}"),
+        )
+    }
+}
+
+/// `body`, then the status line, then the full text for `output_read`.
+#[must_use]
+pub fn answer_with(program: &str, body: &str, run: &ConsoleRun) -> ShellAnswer {
+    let separator = if body.is_empty() { "" } else { "\n" };
+    ShellAnswer {
+        compact: format!("{body}{separator}{}", status_line(program, run)),
+        full: format!("{}{}", run.stdout, run.stderr),
+    }
+}
+
+/// The first `max` non-empty lines of plain output, cleaned.
+#[must_use]
+pub fn plain_lines(text: &str, max: usize) -> String {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .take(max)
+        .map(clean_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `args` (`{ "args": [...] }`) as strings, or the line the agent reads.
+///
+/// # Errors
+/// When `args` is missing or holds a non-string.
+pub fn string_args(tool: &str, arguments: &serde_json::Value) -> Result<Vec<String>, String> {
+    arguments
+        .get("args")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|items| {
+            items
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+        })
+        .ok_or_else(|| format!("{tool} requires `args`, an array of strings"))
+}
