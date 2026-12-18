@@ -14,6 +14,7 @@
 
 pub mod cargo;
 pub mod libtest;
+pub mod outputs;
 
 /// Longest rendered line, in characters, before it is cut with [`ELLIPSIS`].
 pub const MAX_LINE_CHARS: usize = 240;
