@@ -86,8 +86,11 @@ agent does not start (same rule as the worktree guards).
 ## 4. Smallest first PR after approval
 
 1. `output_read` store in the daemon: per agent, in memory only, bounded
-   (count and bytes, oldest dropped), handles unguessable, never written to
-   disk (no new on-disk format).
+   (count and bytes, oldest dropped), never written to disk (no new on-disk
+   format). Handles are sequential per agent (`out-1`, `out-2`, ...): each
+   store is reached only through its agent's own socket, so a handle grants
+   nothing a guess could steal, and sequential handles keep tool output
+   byte-stable for the model's prompt cache.
 2. `shell_git` MCP tool + the argv[0] `git` shim + the bind-over in Zone A,
    with the hostile-repository integration test reused from the git reader
    (fsmonitor, hooks, pager, textconv must not run; deny lines exact).
