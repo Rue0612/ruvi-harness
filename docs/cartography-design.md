@@ -63,11 +63,15 @@ validation, and the frame format (`collective::cartography::wire`), so the
 daemon decodes and checks helper output without linking `syn`.
 
 *Implemented (slice 3, `ruvi-harnessd::cartography`):* the daemon finds the
-helper next to its own executable and runs it through its `sandbox-exec`
-trampoline, as the git reader does: read and execute only the loader
-directories and the helper, no writes, no network, a clean environment, and
-CPU and open-file rlimits. The `bwrap` namespaces of agents are not wrapped
-around it yet. A per-blob deadline kills a helper that stops answering; that
+helper next to its own executable and runs it as a confined helper of
+`ruvi-harness-sandbox` (`helper` module), as the git reader does: a top-level
+`bwrap --unshare-all` (no network namespace shared, so no TCP, UDP or DNS;
+its own PID, IPC and mount namespaces; only the policy's paths mounted,
+read-only) around the `sandbox-exec` trampoline, which applies the same
+allow list with Landlock: read and execute only the loader directories and
+the helper, no writes, a clean environment, and CPU and open-file rlimits.
+Without `bwrap` the reader refuses to open (`BubblewrapNotFound`). seccomp is
+a separate wave item. A per-blob deadline kills a helper that stops answering; that
 blob and a crashed one are skipped and the rest of the batch goes to a fresh
 process. Answers are validated (`validate_records`) and kept in the
 in-memory LRU cache of §6, keyed by scheme, parser pin and blob id; a
@@ -140,7 +144,10 @@ instead of filtering it. Zed, Codex and OpenCode also use the CLI with
   batch process per repository plus a blob-id cache. A cold 500-file index is
   ~40 ms of git time; a spawn per blob would be 1.5 ms each.
 - **Confinement:** `ruvi-harness-sandbox` runs the reader from the start
-  (git dir read-only, no network, no home; measured to work).
+  (git dir read-only, no network, no home; measured to work). Each reader
+  git process is a confined helper: `bwrap --unshare-all` with only the
+  shim, the real objects directory and the system directories mounted
+  read-only, around the Landlock trampoline with the same allow list.
 - `collective` stays git-free: its indexer is a pure function of
   `(path, blob id, bytes)` (rule 4); the standalone CLI is a Wave 1.4
   question. `memory-design.md` §5's "works today with `gix`" becomes

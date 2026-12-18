@@ -85,7 +85,7 @@ fn open(repo: &Repo, shims: &Path) -> Option<GitReader> {
         shims.to_path_buf(),
         repo.objects(),
     )
-    .expect("git in PATH");
+    .expect("git and bwrap in PATH");
     spec.timeout = TEST_TIMEOUT;
     match GitReader::open(spec) {
         Ok(reader) => Some(reader),
