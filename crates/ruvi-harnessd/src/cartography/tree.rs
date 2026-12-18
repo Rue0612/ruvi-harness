@@ -6,6 +6,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+use collective::cartography::graph::SymbolGraph;
 use collective::cartography::refs::FileRefs;
 use collective::cartography::symbol::FileSymbols;
 
@@ -44,6 +45,23 @@ pub struct TreeIndex {
     pub other_files: usize,
     /// Entries the tree listing left out.
     pub skipped: Skipped,
+}
+
+impl TreeIndex {
+    /// The resolved symbol graph of the indexed files (skipped files have
+    /// no nodes; names that pointed into them count as unresolved).
+    #[must_use]
+    pub fn graph(&self) -> SymbolGraph {
+        let inputs: Vec<_> = self
+            .files
+            .values()
+            .filter_map(|file| match file {
+                FileIndex::Symbols { symbols, refs } => Some((symbols, refs)),
+                FileIndex::Skipped(_) => None,
+            })
+            .collect();
+        SymbolGraph::build(&inputs)
+    }
 }
 
 /// Why a tree could not be indexed.

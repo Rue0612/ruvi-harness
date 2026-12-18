@@ -262,6 +262,27 @@ count when they parse as a comma list of expressions (`assert_eq!`,
 qualnames. The daemon validates the lists (caps on count, path length and
 segment size) and caches them with the symbols; resolution is slice 4b.
 
+*Implemented (slice 4b, `collective::cartography::{names, graph, blast,
+arch_diff}`):* a symbol's full name is its crate (the directory above `src`,
+`tests`, `benches` or `examples`, dashes as underscores), its module (the
+file's path below that directory; `lib`, `main` and `mod` files stand for
+their directory) and its qualname; `#[path]`, `cfg` and macros are not
+followed. A reference path drops `self`, `super` and `Self`, and `crate`
+becomes the crate's name; it matches every symbol whose full name ends with
+it. Order: same file, keeping the candidates that share the most qualname
+scope with the source (so `Self::f` lands in its own `impl`); then a `use`
+visible from the source (a named import whose alias is the first segment,
+else glob imports); then the source's crate; then the whole tree. More than
+`MAX_CANDIDATES` (16) counts as unresolved. `contains` edges link each
+qualname to every symbol named by its parent (a type and its `impl`). Blast
+radius follows `calls`, `references_type` and `implements` backwards
+(`DEFAULT_BLAST_DEPTH` 3, capped at `MAX_BLAST_DEPTH` 16), not `contains`,
+and counts the symbols reached only through an ambiguous edge as uncertain.
+The architectural diff keys symbols by `(path, qualname, kind)` and edges by
+their two keys, so it does not depend on node numbering. The daemon builds
+a tree's graph from its cached per-blob answers (`TreeIndex::graph`),
+recomputed per tree as §5 decided.
+
 ## 5. Index storage
 
 The index is **derived data**: rebuildable, never migrated
