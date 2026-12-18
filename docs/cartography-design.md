@@ -346,7 +346,7 @@ confined, one query thread):*
 | Cold index, scaled to 100 kLOC | 658 ms | 483–499 ms (600 ms measured) |
 | Graph build (per tree, §5) | 6 ms, 7.7 k edges | 25 ms, 45 k edges |
 | Blast radius p99, default depth | 0.08 ms | 0.36–0.40 ms |
-| One changed blob p99, spawn subtracted | 3.7 ms | 5.5–7.8 ms over four runs |
+| One changed blob p99, spawn subtracted | 3.7 ms | 5.5–7.8 ms over four runs; 7.7–8.9 ms with the helper inside `bwrap` (below) |
 | Per-blob cache memory per 100 kLOC | 4.9 MiB | 4.0 MiB |
 | References resolved / ambiguous / unresolved | 29 % / 8 % / 63 % | 38 % / 15 % / 48 % |
 
@@ -357,8 +357,10 @@ it to 16.5 ms on one thread, and the parts to ~6 ms. The slowest single
 sample in a run is 7.5–10.9 ms and lands on a different file each run
 (scheduler noise on the shared container). A function is never cut, so a
 file whose bulk is one long function, like Ruvi's `grammar.rs` with a
-700-line one, gains least (~6.5 ms). Helper spawn is 2–3 ms, so a batch
-averages ~2 ms per blob. Unresolved references are mostly names outside the
+700-line one, gains least (~6.5 ms). Since the helper also runs inside
+`bwrap` (PR #55), a spawn costs 5.6–7.4 ms instead of 2–3 ms and the
+one-blob p99 on Ruvi is 7.7–8.9 ms over four runs, still within the
+target. A batch averages ~2 ms per blob. Unresolved references are mostly names outside the
 tree (`std`, dependencies, methods on their types).
 
 ## 7. New crates (rule 3)
