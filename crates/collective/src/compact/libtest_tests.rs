@@ -140,6 +140,6 @@ fn ignores_success_sections_and_fake_result_lines() {
     let text = "test a ... ok\n\nsuccesses:\n\n---- a stdout ----\ntest fake ... FAILED\n\nsuccesses:\n    a\n\n\
                 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
     let report = compact_test_output(text);
-    assert!(report.failures.is_empty());
+    assert_eq!(report.failures, []);
     assert!(report.render().starts_with("tests: ok, 1 passed"));
 }
