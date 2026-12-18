@@ -92,6 +92,11 @@ fn network_subcommands_are_denied() {
 fn unknown_and_empty_are_denied() {
     assert_eq!(denied(&["run"]), DENY_UNKNOWN);
     assert_eq!(denied(&["bench"]), DENY_UNKNOWN);
+    assert_eq!(
+        denied(&["build"]),
+        DENY_UNKNOWN,
+        "Tier 2 in the console broker"
+    );
     assert_eq!(denied(&[]), DENY_EMPTY);
 }
 
@@ -116,11 +121,11 @@ fn unsafe_options_are_denied_before_the_separator() {
     for argv in [
         &["check", "--config", "build.rustflags=[]"][..],
         &["check", "--config=net.offline=false"],
-        &["build", "--manifest-path", "/elsewhere/Cargo.toml"],
-        &["build", "--target-dir=/tmp/out"],
+        &["check", "--manifest-path", "/elsewhere/Cargo.toml"],
+        &["test", "--target-dir=/tmp/out"],
         &["check", "--message-format", "short"],
-        &["build", "-Z", "unstable-options"],
-        &["build", "-qZunstable-options"],
+        &["clippy", "-Z", "unstable-options"],
+        &["check", "-qZunstable-options"],
     ] {
         assert_eq!(denied(argv), DENY_UNSAFE_ARG, "{argv:?}");
     }
