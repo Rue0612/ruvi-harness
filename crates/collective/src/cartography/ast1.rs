@@ -159,7 +159,8 @@ impl Ast1Encoder {
 
     /// Opens a delimited group; its tokens follow, then [`Self::close_group`].
     pub fn open_group(&mut self, delimiter: Delimiter) {
-        self.bytes.extend_from_slice(&[GROUP_OPEN_TAG, delimiter.byte()]);
+        self.bytes
+            .extend_from_slice(&[GROUP_OPEN_TAG, delimiter.byte()]);
         self.open_groups += 1;
     }
 

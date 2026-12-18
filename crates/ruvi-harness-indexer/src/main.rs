@@ -15,6 +15,7 @@ mod hash;
 mod index;
 mod macro_tokens;
 mod normalize;
+mod parts;
 mod precheck;
 mod qualname;
 mod refs;
@@ -26,9 +27,13 @@ mod extract_tests;
 #[cfg(test)]
 mod normalize_tests;
 #[cfg(test)]
+mod parts_tests;
+#[cfg(test)]
 mod precheck_tests;
 #[cfg(test)]
 mod refs_tests;
+#[cfg(test)]
+mod split_tests;
 
 use std::process::ExitCode;
 

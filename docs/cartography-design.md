@@ -73,6 +73,22 @@ process. Answers are validated (`validate_records`) and kept in the
 in-memory LRU cache of §6, keyed by scheme, parser pin and blob id; a
 timeout is not cached, since it may not happen again.
 
+*Large files (slice 4d, to meet the one-blob target of §6):* each token is
+rendered and encoded once; a braced item's `ast1` encoding is its header's
+with the members' encodings spliced in before the closing byte, which the
+encoding allows because it is a plain concatenation. A file of 16 KiB or
+more is cut into parts, one thread each (at most 8, never more than the
+machine offers): runs of whole top-level items, and runs of members of a
+large `impl`, `trait` or inline `mod`, each parsed behind a copy of that
+item's header. `syn` trees cannot cross threads, so each thread lexes and
+parses its own text; the parts' symbols, references and imports are joined
+in order, the container's hash taken over all its members. The cuts come
+from the bracket pre-check, which errs; a part that fails to parse or join
+makes the helper index the whole file on one thread instead, so a wrong cut
+costs time, never a different answer. Checked on 5,360 files (both
+repositories and the dependency sources): every result identical, byte for
+byte, to the single-threaded helper's.
+
 **Wire format (Rue, 2026-12-17: JSON in length-prefixed frames, for now).**
 Each frame is a `u32le` length and a payload. stdin: one frame per blob, raw
 bytes. stdout: a JSON hello (`format`, `version`, `scheme`, `parser`; the
@@ -314,26 +330,29 @@ everything else:
 Each target is a named constant in the benchmark, measured on the harness
 and Ruvi repositories. A miss reopens the parser choice (§1) with the numbers.
 
-*Measured (slice 4c, `cargo bench -p ruvi-harnessd --bench cartography`,
+*Measured (slice 4d, `cargo bench -p ruvi-harnessd --bench cartography`,
 2026-12-18, 4-core cloud container, release build, git reader and helper
 confined, one query thread):*
 
-| Measure | ruvi-harness (190 files, 34 kLOC) | Ruvi (365 files, 124 kLOC) |
+| Measure | ruvi-harness (192 files, 35 kLOC) | Ruvi (365 files, 124 kLOC) |
 |---|---|---|
-| Cold index, scaled to 100 kLOC | 627 ms | 629 ms (781 ms measured) |
-| Graph build (per tree, §5) | 6 ms, 7.7 k edges | 23 ms, 45 k edges |
-| Blast radius p99, default depth | 0.06 ms | 0.33 ms |
-| One changed blob p99, spawn subtracted | 4.0 ms | 9.5–14.2 ms over runs |
+| Cold index, scaled to 100 kLOC | 658 ms | 483–499 ms (600 ms measured) |
+| Graph build (per tree, §5) | 6 ms, 7.7 k edges | 25 ms, 45 k edges |
+| Blast radius p99, default depth | 0.08 ms | 0.36–0.40 ms |
+| One changed blob p99, spawn subtracted | 3.7 ms | 5.5–7.8 ms over four runs |
 | Per-blob cache memory per 100 kLOC | 4.9 MiB | 4.0 MiB |
 | References resolved / ambiguous / unresolved | 29 % / 8 % / 63 % | 38 % / 15 % / 48 % |
 
-Only the one-blob target is missed, and only on Ruvi: the time grows with
-the file (`syn` parse ~3 µs per line, extraction ~1.7 µs per line, measured
-on Ruvi's 2,940-line `motions.rs`: 9 + 5 ms). Ruvi's 301 files within the
-500-line rule have a p99 of 4.5 ms; its 64 longer files make the miss.
-Helper spawn is 2–3 ms, so a batch averages ~2 ms per blob. Unresolved
-references are mostly names outside the tree (`std`, dependencies, methods
-on their types).
+Every target is met. Before slice 4d the one-blob p99 on Ruvi was 9.5–14.2
+ms: `syn` parses ~3 µs per line and extraction took ~1.7 µs per line, so
+Ruvi's 2,940-line `motions.rs` took 17 ms. Encoding each token once brought
+it to 16.5 ms on one thread, and the parts to ~6 ms. The slowest single
+sample in a run is 7.5–10.9 ms and lands on a different file each run
+(scheduler noise on the shared container). A function is never cut, so a
+file whose bulk is one long function, like Ruvi's `grammar.rs` with a
+700-line one, gains least (~6.5 ms). Helper spawn is 2–3 ms, so a batch
+averages ~2 ms per blob. Unresolved references are mostly names outside the
+tree (`std`, dependencies, methods on their types).
 
 ## 7. New crates (rule 3)
 

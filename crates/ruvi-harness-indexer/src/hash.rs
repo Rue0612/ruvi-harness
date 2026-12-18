@@ -3,7 +3,7 @@
 //!
 //! The item is rendered back to tokens with [`quote::ToTokens`]; whitespace
 //! is not part of a token stream, so layout cannot matter.
-//! [`Ast1Encoder`] owns the byte encoding; [`hash_encoded`] adds the domain
+//! [`Ast1Encoder`] owns the byte encoding; [`hash_encoded`](collective::cartography::ast1::hash_encoded) adds the domain
 //! tag. Encodings concatenate, so a braced item (`impl`, `trait`, inline
 //! `mod`) is encoded as its header (rendered with its members left out)
 //! with its members' encodings spliced in: every token is rendered once.
@@ -117,7 +117,8 @@ impl Feeder {
                 self.encoder.ident(&self.text)
             }
             TokenTree::Punct(punct) => {
-                self.encoder.punct(punct.as_char(), spacing(punct.spacing()));
+                self.encoder
+                    .punct(punct.as_char(), spacing(punct.spacing()));
                 Ok(())
             }
             TokenTree::Literal(literal) => {

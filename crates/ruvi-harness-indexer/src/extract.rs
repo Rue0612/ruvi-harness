@@ -60,14 +60,14 @@ impl Braced {
 #[derive(Debug)]
 pub enum ExtractError {
     /// A token did not encode (see [`encode`]).
-    Encode(Ast1Error),
+    Encode,
     /// A braced item rendered without its closing brace (never expected).
     Unbraced,
 }
 
 impl From<Ast1Error> for ExtractError {
-    fn from(error: Ast1Error) -> Self {
-        Self::Encode(error)
+    fn from(_: Ast1Error) -> Self {
+        Self::Encode
     }
 }
 
@@ -139,16 +139,23 @@ impl Extractor {
             Item::Mod(m) if m.content.is_some() => {
                 self.braced(name, kind, m, |_, _| {}, mod_items, Self::item)
             }
-            Item::Trait(t) => {
-                self.braced(name, kind, t, walk_trait, |t| &mut t.items, Self::trait_item)
-            }
+            Item::Trait(t) => self.braced(
+                name,
+                kind,
+                t,
+                walk_trait,
+                |t| &mut t.items,
+                Self::trait_item,
+            ),
             Item::Impl(i) => {
                 self.braced(name, kind, i, walk_impl, |i| &mut i.items, Self::impl_item)
             }
             // A matcher definition is not code, and an outline `mod`
             // names nothing itself.
             Item::Macro(_) | Item::Mod(_) => self.leaf(&name, kind, item.to_token_stream(), |_| {}),
-            other => self.leaf(&name, kind, other.to_token_stream(), |c| c.visit_item_mut(other)),
+            other => self.leaf(&name, kind, other.to_token_stream(), |c| {
+                c.visit_item_mut(other);
+            }),
         }
     }
 
@@ -160,7 +167,9 @@ impl Extractor {
             ImplItem::Type(t) => (t.ident.to_string(), SymbolKind::Type),
             _ => return self.not_symbol(&*member),
         };
-        self.leaf(&name, kind, member.to_token_stream(), |c| c.visit_impl_item_mut(member))
+        self.leaf(&name, kind, member.to_token_stream(), |c| {
+            c.visit_impl_item_mut(member);
+        })
     }
 
     fn trait_item(&mut self, member: &mut syn::TraitItem) -> Encoded {
@@ -171,7 +180,9 @@ impl Extractor {
             TraitItem::Type(t) => (t.ident.to_string(), SymbolKind::Type),
             _ => return self.not_symbol(&*member),
         };
-        self.leaf(&name, kind, member.to_token_stream(), |c| c.visit_trait_item_mut(member))
+        self.leaf(&name, kind, member.to_token_stream(), |c| {
+            c.visit_trait_item_mut(member);
+        })
     }
 
     /// The encoding of something that is no symbol, needed only inside a
