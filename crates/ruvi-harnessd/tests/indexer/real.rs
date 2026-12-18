@@ -58,7 +58,7 @@ fn policy_reads_only_loaders_and_the_helper() {
         helper: helper.clone(),
     };
     let policy = sandbox.policy();
-    assert!(policy.write.is_empty());
+    assert_eq!(policy.write, Vec::<PathBuf>::new());
     assert!(!policy.network);
     assert!(policy.proxy_socket.is_none());
     assert_eq!(policy.read, policy.execute);
