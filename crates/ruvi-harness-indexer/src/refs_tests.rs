@@ -100,8 +100,8 @@ fn modules_and_macro_definitions_name_nothing() {
         mod inner { fn f() { g(); } }
         macro_rules! m { () => { h() }; }
     ";
-    assert!(refs_from(source, "inner").is_empty());
-    assert!(refs_from(source, "m").is_empty());
+    assert_eq!(refs_from(source, "inner"), Vec::new());
+    assert_eq!(refs_from(source, "m"), Vec::new());
     assert_eq!(
         refs_from(source, "inner::f"),
         [(RefKind::Calls, "g".to_owned())]
