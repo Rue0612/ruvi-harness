@@ -264,6 +264,13 @@ impl Supervisor {
             .map_err(map_quota_error)
     }
 
+    pub(crate) fn acquire_command_lease(&self, task_id: &str) -> Result<u64, RpcError> {
+        self.lock_state()?
+            .quotas
+            .acquire_command(task_id)
+            .map_err(map_quota_error)
+    }
+
     pub(crate) fn release_lease(&self, lease_id: u64) {
         if let Ok(mut state) = self.lock_state() {
             let _ = state.quotas.release(lease_id);

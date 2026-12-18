@@ -2,17 +2,20 @@
 //! `[plugin.ruvi-harness.config.agents.<id>]` table in Zone A, send it prompts, cancel a
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::ExecutionMode;
+use ruvi_harness_sandbox::{ExecutionMode, ZoneLauncher};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_confirm::ConfirmContext;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
+use crate::agent_shell_cargo::{ShellCargo, TurnMode};
+use crate::agent_shell_cargo_zone::{CommandLeases, ZoneCCargo};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
 use crate::backend::{AgentEvent, PromptRequest, TurnReport};
 use crate::peer::PeerAsk;
@@ -21,7 +24,17 @@ use crate::supervisor::{
     AGENT_ERROR, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
     err_code, parse_params,
 };
-use crate::worktrees::{WorktreeStore, project_key};
+use crate::worktrees::{AgentWorktree, WorktreeStore, project_key};
+
+/// Directory under an agent's own directory holding its console commands'
+/// private temporary directories.
+const CONSOLE_DIR: &str = "console";
+/// Directory under an agent's own directory used as its `CARGO_TARGET_DIR`.
+const CARGO_TARGET_SUBDIR: &str = "target";
+/// The daemon's search path, passed to Zone C.
+const PATH_ENV: &str = "PATH";
+/// The daemon's home, whose `.cargo` and `.rustup` Zone C may read.
+const HOME_ENV: &str = "HOME";
 
 /// Stop reason of a turn ended by `agent/cancel`, in both protocols.
 const STOP_CANCELLED: &str = "cancelled";
@@ -68,7 +81,47 @@ mod optional_mode {
     }
 }
 
+impl CommandLeases for Supervisor {
+    fn acquire(&self, task_id: &str) -> Result<u64, String> {
+        self.acquire_command_lease(task_id).map_err(|(_, msg)| msg)
+    }
+
+    fn release(&self, lease_id: u64) {
+        self.release_lease(lease_id);
+    }
+}
+
 impl Supervisor {
+    /// The `shell_cargo` tool of the agent in `worktree`: Zone C runs under
+    /// this supervisor's console quota, with the agent's own target dir.
+    fn shell_cargo(
+        &self,
+        worktree: &AgentWorktree,
+        git_common_dir: &Path,
+        agent_dir: &Path,
+        trampoline: &Path,
+        turn_mode: &Arc<TurnMode>,
+    ) -> ShellCargo {
+        let path_var = std::env::var_os(PATH_ENV);
+        let console = ZoneCCargo {
+            launcher: ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref()),
+            leases: Arc::new(self.clone()),
+            task_id: worktree.id.clone(),
+            worktree: worktree.path.clone(),
+            git_common_dir: git_common_dir.to_path_buf(),
+            console_dir: agent_dir.join(CONSOLE_DIR),
+            target_dir: agent_dir.join(CARGO_TARGET_SUBDIR),
+            home: std::env::var_os(HOME_ENV).map(PathBuf::from),
+            path_var,
+            seq: AtomicU64::new(0),
+        };
+        ShellCargo::new(
+            Box::new(console),
+            worktree.path.clone(),
+            Arc::clone(turn_mode),
+        )
+    }
+
     pub(crate) fn handle_agent_start(&self, params: Value) -> RpcResult {
         let req: AgentStartParams = parse_params(params)?;
         let entry = self
@@ -101,6 +154,7 @@ impl Supervisor {
             .join(AGENTS_DIR)
             .join(project_key(store.repo_root()))
             .join(&worktree.id);
+        let turn_mode = Arc::new(TurnMode::default());
         let launched = launch(&LaunchInputs {
             backend_id: &req.backend,
             config: &config,
@@ -110,9 +164,18 @@ impl Supervisor {
             agent_dir: agent_dir.clone(),
             trampoline: &trampoline,
             lease_id,
-            mcp_service: Arc::new(AgentCapsuleTools::new(McpHandler::new(
-                self.collective.clone(),
-            ))),
+            mcp_service: Arc::new(
+                AgentCapsuleTools::new(McpHandler::new(self.collective.clone())).with_shell_cargo(
+                    self.shell_cargo(
+                        &worktree,
+                        store.common_dir(),
+                        &agent_dir,
+                        &trampoline,
+                        &turn_mode,
+                    ),
+                ),
+            ),
+            turn_mode: Arc::clone(&turn_mode),
         });
         match launched {
             Ok((slot, capabilities)) => {
@@ -153,6 +216,7 @@ impl Supervisor {
         peer: Option<&mut dyn PeerAsk>,
     ) -> Result<(TurnReport, Option<String>), RpcError> {
         let mode = req.mode.unwrap_or(ExecutionMode::Build);
+        slot.turn_mode.set(mode);
         let ctx = ConfirmContext {
             info: &slot.info,
             mode,
