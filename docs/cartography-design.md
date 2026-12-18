@@ -63,15 +63,35 @@ validation, and the frame format (`collective::cartography::wire`), so the
 daemon decodes and checks helper output without linking `syn`.
 
 *Implemented (slice 3, `ruvi-harnessd::cartography`):* the daemon finds the
-helper next to its own executable and runs it through its `sandbox-exec`
-trampoline, as the git reader does: read and execute only the loader
-directories and the helper, no writes, no network, a clean environment, and
-CPU and open-file rlimits. The `bwrap` namespaces of agents are not wrapped
-around it yet. A per-blob deadline kills a helper that stops answering; that
+helper next to its own executable and runs it as a confined helper of
+`ruvi-harness-sandbox` (`helper` module), as the git reader does: a top-level
+`bwrap --unshare-all` (no network namespace shared, so no TCP, UDP or DNS;
+its own PID, IPC and mount namespaces; only the policy's paths mounted,
+read-only) around the `sandbox-exec` trampoline, which applies the same
+allow list with Landlock: read and execute only the loader directories and
+the helper, no writes, a clean environment, and CPU and open-file rlimits.
+Without `bwrap` the reader refuses to open (`BubblewrapNotFound`). seccomp is
+a separate wave item. A per-blob deadline kills a helper that stops answering; that
 blob and a crashed one are skipped and the rest of the batch goes to a fresh
 process. Answers are validated (`validate_records`) and kept in the
 in-memory LRU cache of §6, keyed by scheme, parser pin and blob id; a
 timeout is not cached, since it may not happen again.
+
+*Large files (slice 4d, to meet the one-blob target of §6):* each token is
+rendered and encoded once; a braced item's `ast1` encoding is its header's
+with the members' encodings spliced in before the closing byte, which the
+encoding allows because it is a plain concatenation. A file of 16 KiB or
+more is cut into parts, one thread each (at most 8, never more than the
+machine offers): runs of whole top-level items, and runs of members of a
+large `impl`, `trait` or inline `mod`, each parsed behind a copy of that
+item's header. `syn` trees cannot cross threads, so each thread lexes and
+parses its own text; the parts' symbols, references and imports are joined
+in order, the container's hash taken over all its members. The cuts come
+from the bracket pre-check, which errs; a part that fails to parse or join
+makes the helper index the whole file on one thread instead, so a wrong cut
+costs time, never a different answer. Checked on 5,360 files (both
+repositories and the dependency sources): every result identical, byte for
+byte, to the single-threaded helper's.
 
 **Wire format (Rue, 2026-12-17: JSON in length-prefixed frames, for now).**
 Each frame is a `u32le` length and a payload. stdin: one frame per blob, raw
@@ -140,7 +160,10 @@ instead of filtering it. Zed, Codex and OpenCode also use the CLI with
   batch process per repository plus a blob-id cache. A cold 500-file index is
   ~40 ms of git time; a spawn per blob would be 1.5 ms each.
 - **Confinement:** `ruvi-harness-sandbox` runs the reader from the start
-  (git dir read-only, no network, no home; measured to work).
+  (git dir read-only, no network, no home; measured to work). Each reader
+  git process is a confined helper: `bwrap --unshare-all` with only the
+  shim, the real objects directory and the system directories mounted
+  read-only, around the Landlock trampoline with the same allow list.
 - `collective` stays git-free: its indexer is a pure function of
   `(path, blob id, bytes)` (rule 4); the standalone CLI is a Wave 1.4
   question. `memory-design.md` §5's "works today with `gix`" becomes
@@ -262,6 +285,27 @@ count when they parse as a comma list of expressions (`assert_eq!`,
 qualnames. The daemon validates the lists (caps on count, path length and
 segment size) and caches them with the symbols; resolution is slice 4b.
 
+*Implemented (slice 4b, `collective::cartography::{names, graph, blast,
+arch_diff}`):* a symbol's full name is its crate (the directory above `src`,
+`tests`, `benches` or `examples`, dashes as underscores), its module (the
+file's path below that directory; `lib`, `main` and `mod` files stand for
+their directory) and its qualname; `#[path]`, `cfg` and macros are not
+followed. A reference path drops `self`, `super` and `Self`, and `crate`
+becomes the crate's name; it matches every symbol whose full name ends with
+it. Order: same file, keeping the candidates that share the most qualname
+scope with the source (so `Self::f` lands in its own `impl`); then a `use`
+visible from the source (a named import whose alias is the first segment,
+else glob imports); then the source's crate; then the whole tree. More than
+`MAX_CANDIDATES` (16) counts as unresolved. `contains` edges link each
+qualname to every symbol named by its parent (a type and its `impl`). Blast
+radius follows `calls`, `references_type` and `implements` backwards
+(`DEFAULT_BLAST_DEPTH` 3, capped at `MAX_BLAST_DEPTH` 16), not `contains`,
+and counts the symbols reached only through an ambiguous edge as uncertain.
+The architectural diff keys symbols by `(path, qualname, kind)` and edges by
+their two keys, so it does not depend on node numbering. The daemon builds
+a tree's graph from its cached per-blob answers (`TreeIndex::graph`),
+recomputed per tree as §5 decided.
+
 ## 5. Index storage
 
 The index is **derived data**: rebuildable, never migrated
@@ -292,6 +336,32 @@ everything else:
 
 Each target is a named constant in the benchmark, measured on the harness
 and Ruvi repositories. A miss reopens the parser choice (§1) with the numbers.
+
+*Measured (slice 4d, `cargo bench -p ruvi-harnessd --bench cartography`,
+2026-12-18, 4-core cloud container, release build, git reader and helper
+confined, one query thread):*
+
+| Measure | ruvi-harness (192 files, 35 kLOC) | Ruvi (365 files, 124 kLOC) |
+|---|---|---|
+| Cold index, scaled to 100 kLOC | 658 ms | 483–499 ms (600 ms measured) |
+| Graph build (per tree, §5) | 6 ms, 7.7 k edges | 25 ms, 45 k edges |
+| Blast radius p99, default depth | 0.08 ms | 0.36–0.40 ms |
+| One changed blob p99, spawn subtracted | 3.7 ms | 5.5–7.8 ms over four runs; 7.7–8.9 ms with the helper inside `bwrap` (below) |
+| Per-blob cache memory per 100 kLOC | 4.9 MiB | 4.0 MiB |
+| References resolved / ambiguous / unresolved | 29 % / 8 % / 63 % | 38 % / 15 % / 48 % |
+
+Every target is met. Before slice 4d the one-blob p99 on Ruvi was 9.5–14.2
+ms: `syn` parses ~3 µs per line and extraction took ~1.7 µs per line, so
+Ruvi's 2,940-line `motions.rs` took 17 ms. Encoding each token once brought
+it to 16.5 ms on one thread, and the parts to ~6 ms. The slowest single
+sample in a run is 7.5–10.9 ms and lands on a different file each run
+(scheduler noise on the shared container). A function is never cut, so a
+file whose bulk is one long function, like Ruvi's `grammar.rs` with a
+700-line one, gains least (~6.5 ms). Since the helper also runs inside
+`bwrap` (PR #55), a spawn costs 5.6–7.4 ms instead of 2–3 ms and the
+one-blob p99 on Ruvi is 7.7–8.9 ms over four runs, still within the
+target. A batch averages ~2 ms per blob. Unresolved references are mostly names outside the
+tree (`std`, dependencies, methods on their types).
 
 ## 7. New crates (rule 3)
 

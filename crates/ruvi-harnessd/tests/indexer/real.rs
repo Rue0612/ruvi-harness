@@ -11,6 +11,8 @@ use ruvi_harnessd::cartography::IndexerSandbox;
 
 /// Set by CI runners; a missing helper there is a failure, not a skip.
 const CI_ENV: &str = "CI";
+/// A `bwrap` path for checks that build a command without running it.
+const PLACEHOLDER_BWRAP: &str = "/usr/bin/bwrap";
 
 /// Runs every real-helper check, or explains why they were skipped.
 pub fn run_all() {
@@ -46,7 +48,18 @@ fn sandbox() -> Option<IndexerSandbox> {
         eprintln!("skipping real-helper checks: run `cargo test --workspace`");
         return None;
     };
-    Some(IndexerSandbox { trampoline, helper })
+    let Some(bubblewrap) =
+        ruvi_harness_sandbox::find_bubblewrap(std::env::var_os("PATH").as_deref())
+    else {
+        assert!(std::env::var_os(CI_ENV).is_none(), "bwrap is not installed");
+        eprintln!("skipping real-helper checks: bwrap is not installed");
+        return None;
+    };
+    Some(IndexerSandbox {
+        bubblewrap,
+        trampoline,
+        helper,
+    })
 }
 
 /// The helper may read and run only the loader directories and itself, and
@@ -54,9 +67,16 @@ fn sandbox() -> Option<IndexerSandbox> {
 fn policy_reads_only_loaders_and_the_helper() {
     let helper = helper_path();
     let sandbox = IndexerSandbox {
+        bubblewrap: PathBuf::from(PLACEHOLDER_BWRAP),
         trampoline: PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
         helper: helper.clone(),
     };
+    let command = sandbox.command();
+    assert_eq!(command.get_program(), PLACEHOLDER_BWRAP);
+    let args: Vec<_> = command.get_args().collect();
+    assert_eq!(args.first().copied(), Some("--unshare-all".as_ref()));
+    assert!(!args.contains(&"--share-net".as_ref()));
+    assert_eq!(args.last().copied(), Some(helper.as_os_str()));
     let policy = sandbox.policy();
     assert_eq!(policy.write, Vec::<PathBuf>::new());
     assert!(!policy.network);
@@ -106,6 +126,7 @@ mod linux {
     use std::path::Path;
     use std::process::Command;
 
+    use collective::cartography::blast::DEFAULT_BLAST_DEPTH;
     use collective::cartography::refs::{RefKind, SymbolRef};
     use collective::cartography::symbol::SymbolKind;
     use collective::cartography::wire::SkipReason;
@@ -120,6 +141,7 @@ mod linux {
     const LIB_RS: &str = "pub fn answer() -> u32 {\n    42\n}\n\npub struct Point;\n";
     const CHANGED_RS: &str = "pub fn answer() -> u32 {\n    7\n}\n\npub struct Point;\n";
     const MAIN_RS: &str = "fn main() {}\n";
+    const USER_RS: &str = "pub fn call() -> u32 {\n    crate::answer()\n}\n";
     const BROKEN_RS: &str = "pub fn broken( {\n";
     const CALLER_RS: &str = "use crate::lib::answer as reply;\nfn main() { reply(); }\n";
 
@@ -238,6 +260,7 @@ mod linux {
         repo.write("src/lib.rs", LIB_RS);
         repo.write("src/main.rs", MAIN_RS);
         repo.write("src/broken.rs", BROKEN_RS);
+        repo.write("src/user.rs", USER_RS);
         repo.write("README.md", "# test\n");
         std::os::unix::fs::symlink("src/lib.rs", repo.path().join("link.rs")).expect("symlink");
         let first = repo.commit("first");
@@ -250,7 +273,7 @@ mod linux {
             shims.path().to_path_buf(),
             repo.path().join(".git/objects"),
         )
-        .expect("git in PATH");
+        .expect("git and bwrap in PATH");
         let mut reader = match GitReader::open(spec) {
             Ok(reader) => reader,
             Err(GitReadError::GitTooOld { found }) => {
@@ -279,7 +302,7 @@ mod linux {
         .expect("index");
         assert_eq!(
             index.files.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["src/broken.rs", "src/lib.rs", "src/main.rs"]
+            ["src/broken.rs", "src/lib.rs", "src/main.rs", "src/user.rs"]
         );
         assert_eq!(file_symbols(&index.files["src/lib.rs"]), 2);
         assert_eq!(file_symbols(&index.files["src/main.rs"]), 1);
@@ -290,7 +313,16 @@ mod linux {
         assert_eq!(index.other_files, 1);
         assert_eq!(index.skipped.symlinks, 1);
         assert_eq!(launches.count.get(), 1);
-        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.len(), 4);
+        let old_graph = index.graph();
+        let answer = old_graph.find("src/lib.rs", "answer");
+        let radius = old_graph.blast_radius(&answer, DEFAULT_BLAST_DEPTH);
+        let users: Vec<_> = radius
+            .affected
+            .keys()
+            .map(|node| old_graph.key(*node).expect("node").qualname)
+            .collect();
+        assert_eq!(users, ["call"]);
 
         let tree = reader.tree_of(second).expect("tree");
         let index = index_tree(
@@ -305,6 +337,14 @@ mod linux {
         .expect("index");
         assert_eq!(file_symbols(&index.files["src/lib.rs"]), 2);
         assert_eq!(launches.count.get(), 2, "only the changed blob was parsed");
-        assert_eq!(cache.len(), 4);
+        assert_eq!(cache.len(), 5);
+        let diff = old_graph.arch_diff(&index.graph());
+        let changed: Vec<_> = diff
+            .changed_symbols
+            .iter()
+            .map(|key| key.qualname.as_str())
+            .collect();
+        assert_eq!(changed, ["answer"]);
+        assert_eq!(diff.added_edges.len() + diff.removed_edges.len(), 0);
     }
 }

@@ -31,7 +31,7 @@ const PROC_DIR: &str = "/proc";
 const DEV_NULL: &str = "/dev/null";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum BindSource {
+pub(crate) enum BindSource {
     SelfReadWriteTry,
     SelfReadOnlyTry,
     ExactReadOnly(PathBuf),
@@ -55,15 +55,7 @@ pub(crate) fn build_bwrap_args(
     program: &OsStr,
     program_args: &[OsString],
 ) -> Result<(Vec<OsString>, StubGuard), SandboxError> {
-    let mut argv: Vec<OsString> = [
-        BWRAP_UNSHARE_ALL,
-        BWRAP_DIE_WITH_PARENT,
-        BWRAP_NEW_SESSION,
-        BWRAP_CLEARENV,
-    ]
-    .map(OsString::from)
-    .to_vec();
-    argv.extend([BWRAP_DEV, DEV_DIR, BWRAP_PROC, PROC_DIR].map(OsString::from));
+    let mut argv = base_args();
 
     let mut binds: BTreeMap<PathBuf, BindSource> = BTreeMap::new();
     collect_policy_binds(&mut binds, inputs.policy, trampoline);
@@ -80,6 +72,29 @@ pub(crate) fn build_bwrap_args(
         );
     }
 
+    push_binds(&mut argv, binds);
+    push_env_and_trampoline(&mut argv, trampoline, inputs, program, program_args);
+    Ok((argv, guard))
+}
+
+/// The namespace switches every launch starts with: everything unshared,
+/// killed with its parent, a new session, an empty environment, and its own
+/// `/dev` and `/proc`.
+pub(crate) fn base_args() -> Vec<OsString> {
+    let mut argv: Vec<OsString> = [
+        BWRAP_UNSHARE_ALL,
+        BWRAP_DIE_WITH_PARENT,
+        BWRAP_NEW_SESSION,
+        BWRAP_CLEARENV,
+    ]
+    .map(OsString::from)
+    .to_vec();
+    argv.extend([BWRAP_DEV, DEV_DIR, BWRAP_PROC, PROC_DIR].map(OsString::from));
+    argv
+}
+
+/// Mounts `binds`, parents before children.
+pub(crate) fn push_binds(argv: &mut Vec<OsString>, binds: BTreeMap<PathBuf, BindSource>) {
     let mut ordered: Vec<(PathBuf, BindSource)> = binds.into_iter().collect();
     ordered.sort_by(|(a, _), (b, _)| {
         a.components()
@@ -88,14 +103,11 @@ pub(crate) fn build_bwrap_args(
             .then(a.cmp(b))
     });
     for (dest, source) in ordered {
-        push_bind(&mut argv, dest, source);
+        push_bind(argv, dest, source);
     }
-
-    push_env_and_trampoline(&mut argv, trampoline, inputs, program, program_args);
-    Ok((argv, guard))
 }
 
-fn collect_policy_binds(
+pub(crate) fn collect_policy_binds(
     binds: &mut BTreeMap<PathBuf, BindSource>,
     policy: &SandboxPolicy,
     trampoline: &Path,

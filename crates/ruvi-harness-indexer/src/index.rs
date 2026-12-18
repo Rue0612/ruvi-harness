@@ -4,17 +4,28 @@ use collective::cartography::refs::{FileRefs, validate_refs};
 use collective::cartography::symbol::{SymbolRecord, validate_records};
 use collective::cartography::wire::{BlobResult, MAX_BLOB_BYTES, SkipReason};
 
-use crate::extract::file_symbols;
-use crate::normalize::normalize;
-use crate::precheck::within_depth;
-use crate::refs::file_imports;
+use crate::parts::{index_part, parallel};
+use crate::precheck::outline;
 
 /// Indexes one blob. Every failure skips the whole file (fail closed): no
 /// partial or garbage symbol list ever leaves the helper.
 pub fn index_blob(bytes: &[u8]) -> BlobResult {
     let result = classify(bytes);
     // `proc-macro2` keeps every parsed file's text for span lookups until
-    // the thread forgets it; the helper parses many blobs per run.
+    // the thread forgets it; the helper parses many blobs per run. Part
+    // threads forget theirs when they end.
+    proc_macro2::extra::invalidate_current_thread_spans();
+    match result {
+        Ok((symbols, refs)) => BlobResult::Ok { symbols, refs },
+        Err(reason) => BlobResult::Skipped { reason },
+    }
+}
+
+/// [`index_blob`] that never cuts the file: the reference the parts must
+/// match.
+#[cfg(test)]
+pub fn index_whole(bytes: &[u8]) -> BlobResult {
+    let result = classify_with(bytes, false);
     proc_macro2::extra::invalidate_current_thread_spans();
     match result {
         Ok((symbols, refs)) => BlobResult::Ok { symbols, refs },
@@ -23,21 +34,29 @@ pub fn index_blob(bytes: &[u8]) -> BlobResult {
 }
 
 fn classify(bytes: &[u8]) -> Result<(Vec<SymbolRecord>, FileRefs), SkipReason> {
+    classify_with(bytes, true)
+}
+
+fn classify_with(bytes: &[u8], may_cut: bool) -> Result<(Vec<SymbolRecord>, FileRefs), SkipReason> {
     if bytes.len() > usize::try_from(MAX_BLOB_BYTES).unwrap_or(usize::MAX) {
         return Err(SkipReason::TooLarge);
     }
     let source = std::str::from_utf8(bytes).map_err(|_| SkipReason::NotUtf8)?;
-    if !within_depth(bytes) {
-        return Err(SkipReason::TooDeep);
-    }
-    let mut file = syn::parse_file(source).map_err(|_| SkipReason::ParseError)?;
-    normalize(&mut file);
-    let (symbols, refs) = file_symbols(&mut file).map_err(|_| SkipReason::InvalidSymbols)?;
-    validate_records(&symbols).map_err(|_| SkipReason::InvalidSymbols)?;
-    let refs = FileRefs {
-        refs,
-        imports: file_imports(&file),
+    let outline = outline(bytes).ok_or(SkipReason::TooDeep)?;
+    let cut = if may_cut {
+        parallel(source, &outline)
+    } else {
+        None
     };
-    validate_refs(&refs, symbols.len()).map_err(|_| SkipReason::InvalidSymbols)?;
-    Ok((symbols, refs))
+    let whole = match cut {
+        Some(whole) => whole,
+        None => index_part(source)?,
+    };
+    validate_records(&whole.symbols).map_err(|_| SkipReason::InvalidSymbols)?;
+    let refs = FileRefs {
+        refs: whole.refs,
+        imports: whole.imports,
+    };
+    validate_refs(&refs, whole.symbols.len()).map_err(|_| SkipReason::InvalidSymbols)?;
+    Ok((whole.symbols, refs))
 }

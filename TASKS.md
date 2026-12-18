@@ -22,7 +22,8 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 - [x] Add `:Harness chat <id>`: a new tab rooted at the agent's worktree with a transcript buffer and a docked input box, fed by `editor/stream` and `ui/input/submit` (waits for Ruvi ADR 0022).
 
 ### Wave 1.1 — Zero-Token Code Cartography & Layered `ui/flow` Walkthroughs
-- [ ] Build local Rust indexing in `collective` (`syn` in a confined helper process, Rust only for v1, + git + diagnostics reused from Ruvi's LSP via `editor/diagnostics`; see `docs/cartography-design.md`) for call/type graphs, blast radius, and before-vs-after architectural diffs at **0 LLM tokens**.
+- [x] Build local Rust indexing in `collective` (`syn` in a confined helper process, Rust only for v1, + git; see `docs/cartography-design.md`) for call/type graphs, blast radius, and before-vs-after architectural diffs at **0 LLM tokens**, meeting the design's §6 targets.
+- [ ] Reuse diagnostics from Ruvi's LSP via `editor/diagnostics` (`docs/cartography-design.md` §3).
 - [ ] Emit 5-cohort pointer-only interactive walkthroughs over Ruvi's `review/*` and layered `ui/flow/*` (`group`, `tags`, `filters`, focus-neighborhood dimming per ADR 0018 & `docs/harness-review-guide.md`).
 - [ ] Cache pointer-only on-demand LLM explanations by `(git_tree_hash, ast_symbol_hash)`.
 

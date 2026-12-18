@@ -1,5 +1,6 @@
-//! How `ruvi-harness-indexer` runs: through the daemon's own `sandbox-exec`
-//! trampoline, with nothing readable but the loader directories and the
+//! How `ruvi-harness-indexer` runs: as a `bwrap --unshare-all` helper around
+//! the daemon's own `sandbox-exec` trampoline (no network namespace, so no
+//! TCP, UDP or DNS), with nothing readable but the loader directories and the
 //! helper itself, nothing writable, no network, a clean environment and a
 //! CPU limit (`docs/cartography-design.md` §1). The helper reads blob bytes
 //! on stdin and writes answers on stdout, so it needs no file at all.
@@ -7,7 +8,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ruvi_harness_sandbox::{LOADER_DIRS, ResourceLimits, SANDBOX_EXEC_ARG, SandboxPolicy};
+use ruvi_harness_sandbox::{
+    HelperSpec, LOADER_DIRS, ResourceLimits, SandboxPolicy, helper_bwrap_args,
+};
 
 use crate::git_reader::is_executable_file;
 
@@ -27,6 +30,8 @@ const INDEXER_WORKING_DIR: &str = "/";
 /// Where and how the helper runs.
 #[derive(Clone, Debug)]
 pub struct IndexerSandbox {
+    /// Absolute path of `bwrap`.
+    pub bubblewrap: PathBuf,
     /// Program that understands `sandbox-exec` (the daemon's own executable).
     pub trampoline: PathBuf,
     /// Absolute path of `ruvi-harness-indexer`.
@@ -56,11 +61,20 @@ impl IndexerSandbox {
     /// A confined helper process, ready for its pipes.
     #[must_use]
     pub fn command(&self) -> Command {
-        let mut command = Command::new(&self.trampoline);
+        let policy = self.policy();
+        let spec = HelperSpec {
+            policy: &policy,
+            working_dir: Path::new(INDEXER_WORKING_DIR),
+            env: &[],
+        };
+        let mut command = Command::new(&self.bubblewrap);
         command
-            .arg(SANDBOX_EXEC_ARG)
-            .args(self.policy().to_args())
-            .arg(&self.helper)
+            .args(helper_bwrap_args(
+                &self.trampoline,
+                &spec,
+                self.helper.as_os_str(),
+                &[],
+            ))
             .current_dir(INDEXER_WORKING_DIR)
             .env_clear();
         command

@@ -20,7 +20,7 @@ use crate::index::index_blob;
 
 /// Stack of the parsing thread. Bracket depth is capped by
 /// [`crate::precheck::MAX_BRACKET_DEPTH`]; this leaves ample room for it.
-const PARSE_STACK_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const PARSE_STACK_BYTES: usize = 64 * 1024 * 1024;
 
 /// Name of the parsing thread, shown in a crash message.
 const PARSE_THREAD_NAME: &str = "indexer";

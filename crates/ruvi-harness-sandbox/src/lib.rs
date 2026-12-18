@@ -19,6 +19,9 @@
 //!   (build/test/lint allow-list, offline, fail-closed denies).
 //! - [`git_shim`]: pure classification policy of the Zone A `git` command shim
 //!   (read-only allow-list, mandatory safety arguments, fail-closed denies).
+//! - [`helper`]: `bwrap --unshare-all` + Landlock launch arguments for
+//!   harness helpers that read hostile input (cartography git reader and
+//!   parser helper), with no worktree and only the environment they name.
 //! - [`egress_proxy`]: single-parse strict ASCII egress allowlist proxy,
 //!   public-IP anti-DNS-rebinding filter, proxy-side API key injection, and
 //!   Zone A loopback forwarder.
@@ -45,6 +48,7 @@ pub mod exec;
 #[cfg(target_os = "linux")]
 mod exec_relay;
 pub mod git_shim;
+pub mod helper;
 #[cfg(target_os = "linux")]
 mod landlock;
 #[cfg(unix)]
@@ -75,6 +79,7 @@ pub use self::egress_proxy::{
 #[cfg(unix)]
 pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};
 pub use self::git_shim::{GitShimDecision, classify_git};
+pub use self::helper::{HelperSpec, find_bubblewrap, helper_bwrap_args};
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
 pub use self::policy::{
     AgentSandbox, ArgsError, DEFAULT_CONSOLE_CPU_SECS, DEFAULT_CONSOLE_FSIZE_BYTES,
