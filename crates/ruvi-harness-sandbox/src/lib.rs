@@ -15,6 +15,8 @@
 //!   outbound secret scanning.
 //! - [`console`]: Tier 0/1/2 console policy broker and Plan vs. Build tool
 //!   schema enforcement.
+//! - [`cargo_shim`]: pure classification policy of the `cargo` command shim
+//!   (build/test/lint allow-list, offline, fail-closed denies).
 //! - [`git_shim`]: pure classification policy of the Zone A `git` command shim
 //!   (read-only allow-list, mandatory safety arguments, fail-closed denies).
 //! - [`egress_proxy`]: single-parse strict ASCII egress allowlist proxy,
@@ -29,6 +31,7 @@
 pub mod bwrap;
 mod bwrap_args;
 pub mod canary;
+pub mod cargo_shim;
 pub mod console;
 #[cfg(unix)]
 mod egress_bridge;
@@ -59,6 +62,7 @@ pub use self::canary::{
     CANARY_PREFIX, CanaryRegistry, ScanVerdict, SecretScanner, build_canary_env,
     is_sensitive_env_key, write_canary_env_file,
 };
+pub use self::cargo_shim::{CargoOutputKind, CargoShimDecision, classify_cargo};
 pub use self::console::{
     ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, EscalationRequest, ExecutionMode,
     OPAQUE_SHELL_PROGRAMS, TIER0_NATIVE_TOOLS, ToolAccess, ToolAuthError, ToolDescriptor,

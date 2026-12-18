@@ -100,11 +100,13 @@ fn render(slice: &OutputSlice) -> String {
     format!("{}{separator}{position}{cut}", slice.text)
 }
 
-fn tool_text(text: &str) -> Value {
+/// An MCP tool result holding `text`.
+pub(crate) fn tool_text(text: &str) -> Value {
     json!({ "content": [{ "type": "text", "text": text }] })
 }
 
-fn tool_error(text: &str) -> Value {
+/// An MCP tool result reporting `text` as the tool's error.
+pub(crate) fn tool_error(text: &str) -> Value {
     json!({ "content": [{ "type": "text", "text": text }], "isError": true })
 }
 

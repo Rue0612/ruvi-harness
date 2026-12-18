@@ -10,7 +10,8 @@ use collective::compact::outputs::OutputStore;
 use collective::mcp::{INVALID_PARAMS, METHOD_NOT_FOUND, McpHandler, TOOL_READ_CAPSULE};
 use serde_json::{Value, json};
 
-use crate::agent_output_read::{self, TOOL_OUTPUT_READ};
+use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
+use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 
 /// JSON-RPC version string.
 const JSONRPC_VERSION: &str = "2.0";
@@ -20,7 +21,9 @@ const TOOLS_LIST: &str = "tools/list";
 const TOOLS_CALL: &str = "tools/call";
 /// Tools an agent may see and call: an allowlist, so a tool added to
 /// [`McpHandler`] stays hidden from agents until it is reviewed for them.
-pub const AGENT_TOOLS: &[&str] = &[TOOL_READ_CAPSULE, TOOL_OUTPUT_READ];
+pub const AGENT_TOOLS: &[&str] = &[TOOL_READ_CAPSULE, TOOL_OUTPUT_READ, TOOL_SHELL_CARGO];
+/// Line after a compact answer naming where the full output is.
+const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
 
 /// The agent behind an MCP connection, taken from the socket it connected to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,11 +55,13 @@ pub trait AgentToolService: Send + Sync {
 
 /// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`], and
 /// only its own task capsule; plus `output_read` over this agent's own
-/// command outputs. One instance serves one agent.
+/// command outputs, and `shell_cargo` when given. One instance serves one
+/// agent.
 #[derive(Debug)]
 pub struct AgentCapsuleTools {
     handler: McpHandler,
     outputs: Mutex<OutputStore>,
+    shell_cargo: Option<ShellCargo>,
 }
 
 impl AgentCapsuleTools {
@@ -67,7 +72,15 @@ impl AgentCapsuleTools {
         Self {
             handler,
             outputs: Mutex::default(),
+            shell_cargo: None,
         }
+    }
+
+    /// Also serves `shell_cargo` through `tool`.
+    #[must_use]
+    pub fn with_shell_cargo(mut self, tool: ShellCargo) -> Self {
+        self.shell_cargo = Some(tool);
+        self
     }
 
     /// Keeps `text` as a full command output and returns the handle that
@@ -79,10 +92,27 @@ impl AgentCapsuleTools {
             .insert(text)
     }
 
-    fn read_output(&self, message: &Value) -> Value {
+    /// Answers a call to a tool this service runs itself, or `None` for one
+    /// [`McpHandler`] serves.
+    fn own_tool(&self, message: &Value) -> Option<Value> {
         let arguments = message.pointer("/params/arguments").unwrap_or(&Value::Null);
-        let outputs = self.outputs.lock().unwrap_or_else(PoisonError::into_inner);
-        agent_output_read::call(&outputs, arguments)
+        match message.pointer("/params/name").and_then(Value::as_str)? {
+            TOOL_OUTPUT_READ => {
+                let outputs = self.outputs.lock().unwrap_or_else(PoisonError::into_inner);
+                Some(agent_output_read::call(&outputs, arguments))
+            }
+            TOOL_SHELL_CARGO => Some(self.shell_cargo.as_ref().map_or_else(
+                || tool_error("shell_cargo is not available to this agent"),
+                |tool| match tool.execute(arguments) {
+                    Ok(answer) => {
+                        let handle = self.store_output(&answer.full);
+                        tool_text(&format!("{}\n{FULL_OUTPUT_PREFIX}{handle}", answer.compact))
+                    }
+                    Err(line) => tool_error(&line),
+                },
+            )),
+            _ => None,
+        }
     }
 }
 
@@ -98,25 +128,26 @@ impl AgentToolService for AgentCapsuleTools {
                 {
                     tools.retain(|tool| tool["name"].as_str().is_some_and(is_agent_tool));
                     tools.push(agent_output_read::definition());
+                    if self.shell_cargo.is_some() {
+                        tools.push(agent_shell_cargo::definition());
+                    }
                 }
                 Some(response)
             }
             Some(TOOLS_CALL) => match check_call(caller, message) {
-                Ok(()) if is_output_read(message) => Some(json!({
-                    "jsonrpc": JSONRPC_VERSION,
-                    "id": id,
-                    "result": self.read_output(message),
-                })),
-                Ok(()) => self.handler.handle(message),
+                Ok(()) => match self.own_tool(message) {
+                    Some(result) => Some(json!({
+                        "jsonrpc": JSONRPC_VERSION,
+                        "id": id,
+                        "result": result,
+                    })),
+                    None => self.handler.handle(message),
+                },
                 Err((code, text)) => Some(error_response(id, code, &text)),
             },
             _ => self.handler.handle(message),
         }
     }
-}
-
-fn is_output_read(message: &Value) -> bool {
-    message.pointer("/params/name").and_then(Value::as_str) == Some(TOOL_OUTPUT_READ)
 }
 
 fn is_agent_tool(name: &str) -> bool {

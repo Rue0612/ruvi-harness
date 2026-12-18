@@ -231,3 +231,54 @@ fn an_agent_reads_only_its_own_outputs() {
     );
     assert_eq!(read(&other, OTHER_AGENT)["result"]["isError"], true);
 }
+
+/// Through the agent's service, `shell_cargo` answers compactly with a
+/// handle, and `output_read` on that handle returns the full output.
+#[test]
+fn shell_cargo_answers_with_a_readable_handle() {
+    use crate::agent_shell_cargo::{
+        CargoConsole, CargoRun, ShellCargo, TOOL_SHELL_CARGO, TurnMode,
+    };
+
+    #[derive(Debug)]
+    struct Fmt;
+    impl CargoConsole for Fmt {
+        fn run(&self, _args: &[String]) -> Result<CargoRun, String> {
+            Ok(CargoRun {
+                exit_code: Some(1),
+                stdout: "Diff in src/lib.rs\n".to_owned(),
+                stderr: String::new(),
+                timed_out: false,
+            })
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let store = CollectiveStore::new(tmp.path().join("data"));
+    let tool = ShellCargo::new(
+        Box::new(Fmt),
+        tmp.path().to_path_buf(),
+        Arc::new(TurnMode::default()),
+    );
+    let tools = AgentCapsuleTools::new(McpHandler::new(store)).with_shell_cargo(tool);
+    let caller = McpCaller::new(AGENT);
+    let call = |name: &str, arguments: Value| {
+        tools
+            .handle(
+                &caller,
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": name, "arguments": arguments } }),
+            )
+            .unwrap()
+    };
+    let answer = call(TOOL_SHELL_CARGO, json!({ "args": ["fmt", "--check"] }));
+    assert_eq!(
+        answer["result"]["content"][0]["text"],
+        "Diff in src/lib.rs\ncargo exited with status 1\nfull output: output_read out-1"
+    );
+    let full = call(TOOL_OUTPUT_READ, json!({ "handle": "out-1" }));
+    assert_eq!(
+        full["result"]["content"][0]["text"],
+        "Diff in src/lib.rs\n[lines 1-1 of 1]"
+    );
+}
