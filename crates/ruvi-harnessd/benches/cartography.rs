@@ -68,14 +68,19 @@ mod linux {
             eprintln!("build the helper first: cargo build --release -p ruvi-harness-indexer");
             return ExitCode::FAILURE;
         };
-        let sandbox = IndexerSandbox { trampoline, helper };
         let shims = tempfile::tempdir().expect("temp dir");
         let spec = GitReaderSpec::new(
-            sandbox.trampoline.clone(),
+            trampoline.clone(),
             shims.path().to_path_buf(),
             objects_dir(&repo),
         )
-        .expect("git in PATH");
+        .expect("git and bwrap in PATH");
+        // The indexer helper runs under the same `bwrap` as the git reader.
+        let sandbox = IndexerSandbox {
+            bubblewrap: spec.bubblewrap.clone(),
+            trampoline,
+            helper,
+        };
         let mut reader = GitReader::open(spec).expect("git reader (version floor?)");
         let commit = ObjectId::parse(&git(&repo, &["rev-parse", "HEAD"])).expect("HEAD id");
         let tree = reader.tree_of(commit).expect("tree");
