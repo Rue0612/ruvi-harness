@@ -27,7 +27,7 @@ pub const QUALNAME_SEPARATOR: &str = "::";
 
 /// Harness-defined symbol kinds. Not parser node names, so a parser update
 /// cannot change a symbol's identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SymbolKind {
     /// A free function.
