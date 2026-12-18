@@ -15,6 +15,7 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::process::{ChildStdin, Command, Stdio};
 use std::time::Duration;
 
+use collective::cartography::refs::{FileRefs, validate_refs};
 use collective::cartography::symbol::{SymbolRecord, validate_records};
 use collective::cartography::wire::{
     self, BlobResult, Hello, MAX_RESULT_BYTES, SkipReason, WireError,
@@ -31,8 +32,13 @@ const MAX_HELLO_BYTES: u32 = 1024;
 /// What one blob yields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlobIndex {
-    /// The checked symbols of the blob, in source order.
-    Symbols(Vec<SymbolRecord>),
+    /// The checked symbols of the blob, in source order, and what they name.
+    Symbols {
+        /// The symbols.
+        symbols: Vec<SymbolRecord>,
+        /// Their raw references and the file's imports.
+        refs: FileRefs,
+    },
     /// No symbols; why.
     Skipped(SkipCause),
 }
@@ -199,10 +205,15 @@ fn read_within(
 /// Turns the helper's answer into a checked [`BlobIndex`].
 fn accept(result: BlobResult) -> BlobIndex {
     match result {
-        BlobResult::Ok { symbols } => match validate_records(&symbols) {
-            Ok(()) => BlobIndex::Symbols(symbols),
-            Err(_) => BlobIndex::Skipped(SkipCause::InvalidSymbols),
-        },
+        BlobResult::Ok { symbols, refs } => {
+            let valid =
+                validate_records(&symbols).is_ok() && validate_refs(&refs, symbols.len()).is_ok();
+            if valid {
+                BlobIndex::Symbols { symbols, refs }
+            } else {
+                BlobIndex::Skipped(SkipCause::InvalidSymbols)
+            }
+        }
         BlobResult::Skipped { reason } => BlobIndex::Skipped(SkipCause::Helper(reason)),
     }
 }
