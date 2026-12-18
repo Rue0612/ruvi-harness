@@ -25,7 +25,7 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 - [x] Build local Rust indexing in `collective` (`syn` in a confined helper process, Rust only for v1, + git; see `docs/cartography-design.md`) for call/type graphs, blast radius, and before-vs-after architectural diffs at **0 LLM tokens**, meeting the design's §6 targets.
 - [ ] Reuse diagnostics from Ruvi's LSP via `editor/diagnostics` (`docs/cartography-design.md` §3).
 - [ ] Emit 5-cohort pointer-only interactive walkthroughs over Ruvi's `review/*` and layered `ui/flow/*` (`group`, `tags`, `filters`, focus-neighborhood dimming per ADR 0018 & `docs/harness-review-guide.md`).
-- [ ] Cache pointer-only on-demand LLM explanations by `(git_tree_hash, ast_symbol_hash)`.
+- [ ] Cache pointer-only on-demand LLM explanations by change and neighborhood (`docs/walkthrough-design.md` §6).
 
 ### Wave 1.2 — Surgical Coding Tools & Deterministic Pre-LLM Verification
 - [ ] Implement Tier 0 surgical tools in `collective`: `repo_map`, `read_symbol`, `read_slice` with hash-based `UNCHANGED` skips, anchored surgical edits, and structured `cargo`/test output compactors.

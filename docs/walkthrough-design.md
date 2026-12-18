@@ -1,7 +1,8 @@
 # Wave 1.1 walkthroughs and explanation cache: design proposal
 
-**Status:** proposed. Section 8 lists the decisions for Rue; nothing here is
-implemented yet.
+**Status:** decided (Rue, 2026-12-18). Every item in section 8 is settled;
+implementation follows this document. The two Ruvi API changes (decisions 2
+and 3) still need their own Ruvi ADRs.
 
 Scope: `TASKS.md` Wave 1.1, item 2 (5-cohort, pointer-only walkthroughs over
 Ruvi's `review/*` and layered `ui/flow/*`) and item 3 (cached on-demand
@@ -284,25 +285,25 @@ someone asks.
 of the checkpoint for a turn that changes up to 20 files, cold index for the
 changed blobs only.
 
-## 8. Decisions for Rue
+## 8. Decisions
 
-1. **Review pipeline — Proposed:** section 2 (whole-file edits; only files
+1. **Review pipeline — Decided (Rue, 2026-12-18):** section 2 (whole-file edits; only files
    the user has not changed since the agent started; the rest, deletions and
    binaries listed for `git merge`). Rejected: a 3-way merge into the user's
    text (needs a merge algorithm, can mis-merge silently); fine-grained edits
    from a diff crate (new dependency, no visible gain).
-2. **Hunk pointers — Proposed:** section 4 option a, a Ruvi ADR adding
+2. **Hunk pointers — Decided (Rue, 2026-12-18):** section 4 option a, a Ruvi ADR adding
    `line` to review targets and `review/focus`; file targets until then.
-3. **File deletions — Proposed:** a separate Ruvi ADR for a delete change in
+3. **File deletions — Decided (Rue, 2026-12-18):** a separate Ruvi ADR for a delete change in
    `review/propose`; until then deletions are listed, not proposed.
-4. **Structure — Proposed:** section 3 (cohort rules, risk signals, node
+4. **Structure — Decided (Rue, 2026-12-18):** section 3 (cohort rules, risk signals, node
    budget, filters), at 0 tokens.
-5. **When tokens are spent — Proposed:** only on `explain`, `reply` and
+5. **When tokens are spent — Decided (Rue, 2026-12-18):** only on `explain`, `reply` and
    `edit`; no model prose up front.
-6. **Who explains — Proposed:** the author agent in Plan mode, falling back
+6. **Who explains — Decided (Rue, 2026-12-18):** the author agent in Plan mode, falling back
    to a fresh Plan-mode session of the same agent.
-7. **Cache key — Proposed:** section 6 key instead of
+7. **Cache key — Decided (Rue, 2026-12-18):** section 6 key instead of
    `(git_tree_hash, ast_symbol_hash)`; `TASKS.md` updated once decided.
-8. **Cache storage — Proposed:** on disk, content-addressed, under the
+8. **Cache storage — Decided (Rue, 2026-12-18):** on disk, content-addressed, under the
    repository's data directory, purged with its memory.
-9. **Configuration — Proposed:** none in v1; constants as in section 7.
+9. **Configuration — Decided (Rue, 2026-12-18):** none in v1; constants as in section 7.
