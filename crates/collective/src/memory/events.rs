@@ -262,7 +262,8 @@ fn scan_segment(path: &Path, is_last: bool, out: &mut Scan) -> Result<u64, Event
     Ok(offset as u64)
 }
 
-fn create_private_dir(dir: &Path) -> io::Result<()> {
+/// Creates `dir` and its missing parents, owner-only on Unix.
+pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -273,7 +274,8 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
     builder.create(dir)
 }
 
-fn private_options() -> OpenOptions {
+/// Open options that create owner-only files on Unix.
+pub(crate) fn private_options() -> OpenOptions {
     let mut opts = OpenOptions::new();
     #[cfg(unix)]
     {
