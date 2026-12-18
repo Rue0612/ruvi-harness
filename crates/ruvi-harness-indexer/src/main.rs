@@ -19,6 +19,7 @@ mod precheck;
 mod qualname;
 mod refs;
 mod run;
+mod split;
 
 #[cfg(test)]
 mod extract_tests;

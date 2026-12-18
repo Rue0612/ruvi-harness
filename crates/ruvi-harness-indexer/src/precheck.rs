@@ -17,29 +17,51 @@ const MAX_RAW_HASHES: usize = 255;
 /// Whether every `(`, `[` and `{` token in `source` nests at most
 /// [`MAX_BRACKET_DEPTH`] deep.
 #[must_use]
+#[cfg(test)]
 pub fn within_depth(source: &[u8]) -> bool {
+    top_level_ends(source).is_some()
+}
+
+/// Checks the nesting like [`within_depth`] and, when it passes, returns
+/// the byte offset just after every `}` and `;` the scanner sees at the top
+/// level: where an item can end. The scanner errs toward more brackets, so
+/// an offset may be wrong in a file the real lexer reads differently; a
+/// part cut there fails to lex or parse, and the caller falls back to the
+/// whole file ([`crate::split`]).
+#[must_use]
+pub fn top_level_ends(source: &[u8]) -> Option<Vec<usize>> {
     let mut scanner = Scanner {
         src: source,
         pos: 0,
     };
     let mut depth = 0usize;
+    let mut ends = Vec::new();
     while let Some(byte) = scanner.peek(0) {
         match byte {
             b'(' | b'[' | b'{' => {
                 depth += 1;
                 if depth > MAX_BRACKET_DEPTH {
-                    return false;
+                    return None;
                 }
                 scanner.pos += 1;
             }
             b')' | b']' | b'}' => {
                 depth = depth.saturating_sub(1);
                 scanner.pos += 1;
+                if depth == 0 && byte == b'}' {
+                    ends.push(scanner.pos);
+                }
+            }
+            b';' => {
+                scanner.pos += 1;
+                if depth == 0 {
+                    ends.push(scanner.pos);
+                }
             }
             _ => scanner.skip_token(),
         }
     }
-    true
+    Some(ends)
 }
 
 struct Scanner<'a> {

@@ -5,32 +5,90 @@
 //! are part of their function's hash, not symbols of their own. `use`,
 //! `extern crate`, `extern` blocks and macro invocations other than
 //! `macro_rules!` define nothing to anchor and are left out.
+//!
+//! Every token is rendered and encoded once: a braced item's encoding is
+//! built from its header and its members' encodings ([`crate::hash`]).
 
-use collective::cartography::ast1::Ast1Error;
+use collective::cartography::ast1::{Ast1Error, hash_encoded};
 use collective::cartography::refs::SymbolRef;
 use collective::cartography::symbol::{LineSpan, QUALNAME_SEPARATOR, SymbolKind, SymbolRecord};
+use collective::memory::anchor::TaggedHash;
+use proc_macro2::TokenStream;
 use quote::ToTokens;
-use syn::spanned::Spanned;
 use syn::visit_mut::VisitMut;
 
-use crate::hash::hash_item;
+use crate::hash::{close, encode, encode_header};
 use crate::normalize::MACRO_RULES;
 use crate::qualname::impl_segment;
 use crate::refs::{Collector, collect, walk_impl, walk_trait};
 
-/// Every symbol of `file`, in source order, and what each one names
-/// ([`crate::refs`]). The tree is walked mutably only because `syn`'s
-/// visitor enabled here is `visit-mut`; nothing is changed.
+/// What [`file_symbols`] finds.
+pub struct Extracted {
+    /// Every symbol, in source order.
+    pub records: Vec<SymbolRecord>,
+    /// What each symbol names ([`crate::refs`]).
+    pub refs: Vec<SymbolRef>,
+    /// The last braced item at the top level, kept for joining a file
+    /// indexed in parts ([`crate::split`]).
+    pub last_braced: Option<Braced>,
+}
+
+/// A braced item's encoding and where its members start.
+pub struct Braced {
+    /// The whole encoding: header, members, closing byte.
+    pub encoding: Vec<u8>,
+    /// Bytes before the members.
+    pub header_len: usize,
+}
+
+impl Braced {
+    /// The bytes before the members.
+    #[must_use]
+    pub fn header(&self) -> &[u8] {
+        &self.encoding[..self.header_len]
+    }
+
+    /// The members' encodings, concatenated.
+    #[must_use]
+    pub fn members(&self) -> &[u8] {
+        let end = self.encoding.len().saturating_sub(1).max(self.header_len);
+        &self.encoding[self.header_len..end]
+    }
+}
+
+/// Why a file's symbols could not be extracted.
+#[derive(Debug)]
+pub enum ExtractError {
+    /// A token did not encode (see [`encode`]).
+    Encode(Ast1Error),
+    /// A braced item rendered without its closing brace (never expected).
+    Unbraced,
+}
+
+impl From<Ast1Error> for ExtractError {
+    fn from(error: Ast1Error) -> Self {
+        Self::Encode(error)
+    }
+}
+
+/// Every symbol of `file` and what each one names. The tree is walked
+/// mutably only because `syn`'s visitor enabled here is `visit-mut`, and
+/// because a braced item's members are taken out while its header renders
+/// and then put back; nothing else changes.
 ///
 /// # Errors
 ///
-/// [`Ast1Error`] from hashing (see [`hash_item`]).
-pub fn file_symbols(
-    file: &mut syn::File,
-) -> Result<(Vec<SymbolRecord>, Vec<SymbolRef>), Ast1Error> {
+/// An [`ExtractError`] skips the file.
+pub fn file_symbols(file: &mut syn::File) -> Result<Extracted, ExtractError> {
     let mut extractor = Extractor::default();
-    extractor.items(&mut file.items)?;
-    Ok((extractor.records, extractor.refs))
+    for item in &mut file.items {
+        extractor.item(item)?;
+    }
+    Ok(Extracted {
+        records: extractor.records,
+        refs: extractor.refs,
+        last_braced: extractor.last_braced,
+    })
 }
 
 #[derive(Default)]
@@ -38,99 +96,159 @@ struct Extractor {
     records: Vec<SymbolRecord>,
     refs: Vec<SymbolRef>,
     scope: Vec<String>,
+    last_braced: Option<Braced>,
+}
+
+/// An item's or member's encoding, as the enclosing braced item needs it.
+type Encoded = Result<Vec<u8>, ExtractError>;
+
+/// The name and kind of an item that is a symbol.
+fn item_symbol(item: &syn::Item) -> Option<(String, SymbolKind)> {
+    use syn::Item;
+    Some(match item {
+        Item::Fn(f) => (f.sig.ident.to_string(), SymbolKind::Fn),
+        Item::Struct(s) => (s.ident.to_string(), SymbolKind::Struct),
+        Item::Enum(e) => (e.ident.to_string(), SymbolKind::Enum),
+        Item::Union(u) => (u.ident.to_string(), SymbolKind::Union),
+        Item::Const(c) => (c.ident.to_string(), SymbolKind::Const),
+        Item::Static(s) => (s.ident.to_string(), SymbolKind::Static),
+        Item::Type(t) => (t.ident.to_string(), SymbolKind::Type),
+        Item::TraitAlias(t) => (t.ident.to_string(), SymbolKind::Trait),
+        Item::Macro(m) => match &m.ident {
+            Some(ident) if m.mac.path.is_ident(MACRO_RULES) => {
+                (ident.to_string(), SymbolKind::Macro)
+            }
+            _ => return None,
+        },
+        Item::Mod(m) => (m.ident.to_string(), SymbolKind::Mod),
+        Item::Trait(t) => (t.ident.to_string(), SymbolKind::Trait),
+        Item::Impl(i) => (impl_segment(i), SymbolKind::Impl),
+        _ => return None,
+    })
 }
 
 impl Extractor {
-    fn items(&mut self, items: &mut [syn::Item]) -> Result<(), Ast1Error> {
-        items.iter_mut().try_for_each(|item| self.item(item))
-    }
-
-    fn item(&mut self, item: &mut syn::Item) -> Result<(), Ast1Error> {
+    /// Records `item`'s symbols and returns its encoding, which only an
+    /// enclosing `mod` needs: at the top level it comes back empty.
+    fn item(&mut self, item: &mut syn::Item) -> Encoded {
         use syn::Item;
-        let (name, kind) = match &*item {
-            Item::Fn(f) => (f.sig.ident.to_string(), SymbolKind::Fn),
-            Item::Struct(s) => (s.ident.to_string(), SymbolKind::Struct),
-            Item::Enum(e) => (e.ident.to_string(), SymbolKind::Enum),
-            Item::Union(u) => (u.ident.to_string(), SymbolKind::Union),
-            Item::Const(c) => (c.ident.to_string(), SymbolKind::Const),
-            Item::Static(s) => (s.ident.to_string(), SymbolKind::Static),
-            Item::Type(t) => (t.ident.to_string(), SymbolKind::Type),
-            Item::TraitAlias(t) => (t.ident.to_string(), SymbolKind::Trait),
-            Item::Macro(m) => match &m.ident {
-                Some(ident) if m.mac.path.is_ident(MACRO_RULES) => {
-                    (ident.to_string(), SymbolKind::Macro)
-                }
-                _ => return Ok(()),
-            },
-            Item::Mod(m) => (m.ident.to_string(), SymbolKind::Mod),
-            Item::Trait(t) => (t.ident.to_string(), SymbolKind::Trait),
-            Item::Impl(i) => (impl_segment(i), SymbolKind::Impl),
-            _ => return Ok(()),
+        let Some((name, kind)) = item_symbol(item) else {
+            return self.not_symbol(&*item);
         };
-        self.push(&name, kind, &*item)?;
         match item {
-            // A matcher definition is not code, and a module names nothing
-            // itself; its items are symbols of their own.
-            Item::Macro(_) => Ok(()),
-            Item::Mod(m) => {
-                if let Some((_, items)) = &mut m.content {
-                    self.scope.push(name);
-                    self.items(items)?;
-                    self.scope.pop();
-                }
-                Ok(())
+            Item::Mod(m) if m.content.is_some() => {
+                self.braced(name, kind, m, |_, _| {}, mod_items, Self::item)
             }
             Item::Trait(t) => {
-                self.add_refs(|c| walk_trait(c, t));
-                self.nested(name, &mut t.items, Self::trait_item)
+                self.braced(name, kind, t, walk_trait, |t| &mut t.items, Self::trait_item)
             }
             Item::Impl(i) => {
-                self.add_refs(|c| walk_impl(c, i));
-                self.nested(name, &mut i.items, Self::impl_item)
+                self.braced(name, kind, i, walk_impl, |i| &mut i.items, Self::impl_item)
             }
-            other => {
-                self.add_refs(|c| c.visit_item_mut(other));
-                Ok(())
-            }
+            // A matcher definition is not code, and an outline `mod`
+            // names nothing itself.
+            Item::Macro(_) | Item::Mod(_) => self.leaf(&name, kind, item.to_token_stream(), |_| {}),
+            other => self.leaf(&name, kind, other.to_token_stream(), |c| c.visit_item_mut(other)),
         }
     }
 
-    fn nested<T>(
-        &mut self,
-        name: String,
-        members: &mut [T],
-        member: fn(&mut Self, &mut T) -> Result<(), Ast1Error>,
-    ) -> Result<(), Ast1Error> {
-        self.scope.push(name);
-        let result = members.iter_mut().try_for_each(|m| member(self, m));
-        self.scope.pop();
-        result
-    }
-
-    fn impl_item(&mut self, member: &mut syn::ImplItem) -> Result<(), Ast1Error> {
+    fn impl_item(&mut self, member: &mut syn::ImplItem) -> Encoded {
         use syn::ImplItem;
         let (name, kind) = match &*member {
             ImplItem::Fn(f) => (f.sig.ident.to_string(), SymbolKind::Method),
             ImplItem::Const(c) => (c.ident.to_string(), SymbolKind::Const),
             ImplItem::Type(t) => (t.ident.to_string(), SymbolKind::Type),
-            _ => return Ok(()),
+            _ => return self.not_symbol(&*member),
         };
-        self.push(&name, kind, &*member)?;
-        self.add_refs(|c| c.visit_impl_item_mut(member));
-        Ok(())
+        self.leaf(&name, kind, member.to_token_stream(), |c| c.visit_impl_item_mut(member))
     }
 
-    fn trait_item(&mut self, member: &mut syn::TraitItem) -> Result<(), Ast1Error> {
+    fn trait_item(&mut self, member: &mut syn::TraitItem) -> Encoded {
         use syn::TraitItem;
         let (name, kind) = match &*member {
             TraitItem::Fn(f) => (f.sig.ident.to_string(), SymbolKind::Method),
             TraitItem::Const(c) => (c.ident.to_string(), SymbolKind::Const),
             TraitItem::Type(t) => (t.ident.to_string(), SymbolKind::Type),
-            _ => return Ok(()),
+            _ => return self.not_symbol(&*member),
         };
-        self.push(&name, kind, &*member)?;
-        self.add_refs(|c| c.visit_trait_item_mut(member));
-        Ok(())
+        self.leaf(&name, kind, member.to_token_stream(), |c| c.visit_trait_item_mut(member))
+    }
+
+    /// The encoding of something that is no symbol, needed only inside a
+    /// braced item.
+    fn not_symbol<T: ToTokens>(&self, node: &T) -> Encoded {
+        if self.scope.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(encode(node.to_token_stream())?.0)
+    }
+
+    /// A symbol with no symbols inside: encoded, hashed, then walked for
+    /// references.
+    fn leaf(
+        &mut self,
+        name: &str,
+        kind: SymbolKind,
+        tokens: TokenStream,
+        walk: impl FnOnce(&mut Collector),
+    ) -> Encoded {
+        let (encoding, lines) = encode(tokens)?;
+        self.push(name, kind, hash_encoded(&encoding), lines);
+        self.add_refs(walk);
+        Ok(if self.scope.is_empty() {
+            Vec::new()
+        } else {
+            encoding
+        })
+    }
+
+    /// A braced item: its own record and references, then its members',
+    /// then its hash from the header and the members' encodings.
+    fn braced<N: ToTokens, M>(
+        &mut self,
+        name: String,
+        kind: SymbolKind,
+        node: &mut N,
+        walk: fn(&mut Collector, &mut N),
+        members: fn(&mut N) -> &mut Vec<M>,
+        member: fn(&mut Self, &mut M) -> Encoded,
+    ) -> Encoded {
+        let taken = std::mem::take(members(node));
+        let header = encode_header(node.to_token_stream());
+        *members(node) = taken;
+        let header = header?.ok_or(ExtractError::Unbraced)?;
+        // The hash needs the members' encodings; it is filled in below.
+        let at = self.push(&name, kind, hash_encoded(&[]), header.lines);
+        self.add_refs(|c| walk(c, node));
+        let header_len = header.bytes.len();
+        let encoding = close(header.bytes, &self.members(name, members(node), member)?);
+        self.records[at].hash = hash_encoded(&encoding);
+        if !self.scope.is_empty() {
+            return Ok(encoding);
+        }
+        self.last_braced = Some(Braced {
+            encoding,
+            header_len,
+        });
+        Ok(Vec::new())
+    }
+
+    /// Records each member with `name` pushed on the scope and returns their
+    /// encodings, concatenated.
+    fn members<M>(
+        &mut self,
+        name: String,
+        members: &mut [M],
+        member: fn(&mut Self, &mut M) -> Encoded,
+    ) -> Encoded {
+        self.scope.push(name);
+        let mut encodings = Vec::new();
+        let result = members.iter_mut().try_for_each(|m| {
+            encodings.extend_from_slice(&member(self, m)?);
+            Ok(())
+        });
+        self.scope.pop();
+        result.map(|()| encodings)
     }
 
     /// Adds what `walk` finds, as references from the symbol pushed last.
@@ -141,34 +259,24 @@ impl Extractor {
         self.refs.extend(collect(from, walk));
     }
 
-    fn push<T: ToTokens>(
-        &mut self,
-        name: &str,
-        kind: SymbolKind,
-        node: &T,
-    ) -> Result<(), Ast1Error> {
+    /// Appends a record and returns its index.
+    fn push(&mut self, name: &str, kind: SymbolKind, hash: TaggedHash, lines: LineSpan) -> usize {
         let mut qualname = self.scope.join(QUALNAME_SEPARATOR);
         if !qualname.is_empty() {
             qualname.push_str(QUALNAME_SEPARATOR);
         }
         qualname.push_str(name);
-        let span = node.span();
         self.records.push(SymbolRecord {
             qualname,
             kind,
-            hash: hash_item(node)?,
-            lines: LineSpan {
-                start: line(span.start().line),
-                end: line(span.end().line),
-            },
+            hash,
+            lines,
         });
-        Ok(())
+        self.records.len() - 1
     }
 }
 
-/// `proc-macro2` lines are 1-based `usize`; the record keeps `u32`. A line
-/// past `u32::MAX` cannot occur under the input cap; saturating keeps the
-/// span valid if it ever did.
-fn line(line: usize) -> u32 {
-    u32::try_from(line).unwrap_or(u32::MAX)
+/// The items of an inline `mod` (only called when it has them).
+fn mod_items(module: &mut syn::ItemMod) -> &mut Vec<syn::Item> {
+    &mut module.content.get_or_insert_with(Default::default).1
 }
