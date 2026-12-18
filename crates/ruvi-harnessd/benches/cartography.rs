@@ -33,6 +33,7 @@ mod linux {
 
     use collective::cartography::blast::DEFAULT_BLAST_DEPTH;
     use collective::cartography::graph::{NodeId, SymbolGraph};
+    use ruvi_harness_sandbox::find_bubblewrap;
     use ruvi_harnessd::cartography::{
         BlobCache, DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, Indexer, IndexerSandbox,
         RUST_SOURCE_SUFFIX, find_indexer, index_blobs, index_tree,
@@ -68,7 +69,15 @@ mod linux {
             eprintln!("build the helper first: cargo build --release -p ruvi-harness-indexer");
             return ExitCode::FAILURE;
         };
-        let sandbox = IndexerSandbox { trampoline, helper };
+        let Some(bubblewrap) = find_bubblewrap(std::env::var_os("PATH").as_deref()) else {
+            eprintln!("bwrap not found in PATH: the helper runs inside it");
+            return ExitCode::FAILURE;
+        };
+        let sandbox = IndexerSandbox {
+            bubblewrap,
+            trampoline,
+            helper,
+        };
         let shims = tempfile::tempdir().expect("temp dir");
         let spec = GitReaderSpec::new(
             sandbox.trampoline.clone(),
