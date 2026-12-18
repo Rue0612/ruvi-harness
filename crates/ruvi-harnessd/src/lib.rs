@@ -21,6 +21,7 @@ pub mod agent_confirm;
 pub mod agent_mcp;
 pub mod agent_mcp_service;
 pub mod agent_output;
+pub mod agent_output_read;
 #[cfg(unix)]
 pub mod agents;
 pub mod backend;

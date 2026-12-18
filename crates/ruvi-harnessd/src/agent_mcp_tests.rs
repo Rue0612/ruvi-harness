@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::agent_mcp_service::AgentCapsuleTools;
+use crate::agent_output_read::TOOL_OUTPUT_READ;
 use crate::socket::{SOCKET_DIR_MODE, SOCKET_FILE_MODE};
 
 const AGENT: &str = "agent-a";
@@ -77,7 +78,7 @@ fn socket_is_private_and_removed_on_shutdown() {
     assert!(closed(&mut open), "open connections end on stop");
 }
 
-/// An agent sees only the allowlisted capsule tool, over the real socket.
+/// An agent sees only the allowlisted tools, over the real socket.
 #[test]
 fn tools_list_over_the_socket() {
     let tmp = tempfile::tempdir().unwrap();
@@ -101,7 +102,7 @@ fn tools_list_over_the_socket() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, [TOOL_READ_CAPSULE]);
+    assert_eq!(names, [TOOL_READ_CAPSULE, TOOL_OUTPUT_READ]);
 }
 
 /// A message over the size bound is answered with an error and the
@@ -203,4 +204,30 @@ fn an_agent_reads_only_its_own_capsule() {
         list.get("error").is_some(),
         "listing every capsule is not an agent tool"
     );
+}
+
+/// Each agent's service keeps its own outputs: a handle from one agent's
+/// command reads back there and names nothing in another agent's service.
+#[test]
+fn an_agent_reads_only_its_own_outputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = CollectiveStore::new(tmp.path());
+    let own = AgentCapsuleTools::new(McpHandler::new(store.clone()));
+    let other = AgentCapsuleTools::new(McpHandler::new(store));
+    let handle = own.store_output("compiled\nfinished");
+    let read = |tools: &AgentCapsuleTools, caller: &str| {
+        tools
+            .handle(
+                &McpCaller::new(caller),
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": TOOL_OUTPUT_READ, "arguments": { "handle": handle } } }),
+            )
+            .unwrap()
+    };
+    let mine = read(&own, AGENT);
+    assert_eq!(
+        mine["result"]["content"][0]["text"],
+        "compiled\nfinished\n[lines 1-2 of 2]"
+    );
+    assert_eq!(read(&other, OTHER_AGENT)["result"]["isError"], true);
 }
