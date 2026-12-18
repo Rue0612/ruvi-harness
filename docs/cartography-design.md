@@ -250,6 +250,18 @@ by depth (named constant) and reported with the ambiguous/unresolved
 counts. The architectural diff compares the graphs of two trees. Precise,
 type-resolved edges need rust-analyzer: later, with §3.
 
+*Implemented (slice 4a, wire version 2):* the helper reports, per symbol,
+the raw paths it names (`collective::cartography::refs`): `calls` (a call
+path, or a method name), `references_type` (types and trait bounds in
+signatures, fields, bodies, patterns and struct literals; built-in
+primitives left out) and `implements` (the trait of an `impl` block), plus
+every module-level `use` import with its module scope. An `impl` or `trait`
+symbol owns only its header; its members report their own. Macro arguments
+count when they parse as a comma list of expressions (`assert_eq!`,
+`format!`); other macro bodies are opaque. `contains` follows from the
+qualnames. The daemon validates the lists (caps on count, path length and
+segment size) and caches them with the symbols; resolution is slice 4b.
+
 ## 5. Index storage
 
 The index is **derived data**: rebuildable, never migrated

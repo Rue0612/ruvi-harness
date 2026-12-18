@@ -6,6 +6,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+use collective::cartography::refs::FileRefs;
 use collective::cartography::symbol::FileSymbols;
 
 use super::batch::{BlobIndex, IndexerError, SkipCause, index_blobs};
@@ -22,7 +23,12 @@ pub const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub enum FileIndex {
     /// Its checked symbols.
-    Symbols(FileSymbols),
+    Symbols {
+        /// The checked symbols.
+        symbols: FileSymbols,
+        /// Their raw references and the file's imports.
+        refs: FileRefs,
+    },
     /// No symbols; why.
     Skipped(SkipCause),
 }
@@ -167,7 +173,7 @@ fn record(
     index: BlobIndex,
 ) {
     let keep = match &index {
-        BlobIndex::Symbols(_) => true,
+        BlobIndex::Symbols { .. } => true,
         BlobIndex::Skipped(cause) => cause.is_deterministic(),
     };
     let index = if keep {
@@ -182,9 +188,12 @@ fn record(
 /// listing; [`FileSymbols::new`] checks it again with the records.
 fn file_index(path: String, answer: &BlobIndex) -> FileIndex {
     match answer {
-        BlobIndex::Symbols(symbols) => FileSymbols::new(path, symbols.clone()).map_or(
+        BlobIndex::Symbols { symbols, refs } => FileSymbols::new(path, symbols.clone()).map_or(
             FileIndex::Skipped(SkipCause::InvalidSymbols),
-            FileIndex::Symbols,
+            |symbols| FileIndex::Symbols {
+                symbols,
+                refs: refs.clone(),
+            },
         ),
         BlobIndex::Skipped(cause) => FileIndex::Skipped(*cause),
     }

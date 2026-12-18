@@ -7,39 +7,47 @@
 //! `macro_rules!` define nothing to anchor and are left out.
 
 use collective::cartography::ast1::Ast1Error;
+use collective::cartography::refs::SymbolRef;
 use collective::cartography::symbol::{LineSpan, QUALNAME_SEPARATOR, SymbolKind, SymbolRecord};
 use quote::ToTokens;
 use syn::spanned::Spanned;
+use syn::visit_mut::VisitMut;
 
 use crate::hash::hash_item;
 use crate::normalize::MACRO_RULES;
 use crate::qualname::impl_segment;
+use crate::refs::{Collector, collect, walk_impl, walk_trait};
 
-/// Every symbol of `file`, in source order.
+/// Every symbol of `file`, in source order, and what each one names
+/// ([`crate::refs`]). The tree is walked mutably only because `syn`'s
+/// visitor enabled here is `visit-mut`; nothing is changed.
 ///
 /// # Errors
 ///
 /// [`Ast1Error`] from hashing (see [`hash_item`]).
-pub fn file_symbols(file: &syn::File) -> Result<Vec<SymbolRecord>, Ast1Error> {
+pub fn file_symbols(
+    file: &mut syn::File,
+) -> Result<(Vec<SymbolRecord>, Vec<SymbolRef>), Ast1Error> {
     let mut extractor = Extractor::default();
-    extractor.items(&file.items)?;
-    Ok(extractor.records)
+    extractor.items(&mut file.items)?;
+    Ok((extractor.records, extractor.refs))
 }
 
 #[derive(Default)]
 struct Extractor {
     records: Vec<SymbolRecord>,
+    refs: Vec<SymbolRef>,
     scope: Vec<String>,
 }
 
 impl Extractor {
-    fn items(&mut self, items: &[syn::Item]) -> Result<(), Ast1Error> {
-        items.iter().try_for_each(|item| self.item(item))
+    fn items(&mut self, items: &mut [syn::Item]) -> Result<(), Ast1Error> {
+        items.iter_mut().try_for_each(|item| self.item(item))
     }
 
-    fn item(&mut self, item: &syn::Item) -> Result<(), Ast1Error> {
+    fn item(&mut self, item: &mut syn::Item) -> Result<(), Ast1Error> {
         use syn::Item;
-        let (name, kind) = match item {
+        let (name, kind) = match &*item {
             Item::Fn(f) => (f.sig.ident.to_string(), SymbolKind::Fn),
             Item::Struct(s) => (s.ident.to_string(), SymbolKind::Struct),
             Item::Enum(e) => (e.ident.to_string(), SymbolKind::Enum),
@@ -54,61 +62,83 @@ impl Extractor {
                 }
                 _ => return Ok(()),
             },
+            Item::Mod(m) => (m.ident.to_string(), SymbolKind::Mod),
+            Item::Trait(t) => (t.ident.to_string(), SymbolKind::Trait),
+            Item::Impl(i) => (impl_segment(i), SymbolKind::Impl),
+            _ => return Ok(()),
+        };
+        self.push(&name, kind, &*item)?;
+        match item {
+            // A matcher definition is not code, and a module names nothing
+            // itself; its items are symbols of their own.
+            Item::Macro(_) => Ok(()),
             Item::Mod(m) => {
-                let name = m.ident.to_string();
-                self.push(&name, SymbolKind::Mod, item)?;
-                if let Some((_, items)) = &m.content {
+                if let Some((_, items)) = &mut m.content {
                     self.scope.push(name);
                     self.items(items)?;
                     self.scope.pop();
                 }
-                return Ok(());
+                Ok(())
             }
             Item::Trait(t) => {
-                let name = t.ident.to_string();
-                self.push(&name, SymbolKind::Trait, item)?;
-                return self.nested(name, &t.items, Self::trait_item);
+                self.add_refs(|c| walk_trait(c, t));
+                self.nested(name, &mut t.items, Self::trait_item)
             }
             Item::Impl(i) => {
-                let name = impl_segment(i);
-                self.push(&name, SymbolKind::Impl, item)?;
-                return self.nested(name, &i.items, Self::impl_item);
+                self.add_refs(|c| walk_impl(c, i));
+                self.nested(name, &mut i.items, Self::impl_item)
             }
-            _ => return Ok(()),
-        };
-        self.push(&name, kind, item)
+            other => {
+                self.add_refs(|c| c.visit_item_mut(other));
+                Ok(())
+            }
+        }
     }
 
     fn nested<T>(
         &mut self,
         name: String,
-        members: &[T],
-        member: fn(&mut Self, &T) -> Result<(), Ast1Error>,
+        members: &mut [T],
+        member: fn(&mut Self, &mut T) -> Result<(), Ast1Error>,
     ) -> Result<(), Ast1Error> {
         self.scope.push(name);
-        let result = members.iter().try_for_each(|m| member(self, m));
+        let result = members.iter_mut().try_for_each(|m| member(self, m));
         self.scope.pop();
         result
     }
 
-    fn impl_item(&mut self, member: &syn::ImplItem) -> Result<(), Ast1Error> {
+    fn impl_item(&mut self, member: &mut syn::ImplItem) -> Result<(), Ast1Error> {
         use syn::ImplItem;
-        match member {
-            ImplItem::Fn(f) => self.push(&f.sig.ident.to_string(), SymbolKind::Method, member),
-            ImplItem::Const(c) => self.push(&c.ident.to_string(), SymbolKind::Const, member),
-            ImplItem::Type(t) => self.push(&t.ident.to_string(), SymbolKind::Type, member),
-            _ => Ok(()),
-        }
+        let (name, kind) = match &*member {
+            ImplItem::Fn(f) => (f.sig.ident.to_string(), SymbolKind::Method),
+            ImplItem::Const(c) => (c.ident.to_string(), SymbolKind::Const),
+            ImplItem::Type(t) => (t.ident.to_string(), SymbolKind::Type),
+            _ => return Ok(()),
+        };
+        self.push(&name, kind, &*member)?;
+        self.add_refs(|c| c.visit_impl_item_mut(member));
+        Ok(())
     }
 
-    fn trait_item(&mut self, member: &syn::TraitItem) -> Result<(), Ast1Error> {
+    fn trait_item(&mut self, member: &mut syn::TraitItem) -> Result<(), Ast1Error> {
         use syn::TraitItem;
-        match member {
-            TraitItem::Fn(f) => self.push(&f.sig.ident.to_string(), SymbolKind::Method, member),
-            TraitItem::Const(c) => self.push(&c.ident.to_string(), SymbolKind::Const, member),
-            TraitItem::Type(t) => self.push(&t.ident.to_string(), SymbolKind::Type, member),
-            _ => Ok(()),
-        }
+        let (name, kind) = match &*member {
+            TraitItem::Fn(f) => (f.sig.ident.to_string(), SymbolKind::Method),
+            TraitItem::Const(c) => (c.ident.to_string(), SymbolKind::Const),
+            TraitItem::Type(t) => (t.ident.to_string(), SymbolKind::Type),
+            _ => return Ok(()),
+        };
+        self.push(&name, kind, &*member)?;
+        self.add_refs(|c| c.visit_trait_item_mut(member));
+        Ok(())
+    }
+
+    /// Adds what `walk` finds, as references from the symbol pushed last.
+    fn add_refs(&mut self, walk: impl FnOnce(&mut Collector)) {
+        // Past `u32::MAX` symbols the file breaks the symbol cap and is
+        // refused anyway; saturating keeps this total.
+        let from = u32::try_from(self.records.len() - 1).unwrap_or(u32::MAX);
+        self.refs.extend(collect(from, walk));
     }
 
     fn push<T: ToTokens>(

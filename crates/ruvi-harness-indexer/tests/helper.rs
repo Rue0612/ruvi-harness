@@ -75,7 +75,7 @@ fn run(blobs: &[&[u8]]) -> Vec<BlobResult> {
 }
 
 fn symbols(result: &BlobResult) -> FileSymbols {
-    let BlobResult::Ok { symbols } = result else {
+    let BlobResult::Ok { symbols, .. } = result else {
         panic!("skipped: {result:?}");
     };
     // The daemon's own validation must accept what the helper sends.
@@ -110,7 +110,13 @@ fn answers_every_blob_in_order_after_a_hello() {
     let skip = |reason| BlobResult::Skipped { reason };
     assert_eq!(results[1], skip(SkipReason::ParseError));
     assert_eq!(results[2], skip(SkipReason::TooLarge));
-    assert_eq!(results[3], BlobResult::Ok { symbols: vec![] });
+    assert_eq!(
+        results[3],
+        BlobResult::Ok {
+            symbols: vec![],
+            refs: collective::cartography::refs::FileRefs::default(),
+        }
+    );
     assert_eq!(results[4], skip(SkipReason::NotUtf8));
     assert_eq!(symbols(&results[5]).symbols()[0].qualname, "B");
     assert_eq!(run(&[]), []);

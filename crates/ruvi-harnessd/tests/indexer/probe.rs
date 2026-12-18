@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 
+use collective::cartography::refs::{FileRefs, RefKind, SymbolRef};
 use collective::cartography::symbol::{LineSpan, SymbolKind, SymbolRecord};
 use collective::cartography::wire::{self, BlobResult, Hello, MAX_RESULT_BYTES, SkipReason};
 use collective::memory::anchor::TaggedHash;
@@ -27,6 +28,8 @@ pub enum Role {
     Oversized,
     /// Reports a symbol with an empty qualname.
     InvalidSymbols,
+    /// Reports a reference from a symbol the file does not have.
+    InvalidRefs,
     /// Skips every blob as a parse error.
     SkipAll,
     /// Says hello with another wire version.
@@ -35,12 +38,13 @@ pub enum Role {
     Silent,
 }
 
-const ROLES: [Role; 8] = [
+const ROLES: [Role; 9] = [
     Role::CrashOnSecond,
     Role::Hang,
     Role::Garbage,
     Role::Oversized,
     Role::InvalidSymbols,
+    Role::InvalidRefs,
     Role::SkipAll,
     Role::WrongHello,
     Role::Silent,
@@ -65,7 +69,10 @@ fn record(qualname: &str) -> SymbolRecord {
 
 /// What the runner makes of a probe's good answer.
 pub fn ok_answer() -> BlobIndex {
-    BlobIndex::Symbols(vec![record("answer")])
+    BlobIndex::Symbols {
+        symbols: vec![record("answer")],
+        refs: FileRefs::default(),
+    }
 }
 
 fn send<T: serde::Serialize>(out: &mut impl Write, message: &T) {
@@ -103,6 +110,7 @@ pub fn run(name: &str) {
 fn answer(role: Role, answered: usize, out: &mut impl Write) {
     let ok = BlobResult::Ok {
         symbols: vec![record("answer")],
+        refs: FileRefs::default(),
     };
     match role {
         Role::CrashOnSecond if answered == 1 => std::process::exit(1),
@@ -121,6 +129,21 @@ fn answer(role: Role, answered: usize, out: &mut impl Write) {
             out,
             &BlobResult::Ok {
                 symbols: vec![record("")],
+                refs: FileRefs::default(),
+            },
+        ),
+        Role::InvalidRefs => send(
+            out,
+            &BlobResult::Ok {
+                symbols: vec![record("answer")],
+                refs: FileRefs {
+                    refs: vec![SymbolRef {
+                        from: 1,
+                        kind: RefKind::Calls,
+                        path: vec!["f".to_owned()],
+                    }],
+                    imports: Vec::new(),
+                },
             },
         ),
         Role::SkipAll => send(

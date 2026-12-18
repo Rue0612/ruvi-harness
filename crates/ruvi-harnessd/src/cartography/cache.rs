@@ -11,6 +11,7 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use collective::cartography::ast1::{AST1_PARSER_PIN, AST1_SCHEME};
+use collective::cartography::refs::{Import, SymbolRef};
 use collective::cartography::symbol::SymbolRecord;
 
 use super::batch::BlobIndex;
@@ -148,14 +149,35 @@ impl BlobCache {
     }
 }
 
-/// Estimated bytes of one answer: its records and their strings.
+/// Estimated bytes of one answer: its records, references, imports and
+/// their strings.
 fn cost(index: &BlobIndex) -> usize {
     let records = match index {
-        BlobIndex::Symbols(symbols) => symbols
-            .iter()
-            .map(|s| size_of::<SymbolRecord>() + s.qualname.len() + s.hash.as_str().len())
-            .sum(),
+        BlobIndex::Symbols { symbols, refs } => {
+            let symbols: usize = symbols
+                .iter()
+                .map(|s| size_of::<SymbolRecord>() + s.qualname.len() + s.hash.as_str().len())
+                .sum();
+            let references: usize = refs
+                .refs
+                .iter()
+                .map(|r| size_of::<SymbolRef>() + path_cost(&r.path))
+                .sum();
+            let imports: usize = refs
+                .imports
+                .iter()
+                .map(|i| size_of::<Import>() + i.scope.len() + i.alias.len() + path_cost(&i.path))
+                .sum();
+            symbols + references + imports
+        }
         BlobIndex::Skipped(_) => 0,
     };
     ENTRY_OVERHEAD_BYTES + records
+}
+
+/// Estimated bytes of one path: its segment headers and text.
+fn path_cost(path: &[String]) -> usize {
+    path.iter()
+        .map(|segment| size_of::<String>() + segment.len())
+        .sum()
 }

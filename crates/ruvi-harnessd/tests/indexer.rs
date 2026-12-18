@@ -105,15 +105,19 @@ fn malformed_and_oversized_answers_are_skipped() {
     }
 }
 
-/// A symbol list that breaks the record rules is refused whole, and the same
+/// A symbol or reference list that breaks the record rules is refused
+/// whole, and the same
 /// process goes on with the next blob.
 fn invalid_symbols_are_refused() {
-    let (result, launches) = run_probe(Role::InvalidSymbols, &[b"a", b"b"]);
-    assert_eq!(
-        result.expect("batch"),
-        vec![BlobIndex::Skipped(SkipCause::InvalidSymbols); 2]
-    );
-    assert_eq!(launches, 1);
+    for role in [Role::InvalidSymbols, Role::InvalidRefs] {
+        let (result, launches) = run_probe(role, &[b"a", b"b"]);
+        assert_eq!(
+            result.expect("batch"),
+            vec![BlobIndex::Skipped(SkipCause::InvalidSymbols); 2],
+            "{role:?}"
+        );
+        assert_eq!(launches, 1, "{role:?}");
+    }
 }
 
 /// The helper's own skip reasons reach the caller unchanged.

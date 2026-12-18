@@ -106,6 +106,7 @@ mod linux {
     use std::path::Path;
     use std::process::Command;
 
+    use collective::cartography::refs::{RefKind, SymbolRef};
     use collective::cartography::symbol::SymbolKind;
     use collective::cartography::wire::SkipReason;
     use ruvi_harnessd::cartography::{
@@ -120,10 +121,11 @@ mod linux {
     const CHANGED_RS: &str = "pub fn answer() -> u32 {\n    7\n}\n\npub struct Point;\n";
     const MAIN_RS: &str = "fn main() {}\n";
     const BROKEN_RS: &str = "pub fn broken( {\n";
+    const CALLER_RS: &str = "use crate::lib::answer as reply;\nfn main() { reply(); }\n";
 
     fn names(index: &BlobIndex) -> Vec<(String, SymbolKind)> {
         match index {
-            BlobIndex::Symbols(records) => records
+            BlobIndex::Symbols { symbols, .. } => symbols
                 .iter()
                 .map(|r| (r.qualname.clone(), r.kind))
                 .collect(),
@@ -140,7 +142,11 @@ mod linux {
         };
         let answers = index_blobs(
             &|| launches.launch(),
-            &[LIB_RS.as_bytes(), BROKEN_RS.as_bytes()],
+            &[
+                LIB_RS.as_bytes(),
+                BROKEN_RS.as_bytes(),
+                CALLER_RS.as_bytes(),
+            ],
             DEFAULT_BLOB_TIMEOUT,
         )
         .expect("batch");
@@ -155,6 +161,19 @@ mod linux {
             answers[1],
             BlobIndex::Skipped(SkipCause::Helper(SkipReason::ParseError))
         );
+        let BlobIndex::Symbols { refs, .. } = &answers[2] else {
+            panic!("caller skipped: {:?}", answers[2]);
+        };
+        assert_eq!(
+            refs.refs,
+            [SymbolRef {
+                from: 0,
+                kind: RefKind::Calls,
+                path: vec!["reply".to_owned()],
+            }]
+        );
+        assert_eq!(refs.imports.len(), 1);
+        assert_eq!(refs.imports[0].alias, "reply");
         assert_eq!(launches.count.get(), 1);
     }
 
@@ -207,7 +226,7 @@ mod linux {
 
     fn file_symbols(index: &FileIndex) -> usize {
         match index {
-            FileIndex::Symbols(symbols) => symbols.symbols().len(),
+            FileIndex::Symbols { symbols, .. } => symbols.symbols().len(),
             FileIndex::Skipped(cause) => panic!("skipped: {cause:?}"),
         }
     }
