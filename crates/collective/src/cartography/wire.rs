@@ -12,7 +12,8 @@
 //! The helper reads hostile source, so the daemon treats every frame as
 //! untrusted: it caps each one with [`read_frame`], checks the [`Hello`], and
 //! validates every symbol list with
-//! [`FileSymbols::new`](super::symbol::FileSymbols::new). A helper that dies
+//! [`FileSymbols::new`](super::symbol::FileSymbols::new) and every reference
+//! list with [`validate_refs`](super::refs::validate_refs). A helper that dies
 //! mid-run leaves the frames already written valid; the blob being parsed
 //! is the one that crashed it.
 //!
@@ -25,6 +26,7 @@ use std::io::{self, Read, Write};
 use serde::{Deserialize, Serialize};
 
 use super::ast1::{AST1_PARSER_PIN, AST1_SCHEME};
+use super::refs::FileRefs;
 use super::symbol::SymbolRecord;
 
 /// Name in the [`Hello`] frame.
@@ -32,7 +34,7 @@ pub const WIRE_FORMAT: &str = "ruvi-harness-indexer";
 
 /// Version of this framing and of the JSON messages. Any incompatible change
 /// bumps it.
-pub const WIRE_VERSION: u32 = 1;
+pub const WIRE_VERSION: u32 = 2;
 
 /// Bytes of the little-endian length that starts every frame.
 pub const FRAME_LEN_BYTES: usize = 4;
@@ -93,6 +95,8 @@ pub enum BlobResult {
     Ok {
         /// Every symbol of the file.
         symbols: Vec<SymbolRecord>,
+        /// What those symbols name, and the file's imports.
+        refs: FileRefs,
     },
     /// The blob yields no symbols; the daemon keeps the file's last good map.
     Skipped {

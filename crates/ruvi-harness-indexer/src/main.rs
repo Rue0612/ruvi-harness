@@ -17,6 +17,7 @@ mod macro_tokens;
 mod normalize;
 mod precheck;
 mod qualname;
+mod refs;
 mod run;
 
 #[cfg(test)]
@@ -25,6 +26,8 @@ mod extract_tests;
 mod normalize_tests;
 #[cfg(test)]
 mod precheck_tests;
+#[cfg(test)]
+mod refs_tests;
 
 use std::process::ExitCode;
 

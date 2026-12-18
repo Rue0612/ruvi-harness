@@ -3,6 +3,7 @@
 use std::io::Cursor;
 
 use super::ast1::Ast1Hasher;
+use super::refs::{FileRefs, Import, RefKind, SymbolRef};
 use super::symbol::{LineSpan, SymbolKind, SymbolRecord};
 use super::wire::*;
 
@@ -85,11 +86,30 @@ fn results_have_a_stable_json_shape() {
             hash: hasher.finish().unwrap(),
             lines: LineSpan { start: 1, end: 2 },
         }],
+        refs: FileRefs {
+            refs: vec![SymbolRef {
+                from: 0,
+                kind: RefKind::ReferencesType,
+                path: vec!["Vec".to_owned()],
+            }],
+            imports: vec![Import {
+                scope: String::new(),
+                alias: "Map".to_owned(),
+                path: vec![
+                    "std".to_owned(),
+                    "collections".to_owned(),
+                    "HashMap".to_owned(),
+                ],
+            }],
+        },
     };
     let encoded = encode_json(&ok).unwrap();
     let text = String::from_utf8(encoded.clone()).unwrap();
     assert!(text.starts_with(
         r#"{"status":"ok","symbols":[{"qualname":"f","kind":"fn","hash":"sha256-ast1:"#
+    ));
+    assert!(text.ends_with(
+        r#""refs":{"refs":[{"from":0,"kind":"references_type","path":["Vec"]}],"imports":[{"scope":"","alias":"Map","path":["std","collections","HashMap"]}]}}"#
     ));
     assert_eq!(decode_json::<BlobResult>(&encoded).unwrap(), ok);
 }

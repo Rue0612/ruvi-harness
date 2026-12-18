@@ -10,7 +10,7 @@ use crate::precheck::MAX_BRACKET_DEPTH;
 
 fn symbols(source: &str) -> Vec<SymbolRecord> {
     match index_blob(source.as_bytes()) {
-        BlobResult::Ok { symbols } => symbols,
+        BlobResult::Ok { symbols, .. } => symbols,
         BlobResult::Skipped { reason } => panic!("skipped: {reason:?}"),
     }
 }

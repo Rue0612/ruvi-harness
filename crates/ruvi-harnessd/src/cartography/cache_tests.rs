@@ -1,5 +1,6 @@
 //! The blob cache keeps recent answers within its byte budget.
 
+use collective::cartography::refs::{FileRefs, Import, RefKind, SymbolRef};
 use collective::cartography::symbol::{LineSpan, SymbolKind, SymbolRecord};
 use collective::memory::anchor::TaggedHash;
 
@@ -21,7 +22,10 @@ fn symbols(count: usize) -> BlobIndex {
         hash: TaggedHash::parse(HASH).unwrap(),
         lines: LineSpan { start: 1, end: 2 },
     };
-    BlobIndex::Symbols(vec![record; count])
+    BlobIndex::Symbols {
+        symbols: vec![record; count],
+        refs: FileRefs::default(),
+    }
 }
 
 /// The byte cost the cache charges for `index`, measured on an empty cache.
@@ -65,6 +69,28 @@ fn evicts_the_least_recently_used() {
 fn charges_by_size() {
     assert!(charged(symbols(10)) > charged(symbols(1)));
     assert!(charged(symbols(1)) > charged(BlobIndex::Skipped(SkipCause::TooLarge)));
+    let BlobIndex::Symbols {
+        symbols: records, ..
+    } = symbols(1)
+    else {
+        unreachable!()
+    };
+    let with_refs = BlobIndex::Symbols {
+        symbols: records,
+        refs: FileRefs {
+            refs: vec![SymbolRef {
+                from: 0,
+                kind: RefKind::Calls,
+                path: vec!["save".to_owned()],
+            }],
+            imports: vec![Import {
+                scope: String::new(),
+                alias: "Map".to_owned(),
+                path: vec!["std".to_owned(), "collections".to_owned()],
+            }],
+        },
+    };
+    assert!(charged(with_refs) > charged(symbols(1)));
 }
 
 /// Replacing an entry does not count it twice.

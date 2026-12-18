@@ -9,7 +9,7 @@ use crate::index::index_blob;
 /// Hash of the first symbol of `source`.
 fn hash(source: &str) -> TaggedHash {
     match index_blob(source.as_bytes()) {
-        BlobResult::Ok { symbols } => symbols[0].hash.clone(),
+        BlobResult::Ok { symbols, .. } => symbols[0].hash.clone(),
         BlobResult::Skipped { reason } => panic!("skipped {reason:?}: {source}"),
     }
 }
