@@ -1,0 +1,250 @@
+//! The review after a turn: which files are proposed, which are held, and the
+//! calls to a fake daemon and a fake Ruvi.
+
+use std::io::{BufRead, BufReader, Write};
+use std::thread::JoinHandle;
+
+use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+use tokio::sync::mpsc;
+
+use super::*;
+
+const ROOT: &str = "/p";
+const OLD: &str = "fn a() {}\n";
+const NEW: &str = "fn a() { b() }\n";
+const BUFFER: u64 = 4;
+const VERSION: u64 = 11;
+
+fn write(path: &str, base: Option<&str>, text: &str) -> Change {
+    Change {
+        path: path.to_owned(),
+        base_sha256: base.map(text_sha256),
+        text: Some(text.to_owned()),
+        delete: false,
+    }
+}
+
+fn on_disk(text: &str) -> Current {
+    Current::Text {
+        text: text.to_owned(),
+        buffer: None,
+    }
+}
+
+#[test]
+fn end_of_counts_lines_and_chars() {
+    assert_eq!(end_of(""), Position { line: 0, col: 0 });
+    assert_eq!(end_of("ab\n"), Position { line: 1, col: 0 });
+    assert_eq!(end_of("ab\nçé"), Position { line: 1, col: 2 });
+}
+
+#[test]
+fn an_unchanged_file_on_disk_is_replaced_whole() {
+    let mut review = Review::default();
+    review.add(Path::new(ROOT), write("a.rs", Some(OLD), NEW), on_disk(OLD));
+    assert_eq!(
+        review.proposed,
+        vec![json!({
+            "path": "/p/a.rs",
+            "edits": [{ "start": { "line": 0, "col": 0 }, "end": { "line": 1, "col": 0 }, "text": NEW }],
+        })]
+    );
+    assert_eq!(review.held, Vec::<(String, String)>::new());
+}
+
+#[test]
+fn an_open_buffer_is_targeted_with_its_version() {
+    let mut review = Review::default();
+    let current = Current::Text {
+        text: OLD.to_owned(),
+        buffer: Some((BUFFER, VERSION)),
+    };
+    review.add(Path::new(ROOT), write("a.rs", Some(OLD), NEW), current);
+    assert_eq!(review.proposed[0]["buffer"], BUFFER);
+    assert_eq!(review.proposed[0]["version"], VERSION);
+    assert!(review.proposed[0].get("path").is_none());
+}
+
+#[test]
+fn a_new_file_is_proposed_only_while_the_user_has_none() {
+    let mut review = Review::default();
+    review.add(Path::new(ROOT), write("n.rs", None, NEW), Current::Missing);
+    review.add(Path::new(ROOT), write("m.rs", None, NEW), on_disk("mine\n"));
+    assert_eq!(review.proposed.len(), 1);
+    assert_eq!(
+        review.proposed[0]["edits"][0]["end"],
+        json!({ "line": 0, "col": 0 })
+    );
+    assert_eq!(
+        review.held,
+        vec![("m.rs".to_owned(), "changed on both sides".to_owned())]
+    );
+}
+
+#[test]
+fn the_users_own_changes_and_deletions_are_held() {
+    let mut review = Review::default();
+    let root = Path::new(ROOT);
+    review.add(root, write("a.rs", Some(OLD), NEW), on_disk("edited\n"));
+    review.add(root, write("b.rs", Some(OLD), NEW), Current::Missing);
+    review.add(root, write("c.rs", Some(OLD), NEW), Current::Unreadable);
+    review.add(
+        root,
+        Change {
+            path: "d.rs".to_owned(),
+            base_sha256: Some(text_sha256(OLD)),
+            text: None,
+            delete: true,
+        },
+        on_disk(OLD),
+    );
+    review.left_out(vec![LeftOut {
+        path: "logo.png".to_owned(),
+        reason: "binary".to_owned(),
+    }]);
+    assert_eq!(review.proposed, Vec::<Value>::new());
+    let skipped = Skipped {
+        symlinks: 1,
+        ..Skipped::default()
+    };
+    assert_eq!(
+        review.summary("ruvi/agent/a-1", &skipped).unwrap(),
+        "Left on ruvi/agent/a-1 for git merge:\n\
+         - a.rs: changed on both sides\n\
+         - b.rs: changed on both sides\n\
+         - c.rs: changed on both sides\n\
+         - d.rs: deleted; Ruvi's review cannot delete files yet\n\
+         - logo.png: binary\n\
+         - 1 entries git does not review here (symlinks, submodules, unsafe paths)"
+    );
+}
+
+#[test]
+fn a_review_without_held_files_has_no_summary() {
+    let mut review = Review::default();
+    review.add(Path::new(ROOT), write("a.rs", Some(OLD), NEW), on_disk(OLD));
+    assert_eq!(review.summary("b", &Skipped::default()), None);
+}
+
+#[test]
+fn files_past_the_budget_are_held() {
+    let mut review = Review::default();
+    let big = "x".repeat(PROPOSE_BUDGET_BYTES / 2);
+    for path in ["a", "b", "c"] {
+        review.add(Path::new(ROOT), write(path, None, &big), Current::Missing);
+    }
+    assert_eq!(review.proposed.len(), 1);
+    assert_eq!(review.held.len(), 2);
+    assert_eq!(review.held[0].1, "the review is full");
+}
+
+/// A daemon that answers `daemon/status` with `policy` and, when it is
+/// `review`, one `review/prepare` with `prepared`, and returns the prepare
+/// request it saw.
+fn daemon(dir: &Path, policy: &'static str, prepared: Value) -> JoinHandle<Option<Value>> {
+    let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
+    std::thread::spawn(move || {
+        let calls = if policy == REVIEW_POLICY { 2 } else { 1 };
+        let mut seen = None;
+        for _ in 0..calls {
+            let (stream, _) = listener.accept_verified().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 0 {
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let result = match request["method"].as_str().unwrap() {
+                    "daemon/status" => json!({ "writePolicy": policy }),
+                    "review/prepare" => {
+                        seen = Some(request["params"].clone());
+                        prepared.clone()
+                    }
+                    other => panic!("unexpected call {other}"),
+                };
+                let reply = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result });
+                writeln!(writer, "{reply}").unwrap();
+                line.clear();
+            }
+        }
+        seen
+    })
+}
+
+fn target(dir: &Path, root: &Path) -> Target {
+    Target {
+        id: "a-1".to_owned(),
+        project_root: root.to_path_buf(),
+        socket: dir.join(DEFAULT_SOCKET_NAME),
+    }
+}
+
+/// The next message to Ruvi, which must be a `method` request.
+async fn expect(rx: &mut mpsc::UnboundedReceiver<Value>, method: &str) -> Value {
+    let message = rx.recv().await.unwrap();
+    assert_eq!(message["method"], method, "{message}");
+    message
+}
+
+fn answer(host: &Host, request: &Value, result: &Value) {
+    host.complete(&json!({ "jsonrpc": "2.0", "id": request["id"], "result": result }));
+}
+
+#[tokio::test]
+async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
+    let (sock, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(root.path().join("a.rs"), OLD).unwrap();
+    let prepared = json!({
+        "base": "b".repeat(40),
+        "head": "h".repeat(40),
+        "plan": {
+            "changes": [
+                { "path": "a.rs", "base": "x", "baseSha256": text_sha256(OLD), "text": NEW },
+                { "path": "gone.rs", "base": "y", "baseSha256": text_sha256(OLD), "delete": true },
+            ],
+            "leftOut": [],
+            "skipped": { "symlinks": 0, "submodules": 0, "unsafePaths": 0, "other": 0 },
+        },
+    });
+    let served = daemon(sock.path(), REVIEW_POLICY, prepared);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (host, reviews, target) = (
+        Host::new(tx),
+        Reviews::default(),
+        target(sock.path(), root.path()),
+    );
+    let run = tokio::spawn({
+        let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
+        async move { after_turn(&host, &target, &reviews).await }
+    });
+    let state = expect(&mut rx, methods::EDITOR_STATE).await;
+    answer(&host, &state, &json!({ "buffers": [] }));
+    let propose = expect(&mut rx, methods::REVIEW_PROPOSE).await;
+    assert_eq!(propose["params"]["title"], "Review a-1");
+    assert_eq!(propose["params"]["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        propose["params"]["changes"][0]["path"],
+        root.path().join("a.rs").display().to_string()
+    );
+    answer(&host, &propose, &json!({ "review": 5 }));
+    let note = run.await.unwrap().unwrap().unwrap();
+    assert!(
+        note.starts_with("review 5 opened with 1 files\nLeft on ruvi/agent/a-1"),
+        "{note}"
+    );
+    assert!(note.contains("gone.rs: deleted"), "{note}");
+    let seen = served.join().unwrap().unwrap();
+    assert!(seen.get("since").is_none());
+    assert_eq!(reviews.since(&target), Some("h".repeat(40)));
+}
+
+#[tokio::test]
+async fn other_write_policies_open_no_review() {
+    let (sock, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let served = daemon(sock.path(), "auto_apply", Value::Null);
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (host, reviews) = (Host::new(tx), Reviews::default());
+    let target = target(sock.path(), root.path());
+    assert_eq!(after_turn(&host, &target, &reviews).await, Ok(None));
+    assert_eq!(served.join().unwrap(), None);
+    assert_eq!(reviews.since(&target), None);
+}

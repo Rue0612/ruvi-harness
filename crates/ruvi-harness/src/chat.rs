@@ -30,6 +30,7 @@ use crate::protocol::{
     Position, StreamCloseParams, StreamOpenParams, StreamOpenResult, StreamWriteParams,
     TabOpenParams, TabOpenResult, methods,
 };
+use crate::review::{self, Reviews};
 
 /// Title prefix of a chat tab.
 const TAB_TITLE_PREFIX: &str = "Chat";
@@ -62,12 +63,25 @@ struct Chat {
 
 /// The open chats, by input box.
 #[derive(Clone, Default)]
-pub struct Chats(Arc<Mutex<HashMap<u64, Chat>>>);
+pub struct Chats {
+    open: Arc<Mutex<HashMap<u64, Chat>>>,
+    /// Set when a turn's end opens its review (`review` module).
+    reviews: Option<Reviews>,
+}
 
 impl Chats {
+    /// Chats whose turns end in a review when the daemon's write policy is
+    /// `review`.
+    pub fn reviewing() -> Self {
+        Self {
+            reviews: Some(Reviews::default()),
+            ..Self::default()
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<u64, Chat>> {
         // A panic while holding the lock leaves the map usable.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,
@@ -95,10 +109,11 @@ impl Chats {
             return;
         }
         let _ = chat.transcript.send(chat_output::user_text(text));
-        let (target, out, busy) = (
+        let (target, out, busy, reviews) = (
             chat.target.clone(),
             chat.transcript.clone(),
             chat.busy.clone(),
+            self.reviews.clone(),
         );
         let (host, runtime, text) = (
             host.clone(),
@@ -106,14 +121,26 @@ impl Chats {
             text.to_owned(),
         );
         tokio::spawn(async move {
-            let ended = tokio::task::spawn_blocking(move || {
-                run_turn(&target, &text, &out, &mut |ask| {
-                    crate::plugin::ask_user(&runtime, &host, ask)
-                });
+            let ended = tokio::task::spawn_blocking({
+                let (target, out, host) = (target.clone(), out.clone(), host.clone());
+                move || {
+                    run_turn(&target, &text, &out, &mut |ask| {
+                        crate::plugin::ask_user(&runtime, &host, ask)
+                    });
+                }
             })
             .await;
             if let Err(err) = ended {
                 eprintln!("ruvi-harness: a chat turn failed: {err}");
+            }
+            if let Some(reviews) = reviews {
+                let note = match review::after_turn(&host, &target, &reviews).await {
+                    Ok(note) => note,
+                    Err(err) => Some(format!("no review of this turn: {err}")),
+                };
+                if let Some(note) = note {
+                    let _ = out.send(chat_output::note("review", &note));
+                }
             }
             busy.store(false, Ordering::Release);
         });

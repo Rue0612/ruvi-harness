@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use super::{
     ASK_PROMPT, BACKEND, COST_MICROS, FAIL_PROMPT, FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT,
-    INPUT_TOKENS, LOGIN_TARGET, LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT,
-    STREAM_PROMPT, WAIT_PROMPT,
+    GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET, LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV,
+    SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
 };
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
@@ -114,7 +114,7 @@ fn observations(mcp_server: &Value) -> String {
     let login_write = std::fs::OpenOptions::new().append(true).open(&login_path);
     let host_file = std::fs::read_dir(std::env::var_os(PRIVATE_ENV).unwrap_or_default());
     format!(
-        "cwd={} login={} login_write={} proxy={} host_file={} mcp_tools={}",
+        "cwd={} login={} login_write={} proxy={} host_file={} mcp_tools={} {}",
         std::env::current_dir().unwrap_or_default().display(),
         if login.as_deref() == Some(LOGIN_TEXT) {
             "ok"
@@ -133,6 +133,36 @@ fn observations(mcp_server: &Value) -> String {
             "readable"
         },
         mcp_tool_count(mcp_server),
+        git_probe(),
+    )
+}
+
+/// Runs `git` as an agent would: the first line of its output and its
+/// status for a read and for a refused push, and whether git's helper copy
+/// still runs.
+fn git_probe() -> String {
+    let ran = |args: &[&str]| {
+        Command::new("git").args(args).output().map_or_else(
+            |err| format!("error {err}"),
+            |out| {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let first = text.lines().next().unwrap_or_default().to_owned();
+                format!("{first}:{}", out.status.code().unwrap_or(-1))
+            },
+        )
+    };
+    let helper = std::env::var_os(GIT_HELPERS_ENV).map(|dir| PathBuf::from(dir).join("git"));
+    let helper_runs = helper.map_or("none", |git| {
+        if Command::new(git).arg("--version").output().is_ok() {
+            "runs"
+        } else {
+            "hidden"
+        }
+    });
+    format!(
+        "git={} git_push={} git_helper={helper_runs}",
+        ran(&["rev-parse", "--is-inside-work-tree"]),
+        ran(&["push"]),
     )
 }
 

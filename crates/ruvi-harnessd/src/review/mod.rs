@@ -10,7 +10,10 @@ mod plan;
 
 pub use self::plan::{BlobSource, build_plan};
 
+use std::fmt::Write as _;
+
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::git_reader::{ObjectId, Skipped};
 
@@ -18,9 +21,10 @@ use crate::git_reader::{ObjectId, Skipped};
 pub const BINARY_PROBE_BYTES: usize = 8000;
 /// Files one review proposes at most; the rest are left out.
 pub const MAX_REVIEW_FILES: usize = 200;
-/// Text bytes one review carries at most over the socket; files past it are
-/// left out.
-pub const MAX_REVIEW_BYTES: usize = 16 * 1024 * 1024;
+/// Text bytes one review carries at most; files past it are left out. Ruvi
+/// takes at most 8 MiB in one message, and the review goes to Ruvi as one
+/// `review/propose`, so this leaves room for JSON escaping and the envelope.
+pub const MAX_REVIEW_BYTES: usize = 6 * 1024 * 1024;
 
 /// One file the review proposes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,9 +33,12 @@ pub enum FileChange {
     Write {
         /// Path from the root of the repository.
         path: String,
-        /// The base blob; `None` when the turn created the file. The plugin
-        /// proposes the file only while the user's text is still this blob.
+        /// The base blob; `None` when the turn created the file.
         base: Option<ObjectId>,
+        /// [`text_sha256`] of the base text; `None` when the turn created the
+        /// file. The plugin proposes the file only while the user's text
+        /// still hashes to it (or, for a new file, while there is none).
+        base_sha256: Option<String>,
         /// The text after the turn.
         text: String,
     },
@@ -39,9 +46,24 @@ pub enum FileChange {
     Delete {
         /// Path from the root of the repository.
         path: String,
-        /// The base blob, which the user's text must still be.
+        /// The base blob.
         base: ObjectId,
+        /// [`text_sha256`] of the base text, which the user's text must
+        /// still hash to.
+        base_sha256: String,
     },
+}
+
+/// Lowercase hex SHA-256 of `text`: how the plugin tells whether the user's
+/// text is still the base text without having it sent.
+#[must_use]
+pub fn text_sha256(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 impl FileChange {
@@ -131,14 +153,25 @@ impl ReviewPlan {
 
 fn change_json(change: &FileChange) -> Value {
     match change {
-        FileChange::Write { path, base, text } => json!({
+        FileChange::Write {
+            path,
+            base,
+            base_sha256,
+            text,
+        } => json!({
             "path": path,
             "base": base.as_ref().map(ObjectId::as_str),
+            "baseSha256": base_sha256,
             "text": text,
         }),
-        FileChange::Delete { path, base } => json!({
+        FileChange::Delete {
+            path,
+            base,
+            base_sha256,
+        } => json!({
             "path": path,
             "base": base.as_str(),
+            "baseSha256": base_sha256,
             "delete": true,
         }),
     }

@@ -2,7 +2,7 @@
 
 use super::{
     BINARY_PROBE_BYTES, FileChange, LeftOut, LeftOutReason, MAX_REVIEW_BYTES, MAX_REVIEW_FILES,
-    ReviewPlan,
+    ReviewPlan, text_sha256,
 };
 use crate::git_reader::{BlobRead, GitReadError, GitReader, ObjectId, TreeDiff};
 
@@ -52,13 +52,18 @@ pub fn build_plan(
         let new = read_side(source, change.new)?;
         let proposed = match (change.old, old, new) {
             (_, Side::Left(reason), _) | (_, _, Side::Left(reason)) => Err(reason),
-            (Some(base), Side::Text(_), Side::Absent) => Ok(FileChange::Delete {
+            (Some(base), Side::Text(old), Side::Absent) => Ok(FileChange::Delete {
                 path: path.clone(),
                 base,
+                base_sha256: text_sha256(&old),
             }),
-            (base, _, Side::Text(text)) => Ok(FileChange::Write {
+            (base, old, Side::Text(text)) => Ok(FileChange::Write {
                 path: path.clone(),
                 base,
+                base_sha256: match old {
+                    Side::Text(old) => Some(text_sha256(&old)),
+                    Side::Absent | Side::Left(_) => None,
+                },
                 text,
             }),
             // Both sides absent: git reported no regular file on either side.

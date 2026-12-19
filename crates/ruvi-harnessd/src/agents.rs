@@ -28,6 +28,7 @@ use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
 use crate::config_backends::{BackendConfig, expand_home};
+use crate::shim;
 use crate::spend::AgentSpend;
 use crate::worktrees::AgentWorktree;
 
@@ -274,6 +275,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         .iter()
         .map(|(s, d)| (s.as_path(), d.as_path()))
         .collect();
+    let helper_dir = shim::git_helper_dir(path_var.as_deref())?;
     let home_str = home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -289,6 +291,8 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         extra_env: &env,
         tool_paths: &tool_refs,
         read_only_files: &ro_refs,
+        shimmed_programs: shim::SHIMMED_PROGRAMS,
+        hidden_dirs: &helper_dir.as_deref().into_iter().collect::<Vec<_>>(),
     };
     let launcher = ZoneLauncher::new(input.trampoline.to_path_buf(), path_var.as_deref());
     let program = expand_home(&config.command[0]);

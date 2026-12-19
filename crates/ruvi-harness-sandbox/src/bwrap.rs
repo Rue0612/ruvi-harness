@@ -58,6 +58,18 @@ pub enum SandboxError {
     /// Host filesystem or process spawning failure.
     #[error(transparent)]
     Io(#[from] io::Error),
+    /// Command shims need the agent's MCP socket to reach the daemon.
+    #[error("command shims need the agent's MCP socket")]
+    ShimWithoutMcp,
+    /// A shimmed program sits where the agent can write, so a mount over it
+    /// would not hide it.
+    #[error("cannot cover `{program}` at {}: the agent can write there", path.display())]
+    ShimUncoverable {
+        /// The shimmed program name.
+        program: String,
+        /// Where it was found.
+        path: PathBuf,
+    },
 }
 
 /// Output and exit status of a Zone C sandboxed command run.
@@ -102,6 +114,12 @@ pub struct ZoneASpec<'a> {
     /// Host files mounted read-only at another path (`(source, destination)`),
     /// such as an agent's own login file placed in its private home.
     pub read_only_files: &'a [(&'a Path, &'a Path)],
+    /// Program names whose every copy on `path_var` is covered by the
+    /// trampoline's command shim; needs `mcp_socket_dir` (shims design §2.4).
+    pub shimmed_programs: &'a [&'a str],
+    /// Host directories hidden behind an empty read-only directory, such as
+    /// git's helper directory, which holds a second copy of `git`.
+    pub hidden_dirs: &'a [&'a Path],
 }
 
 impl ZoneASpec<'_> {
@@ -285,7 +303,14 @@ impl ZoneLauncher {
         args: &[OsString],
     ) -> Result<(Vec<OsString>, StubGuard), SandboxError> {
         let mut policy = spec.policy();
+        let shims = crate::shim_mounts::shim_mounts(spec, &policy.write)?;
         let mut read_only: Vec<(&Path, &Path)> = spec.read_only_files.to_vec();
+        read_only.extend(
+            shims
+                .iter()
+                .map(|dest| (self.trampoline.as_path(), dest.as_path())),
+        );
+        read_only.extend(spec.hidden_dirs.iter().map(|dir| (empty_ro_dir, *dir)));
         if let Some(mcp_dir) = spec.mcp_socket_dir {
             read_only.push((mcp_dir, Path::new(crate::ZONE_A_MCP_DIR)));
             // The agent starts `<trampoline> mcp-bridge` as its MCP server.
@@ -450,7 +475,7 @@ pub(crate) fn find_executable(name: &str, path_var: Option<&OsStr>) -> Option<Pa
     None
 }
 
-fn is_executable_file(path: &Path) -> bool {
+pub(crate) fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };

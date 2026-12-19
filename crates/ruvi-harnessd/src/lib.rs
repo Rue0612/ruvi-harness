@@ -44,6 +44,7 @@ pub mod peer;
 pub mod quotas;
 pub mod registry;
 pub mod review;
+pub mod shim;
 #[cfg(unix)]
 pub mod socket;
 pub mod spend;

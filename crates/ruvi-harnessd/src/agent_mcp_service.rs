@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
-use crate::agent_zone_c::ShellAnswer;
+use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
 
 /// JSON-RPC version string.
 const JSONRPC_VERSION: &str = "2.0";
@@ -114,7 +114,10 @@ impl AgentCapsuleTools {
         match result {
             Ok(answer) => {
                 let handle = self.store_output(&answer.full);
-                tool_text(&format!("{}\n{FULL_OUTPUT_PREFIX}{handle}", answer.compact))
+                let mut result =
+                    tool_text(&format!("{}\n{FULL_OUTPUT_PREFIX}{handle}", answer.compact));
+                result["_meta"] = json!({ EXIT_CODE_META: answer.exit_code });
+                result
             }
             Err(line) => tool_error(&line),
         }
