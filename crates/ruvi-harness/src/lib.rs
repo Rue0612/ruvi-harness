@@ -16,6 +16,8 @@ mod framing;
 mod host;
 pub mod plugin;
 pub mod protocol;
+#[cfg(unix)]
+mod review;
 
 pub use ruvi_harness_sandbox as sandbox;
 pub use ruvi_harnessd::{config, git, worktrees};

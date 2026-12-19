@@ -68,6 +68,23 @@ Walkthroughs point into a review, so the review has to exist first.
    review of an agent. `review/resolved` with `<CR>` writes the accepted
    hunks through Ruvi; the agent branch stays as the record.
 
+**As built** (ruvi-harness #69 and the plugin's `review` module):
+
+- `base` is the head of the agent's previous review, kept by the plugin per
+  agent and passed as `since`; the first review starts at
+  `merge-base HEAD ruvi/agent/<id>`. Nothing new is recorded at worktree
+  creation.
+- Step 3 compares the SHA-256 of the user's text (`review::text_sha256`)
+  with the daemon's `baseSha256`, not git blob ids, so the plugin needs no
+  SHA-1 code. A file with CRLF line ends in git reads as changed on both
+  sides, since Ruvi's buffers use `\n`.
+- Deletions are listed for `git merge` until Ruvi implements ADR 0029.
+- One review carries at most 6 MiB of text (daemon) and 7 MiB of JSON
+  (plugin), under Ruvi's 8 MiB message cap; the rest is listed as "the
+  review is full".
+- A file whose hunks were partly rejected no longer matches the next
+  review's base, so later changes to it are listed for `git merge`.
+
 ## 3. Walkthrough structure at 0 tokens
 
 Everything in this section is computed from the two trees' indexes; no

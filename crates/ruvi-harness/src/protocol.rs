@@ -33,6 +33,9 @@ pub mod methods {
     pub const EDITOR_STREAM_OPEN: &str = "editor/stream/open";
     pub const EDITOR_STREAM_WRITE: &str = "editor/stream/write";
     pub const EDITOR_STREAM_CLOSE: &str = "editor/stream/close";
+    pub const EDITOR_STATE: &str = "editor/state";
+    pub const EDITOR_TEXT: &str = "editor/text";
+    pub const REVIEW_PROPOSE: &str = "review/propose";
 }
 
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
