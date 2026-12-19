@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -246,6 +247,29 @@ pub enum LaunchError {
     Io(#[from] io::Error),
 }
 
+/// The backend object that speaks `config.kind`'s protocol over `command`,
+/// logging its stderr to `log`.
+fn start_backend(
+    backend_id: &str,
+    config: &BackendConfig,
+    command: Command,
+    log: &Path,
+) -> Box<dyn AgentBackend + Send> {
+    let turn = Duration::from_secs(config.turn_timeout_secs);
+    match config.kind {
+        BackendKind::Driver => Box::new(
+            DriverBackend::from_command(backend_id, command)
+                .with_turn_timeout(turn)
+                .with_stderr_log(log.to_path_buf()),
+        ),
+        BackendKind::Acp => Box::new(
+            AcpBackend::from_command(backend_id, command)
+                .with_turn_timeout(turn)
+                .with_stderr_log(log.to_path_buf()),
+        ),
+    }
+}
+
 /// Starts the proxy, the MCP socket and the backend in Zone A, then opens a
 /// session in the worktree. Fails closed: without its proxy or its MCP socket
 /// the agent does not start.
@@ -300,19 +324,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let (command, guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
 
     let log = agent_dir.join(AGENT_LOG);
-    let turn = Duration::from_secs(config.turn_timeout_secs);
-    let mut backend: Box<dyn AgentBackend + Send> = match config.kind {
-        BackendKind::Driver => Box::new(
-            DriverBackend::from_command(backend_id, command)
-                .with_turn_timeout(turn)
-                .with_stderr_log(log.clone()),
-        ),
-        BackendKind::Acp => Box::new(
-            AcpBackend::from_command(backend_id, command)
-                .with_turn_timeout(turn)
-                .with_stderr_log(log.clone()),
-        ),
-    };
+    let mut backend = start_backend(backend_id, config, command, &log);
     let caps = backend.initialize()?;
     let session = backend.open_session(&SessionOpenRequest {
         task_id: worktree.id.clone(),
