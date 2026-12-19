@@ -4,12 +4,13 @@
 //! agent, harness memory design §6), never by the request: fields such as
 //! `agent_id` or `trust` in a message are plain data the service ignores.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use collective::compact::outputs::OutputStore;
 use collective::mcp::{INVALID_PARAMS, METHOD_NOT_FOUND, McpHandler, TOOL_READ_CAPSULE};
 use serde_json::{Value, json};
 
+use crate::agent_diagnostics::{self, DiagnosticsAnswer, EditorDiagnostics, TOOL_LSP_DIAGNOSTICS};
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
@@ -28,6 +29,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_OUTPUT_READ,
     TOOL_SHELL_CARGO,
     TOOL_SHELL_GIT,
+    TOOL_LSP_DIAGNOSTICS,
 ];
 /// Line after a compact answer naming where the full output is.
 const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
@@ -62,14 +64,15 @@ pub trait AgentToolService: Send + Sync {
 
 /// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`], and
 /// only its own task capsule; plus `output_read` over this agent's own
-/// command outputs, and `shell_cargo` and `shell_git` when given. One instance serves one
-/// agent.
+/// command outputs, and `shell_cargo`, `shell_git` and `lsp_diagnostics` when given. One
+/// instance serves one agent.
 #[derive(Debug)]
 pub struct AgentCapsuleTools {
     handler: McpHandler,
     outputs: Mutex<OutputStore>,
     shell_cargo: Option<ShellCargo>,
     shell_git: Option<ShellGit>,
+    diagnostics: Option<Arc<EditorDiagnostics>>,
 }
 
 impl AgentCapsuleTools {
@@ -82,6 +85,7 @@ impl AgentCapsuleTools {
             outputs: Mutex::default(),
             shell_cargo: None,
             shell_git: None,
+            diagnostics: None,
         }
     }
 
@@ -96,6 +100,14 @@ impl AgentCapsuleTools {
     #[must_use]
     pub fn with_shell_git(mut self, tool: ShellGit) -> Self {
         self.shell_git = Some(tool);
+        self
+    }
+
+    /// Also serves `lsp_diagnostics` from `store`, which the supervisor
+    /// refreshes at each prompt.
+    #[must_use]
+    pub fn with_diagnostics(mut self, store: Arc<EditorDiagnostics>) -> Self {
+        self.diagnostics = Some(store);
         self
     }
 
@@ -123,6 +135,25 @@ impl AgentCapsuleTools {
         }
     }
 
+    /// `lsp_diagnostics`' answer: the compact list, with a handle to the full
+    /// one when the compact list leaves some out.
+    fn diagnostics_result(&self, result: Result<DiagnosticsAnswer, String>) -> Value {
+        match result {
+            Ok(DiagnosticsAnswer {
+                compact,
+                full: Some(full),
+            }) => {
+                let handle = self.store_output(&full);
+                tool_text(&format!("{compact}\n{FULL_OUTPUT_PREFIX}{handle}"))
+            }
+            Ok(DiagnosticsAnswer {
+                compact,
+                full: None,
+            }) => tool_text(&compact),
+            Err(line) => tool_error(&line),
+        }
+    }
+
     /// Answers a call to a tool this service runs itself, or `None` for one
     /// [`McpHandler`] serves.
     fn own_tool(&self, message: &Value) -> Option<Value> {
@@ -139,6 +170,10 @@ impl AgentCapsuleTools {
             TOOL_SHELL_GIT => Some(self.shell_git.as_ref().map_or_else(
                 || tool_error("shell_git is not available to this agent"),
                 |tool| self.shell_result(tool.execute(arguments)),
+            )),
+            TOOL_LSP_DIAGNOSTICS => Some(self.diagnostics.as_ref().map_or_else(
+                || tool_error("lsp_diagnostics is not available to this agent"),
+                |store| self.diagnostics_result(store.answer(arguments)),
             )),
             _ => None,
         }
@@ -162,6 +197,9 @@ impl AgentToolService for AgentCapsuleTools {
                     }
                     if self.shell_git.is_some() {
                         tools.push(agent_shell_git::definition());
+                    }
+                    if self.diagnostics.is_some() {
+                        tools.push(agent_diagnostics::definition());
                     }
                 }
                 Some(response)

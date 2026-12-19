@@ -187,6 +187,10 @@ async fn prompt_with_dialog_answer(choice: &str) -> String {
         let request: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(request["method"], "agent/prompt");
         assert_eq!(request["params"]["confirm"], true);
+        assert_eq!(
+            request["params"]["diagnostics"],
+            json!([{ "message": "m" }])
+        );
         let ask = json!({ "jsonrpc": "2.0", "id": "daemon-ask-1", "method": "agent/confirm",
             "params": { "id": "a-1", "backend": "claude", "tool": "Bash",
                 "summary": "Run: ls", "input": "", "timeoutSecs": 60 } });
@@ -205,6 +209,10 @@ async fn prompt_with_dialog_answer(choice: &str) -> String {
     plugin.handle(&json!({ "id": 4, "method": "command/run",
         "params": { "name": "Harness", "args": "prompt a-1 list files" } }));
     assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
+    // The prompt carries what Ruvi's LSP reports (cartography design §3).
+    let read = rx.recv().await.unwrap();
+    assert_eq!(read["method"], "editor/diagnostics");
+    plugin.handle(&json!({ "id": read["id"], "result": { "diagnostics": [{ "message": "m" }] } }));
     let dialog = rx.recv().await.unwrap();
     assert_eq!(dialog["method"], "ui/confirm");
     assert_eq!(dialog["params"]["title"], "Agent a-1: allow Bash?");

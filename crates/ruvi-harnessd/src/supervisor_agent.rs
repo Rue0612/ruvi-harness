@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_confirm::ConfirmContext;
+use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
@@ -68,6 +69,11 @@ struct AgentPromptParams {
     /// (harness ADR `0004`); without it every such tool is denied.
     #[serde(default)]
     confirm: bool,
+    /// The editor's `editor/diagnostics` entries, read by the client when it
+    /// sent this prompt; the worktree's part is what `lsp_diagnostics` shows
+    /// for the turn. Missing means none this turn.
+    #[serde(default)]
+    diagnostics: Option<Value>,
 }
 
 mod optional_mode {
@@ -105,6 +111,7 @@ impl Supervisor {
         agent_dir: &Path,
         trampoline: &Path,
         turn_mode: &Arc<TurnMode>,
+        diagnostics: &Arc<EditorDiagnostics>,
     ) -> AgentCapsuleTools {
         let path_var = std::env::var_os(PATH_ENV);
         let zone = Arc::new(ZoneCCommand {
@@ -134,6 +141,7 @@ impl Supervisor {
                 worktree.path.clone(),
                 Arc::clone(turn_mode),
             ))
+            .with_diagnostics(Arc::clone(diagnostics))
     }
 
     pub(crate) fn handle_agent_start(&self, params: Value) -> RpcResult {
@@ -169,6 +177,7 @@ impl Supervisor {
             .join(project_key(store.repo_root()))
             .join(&worktree.id);
         let turn_mode = Arc::new(TurnMode::default());
+        let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let launched = launch(&LaunchInputs {
             backend_id: &req.backend,
             config: &config,
@@ -184,8 +193,10 @@ impl Supervisor {
                 &agent_dir,
                 &trampoline,
                 &turn_mode,
+                &diagnostics,
             )),
             turn_mode: Arc::clone(&turn_mode),
+            editor_diagnostics: diagnostics,
             stats: Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id)),
         });
         match launched {
@@ -243,6 +254,8 @@ impl Supervisor {
         if let Some(refusal) = slot.spend().refusal() {
             return Err((QUOTA_EXHAUSTED, refusal));
         }
+        // Under the lock, so a queued prompt cannot replace them mid-turn.
+        slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         // Numbered under the lock, so numbers follow the order turns run.
         let turn = slot.next_turn();
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);

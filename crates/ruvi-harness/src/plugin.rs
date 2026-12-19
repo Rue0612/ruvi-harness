@@ -18,6 +18,7 @@ use crate::chat::{self, Chats};
 use crate::commands::{self, COMMAND_NAME, ConfirmAsk, Outcome, Subcommand};
 use crate::complete;
 use crate::confirm;
+use crate::diagnostics;
 use crate::framing::{read_message, write_message};
 use crate::host::{Host, HostError};
 use crate::protocol::{
@@ -219,11 +220,15 @@ impl Plugin {
         let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
         let (asker, runtime) = (self.host.clone(), tokio::runtime::Handle::current());
         tokio::spawn(async move {
+            let diagnostics = match sub {
+                Subcommand::Prompt(..) => diagnostics::fetch(&plugin_host).await,
+                _ => None,
+            };
             let outcome = tokio::task::spawn_blocking(move || {
                 let mut ask = |params: &Value| ask_user(&runtime, &asker, params);
                 // Without the ui grant there is no dialog, so tools are denied.
                 let confirm: Option<&mut ConfirmAsk<'_>> = ui.then_some(&mut ask);
-                commands::run_via_daemon(&sub, &root, &socket_path, confirm)
+                commands::run_via_daemon(&sub, &root, &socket_path, confirm, diagnostics)
             })
             .await
             .unwrap_or_else(|err| Outcome {

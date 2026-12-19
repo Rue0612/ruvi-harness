@@ -283,3 +283,44 @@ fn shell_cargo_answers_with_a_readable_handle() {
         "Diff in src/lib.rs\n[lines 1-1 of 1]"
     );
 }
+
+/// `lsp_diagnostics` is listed and callable once the supervisor gives the
+/// agent its diagnostics store, and serves what the last prompt carried.
+#[test]
+fn lsp_diagnostics_serves_the_store_it_was_given() {
+    use crate::agent_diagnostics::{EditorDiagnostics, TOOL_LSP_DIAGNOSTICS};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let store = CollectiveStore::new(tmp.path().join("data"));
+    let diagnostics = Arc::new(EditorDiagnostics::new("/w".into()));
+    diagnostics.replace(Some(
+        &json!([{ "buffer": 1, "path": "/w/a.rs", "line": 0, "col": 0,
+        "endLine": 0, "endCol": 1, "severity": "error", "message": "boom" }]),
+    ));
+    let tools = AgentCapsuleTools::new(McpHandler::new(store)).with_diagnostics(diagnostics);
+    let caller = McpCaller::new(AGENT);
+    let list = tools
+        .handle(
+            &caller,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+        )
+        .unwrap();
+    assert!(
+        list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == TOOL_LSP_DIAGNOSTICS)
+    );
+    let answer = tools
+        .handle(
+            &caller,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": TOOL_LSP_DIAGNOSTICS, "arguments": {} } }),
+        )
+        .unwrap();
+    assert_eq!(
+        answer["result"]["content"][0]["text"],
+        "editor diagnostics: 1 error, 0 warnings, 0 other\na.rs:1:1: error: boom"
+    );
+}
