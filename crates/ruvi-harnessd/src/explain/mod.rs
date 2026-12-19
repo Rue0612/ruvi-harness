@@ -7,10 +7,12 @@
 //! cache entry: one paragraph, no code fence, no control characters, no
 //! credential pattern, at most [`MAX_NODE_BODY_CHARS`] characters.
 
+mod pending;
 mod store;
 
 use std::fmt::Write as _;
 
+pub use self::pending::PendingExplains;
 pub use self::store::{ExplanationStore, MAX_CACHED_EXPLANATIONS, StoredExplanation};
 
 use collective::cartography::arch_diff::SymbolKey;

@@ -14,6 +14,7 @@ use crate::agents::AgentTable;
 use crate::cartography::SharedBlobCache;
 use crate::config::HarnessConfig;
 use crate::config_agents::default_sidecars_dir;
+use crate::explain::PendingExplains;
 use crate::peer::PeerAsk;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
@@ -43,6 +44,8 @@ pub const WORKTREE_ERROR: i64 = -32003;
 pub const AGENT_ERROR: i64 = -32004;
 /// JSON-RPC error code: the review of an agent's work could not be read.
 pub const REVIEW_ERROR: i64 = -32005;
+/// JSON-RPC error code: a queued request was cancelled before it ran.
+pub const CANCELLED: i64 = -32006;
 
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;
@@ -66,6 +69,8 @@ pub struct Supervisor {
     pub(crate) sidecars_dir: PathBuf,
     /// Symbols of the blobs reviews have indexed.
     pub(crate) index_cache: SharedBlobCache,
+    /// Explanations waiting for their agent's turn.
+    pub(crate) explains: PendingExplains,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +153,7 @@ impl Supervisor {
             trampoline: std::env::current_exe().ok(),
             sidecars_dir: default_sidecars_dir(),
             index_cache: SharedBlobCache::default(),
+            explains: PendingExplains::default(),
         }
     }
 
@@ -248,6 +254,8 @@ impl Supervisor {
             "worktree/unlock_stale" => self.handle_unlock_stale(params),
             "worktree/prune_finished" => self.handle_prune_finished(params),
             "review/prepare" => self.handle_review_prepare(params),
+            "review/explain" => self.handle_review_explain(params),
+            "review/explain_cancel" => self.handle_review_explain_cancel(&params),
             "agent/start" => self.handle_agent_start(params),
             "agent/prompt" => self.handle_agent_prompt(params, peer),
             "agent/cancel" => self.handle_agent_cancel(params),
