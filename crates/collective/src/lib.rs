@@ -14,3 +14,4 @@ pub mod mcp;
 pub mod memory;
 pub mod stats;
 pub mod store;
+pub mod surgical;
