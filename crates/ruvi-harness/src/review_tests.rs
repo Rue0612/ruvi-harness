@@ -49,7 +49,7 @@ fn an_unchanged_file_on_disk_is_replaced_whole() {
             "edits": [{ "start": { "line": 0, "col": 0 }, "end": { "line": 1, "col": 0 }, "text": NEW }],
         })]
     );
-    assert!(review.held.is_empty());
+    assert_eq!(review.held, Vec::<(String, String)>::new());
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn the_users_own_changes_and_deletions_are_held() {
         path: "logo.png".to_owned(),
         reason: "binary".to_owned(),
     }]);
-    assert!(review.proposed.is_empty());
+    assert_eq!(review.proposed, Vec::<Value>::new());
     let skipped = Skipped {
         symlinks: 1,
         ..Skipped::default()
