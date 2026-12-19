@@ -267,6 +267,16 @@ carry prompt injections. Before it becomes a node or a cache entry:
 Ruvi draws node bodies as plain text, so an answer cannot add actions,
 targets or links.
 
+**As built** (`review/explain`, daemon side): Rue chose (2026-12-19) to
+have the question **wait for the author's current turn** instead of starting
+a second session, with a way to cancel it while it waits
+(`review/explain_cancel`). The question runs in the author's own session in
+Plan mode with `confirm` off, so every tool ask is denied, and the answer is
+checked against the agent's own registered secrets and canaries. The cache
+key's model part is a hash of the agent's configuration, since the daemon
+does not see the model id. How answers show in Ruvi (beside the node, as a
+branch, and in a code view with margin comments) waits for a Ruvi ADR.
+
 ## 6. Explanation cache
 
 ### Key

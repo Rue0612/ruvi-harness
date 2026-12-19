@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use collective::mcp::McpHandler;
 use ruvi_harness_sandbox::{ExecutionMode, ZoneLauncher};
@@ -24,8 +24,8 @@ use crate::backend::{AgentEvent, PromptRequest, TurnReport};
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
 use crate::supervisor::{
-    AGENT_ERROR, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
-    err_code, parse_params,
+    AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
+    WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::worktrees::{AgentWorktree, WorktreeStore, project_key};
 
@@ -58,16 +58,19 @@ struct AgentIdParams {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AgentPromptParams {
-    repo_path: PathBuf,
-    id: String,
-    prompt: String,
+pub(crate) struct AgentPromptParams {
+    pub(crate) repo_path: PathBuf,
+    pub(crate) id: String,
+    pub(crate) prompt: String,
     #[serde(default, with = "optional_mode")]
-    mode: Option<ExecutionMode>,
+    pub(crate) mode: Option<ExecutionMode>,
     /// Ask the client with `agent/confirm` when a tool needs permission
     /// (harness ADR `0004`); without it every such tool is denied.
     #[serde(default)]
-    confirm: bool,
+    pub(crate) confirm: bool,
+    /// Set to drop the prompt if it is still waiting for the turn before it.
+    #[serde(skip)]
+    pub(crate) cancelled: Option<Arc<AtomicBool>>,
 }
 
 mod optional_mode {
@@ -220,7 +223,7 @@ impl Supervisor {
 
     /// Runs one turn, unless a spend cap refuses it, and returns its report
     /// with what the user should be told about spend.
-    fn run_turn(
+    pub(crate) fn run_turn(
         &self,
         slot: &AgentSlot,
         req: AgentPromptParams,
@@ -237,6 +240,13 @@ impl Supervisor {
             .backend
             .lock()
             .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+        if req
+            .cancelled
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Acquire))
+        {
+            return Err((CANCELLED, "cancelled before its turn started".to_owned()));
+        }
         // Under the lock, so a queued prompt sees what the turns before it
         // spent.
         self.check_session_budgets()?;
@@ -307,7 +317,7 @@ impl Supervisor {
         json!({ "agents": self.agents.list() })
     }
 
-    fn agent_slot(
+    pub(crate) fn agent_slot(
         &self,
         repo_path: &std::path::Path,
         id: &str,
@@ -329,7 +339,7 @@ fn ended_normally(report: &TurnReport) -> bool {
 }
 
 /// The assistant's text for one turn, joined from its text deltas.
-fn turn_text(report: &TurnReport) -> String {
+pub(crate) fn turn_text(report: &TurnReport) -> String {
     report
         .events
         .iter()
