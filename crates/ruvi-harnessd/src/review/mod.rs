@@ -98,6 +98,16 @@ impl LeftOutReason {
             Self::ReviewFull => "review_full",
         }
     }
+
+    /// Why, in a few words for the user.
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Self::Binary => "binary",
+            Self::TooLarge => "too large to review",
+            Self::ReviewFull => "the review is full",
+        }
+    }
 }
 
 /// A changed file left out of the review.

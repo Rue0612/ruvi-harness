@@ -18,6 +18,7 @@ use crate::agent_output::TurnRelay;
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
+use crate::agent_stats::{AgentStats, Recorded};
 use crate::agent_verify::Verifier;
 use crate::agent_zone_c::{CommandLeases, ZoneCCommand};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
@@ -203,6 +204,7 @@ impl Supervisor {
             mcp_service: Arc::new(tools),
             turn_mode: Arc::clone(&turn_mode),
             verifier: Some(verifier),
+            stats: Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id)),
         });
         match launched {
             Ok((slot, capabilities)) => {
@@ -260,19 +262,23 @@ impl Supervisor {
             return Err((QUOTA_EXHAUSTED, refusal));
         }
         // Numbered under the lock, so numbers follow the order turns run.
-        let relay = TurnRelay::new(ctx, slot.next_turn(), peer, req.confirm);
-        let mut metered = Metered::new(relay, |tokens, cost| {
+        let turn = slot.next_turn();
+        let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
+        let metered = Metered::new(relay, |tokens, cost| {
             // A tripped global cap is reported once the turn ends.
             let _ = self.record_usage(tokens, cost);
         });
+        let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let result = backend.send_prompt_hooked(
             &PromptRequest {
                 session_id: slot.info.session_id.clone(),
                 prompt: req.prompt,
                 mode,
             },
-            &mut metered,
+            &mut recorded,
         );
+        // Recorded whatever happened, so a failed turn still counts.
+        slot.stats.record(recorded.records());
         let ended_normally = result.as_ref().is_ok_and(ended_normally);
         if ended_normally
             && mode == ExecutionMode::Build
@@ -280,7 +286,9 @@ impl Supervisor {
         {
             verifier.spawn_background();
         }
-        let agent_problem = slot.spend().record(&metered.usage(), ended_normally);
+        let agent_problem = slot
+            .spend()
+            .record(&recorded.hooks().usage(), ended_normally);
         let report = result.map_err(err_code(AGENT_ERROR))?;
         let global_problem = self.check_session_budgets().err().map(|(_, msg)| msg);
         let problems: Vec<String> = agent_problem.into_iter().chain(global_problem).collect();

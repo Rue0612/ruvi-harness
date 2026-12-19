@@ -36,6 +36,7 @@ pub mod methods {
     pub const EDITOR_STATE: &str = "editor/state";
     pub const EDITOR_TEXT: &str = "editor/text";
     pub const REVIEW_PROPOSE: &str = "review/propose";
+    pub const UI_FLOW_OPEN: &str = "ui/flow/open";
 }
 
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),

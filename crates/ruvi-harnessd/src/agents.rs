@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -20,6 +21,7 @@ use serde::Serialize;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
 use crate::agent_shell_cargo::TurnMode;
+use crate::agent_stats::AgentStats;
 use crate::agent_verify::Verifier;
 use crate::backend::acp::AcpBackend;
 use crate::backend::driver::DriverBackend;
@@ -94,6 +96,8 @@ pub struct AgentSlot {
     /// The agent's verification loop, run in the background after each
     /// Build turn.
     pub verifier: Option<Arc<Verifier>>,
+    /// The task's flight recorder.
+    pub stats: Arc<AgentStats>,
     turns: AtomicU64,
     spend: Mutex<AgentSpend>,
     resources: Mutex<Option<ZoneResources>>,
@@ -215,6 +219,8 @@ pub struct LaunchInputs<'a> {
     pub turn_mode: Arc<TurnMode>,
     /// The verification loop behind the agent's `verify` tool.
     pub verifier: Option<Arc<Verifier>>,
+    /// The task's flight recorder.
+    pub stats: Arc<AgentStats>,
 }
 
 /// Why an agent could not start.
@@ -245,6 +251,29 @@ pub enum LaunchError {
     /// Filesystem or proxy failure.
     #[error(transparent)]
     Io(#[from] io::Error),
+}
+
+/// The backend object that speaks `config.kind`'s protocol over `command`,
+/// logging its stderr to `log`.
+fn start_backend(
+    backend_id: &str,
+    config: &BackendConfig,
+    command: Command,
+    log: &Path,
+) -> Box<dyn AgentBackend + Send> {
+    let turn = Duration::from_secs(config.turn_timeout_secs);
+    match config.kind {
+        BackendKind::Driver => Box::new(
+            DriverBackend::from_command(backend_id, command)
+                .with_turn_timeout(turn)
+                .with_stderr_log(log.to_path_buf()),
+        ),
+        BackendKind::Acp => Box::new(
+            AcpBackend::from_command(backend_id, command)
+                .with_turn_timeout(turn)
+                .with_stderr_log(log.to_path_buf()),
+        ),
+    }
 }
 
 /// Starts the proxy, the MCP socket and the backend in Zone A, then opens a
@@ -301,19 +330,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let (command, guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
 
     let log = agent_dir.join(AGENT_LOG);
-    let turn = Duration::from_secs(config.turn_timeout_secs);
-    let mut backend: Box<dyn AgentBackend + Send> = match config.kind {
-        BackendKind::Driver => Box::new(
-            DriverBackend::from_command(backend_id, command)
-                .with_turn_timeout(turn)
-                .with_stderr_log(log.clone()),
-        ),
-        BackendKind::Acp => Box::new(
-            AcpBackend::from_command(backend_id, command)
-                .with_turn_timeout(turn)
-                .with_stderr_log(log.clone()),
-        ),
-    };
+    let mut backend = start_backend(backend_id, config, command, &log);
     let caps = backend.initialize()?;
     let session = backend.open_session(&SessionOpenRequest {
         task_id: worktree.id.clone(),
@@ -342,6 +359,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         permission_timeout: Duration::from_secs(config.permission_timeout_secs),
         turn_mode: Arc::clone(&input.turn_mode),
         verifier: input.verifier.clone(),
+        stats: Arc::clone(&input.stats),
         turns: AtomicU64::new(0),
         spend: Mutex::new(spend),
         resources: Mutex::new(Some(ZoneResources {
