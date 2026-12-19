@@ -194,6 +194,19 @@ explanation of section 5. `edit` runs a Build-mode turn in the author's
 worktree; its checkpoint goes through section 2 again as a follow-up review
 linked into the same flow.
 
+**As built** (the daemon's `walkthrough` module, not yet called):
+
+- `walkthrough::build_flow` returns `ui/flow/open` parameters from the base
+  and head symbol graphs, the changed files and the files left for
+  `git merge`. Review targets carry `file` only; the plugin writes the
+  review id into them before opening the flow.
+- Nodes for symbols outside the change ("Blast radius" filter) are not
+  drawn: Ruvi shows every node when no filter is active, so they would
+  crowd the change. The summary gives their count instead.
+- Actions (`reply`, `edit`, `explain`) come with section 5.
+- A file the review left out keeps its node, with no target and the reason
+  in its body.
+
 ## 4. Pointing at a hunk
 
 | Option | Cost | Risk |

@@ -55,4 +55,5 @@ mod supervisor_capsule;
 mod supervisor_review;
 mod supervisor_worktree;
 pub mod trusted_config;
+pub mod walkthrough;
 pub mod worktrees;

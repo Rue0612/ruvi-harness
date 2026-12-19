@@ -1,0 +1,283 @@
+//! Walkthroughs built from small base and head graphs.
+
+use collective::cartography::ast1::Ast1Hasher;
+use collective::cartography::graph::{FileInput, SymbolGraph};
+use collective::cartography::refs::{FileRefs, RefKind, SymbolRef};
+use collective::cartography::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolRecord};
+use serde_json::{Value, json};
+
+use super::*;
+
+const LIB: &str = "src/lib.rs";
+const STORE: &str = "src/store.rs";
+const NOTES: &str = "src/notes.rs";
+
+/// A symbol: qualname, kind, body (its hash), first line, and the names it
+/// calls.
+type Sym<'a> = (&'a str, SymbolKind, &'a str, u32, &'a [&'a str]);
+
+fn file(path: &str, list: &[Sym<'_>]) -> (FileSymbols, FileRefs) {
+    let records = list
+        .iter()
+        .map(|(qualname, kind, body, line, _)| {
+            let mut hasher = Ast1Hasher::new();
+            hasher.ident(body).unwrap();
+            SymbolRecord {
+                qualname: (*qualname).to_owned(),
+                kind: *kind,
+                hash: hasher.finish().unwrap(),
+                lines: LineSpan {
+                    start: *line,
+                    end: *line + 2,
+                },
+            }
+        })
+        .collect();
+    let mut refs: Vec<SymbolRef> = list
+        .iter()
+        .enumerate()
+        .flat_map(|(from, (.., calls))| {
+            calls.iter().map(move |name| SymbolRef {
+                from: u32::try_from(from).unwrap(),
+                kind: RefKind::Calls,
+                path: vec![(*name).to_owned()],
+            })
+        })
+        .collect();
+    refs.sort();
+    (
+        FileSymbols::new(path.to_owned(), records).unwrap(),
+        FileRefs {
+            refs,
+            imports: Vec::new(),
+        },
+    )
+}
+
+fn graph(files: &[(FileSymbols, FileRefs)]) -> SymbolGraph {
+    let inputs: Vec<FileInput<'_>> = files.iter().map(|(s, r)| (s, r)).collect();
+    SymbolGraph::build(&inputs)
+}
+
+fn changed(path: &str, status: Status) -> ChangedFile {
+    ChangedFile {
+        path: path.to_owned(),
+        status,
+    }
+}
+
+fn node<'a>(flow: &'a Value, id: &str) -> &'a Value {
+    flow["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == id)
+        .unwrap_or_else(|| panic!("no node {id} in {flow}"))
+}
+
+fn ids(flow: &Value) -> Vec<String> {
+    flow["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Base: `run` calls `save` and `old`; `save` uses nothing. Head: `save`
+/// changed, `Disk` added and used by `save`, `old` removed while `run`
+/// still calls it, `notes.rs` reformatted, `Cargo.toml` and `logo.png`
+/// changed.
+fn turn() -> (SymbolGraph, SymbolGraph, Vec<ChangedFile>) {
+    let base = graph(&[
+        file(LIB, &[("run", SymbolKind::Fn, "run", 1, &["save", "old"])]),
+        file(
+            STORE,
+            &[
+                ("save", SymbolKind::Fn, "save-1", 3, &[]),
+                ("old", SymbolKind::Fn, "old", 9, &[]),
+            ],
+        ),
+        file(NOTES, &[("note", SymbolKind::Fn, "note", 1, &[])]),
+    ]);
+    let head = graph(&[
+        file(LIB, &[("run", SymbolKind::Fn, "run", 1, &["save", "old"])]),
+        file(
+            STORE,
+            &[
+                ("Disk", SymbolKind::Struct, "disk", 1, &[]),
+                ("save", SymbolKind::Fn, "save-2", 5, &["Disk"]),
+            ],
+        ),
+        file(NOTES, &[("note", SymbolKind::Fn, "note", 2, &[])]),
+    ]);
+    let files = vec![
+        changed(STORE, Status::Changed),
+        changed(NOTES, Status::Changed),
+        changed("Cargo.toml", Status::Changed),
+        changed("logo.png", Status::Changed),
+    ];
+    (base, head, files)
+}
+
+#[test]
+fn a_turn_becomes_cohorts_risks_and_links() {
+    let (base, head, files) = turn();
+    let left_for_merge = vec![("logo.png".to_owned(), "binary".to_owned())];
+    let flow = build_flow(&WalkthroughInput {
+        base: &base,
+        head: &head,
+        files: &files,
+        held: &left_for_merge,
+    });
+    assert_eq!(flow["active"], SUMMARY_NODE_ID);
+    assert_eq!(
+        ids(&flow),
+        [
+            "summary",
+            "sym:src/store.rs:Disk:struct",
+            "file:logo.png",
+            "file:src/notes.rs",
+            "sym:src/store.rs:save:fn",
+            "sym:src/store.rs:old:fn",
+            "file:Cargo.toml",
+        ]
+    );
+    let disk = node(&flow, "sym:src/store.rs:Disk:struct");
+    assert_eq!(disk["group"], "Data / Types");
+    assert_eq!(disk["title"], "Disk · L1–3");
+    assert_eq!(disk["body"], "Added. Used by 1 symbols.");
+    assert_eq!(disk["target"], json!({ "kind": "review", "file": STORE }));
+    let old = node(&flow, "sym:src/store.rs:old:fn");
+    assert_eq!(old["kind"], "risk");
+    assert_eq!(old["tags"], json!(["removed", "risk"]));
+    assert_eq!(
+        old["body"],
+        "Removed. 1 callers outside this change still name it."
+    );
+    let save = node(&flow, "sym:src/store.rs:save:fn");
+    assert_eq!(
+        save["body"],
+        "Changed. 1 callers, 0 of them in this change. 1 symbols depend on it (0 uncertain)."
+    );
+    assert_eq!(node(&flow, "file:src/notes.rs")["kind"], "tip");
+    assert_eq!(node(&flow, "file:Cargo.toml")["kind"], "risk");
+    assert_eq!(node(&flow, "file:Cargo.toml")["group"], "API / Contracts");
+    let logo = node(&flow, "file:logo.png");
+    assert_eq!(logo["target"], json!({ "kind": "none" }));
+    assert_eq!(logo["body"], "Changed file. Not in the review: binary.");
+    assert_eq!(
+        flow["edges"],
+        json!([{
+            "from": "sym:src/store.rs:Disk:struct",
+            "to": "sym:src/store.rs:save:fn",
+            "label": "used by",
+            "style": "default",
+        }])
+    );
+    let summary = node(&flow, SUMMARY_NODE_ID)["body"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        summary.starts_with("6 changes: Data / Types 1, Core Logic 4, API / Contracts 1."),
+        "{summary}"
+    );
+    assert!(
+        summary.ends_with("Left for git merge: logo.png (binary)."),
+        "{summary}"
+    );
+}
+
+#[test]
+fn small_flows_open_as_steps_and_large_ones_as_maps() {
+    let (base, head, files) = turn();
+    let input = |files: &[ChangedFile]| {
+        build_flow(&WalkthroughInput {
+            base: &base,
+            head: &head,
+            files,
+            held: &[],
+        })
+    };
+    assert_eq!(input(&files)["mode"], "step");
+    let many: Vec<ChangedFile> = (0..STEP_MODE_MAX_NODES)
+        .map(|i| changed(&format!("docs/{i}.md"), Status::Added))
+        .collect();
+    assert_eq!(input(&many)["mode"], "map");
+}
+
+#[test]
+fn too_many_nodes_collapse_to_files_then_directories() {
+    let empty = graph(&[]);
+    let input = |files: &[ChangedFile]| {
+        build_flow(&WalkthroughInput {
+            base: &empty,
+            head: &empty,
+            files,
+            held: &[],
+        })
+    };
+    let names: Vec<String> = (0..MAX_FLOW_NODES).map(|i| format!("f{i}")).collect();
+    let symbols: Vec<Sym<'_>> = names
+        .iter()
+        .map(|n| (n.as_str(), SymbolKind::Fn, n.as_str(), 1, &[][..]))
+        .collect();
+    let head = graph(&[file(LIB, &symbols)]);
+    let flow = build_flow(&WalkthroughInput {
+        base: &empty,
+        head: &head,
+        files: &[changed(LIB, Status::Added)],
+        held: &[],
+    });
+    assert_eq!(ids(&flow), ["summary", "file:src/lib.rs"]);
+    assert_eq!(
+        node(&flow, "file:src/lib.rs")["body"],
+        format!("{MAX_FLOW_NODES} added, 0 changed, 0 removed symbols.")
+    );
+    let files: Vec<ChangedFile> = (0..MAX_FLOW_NODES)
+        .map(|i| changed(&format!("d{}/f{i}.txt", i % 2), Status::Changed))
+        .collect();
+    let flow = input(&files);
+    assert_eq!(ids(&flow), ["summary", "dir:d0", "dir:d1"]);
+    let summary = node(&flow, SUMMARY_NODE_ID)["body"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        summary.contains("Shown as one node per directory."),
+        "{summary}"
+    );
+}
+
+#[test]
+fn cohorts_follow_the_rules_in_order() {
+    use SymbolKind::{Fn, Impl, Struct, Trait};
+    assert_eq!(
+        symbol_cohort("src/a.rs", "tests::x", Struct),
+        Cohort::TestsDocs
+    );
+    assert_eq!(
+        symbol_cohort("src/a_tests.rs", "x", Trait),
+        Cohort::TestsDocs
+    );
+    assert_eq!(symbol_cohort("src/ui/a.rs", "T", Trait), Cohort::Api);
+    assert_eq!(
+        symbol_cohort("src/a.rs", "<Disk as Store>", Impl),
+        Cohort::Api
+    );
+    assert_eq!(symbol_cohort("src/ui/a.rs", "S", Struct), Cohort::Ui);
+    assert_eq!(symbol_cohort("src/a.rs", "S", Struct), Cohort::Data);
+    assert_eq!(symbol_cohort("src/a.rs", "f", Fn), Cohort::Core);
+    assert_eq!(file_cohort("README.md"), Cohort::TestsDocs);
+    assert_eq!(file_cohort(".github/workflows/ci.yml"), Cohort::Api);
+    assert!(is_risk_path(".github/workflows/ci.yml"));
+    assert!(is_risk_path("crates/x/build.rs"));
+    assert!(!is_risk_path("src/lib.rs"));
+}
+
+#[test]
+fn long_titles_and_bodies_are_clipped() {
+    assert_eq!(clip("abc", 3), "abc");
+    assert_eq!(clip("abcd", 3), "ab…");
+}
