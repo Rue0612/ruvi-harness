@@ -139,7 +139,8 @@ fn observations(mcp_server: &Value) -> String {
 
 /// Runs `git` as an agent would: the first line of its output and its
 /// status for a read and for a refused push, and whether git's helper copy
-/// still runs.
+/// still runs; then the status of a `cargo install` and of `rustc`, which
+/// only the shim refuses with the denied status.
 fn git_probe() -> String {
     let ran = |args: &[&str]| {
         Command::new("git").args(args).output().map_or_else(
@@ -159,8 +160,16 @@ fn git_probe() -> String {
             "hidden"
         }
     });
+    let cargo_install = Command::new("cargo")
+        .args(["install", "ripgrep"])
+        .output()
+        .map_or(-1, |out| out.status.code().unwrap_or(-1));
+    let rustc = Command::new("rustc")
+        .arg("--version")
+        .output()
+        .map_or(-1, |out| out.status.code().unwrap_or(-1));
     format!(
-        "git={} git_push={} git_helper={helper_runs}",
+        "git={} git_push={} git_helper={helper_runs} cargo_install={cargo_install} rustc={rustc}",
         ran(&["rev-parse", "--is-inside-work-tree"]),
         ran(&["push"]),
     )

@@ -256,6 +256,11 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     let denied = ruvi_harnessd::shim::EXIT_DENIED;
     assert!(text.contains(&format!("git_push=:{denied}")), "{text}");
     assert!(text.contains("git_helper=hidden"), "{text}");
+    // `cargo` and `rustc` on CI are rustup's copies in ~/.cargo/bin, which
+    // the shim covers: the refused install never reaches the network, and
+    // no real toolchain binary runs in Zone A.
+    assert!(text.contains(&format!("cargo_install={denied}")), "{text}");
+    assert!(text.contains(&format!("rustc={denied}")), "{text}");
     let mcp_socket = log.with_file_name("mcp").join(MCP_SOCKET_NAME);
     assert!(mcp_socket.exists(), "MCP socket on the host while running");
     assert_eq!(turn["proxyKilled"], false);

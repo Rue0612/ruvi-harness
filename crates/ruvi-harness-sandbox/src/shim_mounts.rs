@@ -4,6 +4,12 @@
 //! read-only mount of the trampoline, which answers as the shim when started
 //! under that name. A copy the agent could write to cannot be covered that
 //! way, so the agent does not start (fail closed, like the worktree guards).
+//!
+//! A copy can be a link to a multi-call proxy (rustup links `cargo`, `rustc`
+//! and the rest to itself): the mount then lands on the proxy and covers
+//! every name it serves, which is why the shim answers for all of them.
+//! Shims never run with the toolchain home mounted, because the real
+//! toolchains there could be named by their full path.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -16,7 +22,8 @@ use crate::bwrap::{SandboxError, ZoneASpec, is_executable_file};
 ///
 /// # Errors
 /// [`SandboxError::ShimWithoutMcp`] when shims are asked for without the MCP
-/// socket, [`SandboxError::ShimUncoverable`] when a copy sits under one of
+/// socket, [`SandboxError::ShimWithToolchainHome`] when the toolchain home is
+/// mounted, [`SandboxError::ShimUncoverable`] when a copy sits under one of
 /// `writable`, or an I/O error resolving a copy.
 pub(crate) fn shim_mounts(
     spec: &ZoneASpec<'_>,
@@ -27,6 +34,9 @@ pub(crate) fn shim_mounts(
     }
     if spec.mcp_socket_dir.is_none() {
         return Err(SandboxError::ShimWithoutMcp);
+    }
+    if spec.home.is_some() {
+        return Err(SandboxError::ShimWithToolchainHome);
     }
     let writable: Vec<PathBuf> = writable
         .iter()
