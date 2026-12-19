@@ -1,12 +1,17 @@
 //! Anchored surgical edits (`docs/surgical-tools-design.md` §5).
 //!
-//! One edit replaces one region of a file's current text. Every region is
-//! anchored on something the agent saw: the `sha256:` hash of a symbol's or
-//! a line range's text as last read, or an exact string that occurs exactly
-//! once. When the anchor no longer matches, the edit is refused
-//! ([`EditError::Stale`], [`EditError::NotUnique`]) and the file is left as
-//! it was, so an agent working from an old view re-reads instead of
-//! overwriting someone else's change.
+//! One edit replaces whole lines of a file's current text: one symbol or one
+//! line range, anchored on the `sha256:` hash of exactly those bytes as the
+//! agent last read them. When the hash no longer matches, the edit is
+//! refused ([`EditError::Stale`]) and the file is left as it was, so an agent
+//! working from an old view re-reads instead of overwriting someone else's
+//! change. The replacement is written exactly as given or not at all: nothing
+//! is added or adjusted on the agent's behalf.
+//!
+//! An exact-string anchor (`str_replace` style) is deliberately absent: a
+//! short unique string proves nothing about the lines around it, while a
+//! region hash proves the agent saw every byte it replaces (Rue, 2026-12-19:
+//! always the safest option).
 //!
 //! The result carries the new text and an [`Excerpt`] of the lines the
 //! replacement now occupies, whose hash anchors the next edit without a
@@ -45,11 +50,6 @@ pub enum EditTarget<'a> {
         /// Hash of those lines as the agent last read them.
         expected: &'a TaggedHash,
     },
-    /// An exact string that must occur exactly once in the file.
-    Text {
-        /// The string to replace; not empty.
-        old: &'a str,
-    },
 }
 
 /// Why an edit was refused. The file is unchanged in every case.
@@ -64,12 +64,10 @@ pub enum EditError {
         /// The region's current hash.
         current: String,
     },
-    /// The `old` string is empty.
-    #[error("the text to replace must not be empty")]
-    EmptyAnchor,
-    /// The `old` string occurs this many times (0, or at least 2).
-    #[error("the text to replace occurs {0} times; it must occur exactly once")]
-    NotUnique(usize),
+    /// The replaced lines end with a line break and the non-empty
+    /// replacement does not, so the next line would be joined to it.
+    #[error("the replacement must end with a line break, like the lines it replaces")]
+    MissingLineBreak,
     /// The edited file would exceed [`MAX_EDITED_BYTES`].
     #[error("the edited file would exceed {MAX_EDITED_BYTES} bytes")]
     TooLarge,
@@ -87,10 +85,10 @@ pub struct Edited {
 
 /// Applies one anchored edit to `text`, the current content of `path`.
 ///
-/// For a symbol or a line range, the replacement takes the place of whole
-/// lines; if those ended with a line break and a non-empty replacement does
-/// not, one is added, so the next line is never joined to it. An empty
-/// replacement deletes the lines.
+/// The replacement takes the place of whole lines. If those end with a line
+/// break, a non-empty replacement must too ([`EditError::MissingLineBreak`]),
+/// so the next line is never joined to it. An empty replacement deletes the
+/// lines.
 ///
 /// # Errors
 ///
@@ -119,7 +117,6 @@ pub fn apply_edit(
             let current = read_slice(path, text, start, end)?;
             replace_lines(path, text, &current, expected, replacement)
         }
-        EditTarget::Text { old } => replace_unique(path, text, old, replacement),
     }
 }
 
@@ -141,70 +138,21 @@ fn replace_lines(
         .map(|line| line.len())
         .sum();
     let after = before + current.text.len();
-    let needs_break =
-        !replacement.is_empty() && current.text.ends_with('\n') && !replacement.ends_with('\n');
-    let mut new_text =
-        String::with_capacity(text.len() - current.text.len() + replacement.len() + 1);
+    if !replacement.is_empty() && current.text.ends_with('\n') && !replacement.ends_with('\n') {
+        return Err(EditError::MissingLineBreak);
+    }
+    let mut new_text = String::with_capacity(text.len() - current.text.len() + replacement.len());
     new_text.push_str(&text[..before]);
     new_text.push_str(replacement);
-    if needs_break {
-        new_text.push('\n');
-    }
     new_text.push_str(&text[after..]);
     if new_text.len() > MAX_EDITED_BYTES {
         return Err(EditError::TooLarge);
     }
-    let inserted = replacement.len() + usize::from(needs_break);
-    let region = region_of(path, &new_text, before, inserted);
+    let region = region_of(path, &new_text, before, replacement.len());
     Ok(Edited {
         text: new_text,
         region,
     })
-}
-
-fn replace_unique(
-    path: &str,
-    text: &str,
-    old: &str,
-    replacement: &str,
-) -> Result<Edited, EditError> {
-    if old.is_empty() {
-        return Err(EditError::EmptyAnchor);
-    }
-    let found = occurrences(text, old);
-    let [at] = found[..] else {
-        return Err(EditError::NotUnique(found.len()));
-    };
-    let mut new_text = String::with_capacity(text.len() - old.len() + replacement.len());
-    new_text.push_str(&text[..at]);
-    new_text.push_str(replacement);
-    new_text.push_str(&text[at + old.len()..]);
-    if new_text.len() > MAX_EDITED_BYTES {
-        return Err(EditError::TooLarge);
-    }
-    // Report at least the line the edit happened on, even for a deletion.
-    let region = region_of(path, &new_text, at, replacement.len().max(1));
-    Ok(Edited {
-        text: new_text,
-        region,
-    })
-}
-
-/// Start offsets of `needle` in `haystack`, overlapping ones included, up to
-/// two: the caller only needs to know whether there is exactly one.
-fn occurrences(haystack: &str, needle: &str) -> Vec<usize> {
-    const ENOUGH_TO_REFUSE: usize = 2;
-    let mut found = Vec::with_capacity(ENOUGH_TO_REFUSE);
-    let mut from = 0;
-    while found.len() < ENOUGH_TO_REFUSE {
-        let Some(offset) = haystack[from..].find(needle) else {
-            break;
-        };
-        let at = from + offset;
-        found.push(at);
-        from = at + haystack[at..].chars().next().map_or(1, char::len_utf8);
-    }
-    found
 }
 
 /// The whole lines of `text` that hold bytes `at..at + len`, or `None` when

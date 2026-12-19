@@ -87,16 +87,18 @@ fn symbol_lookup_failures_pass_through() {
 }
 
 #[test]
-fn missing_final_line_break_is_added_back() {
-    // Verifies a replacement without a trailing newline cannot join the
-    // next line onto it.
+fn replacement_without_its_line_break_is_refused() {
+    // Verifies nothing is added on the agent's behalf: a replacement that
+    // would join the next line is refused, never silently fixed.
     let seen = read_slice(PATH, TEXT, 1, 1).unwrap();
     let target = EditTarget::Slice {
         start: 1,
         end: 1,
         expected: &seen.hash,
     };
-    let edited = apply_edit(PATH, TEXT, target, "fn a2() {}").unwrap();
+    let err = apply_edit(PATH, TEXT, target, "fn a2() {}").unwrap_err();
+    assert_eq!(err, EditError::MissingLineBreak);
+    let edited = apply_edit(PATH, TEXT, target, "fn a2() {}\n").unwrap();
     assert!(edited.text.starts_with("fn a2() {}\n\nfn b() {"));
     assert_eq!(edited.region.unwrap().text, "fn a2() {}\n");
 }
@@ -129,42 +131,16 @@ fn last_line_without_break_stays_without_one() {
 }
 
 #[test]
-fn text_edit_needs_exactly_one_occurrence() {
-    // Verifies the string anchor: unique replaces, missing or repeated
-    // (overlapping included) is refused, empty is refused.
-    let edited = apply_edit(PATH, TEXT, EditTarget::Text { old: "    1" }, "    9").unwrap();
-    assert!(edited.text.contains("    9\n"));
-    let region = edited.region.unwrap();
-    assert_eq!(region.lines, LineSpan { start: 4, end: 4 });
-    assert_eq!(
-        apply_edit(PATH, TEXT, EditTarget::Text { old: "fn " }, "x").unwrap_err(),
-        EditError::NotUnique(2)
-    );
-    assert_eq!(
-        apply_edit(PATH, TEXT, EditTarget::Text { old: "nope" }, "x").unwrap_err(),
-        EditError::NotUnique(0)
-    );
-    assert_eq!(
-        apply_edit(PATH, "aaa", EditTarget::Text { old: "aa" }, "b").unwrap_err(),
-        EditError::NotUnique(2)
-    );
-    assert_eq!(
-        apply_edit(PATH, TEXT, EditTarget::Text { old: "" }, "x").unwrap_err(),
-        EditError::EmptyAnchor
-    );
-}
-
-#[test]
-fn multi_line_text_edit_reports_every_line_it_touches() {
+fn multi_line_replacement_reports_every_line_it_now_occupies() {
     // Verifies the reported region covers the whole replacement, so its hash
-    // can anchor a following line-range edit.
-    let edited = apply_edit(
-        PATH,
-        TEXT,
-        EditTarget::Text { old: "fn c() {}" },
-        "fn c() {\n}",
-    )
-    .unwrap();
+    // anchors the next edit without a re-read.
+    let seen = read_slice(PATH, TEXT, 7, 7).unwrap();
+    let target = EditTarget::Slice {
+        start: 7,
+        end: 7,
+        expected: &seen.hash,
+    };
+    let edited = apply_edit(PATH, TEXT, target, "fn c() {\n}\n").unwrap();
     let region = edited.region.unwrap();
     assert_eq!(region.lines, LineSpan { start: 7, end: 8 });
     let follow = EditTarget::Slice {
@@ -178,20 +154,13 @@ fn multi_line_text_edit_reports_every_line_it_touches() {
 #[test]
 fn edit_cannot_grow_a_file_past_the_index_cap() {
     // Verifies an edited file stays parseable by the indexer.
-    let big = "x".repeat(MAX_EDITED_BYTES);
-    let err = apply_edit(PATH, TEXT, EditTarget::Text { old: "    1" }, &big).unwrap_err();
+    let seen = read_slice(PATH, TEXT, 4, 4).unwrap();
+    let target = EditTarget::Slice {
+        start: 4,
+        end: 4,
+        expected: &seen.hash,
+    };
+    let big = format!("{}\n", "x".repeat(MAX_EDITED_BYTES));
+    let err = apply_edit(PATH, TEXT, target, &big).unwrap_err();
     assert_eq!(err, EditError::TooLarge);
-}
-
-#[test]
-fn utf8_text_edits_stay_on_char_boundaries() {
-    // Verifies overlapping search steps by whole characters, so multibyte
-    // text never panics on a split code point.
-    let text = "ééé\n";
-    assert_eq!(
-        apply_edit(PATH, text, EditTarget::Text { old: "éé" }, "e").unwrap_err(),
-        EditError::NotUnique(2)
-    );
-    let edited = apply_edit(PATH, text, EditTarget::Text { old: "ééé" }, "è").unwrap();
-    assert_eq!(edited.text, "è\n");
 }

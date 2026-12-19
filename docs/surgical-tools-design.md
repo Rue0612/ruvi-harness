@@ -75,26 +75,38 @@ bookkeeping for little gain.
 
 ## 5. Anchored surgical edits
 
-One edit per call, on the file's current text, each anchored so a stale view
-fails instead of overwriting:
+Rule (Rue, 2026-12-19): always the safest option.
 
-- replace a symbol: `qualname`, optional kind, and the `sha256:` hash of the
-  symbol's text as last read;
-- replace a line range: `start`, `end` and the hash of those lines;
-- replace text: an exact `old` string that must occur exactly once.
+One edit per call replaces whole lines of the file's current text, anchored
+on the `sha256:` hash of exactly those bytes as last read:
+
+- replace a symbol: `qualname`, optional kind, and the hash of the symbol's
+  text;
+- replace a line range: `start`, `end` and the hash of those lines.
 
 A hash mismatch answers `Stale` with the current hash (no text), so the agent
-re-reads. A repeated `old` string answers `NotUnique` with the count (two
-means "at least two"; overlapping matches count). The result is the new
-file text plus the span and hash of the whole lines the replacement now
-occupies, so the next edit can chain without a re-read.
+re-reads through `read_symbol`/`read_slice`, the one path that applies the
+read limits. The result is the new file text plus the span and hash of the
+lines the replacement now occupies, so the next edit can chain without a
+re-read.
 
-A line-range or symbol replacement takes the place of whole lines: when
-those ended with a line break and a non-empty replacement does not, one is
-added, so the next line is never joined to it; an empty replacement deletes
-the lines. An edit may not grow the file past the indexer's blob cap
-(`MAX_EDITED_BYTES` = `MAX_BLOB_BYTES`), so the file keeps its symbols. Plan mode
-never offers the edit tool (`ToolAccess::Write`, ADR 0015).
+The replacement is written exactly as given or not at all. When the replaced
+lines end with a line break, a non-empty replacement must too
+(`MissingLineBreak`); an empty replacement deletes the lines. An edit may not
+grow the file past the indexer's blob cap (`MAX_EDITED_BYTES` =
+`MAX_BLOB_BYTES`), so the file keeps its symbols. Plan mode never offers the
+edit tool (`ToolAccess::Write`, ADR 0015).
+
+Rejected, as less safe:
+
+- an exact-string anchor (`str_replace` style): a short unique string proves
+  nothing about the lines around it, while a region hash proves the agent
+  saw every byte it replaces;
+- adding a missing final line break, or inserting the replacement as given:
+  the first silently changes agent output, the second joins two lines.
+
+Kept, same safety either way (listed for Rue): `Stale` returns the hash
+only, not the current text; one edit per call, not an all-or-nothing batch.
 
 ## 6. Left for the wiring PR
 
