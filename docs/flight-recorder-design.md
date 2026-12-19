@@ -63,7 +63,11 @@ benchmark and `:HarnessStats`.
 1. `collective::stats::log`: the record types above, append and replay into
    `TaskStats`, with the cap and version checks (pure + temp-dir tests).
 2. Daemon wiring for `turn` (driver `Usage`) and `wasted` with reason
-   `denied` (permission asks), which are exact today.
+   `denied` (permission asks), which are exact today. A turn is `driver`
+   only when every `usage` event in it gave both token figures, else
+   `unknown` with no counts; a denied call's bytes are the tool input the
+   model wrote. A log that cannot be opened or written never stops the
+   agent: the daemon says so once on stderr and stops recording.
 3. `failed` and `repeated` arrive with the command shims
    (`docs/command-shims-design.md`), where the daemon sees exit status,
    arguments and results.
