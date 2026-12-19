@@ -5,14 +5,15 @@
 //! `shell_git` policy, the confined parser helper of the cartography, and
 //! `cargo fmt --check` / `cargo check` through the `shell_cargo` policy, all
 //! in the agent's own Zone C. The loop itself (order, stop rules, report) is
-//! [`collective::verify`]. A report is cached per agent, keyed by the
-//! worktree's fingerprint and the turn's mode, and a run starts in the
-//! background after each Build turn.
+//! [`collective::verify`]. Changed files are hashed and read by small
+//! read-only programs in the same Zone C, never by the daemon itself. A
+//! report is cached per agent, keyed by the worktree's fingerprint and the
+//! turn's mode. The loop runs only when the agent calls the tool, under the
+//! same console rules as `shell_cargo`: `cargo check` runs build scripts and
+//! proc macros, so nothing starts it on the agent's behalf.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
 
 use collective::verify::fingerprint::Fingerprint;
 use collective::verify::run_loop;
@@ -22,7 +23,7 @@ use serde_json::{Value, json};
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_git::ShellGit;
 use crate::agent_verify_steps::{LoopRunner, Snapshot};
-use crate::agent_zone_c::ShellAnswer;
+use crate::agent_zone_c::{CommandConsole, CommandSetup, ConsoleRun, ShellAnswer, ZoneCCommand};
 use crate::cartography::IndexerSandbox;
 
 /// Tool name: run the verification loop.
@@ -31,8 +32,11 @@ pub const TOOL_VERIFY: &str = "verify";
 const EXIT_PASSED: i32 = 0;
 /// Exit status reported when a step failed or could not run.
 const EXIT_NOT_PASSED: i32 = 1;
-/// Name of the background thread.
-const BACKGROUND_THREAD_NAME: &str = "verify";
+/// Program that hashes changed files in Zone C (`sha256sum -z -- <paths>`).
+pub const HASH_PROGRAM: &str = "sha256sum";
+/// Program that reads one changed Rust file in Zone C
+/// (`head -c <limit> -- <path>`), so an oversized file is never read whole.
+pub const READ_PROGRAM: &str = "head";
 
 /// What a cached report is valid for.
 type CacheKey = (Fingerprint, ExecutionMode);
@@ -44,39 +48,64 @@ struct Cached {
     answer: ShellAnswer,
 }
 
+/// Runs one fixed read-only program in the agent's Zone C, with a cleared
+/// environment: confined to the worktree, offline, under a console lease.
+#[derive(Debug)]
+pub struct ZoneCProgram {
+    /// The agent's Zone C.
+    pub zone: Arc<ZoneCCommand>,
+    /// Program name, resolved from the daemon's `PATH`.
+    pub program: &'static str,
+}
+
+impl CommandConsole for ZoneCProgram {
+    fn run(&self, args: &[String]) -> Result<ConsoleRun, String> {
+        let setup = CommandSetup {
+            program: self.program,
+            target_dir: None,
+            home: None,
+            env: &[],
+        };
+        self.zone.run(&setup, args)
+    }
+}
+
+/// The consoles a [`Verifier`] runs through.
+#[derive(Debug)]
+pub struct VerifyTools {
+    /// `git`, under the `shell_git` policy.
+    pub git: Arc<ShellGit>,
+    /// `cargo`, under the `shell_cargo` policy.
+    pub cargo: Arc<ShellCargo>,
+    /// [`HASH_PROGRAM`] in Zone C.
+    pub hasher: Box<dyn CommandConsole>,
+    /// [`READ_PROGRAM`] in Zone C.
+    pub reader: Box<dyn CommandConsole>,
+    /// The confined parser helper; without it the syntax step reports itself
+    /// unavailable and the rest still runs.
+    pub indexer: Option<IndexerSandbox>,
+}
+
 /// One agent's verification loop.
 #[derive(Debug)]
 pub struct Verifier {
-    pub(crate) git: Arc<ShellGit>,
-    pub(crate) cargo: Arc<ShellCargo>,
-    pub(crate) indexer: Option<IndexerSandbox>,
+    pub(crate) tools: VerifyTools,
     pub(crate) worktree: PathBuf,
     mode: Arc<TurnMode>,
     /// Held for a whole run, so runs never overlap.
     cache: Mutex<Option<Cached>>,
-    /// A background run is queued or running.
-    background: AtomicBool,
 }
 
 impl Verifier {
-    /// The loop of the agent in `worktree`. Without `indexer` the syntax
-    /// step reports itself unavailable and the rest still runs.
+    /// The loop of the agent in `worktree`, reading the turn's mode from
+    /// `mode`.
     #[must_use]
-    pub fn new(
-        git: Arc<ShellGit>,
-        cargo: Arc<ShellCargo>,
-        indexer: Option<IndexerSandbox>,
-        worktree: PathBuf,
-        mode: Arc<TurnMode>,
-    ) -> Self {
+    pub fn new(tools: VerifyTools, worktree: PathBuf, mode: Arc<TurnMode>) -> Self {
         Self {
-            git,
-            cargo,
-            indexer,
+            tools,
             worktree,
             mode,
             cache: Mutex::new(None),
-            background: AtomicBool::new(false),
         }
     }
 
@@ -118,24 +147,6 @@ impl Verifier {
             });
         }
         answer
-    }
-
-    /// Starts a run on a background thread, unless one is already queued
-    /// or running; its report lands in the cache.
-    pub fn spawn_background(self: &Arc<Self>) {
-        if self.background.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let verifier = Arc::clone(self);
-        let spawned = thread::Builder::new()
-            .name(BACKGROUND_THREAD_NAME.to_owned())
-            .spawn(move || {
-                let _ = verifier.run();
-                verifier.background.store(false, Ordering::Release);
-            });
-        if spawned.is_err() {
-            self.background.store(false, Ordering::Release);
-        }
     }
 }
 

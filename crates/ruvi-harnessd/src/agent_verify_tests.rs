@@ -1,9 +1,14 @@
 //! Tests for `verify`: the loop runs through the agent's own git and cargo
-//! policies, reports one line per step, and reuses a report only while the
-//! worktree's fingerprint and the turn's mode stay the same.
+//! policies, hashes and reads files only through its Zone C programs,
+//! reports one line per step, and reuses a report only while the worktree's
+//! fingerprint and the turn's mode stay the same.
 
+use std::fmt::Write as _;
 use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+use sha2::{Digest, Sha256};
 
 use ruvi_harness_sandbox::ExecutionMode;
 
@@ -35,6 +40,38 @@ impl CommandConsole for Scripted {
     }
 }
 
+/// Stands in for the Zone C hash and read programs: answers from the
+/// worktree on disk, as `sha256sum -z -- <paths>` and
+/// `head -c <limit> -- <path>` would, and records every call.
+#[derive(Debug)]
+struct FilePrograms {
+    root: PathBuf,
+    hashes: bool,
+    calls: Arc<Mutex<Vec<Vec<String>>>>,
+}
+
+impl CommandConsole for FilePrograms {
+    fn run(&self, args: &[String]) -> Result<ConsoleRun, String> {
+        self.calls.lock().unwrap().push(args.to_vec());
+        let paths = &args[args.iter().position(|arg| arg == "--").unwrap() + 1..];
+        let mut stdout = String::new();
+        for path in paths {
+            let Ok(bytes) = fs::read(self.root.join(path)) else {
+                return Ok(run(1, &stdout));
+            };
+            if self.hashes {
+                for byte in Sha256::digest(&bytes) {
+                    let _ = write!(stdout, "{byte:02x}");
+                }
+                let _ = write!(stdout, "  {path}\0");
+            } else {
+                stdout.push_str(&String::from_utf8_lossy(&bytes));
+            }
+        }
+        Ok(run(0, &stdout))
+    }
+}
+
 fn run(code: i32, stdout: &str) -> ConsoleRun {
     ConsoleRun {
         exit_code: Some(code),
@@ -49,6 +86,7 @@ struct Fixture {
     mode: Arc<TurnMode>,
     runs: Arc<Mutex<Vec<Vec<String>>>>,
     answers: Arc<Mutex<Vec<(&'static str, ConsoleRun)>>>,
+    file_calls: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 impl Fixture {
@@ -75,19 +113,27 @@ impl Fixture {
         let worktree = dir.path().to_path_buf();
         let git = ShellGit::new(Box::new(console()), worktree.clone(), Arc::clone(&mode));
         let cargo = ShellCargo::new(Box::new(console()), worktree.clone(), Arc::clone(&mode));
-        let verifier = Verifier::new(
-            Arc::new(git),
-            Arc::new(cargo),
-            None,
-            worktree,
-            Arc::clone(&mode),
-        );
+        let file_calls: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+        let programs = |hashes| FilePrograms {
+            root: worktree.clone(),
+            hashes,
+            calls: Arc::clone(&file_calls),
+        };
+        let tools = VerifyTools {
+            git: Arc::new(git),
+            cargo: Arc::new(cargo),
+            hasher: Box::new(programs(true)),
+            reader: Box::new(programs(false)),
+            indexer: None,
+        };
+        let verifier = Verifier::new(tools, worktree, Arc::clone(&mode));
         Self {
             dir,
             verifier,
             mode,
             runs,
             answers,
+            file_calls,
         }
     }
 
@@ -215,4 +261,19 @@ fn missing_parser_is_reported_and_not_cached() {
     );
     let second = fx.verifier.run();
     assert!(!second.compact.contains("(cached)"));
+}
+
+/// Changed files are hashed by the Zone C program, never opened by the
+/// daemon, and a path that looks like an option stays a path.
+#[test]
+fn files_are_hashed_in_zone_c_after_an_options_end() {
+    let fx = Fixture::new();
+    fs::write(fx.dir.path().join("-n"), "x").unwrap();
+    fx.answer(
+        "status",
+        run(0, &format!("# branch.oid {OID}\0? -n\0? Cargo.toml\0")),
+    );
+    let _ = fx.verifier.run();
+    let calls = fx.file_calls.lock().unwrap();
+    assert_eq!(calls[0], ["-z", "--", "-n", "Cargo.toml"]);
 }

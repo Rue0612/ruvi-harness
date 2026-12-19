@@ -1,17 +1,14 @@
 //! The steps of [`Verifier`]'s loop: what the worktree looks like now
 //! ([`Snapshot`]) and how each step runs ([`LoopRunner`]).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::fs::File;
-use std::io::Read as _;
-use std::path::Path;
 
-use collective::cartography::wire::SkipReason as HelperSkip;
+use collective::cartography::wire::{MAX_BLOB_BYTES, SkipReason as HelperSkip};
 use collective::compact::cargo::compact_cargo_json;
-use collective::verify::fingerprint::{Content, Fingerprint, MAX_FINGERPRINT_FILE_BYTES};
+use collective::verify::fingerprint::{Content, Fingerprint, parse_sha256sum};
 use collective::verify::status::{STATUS_ARGS, WorktreeStatus, parse_status};
 use collective::verify::{ChangesOutcome, Step, StepResult, StepRunner, StepStatus};
-use ruvi_harness_sandbox::confine_path;
 
 use crate::agent_verify::Verifier;
 use crate::agent_zone_c::{ConsoleRun, plain_lines, status_line};
@@ -29,57 +26,81 @@ const FMT_DIFF_PREFIX: &str = "Diff in ";
 const EXIT_OK: i32 = 0;
 /// Lines of a failed git run shown as details.
 const MAX_GIT_ERROR_LINES: usize = 5;
+/// Paths hashed by one [`crate::agent_verify::HASH_PROGRAM`] run, so a long
+/// change list never exceeds the system's argument size.
+pub const MAX_PATHS_PER_HASH_RUN: usize = 256;
+/// Changed Rust files the syntax step reads (one Zone C run each); the rest
+/// are listed as not checked.
+pub const MAX_SYNTAX_FILES: usize = 256;
+/// Option of the read program limiting how many bytes it prints.
+const READ_LIMIT_OPTION: &str = "-c";
+/// Ends the options of the hash and read programs, so a path starting with
+/// `-` stays a path.
+const OPTIONS_END: &str = "--";
+/// Option of the hash program ending each entry with NUL, so a path may
+/// hold any character.
+const HASH_NUL_OPTION: &str = "-z";
 
-/// The worktree as the loop sees it: its changes and their content.
+/// The worktree as the loop sees it: its changes and their fingerprint.
 #[derive(Debug)]
 pub struct Snapshot {
     /// The status, or the line saying why it could not be read.
     status: Result<WorktreeStatus, String>,
-    /// One entry per change: its bytes, or `None` when deleted or unread.
-    contents: Vec<Option<Vec<u8>>>,
     /// The worktree's fingerprint, when it can be fully described.
     pub fingerprint: Option<Fingerprint>,
 }
 
 impl Snapshot {
-    /// Lists the changes of `verifier`'s worktree and reads them.
+    /// Lists the changes of `verifier`'s worktree and hashes them, both in
+    /// its Zone C.
     pub fn take(verifier: &Verifier) -> Self {
         let args: Vec<String> = STATUS_ARGS.iter().map(|&arg| arg.to_owned()).collect();
-        let status = match verifier.git.run(&args) {
+        let status = match verifier.tools.git.run(&args) {
             Ok(run) if run.exit_code == Some(EXIT_OK) => Ok(parse_status(&run.stdout)),
             Ok(run) => Err(git_failure(&run)),
             Err(line) => Err(line),
         };
-        let Ok(listed) = &status else {
-            return Self {
-                status,
-                contents: Vec::new(),
-                fingerprint: None,
-            };
-        };
-        let contents: Vec<Option<Vec<u8>>> = listed
-            .changes
-            .iter()
-            .map(|change| (!change.deleted).then(|| read_capped(&verifier.worktree, &change.path)))
-            .map(Option::flatten)
-            .collect();
-        let described: Vec<Content<'_>> = listed
-            .changes
-            .iter()
-            .zip(&contents)
-            .map(|(change, bytes)| match (change.deleted, bytes) {
-                (true, _) => Content::Deleted,
-                (false, Some(bytes)) => Content::Bytes(bytes),
-                (false, None) => Content::Unknown,
-            })
-            .collect();
-        let fingerprint = Fingerprint::of(listed, &described);
+        let fingerprint = status
+            .as_ref()
+            .ok()
+            .and_then(|listed| fingerprint(verifier, listed));
         Self {
             status,
-            contents,
             fingerprint,
         }
     }
+}
+
+/// Hashes every present change in Zone C and combines the digests.
+fn fingerprint(verifier: &Verifier, status: &WorktreeStatus) -> Option<Fingerprint> {
+    let present: Vec<&str> = status
+        .changes
+        .iter()
+        .filter(|change| !change.deleted)
+        .map(|change| change.path.as_str())
+        .collect();
+    let mut outputs = Vec::new();
+    for paths in present.chunks(MAX_PATHS_PER_HASH_RUN) {
+        let mut args = vec![HASH_NUL_OPTION.to_owned(), OPTIONS_END.to_owned()];
+        args.extend(paths.iter().map(|&path| path.to_owned()));
+        // A path that cannot be hashed (a directory, an unreadable file)
+        // makes the run fail but still prints the others.
+        outputs.push(verifier.tools.hasher.run(&args).ok()?.stdout);
+    }
+    let digests: BTreeMap<&str, &str> = outputs
+        .iter()
+        .flat_map(|stdout| parse_sha256sum(stdout))
+        .collect();
+    let contents: Vec<Content<'_>> = status
+        .changes
+        .iter()
+        .map(|change| match digests.get(change.path.as_str()) {
+            _ if change.deleted => Content::Deleted,
+            Some(digest) => Content::Digest(digest),
+            None => Content::Unknown,
+        })
+        .collect();
+    Fingerprint::of(status, &contents)
 }
 
 /// Runs each step for one [`Verifier`] over one [`Snapshot`], collecting the
@@ -105,11 +126,28 @@ impl<'a> LoopRunner<'a> {
         self.full
     }
 
+    /// The text of `path`, read in Zone C, or `None` when it could not be
+    /// read or is larger than the parser helper takes. Invalid UTF-8 reads
+    /// lossily; `cargo check` reports it.
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        let limit = MAX_BLOB_BYTES.checked_add(1)?;
+        let args = [
+            READ_LIMIT_OPTION.to_owned(),
+            limit.to_string(),
+            OPTIONS_END.to_owned(),
+            path.to_owned(),
+        ];
+        let run = self.verifier.tools.reader.run(&args).ok()?;
+        let fits = u32::try_from(run.stdout.len()).is_ok_and(|len| len <= MAX_BLOB_BYTES);
+        (run.exit_code == Some(EXIT_OK) && fits).then(|| run.stdout.into_bytes())
+    }
+
     /// Runs one cargo step; `Err` holds the step's result when it could not
     /// run or did not finish.
     fn cargo(&mut self, step: Step, args: &[&str]) -> Result<ConsoleRun, StepResult> {
         let run = self
             .verifier
+            .tools
             .cargo
             .run(args)
             .map(|(run, _output)| run)
@@ -150,18 +188,29 @@ impl StepRunner for LoopRunner<'_> {
     }
 
     fn syntax(&mut self) -> StepResult {
-        let Some(indexer) = &self.verifier.indexer else {
+        let Some(indexer) = &self.verifier.tools.indexer else {
             let line = "the parser helper is not installed next to ruvi-harnessd";
             return StepResult::new(Step::Syntax, StepStatus::Unavailable, line);
         };
         let Ok(status) = &self.snapshot.status else {
             return StepResult::new(Step::Syntax, StepStatus::Unavailable, "");
         };
-        let files: Vec<(&str, Option<&[u8]>)> = rust_files(status)
-            .map(|index| {
-                let path = status.changes[index].path.as_str();
-                (path, self.snapshot.contents[index].as_deref())
+        let paths: Vec<&str> = rust_files(status)
+            .map(|index| status.changes[index].path.as_str())
+            .collect();
+        let contents: Vec<Option<Vec<u8>>> = paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                (index < MAX_SYNTAX_FILES)
+                    .then(|| self.read(path))
+                    .flatten()
             })
+            .collect();
+        let files: Vec<(&str, Option<&[u8]>)> = paths
+            .iter()
+            .zip(&contents)
+            .map(|(&path, bytes)| (path, bytes.as_deref()))
             .collect();
         let blobs: Vec<&[u8]> = files.iter().filter_map(|(_, bytes)| *bytes).collect();
         match index_blobs(&|| indexer.command(), &blobs, DEFAULT_BLOB_TIMEOUT) {
@@ -292,20 +341,6 @@ fn git_failure(run: &ConsoleRun) -> String {
     } else {
         format!("{status}: {text}")
     }
-}
-
-/// The bytes of `path` inside `root`, or `None` when it escapes the root,
-/// is not a readable file, or exceeds [`MAX_FINGERPRINT_FILE_BYTES`].
-fn read_capped(root: &Path, path: &str) -> Option<Vec<u8>> {
-    let resolved = confine_path(root, Path::new(path)).ok()?;
-    let file = File::open(resolved).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let cap = u64::try_from(MAX_FINGERPRINT_FILE_BYTES).ok()? + 1;
-    let mut bytes = Vec::new();
-    file.take(cap).read_to_end(&mut bytes).ok()?;
-    (bytes.len() <= MAX_FINGERPRINT_FILE_BYTES).then_some(bytes)
 }
 
 #[cfg(test)]

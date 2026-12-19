@@ -5,9 +5,8 @@ use sha2::{Digest, Sha256};
 
 use super::status::{Change, WorktreeStatus};
 
-/// Largest changed file whose content enters a fingerprint. A larger one
-/// makes the worktree unfingerprintable, so nothing is cached for it.
-pub const MAX_FINGERPRINT_FILE_BYTES: usize = 4 * 1024 * 1024;
+/// Length of a SHA-256 digest written as hexadecimal.
+pub const SHA256_HEX_LEN: usize = 64;
 
 /// Separates fields in the hashed stream; never part of a path or an id.
 const FIELD_SEPARATOR: &[u8] = b"\0";
@@ -22,15 +21,21 @@ const NO_HEAD: &[u8] = b"no-head";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Fingerprint([u8; 32]);
 
-/// The content of one changed path, as the caller read it.
+/// The content of one changed path, as the caller learned it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Content<'a> {
-    /// The bytes of the file.
-    Bytes(&'a [u8]),
+    /// The SHA-256 of the file, as [`SHA256_HEX_LEN`] hexadecimal digits.
+    Digest(&'a str),
     /// The path is deleted.
     Deleted,
-    /// The file could not be read or exceeds [`MAX_FINGERPRINT_FILE_BYTES`].
+    /// The file could not be hashed (not a regular file, unreadable).
     Unknown,
+}
+
+/// Whether `text` is a SHA-256 digest in hexadecimal.
+#[must_use]
+pub fn is_sha256_hex(text: &str) -> bool {
+    text.len() == SHA256_HEX_LEN && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 impl Fingerprint {
@@ -58,12 +63,33 @@ fn hash_change(hasher: &mut Sha256, change: &Change, content: Content<'_>) -> Op
     hasher.update(FIELD_SEPARATOR);
     match content {
         Content::Deleted => hasher.update(DELETED_MARK),
-        Content::Bytes(bytes) if bytes.len() <= MAX_FINGERPRINT_FILE_BYTES => {
+        Content::Digest(digest) if is_sha256_hex(digest) => {
             hasher.update(PRESENT_MARK);
             hasher.update(FIELD_SEPARATOR);
-            hasher.update(Sha256::digest(bytes));
+            hasher.update(digest.to_ascii_lowercase().as_bytes());
         }
-        Content::Bytes(_) | Content::Unknown => return None,
+        Content::Digest(_) | Content::Unknown => return None,
     }
     Some(())
+}
+
+/// Reads the output of `sha256sum -z -- <paths>`: one `<digest>  <path>`
+/// (or `<digest> *<path>`) entry per readable file, each ended by NUL.
+/// Entries that do not have that shape are left out; their paths stay
+/// unknown.
+#[must_use]
+pub fn parse_sha256sum(stdout: &str) -> Vec<(&str, &str)> {
+    const MODE_MARK_LEN: usize = 2;
+    const TEXT_MODE: &str = "  ";
+    const BINARY_MODE: &str = " *";
+    stdout
+        .split('\0')
+        .filter_map(|entry| {
+            let digest = entry.get(..SHA256_HEX_LEN)?;
+            let mode = entry.get(SHA256_HEX_LEN..SHA256_HEX_LEN + MODE_MARK_LEN)?;
+            let path = entry.get(SHA256_HEX_LEN + MODE_MARK_LEN..)?;
+            (is_sha256_hex(digest) && matches!(mode, TEXT_MODE | BINARY_MODE) && !path.is_empty())
+                .then_some((path, digest))
+        })
+        .collect()
 }

@@ -29,7 +29,7 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 
 ### Wave 1.2 — Surgical Coding Tools & Deterministic Pre-LLM Verification
 - [ ] Implement Tier 0 surgical tools in `collective`: `repo_map`, `read_symbol`, `read_slice` with hash-based `UNCHANGED` skips, anchored surgical edits, and structured `cargo`/test output compactors.
-- [x] Implement deterministic Pre-LLM Verification Loop: agent tool `verify` (`syn` syntax check in the confined helper, `cargo fmt --check`, offline `cargo check`), cached by worktree fingerprint and run in the background after each Build turn ([`docs/verification-design.md`](./docs/verification-design.md)).
+- [x] Implement deterministic Pre-LLM Verification Loop: agent tool `verify` (`syn` syntax check in the confined helper, `cargo fmt --check`, offline `cargo check`), files hashed and read in Zone C, cached by worktree fingerprint; runs only when the agent calls it ([`docs/verification-design.md`](./docs/verification-design.md)).
 - [ ] Report the line and column of a syntax error from the parser helper (wire format bump, `docs/verification-design.md` §6).
 - [ ] Add the LSP quickfix step once Ruvi's Plugin API can list and apply code actions (`docs/verification-design.md` §6).
 - [ ] Attach deterministic **Red→Green test proofs** and repository rule-gate badges to `review/propose`.

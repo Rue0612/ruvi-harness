@@ -19,8 +19,8 @@ use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
 use crate::agent_stats::{AgentStats, Recorded};
-use crate::agent_verify::Verifier;
-use crate::agent_zone_c::{CommandLeases, ZoneCCommand};
+use crate::agent_verify::{HASH_PROGRAM, READ_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
+use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
 use crate::backend::{AgentEvent, PromptRequest, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
@@ -100,8 +100,8 @@ impl CommandLeases for Supervisor {
 impl Supervisor {
     /// The console tools (`shell_cargo`, `shell_git`, `verify`) of the agent
     /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
-    /// with the agent's own target dir. Also returns the `verify` loop, which
-    /// the agent's slot runs after each Build turn.
+    /// with the agent's own target dir; `verify` hashes and reads changed
+    /// files with read-only programs in the same Zone C.
     fn console_tools(
         &self,
         worktree: &AgentWorktree,
@@ -109,7 +109,7 @@ impl Supervisor {
         agent_dir: &Path,
         trampoline: &Path,
         turn_mode: &Arc<TurnMode>,
-    ) -> (AgentCapsuleTools, Arc<Verifier>) {
+    ) -> AgentCapsuleTools {
         let path_var = std::env::var_os(PATH_ENV);
         let indexer = indexer_sandbox(trampoline, path_var.as_deref());
         let zone = Arc::new(ZoneCCommand {
@@ -127,6 +127,13 @@ impl Supervisor {
             target_dir: agent_dir.join(CARGO_TARGET_SUBDIR),
             home: std::env::var_os(HOME_ENV).map(PathBuf::from),
         };
+        let program = |program| -> Box<dyn CommandConsole> {
+            Box::new(ZoneCProgram {
+                zone: Arc::clone(&zone),
+                program,
+            })
+        };
+        let (hasher, reader) = (program(HASH_PROGRAM), program(READ_PROGRAM));
         let git = ZoneCGit { zone };
         let cargo = Arc::new(ShellCargo::new(
             Box::new(cargo),
@@ -138,18 +145,18 @@ impl Supervisor {
             worktree.path.clone(),
             Arc::clone(turn_mode),
         ));
-        let verifier = Arc::new(Verifier::new(
-            Arc::clone(&git),
-            Arc::clone(&cargo),
+        let verify_tools = VerifyTools {
+            git: Arc::clone(&git),
+            cargo: Arc::clone(&cargo),
+            hasher,
+            reader,
             indexer,
-            worktree.path.clone(),
-            Arc::clone(turn_mode),
-        ));
-        let tools = AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
+        };
+        let verifier = Verifier::new(verify_tools, worktree.path.clone(), Arc::clone(turn_mode));
+        AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
             .with_shell_cargo(cargo)
             .with_shell_git(git)
-            .with_verify(Arc::clone(&verifier));
-        (tools, verifier)
+            .with_verify(Arc::new(verifier))
     }
 
     pub(crate) fn handle_agent_start(&self, params: Value) -> RpcResult {
@@ -185,7 +192,7 @@ impl Supervisor {
             .join(project_key(store.repo_root()))
             .join(&worktree.id);
         let turn_mode = Arc::new(TurnMode::default());
-        let (tools, verifier) = self.console_tools(
+        let tools = self.console_tools(
             &worktree,
             store.common_dir(),
             &agent_dir,
@@ -203,7 +210,6 @@ impl Supervisor {
             lease_id,
             mcp_service: Arc::new(tools),
             turn_mode: Arc::clone(&turn_mode),
-            verifier: Some(verifier),
             stats: Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id)),
         });
         match launched {
@@ -280,12 +286,6 @@ impl Supervisor {
         // Recorded whatever happened, so a failed turn still counts.
         slot.stats.record(recorded.records());
         let ended_normally = result.as_ref().is_ok_and(ended_normally);
-        if ended_normally
-            && mode == ExecutionMode::Build
-            && let Some(verifier) = &slot.verifier
-        {
-            verifier.spawn_background();
-        }
         let agent_problem = slot
             .spend()
             .record(&recorded.hooks().usage(), ended_normally);
