@@ -35,6 +35,7 @@ pub mod methods {
     pub const EDITOR_STREAM_CLOSE: &str = "editor/stream/close";
     pub const EDITOR_STATE: &str = "editor/state";
     pub const EDITOR_TEXT: &str = "editor/text";
+    pub const EDITOR_DIAGNOSTICS: &str = "editor/diagnostics";
     pub const REVIEW_PROPOSE: &str = "review/propose";
 }
 
@@ -198,3 +199,7 @@ pub struct StreamWriteParams {
 pub struct StreamCloseParams {
     pub stream: u64,
 }
+
+/// `editor/diagnostics` parameters: no `buffer`, so every buffer's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct EditorDiagnosticsParams {}

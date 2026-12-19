@@ -44,6 +44,25 @@ async fn written(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>) -> String
     write["params"]["text"].as_str().unwrap().to_owned()
 }
 
+/// Answers the turn's `editor/diagnostics` read with `list` and returns the
+/// echo of the user's line, written meanwhile: the two go out from separate
+/// tasks, so in either order.
+async fn turn_start(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>, list: &Value) -> String {
+    let mut echo = None;
+    for _ in 0..2 {
+        let message = rx.recv().await.unwrap();
+        if message["method"] == methods::EDITOR_DIAGNOSTICS {
+            assert_eq!(message["params"], json!({}));
+            answer(host, &message, &json!({ "diagnostics": list }));
+        } else {
+            assert_eq!(message["method"], methods::EDITOR_STREAM_WRITE, "{message}");
+            answer(host, &message, &Value::Null);
+            echo = message["params"]["text"].as_str().map(str::to_owned);
+        }
+    }
+    echo.unwrap()
+}
+
 /// Answers one daemon connection: its request and a writer.
 type Handler = Box<dyn FnOnce(&Value, &mut UnixStream) + Send>;
 
@@ -158,9 +177,10 @@ async fn open_fails_without_a_transcript_buffer() {
     assert!(chats.lock().is_empty());
 }
 
-/// A submitted line is echoed, sent as one `agent/prompt` with tool asks on,
-/// and the turn's own output is streamed in order; another agent's output on
-/// the same connection is dropped.
+/// A submitted line is echoed, sent as one `agent/prompt` with tool asks on
+/// and the editor's diagnostics read just before, and the turn's own output
+/// is streamed in order; another agent's output on the same connection is
+/// dropped.
 #[tokio::test]
 async fn submit_prompts_the_agent_and_streams_its_output() {
     let dir = tempfile::tempdir().unwrap();
@@ -172,7 +192,8 @@ async fn submit_prompts_the_agent_and_streams_its_output() {
                 assert_eq!(request["method"], "agent/prompt");
                 assert_eq!(
                     request["params"],
-                    json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "confirm": true })
+                    json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "confirm": true,
+                        "diagnostics": [{ "message": "m" }] })
                 );
                 for (id, text) in [(ID, "Hel"), ("b-2", "not mine"), (ID, "lo")] {
                     let note = json!({ "jsonrpc": "2.0", "method": "agent/output",
@@ -186,7 +207,8 @@ async fn submit_prompts_the_agent_and_streams_its_output() {
     );
     let (host, mut rx, chats) = open_chat(dir.path()).await;
     chats.submit(&host, json!({ "input": INPUT, "text": " hi there\n" }));
-    assert_eq!(written(&host, &mut rx).await, "\n> hi there\n\n");
+    let list = json!([{ "message": "m" }]);
+    assert_eq!(turn_start(&host, &mut rx, &list).await, "\n> hi there\n\n");
     assert_eq!(written(&host, &mut rx).await, "Hel");
     assert_eq!(written(&host, &mut rx).await, "lo");
     assert_eq!(written(&host, &mut rx).await, "\n[turn ended] end_turn\n");
@@ -240,7 +262,10 @@ async fn busy_chats_refuse_and_closing_mid_turn_cancels() {
     );
     let (host, mut rx, chats) = open_chat(dir.path()).await;
     chats.submit(&host, json!({ "input": INPUT, "text": "first" }));
-    assert_eq!(written(&host, &mut rx).await, "\n> first\n\n");
+    assert_eq!(
+        turn_start(&host, &mut rx, &json!([])).await,
+        "\n> first\n\n"
+    );
     chats.submit(&host, json!({ "input": INPUT, "text": "second" }));
     let busy = written(&host, &mut rx).await;
     assert!(busy.starts_with("\n[busy] "), "{busy}");

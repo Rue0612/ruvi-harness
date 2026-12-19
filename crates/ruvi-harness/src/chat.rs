@@ -121,10 +121,11 @@ impl Chats {
             text.to_owned(),
         );
         tokio::spawn(async move {
+            let diagnostics = crate::diagnostics::fetch(&host).await;
             let ended = tokio::task::spawn_blocking({
                 let (target, out, host) = (target.clone(), out.clone(), host.clone());
                 move || {
-                    run_turn(&target, &text, &out, &mut |ask| {
+                    run_turn(&target, &text, diagnostics, &out, &mut |ask| {
                         crate::plugin::ask_user(&runtime, &host, ask)
                     });
                 }
@@ -282,21 +283,24 @@ async fn write_transcript(host: Host, stream: u64, mut rx: mpsc::UnboundedReceiv
         .await;
 }
 
-/// Runs one turn: `agent/prompt` with `text`, its output streamed into `out`.
-/// Tool asks go to `confirm`. Blocks on the daemon.
+/// Runs one turn: `agent/prompt` with the text and the editor's diagnostics,
+/// its output streamed into `out`. Tool asks go to `confirm`. Blocks on the
+/// daemon.
 fn run_turn(
     target: &Target,
     text: &str,
+    diagnostics: Option<Value>,
     out: &mpsc::UnboundedSender<String>,
     confirm: &mut dyn FnMut(&Value) -> bool,
 ) {
     let mut output = TurnOutput::new(&target.id);
-    let params = json!({
+    let mut params = json!({
         "repoPath": target.project_root,
         "id": target.id,
         "prompt": text,
         "confirm": true,
     });
+    crate::diagnostics::attach(&mut params, diagnostics);
     let answer = DaemonClient::new(&target.socket)
         .call_streaming(
             "agent/prompt",

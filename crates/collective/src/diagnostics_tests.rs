@@ -54,7 +54,7 @@ fn keeps_only_worktree_files_relative_to_it() {
     assert_eq!(snap.dropped, 0);
     assert_eq!(snap.diagnostics.len(), 1);
     assert_eq!(snap.diagnostics[0].path, PathBuf::from("src/lib.rs"));
-    assert!(!snap.render(None).contains("secret"));
+    assert!(!snap.render(None, MAX_SHOWN_DIAGNOSTICS).contains("secret"));
 }
 
 /// Verifies that paths able to escape the worktree lexically (`..`), relative
@@ -140,7 +140,7 @@ fn renders_errors_first_with_positions() {
     let error = entry("/data/agents/claude-1/b.rs", 9, "error", "mismatched types");
     let snap = snapshot(&[warning.clone(), error, warning]);
     assert_eq!(
-        snap.render(None),
+        snap.render(None, MAX_SHOWN_DIAGNOSTICS),
         "editor diagnostics: 1 error, 1 warning, 0 other\n\
          b.rs:10:5: error[E0308] (rustc): mismatched types\n\
          a.rs:1:5: warning[E0308] (rustc): unused variable"
@@ -156,11 +156,17 @@ fn filters_by_prefix_and_counts_hidden() {
         .chain([entry("/data/agents/claude-1/tests/t.rs", 0, "error", "t")])
         .collect();
     let snap = snapshot(&entries);
-    let all = snap.render(Some(Path::new("src")));
+    let all = snap.render(Some(Path::new("src")), MAX_SHOWN_DIAGNOSTICS);
     assert!(all.ends_with("2 more diagnostics not shown"));
     assert!(!all.contains("tests/t.rs"));
-    let one = snap.render(Some(Path::new("tests/t.rs")));
+    let one = snap.render(Some(Path::new("tests/t.rs")), MAX_SHOWN_DIAGNOSTICS);
     assert_eq!(one.lines().count(), 2);
+    assert_eq!(
+        snap.count(Some(Path::new("src"))),
+        MAX_SHOWN_DIAGNOSTICS + 2
+    );
+    let full = snap.render(Some(Path::new("src")), usize::MAX);
+    assert_eq!(full.lines().count(), 1 + MAX_SHOWN_DIAGNOSTICS + 2);
 }
 
 /// Verifies that control characters in a message cannot break the one-line
@@ -173,7 +179,7 @@ fn cleans_hostile_messages() {
         "error",
         "a\nb\u{1b}[31m",
     )]);
-    let rendered = snap.render(None);
+    let rendered = snap.render(None, MAX_SHOWN_DIAGNOSTICS);
     assert_eq!(rendered.lines().count(), 2);
     assert!(!rendered.contains('\u{1b}'));
 }

@@ -13,10 +13,8 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use collective::diagnostics::Snapshot;
+use collective::diagnostics::{MAX_SHOWN_DIAGNOSTICS, Snapshot};
 use serde_json::{Value, json};
-
-use crate::agent_output_read::{tool_error, tool_text};
 
 /// Tool name: the editor's diagnostics for files in the worktree.
 pub const TOOL_LSP_DIAGNOSTICS: &str = "lsp_diagnostics";
@@ -58,20 +56,37 @@ impl EditorDiagnostics {
         *self.snapshot.lock().unwrap_or_else(PoisonError::into_inner) = next;
     }
 
-    /// Runs the tool on `arguments` (`{ "path"? }`); the answer is an MCP
-    /// tool result.
-    #[must_use]
-    pub fn call(&self, arguments: &Value) -> Value {
-        let prefix = match path_argument(arguments) {
-            Ok(prefix) => prefix,
-            Err(text) => return tool_error(&text),
-        };
+    /// Answers the tool for `arguments` (`{ "path"? }`): the compact text,
+    /// and the full list when the compact one leaves diagnostics out.
+    ///
+    /// # Errors
+    /// Why the arguments are refused.
+    pub fn answer(&self, arguments: &Value) -> Result<DiagnosticsAnswer, String> {
+        let prefix = path_argument(arguments)?;
         let snapshot = self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
-        match snapshot.as_ref() {
-            Some(snapshot) => tool_text(&snapshot.render(prefix.as_deref())),
-            None => tool_text(NO_SNAPSHOT),
-        }
+        let Some(snapshot) = snapshot.as_ref() else {
+            return Ok(DiagnosticsAnswer {
+                compact: NO_SNAPSHOT.to_owned(),
+                full: None,
+            });
+        };
+        let prefix = prefix.as_deref();
+        let cut = snapshot.count(prefix) > MAX_SHOWN_DIAGNOSTICS;
+        Ok(DiagnosticsAnswer {
+            compact: snapshot.render(prefix, MAX_SHOWN_DIAGNOSTICS),
+            full: cut.then(|| snapshot.render(prefix, usize::MAX)),
+        })
     }
+}
+
+/// What `lsp_diagnostics` answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiagnosticsAnswer {
+    /// At most [`MAX_SHOWN_DIAGNOSTICS`] diagnostics.
+    pub compact: String,
+    /// Every diagnostic, kept behind an `output_read` handle; `None` when
+    /// the compact text already shows them all.
+    pub full: Option<String>,
 }
 
 /// The optional `path` filter: relative to the worktree, without `..`.
@@ -104,7 +119,8 @@ pub fn definition() -> Value {
         "description": "Errors and warnings the editor's language server reported for files \
                         in your worktree, as the editor showed them when this turn's prompt \
                         was sent (files open in the editor only). Errors first, 1-based \
-                        path:line:col. Optional `path` keeps one file or directory.",
+                        path:line:col; a long list ends with a handle for output_read. \
+                        Optional `path` keeps one file or directory.",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -12,6 +12,7 @@ mod chat_output;
 pub mod commands;
 pub mod complete;
 pub mod confirm;
+mod diagnostics;
 mod framing;
 mod host;
 pub mod plugin;

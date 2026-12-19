@@ -141,16 +141,19 @@ impl Snapshot {
         snapshot
     }
 
+    /// How many diagnostics are of files under `prefix` (all when `None`).
+    #[must_use]
+    pub fn count(&self, prefix: Option<&Path>) -> usize {
+        self.under(prefix).count()
+    }
+
     /// Renders the diagnostics of files under `prefix` (all when `None`): a
     /// status line, then one `path:line:col` line per diagnostic, errors
-    /// first, at most [`MAX_SHOWN_DIAGNOSTICS`].
+    /// first, at most `limit` (callers pass [`MAX_SHOWN_DIAGNOSTICS`] for
+    /// the compact answer, `usize::MAX` for the full one).
     #[must_use]
-    pub fn render(&self, prefix: Option<&Path>) -> String {
-        let shown: Vec<&Diagnostic> = self
-            .diagnostics
-            .iter()
-            .filter(|d| prefix.is_none_or(|p| d.path.starts_with(p)))
-            .collect();
+    pub fn render(&self, prefix: Option<&Path>, limit: usize) -> String {
+        let shown: Vec<&Diagnostic> = self.under(prefix).collect();
         let count = |severity| shown.iter().filter(|d| d.severity == severity).count();
         let others = shown.len() - count(Severity::Error) - count(Severity::Warning);
         let mut lines = vec![format!(
@@ -159,13 +162,8 @@ impl Snapshot {
             plural(count(Severity::Warning), "warning", "warnings"),
             others,
         )];
-        lines.extend(
-            shown
-                .iter()
-                .take(MAX_SHOWN_DIAGNOSTICS)
-                .map(|d| render_diagnostic(d)),
-        );
-        let hidden = shown.len().saturating_sub(MAX_SHOWN_DIAGNOSTICS);
+        lines.extend(shown.iter().take(limit).map(|d| render_diagnostic(d)));
+        let hidden = shown.len().saturating_sub(limit);
         if hidden > 0 {
             lines.push(format!(
                 "{} not shown",
@@ -179,6 +177,12 @@ impl Snapshot {
             ));
         }
         lines.join("\n")
+    }
+
+    fn under<'a>(&'a self, prefix: Option<&'a Path>) -> impl Iterator<Item = &'a Diagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(move |d| prefix.is_none_or(|p| d.path.starts_with(p)))
     }
 }
 

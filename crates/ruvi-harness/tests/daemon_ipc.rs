@@ -121,7 +121,7 @@ write_policy = "auto_apply"
     .unwrap();
 
     let server = ServerHandle::start(&data, &config_path);
-    let run = |sub| run_via_daemon(&sub, &repo, &server.socket_path, None);
+    let run = |sub| run_via_daemon(&sub, &repo, &server.socket_path, None, None);
 
     let created = run(Subcommand::New("claude".into()));
     assert_eq!(created.level, Level::Info, "{}", created.message);

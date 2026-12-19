@@ -23,7 +23,7 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 
 ### Wave 1.1 — Zero-Token Code Cartography & Layered `ui/flow` Walkthroughs
 - [x] Build local Rust indexing in `collective` (`syn` in a confined helper process, Rust only for v1, + git; see `docs/cartography-design.md`) for call/type graphs, blast radius, and before-vs-after architectural diffs at **0 LLM tokens**, meeting the design's §6 targets.
-- [ ] Reuse diagnostics from Ruvi's LSP via `editor/diagnostics` (`docs/cartography-design.md` §3).
+- [x] Reuse diagnostics from Ruvi's LSP via `editor/diagnostics` (`docs/cartography-design.md` §3).
 - [ ] Emit 5-cohort pointer-only interactive walkthroughs over Ruvi's `review/*` and layered `ui/flow/*` (`group`, `tags`, `filters`, focus-neighborhood dimming per ADR 0018 & `docs/harness-review-guide.md`).
 - [ ] Cache pointer-only on-demand LLM explanations by change and neighborhood (`docs/walkthrough-design.md` §6).
 
