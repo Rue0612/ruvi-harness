@@ -204,6 +204,14 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
             "leftOut": [],
             "skipped": { "symlinks": 0, "submodules": 0, "unsafePaths": 0, "other": 0 },
         },
+        "walkthrough": {
+            "title": "Walkthrough",
+            "nodes": [
+                { "id": "summary", "title": "Walkthrough", "target": { "kind": "none" } },
+                { "id": "a", "title": "a", "body": "Changed.", "target": { "kind": "review", "file": "a.rs" } },
+                { "id": "g", "title": "g", "body": "Removed.", "target": { "kind": "review", "file": "gone.rs" } },
+            ],
+        },
     });
     let served = daemon(sock.path(), REVIEW_POLICY, prepared);
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -226,6 +234,18 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
         root.path().join("a.rs").display().to_string()
     );
     answer(&host, &propose, &json!({ "review": 5 }));
+    let flow = expect(&mut rx, methods::UI_FLOW_OPEN).await;
+    let nodes = &flow["params"]["nodes"];
+    assert_eq!(
+        nodes[1]["target"],
+        json!({ "kind": "review", "file": "a.rs", "review": 5 })
+    );
+    assert_eq!(nodes[2]["target"], json!({ "kind": "none" }));
+    assert_eq!(
+        nodes[2]["body"],
+        "Removed. Not in the review: deleted; Ruvi's review cannot delete files yet."
+    );
+    answer(&host, &flow, &json!({ "flow": 1 }));
     let note = run.await.unwrap().unwrap().unwrap();
     assert!(
         note.starts_with("review 5 opened with 1 files\nLeft on ruvi/agent/a-1"),
