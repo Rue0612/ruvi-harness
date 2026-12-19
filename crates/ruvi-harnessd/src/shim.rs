@@ -1,8 +1,8 @@
-//! Command shims (command shims design §2.3a): when Zone A runs `git`, the
-//! file it finds is this binary, mounted over the real one. Started under a
-//! shimmed name, the binary calls the matching console tool on the agent's
-//! MCP socket instead, so the command runs under the daemon's policy in Zone
-//! C, never in Zone A.
+//! Command shims (command shims design §2.3a): when Zone A runs `git` or
+//! `cargo`, the file it finds is this binary, mounted over the real one.
+//! Started under a shimmed name, the binary calls the matching console tool
+//! on the agent's MCP socket instead, so the command runs under the daemon's
+//! policy in Zone C, never in Zone A.
 //!
 //! The shim prints the tool's compact answer (ending with the `output_read`
 //! handle line) and exits with the real command's status. A refusal goes to
@@ -17,15 +17,18 @@ use std::process::Command;
 use ruvi_harness_sandbox::mcp_bridge::MAX_MCP_MESSAGE_BYTES;
 use serde_json::{Value, json};
 
+use crate::agent_shell_cargo::TOOL_SHELL_CARGO;
 use crate::agent_shell_git::TOOL_SHELL_GIT;
 use crate::agent_zone_c::EXIT_CODE_META;
 
 /// The git program name.
 const GIT: &str = "git";
+/// The cargo program name.
+const CARGO: &str = "cargo";
 /// Programs covered in Zone A, with the console tool each one calls.
-pub const SHIMS: &[(&str, &str)] = &[(GIT, TOOL_SHELL_GIT)];
+pub const SHIMS: &[(&str, &str)] = &[(GIT, TOOL_SHELL_GIT), (CARGO, TOOL_SHELL_CARGO)];
 /// The shimmed program names, as the Zone A launch takes them.
-pub const SHIMMED_PROGRAMS: &[&str] = &[GIT];
+pub const SHIMMED_PROGRAMS: &[&str] = &[GIT, CARGO];
 /// Exit status of a command the daemon refused to run.
 pub const EXIT_DENIED: i32 = 126;
 /// Exit status when no exit status came back.

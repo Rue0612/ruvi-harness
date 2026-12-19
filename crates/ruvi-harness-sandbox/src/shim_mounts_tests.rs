@@ -166,3 +166,43 @@ fn the_launch_mounts_the_shim_and_hides_the_helper_dir() {
         "empty dir over the helpers: {args:?}"
     );
 }
+
+/// A `cargo` that is a link to rustup is left alone while Zone A has no
+/// toolchain home: a mount over rustup would replace `rustc` and every other
+/// tool it serves, and without `~/.rustup` it cannot build anything anyway.
+/// A real `cargo` on PATH is still covered.
+#[test]
+fn rustup_links_are_left_alone_without_toolchains() {
+    let root = tempfile::tempdir().unwrap();
+    let rustup = program(&root.path().join("proxy"), "rustup", EXECUTABLE);
+    fs::create_dir_all(root.path().join("bin")).unwrap();
+    symlink(&rustup, root.path().join("bin/cargo")).unwrap();
+    let real = program(&root.path().join("real"), "cargo", EXECUTABLE);
+    let path_var = std::env::join_paths(["bin", "real"].map(|d| root.path().join(d))).unwrap();
+    let mcp = root.path().join("mcp");
+    let spec = spec(root.path(), &path_var, &["cargo"], &[], Some(&mcp));
+    assert_eq!(
+        shim_mounts(&spec, &[]).unwrap(),
+        vec![fs::canonicalize(real).unwrap()]
+    );
+}
+
+/// The rule above holds only while Zone A cannot reach the toolchains: once
+/// the toolchain home is mounted, the rustup link could run the real cargo,
+/// so the launch fails closed. This test fails if that guard goes away.
+#[test]
+fn rustup_links_stop_the_launch_when_toolchains_are_mounted() {
+    let root = tempfile::tempdir().unwrap();
+    let rustup = program(&root.path().join("proxy"), "rustup", EXECUTABLE);
+    fs::create_dir_all(root.path().join("bin")).unwrap();
+    symlink(&rustup, root.path().join("bin/cargo")).unwrap();
+    let path_var = OsString::from(root.path().join("bin"));
+    let mcp = root.path().join("mcp");
+    let home = root.path().join("home");
+    let spec = ZoneASpec {
+        home: Some(&home),
+        ..spec(root.path(), &path_var, &["cargo"], &[], Some(&mcp))
+    };
+    let err = shim_mounts(&spec, &[]).unwrap_err();
+    assert!(matches!(err, SandboxError::ShimUncoverable { .. }), "{err}");
+}

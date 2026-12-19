@@ -49,11 +49,15 @@ fn git_args(args: &[&str]) -> impl Iterator<Item = OsString> {
 fn only_shimmed_names_start_the_shim() {
     assert_eq!(shim_tool(OsStr::new("git")), Some(TOOL_SHELL_GIT));
     assert_eq!(shim_tool(OsStr::new("/usr/bin/git")), Some(TOOL_SHELL_GIT));
+    let cargo = shim_tool(OsStr::new("/home/u/.cargo/bin/cargo"));
+    assert_eq!(cargo, Some(crate::agent_shell_cargo::TOOL_SHELL_CARGO));
     for other in [
         "ruvi-harnessd",
         "/usr/bin/ruvi-harnessd",
         "gitk",
         "git-upload-pack",
+        "cargo-clippy",
+        "rustup",
         "",
     ] {
         assert_eq!(shim_tool(OsStr::new(other)), None, "{other}");
