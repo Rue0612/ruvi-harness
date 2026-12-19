@@ -1,7 +1,7 @@
 # Tier 0 surgical tools (Wave 1.2)
 
-Status: library implemented in `collective::surgical`; daemon and MCP
-wiring are a later PR.
+Status: library implemented in `collective::surgical` (reads, skips and
+anchored edits); daemon and MCP wiring are a later PR.
 
 Sources: `ARCHITECTURE.md` §1 (AST-first progressive reads, `UNCHANGED`
 skips, anchored edits) and §3 (Tier 0 native tools);
@@ -73,7 +73,7 @@ the place; the same lines read both ways are the same bytes. Rejected:
 skipping when a larger read already covered the lines; it needs range
 bookkeeping for little gain.
 
-## 5. Anchored surgical edits (next PR)
+## 5. Anchored surgical edits
 
 One edit per call, on the file's current text, each anchored so a stale view
 fails instead of overwriting:
@@ -84,8 +84,16 @@ fails instead of overwriting:
 - replace text: an exact `old` string that must occur exactly once.
 
 A hash mismatch answers `Stale` with the current hash (no text), so the agent
-re-reads. The result is the new file text plus the span and hash of the
-replaced region, so the next edit can chain without a re-read. Plan mode
+re-reads. A repeated `old` string answers `NotUnique` with the count (two
+means "at least two"; overlapping matches count). The result is the new
+file text plus the span and hash of the whole lines the replacement now
+occupies, so the next edit can chain without a re-read.
+
+A line-range or symbol replacement takes the place of whole lines: when
+those ended with a line break and a non-empty replacement does not, one is
+added, so the next line is never joined to it; an empty replacement deletes
+the lines. An edit may not grow the file past the indexer's blob cap
+(`MAX_EDITED_BYTES` = `MAX_BLOB_BYTES`), so the file keeps its symbols. Plan mode
 never offers the edit tool (`ToolAccess::Write`, ADR 0015).
 
 ## 6. Left for the wiring PR

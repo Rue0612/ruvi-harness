@@ -208,7 +208,8 @@ pub(crate) fn line_count(lines: &[&str]) -> u32 {
     u32::try_from(lines.len()).unwrap_or(u32::MAX)
 }
 
-fn excerpt(path: &str, lines: &[&str], span: LineSpan) -> Excerpt {
+/// The excerpt of `span`, already checked to lie within `lines`.
+pub(crate) fn excerpt(path: &str, lines: &[&str], span: LineSpan) -> Excerpt {
     let first = index(span.start);
     let text: String = lines[first..=index(span.end)].concat();
     let hash = text_hash(&text);
@@ -221,6 +222,6 @@ fn excerpt(path: &str, lines: &[&str], span: LineSpan) -> Excerpt {
 }
 
 /// The 0-based index of a 1-based line number already checked in range.
-fn index(line: u32) -> usize {
+pub(crate) fn index(line: u32) -> usize {
     usize::try_from(line - 1).unwrap_or(usize::MAX)
 }

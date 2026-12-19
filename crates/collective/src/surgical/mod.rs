@@ -9,6 +9,8 @@
 //!
 //! - [`map`]: `repo_map`, one line per symbol under a byte budget.
 //! - [`read`]: `read_symbol` and `read_slice`, exact text plus its hash.
+//! - [`edit`]: anchored edits that refuse to touch text the agent has not
+//!   seen in its current form.
 //! - [`ledger`]: per-agent memory of what was already returned, so an
 //!   identical re-read answers `UNCHANGED` instead of the text.
 //!
@@ -16,6 +18,7 @@
 //! the symbol's `sha256-ast1` hash: `ast1` ignores docs, comments and layout,
 //! so it would answer `UNCHANGED` for text the agent has not seen.
 
+pub mod edit;
 pub mod ledger;
 pub mod map;
 pub mod read;
@@ -36,6 +39,9 @@ pub(crate) fn lines_with_endings(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
 
+#[cfg(test)]
+#[path = "edit_tests.rs"]
+mod edit_tests;
 #[cfg(test)]
 #[path = "ledger_tests.rs"]
 mod ledger_tests;
