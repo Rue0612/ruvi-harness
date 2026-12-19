@@ -247,6 +247,12 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     let mcp_socket = log.with_file_name("mcp").join(MCP_SOCKET_NAME);
     assert!(mcp_socket.exists(), "MCP socket on the host while running");
     assert_eq!(turn["proxyKilled"], false);
+    // The flight recorder kept the turn the driver reported.
+    let stats = collective::stats::log::replay(&fx.data, &id).unwrap();
+    assert_eq!(
+        (stats.stats.input(), stats.stats.output()),
+        (INPUT_TOKENS, OUTPUT_TOKENS)
+    );
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(
         logged.contains("landlock abi"),

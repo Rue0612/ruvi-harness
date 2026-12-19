@@ -1,0 +1,174 @@
+//! The flight recorder's daemon side (flight recorder design §3, step 2):
+//! each agent's turns and the tool calls its user refused go to the task's
+//! stats log, `<data-dir>/stats/<task_id>.jsonl`.
+//!
+//! A turn's counts are the driver's own `usage` events. They are recorded as
+//! `driver` only when every event of the turn gave both token figures;
+//! otherwise the turn is `unknown` with no counts, never a guess. A refused
+//! permission ask is a `wasted` call with reason `denied`; its bytes are the
+//! tool input the model wrote, which the turn paid for and lost.
+//!
+//! The recorder never stops an agent: a log that cannot be opened or written
+//! is reported once on the daemon's stderr, then left alone.
+
+use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use collective::stats::log::{StatsLog, StatsRecord};
+use collective::stats::{TokenSource, WastedReason};
+
+use crate::backend::permission::{PermissionDecision, PermissionRequest};
+use crate::backend::{AgentEvent, TurnHooks};
+
+/// One agent's stats log, or nothing when it could not be opened.
+#[derive(Debug)]
+pub struct AgentStats {
+    log: Mutex<Option<StatsLog>>,
+}
+
+impl AgentStats {
+    /// Opens the log of `task_id` under `data_dir` and marks a new session
+    /// with a `start` line.
+    #[must_use]
+    pub fn open(data_dir: &Path, task_id: &str) -> Self {
+        let log = match StatsLog::open(data_dir, task_id) {
+            Ok(log) => Some(log),
+            Err(err) => {
+                eprintln!("ruvi-harnessd: no stats log for task {task_id}: {err}");
+                None
+            }
+        };
+        let stats = Self {
+            log: Mutex::new(log),
+        };
+        stats.record(vec![StatsRecord::Start { at_ms: now_ms() }]);
+        stats
+    }
+
+    /// A recorder that keeps nothing.
+    #[must_use]
+    pub fn disabled() -> Self {
+        Self {
+            log: Mutex::new(None),
+        }
+    }
+
+    /// Appends `records` in order. After a write fails the log is dropped,
+    /// so one broken disk does not repeat its error every turn.
+    pub fn record(&self, records: Vec<StatsRecord>) {
+        let mut guard = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(log) = guard.as_mut() else {
+            return;
+        };
+        for record in records {
+            if let Err(err) = log.append(record) {
+                eprintln!("ruvi-harnessd: stats log write failed, recording stops: {err}");
+                *guard = None;
+                return;
+            }
+        }
+    }
+}
+
+/// [`TurnHooks`] that pass everything on to `hooks` and note what the turn
+/// costs: its usage and the calls refused.
+pub struct Recorded<H> {
+    hooks: H,
+    agent: String,
+    turn: u64,
+    input: u64,
+    output: u64,
+    usage_events: u64,
+    partial: bool,
+    wasted: Vec<StatsRecord>,
+}
+
+impl<H: TurnHooks> Recorded<H> {
+    /// Records turn `turn` of `agent` around `hooks`.
+    pub fn new(hooks: H, agent: &str, turn: u64) -> Self {
+        Self {
+            hooks,
+            agent: agent.to_owned(),
+            turn,
+            input: 0,
+            output: 0,
+            usage_events: 0,
+            partial: false,
+            wasted: Vec::new(),
+        }
+    }
+
+    /// The hooks inside.
+    pub fn hooks(&self) -> &H {
+        &self.hooks
+    }
+
+    /// The refused calls in order, then the turn's counts.
+    #[must_use]
+    pub fn records(&self) -> Vec<StatsRecord> {
+        let measured = self.usage_events > 0 && !self.partial;
+        let (input, output, source) = if measured {
+            (self.input, self.output, TokenSource::Driver)
+        } else {
+            (0, 0, TokenSource::Unknown)
+        };
+        let mut records = self.wasted.clone();
+        records.push(StatsRecord::Turn {
+            agent: self.agent.clone(),
+            turn: self.turn,
+            input,
+            cache_read: 0,
+            cache_write: 0,
+            output,
+            source,
+        });
+        records
+    }
+}
+
+impl<H: TurnHooks> TurnHooks for Recorded<H> {
+    fn permission(&mut self, request: &PermissionRequest) -> PermissionDecision {
+        let decision = self.hooks.permission(request);
+        if decision == PermissionDecision::Deny {
+            self.wasted.push(StatsRecord::Wasted {
+                agent: self.agent.clone(),
+                turn: self.turn,
+                tool: request.tool.clone(),
+                reason: WastedReason::Denied,
+                bytes: request.input.to_string().len() as u64,
+            });
+        }
+        decision
+    }
+
+    fn event(&mut self, event: &AgentEvent) {
+        if let AgentEvent::Usage {
+            input_tokens,
+            output_tokens,
+            ..
+        } = event
+        {
+            self.usage_events += 1;
+            match (input_tokens, output_tokens) {
+                (Some(input), Some(output)) => {
+                    self.input = self.input.saturating_add(*input);
+                    self.output = self.output.saturating_add(*output);
+                }
+                _ => self.partial = true,
+            }
+        }
+        self.hooks.event(event);
+    }
+}
+
+/// Unix time in milliseconds; 0 if the clock is before 1970.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+#[path = "agent_stats_tests.rs"]
+mod tests;
