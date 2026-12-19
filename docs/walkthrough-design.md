@@ -194,12 +194,15 @@ explanation of section 5. `edit` runs a Build-mode turn in the author's
 worktree; its checkpoint goes through section 2 again as a follow-up review
 linked into the same flow.
 
-**As built** (the daemon's `walkthrough` module, not yet called):
+**As built** (the daemon's `walkthrough` module, called by `review/prepare`; the plugin opens the flow after `review/propose`):
 
 - `walkthrough::build_flow` returns `ui/flow/open` parameters from the base
   and head symbol graphs, the changed files and the files left for
   `git merge`. Review targets carry `file` only; the plugin writes the
-  review id into them before opening the flow.
+  review id into them before opening the flow, and drops the target of a
+  file it did not propose (changed on both sides), saying why in the body.
+- The daemon keeps one blob cache (64 MiB) for every review, so a turn
+  parses only the blobs it changed.
 - Nodes for symbols outside the change ("Blast radius" filter) are not
   drawn: Ruvi shows every node when no filter is active, so they would
   crowd the change. The summary gives their count instead.
@@ -300,6 +303,15 @@ for free. Same rules as memory notes: never in a worktree or Zone A, purged
 with the repository's memory, entries carry their provenance. When Wave 1.4
 serves them over MCP, they go out as data with that provenance, never
 inserted into an agent prompt as instructions.
+
+**As built** (the daemon's `explain` module, not yet called): `cache_key`
+follows the key above with `CACHE_SCHEME` `ruvi-explain-v1` and
+`PROMPT_VERSION` 1; `sanitize` applies the output rules of §5, folding line
+breaks into one paragraph and refusing code fences, control characters and
+anything the sandbox `SecretScanner` flags (credential patterns, plus
+secrets and canaries registered for the agent); `ExplanationStore` keeps
+`MAX_CACHED_EXPLANATIONS` (2048) answers per repository with their
+provenance, and `purge` removes them with the repository's memory.
 
 ## 7. Configuration and constants
 

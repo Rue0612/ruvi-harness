@@ -166,3 +166,40 @@ fn the_launch_mounts_the_shim_and_hides_the_helper_dir() {
         "empty dir over the helpers: {args:?}"
     );
 }
+
+/// A `cargo` that is a link to rustup puts the mount on rustup itself, so
+/// one mount covers every name rustup serves (`rustc`, `rustfmt`, ...), all
+/// of which the shim answers for.
+#[test]
+fn rustup_links_are_covered_through_rustup() {
+    let root = tempfile::tempdir().unwrap();
+    let rustup = program(&root.path().join("proxy"), "rustup", EXECUTABLE);
+    fs::create_dir_all(root.path().join("bin")).unwrap();
+    for name in ["cargo", "rustc"] {
+        symlink(&rustup, root.path().join("bin").join(name)).unwrap();
+    }
+    let path_var = OsString::from(root.path().join("bin"));
+    let mcp = root.path().join("mcp");
+    let spec = spec(root.path(), &path_var, &["cargo", "rustc"], &[], Some(&mcp));
+    assert_eq!(
+        shim_mounts(&spec, &[]).unwrap(),
+        vec![fs::canonicalize(rustup).unwrap()]
+    );
+}
+
+/// With the toolchain home mounted, the real toolchains could be run by
+/// their full path, so shims refuse to start rather than look covered. This
+/// test fails if that guard goes away.
+#[test]
+fn shims_refuse_a_mounted_toolchain_home() {
+    let root = tempfile::tempdir().unwrap();
+    let path_var = OsString::from(root.path().join("bin"));
+    let mcp = root.path().join("mcp");
+    let home = root.path().join("home");
+    let spec = ZoneASpec {
+        home: Some(&home),
+        ..spec(root.path(), &path_var, &["cargo"], &[], Some(&mcp))
+    };
+    let err = shim_mounts(&spec, &[]).unwrap_err();
+    assert!(matches!(err, SandboxError::ShimWithToolchainHome), "{err}");
+}

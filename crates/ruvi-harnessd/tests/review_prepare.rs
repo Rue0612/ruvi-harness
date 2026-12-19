@@ -141,6 +141,27 @@ fn the_agents_changes_become_a_plan() {
         plan["leftOut"],
         json!([{ "path": "logo.bin", "reason": "binary" }])
     );
+    check_walkthrough(&answer["result"]);
+}
+
+/// The walkthrough of [`the_agents_changes_become_a_plan`], or why there is
+/// none (the indexer helper or bwrap missing where the test runs).
+fn check_walkthrough(result: &Value) {
+    if let Some(why) = result.get("walkthroughError") {
+        eprintln!("no walkthrough: {why}");
+        assert_eq!(result["walkthrough"], Value::Null);
+        return;
+    }
+    let flow = &result["walkthrough"];
+    let ids: Vec<&str> = flow["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter_map(|n| n["id"].as_str())
+        .collect();
+    assert_eq!(ids[0], "summary", "{flow}");
+    assert!(ids.contains(&"sym:src/lib.rs:answer:fn"), "{flow}");
+    assert!(ids.contains(&"file:docs/notes.md"), "{flow}");
 }
 
 #[test]
