@@ -98,6 +98,10 @@ impl Excerpt {
 
     /// Whether `known` is this excerpt's hash, so a caller that already has
     /// the text can be answered with [`Self::render_unchanged`].
+    ///
+    /// The skip happens only when the agent itself presents the hash: the
+    /// harness never decides on its own that the agent still holds a text
+    /// (`docs/surgical-tools-design.md` §4).
     #[must_use]
     pub fn matches(&self, known: &TaggedHash) -> bool {
         self.hash == *known
