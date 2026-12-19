@@ -6,6 +6,8 @@
 //! - `ruvi-harnessd sandbox-exec ...`: runs the Landlock sandbox trampoline.
 //! - `ruvi-harnessd mcp-bridge`: inside Zone A, joins stdio to the agent's MCP
 //!   socket.
+//! - started as `git` (mounted over git in Zone A): the command shim, which
+//!   runs the command through the agent's `shell_git` tool.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,6 +15,8 @@ use std::process::ExitCode;
 use ruvi_harness_sandbox::SANDBOX_EXEC_ARG;
 #[cfg(unix)]
 use ruvi_harness_sandbox::mcp_bridge::{self, MCP_BRIDGE_ARG};
+#[cfg(unix)]
+use ruvi_harnessd::shim;
 use ruvi_harnessd::trusted_config::{default_harness_data_dir, default_ruvi_config_path};
 
 const USAGE: &str = "\
@@ -38,6 +42,11 @@ enum Mode {
 }
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    if let Some(tool) = std::env::args_os().next().and_then(|a| shim::shim_tool(&a)) {
+        let code = shim::run(tool, std::env::args_os().skip(1));
+        return ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX));
+    }
     let mut raw_args = std::env::args_os().skip(1);
     let first = raw_args.next();
     if first.as_ref().and_then(|a| a.to_str()) == Some(SANDBOX_EXEC_ARG) {

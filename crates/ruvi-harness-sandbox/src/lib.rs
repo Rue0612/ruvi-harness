@@ -55,6 +55,7 @@ mod landlock;
 pub mod mcp_bridge;
 pub mod path_guard;
 mod policy;
+mod shim_mounts;
 mod zone_a;
 pub mod zones;
 

@@ -237,7 +237,7 @@ fn an_agent_reads_only_its_own_outputs() {
 #[test]
 fn shell_cargo_answers_with_a_readable_handle() {
     use crate::agent_shell_cargo::{ShellCargo, TOOL_SHELL_CARGO, TurnMode};
-    use crate::agent_zone_c::{CommandConsole, ConsoleRun};
+    use crate::agent_zone_c::{CommandConsole, ConsoleRun, EXIT_CODE_META};
 
     #[derive(Debug)]
     struct Fmt;
@@ -275,6 +275,8 @@ fn shell_cargo_answers_with_a_readable_handle() {
         answer["result"]["content"][0]["text"],
         "Diff in src/lib.rs\ncargo exited with status 1\nfull output: output_read out-1"
     );
+    // The command shims read the exit status here, not from the text.
+    assert_eq!(answer["result"]["_meta"][EXIT_CODE_META], 1);
     let full = call(TOOL_OUTPUT_READ, json!({ "handle": "out-1" }));
     assert_eq!(
         full["result"]["content"][0]["text"],

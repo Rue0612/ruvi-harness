@@ -55,6 +55,8 @@ const COST_MICROS: u64 = 5;
 const USAGE_TOKENS: u64 = INPUT_TOKENS + OUTPUT_TOKENS;
 /// Names a host directory the agent must not see (the main checkout).
 const PRIVATE_ENV: &str = "RUVI_AGENT_TEST_PRIVATE";
+/// Names git's helper directory, which Zone A must hide.
+const GIT_HELPERS_ENV: &str = "RUVI_AGENT_TEST_GIT_HELPERS";
 
 fn main() {
     if std::env::var(ROLE_ENV).as_deref() == Ok(DRIVER_ROLE) {
@@ -126,10 +128,13 @@ impl Fixture {
     /// Like [`Self::supervisor`], with extra top-level keys and extra keys in
     /// the agent's table.
     fn supervisor_with(&self, command: &Path, top: &Value, agent: &Value) -> Supervisor {
+        let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref())
+            .unwrap()
+            .unwrap_or_default();
         let mut entry = json!({
             "kind": "driver",
             "command": [command],
-            "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo },
+            "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo, GIT_HELPERS_ENV: helpers },
             "home_files": [{ "source": self.login, "target": LOGIN_TARGET }],
         });
         extend(&mut entry, agent);
@@ -244,6 +249,13 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
         text.contains(&format!("mcp_tools={tools}")),
         "the agent reaches its MCP socket through the daemon-named bridge: {text}"
     );
+    // `git` in Zone A is the shim: it runs in Zone C through shell_git with
+    // its real status, refusals exit with the denied status, and git's
+    // helper copy is not there to run instead.
+    assert!(text.contains("git=true:0"), "{text}");
+    let denied = ruvi_harnessd::shim::EXIT_DENIED;
+    assert!(text.contains(&format!("git_push=:{denied}")), "{text}");
+    assert!(text.contains("git_helper=hidden"), "{text}");
     let mcp_socket = log.with_file_name("mcp").join(MCP_SOCKET_NAME);
     assert!(mcp_socket.exists(), "MCP socket on the host while running");
     assert_eq!(turn["proxyKilled"], false);

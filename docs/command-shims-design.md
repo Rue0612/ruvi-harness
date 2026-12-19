@@ -1,6 +1,8 @@
 # Command shims in Zone A (Wave 1.2): design proposal
 
-- Status: **proposal, waiting for Rue's decision** (no code until then)
+- Status: **accepted** (merged in #51). Done: `output_read`, `shell_cargo`,
+  `shell_git`, and the `git` shim with its Zone A mounts. Still to do: the
+  `cargo` shim (rustup's toolchain copies need covering too).
 - Scope: `TASKS.md` Wave 1.2, "Mount read-only command shims (`git`, `cargo`, …)
   in Zone A"; `docs/memory-design.md` §7 (compact at the source) and §8.
 - Already merged: the `git` classification policy
@@ -53,6 +55,8 @@ actually binds, and the only one where the `output_read` handle can resolve
 
 **Recommendation: a**, with a startup measurement in the PR. Revisit only if
 p99 startup exceeds the 50 ms tool-call gate (§8 of the memory design).
+Measured for the `git` shim (release build, 300 runs against a socket that
+answers at once): p50 1.7 ms, p99 2.6 ms.
 
 ### 2.4 Hiding the real binaries
 
@@ -64,7 +68,12 @@ the agent's `PATH` and **read-only binds the shim over each resolved file**
 because `git-core/git` is a second copy of git.
 
 Fail closed: if a shimmed name resolves to a path that cannot be covered, the
-agent does not start (same rule as the worktree guards).
+agent does not start (same rule as the worktree guards). Every copy on `PATH`
+is covered, not only the first, and a copy the agent can write to (worktree,
+private tmp) cannot be covered, so it stops the launch. The shim reads the
+command's exit status from the tool result's `_meta["ruvi-harness/exitCode"]`;
+a refused command exits with 126, and a command with no status (signal, time
+limit, no answer) with 125. Commands run at the worktree root.
 
 ## 3. Behaviour (from the merged policy and compactors)
 
