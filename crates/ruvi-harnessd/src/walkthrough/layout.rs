@@ -1,0 +1,336 @@
+//! Budget, order, edges and the final `ui/flow/open` parameters.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+
+use collective::cartography::graph::{Coverage, EdgeKind, NodeId, SymbolGraph};
+use serde_json::{Value, json};
+
+use super::{
+    Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
+    MAX_NODE_TITLE_CHARS, STEP_MODE_MAX_NODES, SUMMARY_NODE_ID, Status, WalkthroughInput, clip,
+    file_cohort, node_of,
+};
+
+/// Whole-change facts for the summary node.
+pub(crate) struct Facts<'a> {
+    pub blast: usize,
+    pub uncertain: usize,
+    pub coverage: Coverage,
+    pub held: &'a [(String, String)],
+}
+
+/// How far the nodes were collapsed to fit the budget.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Symbols,
+    Files,
+    Directories,
+}
+
+/// One drawn edge, prerequisite first.
+struct FlowEdge {
+    from: usize,
+    to: usize,
+    label: &'static str,
+}
+
+pub(crate) fn flow(
+    input: &WalkthroughInput<'_>,
+    items: Vec<Item>,
+    held: &BTreeMap<&str, &str>,
+    facts: &Facts<'_>,
+) -> Value {
+    let total = items.len();
+    let per_cohort = cohort_counts(&items);
+    let room = MAX_FLOW_NODES - 1;
+    let (items, level) = if items.len() <= room {
+        (items, Level::Symbols)
+    } else {
+        let files = collapse(items, ToOwned::to_owned, false);
+        if files.len() <= room {
+            (files, Level::Files)
+        } else {
+            let mut dirs = collapse(files, |path| dir_of(path).to_owned(), true);
+            dirs.truncate(room);
+            (dirs, Level::Directories)
+        }
+    };
+    let mut edges = if level == Level::Symbols {
+        edges(input, &items)
+    } else {
+        Vec::new()
+    };
+    let order = order(&items, &edges);
+    edges.sort_by_key(|e| items[e.from].cohort != items[e.to].cohort);
+    let dropped = edges.len().saturating_sub(MAX_FLOW_EDGES);
+    edges.truncate(MAX_FLOW_EDGES);
+    let summary = summary(total, &per_cohort, level, dropped, facts);
+    let mut nodes = vec![json!({
+        "id": SUMMARY_NODE_ID,
+        "title": FLOW_TITLE,
+        "body": clip(&summary, MAX_NODE_BODY_CHARS),
+        "kind": "explain",
+        "target": { "kind": "none" },
+    })];
+    nodes.extend(order.iter().map(|&i| node_json(&items[i], held)));
+    let edges: Vec<Value> = edges
+        .iter()
+        .map(|e| {
+            let style = if items[e.to].risk { "risk" } else { "default" };
+            json!({ "from": items[e.from].id, "to": items[e.to].id, "label": e.label, "style": style })
+        })
+        .collect();
+    let mode = if nodes.len() > STEP_MODE_MAX_NODES {
+        "map"
+    } else {
+        "step"
+    };
+    json!({
+        "title": FLOW_TITLE,
+        "nodes": nodes,
+        "edges": edges,
+        "active": SUMMARY_NODE_ID,
+        "mode": mode,
+        "filters": [
+            { "id": Status::Added.tag(), "label": "Added", "style": "ok" },
+            { "id": Status::Changed.tag(), "label": "Changed", "style": "info" },
+            { "id": Status::Removed.tag(), "label": "Removed", "style": "warn" },
+            { "id": RISK_TAG, "label": "Risks", "style": "risk" },
+        ],
+    })
+}
+
+/// Filter tag of risk nodes.
+const RISK_TAG: &str = "risk";
+
+fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
+    let kind = if item.risk {
+        "risk"
+    } else if item.cosmetic {
+        "tip"
+    } else {
+        "explain"
+    };
+    let mut body = item.body.clone();
+    let target = match held.get(item.path.as_str()) {
+        Some(why) => {
+            let _ = write!(body, " Not in the review: {why}.");
+            json!({ "kind": "none" })
+        }
+        None => json!({ "kind": "review", "file": item.path }),
+    };
+    let mut tags: Vec<&str> = std::iter::once(item.status)
+        .chain(item.also.iter().copied())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(Status::tag)
+        .collect();
+    if item.risk {
+        tags.push(RISK_TAG);
+    }
+    json!({
+        "id": item.id,
+        "title": clip(&item.title, MAX_NODE_TITLE_CHARS),
+        "body": clip(&body, MAX_NODE_BODY_CHARS),
+        "kind": kind,
+        "target": target,
+        "group": item.cohort.label(),
+        "tags": tags,
+    })
+}
+
+fn cohort_counts(items: &[Item]) -> BTreeMap<Cohort, usize> {
+    let mut counts = BTreeMap::new();
+    for item in items {
+        *counts.entry(item.cohort).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn dir_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or(".", |(dir, _)| dir)
+}
+
+/// One node per `group_of(path)`, in first-seen order.
+fn collapse(items: Vec<Item>, group_of: impl Fn(&str) -> String, dirs: bool) -> Vec<Item> {
+    let mut groups: Vec<(String, Vec<Item>)> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for item in items {
+        let group = group_of(&item.path);
+        let index = *at.entry(group.clone()).or_insert_with(|| {
+            groups.push((group, Vec::new()));
+            groups.len() - 1
+        });
+        groups[index].1.push(item);
+    }
+    groups
+        .into_iter()
+        .map(|(group, members)| merged(group, &members, dirs))
+        .collect()
+}
+
+fn merged(group: String, members: &[Item], dirs: bool) -> Item {
+    let statuses: BTreeSet<Status> = members
+        .iter()
+        .flat_map(|m| std::iter::once(m.status).chain(m.also.iter().copied()))
+        .collect();
+    let count = |s: Status| members.iter().filter(|m| m.status == s).count();
+    let what = if dirs { "files or symbols" } else { "symbols" };
+    let body = format!(
+        "{} added, {} changed, {} removed {what}.",
+        count(Status::Added),
+        count(Status::Changed),
+        count(Status::Removed)
+    );
+    let mut statuses = statuses.into_iter();
+    let status = statuses.next().unwrap_or(Status::Changed);
+    Item {
+        id: format!("{}:{group}", if dirs { "dir" } else { "file" }),
+        title: if dirs {
+            format!("{group}/")
+        } else {
+            group.clone()
+        },
+        cohort: file_cohort(&group),
+        risk: members.iter().any(|m| m.risk),
+        cosmetic: members.iter().all(|m| m.cosmetic),
+        body,
+        status,
+        also: statuses.collect(),
+        path: group,
+        line: 0,
+        node: None,
+        key: None,
+    }
+}
+
+/// Edges between shown symbols, prerequisite first, without duplicates.
+fn edges(input: &WalkthroughInput<'_>, items: &[Item]) -> Vec<FlowEdge> {
+    let mut head: HashMap<NodeId, usize> = HashMap::new();
+    let mut base: HashMap<NodeId, usize> = HashMap::new();
+    for (i, item) in items.iter().enumerate() {
+        match (item.status, item.node) {
+            (Status::Removed, Some(node)) => {
+                base.insert(node, i);
+            }
+            (_, Some(node)) => {
+                head.insert(node, i);
+                if let Some(old) = item.key.as_ref().and_then(|k| node_of(input.base, k)) {
+                    base.insert(old, i);
+                }
+            }
+            _ => {}
+        }
+    }
+    let removed = |i: usize| items[i].status == Status::Removed;
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    let mut take = |graph: &SymbolGraph, map: &HashMap<NodeId, usize>, need_removed: bool| {
+        for edge in graph.edges() {
+            let (Some(&dependent), Some(&prerequisite)) = (map.get(&edge.from), map.get(&edge.to))
+            else {
+                continue;
+            };
+            if dependent == prerequisite || edge.kind == EdgeKind::Contains {
+                continue;
+            }
+            if need_removed && !removed(dependent) && !removed(prerequisite) {
+                continue;
+            }
+            if !seen.insert((prerequisite, dependent)) {
+                continue;
+            }
+            let label = match edge.kind {
+                EdgeKind::Implements => "implemented by",
+                _ if items[dependent].cohort == Cohort::TestsDocs => "verified by",
+                _ => "used by",
+            };
+            out.push(FlowEdge {
+                from: prerequisite,
+                to: dependent,
+                label,
+            });
+        }
+    };
+    take(input.head, &head, false);
+    take(input.base, &base, true);
+    out
+}
+
+/// Item indexes by cohort, prerequisites first inside a cohort; ties and
+/// cycles by path, then line.
+fn order(items: &[Item], edges: &[FlowEdge]) -> Vec<usize> {
+    let mut blockers = vec![0usize; items.len()];
+    let mut next: Vec<Vec<usize>> = vec![Vec::new(); items.len()];
+    for e in edges {
+        if items[e.from].cohort == items[e.to].cohort {
+            blockers[e.to] += 1;
+            next[e.from].push(e.to);
+        }
+    }
+    let rank = |i: usize| (items[i].cohort, items[i].path.clone(), items[i].line, i);
+    let mut left: BTreeSet<_> = (0..items.len()).map(rank).collect();
+    let mut ready: BTreeSet<_> = (0..items.len())
+        .filter(|&i| blockers[i] == 0)
+        .map(rank)
+        .collect();
+    let mut out = Vec::with_capacity(items.len());
+    while let Some(first) = left.first().cloned() {
+        // Take the first ready item of the lowest cohort still left; a
+        // cycle leaves none ready, so its first item goes anyway.
+        let pick = ready
+            .iter()
+            .find(|r| r.0 == first.0)
+            .cloned()
+            .unwrap_or(first);
+        ready.remove(&pick);
+        left.remove(&pick);
+        let i = pick.3;
+        out.push(i);
+        for &j in &next[i] {
+            blockers[j] = blockers[j].saturating_sub(1);
+            if blockers[j] == 0 && left.contains(&rank(j)) {
+                ready.insert(rank(j));
+            }
+        }
+    }
+    out
+}
+
+fn summary(
+    total: usize,
+    per_cohort: &BTreeMap<Cohort, usize>,
+    level: Level,
+    dropped: usize,
+    facts: &Facts<'_>,
+) -> String {
+    let cohorts: Vec<String> = per_cohort
+        .iter()
+        .map(|(c, n)| format!("{} {n}", c.label()))
+        .collect();
+    let mut text = format!("{total} changes: {}.", cohorts.join(", "));
+    match level {
+        Level::Symbols => {}
+        Level::Files => text.push_str(" Shown as one node per file."),
+        Level::Directories => text.push_str(" Shown as one node per directory."),
+    }
+    let c = facts.coverage;
+    let _ = write!(
+        text,
+        " {} symbols outside the change depend on it ({} uncertain). The map resolved {} references; {} ambiguous, {} unresolved.",
+        facts.blast, facts.uncertain, c.resolved, c.ambiguous, c.unresolved
+    );
+    if dropped > 0 {
+        let _ = write!(text, " {dropped} links not shown.");
+    }
+    if !facts.held.is_empty() {
+        let held: Vec<String> = facts
+            .held
+            .iter()
+            .map(|(path, why)| format!("{path} ({why})"))
+            .collect();
+        let _ = write!(text, " Left for git merge: {}.", held.join(", "));
+    }
+    text
+}
