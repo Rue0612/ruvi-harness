@@ -26,6 +26,8 @@ pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
 pub mod agent_shell_git;
 pub mod agent_stats;
+pub mod agent_verify;
+mod agent_verify_steps;
 pub mod agent_zone_c;
 #[cfg(unix)]
 pub mod agents;
