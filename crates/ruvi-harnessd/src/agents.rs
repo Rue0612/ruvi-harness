@@ -295,19 +295,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let (command, guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
 
     let log = agent_dir.join(AGENT_LOG);
-    let turn = Duration::from_secs(config.turn_timeout_secs);
-    let mut backend: Box<dyn AgentBackend + Send> = match config.kind {
-        BackendKind::Driver => Box::new(
-            DriverBackend::from_command(backend_id, command)
-                .with_turn_timeout(turn)
-                .with_stderr_log(log.clone()),
-        ),
-        BackendKind::Acp => Box::new(
-            AcpBackend::from_command(backend_id, command)
-                .with_turn_timeout(turn)
-                .with_stderr_log(log.clone()),
-        ),
-    };
+    let mut backend = backend_for(backend_id, config, command, &log);
     let caps = backend.initialize()?;
     let session = backend.open_session(&SessionOpenRequest {
         task_id: worktree.id.clone(),
@@ -348,6 +336,29 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         })),
     };
     Ok((slot, caps))
+}
+
+/// The backend speaking `config.kind` to the agent run by `command`, its
+/// stderr going to `log`.
+fn backend_for(
+    backend_id: &str,
+    config: &BackendConfig,
+    command: std::process::Command,
+    log: &Path,
+) -> Box<dyn AgentBackend + Send> {
+    let turn = Duration::from_secs(config.turn_timeout_secs);
+    match config.kind {
+        BackendKind::Driver => Box::new(
+            DriverBackend::from_command(backend_id, command)
+                .with_turn_timeout(turn)
+                .with_stderr_log(log.to_path_buf()),
+        ),
+        BackendKind::Acp => Box::new(
+            AcpBackend::from_command(backend_id, command)
+                .with_turn_timeout(turn)
+                .with_stderr_log(log.to_path_buf()),
+        ),
+    }
 }
 
 /// Starts the agent's egress proxy in `proxy_dir` and its MCP socket in
