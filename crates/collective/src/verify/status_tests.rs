@@ -1,5 +1,7 @@
 //! Reading untrusted `git status --porcelain=v2 -z` output.
 
+use std::fmt::Write as _;
+
 use super::status::{Change, MAX_CHANGED_PATHS, is_safe_relative, parse_status};
 
 const OID: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -61,9 +63,10 @@ fn head_must_be_an_object_id() {
 /// Past the cap, the rest is left out and the status says so.
 #[test]
 fn caps_the_number_of_changes() {
-    let out: String = (0..=MAX_CHANGED_PATHS)
-        .map(|n| format!("? f{n}.rs\0"))
-        .collect();
+    let mut out = String::new();
+    for n in 0..=MAX_CHANGED_PATHS {
+        let _ = write!(out, "? f{n}.rs\0");
+    }
     let status = parse_status(&out);
     assert_eq!(status.changes.len(), MAX_CHANGED_PATHS);
     assert!(status.truncated);

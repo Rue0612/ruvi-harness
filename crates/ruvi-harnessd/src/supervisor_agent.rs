@@ -2,12 +2,13 @@
 //! `[plugin.ruvi-harness.config.agents.<id>]` table in Zone A, send it prompts, cancel a
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::{ExecutionMode, ZoneLauncher};
+use ruvi_harness_sandbox::{ExecutionMode, ZoneLauncher, find_bubblewrap};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -17,9 +18,11 @@ use crate::agent_output::TurnRelay;
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
+use crate::agent_verify::Verifier;
 use crate::agent_zone_c::{CommandLeases, ZoneCCommand};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
 use crate::backend::{AgentEvent, PromptRequest, TurnReport};
+use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
 use crate::supervisor::{
@@ -94,9 +97,10 @@ impl CommandLeases for Supervisor {
 }
 
 impl Supervisor {
-    /// The console tools (`shell_cargo`, `shell_git`) of the agent in
-    /// `worktree`: Zone C runs under this supervisor's console quota, cargo
-    /// with the agent's own target dir.
+    /// The console tools (`shell_cargo`, `shell_git`, `verify`) of the agent
+    /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
+    /// with the agent's own target dir. Also returns the `verify` loop, which
+    /// the agent's slot runs after each Build turn.
     fn console_tools(
         &self,
         worktree: &AgentWorktree,
@@ -104,8 +108,9 @@ impl Supervisor {
         agent_dir: &Path,
         trampoline: &Path,
         turn_mode: &Arc<TurnMode>,
-    ) -> AgentCapsuleTools {
+    ) -> (AgentCapsuleTools, Arc<Verifier>) {
         let path_var = std::env::var_os(PATH_ENV);
+        let indexer = indexer_sandbox(trampoline, path_var.as_deref());
         let zone = Arc::new(ZoneCCommand {
             launcher: ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref()),
             leases: Arc::new(self.clone()),
@@ -122,17 +127,28 @@ impl Supervisor {
             home: std::env::var_os(HOME_ENV).map(PathBuf::from),
         };
         let git = ZoneCGit { zone };
-        AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
-            .with_shell_cargo(ShellCargo::new(
-                Box::new(cargo),
-                worktree.path.clone(),
-                Arc::clone(turn_mode),
-            ))
-            .with_shell_git(ShellGit::new(
-                Box::new(git),
-                worktree.path.clone(),
-                Arc::clone(turn_mode),
-            ))
+        let cargo = Arc::new(ShellCargo::new(
+            Box::new(cargo),
+            worktree.path.clone(),
+            Arc::clone(turn_mode),
+        ));
+        let git = Arc::new(ShellGit::new(
+            Box::new(git),
+            worktree.path.clone(),
+            Arc::clone(turn_mode),
+        ));
+        let verifier = Arc::new(Verifier::new(
+            Arc::clone(&git),
+            Arc::clone(&cargo),
+            indexer,
+            worktree.path.clone(),
+            Arc::clone(turn_mode),
+        ));
+        let tools = AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
+            .with_shell_cargo(cargo)
+            .with_shell_git(git)
+            .with_verify(Arc::clone(&verifier));
+        (tools, verifier)
     }
 
     pub(crate) fn handle_agent_start(&self, params: Value) -> RpcResult {
@@ -168,6 +184,13 @@ impl Supervisor {
             .join(project_key(store.repo_root()))
             .join(&worktree.id);
         let turn_mode = Arc::new(TurnMode::default());
+        let (tools, verifier) = self.console_tools(
+            &worktree,
+            store.common_dir(),
+            &agent_dir,
+            &trampoline,
+            &turn_mode,
+        );
         let launched = launch(&LaunchInputs {
             backend_id: &req.backend,
             config: &config,
@@ -177,14 +200,9 @@ impl Supervisor {
             agent_dir: agent_dir.clone(),
             trampoline: &trampoline,
             lease_id,
-            mcp_service: Arc::new(self.console_tools(
-                &worktree,
-                store.common_dir(),
-                &agent_dir,
-                &trampoline,
-                &turn_mode,
-            )),
+            mcp_service: Arc::new(tools),
             turn_mode: Arc::clone(&turn_mode),
+            verifier: Some(verifier),
         });
         match launched {
             Ok((slot, capabilities)) => {
@@ -256,6 +274,12 @@ impl Supervisor {
             &mut metered,
         );
         let ended_normally = result.as_ref().is_ok_and(ended_normally);
+        if ended_normally
+            && mode == ExecutionMode::Build
+            && let Some(verifier) = &slot.verifier
+        {
+            verifier.spawn_background();
+        }
         let agent_problem = slot.spend().record(&metered.usage(), ended_normally);
         let report = result.map_err(err_code(AGENT_ERROR))?;
         let global_problem = self.check_session_budgets().err().map(|(_, msg)| msg);
@@ -330,6 +354,16 @@ fn turn_text(report: &TurnReport) -> String {
             _ => None,
         })
         .collect()
+}
+
+/// The confined parser helper for the syntax step: `bwrap` from `path_var`
+/// and the helper installed next to the daemon (`trampoline`).
+fn indexer_sandbox(trampoline: &Path, path_var: Option<&OsStr>) -> Option<IndexerSandbox> {
+    Some(IndexerSandbox {
+        bubblewrap: find_bubblewrap(path_var)?,
+        trampoline: trampoline.to_path_buf(),
+        helper: find_indexer(trampoline)?,
+    })
 }
 
 fn unknown_agent(id: &str) -> RpcError {

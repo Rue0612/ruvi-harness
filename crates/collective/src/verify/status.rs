@@ -87,7 +87,7 @@ pub fn parse_status(stdout: &str) -> WorktreeStatus {
                 &mut status,
                 change(entry, RENAMED_FIELDS, WORKTREE_MODE_FIELD),
             );
-            push(&mut status, original.map(|path| deleted(path)));
+            push(&mut status, original.map(deleted));
             continue;
         }
         let parsed = if entry.starts_with(ORDINARY_PREFIX) {

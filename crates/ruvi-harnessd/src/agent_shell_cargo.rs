@@ -88,7 +88,17 @@ impl ShellCargo {
     pub fn execute(&self, arguments: &Value) -> Result<ShellAnswer, String> {
         let requested = string_args(TOOL_SHELL_CARGO, arguments)?;
         let requested: Vec<&str> = requested.iter().map(String::as_str).collect();
-        let (args, output) = match classify_cargo(&requested) {
+        let (run, output) = self.run(&requested)?;
+        Ok(answer(&run, output))
+    }
+
+    /// Runs `requested` (without the leading `cargo`) when both policies
+    /// allow it, and says how its output should be read.
+    ///
+    /// # Errors
+    /// A fixed refusal line, or why the run could not start.
+    pub fn run(&self, requested: &[&str]) -> Result<(ConsoleRun, CargoOutputKind), String> {
+        let (args, output) = match classify_cargo(requested) {
             CargoShimDecision::Run { args, output } => (args, output),
             CargoShimDecision::Deny { message } => return Err(message.to_owned()),
         };
@@ -107,8 +117,7 @@ impl ShellCargo {
         ) {
             return Err(DENY_BROKER.to_owned());
         }
-        let run = self.console.run(&args)?;
-        Ok(answer(&run, output))
+        Ok((self.console.run(&args)?, output))
     }
 }
 

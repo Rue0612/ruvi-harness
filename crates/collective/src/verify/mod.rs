@@ -179,6 +179,15 @@ impl VerifyReport {
             .all(|step| matches!(step.status, StepStatus::Passed | StepStatus::Skipped(_)))
     }
 
+    /// Whether every step ran or was skipped by the loop's own rules: no
+    /// step was unavailable. Only a complete report is worth caching.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.steps
+            .iter()
+            .all(|step| step.status != StepStatus::Unavailable)
+    }
+
     /// The compact text the agent reads; `cached` marks a report served
     /// again without running anything.
     #[must_use]
