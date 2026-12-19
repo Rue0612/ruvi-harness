@@ -7,8 +7,9 @@
 //! new tree re-parses only the blobs it changed.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::mem::size_of;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use collective::cartography::ast1::{AST1_PARSER_PIN, AST1_SCHEME};
 use collective::cartography::refs::{Import, SymbolRef};
@@ -180,4 +181,30 @@ fn path_cost(path: &[String]) -> usize {
     path.iter()
         .map(|segment| size_of::<String>() + segment.len())
         .sum()
+}
+
+/// One [`BlobCache`] shared by every review the daemon prepares, so a turn
+/// re-parses only the blobs it changed.
+#[derive(Clone)]
+pub struct SharedBlobCache(Arc<Mutex<BlobCache>>);
+
+impl Default for SharedBlobCache {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(BlobCache::new(DEFAULT_CACHE_BYTES))))
+    }
+}
+
+impl SharedBlobCache {
+    /// The cache, for one indexing at a time.
+    pub fn lock(&self) -> MutexGuard<'_, BlobCache> {
+        // A panic while indexing leaves the cache usable: entries are
+        // inserted whole.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl fmt::Debug for SharedBlobCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SharedBlobCache")
+    }
 }

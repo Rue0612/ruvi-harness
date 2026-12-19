@@ -7,13 +7,14 @@
 //! overwritten. Everything else is listed in the review's description, and
 //! in the chat, for `git merge` of the agent's branch.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::review::text_sha256;
+use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -59,6 +60,10 @@ impl Reviews {
 pub(crate) struct Prepared {
     pub head: String,
     pub plan: Plan,
+    /// `ui/flow/open` parameters whose review targets lack the review id;
+    /// `None` when the daemon could not index the change.
+    #[serde(default)]
+    pub walkthrough: Option<Value>,
 }
 
 /// What the agent changed, as the daemon read it.
@@ -140,6 +145,8 @@ pub(crate) enum Current {
 pub(crate) struct Review {
     /// `review/propose` file changes.
     pub proposed: Vec<Value>,
+    /// Their paths from the repository root.
+    pub proposed_paths: BTreeSet<String>,
     /// Paths and why they stay on the agent's branch.
     pub held: Vec<(String, String)>,
     bytes: usize,
@@ -177,6 +184,7 @@ impl Review {
         }
         self.bytes += size;
         self.proposed.push(proposal);
+        self.proposed_paths.insert(path);
     }
 
     /// Adds the files the daemon left out.
@@ -259,7 +267,12 @@ pub async fn after_turn(
             .await
             .map_err(|err| err.to_string())??
     };
-    let Some(Prepared { head, plan }) = prepared else {
+    let Some(Prepared {
+        head,
+        plan,
+        walkthrough,
+    }) = prepared
+    else {
         return Ok(None);
     };
     if plan.is_empty() {
@@ -296,7 +309,46 @@ pub async fn after_turn(
     if let Some(summary) = summary {
         let _ = write!(note, "\n{summary}");
     }
+    if let Some(mut flow) = walkthrough {
+        point_into(&mut flow, &opened["review"], &review);
+        if let Err(err) = host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
+            let _ = write!(note, "\nno walkthrough: {}", err.message);
+        }
+    }
     Ok(Some(note))
+}
+
+/// Points the walkthrough's review targets into review `id`. A node whose
+/// file is not in the review loses its target and says why.
+pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
+    let Some(nodes) = flow["nodes"].as_array_mut() else {
+        return;
+    };
+    for node in nodes {
+        if node["target"]["kind"] != "review" {
+            continue;
+        }
+        let file = node["target"]["file"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if review.proposed_paths.contains(&file) {
+            node["target"]["review"] = id.clone();
+            continue;
+        }
+        let why = review
+            .held
+            .iter()
+            .find(|(path, _)| *path == file)
+            .map_or("not proposed", |(_, why)| why.as_str());
+        let body = node["body"].as_str().unwrap_or_default();
+        let body = clip(
+            &format!("{body} Not in the review: {why}."),
+            MAX_NODE_BODY_CHARS,
+        );
+        node["body"] = json!(body);
+        node["target"] = json!({ "kind": "none" });
+    }
 }
 
 /// `review/prepare`, or `None` when the daemon's policy is not `review`.

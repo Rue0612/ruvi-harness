@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agents::AgentTable;
+use crate::cartography::SharedBlobCache;
 use crate::config::HarnessConfig;
 use crate::config_agents::default_sidecars_dir;
 use crate::peer::PeerAsk;
@@ -63,6 +64,8 @@ pub struct Supervisor {
     pub(crate) trampoline: Option<PathBuf>,
     /// Ruvi's plugin sidecar directory, where agent drivers are installed.
     pub(crate) sidecars_dir: PathBuf,
+    /// Symbols of the blobs reviews have indexed.
+    pub(crate) index_cache: SharedBlobCache,
 }
 
 #[derive(Deserialize)]
@@ -144,6 +147,7 @@ impl Supervisor {
             agents: AgentTable::default(),
             trampoline: std::env::current_exe().ok(),
             sidecars_dir: default_sidecars_dir(),
+            index_cache: SharedBlobCache::default(),
         }
     }
 
