@@ -270,7 +270,8 @@ fn capitalized(word: &str) -> String {
 }
 
 /// `text` cut to `max` characters, ending in `…` when cut.
-pub(crate) fn clip(text: &str, max: usize) -> String {
+#[must_use]
+pub fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }

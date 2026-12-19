@@ -194,12 +194,15 @@ explanation of section 5. `edit` runs a Build-mode turn in the author's
 worktree; its checkpoint goes through section 2 again as a follow-up review
 linked into the same flow.
 
-**As built** (the daemon's `walkthrough` module, not yet called):
+**As built** (the daemon's `walkthrough` module, called by `review/prepare`; the plugin opens the flow after `review/propose`):
 
 - `walkthrough::build_flow` returns `ui/flow/open` parameters from the base
   and head symbol graphs, the changed files and the files left for
   `git merge`. Review targets carry `file` only; the plugin writes the
-  review id into them before opening the flow.
+  review id into them before opening the flow, and drops the target of a
+  file it did not propose (changed on both sides), saying why in the body.
+- The daemon keeps one blob cache (64 MiB) for every review, so a turn
+  parses only the blobs it changed.
 - Nodes for symbols outside the change ("Blast radius" filter) are not
   drawn: Ruvi shows every node when no filter is active, so they would
   crowd the change. The summary gives their count instead.

@@ -6,11 +6,15 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::git_reader::{GitReader, GitReaderSpec, ObjectId};
-use crate::review::build_plan;
+use ruvi_harness_sandbox::find_bubblewrap;
+
+use crate::cartography::{DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, find_indexer, index_tree};
+use crate::git_reader::{GitReader, GitReaderSpec, ObjectId, TreeDiff};
+use crate::review::{ReviewPlan, build_plan};
 use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
 };
+use crate::walkthrough::{ChangedFile, Status, WalkthroughInput, build_flow};
 use crate::worktrees::WorktreeStore;
 
 /// Directory under the data dir that holds the git reader's shims.
@@ -74,11 +78,82 @@ impl Supervisor {
         let diff = reader
             .changed_files(base_tree, head_tree)
             .map_err(err_code(REVIEW_ERROR))?;
+        let files = changed_files(&diff);
         let plan = build_plan(&mut reader, diff).map_err(err_code(REVIEW_ERROR))?;
-        Ok(json!({
+        let mut answer = json!({
             "base": base.as_str(),
             "head": head.as_str(),
             "plan": plan.to_json(),
+            "walkthrough": null,
+        });
+        if !plan.is_empty() {
+            match self.walkthrough(&mut reader, (base_tree, head_tree), &files, &plan) {
+                Ok(flow) => answer["walkthrough"] = flow,
+                // The review stands without its walkthrough.
+                Err(why) => answer["walkthroughError"] = json!(why),
+            }
+        }
+        Ok(answer)
+    }
+
+    /// The walkthrough of the change between two trees (harness
+    /// `docs/walkthrough-design.md` §3), indexed by the confined helper.
+    fn walkthrough(
+        &self,
+        reader: &mut GitReader,
+        (base, head): (ObjectId, ObjectId),
+        files: &[ChangedFile],
+        plan: &ReviewPlan,
+    ) -> Result<serde_json::Value, String> {
+        let trampoline = self.trampoline.clone().ok_or("no sandbox trampoline")?;
+        let helper = find_indexer(&trampoline)
+            .ok_or("the indexer helper is not installed next to the daemon")?;
+        let bubblewrap =
+            find_bubblewrap(std::env::var_os("PATH").as_deref()).ok_or("bwrap is not in PATH")?;
+        let sandbox = IndexerSandbox {
+            bubblewrap,
+            trampoline,
+            helper,
+        };
+        let launch = || sandbox.command();
+        let mut cache = self.index_cache.lock();
+        let mut indexer = Indexer {
+            reader,
+            cache: &mut cache,
+            launch: &launch,
+            timeout: DEFAULT_BLOB_TIMEOUT,
+        };
+        let base = index_tree(&mut indexer, base).map_err(|e| e.to_string())?;
+        let head = index_tree(&mut indexer, head).map_err(|e| e.to_string())?;
+        let left_for_merge: Vec<(String, String)> = plan
+            .left_out
+            .iter()
+            .map(|l| (l.path.clone(), l.reason.describe().to_owned()))
+            .collect();
+        Ok(build_flow(&WalkthroughInput {
+            base: &base.graph(),
+            head: &head.graph(),
+            files,
+            held: &left_for_merge,
         }))
     }
+}
+
+/// The changed paths of `diff` and how each changed.
+fn changed_files(diff: &TreeDiff) -> Vec<ChangedFile> {
+    diff.changes
+        .iter()
+        .filter_map(|change| {
+            let status = match (change.old, change.new) {
+                (None, Some(_)) => Status::Added,
+                (Some(_), None) => Status::Removed,
+                (Some(_), Some(_)) => Status::Changed,
+                (None, None) => return None,
+            };
+            Some(ChangedFile {
+                path: change.path.clone(),
+                status,
+            })
+        })
+        .collect()
 }
