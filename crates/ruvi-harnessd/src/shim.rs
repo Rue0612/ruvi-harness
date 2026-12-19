@@ -4,6 +4,10 @@
 //! on the agent's MCP socket instead, so the command runs under the daemon's
 //! policy in Zone C, never in Zone A.
 //!
+//! The other Rust toolchain programs ([`REFUSED`]) are covered too, so no
+//! real toolchain binary is left in Zone A; they print one fixed line naming
+//! the `cargo` command to use and exit with [`EXIT_DENIED`].
+//!
 //! The shim prints the tool's compact answer (ending with the `output_read`
 //! handle line) and exits with the real command's status. A refusal goes to
 //! stderr with [`EXIT_DENIED`]; a shim that cannot get an answer, or a
@@ -27,8 +31,72 @@ const GIT: &str = "git";
 const CARGO: &str = "cargo";
 /// Programs covered in Zone A, with the console tool each one calls.
 pub const SHIMS: &[(&str, &str)] = &[(GIT, TOOL_SHELL_GIT), (CARGO, TOOL_SHELL_CARGO)];
-/// The shimmed program names, as the Zone A launch takes them.
-pub const SHIMMED_PROGRAMS: &[&str] = &[GIT, CARGO];
+/// Rust toolchain programs covered in Zone A that have no tool of their
+/// own, each with the one line it answers instead of running. Everything
+/// they could do runs in Zone C through `cargo`, or not at all.
+pub const REFUSED: &[(&str, &str)] = &[
+    (
+        "cargo-clippy",
+        "cargo-clippy is not available to agents; use `cargo clippy`",
+    ),
+    (
+        "cargo-fmt",
+        "cargo-fmt is not available to agents; use `cargo fmt --check`",
+    ),
+    (
+        "cargo-miri",
+        "cargo-miri is not available to agents; use `cargo test`",
+    ),
+    (
+        "clippy-driver",
+        "clippy-driver is not available to agents; use `cargo clippy`",
+    ),
+    (
+        "rls",
+        "rls is not available to agents: it is a long-running server",
+    ),
+    (
+        "rust-analyzer",
+        "rust-analyzer is not available to agents: it is a long-running server",
+    ),
+    ("rust-gdb", "debuggers are not available to agents"),
+    ("rust-gdbgui", "debuggers are not available to agents"),
+    ("rust-lldb", "debuggers are not available to agents"),
+    (
+        "rustc",
+        "rustc is not available to agents; use `cargo check` or `cargo test`",
+    ),
+    (
+        "rustdoc",
+        "rustdoc is not available to agents; use `cargo check`",
+    ),
+    (
+        "rustfmt",
+        "rustfmt is not available to agents; use `cargo fmt --check`",
+    ),
+    (
+        "rustup",
+        "rustup is not available to agents: it changes toolchains over the network",
+    ),
+];
+/// Every program covered in Zone A: the [`SHIMS`] and the [`REFUSED`].
+pub const SHIMMED_PROGRAMS: &[&str] = &[
+    GIT,
+    CARGO,
+    "cargo-clippy",
+    "cargo-fmt",
+    "cargo-miri",
+    "clippy-driver",
+    "rls",
+    "rust-analyzer",
+    "rust-gdb",
+    "rust-gdbgui",
+    "rust-lldb",
+    "rustc",
+    "rustdoc",
+    "rustfmt",
+    "rustup",
+];
 /// Exit status of a command the daemon refused to run.
 pub const EXIT_DENIED: i32 = 126;
 /// Exit status when no exit status came back.
@@ -46,6 +114,17 @@ pub fn shim_tool(argv0: &OsStr) -> Option<&'static str> {
         .iter()
         .find(|(program, _)| OsStr::new(program) == name)
         .map(|&(_, tool)| tool)
+}
+
+/// The refusal line for a binary started as `argv0`, when that name is a
+/// covered program with no tool.
+#[must_use]
+pub fn refusal(argv0: &OsStr) -> Option<&'static str> {
+    let name = Path::new(argv0).file_name()?;
+    REFUSED
+        .iter()
+        .find(|(program, _)| OsStr::new(program) == name)
+        .map(|&(_, line)| line)
 }
 
 /// What a console tool answered.

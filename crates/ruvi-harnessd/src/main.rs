@@ -6,8 +6,10 @@
 //! - `ruvi-harnessd sandbox-exec ...`: runs the Landlock sandbox trampoline.
 //! - `ruvi-harnessd mcp-bridge`: inside Zone A, joins stdio to the agent's MCP
 //!   socket.
-//! - started as `git` (mounted over git in Zone A): the command shim, which
-//!   runs the command through the agent's `shell_git` tool.
+//! - started as `git` or `cargo` (mounted over them in Zone A): the command
+//!   shim, which runs the command through the agent's `shell_git` or
+//!   `shell_cargo` tool; started as another Rust toolchain program, one line
+//!   naming the `cargo` command to use.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -42,6 +44,11 @@ enum Mode {
 }
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    if let Some(line) = std::env::args_os().next().and_then(|a| shim::refusal(&a)) {
+        eprintln!("{line}");
+        return ExitCode::from(u8::try_from(shim::EXIT_DENIED).unwrap_or(u8::MAX));
+    }
     #[cfg(unix)]
     if let Some(tool) = std::env::args_os().next().and_then(|a| shim::shim_tool(&a)) {
         let code = shim::run(tool, std::env::args_os().skip(1));

@@ -167,35 +167,32 @@ fn the_launch_mounts_the_shim_and_hides_the_helper_dir() {
     );
 }
 
-/// A `cargo` that is a link to rustup is left alone while Zone A has no
-/// toolchain home: a mount over rustup would replace `rustc` and every other
-/// tool it serves, and without `~/.rustup` it cannot build anything anyway.
-/// A real `cargo` on PATH is still covered.
+/// A `cargo` that is a link to rustup puts the mount on rustup itself, so
+/// one mount covers every name rustup serves (`rustc`, `rustfmt`, ...), all
+/// of which the shim answers for.
 #[test]
-fn rustup_links_are_left_alone_without_toolchains() {
+fn rustup_links_are_covered_through_rustup() {
     let root = tempfile::tempdir().unwrap();
     let rustup = program(&root.path().join("proxy"), "rustup", EXECUTABLE);
     fs::create_dir_all(root.path().join("bin")).unwrap();
-    symlink(&rustup, root.path().join("bin/cargo")).unwrap();
-    let real = program(&root.path().join("real"), "cargo", EXECUTABLE);
-    let path_var = std::env::join_paths(["bin", "real"].map(|d| root.path().join(d))).unwrap();
+    for name in ["cargo", "rustc"] {
+        symlink(&rustup, root.path().join("bin").join(name)).unwrap();
+    }
+    let path_var = OsString::from(root.path().join("bin"));
     let mcp = root.path().join("mcp");
-    let spec = spec(root.path(), &path_var, &["cargo"], &[], Some(&mcp));
+    let spec = spec(root.path(), &path_var, &["cargo", "rustc"], &[], Some(&mcp));
     assert_eq!(
         shim_mounts(&spec, &[]).unwrap(),
-        vec![fs::canonicalize(real).unwrap()]
+        vec![fs::canonicalize(rustup).unwrap()]
     );
 }
 
-/// The rule above holds only while Zone A cannot reach the toolchains: once
-/// the toolchain home is mounted, the rustup link could run the real cargo,
-/// so the launch fails closed. This test fails if that guard goes away.
+/// With the toolchain home mounted, the real toolchains could be run by
+/// their full path, so shims refuse to start rather than look covered. This
+/// test fails if that guard goes away.
 #[test]
-fn rustup_links_stop_the_launch_when_toolchains_are_mounted() {
+fn shims_refuse_a_mounted_toolchain_home() {
     let root = tempfile::tempdir().unwrap();
-    let rustup = program(&root.path().join("proxy"), "rustup", EXECUTABLE);
-    fs::create_dir_all(root.path().join("bin")).unwrap();
-    symlink(&rustup, root.path().join("bin/cargo")).unwrap();
     let path_var = OsString::from(root.path().join("bin"));
     let mcp = root.path().join("mcp");
     let home = root.path().join("home");
@@ -204,5 +201,5 @@ fn rustup_links_stop_the_launch_when_toolchains_are_mounted() {
         ..spec(root.path(), &path_var, &["cargo"], &[], Some(&mcp))
     };
     let err = shim_mounts(&spec, &[]).unwrap_err();
-    assert!(matches!(err, SandboxError::ShimUncoverable { .. }), "{err}");
+    assert!(matches!(err, SandboxError::ShimWithToolchainHome), "{err}");
 }

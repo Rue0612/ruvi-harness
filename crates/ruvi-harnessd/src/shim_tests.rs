@@ -56,8 +56,7 @@ fn only_shimmed_names_start_the_shim() {
         "/usr/bin/ruvi-harnessd",
         "gitk",
         "git-upload-pack",
-        "cargo-clippy",
-        "rustup",
+        "cargo-nextest",
         "",
     ] {
         assert_eq!(shim_tool(OsStr::new(other)), None, "{other}");
@@ -69,8 +68,38 @@ fn only_shimmed_names_start_the_shim() {
 /// tool without its name covered would leave the real binary in Zone A.
 #[test]
 fn covered_programs_and_shims_agree() {
-    let named: Vec<&str> = SHIMS.iter().map(|(program, _)| *program).collect();
+    let named: Vec<&str> = SHIMS
+        .iter()
+        .chain(REFUSED)
+        .map(|(program, _)| *program)
+        .collect();
     assert_eq!(named, SHIMMED_PROGRAMS);
+}
+
+/// Every other program rustup installs answers with its fixed line and runs
+/// nothing, so no real toolchain binary is left in Zone A; the line names
+/// the `cargo` command to use where there is one.
+#[test]
+fn rust_toolchain_programs_are_refused() {
+    for program in [
+        "rustc",
+        "/usr/bin/rustfmt",
+        "rustup",
+        "clippy-driver",
+        "rust-analyzer",
+    ] {
+        let line = refusal(OsStr::new(program)).unwrap_or_else(|| panic!("{program}"));
+        assert!(line.contains("not available to agents"), "{line}");
+        assert_eq!(shim_tool(OsStr::new(program)), None, "{program}");
+    }
+    assert!(
+        refusal(OsStr::new("rustfmt"))
+            .unwrap()
+            .contains("cargo fmt --check")
+    );
+    for program in ["git", "cargo", "cargo-nextest"] {
+        assert_eq!(refusal(OsStr::new(program)), None, "{program}");
+    }
 }
 
 /// The shim sends the command as the tool's `args` and returns the text and
