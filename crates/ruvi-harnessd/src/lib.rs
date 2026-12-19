@@ -38,6 +38,7 @@ pub mod config_agents;
 pub mod config_backends;
 #[cfg(unix)]
 pub mod connection;
+pub mod explain;
 pub mod git;
 pub mod git_reader;
 pub mod peer;

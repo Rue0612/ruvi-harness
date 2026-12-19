@@ -304,6 +304,15 @@ with the repository's memory, entries carry their provenance. When Wave 1.4
 serves them over MCP, they go out as data with that provenance, never
 inserted into an agent prompt as instructions.
 
+**As built** (the daemon's `explain` module, not yet called): `cache_key`
+follows the key above with `CACHE_SCHEME` `ruvi-explain-v1` and
+`PROMPT_VERSION` 1; `sanitize` applies the output rules of §5, folding line
+breaks into one paragraph and refusing code fences, control characters and
+anything the sandbox `SecretScanner` flags (credential patterns, plus
+secrets and canaries registered for the agent); `ExplanationStore` keeps
+`MAX_CACHED_EXPLANATIONS` (2048) answers per repository with their
+provenance, and `purge` removes them with the repository's memory.
+
 ## 7. Configuration and constants
 
 No new configuration key in v1. Proposed named constants:
