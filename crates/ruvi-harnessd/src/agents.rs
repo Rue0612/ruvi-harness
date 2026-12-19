@@ -17,6 +17,7 @@ use ruvi_harness_sandbox::{
 };
 use serde::Serialize;
 
+use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
 use crate::agent_shell_cargo::TurnMode;
@@ -90,6 +91,8 @@ pub struct AgentSlot {
     pub permission_timeout: Duration,
     /// The current turn's execution mode, read by the agent's MCP tools.
     pub turn_mode: Arc<TurnMode>,
+    /// The editor diagnostics of the current turn, read by `lsp_diagnostics`.
+    pub editor_diagnostics: Arc<EditorDiagnostics>,
     turns: AtomicU64,
     spend: Mutex<AgentSpend>,
     resources: Mutex<Option<ZoneResources>>,
@@ -209,6 +212,8 @@ pub struct LaunchInputs<'a> {
     pub mcp_service: Arc<dyn AgentToolService>,
     /// The current turn's execution mode, shared with those tools.
     pub turn_mode: Arc<TurnMode>,
+    /// The current turn's editor diagnostics, shared with those tools.
+    pub editor_diagnostics: Arc<EditorDiagnostics>,
 }
 
 /// Why an agent could not start.
@@ -322,6 +327,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         lease_id: input.lease_id,
         permission_timeout: Duration::from_secs(config.permission_timeout_secs),
         turn_mode: Arc::clone(&input.turn_mode),
+        editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         turns: AtomicU64::new(0),
         spend: Mutex::new(AgentSpend::new(
             &worktree.id,
