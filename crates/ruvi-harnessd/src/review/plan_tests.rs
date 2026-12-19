@@ -69,20 +69,32 @@ fn writes_creates_and_deletes() {
             FileChange::Write {
                 path: "a.rs".into(),
                 base: Some(a0),
+                base_sha256: Some(text_sha256("old\n")),
                 text: "new\n".into()
             },
             FileChange::Write {
                 path: "b.rs".into(),
                 base: None,
+                base_sha256: None,
                 text: "created\n".into()
             },
             FileChange::Delete {
                 path: "c.rs".into(),
-                base: c0
+                base: c0,
+                base_sha256: text_sha256("gone\n"),
             },
         ]
     );
     assert_eq!(plan.left_out, vec![]);
+}
+
+#[test]
+fn text_sha256_is_lowercase_hex() {
+    // `printf '' | sha256sum`
+    assert_eq!(
+        text_sha256(""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
 }
 
 #[test]

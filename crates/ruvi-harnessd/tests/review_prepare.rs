@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::supervisor::{GlobalQuotas, INVALID_PARAMS, REVIEW_ERROR, Supervisor};
 use serde_json::{Value, json};
 
@@ -132,6 +133,7 @@ fn the_agents_changes_become_a_plan() {
     };
     assert_eq!(by_path("src/lib.rs")["text"], NEW_RS);
     assert_eq!(by_path("src/lib.rs")["base"], base_blob.as_str());
+    assert_eq!(by_path("src/lib.rs")["baseSha256"], text_sha256(OLD_RS));
     assert_eq!(by_path("docs/notes.md")["base"], Value::Null);
     assert_eq!(by_path("gone.txt")["delete"], true);
     assert_eq!(by_path("gone.txt")["base"], gone_blob.as_str());

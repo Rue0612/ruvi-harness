@@ -95,7 +95,7 @@ impl Plugin {
             problems: Vec::new(),
             busy: Arc::new(AtomicBool::new(false)),
             #[cfg(unix)]
-            chats: Chats::default(),
+            chats: Chats::reviewing(),
         }
     }
 
