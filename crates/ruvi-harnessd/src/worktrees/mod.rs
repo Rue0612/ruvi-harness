@@ -32,12 +32,14 @@ pub mod include;
 pub mod locks;
 mod porcelain;
 pub mod retention;
+mod review_range;
 
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{
     LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
 };
 pub use self::retention::{DEFAULT_MAX_FINISHED_WORKTREES, RetentionPolicy};
+pub use self::review_range::ReviewRange;
 
 use self::porcelain::{agent_worktrees, parse_porcelain};
 

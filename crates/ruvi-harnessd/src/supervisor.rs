@@ -40,6 +40,8 @@ pub const REGISTRY_ERROR: i64 = -32002;
 pub const WORKTREE_ERROR: i64 = -32003;
 /// JSON-RPC error code: an agent could not start or its backend failed.
 pub const AGENT_ERROR: i64 = -32004;
+/// JSON-RPC error code: the review of an agent's work could not be read.
+pub const REVIEW_ERROR: i64 = -32005;
 
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;
@@ -241,6 +243,7 @@ impl Supervisor {
             "worktree/remove" => self.handle_worktree_remove(params),
             "worktree/unlock_stale" => self.handle_unlock_stale(params),
             "worktree/prune_finished" => self.handle_prune_finished(params),
+            "review/prepare" => self.handle_review_prepare(params),
             "agent/start" => self.handle_agent_start(params),
             "agent/prompt" => self.handle_agent_prompt(params, peer),
             "agent/cancel" => self.handle_agent_cancel(params),

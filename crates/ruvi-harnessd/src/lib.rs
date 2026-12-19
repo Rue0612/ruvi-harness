@@ -42,6 +42,7 @@ pub mod git_reader;
 pub mod peer;
 pub mod quotas;
 pub mod registry;
+pub mod review;
 pub mod shim;
 #[cfg(unix)]
 pub mod socket;
@@ -50,6 +51,8 @@ pub mod supervisor;
 #[cfg(unix)]
 mod supervisor_agent;
 mod supervisor_capsule;
+#[cfg(unix)]
+mod supervisor_review;
 mod supervisor_worktree;
 pub mod trusted_config;
 pub mod worktrees;
