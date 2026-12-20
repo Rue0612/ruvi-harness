@@ -1,7 +1,7 @@
 //! How the parser helper's answers read as the syntax step's result.
 
 use collective::cartography::refs::FileRefs;
-use collective::cartography::wire::SkipReason as HelperSkip;
+use collective::cartography::wire::{SkipReason as HelperSkip, SourcePosition};
 use collective::verify::StepStatus;
 
 use super::{syntax_result, unformatted_file};
@@ -56,4 +56,16 @@ fn all_parsing_passes() {
 fn diff_lines_become_relative_files() {
     assert_eq!(unformatted_file("/w/src/a b.rs:12:", "/w"), "src/a b.rs");
     assert_eq!(unformatted_file("src/c.rs:1:", "/w"), "src/c.rs");
+}
+
+/// A parse error with the place the parser stopped names the file, line and
+/// column, as `path:line:column`, so the agent can open it there.
+#[test]
+fn a_placed_parse_error_names_line_and_column() {
+    let files: [(&str, Option<&[u8]>); 1] = [("src/b.rs", Some(b"fn ("))];
+    let at = SourcePosition { line: 3, column: 7 };
+    let answers = [BlobIndex::Skipped(SkipCause::ParseError(at))];
+    let result = syntax_result(&files, &answers);
+    assert_eq!(result.status, StepStatus::Failed);
+    assert_eq!(result.details, ["src/b.rs:3:7: does not parse"]);
 }

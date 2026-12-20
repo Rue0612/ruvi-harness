@@ -13,7 +13,7 @@ use std::process::{Command, Output, Stdio};
 
 use collective::cartography::symbol::FileSymbols;
 use collective::cartography::wire::{
-    self, BlobResult, Hello, MAX_BLOB_BYTES, MAX_RESULT_BYTES, SkipReason,
+    self, BlobResult, Hello, MAX_BLOB_BYTES, MAX_RESULT_BYTES, SkipReason, SourcePosition,
 };
 
 const HELPER: &str = env!("CARGO_BIN_EXE_ruvi-harness-indexer");
@@ -107,8 +107,16 @@ fn answers_every_blob_in_order_after_a_hello() {
     let results = run(&[b"fn a() {}", b"fn (", &huge, b"", &[0xff], b"struct B;"]);
     assert_eq!(results.len(), 6);
     assert_eq!(symbols(&results[0]).symbols()[0].qualname, "a");
-    let skip = |reason| BlobResult::Skipped { reason };
-    assert_eq!(results[1], skip(SkipReason::ParseError));
+    let skip = |reason| BlobResult::Skipped { reason, at: None };
+    // A parse error says where the parser stopped: at the `(` of `fn (`.
+    let at = Some(SourcePosition { line: 1, column: 4 });
+    assert_eq!(
+        results[1],
+        BlobResult::Skipped {
+            reason: SkipReason::ParseError,
+            at
+        }
+    );
     assert_eq!(results[2], skip(SkipReason::TooLarge));
     assert_eq!(
         results[3],

@@ -72,10 +72,20 @@ fn results_have_a_stable_json_shape() {
     // reasons and symbol records as `collective` serializes them. A change
     // here is a wire version bump.
     let skipped = BlobResult::Skipped {
-        reason: SkipReason::ParseError,
+        reason: SkipReason::TooLarge,
+        at: None,
     };
     let json = String::from_utf8(encode_json(&skipped).unwrap()).unwrap();
-    assert_eq!(json, r#"{"status":"skipped","reason":"parse_error"}"#);
+    assert_eq!(json, r#"{"status":"skipped","reason":"too_large"}"#);
+    let parse_error = BlobResult::Skipped {
+        reason: SkipReason::ParseError,
+        at: Some(SourcePosition { line: 3, column: 7 }),
+    };
+    let json = String::from_utf8(encode_json(&parse_error).unwrap()).unwrap();
+    assert_eq!(
+        json,
+        r#"{"status":"skipped","reason":"parse_error","at":{"line":3,"column":7}}"#
+    );
 
     let mut hasher = Ast1Hasher::new();
     hasher.ident("f").unwrap();

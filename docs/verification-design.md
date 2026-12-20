@@ -95,9 +95,10 @@ cached report when nothing changed.
 
 ## 6. Follow-ups
 
-- **Parse-error position:** the helper's `parse_error` skip carries no line or
-  column today. Adding them changes the helper wire format (`WIRE_VERSION`),
-  so it ships as its own PR; until then the syntax step names the file only.
+- **Parse-error position (done):** the helper's `parse_error` skip carries
+  `at: { line, column }`, both counted from 1, the column in characters
+  (wire version 3). The daemon keeps it only on a parse error with both
+  numbers above 0, and the syntax step names `path:line:column`.
 - **LSP quickfix:** applying Ruvi's LSP code actions needs a Plugin API to
   list and apply them; `editor/diagnostics` only reads. It waits for that Ruvi
   API.

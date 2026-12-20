@@ -65,6 +65,7 @@ pub fn serve<R: Read, W: Write>(input: &mut R, output: &mut W) -> Result<(), Wir
             wire::skip_payload(input, len)?;
             BlobResult::Skipped {
                 reason: SkipReason::TooLarge,
+                at: None,
             }
         } else {
             index_blob(&wire::read_payload(input, len)?)
@@ -81,6 +82,7 @@ fn encode_result(result: &BlobResult) -> Result<Vec<u8>, WireError> {
     }
     wire::encode_json(&BlobResult::Skipped {
         reason: SkipReason::OutputTooLarge,
+        at: None,
     })
 }
 

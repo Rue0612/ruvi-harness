@@ -8,7 +8,7 @@ use std::thread;
 use collective::cartography::ast1::hash_encoded;
 use collective::cartography::refs::{Import, SymbolRef};
 use collective::cartography::symbol::SymbolRecord;
-use collective::cartography::wire::SkipReason;
+use collective::cartography::wire::{SkipReason, SourcePosition};
 
 use crate::extract::{Braced, file_symbols};
 use crate::hash::close;
@@ -36,13 +36,41 @@ pub struct Part {
     top_items: usize,
 }
 
+/// Why a piece is skipped, with where the parser stopped when it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Skip {
+    /// The reason sent to the daemon.
+    pub reason: SkipReason,
+    /// Where the parser stopped, for a parse error.
+    pub at: Option<SourcePosition>,
+}
+
+impl From<SkipReason> for Skip {
+    fn from(reason: SkipReason) -> Self {
+        Self { reason, at: None }
+    }
+}
+
+/// Where a parse error starts, counted from 1; `None` when the position
+/// does not fit the wire format.
+fn position(err: &syn::Error) -> Option<SourcePosition> {
+    let start = err.span().start();
+    Some(SourcePosition {
+        line: u32::try_from(start.line).ok()?,
+        column: u32::try_from(start.column).ok()?.checked_add(1)?,
+    })
+}
+
 /// Parses and indexes one piece of source on the calling thread.
 ///
 /// # Errors
 ///
 /// The reason to skip the piece.
-pub fn index_part(source: &str) -> Result<Part, SkipReason> {
-    let mut file = syn::parse_file(source).map_err(|_| SkipReason::ParseError)?;
+pub fn index_part(source: &str) -> Result<Part, Skip> {
+    let mut file = syn::parse_file(source).map_err(|err| Skip {
+        reason: SkipReason::ParseError,
+        at: position(&err),
+    })?;
     normalize(&mut file);
     let extracted = file_symbols(&mut file).map_err(|_| SkipReason::InvalidSymbols)?;
     Ok(Part {

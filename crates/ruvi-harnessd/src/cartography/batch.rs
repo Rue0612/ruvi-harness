@@ -18,7 +18,7 @@ use std::time::Duration;
 use collective::cartography::refs::{FileRefs, validate_refs};
 use collective::cartography::symbol::{SymbolRecord, validate_records};
 use collective::cartography::wire::{
-    self, BlobResult, Hello, MAX_RESULT_BYTES, SkipReason, WireError,
+    self, BlobResult, Hello, MAX_RESULT_BYTES, SkipReason, SourcePosition, WireError,
 };
 
 use crate::git_reader::Watchdog;
@@ -48,6 +48,8 @@ pub enum BlobIndex {
 pub enum SkipCause {
     /// The helper skipped it.
     Helper(SkipReason),
+    /// The helper could not parse it and said where it stopped.
+    ParseError(SourcePosition),
     /// Larger than the reader returns; it was never sent.
     TooLarge,
     /// The helper's symbol list broke the record rules.
@@ -202,6 +204,18 @@ fn read_within(
     frame
 }
 
+/// Why the helper skipped a blob. A position counts only with a parse
+/// error and only when it is a real place (both counted from 1); the helper
+/// reads hostile source, so anything else is dropped.
+fn skip_cause(reason: SkipReason, at: Option<SourcePosition>) -> SkipCause {
+    match at {
+        Some(at) if reason == SkipReason::ParseError && at.line > 0 && at.column > 0 => {
+            SkipCause::ParseError(at)
+        }
+        _ => SkipCause::Helper(reason),
+    }
+}
+
 /// Turns the helper's answer into a checked [`BlobIndex`].
 fn accept(result: BlobResult) -> BlobIndex {
     match result {
@@ -214,6 +228,10 @@ fn accept(result: BlobResult) -> BlobIndex {
                 BlobIndex::Skipped(SkipCause::InvalidSymbols)
             }
         }
-        BlobResult::Skipped { reason } => BlobIndex::Skipped(SkipCause::Helper(reason)),
+        BlobResult::Skipped { reason, at } => BlobIndex::Skipped(skip_cause(reason, at)),
     }
 }
+
+#[cfg(test)]
+#[path = "batch_tests.rs"]
+mod tests;
