@@ -72,7 +72,9 @@ benchmark and `:HarnessStats`.
    (`docs/command-shims-design.md`), where the daemon sees exit status,
    arguments and results.
    Done: `denied` also covers a console tool's refusal line; `failed` is a
-   command that never started, was killed or hit its time limit; a `cargo`
+   command that never started, was killed or hit its time limit, or a `git`
+   that stopped with its fatal status 128 (status 1 is an answer and is not
+   counted, Rue 2026-12-20); a `cargo`
    run that finished with failures is its own `failed_test` record (Rue,
    2026-12-19: a failing test can be useful or wasted), counted apart from
    wasted calls; `repeated` is the same tool, arguments and result as an

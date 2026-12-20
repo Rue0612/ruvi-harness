@@ -4,7 +4,11 @@
 //!
 //! - **Denied:** the tool refused the call (a fixed refusal line).
 //! - **Failed:** a console command never started, was killed by a signal or
-//!   stopped at its time limit, so it gave no result.
+//!   stopped at its time limit, so it gave no result; or `git` stopped with
+//!   its fatal status 128 (a bad name, a missing branch, an invalid
+//!   argument), a command the agent paid for and lost. Its status 1 is an
+//!   answer (`git grep` found nothing, `git diff --exit-code` found changes)
+//!   and is not counted (Rue, 2026-12-20).
 //! - **Failed test:** a `cargo` run finished and reported failures. That is
 //!   its own category (Rue, 2026-12-19), not a wasted call, because a failing
 //!   test can be useful or wasted.
@@ -35,6 +39,8 @@ pub const MAX_REMEMBERED_CALLS: usize = 4096;
 const CONSOLE_TOOLS: &[&str] = &[TOOL_SHELL_CARGO, TOOL_SHELL_GIT];
 /// Exit status of a command that succeeded.
 const EXIT_SUCCESS: i64 = 0;
+/// Exit status of a fatal git error.
+const GIT_FATAL_EXIT: i64 = 128;
 
 /// Calls seen so far: tool, argument hash, result hash.
 #[derive(Debug, Default)]
@@ -76,6 +82,9 @@ pub fn call_record(
     if CONSOLE_TOOLS.contains(&tool) {
         match result.pointer(&format!("/_meta/{}", EXIT_CODE_META.replace('/', "~1"))) {
             Some(Value::Null) => return Some(wasted(WastedReason::Failed, None, None)),
+            Some(code) if tool == TOOL_SHELL_GIT && code.as_i64() == Some(GIT_FATAL_EXIT) => {
+                return Some(wasted(WastedReason::Failed, None, None));
+            }
             Some(code) if tool == TOOL_SHELL_CARGO && code.as_i64() != Some(EXIT_SUCCESS) => {
                 return Some(StatsRecord::FailedTest {
                     agent: agent.to_owned(),

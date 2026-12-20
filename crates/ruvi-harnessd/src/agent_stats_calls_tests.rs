@@ -50,7 +50,8 @@ fn refusals_are_denied_and_start_failures_failed() {
 
 /// A console command with no exit status (signal or time limit) gave no
 /// result and is failed. A cargo run that finished with failures is its own
-/// category, apart from wasted calls; a git error is not counted here.
+/// category, apart from wasted calls. A fatal git error (128) is failed; git's
+/// status 1 is an answer, such as `git grep` finding nothing.
 #[test]
 fn console_results_by_exit_status() {
     let mut seen = SeenCalls::default();
@@ -79,13 +80,20 @@ fn console_results_by_exit_status() {
         &mut seen,
     );
     assert_eq!(green, None);
-    let git = record(
+    let fatal = record(
         TOOL_SHELL_GIT,
         &json!({ "args": ["show", "nope"] }),
         &console("bad revision", &json!(128)),
         &mut seen,
     );
-    assert_eq!(git, None);
+    assert_eq!(reason(fatal), Some(WastedReason::Failed));
+    let no_match = record(
+        TOOL_SHELL_GIT,
+        &json!({ "args": ["grep", "absent"] }),
+        &console("", &json!(1)),
+        &mut seen,
+    );
+    assert_eq!(no_match, None);
 }
 
 /// The same tool, arguments and result again is a repeat, even though each

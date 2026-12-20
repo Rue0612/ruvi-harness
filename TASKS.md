@@ -33,8 +33,8 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 - [ ] Report the line and column of a syntax error from the parser helper (wire format bump, `docs/verification-design.md` §6).
 - [ ] Add the LSP quickfix step once Ruvi's Plugin API can list and apply code actions (`docs/verification-design.md` §6).
 - [ ] Attach deterministic **Red→Green test proofs** and repository rule-gate badges to `review/propose`.
-- [ ] Mount read-only command shims (`git`, `cargo`, …) in Zone A: safe subcommands run for real (no hooks, no `core.fsmonitor`) and return compacted output with a handle to the full text; forbidden ones return one fixed line naming the alternative, never a silent rewrite ([`docs/memory-design.md`](./docs/memory-design.md) §8; proposal in [`docs/command-shims-design.md`](./docs/command-shims-design.md)).
-- [ ] Record wasted tool calls (denied, failed, repeated) and their token cost in the flight recorder.
+- [x] Mount read-only command shims (`git`, `cargo`, …) in Zone A: safe subcommands run for real (no hooks, no `core.fsmonitor`) and return compacted output with a handle to the full text; forbidden ones return one fixed line naming the alternative, never a silent rewrite ([`docs/memory-design.md`](./docs/memory-design.md) §8; proposal in [`docs/command-shims-design.md`](./docs/command-shims-design.md)).
+- [x] Record wasted tool calls (denied, failed, repeated) and their token cost in the flight recorder.
 
 ### Wave 1.3 — Memory (L0/L1/L2) & `:HarnessStats` ([`docs/memory-design.md`](./docs/memory-design.md), Ruvi ADR 0027)
 Depends on Wave 1.1 for `symbol` anchors (ships with `file` anchors before that) and on Wave 1.4 for the per-agent MCP socket.
