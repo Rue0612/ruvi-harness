@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use collective::cartography::wire::{MAX_BLOB_BYTES, SkipReason as HelperSkip};
+use collective::cartography::wire::{MAX_BLOB_BYTES, SkipReason as HelperSkip, SourcePosition};
 use collective::compact::cargo::compact_cargo_json;
 use collective::verify::fingerprint::{Content, Fingerprint, parse_sha256sum};
 use collective::verify::status::{STATUS_ARGS, WorktreeStatus, parse_status};
@@ -276,6 +276,9 @@ fn syntax_result(files: &[(&str, Option<&[u8]>)], answers: &[BlobIndex]) -> Step
         match answer.map(verdict) {
             Some(Verdict::Parses) => {}
             Some(Verdict::Broken(why)) => failed.push(format!("{path}: {why}")),
+            Some(Verdict::BrokenAt(at)) => {
+                failed.push(format!("{path}:{}:{}: does not parse", at.line, at.column));
+            }
             Some(Verdict::Unchecked(why)) => unchecked.push(format!("{path}: not checked, {why}")),
             None => unchecked.push(format!("{path}: not checked, unreadable or too large")),
         }
@@ -298,6 +301,7 @@ fn syntax_result(files: &[(&str, Option<&[u8]>)], answers: &[BlobIndex]) -> Step
 enum Verdict {
     Parses,
     Broken(&'static str),
+    BrokenAt(SourcePosition),
     Unchecked(&'static str),
 }
 
@@ -307,6 +311,7 @@ fn verdict(answer: &BlobIndex) -> Verdict {
         | BlobIndex::Skipped(SkipCause::Helper(
             HelperSkip::InvalidSymbols | HelperSkip::OutputTooLarge,
         )) => Verdict::Parses,
+        BlobIndex::Skipped(SkipCause::ParseError(at)) => Verdict::BrokenAt(*at),
         BlobIndex::Skipped(SkipCause::Helper(HelperSkip::ParseError)) => {
             Verdict::Broken("does not parse")
         }

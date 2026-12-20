@@ -5,19 +5,22 @@ use collective::cartography::symbol::{
 };
 use collective::cartography::wire::{BlobResult, MAX_BLOB_BYTES, SkipReason};
 
+use std::fmt::Write as _;
+
 use crate::index::index_blob;
 use crate::precheck::MAX_BRACKET_DEPTH;
+use crate::split::PARALLEL_MIN_BYTES;
 
 fn symbols(source: &str) -> Vec<SymbolRecord> {
     match index_blob(source.as_bytes()) {
         BlobResult::Ok { symbols, .. } => symbols,
-        BlobResult::Skipped { reason } => panic!("skipped: {reason:?}"),
+        BlobResult::Skipped { reason, .. } => panic!("skipped: {reason:?}"),
     }
 }
 
 fn skipped(bytes: &[u8]) -> SkipReason {
     match index_blob(bytes) {
-        BlobResult::Skipped { reason } => reason,
+        BlobResult::Skipped { reason, .. } => reason,
         BlobResult::Ok { .. } => panic!("expected a skip"),
     }
 }
@@ -178,4 +181,29 @@ fn cfg_variants_share_an_identity() {
     assert_eq!(found.len(), 2);
     assert_eq!(found[0].qualname, found[1].qualname);
     assert_ne!(found[0].hash, found[1].hash);
+}
+
+/// A parse error says where the parser stopped, counted from 1, in the
+/// whole file even when a large file is first cut into parts: a part that
+/// fails sends the file back to one whole parse, whose position is the
+/// file's own.
+#[test]
+fn parse_errors_carry_the_file_position() {
+    let at = |source: &str| match index_blob(source.as_bytes()) {
+        BlobResult::Skipped {
+            reason: SkipReason::ParseError,
+            at,
+        } => at,
+        other => panic!("expected a parse error: {other:?}"),
+    };
+    let small = at("fn ok() {}\nfn broken( {}\n").expect("position");
+    assert_eq!((small.line, small.column), (2, 10));
+    let good_lines = PARALLEL_MIN_BYTES / "fn f0() {}\n".len() + 1;
+    let mut large = (0..good_lines).fold(String::new(), |mut text, n| {
+        let _ = writeln!(text, "fn f{n}() {{}}");
+        text
+    });
+    large.push_str("fn broken( {}\n");
+    let deep = at(&large).expect("position");
+    assert_eq!(deep.line, u32::try_from(good_lines + 1).unwrap());
 }

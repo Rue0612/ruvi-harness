@@ -150,6 +150,7 @@ fn answer(role: Role, answered: usize, out: &mut impl Write) {
             out,
             &BlobResult::Skipped {
                 reason: SkipReason::ParseError,
+                at: None,
             },
         ),
         Role::WrongHello | Role::Silent => {}

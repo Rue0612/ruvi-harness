@@ -34,7 +34,7 @@ pub const WIRE_FORMAT: &str = "ruvi-harness-indexer";
 
 /// Version of this framing and of the JSON messages. Any incompatible change
 /// bumps it.
-pub const WIRE_VERSION: u32 = 2;
+pub const WIRE_VERSION: u32 = 3;
 
 /// Bytes of the little-endian length that starts every frame.
 pub const FRAME_LEN_BYTES: usize = 4;
@@ -102,7 +102,19 @@ pub enum BlobResult {
     Skipped {
         /// Why.
         reason: SkipReason,
+        /// Where the parser stopped, for [`SkipReason::ParseError`] only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<SourcePosition>,
     },
+}
+
+/// A place in a source file, both counted from 1, the column in characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourcePosition {
+    /// Line, from 1.
+    pub line: u32,
+    /// Column in characters, from 1.
+    pub column: u32,
 }
 
 /// Why the helper skipped a blob (fail closed, design §1).

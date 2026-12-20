@@ -129,7 +129,6 @@ mod linux {
     use collective::cartography::blast::DEFAULT_BLAST_DEPTH;
     use collective::cartography::refs::{RefKind, SymbolRef};
     use collective::cartography::symbol::SymbolKind;
-    use collective::cartography::wire::SkipReason;
     use ruvi_harnessd::cartography::{
         BlobCache, BlobIndex, DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, FileIndex, Indexer,
         IndexerSandbox, SkipCause, index_blobs, index_tree,
@@ -179,9 +178,11 @@ mod linux {
                 ("Point".to_owned(), SymbolKind::Struct)
             ]
         );
-        assert_eq!(
-            answers[1],
-            BlobIndex::Skipped(SkipCause::Helper(SkipReason::ParseError))
+        // The real helper says where the parser stopped: line 1 of BROKEN_RS.
+        assert!(
+            matches!(answers[1], BlobIndex::Skipped(SkipCause::ParseError(at)) if at.line == 1),
+            "{:?}",
+            answers[1]
         );
         let BlobIndex::Symbols { refs, .. } = &answers[2] else {
             panic!("caller skipped: {:?}", answers[2]);
@@ -308,7 +309,7 @@ mod linux {
         assert_eq!(file_symbols(&index.files["src/main.rs"]), 1);
         assert!(matches!(
             index.files["src/broken.rs"],
-            FileIndex::Skipped(SkipCause::Helper(SkipReason::ParseError))
+            FileIndex::Skipped(SkipCause::ParseError(_))
         ));
         assert_eq!(index.other_files, 1);
         assert_eq!(index.skipped.symlinks, 1);
