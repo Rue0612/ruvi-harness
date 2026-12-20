@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
+use crate::agent_stats::AgentStats;
 use crate::agent_verify::{self, TOOL_VERIFY, Verifier};
 use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
 
@@ -32,7 +33,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_VERIFY,
 ];
 /// Line after a compact answer naming where the full output is.
-const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
+pub(crate) const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
 
 /// The agent behind an MCP connection, taken from the socket it connected to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +74,7 @@ pub struct AgentCapsuleTools {
     shell_cargo: Option<Arc<ShellCargo>>,
     shell_git: Option<Arc<ShellGit>>,
     verify: Option<Arc<Verifier>>,
+    stats: Option<Arc<AgentStats>>,
 }
 
 impl AgentCapsuleTools {
@@ -86,7 +88,15 @@ impl AgentCapsuleTools {
             shell_cargo: None,
             shell_git: None,
             verify: None,
+            stats: None,
         }
+    }
+
+    /// Also records the calls it answers itself in `stats`.
+    #[must_use]
+    pub fn with_stats(mut self, stats: Arc<AgentStats>) -> Self {
+        self.stats = Some(stats);
+        self
     }
 
     /// Also serves `shell_cargo` through `tool`.
@@ -131,6 +141,15 @@ impl AgentCapsuleTools {
                 result
             }
             Err(line) => tool_error(&line),
+        }
+    }
+
+    /// Notes the answered call in the flight recorder, when there is one.
+    fn record(&self, message: &Value, result: &Value) {
+        if let Some(stats) = &self.stats {
+            let tool = message.pointer("/params/name").and_then(Value::as_str);
+            let arguments = message.pointer("/params/arguments").unwrap_or(&Value::Null);
+            stats.record_call(tool.unwrap_or_default(), arguments, result);
         }
     }
 
@@ -186,11 +205,14 @@ impl AgentToolService for AgentCapsuleTools {
             }
             Some(TOOLS_CALL) => match check_call(caller, message) {
                 Ok(()) => match self.own_tool(message) {
-                    Some(result) => Some(json!({
+                    Some(result) => {
+                        self.record(message, &result);
+                        Some(json!({
                         "jsonrpc": JSONRPC_VERSION,
                         "id": id,
-                        "result": result,
-                    })),
+                            "result": result,
+                        }))
+                    }
                     None => self.handler.handle(message),
                 },
                 Err((code, text)) => Some(error_response(id, code, &text)),

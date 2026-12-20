@@ -277,6 +277,8 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
         (stats.stats.input(), stats.stats.output()),
         (INPUT_TOKENS, OUTPUT_TOKENS)
     );
+    // The refused `git push` and `cargo install` the fake driver ran.
+    assert_eq!(stats.stats.wasted_calls(), 2);
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(
         logged.contains("landlock abi"),

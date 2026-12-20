@@ -53,6 +53,11 @@ pub trait CommandConsole: Send + Sync + Debug {
 /// (a number, or `null` after a signal or the time limit), for the shims.
 pub const EXIT_CODE_META: &str = "ruvi-harness/exitCode";
 
+/// Marks every line saying that a console command never started (no lease,
+/// no scratch directory, no sandbox), so the flight recorder can tell it
+/// from a refusal.
+pub const NOT_STARTED: &str = " could not start: ";
+
 /// The compact answer of a console tool and the full text it came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellAnswer {
@@ -119,7 +124,10 @@ impl ZoneCCommand {
     /// A line for the agent when the run could not start.
     pub fn run(&self, setup: &CommandSetup<'_>, args: &[String]) -> Result<ConsoleRun, String> {
         let program = setup.program;
-        let lease_id = self.leases.acquire(&self.task_id)?;
+        let lease_id = self
+            .leases
+            .acquire(&self.task_id)
+            .map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         let _lease = LeaseGuard {
             leases: self.leases.as_ref(),
             lease_id,
@@ -128,7 +136,7 @@ impl ZoneCCommand {
         let tmp_dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
         let prepared = fs::create_dir_all(&tmp_dir)
             .and_then(|()| setup.target_dir.map_or(Ok(()), fs::create_dir_all));
-        prepared.map_err(|err| format!("{program} could not start: {err}"))?;
+        prepared.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         let spec = ZoneCSpec {
             worktree: &self.worktree,
             git_common_dir: &self.git_common_dir,
@@ -146,7 +154,7 @@ impl ZoneCCommand {
             .launcher
             .run_zone_c(&spec, OsStr::new(program), &os_args);
         let _ = fs::remove_dir_all(&tmp_dir);
-        let outcome = outcome.map_err(|err| format!("{program} could not start: {err}"))?;
+        let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         Ok(ConsoleRun {
             exit_code: outcome.exit_code,
             stdout: String::from_utf8_lossy(&outcome.stdout).into_owned(),

@@ -101,6 +101,8 @@ pub struct TaskStats {
     unknown_turns: u64,
     wasted_calls: u64,
     wasted_tokens: u64,
+    failed_tests: u64,
+    failed_test_tokens: u64,
 }
 
 impl TaskStats {
@@ -125,6 +127,13 @@ impl TaskStats {
     pub fn record_wasted(&mut self, w: WastedCall) {
         self.wasted_calls = self.wasted_calls.saturating_add(1);
         self.wasted_tokens = self.wasted_tokens.saturating_add(w.tokens);
+    }
+
+    /// Adds one test or check run that finished and reported failures: its
+    /// own category, because a failure can be useful or wasted.
+    pub fn record_failed_test(&mut self, tokens: u64) {
+        self.failed_tests = self.failed_tests.saturating_add(1);
+        self.failed_test_tokens = self.failed_test_tokens.saturating_add(tokens);
     }
 
     /// Total cost-weighted input over the known-source turns.
@@ -189,6 +198,18 @@ impl TaskStats {
     #[must_use]
     pub fn has_unknown(&self) -> bool {
         self.unknown_turns > 0
+    }
+
+    /// Test or check runs that finished with failures.
+    #[must_use]
+    pub fn failed_tests(&self) -> u64 {
+        self.failed_tests
+    }
+
+    /// Estimated tokens of those runs.
+    #[must_use]
+    pub fn failed_test_tokens(&self) -> u64 {
+        self.failed_test_tokens
     }
 }
 

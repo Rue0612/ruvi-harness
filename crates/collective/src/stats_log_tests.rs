@@ -23,6 +23,8 @@ fn wasted(tool: &str, bytes: u64) -> StatsRecord {
         tool: tool.into(),
         reason: WastedReason::Denied,
         bytes,
+        args_sha256: None,
+        result_sha256: None,
     }
 }
 
@@ -232,4 +234,41 @@ fn files_are_owner_only() {
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&tmp.path().join(STATS_DIR)), 0o700);
     assert_eq!(mode(&stats_path(tmp.path(), TASK).unwrap()), 0o600);
+}
+
+/// A finished test or check run with failures has its own category: it is
+/// counted apart from wasted calls, with the same bytes-based estimate, and
+/// repeat hashes on a wasted line survive a replay without changing totals.
+#[test]
+fn failed_tests_are_their_own_category() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = StatsLog::open(dir.path(), TASK).unwrap();
+    log.append(StatsRecord::FailedTest {
+        agent: "a1".into(),
+        turn: 2,
+        tool: "shell_cargo".into(),
+        bytes: 9,
+    })
+    .unwrap();
+    log.append(StatsRecord::Wasted {
+        agent: "a1".into(),
+        turn: 2,
+        tool: "shell_git".into(),
+        reason: WastedReason::Repeated,
+        bytes: 4,
+        args_sha256: Some("ab".repeat(32)),
+        result_sha256: Some("cd".repeat(32)),
+    })
+    .unwrap();
+    drop(log);
+    let replay = replay(dir.path(), TASK).unwrap();
+    assert_eq!(replay.stats.failed_tests(), 1);
+    assert_eq!(replay.stats.failed_test_tokens(), estimate_tokens(9));
+    assert_eq!(replay.stats.wasted_calls(), 1);
+    let text = log_text(dir.path());
+    assert!(text.contains(r#""t":"failed_test""#), "{text}");
+    assert!(
+        text.contains(&format!(r#""args_sha256":"{}""#, "ab".repeat(32))),
+        "{text}"
+    );
 }

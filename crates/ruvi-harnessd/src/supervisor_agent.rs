@@ -195,13 +195,16 @@ impl Supervisor {
             .join(project_key(store.repo_root()))
             .join(&worktree.id);
         let turn_mode = Arc::new(TurnMode::default());
-        let tools = self.console_tools(
-            &worktree,
-            store.common_dir(),
-            &agent_dir,
-            &trampoline,
-            &turn_mode,
-        );
+        let stats = Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id));
+        let tools = self
+            .console_tools(
+                &worktree,
+                store.common_dir(),
+                &agent_dir,
+                &trampoline,
+                &turn_mode,
+            )
+            .with_stats(Arc::clone(&stats));
         let launched = launch(&LaunchInputs {
             backend_id: &req.backend,
             config: &config,
@@ -213,7 +216,7 @@ impl Supervisor {
             lease_id,
             mcp_service: Arc::new(tools),
             turn_mode: Arc::clone(&turn_mode),
-            stats: Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id)),
+            stats,
         });
         match launched {
             Ok((slot, capabilities)) => {
@@ -279,6 +282,7 @@ impl Supervisor {
         }
         // Numbered under the lock, so numbers follow the order turns run.
         let turn = slot.next_turn();
+        slot.stats.set_turn(turn);
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
         let metered = Metered::new(relay, |tokens, cost| {
             // A tripped global cap is reported once the turn ends.
