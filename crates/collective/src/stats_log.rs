@@ -93,6 +93,23 @@ pub enum StatsRecord {
         reason: WastedReason,
         /// Bytes of arguments plus result as the agent received them.
         bytes: u64,
+        /// SHA-256 of the canonical arguments, for repeats.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        args_sha256: Option<String>,
+        /// SHA-256 of the result, for repeats.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result_sha256: Option<String>,
+    },
+    /// A test or check run that finished and reported failures.
+    FailedTest {
+        /// Agent id.
+        agent: String,
+        /// Turn number.
+        turn: u64,
+        /// Tool name.
+        tool: String,
+        /// Bytes of arguments plus result as the agent received them.
+        bytes: u64,
     },
     /// The size cap was reached; nothing follows this line.
     Truncated,
@@ -138,11 +155,26 @@ impl StatsRecord {
                 tool,
                 reason,
                 bytes,
+                args_sha256,
+                result_sha256,
             } => Self::Wasted {
                 agent: clean_name(&agent),
                 turn,
                 tool: clean_name(&tool),
                 reason,
+                bytes,
+                args_sha256: args_sha256.as_deref().map(clean_name),
+                result_sha256: result_sha256.as_deref().map(clean_name),
+            },
+            Self::FailedTest {
+                agent,
+                turn,
+                tool,
+                bytes,
+            } => Self::FailedTest {
+                agent: clean_name(&agent),
+                turn,
+                tool: clean_name(&tool),
                 bytes,
             },
             other @ (Self::Start { .. } | Self::Truncated) => other,
@@ -377,6 +409,9 @@ fn fold(out: &mut StatsReplay, record: StatsRecord) {
             reason,
             tokens: estimate_tokens(bytes),
         }),
+        StatsRecord::FailedTest { bytes, .. } => {
+            out.stats.record_failed_test(estimate_tokens(bytes));
+        }
         StatsRecord::Start { .. } | StatsRecord::Truncated => {}
     }
 }
