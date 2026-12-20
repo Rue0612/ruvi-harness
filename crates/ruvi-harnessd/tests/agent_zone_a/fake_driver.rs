@@ -8,9 +8,9 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use super::{
-    ASK_PROMPT, BACKEND, COST_MICROS, FAIL_PROMPT, FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT,
-    GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET, LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV,
-    SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
+    ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_ANSWER, EXPLAIN_PROMPT_START, FAIL_PROMPT,
+    FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET,
+    LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
 };
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
@@ -35,6 +35,15 @@ pub fn run_fake_driver() {
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == WAIT_PROMPT => waiting = id,
+            "driver/prompt"
+                if msg["params"]["prompt"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with(EXPLAIN_PROMPT_START)) =>
+            {
+                let text = format!("mode={} {EXPLAIN_ANSWER}", msg["params"]["mode"]);
+                emit(&mut out, &json!({ "type": "text_delta", "text": text }));
+                reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
+            }
             "driver/prompt" if msg["params"]["prompt"] == STREAM_PROMPT => {
                 for event in [
                     json!({ "type": "text_delta", "text": "one " }),

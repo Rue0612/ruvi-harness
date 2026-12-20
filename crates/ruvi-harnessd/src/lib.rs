@@ -56,6 +56,8 @@ pub mod supervisor;
 mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
+mod supervisor_explain;
+#[cfg(unix)]
 mod supervisor_review;
 mod supervisor_worktree;
 pub mod trusted_config;
