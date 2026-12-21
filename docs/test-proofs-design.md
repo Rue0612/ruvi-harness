@@ -1,6 +1,6 @@
 # Red→Green test proofs and rule-gate badges (Wave 1.2)
 
-- Status: **proposal**. Rue decided Q1–Q4 on 2026-12-21 (§7); Q5 is open. No code yet.
+- Status: **decided** (Rue, 2026-12-21; Q1–Q5 resolved in §7). Daemon implementation in progress; plugin UI pending.
 - Task: `TASKS.md` Wave 1.2, "Attach deterministic Red→Green test proofs and
   repository rule-gate badges to `review/propose`".
 - Builds on: `docs/walkthrough-design.md` (review pipeline and `ui/flow`
@@ -97,7 +97,7 @@ command that does anything; Zone C limits the damage but the user never
 chose it. Rejected: reading gates from `AGENTS.md`, `.ruvi/` or any file in
 the worktree.
 
-Proposed built-in gates for Rust repositories (Q5):
+Built-in gates for Rust repositories (Q5 a, decided 2026-12-21):
 
 | Gate | Command (Zone C, `--offline`) |
 | :--- | :--- |
@@ -132,7 +132,7 @@ The review already opens a walkthrough flow (`ui/flow/open`) after
 | Q4 | Does a test that does not compile on the old code count as Red? | a. yes, as a weaker "Red→Green (compile)" badge · b. no, "No proof" | **a**: it is true that the test needs the change, and the badge says how |
 | Q5 | Which gates? | a. the three built-in gates above · b. a list in `config.toml` (trusted config, needs an ADR) | **a** now (KISS/YAGNI); b when a second language needs other commands |
 
-**Decided (Rue, 2026-12-21):** Q1 a (flow nodes in the review map), Q2 a (runs on every `review/prepare`), Q3 a ("Not provable"), Q4 a (counts, with its own weaker badge). Q5 is open.
+**Decided (Rue, 2026-12-21):** Q1 a (flow nodes in the review map), Q2 a (runs on every `review/prepare`), Q3 a ("Not provable"), Q4 a (counts, with its own weaker badge), Q5 a (three fixed built-in Rust gates: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`; never from repository files and without expanding `config.toml` now).
 
 Security does not differ between the options of any question: every option
 runs the same commands in the same Zone C, and none takes a command from the

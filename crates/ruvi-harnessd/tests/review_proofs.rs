@@ -110,12 +110,12 @@ fn proofs_and_gates_of_an_agents_change() {
     let proved = node(nodes, "proof:src/lib_tests.rs:answers");
     assert!(
         proved["title"].as_str().unwrap().ends_with("Red→Green"),
-        "{proved}"
+        "{proved}\nanswer={answer}"
     );
-    assert_eq!(proved["kind"], "tip");
+    assert_eq!(proved["kind"], "tip", "{proved}\nanswer={answer}");
     let unproved = node(nodes, "proof:src/lib_tests.rs:stays_positive");
-    assert_eq!(unproved["kind"], "risk", "{unproved}");
+    assert_eq!(unproved["kind"], "risk", "{unproved}\nanswer={answer}");
     let gates = node(nodes, "gates");
-    assert_eq!(gates["kind"], "tip", "{gates}");
+    assert_eq!(gates["kind"], "tip", "{gates}\nanswer={answer}");
     assert_eq!(answer["result"]["errors"], json!([]), "{answer}");
 }

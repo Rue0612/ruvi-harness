@@ -280,3 +280,87 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
     assert!(!args.iter().any(|a| a == crate::ZONE_A_MCP_DIR), "{args:?}");
     assert!(!executes_trampoline(&args), "{args:?}");
 }
+
+/// Zone C must allow both writing and executing inside an isolated
+/// `CARGO_TARGET_DIR` (Landlock strips `Execute` from `write`), while keeping
+/// `tmp_dir`, `git_common_dir`, and `canary_env_file` non-executable and
+/// preserving offline isolation.
+#[test]
+fn zone_c_cargo_target_dir_is_writable_and_executable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path().join("worktree");
+    let git_dir = tmp.path().join("git");
+    let cmd_tmp = tmp.path().join("tmp");
+    let target_dir = tmp.path().join("target-head");
+    let empty_ro = tmp.path().join("empty");
+    let canary_env = tmp.path().join("canary.env");
+    for d in [&wt, &git_dir, &cmd_tmp, &target_dir, &empty_ro] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(&canary_env, "SECRET=RUVI_CANARY_deadbeef\n").unwrap();
+
+    let launcher = ZoneLauncher {
+        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+    };
+    let spec = ZoneCSpec {
+        worktree: &wt,
+        git_common_dir: &git_dir,
+        tmp_dir: &cmd_tmp,
+        cargo_target_dir: Some(&target_dir),
+        canary_env_file: Some(&canary_env),
+        path_var: Some(OsStr::new("/usr/bin")),
+        home: None,
+        limits: ResourceLimits::console_defaults(),
+        timeout: DEFAULT_CONSOLE_TIMEOUT,
+        extra_env: &[],
+    };
+
+    let policy = spec.policy();
+    assert!(policy.write.contains(&target_dir), "{policy:?}");
+    assert!(policy.execute.contains(&target_dir), "{policy:?}");
+    assert!(!policy.execute.contains(&cmd_tmp), "{policy:?}");
+    assert!(!policy.execute.contains(&git_dir), "{policy:?}");
+    assert!(!policy.execute.contains(&canary_env), "{policy:?}");
+    assert!(!policy.write.contains(&git_dir), "{policy:?}");
+    assert!(!policy.write.contains(&canary_env), "{policy:?}");
+
+    let (args, _guard) = launcher
+        .build_zone_c_args(
+            &spec,
+            &empty_ro,
+            OsStr::new("cargo"),
+            &[OsString::from("test"), OsString::from("--offline")],
+        )
+        .unwrap();
+    assert!(
+        args.windows(3).any(|w| w[0] == "--bind-try"
+            && w[1] == target_dir.as_os_str()
+            && w[2] == target_dir.as_os_str()),
+        "CARGO_TARGET_DIR must stay mounted RW: {args:?}"
+    );
+    assert!(
+        !args.windows(3).any(|w| w[0] == "--ro-bind-try"
+            && w[1] == target_dir.as_os_str()
+            && w[2] == target_dir.as_os_str()),
+        "CARGO_TARGET_DIR must not be downgraded to RO: {args:?}"
+    );
+    assert!(
+        args.windows(3).any(|w| w[0] == "--setenv"
+            && w[1] == "CARGO_TARGET_DIR"
+            && w[2] == target_dir.as_os_str()),
+        "CARGO_TARGET_DIR env var missing: {args:?}"
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == crate::WRITE_FLAG && w[1] == target_dir.as_os_str()),
+        "trampoline --write for CARGO_TARGET_DIR missing: {args:?}"
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == crate::EXECUTE_FLAG && w[1] == target_dir.as_os_str()),
+        "trampoline --execute for CARGO_TARGET_DIR missing: {args:?}"
+    );
+    assert!(!args.iter().any(|a| a == "--share-net"), "{args:?}");
+    assert!(!args.iter().any(|a| a == crate::NETWORK_FLAG), "{args:?}");
+}

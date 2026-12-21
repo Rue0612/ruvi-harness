@@ -122,6 +122,9 @@ impl ZoneCSpec<'_> {
         );
         if let Some(target_dir) = self.cargo_target_dir {
             policy.write.push(target_dir.to_path_buf());
+            // Compiled test binaries, build scripts, and proc-macros run from
+            // `CARGO_TARGET_DIR`; Landlock strips `AccessFs::Execute` from `write`.
+            policy.execute.push(target_dir.to_path_buf());
         }
         if let Some(canary) = self.canary_env_file {
             policy.read.push(canary.to_path_buf());
