@@ -8,6 +8,7 @@
 
 mod flow;
 mod plan;
+pub mod run;
 
 pub use self::flow::{GATES_NODE_ID, PROOFS_TAG, gate_node, proof_node};
 pub use self::plan::{PlannedTest, ProofPlan, TestTarget, Unprovable, plan_proofs};
@@ -163,5 +164,7 @@ impl GateResult {
     }
 }
 
+#[cfg(test)]
+mod run_tests;
 #[cfg(test)]
 mod tests;
