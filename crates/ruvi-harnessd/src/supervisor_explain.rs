@@ -123,6 +123,9 @@ impl Supervisor {
                 // Every tool ask is denied: an explanation reads, never acts.
                 confirm: false,
                 cancelled: Some(cancelled),
+                // No editor read stands behind this turn, so the agent is told
+                // none are available rather than shown the last prompt's.
+                diagnostics: None,
             },
             None,
         );

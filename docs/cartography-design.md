@@ -203,6 +203,27 @@ syntax check for the Wave 1.2 Pre-LLM loop is the same helper's parse result
 (0 tokens). A server run by the harness (`rust-analyzer` executes build
 scripts and proc macros, which are repository code) would belong in Zone C.
 
+*Implemented:* Ruvi has no event for changed diagnostics, so the plugin
+reads `editor/diagnostics` (every buffer) each time it sends `agent/prompt`
+(`:Harness prompt` and each chat line) and attaches the entries as
+`diagnostics`. Without the grant or an answer the prompt carries none. The
+daemon keeps, per agent and per turn, only the entries of files inside that
+agent's worktree (absolute, `..`-free paths under the worktree or its
+canonical path), relative to it; the editor's other buffers, the user's
+checkout included, never reach the agent, not even as a count, since Zone A
+mounts only the worktree. Entries are validated and bounded
+(`collective::diagnostics`: count, message length, cleaned lines). The agent
+reads them with the read-only MCP tool `lsp_diagnostics` (optional `path`
+prefix): errors first, 1-based `path:line:col`, at most 50 lines, with an
+`output_read` handle to the full list when it is longer. A prompt without
+diagnostics clears the snapshot, so the tool never passes an earlier turn's
+diagnostics off as current; it says "not available" instead. These are the
+diagnostics of buffers open in Ruvi when the prompt was sent: files the
+agent changes during the turn are not re-checked (the Wave 1.2 loop's
+offline `cargo check` covers that). A daemon-to-plugin ask during the turn
+(fresh reads) was set aside: the MCP tool runs outside the turn's
+connection, so it would need new plumbing into the turn loop.
+
 **What would change it:** benchmarks showing syntactic edges too wrong for
 blast radius to be useful, or a Plugin API with symbol queries.
 

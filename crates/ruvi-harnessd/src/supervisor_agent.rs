@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_confirm::ConfirmContext;
+use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
@@ -74,6 +75,11 @@ pub(crate) struct AgentPromptParams {
     /// Set to drop the prompt if it is still waiting for the turn before it.
     #[serde(skip)]
     pub(crate) cancelled: Option<Arc<AtomicBool>>,
+    /// The editor's `editor/diagnostics` entries, read by the client when it
+    /// sent this prompt; the worktree's part is what `lsp_diagnostics` shows
+    /// for the turn. Missing means none this turn.
+    #[serde(default)]
+    pub(crate) diagnostics: Option<Value>,
 }
 
 mod optional_mode {
@@ -196,6 +202,7 @@ impl Supervisor {
             .join(project_key(store.repo_root()))
             .join(&worktree.id);
         let turn_mode = Arc::new(TurnMode::default());
+        let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let stats = Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id));
         let tools = self
             .console_tools(
@@ -205,7 +212,8 @@ impl Supervisor {
                 &trampoline,
                 &turn_mode,
             )
-            .with_stats(Arc::clone(&stats));
+            .with_stats(Arc::clone(&stats))
+            .with_diagnostics(Arc::clone(&diagnostics));
         let launched = launch(&LaunchInputs {
             backend_id: &req.backend,
             config: &config,
@@ -217,6 +225,7 @@ impl Supervisor {
             lease_id,
             mcp_service: Arc::new(tools),
             turn_mode: Arc::clone(&turn_mode),
+            editor_diagnostics: diagnostics,
             stats,
         });
         match launched {
@@ -281,6 +290,8 @@ impl Supervisor {
         if let Some(refusal) = slot.spend().refusal() {
             return Err((QUOTA_EXHAUSTED, refusal));
         }
+        // Under the lock, so a queued prompt cannot replace them mid-turn.
+        slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         // Numbered under the lock, so numbers follow the order turns run.
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);

@@ -18,6 +18,7 @@ use ruvi_harness_sandbox::{
 };
 use serde::Serialize;
 
+use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
 use crate::agent_shell_cargo::TurnMode;
@@ -92,6 +93,8 @@ pub struct AgentSlot {
     pub permission_timeout: Duration,
     /// The current turn's execution mode, read by the agent's MCP tools.
     pub turn_mode: Arc<TurnMode>,
+    /// The editor diagnostics of the current turn, read by `lsp_diagnostics`.
+    pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The task's flight recorder.
     pub stats: Arc<AgentStats>,
     /// Secrets and canaries the agent's proxy watches for.
@@ -215,6 +218,8 @@ pub struct LaunchInputs<'a> {
     pub mcp_service: Arc<dyn AgentToolService>,
     /// The current turn's execution mode, shared with those tools.
     pub turn_mode: Arc<TurnMode>,
+    /// The current turn's editor diagnostics, shared with those tools.
+    pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The task's flight recorder.
     pub stats: Arc<AgentStats>,
 }
@@ -353,6 +358,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         lease_id: input.lease_id,
         permission_timeout: Duration::from_secs(config.permission_timeout_secs),
         turn_mode: Arc::clone(&input.turn_mode),
+        editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         stats: Arc::clone(&input.stats),
         secrets,
         turns: AtomicU64::new(0),
