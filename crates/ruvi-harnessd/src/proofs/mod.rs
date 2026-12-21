@@ -1,0 +1,167 @@
+//! Red→Green test proofs and rule-gate badges
+//! (`docs/test-proofs-design.md`).
+//!
+//! This module decides, from data alone, which tests of a turn can be proven,
+//! which files the red tree takes from the head, what a test run's output
+//! says, and what a pair of runs proves. Running the tests in Zone C and
+//! showing the results are done by its callers.
+
+mod flow;
+mod plan;
+
+pub use self::flow::{GATES_NODE_ID, PROOFS_TAG, gate_node, proof_node};
+pub use self::plan::{PlannedTest, ProofPlan, TestTarget, Unprovable, plan_proofs};
+
+/// What one test did in one run of `cargo test`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestRun {
+    /// libtest reported the test `ok`.
+    Passed,
+    /// libtest reported the test `FAILED`.
+    Failed,
+    /// The test target did not build, so the test never ran.
+    BuildFailed,
+    /// The build succeeded but no test by that path ran (absent or ignored).
+    NotFound,
+    /// The run was stopped (time limit) before libtest reported the test.
+    Unfinished,
+}
+
+/// What a test's runs on the red and head trees prove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Proof {
+    /// Fails on the old code, passes on the new code.
+    RedGreen,
+    /// Does not build against the old code, passes on the new code: proves
+    /// only that the test needs the new code (Rue, 2026-12-21: its own,
+    /// weaker badge).
+    RedGreenCompile,
+    /// Passes on both: the test does not catch the change.
+    NoProof,
+    /// Does not pass on the new code.
+    Failing,
+    /// Cannot be proven, and why.
+    NotProvable(Unprovable),
+    /// A run was stopped before the test reported.
+    Unfinished,
+}
+
+impl Proof {
+    /// Whether the reviewer should look at it first (a `risk` node).
+    #[must_use]
+    pub const fn is_risk(self) -> bool {
+        matches!(self, Self::NoProof | Self::Failing)
+    }
+}
+
+/// What the runs prove, or `None` when no test by that path exists in the
+/// head (a helper `fn` in a test module, not a test).
+#[must_use]
+pub const fn classify(red: TestRun, head: TestRun) -> Option<Proof> {
+    let proof = match (head, red) {
+        (TestRun::NotFound, _) => return None,
+        (TestRun::Unfinished, _) | (TestRun::Passed, TestRun::Unfinished) => Proof::Unfinished,
+        (TestRun::Failed | TestRun::BuildFailed, _) => Proof::Failing,
+        (TestRun::Passed, TestRun::Failed) => Proof::RedGreen,
+        (TestRun::Passed, TestRun::BuildFailed) => Proof::RedGreenCompile,
+        (TestRun::Passed, TestRun::Passed) => Proof::NoProof,
+        (TestRun::Passed, TestRun::NotFound) => Proof::NotProvable(Unprovable::NotInOldCode),
+    };
+    Some(proof)
+}
+
+/// libtest's line prefix for one test's result.
+const LIBTEST_PREFIX: &str = "test ";
+/// libtest's separator between a test's path and its result.
+const LIBTEST_SEPARATOR: &str = " ... ";
+/// libtest's result word for a passing test.
+const LIBTEST_OK: &str = "ok";
+/// libtest's result word for a failing test.
+const LIBTEST_FAILED: &str = "FAILED";
+
+/// What `cargo test` output says about the test at `test_path`, given the
+/// run's exit code (`None` when it was stopped). The output is untrusted:
+/// only whole result lines naming exactly `test_path` count.
+#[must_use]
+pub fn parse_test_run(output: &str, test_path: &str, exit_code: Option<i32>) -> TestRun {
+    for line in output.lines() {
+        let Some(rest) = line.strip_prefix(LIBTEST_PREFIX) else {
+            continue;
+        };
+        let Some((path, result)) = rest.rsplit_once(LIBTEST_SEPARATOR) else {
+            continue;
+        };
+        if path != test_path {
+            continue;
+        }
+        match result.trim_end() {
+            LIBTEST_OK => return TestRun::Passed,
+            LIBTEST_FAILED => return TestRun::Failed,
+            _ => {}
+        }
+    }
+    match exit_code {
+        None => TestRun::Unfinished,
+        Some(0) => TestRun::NotFound,
+        Some(_) => TestRun::BuildFailed,
+    }
+}
+
+/// One deterministic check on the head tree (Rue, 2026-12-21: three fixed
+/// gates, never taken from the repository).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gate {
+    /// Short name on the badge.
+    pub name: &'static str,
+    /// `cargo` arguments, run through the `shell_cargo` policy in Zone C.
+    pub args: &'static [&'static str],
+}
+
+/// The gates, in the order they run and show.
+pub const GATES: [Gate; 3] = [
+    Gate {
+        name: "format",
+        args: &["fmt", "--all", "--check"],
+    },
+    Gate {
+        name: "lints",
+        args: &[
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    },
+    Gate {
+        name: "tests",
+        args: &["test", "--workspace"],
+    },
+];
+
+/// How a gate ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateResult {
+    /// Exit code 0.
+    Passed,
+    /// Any other exit code.
+    Failed,
+    /// Stopped before it exited.
+    Unfinished,
+}
+
+impl GateResult {
+    /// The result of a run with `exit_code` (`None` when it was stopped).
+    #[must_use]
+    pub const fn from_exit(exit_code: Option<i32>) -> Self {
+        match exit_code {
+            Some(0) => Self::Passed,
+            Some(_) => Self::Failed,
+            None => Self::Unfinished,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
