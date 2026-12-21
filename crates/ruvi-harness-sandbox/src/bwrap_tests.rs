@@ -1,6 +1,9 @@
 //! Unit tests for Zone A / Zone C bubblewrap argument generation and guards.
 
+use std::fs;
+
 use crate::bwrap_args::collect_worktree_guards_for_test;
+use crate::policy::ResourceLimits;
 
 use super::*;
 

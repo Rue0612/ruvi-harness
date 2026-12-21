@@ -25,7 +25,7 @@ impl ZoneLauncher {
             .bubblewrap
             .as_ref()
             .ok_or(SandboxError::BubblewrapMissing)?;
-        let empty_ro_dir = crate::bwrap::create_empty_guard_dir()?;
+        let empty_ro_dir = crate::bwrap_exec::create_empty_guard_dir()?;
         let built = self.build_zone_a_args(spec, &empty_ro_dir, program, args);
         let (bwrap_args, mut guard) = match built {
             Ok(pair) => pair,

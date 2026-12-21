@@ -8,26 +8,22 @@
 //! CVE-2026-25725).
 
 use std::ffi::{OsStr, OsString};
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::bwrap_args::{LaunchInputs, build_bwrap_args};
-use crate::egress_proxy::DEFAULT_PROXY_SOCKET_NAME;
+use crate::bwrap_exec::find_executable;
+#[cfg(target_os = "linux")]
+use crate::bwrap_exec::{create_empty_guard_dir, wait_with_timeout};
 use crate::path_guard::PathEscapeError;
-use crate::policy::{
-    ResourceLimits, SandboxPolicy, append_search_and_toolchain_paths, dedup_policy,
-    populate_base_paths,
-};
+
+pub use crate::bwrap_specs::{StubGuard, ZoneASpec, ZoneCSpec, is_mount_placeholder};
 
 /// Bubblewrap executable name searched on `$PATH`.
 pub const BUBBLEWRAP_PROGRAM: &str = "bwrap";
 /// Default wall-clock timeout for Zone C console commands.
 pub const DEFAULT_CONSOLE_TIMEOUT: Duration = Duration::from_secs(120);
-/// Poll interval while waiting for a Zone C child with timeout.
-#[cfg(target_os = "linux")]
-const TIMEOUT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Worktree directories mounted read-only (with an empty overlay if absent).
 pub const PROTECTED_WORKTREE_DIRS: &[&str] = &[".claude", ".ruvi"];
 /// Worktree files mounted read-only (overlaid with `/dev/null` if absent).
@@ -36,12 +32,6 @@ pub const PROTECTED_WORKTREE_FILES: &[&str] = &[".mcp.json", ".envrc"];
 pub(crate) const WORKTREE_DOT_GIT: &str = ".git";
 /// Worktree `.env` file overlaid with canary values in Zone C.
 pub(crate) const WORKTREE_DOT_ENV: &str = ".env";
-/// Prefix of the temporary empty directory used for read-only missing guards.
-#[cfg(target_os = "linux")]
-const EMPTY_GUARD_DIR_PREFIX: &str = "ruvi-ro-empty";
-
-#[cfg(target_os = "linux")]
-static GUARD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Why a top-level `bwrap + Landlock` sandbox launch failed.
 #[derive(Debug, thiserror::Error)]
@@ -86,194 +76,6 @@ pub struct RunOutcome {
     /// `true` when the command exceeded its wall-clock timeout and its
     /// process tree was terminated.
     pub timed_out: bool,
-}
-
-/// Parameters for launching an agent or driver in Zone A (no `--share-net`).
-#[derive(Clone, Copy, Debug)]
-pub struct ZoneASpec<'a> {
-    /// Isolated Git worktree for this agent.
-    pub worktree: &'a Path,
-    /// Common `.git` directory mounted read-only.
-    pub git_common_dir: &'a Path,
-    /// Per-agent private `TMPDIR`.
-    pub tmp_dir: &'a Path,
-    /// Directory containing only this agent's `proxy.sock` (mounted RW).
-    pub proxy_socket_dir: &'a Path,
-    /// Host directory holding only this agent's MCP socket, mounted read-only
-    /// at [`crate::ZONE_A_MCP_DIR`]; `None` gives the agent no MCP endpoint.
-    pub mcp_socket_dir: Option<&'a Path>,
-    /// Host `$PATH` directories made readable and executable.
-    pub path_var: Option<&'a OsStr>,
-    /// Optional `$HOME` for `.cargo` and `.rustup` read/execute access.
-    pub home: Option<&'a Path>,
-    /// Kernel `rlimit` caps applied by the trampoline.
-    pub limits: ResourceLimits,
-    /// Explicit environment variables injected after `--clearenv`.
-    pub extra_env: &'a [(&'a str, &'a str)],
-    /// Extra host paths made readable and executable (an agent's own binary
-    /// and the tools it runs that live outside `$PATH`).
-    pub tool_paths: &'a [&'a Path],
-    /// Host files mounted read-only at another path (`(source, destination)`),
-    /// such as an agent's own login file placed in its private home.
-    pub read_only_files: &'a [(&'a Path, &'a Path)],
-    /// Program names whose every copy on `path_var` is covered by the
-    /// trampoline's command shim; needs `mcp_socket_dir` (shims design §2.4).
-    pub shimmed_programs: &'a [&'a str],
-    /// Host directories hidden behind an empty read-only directory, such as
-    /// git's helper directory, which holds a second copy of `git`.
-    pub hidden_dirs: &'a [&'a Path],
-}
-
-impl ZoneASpec<'_> {
-    /// Builds the Landlock [`SandboxPolicy`] for Zone A (`network: false`).
-    #[must_use]
-    pub fn policy(&self) -> SandboxPolicy {
-        let mut policy = SandboxPolicy {
-            network: false,
-            limits: self.limits,
-            ..SandboxPolicy::default()
-        };
-        populate_base_paths(
-            &mut policy,
-            self.worktree,
-            self.git_common_dir,
-            self.tmp_dir,
-        );
-        policy.write.push(self.proxy_socket_dir.to_path_buf());
-        policy.proxy_socket = Some(self.proxy_socket_dir.join(DEFAULT_PROXY_SOCKET_NAME));
-        append_search_and_toolchain_paths(&mut policy, self.worktree, self.path_var, self.home);
-        for tool in self.tool_paths {
-            policy.read.push(tool.to_path_buf());
-            policy.execute.push(tool.to_path_buf());
-        }
-        policy.read.extend(
-            self.read_only_files
-                .iter()
-                .map(|(_, dest)| dest.to_path_buf()),
-        );
-        dedup_policy(&mut policy);
-        policy
-    }
-}
-
-/// Parameters for running an offline build/test/lint command in Zone C.
-#[derive(Clone, Copy, Debug)]
-pub struct ZoneCSpec<'a> {
-    /// Isolated Git worktree for this agent.
-    pub worktree: &'a Path,
-    /// Common `.git` directory mounted read-only.
-    pub git_common_dir: &'a Path,
-    /// Per-command private `TMPDIR`.
-    pub tmp_dir: &'a Path,
-    /// Optional isolated `CARGO_TARGET_DIR` mounted read-write.
-    pub cargo_target_dir: Option<&'a Path>,
-    /// Optional canary `.env` overlay mounted read-only over `<worktree>/.env`.
-    pub canary_env_file: Option<&'a Path>,
-    /// Host `$PATH` directories made readable and executable.
-    pub path_var: Option<&'a OsStr>,
-    /// Optional `$HOME` for `.cargo` and `.rustup` read/execute access.
-    pub home: Option<&'a Path>,
-    /// Kernel `rlimit` caps applied by the trampoline.
-    pub limits: ResourceLimits,
-    /// Hard wall-clock timeout before killing the `bwrap` process tree.
-    pub timeout: Duration,
-    /// Explicit environment variables injected after `--clearenv`.
-    pub extra_env: &'a [(&'a str, &'a str)],
-}
-
-impl ZoneCSpec<'_> {
-    /// Builds the Landlock [`SandboxPolicy`] for Zone C (`network: false`).
-    #[must_use]
-    pub fn policy(&self) -> SandboxPolicy {
-        let mut policy = SandboxPolicy {
-            network: false,
-            limits: self.limits,
-            ..SandboxPolicy::default()
-        };
-        populate_base_paths(
-            &mut policy,
-            self.worktree,
-            self.git_common_dir,
-            self.tmp_dir,
-        );
-        if let Some(target_dir) = self.cargo_target_dir {
-            policy.write.push(target_dir.to_path_buf());
-        }
-        if let Some(canary) = self.canary_env_file {
-            policy.read.push(canary.to_path_buf());
-        }
-        append_search_and_toolchain_paths(&mut policy, self.worktree, self.path_var, self.home);
-        dedup_policy(&mut policy);
-        policy
-    }
-}
-
-/// `true` when `path` looks like the host mount point `bwrap` creates to guard
-/// an absent protected file: a regular, empty file that nobody may write.
-#[must_use]
-pub fn is_mount_placeholder(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .is_ok_and(|meta| meta.is_file() && meta.len() == 0 && meta.permissions().readonly())
-}
-
-/// Cleans up mount-point stubs that `bwrap` had to create in a writable
-/// worktree when binding read-only guards over absent paths.
-#[derive(Debug, Default)]
-pub struct StubGuard {
-    absent_dirs: Vec<PathBuf>,
-    absent_files: Vec<PathBuf>,
-    empty_ro_dir: Option<PathBuf>,
-}
-
-impl StubGuard {
-    pub(crate) fn push_absent_dir(&mut self, path: PathBuf) {
-        self.absent_dirs.push(path);
-    }
-
-    pub(crate) fn push_absent_file(&mut self, path: PathBuf) {
-        self.absent_files.push(path);
-    }
-
-    /// Removes `dir` (the empty read-only overlay source) on drop.
-    pub(crate) fn own_empty_ro_dir(&mut self, dir: PathBuf) {
-        self.empty_ro_dir = Some(dir);
-    }
-
-    /// Paths of absent directories tracked for post-exit cleanup.
-    #[must_use]
-    pub fn absent_dirs(&self) -> &[PathBuf] {
-        &self.absent_dirs
-    }
-
-    /// Paths of absent files tracked for post-exit cleanup.
-    #[must_use]
-    pub fn absent_files(&self) -> &[PathBuf] {
-        &self.absent_files
-    }
-}
-
-impl Drop for StubGuard {
-    fn drop(&mut self) {
-        for file in &self.absent_files {
-            if let Ok(meta) = fs::symlink_metadata(file)
-                && meta.file_type().is_file()
-                && meta.len() == 0
-            {
-                let _ = fs::remove_file(file);
-            }
-        }
-        for dir in &self.absent_dirs {
-            if let Ok(meta) = fs::symlink_metadata(dir)
-                && meta.file_type().is_dir()
-            {
-                // `remove_dir` removes only empty directories, never recursive.
-                let _ = fs::remove_dir(dir);
-            }
-        }
-        if let Some(empty) = self.empty_ro_dir.take() {
-            let _ = fs::remove_dir(empty);
-        }
-    }
 }
 
 /// Launches Zone A and Zone C commands inside top-level `bwrap --unshare-all`
@@ -405,93 +207,6 @@ impl ZoneLauncher {
         _args: &[OsString],
     ) -> Result<RunOutcome, SandboxError> {
         Err(SandboxError::UnsupportedPlatform)
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn create_empty_guard_dir() -> io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-    use std::sync::atomic::Ordering;
-    let seq = GUARD_SEQ.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "{EMPTY_GUARD_DIR_PREFIX}-{}-{seq}",
-        std::process::id()
-    ));
-    let mut builder = fs::DirBuilder::new();
-    builder.mode(0o500);
-    builder.create(&path)?;
-    Ok(path)
-}
-
-#[cfg(target_os = "linux")]
-fn wait_with_timeout(
-    mut command: std::process::Command,
-    timeout: Duration,
-) -> io::Result<RunOutcome> {
-    use std::io::Read;
-    use std::time::Instant;
-    let mut child = command.spawn()?;
-    let mut stdout_pipe = child.stdout.take().expect("piped stdout");
-    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
-    let out_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut buf);
-        buf
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut buf);
-        buf
-    });
-    let deadline = Instant::now() + timeout;
-    let mut timed_out = false;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            timed_out = true;
-            let _ = child.kill();
-            break child.wait()?;
-        }
-        std::thread::sleep(TIMEOUT_POLL_INTERVAL);
-    };
-    let stdout = out_reader.join().unwrap_or_default();
-    let stderr = err_reader.join().unwrap_or_default();
-    Ok(RunOutcome {
-        exit_code: if timed_out { None } else { status.code() },
-        stdout,
-        stderr,
-        timed_out,
-    })
-}
-
-pub(crate) fn find_executable(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
-    let path_var = path_var?;
-    for dir in std::env::split_paths(path_var) {
-        let candidate = dir.join(name);
-        if is_executable_file(&candidate) {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-pub(crate) fn is_executable_file(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
     }
 }
 
