@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::{ExecutionMode, ZoneLauncher, find_bubblewrap};
+use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, ZoneLauncher, find_bubblewrap};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -135,6 +135,7 @@ impl Supervisor {
             zone: Arc::clone(&zone),
             target_dir: agent_dir.join(CARGO_TARGET_SUBDIR),
             home: std::env::var_os(HOME_ENV).map(PathBuf::from),
+            timeout: DEFAULT_CONSOLE_TIMEOUT,
         };
         let program = |program| -> Box<dyn CommandConsole> {
             Box::new(ZoneCProgram {

@@ -14,8 +14,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use crate::SANDBOX_EXEC_ARG;
-use crate::bwrap::{BUBBLEWRAP_PROGRAM, find_executable};
+use crate::bwrap::BUBBLEWRAP_PROGRAM;
 use crate::bwrap_args::{BindSource, base_args, collect_policy_binds, push_binds};
+use crate::bwrap_exec::find_executable;
 use crate::policy::SandboxPolicy;
 
 const BWRAP_SETENV: &str = "--setenv";

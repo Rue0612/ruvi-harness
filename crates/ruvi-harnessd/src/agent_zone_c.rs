@@ -8,9 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use collective::compact::clean_line;
-use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ResourceLimits, ZoneCSpec, ZoneLauncher};
+use ruvi_harness_sandbox::{ResourceLimits, ZoneCSpec, ZoneLauncher};
 
 /// Prefix of each command's private temporary directory.
 const COMMAND_DIR_PREFIX: &str = "cmd-";
@@ -102,6 +103,8 @@ pub struct CommandSetup<'a> {
     pub home: Option<&'a Path>,
     /// Environment set after Zone C clears it.
     pub env: &'a [(&'a str, &'a str)],
+    /// Wall-clock limit of one run.
+    pub timeout: Duration,
 }
 
 /// Returns its console lease when dropped, whatever happens to the run.
@@ -146,7 +149,7 @@ impl ZoneCCommand {
             path_var: self.path_var.as_deref(),
             home: setup.home,
             limits: ResourceLimits::console_defaults(),
-            timeout: DEFAULT_CONSOLE_TIMEOUT,
+            timeout: setup.timeout,
             extra_env: setup.env,
         };
         let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();

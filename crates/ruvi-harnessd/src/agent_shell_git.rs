@@ -15,7 +15,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ruvi_harness_sandbox::{
-    ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, GitShimDecision, classify_git,
+    ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, DEFAULT_CONSOLE_TIMEOUT, GitShimDecision,
+    classify_git,
 };
 use serde_json::{Value, json};
 
@@ -151,6 +152,7 @@ impl CommandConsole for ZoneCGit {
             target_dir: None,
             home: None,
             env: GIT_ENV,
+            timeout: DEFAULT_CONSOLE_TIMEOUT,
         };
         self.zone.run(&setup, args)
     }

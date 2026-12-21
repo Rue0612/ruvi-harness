@@ -33,6 +33,8 @@
 
 pub mod bwrap;
 mod bwrap_args;
+mod bwrap_exec;
+mod bwrap_specs;
 pub mod canary;
 pub mod cargo_shim;
 pub mod console;

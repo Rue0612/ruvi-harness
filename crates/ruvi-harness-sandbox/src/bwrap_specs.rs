@@ -1,0 +1,204 @@
+//! Zone A and Zone C specification types, Landlock policy builders, and
+//! mount-stub cleanup.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::egress_proxy::DEFAULT_PROXY_SOCKET_NAME;
+use crate::policy::{
+    ResourceLimits, SandboxPolicy, append_search_and_toolchain_paths, dedup_policy,
+    populate_base_paths,
+};
+
+/// Parameters for launching an agent or driver in Zone A (no `--share-net`).
+#[derive(Clone, Copy, Debug)]
+pub struct ZoneASpec<'a> {
+    /// Isolated Git worktree for this agent.
+    pub worktree: &'a Path,
+    /// Common `.git` directory mounted read-only.
+    pub git_common_dir: &'a Path,
+    /// Per-agent private `TMPDIR`.
+    pub tmp_dir: &'a Path,
+    /// Directory containing only this agent's `proxy.sock` (mounted RW).
+    pub proxy_socket_dir: &'a Path,
+    /// Host directory holding only this agent's MCP socket, mounted read-only
+    /// at [`crate::ZONE_A_MCP_DIR`]; `None` gives the agent no MCP endpoint.
+    pub mcp_socket_dir: Option<&'a Path>,
+    /// Host `$PATH` directories made readable and executable.
+    pub path_var: Option<&'a OsStr>,
+    /// Optional `$HOME` for `.cargo` and `.rustup` read/execute access.
+    pub home: Option<&'a Path>,
+    /// Kernel `rlimit` caps applied by the trampoline.
+    pub limits: ResourceLimits,
+    /// Explicit environment variables injected after `--clearenv`.
+    pub extra_env: &'a [(&'a str, &'a str)],
+    /// Extra host paths made readable and executable (an agent's own binary
+    /// and the tools it runs that live outside `$PATH`).
+    pub tool_paths: &'a [&'a Path],
+    /// Host files mounted read-only at another path (`(source, destination)`),
+    /// such as an agent's own login file placed in its private home.
+    pub read_only_files: &'a [(&'a Path, &'a Path)],
+    /// Program names whose every copy on `path_var` is covered by the
+    /// trampoline's command shim; needs `mcp_socket_dir` (shims design §2.4).
+    pub shimmed_programs: &'a [&'a str],
+    /// Host directories hidden behind an empty read-only directory, such as
+    /// git's helper directory, which holds a second copy of `git`.
+    pub hidden_dirs: &'a [&'a Path],
+}
+
+impl ZoneASpec<'_> {
+    /// Builds the Landlock [`SandboxPolicy`] for Zone A (`network: false`).
+    #[must_use]
+    pub fn policy(&self) -> SandboxPolicy {
+        let mut policy = SandboxPolicy {
+            network: false,
+            limits: self.limits,
+            ..SandboxPolicy::default()
+        };
+        populate_base_paths(
+            &mut policy,
+            self.worktree,
+            self.git_common_dir,
+            self.tmp_dir,
+        );
+        policy.write.push(self.proxy_socket_dir.to_path_buf());
+        policy.proxy_socket = Some(self.proxy_socket_dir.join(DEFAULT_PROXY_SOCKET_NAME));
+        append_search_and_toolchain_paths(&mut policy, self.worktree, self.path_var, self.home);
+        for tool in self.tool_paths {
+            policy.read.push(tool.to_path_buf());
+            policy.execute.push(tool.to_path_buf());
+        }
+        policy.read.extend(
+            self.read_only_files
+                .iter()
+                .map(|(_, dest)| dest.to_path_buf()),
+        );
+        dedup_policy(&mut policy);
+        policy
+    }
+}
+
+/// Parameters for running an offline build/test/lint command in Zone C.
+#[derive(Clone, Copy, Debug)]
+pub struct ZoneCSpec<'a> {
+    /// Isolated Git worktree for this agent.
+    pub worktree: &'a Path,
+    /// Common `.git` directory mounted read-only.
+    pub git_common_dir: &'a Path,
+    /// Per-command private `TMPDIR`.
+    pub tmp_dir: &'a Path,
+    /// Optional isolated `CARGO_TARGET_DIR` mounted read-write.
+    pub cargo_target_dir: Option<&'a Path>,
+    /// Optional canary `.env` overlay mounted read-only over `<worktree>/.env`.
+    pub canary_env_file: Option<&'a Path>,
+    /// Host `$PATH` directories made readable and executable.
+    pub path_var: Option<&'a OsStr>,
+    /// Optional `$HOME` for `.cargo` and `.rustup` read/execute access.
+    pub home: Option<&'a Path>,
+    /// Kernel `rlimit` caps applied by the trampoline.
+    pub limits: ResourceLimits,
+    /// Hard wall-clock timeout before killing the `bwrap` process tree.
+    pub timeout: Duration,
+    /// Explicit environment variables injected after `--clearenv`.
+    pub extra_env: &'a [(&'a str, &'a str)],
+}
+
+impl ZoneCSpec<'_> {
+    /// Builds the Landlock [`SandboxPolicy`] for Zone C (`network: false`).
+    #[must_use]
+    pub fn policy(&self) -> SandboxPolicy {
+        let mut policy = SandboxPolicy {
+            network: false,
+            limits: self.limits,
+            ..SandboxPolicy::default()
+        };
+        populate_base_paths(
+            &mut policy,
+            self.worktree,
+            self.git_common_dir,
+            self.tmp_dir,
+        );
+        if let Some(target_dir) = self.cargo_target_dir {
+            policy.write.push(target_dir.to_path_buf());
+            // Compiled test binaries, build scripts, and proc-macros run from
+            // `CARGO_TARGET_DIR`; Landlock strips `AccessFs::Execute` from `write`.
+            policy.execute.push(target_dir.to_path_buf());
+        }
+        if let Some(canary) = self.canary_env_file {
+            policy.read.push(canary.to_path_buf());
+        }
+        append_search_and_toolchain_paths(&mut policy, self.worktree, self.path_var, self.home);
+        dedup_policy(&mut policy);
+        policy
+    }
+}
+
+/// `true` when `path` looks like the host mount point `bwrap` creates to guard
+/// an absent protected file: a regular, empty file that nobody may write.
+#[must_use]
+pub fn is_mount_placeholder(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.len() == 0 && meta.permissions().readonly())
+}
+
+/// Cleans up mount-point stubs that `bwrap` had to create in a writable
+/// worktree when binding read-only guards over absent paths.
+#[derive(Debug, Default)]
+pub struct StubGuard {
+    absent_dirs: Vec<PathBuf>,
+    absent_files: Vec<PathBuf>,
+    empty_ro_dir: Option<PathBuf>,
+}
+
+impl StubGuard {
+    pub(crate) fn push_absent_dir(&mut self, path: PathBuf) {
+        self.absent_dirs.push(path);
+    }
+
+    pub(crate) fn push_absent_file(&mut self, path: PathBuf) {
+        self.absent_files.push(path);
+    }
+
+    /// Removes `dir` (the empty read-only overlay source) on drop.
+    pub(crate) fn own_empty_ro_dir(&mut self, dir: PathBuf) {
+        self.empty_ro_dir = Some(dir);
+    }
+
+    /// Paths of absent directories tracked for post-exit cleanup.
+    #[must_use]
+    pub fn absent_dirs(&self) -> &[PathBuf] {
+        &self.absent_dirs
+    }
+
+    /// Paths of absent files tracked for post-exit cleanup.
+    #[must_use]
+    pub fn absent_files(&self) -> &[PathBuf] {
+        &self.absent_files
+    }
+}
+
+impl Drop for StubGuard {
+    fn drop(&mut self) {
+        for file in &self.absent_files {
+            if let Ok(meta) = fs::symlink_metadata(file)
+                && meta.file_type().is_file()
+                && meta.len() == 0
+            {
+                let _ = fs::remove_file(file);
+            }
+        }
+        for dir in &self.absent_dirs {
+            if let Ok(meta) = fs::symlink_metadata(dir)
+                && meta.file_type().is_dir()
+            {
+                // `remove_dir` removes only empty directories, never recursive.
+                let _ = fs::remove_dir(dir);
+            }
+        }
+        if let Some(empty) = self.empty_ro_dir.take() {
+            let _ = fs::remove_dir(empty);
+        }
+    }
+}

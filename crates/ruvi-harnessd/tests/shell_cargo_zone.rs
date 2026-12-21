@@ -7,7 +7,7 @@ mod zone_c;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ruvi_harness_sandbox::ExecutionMode;
+use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode};
 use ruvi_harnessd::agent_shell_cargo::{ShellCargo, TurnMode};
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use serde_json::json;
@@ -41,6 +41,7 @@ fn cargo_check_runs_in_zone_c() {
         zone: zone(&worktree, &git_dir, &tmp.path().join("agent"), &leases),
         target_dir: tmp.path().join("agent/target"),
         home: std::env::var_os("HOME").map(PathBuf::from),
+        timeout: DEFAULT_CONSOLE_TIMEOUT,
     };
     let mode = Arc::new(TurnMode::default());
     mode.set(ExecutionMode::Build);

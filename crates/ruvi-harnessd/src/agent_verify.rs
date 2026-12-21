@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use collective::verify::fingerprint::Fingerprint;
 use collective::verify::run_loop;
-use ruvi_harness_sandbox::ExecutionMode;
+use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode};
 use serde_json::{Value, json};
 
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
@@ -65,6 +65,7 @@ impl CommandConsole for ZoneCProgram {
             target_dir: None,
             home: None,
             env: &[],
+            timeout: DEFAULT_CONSOLE_TIMEOUT,
         };
         self.zone.run(&setup, args)
     }

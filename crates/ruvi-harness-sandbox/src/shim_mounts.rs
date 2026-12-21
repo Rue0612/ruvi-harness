@@ -15,7 +15,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::bwrap::{SandboxError, ZoneASpec, is_executable_file};
+use crate::bwrap::{SandboxError, ZoneASpec};
+use crate::bwrap_exec::is_executable_file;
 
 /// The in-zone files to cover with the shim, canonical and sorted. Copies
 /// inside a hidden directory are left out: that directory is replaced whole.
