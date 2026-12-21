@@ -33,6 +33,8 @@ mod agent_verify_steps;
 pub mod agent_zone_c;
 #[cfg(unix)]
 pub mod agents;
+#[cfg(unix)]
+mod agents_launch;
 pub mod backend;
 pub mod cartography;
 #[cfg(unix)]

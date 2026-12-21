@@ -42,6 +42,7 @@ pub mod console;
 mod egress_bridge;
 #[cfg(unix)]
 mod egress_forward;
+mod egress_policy;
 pub mod egress_proxy;
 mod egress_proxy_parse;
 #[cfg(unix)]
