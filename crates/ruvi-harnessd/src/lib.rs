@@ -45,6 +45,7 @@ pub mod explain;
 pub mod git;
 pub mod git_reader;
 pub mod peer;
+pub mod proofs;
 pub mod quotas;
 pub mod registry;
 pub mod review;

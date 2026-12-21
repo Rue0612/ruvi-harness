@@ -1,0 +1,236 @@
+use std::collections::BTreeSet;
+
+use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
+use collective::cartography::symbol::SymbolKind;
+use ruvi_harness_sandbox::{CargoShimDecision, classify_cargo};
+
+use super::*;
+
+fn key(path: &str, qualname: &str, kind: SymbolKind) -> SymbolKey {
+    SymbolKey {
+        path: path.to_owned(),
+        qualname: qualname.to_owned(),
+        kind,
+    }
+}
+
+fn set(items: &[&str]) -> BTreeSet<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// A diff that adds `added` and changes `changed`.
+fn diff(added: &[SymbolKey], changed: &[SymbolKey]) -> ArchDiff {
+    ArchDiff {
+        added_symbols: added.iter().cloned().collect(),
+        changed_symbols: changed.iter().cloned().collect(),
+        ..ArchDiff::default()
+    }
+}
+
+/// Every pairing of runs maps to the badge Rue chose: a failure before and
+/// a pass after is the only full proof, a build failure before is the weaker
+/// one, and a head without the test means it was a helper, not a test.
+#[test]
+fn classify_covers_every_pair() {
+    use TestRun::{BuildFailed, Failed, NotFound, Passed, Unfinished};
+    assert_eq!(classify(Failed, Passed), Some(Proof::RedGreen));
+    assert_eq!(classify(BuildFailed, Passed), Some(Proof::RedGreenCompile));
+    assert_eq!(classify(Passed, Passed), Some(Proof::NoProof));
+    assert_eq!(
+        classify(NotFound, Passed),
+        Some(Proof::NotProvable(Unprovable::NotInOldCode))
+    );
+    assert_eq!(classify(Unfinished, Passed), Some(Proof::Unfinished));
+    for red in [Passed, Failed, BuildFailed, NotFound, Unfinished] {
+        assert_eq!(classify(red, Failed), Some(Proof::Failing));
+        assert_eq!(classify(red, BuildFailed), Some(Proof::Failing));
+        assert_eq!(classify(red, Unfinished), Some(Proof::Unfinished));
+        assert_eq!(classify(red, NotFound), None);
+    }
+}
+
+/// Only the reviewer-relevant outcomes are risks, so a risk badge always
+/// means the test does not support the change.
+#[test]
+fn only_no_proof_and_failing_are_risks() {
+    assert!(Proof::NoProof.is_risk());
+    assert!(Proof::Failing.is_risk());
+    assert!(!Proof::RedGreen.is_risk());
+    assert!(!Proof::RedGreenCompile.is_risk());
+    assert!(!Proof::Unfinished.is_risk());
+}
+
+/// libtest's own result line decides, and only for the exact path: a test
+/// whose name merely contains the path, or agent output that mimics a line
+/// mid-text, does not count.
+#[test]
+fn parse_reads_only_the_exact_result_line() {
+    let out = "running 2 tests\n\
+               test a::b_tests::adds_one_more ... FAILED\n\
+               test a::b_tests::adds_one ... ok\n\
+               note: test a::b_tests::adds_one ... FAILED\n";
+    assert_eq!(
+        parse_test_run(out, "a::b_tests::adds_one", Some(101)),
+        TestRun::Passed
+    );
+    assert_eq!(
+        parse_test_run(out, "a::b_tests::adds_one_more", Some(101)),
+        TestRun::Failed
+    );
+}
+
+/// Without a result line, the exit code says why: stopped, built but not
+/// run (absent or ignored), or not built.
+#[test]
+fn parse_without_a_line_falls_back_to_the_exit_code() {
+    let out = "test x ... ignored\n";
+    assert_eq!(parse_test_run(out, "x", None), TestRun::Unfinished);
+    assert_eq!(parse_test_run(out, "x", Some(0)), TestRun::NotFound);
+    assert_eq!(parse_test_run("", "x", Some(101)), TestRun::BuildFailed);
+}
+
+/// Every gate is a command the `shell_cargo` policy allows, so a gate never
+/// needs a path around the agent's own rules.
+#[test]
+fn gates_pass_the_cargo_shim_policy() {
+    for gate in GATES {
+        let decision = classify_cargo(gate.args);
+        assert!(
+            matches!(decision, CargoShimDecision::Run { .. }),
+            "{}: {decision:?}",
+            gate.name
+        );
+    }
+}
+
+/// A gate passes only on exit code 0; a stopped run is its own result.
+#[test]
+fn gate_result_follows_the_exit_code() {
+    assert_eq!(GateResult::from_exit(Some(0)), GateResult::Passed);
+    assert_eq!(GateResult::from_exit(Some(1)), GateResult::Failed);
+    assert_eq!(GateResult::from_exit(None), GateResult::Unfinished);
+}
+
+/// Tests in `tests.rs` and sibling `_tests.rs` files and integration files are located by
+/// crate, target and libtest path; the nearest crate directory wins.
+#[test]
+fn plan_locates_tests_by_crate_and_module() {
+    let unit = key("crates/a/src/x/y_tests.rs", "adds", SymbolKind::Fn);
+    let root = key("crates/a/src/lib_tests.rs", "boots", SymbolKind::Fn);
+    let integ = key("crates/a/tests/api.rs", "serves", SymbolKind::Fn);
+    let integ_dir = key("crates/a/tests/e2e/main.rs", "runs", SymbolKind::Fn);
+    let module = key("crates/a/src/x/tests.rs", "parses", SymbolKind::Fn);
+    let d = diff(&[unit.clone(), root, integ.clone(), module], &[integ_dir]);
+    let crates = set(&["", "crates/a"]);
+    let plan = plan_proofs(&d, &crates, &BTreeSet::new());
+    let found: Vec<(&str, &TestTarget, &str)> = plan
+        .tests
+        .iter()
+        .map(|t| (t.crate_dir.as_str(), &t.target, t.test_path.as_str()))
+        .collect();
+    assert!(found.contains(&("crates/a", &TestTarget::Unit, "x::y_tests::adds")));
+    assert!(found.contains(&("crates/a", &TestTarget::Unit, "lib_tests::boots")));
+    assert!(found.contains(&("crates/a", &TestTarget::Unit, "x::tests::parses")));
+    let api = TestTarget::Integration("api".to_owned());
+    assert!(found.contains(&("crates/a", &api, "serves")));
+    let e2e = TestTarget::Integration("e2e".to_owned());
+    assert!(found.contains(&("crates/a", &e2e, "runs")));
+    assert!(plan.unprovable.is_empty(), "{:?}", plan.unprovable);
+    assert_eq!(plan.tests.iter().filter(|t| t.key == unit).count(), 1);
+    assert!(plan.tests.iter().any(|t| t.key == integ));
+}
+
+/// A test inside a source file cannot run against the old code without the
+/// new code next to it, so it is reported as not provable (Rue's choice),
+/// never run with the head code in place.
+#[test]
+fn plan_marks_inline_tests_not_provable() {
+    let inline = key("src/store.rs", "tests::saves", SymbolKind::Fn);
+    let plan = plan_proofs(
+        &diff(std::slice::from_ref(&inline), &[]),
+        &set(&[""]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(plan.tests, Vec::new());
+    assert_eq!(plan.unprovable, vec![(inline, Unprovable::InSourceFile)]);
+}
+
+/// Only free `fn`s in test code are candidates: changed source code, types
+/// in test files and methods are not tests.
+#[test]
+fn plan_ignores_what_is_not_a_test() {
+    let d = diff(
+        &[
+            key("src/store.rs", "save", SymbolKind::Fn),
+            key("src/store_tests.rs", "Fixture", SymbolKind::Struct),
+            key("src/store_tests.rs", "Fixture::new", SymbolKind::Method),
+        ],
+        &[],
+    );
+    let plan = plan_proofs(&d, &set(&[""]), &BTreeSet::new());
+    assert_eq!(plan.tests, Vec::new());
+    assert_eq!(plan.unprovable, Vec::new());
+}
+
+/// A test file outside any crate's `src/` or `tests/` has no target.
+#[test]
+fn plan_reports_a_test_without_a_crate() {
+    let stray = key("scripts/check_tests.rs", "works", SymbolKind::Fn);
+    let plan = plan_proofs(
+        &diff(std::slice::from_ref(&stray), &[]),
+        &set(&["crates/a"]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(plan.unprovable, vec![(stray, Unprovable::NoCrate)]);
+}
+
+/// The red tree takes only test files from the head; changed source files
+/// stay at their base version, so the old code is what the tests run on.
+#[test]
+fn red_tree_takes_only_test_files() {
+    let changed = set(&[
+        "src/store.rs",
+        "src/store_tests.rs",
+        "tests/api.rs",
+        "Cargo.toml",
+    ]);
+    let plan = plan_proofs(&ArchDiff::default(), &set(&[""]), &changed);
+    assert_eq!(plan.red_files, set(&["src/store_tests.rs", "tests/api.rs"]));
+}
+
+/// Proof nodes carry the proofs tag, are risks exactly when the proof is a
+/// risk, and point at the test file only when it is in the review.
+#[test]
+fn proof_node_shape() {
+    let test = key("src/store_tests.rs", "saves", SymbolKind::Fn);
+    let green = proof_node(&test, Proof::RedGreen, true);
+    assert_eq!(green["kind"], "tip");
+    assert_eq!(green["tags"], serde_json::json!([PROOFS_TAG]));
+    assert_eq!(green["target"]["file"], "src/store_tests.rs");
+    assert!(green["title"].as_str().unwrap().contains("Red→Green"));
+    let weak = proof_node(&test, Proof::RedGreenCompile, true);
+    assert_ne!(weak["title"], green["title"]);
+    let none = proof_node(&test, Proof::NoProof, false);
+    assert_eq!(none["kind"], "risk");
+    assert_eq!(none["tags"], serde_json::json!([PROOFS_TAG, "risk"]));
+    assert_eq!(none["target"]["kind"], "none");
+}
+
+/// The gates node lists every gate and turns into a risk when one did not
+/// pass.
+#[test]
+fn gate_node_shape() {
+    let all = GATES.map(|g| (g, GateResult::Passed));
+    let ok = gate_node(&all);
+    assert_eq!(ok["id"], GATES_NODE_ID);
+    assert_eq!(ok["kind"], "tip");
+    let body = ok["body"].as_str().unwrap();
+    for gate in GATES {
+        assert!(body.contains(gate.name), "{body}");
+    }
+    let mut some = all;
+    some[1].1 = GateResult::Failed;
+    let bad = gate_node(&some);
+    assert_eq!(bad["kind"], "risk");
+    assert!(bad["body"].as_str().unwrap().contains("lints: failed"));
+}
