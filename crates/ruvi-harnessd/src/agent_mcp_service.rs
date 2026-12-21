@@ -10,6 +10,7 @@ use collective::compact::outputs::OutputStore;
 use collective::mcp::{INVALID_PARAMS, METHOD_NOT_FOUND, McpHandler, TOOL_READ_CAPSULE};
 use serde_json::{Value, json};
 
+use crate::agent_diagnostics::{self, DiagnosticsAnswer, EditorDiagnostics, TOOL_LSP_DIAGNOSTICS};
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
@@ -31,6 +32,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_SHELL_CARGO,
     TOOL_SHELL_GIT,
     TOOL_VERIFY,
+    TOOL_LSP_DIAGNOSTICS,
 ];
 /// Line after a compact answer naming where the full output is.
 pub(crate) const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
@@ -65,8 +67,8 @@ pub trait AgentToolService: Send + Sync {
 
 /// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`], and
 /// only its own task capsule; plus `output_read` over this agent's own
-/// command outputs, and `shell_cargo`, `shell_git` and `verify` when given. One instance serves one
-/// agent.
+/// command outputs, and `shell_cargo`, `shell_git`, `verify` and `lsp_diagnostics` when
+/// given. One instance serves one agent.
 #[derive(Debug)]
 pub struct AgentCapsuleTools {
     handler: McpHandler,
@@ -75,6 +77,7 @@ pub struct AgentCapsuleTools {
     shell_git: Option<Arc<ShellGit>>,
     verify: Option<Arc<Verifier>>,
     stats: Option<Arc<AgentStats>>,
+    diagnostics: Option<Arc<EditorDiagnostics>>,
 }
 
 impl AgentCapsuleTools {
@@ -89,6 +92,7 @@ impl AgentCapsuleTools {
             shell_git: None,
             verify: None,
             stats: None,
+            diagnostics: None,
         }
     }
 
@@ -120,6 +124,14 @@ impl AgentCapsuleTools {
         self
     }
 
+    /// Also serves `lsp_diagnostics` from `store`, which the supervisor
+    /// refreshes at each prompt.
+    #[must_use]
+    pub fn with_diagnostics(mut self, store: Arc<EditorDiagnostics>) -> Self {
+        self.diagnostics = Some(store);
+        self
+    }
+
     /// Keeps `text` as a full command output and returns the handle that
     /// `output_read` takes.
     pub fn store_output(&self, text: &str) -> String {
@@ -140,6 +152,25 @@ impl AgentCapsuleTools {
                 result["_meta"] = json!({ EXIT_CODE_META: answer.exit_code });
                 result
             }
+            Err(line) => tool_error(&line),
+        }
+    }
+
+    /// `lsp_diagnostics`' answer: the compact list, with a handle to the full
+    /// one when the compact list leaves some out.
+    fn diagnostics_result(&self, result: Result<DiagnosticsAnswer, String>) -> Value {
+        match result {
+            Ok(DiagnosticsAnswer {
+                compact,
+                full: Some(full),
+            }) => {
+                let handle = self.store_output(&full);
+                tool_text(&format!("{compact}\n{FULL_OUTPUT_PREFIX}{handle}"))
+            }
+            Ok(DiagnosticsAnswer {
+                compact,
+                full: None,
+            }) => tool_text(&compact),
             Err(line) => tool_error(&line),
         }
     }
@@ -174,6 +205,10 @@ impl AgentCapsuleTools {
                 || tool_error("verify is not available to this agent"),
                 |verifier| self.shell_result(Ok(verifier.run())),
             )),
+            TOOL_LSP_DIAGNOSTICS => Some(self.diagnostics.as_ref().map_or_else(
+                || tool_error("lsp_diagnostics is not available to this agent"),
+                |store| self.diagnostics_result(store.answer(arguments)),
+            )),
             _ => None,
         }
     }
@@ -199,6 +234,9 @@ impl AgentToolService for AgentCapsuleTools {
                     }
                     if self.verify.is_some() {
                         tools.push(agent_verify::definition());
+                    }
+                    if self.diagnostics.is_some() {
+                        tools.push(agent_diagnostics::definition());
                     }
                 }
                 Some(response)
