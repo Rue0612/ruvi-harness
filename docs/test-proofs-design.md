@@ -101,7 +101,7 @@ Proposed built-in gates for Rust repositories (Q5):
 
 | Gate | Command (Zone C, `--offline`) |
 | :--- | :--- |
-| format | `cargo fmt --check` |
+| format | `cargo fmt --all --check` |
 | lints | `cargo clippy --workspace --all-targets -- -D warnings` |
 | tests | `cargo test --workspace` |
 
@@ -114,9 +114,10 @@ The review already opens a walkthrough flow (`ui/flow/open`) after
 `review/propose`. Two ways to show the results (Q1):
 
 - **a. Flow nodes (no Ruvi change).** One `tip` node per proven test
-  (`kind: risk` for No proof and Failing), linked to the test's node with
-  a "verified by" edge, plus one summary line with the gate badges. A new
-  "Proofs" filter tag. Works with today's Plugin API.
+  (`kind: risk` for No proof and Failing), plus one node with the gate
+  badges, all tagged `proofs` for a "Proofs" filter. No edges: the test's
+  own node may be collapsed into its file or directory (64-node budget).
+  Works with today's Plugin API.
 - **b. New `proofs` and `gates` fields on `review/propose`.** Ruvi draws them
   in the review tab header. Needs a Ruvi ADR, a Plugin API change and Ruvi
   code; nicer to read, and visible in code view without the map.
