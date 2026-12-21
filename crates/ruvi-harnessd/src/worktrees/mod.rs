@@ -33,6 +33,7 @@ pub mod locks;
 mod porcelain;
 pub mod retention;
 mod review_range;
+pub mod scratch;
 
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{
@@ -458,5 +459,7 @@ impl WorktreeStore {
 
 #[cfg(test)]
 mod hardening_tests;
+#[cfg(test)]
+mod scratch_tests;
 #[cfg(test)]
 mod tests;

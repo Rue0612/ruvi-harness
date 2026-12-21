@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::agent_zone_c::{CommandConsole, CommandSetup, ConsoleRun, ZoneCCommand};
 
@@ -22,6 +23,8 @@ pub struct ZoneCCargo {
     pub target_dir: PathBuf,
     /// Home whose `.cargo` and `.rustup` cargo may read.
     pub home: Option<PathBuf>,
+    /// Wall-clock limit of one command.
+    pub timeout: Duration,
 }
 
 impl CommandConsole for ZoneCCargo {
@@ -39,6 +42,7 @@ impl CommandConsole for ZoneCCargo {
             target_dir: Some(&self.target_dir),
             home: self.home.as_deref(),
             env: &env,
+            timeout: self.timeout,
         };
         self.zone.run(&setup, args)
     }
