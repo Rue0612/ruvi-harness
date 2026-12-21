@@ -10,7 +10,7 @@ fn file_refs(source: &str) -> (Vec<String>, FileRefs) {
         BlobResult::Ok { symbols, refs } => {
             (symbols.into_iter().map(|s| s.qualname).collect(), refs)
         }
-        BlobResult::Skipped { reason } => panic!("skipped: {reason:?}"),
+        BlobResult::Skipped { reason, .. } => panic!("skipped: {reason:?}"),
     }
 }
 

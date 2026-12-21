@@ -97,6 +97,8 @@ pub struct AgentSlot {
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The task's flight recorder.
     pub stats: Arc<AgentStats>,
+    /// Secrets and canaries the agent's proxy watches for.
+    pub secrets: Arc<CanaryRegistry>,
     turns: AtomicU64,
     spend: Mutex<AgentSpend>,
     resources: Mutex<Option<ZoneResources>>,
@@ -295,7 +297,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let read_only = place_home_files(config, &home)?;
 
     let mcp_dir = agent_dir.join(MCP_DIR);
-    let (proxy, mcp) = start_servers(input, &proxy_dir, &mcp_dir)?;
+    let (proxy, mcp, secrets) = start_servers(input, &proxy_dir, &mcp_dir)?;
 
     let path_var = std::env::var_os(PATH_ENV);
     let tools: Vec<PathBuf> = tool_paths(config);
@@ -358,6 +360,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         turn_mode: Arc::clone(&input.turn_mode),
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         stats: Arc::clone(&input.stats),
+        secrets,
         turns: AtomicU64::new(0),
         spend: Mutex::new(AgentSpend::new(
             &worktree.id,
@@ -380,12 +383,13 @@ fn start_servers(
     input: &LaunchInputs<'_>,
     proxy_dir: &Path,
     mcp_dir: &Path,
-) -> Result<(EgressProxyServer, AgentMcpServer), LaunchError> {
+) -> Result<(EgressProxyServer, AgentMcpServer, Arc<CanaryRegistry>), LaunchError> {
     let (policy, registry) = egress_policy(input.backend_id, input.config)?;
+    let registry = Arc::new(registry);
     let proxy = EgressProxyServer::start(
         proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),
         policy,
-        Arc::new(registry),
+        Arc::clone(&registry),
         None,
     )?;
     let mcp = AgentMcpServer::start(
@@ -393,7 +397,7 @@ fn start_servers(
         &input.worktree.id,
         Arc::clone(&input.mcp_service),
     )?;
-    Ok((proxy, mcp))
+    Ok((proxy, mcp, registry))
 }
 
 /// The daemon-generated MCP server list for an agent: the in-zone bridge to

@@ -35,6 +35,9 @@ pub const STEP_MODE_MAX_NODES: usize = 8;
 pub const FLOW_TITLE: &str = "Walkthrough";
 /// Id of the summary node that opens the flow.
 pub const SUMMARY_NODE_ID: &str = "summary";
+/// Field of [`build_flow`]'s answer that maps a symbol node's id to its
+/// symbol (`path`, `qualname`, `kind`); not part of `ui/flow/open`.
+pub const SYMBOLS_FIELD: &str = "symbols";
 
 /// How a file or symbol changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

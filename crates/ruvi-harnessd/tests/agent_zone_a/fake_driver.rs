@@ -8,9 +8,9 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use super::{
-    ASK_PROMPT, BACKEND, COST_MICROS, FAIL_PROMPT, FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT,
-    GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET, LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV,
-    SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
+    ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_ANSWER, EXPLAIN_PROMPT_START, FAIL_PROMPT,
+    FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET,
+    LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
 };
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
@@ -35,6 +35,15 @@ pub fn run_fake_driver() {
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == WAIT_PROMPT => waiting = id,
+            "driver/prompt"
+                if msg["params"]["prompt"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with(EXPLAIN_PROMPT_START)) =>
+            {
+                let text = format!("mode={} {EXPLAIN_ANSWER}", msg["params"]["mode"]);
+                emit(&mut out, &json!({ "type": "text_delta", "text": text }));
+                reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
+            }
             "driver/prompt" if msg["params"]["prompt"] == STREAM_PROMPT => {
                 for event in [
                     json!({ "type": "text_delta", "text": "one " }),
@@ -139,7 +148,8 @@ fn observations(mcp_server: &Value) -> String {
 
 /// Runs `git` as an agent would: the first line of its output and its
 /// status for a read and for a refused push, and whether git's helper copy
-/// still runs.
+/// still runs; then the status of a `cargo install` and of `rustc`, which
+/// only the shim refuses with the denied status.
 fn git_probe() -> String {
     let ran = |args: &[&str]| {
         Command::new("git").args(args).output().map_or_else(
@@ -159,8 +169,16 @@ fn git_probe() -> String {
             "hidden"
         }
     });
+    let cargo_install = Command::new("cargo")
+        .args(["install", "ripgrep"])
+        .output()
+        .map_or(-1, |out| out.status.code().unwrap_or(-1));
+    let rustc = Command::new("rustc")
+        .arg("--version")
+        .output()
+        .map_or(-1, |out| out.status.code().unwrap_or(-1));
     format!(
-        "git={} git_push={} git_helper={helper_runs}",
+        "git={} git_push={} git_helper={helper_runs} cargo_install={cargo_install} rustc={rustc}",
         ran(&["rev-parse", "--is-inside-work-tree"]),
         ran(&["push"]),
     )

@@ -2,12 +2,13 @@
 //! `[plugin.ruvi-harness.config.agents.<id>]` table in Zone A, send it prompts, cancel a
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::{ExecutionMode, ZoneLauncher};
+use ruvi_harness_sandbox::{ExecutionMode, ZoneLauncher, find_bubblewrap};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -19,14 +20,16 @@ use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
 use crate::agent_stats::{AgentStats, Recorded};
-use crate::agent_zone_c::{CommandLeases, ZoneCCommand};
+use crate::agent_verify::{HASH_PROGRAM, READ_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
+use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
 use crate::backend::{AgentEvent, PromptRequest, TurnReport};
+use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
 use crate::supervisor::{
-    AGENT_ERROR, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
-    err_code, parse_params,
+    AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
+    WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::worktrees::{AgentWorktree, WorktreeStore, project_key};
 
@@ -59,21 +62,24 @@ struct AgentIdParams {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AgentPromptParams {
-    repo_path: PathBuf,
-    id: String,
-    prompt: String,
+pub(crate) struct AgentPromptParams {
+    pub(crate) repo_path: PathBuf,
+    pub(crate) id: String,
+    pub(crate) prompt: String,
     #[serde(default, with = "optional_mode")]
-    mode: Option<ExecutionMode>,
+    pub(crate) mode: Option<ExecutionMode>,
     /// Ask the client with `agent/confirm` when a tool needs permission
     /// (harness ADR `0004`); without it every such tool is denied.
     #[serde(default)]
-    confirm: bool,
+    pub(crate) confirm: bool,
+    /// Set to drop the prompt if it is still waiting for the turn before it.
+    #[serde(skip)]
+    pub(crate) cancelled: Option<Arc<AtomicBool>>,
     /// The editor's `editor/diagnostics` entries, read by the client when it
     /// sent this prompt; the worktree's part is what `lsp_diagnostics` shows
     /// for the turn. Missing means none this turn.
     #[serde(default)]
-    diagnostics: Option<Value>,
+    pub(crate) diagnostics: Option<Value>,
 }
 
 mod optional_mode {
@@ -101,9 +107,10 @@ impl CommandLeases for Supervisor {
 }
 
 impl Supervisor {
-    /// The console tools (`shell_cargo`, `shell_git`) of the agent in
-    /// `worktree`: Zone C runs under this supervisor's console quota, cargo
-    /// with the agent's own target dir.
+    /// The console tools (`shell_cargo`, `shell_git`, `verify`) of the agent
+    /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
+    /// with the agent's own target dir; `verify` hashes and reads changed
+    /// files with read-only programs in the same Zone C.
     fn console_tools(
         &self,
         worktree: &AgentWorktree,
@@ -111,9 +118,9 @@ impl Supervisor {
         agent_dir: &Path,
         trampoline: &Path,
         turn_mode: &Arc<TurnMode>,
-        diagnostics: &Arc<EditorDiagnostics>,
     ) -> AgentCapsuleTools {
         let path_var = std::env::var_os(PATH_ENV);
+        let indexer = indexer_sandbox(trampoline, path_var.as_deref());
         let zone = Arc::new(ZoneCCommand {
             launcher: ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref()),
             leases: Arc::new(self.clone()),
@@ -129,19 +136,36 @@ impl Supervisor {
             target_dir: agent_dir.join(CARGO_TARGET_SUBDIR),
             home: std::env::var_os(HOME_ENV).map(PathBuf::from),
         };
+        let program = |program| -> Box<dyn CommandConsole> {
+            Box::new(ZoneCProgram {
+                zone: Arc::clone(&zone),
+                program,
+            })
+        };
+        let (hasher, reader) = (program(HASH_PROGRAM), program(READ_PROGRAM));
         let git = ZoneCGit { zone };
+        let cargo = Arc::new(ShellCargo::new(
+            Box::new(cargo),
+            worktree.path.clone(),
+            Arc::clone(turn_mode),
+        ));
+        let git = Arc::new(ShellGit::new(
+            Box::new(git),
+            worktree.path.clone(),
+            Arc::clone(turn_mode),
+        ));
+        let verify_tools = VerifyTools {
+            git: Arc::clone(&git),
+            cargo: Arc::clone(&cargo),
+            hasher,
+            reader,
+            indexer,
+        };
+        let verifier = Verifier::new(verify_tools, worktree.path.clone(), Arc::clone(turn_mode));
         AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
-            .with_shell_cargo(ShellCargo::new(
-                Box::new(cargo),
-                worktree.path.clone(),
-                Arc::clone(turn_mode),
-            ))
-            .with_shell_git(ShellGit::new(
-                Box::new(git),
-                worktree.path.clone(),
-                Arc::clone(turn_mode),
-            ))
-            .with_diagnostics(Arc::clone(diagnostics))
+            .with_shell_cargo(cargo)
+            .with_shell_git(git)
+            .with_verify(Arc::new(verifier))
     }
 
     pub(crate) fn handle_agent_start(&self, params: Value) -> RpcResult {
@@ -178,6 +202,17 @@ impl Supervisor {
             .join(&worktree.id);
         let turn_mode = Arc::new(TurnMode::default());
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
+        let stats = Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id));
+        let tools = self
+            .console_tools(
+                &worktree,
+                store.common_dir(),
+                &agent_dir,
+                &trampoline,
+                &turn_mode,
+            )
+            .with_stats(Arc::clone(&stats))
+            .with_diagnostics(Arc::clone(&diagnostics));
         let launched = launch(&LaunchInputs {
             backend_id: &req.backend,
             config: &config,
@@ -187,17 +222,10 @@ impl Supervisor {
             agent_dir: agent_dir.clone(),
             trampoline: &trampoline,
             lease_id,
-            mcp_service: Arc::new(self.console_tools(
-                &worktree,
-                store.common_dir(),
-                &agent_dir,
-                &trampoline,
-                &turn_mode,
-                &diagnostics,
-            )),
+            mcp_service: Arc::new(tools),
             turn_mode: Arc::clone(&turn_mode),
             editor_diagnostics: diagnostics,
-            stats: Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id)),
+            stats,
         });
         match launched {
             Ok((slot, capabilities)) => {
@@ -231,7 +259,7 @@ impl Supervisor {
 
     /// Runs one turn, unless a spend cap refuses it, and returns its report
     /// with what the user should be told about spend.
-    fn run_turn(
+    pub(crate) fn run_turn(
         &self,
         slot: &AgentSlot,
         req: AgentPromptParams,
@@ -248,6 +276,13 @@ impl Supervisor {
             .backend
             .lock()
             .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+        if req
+            .cancelled
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Acquire))
+        {
+            return Err((CANCELLED, "cancelled before its turn started".to_owned()));
+        }
         // Under the lock, so a queued prompt sees what the turns before it
         // spent.
         self.check_session_budgets()?;
@@ -258,6 +293,7 @@ impl Supervisor {
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         // Numbered under the lock, so numbers follow the order turns run.
         let turn = slot.next_turn();
+        slot.stats.set_turn(turn);
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
         let metered = Metered::new(relay, |tokens, cost| {
             // A tripped global cap is reported once the turn ends.
@@ -320,7 +356,7 @@ impl Supervisor {
         json!({ "agents": self.agents.list() })
     }
 
-    fn agent_slot(
+    pub(crate) fn agent_slot(
         &self,
         repo_path: &std::path::Path,
         id: &str,
@@ -342,7 +378,7 @@ fn ended_normally(report: &TurnReport) -> bool {
 }
 
 /// The assistant's text for one turn, joined from its text deltas.
-fn turn_text(report: &TurnReport) -> String {
+pub(crate) fn turn_text(report: &TurnReport) -> String {
     report
         .events
         .iter()
@@ -351,6 +387,16 @@ fn turn_text(report: &TurnReport) -> String {
             _ => None,
         })
         .collect()
+}
+
+/// The confined parser helper for the syntax step: `bwrap` from `path_var`
+/// and the helper installed next to the daemon (`trampoline`).
+fn indexer_sandbox(trampoline: &Path, path_var: Option<&OsStr>) -> Option<IndexerSandbox> {
+    Some(IndexerSandbox {
+        bubblewrap: find_bubblewrap(path_var)?,
+        trampoline: trampoline.to_path_buf(),
+        helper: find_indexer(trampoline)?,
+    })
 }
 
 fn unknown_agent(id: &str) -> RpcError {

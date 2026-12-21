@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
-    MAX_NODE_TITLE_CHARS, STEP_MODE_MAX_NODES, SUMMARY_NODE_ID, Status, WalkthroughInput, clip,
-    file_cohort, node_of,
+    MAX_NODE_TITLE_CHARS, STEP_MODE_MAX_NODES, SUMMARY_NODE_ID, SYMBOLS_FIELD, Status,
+    WalkthroughInput, clip, file_cohort, node_of,
 };
 
 /// Whole-change facts for the summary node.
@@ -81,6 +81,16 @@ pub(crate) fn flow(
             json!({ "from": items[e.from].id, "to": items[e.to].id, "label": e.label, "style": style })
         })
         .collect();
+    let symbols: serde_json::Map<String, Value> = items
+        .iter()
+        .filter_map(|item| {
+            let key = item.key.as_ref()?;
+            Some((
+                item.id.clone(),
+                json!({ "path": key.path, "qualname": key.qualname, "kind": key.kind }),
+            ))
+        })
+        .collect();
     let mode = if nodes.len() > STEP_MODE_MAX_NODES {
         "map"
     } else {
@@ -98,6 +108,7 @@ pub(crate) fn flow(
             { "id": Status::Removed.tag(), "label": "Removed", "style": "warn" },
             { "id": RISK_TAG, "label": "Risks", "style": "risk" },
         ],
+        (SYMBOLS_FIELD): symbols,
     })
 }
 

@@ -16,6 +16,8 @@ use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT, PeerAsk};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
+#[path = "agent_zone_a/explain.rs"]
+mod explain;
 #[path = "agent_zone_a/fake_driver.rs"]
 mod fake_driver;
 #[path = "agent_zone_a/spend.rs"]
@@ -38,6 +40,10 @@ const FLOOD_DELTA_BYTES: usize = 64 * 1024;
 const SILENT_PROMPT: &str = "say nothing";
 /// Prompt that reports usage and then fails the turn.
 const FAIL_PROMPT: &str = "spend and fail";
+/// How the daemon's explanation prompt starts.
+const EXPLAIN_PROMPT_START: &str = "You are explaining one change";
+/// What the fake driver answers to it, after `mode=<mode>`.
+const EXPLAIN_ANSWER: &str = "It now returns 43.";
 /// Prompt that makes the fake driver ask to run a tool.
 const ASK_PROMPT: &str = "ask to run a tool";
 /// Home file target and contents checked inside the zone.
@@ -84,7 +90,8 @@ fn main() {
     spend::each_agent_has_its_own_cap(&fx);
     spend::a_failed_turn_still_counts(&fx);
     spend::a_capped_agent_that_reports_nothing_is_refused(&fx);
-    println!("agent_zone_a: all 10 checks passed");
+    explain::explanations_wait_for_the_turn_and_are_cached(&fx);
+    println!("agent_zone_a: all 11 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -256,6 +263,11 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     let denied = ruvi_harnessd::shim::EXIT_DENIED;
     assert!(text.contains(&format!("git_push=:{denied}")), "{text}");
     assert!(text.contains("git_helper=hidden"), "{text}");
+    // `cargo` and `rustc` on CI are rustup's copies in ~/.cargo/bin, which
+    // the shim covers: the refused install never reaches the network, and
+    // no real toolchain binary runs in Zone A.
+    assert!(text.contains(&format!("cargo_install={denied}")), "{text}");
+    assert!(text.contains(&format!("rustc={denied}")), "{text}");
     let mcp_socket = log.with_file_name("mcp").join(MCP_SOCKET_NAME);
     assert!(mcp_socket.exists(), "MCP socket on the host while running");
     assert_eq!(turn["proxyKilled"], false);
@@ -265,6 +277,8 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
         (stats.stats.input(), stats.stats.output()),
         (INPUT_TOKENS, OUTPUT_TOKENS)
     );
+    // The refused `git push` and `cargo install` the fake driver ran.
+    assert_eq!(stats.stats.wasted_calls(), 2);
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(
         logged.contains("landlock abi"),

@@ -72,6 +72,15 @@ impl ShellGit {
     /// A fixed refusal line, or why the run could not start.
     pub fn execute(&self, arguments: &Value) -> Result<ShellAnswer, String> {
         let requested = string_args(TOOL_SHELL_GIT, arguments)?;
+        Ok(answer(&self.run(&requested)?))
+    }
+
+    /// Runs `requested` (without the leading `git`) when both policies allow
+    /// it.
+    ///
+    /// # Errors
+    /// A fixed refusal line, or why the run could not start.
+    pub fn run(&self, requested: &[String]) -> Result<ConsoleRun, String> {
         let asked: Vec<&str> = requested.iter().map(String::as_str).collect();
         let args = match classify_git(&asked) {
             GitShimDecision::RunReadOnly { args } => args,
@@ -82,7 +91,7 @@ impl ShellGit {
         let request = ConsoleRequest {
             mode: self.mode.get(),
             program: GIT_PROGRAM,
-            args: &requested,
+            args: requested,
             cwd: &self.worktree,
             worktree: &self.worktree,
             writable_paths: &[],
@@ -94,8 +103,7 @@ impl ShellGit {
         ) {
             return Err(DENY_BROKER.to_owned());
         }
-        let run = self.console.run(&args)?;
-        Ok(answer(&run))
+        self.console.run(&args)
     }
 }
 

@@ -16,3 +16,4 @@ pub mod memory;
 pub mod stats;
 pub mod store;
 pub mod surgical;
+pub mod verify;

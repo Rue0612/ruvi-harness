@@ -61,8 +61,10 @@ pub enum SandboxError {
     /// Command shims need the agent's MCP socket to reach the daemon.
     #[error("command shims need the agent's MCP socket")]
     ShimWithoutMcp,
-    /// A shimmed program sits where the agent can write, so a mount over it
-    /// would not hide it.
+    /// Command shims cannot hide the real toolchains in a mounted home.
+    #[error("command shims cannot run with the toolchain home mounted")]
+    ShimWithToolchainHome,
+    /// A shimmed program sits where the agent can write, so no mount hides it.
     #[error("cannot cover `{program}` at {}: the agent can write there", path.display())]
     ShimUncoverable {
         /// The shimmed program name.

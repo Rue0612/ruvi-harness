@@ -267,6 +267,16 @@ carry prompt injections. Before it becomes a node or a cache entry:
 Ruvi draws node bodies as plain text, so an answer cannot add actions,
 targets or links.
 
+**As built** (`review/explain`, daemon side): Rue chose (2026-12-19) to
+have the question **wait for the author's current turn** instead of starting
+a second session, with a way to cancel it while it waits
+(`review/explain_cancel`). The question runs in the author's own session in
+Plan mode with `confirm` off, so every tool ask is denied, and the answer is
+checked against the agent's own registered secrets and canaries. The cache
+key's model part is a hash of the agent's configuration, since the daemon
+does not see the model id. How answers show in Ruvi (beside the node, as a
+branch, and in a code view with margin comments) waits for a Ruvi ADR.
+
 ## 6. Explanation cache
 
 ### Key
@@ -303,6 +313,15 @@ for free. Same rules as memory notes: never in a worktree or Zone A, purged
 with the repository's memory, entries carry their provenance. When Wave 1.4
 serves them over MCP, they go out as data with that provenance, never
 inserted into an agent prompt as instructions.
+
+**As built** (the daemon's `explain` module, not yet called): `cache_key`
+follows the key above with `CACHE_SCHEME` `ruvi-explain-v1` and
+`PROMPT_VERSION` 1; `sanitize` applies the output rules of §5, folding line
+breaks into one paragraph and refusing code fences, control characters and
+anything the sandbox `SecretScanner` flags (credential patterns, plus
+secrets and canaries registered for the agent); `ExplanationStore` keeps
+`MAX_CACHED_EXPLANATIONS` (2048) answers per repository with their
+provenance, and `purge` removes them with the repository's memory.
 
 ## 7. Configuration and constants
 

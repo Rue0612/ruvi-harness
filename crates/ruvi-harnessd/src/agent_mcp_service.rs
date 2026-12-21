@@ -14,6 +14,8 @@ use crate::agent_diagnostics::{self, DiagnosticsAnswer, EditorDiagnostics, TOOL_
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
+use crate::agent_stats::AgentStats;
+use crate::agent_verify::{self, TOOL_VERIFY, Verifier};
 use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
 
 /// JSON-RPC version string.
@@ -29,10 +31,11 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_OUTPUT_READ,
     TOOL_SHELL_CARGO,
     TOOL_SHELL_GIT,
+    TOOL_VERIFY,
     TOOL_LSP_DIAGNOSTICS,
 ];
 /// Line after a compact answer naming where the full output is.
-const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
+pub(crate) const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
 
 /// The agent behind an MCP connection, taken from the socket it connected to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,14 +67,16 @@ pub trait AgentToolService: Send + Sync {
 
 /// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`], and
 /// only its own task capsule; plus `output_read` over this agent's own
-/// command outputs, and `shell_cargo`, `shell_git` and `lsp_diagnostics` when given. One
-/// instance serves one agent.
+/// command outputs, and `shell_cargo`, `shell_git`, `verify` and `lsp_diagnostics` when
+/// given. One instance serves one agent.
 #[derive(Debug)]
 pub struct AgentCapsuleTools {
     handler: McpHandler,
     outputs: Mutex<OutputStore>,
-    shell_cargo: Option<ShellCargo>,
-    shell_git: Option<ShellGit>,
+    shell_cargo: Option<Arc<ShellCargo>>,
+    shell_git: Option<Arc<ShellGit>>,
+    verify: Option<Arc<Verifier>>,
+    stats: Option<Arc<AgentStats>>,
     diagnostics: Option<Arc<EditorDiagnostics>>,
 }
 
@@ -85,21 +90,37 @@ impl AgentCapsuleTools {
             outputs: Mutex::default(),
             shell_cargo: None,
             shell_git: None,
+            verify: None,
+            stats: None,
             diagnostics: None,
         }
     }
 
+    /// Also records the calls it answers itself in `stats`.
+    #[must_use]
+    pub fn with_stats(mut self, stats: Arc<AgentStats>) -> Self {
+        self.stats = Some(stats);
+        self
+    }
+
     /// Also serves `shell_cargo` through `tool`.
     #[must_use]
-    pub fn with_shell_cargo(mut self, tool: ShellCargo) -> Self {
-        self.shell_cargo = Some(tool);
+    pub fn with_shell_cargo(mut self, tool: impl Into<Arc<ShellCargo>>) -> Self {
+        self.shell_cargo = Some(tool.into());
         self
     }
 
     /// Also serves `shell_git` through `tool`.
     #[must_use]
-    pub fn with_shell_git(mut self, tool: ShellGit) -> Self {
-        self.shell_git = Some(tool);
+    pub fn with_shell_git(mut self, tool: impl Into<Arc<ShellGit>>) -> Self {
+        self.shell_git = Some(tool.into());
+        self
+    }
+
+    /// Also serves `verify` through `verifier`.
+    #[must_use]
+    pub fn with_verify(mut self, verifier: Arc<Verifier>) -> Self {
+        self.verify = Some(verifier);
         self
     }
 
@@ -154,6 +175,15 @@ impl AgentCapsuleTools {
         }
     }
 
+    /// Notes the answered call in the flight recorder, when there is one.
+    fn record(&self, message: &Value, result: &Value) {
+        if let Some(stats) = &self.stats {
+            let tool = message.pointer("/params/name").and_then(Value::as_str);
+            let arguments = message.pointer("/params/arguments").unwrap_or(&Value::Null);
+            stats.record_call(tool.unwrap_or_default(), arguments, result);
+        }
+    }
+
     /// Answers a call to a tool this service runs itself, or `None` for one
     /// [`McpHandler`] serves.
     fn own_tool(&self, message: &Value) -> Option<Value> {
@@ -170,6 +200,10 @@ impl AgentCapsuleTools {
             TOOL_SHELL_GIT => Some(self.shell_git.as_ref().map_or_else(
                 || tool_error("shell_git is not available to this agent"),
                 |tool| self.shell_result(tool.execute(arguments)),
+            )),
+            TOOL_VERIFY => Some(self.verify.as_ref().map_or_else(
+                || tool_error("verify is not available to this agent"),
+                |verifier| self.shell_result(Ok(verifier.run())),
             )),
             TOOL_LSP_DIAGNOSTICS => Some(self.diagnostics.as_ref().map_or_else(
                 || tool_error("lsp_diagnostics is not available to this agent"),
@@ -198,6 +232,9 @@ impl AgentToolService for AgentCapsuleTools {
                     if self.shell_git.is_some() {
                         tools.push(agent_shell_git::definition());
                     }
+                    if self.verify.is_some() {
+                        tools.push(agent_verify::definition());
+                    }
                     if self.diagnostics.is_some() {
                         tools.push(agent_diagnostics::definition());
                     }
@@ -206,11 +243,14 @@ impl AgentToolService for AgentCapsuleTools {
             }
             Some(TOOLS_CALL) => match check_call(caller, message) {
                 Ok(()) => match self.own_tool(message) {
-                    Some(result) => Some(json!({
+                    Some(result) => {
+                        self.record(message, &result);
+                        Some(json!({
                         "jsonrpc": JSONRPC_VERSION,
                         "id": id,
-                        "result": result,
-                    })),
+                            "result": result,
+                        }))
+                    }
                     None => self.handler.handle(message),
                 },
                 Err((code, text)) => Some(error_response(id, code, &text)),

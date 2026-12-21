@@ -27,6 +27,9 @@ pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
 pub mod agent_shell_git;
 pub mod agent_stats;
+pub mod agent_stats_calls;
+pub mod agent_verify;
+mod agent_verify_steps;
 pub mod agent_zone_c;
 #[cfg(unix)]
 pub mod agents;
@@ -39,6 +42,7 @@ pub mod config_agents;
 pub mod config_backends;
 #[cfg(unix)]
 pub mod connection;
+pub mod explain;
 pub mod git;
 pub mod git_reader;
 pub mod peer;
@@ -53,6 +57,8 @@ pub mod supervisor;
 #[cfg(unix)]
 mod supervisor_agent;
 mod supervisor_capsule;
+#[cfg(unix)]
+mod supervisor_explain;
 #[cfg(unix)]
 mod supervisor_review;
 mod supervisor_worktree;

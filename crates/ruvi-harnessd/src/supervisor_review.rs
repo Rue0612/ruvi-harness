@@ -12,10 +12,12 @@ use crate::cartography::{DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, find_ind
 use crate::git_reader::{GitReader, GitReaderSpec, ObjectId, TreeDiff};
 use crate::review::{ReviewPlan, build_plan};
 use crate::supervisor::{
-    INVALID_PARAMS, REVIEW_ERROR, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
+    INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
+    parse_params,
 };
-use crate::walkthrough::{ChangedFile, Status, WalkthroughInput, build_flow};
+use crate::walkthrough::{ChangedFile, SYMBOLS_FIELD, Status, WalkthroughInput, build_flow};
 use crate::worktrees::WorktreeStore;
+use collective::cartography::graph::SymbolGraph;
 
 /// Directory under the data dir that holds the git reader's shims.
 const GIT_SHIMS_DIR: &str = "git-shims";
@@ -62,17 +64,7 @@ impl Supervisor {
             Some(since) => since,
             None => ObjectId::parse(&range.fork).map_err(err_code(REVIEW_ERROR))?,
         };
-        let trampoline = self
-            .trampoline
-            .clone()
-            .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
-        let spec = GitReaderSpec::new(
-            trampoline,
-            self.collective.data_dir().join(GIT_SHIMS_DIR),
-            store.common_dir().join(OBJECTS_DIR),
-        )
-        .map_err(err_code(REVIEW_ERROR))?;
-        let mut reader = GitReader::open(spec).map_err(err_code(REVIEW_ERROR))?;
+        let mut reader = self.object_reader(&store)?;
         let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
         let head_tree = reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?;
         let diff = reader
@@ -93,7 +85,64 @@ impl Supervisor {
                 Err(why) => answer["walkthroughError"] = json!(why),
             }
         }
+        if let Some(symbols) = answer["walkthrough"]
+            .as_object_mut()
+            .and_then(|flow| flow.remove(SYMBOLS_FIELD))
+        {
+            answer["walkthroughSymbols"] = symbols;
+        }
         Ok(answer)
+    }
+
+    /// The confined reader of the repository's objects.
+    pub(crate) fn object_reader(&self, store: &WorktreeStore) -> Result<GitReader, RpcError> {
+        let trampoline = self
+            .trampoline
+            .clone()
+            .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
+        let spec = GitReaderSpec::new(
+            trampoline,
+            self.collective.data_dir().join(GIT_SHIMS_DIR),
+            store.common_dir().join(OBJECTS_DIR),
+        )
+        .map_err(err_code(REVIEW_ERROR))?;
+        GitReader::open(spec).map_err(err_code(REVIEW_ERROR))
+    }
+
+    /// Where the indexer helper runs, or why it cannot.
+    pub(crate) fn indexer_sandbox(&self) -> Result<IndexerSandbox, String> {
+        let trampoline = self.trampoline.clone().ok_or("no sandbox trampoline")?;
+        let helper = find_indexer(&trampoline)
+            .ok_or("the indexer helper is not installed next to the daemon")?;
+        let bubblewrap =
+            find_bubblewrap(std::env::var_os("PATH").as_deref()).ok_or("bwrap is not in PATH")?;
+        Ok(IndexerSandbox {
+            bubblewrap,
+            trampoline,
+            helper,
+        })
+    }
+
+    /// The symbol graphs of `trees`, parsing only blobs the shared cache
+    /// lacks.
+    pub(crate) fn graphs(
+        &self,
+        reader: &mut GitReader,
+        trees: [ObjectId; 2],
+    ) -> Result<[SymbolGraph; 2], String> {
+        let sandbox = self.indexer_sandbox()?;
+        let launch = || sandbox.command();
+        let mut cache = self.index_cache.lock();
+        let mut indexer = Indexer {
+            reader,
+            cache: &mut cache,
+            launch: &launch,
+            timeout: DEFAULT_BLOB_TIMEOUT,
+        };
+        let [base, head] = trees;
+        let base = index_tree(&mut indexer, base).map_err(|e| e.to_string())?;
+        let head = index_tree(&mut indexer, head).map_err(|e| e.to_string())?;
+        Ok([base.graph(), head.graph()])
     }
 
     /// The walkthrough of the change between two trees (harness
@@ -105,34 +154,15 @@ impl Supervisor {
         files: &[ChangedFile],
         plan: &ReviewPlan,
     ) -> Result<serde_json::Value, String> {
-        let trampoline = self.trampoline.clone().ok_or("no sandbox trampoline")?;
-        let helper = find_indexer(&trampoline)
-            .ok_or("the indexer helper is not installed next to the daemon")?;
-        let bubblewrap =
-            find_bubblewrap(std::env::var_os("PATH").as_deref()).ok_or("bwrap is not in PATH")?;
-        let sandbox = IndexerSandbox {
-            bubblewrap,
-            trampoline,
-            helper,
-        };
-        let launch = || sandbox.command();
-        let mut cache = self.index_cache.lock();
-        let mut indexer = Indexer {
-            reader,
-            cache: &mut cache,
-            launch: &launch,
-            timeout: DEFAULT_BLOB_TIMEOUT,
-        };
-        let base = index_tree(&mut indexer, base).map_err(|e| e.to_string())?;
-        let head = index_tree(&mut indexer, head).map_err(|e| e.to_string())?;
+        let [base, head] = self.graphs(reader, [base, head])?;
         let left_for_merge: Vec<(String, String)> = plan
             .left_out
             .iter()
             .map(|l| (l.path.clone(), l.reason.describe().to_owned()))
             .collect();
         Ok(build_flow(&WalkthroughInput {
-            base: &base.graph(),
-            head: &head.graph(),
+            base: &base,
+            head: &head,
             files,
             held: &left_for_merge,
         }))

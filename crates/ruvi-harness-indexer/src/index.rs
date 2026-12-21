@@ -4,7 +4,7 @@ use collective::cartography::refs::{FileRefs, validate_refs};
 use collective::cartography::symbol::{SymbolRecord, validate_records};
 use collective::cartography::wire::{BlobResult, MAX_BLOB_BYTES, SkipReason};
 
-use crate::parts::{index_part, parallel};
+use crate::parts::{Skip, index_part, parallel};
 use crate::precheck::outline;
 
 /// Indexes one blob. Every failure skips the whole file (fail closed): no
@@ -17,7 +17,7 @@ pub fn index_blob(bytes: &[u8]) -> BlobResult {
     proc_macro2::extra::invalidate_current_thread_spans();
     match result {
         Ok((symbols, refs)) => BlobResult::Ok { symbols, refs },
-        Err(reason) => BlobResult::Skipped { reason },
+        Err(Skip { reason, at }) => BlobResult::Skipped { reason, at },
     }
 }
 
@@ -29,17 +29,17 @@ pub fn index_whole(bytes: &[u8]) -> BlobResult {
     proc_macro2::extra::invalidate_current_thread_spans();
     match result {
         Ok((symbols, refs)) => BlobResult::Ok { symbols, refs },
-        Err(reason) => BlobResult::Skipped { reason },
+        Err(Skip { reason, at }) => BlobResult::Skipped { reason, at },
     }
 }
 
-fn classify(bytes: &[u8]) -> Result<(Vec<SymbolRecord>, FileRefs), SkipReason> {
+fn classify(bytes: &[u8]) -> Result<(Vec<SymbolRecord>, FileRefs), Skip> {
     classify_with(bytes, true)
 }
 
-fn classify_with(bytes: &[u8], may_cut: bool) -> Result<(Vec<SymbolRecord>, FileRefs), SkipReason> {
+fn classify_with(bytes: &[u8], may_cut: bool) -> Result<(Vec<SymbolRecord>, FileRefs), Skip> {
     if bytes.len() > usize::try_from(MAX_BLOB_BYTES).unwrap_or(usize::MAX) {
-        return Err(SkipReason::TooLarge);
+        return Err(SkipReason::TooLarge.into());
     }
     let source = std::str::from_utf8(bytes).map_err(|_| SkipReason::NotUtf8)?;
     let outline = outline(bytes).ok_or(SkipReason::TooDeep)?;

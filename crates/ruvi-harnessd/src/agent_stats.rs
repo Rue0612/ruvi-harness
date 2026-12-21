@@ -12,19 +12,27 @@
 //! is reported once on the daemon's stderr, then left alone.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use collective::stats::log::{StatsLog, StatsRecord};
 use collective::stats::{TokenSource, WastedReason};
 
+use serde_json::Value;
+
+use crate::agent_stats_calls::{SeenCalls, call_record};
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{AgentEvent, TurnHooks};
 
-/// One agent's stats log, or nothing when it could not be opened.
+/// One agent's stats log, or nothing when it could not be opened, with the
+/// turn in progress and the calls seen, for the calls its MCP tools serve.
 #[derive(Debug)]
 pub struct AgentStats {
     log: Mutex<Option<StatsLog>>,
+    agent: String,
+    turn: AtomicU64,
+    seen: Mutex<SeenCalls>,
 }
 
 impl AgentStats {
@@ -41,6 +49,9 @@ impl AgentStats {
         };
         let stats = Self {
             log: Mutex::new(log),
+            agent: task_id.to_owned(),
+            turn: AtomicU64::new(0),
+            seen: Mutex::default(),
         };
         stats.record(vec![StatsRecord::Start { at_ms: now_ms() }]);
         stats
@@ -51,6 +62,25 @@ impl AgentStats {
     pub fn disabled() -> Self {
         Self {
             log: Mutex::new(None),
+            agent: String::new(),
+            turn: AtomicU64::new(0),
+            seen: Mutex::default(),
+        }
+    }
+
+    /// Marks `turn` as the turn in progress, for the calls served during it.
+    pub fn set_turn(&self, turn: u64) {
+        self.turn.store(turn, Ordering::Relaxed);
+    }
+
+    /// Records one call an MCP tool of this agent answered, when it was
+    /// refused, gave no result, failed its tests or repeated an earlier one.
+    pub fn record_call(&self, tool: &str, arguments: &Value, result: &Value) {
+        let turn = self.turn.load(Ordering::Relaxed);
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(record) = call_record(&self.agent, turn, tool, arguments, result, &mut seen) {
+            drop(seen);
+            self.record(vec![record]);
         }
     }
 
@@ -137,6 +167,8 @@ impl<H: TurnHooks> TurnHooks for Recorded<H> {
                 tool: request.tool.clone(),
                 reason: WastedReason::Denied,
                 bytes: request.input.to_string().len() as u64,
+                args_sha256: None,
+                result_sha256: None,
             });
         }
         decision

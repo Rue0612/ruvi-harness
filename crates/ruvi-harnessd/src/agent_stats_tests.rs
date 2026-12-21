@@ -75,6 +75,8 @@ fn measured_turn_and_denied_calls() {
         tool: "Bash".to_owned(),
         reason: WastedReason::Denied,
         bytes: input.to_string().len() as u64,
+        args_sha256: None,
+        result_sha256: None,
     };
     assert_eq!(
         denied.records(),
@@ -138,4 +140,21 @@ fn an_unusable_log_records_nothing() {
                 .next()
                 .is_none()
     );
+}
+
+/// Calls the agent's MCP tools answer reach the same log, numbered with the
+/// turn in progress: here one refused call.
+#[test]
+fn served_calls_are_recorded_with_the_current_turn() {
+    let data = tempfile::tempdir().unwrap();
+    let stats = AgentStats::open(data.path(), AGENT);
+    stats.set_turn(TURN);
+    let refusal = json!({ "content": [{ "type": "text", "text": "no" }], "isError": true });
+    stats.record_call("shell_git", &json!({ "args": ["push"] }), &refusal);
+    drop(stats);
+    let replayed = replay(data.path(), AGENT).unwrap();
+    assert_eq!(replayed.stats.wasted_calls(), 1);
+    let text =
+        std::fs::read_to_string(data.path().join("stats").join(format!("{AGENT}.jsonl"))).unwrap();
+    assert!(text.contains(&format!("\"turn\":{TURN}")), "{text}");
 }

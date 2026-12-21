@@ -1,8 +1,7 @@
 # Command shims in Zone A (Wave 1.2): design proposal
 
 - Status: **accepted** (merged in #51). Done: `output_read`, `shell_cargo`,
-  `shell_git`, and the `git` shim with its Zone A mounts. Still to do: the
-  `cargo` shim (rustup's toolchain copies need covering too).
+  `shell_git`, and the `git` and `cargo` shims with their Zone A mounts.
 - Scope: `TASKS.md` Wave 1.2, "Mount read-only command shims (`git`, `cargo`, …)
   in Zone A"; `docs/memory-design.md` §7 (compact at the source) and §8.
 - Already merged: the `git` classification policy
@@ -74,6 +73,19 @@ private tmp) cannot be covered, so it stops the launch. The shim reads the
 command's exit status from the tool result's `_meta["ruvi-harness/exitCode"]`;
 a refused command exits with 126, and a command with no status (signal, time
 limit, no answer) with 125. Commands run at the worktree root.
+
+Rust toolchain (Rue, 2026-12-19: "Tudo fica na zona C", "sempre o mais
+seguro"): no real toolchain binary stays in Zone A. `cargo` goes to
+`shell_cargo`; every other program rustup installs (`rustc`, `rustfmt`,
+`rustdoc`, `cargo-clippy`, `clippy-driver`, `rustup`, `rust-analyzer`, ...)
+is covered by the same shim and answers one fixed line naming the `cargo`
+command to use, exiting 126. rustup's links point at rustup itself, so the
+mount lands there and covers them all at once. Shims refuse to start when
+the toolchain home is mounted in Zone A, because the real toolchains there
+could be named by their full path. Rejected: leaving rustup's links
+uncovered (relies on Zone A never seeing `~/.rustup`), a `PATH` directory of
+shims (advisory only), one Zone C tool per program (more to review and to
+keep safe for no new ability).
 
 ## 3. Behaviour (from the merged policy and compactors)
 
