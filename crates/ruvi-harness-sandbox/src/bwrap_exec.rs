@@ -71,7 +71,7 @@ pub(crate) fn create_empty_guard_dir(tmp_dir: &Path) -> io::Result<PathBuf> {
         builder.mode(GUARD_DIR_MODE);
         match builder.create(&path) {
             Ok(()) => return Ok(path),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(err),
         }
     }
@@ -127,6 +127,10 @@ fn resolve_private_guard_parent(tmp_dir: &Path) -> io::Result<PathBuf> {
     Ok(fallback)
 }
 
+/// Number of low-order mode bits covering group and other permissions (`rwx` × 2).
+#[cfg(target_os = "linux")]
+const OWNER_ONLY_PERM_SHIFT: u32 = 6;
+
 #[cfg(target_os = "linux")]
 fn is_private_owned_dir(path: &Path, expected_uid: u32) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -137,7 +141,7 @@ fn is_private_owned_dir(path: &Path, expected_uid: u32) -> bool {
     !meta.file_type().is_symlink()
         && meta.file_type().is_dir()
         && meta.uid() == expected_uid
-        && (meta.mode() & 0o077) == 0
+        && meta.mode().trailing_zeros() >= OWNER_ONLY_PERM_SHIFT
 }
 
 /// Reads at most `cap` bytes from `pipe` and drains any remaining bytes into

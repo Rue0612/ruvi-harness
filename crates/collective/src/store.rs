@@ -78,10 +78,9 @@ impl CollectiveStore {
         let path = self.capsule_path(&capsule.task_id)?;
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp = dir.join(format!(
-            ".{}.{}.{}.tmp",
+            ".{}.{}.{seq}.tmp",
             capsule.task_id,
-            std::process::id(),
-            seq
+            std::process::id()
         ));
         let bytes = serde_json::to_vec_pretty(capsule)?;
         write_private_file(&tmp, &bytes)?;

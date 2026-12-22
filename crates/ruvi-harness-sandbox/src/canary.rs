@@ -345,7 +345,7 @@ fn write_exclusive_readonly_temp(
                 opened = Some((tmp_path, file));
                 break;
             }
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(err),
         }
     }

@@ -49,12 +49,21 @@ impl ConnectionLimiter {
     /// cap has been reached.
     #[must_use]
     pub fn try_acquire(&self) -> Option<ConnGuard> {
-        self.active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < self.max).then_some(n + 1)
-            })
-            .ok()?;
-        Some(ConnGuard(Arc::clone(&self.active)))
+        let mut current = self.active.load(Ordering::Acquire);
+        loop {
+            if current >= self.max {
+                return None;
+            }
+            match self.active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(ConnGuard(Arc::clone(&self.active))),
+                Err(observed) => current = observed,
+            }
+        }
     }
 
     /// Number of currently active connections.

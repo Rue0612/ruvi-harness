@@ -255,6 +255,8 @@ fn retention_prunes_oldest_finished_while_protecting_dirty_unmerged_and_locked()
 
 #[test]
 fn worktreeinclude_fails_closed_when_file_or_rules_exceed_limits() {
+    use std::fmt::Write as _;
+
     use super::include::{MAX_WORKTREEINCLUDE_FILE_BYTES, MAX_WORKTREEINCLUDE_RULES};
 
     let f = fixture();
@@ -276,7 +278,6 @@ fn worktreeinclude_fails_closed_when_file_or_rules_exceed_limits() {
     // Too many rules (> MAX_WORKTREEINCLUDE_RULES) also fails closed.
     let mut too_many = String::new();
     for idx in 0..=MAX_WORKTREEINCLUDE_RULES {
-        use std::fmt::Write as _;
         writeln!(too_many, "file-{idx}.txt").unwrap();
     }
     std::fs::write(f.repo.join(".worktreeinclude"), &too_many).unwrap();

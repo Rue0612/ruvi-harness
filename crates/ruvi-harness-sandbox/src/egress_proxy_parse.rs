@@ -29,7 +29,7 @@ const READ_CHUNK_BYTES: usize = 2048;
 /// (`169.254.0.0/16`), CGNAT (`100.64.0.0/10`), 6to4 relay (`192.88.99.0/24`),
 /// multicast, documentation, benchmarking, reserved ranges, IPv6 ULA
 /// (`fc00::/7`), NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`),
-/// Teredo (`2001::/32`), IPv6 benchmarking (`2001:2::/48`), ORCHIDv2
+/// Teredo (`2001::/32`), IPv6 benchmarking (`2001:2::/48`), `ORCHIDv2`
 /// (`2001:20::/28`), deprecated site-local (`fec0::/10`), and IPv4-mapped IPv6
 /// addresses wrapping non-public IPv4 addresses.
 #[must_use]

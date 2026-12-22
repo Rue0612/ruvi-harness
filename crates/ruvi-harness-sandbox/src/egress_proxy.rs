@@ -54,12 +54,21 @@ struct ActiveConnGuard(Arc<std::sync::atomic::AtomicUsize>);
 impl ActiveConnGuard {
     fn try_acquire(counter: &Arc<std::sync::atomic::AtomicUsize>) -> Option<Self> {
         use std::sync::atomic::Ordering;
-        counter
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
-                (active < MAX_PROXY_CONNECTIONS).then_some(active + 1)
-            })
-            .ok()?;
-        Some(Self(Arc::clone(counter)))
+        let mut current = counter.load(Ordering::Acquire);
+        loop {
+            if current >= MAX_PROXY_CONNECTIONS {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self(Arc::clone(counter))),
+                Err(observed) => current = observed,
+            }
+        }
     }
 }
 
