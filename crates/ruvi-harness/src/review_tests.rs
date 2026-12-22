@@ -246,9 +246,11 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
         "Removed. Not in the review: deleted; Ruvi's review cannot delete files yet."
     );
     answer(&host, &flow, &json!({ "flow": 1 }));
-    let note = run.await.unwrap().unwrap().unwrap();
+    let turn = run.await.unwrap().unwrap().unwrap();
+    assert_eq!(turn.review, Some(5));
+    let note = turn.text;
     assert!(
-        note.starts_with("review 5 opened with 1 files\nLeft on ruvi/agent/a-1"),
+        note.starts_with("review 5 opened with 1 file\nLeft on ruvi/agent/a-1"),
         "{note}"
     );
     assert!(note.contains("gone.rs: deleted"), "{note}");

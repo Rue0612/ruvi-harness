@@ -15,6 +15,8 @@ pub mod confirm;
 mod diagnostics;
 mod framing;
 mod host;
+#[cfg(unix)]
+mod outcome;
 pub mod plugin;
 pub mod protocol;
 #[cfg(unix)]

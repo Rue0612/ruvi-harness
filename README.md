@@ -111,7 +111,7 @@ For a developer checkout pinned by `rev`, build locally with Rust 1.89 or newer:
 cargo build --workspace --release --locked
 ```
 
-**Requirements:** Git 2.31+ in `PATH`, Linux 5.13+ with Landlock enabled and `bwrap` (`bubblewrap`) for full Zone A/C isolation (fails closed if OS confinement is unavailable), and Rust 1.89+ when building from source.
+**Requirements:** Git in `PATH` with the fix for [CVE-2026-111760](./docs/cartography-git-access.md): 2.50.2+, or on a later line at least 2.51.3, 2.52.1, 2.53.1, 2.54.1, 2.55.1 or 2.56.1 (older git is refused), Linux 5.13+ with Landlock enabled and `bwrap` (`bubblewrap`) for full Zone A/C isolation (fails closed if OS confinement is unavailable), and Rust 1.89+ when building from source.
 
 ## Configuration
 

@@ -37,6 +37,7 @@ pub mod methods {
     pub const EDITOR_TEXT: &str = "editor/text";
     pub const EDITOR_DIAGNOSTICS: &str = "editor/diagnostics";
     pub const REVIEW_PROPOSE: &str = "review/propose";
+    pub const REVIEW_RESOLVED: &str = "review/resolved";
     pub const UI_FLOW_OPEN: &str = "ui/flow/open";
 }
 

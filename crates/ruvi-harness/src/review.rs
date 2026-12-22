@@ -249,6 +249,15 @@ pub(crate) fn end_of(text: &str) -> Position {
     }
 }
 
+/// What the chat shows about a turn's review, and the review it opened.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TurnNote {
+    /// The note for the transcript.
+    pub text: String,
+    /// The review Ruvi opened, whose `review/resolved` the chat waits for.
+    pub review: Option<u64>,
+}
+
 /// Runs the review of `target`'s last turn and returns what the chat shows
 /// about it, if anything.
 ///
@@ -259,7 +268,7 @@ pub async fn after_turn(
     host: &Host,
     target: &Target,
     reviews: &Reviews,
-) -> Result<Option<String>, String> {
+) -> Result<Option<TurnNote>, String> {
     let since = reviews.since(target);
     let prepared = {
         let target = target.clone();
@@ -290,7 +299,7 @@ pub async fn after_turn(
     let summary = review.summary(&branch, &plan.skipped);
     if review.proposed.is_empty() {
         reviews.reviewed(target, head);
-        return Ok(summary);
+        return Ok(summary.map(|text| TurnNote { text, review: None }));
     }
     let count = review.proposed.len();
     let opened: Value = host
@@ -305,7 +314,8 @@ pub async fn after_turn(
         .await
         .map_err(|err| err.message)?;
     reviews.reviewed(target, head);
-    let mut note = format!("review {} opened with {count} files", opened["review"]);
+    let files = if count == 1 { "file" } else { "files" };
+    let mut note = format!("review {} opened with {count} {files}", opened["review"]);
     if let Some(summary) = summary {
         let _ = write!(note, "\n{summary}");
     }
@@ -315,7 +325,10 @@ pub async fn after_turn(
             let _ = write!(note, "\nno walkthrough: {}", err.message);
         }
     }
-    Ok(Some(note))
+    Ok(Some(TurnNote {
+        text: note,
+        review: opened["review"].as_u64(),
+    }))
 }
 
 /// Points the walkthrough's review targets into review `id`. A node whose

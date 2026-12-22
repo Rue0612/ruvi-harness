@@ -25,6 +25,7 @@ use tokio::sync::mpsc;
 
 use crate::chat_output::{self, TurnOutput};
 use crate::host::{Host, HostError};
+use crate::outcome::Outcomes;
 use crate::protocol::{
     InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, METHOD_NOT_FOUND,
     Position, StreamCloseParams, StreamOpenParams, StreamOpenResult, StreamWriteParams,
@@ -67,6 +68,8 @@ pub struct Chats {
     open: Arc<Mutex<HashMap<u64, Chat>>>,
     /// Set when a turn's end opens its review (`review` module).
     reviews: Option<Reviews>,
+    /// The reviews chats wait for and the reasons owed to agents.
+    outcomes: Outcomes,
 }
 
 impl Chats {
@@ -109,16 +112,22 @@ impl Chats {
             return;
         }
         let _ = chat.transcript.send(chat_output::user_text(text));
-        let (target, out, busy, reviews) = (
+        let feedback = self.outcomes.take_feedback(&chat.target);
+        if feedback.is_some() {
+            let note = "your reasons for the rejected parts go with this message";
+            let _ = chat.transcript.send(chat_output::note("review", note));
+        }
+        let (target, out, busy, reviews, outcomes) = (
             chat.target.clone(),
             chat.transcript.clone(),
             chat.busy.clone(),
             self.reviews.clone(),
+            self.outcomes.clone(),
         );
         let (host, runtime, text) = (
             host.clone(),
             tokio::runtime::Handle::current(),
-            text.to_owned(),
+            feedback.unwrap_or_default() + text,
         );
         tokio::spawn(async move {
             let diagnostics = crate::diagnostics::fetch(&host).await;
@@ -136,7 +145,13 @@ impl Chats {
             }
             if let Some(reviews) = reviews {
                 let note = match review::after_turn(&host, &target, &reviews).await {
-                    Ok(note) => note,
+                    Ok(Some(turn)) => {
+                        if let Some(review) = turn.review {
+                            outcomes.wait_for(review, &target, out.clone());
+                        }
+                        Some(turn.text)
+                    }
+                    Ok(None) => None,
                     Err(err) => Some(format!("no review of this turn: {err}")),
                 };
                 if let Some(note) = note {
@@ -145,6 +160,12 @@ impl Chats {
             }
             busy.store(false, Ordering::Release);
         });
+    }
+
+    /// Takes a `review/resolved`: tells the chat that opened the review how
+    /// it ended (`outcome` module).
+    pub fn resolved(&self, params: Value) {
+        self.outcomes.resolved(params);
     }
 
     /// Takes a `ui/input/closed`: the tab is gone. A running turn is
