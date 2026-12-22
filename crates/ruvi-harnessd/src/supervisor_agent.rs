@@ -128,6 +128,7 @@ impl Supervisor {
             worktree: worktree.path.clone(),
             git_common_dir: git_common_dir.to_path_buf(),
             console_dir: agent_dir.join(CONSOLE_DIR),
+            canary_env_file: Some(agent_dir.join(crate::agents_launch::CANARY_ENV_FILE)),
             path_var,
             seq: AtomicU64::new(0),
         });
@@ -277,6 +278,12 @@ impl Supervisor {
             .backend
             .lock()
             .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+        if slot.proxy_killed() {
+            return Err((
+                AGENT_ERROR,
+                format!("agent `{}` was stopped by the egress kill-switch", req.id),
+            ));
+        }
         if req
             .cancelled
             .as_ref()

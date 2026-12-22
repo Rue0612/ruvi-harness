@@ -18,6 +18,16 @@ const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 /// `core.fsmonitor` while the harness runs git: a file system monitor program
 /// set in the repository's config never runs.
 const NO_FSMONITOR: &str = "core.fsmonitor=false";
+/// `core.pager` override so repository config cannot spawn an arbitrary pager.
+const NO_PAGER_CONFIG: &str = "core.pager=cat";
+/// `diff.external` override so repository config cannot run an external diff
+/// helper.
+const NO_EXTERNAL_DIFF: &str = "diff.external=";
+/// `protocol.allow` override so local daemon git calls never invoke remote
+/// transport helpers.
+const NO_PROTOCOL: &str = "protocol.allow=never";
+/// CLI flag disabling git's pager.
+const NO_PAGER_FLAG: &str = "--no-pager";
 /// The git program, looked up in `$PATH`.
 const GIT_PROGRAM: &str = "git";
 
@@ -67,9 +77,22 @@ impl Git {
         let mut command = Command::new(GIT_PROGRAM);
         command.args(self.location_args());
         command
-            .args(["-c", NO_HOOKS, "-c", NO_FSMONITOR])
+            .args([
+                NO_PAGER_FLAG,
+                "-c",
+                NO_HOOKS,
+                "-c",
+                NO_FSMONITOR,
+                "-c",
+                NO_PAGER_CONFIG,
+                "-c",
+                NO_EXTERNAL_DIFF,
+                "-c",
+                NO_PROTOCOL,
+            ])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
             .envs(env.iter().copied());
         let output = command.output().map_err(|e| GitError {

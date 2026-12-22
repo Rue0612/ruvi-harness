@@ -6,7 +6,7 @@
 //! confinement inside both the main repository and the new worktree are copied.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use ruvi_harness_sandbox::confine_path;
@@ -17,6 +17,10 @@ use super::WorktreeError;
 
 /// Canonical filename read at the repository root (Claude Code / Codex syntax).
 pub const WORKTREE_INCLUDE_FILE: &str = ".worktreeinclude";
+/// Maximum permitted size of the `.worktreeinclude` rule file itself (64 KiB).
+pub const MAX_WORKTREEINCLUDE_FILE_BYTES: u64 = 64 * 1024;
+/// Maximum number of parsed rules accepted from `.worktreeinclude`.
+pub const MAX_WORKTREEINCLUDE_RULES: usize = 1024;
 /// Maximum number of ignored files copied per worktree creation.
 pub const MAX_WORKTREEINCLUDE_FILES: usize = 1024;
 /// Maximum total bytes copied per worktree creation (64 MiB).
@@ -58,8 +62,9 @@ struct IncludeRule {
     segments: Vec<String>,
 }
 
-/// Parses `.gitignore`-style rules from `.worktreeinclude` text.
-fn parse_rules(content: &str) -> Vec<IncludeRule> {
+/// Parses `.gitignore`-style rules from `.worktreeinclude` text. Returns `None`
+/// (fail-closed) when the rule count exceeds [`MAX_WORKTREEINCLUDE_RULES`].
+fn parse_rules(content: &str) -> Option<Vec<IncludeRule>> {
     let mut rules = Vec::new();
     for raw_line in content.lines() {
         let mut pat = raw_line.trim_end_matches('\r').trim();
@@ -95,6 +100,9 @@ fn parse_rules(content: &str) -> Vec<IncludeRule> {
             .map(str::to_owned)
             .collect();
         if !segments.is_empty() {
+            if rules.len() >= MAX_WORKTREEINCLUDE_RULES {
+                return None;
+            }
             rules.push(IncludeRule {
                 action,
                 scope,
@@ -103,7 +111,7 @@ fn parse_rules(content: &str) -> Vec<IncludeRule> {
             });
         }
     }
-    rules
+    Some(rules)
 }
 
 /// Evaluates rules in order (last matching rule wins).
@@ -223,15 +231,28 @@ pub fn copy_worktree_includes(
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(IncludeReport::default()),
         Err(err) => return Err(WorktreeError::Io(err)),
     };
-    if !include_meta.file_type().is_file() || confine_path(repo_root, include_rel).is_err() {
+    if !include_meta.file_type().is_file()
+        || include_meta.len() > MAX_WORKTREEINCLUDE_FILE_BYTES
+        || confine_path(repo_root, include_rel).is_err()
+    {
         return Ok(IncludeReport {
             copied: Vec::new(),
             skipped: vec![include_rel.to_path_buf()],
         });
     }
 
-    let content = fs::read_to_string(&include_raw)?;
-    let rules = parse_rules(&content);
+    let Some(content) = read_bounded_include_file(&include_raw)? else {
+        return Ok(IncludeReport {
+            copied: Vec::new(),
+            skipped: vec![include_rel.to_path_buf()],
+        });
+    };
+    let Some(rules) = parse_rules(&content) else {
+        return Ok(IncludeReport {
+            copied: Vec::new(),
+            skipped: vec![include_rel.to_path_buf()],
+        });
+    };
     if rules.is_empty() {
         return Ok(IncludeReport::default());
     }

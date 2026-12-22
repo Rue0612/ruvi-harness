@@ -24,6 +24,7 @@ Talk to Rue in **Portuguese**. Write code, comments, identifiers, `rustdoc` and 
 9. **Small Files and Functions (Rue, 2026-12-13):** `.rs` files ≤ 500 lines, functions ≤ 100 lines of code, so everything can be reviewed by hand. Split along natural seams (child modules, one `impl` per concern); tests in their own file count separately. If a change would cross a limit, split first in a move-only commit. Enforced by `crates/ruvi-harness/tests/file_size_limits.rs` with the CI `file-size` job, and `clippy::too_many_lines` (threshold in `clippy.toml`). Never add an `expect` or `allow` for these limits.
 10. **Zero-Trust Security Invariants (Rue, 2026-12-14):** Treat every agent, driver, repository script and console command as potentially malicious ("virus model"). Fail closed: never run an agent or console command unconfined by surprise. Never trust `.git` files inside worktrees, never run repository git hooks or `core.fsmonitor`, never trust repo-local permission or hook overrides. Validate egress hostnames with a single-parse strict ASCII parser; enforce Plan vs. Build read-only mode by omitting write tools from the active tool schema; keep the `0700` Unix socket + `SO_PEERCRED` check as the default local daemon boundary.
 11. **Clippy Pedantic (Rue, 2026-12-13):** `pedantic` on top of `all`; CI fails on any warning (including rustdoc warnings under `--document-private-items`). Noisy pedantic lints are allowed in `[workspace.lints.clippy]` in `Cargo.toml`, each with its reason; add none without Rue's decision. A single-site exception uses `#[expect(clippy::<lint>, reason = "...")]` on the smallest item, never a bare `allow`. `nursery` and `restriction` stay off.
+12. **No Merges, Force-Pushes or Settings Changes Without Approval (Rue, 2026-12-16):** Without Rue's explicit approval in the current turn, never merge a PR (including enabling auto-merge or adding it to the merge queue), force-push or otherwise rewrite a remote branch, or change repository settings, rulesets, or SSH or auth keys. Agents open and verify PRs; Rue merges them.
 
 ## Working Style
 
@@ -46,8 +47,8 @@ All work goes through PRs. Every commit and tag is signed (never `--no-gpg-sign`
 
 **PR Queue Policy (Rue, 2026-12-14):** Rue's open PRs go through a GitHub merge queue:
 
-- **Independent PRs** target `main` and use the native Merge Queue (`merge_group` in `ci.yml`), with auto-merge when supported.
-- **Dependent PRs** stack on the prerequisite PR's branch (`main ← PR #1 ← PR #2`) and list the stack order in each description.
+- **Independent PRs** target `main` and use the native Merge Queue (`merge_group` in `ci.yml`), with auto-merge when supported, both only on Rue's approval (rule 12).
+- **Dependent PRs** stack on the prerequisite PR's branch (`main ← PR #1 ← PR #2`) and list the stack order in each description; when a base merges, GitHub retargets the next layer to `main`.
 
 Local checks:
 

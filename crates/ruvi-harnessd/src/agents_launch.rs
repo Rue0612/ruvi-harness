@@ -3,18 +3,19 @@
 //! opens the provider session.
 
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ruvi_harness_sandbox::{
     CanaryRegistry, DEFAULT_CONSOLE_FSIZE_BYTES, DEFAULT_CONSOLE_NOFILE, DEFAULT_PROXY_SOCKET_NAME,
-    EgressHost, EgressPolicy, EgressProxyServer, MCP_SOCKET_NAME, ResourceLimits, ZoneASpec,
-    ZoneLauncher,
+    EgressHost, EgressPolicy, EgressProxyServer, KillSwitchCallback, MCP_SOCKET_NAME,
+    ResourceLimits, ScanVerdict, ZoneASpec, ZoneLauncher, write_canary_env_file,
 };
 
 use crate::agent_diagnostics::EditorDiagnostics;
@@ -26,7 +27,9 @@ use crate::agents::{AGENT_LOG, AgentInfo, AgentSlot, ZoneResources};
 use crate::backend::acp::AcpBackend;
 use crate::backend::driver::DriverBackend;
 use crate::backend::mcp_server::McpServerSpec;
-use crate::backend::{AgentBackend, BackendCapabilities, BackendKind, SessionOpenRequest};
+use crate::backend::{
+    AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
+};
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::shim;
 use crate::spend::AgentSpend;
@@ -40,10 +43,19 @@ const MCP_DIR: &str = "mcp";
 const TMP_DIR: &str = "tmp";
 /// The agent's private home, inside its `TMPDIR`.
 const HOME_DIR: &str = "home";
+/// Filename of the per-agent canary `.env` overlay inside `agent_dir`.
+pub(crate) const CANARY_ENV_FILE: &str = "canary.env";
+/// Worktree `.env` file checked for honeypot substitution before launch.
+const WORKTREE_DOT_ENV: &str = ".env";
 /// Environment variable naming the agent's home.
 const HOME_ENV: &str = "HOME";
 /// Environment variable naming the executable search path.
 const PATH_ENV: &str = "PATH";
+/// Owner-only permissions for per-agent directories (`agent_dir`, `tmp`,
+/// `home`, `proxy`, `mcp`).
+const PRIVATE_DIR_MODE: u32 = 0o700;
+/// Owner-only permissions for copied agent home/auth files.
+const PRIVATE_FILE_MODE: u32 = 0o600;
 
 /// Everything [`launch`] needs that the supervisor already resolved.
 pub struct LaunchInputs<'a> {
@@ -103,6 +115,14 @@ pub enum LaunchError {
     Io(#[from] io::Error),
 }
 
+/// Per-agent directories created with `0700` permissions before launch.
+struct AgentDirs {
+    proxy_dir: PathBuf,
+    mcp_dir: PathBuf,
+    tmp_dir: PathBuf,
+    home: PathBuf,
+}
+
 /// The backend object that speaks `config.kind`'s protocol over `command`,
 /// logging its stderr to `log`.
 fn start_backend(
@@ -138,15 +158,12 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     } = *input;
     let agent_dir = input.agent_dir.clone();
     let _ = fs::remove_dir_all(&agent_dir);
-    let proxy_dir = agent_dir.join(PROXY_DIR);
-    let tmp_dir = agent_dir.join(TMP_DIR);
-    let home = tmp_dir.join(HOME_DIR);
-    fs::create_dir_all(&home)?;
-    fs::create_dir_all(&proxy_dir)?;
-    let read_only = place_home_files(config, &home)?;
+    let dirs = prepare_agent_dirs(&agent_dir)?;
+    let read_only = place_home_files(config, &dirs.home)?;
 
-    let mcp_dir = agent_dir.join(MCP_DIR);
-    let (proxy, mcp, secrets) = start_servers(input, &proxy_dir, &mcp_dir)?;
+    let kill_target: Arc<Mutex<Option<CancelHandle>>> = Arc::new(Mutex::new(None));
+    let (proxy, mcp, secrets, canary_env) =
+        start_servers(input, &agent_dir, &dirs, Arc::clone(&kill_target))?;
 
     let path_var = std::env::var_os(PATH_ENV);
     let tools: Vec<PathBuf> = tool_paths(config);
@@ -156,15 +173,15 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         .map(|(s, d)| (s.as_path(), d.as_path()))
         .collect();
     let helper_dir = shim::git_helper_dir(path_var.as_deref())?;
-    let home_str = home.to_string_lossy().into_owned();
+    let home_str = dirs.home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let spec = ZoneASpec {
         worktree: &worktree.path,
         git_common_dir: input.git_common_dir,
-        tmp_dir: &tmp_dir,
-        proxy_socket_dir: &proxy_dir,
-        mcp_socket_dir: Some(&mcp_dir),
+        tmp_dir: &dirs.tmp_dir,
+        proxy_socket_dir: &dirs.proxy_dir,
+        mcp_socket_dir: Some(&dirs.mcp_dir),
         path_var: path_var.as_deref(),
         home: None,
         limits: agent_limits(),
@@ -173,6 +190,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         read_only_files: &ro_refs,
         shimmed_programs: shim::SHIMMED_PROGRAMS,
         hidden_dirs: &helper_dir.as_deref().into_iter().collect::<Vec<_>>(),
+        canary_env_file: canary_env.as_deref(),
     };
     let launcher = ZoneLauncher::new(input.trampoline.to_path_buf(), path_var.as_deref());
     let program = expand_home(&config.command[0]);
@@ -191,6 +209,11 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         mcp_servers: harness_mcp_servers(input.trampoline),
     })?;
     let cancel = backend.cancel_handle(&session.session_id)?;
+    *kill_target.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel.clone());
+    if proxy.is_killed() {
+        let _ = cancel.send();
+        cancel.close_transport();
+    }
     let info = AgentInfo {
         id: worktree.id.clone(),
         backend: backend_id.to_owned(),
@@ -226,27 +249,144 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     Ok((slot, caps))
 }
 
+fn prepare_agent_dirs(agent_dir: &Path) -> io::Result<AgentDirs> {
+    let proxy_dir = agent_dir.join(PROXY_DIR);
+    let mcp_dir = agent_dir.join(MCP_DIR);
+    let tmp_dir = agent_dir.join(TMP_DIR);
+    let home = tmp_dir.join(HOME_DIR);
+    for dir in [agent_dir, &tmp_dir, &home, &proxy_dir, &mcp_dir] {
+        ensure_private_dir(dir)?;
+    }
+    Ok(AgentDirs {
+        proxy_dir,
+        mcp_dir,
+        tmp_dir,
+        home,
+    })
+}
+
+fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory for agent directory",
+                ));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true).mode(PRIVATE_DIR_MODE);
+            builder.create(dir)?;
+            let meta = fs::symlink_metadata(dir)?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory for agent directory",
+                ));
+            }
+        }
+        Err(err) => return Err(err),
+    }
+    fs::set_permissions(dir, Permissions::from_mode(PRIVATE_DIR_MODE))
+}
+
 /// Starts the agent's egress proxy in `proxy_dir` and its MCP socket in
-/// `mcp_dir`, each a private directory with one socket.
+/// `mcp_dir`, each a private directory with one socket, and generates the
+/// canary `.env` overlay when the worktree contains `.env`.
 fn start_servers(
     input: &LaunchInputs<'_>,
-    proxy_dir: &Path,
-    mcp_dir: &Path,
-) -> Result<(EgressProxyServer, AgentMcpServer, Arc<CanaryRegistry>), LaunchError> {
-    let (policy, registry) = egress_policy(input.backend_id, input.config)?;
+    agent_dir: &Path,
+    dirs: &AgentDirs,
+    kill_target: Arc<Mutex<Option<CancelHandle>>>,
+) -> Result<
+    (
+        EgressProxyServer,
+        AgentMcpServer,
+        Arc<CanaryRegistry>,
+        Option<PathBuf>,
+    ),
+    LaunchError,
+> {
+    let (policy, mut registry) = egress_policy(input.backend_id, input.config)?;
+    let canary_env = prepare_canary_env(&input.worktree.path, agent_dir, &mut registry)?;
     let registry = Arc::new(registry);
+    let on_kill = build_kill_switch_callback(input.worktree.id.clone(), kill_target);
     let proxy = EgressProxyServer::start(
-        proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),
+        dirs.proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),
         policy,
         Arc::clone(&registry),
-        None,
+        Some(on_kill),
     )?;
     let mcp = AgentMcpServer::start(
-        mcp_dir.join(MCP_SOCKET_NAME),
+        dirs.mcp_dir.join(MCP_SOCKET_NAME),
         &input.worktree.id,
         Arc::clone(&input.mcp_service),
     )?;
-    Ok((proxy, mcp, registry))
+    Ok((proxy, mcp, registry, canary_env))
+}
+
+/// If `<worktree>/.env` exists, writes a read-only (`0400`) canary `.env`
+/// overlay into `<agent_dir>/canary.env` and registers its real secrets and
+/// canaries in `registry`. Fails closed if `.env` is a symlink.
+fn prepare_canary_env(
+    worktree: &Path,
+    agent_dir: &Path,
+    registry: &mut CanaryRegistry,
+) -> Result<Option<PathBuf>, LaunchError> {
+    let source_env = worktree.join(WORKTREE_DOT_ENV);
+    match fs::symlink_metadata(&source_env) {
+        Ok(meta) => {
+            if !meta.file_type().is_file() {
+                return Err(LaunchError::Io(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-regular worktree .env file",
+                )));
+            }
+            let dest = agent_dir.join(CANARY_ENV_FILE);
+            write_canary_env_file(&source_env, &dest, registry)?;
+            Ok(Some(dest))
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(LaunchError::Io(err)),
+    }
+}
+
+/// Returns a synchronous proxy kill-switch callback that cancels and closes
+/// the agent backend transport when a canary or secret exfiltration trips.
+fn build_kill_switch_callback(
+    agent_id: String,
+    kill_target: Arc<Mutex<Option<CancelHandle>>>,
+) -> KillSwitchCallback {
+    Arc::new(move |verdict| {
+        eprintln!(
+            "ruvi-harnessd: security kill-switch triggered for agent `{agent_id}`: {}",
+            verdict_summary(verdict)
+        );
+        if let Some(cancel) = kill_target
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            let _ = cancel.send();
+            if matches!(
+                verdict,
+                ScanVerdict::CanaryTriggered { .. } | ScanVerdict::RegisteredSecret
+            ) {
+                cancel.close_transport();
+            }
+        }
+    })
+}
+
+fn verdict_summary(verdict: &ScanVerdict) -> &'static str {
+    match verdict {
+        ScanVerdict::Clean => "clean",
+        ScanVerdict::CanaryTriggered { .. } => "canary token exfiltration",
+        ScanVerdict::RegisteredSecret => "registered secret exfiltration",
+        ScanVerdict::SecretPattern { kind } => kind,
+    }
 }
 
 /// The daemon-generated MCP server list for an agent: the in-zone bridge to
@@ -285,7 +425,8 @@ fn tool_paths(config: &BackendConfig) -> Vec<PathBuf> {
     tools
 }
 
-/// Copies or prepares each home file; returns the read-only mounts.
+/// Copies or prepares each home file with owner-only permissions; returns the
+/// read-only mounts.
 fn place_home_files(
     config: &BackendConfig,
     home: &Path,
@@ -296,14 +437,20 @@ fn place_home_files(
         let dest = home.join(&file.target);
         let placed = dest
             .parent()
-            .map_or(Ok(()), fs::create_dir_all)
+            .map_or(Ok(()), ensure_private_dir)
             .and_then(|()| {
                 if file.copy {
-                    fs::copy(&source, &dest).map(drop)
+                    fs::copy(&source, &dest)?;
+                    fs::set_permissions(&dest, Permissions::from_mode(PRIVATE_FILE_MODE))
                 } else {
                     fs::metadata(&source)?;
                     // The mount point must exist before `bwrap` binds over it.
-                    fs::write(&dest, b"")
+                    let mut opts = fs::OpenOptions::new();
+                    opts.write(true)
+                        .create(true)
+                        .truncate(true)
+                        .mode(PRIVATE_FILE_MODE);
+                    opts.open(&dest).map(drop)
                 }
             });
         placed.map_err(|err| LaunchError::HomeFile(source.clone(), err))?;

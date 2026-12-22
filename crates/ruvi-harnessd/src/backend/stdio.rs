@@ -20,6 +20,10 @@ use super::spawner::spawn_on_spawner_thread;
 /// Maximum permitted bytes for a single newline-delimited JSON-RPC message
 /// (4 MiB). Prevents unbounded allocation on hostile agent stdout.
 pub const MAX_JSONRPC_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum buffered JSON-RPC frames waiting between the child stdout reader
+/// thread and the turn loop. Backpressure blocks a flooding child on its pipe
+/// rather than letting it OOM Zone B.
+pub const MAX_PENDING_STDIO_LINES: usize = 64;
 /// Default wall-clock timeout waiting for one backend RPC response.
 pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 /// JSON-RPC version string.
@@ -96,7 +100,8 @@ impl RpcWriter {
         Ok(())
     }
 
-    fn close(&mut self) {
+    /// Drops the child's stdin handle so it observes EOF immediately.
+    pub(crate) fn close(&mut self) {
         let taken = self
             .stdin
             .lock()
@@ -110,7 +115,7 @@ impl RpcWriter {
 pub struct StdioJsonRpc {
     child: Option<Child>,
     writer: RpcWriter,
-    rx: Receiver<Result<Value, ReaderOutcome>>,
+    rx: Option<Receiver<Result<Value, ReaderOutcome>>>,
     reader: Option<JoinHandle<()>>,
     next_id: u64,
     timeout: Duration,
@@ -138,7 +143,7 @@ impl StdioJsonRpc {
         let stdin = child.stdin.take().ok_or(BackendError::TransportClosed)?;
         let stdout = child.stdout.take().ok_or(BackendError::TransportClosed)?;
 
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(MAX_PENDING_STDIO_LINES);
         let reader = thread::spawn(move || read_stdout_loop(stdout, &tx));
 
         Ok(Self {
@@ -146,7 +151,7 @@ impl StdioJsonRpc {
             writer: RpcWriter {
                 stdin: Arc::new(Mutex::new(Some(stdin))),
             },
-            rx,
+            rx: Some(rx),
             reader: Some(reader),
             next_id: 1,
             timeout,
@@ -206,7 +211,10 @@ impl StdioJsonRpc {
                     method: method.to_owned(),
                 });
             }
-            let msg = match self.rx.recv_timeout(remaining) {
+            let Some(rx) = self.rx.as_ref() else {
+                return Err(self.explain_exit(BackendError::TransportClosed));
+            };
+            let msg = match rx.recv_timeout(remaining) {
                 Ok(Ok(val)) => val,
                 Ok(Err(ReaderOutcome::FrameTooLarge)) => {
                     return Err(BackendError::FrameTooLarge {
@@ -272,6 +280,9 @@ impl StdioJsonRpc {
     /// still running.
     pub fn shutdown(&mut self) -> Result<(), BackendError> {
         self.writer.close();
+        // Drop the receiver before joining so a reader thread blocked on a full
+        // bounded channel wakes up immediately instead of deadlocking shutdown.
+        drop(self.rx.take());
         if let Some(mut child) = self.child.take() {
             let wait_until = Instant::now() + SHUTDOWN_GRACE;
             let mut exited = false;
@@ -317,7 +328,7 @@ fn is_matching_response(msg: &Value, expected_id: u64) -> bool {
     msg.get("method").is_none() && msg.get("id").and_then(Value::as_u64) == Some(expected_id)
 }
 
-fn read_stdout_loop<R: Read>(stdout: R, tx: &mpsc::Sender<Result<Value, ReaderOutcome>>) {
+fn read_stdout_loop<R: Read>(stdout: R, tx: &mpsc::SyncSender<Result<Value, ReaderOutcome>>) {
     let mut reader = BufReader::new(stdout);
     loop {
         match read_bounded_line(&mut reader, MAX_JSONRPC_LINE_BYTES) {

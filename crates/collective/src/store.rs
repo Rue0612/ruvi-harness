@@ -69,14 +69,26 @@ impl CollectiveStore {
 
     /// Atomically persists `capsule` to disk under `data_dir`.
     pub fn save_capsule(&self, capsule: &TaskCapsule) -> Result<PathBuf, StoreError> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
         capsule.validate()?;
         let dir = self.capsules_dir();
         create_private_dir(&dir)?;
         let path = self.capsule_path(&capsule.task_id)?;
-        let tmp = dir.join(format!(".{}.{}.tmp", capsule.task_id, std::process::id()));
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(
+            ".{}.{}.{}.tmp",
+            capsule.task_id,
+            std::process::id(),
+            seq
+        ));
         let bytes = serde_json::to_vec_pretty(capsule)?;
         write_private_file(&tmp, &bytes)?;
-        fs::rename(&tmp, &path)?;
+        if let Err(err) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(StoreError::Io(err));
+        }
         Ok(path)
     }
 
@@ -134,15 +146,19 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
 fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
     let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(PRIVATE_FILE_MODE);
     }
     let mut file = opts.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(err);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
