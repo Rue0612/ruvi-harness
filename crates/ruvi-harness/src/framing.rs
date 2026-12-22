@@ -40,7 +40,7 @@ async fn read_content_length<R: AsyncBufRead + Unpin>(reader: &mut R) -> io::Res
     let mut buf = Vec::new();
     loop {
         buf.clear();
-        let read = reader
+        let read = (&mut *reader)
             .take(MAX_HEADER_LINE_LEN as u64 + 1)
             .read_until(b'\n', &mut buf)
             .await?;

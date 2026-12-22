@@ -252,3 +252,35 @@ fn retention_prunes_oldest_finished_while_protecting_dirty_unmerged_and_locked()
 
     store.unlock(&locked.id).unwrap();
 }
+
+#[test]
+fn worktreeinclude_fails_closed_when_file_or_rules_exceed_limits() {
+    use super::include::{MAX_WORKTREEINCLUDE_FILE_BYTES, MAX_WORKTREEINCLUDE_RULES};
+
+    let f = fixture();
+    std::fs::write(f.repo.join(".gitignore"), ".env\n").unwrap();
+    std::fs::write(f.repo.join(".env"), "SECRET=1\n").unwrap();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let wt = store.create("claude").unwrap();
+
+    // Oversized .worktreeinclude (> 64 KiB) fails closed and copies nothing.
+    let mut oversized = String::from(".env\n");
+    while (oversized.len() as u64) <= MAX_WORKTREEINCLUDE_FILE_BYTES {
+        oversized.push_str("# pad line to exceed max bytes\n");
+    }
+    std::fs::write(f.repo.join(".worktreeinclude"), &oversized).unwrap();
+    let report = copy_worktree_includes(&f.repo, &wt.path, &Git::in_dir(&f.repo)).unwrap();
+    assert!(report.copied.is_empty());
+    assert_eq!(report.skipped, vec![PathBuf::from(".worktreeinclude")]);
+
+    // Too many rules (> MAX_WORKTREEINCLUDE_RULES) also fails closed.
+    let mut too_many = String::new();
+    for idx in 0..=MAX_WORKTREEINCLUDE_RULES {
+        use std::fmt::Write as _;
+        writeln!(too_many, "file-{idx}.txt").unwrap();
+    }
+    std::fs::write(f.repo.join(".worktreeinclude"), &too_many).unwrap();
+    let report = copy_worktree_includes(&f.repo, &wt.path, &Git::in_dir(&f.repo)).unwrap();
+    assert!(report.copied.is_empty());
+    assert_eq!(report.skipped, vec![PathBuf::from(".worktreeinclude")]);
+}

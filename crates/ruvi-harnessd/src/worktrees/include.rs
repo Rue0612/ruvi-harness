@@ -290,6 +290,19 @@ pub fn copy_worktree_includes(
     Ok(report)
 }
 
+/// Reads at most [`MAX_WORKTREEINCLUDE_FILE_BYTES`] bytes from `.worktreeinclude`,
+/// returning `Ok(None)` if the file exceeds the cap or is not valid UTF-8.
+fn read_bounded_include_file(path: &Path) -> io::Result<Option<String>> {
+    let file = fs::File::open(path)?;
+    let mut raw = Vec::new();
+    let limit = MAX_WORKTREEINCLUDE_FILE_BYTES.saturating_add(1);
+    file.take(limit).read_to_end(&mut raw)?;
+    if u64::try_from(raw.len()).unwrap_or(u64::MAX) > MAX_WORKTREEINCLUDE_FILE_BYTES {
+        return Ok(None);
+    }
+    Ok(String::from_utf8(raw).ok())
+}
+
 fn copy_one_include(
     repo_root: &Path,
     worktree_path: &Path,
