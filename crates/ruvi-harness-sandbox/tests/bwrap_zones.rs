@@ -392,6 +392,7 @@ mod linux {
                 read_only_files: &[],
                 shimmed_programs: &[],
                 hidden_dirs: &[],
+                canary_env_file: None,
             };
             let (mut command, guard) = launcher
                 .zone_a_command(

@@ -36,6 +36,7 @@ mod bwrap_args;
 mod bwrap_exec;
 mod bwrap_specs;
 pub mod canary;
+mod canary_patterns;
 pub mod cargo_shim;
 pub mod console;
 #[cfg(unix)]
@@ -63,12 +64,13 @@ mod zone_a;
 pub mod zones;
 
 pub use self::bwrap::{
-    BUBBLEWRAP_PROGRAM, DEFAULT_CONSOLE_TIMEOUT, PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES,
-    RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneLauncher, is_mount_placeholder,
+    BUBBLEWRAP_PROGRAM, DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
+    PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec,
+    ZoneLauncher, is_mount_placeholder,
 };
 pub use self::canary::{
-    CANARY_PREFIX, CanaryRegistry, ScanVerdict, SecretScanner, build_canary_env,
-    is_sensitive_env_key, write_canary_env_file,
+    CANARY_PREFIX, CanaryRegistry, MAX_ENV_FILE_BYTES, ScanVerdict, SecretScanner,
+    build_canary_env, is_sensitive_env_key, write_canary_env_file,
 };
 pub use self::cargo_shim::{CargoOutputKind, CargoShimDecision, classify_cargo};
 pub use self::console::{
@@ -78,7 +80,8 @@ pub use self::console::{
 };
 pub use self::egress_proxy::{
     DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
-    KillSwitchCallback, MAX_PROXY_HEADER_BYTES, ProxyParseError, is_public_routable_ip,
+    KillSwitchCallback, MAX_PROXY_CONNECTIONS, MAX_PROXY_HEADER_BYTES, MAX_UPSTREAM_RESPONSE_BYTES,
+    ProxyParseError, is_public_routable_ip,
 };
 #[cfg(unix)]
 pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};

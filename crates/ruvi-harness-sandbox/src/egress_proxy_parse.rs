@@ -6,6 +6,7 @@
 //! (closing HTTP smuggling), and blocks all non-public IP addresses (closing
 //! DNS rebinding and cloud metadata SSRF).
 
+use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::net::IpAddr;
 
@@ -25,8 +26,11 @@ const READ_CHUNK_BYTES: usize = 2048;
 /// Returns `true` only if `ip` is a globally routable public IP address.
 ///
 /// Rejects loopback, RFC1918 private networks, link-local / cloud metadata
-/// (`169.254.0.0/16`), CGNAT (`100.64.0.0/10`), multicast, documentation,
-/// benchmarking, reserved ranges, IPv6 ULA (`fc00::/7`), and IPv4-mapped IPv6
+/// (`169.254.0.0/16`), CGNAT (`100.64.0.0/10`), 6to4 relay (`192.88.99.0/24`),
+/// multicast, documentation, benchmarking, reserved ranges, IPv6 ULA
+/// (`fc00::/7`), NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`),
+/// Teredo (`2001::/32`), IPv6 benchmarking (`2001:2::/48`), ORCHIDv2
+/// (`2001:20::/28`), deprecated site-local (`fec0::/10`), and IPv4-mapped IPv6
 /// addresses wrapping non-public IPv4 addresses.
 #[must_use]
 pub fn is_public_routable_ip(ip: IpAddr) -> bool {
@@ -36,6 +40,7 @@ pub fn is_public_routable_ip(ip: IpAddr) -> bool {
             let cgnat = o[0] == 100 && (o[1] & 0b1100_0000) == 64;
             let bench = o[0] == 198 && (o[1] & 0xfe) == 18;
             let ietf = o[0] == 192 && o[1] == 0 && o[2] == 0;
+            let relay_6to4 = o[0] == 192 && o[1] == 88 && o[2] == 99;
             let reserved = o[0] == 0 || o[0] >= 240;
             !(v4.is_loopback()
                 || v4.is_private()
@@ -47,6 +52,7 @@ pub fn is_public_routable_ip(ip: IpAddr) -> bool {
                 || cgnat
                 || bench
                 || ietf
+                || relay_6to4
                 || reserved)
         }
         IpAddr::V6(v6) => {
@@ -56,7 +62,19 @@ pub fn is_public_routable_ip(ip: IpAddr) -> bool {
             let segs = v6.segments();
             let ula = (segs[0] & 0xfe00) == 0xfc00;
             let link_local = (segs[0] & 0xffc0) == 0xfe80;
+            let site_local = (segs[0] & 0xffc0) == 0xfec0;
             let doc = segs[0] == 0x2001 && segs[1] == 0x0db8;
+            let teredo = segs[0] == 0x2001 && segs[1] == 0x0000;
+            let bench = segs[0] == 0x2001 && segs[1] == 0x0002 && segs[2] == 0x0000;
+            let orchid = segs[0] == 0x2001 && (segs[1] & 0xfff0) == 0x0020;
+            let six_to_four = segs[0] == 0x2002;
+            let nat64_well_known = segs[0] == 0x0064
+                && segs[1] == 0xff9b
+                && segs[2] == 0
+                && segs[3] == 0
+                && segs[4] == 0
+                && segs[5] == 0;
+            let nat64_local = segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001;
             let discard = segs[0] == 0x0100 && segs[1] == 0;
             let reserved_zero = segs[0] == 0;
             !(v6.is_loopback()
@@ -64,7 +82,14 @@ pub fn is_public_routable_ip(ip: IpAddr) -> bool {
                 || v6.is_multicast()
                 || ula
                 || link_local
+                || site_local
                 || doc
+                || teredo
+                || bench
+                || orchid
+                || six_to_four
+                || nat64_well_known
+                || nat64_local
                 || discard
                 || reserved_zero)
         }
@@ -239,6 +264,7 @@ fn parse_headers<'a>(
         content_length: None,
         passthrough: Vec::new(),
     };
+    let mut nominated_hop_by_hop = BTreeSet::new();
     for line in lines {
         if line.starts_with([' ', '\t']) {
             return Err(ProxyParseError::MalformedRequest(
@@ -271,6 +297,9 @@ fn parse_headers<'a>(
                     "duplicate Content-Length",
                 ));
             }
+            if val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(ProxyParseError::MalformedRequest("invalid Content-Length"));
+            }
             let len = val
                 .parse::<usize>()
                 .map_err(|_| ProxyParseError::MalformedRequest("invalid Content-Length"))?;
@@ -278,9 +307,20 @@ fn parse_headers<'a>(
                 return Err(ProxyParseError::BodyTooLarge);
             }
             out.content_length = Some(len);
+        } else if lower == "connection" {
+            for token in val.split(',') {
+                let nominated = token.trim();
+                if !nominated.is_empty() {
+                    nominated_hop_by_hop.insert(nominated.to_ascii_lowercase());
+                }
+            }
         } else if !is_hop_by_hop(&lower) {
             out.passthrough.push((name.to_owned(), val.to_owned()));
         }
+    }
+    if !nominated_hop_by_hop.is_empty() {
+        out.passthrough
+            .retain(|(name, _)| !nominated_hop_by_hop.contains(&name.to_ascii_lowercase()));
     }
     Ok(out)
 }
@@ -392,6 +432,9 @@ fn split_optional_host_port(
 }
 
 fn parse_nonzero_port(port_str: &str) -> Result<u16, ProxyParseError> {
+    if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ProxyParseError::InvalidPort);
+    }
     let port = port_str
         .parse::<u16>()
         .map_err(|_| ProxyParseError::InvalidPort)?;

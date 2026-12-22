@@ -2,14 +2,18 @@
 //! [`crate::egress_proxy::EgressProxyServer`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 #[cfg(test)]
 use std::net::SocketAddr;
 
 use crate::egress_proxy_parse::DEFAULT_HTTPS_PORT;
 use crate::zones::EgressHost;
 
+/// Replacement placeholder shown in [`fmt::Debug`] for sensitive header values.
+const REDACTED_VALUE: &str = "[REDACTED]";
+
 /// Allowlist policy enforced by [`crate::egress_proxy::EgressProxyServer`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EgressPolicy {
     /// Strict ASCII domains permitted for outbound connections.
     pub allowed_hosts: BTreeSet<EgressHost>,
@@ -23,6 +27,27 @@ pub struct EgressPolicy {
     pub(crate) test_upstream_override: Option<SocketAddr>,
     #[cfg(test)]
     pub(crate) test_tls_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
+}
+
+impl fmt::Debug for EgressPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted: BTreeMap<&EgressHost, Vec<(&str, &str)>> = self
+            .injected_headers
+            .iter()
+            .map(|(host, headers)| {
+                let pairs = headers
+                    .iter()
+                    .map(|(name, _)| (name.as_str(), REDACTED_VALUE))
+                    .collect();
+                (host, pairs)
+            })
+            .collect();
+        f.debug_struct("EgressPolicy")
+            .field("allowed_hosts", &self.allowed_hosts)
+            .field("allowed_ports", &self.allowed_ports)
+            .field("injected_headers", &redacted)
+            .finish_non_exhaustive()
+    }
 }
 
 impl EgressPolicy {

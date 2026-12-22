@@ -212,8 +212,28 @@ impl ConsolePolicyBroker {
                 "arbitrary shell command inside worktree",
             );
         }
+        if req.program.contains(['/', '\\']) {
+            return escalate(
+                req,
+                canon_cwd,
+                "path-qualified program is outside the Tier 1 allowlist",
+                "executes an explicit binary path instead of a trusted PATH command",
+            );
+        }
         classify_program(req, prog_name, canon_cwd)
     }
+}
+
+/// Separates options from positional/pass-through arguments at `--`.
+const OPTIONS_END: &str = "--";
+
+/// Returns the argument slice preceding the first `--` separator.
+fn options_before_separator(args: &[String]) -> &[String] {
+    let end = args
+        .iter()
+        .position(|arg| arg == OPTIONS_END)
+        .unwrap_or(args.len());
+    &args[..end]
 }
 
 fn classify_program(req: &ConsoleRequest<'_>, prog: &str, cwd: PathBuf) -> ConsoleDecision {
@@ -221,7 +241,7 @@ fn classify_program(req: &ConsoleRequest<'_>, prog: &str, cwd: PathBuf) -> Conso
         "git" => classify_git(req, cwd),
         "cargo" => classify_cargo(req, cwd),
         "rustfmt" => classify_rustfmt(req, cwd),
-        p if READONLY_SEARCH_PROGRAMS.contains(&p) => classify_search(req, cwd),
+        p if READONLY_SEARCH_PROGRAMS.contains(&p) => classify_search(req, p, cwd),
         p if OFFLINE_TEST_RUNNERS.contains(&p) => {
             if req.mode == ExecutionMode::Build {
                 ConsoleDecision::AllowOfflineSandbox { cwd }
@@ -255,42 +275,28 @@ fn classify_git(req: &ConsoleRequest<'_>, cwd: PathBuf) -> ConsoleDecision {
             "may alter git config, hooks, branches, or run external helpers",
         );
     }
-    let has_dangerous_flag = req.args.iter().skip(1).any(|arg| {
-        matches!(
-            arg.as_str(),
-            "--ext-diff" | "--exec" | "--upload-pack" | "--receive-pack"
-        ) || arg.starts_with("--ext-diff=")
-            || arg.starts_with("--exec=")
-            || arg.starts_with("--upload-pack=")
-    });
+    let opts = options_before_separator(&req.args[1..]);
+    let has_dangerous_flag = opts
+        .iter()
+        .any(|arg| crate::git_shim::is_forbidden_option(arg));
     if has_dangerous_flag {
         return escalate(
             req,
             cwd,
-            "git helper/external-command flag requires approval",
-            "may invoke arbitrary external helper binary",
+            "git helper/external-command or output flag requires approval",
+            "may invoke arbitrary external helper binary or write files",
         );
     }
     ConsoleDecision::AllowOfflineSandbox { cwd }
 }
 
 fn classify_cargo(req: &ConsoleRequest<'_>, cwd: PathBuf) -> ConsoleDecision {
-    if let Err(err) = validate_cargo_manifest_paths(req.worktree, req.args) {
+    if let Err(err) =
+        validate_cargo_manifest_paths(req.worktree, options_before_separator(req.args))
+    {
         return ConsoleDecision::Deny(err);
     }
-    if req
-        .args
-        .iter()
-        .any(|a| a == "--config" || a.starts_with("--config=") || a == "-Z" || a.starts_with("-Z"))
-    {
-        return escalate(
-            req,
-            cwd,
-            "`cargo --config` / `-Z` can override rustc-wrapper or runners",
-            "may execute arbitrary wrapper commands during build",
-        );
-    }
-    let Some(subcommand) = req.args.first().map(String::as_str) else {
+    let Some((subcommand, rest)) = req.args.split_first() else {
         return escalate(
             req,
             cwd,
@@ -306,12 +312,22 @@ fn classify_cargo(req: &ConsoleRequest<'_>, cwd: PathBuf) -> ConsoleDecision {
             "may select custom toolchain or override build behavior",
         );
     }
-    if CARGO_TIER1_READONLY_SUBCOMMANDS.contains(&subcommand)
-        || (subcommand == "fmt" && req.args.iter().any(|a| a == "--check"))
+    let own_args = options_before_separator(rest);
+    if own_args.iter().any(|a| is_unsafe_cargo_option(a)) {
+        return escalate(
+            req,
+            cwd,
+            "`cargo --config` / `-Z` can override rustc-wrapper or runners",
+            "may execute arbitrary wrapper commands during build",
+        );
+    }
+    let has_passthrough = own_args.len() < rest.len();
+    if CARGO_TIER1_READONLY_SUBCOMMANDS.contains(&subcommand.as_str())
+        || (subcommand == "fmt" && !has_passthrough && own_args.iter().any(|a| a == "--check"))
     {
         return ConsoleDecision::AllowOfflineSandbox { cwd };
     }
-    if CARGO_TIER1_BUILD_SUBCOMMANDS.contains(&subcommand) {
+    if CARGO_TIER1_BUILD_SUBCOMMANDS.contains(&subcommand.as_str()) {
         return if req.mode == ExecutionMode::Build {
             ConsoleDecision::AllowOfflineSandbox { cwd }
         } else {
@@ -324,6 +340,16 @@ fn classify_cargo(req: &ConsoleRequest<'_>, cwd: PathBuf) -> ConsoleDecision {
         format!("`cargo {subcommand}` is outside the offline Tier 1 allowlist"),
         "may fetch crates, mutate dependencies, or run arbitrary binaries",
     )
+}
+
+fn is_unsafe_cargo_option(arg: &str) -> bool {
+    if arg == "--config" || arg.starts_with("--config=") {
+        return true;
+    }
+    !arg.starts_with("--")
+        && arg
+            .strip_prefix('-')
+            .is_some_and(|cluster| cluster.contains('Z'))
 }
 
 fn validate_cargo_manifest_paths(worktree: &Path, args: &[String]) -> Result<(), String> {
@@ -345,7 +371,28 @@ fn validate_cargo_manifest_paths(worktree: &Path, args: &[String]) -> Result<(),
 }
 
 fn classify_rustfmt(req: &ConsoleRequest<'_>, cwd: PathBuf) -> ConsoleDecision {
-    let check_only = req.args.iter().any(|a| a == "--check");
+    let own_args = options_before_separator(req.args);
+    let has_forbidden_flag = own_args.iter().any(|a| {
+        matches!(a.as_str(), "--emit" | "--config-path" | "--backup")
+            || a.starts_with("--emit=")
+            || a.starts_with("--config-path=")
+    });
+    if has_forbidden_flag {
+        return if req.mode == ExecutionMode::Plan {
+            ConsoleDecision::Deny(
+                "`rustfmt` with `--emit`, `--config-path`, or `--backup` is forbidden in Plan mode"
+                    .to_owned(),
+            )
+        } else {
+            escalate(
+                req,
+                cwd,
+                "`rustfmt` output or config-path override requires approval",
+                "may read external rustfmt config or write files/backups",
+            )
+        };
+    }
+    let check_only = own_args.iter().any(|a| a == "--check");
     if check_only || req.mode == ExecutionMode::Build {
         ConsoleDecision::AllowOfflineSandbox { cwd }
     } else {
@@ -355,15 +402,11 @@ fn classify_rustfmt(req: &ConsoleRequest<'_>, cwd: PathBuf) -> ConsoleDecision {
     }
 }
 
-fn classify_search(req: &ConsoleRequest<'_>, cwd: PathBuf) -> ConsoleDecision {
-    let executes_external = req.args.iter().any(|a| {
-        matches!(
-            a.as_str(),
-            "--pre" | "-x" | "--exec" | "-X" | "--exec-batch"
-        ) || a.starts_with("--pre=")
-            || a.starts_with("--exec=")
-            || a.starts_with("--exec-batch=")
-    });
+fn classify_search(req: &ConsoleRequest<'_>, prog: &str, cwd: PathBuf) -> ConsoleDecision {
+    let opts = options_before_separator(req.args);
+    let executes_external = opts
+        .iter()
+        .any(|arg| is_dangerous_search_arg(prog, arg.as_str()));
     if executes_external {
         return escalate(
             req,
@@ -373,6 +416,28 @@ fn classify_search(req: &ConsoleRequest<'_>, cwd: PathBuf) -> ConsoleDecision {
         );
     }
     ConsoleDecision::AllowOfflineSandbox { cwd }
+}
+
+fn is_dangerous_search_arg(prog: &str, arg: &str) -> bool {
+    if let Some(long) = arg.strip_prefix("--") {
+        let name = long.split_once('=').map_or(long, |(n, _)| n);
+        return match prog {
+            "fd" => matches!(name, "exec" | "exec-batch"),
+            "rg" => matches!(name, "pre" | "pre-glob" | "search-zip"),
+            _ => matches!(
+                name,
+                "pre" | "pre-glob" | "search-zip" | "exec" | "exec-batch"
+            ),
+        };
+    }
+    let Some(short_cluster) = arg.strip_prefix('-').filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    match prog {
+        "fd" => short_cluster.contains(['x', 'X']),
+        "rg" => short_cluster.contains('z'),
+        _ => short_cluster.contains(['x', 'X', 'z']),
+    }
 }
 
 fn escalate(

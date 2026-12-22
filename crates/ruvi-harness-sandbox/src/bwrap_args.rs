@@ -10,7 +10,7 @@ use crate::bwrap::{
     PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES, SandboxError, StubGuard, WORKTREE_DOT_ENV,
     WORKTREE_DOT_GIT,
 };
-use crate::path_guard::{PathEscapeError, confine_path};
+use crate::path_guard::PathEscapeError;
 use crate::policy::SandboxPolicy;
 use crate::{NO_GLOBAL_CONFIG, SANDBOX_EXEC_ARG};
 
@@ -29,6 +29,11 @@ const BWRAP_SEPARATOR: &str = "--";
 const DEV_DIR: &str = "/dev";
 const PROC_DIR: &str = "/proc";
 const DEV_NULL: &str = "/dev/null";
+/// Prefix matching worktree `.env.*` secret files (e.g., `.env.local`,
+/// `.env.production`).
+const DOT_ENV_VARIANT_PREFIX: &str = ".env.";
+/// Non-secret `.env.*` template suffixes that remain readable inside sandboxes.
+const ALLOWED_ENV_TEMPLATE_SUFFIXES: &[&str] = &["example", "sample", "template"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BindSource {
@@ -159,6 +164,9 @@ fn collect_worktree_guards(
     let dot_git = worktree.join(WORKTREE_DOT_GIT);
     if check_not_symlink(worktree, &dot_git)? {
         binds.insert(dot_git.clone(), BindSource::ExactReadOnly(dot_git));
+    } else {
+        guard.push_absent_file(dot_git.clone());
+        binds.insert(dot_git, BindSource::ExactReadOnly(PathBuf::from(DEV_NULL)));
     }
     for rel in PROTECTED_WORKTREE_DIRS {
         let dest = worktree.join(rel);
@@ -178,21 +186,69 @@ fn collect_worktree_guards(
             binds.insert(dest, BindSource::ExactReadOnly(PathBuf::from(DEV_NULL)));
         }
     }
+    collect_dot_env_guards(binds, &mut guard, worktree, empty_ro_dir, canary_env_file)?;
+    Ok(guard)
+}
+
+fn collect_dot_env_guards(
+    binds: &mut BTreeMap<PathBuf, BindSource>,
+    guard: &mut StubGuard,
+    worktree: &Path,
+    empty_ro_dir: &Path,
+    canary_env_file: Option<&Path>,
+) -> Result<(), SandboxError> {
+    let dot_env = worktree.join(WORKTREE_DOT_ENV);
     if let Some(canary) = canary_env_file {
-        let dot_env = worktree.join(WORKTREE_DOT_ENV);
         if check_not_symlink(worktree, &dot_env)? {
             binds.insert(dot_env, BindSource::ExactReadOnly(canary.to_path_buf()));
+        } else {
+            guard.push_absent_file(dot_env.clone());
+            binds.insert(dot_env, BindSource::ExactReadOnly(canary.to_path_buf()));
         }
+    } else if check_not_symlink(worktree, &dot_env)? {
+        binds.insert(dot_env, BindSource::ExactReadOnly(PathBuf::from(DEV_NULL)));
     }
-    Ok(guard)
+    let entries = match fs::read_dir(worktree) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(SandboxError::Io(err)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(SandboxError::Io)?;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let Some(suffix) = name.strip_prefix(DOT_ENV_VARIANT_PREFIX) else {
+            continue;
+        };
+        if ALLOWED_ENV_TEMPLATE_SUFFIXES
+            .iter()
+            .any(|allowed| suffix.eq_ignore_ascii_case(allowed))
+        {
+            continue;
+        }
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(SandboxError::Io)?;
+        if meta.file_type().is_symlink() {
+            return Err(SandboxError::PathEscape(PathEscapeError::EscapesRoot {
+                candidate: path,
+                root: worktree.to_path_buf(),
+            }));
+        }
+        let source = if meta.file_type().is_dir() {
+            empty_ro_dir.to_path_buf()
+        } else {
+            PathBuf::from(DEV_NULL)
+        };
+        binds.insert(path, BindSource::ExactReadOnly(source));
+    }
+    Ok(())
 }
 
 fn check_not_symlink(worktree: &Path, candidate: &Path) -> Result<bool, SandboxError> {
     match fs::symlink_metadata(candidate) {
         Ok(meta) if meta.file_type().is_symlink() => {
-            if let Ok(resolved) = confine_path(worktree, candidate) {
-                let _ = resolved;
-            }
             Err(SandboxError::PathEscape(PathEscapeError::EscapesRoot {
                 candidate: candidate.to_path_buf(),
                 root: worktree.to_path_buf(),
