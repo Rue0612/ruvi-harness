@@ -6,6 +6,7 @@ use super::arch_diff::{ArchDiff, SymbolKey};
 use super::ast1::Ast1Hasher;
 use super::blast::{DEFAULT_BLAST_DEPTH, MAX_BLAST_DEPTH};
 use super::graph::*;
+use super::names::CrateNames;
 use super::refs::{FileRefs, Import, RefKind, SymbolRef};
 use super::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolRecord};
 use crate::memory::anchor::TaggedHash;
@@ -344,4 +345,45 @@ fn called_from_follows_calls_and_marks_ambiguous_chains() {
     assert_eq!(of("Disk"), None);
     assert_eq!(of("alone"), None);
     assert_eq!(graph.nodes().count(), 8);
+}
+
+#[test]
+fn a_test_reaches_the_crate_at_the_repository_root() {
+    // Verifies `use calc::average` in `tests/` finds `src/lib.rs`, which
+    // only the manifest's name can tell; and that `text.parse()` is not a
+    // call to a module named `parse`.
+    const ROOT_LIB: &str = "src/lib.rs";
+    const ROOT_TESTS: &str = "tests/sums.rs";
+    let files = [
+        (
+            symbols(
+                ROOT_LIB,
+                &[
+                    ("parse", SymbolKind::Mod, "parse"),
+                    ("average", SymbolKind::Fn, "average"),
+                ],
+            ),
+            FileRefs {
+                refs: vec![reference(1, RefKind::Calls, &["parse"])],
+                imports: Vec::new(),
+            },
+        ),
+        (
+            symbols(ROOT_TESTS, &[("averages", SymbolKind::Fn, "averages")]),
+            FileRefs {
+                refs: vec![reference(0, RefKind::Calls, &["average"])],
+                imports: vec![import("", "average", &["calc", "average"])],
+            },
+        ),
+    ];
+    let inputs: Vec<FileInput<'_>> = files.iter().map(|(s, r)| (s, r)).collect();
+    let crates = CrateNames::from([(String::new(), "calc".to_owned())]);
+    let graph = SymbolGraph::build_with_crates(&inputs, &crates);
+    let averages = node(&graph, ROOT_TESTS, "averages");
+    assert_eq!(
+        targets(&graph, averages, EdgeKind::Calls),
+        vec![(format!("{ROOT_LIB}:average"), false)]
+    );
+    let average = node(&graph, ROOT_LIB, "average");
+    assert!(targets(&graph, average, EdgeKind::Calls).is_empty());
 }

@@ -83,6 +83,8 @@ A CI test holds expected hashes. If a new `syn` changes one, the scheme becomes 
 
 - Links: `calls`, `references_type`, `implements`, `contains`. They are found **by name**, not by type.
 - A name is searched in the file, then in `use`, the crate and the whole tree. With several matches, all stay and are marked `ambiguous`. More than 16 (`MAX_CANDIDATES`) is `unresolved`. Both are counted, so you see what the map misses.
+- A crate goes by the name in its `Cargo.toml`, or by its directory's when the manifest has no plain `name = "…"` line. The daemon only looks for that line, with limits on size and characters; it doesn't parse TOML.
+- A call or a type never points at a module, so `text.parse()` doesn't "use" a module named `parse`.
 - `#[path]`, `cfg` and macro bodies aren't followed, except arguments that are plain expressions (`assert_eq!`, `format!`).
 - Blast radius follows every link but `contains` backwards, 3 deep by default and 16 at most. Symbols reached only through an ambiguous link are uncertain.
 - The architecture diff compares two graphs by `(path, qualname, kind)`.

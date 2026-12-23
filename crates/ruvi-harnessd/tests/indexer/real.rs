@@ -141,6 +141,9 @@ mod linux {
     const CHANGED_RS: &str = "pub fn answer() -> u32 {\n    7\n}\n\npub struct Point;\n";
     const MAIN_RS: &str = "fn main() {}\n";
     const USER_RS: &str = "pub fn call() -> u32 {\n    crate::answer()\n}\n";
+    const CHECKS_RS: &str =
+        "use root_demo::answer;\n\n#[test]\nfn checks() {\n    assert_eq!(answer(), 42);\n}\n";
+    const MANIFEST: &str = "[package]\nname = \"root-demo\"\n";
     const BROKEN_RS: &str = "pub fn broken( {\n";
     const CALLER_RS: &str = "use crate::lib::answer as reply;\nfn main() { reply(); }\n";
 
@@ -262,6 +265,8 @@ mod linux {
         repo.write("src/main.rs", MAIN_RS);
         repo.write("src/broken.rs", BROKEN_RS);
         repo.write("src/user.rs", USER_RS);
+        repo.write("tests/checks.rs", CHECKS_RS);
+        repo.write("Cargo.toml", MANIFEST);
         repo.write("README.md", "# test\n");
         std::os::unix::fs::symlink("src/lib.rs", repo.path().join("link.rs")).expect("symlink");
         let first = repo.commit("first");
@@ -303,7 +308,13 @@ mod linux {
         .expect("index");
         assert_eq!(
             index.files.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["src/broken.rs", "src/lib.rs", "src/main.rs", "src/user.rs"]
+            [
+                "src/broken.rs",
+                "src/lib.rs",
+                "src/main.rs",
+                "src/user.rs",
+                "tests/checks.rs"
+            ]
         );
         assert_eq!(file_symbols(&index.files["src/lib.rs"]), 2);
         assert_eq!(file_symbols(&index.files["src/main.rs"]), 1);
@@ -311,10 +322,10 @@ mod linux {
             index.files["src/broken.rs"],
             FileIndex::Skipped(SkipCause::ParseError(_))
         ));
-        assert_eq!(index.other_files, 1);
+        assert_eq!(index.other_files, 2);
         assert_eq!(index.skipped.symlinks, 1);
         assert_eq!(launches.count.get(), 1);
-        assert_eq!(cache.len(), 4);
+        assert_eq!(cache.len(), 5);
         let old_graph = index.graph();
         let answer = old_graph.find("src/lib.rs", "answer");
         let radius = old_graph.blast_radius(&answer, DEFAULT_BLAST_DEPTH);
@@ -323,7 +334,7 @@ mod linux {
             .keys()
             .map(|node| old_graph.key(*node).expect("node").qualname)
             .collect();
-        assert_eq!(users, ["call"]);
+        assert_eq!(users, ["call", "checks"], "`tests/` by the crate's name");
 
         let tree = reader.tree_of(second).expect("tree");
         let index = index_tree(
@@ -338,7 +349,7 @@ mod linux {
         .expect("index");
         assert_eq!(file_symbols(&index.files["src/lib.rs"]), 2);
         assert_eq!(launches.count.get(), 2, "only the changed blob was parsed");
-        assert_eq!(cache.len(), 5);
+        assert_eq!(cache.len(), 6);
         let diff = old_graph.arch_diff(&index.graph());
         let changed: Vec<_> = diff
             .changed_symbols

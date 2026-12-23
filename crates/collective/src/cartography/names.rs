@@ -5,6 +5,8 @@
 //! This is syntactic and approximate by design: `#[path]`, `cfg` and macros
 //! are not followed. Precise names need rust-analyzer (design §3).
 
+use std::collections::BTreeMap;
+
 use super::symbol::QUALNAME_SEPARATOR;
 
 /// Directories whose files form a crate's module tree: `src` for the library
@@ -19,7 +21,7 @@ pub const CRATE_KEYWORD: &str = "crate";
 /// `Self::x` are matched as `x`, preferring the nearest scope).
 pub const SCOPE_KEYWORDS: &[&str] = &["self", "super", "Self"];
 /// Separator of repository paths.
-const PATH_SEPARATOR: char = '/';
+const PATH_SEPARATOR: &str = "/";
 /// Extension of Rust sources.
 const RUST_EXTENSION: &str = ".rs";
 /// Opens a qualified self type segment (`<A as B>`).
@@ -31,11 +33,16 @@ const CRATE_NAME_DASH: char = '-';
 /// What [`CRATE_NAME_DASH`] becomes in a path.
 const CRATE_NAME_UNDERSCORE: &str = "_";
 
-/// Where a file sits: its crate's name (when its directory gives one) and
-/// its module path inside that crate.
+/// The name each crate gives itself in its manifest, by the crate's directory
+/// from the repository root (empty for a crate at the root).
+pub type CrateNames = BTreeMap<String, String>;
+
+/// Where a file sits: its crate's name (when its manifest or directory gives
+/// one) and its module path inside that crate.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FilePlace {
-    /// The crate name, from the directory that holds the source directory.
+    /// The crate name, from [`CrateNames`], else the directory that holds
+    /// the source directory.
     pub crate_name: Option<String>,
     /// Module segments from the crate root to this file.
     pub module: Vec<String>,
@@ -43,10 +50,26 @@ pub struct FilePlace {
 
 impl FilePlace {
     /// The place `path` implies: `crates/foo-bar/src/a/mod.rs` is module
-    /// `a` of crate `foo_bar`.
+    /// `a` of crate `foo_bar`. A crate in `crates` goes by its own name
+    /// instead, which a crate at the repository root has nowhere else.
     #[must_use]
-    pub fn of(path: &str) -> Self {
+    pub fn of(path: &str, crates: &CrateNames) -> Self {
         let parts: Vec<&str> = path.split(PATH_SEPARATOR).collect();
+        let named = parts
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, part)| CRATE_SOURCE_DIRS.contains(part))
+            .find_map(|(root, _)| {
+                let name = crates.get(&parts[..root].join(PATH_SEPARATOR))?;
+                Some((root, name))
+            });
+        if let Some((root, name)) = named {
+            return Self {
+                crate_name: Some(name.replace(CRATE_NAME_DASH, CRATE_NAME_UNDERSCORE)),
+                module: module_segments(&parts[root + 1..]),
+            };
+        }
         let Some(root) = parts
             .iter()
             .rposition(|part| CRATE_SOURCE_DIRS.contains(part))
