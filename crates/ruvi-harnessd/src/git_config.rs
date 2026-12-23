@@ -50,12 +50,12 @@ const MAX_SHOWN_NAME: usize = 60;
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProgramSetting {
     /// The project uses Git LFS, which works through such programs.
-    #[error("agents don't work in Git LFS projects yet (`{0}` in the project's Git config)")]
+    #[error("agents don't work in Git LFS projects yet (`{0}`)")]
     Lfs(String),
     /// Any other setting.
     #[error(
-        "the project's Git config names a program (`{0}`), so agents don't work here. \
-         If you set it, move it to ~/.gitconfig. If not, don't trust this folder"
+        "agents don't work here: the project's Git config names a program (`{0}`)\n\
+         If you set it, move it to ~/.gitconfig. If not, don't trust this folder."
     )]
     Program(String),
 }
