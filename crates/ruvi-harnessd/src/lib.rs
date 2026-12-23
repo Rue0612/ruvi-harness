@@ -62,6 +62,7 @@ mod supervisor_capsule;
 mod supervisor_explain;
 #[cfg(unix)]
 mod supervisor_proofs;
+mod supervisor_proofs_cleanup;
 mod supervisor_review;
 mod supervisor_worktree;
 pub mod trusted_config;
