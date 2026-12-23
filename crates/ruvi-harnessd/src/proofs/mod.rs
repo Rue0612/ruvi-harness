@@ -37,7 +37,7 @@ pub enum Proof {
     /// Fails on the old code, passes on the new code.
     RedGreen,
     /// Does not build against the old code, passes on the new code: proves
-    /// only that the test needs the new code (Rue, 2026-12-21: its own,
+    /// only that the test needs the new code (2026-12-21: its own,
     /// weaker badge).
     RedGreenCompile,
     /// Passes on both: the test does not catch the change.
@@ -130,7 +130,7 @@ pub fn parse_test_run(output: &str, test_path: &str, exit_code: Option<i32>) -> 
     }
 }
 
-/// One deterministic check on the head tree (Rue, 2026-12-21: three fixed
+/// One deterministic check on the head tree (2026-12-21: three fixed
 /// gates, never taken from the repository).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gate {

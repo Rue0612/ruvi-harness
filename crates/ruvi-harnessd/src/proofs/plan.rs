@@ -28,7 +28,7 @@ const INTEGRATION_MAIN: &str = "main";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unprovable {
     /// The test lives in a file that also holds changed code, so the red tree
-    /// cannot take the new test without the new code (Rue, 2026-12-21).
+    /// cannot take the new test without the new code (2026-12-21).
     InSourceFile,
     /// No `Cargo.toml` above the file, or the file is not under its crate's
     /// `src/` or `tests/`.

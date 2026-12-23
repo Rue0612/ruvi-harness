@@ -1,6 +1,6 @@
 //! Red→Green test proofs and the three gates, added to an open review
 //! walkthrough once the daemon has run them (`docs/test-proofs-design.md`;
-//! Rue, 2026-12-21: shown in the review map, run when the review opens).
+//! 2026-12-21: shown in the review map, run when the review opens).
 //!
 //! The first run builds the workspace from nothing and can take minutes, so
 //! it runs in the background and never holds the editor or the chat.

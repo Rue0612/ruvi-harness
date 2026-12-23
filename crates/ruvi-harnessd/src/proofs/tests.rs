@@ -27,7 +27,7 @@ fn diff(added: &[SymbolKey], changed: &[SymbolKey]) -> ArchDiff {
     }
 }
 
-/// Every pairing of runs maps to the badge Rue chose: a failure before and
+/// Every pairing of runs maps to the chosen badge: a failure before and
 /// a pass after is the only full proof, a build failure before is the weaker
 /// one, and a head without the test means it was a helper, not a test.
 #[test]
@@ -142,7 +142,7 @@ fn plan_locates_tests_by_crate_and_module() {
 }
 
 /// A test inside a source file cannot run against the old code without the
-/// new code next to it, so it is reported as not provable (Rue's choice),
+/// new code next to it, so it is reported as not provable (the chosen rule),
 /// never run with the head code in place.
 #[test]
 fn plan_marks_inline_tests_not_provable() {
@@ -274,7 +274,7 @@ fn gate_node_shape() {
 
 /// A test that only failed before because it did not build goes in its own
 /// group, so Ruvi's count of full proofs never includes the weaker one
-/// (Rue, 2026-12-23).
+/// (2026-12-23).
 #[test]
 fn build_only_proofs_get_their_own_group() {
     assert_eq!(group_of(Proof::RedGreenCompile), BUILD_ONLY_GROUP);

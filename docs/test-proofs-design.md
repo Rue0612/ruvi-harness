@@ -1,6 +1,6 @@
 # Red→Green test proofs and rule-gate badges (Wave 1.2)
 
-- Status: **decided** (Rue, 2026-12-21; Q1–Q5 resolved in §7). Daemon implementation in progress; plugin UI pending.
+- Status: **implemented** (Q1–Q5 decided 2026-12-21 in §7).
 - Task: `TASKS.md` Wave 1.2, "Attach deterministic Red→Green test proofs and
   repository rule-gate badges to `review/propose`".
 - Builds on: `docs/walkthrough-design.md` (review pipeline and `ui/flow`
@@ -9,8 +9,8 @@
   (review code and map views).
 
 Where one option is clearly the safest it is taken and marked **Safest**,
-with what was rejected (Rue, 2026-12-19: "always the safest"). Choices that
-do not differ in security are left to Rue in §7.
+with what was rejected ("always the safest"). Choices that
+do not differ in security are left to the maintainer in §7.
 
 ## 1. Goal
 
@@ -122,7 +122,7 @@ The review already opens a walkthrough flow (`ui/flow/open`) after
   in the review tab header. Needs a Ruvi ADR, a Plugin API change and Ruvi
   code; nicer to read, and visible in code view without the map.
 
-## 7. Decisions for Rue
+## 7. Decisions
 
 | # | Question | Options | Recommendation |
 | :- | :--- | :--- | :--- |
@@ -132,7 +132,14 @@ The review already opens a walkthrough flow (`ui/flow/open`) after
 | Q4 | Does a test that does not compile on the old code count as Red? | a. yes, as a weaker "Red→Green (compile)" badge · b. no, "No proof" | **a**: it is true that the test needs the change, and the badge says how |
 | Q5 | Which gates? | a. the three built-in gates above · b. a list in `config.toml` (trusted config, needs an ADR) | **a** now (KISS/YAGNI); b when a second language needs other commands |
 
-**Decided (Rue, 2026-12-21):** Q1 a (flow nodes in the review map), Q2 a (runs on every `review/prepare`), Q3 a ("Not provable"), Q4 a (counts, with its own weaker badge), Q5 a (three fixed built-in Rust gates: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`; never from repository files and without expanding `config.toml` now).
+**Decided (2026-12-21):** Q1 a (flow nodes in the review map), Q2 a (runs on every `review/prepare`), Q3 a ("Not provable"), Q4 a (counts, with its own weaker badge), Q5 a (three fixed built-in Rust gates: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`; never from repository files and without expanding `config.toml` now).
+
+**Shown as (2026-12-23):** each proof merges into its test's own node.
+Full proofs sit in a `Tests` map group, build-only proofs in a separate
+`Tests (build only)` group, so the weaker proof never counts as a full one.
+Ruvi counts each group's nodes that are not a risk (`ui/flow` `groups`).
+No proof, Failing, Not provable and unfinished tests are risks, so the
+count is never higher than the truth.
 
 Security does not differ between the options of any question: every option
 runs the same commands in the same Zone C, and none takes a command from the

@@ -1,4 +1,4 @@
-//! Proofs and gates as review map nodes (design §6, Rue 2026-12-21: shown
+//! Proofs and gates as review map nodes (design §6, decided 2026-12-21: shown
 //! in the review map, added to the walkthrough with `ui/flow/update`).
 
 use collective::cartography::arch_diff::SymbolKey;
@@ -15,11 +15,11 @@ pub const GATES_NODE_ID: &str = "gates";
 /// Filter tag of nodes the reviewer should look at first.
 const RISK_TAG: &str = "risk";
 /// Group of the proven tests' nodes: one box in the review map, with a
-/// submap of one node per test (Rue, 2026-12-23).
+/// submap of one node per test (2026-12-23).
 pub const TESTS_GROUP: &str = "Tests";
 /// Group of the tests that only failed before because they did not build:
 /// a weaker proof, counted on its own so it never passes for a full one
-/// (Rue, 2026-12-23).
+/// (2026-12-23).
 pub const BUILD_ONLY_GROUP: &str = "Tests (build only)";
 /// What Ruvi counts in each tests group: its nodes that are not a risk.
 pub const TESTS_COUNT_LABEL: &str = "Red→Green";
@@ -76,7 +76,7 @@ pub struct TestNode<'a> {
     pub in_review: bool,
 }
 
-/// The test's walkthrough node with its proof merged in (Rue, 2026-12-23:
+/// The test's walkthrough node with its proof merged in (2026-12-23:
 /// one node per test): same id, so it replaces the code node; the title
 /// carries the badge and the node takes the proof's kind.
 #[must_use]
