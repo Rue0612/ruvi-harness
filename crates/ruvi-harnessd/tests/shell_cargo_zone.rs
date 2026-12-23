@@ -79,3 +79,60 @@ fn cargo_check_runs_in_zone_c() {
         .count();
     assert_eq!(console_dirs, 0, "per-command temp dirs are removed");
 }
+
+/// Says, in cargo's output, what a build script can read of the home.
+const HOME_PROBE: &str = r#"fn main() {
+    let home = std::env::var("HOME").unwrap();
+    for name in ["credentials.toml", "credentials", "config.toml", "registry/seen"] {
+        let read = std::fs::read_to_string(format!("{home}/.cargo/{name}"));
+        let answer = if read.is_ok() { "readable" } else { "hidden" };
+        println!("cargo::warning={name} is {answer}");
+    }
+}
+"#;
+
+/// Code of the project sees cargo's downloads, never the files of the
+/// home that can hold registry tokens.
+#[test]
+fn build_scripts_cannot_read_cargo_credentials() {
+    if !zone_c_available("shell_cargo_zone") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(home.join(".cargo/registry")).unwrap();
+    for name in [
+        "credentials.toml",
+        "credentials",
+        "config.toml",
+        "registry/seen",
+    ] {
+        std::fs::write(home.join(".cargo").join(name), "# probe\n").unwrap();
+    }
+    let real_home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let toolchains =
+        std::env::var_os("RUSTUP_HOME").map_or_else(|| real_home.join(".rustup"), PathBuf::from);
+    std::os::unix::fs::symlink(toolchains, home.join(".rustup")).unwrap();
+
+    let worktree = tmp.path().join("worktree");
+    let git_dir = tmp.path().join("git");
+    std::fs::create_dir_all(&git_dir).unwrap();
+    write_crate(&worktree, "");
+    std::fs::write(worktree.join("build.rs"), HOME_PROBE).unwrap();
+    let leases = Arc::new(Leases::default());
+    let console = ZoneCCargo {
+        zone: zone(&worktree, &git_dir, &tmp.path().join("agent"), &leases),
+        target_dir: tmp.path().join("agent/target"),
+        home: Some(home),
+        timeout: DEFAULT_CONSOLE_TIMEOUT,
+    };
+    let mode = Arc::new(TurnMode::default());
+    mode.set(ExecutionMode::Build);
+    let tool = ShellCargo::new(Box::new(console), worktree, mode);
+
+    let output = tool.execute(&json!({ "args": ["check"] })).unwrap().full;
+    for name in ["credentials.toml", "credentials", "config.toml"] {
+        assert!(output.contains(&format!("{name} is hidden")), "{output}");
+    }
+    assert!(output.contains("registry/seen is readable"), "{output}");
+}
