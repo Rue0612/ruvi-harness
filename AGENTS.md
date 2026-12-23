@@ -27,7 +27,7 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
 - Security comes first. For any other design decision, recommend an option and wait. Ask one question at a time.
 - Record decisions in `docs/decisions/`.
 - Fix bugs by testing hypotheses, and add a regression test.
-- Show a screenshot of every UI change before opening its PR.
+- Show a screenshot of every UI change before opening its PR. Screenshots in a PR, captions included, are always in English.
 - Each milestone updates `README.md` and records `docs/demo.gif` again from a real run.
 - Sign every commit. Hand over a PR only when CI is green. A PR that depends on another targets its branch.
 
