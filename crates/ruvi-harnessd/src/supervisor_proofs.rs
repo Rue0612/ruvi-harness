@@ -29,15 +29,16 @@ use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
 };
+use crate::supervisor_proofs_cleanup::remove_proofs;
 use crate::walkthrough::Status;
 use crate::worktrees::scratch::Overlay;
 use crate::worktrees::{WorktreeStore, project_key};
 
 /// Directory under an agent's data directory that holds its proof runs.
-const PROOFS_DIR: &str = "proofs";
+pub(crate) const PROOFS_DIR: &str = "proofs";
 /// Scratch worktree names and their target directories.
-const RED_DIR: &str = "red";
-const HEAD_DIR: &str = "head";
+pub(crate) const RED_DIR: &str = "red";
+pub(crate) const HEAD_DIR: &str = "head";
 const RED_TARGET_DIR: &str = "target-red";
 const HEAD_TARGET_DIR: &str = "target-head";
 /// Parent of the per-command temporary directories of proof runs.
@@ -60,10 +61,10 @@ const HOME_ENV: &str = "HOME";
 static RUNNING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Takes an agent's place in [`RUNNING`] and gives it back on drop.
-struct RunSlot(String);
+pub(crate) struct RunSlot(String);
 
 impl RunSlot {
-    fn take(id: &str) -> Option<Self> {
+    pub(crate) fn take(id: &str) -> Option<Self> {
         let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
         running.insert(id.to_owned()).then(|| Self(id.to_owned()))
     }
@@ -144,13 +145,7 @@ impl Supervisor {
             .iter()
             .cloned()
             .partition(|p| in_head.contains(p.as_str()));
-        let dir = self
-            .collective
-            .data_dir()
-            .join(AGENTS_DIR)
-            .join(project_key(store.repo_root()))
-            .join(&agent.id)
-            .join(PROOFS_DIR);
+        let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
         let overlay = Overlay {
             from: head.as_str(),
             take: &take,
@@ -163,7 +158,21 @@ impl Supervisor {
         let console = self.scratch_console(&agent.id, &dir, store.common_dir())?;
         let gates = crates.contains_key("");
         let report = run_proofs(&plan, &crates, &console, gates);
+        if store.get(&agent.id).is_err() {
+            // The worktree was removed while the proofs ran, and its sweep
+            // left these copies to this run: remove them now.
+            let _ = remove_proofs(&store, &dir);
+        }
         Ok(answer(&report, &arch, &head_graph, &changed))
+    }
+
+    /// `<data>/agents/<project key>`: the agent directories of `store`'s
+    /// project.
+    pub(crate) fn agents_dir(&self, store: &WorktreeStore) -> PathBuf {
+        self.collective
+            .data_dir()
+            .join(AGENTS_DIR)
+            .join(project_key(store.repo_root()))
     }
 
     /// Zone C consoles of the red and head scratch worktrees under `dir`.

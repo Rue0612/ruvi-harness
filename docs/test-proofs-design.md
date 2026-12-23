@@ -75,7 +75,10 @@ Outcomes per test:
 **Safest: a separate scratch worktree for the red tree, never the agent's.**
 The daemon writes the red tree to a new hardened worktree (same rules as
 agent worktrees, ADR 0008), runs `cargo test` there in its own Zone C, and
-removes it after. Rejected: checking out base files inside the agent's
+reuses it at the next review so cargo builds incrementally. The red and head
+copies and their build directories go when the agent's worktree is removed;
+`worktree/remove` and `worktree/pruneFinished` also sweep copies left
+earlier, skipping agents whose proofs are running. Rejected: checking out base files inside the agent's
 worktree, which would race with the agent and could leave old code behind on
 a crash.
 
