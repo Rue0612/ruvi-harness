@@ -298,7 +298,6 @@ impl Supervisor {
         peer: Option<&mut dyn PeerAsk>,
     ) -> Result<(TurnReport, Option<String>), RpcError> {
         let mode = req.mode.unwrap_or(ExecutionMode::Build);
-        slot.turn_mode.set(mode);
         let ctx = ConfirmContext {
             info: &slot.info,
             mode,
@@ -323,6 +322,10 @@ impl Supervisor {
         }
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
+        // Under the lock too, so a prompt queued behind this turn cannot
+        // change what this turn's tools may do. Declared after `backend`, so
+        // it drops first: Plan again before the next turn takes the lock.
+        let _mode = slot.turn_mode.for_turn(mode);
         // Numbered under the lock, so numbers follow the order turns run.
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);

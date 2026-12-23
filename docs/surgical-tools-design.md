@@ -45,7 +45,7 @@ An edit replaces whole lines, named by symbol or by line range, and needs the ha
 
 - **Path:** inside the worktree only. No `..`, no link that leaves it, no `.git`.
 - **Read:** `head -c` in the agent's Zone C, never the daemon. A file that isn't UTF-8, or is too large, is refused.
-- **Edit:** the file is read again and checked, then `tee` writes it in the agent's Zone C. It's read back, and the answer has the new hash only if the text is exactly right.
+- **Edit:** the file is read again and checked, then written in the agent's Zone C: `tee` fills a temporary file next to it (`mktemp`, same mode), and `mv -f -T` renames it over the file, so a write that stops partway leaves the file as it was. It's read back, and the answer has the new hash only if the text is exactly right.
 
 - **Map:** the code as it is now. The commit the worktree sits on is indexed from git's objects, with the shared cache. Rust files that `git status` shows changed are read in the agent's Zone C and indexed again; deleted ones leave the map. Files that can't be indexed are counted on the last line. If `git status` can't list every changed file, the map is refused.
 
