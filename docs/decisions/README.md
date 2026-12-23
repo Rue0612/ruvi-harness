@@ -1,36 +1,21 @@
-# Decision records
+# Decisions
 
-One short file per harness-local architectural decision, named
-`NNNN-short-title.md` (next free number, zero-padded to four digits, starting
-at `0001`).
+One short file per decision: `NNNN-short-title.md`, with the next free number. Decisions shared with the editor are in [Ruvi's repository](https://github.com/Rue0612/ruvi/tree/main/docs/decisions); `ARCHITECTURE.md` lists the ones that apply here.
 
-Cross-repository decisions shared with the Ruvi editor live in
-[`Rue0612/ruvi/docs/decisions/`](https://github.com/Rue0612/ruvi/tree/main/docs/decisions);
-the header of [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md) lists the ones
-that apply here.
-
-Read both this directory and the referenced Ruvi ADRs before proposing changes
-to an area they cover. Reopen a decision only with new facts, and name them in
-the new record, which then supersedes the old one (set
-`Status: superseded by NNNN` on the old file).
+- Read the ones for an area before changing it.
+- Reopen a decision only with new facts. The new file supersedes the old one, which gets `Superseded by NNNN`.
 
 ## Template
 
 ```markdown
 # NNNN. Title
 
-- Status: accepted | superseded by NNNN
-- Decided by: Rue, YYYY-MM-DD
+Accepted, YYYY-MM-DD
 
-## Context
-What problem or constraint forced a choice.
+**Decision:** what was chosen.
 
-## Decision
-What was chosen.
+**Why:** the reason it wins.
 
-## Rationale
-Why this option wins.
-
-## Alternatives rejected
-Each option considered and why it lost.
+**Rejected:**
+- Option: why it lost.
 ```
