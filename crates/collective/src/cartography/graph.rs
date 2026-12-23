@@ -11,9 +11,11 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::names::{FilePlace, ends_with, in_scope, path_key, qualname_segments, shared_scope};
+use super::names::{
+    CrateNames, FilePlace, ends_with, in_scope, path_key, qualname_segments, shared_scope,
+};
 use super::refs::{FileRefs, Import, RefKind, SymbolRef};
-use super::symbol::{FileSymbols, QUALNAME_SEPARATOR, SymbolRecord};
+use super::symbol::{FileSymbols, QUALNAME_SEPARATOR, SymbolKind, SymbolRecord};
 
 /// Candidates one name may resolve to before it counts as too common to
 /// mean anything (a method name such as `new`), and stays unresolved.
@@ -107,13 +109,21 @@ impl SymbolGraph {
     /// list are ignored.
     #[must_use]
     pub fn build(files: &[FileInput<'_>]) -> Self {
+        Self::build_with_crates(files, &CrateNames::new())
+    }
+
+    /// Like [`build`](Self::build), with the names the crates give
+    /// themselves. Without them, `tests/` of a crate at the repository root
+    /// reaches none of its functions.
+    #[must_use]
+    pub fn build_with_crates(files: &[FileInput<'_>], crates: &CrateNames) -> Self {
         let files: Vec<(GraphFile, &FileRefs)> = files
             .iter()
             .map(|(symbols, refs)| {
                 let file = GraphFile {
                     path: symbols.path().to_owned(),
                     symbols: symbols.symbols().to_vec(),
-                    place: FilePlace::of(symbols.path()),
+                    place: FilePlace::of(symbols.path(), crates),
                 };
                 (file, *refs)
             })
@@ -301,6 +311,11 @@ impl NameIndex {
         for (file_index, file) in files.enumerate() {
             crates.push(file.place.crate_name.clone());
             for (symbol_index, symbol) in file.symbols.iter().enumerate() {
+                // Nothing calls a module or uses it as a type, and its name
+                // is often a method's too (`text.parse()`).
+                if symbol.kind == SymbolKind::Mod {
+                    continue;
+                }
                 let full = file.place.full_name(&symbol.qualname);
                 let Some(last) = full.last().cloned() else {
                     continue;

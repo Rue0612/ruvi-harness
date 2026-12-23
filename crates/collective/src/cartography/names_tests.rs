@@ -11,28 +11,53 @@ fn file_paths_give_crate_and_module() {
     // Verifies crate names come from the directory above the source
     // directory (dashes become underscores), and lib, main and mod files
     // stand for their directory's module.
-    let place = FilePlace::of("crates/ruvi-harnessd/src/git_reader/mod.rs");
+    let place = FilePlace::of(
+        "crates/ruvi-harnessd/src/git_reader/mod.rs",
+        &CrateNames::new(),
+    );
     assert_eq!(place.crate_name.as_deref(), Some("ruvi_harnessd"));
     assert_eq!(place.module, strings(&["git_reader"]));
     assert_eq!(
-        FilePlace::of("crates/collective/src/lib.rs").module,
+        FilePlace::of("crates/collective/src/lib.rs", &CrateNames::new()).module,
         Vec::<String>::new()
     );
-    let place = FilePlace::of("src/a/b.rs");
+    let place = FilePlace::of("src/a/b.rs", &CrateNames::new());
     assert_eq!(place.crate_name, None);
     assert_eq!(place.module, strings(&["a", "b"]));
     assert_eq!(
-        FilePlace::of("crates/x/tests/indexer/real.rs").module,
+        FilePlace::of("crates/x/tests/indexer/real.rs", &CrateNames::new()).module,
         strings(&["indexer", "real"])
     );
-    assert_eq!(FilePlace::of("build.rs").module, strings(&["build"]));
+    assert_eq!(
+        FilePlace::of("build.rs", &CrateNames::new()).module,
+        strings(&["build"])
+    );
+}
+
+#[test]
+fn a_manifest_names_its_crate() {
+    // Verifies a crate at the repository root and one whose directory has
+    // another name go by the manifest's name, and that a `tests` module
+    // inside `src` stays in its crate.
+    let crates = CrateNames::from([
+        (String::new(), "my-calc".to_owned()),
+        ("crates/core".to_owned(), "calc_core".to_owned()),
+    ]);
+    let place = FilePlace::of("tests/sums.rs", &crates);
+    assert_eq!(place.crate_name.as_deref(), Some("my_calc"));
+    assert_eq!(place.module, strings(&["sums"]));
+    let place = FilePlace::of("crates/core/src/tests/mod.rs", &crates);
+    assert_eq!(place.crate_name.as_deref(), Some("calc_core"));
+    assert_eq!(place.module, strings(&["tests"]));
+    let place = FilePlace::of("crates/other/src/lib.rs", &crates);
+    assert_eq!(place.crate_name.as_deref(), Some("other"));
 }
 
 #[test]
 fn full_names_join_crate_module_and_qualname() {
     // Verifies a symbol's full name and that qualified self types stay one
     // segment.
-    let place = FilePlace::of("crates/store/src/disk.rs");
+    let place = FilePlace::of("crates/store/src/disk.rs", &CrateNames::new());
     assert_eq!(
         place.full_name("<Disk as io::Write>::write"),
         strings(&["store", "disk", "<Disk as io::Write>", "write"])
