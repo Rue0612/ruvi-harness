@@ -45,6 +45,7 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 - a removed symbol that something still uses
 - a changed symbol with 10 or more uses (`HIGH_FAN_IN`)
 - a removed test
+- a new or changed function with no test found that reaches it ([reviewer](./reviewer-design.md), §1)
 - `Cargo.toml`, `Cargo.lock`, `deny.toml`, `build.rs` and `.github/workflows/`
 
 **Edges** go from what is needed to what needs it: "used by", "implemented by", "verified by". Edges to a risk are red. Over 128, edges between groups go first.

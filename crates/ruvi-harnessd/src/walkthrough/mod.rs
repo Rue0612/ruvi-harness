@@ -8,8 +8,10 @@
 
 mod cohort;
 mod layout;
+mod test_reach;
 
 pub use self::cohort::{Cohort, UI_PATH_SEGMENTS, file_cohort, is_risk_path, symbol_cohort};
+use self::test_reach::{NO_TEST_FOUND, TestReach};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -130,6 +132,7 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
         .chain(&diff.changed_symbols)
         .chain(&diff.removed_symbols)
         .collect();
+    let reach = TestReach::new(input.head);
     let mut items = Vec::new();
     for (keys, status) in [
         (&diff.added_symbols, Status::Added),
@@ -137,7 +140,7 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
         (&diff.removed_symbols, Status::Removed),
     ] {
         for key in keys {
-            items.push(symbol_item(input, &changed_keys, key, status));
+            items.push(symbol_item(input, &reach, &changed_keys, key, status));
         }
     }
     let with_symbols: BTreeSet<&str> = changed_keys.iter().map(|k| k.path.as_str()).collect();
@@ -186,6 +189,7 @@ fn callers(graph: &SymbolGraph, node: NodeId) -> BTreeSet<NodeId> {
 
 fn symbol_item(
     input: &WalkthroughInput<'_>,
+    reach: &TestReach<'_>,
     changed: &BTreeSet<&SymbolKey>,
     key: &SymbolKey,
     status: Status,
@@ -237,6 +241,11 @@ fn symbol_item(
         }
         (_, None) => (format!("{}.", capitalized(status.tag())), false),
     };
+    let note = match status {
+        Status::Removed => None,
+        Status::Added | Status::Changed => node.and_then(|n| reach.note(key, n)),
+    };
+    let body = note.map_or_else(|| body.clone(), |note| format!("{body} {note}"));
     let title = symbol_title(&key.qualname, lines);
     Item {
         id: symbol_node_id(key),
@@ -245,7 +254,7 @@ fn symbol_item(
         body,
         status,
         cohort,
-        risk: risk || is_risk_path(&key.path),
+        risk: risk || note == Some(NO_TEST_FOUND) || is_risk_path(&key.path),
         cosmetic: false,
         line: lines.map_or(0, |l| l.start),
         node,

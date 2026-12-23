@@ -302,3 +302,46 @@ fn arch_diff_reports_symbol_and_edge_changes() {
         .collect();
     assert_eq!(removed, vec![("run", "helper"), ("open", "helper")]);
 }
+
+#[test]
+fn called_from_follows_calls_and_marks_ambiguous_chains() {
+    // Verifies forward reachability: chains of calls count, types do not,
+    // and a certain chain wins over an ambiguous one to the same symbol.
+    let files = [(
+        symbols(
+            LIB,
+            &[
+                ("tests::check", SymbolKind::Fn, "check"),
+                ("run", SymbolKind::Fn, "run"),
+                ("leaf", SymbolKind::Fn, "leaf"),
+                ("Disk", SymbolKind::Struct, "disk"),
+                ("A::twin", SymbolKind::Method, "a"),
+                ("B::twin", SymbolKind::Method, "b"),
+                ("deep", SymbolKind::Fn, "deep"),
+                ("alone", SymbolKind::Fn, "alone"),
+            ],
+        ),
+        FileRefs {
+            refs: vec![
+                reference(0, RefKind::Calls, &["run"]),
+                reference(0, RefKind::Calls, &["twin"]),
+                reference(0, RefKind::ReferencesType, &["Disk"]),
+                reference(1, RefKind::Calls, &["leaf"]),
+                reference(4, RefKind::Calls, &["deep"]),
+                reference(4, RefKind::Calls, &["leaf"]),
+            ],
+            imports: Vec::new(),
+        },
+    )];
+    let graph = build(&files);
+    let reached = graph.called_from(&[node(&graph, LIB, "tests::check")]);
+    let of = |name| reached.get(&node(&graph, LIB, name)).copied();
+    assert_eq!(of("tests::check"), Some(true));
+    assert_eq!(of("run"), Some(true));
+    assert_eq!(of("leaf"), Some(true));
+    assert_eq!(of("A::twin"), Some(false));
+    assert_eq!(of("deep"), Some(false));
+    assert_eq!(of("Disk"), None);
+    assert_eq!(of("alone"), None);
+    assert_eq!(graph.nodes().count(), 8);
+}

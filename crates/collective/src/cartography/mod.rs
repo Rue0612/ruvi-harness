@@ -11,6 +11,7 @@
 //! - [`graph`]: the symbol graph of a tree, references resolved by name.
 //! - [`names`]: qualname segments, the crate and module a path implies, and
 //!   reference paths reduced to matchable keys.
+//! - [`reach`]: what a set of symbols may call, forward reachability.
 //! - [`refs`]: the raw, unresolved names each symbol uses and the file's
 //!   `use` imports, validated as untrusted helper output (design §4, Graph).
 //! - [`symbol`]: harness symbol kinds, per-file symbol lists validated as
@@ -24,6 +25,7 @@ pub mod ast1;
 pub mod blast;
 pub mod graph;
 pub mod names;
+pub mod reach;
 pub mod refs;
 pub mod symbol;
 pub mod wire;

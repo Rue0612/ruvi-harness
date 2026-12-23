@@ -137,6 +137,19 @@ impl SymbolGraph {
         &self.files
     }
 
+    /// Every symbol, in file order.
+    pub fn nodes(&self) -> impl Iterator<Item = NodeId> {
+        self.files
+            .iter()
+            .enumerate()
+            .flat_map(|(file, graph_file)| {
+                (0..graph_file.symbols.len()).map(move |symbol| NodeId {
+                    file: node_part(file),
+                    symbol: node_part(symbol),
+                })
+            })
+    }
+
     /// Every resolved edge.
     #[must_use]
     pub fn edges(&self) -> &[Edge] {

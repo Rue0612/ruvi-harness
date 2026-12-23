@@ -106,7 +106,7 @@ pub fn plan_proofs(
 }
 
 /// Whether `key` may be a test: a free `fn` in a test module or test file.
-fn is_test(key: &SymbolKey) -> bool {
+pub(crate) fn is_test(key: &SymbolKey) -> bool {
     key.kind == SymbolKind::Fn
         && (key
             .qualname

@@ -158,8 +158,9 @@ fn a_turn_becomes_cohorts_risks_and_links() {
     let save = node(&flow, "sym:src/store.rs:save:fn");
     assert_eq!(
         save["body"],
-        "Changed. 1 callers, 0 of them in this change. 1 symbols depend on it (0 uncertain)."
+        "Changed. 1 callers, 0 of them in this change. 1 symbols depend on it (0 uncertain). No test found that reaches it."
     );
+    assert_eq!(save["kind"], "risk");
     assert_eq!(node(&flow, "file:src/notes.rs")["kind"], "tip");
     assert_eq!(node(&flow, "file:Cargo.toml")["kind"], "risk");
     assert_eq!(node(&flow, "file:Cargo.toml")["group"], "API / Contracts");
@@ -172,7 +173,7 @@ fn a_turn_becomes_cohorts_risks_and_links() {
             "from": "sym:src/store.rs:Disk:struct",
             "to": "sym:src/store.rs:save:fn",
             "label": "used by",
-            "style": "default",
+            "style": "risk",
         }])
     );
     let summary = node(&flow, SUMMARY_NODE_ID)["body"]
@@ -280,4 +281,64 @@ fn cohorts_follow_the_rules_in_order() {
 fn long_titles_and_bodies_are_clipped() {
     assert_eq!(clip("abc", 3), "abc");
     assert_eq!(clip("abcd", 3), "ab…");
+}
+
+/// Verifies that only functions the graph shows no test for become a risk:
+/// a chain of calls counts, an ambiguous one is said to be uncertain, and
+/// code the graph cannot judge stays quiet.
+#[test]
+fn a_function_no_test_reaches_is_a_risk() {
+    use SymbolKind::{Fn, Method, Struct};
+    const TESTS: &str = "src/store_tests.rs";
+    let head = graph(&[
+        file(
+            STORE,
+            &[
+                ("direct", Fn, "a", 1, &["inner"]),
+                ("inner", Fn, "b", 4, &[]),
+                ("lonely", Fn, "c", 7, &[]),
+                ("main", Fn, "d", 10, &["lonely"]),
+                ("<Disk as Display>::fmt", Method, "e", 13, &[]),
+                ("Disk", Struct, "f", 16, &[]),
+                ("A::twin", Method, "g", 19, &[]),
+                ("B::twin", Method, "h", 22, &[]),
+            ],
+        ),
+        file(
+            TESTS,
+            &[
+                ("works", Fn, "t", 1, &["direct", "twin"]),
+                ("Fake::unused", Method, "u", 4, &[]),
+            ],
+        ),
+    ]);
+    let flow = build_flow(&WalkthroughInput {
+        base: &graph(&[]),
+        head: &head,
+        files: &[changed(STORE, Status::Added), changed(TESTS, Status::Added)],
+        held: &[],
+    });
+    let symbol = |path: &str, name: &str, kind: SymbolKind| {
+        let found = node(&flow, &format!("sym:{path}:{name}:{kind}"));
+        let body = found["body"].as_str().unwrap().to_owned();
+        (found["kind"] == "risk", body)
+    };
+    let (risk, body) = symbol(STORE, "lonely", Fn);
+    assert!(risk && body.ends_with(NO_TEST_FOUND), "{body}");
+    let (risk, body) = symbol(STORE, "A::twin", Method);
+    assert!(
+        !risk && body.ends_with(test_reach::UNCERTAIN_TEST),
+        "{body}"
+    );
+    for (path, name, kind) in [
+        (STORE, "direct", Fn),
+        (STORE, "inner", Fn),
+        (STORE, "main", Fn),
+        (STORE, "<Disk as Display>::fmt", Method),
+        (STORE, "Disk", Struct),
+        (TESTS, "Fake::unused", Method),
+    ] {
+        let (risk, body) = symbol(path, name, kind);
+        assert!(!risk && body.ends_with("symbols."), "{name}: {body}");
+    }
 }
