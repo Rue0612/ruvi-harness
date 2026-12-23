@@ -6,7 +6,7 @@ use collective::cartography::symbol::LineSpan;
 use serde_json::{Value, json};
 
 use super::{Gate, GateResult, Proof, Unprovable};
-use crate::walkthrough::{Cohort, symbol_node_id, symbol_title};
+use crate::walkthrough::{symbol_node_id, symbol_title};
 
 /// Filter tag every proof and gate node carries.
 pub const PROOFS_TAG: &str = "proofs";
@@ -14,6 +14,15 @@ pub const PROOFS_TAG: &str = "proofs";
 pub const GATES_NODE_ID: &str = "gates";
 /// Filter tag of nodes the reviewer should look at first.
 const RISK_TAG: &str = "risk";
+/// Group of the proven tests' nodes: one box in the review map, with a
+/// submap of one node per test (Rue, 2026-12-23).
+pub const TESTS_GROUP: &str = "Tests";
+/// Group of the tests that only failed before because they did not build:
+/// a weaker proof, counted on its own so it never passes for a full one
+/// (Rue, 2026-12-23).
+pub const BUILD_ONLY_GROUP: &str = "Tests (build only)";
+/// What Ruvi counts in each tests group: its nodes that are not a risk.
+pub const TESTS_COUNT_LABEL: &str = "Red→Green";
 /// Title of the gates node.
 const GATES_TITLE: &str = "Checks";
 
@@ -94,9 +103,30 @@ pub fn proof_node(test: &TestNode<'_>, proof: Proof) -> Value {
         "body": body,
         "kind": kind,
         "target": target,
-        "group": Cohort::TestsDocs.label(),
+        "group": group_of(proof),
         "tags": tags,
     })
+}
+
+/// The map group a test's node goes in.
+#[must_use]
+pub const fn group_of(proof: Proof) -> &'static str {
+    match proof {
+        Proof::RedGreenCompile => BUILD_ONLY_GROUP,
+        _ => TESTS_GROUP,
+    }
+}
+
+/// The `ui/flow` `groups` entries that have Ruvi count each tests group
+/// that holds a node, in a fixed order.
+#[must_use]
+pub fn test_groups(proofs: impl IntoIterator<Item = Proof>) -> Vec<Value> {
+    let used: Vec<&str> = proofs.into_iter().map(group_of).collect();
+    [TESTS_GROUP, BUILD_ONLY_GROUP]
+        .into_iter()
+        .filter(|group| used.contains(group))
+        .map(|group| json!({ "label": group, "countLabel": TESTS_COUNT_LABEL }))
+        .collect()
 }
 
 /// A proof as structured data (test, lines, result, badge), for anything

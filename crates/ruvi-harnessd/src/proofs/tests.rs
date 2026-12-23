@@ -49,15 +49,16 @@ fn classify_covers_every_pair() {
     }
 }
 
-/// Only the reviewer-relevant outcomes are risks, so a risk badge always
-/// means the test does not support the change.
+/// Everything but a proof is a risk, so Ruvi's count of the tests group's
+/// nodes that are not a risk never counts an unproven test.
 #[test]
-fn only_no_proof_and_failing_are_risks() {
+fn every_unproven_test_is_a_risk() {
     assert!(Proof::NoProof.is_risk());
     assert!(Proof::Failing.is_risk());
+    assert!(Proof::Unfinished.is_risk());
+    assert!(Proof::NotProvable(Unprovable::InSourceFile).is_risk());
     assert!(!Proof::RedGreen.is_risk());
     assert!(!Proof::RedGreenCompile.is_risk());
-    assert!(!Proof::Unfinished.is_risk());
 }
 
 /// libtest's own result line decides, and only for the exact path: a test
@@ -269,4 +270,19 @@ fn gate_node_shape() {
     let bad = gate_node(&some);
     assert_eq!(bad["kind"], "risk");
     assert!(bad["body"].as_str().unwrap().contains("lints: failed"));
+}
+
+/// A test that only failed before because it did not build goes in its own
+/// group, so Ruvi's count of full proofs never includes the weaker one
+/// (Rue, 2026-12-23).
+#[test]
+fn build_only_proofs_get_their_own_group() {
+    assert_eq!(group_of(Proof::RedGreenCompile), BUILD_ONLY_GROUP);
+    assert_eq!(group_of(Proof::RedGreen), TESTS_GROUP);
+    assert_eq!(group_of(Proof::NoProof), TESTS_GROUP);
+    let groups = test_groups([Proof::RedGreenCompile, Proof::RedGreen]);
+    let labels: Vec<&str> = groups.iter().filter_map(|g| g["label"].as_str()).collect();
+    assert_eq!(labels, [TESTS_GROUP, BUILD_ONLY_GROUP]);
+    assert_eq!(test_groups([Proof::NoProof]).len(), 1);
+    assert_eq!(test_groups([]), Vec::<serde_json::Value>::new());
 }

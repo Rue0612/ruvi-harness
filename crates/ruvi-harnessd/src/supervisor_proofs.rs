@@ -24,7 +24,7 @@ use crate::agent_zone_c::{CommandConsole, ConsoleRun, ZoneCCommand};
 use crate::agents::AGENTS_DIR;
 use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeListing};
 use crate::proofs::run::{CrateInfo, ProofConsole, ProofReport, Side, package_name, run_proofs};
-use crate::proofs::{TestNode, gate_node, plan_proofs, proof_node, proof_record};
+use crate::proofs::{TestNode, gate_node, plan_proofs, proof_node, proof_record, test_groups};
 use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
@@ -241,6 +241,7 @@ fn answer(
     }
     json!({
         "nodes": nodes,
+        "groups": test_groups(report.proofs.iter().map(|p| p.proof)),
         "proofs": records,
         "summary": summary,
         "errors": report.errors,

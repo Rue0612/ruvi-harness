@@ -58,6 +58,7 @@ async fn proof_nodes_are_added_to_the_open_walkthrough() {
             "body": "Fails before.", "kind": "tip",
             "target": { "kind": "review", "file": "src/a_tests.rs" }, "tags": ["proofs"],
         }],
+        "groups": [{ "label": "Tests", "countLabel": "Red→Green" }],
         "errors": ["cargo could not start: no lease"],
     });
     let served = daemon(dir.path(), answer);
@@ -67,6 +68,7 @@ async fn proof_nodes_are_added_to_the_open_walkthrough() {
     let update = rx.recv().await.unwrap();
     assert_eq!(update["method"], methods::UI_FLOW_UPDATE);
     assert_eq!(update["params"]["flow"], 3);
+    assert_eq!(update["params"]["groups"][0]["countLabel"], "Red→Green");
     let nodes = &update["params"]["upsertNodes"];
     assert_eq!(nodes[0]["target"]["review"], 5);
     assert_eq!(nodes[1]["id"], PROOF_PROBLEMS_NODE_ID);
@@ -92,6 +94,7 @@ async fn a_refused_run_shows_why() {
     let nodes = update["params"]["upsertNodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0]["id"], PROOF_PROBLEMS_NODE_ID);
+    assert!(update["params"].get("groups").is_none());
     assert!(nodes[0]["body"].as_str().unwrap().contains("no bwrap"));
     host.complete(&json!({ "jsonrpc": "2.0", "id": update["id"], "result": {} }));
     run.await.unwrap();

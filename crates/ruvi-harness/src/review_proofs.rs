@@ -39,21 +39,26 @@ pub(crate) struct OpenedReview {
 
 /// Runs the proofs of `opened` and adds their nodes to its walkthrough.
 pub(crate) async fn add_proofs(host: Host, opened: OpenedReview) {
-    let nodes = match run(&opened).await {
-        Ok(nodes) => nodes,
-        Err(why) => vec![problems_node(&[why])],
+    let (nodes, groups) = match run(&opened).await {
+        Ok(answer) => answer,
+        Err(why) => (vec![problems_node(&[why])], Vec::new()),
     };
     let mut flow = json!({ "nodes": nodes });
     point_into(&mut flow, &opened.review, &opened.files);
-    let update = json!({ "flow": opened.flow, "upsertNodes": flow["nodes"] });
+    let mut update = json!({ "flow": opened.flow, "upsertNodes": flow["nodes"] });
+    if !groups.is_empty() {
+        // Ruvi counts and colors the tests group from its nodes.
+        update["groups"] = json!(groups);
+    }
     // The walkthrough may be closed by now; nothing else to tell.
     let _ = host
         .request::<_, Value>(methods::UI_FLOW_UPDATE, &update)
         .await;
 }
 
-/// The nodes `review/proofs` answered, plus one for its errors, if any.
-async fn run(opened: &OpenedReview) -> Result<Vec<Value>, String> {
+/// The nodes `review/proofs` answered, plus one for its errors, if any, and
+/// the group counts it asks Ruvi for.
+async fn run(opened: &OpenedReview) -> Result<(Vec<Value>, Vec<Value>), String> {
     let socket = opened.target.socket.clone();
     let params = json!({
         "repoPath": opened.target.project_root,
@@ -76,7 +81,8 @@ async fn run(opened: &OpenedReview) -> Result<Vec<Value>, String> {
     if !errors.is_empty() {
         nodes.push(problems_node(&errors));
     }
-    Ok(nodes)
+    let groups = answer["groups"].as_array().cloned().unwrap_or_default();
+    Ok((nodes, groups))
 }
 
 /// One node listing why proofs or gates could not run.
