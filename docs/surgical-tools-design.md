@@ -1,7 +1,8 @@
 # Tier 0 surgical tools (Wave 1.2)
 
 Status: library implemented in `collective::surgical` (reads, skips and
-anchored edits); daemon and MCP wiring are a later PR.
+anchored edits). `read_slice` and `read_symbol` are served on the agent's
+MCP socket; `repo_map` and the edits are later PRs.
 
 Sources: `ARCHITECTURE.md` §1 (AST-first progressive reads, `UNCHANGED`
 skips, anchored edits) and §3 (Tier 0 native tools);
@@ -104,8 +105,14 @@ Rejected, as less safe:
 Kept, same safety either way (listed for Rue): `Stale` returns the hash
 only, not the current text; one edit per call, not an all-or-nothing batch.
 
-## 6. Left for the wiring PR
+## 6. Wiring
 
-Tool schemas and names on the agent MCP socket, the `known` argument, reading
-worktree files through the confined path guard, writing edits back, and
+**Reads (served).** The path is confined to the worktree with the path guard
+(no `..`, no link out, no `.git`), the file is read by `head -c` in the
+agent's own Zone C, never by the daemon, and `read_symbol` takes its symbols
+from the confined parser helper over those same bytes. A file that is not
+UTF-8, or is larger than the helper takes, is refused, so a hash is always of
+the file's real bytes.
+
+Left for later PRs: `repo_map`, the edit tools and writing edits back, and
 counting `UNCHANGED` skips in the flight recorder (Wave 3.3 benchmark).
