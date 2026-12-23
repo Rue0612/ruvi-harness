@@ -1,9 +1,7 @@
 //! Finds the settings of a repository's own Git config that name a program.
 //!
-//! Git starts such programs by itself, as the user and outside the sandbox.
-//! A repository that came with its `.git` folder (an archive, a shared
-//! directory) brings them from someone else, so the harness runs no git
-//! command there (decision 0012).
+//! Only the user chooses the programs that the daemon's git starts, so it
+//! runs no command in a repository that brings its own (decision 0012).
 
 /// The `git config` call whose output [`program_setting`] reads. Includes are
 /// not followed: a setting that names another file is refused itself.
