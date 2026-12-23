@@ -20,6 +20,7 @@ use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
 use crate::agent_stats::{AgentStats, Recorded};
+use crate::agent_surgical::{SurgicalReads, SymbolSource, ZoneCReader};
 use crate::agent_verify::{HASH_PROGRAM, READ_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
@@ -107,7 +108,8 @@ impl CommandLeases for Supervisor {
 }
 
 impl Supervisor {
-    /// The console tools (`shell_cargo`, `shell_git`, `verify`) of the agent
+    /// The console tools (`shell_cargo`, `shell_git`, `verify`, and the
+    /// surgical reads) of the agent
     /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
     /// with the agent's own target dir; `verify` hashes and reads changed
     /// files with read-only programs in the same Zone C.
@@ -144,6 +146,15 @@ impl Supervisor {
             })
         };
         let (hasher, reader) = (program(HASH_PROGRAM), program(READ_PROGRAM));
+        let reads = SurgicalReads::new(
+            Box::new(ZoneCReader {
+                zone: Arc::clone(&zone),
+            }),
+            worktree.path.clone(),
+            indexer
+                .clone()
+                .map(|sandbox| -> Box<dyn SymbolSource> { Box::new(sandbox) }),
+        );
         let git = ZoneCGit { zone };
         let cargo = Arc::new(ShellCargo::new(
             Box::new(cargo),
@@ -167,6 +178,7 @@ impl Supervisor {
             .with_shell_cargo(cargo)
             .with_shell_git(git)
             .with_verify(Arc::new(verifier))
+            .with_surgical_reads(Arc::new(reads))
     }
 
     pub(crate) fn handle_agent_start(&self, params: Value) -> RpcResult {
