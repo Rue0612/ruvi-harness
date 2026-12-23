@@ -8,9 +8,11 @@
 
 mod cohort;
 mod layout;
+mod moves;
 mod test_reach;
 
 pub use self::cohort::{Cohort, UI_PATH_SEGMENTS, file_cohort, is_risk_path, symbol_cohort};
+use self::moves::Moves;
 use self::test_reach::{NO_TEST_FOUND, TestReach};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,7 +134,11 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
         .chain(&diff.changed_symbols)
         .chain(&diff.removed_symbols)
         .collect();
-    let reach = TestReach::new(input.head);
+    let turn = Turn {
+        changed: changed_keys,
+        moves: Moves::new(&diff),
+        reach: TestReach::new(input.head),
+    };
     let mut items = Vec::new();
     for (keys, status) in [
         (&diff.added_symbols, Status::Added),
@@ -140,10 +146,10 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
         (&diff.removed_symbols, Status::Removed),
     ] {
         for key in keys {
-            items.push(symbol_item(input, &reach, &changed_keys, key, status));
+            items.push(symbol_item(input, &turn, key, status));
         }
     }
-    let with_symbols: BTreeSet<&str> = changed_keys.iter().map(|k| k.path.as_str()).collect();
+    let with_symbols: BTreeSet<&str> = turn.changed.iter().map(|k| k.path.as_str()).collect();
     for file in input.files {
         if !with_symbols.contains(file.path.as_str()) {
             items.push(file_item(input, file));
@@ -187,10 +193,17 @@ fn callers(graph: &SymbolGraph, node: NodeId) -> BTreeSet<NodeId> {
         .collect()
 }
 
+/// What the nodes of one turn are judged by.
+struct Turn<'a> {
+    /// Every added, changed or removed symbol.
+    changed: BTreeSet<&'a SymbolKey>,
+    moves: Moves<'a>,
+    reach: TestReach<'a>,
+}
+
 fn symbol_item(
     input: &WalkthroughInput<'_>,
-    reach: &TestReach<'_>,
-    changed: &BTreeSet<&SymbolKey>,
+    turn: &Turn<'_>,
     key: &SymbolKey,
     status: Status,
 ) -> Item {
@@ -201,7 +214,7 @@ fn symbol_item(
     };
     let node = node_of(graph, key);
     let lines = node.and_then(|n| graph.symbol(n)).map(|(_, s)| s.lines);
-    let in_change = |n: &NodeId| graph.key(*n).is_some_and(|k| changed.contains(&k));
+    let in_change = |n: &NodeId| graph.key(*n).is_some_and(|k| turn.changed.contains(&k));
     let cohort = symbol_cohort(&key.path, &key.qualname, key.kind);
     let (body, risk) = match (status, node) {
         (Status::Added, Some(node)) => {
@@ -237,17 +250,26 @@ fn symbol_item(
             } else {
                 format!("Removed. {outside} callers outside this change still name it.")
             };
-            (body, outside > 0 || test)
+            (body, outside > 0 || (test && turn.moves.to(key).is_none()))
         }
         (_, None) => (format!("{}.", capitalized(status.tag())), false),
     };
-    let test_gap = match status {
-        Status::Removed => None,
-        Status::Added | Status::Changed => node.and_then(|n| reach.note(key, n)),
-    };
-    let body = match test_gap {
-        Some(sentence) => format!("{body} {sentence}"),
-        None => body,
+    let mut risk = risk || is_risk_path(&key.path);
+    let body = match status {
+        Status::Removed => match turn.moves.to(key) {
+            Some(new) => format!("Moved to {}. {body}", new.path),
+            None => body,
+        },
+        Status::Added | Status::Changed => {
+            if let Some(old) = turn.moves.from(key) {
+                format!("Moved from {}, with the same code.", old.path)
+            } else if let Some(sentence) = node.and_then(|n| turn.reach.note(key, n)) {
+                risk |= sentence == NO_TEST_FOUND;
+                format!("{body} {sentence}")
+            } else {
+                body
+            }
+        }
     };
     let title = symbol_title(&key.qualname, lines);
     Item {
@@ -257,7 +279,7 @@ fn symbol_item(
         body,
         status,
         cohort,
-        risk: risk || test_gap == Some(NO_TEST_FOUND) || is_risk_path(&key.path),
+        risk,
         cosmetic: false,
         line: lines.map_or(0, |l| l.start),
         node,

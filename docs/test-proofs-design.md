@@ -16,7 +16,7 @@ The review's trees and changed files, the symbol diff, the `shell_cargo` rules a
 
 ## 3. Which tests
 
-Every new or changed `fn` with `tests` in its name path, or in a file under `tests/` or ending in `_tests.rs`. Each runs by exact name. A name that finds no test is a helper function, and is dropped.
+Every new or changed `fn` with `tests` in its name path, or in a file under `tests/` or ending in `_tests.rs`. Each runs by exact name. A name that finds no test is a helper function, and is dropped. A test that only moved is left out too: it passes on both sides.
 
 ## 4. How it's proven
 

@@ -84,7 +84,8 @@ pub fn plan_proofs(
 ) -> ProofPlan {
     let mut plan = ProofPlan::default();
     for key in diff.added_symbols.iter().chain(&diff.changed_symbols) {
-        if !is_test(key) {
+        // A test that only moved says nothing about this change.
+        if !is_test(key) || diff.moved_symbols.contains_key(key) {
             continue;
         }
         if !is_test_file(&key.path) {

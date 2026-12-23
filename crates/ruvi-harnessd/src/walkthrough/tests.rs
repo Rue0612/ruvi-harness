@@ -342,3 +342,41 @@ fn a_function_no_test_reaches_is_a_risk() {
         assert!(!risk && body.ends_with("symbols."), "{name}: {body}");
     }
 }
+
+/// Verifies that a file split does not raise false risks: a moved function
+/// is not "untested", and a moved test is not a removed one.
+#[test]
+fn moved_symbols_say_where_and_are_no_risk() {
+    use SymbolKind::Fn;
+    let old = graph(&[file(
+        STORE,
+        &[("save", Fn, "a", 1, &[]), ("tests::works", Fn, "t", 5, &[])],
+    )]);
+    let new = graph(&[file(
+        NOTES,
+        &[
+            ("save", Fn, "a", 9, &[]),
+            ("tests::works", Fn, "t", 12, &[]),
+        ],
+    )]);
+    let flow = build_flow(&WalkthroughInput {
+        base: &old,
+        head: &new,
+        files: &[
+            changed(STORE, Status::Removed),
+            changed(NOTES, Status::Added),
+        ],
+        held: &[],
+    });
+    for name in ["save", "tests::works"] {
+        let now = node(&flow, &format!("sym:{NOTES}:{name}:fn"));
+        assert_eq!(now["kind"], "explain", "{now}");
+        assert_eq!(now["body"], "Moved from src/store.rs, with the same code.");
+        let before = node(&flow, &format!("sym:{STORE}:{name}:fn"));
+        assert_eq!(before["kind"], "explain", "{before}");
+        assert_eq!(
+            before["body"],
+            "Moved to src/notes.rs. Removed. Nothing outside this change used it."
+        );
+    }
+}
