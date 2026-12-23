@@ -68,6 +68,9 @@ impl Supervisor {
     /// cancelled the question before the agent's turn ended.
     pub(crate) fn handle_review_explain(&self, params: Value) -> RpcResult {
         let req: ExplainParams = parse_params(params)?;
+        // Registered before the slow preparation (Zone C reads, indexing), so
+        // a cancel that arrives during it is not lost.
+        let pending = self.explains.register(&req.request);
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         let parse = |id: &str| ObjectId::parse(id).map_err(|e| (INVALID_PARAMS, e.to_string()));
         let (base, head) = (parse(&req.base)?, parse(&req.head)?);
@@ -112,7 +115,6 @@ impl Supervisor {
             after: after.as_ref().map(|s| s.text.as_str()),
             asked: req.question.as_deref(),
         });
-        let cancelled = self.explains.register(&req.request);
         let turn = self.run_turn(
             &slot,
             AgentPromptParams {
@@ -122,14 +124,14 @@ impl Supervisor {
                 mode: Some(ExecutionMode::Plan),
                 // Every tool ask is denied: an explanation reads, never acts.
                 confirm: false,
-                cancelled: Some(cancelled),
+                cancelled: Some(pending.flag()),
                 // No editor read stands behind this turn, so the agent is told
                 // none are available rather than shown the last prompt's.
                 diagnostics: None,
             },
             None,
         );
-        self.explains.finish(&req.request);
+        drop(pending);
         let (report, _) = turn?;
         let answer = sanitize(&turn_text(&report), &slot.secrets)
             .map_err(|refused| (REVIEW_ERROR, format!("no answer: {refused}")))?;
