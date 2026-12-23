@@ -245,7 +245,10 @@ fn symbol_item(
         Status::Removed => None,
         Status::Added | Status::Changed => node.and_then(|n| reach.note(key, n)),
     };
-    let body = note.map_or_else(|| body.clone(), |note| format!("{body} {note}"));
+    let body = match note {
+        Some(note) => format!("{body} {note}"),
+        None => body,
+    };
     let title = symbol_title(&key.qualname, lines);
     Item {
         id: symbol_node_id(key),
