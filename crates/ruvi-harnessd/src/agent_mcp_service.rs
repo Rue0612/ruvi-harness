@@ -17,6 +17,7 @@ use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
 use crate::agent_stats::AgentStats;
 use crate::agent_surgical::{self, SurgicalReads, TOOL_READ_SLICE, TOOL_READ_SYMBOL};
 use crate::agent_surgical_edit::{self, SurgicalEdits, TOOL_EDIT_SLICE, TOOL_EDIT_SYMBOL};
+use crate::agent_surgical_map::{self, SurgicalMap, TOOL_REPO_MAP};
 use crate::agent_verify::{self, TOOL_VERIFY, Verifier};
 use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
 
@@ -39,6 +40,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_READ_SYMBOL,
     TOOL_EDIT_SLICE,
     TOOL_EDIT_SYMBOL,
+    TOOL_REPO_MAP,
 ];
 /// Line after a compact answer naming where the full output is.
 pub(crate) const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
@@ -86,6 +88,7 @@ pub struct AgentCapsuleTools {
     diagnostics: Option<Arc<EditorDiagnostics>>,
     reads: Option<Arc<SurgicalReads>>,
     edits: Option<Arc<SurgicalEdits>>,
+    map: Option<Arc<SurgicalMap>>,
 }
 
 impl AgentCapsuleTools {
@@ -103,6 +106,7 @@ impl AgentCapsuleTools {
             diagnostics: None,
             reads: None,
             edits: None,
+            map: None,
         }
     }
 
@@ -153,6 +157,13 @@ impl AgentCapsuleTools {
     #[must_use]
     pub fn with_surgical_edits(mut self, edits: Arc<SurgicalEdits>) -> Self {
         self.edits = Some(edits);
+        self
+    }
+
+    /// Also serves `repo_map` through `map`.
+    #[must_use]
+    pub fn with_surgical_map(mut self, map: Arc<SurgicalMap>) -> Self {
+        self.map = Some(map);
         self
     }
 
@@ -255,6 +266,13 @@ impl AgentCapsuleTools {
                     answer.map_or_else(|line| tool_error(&line), |text| tool_text(&text))
                 },
             )),
+            TOOL_REPO_MAP => Some(self.map.as_ref().map_or_else(
+                || tool_error("repo_map is not available to this agent"),
+                |map| {
+                    map.repo_map(arguments)
+                        .map_or_else(|line| tool_error(&line), |text| tool_text(&text))
+                },
+            )),
             _ => None,
         }
     }
@@ -287,6 +305,9 @@ impl AgentToolService for AgentCapsuleTools {
                     if self.reads.is_some() {
                         tools.push(agent_surgical::slice_definition());
                         tools.push(agent_surgical::symbol_definition());
+                    }
+                    if self.map.is_some() {
+                        tools.push(agent_surgical_map::definition());
                     }
                     if self.edits.is_some() {
                         tools.push(agent_surgical_edit::slice_definition());
