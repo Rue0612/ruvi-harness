@@ -241,12 +241,12 @@ fn symbol_item(
         }
         (_, None) => (format!("{}.", capitalized(status.tag())), false),
     };
-    let note = match status {
+    let test_gap = match status {
         Status::Removed => None,
         Status::Added | Status::Changed => node.and_then(|n| reach.note(key, n)),
     };
-    let body = match note {
-        Some(note) => format!("{body} {note}"),
+    let body = match test_gap {
+        Some(sentence) => format!("{body} {sentence}"),
         None => body,
     };
     let title = symbol_title(&key.qualname, lines);
@@ -257,7 +257,7 @@ fn symbol_item(
         body,
         status,
         cohort,
-        risk: risk || note == Some(NO_TEST_FOUND) || is_risk_path(&key.path),
+        risk: risk || test_gap == Some(NO_TEST_FOUND) || is_risk_path(&key.path),
         cosmetic: false,
         line: lines.map_or(0, |l| l.start),
         node,
