@@ -16,11 +16,16 @@ use crate::git::{Git, GitError};
 /// `git status --porcelain` prefix of an untracked path.
 const UNTRACKED_PREFIX: &str = "?? ";
 
+/// Start of the `git ls-files --stage` line of a repository inside the
+/// worktree (a submodule, or one the agent made).
+const NESTED_ENTRY_PREFIX: &str = "160000 ";
+
 /// What a worktree has to commit.
 pub(super) struct Changes {
     /// `true` when something other than a mount point changed.
     pub(super) dirty: bool,
-    /// Pathspecs that keep the mount points out of `git add`.
+    /// Pathspecs that keep the mount points and nested repositories out of
+    /// `git add`.
     pub(super) excludes: Vec<String>,
 }
 
@@ -28,19 +33,53 @@ pub(super) struct Changes {
 pub(super) fn changes(git: &Git, root: &Path) -> Result<Changes, GitError> {
     // Explicit, so `status.showUntrackedFiles` cannot hide a path from here
     // that `git add --all` would still take.
-    let status = git.run(&["status", "--porcelain", "--untracked-files=normal"])?;
+    let status = git.run(&[
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=all",
+    ])?;
     let mut dirty = false;
-    let mut excludes = Vec::new();
+    let mut excludes: Vec<String> = nested_repositories(git)?
+        .iter()
+        .map(|p| exclude(p))
+        .collect();
     for line in status.lines() {
         match line.strip_prefix(UNTRACKED_PREFIX) {
             Some(path)
                 if PROTECTED_WORKTREE_FILES.contains(&path)
                     && is_mount_placeholder(&root.join(path)) =>
             {
-                excludes.push(format!(":(exclude,top,literal){path}"));
+                excludes.push(exclude(path));
             }
             _ => dirty = true,
         }
     }
     Ok(Changes { dirty, excludes })
+}
+
+/// The pathspec that leaves out exactly `path`.
+fn exclude(path: &str) -> String {
+    format!(":(exclude,top,literal){path}")
+}
+
+/// Every repository inside the worktree that git already tracks. To compare
+/// one, git would read its config, which the agent can write, so no command
+/// may touch them. The list comes from the index, which the agent can't write.
+pub(super) fn nested_repositories(git: &Git) -> Result<Vec<String>, GitError> {
+    let entries = git.run_raw_bytes(&["ls-files", "--stage", "-z"])?;
+    entries
+        .split(|&byte| byte == 0)
+        .filter(|entry| entry.starts_with(NESTED_ENTRY_PREFIX.as_bytes()))
+        .map(|entry| {
+            let entry = std::str::from_utf8(entry).ok();
+            let path = entry.and_then(|entry| entry.split_once('\t'));
+            path.map(|(_, path)| path.to_owned())
+                .ok_or_else(|| GitError {
+                    command: "ls-files".to_owned(),
+                    message: "a repository inside the worktree has a name that is not UTF-8"
+                        .to_owned(),
+                })
+        })
+        .collect()
 }

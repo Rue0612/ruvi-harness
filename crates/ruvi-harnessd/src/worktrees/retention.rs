@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AgentWorktree, Removed, WorktreeError, WorktreeStore};
+use super::{AgentWorktree, DOT_GIT, Removed, WorktreeError, WorktreeStore};
 
 /// Default maximum number of finished (clean, merged, unlocked) worktrees kept
 /// per repository before pruning oldest entries.
@@ -49,13 +49,17 @@ impl WorktreeStore {
     }
 
     /// Returns `true` when `worktree` exists on disk and has uncommitted or
-    /// untracked changes.
+    /// untracked changes, or a repository inside it.
     pub fn is_dirty(&self, worktree: &AgentWorktree) -> Result<bool, WorktreeError> {
         if worktree.missing {
             return Ok(false);
         }
         let git = self.worktree_git(worktree)?;
-        Ok(super::changes::changes(&git, &worktree.path)?.dirty)
+        // The files of a repository inside the worktree are in no commit.
+        let nested = super::changes::nested_repositories(&git)?
+            .iter()
+            .any(|path| worktree.path.join(path).join(DOT_GIT).exists());
+        Ok(nested || super::changes::changes(&git, &worktree.path)?.dirty)
     }
 
     /// Returns `true` when `worktree.branch` is an ancestor of `HEAD` in the
