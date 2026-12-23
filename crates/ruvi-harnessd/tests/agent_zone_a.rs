@@ -22,6 +22,8 @@ mod explain;
 mod fake_driver;
 #[path = "agent_zone_a/spend.rs"]
 mod spend;
+#[path = "agent_zone_a/turn_mode.rs"]
+mod turn_mode;
 use fake_driver::run_fake_driver;
 
 /// Environment variable that turns this binary into the fake driver.
@@ -91,7 +93,8 @@ fn main() {
     spend::a_failed_turn_still_counts(&fx);
     spend::a_capped_agent_that_reports_nothing_is_refused(&fx);
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
-    println!("agent_zone_a: all 11 checks passed");
+    turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
+    println!("agent_zone_a: all 12 checks passed");
 }
 
 fn bwrap_works() -> bool {
