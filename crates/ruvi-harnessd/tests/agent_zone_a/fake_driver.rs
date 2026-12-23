@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
+use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
 use super::{
     ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_ANSWER, EXPLAIN_PROMPT_START, FAIL_PROMPT,
     FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET,
@@ -18,6 +19,9 @@ pub fn run_fake_driver() {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     let mut waiting: Option<Value> = None;
+    // The waiting turn reports its tools' mode when cancelled; once a probe
+    // ran, a cancel between turns writes that mode to a file instead.
+    let (mut probe_turn, mut probing) = (false, false);
     let mut mcp_server = Value::Null;
     let mut lines = stdin.lock().lines().map_while(Result::ok);
     while let Some(line) = lines.next() {
@@ -35,6 +39,9 @@ pub fn run_fake_driver() {
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == WAIT_PROMPT => waiting = id,
+            "driver/prompt" if msg["params"]["prompt"] == PROBE_PROMPT => {
+                (waiting, probe_turn, probing) = (id, true, true);
+            }
             "driver/prompt"
                 if msg["params"]["prompt"]
                     .as_str()
@@ -97,7 +104,13 @@ pub fn run_fake_driver() {
             }
             "driver/cancel" => {
                 if let Some(id) = waiting.take() {
+                    if std::mem::take(&mut probe_turn) {
+                        let text = format!("mode={}", probe_mode());
+                        emit(&mut out, &json!({ "type": "text_delta", "text": text }));
+                    }
                     reply(&mut out, &id, json!({ "stopReason": "cancelled" }));
+                } else if probing {
+                    std::fs::write(IDLE_PROBE_FILE, probe_mode()).unwrap();
                 }
             }
             _ => {}
