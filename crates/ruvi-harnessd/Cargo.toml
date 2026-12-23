@@ -24,6 +24,9 @@ rustix.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc.workspace = true
+
 [[test]]
 name = "backend_protocols"
 harness = false
