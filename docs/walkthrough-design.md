@@ -49,7 +49,7 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 
 **Edges** go from what is needed to what needs it: "used by", "implemented by", "verified by". Edges to a risk are red. Over 128, edges between groups go first.
 
-**Filters:** All, Added, Changed, Removed, Risks. With more than 8 nodes it opens as a map, otherwise step by step.
+**Filters:** Added, Changed, Removed, Risks. With more than 8 nodes it opens as a map, otherwise step by step.
 
 **Text:** a fixed sentence with facts, like "Changed. 4 callers, 2 of them in this change." The title has the lines. A node points to its file; pointing to the exact change waits for Ruvi decision 0028.
 
