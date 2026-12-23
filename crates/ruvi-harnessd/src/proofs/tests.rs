@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
-use collective::cartography::symbol::SymbolKind;
+use collective::cartography::symbol::{LineSpan, SymbolKind};
 use ruvi_harness_sandbox::{CargoShimDecision, classify_cargo};
 
 use super::*;
@@ -27,7 +27,7 @@ fn diff(added: &[SymbolKey], changed: &[SymbolKey]) -> ArchDiff {
     }
 }
 
-/// Every pairing of runs maps to the badge Rue chose: a failure before and
+/// Every pairing of runs maps to the chosen badge: a failure before and
 /// a pass after is the only full proof, a build failure before is the weaker
 /// one, and a head without the test means it was a helper, not a test.
 #[test]
@@ -49,15 +49,16 @@ fn classify_covers_every_pair() {
     }
 }
 
-/// Only the reviewer-relevant outcomes are risks, so a risk badge always
-/// means the test does not support the change.
+/// Everything but a proof is a risk, so Ruvi's count of the tests group's
+/// nodes that are not a risk never counts an unproven test.
 #[test]
-fn only_no_proof_and_failing_are_risks() {
+fn every_unproven_test_is_a_risk() {
     assert!(Proof::NoProof.is_risk());
     assert!(Proof::Failing.is_risk());
+    assert!(Proof::Unfinished.is_risk());
+    assert!(Proof::NotProvable(Unprovable::InSourceFile).is_risk());
     assert!(!Proof::RedGreen.is_risk());
     assert!(!Proof::RedGreenCompile.is_risk());
-    assert!(!Proof::Unfinished.is_risk());
 }
 
 /// libtest's own result line decides, and only for the exact path: a test
@@ -141,7 +142,7 @@ fn plan_locates_tests_by_crate_and_module() {
 }
 
 /// A test inside a source file cannot run against the old code without the
-/// new code next to it, so it is reported as not provable (Rue's choice),
+/// new code next to it, so it is reported as not provable (the chosen rule),
 /// never run with the head code in place.
 #[test]
 fn plan_marks_inline_tests_not_provable() {
@@ -198,22 +199,58 @@ fn red_tree_takes_only_test_files() {
     assert_eq!(plan.red_files, set(&["src/store_tests.rs", "tests/api.rs"]));
 }
 
-/// Proof nodes carry the proofs tag, are risks exactly when the proof is a
-/// risk, and point at the test file only when it is in the review.
+/// A proof is merged into its test's own walkthrough node (same id, line
+/// range kept), carries the proofs tag and the test's status, is a risk
+/// exactly when the proof is one, and points at the test file only when it
+/// is in the review; the weaker build badge differs from the full one.
 #[test]
-fn proof_node_shape() {
-    let test = key("src/store_tests.rs", "saves", SymbolKind::Fn);
-    let green = proof_node(&test, Proof::RedGreen, true);
+fn proof_node_replaces_the_test_node() {
+    let key = key("src/store_tests.rs", "saves", SymbolKind::Fn);
+    let lines = Some(LineSpan { start: 3, end: 6 });
+    let test = TestNode {
+        key: &key,
+        lines,
+        status: Some("added"),
+        in_review: true,
+    };
+    let green = proof_node(&test, Proof::RedGreen);
+    assert_eq!(green["id"], crate::walkthrough::symbol_node_id(&key));
+    assert_eq!(green["title"], "saves · L3–6 · Red→Green");
     assert_eq!(green["kind"], "tip");
-    assert_eq!(green["tags"], serde_json::json!([PROOFS_TAG]));
+    assert_eq!(green["tags"], serde_json::json!(["added", PROOFS_TAG]));
     assert_eq!(green["target"]["file"], "src/store_tests.rs");
-    assert!(green["title"].as_str().unwrap().contains("Red→Green"));
-    let weak = proof_node(&test, Proof::RedGreenCompile, true);
+    let weak = proof_node(&test, Proof::RedGreenCompile);
     assert_ne!(weak["title"], green["title"]);
-    let none = proof_node(&test, Proof::NoProof, false);
+    let outside = TestNode {
+        in_review: false,
+        status: None,
+        ..test
+    };
+    let none = proof_node(&outside, Proof::NoProof);
     assert_eq!(none["kind"], "risk");
     assert_eq!(none["tags"], serde_json::json!([PROOFS_TAG, "risk"]));
     assert_eq!(none["target"]["kind"], "none");
+}
+
+/// The structured record keeps what a summary needs: test, lines, a stable
+/// result id and the badge, with the weak badge distinguishable.
+#[test]
+fn proof_record_is_structured() {
+    let key = key("src/store_tests.rs", "saves", SymbolKind::Fn);
+    let test = TestNode {
+        key: &key,
+        lines: Some(LineSpan { start: 3, end: 6 }),
+        status: None,
+        in_review: true,
+    };
+    let record = proof_record(&test, Proof::RedGreenCompile);
+    assert_eq!(record["qualname"], "saves");
+    assert_eq!(record["lines"], serde_json::json!({ "start": 3, "end": 6 }));
+    assert_eq!(record["result"], "red_green_build");
+    assert_ne!(
+        record["result"],
+        proof_record(&test, Proof::RedGreen)["result"]
+    );
 }
 
 /// The gates node lists every gate and turns into a risk when one did not
@@ -233,4 +270,19 @@ fn gate_node_shape() {
     let bad = gate_node(&some);
     assert_eq!(bad["kind"], "risk");
     assert!(bad["body"].as_str().unwrap().contains("lints: failed"));
+}
+
+/// A test that only failed before because it did not build goes in its own
+/// group, so Ruvi's count of full proofs never includes the weaker one
+/// (2026-12-23).
+#[test]
+fn build_only_proofs_get_their_own_group() {
+    assert_eq!(group_of(Proof::RedGreenCompile), BUILD_ONLY_GROUP);
+    assert_eq!(group_of(Proof::RedGreen), TESTS_GROUP);
+    assert_eq!(group_of(Proof::NoProof), TESTS_GROUP);
+    let groups = test_groups([Proof::RedGreenCompile, Proof::RedGreen]);
+    let labels: Vec<&str> = groups.iter().filter_map(|g| g["label"].as_str()).collect();
+    assert_eq!(labels, [TESTS_GROUP, BUILD_ONLY_GROUP]);
+    assert_eq!(test_groups([Proof::NoProof]).len(), 1);
+    assert_eq!(test_groups([]), Vec::<serde_json::Value>::new());
 }

@@ -32,7 +32,7 @@ Each wave ships as small, reviewable PRs following [`AGENTS.md`](./AGENTS.md).
 - [x] Implement deterministic Pre-LLM Verification Loop: agent tool `verify` (`syn` syntax check in the confined helper, `cargo fmt --check`, offline `cargo check`), files hashed and read in Zone C, cached by worktree fingerprint; runs only when the agent calls it ([`docs/verification-design.md`](./docs/verification-design.md)).
 - [x] Report the line and column of a syntax error from the parser helper (wire format bump, `docs/verification-design.md` §6).
 - [ ] Add the LSP quickfix step once Ruvi's Plugin API can list and apply code actions (`docs/verification-design.md` §6).
-- [ ] Attach deterministic **Red→Green test proofs** and repository rule-gate badges to `review/propose` (proposal in [`docs/test-proofs-design.md`](./docs/test-proofs-design.md)).
+- [x] Attach deterministic **Red→Green test proofs** and repository rule-gate badges to `review/propose` (proposal in [`docs/test-proofs-design.md`](./docs/test-proofs-design.md)).
 - [x] Mount read-only command shims (`git`, `cargo`, …) in Zone A: safe subcommands run for real (no hooks, no `core.fsmonitor`) and return compacted output with a handle to the full text; forbidden ones return one fixed line naming the alternative, never a silent rewrite ([`docs/memory-design.md`](./docs/memory-design.md) §8; proposal in [`docs/command-shims-design.md`](./docs/command-shims-design.md)).
 - [x] Record wasted tool calls (denied, failed, repeated) and their token cost in the flight recorder.
 

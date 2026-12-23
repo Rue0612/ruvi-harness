@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use collective::cartography::arch_diff::SymbolKey;
 use collective::cartography::blast::DEFAULT_BLAST_DEPTH;
 use collective::cartography::graph::{EdgeKind, NodeId, SymbolGraph};
-use collective::cartography::symbol::SymbolKind;
+use collective::cartography::symbol::{LineSpan, SymbolKind};
 use serde_json::Value;
 
 /// Nodes Ruvi draws in one flow.
@@ -102,6 +102,22 @@ pub(crate) struct Item {
     pub key: Option<SymbolKey>,
     /// Statuses of the changes a collapsed node holds besides `status`.
     pub also: BTreeSet<Status>,
+}
+
+/// The id of a symbol's node, so later updates (such as test proofs) can
+/// replace that node.
+#[must_use]
+pub fn symbol_node_id(key: &SymbolKey) -> String {
+    format!("sym:{}:{}:{}", key.path, key.qualname, key.kind)
+}
+
+/// The title of a symbol's node: its qualname and line range.
+#[must_use]
+pub fn symbol_title(qualname: &str, lines: Option<LineSpan>) -> String {
+    match lines {
+        Some(l) => format!("{qualname} · L{}–{}", l.start, l.end),
+        None => qualname.to_owned(),
+    }
 }
 
 /// The walkthrough as `ui/flow/open` parameters.
@@ -221,12 +237,9 @@ fn symbol_item(
         }
         (_, None) => (format!("{}.", capitalized(status.tag())), false),
     };
-    let title = match lines {
-        Some(l) => format!("{} · L{}–{}", key.qualname, l.start, l.end),
-        None => key.qualname.clone(),
-    };
+    let title = symbol_title(&key.qualname, lines);
     Item {
-        id: format!("sym:{}:{}:{}", key.path, key.qualname, key.kind),
+        id: symbol_node_id(key),
         path: key.path.clone(),
         title,
         body,
