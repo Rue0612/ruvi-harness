@@ -201,6 +201,35 @@ struct Turn<'a> {
     reach: TestReach<'a>,
 }
 
+/// The body and risk of a symbol that is now `new`. `users` called it before
+/// and did not change; they are fine when they call `new` now, through a
+/// `pub use` for example.
+fn moved_away(input: &WalkthroughInput<'_>, new: &SymbolKey, users: &[NodeId]) -> (String, bool) {
+    let now: BTreeSet<SymbolKey> = node_of(input.head, new)
+        .map(|node| callers(input.head, node))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|node| input.head.key(node))
+        .collect();
+    let lost = users
+        .iter()
+        .filter(|node| {
+            input
+                .base
+                .key(**node)
+                .is_some_and(|key| !now.contains(&key))
+        })
+        .count();
+    let callers = if users.is_empty() {
+        "Nothing outside this change used it.".to_owned()
+    } else if lost == 0 {
+        "Every caller outside this change finds it there.".to_owned()
+    } else {
+        format!("{lost} callers outside this change don't find it there.")
+    };
+    (format!("Moved to {}. {callers}", new.path), lost > 0)
+}
+
 fn symbol_item(
     input: &WalkthroughInput<'_>,
     turn: &Turn<'_>,
@@ -239,27 +268,31 @@ fn symbol_item(
             None => ("Changed.".to_owned(), false),
         },
         (Status::Removed, Some(node)) => {
-            let outside = callers(graph, node)
-                .iter()
+            let users: Vec<NodeId> = callers(graph, node)
+                .into_iter()
                 .filter(|n| !in_change(n))
-                .count();
-            let test = cohort == Cohort::TestsDocs
-                && matches!(key.kind, SymbolKind::Fn | SymbolKind::Method);
-            let body = if outside == 0 {
-                "Removed. Nothing outside this change used it.".to_owned()
+                .collect();
+            if let Some(new) = turn.moves.to(key) {
+                moved_away(input, new, &users)
             } else {
-                format!("Removed. {outside} callers outside this change still name it.")
-            };
-            (body, outside > 0 || (test && turn.moves.to(key).is_none()))
+                let test = cohort == Cohort::TestsDocs
+                    && matches!(key.kind, SymbolKind::Fn | SymbolKind::Method);
+                let body = if users.is_empty() {
+                    "Removed. Nothing outside this change used it.".to_owned()
+                } else {
+                    format!(
+                        "Removed. {} callers outside this change still name it.",
+                        users.len()
+                    )
+                };
+                (body, test || !users.is_empty())
+            }
         }
         (_, None) => (format!("{}.", capitalized(status.tag())), false),
     };
     let mut risk = risk || is_risk_path(&key.path);
     let body = match status {
-        Status::Removed => match turn.moves.to(key) {
-            Some(new) => format!("Moved to {}. {body}", new.path),
-            None => body,
-        },
+        Status::Removed => body,
         Status::Added | Status::Changed => {
             if let Some(old) = turn.moves.from(key) {
                 format!("Moved from {}, with the same code.", old.path)

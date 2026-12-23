@@ -376,7 +376,63 @@ fn moved_symbols_say_where_and_are_no_risk() {
         assert_eq!(before["kind"], "explain", "{before}");
         assert_eq!(
             before["body"],
-            "Moved to src/notes.rs. Removed. Nothing outside this change used it."
+            "Moved to src/notes.rs. Nothing outside this change used it."
         );
     }
+}
+
+/// Verifies that a caller the change left alone is a risk only when it no
+/// longer reaches the moved function: here `lost` finds a new local `save`.
+#[test]
+fn a_moved_symbol_is_a_risk_when_a_caller_loses_it() {
+    use SymbolKind::Fn;
+    const KEEPS: &str = "src/keeps.rs";
+    const LOSES: &str = "src/loses.rs";
+    let keeps = || file(KEEPS, &[("kept", Fn, "k", 1, &["save"])]);
+    let old = [
+        file(STORE, &[("save", Fn, "a", 1, &[])]),
+        keeps(),
+        file(LOSES, &[("lost", Fn, "l", 1, &["save"])]),
+    ];
+    let new = [
+        file(NOTES, &[("save", Fn, "a", 9, &[])]),
+        keeps(),
+        file(
+            LOSES,
+            &[
+                ("lost", Fn, "l", 1, &["save"]),
+                ("save", Fn, "other", 5, &[]),
+            ],
+        ),
+    ];
+    let before = |new: &[(FileSymbols, FileRefs)]| {
+        let flow = build_flow(&WalkthroughInput {
+            base: &graph(&old),
+            head: &graph(new),
+            files: &[
+                changed(STORE, Status::Removed),
+                changed(NOTES, Status::Added),
+                changed(LOSES, Status::Changed),
+            ],
+            held: &[],
+        });
+        let moved = node(&flow, &format!("sym:{STORE}:save:fn"));
+        (
+            moved["kind"] == "risk",
+            moved["body"].as_str().unwrap().to_owned(),
+        )
+    };
+    let (risk, body) = before(&new);
+    assert!(risk, "{body}");
+    assert_eq!(
+        body,
+        "Moved to src/notes.rs. 1 callers outside this change don't find it there."
+    );
+    // `lost` went away with its file, so only `kept` is left to ask.
+    let (risk, body) = before(&[file(NOTES, &[("save", Fn, "a", 9, &[])]), keeps()]);
+    assert!(!risk, "{body}");
+    assert_eq!(
+        body,
+        "Moved to src/notes.rs. Every caller outside this change finds it there."
+    );
 }
