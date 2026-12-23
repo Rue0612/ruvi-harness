@@ -2,10 +2,11 @@
 //! in the review map, added to the walkthrough with `ui/flow/update`).
 
 use collective::cartography::arch_diff::SymbolKey;
+use collective::cartography::symbol::LineSpan;
 use serde_json::{Value, json};
 
 use super::{Gate, GateResult, Proof, Unprovable};
-use crate::walkthrough::Cohort;
+use crate::walkthrough::{Cohort, symbol_node_id, symbol_title};
 
 /// Filter tag every proof and gate node carries.
 pub const PROOFS_TAG: &str = "proofs";
@@ -53,33 +54,62 @@ const fn wording(proof: Proof) -> (&'static str, &'static str) {
     }
 }
 
-/// The map node of `test`'s proof; `review_file` is true when the test's
-/// file is in the review, so the node can point at it.
+/// The test a proof is about, as its walkthrough node shows it.
+#[derive(Clone, Copy, Debug)]
+pub struct TestNode<'a> {
+    /// The test's symbol.
+    pub key: &'a SymbolKey,
+    /// Its lines in the head, when known.
+    pub lines: Option<LineSpan>,
+    /// Its walkthrough status filter tag (`added`, `changed`), when known.
+    pub status: Option<&'static str>,
+    /// Whether its file is in the review, so the node can point at it.
+    pub in_review: bool,
+}
+
+/// The test's walkthrough node with its proof merged in (Rue, 2026-12-23:
+/// one node per test): same id, so it replaces the code node; the title
+/// carries the badge and the node takes the proof's kind.
 #[must_use]
-pub fn proof_node(test: &SymbolKey, proof: Proof, review_file: bool) -> Value {
+pub fn proof_node(test: &TestNode<'_>, proof: Proof) -> Value {
     let (badge, body) = wording(proof);
     let kind = match proof {
         Proof::RedGreen | Proof::RedGreenCompile => "tip",
         _ if proof.is_risk() => "risk",
         _ => "explain",
     };
-    let mut tags = vec![PROOFS_TAG];
+    let mut tags: Vec<&str> = test.status.into_iter().collect();
+    tags.push(PROOFS_TAG);
     if proof.is_risk() {
         tags.push(RISK_TAG);
     }
-    let target = if review_file {
-        json!({ "kind": "review", "file": test.path })
+    let target = if test.in_review {
+        json!({ "kind": "review", "file": test.key.path })
     } else {
         json!({ "kind": "none" })
     };
     json!({
-        "id": format!("proof:{}:{}", test.path, test.qualname),
-        "title": format!("{} · {badge}", test.qualname),
+        "id": symbol_node_id(test.key),
+        "title": format!("{} · {badge}", symbol_title(&test.key.qualname, test.lines)),
         "body": body,
         "kind": kind,
         "target": target,
         "group": Cohort::TestsDocs.label(),
         "tags": tags,
+    })
+}
+
+/// A proof as structured data (test, lines, result, badge), for anything
+/// that summarizes the review, such as a pull request text.
+#[must_use]
+pub fn proof_record(test: &TestNode<'_>, proof: Proof) -> Value {
+    let (badge, _) = wording(proof);
+    json!({
+        "path": test.key.path,
+        "qualname": test.key.qualname,
+        "lines": test.lines.map(|l| json!({ "start": l.start, "end": l.end })),
+        "result": proof.result_id(),
+        "badge": badge,
     })
 }
 

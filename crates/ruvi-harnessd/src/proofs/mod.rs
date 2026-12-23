@@ -10,7 +10,7 @@ mod flow;
 mod plan;
 pub mod run;
 
-pub use self::flow::{GATES_NODE_ID, PROOFS_TAG, gate_node, proof_node};
+pub use self::flow::{GATES_NODE_ID, PROOFS_TAG, TestNode, gate_node, proof_node, proof_record};
 pub use self::plan::{PlannedTest, ProofPlan, TestTarget, Unprovable, plan_proofs};
 
 /// What one test did in one run of `cargo test`.
@@ -48,6 +48,19 @@ pub enum Proof {
 }
 
 impl Proof {
+    /// A stable id of the result for structured data.
+    #[must_use]
+    pub const fn result_id(self) -> &'static str {
+        match self {
+            Self::RedGreen => "red_green",
+            Self::RedGreenCompile => "red_green_build",
+            Self::NoProof => "no_proof",
+            Self::Failing => "failing",
+            Self::NotProvable(_) => "not_provable",
+            Self::Unfinished => "unfinished",
+        }
+    }
+
     /// Whether the reviewer should look at it first (a `risk` node).
     #[must_use]
     pub const fn is_risk(self) -> bool {

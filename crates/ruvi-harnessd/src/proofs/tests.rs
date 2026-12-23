@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use collective::cartography::arch_diff::{ArchDiff, SymbolKey};
-use collective::cartography::symbol::SymbolKind;
+use collective::cartography::symbol::{LineSpan, SymbolKind};
 use ruvi_harness_sandbox::{CargoShimDecision, classify_cargo};
 
 use super::*;
@@ -198,22 +198,58 @@ fn red_tree_takes_only_test_files() {
     assert_eq!(plan.red_files, set(&["src/store_tests.rs", "tests/api.rs"]));
 }
 
-/// Proof nodes carry the proofs tag, are risks exactly when the proof is a
-/// risk, and point at the test file only when it is in the review.
+/// A proof is merged into its test's own walkthrough node (same id, line
+/// range kept), carries the proofs tag and the test's status, is a risk
+/// exactly when the proof is one, and points at the test file only when it
+/// is in the review; the weaker build badge differs from the full one.
 #[test]
-fn proof_node_shape() {
-    let test = key("src/store_tests.rs", "saves", SymbolKind::Fn);
-    let green = proof_node(&test, Proof::RedGreen, true);
+fn proof_node_replaces_the_test_node() {
+    let key = key("src/store_tests.rs", "saves", SymbolKind::Fn);
+    let lines = Some(LineSpan { start: 3, end: 6 });
+    let test = TestNode {
+        key: &key,
+        lines,
+        status: Some("added"),
+        in_review: true,
+    };
+    let green = proof_node(&test, Proof::RedGreen);
+    assert_eq!(green["id"], crate::walkthrough::symbol_node_id(&key));
+    assert_eq!(green["title"], "saves · L3–6 · Red→Green");
     assert_eq!(green["kind"], "tip");
-    assert_eq!(green["tags"], serde_json::json!([PROOFS_TAG]));
+    assert_eq!(green["tags"], serde_json::json!(["added", PROOFS_TAG]));
     assert_eq!(green["target"]["file"], "src/store_tests.rs");
-    assert!(green["title"].as_str().unwrap().contains("Red→Green"));
-    let weak = proof_node(&test, Proof::RedGreenCompile, true);
+    let weak = proof_node(&test, Proof::RedGreenCompile);
     assert_ne!(weak["title"], green["title"]);
-    let none = proof_node(&test, Proof::NoProof, false);
+    let outside = TestNode {
+        in_review: false,
+        status: None,
+        ..test
+    };
+    let none = proof_node(&outside, Proof::NoProof);
     assert_eq!(none["kind"], "risk");
     assert_eq!(none["tags"], serde_json::json!([PROOFS_TAG, "risk"]));
     assert_eq!(none["target"]["kind"], "none");
+}
+
+/// The structured record keeps what a summary needs: test, lines, a stable
+/// result id and the badge, with the weak badge distinguishable.
+#[test]
+fn proof_record_is_structured() {
+    let key = key("src/store_tests.rs", "saves", SymbolKind::Fn);
+    let test = TestNode {
+        key: &key,
+        lines: Some(LineSpan { start: 3, end: 6 }),
+        status: None,
+        in_review: true,
+    };
+    let record = proof_record(&test, Proof::RedGreenCompile);
+    assert_eq!(record["qualname"], "saves");
+    assert_eq!(record["lines"], serde_json::json!({ "start": 3, "end": 6 }));
+    assert_eq!(record["result"], "red_green_build");
+    assert_ne!(
+        record["result"],
+        proof_record(&test, Proof::RedGreen)["result"]
+    );
 }
 
 /// The gates node lists every gate and turns into a risk when one did not

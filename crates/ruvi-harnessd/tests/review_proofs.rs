@@ -107,15 +107,24 @@ fn proofs_and_gates_of_an_agents_change() {
     let nodes = answer["result"]["nodes"]
         .as_array()
         .unwrap_or_else(|| panic!("{answer}"));
-    let proved = node(nodes, "proof:src/lib_tests.rs:answers");
+    let proved = node(nodes, "sym:src/lib_tests.rs:answers:fn");
     assert!(
         proved["title"].as_str().unwrap().ends_with("Red→Green"),
         "{proved}\nanswer={answer}"
     );
     assert_eq!(proved["kind"], "tip", "{proved}\nanswer={answer}");
-    let unproved = node(nodes, "proof:src/lib_tests.rs:stays_positive");
+    let unproved = node(nodes, "sym:src/lib_tests.rs:stays_positive:fn");
     assert_eq!(unproved["kind"], "risk", "{unproved}\nanswer={answer}");
     let gates = node(nodes, "gates");
     assert_eq!(gates["kind"], "tip", "{gates}\nanswer={answer}");
     assert_eq!(answer["result"]["errors"], json!([]), "{answer}");
+    let summary = &answer["result"]["summary"];
+    assert_eq!(summary["red_green"], 1, "{answer}");
+    assert_eq!(summary["no_proof"], 1, "{answer}");
+    let records = answer["result"]["proofs"].as_array().expect("proofs");
+    assert!(
+        records
+            .iter()
+            .any(|r| r["qualname"] == "answers" && r["result"] == "red_green")
+    );
 }
