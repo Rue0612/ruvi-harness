@@ -103,9 +103,11 @@ impl Supervisor {
         let removed = store
             .remove(&req.id, req.discard)
             .map_err(err_code(WORKTREE_ERROR))?;
+        let proofs_kept = self.sweep_proofs(&store);
         Ok(json!({
             "worktree": removed.worktree,
             "branchKept": removed.branch_kept.map(|e| e.to_string()),
+            "proofsKept": proofs_kept,
         }))
     }
 
@@ -134,6 +136,7 @@ impl Supervisor {
             .into_iter()
             .map(|r| r.worktree.id)
             .collect();
-        Ok(json!({ "removed": removed }))
+        let proofs_kept = self.sweep_proofs(&store);
+        Ok(json!({ "removed": removed, "proofsKept": proofs_kept }))
     }
 }

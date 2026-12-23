@@ -10,7 +10,10 @@ mod flow;
 mod plan;
 pub mod run;
 
-pub use self::flow::{GATES_NODE_ID, PROOFS_TAG, gate_node, proof_node};
+pub use self::flow::{
+    BUILD_ONLY_GROUP, GATES_NODE_ID, PROOFS_TAG, TESTS_GROUP, TestNode, gate_node, group_of,
+    proof_node, proof_record, test_groups,
+};
 pub use self::plan::{PlannedTest, ProofPlan, TestTarget, Unprovable, plan_proofs};
 
 /// What one test did in one run of `cargo test`.
@@ -34,7 +37,7 @@ pub enum Proof {
     /// Fails on the old code, passes on the new code.
     RedGreen,
     /// Does not build against the old code, passes on the new code: proves
-    /// only that the test needs the new code (Rue, 2026-12-21: its own,
+    /// only that the test needs the new code (2026-12-21: its own,
     /// weaker badge).
     RedGreenCompile,
     /// Passes on both: the test does not catch the change.
@@ -48,10 +51,29 @@ pub enum Proof {
 }
 
 impl Proof {
-    /// Whether the reviewer should look at it first (a `risk` node).
+    /// A stable id of the result for structured data.
+    #[must_use]
+    pub const fn result_id(self) -> &'static str {
+        match self {
+            Self::RedGreen => "red_green",
+            Self::RedGreenCompile => "red_green_build",
+            Self::NoProof => "no_proof",
+            Self::Failing => "failing",
+            Self::NotProvable(_) => "not_provable",
+            Self::Unfinished => "unfinished",
+        }
+    }
+
+    /// Whether the test is not proven (a `risk` node). **Safest:** a test
+    /// that could not be proven or did not finish is a risk too, because
+    /// Ruvi counts every node of the tests group that is not a risk as
+    /// proven, and that count must never be higher than the truth.
     #[must_use]
     pub const fn is_risk(self) -> bool {
-        matches!(self, Self::NoProof | Self::Failing)
+        matches!(
+            self,
+            Self::NoProof | Self::Failing | Self::NotProvable(_) | Self::Unfinished
+        )
     }
 }
 
@@ -108,7 +130,7 @@ pub fn parse_test_run(output: &str, test_path: &str, exit_code: Option<i32>) -> 
     }
 }
 
-/// One deterministic check on the head tree (Rue, 2026-12-21: three fixed
+/// One deterministic check on the head tree (2026-12-21: three fixed
 /// gates, never taken from the repository).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gate {

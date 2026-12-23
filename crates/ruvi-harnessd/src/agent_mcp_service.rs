@@ -15,6 +15,8 @@ use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
 use crate::agent_stats::AgentStats;
+use crate::agent_surgical::{self, SurgicalReads, TOOL_READ_SLICE, TOOL_READ_SYMBOL};
+use crate::agent_surgical_edit::{self, SurgicalEdits, TOOL_EDIT_SLICE, TOOL_EDIT_SYMBOL};
 use crate::agent_verify::{self, TOOL_VERIFY, Verifier};
 use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
 
@@ -33,6 +35,10 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_SHELL_GIT,
     TOOL_VERIFY,
     TOOL_LSP_DIAGNOSTICS,
+    TOOL_READ_SLICE,
+    TOOL_READ_SYMBOL,
+    TOOL_EDIT_SLICE,
+    TOOL_EDIT_SYMBOL,
 ];
 /// Line after a compact answer naming where the full output is.
 pub(crate) const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
@@ -78,6 +84,8 @@ pub struct AgentCapsuleTools {
     verify: Option<Arc<Verifier>>,
     stats: Option<Arc<AgentStats>>,
     diagnostics: Option<Arc<EditorDiagnostics>>,
+    reads: Option<Arc<SurgicalReads>>,
+    edits: Option<Arc<SurgicalEdits>>,
 }
 
 impl AgentCapsuleTools {
@@ -93,6 +101,8 @@ impl AgentCapsuleTools {
             verify: None,
             stats: None,
             diagnostics: None,
+            reads: None,
+            edits: None,
         }
     }
 
@@ -129,6 +139,20 @@ impl AgentCapsuleTools {
     #[must_use]
     pub fn with_diagnostics(mut self, store: Arc<EditorDiagnostics>) -> Self {
         self.diagnostics = Some(store);
+        self
+    }
+
+    /// Also serves `read_slice` and `read_symbol` through `reads`.
+    #[must_use]
+    pub fn with_surgical_reads(mut self, reads: Arc<SurgicalReads>) -> Self {
+        self.reads = Some(reads);
+        self
+    }
+
+    /// Also serves `edit_symbol` and `edit_slice` through `edits`.
+    #[must_use]
+    pub fn with_surgical_edits(mut self, edits: Arc<SurgicalEdits>) -> Self {
+        self.edits = Some(edits);
         self
     }
 
@@ -209,6 +233,28 @@ impl AgentCapsuleTools {
                 || tool_error("lsp_diagnostics is not available to this agent"),
                 |store| self.diagnostics_result(store.answer(arguments)),
             )),
+            name @ (TOOL_READ_SLICE | TOOL_READ_SYMBOL) => Some(self.reads.as_ref().map_or_else(
+                || tool_error(&format!("{name} is not available to this agent")),
+                |reads| {
+                    let answer = if name == TOOL_READ_SLICE {
+                        reads.read_slice(arguments)
+                    } else {
+                        reads.read_symbol(arguments)
+                    };
+                    answer.map_or_else(|line| tool_error(&line), |text| tool_text(&text))
+                },
+            )),
+            name @ (TOOL_EDIT_SLICE | TOOL_EDIT_SYMBOL) => Some(self.edits.as_ref().map_or_else(
+                || tool_error(&format!("{name} is not available to this agent")),
+                |edits| {
+                    let answer = if name == TOOL_EDIT_SLICE {
+                        edits.edit_slice(arguments)
+                    } else {
+                        edits.edit_symbol(arguments)
+                    };
+                    answer.map_or_else(|line| tool_error(&line), |text| tool_text(&text))
+                },
+            )),
             _ => None,
         }
     }
@@ -237,6 +283,14 @@ impl AgentToolService for AgentCapsuleTools {
                     }
                     if self.diagnostics.is_some() {
                         tools.push(agent_diagnostics::definition());
+                    }
+                    if self.reads.is_some() {
+                        tools.push(agent_surgical::slice_definition());
+                        tools.push(agent_surgical::symbol_definition());
+                    }
+                    if self.edits.is_some() {
+                        tools.push(agent_surgical_edit::slice_definition());
+                        tools.push(agent_surgical_edit::symbol_definition());
                     }
                 }
                 Some(response)

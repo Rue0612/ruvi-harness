@@ -1,11 +1,12 @@
-//! Proofs and gates as review map nodes (design §6, Rue 2026-12-21: shown
+//! Proofs and gates as review map nodes (design §6, decided 2026-12-21: shown
 //! in the review map, added to the walkthrough with `ui/flow/update`).
 
 use collective::cartography::arch_diff::SymbolKey;
+use collective::cartography::symbol::LineSpan;
 use serde_json::{Value, json};
 
 use super::{Gate, GateResult, Proof, Unprovable};
-use crate::walkthrough::Cohort;
+use crate::walkthrough::{symbol_node_id, symbol_title};
 
 /// Filter tag every proof and gate node carries.
 pub const PROOFS_TAG: &str = "proofs";
@@ -13,6 +14,15 @@ pub const PROOFS_TAG: &str = "proofs";
 pub const GATES_NODE_ID: &str = "gates";
 /// Filter tag of nodes the reviewer should look at first.
 const RISK_TAG: &str = "risk";
+/// Group of the proven tests' nodes: one box in the review map, with a
+/// submap of one node per test (2026-12-23).
+pub const TESTS_GROUP: &str = "Tests";
+/// Group of the tests that only failed before because they did not build:
+/// a weaker proof, counted on its own so it never passes for a full one
+/// (2026-12-23).
+pub const BUILD_ONLY_GROUP: &str = "Tests (build only)";
+/// What Ruvi counts in each tests group: its nodes that are not a risk.
+pub const TESTS_COUNT_LABEL: &str = "Red→Green";
 /// Title of the gates node.
 const GATES_TITLE: &str = "Checks";
 
@@ -53,33 +63,83 @@ const fn wording(proof: Proof) -> (&'static str, &'static str) {
     }
 }
 
-/// The map node of `test`'s proof; `review_file` is true when the test's
-/// file is in the review, so the node can point at it.
+/// The test a proof is about, as its walkthrough node shows it.
+#[derive(Clone, Copy, Debug)]
+pub struct TestNode<'a> {
+    /// The test's symbol.
+    pub key: &'a SymbolKey,
+    /// Its lines in the head, when known.
+    pub lines: Option<LineSpan>,
+    /// Its walkthrough status filter tag (`added`, `changed`), when known.
+    pub status: Option<&'static str>,
+    /// Whether its file is in the review, so the node can point at it.
+    pub in_review: bool,
+}
+
+/// The test's walkthrough node with its proof merged in (2026-12-23:
+/// one node per test): same id, so it replaces the code node; the title
+/// carries the badge and the node takes the proof's kind.
 #[must_use]
-pub fn proof_node(test: &SymbolKey, proof: Proof, review_file: bool) -> Value {
+pub fn proof_node(test: &TestNode<'_>, proof: Proof) -> Value {
     let (badge, body) = wording(proof);
     let kind = match proof {
         Proof::RedGreen | Proof::RedGreenCompile => "tip",
         _ if proof.is_risk() => "risk",
         _ => "explain",
     };
-    let mut tags = vec![PROOFS_TAG];
+    let mut tags: Vec<&str> = test.status.into_iter().collect();
+    tags.push(PROOFS_TAG);
     if proof.is_risk() {
         tags.push(RISK_TAG);
     }
-    let target = if review_file {
-        json!({ "kind": "review", "file": test.path })
+    let target = if test.in_review {
+        json!({ "kind": "review", "file": test.key.path })
     } else {
         json!({ "kind": "none" })
     };
     json!({
-        "id": format!("proof:{}:{}", test.path, test.qualname),
-        "title": format!("{} · {badge}", test.qualname),
+        "id": symbol_node_id(test.key),
+        "title": format!("{} · {badge}", symbol_title(&test.key.qualname, test.lines)),
         "body": body,
         "kind": kind,
         "target": target,
-        "group": Cohort::TestsDocs.label(),
+        "group": group_of(proof),
         "tags": tags,
+    })
+}
+
+/// The map group a test's node goes in.
+#[must_use]
+pub const fn group_of(proof: Proof) -> &'static str {
+    match proof {
+        Proof::RedGreenCompile => BUILD_ONLY_GROUP,
+        _ => TESTS_GROUP,
+    }
+}
+
+/// The `ui/flow` `groups` entries that have Ruvi count each tests group
+/// that holds a node, in a fixed order.
+#[must_use]
+pub fn test_groups(proofs: impl IntoIterator<Item = Proof>) -> Vec<Value> {
+    let used: Vec<&str> = proofs.into_iter().map(group_of).collect();
+    [TESTS_GROUP, BUILD_ONLY_GROUP]
+        .into_iter()
+        .filter(|group| used.contains(group))
+        .map(|group| json!({ "label": group, "countLabel": TESTS_COUNT_LABEL }))
+        .collect()
+}
+
+/// A proof as structured data (test, lines, result, badge), for anything
+/// that summarizes the review, such as a pull request text.
+#[must_use]
+pub fn proof_record(test: &TestNode<'_>, proof: Proof) -> Value {
+    let (badge, _) = wording(proof);
+    json!({
+        "path": test.key.path,
+        "qualname": test.key.qualname,
+        "lines": test.lines.map(|l| json!({ "start": l.start, "end": l.end })),
+        "result": proof.result_id(),
+        "badge": badge,
     })
 }
 

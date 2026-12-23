@@ -161,8 +161,18 @@ pub(crate) fn read_capped_and_drain<R: Read>(mut pipe: R, cap: usize) -> Vec<u8>
 pub(crate) fn wait_with_timeout(
     mut command: std::process::Command,
     timeout: Duration,
+    input: Option<Vec<u8>>,
 ) -> io::Result<RunOutcome> {
+    use std::io::Write as _;
     let mut child = command.spawn()?;
+    // Fed from its own thread, so a child that stops reading cannot block
+    // the timeout; closing the pipe after it is the child's end of input.
+    let writer = input.and_then(|bytes| {
+        let mut stdin = child.stdin.take()?;
+        Some(std::thread::spawn(move || {
+            let _ = stdin.write_all(&bytes);
+        }))
+    });
     let stdout_pipe = child
         .stdout
         .take()
@@ -188,6 +198,9 @@ pub(crate) fn wait_with_timeout(
 
     let deadline = Instant::now() + timeout;
     let (status, timed_out) = wait_child_until(&mut child, &done, deadline)?;
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
     let stdout = out_reader.join().unwrap_or_default();
     let stderr = err_reader.join().unwrap_or_default();
     Ok(RunOutcome {

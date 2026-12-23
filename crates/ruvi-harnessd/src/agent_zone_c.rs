@@ -40,6 +40,19 @@ pub struct ConsoleRun {
     pub timed_out: bool,
 }
 
+/// A run's exit and its standard output's exact bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawRun {
+    /// Exit code, or `None` when killed by a signal or the timeout.
+    pub exit_code: Option<i32>,
+    /// Standard output, as written.
+    pub stdout: Vec<u8>,
+    /// Standard error, as written.
+    pub stderr: Vec<u8>,
+    /// The run hit its wall-clock timeout.
+    pub timed_out: bool,
+}
+
 /// Runs one program with exactly the given arguments in the agent's Zone C.
 pub trait CommandConsole: Send + Sync + Debug {
     /// Runs the program with `args` at the worktree root; `Err` is a line for
@@ -149,6 +162,35 @@ impl ZoneCCommand {
     /// # Errors
     /// A line for the agent when the run could not start.
     pub fn run(&self, setup: &CommandSetup<'_>, args: &[String]) -> Result<ConsoleRun, String> {
+        let outcome = self.run_bytes(setup, args)?;
+        Ok(ConsoleRun {
+            exit_code: outcome.exit_code,
+            stdout: String::from_utf8_lossy(&outcome.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&outcome.stderr).into_owned(),
+            timed_out: outcome.timed_out,
+        })
+    }
+
+    /// Like [`Self::run`], with the output's exact bytes, for a reader that
+    /// must tell text from bytes that are not UTF-8.
+    ///
+    /// # Errors
+    /// A line for the agent when the run could not start.
+    pub fn run_bytes(&self, setup: &CommandSetup<'_>, args: &[String]) -> Result<RawRun, String> {
+        self.run_with_input(setup, args, None)
+    }
+
+    /// Like [`Self::run_bytes`], with `input` as the program's standard
+    /// input when given.
+    ///
+    /// # Errors
+    /// A line for the agent when the run could not start.
+    pub fn run_with_input(
+        &self,
+        setup: &CommandSetup<'_>,
+        args: &[String],
+        input: Option<&[u8]>,
+    ) -> Result<RawRun, String> {
         let program = setup.program;
         let lease_id = self
             .leases
@@ -181,15 +223,21 @@ impl ZoneCCommand {
             extra_env: setup.env,
         };
         let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let outcome = self
-            .launcher
-            .run_zone_c(&spec, OsStr::new(program), &os_args);
+        let outcome = match input {
+            Some(input) => {
+                self.launcher
+                    .run_zone_c_with_input(&spec, OsStr::new(program), &os_args, input)
+            }
+            None => self
+                .launcher
+                .run_zone_c(&spec, OsStr::new(program), &os_args),
+        };
         let _ = fs::remove_dir_all(&tmp_dir);
         let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
-        Ok(ConsoleRun {
+        Ok(RawRun {
             exit_code: outcome.exit_code,
-            stdout: String::from_utf8_lossy(&outcome.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&outcome.stderr).into_owned(),
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
             timed_out: outcome.timed_out,
         })
     }

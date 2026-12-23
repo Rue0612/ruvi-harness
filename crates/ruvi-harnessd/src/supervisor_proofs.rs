@@ -13,6 +13,8 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use collective::cartography::arch_diff::ArchDiff;
+use collective::cartography::graph::SymbolGraph;
 use ruvi_harness_sandbox::ZoneLauncher;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,20 +23,22 @@ use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun, ZoneCCommand};
 use crate::agents::AGENTS_DIR;
 use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeListing};
-use crate::proofs::run::{CrateInfo, ProofConsole, Side, package_name, run_proofs};
-use crate::proofs::{gate_node, plan_proofs, proof_node};
+use crate::proofs::run::{CrateInfo, ProofConsole, ProofReport, Side, package_name, run_proofs};
+use crate::proofs::{TestNode, gate_node, plan_proofs, proof_node, proof_record, test_groups};
 use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
 };
+use crate::supervisor_proofs_cleanup::remove_proofs;
+use crate::walkthrough::Status;
 use crate::worktrees::scratch::Overlay;
 use crate::worktrees::{WorktreeStore, project_key};
 
 /// Directory under an agent's data directory that holds its proof runs.
-const PROOFS_DIR: &str = "proofs";
+pub(crate) const PROOFS_DIR: &str = "proofs";
 /// Scratch worktree names and their target directories.
-const RED_DIR: &str = "red";
-const HEAD_DIR: &str = "head";
+pub(crate) const RED_DIR: &str = "red";
+pub(crate) const HEAD_DIR: &str = "head";
 const RED_TARGET_DIR: &str = "target-red";
 const HEAD_TARGET_DIR: &str = "target-head";
 /// Parent of the per-command temporary directories of proof runs.
@@ -57,10 +61,10 @@ const HOME_ENV: &str = "HOME";
 static RUNNING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Takes an agent's place in [`RUNNING`] and gives it back on drop.
-struct RunSlot(String);
+pub(crate) struct RunSlot(String);
 
 impl RunSlot {
-    fn take(id: &str) -> Option<Self> {
+    pub(crate) fn take(id: &str) -> Option<Self> {
         let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
         running.insert(id.to_owned()).then(|| Self(id.to_owned()))
     }
@@ -133,24 +137,15 @@ impl Supervisor {
             .map_err(err_code(REVIEW_ERROR))?;
         let crates = crate_infos(&mut reader, &listing);
         let changed: BTreeSet<String> = diff.changes.iter().map(|c| c.path.clone()).collect();
-        let plan = plan_proofs(
-            &base_graph.arch_diff(&head_graph),
-            &crates.keys().cloned().collect(),
-            &changed,
-        );
+        let arch = base_graph.arch_diff(&head_graph);
+        let plan = plan_proofs(&arch, &crates.keys().cloned().collect(), &changed);
         let in_head: BTreeSet<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
         let (take, remove): (Vec<String>, Vec<String>) = plan
             .red_files
             .iter()
             .cloned()
             .partition(|p| in_head.contains(p.as_str()));
-        let dir = self
-            .collective
-            .data_dir()
-            .join(AGENTS_DIR)
-            .join(project_key(store.repo_root()))
-            .join(&agent.id)
-            .join(PROOFS_DIR);
+        let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
         let overlay = Overlay {
             from: head.as_str(),
             take: &take,
@@ -163,15 +158,21 @@ impl Supervisor {
         let console = self.scratch_console(&agent.id, &dir, store.common_dir())?;
         let gates = crates.contains_key("");
         let report = run_proofs(&plan, &crates, &console, gates);
-        let mut nodes: Vec<Value> = report
-            .proofs
-            .iter()
-            .map(|p| proof_node(&p.key, p.proof, changed.contains(&p.key.path)))
-            .collect();
-        if !report.gates.is_empty() {
-            nodes.push(gate_node(&report.gates));
+        if store.get(&agent.id).is_err() {
+            // The worktree was removed while the proofs ran, and its sweep
+            // left these copies to this run: remove them now.
+            let _ = remove_proofs(&store, &dir);
         }
-        Ok(json!({ "nodes": nodes, "errors": report.errors }))
+        Ok(answer(&report, &arch, &head_graph, &changed))
+    }
+
+    /// `<data>/agents/<project key>`: the agent directories of `store`'s
+    /// project.
+    pub(crate) fn agents_dir(&self, store: &WorktreeStore) -> PathBuf {
+        self.collective
+            .data_dir()
+            .join(AGENTS_DIR)
+            .join(project_key(store.repo_root()))
     }
 
     /// Zone C consoles of the red and head scratch worktrees under `dir`.
@@ -208,6 +209,53 @@ impl Supervisor {
             head: side(HEAD_DIR, HEAD_TARGET_DIR),
         })
     }
+}
+
+/// `{ nodes, proofs, summary, errors }`: each test's walkthrough node with
+/// its proof merged in, the gates node, each proof as structured data, and
+/// the count of each result.
+fn answer(
+    report: &ProofReport,
+    arch: &ArchDiff,
+    head: &SymbolGraph,
+    changed: &BTreeSet<String>,
+) -> Value {
+    let mut nodes = Vec::new();
+    let mut records = Vec::new();
+    let mut summary: BTreeMap<&str, usize> = BTreeMap::new();
+    for p in &report.proofs {
+        let status = if arch.added_symbols.contains(&p.key) {
+            Some(Status::Added.tag())
+        } else if arch.changed_symbols.contains(&p.key) {
+            Some(Status::Changed.tag())
+        } else {
+            None
+        };
+        let lines = head
+            .find(&p.key.path, &p.key.qualname)
+            .into_iter()
+            .find_map(|n| head.symbol(n).filter(|(_, s)| s.kind == p.key.kind))
+            .map(|(_, s)| s.lines);
+        let test = TestNode {
+            key: &p.key,
+            lines,
+            status,
+            in_review: changed.contains(&p.key.path),
+        };
+        nodes.push(proof_node(&test, p.proof));
+        records.push(proof_record(&test, p.proof));
+        *summary.entry(p.proof.result_id()).or_default() += 1;
+    }
+    if !report.gates.is_empty() {
+        nodes.push(gate_node(&report.gates));
+    }
+    json!({
+        "nodes": nodes,
+        "groups": test_groups(report.proofs.iter().map(|p| p.proof)),
+        "proofs": records,
+        "summary": summary,
+        "errors": report.errors,
+    })
 }
 
 /// Every crate directory of the head tree (`""` for the root) and what its
