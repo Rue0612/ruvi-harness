@@ -7,27 +7,37 @@
 //! domain/port allowlist, verified to resolve solely to public routable IPs,
 //! and enriched with API keys only on the Zone B proxy side.
 
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(unix)]
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use crate::canary::ScanVerdict;
 #[cfg(unix)]
 pub use crate::egress_bridge::LoopbackNetBridge;
+pub use crate::egress_policy::EgressPolicy;
 pub use crate::egress_proxy_parse::{
     DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, MAX_PROXY_HEADER_BYTES, ProxyParseError,
     is_public_routable_ip,
 };
+#[cfg(unix)]
 use crate::zones::EgressHost;
 
 /// Default filename for a Zone A agent's egress proxy socket.
 pub const DEFAULT_PROXY_SOCKET_NAME: &str = "proxy.sock";
+/// Maximum concurrent client connections accepted by [`EgressProxyServer`].
+pub const MAX_PROXY_CONNECTIONS: usize = 32;
+/// Maximum response bytes relayed from an upstream HTTP/TLS forward response
+/// (64 MiB), bounding memory/bandwidth abuse while permitting large streams.
+pub const MAX_UPSTREAM_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
 #[cfg(unix)]
 const PROXY_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 #[cfg(unix)]
 const KILLED_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
 #[cfg(unix)]
 const KILLED_DRAIN_BUF_BYTES: usize = 4096;
+/// Maximum buffered client bytes drained before writing an early error reply.
+#[cfg(unix)]
+const MAX_ERROR_DRAIN_BYTES: usize = 64 * 1024;
 #[cfg(unix)]
 const SOCKET_DIR_MODE: u32 = 0o700;
 #[cfg(unix)]
@@ -36,79 +46,36 @@ const SOCKET_FILE_MODE: u32 = 0o600;
 /// Callback invoked synchronously when the egress scanner triggers on a leak.
 pub type KillSwitchCallback = Arc<dyn Fn(&ScanVerdict) + Send + Sync>;
 
-/// Allowlist policy enforced by [`EgressProxyServer`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EgressPolicy {
-    /// Strict ASCII domains permitted for outbound connections.
-    pub allowed_hosts: BTreeSet<EgressHost>,
-    /// Permitted destination TCP ports (defaults to `[443]`).
-    pub allowed_ports: BTreeSet<u16>,
-    /// Proxy-side headers (such as API keys) per credential host. Agents send
-    /// plain `http://` requests to these hosts and the proxy re-originates them
-    /// over TLS with these headers, so agents never hold raw credentials.
-    pub injected_headers: BTreeMap<EgressHost, Vec<(String, String)>>,
-    #[cfg(test)]
-    pub(crate) test_upstream_override: Option<SocketAddr>,
-    #[cfg(test)]
-    pub(crate) test_tls_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
-}
+/// RAII guard tracking an active proxy worker thread.
+#[cfg(unix)]
+struct ActiveConnGuard(Arc<std::sync::atomic::AtomicUsize>);
 
-impl EgressPolicy {
-    /// Creates an allowlist permitting `hosts` on port `443` only.
-    #[must_use]
-    pub fn new(hosts: impl IntoIterator<Item = EgressHost>) -> Self {
-        let mut allowed_ports = BTreeSet::new();
-        allowed_ports.insert(DEFAULT_HTTPS_PORT);
-        Self {
-            allowed_hosts: hosts.into_iter().collect(),
-            allowed_ports,
-            injected_headers: BTreeMap::new(),
-            #[cfg(test)]
-            test_upstream_override: None,
-            #[cfg(test)]
-            test_tls_roots: Vec::new(),
+#[cfg(unix)]
+impl ActiveConnGuard {
+    fn try_acquire(counter: &Arc<std::sync::atomic::AtomicUsize>) -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        let mut current = counter.load(Ordering::Acquire);
+        loop {
+            if current >= MAX_PROXY_CONNECTIONS {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self(Arc::clone(counter))),
+                Err(observed) => current = observed,
+            }
         }
     }
+}
 
-    /// Replaces the allowed destination port set.
-    #[must_use]
-    pub fn with_ports(mut self, ports: impl IntoIterator<Item = u16>) -> Self {
-        self.allowed_ports = ports.into_iter().collect();
-        self
-    }
-
-    /// Registers a header injected by the proxy when forwarding to `host`,
-    /// which makes `host` a credential host (harness ADR 0002): forward requests
-    /// to it are re-originated over TLS on port `443`, and the injected header
-    /// replaces any agent header of the same name.
-    pub fn inject_header(
-        &mut self,
-        host: EgressHost,
-        name: impl Into<String>,
-        value: impl Into<String>,
-    ) {
-        self.injected_headers
-            .entry(host)
-            .or_default()
-            .push((name.into(), value.into()));
-    }
-
-    /// Returns `true` when the proxy injects headers for `host`.
-    #[must_use]
-    pub fn is_credential_host(&self, host: &EgressHost) -> bool {
-        self.injected_headers.contains_key(host)
-    }
-
-    /// Returns `true` iff both `host` and `port` are explicitly allowlisted.
-    #[must_use]
-    pub fn is_allowed(&self, host: &EgressHost, port: u16) -> bool {
-        self.allowed_hosts.contains(host) && self.allowed_ports.contains(&port)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_test_upstream(mut self, addr: SocketAddr) -> Self {
-        self.test_upstream_override = Some(addr);
-        self
+#[cfg(unix)]
+impl Drop for ActiveConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -155,6 +122,7 @@ impl EgressProxyServer {
 
         let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let killed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let active_conns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let tls = crate::egress_tls::TlsOriginator::for_policy(&policy)?;
         let ctx = Arc::new(ServerContext {
             tls,
@@ -165,22 +133,7 @@ impl EgressProxyServer {
         });
         let thread_shutdown = Arc::clone(&shutdown);
         let accept_thread = std::thread::spawn(move || {
-            for incoming in listener.incoming() {
-                if thread_shutdown.load(std::sync::atomic::Ordering::Acquire) {
-                    break;
-                }
-                let Ok(stream) = incoming else {
-                    if thread_shutdown.load(std::sync::atomic::Ordering::Acquire) {
-                        break;
-                    }
-                    continue;
-                };
-                if thread_shutdown.load(std::sync::atomic::Ordering::Acquire) {
-                    break;
-                }
-                let worker_ctx = Arc::clone(&ctx);
-                std::thread::spawn(move || handle_client(stream, &worker_ctx));
-            }
+            accept_loop(&listener, &thread_shutdown, &active_conns, &ctx);
         });
         Ok(Self {
             socket_path,
@@ -196,7 +149,8 @@ impl EgressProxyServer {
         &self.socket_path
     }
 
-    /// `true` once a canary token tripped the permanent proxy kill-switch.
+    /// `true` once a canary token or registered secret tripped the permanent
+    /// proxy kill-switch.
     #[must_use]
     pub fn is_killed(&self) -> bool {
         self.killed.load(std::sync::atomic::Ordering::Acquire)
@@ -212,6 +166,58 @@ impl EgressProxyServer {
         }
         let _ = std::fs::remove_file(&self.socket_path);
     }
+}
+
+#[cfg(unix)]
+fn accept_loop(
+    listener: &std::os::unix::net::UnixListener,
+    shutdown: &std::sync::atomic::AtomicBool,
+    active_conns: &Arc<std::sync::atomic::AtomicUsize>,
+    ctx: &Arc<ServerContext>,
+) {
+    use std::sync::atomic::Ordering;
+
+    for incoming in listener.incoming() {
+        if shutdown.load(Ordering::Acquire) {
+            break;
+        }
+        let Ok(stream) = incoming else {
+            if shutdown.load(Ordering::Acquire) {
+                break;
+            }
+            continue;
+        };
+        if shutdown.load(Ordering::Acquire) {
+            break;
+        }
+        if !verify_proxy_peer(&stream) {
+            continue;
+        }
+        let Some(conn_guard) = ActiveConnGuard::try_acquire(active_conns) else {
+            continue;
+        };
+        let worker_ctx = Arc::clone(ctx);
+        std::thread::spawn(move || {
+            let _guard = conn_guard;
+            handle_client(stream, &worker_ctx);
+        });
+    }
+}
+
+/// Verifies same-UID peer credentials on Linux via `SO_PEERCRED`.
+#[cfg(target_os = "linux")]
+fn verify_proxy_peer(stream: &std::os::unix::net::UnixStream) -> bool {
+    let Ok(ucred) = rustix::net::sockopt::socket_peercred(stream) else {
+        return false;
+    };
+    ucred.uid == rustix::process::geteuid()
+}
+
+/// On non-Linux Unix systems (macOS), `0700` dir + `0600` socket permissions
+/// enforce same-user access.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn verify_proxy_peer(_stream: &std::os::unix::net::UnixStream) -> bool {
+    true
 }
 
 #[cfg(unix)]
@@ -310,19 +316,21 @@ fn check_and_trip_kill_switch(
 
     let scanner = SecretScanner::new(&ctx.registry);
     let head_verdict = scanner.scan_bytes(&request.raw_head);
-    let body_verdict = match &request.kind {
-        ProxyRequestKind::Forward { body, .. } => scanner.scan_bytes(body),
-        ProxyRequestKind::Connect { initial_bytes, .. } => scanner.scan_bytes(initial_bytes),
-    };
     let verdict = if head_verdict == ScanVerdict::Clean {
-        body_verdict
+        match &request.kind {
+            ProxyRequestKind::Forward { body, .. } => scanner.scan_bytes(body),
+            ProxyRequestKind::Connect { initial_bytes, .. } => scanner.scan_bytes(initial_bytes),
+        }
     } else {
         head_verdict
     };
     if verdict == ScanVerdict::Clean {
         return false;
     }
-    if matches!(verdict, ScanVerdict::CanaryTriggered { .. }) {
+    if matches!(
+        verdict,
+        ScanVerdict::CanaryTriggered { .. } | ScanVerdict::RegisteredSecret
+    ) {
         ctx.killed.store(true, Ordering::Release);
     }
     if let Some(cb) = &ctx.on_kill_switch {
@@ -337,7 +345,7 @@ fn dispatch_to_upstream(
     mut upstream: std::net::TcpStream,
     kind: crate::egress_proxy_parse::ProxyRequestKind,
 ) {
-    use std::io::Write;
+    use std::io::{Read, Write};
 
     use crate::egress_proxy_parse::ProxyRequestKind;
 
@@ -360,7 +368,7 @@ fn dispatch_to_upstream(
                 reply_error_and_close(&mut client, 502, "Bad Gateway", "upstream write failed");
                 return;
             }
-            let _ = std::io::copy(&mut upstream, &mut client);
+            let _ = std::io::copy(&mut upstream.take(MAX_UPSTREAM_RESPONSE_BYTES), &mut client);
         }
     }
 }
@@ -390,11 +398,18 @@ pub(crate) fn reply_error_and_close(
 ) {
     use std::io::{Read, Write};
 
-    // Drain any already-buffered client request bytes before closing so Linux
-    // AF_UNIX sends clean EOF instead of ECONNRESET when rejecting early.
+    // Drain a bounded slice of already-buffered client bytes before closing so
+    // Linux AF_UNIX sends clean EOF instead of ECONNRESET on early rejection
+    // without allowing a hostile client to spin the worker thread forever.
     if stream.set_nonblocking(true).is_ok() {
         let mut discard = [0u8; KILLED_DRAIN_BUF_BYTES];
-        while matches!(stream.read(&mut discard), Ok(n) if n > 0) {}
+        let mut drained = 0usize;
+        while drained < MAX_ERROR_DRAIN_BYTES {
+            match stream.read(&mut discard) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => drained = drained.saturating_add(n),
+            }
+        }
         let _ = stream.set_nonblocking(false);
     }
     let response = format!(
@@ -409,9 +424,30 @@ pub(crate) fn reply_error_and_close(
 #[cfg(unix)]
 fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true).mode(SOCKET_DIR_MODE);
-    builder.create(dir)?;
+
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory for proxy socket dir",
+                ));
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true).mode(SOCKET_DIR_MODE);
+            builder.create(dir)?;
+            let meta = std::fs::symlink_metadata(dir)?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory for proxy socket dir",
+                ));
+            }
+        }
+        Err(err) => return Err(err),
+    }
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(SOCKET_DIR_MODE))
 }
 

@@ -8,7 +8,6 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -110,7 +109,7 @@ impl AcpBackend {
     fn ensure_transport(&mut self) -> Result<&mut StdioJsonRpc, BackendError> {
         if self.transport.is_none() {
             let stderr = match &self.stderr_log {
-                Some(path) => Stdio::from(OpenOptions::new().create(true).append(true).open(path)?),
+                Some(path) => Stdio::from(super::open_private_log(path)?),
                 None => Stdio::null(),
             };
             self.transport = Some(StdioJsonRpc::spawn_with_stderr(

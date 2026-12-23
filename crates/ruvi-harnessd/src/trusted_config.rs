@@ -94,35 +94,52 @@ struct RuviConfigRoot {
 
 /// Resolves the default trusted Ruvi configuration file path:
 /// `$XDG_CONFIG_HOME/ruvi/config.toml` or `$HOME/.config/ruvi/config.toml`.
+///
+/// Relative `XDG_CONFIG_HOME` / `HOME` values are ignored per the XDG Base
+/// Directory Specification, and when neither is an absolute path this returns
+/// an empty path so [`load_trusted_config`] never reads an untrusted CWD
+/// `./config.toml`.
 #[must_use]
 pub fn default_ruvi_config_path() -> PathBuf {
-    if let Some(xdg) = non_empty_env(XDG_CONFIG_HOME_ENV) {
-        return PathBuf::from(xdg)
-            .join(RUVI_DIR_NAME)
-            .join(RUVI_CONFIG_FILE);
+    resolve_ruvi_config_path(
+        std::env::var_os(XDG_CONFIG_HOME_ENV).as_deref(),
+        std::env::var_os(HOME_ENV).as_deref(),
+    )
+}
+
+pub(crate) fn resolve_ruvi_config_path(xdg: Option<&OsStr>, home: Option<&OsStr>) -> PathBuf {
+    if let Some(xdg) = absolute_env_path(xdg) {
+        return xdg.join(RUVI_DIR_NAME).join(RUVI_CONFIG_FILE);
     }
-    if let Some(home) = non_empty_env(HOME_ENV) {
-        return PathBuf::from(home)
+    if let Some(home) = absolute_env_path(home) {
+        return home
             .join(".config")
             .join(RUVI_DIR_NAME)
             .join(RUVI_CONFIG_FILE);
     }
-    PathBuf::from(RUVI_CONFIG_FILE)
+    PathBuf::new()
 }
 
 /// Ruvi's data home: `$XDG_DATA_HOME/ruvi` or `$HOME/.local/share/ruvi`.
+///
+/// Ignores relative `XDG_DATA_HOME` / `HOME` values and returns an empty path
+/// when neither is an absolute path.
 #[must_use]
 pub fn default_ruvi_data_dir() -> PathBuf {
-    if let Some(xdg) = non_empty_env(XDG_DATA_HOME_ENV) {
-        return PathBuf::from(xdg).join(RUVI_DIR_NAME);
+    resolve_ruvi_data_dir(
+        std::env::var_os(XDG_DATA_HOME_ENV).as_deref(),
+        std::env::var_os(HOME_ENV).as_deref(),
+    )
+}
+
+pub(crate) fn resolve_ruvi_data_dir(xdg: Option<&OsStr>, home: Option<&OsStr>) -> PathBuf {
+    if let Some(xdg) = absolute_env_path(xdg) {
+        return xdg.join(RUVI_DIR_NAME);
     }
-    if let Some(home) = non_empty_env(HOME_ENV) {
-        return PathBuf::from(home)
-            .join(".local")
-            .join("share")
-            .join(RUVI_DIR_NAME);
+    if let Some(home) = absolute_env_path(home) {
+        return home.join(".local").join("share").join(RUVI_DIR_NAME);
     }
-    PathBuf::from(RUVI_DIR_NAME)
+    PathBuf::new()
 }
 
 /// Resolves the default `ruvi-harnessd` data directory, aligned with Ruvi's
@@ -132,28 +149,45 @@ pub fn default_ruvi_data_dir() -> PathBuf {
 /// `$HOME/.local/share/ruvi/plugin-data/ruvi-harness`.
 #[must_use]
 pub fn default_harness_data_dir() -> PathBuf {
-    if let Some(override_dir) = non_empty_env(DATA_DIR_ENV) {
-        return PathBuf::from(override_dir);
+    resolve_harness_data_dir(
+        std::env::var_os(DATA_DIR_ENV).as_deref(),
+        std::env::var_os(XDG_DATA_HOME_ENV).as_deref(),
+        std::env::var_os(HOME_ENV).as_deref(),
+    )
+}
+
+pub(crate) fn resolve_harness_data_dir(
+    override_dir: Option<&OsStr>,
+    xdg: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> PathBuf {
+    if let Some(override_dir) = absolute_env_path(override_dir) {
+        return override_dir;
     }
-    if let Some(xdg) = non_empty_env(XDG_DATA_HOME_ENV) {
-        return PathBuf::from(xdg)
+    if let Some(xdg) = absolute_env_path(xdg) {
+        return xdg
             .join(RUVI_DIR_NAME)
             .join(PLUGIN_DATA_DIR)
             .join(HARNESS_PLUGIN_NAME);
     }
-    if let Some(home) = non_empty_env(HOME_ENV) {
-        return PathBuf::from(home)
+    if let Some(home) = absolute_env_path(home) {
+        return home
             .join(".local")
             .join("share")
             .join(RUVI_DIR_NAME)
             .join(PLUGIN_DATA_DIR)
             .join(HARNESS_PLUGIN_NAME);
     }
-    PathBuf::from(HARNESS_PLUGIN_NAME)
+    PathBuf::new()
 }
 
-fn non_empty_env(name: &str) -> Option<std::ffi::OsString> {
-    std::env::var_os(name).filter(|v| OsStr::new(v) != OsStr::new(""))
+fn absolute_env_path(raw: Option<&OsStr>) -> Option<PathBuf> {
+    let val = raw?;
+    if val.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(val);
+    path.is_absolute().then_some(path)
 }
 
 /// Parses Ruvi's `config.toml` text and extracts the options of the
@@ -235,8 +269,11 @@ fn config_from(
 }
 
 /// Loads `~/.config/ruvi/config.toml` (or an explicit override path). A missing
-/// file yields [`HarnessConfig::default`].
+/// or empty path yields [`HarnessConfig::default`].
 pub fn load_trusted_config(path: &Path) -> Result<HarnessConfig, TrustedConfigError> {
+    if path.as_os_str().is_empty() {
+        return Ok(HarnessConfig::default());
+    }
     match std::fs::read_to_string(path) {
         Ok(text) => parse_trusted_config(&text),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(HarnessConfig::default()),

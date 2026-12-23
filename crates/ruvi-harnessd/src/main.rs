@@ -140,7 +140,7 @@ fn serve(
     socket_override: Option<PathBuf>,
     config_path: &std::path::Path,
 ) -> ExitCode {
-    use ruvi_harnessd::connection::serve_connection;
+    use ruvi_harnessd::connection::{ConnectionLimiter, MAX_DAEMON_CONNECTIONS, serve_connection};
     use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
     use ruvi_harnessd::supervisor::Supervisor;
     use ruvi_harnessd::trusted_config::load_trusted_config;
@@ -164,6 +164,7 @@ fn serve(
         }
     };
     let supervisor = Supervisor::with_config(data_dir, trusted_config);
+    let limiter = ConnectionLimiter::new(MAX_DAEMON_CONNECTIONS);
     eprintln!("ruvi-harnessd: listening on {}", listener.path().display());
     loop {
         let (stream, _creds) = match listener.accept_verified() {
@@ -173,8 +174,17 @@ fn serve(
                 continue;
             }
         };
+        let Some(conn_guard) = limiter.try_acquire() else {
+            eprintln!(
+                "ruvi-harnessd: connection rejected: reached {MAX_DAEMON_CONNECTIONS} active connections"
+            );
+            continue;
+        };
         let client_sup = supervisor.clone();
-        std::thread::spawn(move || serve_connection(&client_sup, stream));
+        std::thread::spawn(move || {
+            let _guard = conn_guard;
+            serve_connection(&client_sup, stream);
+        });
     }
 }
 

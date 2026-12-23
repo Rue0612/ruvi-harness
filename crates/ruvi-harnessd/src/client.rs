@@ -1,11 +1,13 @@
 //! Thin Unix-socket JSON-RPC client for connecting to `ruvi-harnessd`
 //! (`daemon.sock`).
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+
+use crate::connection::{BoundedLine, MAX_DAEMON_LINE_BYTES, read_bounded_line};
 
 /// JSON-RPC version string sent to `ruvi-harnessd`.
 const JSONRPC_VERSION: &str = "2.0";
@@ -115,10 +117,12 @@ impl DaemonClient {
         let mut writer = stream.try_clone()?;
         let mut reader = BufReader::new(stream);
         loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line)? == 0 {
-                return Err(ClientError::MalformedResponse);
-            }
+            let line = match read_bounded_line(&mut reader, MAX_DAEMON_LINE_BYTES)? {
+                BoundedLine::Line(line) => line,
+                BoundedLine::Eof | BoundedLine::TooLong => {
+                    return Err(ClientError::MalformedResponse);
+                }
+            };
             let msg: Value = serde_json::from_str(line.trim())?;
             match msg.get("method").and_then(Value::as_str) {
                 Some(note) if msg.get("id").is_none() => {

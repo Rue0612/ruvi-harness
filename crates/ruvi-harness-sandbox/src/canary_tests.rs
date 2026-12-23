@@ -95,3 +95,23 @@ fn canary_env_replaces_sensitive_keys_and_preserves_non_sensitive_ones() {
         ScanVerdict::CanaryTriggered { .. }
     ));
 }
+
+/// An address, a name or a number under a sensitive key is hidden from the
+/// agent, but seeing it in a request does not mean a secret leaked.
+#[test]
+fn everyday_values_are_masked_without_counting_as_secrets() {
+    let mut reg = CanaryRegistry::new();
+    let rewritten = build_canary_env(
+        "API_URL=http://localhost:3000\nAUTHOR_NAME=\"Ada Lovelace\"\nTOKEN_TTL=86400\nDB_PASSWORD=hunter22-9f3a\n",
+        &mut reg,
+    );
+    let scanner = SecretScanner::new(&reg);
+    for value in ["http://localhost:3000", "Ada Lovelace", "86400"] {
+        assert!(!rewritten.contains(value), "{rewritten}");
+        assert_eq!(scanner.scan_str(value), ScanVerdict::Clean, "{value}");
+    }
+    assert_eq!(
+        scanner.scan_str("hunter22-9f3a"),
+        ScanVerdict::RegisteredSecret
+    );
+}

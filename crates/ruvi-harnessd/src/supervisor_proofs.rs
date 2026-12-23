@@ -196,6 +196,7 @@ impl Supervisor {
                 worktree: dir.join(worktree),
                 git_common_dir: git_common_dir.to_path_buf(),
                 console_dir: dir.join(CONSOLE_DIR),
+                canary_env_file: None,
                 path_var: path_var.clone(),
                 seq: AtomicU64::new(0),
             }),

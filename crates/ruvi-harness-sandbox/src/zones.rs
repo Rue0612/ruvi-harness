@@ -103,6 +103,12 @@ impl EgressHost {
             }
             last_label = label;
         }
+        // Reject all-numeric and hex-numeric TLDs (`0177.0.0.1`, `0x7f.0.0.1`,
+        // `127.1`) that Rust's `IpAddr` rejects but system resolvers interpret
+        // as alternate IPv4 literals.
+        if is_numeric_label(last_label) {
+            return Err(EgressHostError::IpLiteral);
+        }
         // Require at least two labels (a bare single-label host is local/intranet)
         // and block reserved local/internal TLDs.
         if label_count < 2 || matches!(last_label, "localhost" | "local" | "internal") {
@@ -116,6 +122,15 @@ impl EgressHost {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+fn is_numeric_label(label: &str) -> bool {
+    if label.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    label
+        .strip_prefix("0x")
+        .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 impl fmt::Display for EgressHost {
