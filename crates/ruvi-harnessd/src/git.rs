@@ -1,7 +1,7 @@
 //! Running `git` safely from the harness daemon.
 //!
-//! Every call disables repository hooks and `core.fsmonitor`, reads no global
-//! config, never prompts, and returns git's trimmed stdout or a [`GitError`]
+//! Every call disables repository hooks and `core.fsmonitor`, never enters
+//! submodules, reads no global config, never prompts, and returns git's trimmed stdout or a [`GitError`]
 //! with its stderr. Calls that touch an agent's worktree name its git
 //! directory and work tree explicitly (see [`Git::in_worktree`]): the `.git`
 //! file inside a worktree is written by the agent, so it is never trusted to
@@ -18,6 +18,9 @@ const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 /// `core.fsmonitor` while the harness runs git: a file system monitor program
 /// set in the repository's config never runs.
 const NO_FSMONITOR: &str = "core.fsmonitor=false";
+/// `submodule.recurse` while the harness runs git: no command follows a
+/// repository inside the worktree, whose config the agent can write.
+const NO_RECURSE: &str = "submodule.recurse=false";
 /// The git program, looked up in `$PATH`.
 const GIT_PROGRAM: &str = "git";
 
@@ -67,7 +70,7 @@ impl Git {
         let mut command = Command::new(GIT_PROGRAM);
         command.args(self.location_args());
         command
-            .args(["-c", NO_HOOKS, "-c", NO_FSMONITOR])
+            .args(["-c", NO_HOOKS, "-c", NO_FSMONITOR, "-c", NO_RECURSE])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
