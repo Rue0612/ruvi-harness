@@ -15,6 +15,7 @@ Always on, in the changed symbol's own node.
 
 - The graph goes by name, so the text says "no test **found**". It can't see a test that runs the program as a process, or a function passed as a value.
 - A test that reaches a function only through an ambiguous name is said to be uncertain, and isn't a risk. `main`, and trait methods with no caller in the graph (such as `fmt`, which `std` calls), get no signal.
+- New access goes by name too, for `std`, `tokio` and `async_std`. A wrapper in another crate or a macro body isn't seen, so it's a hint, and the sandbox is the guard. In tests it's a fact.
 - Callers outside the change stay a fact. As a risk, they would mark 14 of the 17 functions with a signal in ruvi #160.
 - It can't see intent: wrong code with a test that agrees passes.
 

@@ -6,11 +6,13 @@
 //! first and writes its id into every `review` target before opening the
 //! flow.
 
+mod access;
 mod cohort;
 mod layout;
 mod moves;
 mod test_reach;
 
+use self::access::new_access;
 pub use self::cohort::{Cohort, UI_PATH_SEGMENTS, file_cohort, is_risk_path, symbol_cohort};
 use self::moves::Moves;
 use self::test_reach::{NO_TEST_FOUND, TestReach};
@@ -260,16 +262,15 @@ fn symbol_item(
             Some(new) => format!("Moved to {}. {body}", new.path),
             None => body,
         },
-        Status::Added | Status::Changed => {
-            if let Some(old) = turn.moves.from(key) {
-                format!("Moved from {}, with the same code.", old.path)
-            } else if let Some(sentence) = node.and_then(|n| turn.reach.note(key, n)) {
-                risk |= sentence == NO_TEST_FOUND;
-                format!("{body} {sentence}")
-            } else {
-                body
+        Status::Added | Status::Changed => match (turn.moves.from(key), node) {
+            (Some(old), _) => format!("Moved from {}, with the same code.", old.path),
+            (None, Some(node)) => {
+                let (signals, risky) = signals(input, turn, key, node, cohort);
+                risk |= risky;
+                format!("{body}{signals}")
             }
-        }
+            (None, None) => body,
+        },
     };
     let title = symbol_title(&key.qualname, lines);
     Item {
@@ -286,6 +287,26 @@ fn symbol_item(
         key: Some(key.clone()),
         also: BTreeSet::new(),
     }
+}
+
+/// The sentences to add to the body of a new or changed symbol, each after a
+/// space, and whether one of them is a risk. Test code may touch files and
+/// processes, so there it is only a fact.
+fn signals(
+    input: &WalkthroughInput<'_>,
+    turn: &Turn<'_>,
+    key: &SymbolKey,
+    node: NodeId,
+    cohort: Cohort,
+) -> (String, bool) {
+    let untested = turn.reach.note(key, node);
+    let access = new_access(input.head, node, input.base, node_of(input.base, key));
+    let risk = untested == Some(NO_TEST_FOUND) || (access.is_some() && cohort != Cohort::TestsDocs);
+    let text = untested
+        .into_iter()
+        .chain(access.as_deref())
+        .fold(String::new(), |text, sentence| text + " " + sentence);
+    (text, risk)
 }
 
 fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {

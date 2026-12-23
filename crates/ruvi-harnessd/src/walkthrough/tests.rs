@@ -380,3 +380,43 @@ fn moved_symbols_say_where_and_are_no_risk() {
         );
     }
 }
+
+/// Verifies that only access the old version did not have is reported, and
+/// that it is a risk in code but only a fact in tests.
+#[test]
+fn new_access_outside_the_program_is_a_risk() {
+    use SymbolKind::Fn;
+    // Calls are single segments in these fixtures, so a type stands for its
+    // whole path (`std::process::Command`).
+    let side = |save: &[&str], check: &[&str]| {
+        graph(&[
+            file(STORE, &[("save", Fn, save[0], 1, save)]),
+            file("src/store_tests.rs", &[("check", Fn, check[0], 1, check)]),
+        ])
+    };
+    let old = side(&["OpenOptions"], &["save"]);
+    let new = side(
+        &["Command", "OpenOptions", "TcpStream"],
+        &["Command", "save"],
+    );
+    let flow = build_flow(&WalkthroughInput {
+        base: &old,
+        head: &new,
+        files: &[
+            changed(STORE, Status::Changed),
+            changed("src/store_tests.rs", Status::Changed),
+        ],
+        held: &[],
+    });
+    let save = node(&flow, "sym:src/store.rs:save:fn");
+    let body = save["body"].as_str().unwrap();
+    assert!(
+        body.ends_with(" New here: starts processes, uses the network."),
+        "{body}"
+    );
+    assert_eq!(save["kind"], "risk");
+    let check = node(&flow, "sym:src/store_tests.rs:check:fn");
+    let body = check["body"].as_str().unwrap();
+    assert!(body.ends_with(" New here: starts processes."), "{body}");
+    assert_eq!(check["kind"], "explain");
+}

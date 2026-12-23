@@ -4,6 +4,8 @@
 //! confined helper process and git reads in the daemon; both hand this module
 //! plain values, so the crate stays standalone (`AGENTS.md` rule 4).
 //!
+//! - [`ambient`]: names that reach processes, the network, files or the
+//!   environment.
 //! - [`arch_diff`]: what changed between the graphs of two trees.
 //! - [`ast1`]: the `sha256-ast1` symbol content hash over a parser-neutral
 //!   token stream (design §4).
@@ -20,6 +22,7 @@
 //! - [`wire`]: the length-prefixed frames between the daemon and the parser
 //!   helper (design §1), shared so both ends agree on one definition.
 
+pub mod ambient;
 pub mod arch_diff;
 pub mod ast1;
 pub mod blast;
@@ -30,6 +33,8 @@ pub mod refs;
 pub mod symbol;
 pub mod wire;
 
+#[cfg(test)]
+mod ambient_tests;
 #[cfg(test)]
 mod ast1_tests;
 #[cfg(test)]

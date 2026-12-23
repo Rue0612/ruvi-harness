@@ -7,10 +7,11 @@
 //! keeps an edge to each, marked ambiguous; a name with none is counted as
 //! unresolved. `contains` edges follow from qualname nesting.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use super::ambient::{Ambient, ambient_use};
 use super::names::{FilePlace, ends_with, in_scope, path_key, qualname_segments, shared_scope};
 use super::refs::{FileRefs, Import, RefKind, SymbolRef};
 use super::symbol::{FileSymbols, QUALNAME_SEPARATOR, SymbolRecord};
@@ -94,6 +95,7 @@ pub struct SymbolGraph {
     files: Vec<GraphFile>,
     edges: Vec<Edge>,
     incoming: HashMap<NodeId, Vec<usize>>,
+    ambient: HashMap<NodeId, BTreeSet<Ambient>>,
     coverage: Coverage,
 }
 
@@ -160,6 +162,11 @@ impl SymbolGraph {
     #[must_use]
     pub fn coverage(&self) -> Coverage {
         self.coverage
+    }
+
+    /// What `node` names that reaches outside the program.
+    pub fn ambient(&self, node: NodeId) -> impl Iterator<Item = Ambient> {
+        self.ambient.get(&node).into_iter().flatten().copied()
     }
 
     /// The symbol behind `node`, if it exists.
@@ -258,6 +265,9 @@ impl SymbolGraph {
             source,
         };
         let targets = lookup.resolve(&reference.path);
+        if let Some(found) = lookup.ambient(&reference.path, targets.is_empty()) {
+            self.ambient.entry(from).or_default().insert(found);
+        }
         let ambiguous = targets.len() > 1;
         match targets.len() {
             0 => self.coverage.unresolved += 1,
@@ -373,15 +383,24 @@ impl Lookup<'_> {
         )
     }
 
+    /// The `use` items the source can see.
+    fn visible_imports(&self) -> impl Iterator<Item = &Import> {
+        self.imports
+            .iter()
+            .filter(|import| in_scope(&self.source.qualname, &import.scope))
+    }
+
+    fn ambient(&self, path: &[String], unresolved: bool) -> Option<Ambient> {
+        let own_crate = self.graph_file.place.crate_name.as_deref();
+        let key = path_key(path, own_crate);
+        ambient_use(&key, self.visible_imports(), own_crate, unresolved)
+    }
+
     /// Candidates through a `use` visible from the source: a named import
     /// whose alias is the key's first segment, else glob imports.
     fn imported(&self, key: &[String], own_crate: Option<&str>) -> Option<Vec<NodeId>> {
-        let visible = self
-            .imports
-            .iter()
-            .filter(|import| in_scope(&self.source.qualname, &import.scope));
         let mut globs = Vec::new();
-        for import in visible {
+        for import in self.visible_imports() {
             if import.is_glob() {
                 globs.push(import);
             } else if key.first() == Some(&import.alias) {
