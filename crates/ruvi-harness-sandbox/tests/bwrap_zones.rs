@@ -99,6 +99,9 @@ mod linux {
         zone_c_canary_env_hides_real_secrets(&launcher);
         println!("test zone_c_canary_env_hides_real_secrets ... ok");
 
+        zone_c_hides_env_files_in_subfolders(&launcher);
+        println!("test zone_c_hides_env_files_in_subfolders ... ok");
+
         zone_c_timeout_kills_hung_process_tree(&launcher);
         println!("test zone_c_timeout_kills_hung_process_tree ... ok");
 
@@ -232,6 +235,32 @@ mod linux {
             ScanVerdict::CanaryTriggered { .. }
         ));
         assert_eq!(fs::read_to_string(&env_path).unwrap(), original);
+    }
+
+    fn zone_c_hides_env_files_in_subfolders(launcher: &ZoneLauncher) {
+        let f = Fixture::new();
+        let api = f.worktree.join("services/api");
+        fs::create_dir_all(&api).unwrap();
+        for name in [".env", ".env.local"] {
+            fs::write(api.join(name), "DB_PASSWORD=hunter22-9f3a\n").unwrap();
+        }
+        fs::write(api.join(".env.example"), "DB_PASSWORD=changeme\n").unwrap();
+
+        let path_var = std::env::var_os("PATH");
+        let spec = f.zone_c(path_var.as_deref(), None, DEFAULT_CONSOLE_TIMEOUT);
+        let script = "cd services/api && cat .env .env.local .env.example; echo x > .env";
+        let args = [OsString::from("-c"), OsString::from(script)];
+        let outcome = launcher.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
+
+        assert_eq!(
+            String::from_utf8_lossy(&outcome.stdout),
+            "DB_PASSWORD=changeme\n",
+            "{outcome:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(api.join(".env")).unwrap(),
+            "DB_PASSWORD=hunter22-9f3a\n"
+        );
     }
 
     fn zone_c_timeout_kills_hung_process_tree(launcher: &ZoneLauncher) {

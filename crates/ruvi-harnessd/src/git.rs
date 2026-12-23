@@ -20,9 +20,6 @@ const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 const NO_FSMONITOR: &str = "core.fsmonitor=false";
 /// `core.pager` override so repository config cannot spawn an arbitrary pager.
 const NO_PAGER_CONFIG: &str = "core.pager=cat";
-/// `diff.external` override so repository config cannot run an external diff
-/// helper.
-const NO_EXTERNAL_DIFF: &str = "diff.external=";
 /// `protocol.allow` override so local daemon git calls never invoke remote
 /// transport helpers.
 const NO_PROTOCOL: &str = "protocol.allow=never";
@@ -73,6 +70,10 @@ impl Git {
     }
 
     /// Runs `git <args>` with extra environment variables; returns raw stdout bytes.
+    ///
+    /// Repository config can name an external diff helper, which no `-c` value
+    /// turns off: a command that prints a diff must pass `--no-ext-diff` and
+    /// `--no-textconv`.
     fn execute(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, GitError> {
         let mut command = Command::new(GIT_PROGRAM);
         command.args(self.location_args());
@@ -85,8 +86,6 @@ impl Git {
                 NO_FSMONITOR,
                 "-c",
                 NO_PAGER_CONFIG,
-                "-c",
-                NO_EXTERNAL_DIFF,
                 "-c",
                 NO_PROTOCOL,
             ])

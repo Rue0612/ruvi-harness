@@ -272,7 +272,7 @@ fn worktreeinclude_fails_closed_when_file_or_rules_exceed_limits() {
     }
     std::fs::write(f.repo.join(".worktreeinclude"), &oversized).unwrap();
     let report = copy_worktree_includes(&f.repo, &wt.path, &Git::in_dir(&f.repo)).unwrap();
-    assert!(report.copied.is_empty());
+    assert_eq!(report.copied, Vec::<PathBuf>::new());
     assert_eq!(report.skipped, vec![PathBuf::from(".worktreeinclude")]);
 
     // Too many rules (> MAX_WORKTREEINCLUDE_RULES) also fails closed.
@@ -282,6 +282,6 @@ fn worktreeinclude_fails_closed_when_file_or_rules_exceed_limits() {
     }
     std::fs::write(f.repo.join(".worktreeinclude"), &too_many).unwrap();
     let report = copy_worktree_includes(&f.repo, &wt.path, &Git::in_dir(&f.repo)).unwrap();
-    assert!(report.copied.is_empty());
+    assert_eq!(report.copied, Vec::<PathBuf>::new());
     assert_eq!(report.skipped, vec![PathBuf::from(".worktreeinclude")]);
 }

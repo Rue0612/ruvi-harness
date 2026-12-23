@@ -423,10 +423,10 @@ fn is_dangerous_search_arg(prog: &str, arg: &str) -> bool {
         let name = long.split_once('=').map_or(long, |(n, _)| n);
         return match prog {
             "fd" => matches!(name, "exec" | "exec-batch"),
-            "rg" => matches!(name, "pre" | "pre-glob" | "search-zip"),
+            "rg" => matches!(name, "pre" | "pre-glob" | "search-zip" | "hostname-bin"),
             _ => matches!(
                 name,
-                "pre" | "pre-glob" | "search-zip" | "exec" | "exec-batch"
+                "pre" | "pre-glob" | "search-zip" | "hostname-bin" | "exec" | "exec-batch"
             ),
         };
     }

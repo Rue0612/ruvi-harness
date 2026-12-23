@@ -48,6 +48,7 @@ pub mod egress_proxy;
 mod egress_proxy_parse;
 #[cfg(unix)]
 mod egress_tls;
+mod env_guards;
 pub mod exec;
 #[cfg(target_os = "linux")]
 mod exec_relay;
@@ -58,6 +59,7 @@ mod landlock;
 #[cfg(unix)]
 pub mod mcp_bridge;
 pub mod path_guard;
+mod plain_value;
 mod policy;
 mod shim_mounts;
 mod zone_a;
