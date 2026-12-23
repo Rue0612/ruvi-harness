@@ -155,12 +155,7 @@ impl SurgicalReads {
             .as_ref()
             .ok_or("read_symbol needs the parser helper next to ruvi-harnessd; use read_slice")?;
         let qualname = string_arg(arguments, "qualname")?;
-        let kind = match arguments.get("kind").and_then(Value::as_str) {
-            None => None,
-            Some(name) => {
-                Some(SymbolKind::from_name(name).ok_or_else(|| format!("unknown kind `{name}`"))?)
-            }
-        };
+        let kind = kind_arg(arguments)?;
         let known = known_arg(arguments)?;
         let (path, text) = self.file(arguments)?;
         let records = source.symbols(text.as_bytes())?;
@@ -170,8 +165,18 @@ impl SurgicalReads {
         Ok(answer(&excerpt, known.as_ref()))
     }
 
+    /// The symbols of `text`, the current content of `path`.
+    pub(crate) fn symbols_of(&self, path: &str, text: &str) -> Result<FileSymbols, String> {
+        let source = self
+            .symbols
+            .as_ref()
+            .ok_or("this needs the parser helper next to ruvi-harnessd; use the slice tool")?;
+        let records = source.symbols(text.as_bytes())?;
+        FileSymbols::new(path.to_owned(), records).map_err(|err| err.to_string())
+    }
+
     /// The confined repository path in `arguments` and its text.
-    fn file(&self, arguments: &Value) -> Result<(String, String), String> {
+    pub(crate) fn file(&self, arguments: &Value) -> Result<(String, String), String> {
         let path = confined(&self.worktree, string_arg(arguments, "path")?)?;
         let limit = MAX_READ_BYTES.checked_add(1).ok_or("read limit overflow")?;
         let bytes = self.reader.read(&path, limit)?;
@@ -221,14 +226,14 @@ fn answer(excerpt: &Excerpt, known: Option<&TaggedHash>) -> String {
     }
 }
 
-fn string_arg<'a>(arguments: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(crate) fn string_arg<'a>(arguments: &'a Value, key: &str) -> Result<&'a str, String> {
     arguments
         .get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("requires string `{key}`"))
 }
 
-fn line_arg(arguments: &Value, key: &str) -> Result<u32, String> {
+pub(crate) fn line_arg(arguments: &Value, key: &str) -> Result<u32, String> {
     arguments
         .get(key)
         .and_then(Value::as_u64)
@@ -237,8 +242,18 @@ fn line_arg(arguments: &Value, key: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("`{key}` must be a line number from 1"))
 }
 
+/// The optional symbol `kind`.
+pub(crate) fn kind_arg(arguments: &Value) -> Result<Option<SymbolKind>, String> {
+    match arguments.get("kind").and_then(Value::as_str) {
+        None => Ok(None),
+        Some(name) => SymbolKind::from_name(name)
+            .map(Some)
+            .ok_or_else(|| format!("unknown kind `{name}`")),
+    }
+}
+
 /// The optional `known` hash.
-fn known_arg(arguments: &Value) -> Result<Option<TaggedHash>, String> {
+pub(crate) fn known_arg(arguments: &Value) -> Result<Option<TaggedHash>, String> {
     match arguments.get("known") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => TaggedHash::try_from(text.clone())

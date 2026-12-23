@@ -42,10 +42,19 @@ pub(crate) fn create_empty_guard_dir() -> io::Result<PathBuf> {
 pub(crate) fn wait_with_timeout(
     mut command: std::process::Command,
     timeout: Duration,
+    input: Option<Vec<u8>>,
 ) -> io::Result<RunOutcome> {
-    use std::io::Read;
+    use std::io::{Read, Write};
     use std::time::Instant;
     let mut child = command.spawn()?;
+    // Fed from its own thread, so a child that stops reading cannot block
+    // the timeout; closing the pipe after it is the child's end of input.
+    let writer = input.and_then(|bytes| {
+        let mut stdin = child.stdin.take()?;
+        Some(std::thread::spawn(move || {
+            let _ = stdin.write_all(&bytes);
+        }))
+    });
     let mut stdout_pipe = child.stdout.take().expect("piped stdout");
     let mut stderr_pipe = child.stderr.take().expect("piped stderr");
     let out_reader = std::thread::spawn(move || {
@@ -71,6 +80,9 @@ pub(crate) fn wait_with_timeout(
         }
         std::thread::sleep(TIMEOUT_POLL_INTERVAL);
     };
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
     let stdout = out_reader.join().unwrap_or_default();
     let stderr = err_reader.join().unwrap_or_default();
     Ok(RunOutcome {

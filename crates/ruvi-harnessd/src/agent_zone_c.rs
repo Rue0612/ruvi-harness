@@ -154,6 +154,20 @@ impl ZoneCCommand {
     /// # Errors
     /// A line for the agent when the run could not start.
     pub fn run_bytes(&self, setup: &CommandSetup<'_>, args: &[String]) -> Result<RawRun, String> {
+        self.run_with_input(setup, args, None)
+    }
+
+    /// Like [`Self::run_bytes`], with `input` as the program's standard
+    /// input when given.
+    ///
+    /// # Errors
+    /// A line for the agent when the run could not start.
+    pub fn run_with_input(
+        &self,
+        setup: &CommandSetup<'_>,
+        args: &[String],
+        input: Option<&[u8]>,
+    ) -> Result<RawRun, String> {
         let program = setup.program;
         let lease_id = self
             .leases
@@ -181,9 +195,15 @@ impl ZoneCCommand {
             extra_env: setup.env,
         };
         let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let outcome = self
-            .launcher
-            .run_zone_c(&spec, OsStr::new(program), &os_args);
+        let outcome = match input {
+            Some(input) => {
+                self.launcher
+                    .run_zone_c_with_input(&spec, OsStr::new(program), &os_args, input)
+            }
+            None => self
+                .launcher
+                .run_zone_c(&spec, OsStr::new(program), &os_args),
+        };
         let _ = fs::remove_dir_all(&tmp_dir);
         let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         Ok(RawRun {
