@@ -10,19 +10,44 @@
 [![GitHub Stars](https://img.shields.io/github/stars/Rue0612/ruvi-harness?style=flat-square&logo=github&label=Stars)](https://github.com/Rue0612/ruvi-harness/stargazers)
 [![GitHub Sponsors](https://img.shields.io/github/sponsors/Rue0612?style=flat-square&logo=githubsponsors&logoColor=white&color=ea4aaa&label=Sponsor)](https://github.com/sponsors/Rue0612)
 
-AI agents for [Ruvi](https://github.com/Rue0612/ruvi), each in its own sandbox and Git worktree.
+AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blazingly fast, with support for swarms and proper cartography of your projects. Each AI works in its own sandbox and Git worktree.
 
-> **Early stage:** v0 works, v1 is in progress. See [`TASKS.md`](./TASKS.md).
+> **Early stage:** expect rough edges. This page describes `main`. The last release, v0.1.4, doesn't have the chat, the review map or the driver install yet, so the config below needs the next one.
 
 ![Demo GIF: the daemon starts, an agent gets its own worktree, a write outside it is blocked, and the task is read back through collective](./docs/demo.gif)
 
 ## Why ruvi-harness?
 
-- **Your files stay yours.** Each agent works on its own branch, outside your project. You review its changes in Ruvi.
-- **Real sandboxing.** Agents and their commands run under bubblewrap and Landlock. If the system can't enforce it, nothing runs.
-- **Agents never see your API keys.** A proxy adds them, and only reaches the hosts you allow.
+**See what changed, not only the diff**
+
+- **Every change comes with a map.** After each chat turn, the review opens with what changed, what depends on it and what is risky.
+- **0 tokens.** The map is made on your machine, with no model. It understands Rust today; any other file is one box.
+- **Fast.** It maps Ruvi's own 124,000 lines in about 0.6 s, and one changed file in under 10 ms ([numbers](./docs/cartography-design.md#6-performance)).
+
+**Safe even if the agent isn't**
+
+- **Real sandboxing.** Agents run under bubblewrap and Landlock. If the system can't enforce it, nothing runs.
+- **Your files stay yours.** Each agent works on its own branch, outside your project. Nothing changes until you accept it in Ruvi.
+- **Your API keys stay out.** A proxy adds them outside the sandbox, and only reaches the hosts you allow.
+- **You're asked first.** When an agent asks to run a tool, Ruvi asks you. No answer means no.
+- **Commands are locked down too.** `cargo` and `git` run in a second sandbox with no network, and a repository's Git hooks never run.
+- **Built against real attacks.** We studied what went wrong in other agent tools, and [how to stop it here](./ARCHITECTURE.md#7-threats-seen-in-other-tools).
+
+**Run a swarm, keep the bill small**
+
+- **Many agents at once,** in one project or several.
 - **Spending has a limit,** for each agent and for all of them together.
-- **No telemetry.**
+- **Less noise in the context.** Agents get short `cargo` and `git` output, and one `verify` tool that checks syntax, format and build.
+- **Bring your agent.** Claude Code with your own login or API key, or any agent that speaks ACP.
+- **No telemetry, no npm, no `unsafe` in our code.**
+
+## What's next
+
+- **Red→Green proofs:** the map shows that each new test fails on the old code and passes on the new one. The daemon already runs them.
+- **Collectives:** agents on the same project share notes, test results and the code map.
+- **Swarms that merge:** changes to different functions join by themselves, and you're warned when two agents touch the same one.
+
+The full plan is in [`TASKS.md`](./TASKS.md).
 
 ## Install
 
@@ -70,6 +95,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. Files you also changed, deletions, and binary or large files are listed for `git merge`.
+- **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out.
 
 ## Configuration
 
@@ -81,7 +107,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `checkpoint_email` | `"ruvi-harness@localhost"` | Email of checkpoints |
 | `checkpoint_message` | `"Checkpoint"` | Default message |
 | `write_policy` | `"review"` | After a turn: `"review"`. `"auto_apply"` and `"direct"` are accepted but don't apply anything yet ([decision 0001](./docs/decisions/0001-opt-in-write-policy.md)) |
-| `on_quota_exhausted` | `"ask"` | When a provider runs out: `"ask"`, `"wait"` or `"fallback"` |
+| `on_quota_exhausted` | `"ask"` | When a provider runs out: `"ask"`, `"wait"` or `"fallback"`. Not connected to agents yet: today the turn just ends |
 | `fallback_agents` | `[]` | Agent ids to try, in order, with `"fallback"` |
 | `max_global_agents` | `4` | Agents at once, in all projects |
 | `max_global_commands` | `4` | Agent commands at once, in all projects |
@@ -150,8 +176,6 @@ More in [`ARCHITECTURE.md`](./ARCHITECTURE.md) §3 and §7.
 
 ```sh
 ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH]
-collective [--data-dir PATH] status   # list saved tasks
-collective [--data-dir PATH] mcp      # let other tools read them over MCP
 ```
 
 Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. The daemon speaks JSON-RPC, one message per line, on `daemon.sock` there.

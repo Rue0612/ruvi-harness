@@ -39,8 +39,8 @@ flowchart LR
 | **C** | One console command | Its worktree and build directory. No network and no secrets |
 
 - Zones A and C start with `bwrap --unshare-all`, then Landlock. If either can't be enforced, nothing runs.
-- **Egress:** the proxy allows only the listed hosts, stops on a leaked secret or canary, and adds API keys itself ([decision 0002](./docs/decisions/0002-credential-hosts-tls-origination.md)).
-- **Zone C:** `.git` is read-only, canaries replace `.env` secrets, missing config and hook paths are covered by empty read-only files, and CPU, memory and time are limited. A timeout kills the whole process tree.
+- **Egress:** the proxy allows only the listed hosts, blocks a request it can read that carries a secret, and adds API keys itself ([decision 0002](./docs/decisions/0002-credential-hosts-tls-origination.md)).
+- **Zone C:** `.git` is read-only, missing config and hook paths are covered by empty read-only files, and CPU, memory and time are limited. A timeout kills the whole process tree.
 - **Quotas** (agents, commands, disk, tokens, cost) count across all projects.
 
 Console commands have three tiers:
@@ -59,6 +59,8 @@ Plan mode is read-only because write tools aren't in the schema, not because a p
 - Later: one screen with every task, and a drawer to switch between them.
 
 ## 5. `TaskCapsule` and running out of quota
+
+Built in the daemon, but agents don't use it yet: no turn writes a capsule, and a provider that runs out just ends the turn. The design:
 
 - A capsule is written after each turn at 0 tokens: goal, limits, Git trees, changed symbols, checklist, test results and each provider's session id.
 - The prompt prefix never changes during a session, so going back to the same provider keeps its cache.
