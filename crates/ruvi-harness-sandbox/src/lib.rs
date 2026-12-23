@@ -4,8 +4,8 @@
 //! Pure security crate with zero UI, daemon, or LLM logic:
 //! - [`AgentSandbox`] / [`SandboxPolicy`] / [`ResourceLimits`]: allow-list
 //!   construction, resource limits, and trampoline argument codec.
-//! - [`exec`]: Landlock sandbox trampoline (`sandbox-exec`), fail-closed on
-//!   unsupported kernels and platforms.
+//! - [`exec`]: Landlock and system call filter trampoline (`sandbox-exec`,
+//!   decision 0011), fail-closed on unsupported kernels and platforms.
 //! - [`bwrap`]: top-level `bwrap --unshare-all` + Landlock launcher for Zones A
 //!   and C with read-only config/hook overlays, canary `.env` mounting, and
 //!   hard timeout process-tree kill.
@@ -61,6 +61,8 @@ pub mod mcp_bridge;
 pub mod path_guard;
 mod plain_value;
 mod policy;
+#[cfg(target_os = "linux")]
+mod seccomp;
 mod shim_mounts;
 mod zone_a;
 pub mod zones;
