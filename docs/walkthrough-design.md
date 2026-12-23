@@ -42,7 +42,7 @@ Good to know:
 Inside a group, a symbol comes before the ones that use it. The index doesn't know what is `pub`, so a public function is in Core Logic. Security limits can't be seen in syntax, so they have no group.
 
 **Risk** only for:
-- a removed symbol that something still uses
+- a removed symbol that something still uses, or a moved one that an old caller no longer finds
 - a changed symbol with 10 or more uses (`HIGH_FAN_IN`)
 - a removed test, unless it only moved
 - a new or changed function with no test found that reaches it ([reviewer](./reviewer-design.md), §1)
