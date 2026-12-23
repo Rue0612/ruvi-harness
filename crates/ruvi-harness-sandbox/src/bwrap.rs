@@ -167,6 +167,31 @@ impl ZoneLauncher {
         program: &OsStr,
         args: &[OsString],
     ) -> Result<RunOutcome, SandboxError> {
+        self.run_zone_c_inner(spec, program, args, None)
+    }
+
+    /// Like [`Self::run_zone_c`], with `input` as the program's standard
+    /// input, for a program that writes a file: the write stays confined
+    /// to Zone C's writable paths, whatever links the path goes through.
+    #[cfg(target_os = "linux")]
+    pub fn run_zone_c_with_input(
+        &self,
+        spec: &ZoneCSpec<'_>,
+        program: &OsStr,
+        args: &[OsString],
+        input: &[u8],
+    ) -> Result<RunOutcome, SandboxError> {
+        self.run_zone_c_inner(spec, program, args, Some(input))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn run_zone_c_inner(
+        &self,
+        spec: &ZoneCSpec<'_>,
+        program: &OsStr,
+        args: &[OsString],
+        input: Option<&[u8]>,
+    ) -> Result<RunOutcome, SandboxError> {
         let bwrap_bin = self
             .bubblewrap
             .as_ref()
@@ -188,14 +213,31 @@ impl ZoneLauncher {
         guard.own_empty_ro_dir(empty_ro_dir);
 
         let mut command = std::process::Command::new(bwrap_bin);
+        let stdin = if input.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        };
         command
             .args(&bwrap_args)
-            .stdin(std::process::Stdio::null())
+            .stdin(stdin)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
-        let outcome = wait_with_timeout(command, spec.timeout)?;
+        let outcome = wait_with_timeout(command, spec.timeout, input.map(<[u8]>::to_vec))?;
         drop(guard);
         Ok(outcome)
+    }
+
+    /// Fail-closed on non-Linux hosts until platform parity exists (ADR 0006).
+    #[cfg(not(target_os = "linux"))]
+    pub fn run_zone_c_with_input(
+        &self,
+        _spec: &ZoneCSpec<'_>,
+        _program: &OsStr,
+        _args: &[OsString],
+        _input: &[u8],
+    ) -> Result<RunOutcome, SandboxError> {
+        Err(SandboxError::UnsupportedPlatform)
     }
 
     /// Fail-closed on non-Linux hosts until platform parity exists (ADR 0006).

@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use crate::chat::Target;
 use crate::host::{Host, HostError};
 use crate::protocol::{Position, methods};
+use crate::review_proofs::{OpenedReview, add_proofs};
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
 const REVIEW_POLICY: &str = "review";
@@ -58,6 +59,7 @@ impl Reviews {
 /// `review/prepare`'s answer.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Prepared {
+    pub base: String,
     pub head: String,
     pub plan: Plan,
     /// `ui/flow/open` parameters whose review targets lack the review id;
@@ -141,7 +143,7 @@ pub(crate) enum Current {
 }
 
 /// What one turn's review holds, built file by file.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Review {
     /// `review/propose` file changes.
     pub proposed: Vec<Value>,
@@ -268,6 +270,7 @@ pub async fn after_turn(
             .map_err(|err| err.to_string())??
     };
     let Some(Prepared {
+        base,
         head,
         plan,
         walkthrough,
@@ -304,15 +307,28 @@ pub async fn after_turn(
         )
         .await
         .map_err(|err| err.message)?;
-    reviews.reviewed(target, head);
+    reviews.reviewed(target, head.clone());
     let mut note = format!("review {} opened with {count} files", opened["review"]);
     if let Some(summary) = summary {
         let _ = write!(note, "\n{summary}");
     }
     if let Some(mut flow) = walkthrough {
         point_into(&mut flow, &opened["review"], &review);
-        if let Err(err) = host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
-            let _ = write!(note, "\nno walkthrough: {}", err.message);
+        match host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
+            Ok(shown) => {
+                let opened = OpenedReview {
+                    target: target.clone(),
+                    base,
+                    head,
+                    flow: shown["flow"].clone(),
+                    review: opened["review"].clone(),
+                    files: review,
+                };
+                tokio::spawn(add_proofs(host.clone(), opened));
+            }
+            Err(err) => {
+                let _ = write!(note, "\nno walkthrough: {}", err.message);
+            }
         }
     }
     Ok(Some(note))

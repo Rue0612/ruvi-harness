@@ -1,6 +1,6 @@
 # Surgical tools design
 
-The library is built in `collective::surgical`. Agents can't call it yet (§6). Code cites the section numbers.
+Built in `collective::surgical`. Agents call `read_symbol`, `read_slice`, `edit_symbol` and `edit_slice`; `repo_map` isn't served yet. Code cites the section numbers.
 
 ## 1. Shape
 
@@ -34,12 +34,19 @@ An edit replaces whole lines, named by symbol or by line range, and needs the ha
 - Right hash: the new text, with the lines and hash of the new part, so the next edit needs no read.
 - The new text is written exactly as given, or not at all. If the old lines end in a line break, the new ones must too (`MissingLineBreak`). Empty text deletes the lines.
 - A file can't grow past 4 MiB, the index's limit.
-- One edit per call. Plan mode doesn't have this tool.
+- One edit per call. Plan mode refuses edits.
 
 **Rejected:**
+- One `edit` tool for symbols and lines: with two, a call that mixes their fields is refused.
 - Match a string (`str_replace`): a short one says nothing about the lines around it.
 - Add a missing line break, or write without one: changes the agent's text, or joins two lines.
 
-## 6. Left to do
+## 6. Files
 
-Put the tools on the MCP socket, read and write worktree files safely, and count `UNCHANGED` in the flight recorder.
+- **Path:** inside the worktree only. No `..`, no link that leaves it, no `.git`.
+- **Read:** `head -c` in the agent's Zone C, never the daemon. A file that isn't UTF-8, or is too large, is refused.
+- **Edit:** the file is read again and checked, then `tee` writes it in the agent's Zone C. It's read back, and the answer has the new hash only if the text is exactly right.
+
+**Rejected:** the daemon writes the file after checking the path. A link swapped in between could send the text outside the worktree.
+
+**Left to do:** `repo_map`, and counting `UNCHANGED` in the flight recorder.

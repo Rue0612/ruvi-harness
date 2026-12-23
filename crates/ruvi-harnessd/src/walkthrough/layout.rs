@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 use collective::cartography::graph::{Coverage, EdgeKind, NodeId, SymbolGraph};
 use serde_json::{Value, json};
 
+use crate::proofs::PROOFS_TAG;
+
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
     MAX_NODE_TITLE_CHARS, STEP_MODE_MAX_NODES, SUMMARY_NODE_ID, SYMBOLS_FIELD, Status,
@@ -107,6 +109,7 @@ pub(crate) fn flow(
             { "id": Status::Changed.tag(), "label": "Changed", "style": "info" },
             { "id": Status::Removed.tag(), "label": "Removed", "style": "warn" },
             { "id": RISK_TAG, "label": "Risks", "style": "risk" },
+            { "id": PROOFS_TAG, "label": "Proofs", "style": "ok" },
         ],
         (SYMBOLS_FIELD): symbols,
     })

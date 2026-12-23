@@ -28,6 +28,8 @@ pub mod agent_shell_cargo_zone;
 pub mod agent_shell_git;
 pub mod agent_stats;
 pub mod agent_stats_calls;
+pub mod agent_surgical;
+pub mod agent_surgical_edit;
 pub mod agent_verify;
 mod agent_verify_steps;
 pub mod agent_zone_c;
@@ -62,6 +64,7 @@ mod supervisor_capsule;
 mod supervisor_explain;
 #[cfg(unix)]
 mod supervisor_proofs;
+mod supervisor_proofs_cleanup;
 mod supervisor_review;
 mod supervisor_worktree;
 pub mod trusted_config;

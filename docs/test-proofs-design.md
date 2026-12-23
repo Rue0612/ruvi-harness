@@ -1,6 +1,6 @@
 # Red→Green test proofs design
 
-Decided, 2026-12-21. The daemon side is built (`review/proofs`), the plugin doesn't show it yet. Code cites the section numbers.
+Accepted, 2026-12-21, and built. Code cites the section numbers.
 
 ## 1. Goal
 
@@ -25,13 +25,14 @@ Every new or changed `fn` with `tests` in its name path, or in a file under `tes
 | On the red tree | On the new code | Badge |
 |---|---|---|
 | Fails | Passes | **Red→Green** |
-| Doesn't compile | Passes | **Red→Green (compile)**, weaker: it only proves the test needs the new code |
+| Doesn't compile | Passes | **Red→Green (build)**, weaker: it only proves the test needs the new code |
 | Passes | Passes | **No proof** |
 | Any | Fails | **Failing** |
-| The test is in a changed source file | | **Not provable** |
+| The test is in a changed source file, outside a crate's `src` and `tests`, or in a module the old code can't build | | **Not provable** |
 | Stopped by the time limit | | **Unfinished** |
 
 - It runs in its own worktrees and build directories, never the agent's. An agent could plant a test binary there.
+- The next review uses the same copies, so builds are incremental. They're deleted with the agent's worktree.
 - Tests run in Zone C: offline, no secrets, with a time limit. Their output is untrusted.
 
 **Rejected:**
@@ -48,6 +49,9 @@ They are fixed. **They never come from the repository,** which could run anythin
 
 ## 6. Where it shows
 
-In the review's map: one node per test, in red for No proof and Failing, and one for the gates, all tagged `proofs`. They run by themselves when a review opens.
+In the review's map, all tagged `proofs`. They run by themselves when a review opens.
+- **Tests:** the proof is on the test's own node, in the `Tests` group. The weaker proofs have their own group, `Tests (build only)`, so they never count as full ones.
+- **Gates:** one node.
+- **Risks:** No proof, Failing, Not provable, Unfinished and a gate that didn't pass. The group's count leaves risky tests out.
 
 **Rejected for now:** new `proofs` and `gates` fields in `review/propose`. They need a Ruvi decision.

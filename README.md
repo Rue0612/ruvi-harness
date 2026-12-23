@@ -21,6 +21,7 @@ AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blaz
 **See what changed, not only the diff**
 
 - **Every change comes with a map.** After each chat turn, the review opens with what changed, what depends on it and what is risky.
+- **Tests that prove something.** In Rust projects, the map shows which new tests fail on the old code and pass on the new one. The daemon runs them, so an agent can't make it up.
 - **0 tokens.** The map is made on your machine, with no model. It understands Rust today; any other file is one box.
 - **Fast.** It maps Ruvi's own 124,000 lines in about 0.6 s, and one changed file in under 10 ms ([numbers](./docs/cartography-design.md#6-performance)).
 
@@ -37,13 +38,12 @@ AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blaz
 
 - **Many agents at once,** in one project or several.
 - **Spending has a limit,** for each agent and for all of them together.
-- **Less noise in the context.** Agents get short `cargo` and `git` output, and one `verify` tool that checks syntax, format and build.
+- **Less noise in the context.** Agents can read and edit one function instead of a whole file. They get short `cargo` and `git` output, and one `verify` tool that checks syntax, format and build.
 - **Bring your agent.** Claude Code with your own login or API key, or any agent that speaks ACP.
 - **No telemetry, no npm, no `unsafe` in our code.**
 
 ## What's next
 
-- **Red→Green proofs:** the map shows that each new test fails on the old code and passes on the new one. The daemon already runs them.
 - **Collectives:** agents on the same project share notes, test results and the code map.
 - **Swarms that merge:** changes to different functions join by themselves, and you're warned when two agents touch the same one.
 
@@ -65,6 +65,8 @@ kind    = "driver"
 url     = "https://github.com/Rue0612/ruvi-harness-claude-driver"
 version = "0.1"
 ```
+
+On macOS, agents don't start yet, because there's no sandbox for them. The plugin itself needs `allow_unsandboxed = true` there (`:help allow_unsandboxed`).
 
 Start the daemon, then use `:Harness` in Ruvi:
 

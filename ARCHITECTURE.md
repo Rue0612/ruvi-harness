@@ -49,7 +49,7 @@ Console commands have three tiers:
 - **Tier 1:** allowlisted offline commands, in Zone C: `cargo check`, `test`, `clippy`, `fmt`, read-only Git, `pytest`.
 - **Tier 2:** anything else, including the network. It needs your approval, which shows the exact `argv`, directory, network use and writable paths.
 
-Plan mode is read-only because write tools aren't in the schema, not because a prompt says so.
+Plan mode is read-only because the daemon refuses to write, not because a prompt says so.
 
 ## 4. Tasks and repositories
 
