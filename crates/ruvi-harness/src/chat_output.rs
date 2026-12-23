@@ -14,6 +14,19 @@ use crate::protocol::ChatBlockKind;
 /// Shown once a turn reaches [`TURN_OUTPUT_LIMIT_BYTES`].
 const LIMIT_NOTICE: &str = "live output limit reached; the rest of this turn is not shown";
 
+/// Stop reasons of a turn that ended as it should: the chat says only that
+/// it ended. Any other reason is shown.
+const NORMAL_STOPS: &[&str] = &["done", "end_turn"];
+
+/// A tool line without its name said twice: drivers write `Edit: Edit
+/// src/lib.rs`, the chat shows `Edit src/lib.rs`.
+fn tool_text(text: &str) -> String {
+    match text.split_once(": ") {
+        Some((name, rest)) if rest.starts_with(name) => rest.to_owned(),
+        _ => text.to_owned(),
+    }
+}
+
 /// One thing the chat shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatOut {
@@ -93,7 +106,7 @@ impl TurnOutput {
         self.written += kept.len();
         let mut out = vec![match kind {
             "text" => ChatOut::Stream(clean(kept)),
-            "tool" => ChatOut::Block(ChatBlockKind::Tool, clean(kept)),
+            "tool" => ChatOut::Block(ChatBlockKind::Tool, tool_text(&clean(kept))),
             "status" => note("status", kept),
             _ => return None,
         }];
@@ -129,11 +142,15 @@ impl TurnOutput {
         if let Some(problem) = res["quotaProblem"].as_str() {
             out.push(note("quota", problem));
         }
-        let reason = res["report"]["stop_reason"].as_str().unwrap_or("done");
-        out.push(ChatOut::Block(
-            ChatBlockKind::TurnMeta,
-            format!("{} · turn ended: {}", self.id, clean(reason)),
-        ));
+        let reason = res["report"]["stop_reason"]
+            .as_str()
+            .unwrap_or(NORMAL_STOPS[0]);
+        let text = if NORMAL_STOPS.contains(&reason) {
+            format!("{} · turn ended", self.id)
+        } else {
+            format!("{} · turn ended: {}", self.id, clean(reason))
+        };
+        out.push(ChatOut::Block(ChatBlockKind::TurnMeta, text));
         out
     }
 }
