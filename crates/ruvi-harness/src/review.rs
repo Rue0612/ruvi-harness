@@ -308,7 +308,8 @@ pub async fn after_turn(
         .await
         .map_err(|err| err.message)?;
     reviews.reviewed(target, head.clone());
-    let mut note = format!("review {} opened with {count} files", opened["review"]);
+    let files = if count == 1 { "file" } else { "files" };
+    let mut note = format!("Review {} · {count} {files}", opened["review"]);
     if let Some(summary) = summary {
         let _ = write!(note, "\n{summary}");
     }

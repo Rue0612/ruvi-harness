@@ -388,6 +388,7 @@ async fn report(host: &Host, ui: bool, outcome: Outcome) {
             root,
             title,
             transcript: false,
+            chat: false,
         };
         if let Err(err) = host.request::<_, Value>(methods::TAB_OPEN, &params).await {
             message = format!("cannot open a tab: {}", err.message);

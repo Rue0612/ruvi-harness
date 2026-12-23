@@ -39,6 +39,8 @@ pub mod methods {
     pub const REVIEW_PROPOSE: &str = "review/propose";
     pub const UI_FLOW_OPEN: &str = "ui/flow/open";
     pub const UI_FLOW_UPDATE: &str = "ui/flow/update";
+    pub const CHAT_APPEND: &str = "chat/append";
+    pub const CHAT_WRITE: &str = "chat/write";
 }
 
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
@@ -107,6 +109,47 @@ pub struct TabOpenParams {
     /// Show a transcript buffer the plugin owns (Ruvi ADR 0022).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub transcript: bool,
+    /// Show a chat Ruvi draws from typed blocks (Ruvi ADR 0032).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
+}
+
+/// What a chat block is (Ruvi ADR 0032); Ruvi picks its look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatBlockKind {
+    User,
+    Agent,
+    Tool,
+    TurnMeta,
+    Review,
+    ReviewEnded,
+    Question,
+    Permission,
+    Notice,
+}
+
+/// One chat block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatBlock {
+    pub id: u64,
+    pub kind: ChatBlockKind,
+    pub text: String,
+}
+
+/// `chat/append` parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatAppendParams {
+    pub tab: u64,
+    pub blocks: Vec<ChatBlock>,
+}
+
+/// `chat/write` parameters: text added at the end of a block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatWriteParams {
+    pub tab: u64,
+    pub block: u64,
+    pub text: String,
 }
 
 /// One answer in a `ui/confirm` dialog.

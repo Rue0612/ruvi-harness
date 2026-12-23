@@ -1,12 +1,11 @@
 //! `:Harness chat {id}`: a chat with a running agent in a new tab (harness
 //! decision `0005`, Ruvi ADR 0022).
 //!
-//! The tab is rooted at the agent's worktree and shows a transcript buffer
-//! the plugin owns, with an input box docked at its bottom. Each line sent
+//! The tab is rooted at the agent's worktree and shows a chat Ruvi draws
+//! (Ruvi ADR 0032), with an input box docked at its bottom. Each line sent
 //! from the box becomes one `agent/prompt`; the turn's `agent/output`
-//! notifications are written into the transcript with `editor/stream/write`
-//! as they arrive. One stream per chat stays open for the tab's life, so the
-//! transcript only ever grows at its end.
+//! notifications become typed blocks (`chat/append`) and the agent's text
+//! streams into its block (`chat/write`) as they arrive.
 //!
 //! Closing the tab while a turn runs **cancels** the turn (`agent/cancel`):
 //! an agent must not keep working where nobody can see it. The agent itself
@@ -23,12 +22,12 @@ use ruvi_harnessd::worktrees::{AgentWorktree, WorktreeError};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::chat_output::{self, TurnOutput};
+use crate::chat_output::{self, ChatOut, TurnOutput};
 use crate::host::{Host, HostError};
 use crate::protocol::{
-    InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, METHOD_NOT_FOUND,
-    Position, StreamCloseParams, StreamOpenParams, StreamOpenResult, StreamWriteParams,
-    TabOpenParams, TabOpenResult, methods,
+    ChatAppendParams, ChatBlock, ChatBlockKind, ChatWriteParams, InputClosedParams,
+    InputOpenParams, InputOpenResult, InputSubmitParams, METHOD_NOT_FOUND, TabOpenParams,
+    TabOpenResult, methods,
 };
 use crate::review::{self, Reviews};
 
@@ -38,8 +37,6 @@ const TAB_TITLE_PREFIX: &str = "Chat";
 const INPUT_PROMPT: &str = "> ";
 /// Shown, dimmed, while the input box is empty.
 const INPUT_PLACEHOLDER: &str = "Message the agent; <CR> sends, <C-j> adds a line";
-/// Where the transcript's one stream starts: the top of the empty buffer.
-const TRANSCRIPT_START: Position = Position { line: 0, col: 0 };
 
 /// Where a chat's daemon calls go.
 #[derive(Clone, Debug)]
@@ -55,8 +52,8 @@ pub struct Target {
 /// One open chat tab.
 struct Chat {
     target: Target,
-    /// Transcript text, in order, for the tab's writer task.
-    transcript: mpsc::UnboundedSender<String>,
+    /// What the chat shows, in order, for the tab's writer task.
+    transcript: mpsc::UnboundedSender<ChatOut>,
     /// A turn is running: one at a time per chat.
     busy: Arc<AtomicBool>,
 }
@@ -140,7 +137,7 @@ impl Chats {
                     Err(err) => Some(format!("no review of this turn: {err}")),
                 };
                 if let Some(note) = note {
-                    let _ = out.send(chat_output::note("review", &note));
+                    let _ = out.send(chat_output::review(&note));
                 }
             }
             busy.store(false, Ordering::Release);
@@ -210,8 +207,8 @@ pub fn is_running(list: &Value, id: &str, worktree: &Path) -> bool {
     })
 }
 
-/// Opens the chat tab on `worktree`: transcript, docked input and the
-/// transcript's stream. Returns the message to show.
+/// Opens the chat tab on `worktree`, with its docked input. Returns the
+/// message to show.
 pub async fn open(
     host: &Host,
     chats: &Chats,
@@ -224,14 +221,11 @@ pub async fn open(
             &TabOpenParams {
                 root: worktree,
                 title: format!("{TAB_TITLE_PREFIX} {}", target.id),
-                transcript: true,
+                transcript: false,
+                chat: true,
             },
         )
         .await?;
-    let buffer = tab.buffer.ok_or_else(|| HostError {
-        code: METHOD_NOT_FOUND,
-        message: "this Ruvi has no transcript tabs (Ruvi ADR 0022)".to_owned(),
-    })?;
     let InputOpenResult { input } = host
         .request(
             methods::UI_INPUT_OPEN,
@@ -242,17 +236,8 @@ pub async fn open(
             },
         )
         .await?;
-    let StreamOpenResult { stream } = host
-        .request(
-            methods::EDITOR_STREAM_OPEN,
-            &StreamOpenParams {
-                buffer,
-                at: TRANSCRIPT_START,
-            },
-        )
-        .await?;
     let (tx, rx) = mpsc::unbounded_channel();
-    tokio::spawn(write_transcript(host.clone(), stream, rx));
+    tokio::spawn(write_chat(host.clone(), tab.tab, rx));
     let message = format!("{}: chat opened in a new tab", target.id);
     chats.lock().insert(
         input,
@@ -265,22 +250,46 @@ pub async fn open(
     Ok(message)
 }
 
-/// Writes the chat's transcript text in order, one write at a time, until
-/// the chat is gone or Ruvi refuses a write (the tab closed).
-async fn write_transcript(host: Host, stream: u64, mut rx: mpsc::UnboundedReceiver<String>) {
-    while let Some(text) = rx.recv().await {
-        let write = StreamWriteParams { stream, text };
-        if host
-            .request::<_, Value>(methods::EDITOR_STREAM_WRITE, &write)
-            .await
-            .is_err()
-        {
+/// Shows the chat's blocks in order, one call at a time, until the chat is
+/// gone or Ruvi refuses a call (the tab closed). The agent's text streams
+/// into one block until another block comes.
+async fn write_chat(host: Host, tab: u64, mut rx: mpsc::UnboundedReceiver<ChatOut>) {
+    let mut next_id: u64 = 1;
+    let mut streaming: Option<u64> = None;
+    while let Some(out) = rx.recv().await {
+        let sent = match out {
+            ChatOut::Stream(text) if streaming.is_some() => {
+                let block = streaming.unwrap_or_default();
+                let write = ChatWriteParams { tab, block, text };
+                host.request::<_, Value>(methods::CHAT_WRITE, &write).await
+            }
+            ChatOut::Stream(text) => {
+                streaming = Some(next_id);
+                append(&host, tab, &mut next_id, ChatBlockKind::Agent, text).await
+            }
+            ChatOut::Block(kind, text) => {
+                streaming = None;
+                append(&host, tab, &mut next_id, kind, text).await
+            }
+        };
+        if sent.is_err() {
             return;
         }
     }
-    let _ = host
-        .request::<_, Value>(methods::EDITOR_STREAM_CLOSE, &StreamCloseParams { stream })
-        .await;
+}
+
+async fn append(
+    host: &Host,
+    tab: u64,
+    next_id: &mut u64,
+    kind: ChatBlockKind,
+    text: String,
+) -> Result<Value, HostError> {
+    let id = *next_id;
+    *next_id += 1;
+    let blocks = vec![ChatBlock { id, kind, text }];
+    host.request(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks })
+        .await
 }
 
 /// Runs one turn: `agent/prompt` with the text and the editor's diagnostics,
@@ -290,7 +299,7 @@ fn run_turn(
     target: &Target,
     text: &str,
     diagnostics: Option<Value>,
-    out: &mpsc::UnboundedSender<String>,
+    out: &mpsc::UnboundedSender<ChatOut>,
     confirm: &mut dyn FnMut(&Value) -> bool,
 ) {
     let mut output = TurnOutput::new(&target.id);
@@ -313,15 +322,17 @@ fn run_turn(
                 }
             },
             &mut |method, note| {
-                if method == AGENT_OUTPUT
-                    && let Some(text) = output.accept(note)
-                {
-                    let _ = out.send(text);
+                if method == AGENT_OUTPUT {
+                    for shown in output.accept(note) {
+                        let _ = out.send(shown);
+                    }
                 }
             },
         )
         .map_err(|err| err.to_string());
-    let _ = out.send(output.end(&answer));
+    for shown in output.end(&answer) {
+        let _ = out.send(shown);
+    }
 }
 
 #[cfg(test)]

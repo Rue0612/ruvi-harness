@@ -248,7 +248,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
     answer(&host, &flow, &json!({ "flow": 1 }));
     let note = run.await.unwrap().unwrap().unwrap();
     assert!(
-        note.starts_with("review 5 opened with 1 files\nLeft on ruvi/agent/a-1"),
+        note.starts_with("Review 5 · 1 file\nLeft on ruvi/agent/a-1"),
         "{note}"
     );
     assert!(note.contains("gone.rs: deleted"), "{note}");
