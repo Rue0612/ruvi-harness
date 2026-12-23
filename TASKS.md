@@ -24,7 +24,7 @@ Daemon, three zones, quotas, worktrees, ACP and driver agents, tool permission d
 - [x] Surgical reads and edits for agents ([design](./docs/surgical-tools-design.md))
 - [ ] Give agents `repo_map`: the library is done
 - [x] Red→Green proofs and gate badges in the review ([design](./docs/test-proofs-design.md))
-- [ ] Review signals without a model: untested functions, new use of processes, network and files ([design](./docs/reviewer-design.md))
+- [x] Review signals without a model: untested functions, new use of processes, network and files ([design](./docs/reviewer-design.md))
 - [ ] LSP quickfix step in `verify`, once Ruvi's API can apply code actions
 
 **1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4.

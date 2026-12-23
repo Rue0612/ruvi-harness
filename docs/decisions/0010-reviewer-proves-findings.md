@@ -1,6 +1,6 @@
 # 0010. A reviewer that proves what it finds
 
-Accepted, 2026-12-23. Not built. Design: [`reviewer-design.md`](../reviewer-design.md).
+Accepted, 2026-12-23. The signals are built, the rest isn't. Design: [`reviewer-design.md`](../reviewer-design.md).
 
 **Decision:** a review also looks for problems that no test covers.
 - **Without a model, always on:** changed functions that no test reaches, and new use of processes, network, files or environment variables.

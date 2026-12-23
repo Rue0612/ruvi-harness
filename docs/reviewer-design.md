@@ -1,6 +1,6 @@
 # Reviewer design
 
-Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md)). Not built.
+Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md)). Built: the signals of §1, except the rows marked "later", and the pairing of §2.
 
 ## 1. Signals, at 0 tokens
 
@@ -9,7 +9,7 @@ Always on, in the changed symbol's own node.
 | Signal | How | Shows as |
 |---|---|---|
 | No test found that reaches a changed function | Follow the calls of every test in the new graph | Risk |
-| Red→Green tests that reach it | The same walk, plus the proofs | Fact |
+| Red→Green tests that reach it | The same walk, plus the proofs | Fact, later |
 | New use of processes, network, file writes or environment variables | Names in the new code and not in the old, against a fixed list | Risk |
 | New `unsafe`, or a changed signature or `pub` | The parser helper must report them first (new wire version) | Risk, later |
 
@@ -21,7 +21,7 @@ Always on, in the changed symbol's own node.
 
 ## 2. Code that only moved
 
-A symbol's hash doesn't include its path, so it survives a move. Today the diff compares by path, and a move looks like one removal and one addition. Pairing them by hash is new.
+A symbol's hash doesn't include its path, so it survives a move. The diff compares by path, where a move looks like one removal and one addition, and then pairs them by hash.
 
 A moved function is skipped only when all of this is true:
 - No other symbol has the same hash.
