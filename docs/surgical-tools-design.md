@@ -120,9 +120,13 @@ UTF-8, or is larger than the helper takes, is refused, so a hash is always of
 the file's real bytes.
 
 **Edits (served).** The file is read again through the same confined path,
-the edit is checked against its current text, and `tee` writes the new text
-in the agent's own Zone C, never the daemon: the kernel keeps the write
-inside the worktree whatever links the path goes through. The file is then
+the edit is checked against its current text, and the new text is written
+in the agent's own Zone C, never by the daemon: the kernel keeps the write
+inside the worktree whatever links the path goes through. `mktemp` makes a
+temporary file next to the edited one, `chmod --reference` gives it the
+file's mode, `tee` writes it and `mv -f -T` renames it over the file, so a
+write that stops partway (a timeout, a kill, a full disk) leaves the file
+as it was. The file is then
 read back, and the answer gives the new lines' hash only when it holds
 exactly the edited text. Plan mode never edits. Rejected: the daemon writing
 the file after the path check, since a link swapped between the check and

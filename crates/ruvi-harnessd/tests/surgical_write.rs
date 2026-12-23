@@ -1,7 +1,8 @@
-//! The edit tools' writer in a real Zone C: it writes a worktree file, and a
-//! link inside the worktree cannot carry the write outside it, because the
-//! kernel confines Zone C's writes. Needs bwrap, so it runs in Linux CI and
-//! is skipped elsewhere.
+//! The edit tools' writer in a real Zone C: it replaces a worktree file in
+//! one rename, keeps its mode, leaves it unchanged when a write stops
+//! partway, and a link inside the worktree cannot carry the write outside
+//! it, because the kernel confines Zone C's writes. Needs bwrap, so it runs
+//! in Linux CI and is skipped elsewhere.
 #![cfg(target_os = "linux")]
 
 use std::fs;
@@ -79,11 +80,24 @@ fn writes_a_worktree_file() {
     let (wt, git, console) = dirs(tmp.path());
     fs::write(wt.join("lib.rs"), "old\n").unwrap();
 
-    writer(&wt, &git, &console)
-        .write("lib.rs", b"new\n")
-        .unwrap();
+    fs::create_dir_all(wt.join("src")).unwrap();
+    fs::write(wt.join("src/main.rs"), "old\n").unwrap();
+
+    let writer = writer(&wt, &git, &console);
+    writer.write("lib.rs", b"new\n").unwrap();
+    writer.write("src/main.rs", b"newer\n").unwrap();
 
     assert_eq!(fs::read_to_string(wt.join("lib.rs")).unwrap(), "new\n");
+    assert_eq!(
+        fs::read_to_string(wt.join("src/main.rs")).unwrap(),
+        "newer\n"
+    );
+    let names: Vec<_> = fs::read_dir(wt.join("src"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(names, ["main.rs"]);
 }
 
 /// A link in the worktree pointing outside it cannot take the write there.
