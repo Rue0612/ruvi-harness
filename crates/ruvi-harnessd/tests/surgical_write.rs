@@ -43,7 +43,15 @@ impl CommandLeases for NoQuota {
 }
 
 fn writer(worktree: &Path, git_dir: &Path, console: &Path) -> ZoneCWriter {
-    let path_var = std::env::var_os("PATH");
+    writer_with_path(worktree, git_dir, console, std::env::var_os("PATH"))
+}
+
+fn writer_with_path(
+    worktree: &Path,
+    git_dir: &Path,
+    console: &Path,
+    path_var: Option<std::ffi::OsString>,
+) -> ZoneCWriter {
     ZoneCWriter {
         zone: Arc::new(ZoneCCommand {
             launcher: ZoneLauncher::new(
@@ -94,6 +102,63 @@ fn a_link_out_of_the_worktree_is_not_written_through() {
 
     assert!(result.is_err());
     assert_eq!(fs::read_to_string(&outside).unwrap(), "mine\n");
+}
+
+/// A write that stops partway (here a `tee` that writes three bytes and
+/// fails, as a timeout, a kill or a full disk would) leaves the file as it
+/// was and no temporary file behind.
+#[test]
+fn a_write_that_stops_partway_leaves_the_file_unchanged() {
+    use std::os::unix::fs::PermissionsExt;
+    if !zone_c_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (wt, git, console) = dirs(tmp.path());
+    fs::write(wt.join("lib.rs"), "the old text\n").unwrap();
+    let fake = tmp.path().join("fakebin");
+    fs::create_dir_all(&fake).unwrap();
+    let tee = fake.join("tee");
+    fs::write(&tee, "#!/bin/sh\nshift\nhead -c 3 > \"$1\"\nexit 1\n").unwrap();
+    fs::set_permissions(&tee, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut search = vec![fake.canonicalize().unwrap()];
+    search.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path_var = std::env::join_paths(search).unwrap();
+
+    let result = writer_with_path(&wt, &git, &console, Some(path_var)).write("lib.rs", b"new\n");
+
+    assert!(result.is_err());
+    assert_eq!(
+        fs::read_to_string(wt.join("lib.rs")).unwrap(),
+        "the old text\n"
+    );
+    let names: Vec<_> = fs::read_dir(&wt)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(names, ["lib.rs"]);
+}
+
+/// The file keeps its permissions, so an executable script stays one.
+#[test]
+fn a_write_keeps_the_file_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    if !zone_c_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (wt, git, console) = dirs(tmp.path());
+    let script = wt.join("run.sh");
+    fs::write(&script, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o750)).unwrap();
+
+    writer(&wt, &git, &console)
+        .write("run.sh", b"#!/bin/sh\ntrue\n")
+        .unwrap();
+
+    let mode = fs::metadata(&script).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o750);
 }
 
 fn dirs(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
