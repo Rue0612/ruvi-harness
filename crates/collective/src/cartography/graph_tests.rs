@@ -479,5 +479,5 @@ fn a_test_reaches_the_crate_at_the_repository_root() {
         vec![(format!("{ROOT_LIB}:average"), false)]
     );
     let average = node(&graph, ROOT_LIB, "average");
-    assert!(targets(&graph, average, EdgeKind::Calls).is_empty());
+    assert_eq!(targets(&graph, average, EdgeKind::Calls), vec![]);
 }

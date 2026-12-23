@@ -55,6 +55,25 @@ impl TurnMode {
     pub fn get(&self) -> ExecutionMode {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Sets `mode` for one turn: when the guard drops, however the turn
+    /// ended, the mode goes back to Plan, so tools called between turns
+    /// never keep a Build turn's rights.
+    #[must_use]
+    pub fn for_turn(&self, mode: ExecutionMode) -> TurnModeGuard<'_> {
+        self.set(mode);
+        TurnModeGuard(self)
+    }
+}
+
+/// Puts a [`TurnMode`] back to Plan when the turn it was set for ends.
+#[derive(Debug)]
+pub struct TurnModeGuard<'a>(&'a TurnMode);
+
+impl Drop for TurnModeGuard<'_> {
+    fn drop(&mut self) {
+        self.0.set(ExecutionMode::Plan);
+    }
 }
 
 /// One agent's `shell_cargo` tool.

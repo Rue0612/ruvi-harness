@@ -9,7 +9,7 @@ Accepted, 2026-12-23. Not built. Design: [`reviewer-design.md`](../reviewer-desi
 - **You pick the reviewer each time,** from the agents in your `config.toml`. There is no default. Another company's model has other blind spots, but your code also goes to that company.
 - **Findings must be proven:** the reviewer writes a test and the harness runs it. What it can't prove shows as a suspicion.
 - **Findings** get their own `Findings` group in the map and a comment on the line.
-- **Order:** the signals now, the model part after the Collective (v2).
+- **Order:** the signals now, the model part after the Collective (v2). When mutation testing comes is still open.
 
 **Why:** Red→Green proves that a test catches the change, not that the change has the right tests. The harness already knows most of the rest at 0 tokens. For the model, a diff is cheap: 1,000 to 20,000 tokens in the four PRs we measured. Exploring the repository is what costs.
 
