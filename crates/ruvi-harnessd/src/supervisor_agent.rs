@@ -22,6 +22,7 @@ use crate::agent_shell_git::{ShellGit, ZoneCGit};
 use crate::agent_stats::{AgentStats, Recorded};
 use crate::agent_surgical::{SurgicalReads, SymbolSource, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
+use crate::agent_surgical_map::SurgicalMap;
 use crate::agent_verify::{HASH_PROGRAM, READ_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
@@ -33,6 +34,7 @@ use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
 };
+use crate::supervisor_surgical_map::WorktreeMap;
 use crate::worktrees::{AgentWorktree, WorktreeStore, project_key};
 
 /// Directory under an agent's own directory holding its console commands'
@@ -175,6 +177,12 @@ impl Supervisor {
             worktree.path.clone(),
             Arc::clone(turn_mode),
         ));
+        let map = WorktreeMap::new(
+            self.clone(),
+            worktree.path.clone(),
+            Arc::clone(&git),
+            Arc::clone(&reads),
+        );
         let verify_tools = VerifyTools {
             git: Arc::clone(&git),
             cargo: Arc::clone(&cargo),
@@ -187,6 +195,7 @@ impl Supervisor {
             .with_shell_cargo(cargo)
             .with_shell_git(git)
             .with_verify(Arc::new(verifier))
+            .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
             .with_surgical_reads(reads)
             .with_surgical_edits(Arc::new(edits))
     }

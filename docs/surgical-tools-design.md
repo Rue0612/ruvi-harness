@@ -2,8 +2,8 @@
 
 Status: library implemented in `collective::surgical` (reads, skips and
 anchored edits). `read_slice` and `read_symbol` are served on the agent's
-MCP socket, and so are the edits, `edit_symbol` and `edit_slice`; `repo_map`
-is a later PR.
+MCP socket, and so are the edits, `edit_symbol` and `edit_slice`, and
+`repo_map`.
 
 Sources: `ARCHITECTURE.md` §1 (AST-first progressive reads, `UNCHANGED`
 skips, anchored edits) and §3 (Tier 0 native tools);
@@ -128,5 +128,15 @@ exactly the edited text. Plan mode never edits. Rejected: the daemon writing
 the file after the path check, since a link swapped between the check and
 the write could send it outside the worktree.
 
-Left for later PRs: `repo_map`, and counting `UNCHANGED` skips in the flight
-recorder (Wave 3.3 benchmark).
+**Map (served).** **Decided (2026-12-23): the worktree as it is now.** The
+commit the worktree sits on is indexed from git's objects through the shared
+per-blob cache; the Rust files `git status` shows changed are read again in
+the agent's Zone C and indexed from those bytes, and deleted ones leave the
+map, so it agrees with `read_symbol`. Files that cannot be indexed are
+counted on the map's last line; more changed files than `git status` lists
+is refused. A map past its budget names the `after` path of the next page.
+Rejected: the last commit only (misses the agent's own uncommitted work),
+and indexing every file on each call (slow on large trees).
+
+Left for a later PR: counting `UNCHANGED` skips in the flight recorder
+(Wave 3.3 benchmark).
