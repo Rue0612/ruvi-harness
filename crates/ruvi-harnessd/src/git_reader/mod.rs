@@ -30,7 +30,7 @@ mod watchdog;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ruvi_harness_sandbox::find_bubblewrap;
+use ruvi_harness_sandbox::Bubblewrap;
 
 use self::batch::{BatchProcess, Query};
 pub use self::confine::{GIT_PROGRAM_NAME, READER_CPU_SECS, ReaderSandbox, find_git};
@@ -63,8 +63,8 @@ const KIND_TREE: &str = "tree";
 /// Everything a reader is built from.
 #[derive(Clone, Debug)]
 pub struct GitReaderSpec {
-    /// Absolute path of `bwrap`.
-    pub bubblewrap: PathBuf,
+    /// The host's `bwrap`.
+    pub bubblewrap: Bubblewrap,
     /// Program that understands `sandbox-exec` (the daemon's own executable).
     pub trampoline: PathBuf,
     /// Absolute path of git.
@@ -88,7 +88,7 @@ impl GitReaderSpec {
         let path_var = std::env::var_os("PATH");
         let git = find_git(path_var.as_deref()).ok_or(GitReadError::GitNotFound)?;
         let bubblewrap =
-            find_bubblewrap(path_var.as_deref()).ok_or(GitReadError::BubblewrapNotFound)?;
+            Bubblewrap::find(path_var.as_deref()).ok_or(GitReadError::BubblewrapNotFound)?;
         Ok(Self {
             bubblewrap,
             trampoline,

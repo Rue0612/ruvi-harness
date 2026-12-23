@@ -4,6 +4,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use super::shim_mounts;
+use crate::bubblewrap::Bubblewrap;
 use crate::bwrap::{SandboxError, ZoneASpec};
 use crate::policy::ResourceLimits;
 
@@ -151,7 +152,7 @@ fn the_launch_mounts_the_shim_and_hides_the_helper_dir() {
     };
     let launcher = crate::ZoneLauncher {
         trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
     };
     let (args, _guard) = launcher
         .build_zone_a_args(&spec, &empty, std::ffi::OsStr::new("agent"), &[])

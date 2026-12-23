@@ -12,8 +12,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::bubblewrap::Bubblewrap;
 use crate::bwrap_args::{LaunchInputs, build_bwrap_args};
-use crate::bwrap_exec::find_executable;
 #[cfg(target_os = "linux")]
 use crate::bwrap_exec::{create_empty_guard_dir, wait_with_timeout};
 use crate::path_guard::PathEscapeError;
@@ -84,8 +84,8 @@ pub struct RunOutcome {
 pub struct ZoneLauncher {
     /// Executable providing `sandbox-exec` (`ruvi-harnessd` or `ruvi-harness`).
     pub trampoline: PathBuf,
-    /// Resolved `bwrap` binary path, if available on `$PATH`.
-    pub bubblewrap: Option<PathBuf>,
+    /// The host's `bwrap`, if available on `$PATH`.
+    pub bubblewrap: Option<Bubblewrap>,
 }
 
 impl ZoneLauncher {
@@ -94,7 +94,7 @@ impl ZoneLauncher {
     pub fn new(trampoline: PathBuf, path_var: Option<&OsStr>) -> Self {
         Self {
             trampoline,
-            bubblewrap: find_executable(BUBBLEWRAP_PROGRAM, path_var),
+            bubblewrap: Bubblewrap::find(path_var),
         }
     }
 
@@ -192,7 +192,7 @@ impl ZoneLauncher {
         args: &[OsString],
         input: Option<&[u8]>,
     ) -> Result<RunOutcome, SandboxError> {
-        let bwrap_bin = self
+        let bubblewrap = self
             .bubblewrap
             .as_ref()
             .ok_or(SandboxError::BubblewrapMissing)?;
@@ -212,7 +212,7 @@ impl ZoneLauncher {
         let (bwrap_args, mut guard) = build_bwrap_args(&self.trampoline, &inputs, program, args)?;
         guard.own_empty_ro_dir(empty_ro_dir);
 
-        let mut command = std::process::Command::new(bwrap_bin);
+        let mut command = bubblewrap.command();
         let stdin = if input.is_some() {
             std::process::Stdio::piped()
         } else {

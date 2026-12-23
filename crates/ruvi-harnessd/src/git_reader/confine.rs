@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ruvi_harness_sandbox::{
-    DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, HelperSpec, LOADER_DIRS,
-    NO_GLOBAL_CONFIG, ResourceLimits, SYSTEM_READ_DIRS, SandboxPolicy, helper_bwrap_args,
+    Bubblewrap, DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, HelperSpec,
+    LOADER_DIRS, NO_GLOBAL_CONFIG, ResourceLimits, SYSTEM_READ_DIRS, SandboxPolicy,
+    helper_bwrap_args,
 };
 
 /// The git program name, looked up in `$PATH` by [`find_git`].
@@ -49,8 +50,8 @@ pub(crate) const LAUNCHER_WORKING_DIR: &str = "/";
 /// Where and how reader processes run.
 #[derive(Clone, Debug)]
 pub struct ReaderSandbox {
-    /// Absolute path of `bwrap`.
-    pub bubblewrap: PathBuf,
+    /// The host's `bwrap`.
+    pub bubblewrap: Bubblewrap,
     /// Program that understands `sandbox-exec` (the daemon's own executable).
     pub trampoline: PathBuf,
     /// Absolute path of git.
@@ -98,7 +99,7 @@ impl ReaderSandbox {
             working_dir: &self.shim,
             env: READER_ENV,
         };
-        let mut command = Command::new(&self.bubblewrap);
+        let mut command = self.bubblewrap.command();
         command
             .args(helper_bwrap_args(
                 &self.trampoline,

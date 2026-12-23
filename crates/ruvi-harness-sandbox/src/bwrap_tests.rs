@@ -24,7 +24,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
 
     let launcher = ZoneLauncher {
         trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
     };
 
     let zone_a = ZoneASpec {
@@ -182,7 +182,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
     let placed = agent_tmp.join("home/login.json");
     let launcher = ZoneLauncher {
         trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
     };
     let spec = ZoneASpec {
         worktree: &wt,
@@ -235,7 +235,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
     }
     let launcher = ZoneLauncher {
         trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
     };
     let mut spec = ZoneASpec {
         worktree: &wt,
@@ -301,7 +301,7 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
 
     let launcher = ZoneLauncher {
         trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
     };
     let spec = ZoneCSpec {
         worktree: &wt,
