@@ -1,111 +1,45 @@
-# Tier 0 surgical tools (Wave 1.2)
+# Surgical tools design
 
-Status: library implemented in `collective::surgical` (reads, skips and
-anchored edits); daemon and MCP wiring are a later PR.
-
-Sources: `ARCHITECTURE.md` §1 (AST-first progressive reads, `UNCHANGED`
-skips, anchored edits) and §3 (Tier 0 native tools);
-`docs/memory-design.md` §7 (stable injected bytes, compact at the source);
-`docs/cartography-design.md` §4–5 (symbols, spans, per-blob index).
+The library is built in `collective::surgical`. Agents can't call it yet (§6). Code cites the section numbers.
 
 ## 1. Shape
 
-Pure functions in `collective`, like the cartography and the output
-compactors: the daemon hands in a file's text and the symbols indexed from
-**that same text**, and gets back a bounded, byte-stable result. No I/O, no
-git, no parser (`AGENTS.md` rule 4). The daemon owns reading files from the
-agent's worktree, indexing them and exposing the tools over the agent's MCP
-socket.
-
-The symbols must describe the exact bytes read. The cartography index is per
-committed blob; an agent's worktree file may differ. The daemon therefore
-indexes the file's current bytes (its blob id is the git hash of the
-content, so the per-blob cache still applies) before a symbol read or edit.
-A span past the end of the text is refused as `StaleIndex`, and every edit
-re-checks a hash, so a mismatch fails closed instead of touching the wrong
-lines.
+Pure functions: the daemon gives the file's text and the symbols of **that same text**, and gets back a short result that is always the same for the same input. No I/O, Git or parser. A symbol past the end of the text is `StaleIndex`, and every edit checks a hash, so a mismatch changes nothing.
 
 ## 2. `repo_map`
 
-One line per file, then one line per symbol: kind, last qualname segment,
-line span, indented by qualname depth (a method under its `impl`). Files are
-sorted by path and symbols by line, so the same tree always renders the same
-bytes. Filter: a path prefix. Budget: `DEFAULT_MAP_BYTES` (16 KiB), capped at
-`MAX_MAP_BYTES` (256 KiB); whole files are dropped past it and a trailer
-counts what was left out. No hashes in the map: they would cost about 70
-bytes per symbol for content the agent has not read.
+- One line for each file, then one for each symbol: kind, name and lines, indented by depth.
+- Files are sorted by path, symbols by line. You can filter by path prefix.
+- 16 KiB by default, 256 KiB at most. Whole files are left out past that, and the last line counts them.
+- No hashes: about 70 bytes each, for text the agent hasn't read.
 
 ## 3. `read_symbol` and `read_slice`
 
-- `read_symbol(path, qualname, kind?)`: the symbol's lines. The kind is
-  optional when the name is unique in the file; two symbols with one
-  identity are refused (`Ambiguous`), never picked by position, as for
-  memory anchors.
-- `read_slice(path, start, end)`: lines `start..=end`, 1-based; an `end`
-  past the file is cut to the last line.
-- At most `MAX_READ_LINES` (400) lines per read. A longer symbol is refused
-  with its span, so the agent reads the part it needs.
-- The text is returned byte for byte (line endings included, no line
-  numbers), so it can be pasted back as an edit anchor. Header line:
-  `TEXT <path> L<start>-<end> sha256:<hex>`. Control characters and spaces
-  in a path are replaced, so a file name cannot add a line or shift a field.
+- `read_symbol(path, qualname, kind?)`: `kind` only when the name isn't unique. Two identical symbols are `Ambiguous`.
+- `read_slice(path, start, end)`: lines from 1, both included.
+- Up to 400 lines. A longer symbol is refused, with its lines.
+- The text comes exactly as it is, so it works as an edit anchor. First line: `TEXT <path> L<start>-<end> sha256:<hex>`. Control characters and spaces in a path are replaced.
 
-## 4. `UNCHANGED` skips
+## 4. `UNCHANGED`
 
-The hash is `sha256:` over the exact returned bytes, **not** the symbol's
-`sha256-ast1`: `ast1` ignores docs, comments and layout, so it would skip
-text the agent has never seen.
+A read can send `known`, the hash it already has. If it matches, the answer is `UNCHANGED <path> L<start>-<end> <hash>`. The hash covers the exact bytes, not `ast1`, which ignores comments.
 
-**Decided (Rue, 2026-12-19, always the safest option): the agent asks for the
-skip.** A read takes an optional `known` hash; when it equals the current
-text's hash (`Excerpt::matches`), the answer is the single line
-`UNCHANGED <path> L<start>-<end> <hash>`. Without `known`, the text is always
-sent.
+**Rejected:** the daemon remembers what it sent and skips by itself. It can't see when an agent's context is compacted, so it could skip text the agent no longer has.
 
-Rejected: a per-session ledger in the daemon that remembers what it returned
-and skips on its own. It saves tokens without the agent's help, but the
-daemon cannot see an external agent's context being compacted, so it would
-answer `UNCHANGED` for text the agent no longer holds, and the agent could
-then edit lines it has not seen. With `known`, the agent at least states that
-it holds that exact text.
+## 5. Edits
 
-## 5. Anchored surgical edits
+An edit replaces whole lines, named by symbol or by line range, and needs the hash of those exact lines.
 
-Rule (Rue, 2026-12-19): always the safest option.
+- Wrong hash: `Stale` and the current hash. The agent must read again.
+- Right hash: the new text, with the lines and hash of the new part, so the next edit needs no read.
+- The new text is written exactly as given, or not at all. If the old lines end in a line break, the new ones must too (`MissingLineBreak`). Empty text deletes the lines.
+- A file can't grow past 4 MiB, the index's limit.
+- One edit per call. Plan mode doesn't have this tool.
 
-One edit per call replaces whole lines of the file's current text, anchored
-on the `sha256:` hash of exactly those bytes as last read:
+**Rejected:**
+- Match a string (`str_replace`): a short one says nothing about the lines around it.
+- Add a missing line break, or write without one: changes the agent's text, or joins two lines.
 
-- replace a symbol: `qualname`, optional kind, and the hash of the symbol's
-  text;
-- replace a line range: `start`, `end` and the hash of those lines.
+## 6. Left to do
 
-A hash mismatch answers `Stale` with the current hash (no text), so the agent
-re-reads through `read_symbol`/`read_slice`, the one path that applies the
-read limits. The result is the new file text plus the span and hash of the
-lines the replacement now occupies, so the next edit can chain without a
-re-read.
-
-The replacement is written exactly as given or not at all. When the replaced
-lines end with a line break, a non-empty replacement must too
-(`MissingLineBreak`); an empty replacement deletes the lines. An edit may not
-grow the file past the indexer's blob cap (`MAX_EDITED_BYTES` =
-`MAX_BLOB_BYTES`), so the file keeps its symbols. Plan mode never offers the
-edit tool (`ToolAccess::Write`, ADR 0015).
-
-Rejected, as less safe:
-
-- an exact-string anchor (`str_replace` style): a short unique string proves
-  nothing about the lines around it, while a region hash proves the agent
-  saw every byte it replaces;
-- adding a missing final line break, or inserting the replacement as given:
-  the first silently changes agent output, the second joins two lines.
-
-Kept, same safety either way (listed for Rue): `Stale` returns the hash
-only, not the current text; one edit per call, not an all-or-nothing batch.
-
-## 6. Left for the wiring PR
-
-Tool schemas and names on the agent MCP socket, the `known` argument, reading
-worktree files through the confined path guard, writing edits back, and
-counting `UNCHANGED` skips in the flight recorder (Wave 3.3 benchmark).
+Put the tools on the MCP socket, read and write worktree files safely, and count `UNCHANGED` in the flight recorder.
