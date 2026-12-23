@@ -1,4 +1,9 @@
-# ruvi-harness
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/svg/ruvi-harness-wordmark-dark.svg">
+    <img alt="ruvi-harness" src="./docs/brand/svg/ruvi-harness-wordmark-light.svg" height="119">
+  </picture>
+</h1>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rue0612/ruvi-harness/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rue0612/ruvi-harness/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)](./Cargo.toml)
@@ -150,6 +155,11 @@ collective [--data-dir PATH] mcp      # let other tools read them over MCP
 ```
 
 Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. The daemon speaks JSON-RPC, one message per line, on `daemon.sock` there.
+
+## Docs
+
+- [Architecture](./ARCHITECTURE.md), [decisions](./docs/decisions/) and [tasks](./TASKS.md)
+- [Brand guide](./docs/brand/README.md)
 
 ## Development
 
