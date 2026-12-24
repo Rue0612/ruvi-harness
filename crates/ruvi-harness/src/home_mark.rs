@@ -91,9 +91,8 @@ impl Big {
     /// What the cursor shows where the finished one has `cell`.
     fn cell(self, row: usize, col: usize, cell: char, pieces: usize) -> char {
         match self {
-            Self::Dark => EMPTY,
             Self::Block if row >= BLOCK_TOP && col < BLOCK_WIDTH => FULL,
-            Self::Block => EMPTY,
+            Self::Dark | Self::Block => EMPTY,
             Self::Whole => cell,
             Self::Building(_) if cell == EMPTY => EMPTY,
             Self::Building(frame) => {
