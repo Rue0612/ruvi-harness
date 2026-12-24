@@ -185,18 +185,76 @@ fn path_cost(path: &[String]) -> usize {
 
 /// One [`BlobCache`] shared by every review the daemon prepares, so a turn
 /// re-parses only the blobs it changed.
+///
+/// The internal lock is held only for in-memory lookups and inserts—never
+/// across git or parser subprocess I/O—so cache hits do not wait behind active
+/// indexing runs.
 #[derive(Clone)]
 pub struct SharedBlobCache(Arc<Mutex<BlobCache>>);
 
 impl Default for SharedBlobCache {
     fn default() -> Self {
-        Self(Arc::new(Mutex::new(BlobCache::new(DEFAULT_CACHE_BYTES))))
+        Self::new(DEFAULT_CACHE_BYTES)
     }
 }
 
 impl SharedBlobCache {
-    /// The cache, for one indexing at a time.
-    pub fn lock(&self) -> MutexGuard<'_, BlobCache> {
+    /// An empty shared cache holding at most about `capacity` bytes.
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        Self(Arc::new(Mutex::new(BlobCache::new(capacity))))
+    }
+
+    /// Looks up every key in one lock acquisition, updating recency for hits.
+    #[must_use]
+    pub fn get_batch(&self, keys: &[BlobKey]) -> Vec<Option<Arc<BlobIndex>>> {
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        let mut cache = self.lock();
+        keys.iter().map(|key| cache.get(key)).collect()
+    }
+
+    /// Inserts every `(key, index)` pair in one lock acquisition and returns
+    /// the stored pointers in the same order.
+    #[must_use]
+    pub fn insert_batch(
+        &self,
+        entries: Vec<(BlobKey, BlobIndex)>,
+    ) -> Vec<(BlobKey, Arc<BlobIndex>)> {
+        if entries.is_empty() {
+            return Vec::new();
+        }
+        let mut cache = self.lock();
+        entries
+            .into_iter()
+            .map(|(key, index)| {
+                let stored = cache.insert(key, index);
+                (key, stored)
+            })
+            .collect()
+    }
+
+    /// Number of cached blobs.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    /// Whether nothing is cached.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+
+    /// Estimated bytes held.
+    #[must_use]
+    pub fn used_bytes(&self) -> usize {
+        self.lock().used_bytes()
+    }
+
+    /// Acquires the inner cache lock, recovering from a poisoned mutex.
+    fn lock(&self) -> MutexGuard<'_, BlobCache> {
         // A panic while indexing leaves the cache usable: entries are
         // inserted whole.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -206,5 +264,33 @@ impl SharedBlobCache {
 impl fmt::Debug for SharedBlobCache {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("SharedBlobCache")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BlobIndex, BlobKey, DEFAULT_CACHE_BYTES, SharedBlobCache};
+    use crate::cartography::SkipCause;
+    use crate::git_reader::ObjectId;
+
+    #[test]
+    fn shared_cache_recovers_from_poisoned_mutex() {
+        let cache = SharedBlobCache::new(DEFAULT_CACHE_BYTES);
+        let key = BlobKey::current(ObjectId::parse(&"ab".repeat(20)).expect("object id"));
+        let _ = cache.insert_batch(vec![(key, BlobIndex::Skipped(SkipCause::Crashed))]);
+
+        let poisoned = cache.clone();
+        let handle = std::thread::spawn(move || {
+            let _guard = poisoned.0.lock().expect("lock before panic");
+            panic!("simulated panic while holding inner lock");
+        });
+        assert!(handle.join().is_err());
+
+        assert_eq!(cache.len(), 1);
+        let hits = cache.get_batch(&[key]);
+        assert_eq!(
+            hits[0].as_deref(),
+            Some(&BlobIndex::Skipped(SkipCause::Crashed))
+        );
     }
 }

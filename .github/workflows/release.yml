@@ -1,9 +1,10 @@
 # Builds prebuilt release executables across Linux and macOS and publishes them
 # with SHA256SUMS on version tags (Ruvi ADR 0014).
 #
-# The Linux CI runs first, so a tag never ships an unverified commit. A manual
-# run builds and uploads the bundle without publishing a release. The macOS
-# tests run in their own job (`test-macos`) and gate only the macOS build.
+# The Linux CI runs first, so a tag never ships an unverified commit. A pull
+# request touching the release setup or a manual run builds and validates the
+# bundle without publishing a release. The macOS tests run in their own job
+# (`test-macos`) and gate only the macOS build.
 #
 # The release is published as soon as the Linux builds pass. The macOS build
 # runs in parallel on a runner that can be slow or unavailable, so it never
@@ -16,10 +17,20 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - ruvi-plugin.toml
+      - Cargo.toml
+      - Cargo.lock
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,14 +40,14 @@ env:
 jobs:
   ci:
     name: CI
+    # A pull request already runs CI on its own.
+    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/ci.yml
-    # macOS tests run in the separate non-blocking `test-macos` job below.
-    with:
-      macos: "false"
 
   build:
     name: Build release executables (${{ matrix.target }})
     needs: ci
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -83,6 +94,8 @@ jobs:
   test-macos:
     name: Tests (macos-latest)
     needs: ci
+    # A pull request already runs macOS tests in CI.
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -102,6 +115,7 @@ jobs:
   build-macos:
     name: Build release executables (${{ matrix.target }})
     needs: [ci, test-macos]
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.ci.result == 'skipped') && (needs.test-macos.result == 'success' || needs.test-macos.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -136,6 +150,33 @@ jobs:
           install -m 0755 target/release/ruvi-harness "dist/ruvi-harness-${{ matrix.target }}"
           install -m 0755 target/release/ruvi-harnessd "dist/ruvi-harnessd-${{ matrix.target }}"
           install -m 0755 target/release/collective "dist/collective-${{ matrix.target }}"
+      - name: Verify macOS assets match ruvi-plugin.toml
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'EOF'
+          import os, sys, tomllib
+
+          target = os.environ["TARGET"]
+          with open("ruvi-plugin.toml", "rb") as f:
+              assets = tomllib.load(f)["release"]["assets"]
+
+          if target not in assets:
+              print(f"::error::ruvi-plugin.toml [release].assets does not list {target}")
+              sys.exit(1)
+
+          expected = {
+              assets[target],
+              f"ruvi-harnessd-{target}",
+              f"collective-{target}",
+          }
+          built = set(os.listdir("dist"))
+          for name in sorted(expected - built):
+              print(f"::error::expected release asset {name} was not built")
+          for name in sorted(built - expected):
+              print(f"::error::{name} was built but is not expected from ruvi-plugin.toml")
+          sys.exit(1 if expected != built else 0)
+          EOF
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.target }}
@@ -149,18 +190,65 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: dist-*
+          pattern: dist-*-linux
           merge-multiple: true
           path: dist
-      - name: Verify executables and compute SHA256SUMS
+      - name: Verify Linux assets match ruvi-plugin.toml
         run: |
-          for target in x86_64-linux aarch64-linux; do
-            for bin in ruvi-harness ruvi-harnessd collective; do
-              test -f "dist/${bin}-${target}"
-            done
-          done
+          python3 - <<'EOF'
+          import os, sys, tomllib
+
+          with open("ruvi-plugin.toml", "rb") as f:
+              assets = tomllib.load(f)["release"]["assets"]
+
+          linux_assets = {
+              target: name for target, name in assets.items() if target.endswith("-linux")
+          }
+          if not linux_assets:
+              print("::error::ruvi-plugin.toml [release].assets lists no Linux targets")
+              sys.exit(1)
+
+          expected = set()
+          for target, name in linux_assets.items():
+              expected.add(name)
+              expected.add(f"ruvi-harnessd-{target}")
+              expected.add(f"collective-{target}")
+
+          built = set(os.listdir("dist"))
+          for name in sorted(expected - built):
+              print(f"::error::expected release asset {name} was not built")
+          for name in sorted(built - expected):
+              print(f"::error::{name} was built but is not expected from ruvi-plugin.toml")
+          sys.exit(1 if expected != built else 0)
+          EOF
+      - name: Verify manifest versions and tag
+        run: |
+          python3 - <<'EOF'
+          import os, sys, tomllib
+
+          with open("Cargo.toml", "rb") as f:
+              workspace = tomllib.load(f)["workspace"]["package"]["version"]
+          with open("ruvi-plugin.toml", "rb") as f:
+              plugin = tomllib.load(f)["plugin"]["version"]
+
+          if workspace != plugin:
+              print(f"::error::Cargo.toml version {workspace} != ruvi-plugin.toml version {plugin}")
+              sys.exit(1)
+
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              tag = os.environ["GITHUB_REF_NAME"]
+              if tag != f"v{workspace}":
+                  print(f"::error::tag {tag} != v{workspace} (Cargo.toml {workspace}, ruvi-plugin.toml {plugin})")
+                  sys.exit(1)
+          EOF
+      - name: Compute SHA256SUMS
+        run: |
           chmod 0755 dist/ruvi-harness-* dist/ruvi-harnessd-* dist/collective-*
           (
             cd dist
@@ -183,6 +271,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -199,6 +289,13 @@ jobs:
             --verify-tag \
             --generate-notes \
             dist/*
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/ruvi-harness-*
+            dist/ruvi-harnessd-*
+            dist/collective-*
 
   attach-macos:
     name: Attach macOS executables to the release
@@ -210,6 +307,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -238,3 +337,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --clobber \
             dist/*-aarch64-macos dist/SHA256SUMS
+      - name: Attest macOS build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*-aarch64-macos

@@ -2,6 +2,8 @@
 
 use serde_json::{Value, json};
 
+use crate::canary::{CanaryRegistry, ScanVerdict, SecretScanner};
+
 use super::*;
 
 const MESSAGES: &str = "/v1/messages";
@@ -10,16 +12,26 @@ fn json_headers() -> Vec<(String, String)> {
     vec![("Content-Type".to_owned(), "application/json".to_owned())]
 }
 
-fn post(path: &str, body: &Value) -> Result<(), &'static str> {
-    check_request("POST", path, &json_headers(), body.to_string().as_bytes())
+fn post(path: &str, body: &Value) -> Result<(), RequestRuleError> {
+    let reg = CanaryRegistry::new();
+    let scanner = SecretScanner::new(&reg);
+    check_request(
+        "POST",
+        path,
+        &json_headers(),
+        body.to_string().as_bytes(),
+        &scanner,
+    )
 }
 
-fn post_raw(headers: &[(&str, &str)], body: &[u8]) -> Result<(), &'static str> {
+fn post_raw(headers: &[(&str, &str)], body: &[u8]) -> Result<(), RequestRuleError> {
+    let reg = CanaryRegistry::new();
+    let scanner = SecretScanner::new(&reg);
     let headers: Vec<_> = headers
         .iter()
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect();
-    check_request("POST", MESSAGES, &headers, body)
+    check_request("POST", MESSAGES, &headers, body, &scanner)
 }
 
 fn message_with(block: &Value) -> Value {
@@ -90,17 +102,25 @@ fn the_conversation_token_count_and_model_requests_pass() {
     ] {
         assert_eq!(post(path, &agent_turn()), Ok(()), "{path}");
     }
+    let reg = CanaryRegistry::new();
+    let scanner = SecretScanner::new(&reg);
     for path in [
         "/v1/models",
         "/v1/models?limit=1000",
         "/v1/models/claude-opus-5-6",
     ] {
-        assert_eq!(check_request("GET", path, &[], b""), Ok(()), "{path}");
+        assert_eq!(
+            check_request("GET", path, &[], b"", &scanner),
+            Ok(()),
+            "{path}"
+        );
     }
 }
 
 #[test]
 fn any_other_method_or_path_is_refused() {
+    let reg = CanaryRegistry::new();
+    let scanner = SecretScanner::new(&reg);
     for (method, path) in [
         ("GET", MESSAGES),
         ("PUT", MESSAGES),
@@ -123,10 +143,10 @@ fn any_other_method_or_path_is_refused() {
         ("GET", "/v1/models?limit=1#/v1/files"),
     ] {
         let body = if method == "GET" { &b""[..] } else { b"{}" };
-        let checked = check_request(method, path, &json_headers(), body);
+        let checked = check_request(method, path, &json_headers(), body, &scanner);
         assert!(checked.is_err(), "{method} {path}");
     }
-    assert!(check_request("GET", "/v1/models", &[], b"{}").is_err());
+    assert!(check_request("GET", "/v1/models", &[], b"{}", &scanner).is_err());
 }
 
 #[test]
@@ -240,10 +260,55 @@ fn a_refusal_says_why() {
     let tool = json!({ "tools": [{ "type": "web_fetch_20260318", "name": "web_fetch" }] });
     assert_eq!(
         post(MESSAGES, &tool),
-        Err("tools that run on the server are not allowed")
+        Err(RequestRuleError::Refused(
+            "tools that run on the server are not allowed"
+        ))
     );
     assert_eq!(
         post(MESSAGES, &json!({ "container": "c" })),
-        Err("remote MCP servers and server containers are not allowed")
+        Err(RequestRuleError::Refused(
+            "remote MCP servers and server containers are not allowed"
+        ))
+    );
+}
+
+#[test]
+fn decoded_json_keys_values_and_opaque_fields_are_scanned_for_leaks() {
+    let mut reg = CanaryRegistry::new();
+    let canary = "RUVI_CANARY_0123456789abcdef0123456789abcdef";
+    reg.register_canary(canary);
+    reg.register_secret("TEST_SECRET_MARKER_VALUE_12345");
+    let scanner = SecretScanner::new(&reg);
+    let headers = json_headers();
+
+    // Escaped canary in message content.
+    let body = br#"{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"\u0052UVI_CANARY_0123456789abcdef0123456789abcdef"}]}"#;
+    assert_eq!(
+        check_request("POST", MESSAGES, &headers, body, &scanner),
+        Err(RequestRuleError::SecretLeak(ScanVerdict::CanaryTriggered {
+            token: canary.to_owned()
+        }))
+    );
+
+    // Escaped secret inside OPAQUE_FIELDS (`input`, `input_schema`, `schema`, `input_examples`).
+    for opaque in [
+        br#"{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"f","input":{"arg":"\u0054EST_SECRET_MARKER_VALUE_12345"}}]}]}"#.as_slice(),
+        br#"{"tools":[{"name":"f","input_schema":{"\u0054EST_SECRET_MARKER_VALUE_12345":{"type":"string"}}}]}"#.as_slice(),
+        br#"{"output_config":{"format":{"type":"json_schema","schema":{"properties":{"k":{"const":"\u0054EST_SECRET_MARKER_VALUE_12345"}}}}}}"#.as_slice(),
+        br#"{"tools":[{"name":"f","input_examples":[{"v":"\u0054EST_SECRET_MARKER_VALUE_12345"}]}]}"#.as_slice(),
+    ] {
+        assert_eq!(
+            check_request("POST", MESSAGES, &headers, opaque, &scanner),
+            Err(RequestRuleError::SecretLeak(ScanVerdict::RegisteredSecret))
+        );
+    }
+
+    // Escaped secret in a JSON object key.
+    let key_body = br#"{"\u0052UVI_CANARY_0123456789abcdef0123456789abcdef":"v"}"#;
+    assert_eq!(
+        check_request("POST", MESSAGES, &headers, key_body, &scanner),
+        Err(RequestRuleError::SecretLeak(ScanVerdict::CanaryTriggered {
+            token: canary.to_owned()
+        }))
     );
 }

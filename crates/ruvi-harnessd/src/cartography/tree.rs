@@ -13,9 +13,11 @@ use collective::cartography::symbol::FileSymbols;
 
 use super::batch::{BlobIndex, IndexerError, SkipCause, index_blobs};
 use super::build_code::BuildCode;
-use super::cache::{BlobCache, BlobKey};
+use super::cache::{BlobKey, SharedBlobCache};
 use super::manifest::{MANIFEST_NAME, MAX_MANIFESTS, crate_name};
-use crate::git_reader::{BlobRead, GitReadError, GitReader, ObjectId, Skipped, TreeFile};
+use crate::git_reader::{
+    BlobRead, GitReadError, GitReader, ObjectId, Skipped, TreeFile, TreeListing,
+};
 
 /// Paths that end with this are indexed (Rust only in v1, design §8).
 pub const RUST_SOURCE_SUFFIX: &str = ".rs";
@@ -82,12 +84,28 @@ pub enum TreeIndexError {
     Indexer(#[from] IndexerError),
 }
 
+/// Confined repository object access needed to index a tree.
+trait TreeReader {
+    fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError>;
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError>;
+}
+
+impl TreeReader for GitReader {
+    fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError> {
+        Self::list_tree(self, tree)
+    }
+
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
+        Self::read_blob(self, blob)
+    }
+}
+
 /// What indexing a tree uses.
 pub struct Indexer<'a> {
     /// Confined access to the repository's objects.
     pub reader: &'a mut GitReader,
-    /// Answers kept from earlier trees.
-    pub cache: &'a mut BlobCache,
+    /// Answers kept from earlier trees, shared across concurrent callers.
+    pub cache: &'a SharedBlobCache,
     /// Makes one confined helper process
     /// ([`IndexerSandbox::command`](super::IndexerSandbox::command)).
     pub launch: &'a dyn Fn() -> Command,
@@ -97,32 +115,55 @@ pub struct Indexer<'a> {
 
 /// Indexes the Rust files of `tree`, parsing only blobs the cache lacks.
 ///
+/// The shared cache lock is acquired only for in-memory batch lookups and
+/// inserts, never across git or parser subprocess I/O.
+///
 /// # Errors
 ///
 /// A [`TreeIndexError`] when git or the helper fails as a whole. A single
 /// blob the helper cannot handle is a [`FileIndex::Skipped`], not an error.
 pub fn index_tree(indexer: &mut Indexer<'_>, tree: ObjectId) -> Result<TreeIndex, TreeIndexError> {
-    let listing = indexer.reader.list_tree(tree)?;
+    index_tree_with(
+        indexer.reader,
+        indexer.cache,
+        indexer.launch,
+        indexer.timeout,
+        tree,
+    )
+}
+
+fn index_tree_with<R: TreeReader>(
+    reader: &mut R,
+    cache: &SharedBlobCache,
+    launch: &dyn Fn() -> Command,
+    timeout: Duration,
+    tree: ObjectId,
+) -> Result<TreeIndex, TreeIndexError> {
+    let listing = reader.list_tree(tree)?;
     let (rust, other): (Vec<_>, Vec<_>) = listing
         .files
         .into_iter()
         .partition(|file| file.path.ends_with(RUST_SOURCE_SUFFIX));
-    let mut answers = HashMap::new();
-    let mut missing = Vec::new();
     let mut seen = HashSet::new();
-    for file in &rust {
-        if !seen.insert(file.blob) {
-            continue;
-        }
-        match indexer.cache.get(&BlobKey::current(file.blob)) {
+    let unique: Vec<ObjectId> = rust
+        .iter()
+        .map(|file| file.blob)
+        .filter(|&blob| seen.insert(blob))
+        .collect();
+    let keys: Vec<BlobKey> = unique.iter().map(|&blob| BlobKey::current(blob)).collect();
+    let cached = cache.get_batch(&keys);
+    let mut answers = HashMap::with_capacity(unique.len());
+    let mut missing = Vec::new();
+    for (blob, hit) in unique.into_iter().zip(cached) {
+        match hit {
             Some(index) => {
-                answers.insert(file.blob, index);
+                answers.insert(blob, index);
             }
-            None => missing.push(file.blob),
+            None => missing.push(blob),
         }
     }
-    parse_missing(indexer, &missing, &mut answers)?;
-    let (crates, build_code) = read_manifests(indexer.reader, &other)?;
+    parse_missing(reader, cache, launch, timeout, &missing, &mut answers)?;
+    let (crates, build_code) = read_manifests(reader, &other)?;
     let files = rust
         .into_iter()
         .map(|file| {
@@ -148,8 +189,8 @@ pub fn index_tree(indexer: &mut Indexer<'_>, tree: ObjectId) -> Result<TreeIndex
 
 /// The name of each crate among `files`, by directory, and what a build
 /// runs. A manifest that is too large or in an unusual form gives no name.
-fn read_manifests(
-    reader: &mut GitReader,
+fn read_manifests<R: TreeReader>(
+    reader: &mut R,
     files: &[TreeFile],
 ) -> Result<(CrateNames, BuildCode), GitReadError> {
     let mut build_code = BuildCode::default();
@@ -176,38 +217,46 @@ fn read_manifests(
 
 /// Reads and parses `missing` in batches of at most [`MAX_BATCH_BYTES`],
 /// recording each answer in the cache (when worth keeping) and in `answers`.
-fn parse_missing(
-    indexer: &mut Indexer<'_>,
+fn parse_missing<R: TreeReader>(
+    reader: &mut R,
+    cache: &SharedBlobCache,
+    launch: &dyn Fn() -> Command,
+    timeout: Duration,
     missing: &[ObjectId],
     answers: &mut HashMap<ObjectId, Arc<BlobIndex>>,
 ) -> Result<(), TreeIndexError> {
     let mut batch: Vec<(ObjectId, Vec<u8>)> = Vec::new();
+    let mut too_large: Vec<(BlobKey, BlobIndex)> = Vec::new();
     let mut batch_bytes = 0;
     for &blob in missing {
-        match indexer.reader.read_blob(blob)? {
+        match reader.read_blob(blob)? {
             BlobRead::TooLarge { .. } => {
-                record(
-                    indexer,
-                    answers,
-                    blob,
+                too_large.push((
+                    BlobKey::current(blob),
                     BlobIndex::Skipped(SkipCause::TooLarge),
-                );
+                ));
             }
             BlobRead::Bytes(bytes) => {
                 batch_bytes += bytes.len();
                 batch.push((blob, bytes));
                 if batch_bytes >= MAX_BATCH_BYTES {
-                    flush(indexer, answers, &mut batch)?;
+                    flush(cache, launch, timeout, answers, &mut batch)?;
                     batch_bytes = 0;
                 }
             }
         }
     }
-    flush(indexer, answers, &mut batch)
+    flush(cache, launch, timeout, answers, &mut batch)?;
+    for (key, index) in cache.insert_batch(too_large) {
+        answers.insert(key.blob, index);
+    }
+    Ok(())
 }
 
 fn flush(
-    indexer: &mut Indexer<'_>,
+    cache: &SharedBlobCache,
+    launch: &dyn Fn() -> Command,
+    timeout: Duration,
     answers: &mut HashMap<ObjectId, Arc<BlobIndex>>,
     batch: &mut Vec<(ObjectId, Vec<u8>)>,
 ) -> Result<(), TreeIndexError> {
@@ -215,29 +264,26 @@ fn flush(
         return Ok(());
     }
     let blobs: Vec<&[u8]> = batch.iter().map(|(_, bytes)| bytes.as_slice()).collect();
-    let results = index_blobs(indexer.launch, &blobs, indexer.timeout)?;
+    let results = index_blobs(launch, &blobs, timeout)?;
+    let mut to_cache = Vec::new();
     for ((blob, _), result) in batch.drain(..).zip(results) {
-        record(indexer, answers, blob, result);
+        if should_cache(&result) {
+            to_cache.push((BlobKey::current(blob), result));
+        } else {
+            answers.insert(blob, Arc::new(result));
+        }
+    }
+    for (key, index) in cache.insert_batch(to_cache) {
+        answers.insert(key.blob, index);
     }
     Ok(())
 }
 
-fn record(
-    indexer: &mut Indexer<'_>,
-    answers: &mut HashMap<ObjectId, Arc<BlobIndex>>,
-    blob: ObjectId,
-    index: BlobIndex,
-) {
-    let keep = match &index {
+const fn should_cache(index: &BlobIndex) -> bool {
+    match index {
         BlobIndex::Symbols { .. } => true,
         BlobIndex::Skipped(cause) => cause.is_deterministic(),
-    };
-    let index = if keep {
-        indexer.cache.insert(BlobKey::current(blob), index)
-    } else {
-        Arc::new(index)
-    };
-    answers.insert(blob, index);
+    }
 }
 
 /// One file's view of its blob's answer. The path was checked by the tree
@@ -254,3 +300,7 @@ fn file_index(path: String, answer: &BlobIndex) -> FileIndex {
         BlobIndex::Skipped(cause) => FileIndex::Skipped(*cause),
     }
 }
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;

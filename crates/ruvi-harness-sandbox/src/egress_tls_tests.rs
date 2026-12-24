@@ -50,7 +50,9 @@ fn forward(name: &str, port: u16) -> ProxyRequestKind {
 fn credential_host_forward_is_dialed_over_tls_on_the_https_port() {
     let policy = credential_policy();
     let kind = forward(CREDENTIAL_HOST, DEFAULT_HTTP_PORT);
-    let route = route_request(&policy, &kind).unwrap();
+    let reg = CanaryRegistry::new();
+    let scanner = SecretScanner::new(&reg);
+    let route = route_request(&policy, &kind, &scanner).unwrap();
     assert_eq!(route.port, DEFAULT_HTTPS_PORT);
     assert!(route.tls);
 }
@@ -60,7 +62,9 @@ fn credential_host_forward_on_another_port_is_denied() {
     // An explicit port would let an agent pick a cleartext or odd upstream.
     let policy = credential_policy().with_ports([DEFAULT_HTTPS_PORT, 8080]);
     let kind = forward(CREDENTIAL_HOST, 8080);
-    assert!(route_request(&policy, &kind).is_err());
+    let reg = CanaryRegistry::new();
+    let scanner = SecretScanner::new(&reg);
+    assert!(route_request(&policy, &kind, &scanner).is_err());
 }
 
 #[test]
@@ -72,7 +76,9 @@ fn connect_to_a_credential_host_is_denied() {
         port: DEFAULT_HTTPS_PORT,
         initial_bytes: Vec::new(),
     };
-    assert!(route_request(&policy, &kind).is_err());
+    let reg = CanaryRegistry::new();
+    let scanner = SecretScanner::new(&reg);
+    assert!(route_request(&policy, &kind, &scanner).is_err());
 }
 
 #[test]
@@ -82,17 +88,21 @@ fn credential_host_forward_outside_the_request_rules_is_denied() {
     if let ProxyRequestKind::Forward { path, .. } = &mut kind {
         "/v1/files".clone_into(path);
     }
-    assert!(route_request(&policy, &kind).is_err());
+    let reg = CanaryRegistry::new();
+    let scanner = SecretScanner::new(&reg);
+    assert!(route_request(&policy, &kind, &scanner).is_err());
 }
 
 #[test]
 fn plain_forward_to_a_credential_free_host_keeps_its_port_and_allowlist() {
     let policy = EgressPolicy::new([host("example.com")]);
     let kind = forward("example.com", DEFAULT_HTTP_PORT);
+    let reg = CanaryRegistry::new();
+    let scanner = SecretScanner::new(&reg);
     // Port 80 is not allowlisted by default, and no TLS upgrade applies.
-    assert!(route_request(&policy, &kind).is_err());
+    assert!(route_request(&policy, &kind, &scanner).is_err());
     let policy = policy.with_ports([DEFAULT_HTTP_PORT]);
-    let route = route_request(&policy, &kind).unwrap();
+    let route = route_request(&policy, &kind, &scanner).unwrap();
     assert_eq!((route.port, route.tls), (DEFAULT_HTTP_PORT, false));
 }
 

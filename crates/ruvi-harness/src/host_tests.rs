@@ -65,3 +65,23 @@ fn respond_carries_the_error_code() {
     assert_eq!(sent["id"], 7);
     assert_eq!(sent["error"]["code"], -32601);
 }
+
+#[tokio::test]
+async fn cancel_sends_cancel_notification_and_ignores_late_answer() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let host = Host::new(tx);
+    let (id, mut answer_rx) = host.start_request(methods::UI_CONFIRM, &json!({})).unwrap();
+    let sent = rx.recv().await.unwrap();
+    assert_eq!(sent["method"], methods::UI_CONFIRM);
+    assert_eq!(sent["id"], id);
+
+    host.cancel(id);
+    let cancel = rx.recv().await.unwrap();
+    assert_eq!(cancel["method"], methods::CANCEL_REQUEST);
+    assert_eq!(cancel["params"], json!({ "id": id }));
+    assert!(cancel.get("id").is_none(), "cancel must be a notification");
+
+    // A late answer for the cancelled id is ignored without panicking.
+    host.complete(&json!({ "jsonrpc": "2.0", "id": id, "result": { "choice": "allow" } }));
+    assert!(answer_rx.try_recv().is_err());
+}

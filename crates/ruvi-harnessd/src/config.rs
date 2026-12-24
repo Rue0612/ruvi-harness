@@ -35,10 +35,12 @@ pub enum WritePolicy {
     /// acceptance or explicit `git merge`.
     #[default]
     Review,
-    /// Isolated worktree per agent; daemon creates a backup checkpoint and
+    /// Reserved (not wired to turns yet; rejected at daemon startup):
+    /// isolated worktree per agent; daemon creates a backup checkpoint and
     /// automatically applies conflict-free diffs without interactive review.
     AutoApply,
-    /// Single-agent edits target the main checkout directly, automatically
+    /// Reserved (not wired to turns yet; rejected at daemon startup):
+    /// single-agent edits target the main checkout directly, automatically
     /// promoting concurrent agents into isolated worktrees whenever 2 or more
     /// agents share a repository.
     Direct,
@@ -66,9 +68,11 @@ pub enum OnQuotaExhausted {
     /// switching providers (default; never silently spends tokens elsewhere).
     #[default]
     Ask,
-    /// Freeze and advise waiting until the provider reset timer elapses.
+    /// Reserved (not wired to turns yet; rejected at daemon startup):
+    /// freeze and advise waiting until the provider reset timer elapses.
     Wait,
-    /// Automatically suggest or route handoff to the next configured fallback
+    /// Reserved (not wired to turns yet; rejected at daemon startup):
+    /// automatically suggest or route handoff to the next configured fallback
     /// agent in `fallback_agents`.
     Fallback,
 }
