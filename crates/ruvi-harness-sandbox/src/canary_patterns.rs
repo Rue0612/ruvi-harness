@@ -127,6 +127,82 @@ pub(crate) fn percent_decode_if_present(payload: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&decoded).into_owned())
 }
 
+/// Decodes JSON string escape sequences (`\uXXXX` including UTF-16 surrogate
+/// pairs, `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`) when `\` is present,
+/// returning `None` on payloads without `\`.
+///
+/// Malformed `\uXXXX` sequences and unknown escapes are preserved literally
+/// without panicking; unpaired UTF-16 surrogates decode to
+/// [`char::REPLACEMENT_CHARACTER`] so subsequent escapes still decode.
+pub(crate) fn json_unescape_if_present(payload: &str) -> Option<String> {
+    let bytes = payload.as_bytes();
+    if !bytes.contains(&b'\\') {
+        return None;
+    }
+    let mut out = String::with_capacity(payload.len());
+    let mut i = 0usize;
+    let mut chunk_start = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        if i + 1 >= bytes.len() {
+            break;
+        }
+        let decoded = match bytes[i + 1] {
+            b'"' => Some(('"', 2usize)),
+            b'\\' => Some(('\\', 2)),
+            b'/' => Some(('/', 2)),
+            b'b' => Some(('\u{0008}', 2)),
+            b'f' => Some(('\u{000C}', 2)),
+            b'n' => Some(('\n', 2)),
+            b'r' => Some(('\r', 2)),
+            b't' => Some(('\t', 2)),
+            b'u' => decode_json_unicode_escape(bytes, i),
+            _ => None,
+        };
+        if let Some((ch, consumed)) = decoded {
+            out.push_str(&payload[chunk_start..i]);
+            out.push(ch);
+            i += consumed;
+            chunk_start = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&payload[chunk_start..]);
+    Some(out)
+}
+
+fn parse_hex4(bytes: &[u8], start: usize) -> Option<u16> {
+    let slice = bytes.get(start..start + 4)?;
+    let h0 = u16::from(hex_nibble(slice[0])?);
+    let h1 = u16::from(hex_nibble(slice[1])?);
+    let h2 = u16::from(hex_nibble(slice[2])?);
+    let h3 = u16::from(hex_nibble(slice[3])?);
+    Some((h0 << 12) | (h1 << 8) | (h2 << 4) | h3)
+}
+
+fn decode_json_unicode_escape(bytes: &[u8], start: usize) -> Option<(char, usize)> {
+    let first = parse_hex4(bytes, start + 2)?;
+    if (0xD800..=0xDBFF).contains(&first) {
+        if bytes.get(start + 6..start + 8) == Some(b"\\u")
+            && let Some(second) = parse_hex4(bytes, start + 8)
+            && (0xDC00..=0xDFFF).contains(&second)
+        {
+            let codepoint =
+                0x10000 + ((u32::from(first - 0xD800) << 10) | u32::from(second - 0xDC00));
+            if let Some(ch) = char::from_u32(codepoint) {
+                return Some((ch, 12));
+            }
+        }
+        return Some((char::REPLACEMENT_CHARACTER, 6));
+    }
+    let ch = char::from_u32(u32::from(first)).unwrap_or(char::REPLACEMENT_CHARACTER);
+    Some((ch, 6))
+}
+
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
