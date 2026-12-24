@@ -72,6 +72,7 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
     vec![
         ("backend/list", Ok(backends)),
         ("worktree/list", Ok(worktrees)),
+        ("agent/list", Ok(json!({ "agents": [{}, {}, {}] }))),
     ]
 }
 
@@ -160,10 +161,16 @@ async fn it_offers_the_last_agent_and_real_counts() {
     let mut rig = Rig::open(dir.path()).await;
     let update = rig.shows(|u| agent(u) == "codex").await;
     let menu = &update["menu"];
-    assert_eq!(menu.as_array().unwrap().len(), 3);
+    let keys = menu.as_array().unwrap().iter().map(|line| &line["key"]);
+    assert_eq!(keys.collect::<Vec<_>>(), ["n", "m", "p", "w"]);
     assert_eq!(
-        (&menu[2]["key"], &menu[2]["note"]),
-        (&json!("w"), &json!("2"))
+        (&menu[1]["note"], &menu[3]["note"]),
+        (&json!("3 open"), &json!("2"))
+    );
+    let chosen = |tab: u64| rig.home.action(json!({ "tab": tab, "action": MAP }));
+    assert_eq!(
+        (chosen(TAB).as_deref(), chosen(CHAT_TAB)),
+        (Some(MAP), None)
     );
 
     let press = |action: &str| json!({ "input": BOX, "action": action });

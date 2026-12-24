@@ -16,9 +16,11 @@ use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
 #[cfg(unix)]
+use crate::agents_map::AgentsMap;
+#[cfg(unix)]
 use crate::chat::Chats;
 use crate::commands::{
-    self, COMMAND_NAME, ConfirmAsk, Outcome, Subcommand, WORKTREES_COMMAND_NAME,
+    self, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, Outcome, Subcommand, WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
@@ -116,6 +118,8 @@ struct Plugin {
     #[cfg(unix)]
     home: Home,
     #[cfg(unix)]
+    map: AgentsMap,
+    #[cfg(unix)]
     worktrees: WorktreesView,
 }
 
@@ -131,6 +135,8 @@ impl Plugin {
             chats: Chats::reviewing(),
             #[cfg(unix)]
             home: Home::default(),
+            #[cfg(unix)]
+            map: AgentsMap::default(),
             #[cfg(unix)]
             worktrees: WorktreesView::default(),
         }
@@ -201,11 +207,7 @@ impl Plugin {
             #[cfg(unix)]
             home_methods::HOME_SHOW => self.open_home(true),
             #[cfg(unix)]
-            home_methods::HOME_ACTION => {
-                if self.home.wants_worktrees(params) {
-                    self.list_worktrees();
-                }
-            }
+            home_methods::HOME_ACTION => self.home_action(params),
             #[cfg(unix)]
             home_methods::UI_KEY => {
                 if let Some(id) = self.worktrees.key(&self.host, params) {
@@ -219,9 +221,12 @@ impl Plugin {
             #[cfg(unix)]
             methods::REVIEW_RESOLVED => self.chats.review_resolved(params),
             #[cfg(unix)]
-            methods::UI_FLOW_ACTION => self.chats.flow_action(&self.host, &params),
+            methods::UI_FLOW_ACTION => self.flow_action(&params),
             #[cfg(unix)]
-            methods::UI_FLOW_CLOSED => self.chats.flow_closed(&params),
+            methods::UI_FLOW_CLOSED => {
+                self.map.closed(&params);
+                self.chats.flow_closed(&params);
+            }
             methods::INITIALIZED => {
                 for problem in std::mem::take(&mut self.problems) {
                     self.tell_user(Level::Warn, &problem);
@@ -264,8 +269,10 @@ impl Plugin {
     /// Runs a command of the plugin.
     fn command(&self, run: &CommandRunParams) {
         #[cfg(unix)]
-        if run.name == WORKTREES_COMMAND_NAME {
-            return self.list_worktrees();
+        match run.name.as_str() {
+            WORKTREES_COMMAND_NAME => return self.list_worktrees(),
+            MAP_COMMAND_NAME => return self.open_map(),
+            _ => {}
         }
         if run.name != COMMAND_NAME {
             self.tell_user(Level::Error, &format!("unknown command :{}", run.name));
@@ -281,8 +288,10 @@ impl Plugin {
     /// result comes as a message.
     fn run_command(&self, sub: Subcommand) {
         #[cfg(unix)]
-        if sub == Subcommand::Home {
-            return self.open_home(false);
+        match sub {
+            Subcommand::Home => return self.open_home(false),
+            Subcommand::Map => return self.open_map(),
+            _ => {}
         }
         let Some((root, session)) = self.project() else {
             return;

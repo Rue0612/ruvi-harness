@@ -59,8 +59,11 @@ pub struct KeysConfig {
     pub switch_mode: String,
     /// Goes to the next agent, while writing in the home.
     pub switch_agent: String,
-    /// The home's menu: write to a new agent.
+    /// The home's menu: write to a new agent. A letter or digit also works
+    /// on the map.
     pub new_agent: String,
+    /// The home's menu: the map of agents.
+    pub map: String,
     /// The home's menu: what waits for you.
     pub pending: String,
     /// The home's menu: the worktrees.
@@ -73,6 +76,7 @@ impl Default for KeysConfig {
             switch_mode: "<Tab>".to_owned(),
             switch_agent: "<C-a>".to_owned(),
             new_agent: "n".to_owned(),
+            map: "m".to_owned(),
             pending: "p".to_owned(),
             worktrees: "w".to_owned(),
         }

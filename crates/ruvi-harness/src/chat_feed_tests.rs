@@ -15,7 +15,7 @@ async fn next(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>) -> (String, 
 fn feed() -> (Host, mpsc::UnboundedReceiver<Value>, Feed) {
     let (tx, rx) = mpsc::unbounded_channel();
     let host = Host::new(tx);
-    let feed = Feed::new(host.clone(), TAB);
+    let feed = Feed::new(host.clone(), TAB, Arc::default());
     (host, rx, feed)
 }
 

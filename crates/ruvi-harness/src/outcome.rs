@@ -25,6 +25,9 @@ const FEEDBACK_HEADER: &str = "In the review of your last change, the user rejec
 /// Ends the block of a review whose reasons were not sent yet.
 const REASONS_WAIT: &str = "Your reasons go to the agent with your next message";
 
+/// What the user owes an agent whose reasons were not sent yet.
+const SEND_REASONS: &str = "send your reasons";
+
 /// `review/resolved` parameters, as in Ruvi's `:help plugin-api`.
 #[derive(Debug, Deserialize)]
 struct Resolved {
@@ -55,7 +58,7 @@ struct Reason {
 }
 
 /// An agent: its project and id.
-type Agent = (PathBuf, String);
+pub type Agent = (PathBuf, String);
 
 /// A block that waits in a chat.
 struct Shown {
@@ -120,8 +123,20 @@ impl Outcomes {
     /// waits until it ends.
     pub fn opened(&self, review: u64, target: &Target, feed: &Feed, text: String) {
         let (agent, opens) = (agent_key(target), Opens::Review(review));
+        // Locked first: `needs` runs as soon as the feed tells the news.
+        let mut state = self.lock();
         let shown = Shown::new(agent, feed, ChatBlockKind::Review, text, opens);
-        self.lock().open.insert(review, shown);
+        state.open.insert(review, shown);
+    }
+
+    /// What each agent needs from the user, a review last.
+    pub fn needs(&self) -> Vec<(Agent, String)> {
+        let state = self.lock();
+        let reasons = state.unsent.values();
+        let reasons = reasons.map(|r| (r.shown.agent.clone(), SEND_REASONS.to_owned()));
+        let reviews = state.open.iter();
+        let reviews = reviews.map(|(id, shown)| (shown.agent.clone(), format!("review {id}")));
+        reasons.chain(reviews).collect()
     }
 
     /// Takes a `review/resolved`: shows how the review ended in its chat and
