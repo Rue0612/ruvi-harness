@@ -65,3 +65,64 @@ fn the_wait_comes_from_the_daemon() {
         ruvi_harnessd::backend::permission::DEFAULT_PERMISSION_TIMEOUT
     );
 }
+
+#[test]
+fn maximum_valid_daemon_confirm_params_never_drop_in_dialog() {
+    use std::path::PathBuf;
+
+    use ruvi_harnessd::agent_confirm::{BACKEND_LIMIT, INPUT_LIMIT, SUMMARY_LIMIT, confirm_params};
+    use ruvi_harnessd::agents::AgentInfo;
+    use ruvi_harnessd::backend::permission::PermissionRequest;
+
+    let info = AgentInfo {
+        id: "wt-1".to_owned(),
+        backend: "b".repeat(BACKEND_LIMIT * 4),
+        repo_root: PathBuf::from("/r"),
+        worktree: PathBuf::from("/w"),
+        branch: "b".to_owned(),
+        session_id: "s".to_owned(),
+        log: PathBuf::from("/l"),
+    };
+    let room = INPUT_LIMIT - json!({ "command": "" }).to_string().len();
+    let req = PermissionRequest {
+        tool: "t".repeat(SUMMARY_LIMIT),
+        summary: "s".repeat(SUMMARY_LIMIT * 2),
+        input: json!({ "command": "x".repeat(room) }),
+    };
+    let params = confirm_params(&info, &req, Duration::from_secs(300))
+        .expect("maximum valid request must be accepted by daemon");
+    let shown = dialog(&params).expect("daemon-accepted confirm_params must fit in dialog");
+    assert!(shown.message.chars().count() <= super::MESSAGE_LIMIT);
+    assert!(shown.message.contains(&"x".repeat(room)));
+}
+
+#[test]
+fn ask_outcome_is_fail_closed_and_renders_distinct_status_text() {
+    use super::AskOutcome;
+
+    assert!(AskOutcome::Allowed.is_allowed());
+    assert_eq!(AskOutcome::Allowed.status_text(), "allowed once");
+
+    for (outcome, expected) in [
+        (AskOutcome::Denied, "denied by user"),
+        (
+            AskOutcome::TimedOut { timeout_secs: 300 },
+            "timed out after 300s",
+        ),
+        (
+            AskOutcome::TooLong,
+            "refused: input exceeded 1500-character limit",
+        ),
+        (
+            AskOutcome::RpcError("host offline".to_owned()),
+            "failed: host offline",
+        ),
+    ] {
+        assert!(!outcome.is_allowed(), "{outcome:?}");
+        assert!(
+            outcome.status_text().starts_with(expected),
+            "{outcome:?} -> {}",
+            outcome.status_text()
+        );
+    }
+}

@@ -115,7 +115,7 @@ url = "https://github.com/Rue0612/ruvi-harness"
 checkpoint_name = "Trusted Rue"
 checkpoint_email = "rue@example.invalid"
 checkpoint_message = "Trusted TOML checkpoint"
-write_policy = "auto_apply"
+write_policy = "review"
 "#,
     )
     .unwrap();

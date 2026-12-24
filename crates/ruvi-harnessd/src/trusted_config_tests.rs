@@ -41,8 +41,8 @@ allow = ["ui", "review", "editor-read", "project-read", "listen-local"]
 
 [plugin.ruvi-harness.config]
 checkpoint_name = "Rue"
-write_policy = "auto_apply"
-on_quota_exhausted = "wait"
+write_policy = "review"
+on_quota_exhausted = "ask"
 fallback_agents = ["opencode", "antigravity"]
 max_global_agents = 6
 max_global_commands = 3
@@ -55,8 +55,8 @@ command = ["claude-driver"]
 
     let parsed = parse_trusted_config(raw).unwrap();
     assert_eq!(parsed.checkpoint_name, "Rue");
-    assert_eq!(parsed.write_policy, WritePolicy::AutoApply);
-    assert_eq!(parsed.on_quota_exhausted, OnQuotaExhausted::Wait);
+    assert_eq!(parsed.write_policy, WritePolicy::Review);
+    assert_eq!(parsed.on_quota_exhausted, OnQuotaExhausted::Ask);
     assert_eq!(parsed.fallback_agents, ["opencode", "antigravity"]);
     assert_eq!(parsed.max_global_agents, 6);
     assert_eq!(parsed.max_global_commands, 3);
@@ -67,7 +67,7 @@ command = ["claude-driver"]
 }
 
 #[test]
-fn inline_config_table_and_direct_policy_parse_cleanly() {
+fn inline_config_table_and_review_policy_parse_cleanly() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg_path = tmp.path().join("config.toml");
     std::fs::write(
@@ -75,14 +75,43 @@ fn inline_config_table_and_direct_policy_parse_cleanly() {
         r#"
 [plugin.ruvi-harness]
 url = "https://github.com/Rue0612/ruvi-harness"
-config = { write_policy = "direct", max_session_tokens = 12345 }
+config = { write_policy = "review", on_quota_exhausted = "ask", max_session_tokens = 12345 }
 "#,
     )
     .unwrap();
 
     let cfg = load_trusted_config(&cfg_path).unwrap();
-    assert_eq!(cfg.write_policy, WritePolicy::Direct);
+    assert_eq!(cfg.write_policy, WritePolicy::Review);
+    assert_eq!(cfg.on_quota_exhausted, OnQuotaExhausted::Ask);
     assert_eq!(cfg.max_session_tokens, 12345);
+}
+
+#[test]
+fn unwired_write_and_quota_policies_fail_fast_with_supported_value() {
+    for (key, value, supported) in [
+        ("write_policy", "auto_apply", "review"),
+        ("write_policy", "direct", "review"),
+        ("on_quota_exhausted", "wait", "ask"),
+        ("on_quota_exhausted", "fallback", "ask"),
+    ] {
+        let raw = format!("[plugin.ruvi-harness.config]\n{key} = \"{value}\"\n");
+        let err = parse_trusted_config(&raw).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                TrustedConfigError::UnsupportedPolicy {
+                    key: err_key,
+                    value: err_value,
+                    supported: err_supported,
+                } if err_key == key && err_value == value && err_supported == supported
+            ),
+            "{key}={value}: {err:?}"
+        );
+        let msg = err.to_string();
+        assert!(msg.contains(key), "{msg}");
+        assert!(msg.contains(value), "{msg}");
+        assert!(msg.contains(supported), "{msg}");
+    }
 }
 
 #[test]

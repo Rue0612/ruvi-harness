@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::config::HarnessConfig;
+use crate::config::{HarnessConfig, OnQuotaExhausted, WritePolicy};
 
 /// Name of the harness plugin inside Ruvi's `config.toml`: the
 /// `[plugin.ruvi-harness]` table (Ruvi ADR 0023).
@@ -77,6 +77,18 @@ pub enum TrustedConfigError {
         from: String,
         /// The header or key to write instead.
         to: String,
+    },
+    /// A policy key was set to a reserved value that is not wired to agent
+    /// turns yet. Refused at startup rather than silently ignored, so users
+    /// never believe automatic apply or quota fallback is active.
+    #[error("invalid trusted config: `{key}` = \"{value}\" is not wired yet; use \"{supported}\"")]
+    UnsupportedPolicy {
+        /// Config key holding the rejected value.
+        key: &'static str,
+        /// Rejected value as written in `config.toml`.
+        value: &'static str,
+        /// Supported value to use instead.
+        supported: &'static str,
     },
 }
 
@@ -263,9 +275,53 @@ fn config_from(
                 to: FALLBACK_KEY.to_owned(),
             })
         }
-        Some(value @ toml::Value::Table(_)) => Ok(value.try_into()?),
+        Some(value @ toml::Value::Table(_)) => {
+            let config: HarnessConfig = value.try_into()?;
+            validate_policies(&config)?;
+            Ok(config)
+        }
         Some(_) => Err(TrustedConfigError::NotATable { section: section() }),
     }
+}
+
+/// Rejects policy values that are reserved in [`HarnessConfig`] but not wired
+/// to live agent turns yet.
+const fn validate_policies(config: &HarnessConfig) -> Result<(), TrustedConfigError> {
+    match config.write_policy {
+        WritePolicy::Review => {}
+        WritePolicy::AutoApply => {
+            return Err(TrustedConfigError::UnsupportedPolicy {
+                key: "write_policy",
+                value: "auto_apply",
+                supported: "review",
+            });
+        }
+        WritePolicy::Direct => {
+            return Err(TrustedConfigError::UnsupportedPolicy {
+                key: "write_policy",
+                value: "direct",
+                supported: "review",
+            });
+        }
+    }
+    match config.on_quota_exhausted {
+        OnQuotaExhausted::Ask => {}
+        OnQuotaExhausted::Wait => {
+            return Err(TrustedConfigError::UnsupportedPolicy {
+                key: "on_quota_exhausted",
+                value: "wait",
+                supported: "ask",
+            });
+        }
+        OnQuotaExhausted::Fallback => {
+            return Err(TrustedConfigError::UnsupportedPolicy {
+                key: "on_quota_exhausted",
+                value: "fallback",
+                supported: "ask",
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Loads `~/.config/ruvi/config.toml` (or an explicit override path). A missing
