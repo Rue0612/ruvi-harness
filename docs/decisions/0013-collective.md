@@ -12,7 +12,7 @@ It replaces the versioning item of [Ruvi decision 0017](https://github.com/Rue06
 4. **An agent closes when its piece is done.** If it gets stuck, the harness closes it and opens another on the same piece.
 5. **Two agents that disagree get two rounds, then a fixed rule.** If the rule can't solve it, for example when both tests can't pass, you decide.
 6. **If one agent is enough, the harness says so and you choose,** on a card whose buttons only call a function: no model, no tokens.
-7. **Builders and the project map (`repo_map`) come first.** An explorer joins only if it beats the map alone in the benchmark. The tester comes after.
+7. **Builders and the project map (`repo_map`) come first.** An explorer joins only if it beats the map alone in the benchmark. The tester comes after; until then the planner writes the test that judges each piece, you approve it with the plan, and the builder sees only whether it passes.
 8. **Accepted code reaches running agents as soon as you accept it,** between their steps. The map is live for all. Unaccepted code never crosses. A spike stays on the version it started from, and nothing leaves it until it becomes normal work.
 9. **The benchmark has two goals, reported apart, and reaching either counts.** Speed: at least as many goals solved, in 25% less time until accepted, with at most twice the tokens. Quality: more goals solved, even if slower.
 10. **Time-Travel, A/B Duel and `:HarnessTeach` go to a "later" list.**
@@ -34,6 +34,7 @@ It replaces the versioning item of [Ruvi decision 0017](https://github.com/Rue06
 - Always starting the team you asked for: it spends for nothing.
 - Explorer or tester from the start: more agents before we know they pay.
 - Sharing accepted work only when you commit: agents drift more.
+- A builder that writes its own judging test: whoever writes the code shouldn't write its proof.
 
 **Evidence:** none of these compares our options on a large Rust project.
 - [Cursor](https://cursor.com/blog/self-driving-codebases): agents that coordinated through shared state and locks failed.
