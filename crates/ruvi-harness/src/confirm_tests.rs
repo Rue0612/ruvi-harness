@@ -25,9 +25,13 @@ fn the_dialog_names_the_agent_tool_and_input() {
     );
     let ids: Vec<&str> = params.choices.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, [DENY, ALLOW]);
+    let shortcuts: Vec<Option<char>> = params.choices.iter().map(|c| c.shortcut).collect();
+    assert_eq!(shortcuts, [Some('d'), Some('a')]);
     assert_eq!(params.cancel_id.as_deref(), Some(DENY));
     let wire = serde_json::to_value(&params).unwrap();
     assert_eq!(wire["cancelId"], DENY);
+    assert_eq!(wire["choices"][0]["shortcut"], "d");
+    assert_eq!(wire["choices"][1]["shortcut"], "a");
 }
 
 #[test]
