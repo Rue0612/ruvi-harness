@@ -6,8 +6,9 @@
 //! `host:443`, verifies the certificate against the bundled Mozilla roots, and
 //! writes the request with the injected headers replacing any agent-supplied
 //! header of the same name. The credential therefore never enters the sandbox
-//! and never crosses the network in cleartext. A `CONNECT` tunnel stays opaque
-//! to the proxy, so it can never carry an injected credential.
+//! and never crosses the network in cleartext. The proxy reads every request to
+//! a credential host ([`crate::egress_request_rules`], harness ADR 0014), so it
+//! refuses a `CONNECT` tunnel there.
 
 use std::io::{self, Write};
 use std::net::TcpStream;
@@ -23,6 +24,9 @@ use crate::egress_proxy::EgressPolicy;
 use crate::egress_proxy_parse::{DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, ProxyRequestKind};
 use crate::zones::EgressHost;
 
+/// Request headers that can sign in to an LLM API.
+const CREDENTIAL_HEADERS: &[&str] = &["authorization", "x-api-key", "cookie"];
+
 /// Where the proxy sends an allowlisted request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct UpstreamRoute<'a> {
@@ -36,18 +40,29 @@ pub(crate) struct UpstreamRoute<'a> {
 
 /// Picks the upstream for `kind`, or the reason it is denied.
 ///
-/// Forward requests to a credential host must target the plain HTTP port and
-/// are dialed on [`DEFAULT_HTTPS_PORT`] over TLS; every other request keeps its
-/// own port. The allowlist is checked against the port actually dialed.
+/// Forward requests to a credential host must target the plain HTTP port, pass
+/// the request rules, and are dialed on [`DEFAULT_HTTPS_PORT`] over TLS; a
+/// tunnel there is denied. Every other request keeps its own port. The allowlist is checked against the port actually dialed.
 pub(crate) fn route_request<'a>(
     policy: &EgressPolicy,
     kind: &'a ProxyRequestKind,
 ) -> Result<UpstreamRoute<'a>, &'static str> {
     let route = match kind {
-        ProxyRequestKind::Forward { host, port, .. } if policy.is_credential_host(host) => {
+        ProxyRequestKind::Connect { host, .. } if policy.is_credential_host(host) => {
+            return Err("credential hosts take no tunnel; use plain http://");
+        }
+        ProxyRequestKind::Forward {
+            method,
+            host,
+            port,
+            path,
+            headers,
+            body,
+        } if policy.is_credential_host(host) => {
             if *port != DEFAULT_HTTP_PORT {
                 return Err("credential hosts take plain http:// on the default port");
             }
+            crate::egress_request_rules::check_request(method, path, headers, body)?;
             UpstreamRoute {
                 host,
                 port: DEFAULT_HTTPS_PORT,
@@ -171,21 +186,29 @@ pub(crate) fn relay_over_tls(
     }
 }
 
-/// Agent headers without those the proxy injects, followed by the injected ones.
+/// Agent headers without any credential, followed by the injected ones.
 ///
-/// Header names compare case-insensitively (RFC 9110), so an agent cannot keep
-/// its own value next to the injected credential by changing the case.
+/// Only the user's own credential may reach a credential host, so the agent's
+/// other ways to sign in are dropped too. Names compare case-insensitively
+/// (RFC 9110), with `_` read as `-`, as some servers do. Without injected
+/// headers the host is not a credential host, and nothing is dropped.
 pub(crate) fn merge_injected_headers(
     agent: &[(String, String)],
     injected: &[(String, String)],
 ) -> Vec<(String, String)> {
+    if injected.is_empty() {
+        return agent.to_vec();
+    }
+    let normalized = |name: &str| name.to_ascii_lowercase().replace('_', "-");
+    let dropped: Vec<String> = CREDENTIAL_HEADERS
+        .iter()
+        .copied()
+        .chain(injected.iter().map(|(name, _)| name.as_str()))
+        .map(normalized)
+        .collect();
     agent
         .iter()
-        .filter(|(name, _)| {
-            !injected
-                .iter()
-                .any(|(own, _)| own.eq_ignore_ascii_case(name))
-        })
+        .filter(|(name, _)| !dropped.contains(&normalized(name)))
         .chain(injected)
         .cloned()
         .collect()

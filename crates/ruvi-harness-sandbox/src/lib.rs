@@ -48,6 +48,8 @@ mod egress_policy;
 pub mod egress_proxy;
 mod egress_proxy_parse;
 #[cfg(unix)]
+mod egress_request_rules;
+#[cfg(unix)]
 mod egress_tls;
 mod env_guards;
 pub mod exec;
