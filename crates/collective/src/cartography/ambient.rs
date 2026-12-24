@@ -83,6 +83,36 @@ pub fn ambient_use<'a>(
         .or_else(|| unresolved.then(|| tail(key)).flatten())
 }
 
+/// Checks `key` against pre-expanded visible imports without cloning segments.
+#[must_use]
+pub(crate) fn ambient_with_expanded<'a, 'b>(
+    key: &[&'a str],
+    named_path: Option<&'b [&'a str]>,
+    mut glob_paths: impl Iterator<Item = &'b [&'a str]>,
+    unresolved: bool,
+    scratch: &mut Vec<&'a str>,
+) -> Option<Ambient> {
+    if let Some(import_path) = named_path {
+        join_strs(import_path, key.get(1..).unwrap_or_default(), scratch);
+        return full_name(scratch);
+    }
+    full_name(key)
+        .or_else(|| {
+            glob_paths.find_map(|glob_path| {
+                join_strs(glob_path, key, scratch);
+                full_name(scratch)
+            })
+        })
+        .or_else(|| unresolved.then(|| tail(key)).flatten())
+}
+
+/// Concatenates `prefix` and `rest` as borrowed slices into `out`.
+pub(crate) fn join_strs<'a>(prefix: &[&'a str], rest: &[&'a str], out: &mut Vec<&'a str>) {
+    out.clear();
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(rest);
+}
+
 /// An import's path followed by the rest of the name.
 fn joined(import: &Import, own_crate: Option<&str>, rest: &[String]) -> Vec<String> {
     let mut path = path_key(&import.path, own_crate);
@@ -91,9 +121,9 @@ fn joined(import: &Import, own_crate: Option<&str>, rest: &[String]) -> Vec<Stri
 }
 
 /// A name written from its crate's root.
-fn full_name(path: &[String]) -> Option<Ambient> {
+fn full_name<S: AsRef<str>>(path: &[S]) -> Option<Ambient> {
     let (root, rest) = path.split_first()?;
-    if !ROOTS.contains(&root.as_str()) {
+    if !ROOTS.contains(&root.as_ref()) {
         return None;
     }
     find(|name| starts_with(rest, name))
@@ -103,7 +133,7 @@ fn full_name(path: &[String]) -> Option<Ambient> {
 /// function, so the end of a watched name counts: two segments of it
 /// (`fs::write`), or its type (`Command`). One lower-case segment is too
 /// common.
-fn tail(path: &[String]) -> Option<Ambient> {
+fn tail<S: AsRef<str>>(path: &[S]) -> Option<Ambient> {
     find(|name| {
         (0..name.len()).any(|from| {
             let end = &name[from..];
@@ -120,6 +150,6 @@ fn find(matches: impl Fn(&[&str]) -> bool) -> Option<Ambient> {
         .map(|(_, ambient)| *ambient)
 }
 
-fn starts_with(path: &[String], name: &[&str]) -> bool {
-    path.len() >= name.len() && path.iter().zip(name).all(|(a, b)| a == b)
+fn starts_with<S: AsRef<str>>(path: &[S], name: &[&str]) -> bool {
+    path.len() >= name.len() && path.iter().zip(name).all(|(a, b)| a.as_ref() == *b)
 }
