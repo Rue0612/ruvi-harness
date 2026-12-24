@@ -12,11 +12,11 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::host::{Host, HostError};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
-use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -282,14 +282,20 @@ pub async fn after_turn(
             .await
             .map_err(|err| err.to_string())??
     };
-    let Some(Prepared {
+    let Prepared {
         base,
         head,
         plan,
         walkthrough,
-    }) = prepared
-    else {
-        return Ok(None);
+    } = match prepared {
+        PrepareOutcome::Prepared(prepared) => prepared,
+        PrepareOutcome::UnsupportedPolicy(policy) => {
+            let branch = format!("{BRANCH_PREFIX}{}", target.id);
+            return Ok(Some(format!(
+                "daemon writePolicy is `{policy}` (only `{REVIEW_POLICY}` opens a review); \
+                 changes stay on {branch}"
+            )));
+        }
     };
     if plan.is_empty() {
         reviews.reviewed(target, head);
@@ -385,14 +391,22 @@ pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
     }
 }
 
-/// `review/prepare`, or `None` when the daemon's policy is not `review`.
-fn prepare(target: &Target, since: Option<String>) -> Result<Option<Prepared>, String> {
+/// Result of checking `daemon/status` and calling `review/prepare`.
+enum PrepareOutcome {
+    Prepared(Prepared),
+    UnsupportedPolicy(String),
+}
+
+/// `review/prepare`, or [`PrepareOutcome::UnsupportedPolicy`] when the
+/// daemon's `writePolicy` is not `review`.
+fn prepare(target: &Target, since: Option<String>) -> Result<PrepareOutcome, String> {
     let client = DaemonClient::new(&target.socket);
     let status = client
         .call("daemon/status", &json!({}))
         .map_err(|err| err.to_string())?;
-    if status["writePolicy"] != REVIEW_POLICY {
-        return Ok(None);
+    let policy = status["writePolicy"].as_str().unwrap_or("unknown");
+    if policy != REVIEW_POLICY {
+        return Ok(PrepareOutcome::UnsupportedPolicy(policy.to_owned()));
     }
     let mut params = json!({ "repoPath": target.project_root, "id": target.id });
     if let Some(since) = since {
@@ -402,7 +416,7 @@ fn prepare(target: &Target, since: Option<String>) -> Result<Option<Prepared>, S
         .call("review/prepare", &params)
         .map_err(|err| err.to_string())?;
     serde_json::from_value(prepared)
-        .map(Some)
+        .map(PrepareOutcome::Prepared)
         .map_err(|err| err.to_string())
 }
 

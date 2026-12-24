@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::host::{Host, HostError};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::tokio::framing::{read_message, write_message};
-use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
@@ -21,14 +21,13 @@ use crate::commands::{
     self, COMMAND_NAME, ConfirmAsk, Outcome, Subcommand, WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
-use crate::confirm;
+pub(crate) use crate::confirm::ask_user;
 use crate::diagnostics;
 #[cfg(unix)]
 use crate::home::{Home, Place};
 use crate::protocol::{
-    CommandCompleteParams, CommandRunParams, ConfirmResult, INVALID_PARAMS, InitializeParams,
-    Level, METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams,
-    methods,
+    CommandCompleteParams, CommandRunParams, INVALID_PARAMS, InitializeParams, Level,
+    METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams, methods,
 };
 #[cfg(unix)]
 use crate::protocol_home::methods as home_methods;
@@ -304,7 +303,7 @@ impl Plugin {
                 _ => None,
             };
             let outcome = tokio::task::spawn_blocking(move || {
-                let mut ask = |params: &Value| ask_user(&runtime, &asker, params);
+                let mut ask = |params: &Value| ask_user(&runtime, &asker, params).is_allowed();
                 // Without the ui grant there is no dialog, so tools are denied.
                 let confirm: Option<&mut ConfirmAsk<'_>> = ui.then_some(&mut ask);
                 commands::run_via_daemon(&sub, &root, &socket_path, confirm, diagnostics)
@@ -424,32 +423,6 @@ fn complete_items(
     _data_dir: &std::path::Path,
 ) -> Vec<complete::Item> {
     Vec::new()
-}
-
-/// Asks you in Ruvi's choice dialog whether an agent may run a tool. Runs on
-/// a blocking thread; no answer before the daemon stops waiting is a no.
-pub(crate) fn ask_user(runtime: &tokio::runtime::Handle, host: &Host, ask: &Value) -> bool {
-    let Some(dialog) = confirm::dialog(ask) else {
-        eprintln!("ruvi-harness: a tool's question is too long for the dialog");
-        return false;
-    };
-    let wait = confirm::wait(ask);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let host = host.clone();
-    runtime.spawn(async move {
-        let answer = host
-            .request::<_, ConfirmResult>(methods::UI_CONFIRM, &dialog)
-            .await;
-        let _ = tx.send(answer);
-    });
-    match rx.recv_timeout(wait) {
-        Ok(Ok(result)) => confirm::allowed(&result),
-        Ok(Err(err)) => {
-            eprintln!("ruvi-harness: cannot ask about a tool: {}", err.message);
-            false
-        }
-        Err(_) => false,
-    }
 }
 
 /// Opens the tab an outcome asks for, then shows its message.

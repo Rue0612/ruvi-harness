@@ -15,10 +15,23 @@ use crate::backend::permission::{PermissionDecision, PermissionRequest, cut_char
 use crate::hidden_chars::show_hidden;
 use crate::peer::{AGENT_CONFIRM, PeerAsk};
 
+/// Longest message Ruvi's `ui/confirm` dialog accepts, in characters.
+pub const DIALOG_MESSAGE_LIMIT: usize = 2000;
 /// Longest tool name and summary sent to the client, in characters.
 pub const SUMMARY_LIMIT: usize = 200;
 /// Longest tool input sent to the client, as compact JSON, in characters.
 pub const INPUT_LIMIT: usize = 1500;
+/// Longest agent backend label sent to the client, in characters.
+pub const BACKEND_LIMIT: usize = 64;
+/// Characters reserved for `confirm::dialog` labels and line breaks:
+/// `"\n"` + `"Tool: \n"` + `"Input: \n"` + `"Agent: "`.
+pub const DIALOG_LABELS_OVERHEAD: usize = 23;
+
+const _: () = assert!(
+    SUMMARY_LIMIT + SUMMARY_LIMIT + INPUT_LIMIT + BACKEND_LIMIT + DIALOG_LABELS_OVERHEAD
+        <= DIALOG_MESSAGE_LIMIT,
+    "maximum confirm_params payload must fit inside Ruvi's ui/confirm dialog limit"
+);
 
 /// What one ask needs besides the request.
 pub struct ConfirmContext<'a> {
@@ -84,6 +97,7 @@ pub fn confirm_params(
     };
     let tool = show_hidden(&request.tool);
     let summary = show_hidden(&request.summary);
+    let backend = cut(&show_hidden(&info.backend), BACKEND_LIMIT);
     let fits = |text: &str, limit| text.chars().count() <= limit;
     let whole = fits(&tool, SUMMARY_LIMIT)
         && fits(&input, INPUT_LIMIT)
@@ -91,7 +105,7 @@ pub fn confirm_params(
     whole.then(|| {
         json!({
             "id": info.id,
-            "backend": info.backend,
+            "backend": backend,
             "tool": tool,
             "summary": cut(&summary, SUMMARY_LIMIT),
             "input": input,

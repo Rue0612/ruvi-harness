@@ -6,7 +6,10 @@ use std::time::Duration;
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::{Value, json};
 
-use super::{ConfirmContext, INPUT_LIMIT, SUMMARY_LIMIT, decide};
+use super::{
+    BACKEND_LIMIT, ConfirmContext, DIALOG_LABELS_OVERHEAD, DIALOG_MESSAGE_LIMIT, INPUT_LIMIT,
+    SUMMARY_LIMIT, confirm_params, decide,
+};
 use crate::agents::AgentInfo;
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::peer::{AGENT_CONFIRM, PeerAsk};
@@ -180,4 +183,35 @@ fn hidden_characters_are_visible_in_every_field() {
     assert_eq!(asked[0]["tool"], "Bash\\u202e");
     assert_eq!(asked[0]["summary"], "ls\\u000aInput: ls");
     assert_eq!(asked[0]["input"], "{\"command\":\"ls\\u200b\"}");
+}
+
+#[test]
+fn maximum_valid_confirm_params_fits_within_dialog_message_limit() {
+    let mut agent = info();
+    agent.backend = format!("{}\u{200b}", "b".repeat(BACKEND_LIMIT * 3));
+    let room = INPUT_LIMIT - json!({ "command": "" }).to_string().len();
+    let req = PermissionRequest {
+        tool: "t".repeat(SUMMARY_LIMIT),
+        summary: "s".repeat(SUMMARY_LIMIT * 2),
+        input: json!({ "command": "x".repeat(room) }),
+    };
+    let params =
+        confirm_params(&agent, &req, WAIT).expect("maximum valid request must be accepted");
+    let backend = params["backend"].as_str().unwrap();
+    let tool = params["tool"].as_str().unwrap();
+    let summary = params["summary"].as_str().unwrap();
+    let input = params["input"].as_str().unwrap();
+    assert_eq!(backend.chars().count(), BACKEND_LIMIT);
+    assert_eq!(tool.chars().count(), SUMMARY_LIMIT);
+    assert_eq!(summary.chars().count(), SUMMARY_LIMIT);
+    assert_eq!(input.chars().count(), INPUT_LIMIT);
+    let formatted_chars = summary.chars().count()
+        + tool.chars().count()
+        + input.chars().count()
+        + backend.chars().count()
+        + DIALOG_LABELS_OVERHEAD;
+    assert!(
+        formatted_chars <= DIALOG_MESSAGE_LIMIT,
+        "{formatted_chars} > {DIALOG_MESSAGE_LIMIT}"
+    );
 }

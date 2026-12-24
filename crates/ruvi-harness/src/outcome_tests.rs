@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use ruvi_plugin_sdk::tokio::host::Host;
+use crate::host::Host;
 use serde_json::json;
 use tokio::sync::mpsc;
 

@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
+use crate::host::Host;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
-use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
@@ -80,15 +80,10 @@ impl Turn {
             run_turn(&target, &params, output, &feed, &mut |ask| {
                 let words = confirm::question(ask);
                 let block = feed.wait(ChatBlockKind::Permission, &words, None);
-                let allowed = crate::plugin::ask_user(&runtime, &host, ask);
-                let answer = if allowed {
-                    "allowed once"
-                } else {
-                    "not allowed"
-                };
+                let outcome = crate::plugin::ask_user(&runtime, &host, ask);
                 feed.settle(block);
-                feed.update(block, &format!("{words}\n{answer}"));
-                allowed
+                feed.update(block, &format!("{words}\n{}", outcome.status_text()));
+                outcome.is_allowed()
             })
         })
         .await;
