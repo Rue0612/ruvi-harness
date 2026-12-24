@@ -32,6 +32,7 @@ pub mod agent_shell_git;
 pub mod agent_stats;
 pub mod agent_stats_calls;
 pub mod agent_surgical;
+mod agent_surgical_batch;
 pub mod agent_surgical_edit;
 pub mod agent_surgical_map;
 pub mod agent_turn_asks;
