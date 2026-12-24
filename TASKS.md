@@ -8,6 +8,13 @@ Daemon, three zones, quotas, worktrees, ACP and driver agents, tool permission d
 
 ## v1, in progress
 
+**1.C The Collective: teams of agents on one map** ([design](./docs/collective-design.md), [decision 0013](./docs/decisions/0013-collective.md)). After the open chat work and fixes, and before what is left of 1.1 to 1.4.
+- [ ] A. Joined reviews: join with your text and accepted work, prove the joined tree, test again when it moves
+- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map
+- [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
+- [ ] C. Direct talk in fixed forms; accepted work reaches running agents
+- [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it
+
 **1.0 Agent chat tab:** done.
 
 **1.1 Code maps** ([cartography](./docs/cartography-design.md), [walkthrough](./docs/walkthrough-design.md))
@@ -43,10 +50,8 @@ Daemon, three zones, quotas, worktrees, ACP and driver agents, tool permission d
 
 ## v2: agents working together
 
-- [ ] 2.1 A Git tree for each edit turn (`refs/ruvi/ephemeral/<agent>/<seq>`), automatic merge of different symbols, alerts on the same symbol, optional fork and reconcile
-- [ ] 2.2 Shared notes and test cache for each repository, going back in time, two models on the same task, and `:HarnessTeach` to skip what you already know
-- [ ] 2.3 Many tasks on one screen, with a drawer to switch
-- [ ] 2.4 AI reviewer on demand, after 2.1 and 2.2 ([design](./docs/reviewer-design.md))
+- [ ] 2.3 Many tasks on one screen, as part of the team map
+- [ ] 2.4 AI reviewer on demand, after the Collective ([design](./docs/reviewer-design.md))
 - [ ] README and demo GIF for v2
 
 ## v3: remote, routing and proofs
@@ -56,3 +61,11 @@ Daemon, three zones, quotas, worktrees, ACP and driver agents, tool permission d
 - [ ] 3.3 CI attack suite: null byte in a host, symlink escape, CVE-2026-25725, UDP and DNS from Zone C, canary, quotas across projects
 - [ ] 3.3 CI token benchmarks, and a decision on moving `collective` to its own repository
 - [ ] README and demo GIF for v3
+
+## Later
+
+No version yet.
+
+- [ ] Time-Travel: go back to earlier states of an agent's work
+- [ ] A/B Duel: two models on the same task
+- [ ] `:HarnessTeach`: skip what you already know
