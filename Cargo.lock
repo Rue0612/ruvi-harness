@@ -783,6 +783,8 @@ dependencies = [
  "rustix",
  "rustls",
  "seccompiler",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "webpki-roots",
