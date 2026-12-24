@@ -12,7 +12,7 @@ mod plan;
 pub use self::hidden_lines::{HiddenLine, hidden_chars, hidden_lines};
 pub use self::plan::{BlobSource, build_plan};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
@@ -135,6 +135,9 @@ pub struct ReviewPlan {
     /// By path, the lines that bring in invisible characters; not sent to
     /// the plugin, since the map has them.
     pub hidden: BTreeMap<String, Vec<HiddenLine>>,
+    /// Paths of the new texts that name an interpreter (`#!`); not sent to
+    /// the plugin either.
+    pub scripts: BTreeSet<String>,
     /// Entries git's diff left out before this module saw them (symlinks,
     /// submodules, unsafe paths).
     pub skipped: Skipped,

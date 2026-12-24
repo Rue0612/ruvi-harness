@@ -20,7 +20,7 @@ AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blaz
 
 **See what changed, not only the diff**
 
-- **Every change comes with a map.** After each chat turn, the review opens with what changed, what depends on it and what is risky.
+- **Every change comes with a map.** After each chat turn, the review opens with what changed, what depends on it, what is risky and what can run on your machine once accepted.
 - **Tests that prove something.** In Rust projects, the map shows which new tests fail on the old code and pass on the new one. The daemon runs them, so an agent can't make it up.
 - **0 tokens.** The map is made on your machine, with no model. It understands Rust today; any other file is one box.
 - **Fast.** It maps Ruvi's own 124,000 lines in about 0.6 s, and one changed file in under 10 ms ([numbers](./docs/cartography-design.md#6-performance)).

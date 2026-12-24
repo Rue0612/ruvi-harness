@@ -14,6 +14,8 @@ const NOTES: &str = "src/notes.rs";
 
 #[path = "hidden_tests.rs"]
 mod hidden;
+#[path = "runs_tests.rs"]
+mod runs;
 
 /// A symbol: qualname, kind, body (its hash), first line, and the names it
 /// calls.
@@ -67,6 +69,8 @@ fn changed(path: &str, status: Status) -> ChangedFile {
         path: path.to_owned(),
         status,
         hidden: Vec::new(),
+        build_code: false,
+        script: false,
     }
 }
 
@@ -186,7 +190,9 @@ fn a_turn_becomes_cohorts_risks_and_links() {
         .unwrap()
         .to_owned();
     assert!(
-        summary.starts_with("6 changes: Data / Types 1, Core Logic 4, API / Contracts 1."),
+        summary.starts_with(
+            "Can run on their own once accepted: Cargo.toml. 6 changes: Data / Types 1, Core Logic 4, API / Contracts 1."
+        ),
         "{summary}"
     );
     assert!(

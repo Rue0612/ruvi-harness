@@ -66,6 +66,9 @@ pub fn build_plan(
                 if !hidden.is_empty() {
                     plan.hidden.insert(path.clone(), hidden);
                 }
+                if names_interpreter(&text) {
+                    plan.scripts.insert(path.clone());
+                }
                 Ok(FileChange::Write {
                     path: path.clone(),
                     base,
@@ -93,6 +96,12 @@ pub fn build_plan(
         }
     }
     Ok(plan)
+}
+
+/// Whether `text` opens with `#!` and a program; `#![` opens Rust attributes.
+fn names_interpreter(text: &str) -> bool {
+    text.strip_prefix("#!")
+        .is_some_and(|rest| !rest.trim_start().starts_with('['))
 }
 
 fn left(path: String, reason: LeftOutReason) -> LeftOut {

@@ -8,7 +8,9 @@ use serde_json::json;
 
 use ruvi_harness_sandbox::Bubblewrap;
 
-use crate::cartography::{DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, find_indexer, index_tree};
+use crate::cartography::{
+    DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, TreeIndex, find_indexer, index_tree,
+};
 use crate::git_reader::{GitReader, GitReaderSpec, ObjectId, TreeDiff};
 use crate::review::{ReviewPlan, build_plan};
 use crate::supervisor::{
@@ -74,6 +76,7 @@ impl Supervisor {
         let mut plan = build_plan(&mut reader, diff).map_err(err_code(REVIEW_ERROR))?;
         for file in &mut files {
             file.hidden = plan.hidden.remove(&file.path).unwrap_or_default();
+            file.script = plan.scripts.contains(&file.path);
         }
         let mut answer = json!({
             "base": base.as_str(),
@@ -82,7 +85,7 @@ impl Supervisor {
             "walkthrough": null,
         });
         if !plan.is_empty() {
-            match self.walkthrough(&mut reader, (base_tree, head_tree), &files, &plan) {
+            match self.walkthrough(&mut reader, (base_tree, head_tree), files, &plan) {
                 Ok(flow) => answer["walkthrough"] = flow,
                 // The review stands without its walkthrough.
                 Err(why) => answer["walkthroughError"] = json!(why),
@@ -133,6 +136,15 @@ impl Supervisor {
         reader: &mut GitReader,
         trees: [ObjectId; 2],
     ) -> Result<[SymbolGraph; 2], String> {
+        Ok(self.indexes(reader, trees)?.map(|index| index.graph()))
+    }
+
+    /// The indexes of `trees`, as in [`graphs`](Self::graphs).
+    fn indexes(
+        &self,
+        reader: &mut GitReader,
+        trees: [ObjectId; 2],
+    ) -> Result<[TreeIndex; 2], String> {
         let sandbox = self.indexer_sandbox()?;
         let launch = || sandbox.command();
         let mut cache = self.index_cache.lock();
@@ -145,7 +157,7 @@ impl Supervisor {
         let [base, head] = trees;
         let base = index_tree(&mut indexer, base).map_err(|e| e.to_string())?;
         let head = index_tree(&mut indexer, head).map_err(|e| e.to_string())?;
-        Ok([base.graph(), head.graph()])
+        Ok([base, head])
     }
 
     /// The walkthrough of the change between two trees (harness
@@ -154,19 +166,22 @@ impl Supervisor {
         &self,
         reader: &mut GitReader,
         (base, head): (ObjectId, ObjectId),
-        files: &[ChangedFile],
+        mut files: Vec<ChangedFile>,
         plan: &ReviewPlan,
     ) -> Result<serde_json::Value, String> {
-        let [base, head] = self.graphs(reader, [base, head])?;
+        let [base, head] = self.indexes(reader, [base, head])?;
+        for file in &mut files {
+            file.build_code = head.build_code.contains(&file.path);
+        }
         let left_for_merge: Vec<(String, String)> = plan
             .left_out
             .iter()
             .map(|l| (l.path.clone(), l.reason.describe().to_owned()))
             .collect();
         Ok(build_flow(&WalkthroughInput {
-            base: &base,
-            head: &head,
-            files,
+            base: &base.graph(),
+            head: &head.graph(),
+            files: &files,
             held: &left_for_merge,
         }))
     }
@@ -187,6 +202,8 @@ fn changed_files(diff: &TreeDiff) -> Vec<ChangedFile> {
                 path: change.path.clone(),
                 status,
                 hidden: Vec::new(),
+                build_code: false,
+                script: false,
             })
         })
         .collect()
