@@ -1,7 +1,7 @@
 //! The home's logo: the big mark and, under it, the name, both on the frames
 //! of the brand guide's animation (`docs/brand/README.md`, "Animation").
 //!
-//! `ruvi` is typed, the cursor becomes a braille spinner while `arness` forms
+//! `ruvi` is typed, the small cursor becomes a braille spinner while `arness` forms
 //! from dots, then it blinks on the h, rebuilding its dots, and stays lit.
 //! After the last frame nothing is sent, so an idle Ruvi uses no CPU.
 
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ruvi_harnessd::config::HomeConfig;
 
-use crate::home_mark::{self, Mark};
+use crate::home_mark::{self, BUILD_FRAMES, Big, Mark};
 use crate::protocol_home::{Span, Style};
 
 /// The first word of the name, which is typed.
@@ -25,11 +25,9 @@ const SPINNER: &[&str] = &["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷
 /// A letter settling out of dots.
 const SETTLING: &[&str] = &["⡀", "⠄", "⢂", "⡡", "⢕", "⡵", "⣫", "⣷", "⣿"];
 /// The cursor filling from the bottom.
-const REBUILDING: &[&str] = &["⣀", "⣤", "⣶", HELD];
-/// What the big cursor stays as once it came apart: an h in dots.
-const HELD: &str = "⣷";
+const REBUILDING: &[&str] = &["⣀", "⣤", "⣶", "⣷"];
 /// Frames of the spinner before the first blink.
-const SPINNER_FRAMES: usize = 17;
+const SPINNER_FRAMES: usize = BUILD_FRAMES;
 /// Each letter starts this many fifths of a frame after the one before it.
 const LETTER_DELAY: usize = 7;
 /// Fifths in a frame, and how old a letter is when it turns from the brand
@@ -47,10 +45,9 @@ pub struct Frame {
 }
 
 /// The cursor's cell.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Cursor {
+#[derive(Clone, Copy)]
+enum Cursor {
     Lit,
-    #[default]
     Dark,
     Dots(&'static str),
 }
@@ -85,16 +82,12 @@ fn rest_of_formed() -> Span {
 
 /// The whole name with the cursor on the h.
 fn finished(state: Cursor) -> (Mark, Vec<Span>) {
-    let big = match state {
-        Cursor::Lit => Cursor::Dots(HELD),
-        other => other,
-    };
     let line = name(vec![
         Span::new(format!("{TYPED} "), Style::Normal),
         cursor(state, &FORMED[..1]),
         rest_of_formed(),
     ]);
-    (Mark::new(true, big), line)
+    (Mark::new(true, Big::Whole), line)
 }
 
 /// The letter `index` of `arness` in spinner frame `frame`, once it shows.
@@ -133,7 +126,12 @@ pub fn frames(config: &HomeConfig) -> Vec<Frame> {
     };
     let typed = |text: &str, state| {
         let line = name(vec![Span::new(text, Style::Normal), cursor(state, " ")]);
-        (Mark::new(!text.is_empty(), state), line)
+        let big = match state {
+            Cursor::Lit => Big::Block,
+            // It comes apart, and builds itself in the next frames.
+            Cursor::Dark | Cursor::Dots(_) => Big::Dark,
+        };
+        (Mark::new(!text.is_empty(), big), line)
     };
     add(typed("", Cursor::Lit), config.blink_ms);
     add(typed("", Cursor::Dark), config.blink_ms);
@@ -154,7 +152,10 @@ pub fn frames(config: &HomeConfig) -> Vec<Frame> {
         let spinner = Cursor::Dots(SPINNER[frame % SPINNER.len()]);
         let mut spans = vec![Span::new(&*after, Style::Normal), cursor(spinner, " ")];
         spans.extend((0..FORMED.len() - 1).map_while(|index| forming(index, frame)));
-        add((Mark::new(true, spinner), name(spans)), config.frame_ms);
+        add(
+            (Mark::new(true, Big::Building(frame)), name(spans)),
+            config.frame_ms,
+        );
     }
     for _ in 0..config.blinks {
         for dots in REBUILDING {

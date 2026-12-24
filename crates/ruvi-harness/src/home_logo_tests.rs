@@ -67,18 +67,19 @@ fn every_frame_has_the_same_width() {
     }
 }
 
-/// The big cursor does what the small one does, and is an h in dots once it
-/// came apart.
+/// The big cursor blinks with the small one, builds itself while the name
+/// forms, and then stays whole.
 #[test]
-fn the_mark_follows_the_name() {
-    let frames = frames(&HomeConfig::default());
-    assert_eq!(frames[0].mark, Mark::new(false, Cursor::Lit));
-    assert_eq!(frames[1].mark, Mark::new(false, Cursor::Dark));
-    assert_eq!(frames[3].mark, Mark::new(true, Cursor::Lit));
-    let whole = Mark::new(true, Cursor::Dots(WHOLE));
-    let apart = frames.iter().position(|f| f.mark == whole).unwrap();
-    let lit = Mark::new(true, Cursor::Lit);
-    assert!(frames[apart..].iter().all(|f| f.mark != lit));
-    let last = frames.last().unwrap();
-    assert_eq!(last.mark, Mark::new(true, Cursor::Dots(HELD)));
+fn the_mark_builds_itself_once() {
+    let marks: Vec<Mark> = frames(&HomeConfig::default())
+        .iter()
+        .map(|f| f.mark)
+        .collect();
+    assert_eq!(marks[0], Mark::new(false, Big::Block));
+    assert_eq!(marks[1], Mark::new(false, Big::Dark));
+    assert_eq!(marks[3], Mark::new(true, Big::Block));
+    let first = Mark::new(true, Big::Building(0));
+    let start = marks.iter().position(|m| *m == first).unwrap();
+    let built = Mark::new(true, Big::Whole);
+    assert!(marks[start + BUILD_FRAMES..].iter().all(|m| *m == built));
 }
