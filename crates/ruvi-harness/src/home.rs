@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::host::{Host, HostError};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::{HarnessConfig, KeysConfig};
 use serde_json::{Value, json};
@@ -17,7 +18,6 @@ use crate::chat::{self, Chats, Start, Target};
 pub use crate::home_facts::Place;
 use crate::home_facts::{Facts, facts, told};
 use crate::home_logo::{Frame, frames, logo};
-use crate::host::{Host, HostError};
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::protocol::{
     InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, Level,
