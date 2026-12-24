@@ -99,6 +99,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 home: None,
                 limits: ResourceLimits::console_defaults(),
                 extra_env: &[],
+                canary_env_file: None,
                 tool_paths: &[],
                 read_only_files: &[],
                 shimmed_programs: &[],
