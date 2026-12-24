@@ -142,7 +142,7 @@ type_ms = 140     # each letter of "ruvi"
 blink_ms = 600    # each half of a blink
 start_ms = 300    # the short waits before typing and before the dots
 hold_ms = 520     # "ruvi", once typed
-frame_ms = 70     # each frame of the dots
+frame_ms = 70     # each frame of the dots, 17 to build the cursor
 
 [plugin.ruvi-harness.config.keys]
 switch_mode = "<Tab>"   # Build or Plan, here and in chats

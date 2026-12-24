@@ -26,13 +26,9 @@ const SPINNER: &[&str] = &["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷
 const SETTLING: &[&str] = &["⡀", "⠄", "⢂", "⡡", "⢕", "⡵", "⣫", "⣷", "⣿"];
 /// The cursor filling from the bottom.
 const REBUILDING: &[&str] = &["⣀", "⣤", "⣶", "⣷"];
-/// Frames of the spinner before the first blink.
-const SPINNER_FRAMES: usize = 17;
-/// Frames the big cursor still needs, after a blink, once the small one is
-/// rebuilt and lit.
-const LIT_FRAMES: u32 = 4;
-/// Frames the big cursor takes to build itself again after a blink.
-const REBUILD_FRAMES: usize = REBUILDING.len() + LIT_FRAMES as usize;
+/// Frames both cursors take to build themselves, first while the name forms
+/// and then after each blink.
+const BUILD_FRAMES: usize = 17;
 /// Each letter starts this many fifths of a frame after the one before it.
 const LETTER_DELAY: usize = 7;
 /// Fifths in a frame, and how old a letter is when it turns from the brand
@@ -153,7 +149,7 @@ pub fn frames(config: &HomeConfig) -> Vec<Frame> {
         typed(&after, Cursor::Dots(WHOLE)),
         config.frame_ms * u64::from(WHOLE_FRAMES),
     );
-    for frame in 0..SPINNER_FRAMES {
+    for frame in 0..BUILD_FRAMES {
         let spinner = Cursor::Dots(SPINNER[frame % SPINNER.len()]);
         let mut spans = vec![Span::new(&*after, Style::Normal), cursor(spinner, " ")];
         spans.extend((0..FORMED.len() - 1).map_while(|index| forming(index, frame)));
@@ -163,7 +159,7 @@ pub fn frames(config: &HomeConfig) -> Vec<Frame> {
                     true,
                     Big::Building {
                         frame,
-                        of: SPINNER_FRAMES,
+                        of: BUILD_FRAMES,
                     },
                 ),
                 name(spans),
@@ -171,24 +167,18 @@ pub fn frames(config: &HomeConfig) -> Vec<Frame> {
             config.frame_ms,
         );
     }
-    for dots in REBUILDING {
-        add(finished(Cursor::Dots(dots)), config.frame_ms);
-    }
-    let already_lit = u64::from(LIT_FRAMES) * config.frame_ms;
-    for blink in 0..config.blinks {
-        let lit = if blink == 0 { 0 } else { already_lit };
-        add(finished(Cursor::Lit), config.blink_ms.saturating_sub(lit));
+    for _ in 0..config.blinks {
+        add(finished(Cursor::Lit), config.blink_ms);
         let (_, line) = finished(Cursor::Dark);
         add((Mark::new(true, Big::Dark), line), config.blink_ms);
-        for frame in 0..REBUILD_FRAMES {
-            let small = REBUILDING
-                .get(frame)
-                .map_or(Cursor::Lit, |d| Cursor::Dots(d));
+        for frame in 0..BUILD_FRAMES {
+            let small = REBUILDING[frame * REBUILDING.len() / BUILD_FRAMES];
             let big = Big::Building {
                 frame,
-                of: REBUILD_FRAMES,
+                of: BUILD_FRAMES,
             };
-            add((Mark::new(true, big), finished(small).1), config.frame_ms);
+            let (_, line) = finished(Cursor::Dots(small));
+            add((Mark::new(true, big), line), config.frame_ms);
         }
     }
     frames.push(last);

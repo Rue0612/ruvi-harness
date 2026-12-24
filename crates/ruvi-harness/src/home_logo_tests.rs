@@ -21,8 +21,10 @@ fn the_name_is_typed_then_forms_from_dots() {
     assert_eq!(shown[dots + 3], "ruvi ⣻⡡⡀");
     assert_eq!(shown[dots + 7], "ruvi ⣯a⣷⡵⢂⡀");
     assert_eq!(shown[dots + 14], "ruvi ⣟arness");
-    assert_eq!(shown[dots + 18], "ruvi ⣀arness");
-    assert!(shown[dots + 22].ends_with("ruvi harness"));
+    assert_eq!(shown[dots + 18], "ruvi harness");
+    // Lit, dark, and built again.
+    assert_eq!(shown[dots + 20], "ruvi ⣀arness");
+    assert_eq!(shown[dots + 36], "ruvi ⣷arness");
 }
 
 /// It must end, lit on the h, whatever the settings are.
@@ -79,12 +81,15 @@ fn the_mark_builds_itself_with_the_name() {
     assert_eq!(marks[0], Mark::new(false, Big::Block));
     assert_eq!(marks[1], Mark::new(false, Big::Dark));
     assert_eq!(marks[3], Mark::new(true, Big::Block));
-    let starts = |of| {
-        let first = Mark::new(true, Big::Building { frame: 0, of });
-        marks.iter().filter(|m| **m == first).count()
-    };
-    assert_eq!(starts(SPINNER_FRAMES), 1);
-    assert_eq!(starts(REBUILD_FRAMES), config.blinks as usize);
+    let first = Mark::new(
+        true,
+        Big::Building {
+            frame: 0,
+            of: BUILD_FRAMES,
+        },
+    );
+    let starts = marks.iter().filter(|m| **m == first).count();
+    assert_eq!(starts, 1 + config.blinks as usize);
     let dark = Mark::new(true, Big::Dark);
     let formed = frames.iter().filter(|f| text(&f.name).contains("harness"));
     for frame in formed {
