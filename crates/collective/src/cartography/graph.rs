@@ -11,12 +11,11 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use super::ambient::{Ambient, ambient_use};
-use super::names::{
-    CrateNames, FilePlace, ends_with, in_scope, path_key, qualname_segments, shared_scope,
-};
-use super::refs::{FileRefs, Import, RefKind, SymbolRef};
-use super::symbol::{FileSymbols, QUALNAME_SEPARATOR, SymbolKind, SymbolRecord};
+use super::ambient::{Ambient, ambient_with_expanded, join_strs};
+use super::index::{ExpandedImports, ImportScopes, NameIndex, ScopeView};
+use super::names::{CrateNames, FilePlace, path_key_into, qualname_segments, shared_scope};
+use super::refs::{FileRefs, RefKind, SymbolRef};
+use super::symbol::{FileSymbols, QUALNAME_SEPARATOR, SymbolRecord};
 
 /// Candidates one name may resolve to before it counts as too common to
 /// mean anything (a method name such as `new`), and stays unresolved.
@@ -91,6 +90,12 @@ pub struct GraphFile {
     place: FilePlace,
 }
 
+impl GraphFile {
+    pub(super) fn place(&self) -> &FilePlace {
+        &self.place
+    }
+}
+
 /// The resolved graph of one tree.
 #[derive(Clone, Debug, Default)]
 pub struct SymbolGraph {
@@ -135,10 +140,26 @@ impl SymbolGraph {
         for (index, (file, refs)) in files.iter().enumerate() {
             let file_id = node_part(index);
             graph.add_contains(file_id, file);
+            let expanded_imports =
+                ExpandedImports::new(&refs.imports, file.place.crate_name.as_deref());
+            let mut import_scopes = ImportScopes::new(&refs.imports);
+            let mut scratch = RefScratch::default();
             for reference in &refs.refs {
-                graph.add_reference(&names, file_id, file, &refs.imports, reference);
+                let Some(source) = file.symbols.get(reference.from as usize) else {
+                    continue;
+                };
+                let scope = import_scopes.view_for(&source.qualname, &expanded_imports);
+                let lookup = Lookup {
+                    names: &names,
+                    file: file_id,
+                    graph_file: file,
+                    scope,
+                    source,
+                };
+                graph.add_reference(&lookup, reference, &mut scratch);
             }
         }
+        drop(names);
         graph.files = files.into_iter().map(|(file, _)| file).collect();
         graph
     }
@@ -252,30 +273,21 @@ impl SymbolGraph {
         }
     }
 
-    fn add_reference(
+    fn add_reference<'a>(
         &mut self,
-        names: &NameIndex,
-        file: u32,
-        graph_file: &GraphFile,
-        imports: &[Import],
-        reference: &SymbolRef,
+        lookup: &Lookup<'_, '_, 'a>,
+        reference: &'a SymbolRef,
+        scratch: &mut RefScratch<'a>,
     ) {
-        let Some(source) = graph_file.symbols.get(reference.from as usize) else {
-            return;
-        };
         let from = NodeId {
-            file,
+            file: lookup.file,
             symbol: reference.from,
         };
-        let lookup = Lookup {
-            names,
-            file,
-            graph_file,
-            imports,
-            source,
-        };
-        let targets = lookup.resolve(&reference.path);
-        if let Some(found) = lookup.ambient(&reference.path, targets.is_empty()) {
+        let own_crate = lookup.graph_file.place.crate_name.as_deref();
+        path_key_into(&reference.path, own_crate, &mut scratch.key);
+        let targets = lookup.resolve(&scratch.key, &mut scratch.expanded);
+        if let Some(found) = lookup.ambient(&scratch.key, targets.is_empty(), &mut scratch.expanded)
+        {
             self.ambient.entry(from).or_default().insert(found);
         }
         let ambiguous = targets.len() > 1;
@@ -295,6 +307,13 @@ impl SymbolGraph {
     }
 }
 
+/// Reusable borrowed-segment buffers shared across references of one file.
+#[derive(Default)]
+struct RefScratch<'a> {
+    key: Vec<&'a str>,
+    expanded: Vec<&'a str>,
+}
+
 /// The qualname that directly encloses `qualname`, if any.
 fn parent_qualname(qualname: &str) -> Option<&str> {
     let last = qualname_segments(qualname).last()?;
@@ -308,151 +327,135 @@ fn node_part(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
 }
 
-/// Every symbol's full name, indexed by its last segment.
-struct NameIndex {
-    by_last: HashMap<String, Vec<(NodeId, Vec<String>)>>,
-    crates: Vec<Option<String>>,
-}
-
-impl NameIndex {
-    fn new<'a>(files: impl Iterator<Item = &'a GraphFile>) -> Self {
-        let mut by_last: HashMap<String, Vec<(NodeId, Vec<String>)>> = HashMap::new();
-        let mut crates = Vec::new();
-        for (file_index, file) in files.enumerate() {
-            crates.push(file.place.crate_name.clone());
-            for (symbol_index, symbol) in file.symbols.iter().enumerate() {
-                // Nothing calls a module or uses it as a type, and its name
-                // is often a method's too (`text.parse()`).
-                if symbol.kind == SymbolKind::Mod {
-                    continue;
-                }
-                let full = file.place.full_name(&symbol.qualname);
-                let Some(last) = full.last().cloned() else {
-                    continue;
-                };
-                let node = NodeId {
-                    file: node_part(file_index),
-                    symbol: node_part(symbol_index),
-                };
-                by_last.entry(last).or_default().push((node, full));
-            }
-        }
-        Self { by_last, crates }
-    }
-
-    /// Nodes whose full name ends with `key`.
-    fn matching(&self, key: &[String]) -> impl Iterator<Item = NodeId> {
-        key.last()
-            .and_then(|last| self.by_last.get(last))
-            .into_iter()
-            .flatten()
-            .filter(move |(_, full)| ends_with(full, key))
-            .map(|(node, _)| *node)
-    }
-}
-
 /// The resolution of one reference from one symbol.
-struct Lookup<'a> {
-    names: &'a NameIndex,
+struct Lookup<'s, 'p, 'a> {
+    names: &'p NameIndex<'a>,
     file: u32,
     graph_file: &'a GraphFile,
-    imports: &'a [Import],
+    scope: ScopeView<'s, 'p, 'a>,
     source: &'a SymbolRecord,
 }
 
-impl Lookup<'_> {
-    fn resolve(&self, path: &[String]) -> Vec<NodeId> {
-        let own_crate = self.graph_file.place.crate_name.as_deref();
-        let key = path_key(path, own_crate);
+impl<'a> Lookup<'_, '_, 'a> {
+    fn resolve(&self, key: &[&'a str], expanded: &mut Vec<&'a str>) -> Vec<NodeId> {
         if key.is_empty() {
             return Vec::new();
         }
-        let local = self.in_file(&key);
+        let local = self.in_file(key);
         if !local.is_empty() {
             return local;
         }
-        if let Some(imported) = self.imported(&key, own_crate) {
+        if let Some(imported) = self.imported(key, expanded) {
             return imported;
         }
-        self.across(&key)
+        self.across(key)
     }
 
     /// Same-file candidates sharing the most scope with the source.
-    fn in_file(&self, key: &[String]) -> Vec<NodeId> {
-        let candidates: Vec<(NodeId, usize)> = self
-            .names
-            .matching(key)
-            .filter(|node| node.file == self.file)
-            .filter_map(|node| {
-                let symbol = self.graph_file.symbols.get(node.symbol as usize)?;
-                Some((node, shared_scope(&symbol.qualname, &self.source.qualname)))
-            })
-            .collect();
-        let best = candidates.iter().map(|(_, shared)| *shared).max();
-        bounded(
-            candidates
-                .into_iter()
-                .filter(|(_, shared)| Some(*shared) == best)
-                .map(|(node, _)| node)
-                .collect(),
-        )
+    fn in_file(&self, key: &[&str]) -> Vec<NodeId> {
+        let mut iter = self.names.matching_in_file(self.file, key);
+        let Some(first) = iter.next() else {
+            return Vec::new();
+        };
+        let Some(second) = iter.next() else {
+            return if self.graph_file.symbols.get(first.symbol as usize).is_some() {
+                vec![first]
+            } else {
+                Vec::new()
+            };
+        };
+        let mut best: Option<usize> = None;
+        let mut nodes = Vec::new();
+        let mut overflow = false;
+        for node in [first, second].into_iter().chain(iter) {
+            let Some(symbol) = self.graph_file.symbols.get(node.symbol as usize) else {
+                continue;
+            };
+            let shared = shared_scope(&symbol.qualname, &self.source.qualname);
+            match best {
+                None => {
+                    best = Some(shared);
+                    nodes.push(node);
+                }
+                Some(current) if shared > current => {
+                    best = Some(shared);
+                    nodes.clear();
+                    nodes.push(node);
+                    overflow = false;
+                }
+                Some(current) if shared == current => {
+                    if nodes.len() < MAX_CANDIDATES {
+                        nodes.push(node);
+                    } else {
+                        overflow = true;
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        if overflow { Vec::new() } else { nodes }
     }
 
-    /// The `use` items the source can see.
-    fn visible_imports(&self) -> impl Iterator<Item = &Import> {
-        self.imports
-            .iter()
-            .filter(|import| in_scope(&self.source.qualname, &import.scope))
-    }
-
-    fn ambient(&self, path: &[String], unresolved: bool) -> Option<Ambient> {
-        let own_crate = self.graph_file.place.crate_name.as_deref();
-        let key = path_key(path, own_crate);
-        ambient_use(&key, self.visible_imports(), own_crate, unresolved)
+    fn ambient(
+        &self,
+        key: &[&'a str],
+        unresolved: bool,
+        expanded: &mut Vec<&'a str>,
+    ) -> Option<Ambient> {
+        let named_path = key.first().and_then(|first| self.scope.named(first));
+        ambient_with_expanded(key, named_path, self.scope.globs(), unresolved, expanded)
     }
 
     /// Candidates through a `use` visible from the source: a named import
     /// whose alias is the key's first segment, else glob imports.
-    fn imported(&self, key: &[String], own_crate: Option<&str>) -> Option<Vec<NodeId>> {
-        let mut globs = Vec::new();
-        for import in self.visible_imports() {
-            if import.is_glob() {
-                globs.push(import);
-            } else if key.first() == Some(&import.alias) {
-                let mut expanded = path_key(&import.path, own_crate);
-                expanded.extend(key[1..].iter().cloned());
-                return Some(self.across(&expanded));
-            }
+    fn imported(&self, key: &[&'a str], expanded: &mut Vec<&'a str>) -> Option<Vec<NodeId>> {
+        if let Some(import_path) = key.first().and_then(|first| self.scope.named(first)) {
+            join_strs(import_path, &key[1..], expanded);
+            return Some(self.across(expanded));
         }
-        let found: Vec<NodeId> = globs
-            .into_iter()
-            .flat_map(|glob| {
-                let mut expanded = path_key(&glob.path, own_crate);
-                expanded.extend(key.iter().cloned());
-                self.across(&expanded)
-            })
-            .collect();
+        if !self.scope.has_globs() {
+            return None;
+        }
+        let mut found = Vec::new();
+        for glob_path in self.scope.globs() {
+            join_strs(glob_path, key, expanded);
+            found.extend(self.across(expanded));
+        }
         (!found.is_empty()).then(|| bounded(dedup(found)))
     }
 
     /// Candidates in the source's crate, else anywhere in the tree.
-    fn across(&self, key: &[String]) -> Vec<NodeId> {
-        let all: Vec<NodeId> = self.names.matching(key).collect();
-        let own = &self.graph_file.place.crate_name;
-        let same_crate: Vec<NodeId> = all
-            .iter()
-            .copied()
-            .filter(|node| self.crate_of(*node) == own.as_deref())
-            .collect();
-        bounded(if same_crate.is_empty() {
-            all
-        } else {
-            same_crate
-        })
+    fn across(&self, key: &[&str]) -> Vec<NodeId> {
+        match collect_bounded(self.names.matching_in_crate(self.file, key)) {
+            TierMatch::Bounded(nodes) => nodes,
+            TierMatch::TooMany => Vec::new(),
+            TierMatch::Empty => match collect_bounded(self.names.matching_global(key)) {
+                TierMatch::Bounded(nodes) => nodes,
+                TierMatch::Empty | TierMatch::TooMany => Vec::new(),
+            },
+        }
     }
+}
 
-    fn crate_of(&self, node: NodeId) -> Option<&str> {
-        self.names.crates.get(node.file as usize)?.as_deref()
+/// Outcome of scanning one tier up to [`MAX_CANDIDATES`] + 1 matches.
+enum TierMatch {
+    Empty,
+    Bounded(Vec<NodeId>),
+    TooMany,
+}
+
+fn collect_bounded(iter: impl Iterator<Item = NodeId>) -> TierMatch {
+    let mut nodes = Vec::new();
+    for node in iter {
+        if nodes.len() == MAX_CANDIDATES {
+            return TierMatch::TooMany;
+        }
+        nodes.push(node);
+    }
+    if nodes.is_empty() {
+        TierMatch::Empty
+    } else {
+        TierMatch::Bounded(nodes)
     }
 }
 

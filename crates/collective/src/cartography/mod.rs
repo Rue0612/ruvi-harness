@@ -27,6 +27,7 @@ pub mod arch_diff;
 pub mod ast1;
 pub mod blast;
 pub mod graph;
+mod index;
 pub mod names;
 pub mod reach;
 pub mod refs;
@@ -37,9 +38,13 @@ pub mod wire;
 #[cfg(test)]
 mod ambient_tests;
 #[cfg(test)]
+mod arch_diff_tests;
+#[cfg(test)]
 mod ast1_tests;
 #[cfg(test)]
 mod graph_tests;
+#[cfg(test)]
+mod index_tests;
 #[cfg(test)]
 mod names_tests;
 #[cfg(test)]
