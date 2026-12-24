@@ -19,10 +19,12 @@
 pub mod agent_confirm;
 pub mod agent_diagnostics;
 #[cfg(unix)]
+mod agent_home;
 pub mod agent_mcp;
 pub mod agent_mcp_service;
 pub mod agent_output;
 pub mod agent_output_read;
+pub mod agent_shell;
 pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
 pub mod agent_shell_git;
@@ -31,6 +33,7 @@ pub mod agent_stats_calls;
 pub mod agent_surgical;
 pub mod agent_surgical_edit;
 pub mod agent_surgical_map;
+pub mod agent_turn_asks;
 pub mod agent_verify;
 mod agent_verify_steps;
 pub mod agent_zone_c;

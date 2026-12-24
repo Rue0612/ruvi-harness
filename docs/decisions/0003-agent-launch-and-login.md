@@ -1,6 +1,6 @@
 # 0003. API keys through the proxy, subscriptions through the agent's own login
 
-Accepted, 2026-12-15. Decision 0006 renamed the table to `agents` and lets Ruvi install drivers.
+Accepted, 2026-12-15. Decision 0006 renamed the table to `agents` and lets Ruvi install drivers. Decision 0016 makes the home read-only and removes `copy = true`.
 
 **Decision:** each agent is a table in the user's config, read only by the daemon.
 - **API key:** `inject` names a host, a header and a file with the value. The daemon reads it at start, adds it to the canary scanner, and the proxy sends it (decision 0002).

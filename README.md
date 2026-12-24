@@ -31,7 +31,7 @@ AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blaz
 - **Your files stay yours.** Each agent works on its own branch, outside your project. Nothing changes until you accept it in Ruvi.
 - **Your API keys stay out.** A proxy adds them outside the sandbox, and only reaches the hosts you allow.
 - **You're asked first.** When an agent asks to run a tool, Ruvi asks you. No answer means no.
-- **Commands are locked down too.** `cargo` and `git` run in a second sandbox with no network, and a repository's Git hooks never run.
+- **Commands are locked down too.** `cargo`, `git` and the `shell` tool run in a second sandbox with no network, and a repository's Git hooks never run.
 - **Built against real attacks.** We studied what went wrong in other agent tools, and [how to stop it here](./ARCHITECTURE.md#7-threats-seen-in-other-tools).
 
 **Run a swarm, keep the bill small**
@@ -97,7 +97,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 
 `<Tab>` completes subcommands, ids and agent names.
 
-- **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no.
+- **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The `shell` tool always asks, and never sends you a shortened command.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. Files you also changed, deletions, and binary or large files are listed for `git merge`.
 - **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
 - **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out.
@@ -135,7 +135,8 @@ Each agent is a `[plugin.ruvi-harness.config.agents.<id>]` table. Ruvi downloads
 | `egress_hosts` | driver's, or `[]` | Hosts it can reach, on port 443 |
 | `env` | driver's, or `{}` | Variables. The agent can read them, so no secrets. `HOME`, `PATH`, `TMPDIR`, `GIT_CONFIG_GLOBAL` and the proxy variables are reserved |
 | `tool_paths` | driver's, or `[]` | Extra directories it can read and execute |
-| `home_files` | driver's, or `[]` | `{ source, target, copy = false }`: your files in its private home, read-only unless `copy = true` |
+| `home_files` | driver's, or `[]` | `{ source, target }`: your files in its private home, read-only |
+| `home_writable` | driver's, or `[]` | Directories in that home it can write, such as `[".agent/sessions"]`. The rest is read-only ([decision 0016](./docs/decisions/0016-read-only-agent-home.md)) |
 | `inject` | `[]` | `{ host, header, value_file }`: a header the proxy adds. `host` must be in `egress_hosts` and speak the Anthropic Messages API |
 | `turn_timeout_secs` | `1800` | Time limit of a turn |
 | `permission_timeout_secs` | `300` | How long a tool question waits before it counts as no |
@@ -171,7 +172,7 @@ egress_hosts = ["api.example.com"]
 
 ## Security
 
-- **Agents** see only their worktree, a private home and the proxy. The proxy allows listed hosts, and refuses IP addresses and local networks.
+- **Agents** see only their worktree, a private home they can't change and the proxy. The proxy allows listed hosts, and refuses IP addresses and local networks.
 - **API keys** stay in the daemon. The proxy adds yours only to model conversations, and refuses the ones that use server tools such as web search, or content given by link ([decision 0014](./docs/decisions/0014-credential-host-request-rules.md)). A Claude subscription is different: `claude` logs in by itself and reads its own login file, read-only ([decision 0003](./docs/decisions/0003-agent-launch-and-login.md)).
 - **Commands** such as `cargo test` run with no network and no secrets.
 - **The daemon** opens no TCP port, only a Unix socket for your user. It never runs a repository's Git hooks.
