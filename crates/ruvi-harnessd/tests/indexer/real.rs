@@ -38,7 +38,10 @@ fn helper_path() -> PathBuf {
 }
 
 /// The daemon's trampoline and the built helper, if there is one.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "used only by Linux bubblewrap integration tests")
+)]
 fn sandbox() -> Option<IndexerSandbox> {
     let trampoline = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
     let Some(helper) = ruvi_harnessd::cartography::find_indexer(&trampoline) else {
@@ -108,13 +111,19 @@ fn policy_reads_only_loaders_and_the_helper() {
 }
 
 /// Counts how many helper processes a closure started.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "used only by Linux bubblewrap integration tests")
+)]
 struct Launches<'a> {
     sandbox: &'a IndexerSandbox,
     count: Cell<usize>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "used only by Linux bubblewrap integration tests")
+)]
 impl Launches<'_> {
     fn launch(&self) -> std::process::Command {
         self.count.set(self.count.get() + 1);

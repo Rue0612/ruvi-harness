@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use crate::host::Host;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
 use serde_json::{Value, json};
@@ -12,7 +13,6 @@ use crate::chat_feed::{Feed, Opens};
 use crate::chat_marks::{Mark, Marked};
 use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
 use crate::confirm;
-use crate::host::Host;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
 use crate::protocol::{ChatBlockKind, METHOD_NOT_FOUND};
