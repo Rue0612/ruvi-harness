@@ -265,3 +265,32 @@ async fn a_closed_home_takes_nothing() {
             .key(&json!({ "input": BOX, "action": SWITCH_MODE }))
     );
 }
+
+/// With the daemon off the text comes back with the reason, and once it runs
+/// the same text starts the last agent, with no need to reopen the home.
+#[tokio::test]
+async fn a_daemon_started_later_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(dir.path()).await;
+    let off = |u: &Value| {
+        u["message"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("not running"))
+    };
+    rig.shows(off).await;
+    assert!(rig.submit("Count words"));
+    let back = rig.take(home_methods::UI_INPUT_RESTORE, &Value::Null).await;
+    assert_eq!(back["text"], "Count words");
+    rig.shows(|u| off(u) && u["message"]["style"] == "error")
+        .await;
+
+    let mut answers = known();
+    let started = json!({ "agent": { "id": "codex-1", "worktree": dir.path() } });
+    answers.push(("agent/start", Ok(started)));
+    daemon(dir.path(), answers);
+    assert!(rig.submit("Count words"));
+    let chat = rig
+        .take(methods::TAB_OPEN, &json!({ "tab": CHAT_TAB }))
+        .await;
+    assert_eq!(chat["title"], "Chat codex-1");
+}

@@ -40,6 +40,8 @@ pub const WORKTREES: &str = "worktrees";
 const SEPARATOR: &str = " · ";
 /// In the place of the agent when the config has none that can start.
 const NO_AGENT: &str = "no agent in config.toml";
+/// In a message, before the daemon said which agents there are.
+const ANY_AGENT: &str = "the agent";
 /// Why nothing starts without an agent.
 const NO_AGENT_ERROR: &str =
     "No agent to start: add one to [plugin.ruvi-harness.config.agents] in config.toml.";
@@ -183,12 +185,22 @@ impl Home {
             tokio::spawn(self.clone().animate(tab, frames));
         }
         let home = self.clone();
-        tokio::spawn(async move {
-            let facts = tokio::task::spawn_blocking(move || facts(&place)).await;
-            let facts = facts.unwrap_or_else(|err| Err(err.to_string()));
-            home.change(tab, |state| state.learn(facts));
-        });
+        tokio::spawn(async move { home.ask(tab, place).await });
         Ok(())
+    }
+
+    /// Asks the daemon what the home in `tab` shows. Returns the chosen
+    /// agent, or why there was no answer.
+    async fn ask(&self, tab: u64, place: Place) -> Result<Option<String>, String> {
+        let facts = tokio::task::spawn_blocking(move || facts(&place)).await;
+        let facts = facts.unwrap_or_else(|err| Err(err.to_string()));
+        let problem = facts.as_ref().err().cloned();
+        let mut chosen = None;
+        self.change(tab, |state| {
+            state.learn(facts);
+            chosen = state.chosen().cloned();
+        });
+        problem.map_or(Ok(chosen), Err)
     }
 
     /// Draws the first frame in the new tab `tab` and opens its text box,
@@ -320,10 +332,11 @@ impl Home {
             ready = match (&place.root, state.chosen()) {
                 _ if state.starting => Err(None),
                 (None, _) => Err(Some(NO_PROJECT_ERROR)),
-                (_, None) => Err(Some(NO_AGENT_ERROR)),
-                (Some(root), Some(agent)) => Ok((root.clone(), agent.clone())),
+                (_, None) if state.agents.is_some() => Err(Some(NO_AGENT_ERROR)),
+                (Some(root), agent) => Ok((root.clone(), agent.cloned())),
             };
             if let Ok((_, agent)) = &ready {
+                let agent = agent.as_deref().unwrap_or(ANY_AGENT);
                 state.message = Some(Span::new(format!("Starting {agent}…"), Style::Muted));
                 state.starting = true;
             }
@@ -334,8 +347,7 @@ impl Home {
                     mode: self.mode(),
                     mode_key: self.mode_key(),
                 };
-                let socket = place.socket.clone();
-                tokio::spawn(launch.run(agent, root, socket, start));
+                tokio::spawn(launch.run(agent, root, place.clone(), start));
             }
             // The one that starts already has a message.
             Err(None) => launch.give_back(),
@@ -366,7 +378,18 @@ struct Launch {
 }
 
 impl Launch {
-    async fn run(self, agent: String, root: PathBuf, socket: PathBuf, start: Start) {
+    /// Starts `agent`, or the one the daemon names now when it didn't answer
+    /// before: it may be running since.
+    async fn run(self, agent: Option<String>, root: PathBuf, place: Place, start: Start) {
+        let socket = place.socket.clone();
+        let agent = match agent {
+            Some(agent) => agent,
+            None => match self.home.ask(self.tab, place).await {
+                Ok(Some(agent)) => agent,
+                Ok(None) => return self.fail(NO_AGENT_ERROR.to_owned()),
+                Err(problem) => return self.fail(problem),
+            },
+        };
         let (ask, daemon) = (
             json!({ "repoPath": root, "backend": agent }),
             socket.clone(),
