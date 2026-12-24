@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::host::{Host, HostError};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
@@ -20,7 +21,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::host::{Host, HostError};
 use crate::protocol::{Position, methods};
 use crate::review_mutants::Mutations;
 use crate::review_proofs::{OpenedReview, add_proofs};
