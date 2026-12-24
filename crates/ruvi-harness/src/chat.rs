@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::host::{Host, HostError};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::worktrees::{AgentWorktree, WorktreeError};
 use serde_json::{Value, json};
@@ -27,7 +28,6 @@ use serde_json::{Value, json};
 use crate::chat_feed::{Feed, Opens, named_file};
 use crate::chat_output;
 use crate::chat_turn::Turn;
-use crate::host::{Host, HostError};
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::outcome::Outcomes;
 use crate::protocol::{
