@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::chat::{self, Chats, Start, Target};
+pub use crate::home_facts::Place;
+use crate::home_facts::{Facts, facts, told};
 use crate::home_logo::{Frame, frames, logo};
 use crate::host::{Host, HostError};
 use crate::mode::{Mode, SWITCH_MODE};
@@ -45,29 +47,6 @@ const NO_AGENT_ERROR: &str =
 const NO_PROJECT_ERROR: &str = "No project is open: start Ruvi inside a Git repository.";
 /// Why the home doesn't open in a Ruvi without it.
 const OLD_RUVI: &str = "this Ruvi has no home tab (Ruvi decision 0041); update it";
-/// The kind of agent that never starts (harness decision `0017`).
-const ACP: &str = "acp";
-
-/// Where the home's agents work and where the daemon listens.
-#[derive(Clone, Debug)]
-pub struct Place {
-    /// The project, when one is open.
-    pub root: Option<PathBuf>,
-    /// The plugin's data directory.
-    pub data_dir: PathBuf,
-    /// `daemon.sock`.
-    pub socket: PathBuf,
-}
-
-/// What the daemon says about the project.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Facts {
-    /// Agents that can start, by id.
-    agents: Vec<String>,
-    /// The one started last.
-    last: Option<String>,
-    worktrees: Option<usize>,
-}
 
 /// What the open home shows.
 struct State {
@@ -395,7 +374,7 @@ impl Launch {
         let started = tokio::task::spawn_blocking(move || {
             DaemonClient::new(daemon)
                 .call("agent/start", &ask)
-                .map_err(|err| err.to_string())
+                .map_err(|err| told(&err))
         })
         .await
         .unwrap_or_else(|err| Err(err.to_string()));
@@ -464,27 +443,6 @@ async fn send_updates(host: Host, mut updates: mpsc::UnboundedReceiver<HomeUpdat
             .request::<_, Value>(home_methods::HOME_UPDATE, &update)
             .await;
     }
-}
-
-/// Asks the daemon what the home shows. Blocks.
-fn facts(place: &Place) -> Result<Facts, String> {
-    let client = DaemonClient::new(&place.socket);
-    let backends = client
-        .call("backend/list", &Value::Null)
-        .map_err(|err| err.to_string())?;
-    let agents = backends["backends"].as_array().into_iter().flatten();
-    let worktrees = place.root.as_ref().and_then(|root| {
-        let list = client.call("worktree/list", &json!({ "repoPath": root }));
-        Some(list.ok()?["worktrees"].as_array()?.len())
-    });
-    Ok(Facts {
-        agents: agents
-            .filter(|a| a["kind"] != ACP)
-            .filter_map(|a| Some(a["id"].as_str()?.to_owned()))
-            .collect(),
-        last: backends["last"].as_str().map(str::to_owned),
-        worktrees,
-    })
 }
 
 #[cfg(test)]

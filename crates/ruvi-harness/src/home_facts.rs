@@ -1,0 +1,62 @@
+//! What the home asks the daemon: the agents, the one started last and how
+//! many worktrees the project has.
+
+use std::path::PathBuf;
+
+use ruvi_harnessd::client::{ClientError, DaemonClient};
+use serde_json::{Value, json};
+
+/// The kind of agent that never starts (harness decision `0017`).
+const ACP: &str = "acp";
+/// Why the home has no agents while the daemon is off.
+const DAEMON_OFF: &str = "ruvi-harnessd is not running. Start it in a terminal.";
+
+/// Where the home's agents work and where the daemon listens.
+#[derive(Clone, Debug)]
+pub struct Place {
+    /// The project, when one is open.
+    pub root: Option<PathBuf>,
+    /// The plugin's data directory.
+    pub data_dir: PathBuf,
+    /// `daemon.sock`.
+    pub socket: PathBuf,
+}
+
+/// What the daemon says about the project.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Facts {
+    /// Agents that can start, by id.
+    pub(crate) agents: Vec<String>,
+    /// The one started last.
+    pub(crate) last: Option<String>,
+    pub(crate) worktrees: Option<usize>,
+}
+
+/// `err` in few words: the home has three rows for it.
+pub(crate) fn told(err: &ClientError) -> String {
+    match err {
+        ClientError::NotRunning(_) => DAEMON_OFF.to_owned(),
+        err => err.to_string(),
+    }
+}
+
+/// Asks the daemon what the home shows. Blocks.
+pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
+    let client = DaemonClient::new(&place.socket);
+    let backends = client
+        .call("backend/list", &Value::Null)
+        .map_err(|err| told(&err))?;
+    let agents = backends["backends"].as_array().into_iter().flatten();
+    let worktrees = place.root.as_ref().and_then(|root| {
+        let list = client.call("worktree/list", &json!({ "repoPath": root }));
+        Some(list.ok()?["worktrees"].as_array()?.len())
+    });
+    Ok(Facts {
+        agents: agents
+            .filter(|a| a["kind"] != ACP)
+            .filter_map(|a| Some(a["id"].as_str()?.to_owned()))
+            .collect(),
+        last: backends["last"].as_str().map(str::to_owned),
+        worktrees,
+    })
+}

@@ -21,6 +21,7 @@ mod diagnostics;
 mod framing;
 #[cfg(unix)]
 mod home;
+mod home_facts;
 mod home_logo;
 mod host;
 mod mode;
