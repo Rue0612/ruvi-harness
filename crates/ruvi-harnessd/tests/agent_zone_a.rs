@@ -295,6 +295,8 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
         })
     };
     std::thread::sleep(CANCEL_DELAY);
+    let list = call(&sup, "agent/list", &Value::Null).unwrap();
+    assert_eq!(list["agents"][0]["state"], "working", "{list}");
     call(
         &sup,
         "agent/cancel",
@@ -309,6 +311,12 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
 
     let list = call(&sup, "agent/list", &Value::Null).unwrap();
     assert_eq!(list["agents"].as_array().unwrap().len(), 1);
+    let agent = &list["agents"][0];
+    assert_eq!(
+        (&agent["state"], &agent["now"]),
+        (&json!("idle"), &Value::Null)
+    );
+    assert_eq!(agent["task"], "check", "the first message");
     call(
         &sup,
         "agent/stop",

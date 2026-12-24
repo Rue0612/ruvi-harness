@@ -10,6 +10,7 @@ use super::{
     BACKEND_LIMIT, ConfirmContext, DIALOG_LABELS_OVERHEAD, DIALOG_MESSAGE_LIMIT, INPUT_LIMIT,
     SUMMARY_LIMIT, confirm_params, decide,
 };
+use crate::agent_activity::Activity;
 use crate::agents::AgentInfo;
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::peer::{AGENT_CONFIRM, PeerAsk};
@@ -57,6 +58,7 @@ fn run(mode: ExecutionMode, answer: Option<Value>) -> (PermissionDecision, Vec<(
         info: &info,
         mode,
         timeout: WAIT,
+        activity: &Activity::default(),
     };
     let mut peer = FakePeer {
         answer,
@@ -106,6 +108,7 @@ fn plan_mode_and_no_client_deny_without_asking() {
         info: &info,
         mode: ExecutionMode::Build,
         timeout: WAIT,
+        activity: &Activity::default(),
     };
     assert_eq!(decide(&ctx, None, &request()), PermissionDecision::Deny);
 }
@@ -117,6 +120,7 @@ fn ask_yes(request: &PermissionRequest) -> (PermissionDecision, Vec<Value>) {
         info: &info,
         mode: ExecutionMode::Build,
         timeout: WAIT,
+        activity: &Activity::default(),
     };
     let mut peer = FakePeer {
         answer: Some(json!({ "allow": true })),

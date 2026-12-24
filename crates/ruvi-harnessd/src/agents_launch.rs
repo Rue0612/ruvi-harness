@@ -17,6 +17,7 @@ use ruvi_harness_sandbox::{
     ResourceLimits, ScanVerdict, ZoneASpec, ZoneLauncher, write_canary_env_file,
 };
 
+use crate::agent_activity::{Activity, Changes};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_home::{self, ensure_private_dir};
@@ -84,6 +85,8 @@ pub struct LaunchInputs<'a> {
     pub marked: Arc<MarkedMessages>,
     /// The task's flight recorder.
     pub stats: Arc<AgentStats>,
+    /// Counts what changes in the agents.
+    pub changes: Arc<Changes>,
 }
 
 /// Why an agent could not start.
@@ -221,17 +224,8 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         let _ = cancel.send();
         cancel.close_transport();
     }
-    let info = AgentInfo {
-        id: worktree.id.clone(),
-        backend: backend_id.to_owned(),
-        repo_root: input.store.repo_root().to_path_buf(),
-        worktree: worktree.path.clone(),
-        branch: worktree.branch.clone(),
-        session_id: session.session_id,
-        log,
-    };
     let slot = AgentSlot {
-        info,
+        info: agent_info(input, session.session_id, log),
         git: input.git.clone(),
         backend: Mutex::new(backend),
         cancel,
@@ -242,6 +236,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         marked: Arc::clone(&input.marked),
         stats: Arc::clone(&input.stats),
+        activity: Activity::new(Arc::clone(&input.changes)),
         secrets,
         turns: AtomicU64::new(0),
         spend: Mutex::new(AgentSpend::new(
@@ -257,6 +252,19 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         })),
     };
     Ok((slot, caps))
+}
+
+fn agent_info(input: &LaunchInputs<'_>, session_id: String, log: PathBuf) -> AgentInfo {
+    let worktree = input.worktree;
+    AgentInfo {
+        id: worktree.id.clone(),
+        backend: input.backend_id.to_owned(),
+        repo_root: input.store.repo_root().to_path_buf(),
+        worktree: worktree.path.clone(),
+        branch: worktree.branch.clone(),
+        session_id,
+        log,
+    }
 }
 
 /// Creates the agent's directories and fills its git directory.

@@ -10,6 +10,7 @@ use std::time::Duration;
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::{Value, json};
 
+use crate::agent_activity::Activity;
 use crate::agents::AgentInfo;
 use crate::backend::permission::{PermissionDecision, PermissionRequest, cut_chars as cut};
 use crate::hidden_chars::show_hidden;
@@ -41,6 +42,8 @@ pub struct ConfirmContext<'a> {
     pub mode: ExecutionMode,
     /// How long to wait for the answer.
     pub timeout: Duration,
+    /// Where it shows that the agent waits for the user.
+    pub activity: &'a Activity,
 }
 
 /// Decides one request, asking `peer` when there is one.
@@ -55,7 +58,10 @@ pub fn decide<'p>(
         (ExecutionMode::Build, Some(peer)) => {
             match confirm_params(ctx.info, request, ctx.timeout) {
                 None => PermissionDecision::TooLong,
-                Some(params) => answer(peer.ask(AGENT_CONFIRM, &params, ctx.timeout).as_ref()),
+                Some(params) => {
+                    let _asking = ctx.activity.asking(request);
+                    answer(peer.ask(AGENT_CONFIRM, &params, ctx.timeout).as_ref())
+                }
             }
         }
     };

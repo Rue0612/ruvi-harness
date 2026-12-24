@@ -31,6 +31,7 @@ pub mod methods {
     pub const LOG: &str = "log";
     pub const UI_NOTIFY: &str = "ui/notify";
     pub const TAB_OPEN: &str = "tab/open";
+    pub const TAB_FOCUS: &str = "tab/focus";
     pub const UI_CONFIRM: &str = "ui/confirm";
     pub const CANCEL_REQUEST: &str = "$/cancelRequest";
     pub const UI_INPUT_OPEN: &str = "ui/input/open";
@@ -45,6 +46,7 @@ pub mod methods {
     pub const REVIEW_RESOLVED: &str = "review/resolved";
     pub const UI_FLOW_OPEN: &str = "ui/flow/open";
     pub const UI_FLOW_UPDATE: &str = "ui/flow/update";
+    pub const UI_FLOW_FOCUS: &str = "ui/flow/focus";
     pub const UI_FLOW_ACTION: &str = "ui/flow/action";
     pub const UI_FLOW_CLOSED: &str = "ui/flow/closed";
     pub const CHAT_APPEND: &str = "chat/append";

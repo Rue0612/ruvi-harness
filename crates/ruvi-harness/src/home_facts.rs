@@ -1,5 +1,5 @@
-//! What the home asks the daemon: the agents, the one started last and how
-//! many worktrees the project has.
+//! What the home asks the daemon: the agents, the one started last, how many
+//! run and how many worktrees the project has.
 
 use std::path::PathBuf;
 
@@ -30,6 +30,8 @@ pub(crate) struct Facts {
     /// The one started last.
     pub(crate) last: Option<String>,
     pub(crate) worktrees: Option<usize>,
+    /// Running agents, in every project.
+    pub(crate) running: Option<usize>,
 }
 
 /// `err` in few words: the home has three rows for it.
@@ -51,6 +53,7 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
         let list = client.call("worktree/list", &json!({ "repoPath": root }));
         Some(list.ok()?["worktrees"].as_array()?.len())
     });
+    let running = client.call("agent/list", &Value::Null);
     Ok(Facts {
         agents: agents
             .filter(|a| a["kind"] != ACP)
@@ -58,5 +61,8 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
             .collect(),
         last: backends["last"].as_str().map(str::to_owned),
         worktrees,
+        running: running
+            .ok()
+            .and_then(|r| Some(r["agents"].as_array()?.len())),
     })
 }
