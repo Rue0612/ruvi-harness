@@ -12,6 +12,9 @@ const LIB: &str = "src/lib.rs";
 const STORE: &str = "src/store.rs";
 const NOTES: &str = "src/notes.rs";
 
+#[path = "hidden_tests.rs"]
+mod hidden;
+
 /// A symbol: qualname, kind, body (its hash), first line, and the names it
 /// calls.
 type Sym<'a> = (&'a str, SymbolKind, &'a str, u32, &'a [&'a str]);
@@ -63,6 +66,7 @@ fn changed(path: &str, status: Status) -> ChangedFile {
     ChangedFile {
         path: path.to_owned(),
         status,
+        hidden: Vec::new(),
     }
 }
 

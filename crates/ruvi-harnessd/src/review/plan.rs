@@ -2,7 +2,7 @@
 
 use super::{
     BINARY_PROBE_BYTES, FileChange, LeftOut, LeftOutReason, MAX_REVIEW_BYTES, MAX_REVIEW_FILES,
-    ReviewPlan, text_sha256,
+    ReviewPlan, hidden_lines, text_sha256,
 };
 use crate::git_reader::{BlobRead, GitReadError, GitReader, ObjectId, TreeDiff};
 
@@ -57,15 +57,22 @@ pub fn build_plan(
                 base,
                 base_sha256: text_sha256(&old),
             }),
-            (base, old, Side::Text(text)) => Ok(FileChange::Write {
-                path: path.clone(),
-                base,
-                base_sha256: match old {
-                    Side::Text(old) => Some(text_sha256(&old)),
+            (base, old, Side::Text(text)) => {
+                let old = match old {
+                    Side::Text(old) => Some(old),
                     Side::Absent | Side::Left(_) => None,
-                },
-                text,
-            }),
+                };
+                let hidden = hidden_lines(old.as_deref().unwrap_or_default(), &text);
+                if !hidden.is_empty() {
+                    plan.hidden.insert(path.clone(), hidden);
+                }
+                Ok(FileChange::Write {
+                    path: path.clone(),
+                    base,
+                    base_sha256: old.as_deref().map(text_sha256),
+                    text,
+                })
+            }
             // Both sides absent: git reported no regular file on either side.
             (_, _, Side::Absent) => continue,
         };

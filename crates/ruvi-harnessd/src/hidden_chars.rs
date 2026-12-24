@@ -3,8 +3,8 @@
 
 use std::fmt::Write as _;
 
-/// Unicode's `Default_Ignorable_Code_Point` and the line and paragraph
-/// separators.
+/// Unicode's `Default_Ignorable_Code_Point`, the interlinear annotation marks
+/// and the line and paragraph separators.
 const HIDDEN_CHARS: &[(char, char)] = &[
     ('\u{ad}', '\u{ad}'),
     ('\u{34f}', '\u{34f}'),
@@ -19,7 +19,7 @@ const HIDDEN_CHARS: &[(char, char)] = &[
     ('\u{fe00}', '\u{fe0f}'),
     ('\u{feff}', '\u{feff}'),
     ('\u{ffa0}', '\u{ffa0}'),
-    ('\u{fff0}', '\u{fff8}'),
+    ('\u{fff0}', '\u{fffb}'),
     ('\u{1bca0}', '\u{1bca3}'),
     ('\u{1d173}', '\u{1d17a}'),
     ('\u{e0000}', '\u{e0fff}'),
