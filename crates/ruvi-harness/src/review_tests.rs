@@ -266,16 +266,19 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
 }
 
 #[tokio::test]
-async fn other_write_policies_open_no_review() {
+async fn other_write_policies_emit_a_visible_notice_and_open_no_review() {
     let (sock, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let served = daemon(sock.path(), "auto_apply", Value::Null);
     let (tx, _rx) = mpsc::unbounded_channel();
     let (host, reviews) = (Host::new(tx), Reviews::default());
     let target = target(sock.path(), root.path());
-    assert_eq!(
-        after_turn(&host, &target, &reviews, |_, _| ()).await,
-        Ok(None)
-    );
+    let notice = after_turn(&host, &target, &reviews, |_, _| ())
+        .await
+        .unwrap()
+        .expect("non-review writePolicy must surface a visible notice");
+    assert!(notice.contains("auto_apply"), "{notice}");
+    assert!(notice.contains(REVIEW_POLICY), "{notice}");
+    assert!(notice.contains("ruvi/agent/a-1"), "{notice}");
     assert_eq!(served.join().unwrap(), None);
     assert_eq!(reviews.since(&target), None);
 }

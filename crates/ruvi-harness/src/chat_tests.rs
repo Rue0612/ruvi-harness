@@ -439,3 +439,5 @@ async fn closing_an_idle_chat_calls_nobody() {
 mod locating;
 #[path = "chat_marked_tests.rs"]
 mod marking;
+#[path = "chat_permission_tests.rs"]
+mod permissions;

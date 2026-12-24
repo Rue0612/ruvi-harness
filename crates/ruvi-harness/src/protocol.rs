@@ -32,6 +32,7 @@ pub mod methods {
     pub const UI_NOTIFY: &str = "ui/notify";
     pub const TAB_OPEN: &str = "tab/open";
     pub const UI_CONFIRM: &str = "ui/confirm";
+    pub const CANCEL_REQUEST: &str = "$/cancelRequest";
     pub const UI_INPUT_OPEN: &str = "ui/input/open";
     pub const UI_INPUT_SUBMIT: &str = "ui/input/submit";
     pub const UI_INPUT_CLOSED: &str = "ui/input/closed";
@@ -204,6 +205,14 @@ pub struct ConfirmParams {
 pub struct ConfirmResult {
     #[serde(default)]
     pub choice: Option<String>,
+}
+
+/// `$/cancelRequest` notification parameters: cancels an in-flight request by
+/// JSON-RPC id (e.g. an expired `ui/confirm` modal). Older Ruvi hosts ignore
+/// unknown notifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct CancelRequestParams {
+    pub id: u64,
 }
 
 /// `tab/open` result.

@@ -3,10 +3,12 @@
 
 use std::time::Duration;
 
-use ruvi_harnessd::backend::permission::{DEFAULT_PERMISSION_TIMEOUT, cut_chars};
+use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
+use ruvi_harnessd::backend::permission::{DEFAULT_PERMISSION_TIMEOUT, TOO_LONG_MESSAGE, cut_chars};
 use serde_json::Value;
 
-use crate::protocol::{ConfirmChoice, ConfirmParams, ConfirmResult};
+use crate::host::Host;
+use crate::protocol::{ConfirmChoice, ConfirmParams, ConfirmResult, methods};
 
 /// Choice id that lets the tool run once.
 pub const ALLOW: &str = "allow";
@@ -15,7 +17,47 @@ pub const DENY: &str = "deny";
 /// Longest title Ruvi's dialog takes, in characters.
 const TITLE_LIMIT: usize = 80;
 /// Longest message Ruvi's dialog takes, in characters.
-const MESSAGE_LIMIT: usize = 2000;
+const MESSAGE_LIMIT: usize = DIALOG_MESSAGE_LIMIT;
+
+/// Structured result of asking the user whether an agent may run a tool
+/// (harness ADRs `0004` and `0019`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AskOutcome {
+    /// The user explicitly chose "Allow once".
+    Allowed,
+    /// The user denied or cancelled the dialog.
+    Denied,
+    /// The dialog timed out before the user answered.
+    TimedOut {
+        /// Timeout duration in seconds.
+        timeout_secs: u64,
+    },
+    /// The formatted dialog exceeded [`MESSAGE_LIMIT`], so nobody was asked.
+    TooLong,
+    /// Reaching Ruvi's UI host failed.
+    RpcError(String),
+}
+
+impl AskOutcome {
+    /// Fail-closed (ADR `0004`): only an explicit [`Self::Allowed`] permits
+    /// the tool to run.
+    #[must_use]
+    pub(crate) const fn is_allowed(&self) -> bool {
+        matches!(self, Self::Allowed)
+    }
+
+    /// Human-readable status line rendered in `ChatBlockKind::Permission`.
+    #[must_use]
+    pub(crate) fn status_text(&self) -> String {
+        match self {
+            Self::Allowed => "allowed once".to_owned(),
+            Self::Denied => "denied by user".to_owned(),
+            Self::TimedOut { timeout_secs } => format!("timed out after {timeout_secs}s"),
+            Self::TooLong => format!("refused: {TOO_LONG_MESSAGE}"),
+            Self::RpcError(err) => format!("failed: {err}"),
+        }
+    }
+}
 
 /// The dialog for one `agent/confirm` ask; `None` when Ruvi's dialog cannot
 /// take all of it, which is a no.
@@ -78,6 +120,48 @@ pub fn wait(ask: &Value) -> Duration {
 #[must_use]
 pub fn allowed(result: &ConfirmResult) -> bool {
     result.choice.as_deref() == Some(ALLOW)
+}
+
+/// Asks you in Ruvi's choice dialog whether an agent may run a tool. Runs on
+/// a blocking thread; cancels the dialog if no answer arrives in time.
+pub(crate) fn ask_user(runtime: &tokio::runtime::Handle, host: &Host, ask: &Value) -> AskOutcome {
+    let Some(dialog) = dialog(ask) else {
+        eprintln!("ruvi-harness: a tool's question is too long for the dialog");
+        return AskOutcome::TooLong;
+    };
+    let wait = wait(ask);
+    let (id, rx) = match host.start_request(methods::UI_CONFIRM, &dialog) {
+        Ok(pair) => pair,
+        Err(err) => return AskOutcome::RpcError(err.message),
+    };
+    let (tx, done) = std::sync::mpsc::channel();
+    runtime.spawn(async move {
+        let answer = match rx.await {
+            Ok(Ok(val)) => serde_json::from_value::<ConfirmResult>(val)
+                .map_err(|err| format!("bad answer to {}: {err}", methods::UI_CONFIRM)),
+            Ok(Err(err)) => Err(err.message),
+            Err(_) => Err("Ruvi is gone".to_owned()),
+        };
+        let _ = tx.send(answer);
+    });
+    match done.recv_timeout(wait) {
+        Ok(Ok(res)) if allowed(&res) => AskOutcome::Allowed,
+        Ok(Ok(_)) => AskOutcome::Denied,
+        Ok(Err(msg)) => {
+            eprintln!("ruvi-harness: cannot ask about a tool: {msg}");
+            AskOutcome::RpcError(msg)
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            host.cancel(id);
+            AskOutcome::TimedOut {
+                timeout_secs: wait.as_secs(),
+            }
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            host.cancel(id);
+            AskOutcome::RpcError("Ruvi is gone".to_owned())
+        }
+    }
 }
 
 #[cfg(test)]

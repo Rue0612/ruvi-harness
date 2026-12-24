@@ -119,8 +119,8 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `checkpoint_name` | `"Ruvi harness"` | Author of checkpoints |
 | `checkpoint_email` | `"ruvi-harness@localhost"` | Email of checkpoints |
 | `checkpoint_message` | `"Checkpoint"` | Default message |
-| `write_policy` | `"review"` | After a turn: `"review"`. `"auto_apply"` and `"direct"` are accepted but don't apply anything yet ([decision 0001](./docs/decisions/0001-opt-in-write-policy.md)) |
-| `on_quota_exhausted` | `"ask"` | When a provider runs out: `"ask"`, `"wait"` or `"fallback"`. Not connected to agents yet: today the turn just ends |
+| `write_policy` | `"review"` | After a turn: `"review"`. `"auto_apply"` and `"direct"` are reserved and rejected at startup until wired ([decision 0001](./docs/decisions/0001-opt-in-write-policy.md)) |
+| `on_quota_exhausted` | `"ask"` | When a provider runs out: `"ask"`. `"wait"` and `"fallback"` are reserved and rejected at startup until wired |
 | `fallback_agents` | `[]` | Agent ids to try, in order, with `"fallback"` |
 | `max_global_agents` | `4` | Agents at once, in all projects |
 | `max_global_commands` | `4` | Agent commands at once, in all projects |
