@@ -69,3 +69,4 @@ No version yet.
 - [ ] Time-Travel: go back to earlier states of an agent's work
 - [ ] A/B Duel: two models on the same task
 - [ ] `:HarnessTeach`: skip what you already know
+- [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first
