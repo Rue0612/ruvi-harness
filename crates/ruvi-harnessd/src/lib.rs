@@ -19,6 +19,7 @@
 pub mod agent_confirm;
 pub mod agent_diagnostics;
 #[cfg(unix)]
+mod agent_home;
 pub mod agent_mcp;
 pub mod agent_mcp_service;
 pub mod agent_output;

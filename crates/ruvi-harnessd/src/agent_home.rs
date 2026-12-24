@@ -1,0 +1,92 @@
+//! An agent's private home (harness ADR `0016`): read-only, with the files
+//! the user placed in it and the few directories the agent may write.
+
+use std::fs::{self, Permissions};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use crate::agents_launch::LaunchError;
+use crate::config_backends::{BackendConfig, expand_home};
+
+/// Owner-only permissions for an agent's directories.
+const PRIVATE_DIR_MODE: u32 = 0o700;
+/// Owner-only permissions for the mount points of home files.
+const PRIVATE_FILE_MODE: u32 = 0o600;
+
+/// How the sandbox mounts an agent's home.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AgentHome {
+    /// The home itself, then each home file, as `(source, destination)`.
+    pub read_only: Vec<(PathBuf, PathBuf)>,
+    /// Directories in the home that stay writable.
+    pub writable: Vec<PathBuf>,
+}
+
+/// Fills `home`, an empty private directory, with a mount point for each home
+/// file and with the writable directories.
+pub(crate) fn prepare(config: &BackendConfig, home: &Path) -> Result<AgentHome, LaunchError> {
+    let mut read_only = vec![(home.to_path_buf(), home.to_path_buf())];
+    for file in &config.home_files {
+        let source = expand_home(&file.source);
+        let dest = home.join(&file.target);
+        mount_point(&source, &dest).map_err(|err| LaunchError::HomeFile(source.clone(), err))?;
+        read_only.push((source, dest));
+    }
+    let mut writable = Vec::new();
+    for dir in &config.home_writable {
+        let dir = home.join(dir);
+        ensure_private_dir(&dir).map_err(|err| LaunchError::HomeFile(dir.clone(), err))?;
+        writable.push(dir);
+    }
+    Ok(AgentHome {
+        read_only,
+        writable,
+    })
+}
+
+/// An empty file at `dest`, which must exist before `bwrap` binds `source`
+/// over it. Fails when `source` cannot be found.
+fn mount_point(source: &Path, dest: &Path) -> io::Result<()> {
+    dest.parent().map_or(Ok(()), ensure_private_dir)?;
+    fs::metadata(source)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(PRIVATE_FILE_MODE)
+        .open(dest)
+        .map(drop)
+}
+
+/// Creates `dir` for its owner only. Refuses a symlink or a file there.
+pub(crate) fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory for agent directory",
+                ));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true).mode(PRIVATE_DIR_MODE);
+            builder.create(dir)?;
+            let meta = fs::symlink_metadata(dir)?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory for agent directory",
+                ));
+            }
+        }
+        Err(err) => return Err(err),
+    }
+    fs::set_permissions(dir, Permissions::from_mode(PRIVATE_DIR_MODE))
+}
+
+#[cfg(test)]
+#[path = "agent_home_tests.rs"]
+mod tests;

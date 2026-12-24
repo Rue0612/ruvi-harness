@@ -3,9 +3,8 @@
 //! opens the provider session.
 
 use std::ffi::OsString;
-use std::fs::{self, Permissions};
+use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicU64;
@@ -19,6 +18,7 @@ use ruvi_harness_sandbox::{
 };
 
 use crate::agent_diagnostics::EditorDiagnostics;
+use crate::agent_home::{self, ensure_private_dir};
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
 use crate::agent_shell_cargo::TurnMode;
@@ -52,12 +52,6 @@ const WORKTREE_DOT_ENV: &str = ".env";
 const HOME_ENV: &str = "HOME";
 /// Environment variable naming the executable search path.
 const PATH_ENV: &str = "PATH";
-/// Owner-only permissions for per-agent directories (`agent_dir`, `tmp`,
-/// `home`, `proxy`, `mcp`).
-const PRIVATE_DIR_MODE: u32 = 0o700;
-/// Owner-only permissions for copied agent home/auth files.
-const PRIVATE_FILE_MODE: u32 = 0o600;
-
 /// Everything [`launch`] needs that the supervisor already resolved.
 pub struct LaunchInputs<'a> {
     /// Backend id.
@@ -162,7 +156,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let agent_dir = input.agent_dir.clone();
     let _ = fs::remove_dir_all(&agent_dir);
     let dirs = prepare_agent_dirs(&agent_dir)?;
-    let read_only = place_home_files(config, &dirs.home)?;
+    let home = agent_home::prepare(config, &dirs.home)?;
 
     let kill_target: Arc<Mutex<Option<CancelHandle>>> = Arc::new(Mutex::new(None));
     let (proxy, mcp, secrets, canary_env) =
@@ -171,10 +165,12 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let path_var = std::env::var_os(PATH_ENV);
     let tools: Vec<PathBuf> = tool_paths(config);
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
-    let ro_refs: Vec<(&Path, &Path)> = read_only
+    let ro_refs: Vec<(&Path, &Path)> = home
+        .read_only
         .iter()
         .map(|(s, d)| (s.as_path(), d.as_path()))
         .collect();
+    let writable_refs: Vec<&Path> = home.writable.iter().map(PathBuf::as_path).collect();
     let helper_dir = shim::git_helper_dir(path_var.as_deref())?;
     let home_str = dirs.home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
@@ -191,6 +187,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         extra_env: &env,
         tool_paths: &tool_refs,
         read_only_files: &ro_refs,
+        writable_dirs: &writable_refs,
         shimmed_programs: shim::SHIMMED_PROGRAMS,
         hidden_dirs: &helper_dir.as_deref().into_iter().collect::<Vec<_>>(),
         canary_env_file: canary_env.as_deref(),
@@ -267,33 +264,6 @@ fn prepare_agent_dirs(agent_dir: &Path) -> io::Result<AgentDirs> {
         tmp_dir,
         home,
     })
-}
-
-fn ensure_private_dir(dir: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing symlink or non-directory for agent directory",
-                ));
-            }
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            let mut builder = fs::DirBuilder::new();
-            builder.recursive(true).mode(PRIVATE_DIR_MODE);
-            builder.create(dir)?;
-            let meta = fs::symlink_metadata(dir)?;
-            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing symlink or non-directory for agent directory",
-                ));
-            }
-        }
-        Err(err) => return Err(err),
-    }
-    fs::set_permissions(dir, Permissions::from_mode(PRIVATE_DIR_MODE))
 }
 
 /// Starts the agent's egress proxy in `proxy_dir` and its MCP socket in
@@ -427,42 +397,6 @@ fn tool_paths(config: &BackendConfig) -> Vec<PathBuf> {
         tools.push(dir.to_path_buf());
     }
     tools
-}
-
-/// Copies or prepares each home file with owner-only permissions; returns the
-/// read-only mounts.
-fn place_home_files(
-    config: &BackendConfig,
-    home: &Path,
-) -> Result<Vec<(PathBuf, PathBuf)>, LaunchError> {
-    let mut read_only = Vec::new();
-    for file in &config.home_files {
-        let source = expand_home(&file.source);
-        let dest = home.join(&file.target);
-        let placed = dest
-            .parent()
-            .map_or(Ok(()), ensure_private_dir)
-            .and_then(|()| {
-                if file.copy {
-                    fs::copy(&source, &dest)?;
-                    fs::set_permissions(&dest, Permissions::from_mode(PRIVATE_FILE_MODE))
-                } else {
-                    fs::metadata(&source)?;
-                    // The mount point must exist before `bwrap` binds over it.
-                    let mut opts = fs::OpenOptions::new();
-                    opts.write(true)
-                        .create(true)
-                        .truncate(true)
-                        .mode(PRIVATE_FILE_MODE);
-                    opts.open(&dest).map(drop)
-                }
-            });
-        placed.map_err(|err| LaunchError::HomeFile(source.clone(), err))?;
-        if !file.copy {
-            read_only.push((source, dest));
-        }
-    }
-    Ok(read_only)
 }
 
 /// The allowlist and injected headers; each header value is registered as a

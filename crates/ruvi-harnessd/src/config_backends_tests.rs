@@ -81,6 +81,15 @@ fn validation_rejects_unsafe_tables() {
         );
     }
 
+    for dir in ["/etc", "../escape", ".", ""] {
+        let mut bad = claude();
+        bad.home_writable = vec![dir.to_owned()];
+        assert!(
+            matches!(bad.validate("c"), Err(BackendConfigError::BadTarget { .. })),
+            "{dir}"
+        );
+    }
+
     let mut proxy = claude();
     proxy
         .env
@@ -152,4 +161,32 @@ fn config_errors_call_the_table_an_agent() {
         let text = error.to_string();
         assert!(text.starts_with("agent `c`: "), "{text}");
     }
+}
+
+/// A home file stays as the user placed it: no writable directory may hold
+/// it, and it is never a copy the agent can change.
+#[test]
+fn home_files_are_never_writable() {
+    let mut agent = claude();
+    agent.home_writable = vec![".claude/projects".to_owned()];
+    assert_eq!(agent.validate("c"), Ok(()));
+    for dir in [
+        ".claude",
+        ".claude/.credentials.json",
+        ".claude/.credentials.json/x",
+    ] {
+        agent.home_writable = vec![dir.to_owned()];
+        assert!(
+            matches!(
+                agent.validate("c"),
+                Err(BackendConfigError::WritableHomeFile { .. })
+            ),
+            "{dir}"
+        );
+    }
+
+    let mut copied = claude();
+    copied.home_files[0].copy = true;
+    let err = copied.validate("c").unwrap_err();
+    assert!(err.to_string().contains("remove `copy`"), "{err}");
 }

@@ -419,6 +419,7 @@ mod linux {
                 extra_env: &[("LC_ALL", "C")],
                 tool_paths: &[],
                 read_only_files: &[],
+                writable_dirs: &[],
                 shimmed_programs: &[],
                 hidden_dirs: &[],
                 canary_env_file: None,

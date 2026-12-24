@@ -47,9 +47,13 @@ pub struct BackendConfig {
     /// directory of a tool that lives outside `$PATH`.
     #[serde(default)]
     pub tool_paths: Vec<String>,
-    /// Files placed in the agent's private home directory.
+    /// Files mounted read-only in the agent's private home directory.
     #[serde(default)]
     pub home_files: Vec<HomeFile>,
+    /// Directories in that home the agent may write, relative and without
+    /// `..`. The rest of the home is read-only (harness ADR `0016`).
+    #[serde(default)]
+    pub home_writable: Vec<String>,
     /// Headers the proxy adds for a host, read from a file at start. Each
     /// `host` must also be in `egress_hosts`.
     #[serde(default)]
@@ -77,8 +81,8 @@ pub struct HomeFile {
     pub source: String,
     /// Path inside the agent's home, relative and without `..`.
     pub target: String,
-    /// `true` copies the file (the agent may change its copy); `false`, the
-    /// default, mounts it read-only.
+    /// Refused when `true`: it used to give the agent a copy it could change
+    /// (harness ADR `0016`).
     #[serde(default)]
     pub copy: bool,
 }
@@ -128,12 +132,31 @@ pub enum BackendConfigError {
         /// Offending host.
         host: String,
     },
-    /// A home file target is absolute or leaves the home directory.
-    #[error("agent `{id}`: home file target `{target}` must be relative, without `..`")]
+    /// A home file target or writable directory is absolute or leaves the
+    /// home directory.
+    #[error("agent `{id}`: home path `{target}` must be relative, without `..`")]
     BadTarget {
         /// Backend id.
         id: String,
+        /// Offending path.
+        target: String,
+    },
+    /// A home file asks for a copy the agent could change.
+    #[error("agent `{id}`: home file `{target}` is read-only now; remove `copy`")]
+    CopiedHomeFile {
+        /// Backend id.
+        id: String,
         /// Offending target.
+        target: String,
+    },
+    /// A writable directory holds a home file, or is one.
+    #[error("agent `{id}`: `home_writable` cannot have `{dir}`: `{target}` is a home file")]
+    WritableHomeFile {
+        /// Backend id.
+        id: String,
+        /// Offending directory.
+        dir: String,
+        /// The home file.
         target: String,
     },
     /// `env` sets a variable the harness owns.
@@ -196,21 +219,48 @@ impl BackendConfig {
                 host: inject.host.clone(),
             });
         }
-        if let Some(file) = self
-            .home_files
-            .iter()
-            .find(|f| !is_plain_relative(&f.target))
-        {
-            return Err(BackendConfigError::BadTarget {
-                id: id.to_owned(),
-                target: file.target.clone(),
-            });
-        }
+        self.validate_home(id)?;
         if let Some(key) = self.env.keys().find(|k| RESERVED_ENV.contains(&k.as_str())) {
             return Err(BackendConfigError::ReservedEnv {
                 id: id.to_owned(),
                 key: key.clone(),
             });
+        }
+        Ok(())
+    }
+
+    /// Checks that the home's paths stay in it and that the agent can change
+    /// no home file.
+    fn validate_home(&self, id: &str) -> Result<(), BackendConfigError> {
+        let targets = self.home_files.iter().map(|file| &file.target);
+        if let Some(target) = targets
+            .chain(&self.home_writable)
+            .find(|path| !is_plain_relative(path))
+        {
+            return Err(BackendConfigError::BadTarget {
+                id: id.to_owned(),
+                target: target.clone(),
+            });
+        }
+        for file in &self.home_files {
+            if file.copy {
+                return Err(BackendConfigError::CopiedHomeFile {
+                    id: id.to_owned(),
+                    target: file.target.clone(),
+                });
+            }
+            let target = Path::new(&file.target);
+            if let Some(dir) = self
+                .home_writable
+                .iter()
+                .find(|dir| target.starts_with(dir) || Path::new(dir).starts_with(target))
+            {
+                return Err(BackendConfigError::WritableHomeFile {
+                    id: id.to_owned(),
+                    dir: dir.clone(),
+                    target: file.target.clone(),
+                });
+            }
         }
         Ok(())
     }

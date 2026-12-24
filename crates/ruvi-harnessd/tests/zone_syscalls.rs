@@ -102,6 +102,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 canary_env_file: None,
                 tool_paths: &[],
                 read_only_files: &[],
+                writable_dirs: &[],
                 shimmed_programs: &[],
                 hidden_dirs: &[],
             };

@@ -1,6 +1,6 @@
 //! `agent/*` end to end: the daemon starts a fake driver (this test binary) in
 //! a real Zone A (`bwrap` + Landlock), prompts it, forwards its tool asks to
-//! the client, cancels a turn and stops it. `harness = false`, because the driver speaks JSON-RPC on stdout.
+//! the client, cancels a turn and stops it. `harness = false`: the driver uses stdout.
 
 use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 mod explain;
 #[path = "agent_zone_a/fake_driver.rs"]
 mod fake_driver;
+#[path = "agent_zone_a/home.rs"]
+mod home;
 #[path = "agent_zone_a/shell.rs"]
 mod shell;
 #[path = "agent_zone_a/spend.rs"]
@@ -138,8 +140,7 @@ impl Fixture {
         self.supervisor_with(command, &json!({}), &json!({}))
     }
 
-    /// Like [`Self::supervisor`], with extra top-level keys and extra keys in
-    /// the agent's table.
+    /// With extra top-level keys and extra keys in the agent's table.
     fn supervisor_with(&self, command: &Path, top: &Value, agent: &Value) -> Supervisor {
         let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref())
             .unwrap()
@@ -149,6 +150,7 @@ impl Fixture {
             "command": [command],
             "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo, GIT_HELPERS_ENV: helpers },
             "home_files": [{ "source": self.login, "target": LOGIN_TARGET }],
+            "home_writable": [home::WRITABLE_DIR],
         });
         extend(&mut entry, agent);
         let mut table = json!({ "agents": { BACKEND: entry } });
@@ -254,7 +256,7 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
         "{text}"
     );
     assert!(text.contains("login=ok"), "{text}");
-    assert!(text.contains("login_write=denied"), "{text}");
+    assert!(text.contains("login_write=denied home=ok"), "{text}");
     assert!(text.contains("proxy=http://127.0.0.1:"), "{text}");
     assert!(text.contains("host_file=denied"), "{text}");
     let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS.len();
@@ -478,8 +480,7 @@ fn a_closed_client_does_not_stall_the_agent(fx: &Fixture) {
     writeln!(gone, "{request}").unwrap();
     drop(gone);
 
-    // The next turn needs the backend, which the abandoned turn holds until
-    // it ends.
+    // The next turn needs the backend, held by the abandoned turn until it ends.
     let (done, next_turn) = std::sync::mpsc::channel();
     let (next_sup, repo, next_id) = (sup.clone(), fx.repo.clone(), id.clone());
     std::thread::spawn(move || {

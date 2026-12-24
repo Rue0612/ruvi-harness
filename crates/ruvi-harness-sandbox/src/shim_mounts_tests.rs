@@ -40,6 +40,7 @@ fn spec<'a>(
         extra_env: &[],
         tool_paths: &[],
         read_only_files: &[],
+        writable_dirs: &[],
         shimmed_programs: shims,
         hidden_dirs: hidden,
         canary_env_file: None,

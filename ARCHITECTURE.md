@@ -34,7 +34,7 @@ flowchart LR
 
 | Zone | Runs | Can reach |
 |---|---|---|
-| **A** | Agents and drivers | Its worktree, a private home and temp directory, and the egress proxy |
+| **A** | Agents and drivers | Its worktree, a read-only private home ([0016](./docs/decisions/0016-read-only-agent-home.md)), a temp directory, and the egress proxy |
 | **B** | `ruvi-harnessd`, trusted | A Unix socket only (`0700` directory, `0600` socket, same user by `SO_PEERCRED`). No TCP port |
 | **C** | One console command | Its worktree and build directory. No network and no secrets |
 
