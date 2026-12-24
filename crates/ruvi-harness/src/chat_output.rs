@@ -24,7 +24,7 @@ const CANCELLED_STOP: &str = "cancelled";
 
 /// A tool line without its name said twice (drivers write `Edit: Edit
 /// src/lib.rs`), and with paths from the `worktree`.
-fn tool(line: &str, worktree: &str) -> ChatOut {
+pub fn tool(line: &str, worktree: &str) -> ChatOut {
     let line = clean(line).replace(worktree, "");
     let (name, rest) = line.split_once(": ").unwrap_or(("", &line));
     let twice = rest

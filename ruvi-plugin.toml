@@ -22,7 +22,8 @@ aarch64-macos = "ruvi-harness-aarch64-macos"
 config = "agents"
 
 [activation]
-commands = [{ name = "Harness", desc = "Start screen for a new agent, and: new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running", complete = true, args = [
+commands = [{ name = "Harness", desc = "Start screen for a new agent, and: map, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running", complete = true, args = [
+  { name = "map", desc = "Map of the running agents in every project" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
   { name = "open", desc = "Open an agent's worktree in a tab" },
@@ -36,8 +37,10 @@ commands = [{ name = "Harness", desc = "Start screen for a new agent, and: new, 
   { name = "stop", desc = "End a running agent, keeping its worktree" },
   { name = "running", desc = "Show the running agents" },
 ] },
+{ name = "HarnessMap", desc = "Map of the running agents in every project" },
 { name = "HarnessWorktrees", desc = "List the agent worktrees and open one" }]
 keys = [{ mode = "n", lhs = "<leader>hn", command = "Harness", desc = "[H]arness [N]ew agent" },
+        { mode = "n", lhs = "<leader>hm", command = "HarnessMap", desc = "[H]arness [M]ap" },
         { mode = "n", lhs = "<leader>hw", command = "HarnessWorktrees", desc = "[H]arness [W]orktrees" }]
 startup  = false
 
