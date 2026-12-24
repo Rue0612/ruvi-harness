@@ -1,7 +1,7 @@
 //! `review/prepare`: what an agent's work since a commit holds for Ruvi's
 //! `review/propose` (`docs/walkthrough-design.md` §2).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::json;
@@ -102,17 +102,44 @@ impl Supervisor {
 
     /// The confined reader of the repository's objects.
     pub(crate) fn object_reader(&self, store: &WorktreeStore) -> Result<GitReader, RpcError> {
+        let spec = self.reader_spec(&store.common_dir().join(OBJECTS_DIR))?;
+        GitReader::open(spec).map_err(err_code(REVIEW_ERROR))
+    }
+
+    /// Runs `f` with the shared confined [`GitReader`] for `objects_dir`,
+    /// reusing an open reader across calls and dropping it to reopen on
+    /// process failure or timeout.
+    pub(crate) fn with_object_reader<T, E>(
+        &self,
+        objects_dir: &Path,
+        should_drop: impl Fn(&E) -> bool,
+        map_open_err: impl Fn(String) -> E,
+        f: impl FnOnce(&mut GitReader) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.cartography.readers.with_reader(
+            objects_dir,
+            || {
+                let spec = self
+                    .reader_spec(objects_dir)
+                    .map_err(|(_, line)| map_open_err(line))?;
+                GitReader::open(spec).map_err(|err| map_open_err(err.to_string()))
+            },
+            should_drop,
+            f,
+        )
+    }
+
+    fn reader_spec(&self, objects_dir: &Path) -> Result<GitReaderSpec, RpcError> {
         let trampoline = self
             .trampoline
             .clone()
             .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
-        let spec = GitReaderSpec::new(
+        GitReaderSpec::new(
             trampoline,
             self.collective.data_dir().join(GIT_SHIMS_DIR),
-            store.common_dir().join(OBJECTS_DIR),
+            objects_dir.to_path_buf(),
         )
-        .map_err(err_code(REVIEW_ERROR))?;
-        GitReader::open(spec).map_err(err_code(REVIEW_ERROR))
+        .map_err(err_code(REVIEW_ERROR))
     }
 
     /// Where the indexer helper runs, or why it cannot.
@@ -149,7 +176,7 @@ impl Supervisor {
         let launch = || sandbox.command();
         let mut indexer = Indexer {
             reader,
-            cache: &self.index_cache,
+            cache: &self.cartography.blobs,
             launch: &launch,
             timeout: DEFAULT_BLOB_TIMEOUT,
         };

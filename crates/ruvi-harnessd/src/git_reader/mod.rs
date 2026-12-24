@@ -23,6 +23,7 @@ mod error;
 mod listing;
 mod object_id;
 mod oneshot;
+mod pool;
 mod shim;
 mod version;
 mod watchdog;
@@ -44,6 +45,9 @@ pub use self::version::{GitRelease, PATCHED_RELEASES, is_patched, parse_git_vers
 // Shared with the indexer runner (`crate::cartography`), which confines and
 // watches its helper process the same way.
 pub(crate) use self::confine::is_executable_file;
+#[cfg(test)]
+pub(crate) use self::pool::ReaderPool;
+pub(crate) use self::pool::{SharedGitReaders, should_reopen};
 pub(crate) use self::watchdog::Watchdog;
 
 /// Largest blob the reader returns; larger blobs are reported, not read. The

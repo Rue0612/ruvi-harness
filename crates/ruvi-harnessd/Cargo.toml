@@ -53,3 +53,7 @@ workspace = true
 [[bench]]
 name = "cartography"
 harness = false
+
+[[bench]]
+name = "repo_map"
+harness = false

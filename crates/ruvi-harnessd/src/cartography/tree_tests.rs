@@ -12,7 +12,7 @@ use collective::cartography::symbol::{LineSpan, SymbolKind, SymbolRecord};
 use collective::cartography::wire::{self, BlobResult, Hello};
 use collective::memory::anchor::TaggedHash;
 
-use super::{FileIndex, TreeReader, index_tree_with};
+use super::{FileIndex, TreeReader, index_tree_symbols_with, index_tree_with};
 use crate::cartography::{BlobIndex, BlobKey, DEFAULT_CACHE_BYTES, SharedBlobCache, SkipCause};
 use crate::git_reader::{BlobRead, GitReadError, ObjectId, Skipped, TreeFile, TreeListing};
 
@@ -321,4 +321,40 @@ fn caches_too_large_but_not_timed_out() {
         Some(&BlobIndex::Skipped(SkipCause::TooLarge))
     );
     assert_eq!(hits[1], None);
+}
+
+/// `index_tree_symbols_with` skips `Cargo.toml` manifests, reuses `SharedBlobCache`,
+/// and records skipped Rust paths without cloning `FileRefs`.
+#[test]
+fn symbols_only_indexing_skips_manifests_and_tracks_skipped_paths() {
+    let cache = SharedBlobCache::new(DEFAULT_CACHE_BYTES);
+    let tree = id(60);
+    let good_blob = id(61);
+    let manifest_blob = id(62);
+    let big_blob = id(63);
+    let _ = cache.insert_batch(vec![(BlobKey::current(good_blob), sample_symbols("kept"))]);
+
+    let mut reader = MockReader::new();
+    reader.add_tree(
+        tree,
+        vec![
+            ("Cargo.toml", manifest_blob),
+            ("crates/a/Cargo.toml", manifest_blob),
+            ("src/lib.rs", good_blob),
+            ("src/big.rs", big_blob),
+        ],
+    );
+    // Do NOT add `manifest_blob` to `reader.blobs`: if `index_tree_symbols_with`
+    // tried to read any `Cargo.toml`, `MockReader::read_blob` would return NotFound.
+    reader.add_blob(big_blob, BlobRead::TooLarge { size: 99_999_999 });
+
+    let launch = || -> Command { panic!("no helper spawn expected for cached + TooLarge blobs") };
+    let symbols =
+        index_tree_symbols_with(&mut reader, &cache, &launch, TEST_TIMEOUT, tree).unwrap();
+
+    assert_eq!(symbols.tree, tree);
+    assert_eq!(symbols.files.len(), 1);
+    assert_eq!(symbols.files["src/lib.rs"].symbols()[0].qualname, "kept");
+    assert!(symbols.skipped.contains("src/big.rs"));
+    assert_eq!(symbols.skipped.len(), 1);
 }

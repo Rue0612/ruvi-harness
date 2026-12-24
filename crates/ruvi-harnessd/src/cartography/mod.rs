@@ -19,6 +19,7 @@ mod helper;
 mod manifest;
 pub mod stubs;
 mod tree;
+mod tree_cache;
 
 pub use self::batch::{BlobIndex, DEFAULT_BLOB_TIMEOUT, IndexerError, SkipCause, index_blobs};
 pub use self::build_code::BuildCode;
@@ -27,8 +28,26 @@ pub use self::helper::{
     INDEXER_CPU_SECS, INDEXER_NOFILE, INDEXER_PROGRAM_NAME, IndexerSandbox, find_indexer,
 };
 pub use self::tree::{
-    FileIndex, Indexer, MAX_BATCH_BYTES, RUST_SOURCE_SUFFIX, TreeIndex, TreeIndexError, index_tree,
+    FileIndex, Indexer, MAX_BATCH_BYTES, RUST_SOURCE_SUFFIX, TreeIndex, TreeIndexError,
+    TreeSymbols, index_tree, index_tree_symbols,
 };
+#[cfg(test)]
+pub(crate) use self::tree::{TreeReader, index_tree_symbols_with};
+pub use self::tree_cache::{
+    DEFAULT_TREE_CACHE_BYTES, RepoTreeSymbolCaches, SharedTreeSymbolCache, TreeSymbolCache,
+};
+
+/// Shared cartography caches and confined per-repository git readers held by
+/// the supervisor.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CartographyState {
+    /// Per-blob parsed symbols and references shared across reviews and maps.
+    pub(crate) blobs: SharedBlobCache,
+    /// Bounded per-repository LRU caches of symbols-only committed trees.
+    pub(crate) trees: RepoTreeSymbolCaches,
+    /// Shared confined git readers, one per repository.
+    pub(crate) readers: crate::git_reader::SharedGitReaders,
+}
 
 #[cfg(test)]
 #[path = "cache_tests.rs"]

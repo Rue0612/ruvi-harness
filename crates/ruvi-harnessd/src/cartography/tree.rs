@@ -1,7 +1,7 @@
 //! The symbols of one tree: list its Rust files, parse the blobs the cache
 //! does not hold, and pair each path with its blob's answer.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,6 +37,18 @@ pub enum FileIndex {
     },
     /// No symbols; why.
     Skipped(SkipCause),
+}
+
+/// The symbols of one committed tree, without references, manifests, or
+/// build code.
+#[derive(Clone, Debug)]
+pub struct TreeSymbols {
+    /// The indexed tree.
+    pub tree: ObjectId,
+    /// Every indexed Rust file, sorted by path.
+    pub files: BTreeMap<String, FileSymbols>,
+    /// Committed Rust paths that could not be indexed.
+    pub skipped: BTreeSet<String>,
 }
 
 /// The symbols of one tree.
@@ -85,7 +97,7 @@ pub enum TreeIndexError {
 }
 
 /// Confined repository object access needed to index a tree.
-trait TreeReader {
+pub(crate) trait TreeReader {
     fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError>;
     fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError>;
 }
@@ -132,6 +144,68 @@ pub fn index_tree(indexer: &mut Indexer<'_>, tree: ObjectId) -> Result<TreeIndex
     )
 }
 
+/// Indexes only the symbols of the Rust files in `tree`, skipping manifest
+/// reads and reference cloning.
+///
+/// Reuses the shared [`SharedBlobCache`] so blobs parsed here or by
+/// [`index_tree`] are parsed once.
+///
+/// # Errors
+///
+/// A [`TreeIndexError`] when git or the helper fails as a whole. A single
+/// blob the helper cannot handle is recorded in [`TreeSymbols::skipped`].
+pub fn index_tree_symbols(
+    indexer: &mut Indexer<'_>,
+    tree: ObjectId,
+) -> Result<TreeSymbols, TreeIndexError> {
+    index_tree_symbols_with(
+        indexer.reader,
+        indexer.cache,
+        indexer.launch,
+        indexer.timeout,
+        tree,
+    )
+}
+
+pub(crate) fn index_tree_symbols_with<R: TreeReader>(
+    reader: &mut R,
+    cache: &SharedBlobCache,
+    launch: &dyn Fn() -> Command,
+    timeout: Duration,
+    tree: ObjectId,
+) -> Result<TreeSymbols, TreeIndexError> {
+    let listing = reader.list_tree(tree)?;
+    let rust: Vec<TreeFile> = listing
+        .files
+        .into_iter()
+        .filter(|file| file.path.ends_with(RUST_SOURCE_SUFFIX))
+        .collect();
+    let answers = resolve_rust_blobs(reader, cache, launch, timeout, &rust)?;
+    let mut files = BTreeMap::new();
+    let mut skipped = BTreeSet::new();
+    for file in rust {
+        let parsed = answers.get(&file.blob).and_then(|answer| {
+            let BlobIndex::Symbols { symbols, .. } = answer.as_ref() else {
+                return None;
+            };
+            FileSymbols::new(file.path.clone(), symbols.clone()).ok()
+        });
+        match parsed {
+            Some(symbols) => {
+                files.insert(file.path, symbols);
+            }
+            None => {
+                skipped.insert(file.path);
+            }
+        }
+    }
+    Ok(TreeSymbols {
+        tree,
+        files,
+        skipped,
+    })
+}
+
 fn index_tree_with<R: TreeReader>(
     reader: &mut R,
     cache: &SharedBlobCache,
@@ -144,25 +218,7 @@ fn index_tree_with<R: TreeReader>(
         .files
         .into_iter()
         .partition(|file| file.path.ends_with(RUST_SOURCE_SUFFIX));
-    let mut seen = HashSet::new();
-    let unique: Vec<ObjectId> = rust
-        .iter()
-        .map(|file| file.blob)
-        .filter(|&blob| seen.insert(blob))
-        .collect();
-    let keys: Vec<BlobKey> = unique.iter().map(|&blob| BlobKey::current(blob)).collect();
-    let cached = cache.get_batch(&keys);
-    let mut answers = HashMap::with_capacity(unique.len());
-    let mut missing = Vec::new();
-    for (blob, hit) in unique.into_iter().zip(cached) {
-        match hit {
-            Some(index) => {
-                answers.insert(blob, index);
-            }
-            None => missing.push(blob),
-        }
-    }
-    parse_missing(reader, cache, launch, timeout, &missing, &mut answers)?;
+    let answers = resolve_rust_blobs(reader, cache, launch, timeout, &rust)?;
     let (crates, build_code) = read_manifests(reader, &other)?;
     let files = rust
         .into_iter()
@@ -185,6 +241,35 @@ fn index_tree_with<R: TreeReader>(
         other_files: other.len(),
         skipped: listing.skipped,
     })
+}
+
+fn resolve_rust_blobs<R: TreeReader>(
+    reader: &mut R,
+    cache: &SharedBlobCache,
+    launch: &dyn Fn() -> Command,
+    timeout: Duration,
+    rust: &[TreeFile],
+) -> Result<HashMap<ObjectId, Arc<BlobIndex>>, TreeIndexError> {
+    let mut seen = HashSet::new();
+    let unique: Vec<ObjectId> = rust
+        .iter()
+        .map(|file| file.blob)
+        .filter(|&blob| seen.insert(blob))
+        .collect();
+    let keys: Vec<BlobKey> = unique.iter().map(|&blob| BlobKey::current(blob)).collect();
+    let cached = cache.get_batch(&keys);
+    let mut answers = HashMap::with_capacity(unique.len());
+    let mut missing = Vec::new();
+    for (blob, hit) in unique.into_iter().zip(cached) {
+        match hit {
+            Some(index) => {
+                answers.insert(blob, index);
+            }
+            None => missing.push(blob),
+        }
+    }
+    parse_missing(reader, cache, launch, timeout, &missing, &mut answers)?;
+    Ok(answers)
 }
 
 /// The name of each crate among `files`, by directory, and what a build
