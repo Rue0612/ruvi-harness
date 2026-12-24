@@ -1,0 +1,23 @@
+# 0024. Chats are saved, and go on after their agent ended
+
+Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message is now on disk, as the chat's title.
+
+**Decision:**
+- **The daemon saves each chat** in `chats/` of its data directory: what the tab showed, and the agent's own memory (the `home_writable` directories of [0016](./0016-read-only-agent-home.md)). Only your user can read it. No sandbox sees it, except the memory, in the agent it belongs to.
+- **Opening a chat goes on with it.** An agent that ended starts again with the same id, memory and worktree.
+- **A worktree that is gone is made again,** on the agent's branch if it is still there, else from today's `HEAD`. The agent is told that files may differ.
+- **`saved_chats_days`** (30) counts from the last message. `0` deletes a chat when its agent ends. The daemon looks every hour. It never deletes the chat of a running agent, a worktree or a branch.
+- **Deleting is at once and for good,** with one key and no question.
+- An id stays taken while its chat is saved, so no other agent gets the chat.
+- Five messages: `chat/save`, `chat/list`, `chat/read`, `chat/delete` and `chat/continue`.
+
+**Why:** closing Ruvi or stopping an agent lost the conversation.
+
+**Rejected:**
+- The plugin saves the chats: two Ruvis would write the same files, and the daemon needs the memory anyway.
+- Rebuild the chat from the agent's own files: each agent has its own format, and they lack reviews and your answers.
+- Send the old text to a new agent: it costs the tokens again and loses the tool calls.
+- Encrypt the files: the key would be beside them, for the same user.
+- SQLite: lines added to a file are enough, with no new crate.
+
+**Limits:** an answer cut off by a crash of Ruvi is missing from the tab, not from the agent's memory. Reject reasons not sent when Ruvi closes stay in the chat, but the agent doesn't get them.
