@@ -39,8 +39,10 @@ fn it_stops_lit_on_the_h() {
         assert_eq!(last.name[1].bg, Some(Style::Brand));
         assert_eq!(last.lasts, Duration::ZERO);
         let lit = frames.iter().filter(|f| f.name.len() == 4);
-        let lit = lit.filter(|f| f.name[1].bg.is_some()).count();
-        assert_eq!(lit, blinks as usize + 1);
+        let mut lit: Vec<bool> = lit.map(|f| f.name[1].bg.is_some()).collect();
+        lit.dedup();
+        let times = lit.iter().filter(|on| **on).count();
+        assert_eq!(times, blinks as usize + 1);
     }
 }
 
@@ -67,19 +69,27 @@ fn every_frame_has_the_same_width() {
     }
 }
 
-/// The big cursor blinks with the small one, builds itself while the name
-/// forms, and then stays whole.
+/// The big cursor blinks with the small one, and builds itself while the name
+/// forms and again after each blink.
 #[test]
-fn the_mark_builds_itself_once() {
-    let marks: Vec<Mark> = frames(&HomeConfig::default())
-        .iter()
-        .map(|f| f.mark)
-        .collect();
+fn the_mark_builds_itself_with_the_name() {
+    let config = HomeConfig::default();
+    let frames = frames(&config);
+    let marks: Vec<Mark> = frames.iter().map(|f| f.mark).collect();
     assert_eq!(marks[0], Mark::new(false, Big::Block));
     assert_eq!(marks[1], Mark::new(false, Big::Dark));
     assert_eq!(marks[3], Mark::new(true, Big::Block));
-    let first = Mark::new(true, Big::Building(0));
-    let start = marks.iter().position(|m| *m == first).unwrap();
-    let built = Mark::new(true, Big::Whole);
-    assert!(marks[start + BUILD_FRAMES..].iter().all(|m| *m == built));
+    let starts = |of| {
+        let first = Mark::new(true, Big::Building { frame: 0, of });
+        marks.iter().filter(|m| **m == first).count()
+    };
+    assert_eq!(starts(SPINNER_FRAMES), 1);
+    assert_eq!(starts(REBUILD_FRAMES), config.blinks as usize);
+    let dark = Mark::new(true, Big::Dark);
+    let formed = frames.iter().filter(|f| text(&f.name).contains("harness"));
+    for frame in formed {
+        let lit = frame.name.iter().any(|s| s.bg.is_some());
+        assert_eq!(frame.mark == dark, !lit, "{frame:?}");
+    }
+    assert_eq!(marks.last(), Some(&Mark::new(true, Big::Whole)));
 }

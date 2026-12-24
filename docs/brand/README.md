@@ -56,7 +56,7 @@ The ruvi mark, with the cursor still being built.
 
 - `ruvi` is typed, then the cursor becomes a braille spinner (`⣾⣽⣻⢿⡿⣟⣯⣷`, 70 ms per frame) while `arness` forms from dots.
 - It then blinks on the h, rebuilding `⣀ ⣤ ⣶ ⣷` each time.
-- On the start screen the big mark over the name builds itself from the bottom up while `arness` forms, then stays whole.
+- On the start screen the big cursor over the name builds itself from the bottom up while `arness` forms, and again after each blink. Its dots fly into it.
 - Braille, because command-line spinners already use it and every terminal can show it.
 
 ## Files

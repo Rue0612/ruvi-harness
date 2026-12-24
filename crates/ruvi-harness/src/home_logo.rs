@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ruvi_harnessd::config::HomeConfig;
 
-use crate::home_mark::{self, BUILD_FRAMES, Big, Mark};
+use crate::home_mark::{self, Big, Mark};
 use crate::protocol_home::{Span, Style};
 
 /// The first word of the name, which is typed.
@@ -27,7 +27,12 @@ const SETTLING: &[&str] = &["⡀", "⠄", "⢂", "⡡", "⢕", "⡵", "⣫", "�
 /// The cursor filling from the bottom.
 const REBUILDING: &[&str] = &["⣀", "⣤", "⣶", "⣷"];
 /// Frames of the spinner before the first blink.
-const SPINNER_FRAMES: usize = BUILD_FRAMES;
+const SPINNER_FRAMES: usize = 17;
+/// Frames the big cursor still needs, after a blink, once the small one is
+/// rebuilt and lit.
+const LIT_FRAMES: u32 = 4;
+/// Frames the big cursor takes to build itself again after a blink.
+const REBUILD_FRAMES: usize = REBUILDING.len() + LIT_FRAMES as usize;
 /// Each letter starts this many fifths of a frame after the one before it.
 const LETTER_DELAY: usize = 7;
 /// Fifths in a frame, and how old a letter is when it turns from the brand
@@ -153,19 +158,38 @@ pub fn frames(config: &HomeConfig) -> Vec<Frame> {
         let mut spans = vec![Span::new(&*after, Style::Normal), cursor(spinner, " ")];
         spans.extend((0..FORMED.len() - 1).map_while(|index| forming(index, frame)));
         add(
-            (Mark::new(true, Big::Building(frame)), name(spans)),
+            (
+                Mark::new(
+                    true,
+                    Big::Building {
+                        frame,
+                        of: SPINNER_FRAMES,
+                    },
+                ),
+                name(spans),
+            ),
             config.frame_ms,
         );
     }
-    for _ in 0..config.blinks {
-        for dots in REBUILDING {
-            add(finished(Cursor::Dots(dots)), config.frame_ms);
-        }
-        add(finished(Cursor::Lit), config.blink_ms);
-        add(finished(Cursor::Dark), config.blink_ms);
-    }
     for dots in REBUILDING {
         add(finished(Cursor::Dots(dots)), config.frame_ms);
+    }
+    let already_lit = u64::from(LIT_FRAMES) * config.frame_ms;
+    for blink in 0..config.blinks {
+        let lit = if blink == 0 { 0 } else { already_lit };
+        add(finished(Cursor::Lit), config.blink_ms.saturating_sub(lit));
+        let (_, line) = finished(Cursor::Dark);
+        add((Mark::new(true, Big::Dark), line), config.blink_ms);
+        for frame in 0..REBUILD_FRAMES {
+            let small = REBUILDING
+                .get(frame)
+                .map_or(Cursor::Lit, |d| Cursor::Dots(d));
+            let big = Big::Building {
+                frame,
+                of: REBUILD_FRAMES,
+            };
+            add((Mark::new(true, big), finished(small).1), config.frame_ms);
+        }
     }
     frames.push(last);
     frames
