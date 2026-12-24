@@ -183,14 +183,14 @@ pub fn definition() -> Value {
     })
 }
 
-/// The output's first and last lines, a count of the rest between them, then
-/// the status line.
+/// The output's first and last lines without the sandbox's report, a count of
+/// the rest between them, then the status line.
 fn answer(run: &ConsoleRun) -> ShellAnswer {
     let lines: Vec<String> = run
         .stdout
         .lines()
         .chain(run.stderr.lines())
-        .filter(|line| !line.trim().is_empty())
+        .filter(|line| !line.trim().is_empty() && !line.starts_with(REPORT_PREFIX))
         .map(clean_line)
         .collect();
     let left_out = lines.len().saturating_sub(HEAD_LINES + TAIL_LINES);

@@ -24,7 +24,7 @@ impl CommandConsole for FakeConsole {
         Ok(ConsoleRun {
             exit_code: Some(0),
             stdout: self.stdout.clone(),
-            stderr: String::new(),
+            stderr: format!("{REPORT_PREFIX} landlock abi 8\n"),
             timed_out: false,
         })
     }
@@ -91,7 +91,8 @@ impl Fixture {
     }
 }
 
-/// The user sees the exact command, and after a yes bash gets it unchanged.
+/// The user sees the exact command, the agent doesn't see the sandbox's own
+/// report, and after a yes bash gets it unchanged.
 #[test]
 fn an_allowed_command_runs_as_shown() {
     let fx = fixture("hi\n");
@@ -190,7 +191,7 @@ fn long_output_keeps_both_ends() {
     assert_eq!(lines[HEAD_LINES - 1], format!("line {}", HEAD_LINES - 1));
     assert_eq!(lines[HEAD_LINES], "[5 more lines in the full output]");
     assert_eq!(lines[total], format!("line {}", total + 4));
-    assert_eq!(answer.full, text);
+    assert!(answer.full.starts_with(&text));
 }
 
 /// Agents see `shell` in the tool list only while a Build turn runs.
