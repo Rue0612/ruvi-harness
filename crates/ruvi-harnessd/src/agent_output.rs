@@ -11,8 +11,11 @@ use std::sync::{Mutex, PoisonError};
 use serde_json::json;
 
 use crate::agent_confirm::{ConfirmContext, SUMMARY_LIMIT, decide};
-use crate::backend::permission::{PermissionDecision, PermissionRequest, cut_chars};
+use crate::backend::permission::{
+    PermissionDecision, PermissionRequest, TOO_LONG_MESSAGE, cut_chars,
+};
 use crate::backend::{AgentEvent, TurnHooks};
+use crate::hidden_chars::show_hidden;
 use crate::peer::{AGENT_OUTPUT, PeerAsk};
 
 /// Most output text in one `agent/output` notification, in bytes.
@@ -127,7 +130,15 @@ impl TurnHooks for TurnRelay<'_, '_> {
         } else {
             None
         };
-        decide(&self.ctx, peer, request)
+        let decision = decide(&self.ctx, peer, request);
+        if decision == PermissionDecision::TooLong {
+            let tool = cut_chars(&show_hidden(&request.tool), SUMMARY_LIMIT);
+            self.stream(
+                OutputKind::Status,
+                &format!("`{tool}` was refused: {TOO_LONG_MESSAGE}"),
+            );
+        }
+        decision
     }
 
     fn event(&mut self, event: &AgentEvent) {

@@ -8,6 +8,7 @@
 
 mod access;
 mod cohort;
+mod hidden;
 mod layout;
 mod moves;
 mod test_reach;
@@ -24,6 +25,8 @@ use collective::cartography::blast::DEFAULT_BLAST_DEPTH;
 use collective::cartography::graph::{EdgeKind, NodeId, SymbolGraph};
 use collective::cartography::symbol::{LineSpan, SymbolKind};
 use serde_json::Value;
+
+use crate::review::HiddenLine;
 
 /// Nodes Ruvi draws in one flow.
 pub const MAX_FLOW_NODES: usize = 64;
@@ -75,6 +78,8 @@ pub struct ChangedFile {
     pub path: String,
     /// How it changed.
     pub status: Status,
+    /// Its lines that bring in invisible characters.
+    pub hidden: Vec<HiddenLine>,
 }
 
 /// Id of the node that runs mutation testing.
@@ -107,6 +112,8 @@ pub(crate) struct Item {
     pub cohort: Cohort,
     pub risk: bool,
     pub cosmetic: bool,
+    /// Whether it brings in invisible characters.
+    pub hidden: bool,
     pub line: u32,
     /// The graph node it stands for: in the head, or in the base when
     /// removed.
@@ -164,6 +171,7 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
             items.push(file_item(input, file));
         }
     }
+    hidden::mark(input, &mut items);
     let held: BTreeMap<&str, &str> = input
         .held
         .iter()
@@ -322,6 +330,7 @@ fn symbol_item(
         cohort,
         risk,
         cosmetic: false,
+        hidden: false,
         line: lines.map_or(0, |l| l.start),
         node,
         key: Some(key.clone()),
@@ -349,6 +358,10 @@ fn signals(
     (text, risk)
 }
 
+fn file_node_id(path: &str) -> String {
+    format!("file:{path}")
+}
+
 fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {
     let indexed = |g: &SymbolGraph| g.files().iter().any(|f| f.path == file.path);
     let cosmetic = file.status == Status::Changed && indexed(input.base) && indexed(input.head);
@@ -358,7 +371,7 @@ fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {
         format!("{} file.", capitalized(file.status.tag()))
     };
     Item {
-        id: format!("file:{}", file.path),
+        id: file_node_id(&file.path),
         path: file.path.clone(),
         title: file.path.clone(),
         body,
@@ -366,6 +379,7 @@ fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {
         cohort: file_cohort(&file.path),
         risk: is_risk_path(&file.path),
         cosmetic,
+        hidden: false,
         line: 0,
         node: None,
         key: None,

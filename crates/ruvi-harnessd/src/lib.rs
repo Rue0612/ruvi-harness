@@ -54,6 +54,7 @@ pub mod explain;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
+mod hidden_chars;
 pub mod mutation;
 pub mod peer;
 pub mod proofs;

@@ -70,8 +70,11 @@ impl Supervisor {
         let diff = reader
             .changed_files(base_tree, head_tree)
             .map_err(err_code(REVIEW_ERROR))?;
-        let files = changed_files(&diff);
-        let plan = build_plan(&mut reader, diff).map_err(err_code(REVIEW_ERROR))?;
+        let mut files = changed_files(&diff);
+        let mut plan = build_plan(&mut reader, diff).map_err(err_code(REVIEW_ERROR))?;
+        for file in &mut files {
+            file.hidden = plan.hidden.remove(&file.path).unwrap_or_default();
+        }
         let mut answer = json!({
             "base": base.as_str(),
             "head": head.as_str(),
@@ -183,6 +186,7 @@ fn changed_files(diff: &TreeDiff) -> Vec<ChangedFile> {
             Some(ChangedFile {
                 path: change.path.clone(),
                 status,
+                hidden: Vec::new(),
             })
         })
         .collect()

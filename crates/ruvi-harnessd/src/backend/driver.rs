@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest};
+use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest, TOO_LONG_MESSAGE};
 use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
 use super::{
     AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
@@ -323,6 +323,11 @@ fn permission_answer(msg: &Value, ask: &mut PermissionAsk<'_>) -> Value {
         .and_then(|params| serde_json::from_value::<PermissionRequest>(params).ok());
     match request.map(|req| ask(&req)) {
         Some(PermissionDecision::Allow) => json!({ "decision": DECISION_ALLOW }),
-        _ => json!({ "decision": DECISION_DENY, "message": DENY_MESSAGE }),
+        Some(PermissionDecision::TooLong) => {
+            json!({ "decision": DECISION_DENY, "message": TOO_LONG_MESSAGE })
+        }
+        Some(PermissionDecision::Deny) | None => {
+            json!({ "decision": DECISION_DENY, "message": DENY_MESSAGE })
+        }
     }
 }

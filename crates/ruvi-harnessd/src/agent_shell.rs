@@ -23,6 +23,7 @@ use crate::agent_shell_git::GIT_ENV;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun, ShellAnswer, answer_with};
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
+use crate::hidden_chars::is_hidden;
 
 /// Tool name: run one command line.
 pub const TOOL_SHELL: &str = "shell";
@@ -46,27 +47,6 @@ pub const DENY_TOO_LONG: &str = "this command is too long to show to the user; w
 /// Refusal of a command with characters the user would not see.
 pub const DENY_HIDDEN: &str = "this command has control or invisible characters, which the user \
      could not see; remove them";
-/// Characters that draw nothing or reorder the text around them: Unicode's
-/// `Default_Ignorable_Code_Point` and the line and paragraph separators.
-const HIDDEN_CHARS: &[(char, char)] = &[
-    ('\u{ad}', '\u{ad}'),
-    ('\u{34f}', '\u{34f}'),
-    ('\u{61c}', '\u{61c}'),
-    ('\u{115f}', '\u{1160}'),
-    ('\u{17b4}', '\u{17b5}'),
-    ('\u{180b}', '\u{180f}'),
-    ('\u{200b}', '\u{200f}'),
-    ('\u{2028}', '\u{202e}'),
-    ('\u{2060}', '\u{206f}'),
-    ('\u{3164}', '\u{3164}'),
-    ('\u{fe00}', '\u{fe0f}'),
-    ('\u{feff}', '\u{feff}'),
-    ('\u{ffa0}', '\u{ffa0}'),
-    ('\u{fff0}', '\u{fff8}'),
-    ('\u{1bca0}', '\u{1bca3}'),
-    ('\u{1d173}', '\u{1d17a}'),
-    ('\u{e0000}', '\u{e0fff}'),
-];
 
 /// One agent's `shell` tool.
 #[derive(Debug)]
@@ -148,7 +128,10 @@ impl Shell {
 
 /// The question's input for `command`, when the user can read all of it.
 fn readable_input(command: &str) -> Result<Value, String> {
-    if command.chars().any(is_hidden) {
+    if command
+        .chars()
+        .any(|c| is_hidden(c) && !matches!(c, '\n' | '\t'))
+    {
         return Err(DENY_HIDDEN.to_owned());
     }
     let input = json!({ "command": command });
@@ -156,13 +139,6 @@ fn readable_input(command: &str) -> Result<Value, String> {
         return Err(DENY_TOO_LONG.to_owned());
     }
     Ok(input)
-}
-
-fn is_hidden(c: char) -> bool {
-    (c.is_control() && !matches!(c, '\n' | '\t'))
-        || HIDDEN_CHARS
-            .iter()
-            .any(|&(first, last)| (first..=last).contains(&c))
 }
 
 /// The tool's `tools/list` entry.

@@ -17,9 +17,10 @@ const TITLE_LIMIT: usize = 80;
 /// Longest message Ruvi's dialog takes, in characters.
 const MESSAGE_LIMIT: usize = 2000;
 
-/// The dialog for one `agent/confirm` ask.
+/// The dialog for one `agent/confirm` ask; `None` when Ruvi's dialog cannot
+/// take all of it, which is a no.
 #[must_use]
-pub fn dialog(ask: &Value) -> ConfirmParams {
+pub fn dialog(ask: &Value) -> Option<ConfirmParams> {
     let field = |name: &str| ask.get(name).and_then(Value::as_str).unwrap_or_default();
     let (id, tool) = (field("id"), field("tool"));
     let mut lines = Vec::new();
@@ -31,9 +32,14 @@ pub fn dialog(ask: &Value) -> ConfirmParams {
         lines.push(format!("Input: {}", field("input")));
     }
     lines.push(format!("Agent: {}", field("backend")));
-    ConfirmParams {
+    let message = lines.join("\n");
+    if message.chars().count() > MESSAGE_LIMIT {
+        return None;
+    }
+    Some(ConfirmParams {
+        // The message names the whole tool, so the title may be cut.
         title: cut_chars(&format!("Agent {id}: allow {tool}?"), TITLE_LIMIT),
-        message: cut_chars(&lines.join("\n"), MESSAGE_LIMIT),
+        message,
         choices: vec![
             ConfirmChoice {
                 id: DENY.to_owned(),
@@ -45,7 +51,7 @@ pub fn dialog(ask: &Value) -> ConfirmParams {
             },
         ],
         cancel_id: Some(DENY.to_owned()),
-    }
+    })
 }
 
 /// How long the daemon waits for this answer.

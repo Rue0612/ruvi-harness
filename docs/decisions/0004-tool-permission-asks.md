@@ -1,6 +1,6 @@
 # 0004. Tool permissions are asked in Ruvi's dialog, one at a time
 
-Accepted, 2026-12-15
+Accepted, 2026-12-15. [0019](./0019-questions-carry-the-whole-call.md) replaces the cut `input`.
 
 **Decision:**
 - With `confirm: true`, `agent/prompt` sends `agent/confirm { id, backend, tool, summary, input, timeoutSecs }` back on the same connection. `tool` and `summary` are cut to 200 characters, `input` to 1500.

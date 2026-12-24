@@ -16,7 +16,8 @@ fn the_dialog_names_the_agent_tool_and_input() {
         "summary": "Run: cargo test",
         "input": "{\"command\":\"cargo test\"}",
         "timeoutSecs": 300,
-    }));
+    }))
+    .unwrap();
     assert_eq!(params.title, "Agent wt-1: allow Bash?");
     assert_eq!(
         params.message,
@@ -30,14 +31,19 @@ fn the_dialog_names_the_agent_tool_and_input() {
 }
 
 #[test]
-fn long_text_fits_ruvis_limits() {
-    let params = dialog(&json!({
-        "id": "wt-1",
-        "tool": "x".repeat(300),
-        "input": "y".repeat(3000),
-    }));
+fn a_long_title_is_cut_but_the_message_never_is() {
+    let ask = |input: usize| {
+        dialog(&json!({
+            "id": "wt-1",
+            "tool": "x".repeat(200),
+            "summary": "s".repeat(200),
+            "input": "y".repeat(input),
+        }))
+    };
+    let params = ask(1500).unwrap();
     assert_eq!(params.title.chars().count(), 80);
-    assert_eq!(params.message.chars().count(), 2000);
+    assert!(params.message.contains(&"y".repeat(1500)));
+    assert!(ask(3000).is_none());
 }
 
 #[test]
