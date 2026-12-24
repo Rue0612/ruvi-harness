@@ -7,7 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{AgentGit, WorktreeError, WorktreeStore, create_private_dir};
+use collective::private_fs::create_private_dir;
+
+use super::{AgentGit, WorktreeError, WorktreeStore};
 use crate::git::Git;
 
 /// Git's global option that turns off pathspec magic and globs, so a path
