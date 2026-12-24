@@ -5,11 +5,15 @@
 //! nesting limit; the bracket pre-check bounds the deepest recursion, and
 //! anything it misses (for example a long run of prefix operators) can only
 //! overflow the stack, which aborts the process. The daemon sees the frames
-//! written so far, attributes the crash to the next blob, and skips it
-//! (design §1: a helper crash skips that file).
+//! written so far and goes on with a fresh process.
+//!
+//! The first blob is answered before the second is read, and the daemon
+//! relies on it: only a crash with no answer at all names the file to skip
+//! (design §1), because later blobs are parsed several at a time.
 
 use std::collections::BTreeMap;
 use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::thread;
@@ -199,8 +203,7 @@ pub(crate) fn serve_index_pipelined<R: Read, W: Write>(
             next_submit += 1;
             let job_tx = tx.clone();
             pool.submit(move || {
-                let result = index_whole(&payload);
-                let _ = job_tx.send((seq, encode_result(&result)));
+                let _ = job_tx.send((seq, caught(|| encode_result(&index_whole(&payload)))));
             });
         }
 
@@ -217,6 +220,16 @@ pub(crate) fn serve_index_pipelined<R: Read, W: Write>(
 
     drop(tx);
     drain_remaining(&rx, &mut ready, &mut next_write, next_submit, output)
+}
+
+/// `answer`'s frame. A panic becomes an error that ends the process when the
+/// blob's turn to be written comes, so the daemon tries that blob alone
+/// instead of waiting for it until the deadline.
+pub(crate) fn caught(
+    answer: impl FnOnce() -> Result<Vec<u8>, WireError>,
+) -> Result<Vec<u8>, WireError> {
+    catch_unwind(AssertUnwindSafe(answer))
+        .unwrap_or_else(|_| Err(io::Error::other("the parser panicked").into()))
 }
 
 /// Pulls any already-completed frames off `rx` without blocking and flushes

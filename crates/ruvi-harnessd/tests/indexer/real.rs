@@ -23,6 +23,7 @@ pub fn run_all() {
             return;
         };
         linux::indexes_blobs_in_the_sandbox(&sandbox);
+        super::parallel::a_crash_skips_only_the_hostile_file(&sandbox);
         linux::indexes_a_tree_and_reuses_the_cache(&sandbox);
         linux::cached_tree_does_not_wait_for_blocked_indexer(&sandbox);
     }

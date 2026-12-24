@@ -9,6 +9,7 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::num::NonZero;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 
@@ -129,7 +130,8 @@ impl Drop for WorkerPool {
 }
 
 /// Runs jobs from `shared` until shutdown, resetting `proc_macro2` spans after
-/// every work unit.
+/// every work unit. A job that panics ends alone: its caller sees no answer,
+/// and the worker goes on, because queued jobs would wait forever without it.
 fn worker_loop(shared: &Shared) {
     IN_WORKER.with(|flag| flag.set(true));
     loop {
@@ -153,7 +155,7 @@ fn worker_loop(shared: &Shared) {
             }
         };
         let _guard = SpanResetGuard;
-        job();
+        let _ = catch_unwind(AssertUnwindSafe(job));
     }
 }
 

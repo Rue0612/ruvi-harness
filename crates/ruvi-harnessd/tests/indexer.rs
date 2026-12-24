@@ -6,6 +6,8 @@
 //! `ruvi-harness-indexer` that `cargo test --workspace` builds.
 
 mod indexer {
+    #[cfg(target_os = "linux")]
+    pub mod parallel;
     pub mod probe;
     pub mod real;
 }
@@ -29,7 +31,8 @@ fn main() {
         probe::run(&role);
         return;
     }
-    crash_skips_one_blob_and_retries_the_rest();
+    crash_skips_only_the_blob_that_caused_it();
+    crash_on_the_first_blob_is_not_retried();
     hang_is_stopped_at_the_deadline();
     malformed_and_oversized_answers_are_skipped();
     invalid_symbols_are_refused();
@@ -58,18 +61,25 @@ fn run_probe(role: Role, blobs: &[&[u8]]) -> (Result<Vec<BlobIndex>, IndexerErro
     (result, launches.get())
 }
 
-/// A helper that dies on the second blob costs only that blob: the answer
-/// before it is kept and the third blob goes to a fresh process.
-fn crash_skips_one_blob_and_retries_the_rest() {
-    let (result, launches) = run_probe(Role::CrashOnSecond, &[b"a", b"b", b"c"]);
-    let answers = result.expect("batch");
+/// The helper parses several files at once, so when it dies the first blob
+/// without an answer may be innocent. Only the hostile blob is skipped; the
+/// ones whose answers died with it go to a fresh process.
+fn crash_skips_only_the_blob_that_caused_it() {
+    let blobs: [&[u8]; 6] = [b"a", b"b", b"c", probe::HOSTILE_BLOB, b"d", b"e"];
+    let (result, launches) = run_probe(Role::CrashOnHostile, &blobs);
+    let mut expected = vec![probe::ok_answer(); blobs.len()];
+    expected[3] = BlobIndex::Skipped(SkipCause::Crashed);
+    assert_eq!(result.expect("batch"), expected);
+    // One process for each of the first four blobs, then one for the rest.
+    assert_eq!(launches, 5);
+}
+
+/// A hostile blob that is first in its process is skipped at once.
+fn crash_on_the_first_blob_is_not_retried() {
+    let (result, launches) = run_probe(Role::CrashOnHostile, &[probe::HOSTILE_BLOB, b"a"]);
     assert_eq!(
-        answers,
-        vec![
-            probe::ok_answer(),
-            BlobIndex::Skipped(SkipCause::Crashed),
-            probe::ok_answer(),
-        ]
+        result.expect("batch"),
+        vec![BlobIndex::Skipped(SkipCause::Crashed), probe::ok_answer()]
     );
     assert_eq!(launches, 2);
 }
