@@ -1,0 +1,211 @@
+//! One chat tab's blocks on their way to Ruvi (Ruvi ADR 0032): their ids,
+//! what opening each one shows, and which of them wait for the user.
+//!
+//! Every call goes out through one task, in order. A refused call (the tab
+//! is gone) is dropped: nothing is left to show it on.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use ruvi_harnessd::backend::permission::cut_chars;
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use crate::chat_output::ChatOut;
+use crate::host::Host;
+use crate::protocol::{
+    ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatUpdateParams,
+    ChatWriteParams, methods,
+};
+
+/// Blocks Ruvi keeps in a chat; the oldest go first (`:help plugin-api`).
+const KEPT_BLOCKS: u64 = 2000;
+/// Longest text put in one block, in characters. Ruvi takes twice as much; a
+/// longer reply goes on in a new block.
+const BLOCK_CHARS: usize = 32 * 1024;
+
+/// What opening a block shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opens {
+    /// A review, by Ruvi's id.
+    Review(u64),
+    /// The file a tool call names, if it names one: the agent's words.
+    File(String),
+    /// A turn that failed. Seeing it is all there is to do.
+    FailedTurn,
+    /// The reasons that go with the user's next message.
+    Reasons,
+}
+
+/// A handle on one chat tab's blocks.
+#[derive(Clone)]
+pub struct Feed {
+    tab: u64,
+    calls: mpsc::UnboundedSender<(&'static str, Value)>,
+    state: Arc<Mutex<State>>,
+}
+
+#[derive(Default)]
+struct State {
+    last_id: u64,
+    /// The agent's open block and the characters in it.
+    streaming: Option<(u64, usize)>,
+    opens: BTreeMap<u64, Opens>,
+    waiting: BTreeSet<u64>,
+}
+
+impl Feed {
+    /// A feed for the chat in `tab`.
+    pub fn new(host: Host, tab: u64) -> Self {
+        let (calls, mut rx) = mpsc::unbounded_channel::<(&'static str, Value)>();
+        tokio::spawn(async move {
+            while let Some((method, params)) = rx.recv().await {
+                let _ = host.request::<_, Value>(method, &params).await;
+            }
+        });
+        Self {
+            tab,
+            calls,
+            state: Arc::default(),
+        }
+    }
+
+    /// The tab the chat is in.
+    #[must_use]
+    pub const fn tab(&self) -> u64 {
+        self.tab
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // A panic while holding the lock leaves the state usable.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn call(&self, method: &'static str, params: &impl Serialize) {
+        let _ = self.calls.send((method, json!(params)));
+    }
+
+    /// Shows what the turn wrote. A tool's block opens the file it names.
+    pub fn show(&self, out: ChatOut) {
+        match out {
+            ChatOut::Stream(text) => self.stream(&text),
+            ChatOut::Block(kind, text) => {
+                self.block(kind, &text, None, false);
+            }
+            ChatOut::Tool { text, names } => {
+                self.block(ChatBlockKind::Tool, &text, Some(Opens::File(names)), false);
+            }
+        }
+    }
+
+    /// Adds a block that waits for the user and returns its id.
+    pub fn wait(&self, kind: ChatBlockKind, text: &str, opens: Option<Opens>) -> u64 {
+        self.block(kind, text, opens, true)
+    }
+
+    /// Replaces a block's text.
+    pub fn update(&self, block: u64, text: &str) {
+        let text = cut_chars(text, BLOCK_CHARS);
+        let tab = self.tab;
+        self.call(methods::CHAT_UPDATE, &ChatUpdateParams { tab, block, text });
+    }
+
+    /// The block no longer waits for the user.
+    pub fn settle(&self, block: u64) {
+        self.settle_where(|id, _| id == block);
+    }
+
+    /// No failed turn waits for the user any more.
+    pub fn settle_failed_turns(&self) {
+        self.settle_where(|_, opens| opens == Some(&Opens::FailedTurn));
+    }
+
+    /// What opening `block` shows, if anything.
+    #[must_use]
+    pub fn opens(&self, block: u64) -> Option<Opens> {
+        self.lock().opens.get(&block).cloned()
+    }
+
+    fn settle_where(&self, settled: impl Fn(u64, Option<&Opens>) -> bool) {
+        let mut state = self.lock();
+        let State { opens, waiting, .. } = &mut *state;
+        let before = waiting.len();
+        waiting.retain(|id| !settled(*id, opens.get(id)));
+        if waiting.len() < before {
+            self.send_waiting(&state);
+        }
+    }
+
+    fn send_waiting(&self, state: &State) {
+        let blocks = state.waiting.iter().copied().collect();
+        let tab = self.tab;
+        self.call(methods::CHAT_PENDING, &ChatPendingParams { tab, blocks });
+    }
+
+    fn block(&self, kind: ChatBlockKind, text: &str, opens: Option<Opens>, waits: bool) -> u64 {
+        let mut state = self.lock();
+        state.streaming = None;
+        let id = self.append(&mut state, kind, cut_chars(text, BLOCK_CHARS));
+        if let Some(opens) = opens {
+            state.opens.insert(id, opens);
+        }
+        if waits {
+            state.waiting.insert(id);
+            self.send_waiting(&state);
+        }
+        id
+    }
+
+    fn append(&self, state: &mut State, kind: ChatBlockKind, text: String) -> u64 {
+        state.last_id += 1;
+        let id = state.last_id;
+        // Ruvi refuses a list that names a block it dropped.
+        let oldest = (id + 1).saturating_sub(KEPT_BLOCKS);
+        state.opens = state.opens.split_off(&oldest);
+        state.waiting = state.waiting.split_off(&oldest);
+        let blocks = vec![ChatBlock { id, kind, text }];
+        let tab = self.tab;
+        self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
+        id
+    }
+
+    /// Adds `text` to the agent's open block, or to a new one.
+    fn stream(&self, text: &str) {
+        let mut state = self.lock();
+        let mut rest = text;
+        while !rest.is_empty() {
+            let open = state.streaming.filter(|(_, chars)| *chars < BLOCK_CHARS);
+            let room = BLOCK_CHARS - open.map_or(0, |(_, chars)| chars);
+            let end = rest
+                .char_indices()
+                .nth(room)
+                .map_or(rest.len(), |(at, _)| at);
+            let (part, tail) = rest.split_at(end);
+            let (text, added) = (part.to_owned(), part.chars().count());
+            state.streaming = Some(if let Some((block, chars)) = open {
+                let tab = self.tab;
+                self.call(methods::CHAT_WRITE, &ChatWriteParams { tab, block, text });
+                (block, chars + added)
+            } else {
+                (self.append(&mut state, ChatBlockKind::Agent, text), added)
+            });
+            rest = tail;
+        }
+    }
+}
+
+/// The file in `worktree` that a tool call's words name: `src/lib.rs`, or
+/// its whole path. The words come from the agent, so anything that is not a
+/// file inside its worktree, links followed, is nothing.
+#[must_use]
+pub fn named_file(worktree: &Path, words: &str) -> Option<PathBuf> {
+    let root = worktree.canonicalize().ok()?;
+    let file = root.join(words).canonicalize().ok()?;
+    (file.starts_with(&root) && file.is_file()).then_some(file)
+}
+
+#[cfg(test)]
+#[path = "chat_feed_tests.rs"]
+mod tests;

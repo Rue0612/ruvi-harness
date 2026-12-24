@@ -1,12 +1,15 @@
 //! `:Harness chat {id}`: a chat with a running agent in a new tab (harness
 //! decision `0005`, Ruvi ADR 0022).
 //!
-//! The tab is rooted at the agent's worktree and shows a transcript buffer
-//! the plugin owns, with an input box docked at its bottom. Each line sent
+//! The tab is rooted at the agent's worktree and shows a chat Ruvi draws
+//! (Ruvi ADR 0032), with an input box docked at its bottom. Each line sent
 //! from the box becomes one `agent/prompt`; the turn's `agent/output`
-//! notifications are written into the transcript with `editor/stream/write`
-//! as they arrive. One stream per chat stays open for the tab's life, so the
-//! transcript only ever grows at its end.
+//! notifications become typed blocks and the agent's text streams into its
+//! block as they arrive (`chat_feed` module).
+//!
+//! What needs the user waits in the chat until it is done with: a tool's
+//! question, a review, reject reasons not sent yet (`outcome` module) and a
+//! turn that failed.
 //!
 //! Closing the tab while a turn runs **cancels** the turn (`agent/cancel`):
 //! an agent must not keep working where nobody can see it. The agent itself
@@ -21,14 +24,15 @@ use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
 use ruvi_harnessd::worktrees::{AgentWorktree, WorktreeError};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
 
-use crate::chat_output::{self, TurnOutput};
+use crate::chat_feed::{Feed, Opens, named_file};
+use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
+use crate::confirm;
 use crate::host::{Host, HostError};
+use crate::outcome::{Feedback, Outcomes};
 use crate::protocol::{
-    InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, METHOD_NOT_FOUND,
-    Position, StreamCloseParams, StreamOpenParams, StreamOpenResult, StreamWriteParams,
-    TabOpenParams, TabOpenResult, methods,
+    ChatBlockKind, ChatOpenParams, InputClosedParams, InputOpenParams, InputOpenResult,
+    InputSubmitParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, methods,
 };
 use crate::review::{self, Reviews};
 
@@ -38,8 +42,14 @@ const TAB_TITLE_PREFIX: &str = "Chat";
 const INPUT_PROMPT: &str = "> ";
 /// Shown, dimmed, while the input box is empty.
 const INPUT_PLACEHOLDER: &str = "Message the agent; <CR> sends, <C-j> adds a line";
-/// Where the transcript's one stream starts: the top of the empty buffer.
-const TRANSCRIPT_START: Position = Position { line: 0, col: 0 };
+/// Told when the user opens reasons that were not sent yet.
+const REASONS_HINT: &str = "these reasons go to the agent with your next message";
+/// Told when the user opens a review that is over.
+const REVIEW_OVER: &str = "this review is over";
+/// Shown when a message replies to marked blocks.
+const MARKS_NOT_SENT: &str = "the agent does not see which messages you marked yet";
+/// Why no chat opens in a Ruvi without the chat view.
+const OLD_RUVI: &str = "this Ruvi has no chat view (Ruvi decision 0032); update it";
 
 /// Where a chat's daemon calls go.
 #[derive(Clone, Debug)]
@@ -55,8 +65,9 @@ pub struct Target {
 /// One open chat tab.
 struct Chat {
     target: Target,
-    /// Transcript text, in order, for the tab's writer task.
-    transcript: mpsc::UnboundedSender<String>,
+    /// Where the agent works, and the tab's root.
+    worktree: PathBuf,
+    feed: Feed,
     /// A turn is running: one at a time per chat.
     busy: Arc<AtomicBool>,
 }
@@ -67,6 +78,8 @@ pub struct Chats {
     open: Arc<Mutex<HashMap<u64, Chat>>>,
     /// Set when a turn's end opens its review (`review` module).
     reviews: Option<Reviews>,
+    /// The reviews that wait for the user, and the reasons owed to agents.
+    outcomes: Outcomes,
 }
 
 impl Chats {
@@ -98,10 +111,20 @@ impl Chats {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Takes a `review/resolved`.
+    pub fn review_resolved(&self, params: Value) {
+        self.outcomes.resolved(params);
+    }
+
     /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,
     /// unless a turn of this chat still runs. Unknown inputs are ignored.
     pub fn submit(&self, host: &Host, params: Value) {
-        let Ok(InputSubmitParams { input, text }) = serde_json::from_value(params) else {
+        let Ok(InputSubmitParams {
+            input,
+            text,
+            marked,
+        }) = serde_json::from_value(params)
+        else {
             return;
         };
         let text = text.trim();
@@ -113,7 +136,7 @@ impl Chats {
             return;
         }
         if chat.busy.swap(true, Ordering::AcqRel) {
-            let _ = chat.transcript.send(chat_output::note(
+            chat.feed.show(chat_output::note(
                 "busy",
                 &format!(
                     "the agent is still on a turn; wait, or :Harness cancel {}",
@@ -122,43 +145,57 @@ impl Chats {
             ));
             return;
         }
-        let _ = chat.transcript.send(chat_output::user_text(text));
-        let (target, out, busy, reviews) = (
-            chat.target.clone(),
-            chat.transcript.clone(),
-            chat.busy.clone(),
-            self.reviews.clone(),
-        );
-        let (host, runtime, text) = (
-            host.clone(),
-            tokio::runtime::Handle::current(),
-            text.to_owned(),
-        );
+        chat.feed.settle_failed_turns();
+        chat.feed.show(chat_output::user_text(text));
+        if !marked.is_empty() {
+            chat.feed.show(chat_output::note("marked", MARKS_NOT_SENT));
+        }
+        let turn = Turn {
+            host: host.clone(),
+            target: chat.target.clone(),
+            worktree: chat.worktree.clone(),
+            feed: chat.feed.clone(),
+            text: text.to_owned(),
+            feedback: self.outcomes.feedback(&chat.target),
+        };
+        let (busy, chats) = (chat.busy.clone(), self.clone());
         tokio::spawn(async move {
-            let diagnostics = crate::diagnostics::fetch(&host).await;
-            let ended = tokio::task::spawn_blocking({
-                let (target, out, host) = (target.clone(), out.clone(), host.clone());
-                move || {
-                    run_turn(&target, &text, diagnostics, &out, &mut |ask| {
-                        crate::plugin::ask_user(&runtime, &host, ask)
-                    });
-                }
-            })
-            .await;
-            if let Err(err) = ended {
-                eprintln!("ruvi-harness: a chat turn failed: {err}");
-            }
-            if let Some(reviews) = reviews {
-                let note = match review::after_turn(&host, &target, &reviews).await {
-                    Ok(note) => note,
-                    Err(err) => Some(format!("no review of this turn: {err}")),
-                };
-                if let Some(note) = note {
-                    let _ = out.send(chat_output::note("review", &note));
-                }
-            }
+            turn.run(&chats).await;
             busy.store(false, Ordering::Release);
         });
+    }
+
+    /// Takes a `chat/open`: shows what the block stands for.
+    pub fn opened(&self, host: &Host, params: Value) {
+        let Ok(ChatOpenParams { tab, block }) = serde_json::from_value(params) else {
+            return;
+        };
+        let chats = self.lock();
+        let Some(chat) = chats.values().find(|chat| chat.feed.tab() == tab) else {
+            return;
+        };
+        let Some(opens) = chat.feed.opens(block) else {
+            return;
+        };
+        let (host, worktree) = (host.clone(), chat.worktree.clone());
+        match opens {
+            Opens::FailedTurn => chat.feed.settle(block),
+            Opens::Reasons => {
+                tokio::spawn(async move { tell(&host, REASONS_HINT).await });
+            }
+            Opens::Review(review) => {
+                tokio::spawn(async move {
+                    let focus = json!({ "review": review });
+                    let shown = host.request::<_, Value>(methods::REVIEW_FOCUS, &focus);
+                    if shown.await.is_err() {
+                        tell(&host, REVIEW_OVER).await;
+                    }
+                });
+            }
+            Opens::File(words) => {
+                tokio::spawn(async move { open_file(&host, &worktree, &words).await });
+            }
+        }
     }
 
     /// Takes a `ui/input/closed`: the tab is gone. A running turn is
@@ -224,90 +261,149 @@ pub fn is_running(list: &Value, id: &str, worktree: &Path) -> bool {
     })
 }
 
-/// Opens the chat tab on `worktree`: transcript, docked input and the
-/// transcript's stream. Returns the message to show.
+/// One message to the agent and what comes of it.
+struct Turn {
+    host: Host,
+    target: Target,
+    worktree: PathBuf,
+    feed: Feed,
+    text: String,
+    feedback: Option<Feedback>,
+}
+
+impl Turn {
+    async fn run(self, chats: &Chats) {
+        let diagnostics = crate::diagnostics::fetch(&self.host).await;
+        let runtime = tokio::runtime::Handle::current();
+        let (host, target, feed) = (self.host.clone(), self.target.clone(), self.feed.clone());
+        let output = TurnOutput::new(&self.target.id, &self.worktree);
+        let feedback = self.feedback.as_ref().map(|f| f.text.as_str());
+        let prompt = feedback.unwrap_or_default().to_owned() + &self.text;
+        let ended = tokio::task::spawn_blocking(move || {
+            run_turn(&target, &prompt, diagnostics, output, &feed, &mut |ask| {
+                let words = confirm::question(ask);
+                let block = feed.wait(ChatBlockKind::Permission, &words, None);
+                let allowed = crate::plugin::ask_user(&runtime, &host, ask);
+                let answer = if allowed {
+                    "allowed once"
+                } else {
+                    "not allowed"
+                };
+                feed.settle(block);
+                feed.update(block, &format!("{words}\n{answer}"));
+                allowed
+            })
+        })
+        .await;
+        match ended {
+            Ok(TurnEnd::Finished) => {
+                if let Some(feedback) = &self.feedback {
+                    chats.outcomes.delivered(feedback);
+                }
+            }
+            Ok(TurnEnd::Cancelled | TurnEnd::Failed) => {}
+            Err(err) => eprintln!("ruvi-harness: a chat turn failed: {err}"),
+        }
+        if let Some(reviews) = &chats.reviews {
+            self.review(reviews, &chats.outcomes).await;
+        }
+    }
+
+    /// Opens the review of the turn's work, which waits in the chat.
+    async fn review(&self, reviews: &Reviews, outcomes: &Outcomes) {
+        let opened = |review, note| outcomes.opened(review, &self.target, &self.feed, note);
+        let note = match review::after_turn(&self.host, &self.target, reviews, opened).await {
+            Ok(note) => note,
+            Err(err) => Some(format!("no review of this turn: {err}")),
+        };
+        if let Some(note) = note {
+            self.feed.show(chat_output::note("review", &note));
+        }
+    }
+}
+
+async fn tell(host: &Host, message: &str) {
+    crate::plugin::show(host, true, Level::Info, message.to_owned()).await;
+}
+
+/// Opens the file a tool call names, in a tab. Most calls name none, and
+/// opening those does nothing.
+async fn open_file(host: &Host, worktree: &Path, words: &str) {
+    let Some(path) = named_file(worktree, words) else {
+        return;
+    };
+    let params = json!({ "path": path, "target": "tab" });
+    if let Err(err) = host
+        .request::<_, Value>(methods::EDITOR_OPEN, &params)
+        .await
+    {
+        tell(host, &format!("cannot open the file: {}", err.message)).await;
+    }
+}
+
+/// Opens the chat tab on `worktree`, with its docked input. Returns the
+/// message to show.
 pub async fn open(
     host: &Host,
     chats: &Chats,
     target: Target,
     worktree: PathBuf,
 ) -> Result<String, HostError> {
-    let tab: TabOpenResult = host
+    let TabOpenResult { tab } = host
         .request(
             methods::TAB_OPEN,
             &TabOpenParams {
-                root: worktree,
+                root: worktree.clone(),
                 title: format!("{TAB_TITLE_PREFIX} {}", target.id),
-                transcript: true,
+                chat: true,
             },
         )
         .await?;
-    let buffer = tab.buffer.ok_or_else(|| HostError {
-        code: METHOD_NOT_FOUND,
-        message: "this Ruvi has no transcript tabs (Ruvi ADR 0022)".to_owned(),
-    })?;
     let InputOpenResult { input } = host
         .request(
             methods::UI_INPUT_OPEN,
             &InputOpenParams {
-                tab: tab.tab,
+                tab,
                 prompt: INPUT_PROMPT.to_owned(),
                 placeholder: INPUT_PLACEHOLDER.to_owned(),
             },
         )
         .await?;
-    let StreamOpenResult { stream } = host
-        .request(
-            methods::EDITOR_STREAM_OPEN,
-            &StreamOpenParams {
-                buffer,
-                at: TRANSCRIPT_START,
+    // An older Ruvi ignores `chat: true` and opens a plain tab.
+    let nothing = json!({ "tab": tab, "blocks": [] });
+    host.request::<_, Value>(methods::CHAT_PENDING, &nothing)
+        .await
+        .map_err(|err| match err.code {
+            METHOD_NOT_FOUND => HostError {
+                message: OLD_RUVI.to_owned(),
+                ..err
             },
-        )
-        .await?;
-    let (tx, rx) = mpsc::unbounded_channel();
-    tokio::spawn(write_transcript(host.clone(), stream, rx));
+            _ => err,
+        })?;
     let message = format!("{}: chat opened in a new tab", target.id);
-    chats.lock().insert(
-        input,
-        Chat {
-            target,
-            transcript: tx,
-            busy: Arc::new(AtomicBool::new(false)),
-        },
-    );
+    let feed = Feed::new(host.clone(), tab);
+    chats.outcomes.reopened(&target, &feed);
+    let chat = Chat {
+        target,
+        worktree,
+        feed,
+        busy: Arc::default(),
+    };
+    chats.lock().insert(input, chat);
     Ok(message)
 }
 
-/// Writes the chat's transcript text in order, one write at a time, until
-/// the chat is gone or Ruvi refuses a write (the tab closed).
-async fn write_transcript(host: Host, stream: u64, mut rx: mpsc::UnboundedReceiver<String>) {
-    while let Some(text) = rx.recv().await {
-        let write = StreamWriteParams { stream, text };
-        if host
-            .request::<_, Value>(methods::EDITOR_STREAM_WRITE, &write)
-            .await
-            .is_err()
-        {
-            return;
-        }
-    }
-    let _ = host
-        .request::<_, Value>(methods::EDITOR_STREAM_CLOSE, &StreamCloseParams { stream })
-        .await;
-}
-
 /// Runs one turn: `agent/prompt` with the text and the editor's diagnostics,
-/// its output streamed into `out`. Tool asks go to `confirm`. Blocks on the
+/// its output shown in `feed`. Tool asks go to `confirm`. Blocks on the
 /// daemon.
 fn run_turn(
     target: &Target,
     text: &str,
     diagnostics: Option<Value>,
-    out: &mpsc::UnboundedSender<String>,
+    mut output: TurnOutput,
+    feed: &Feed,
     confirm: &mut dyn FnMut(&Value) -> bool,
-) {
-    let mut output = TurnOutput::new(&target.id);
+) -> TurnEnd {
     let mut params = json!({
         "repoPath": target.project_root,
         "id": target.id,
@@ -327,15 +423,25 @@ fn run_turn(
                 }
             },
             &mut |method, note| {
-                if method == AGENT_OUTPUT
-                    && let Some(text) = output.accept(note)
-                {
-                    let _ = out.send(text);
+                if method == AGENT_OUTPUT {
+                    for shown in output.accept(note) {
+                        feed.show(shown);
+                    }
                 }
             },
         )
         .map_err(|err| err.to_string());
-    let _ = out.send(output.end(&answer));
+    let (shown, last, end) = output.end(&answer);
+    for out in shown {
+        feed.show(out);
+    }
+    match (&end, last) {
+        (TurnEnd::Failed, (kind, text)) => {
+            feed.wait(kind, &text, Some(Opens::FailedTurn));
+        }
+        (_, (kind, text)) => feed.show(ChatOut::Block(kind, text)),
+    }
+    end
 }
 
 #[cfg(test)]

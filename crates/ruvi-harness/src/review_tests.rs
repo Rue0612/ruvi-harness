@@ -222,7 +222,12 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
     );
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
-        async move { after_turn(&host, &target, &reviews).await }
+        async move {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let opened = move |review, note| tx.send((review, note)).unwrap();
+            let rest = after_turn(&host, &target, &reviews, opened).await;
+            (rest, rx.recv())
+        }
     });
     let state = expect(&mut rx, methods::EDITOR_STATE).await;
     answer(&host, &state, &json!({ "buffers": [] }));
@@ -246,9 +251,12 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
         "Removed. Not in the review: deleted; Ruvi's review cannot delete files yet."
     );
     answer(&host, &flow, &json!({ "flow": 1 }));
-    let note = run.await.unwrap().unwrap().unwrap();
+    let (rest, opened) = run.await.unwrap();
+    assert_eq!(rest, Ok(None));
+    let (id, note) = opened.unwrap();
+    assert_eq!(id, 5);
     assert!(
-        note.starts_with("review 5 opened with 1 files\nLeft on ruvi/agent/a-1"),
+        note.starts_with("Review 5 · 1 file\nLeft on ruvi/agent/a-1"),
         "{note}"
     );
     assert!(note.contains("gone.rs: deleted"), "{note}");
@@ -264,7 +272,10 @@ async fn other_write_policies_open_no_review() {
     let (tx, _rx) = mpsc::unbounded_channel();
     let (host, reviews) = (Host::new(tx), Reviews::default());
     let target = target(sock.path(), root.path());
-    assert_eq!(after_turn(&host, &target, &reviews).await, Ok(None));
+    assert_eq!(
+        after_turn(&host, &target, &reviews, |_, _| ()).await,
+        Ok(None)
+    );
     assert_eq!(served.join().unwrap(), None);
     assert_eq!(reviews.since(&target), None);
 }

@@ -54,6 +54,18 @@ pub fn dialog(ask: &Value) -> Option<ConfirmParams> {
     })
 }
 
+/// The ask in the chat, in one or two lines: the dialog has the whole call.
+#[must_use]
+pub fn question(ask: &Value) -> String {
+    let field = |name: &str| ask.get(name).and_then(Value::as_str).unwrap_or_default();
+    let (tool, summary) = (field("tool"), field("summary"));
+    if summary.is_empty() || summary == tool {
+        format!("Allow {tool}?")
+    } else {
+        format!("Allow {tool}?\n{summary}")
+    }
+}
+
 /// How long the daemon waits for this answer.
 #[must_use]
 pub fn wait(ask: &Value) -> Duration {

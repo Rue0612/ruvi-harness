@@ -1,4 +1,4 @@
-//! Transcript text: agent output stays untrusted, bounded data.
+//! Chat blocks: agent output stays untrusted, bounded data.
 
 use serde_json::json;
 
@@ -8,46 +8,68 @@ fn chunk(id: &str, turn: u64, kind: &str, text: &str) -> Value {
     json!({ "id": id, "turn": turn, "kind": kind, "text": text })
 }
 
-/// The user's lines are quoted, so they read apart from the agent's reply.
-#[test]
-fn user_text_quotes_every_line() {
-    assert_eq!(user_text("fix it\nnow"), "\n> fix it\n> now\n\n");
+fn turn() -> TurnOutput {
+    TurnOutput::new("a-1", Path::new("/wt/a-1"))
 }
 
-/// Text passes as is; tool calls and status are set apart on their own line.
+fn text(text: &str) -> Vec<ChatOut> {
+    vec![ChatOut::Stream(text.to_owned())]
+}
+
+fn tool_call(text: &str, names: &str) -> Vec<ChatOut> {
+    vec![ChatOut::Tool {
+        text: text.to_owned(),
+        names: names.to_owned(),
+    }]
+}
+
+/// Text streams; tool calls and status are blocks of their own.
 #[test]
-fn chunks_are_written_by_kind() {
-    let mut out = TurnOutput::new("a-1");
-    assert_eq!(
-        out.accept(&chunk("a-1", 3, "text", "Hello")),
-        Some("Hello".to_owned())
-    );
+fn chunks_are_shown_by_kind() {
+    let mut out = turn();
+    assert_eq!(out.accept(&chunk("a-1", 3, "text", "Hello")), text("Hello"));
     assert_eq!(
         out.accept(&chunk("a-1", 3, "tool", "Bash: ls")),
-        Some("\n[tool] Bash: ls\n".to_owned())
+        tool_call("Bash: ls", "ls")
     );
     assert_eq!(
         out.accept(&chunk("a-1", 3, "status", "quota")),
-        Some("\n[status] quota\n".to_owned())
+        vec![note("status", "quota")]
     );
     assert!(out.wrote_any());
+}
+
+/// A tool line says the tool's name once and names files from the worktree.
+#[test]
+fn tool_lines_are_short() {
+    let line = |line: &str| tool(line, "/wt/a-1/");
+    assert_eq!(
+        vec![line("Edit: Edit src/lib.rs")],
+        tool_call("Edit src/lib.rs", "src/lib.rs")
+    );
+    assert_eq!(
+        vec![line("Edit: /wt/a-1/src/lib.rs")],
+        tool_call("Edit: src/lib.rs", "src/lib.rs")
+    );
+    assert_eq!(
+        vec![line("Read: Readme.md")],
+        tool_call("Read: Readme.md", "Readme.md")
+    );
+    assert_eq!(vec![line("verify")], tool_call("verify", "verify"));
 }
 
 /// Output of another agent or another turn, or of an unknown kind, is not
 /// this chat's and is dropped.
 #[test]
 fn foreign_or_malformed_chunks_are_dropped() {
-    let mut out = TurnOutput::new("a-1");
-    assert_eq!(out.accept(&chunk("b-2", 1, "text", "x")), None);
-    assert_eq!(
-        out.accept(&chunk("a-1", 1, "text", "x")),
-        Some("x".to_owned())
-    );
-    assert_eq!(out.accept(&chunk("a-1", 2, "text", "late")), None);
-    assert_eq!(out.accept(&chunk("a-1", 1, "command", "x")), None);
+    let mut out = turn();
+    assert_eq!(out.accept(&chunk("b-2", 1, "text", "x")), []);
+    assert_eq!(out.accept(&chunk("a-1", 1, "text", "x")), text("x"));
+    assert_eq!(out.accept(&chunk("a-1", 2, "text", "late")), []);
+    assert_eq!(out.accept(&chunk("a-1", 1, "command", "x")), []);
     assert_eq!(
         out.accept(&json!({ "id": "a-1", "turn": 1, "kind": "text" })),
-        None
+        []
     );
 }
 
@@ -55,11 +77,10 @@ fn foreign_or_malformed_chunks_are_dropped() {
 /// newlines and tabs do.
 #[test]
 fn control_characters_are_stripped() {
-    let mut out = TurnOutput::new("a-1");
-    let text = "\u{1b}[31mred\u{1b}[0m\r\n\tok\u{7}";
+    let raw = "\u{1b}[31mred\u{1b}[0m\r\n\tok\u{7}";
     assert_eq!(
-        out.accept(&chunk("a-1", 1, "text", text)),
-        Some("[31mred[0m\n\tok".to_owned())
+        turn().accept(&chunk("a-1", 1, "text", raw)),
+        text("[31mred[0m\n\tok")
     );
 }
 
@@ -67,31 +88,28 @@ fn control_characters_are_stripped() {
 /// character boundary.
 #[test]
 fn chunks_are_cut_at_the_chunk_limit() {
-    let mut out = TurnOutput::new("a-1");
-    let text = format!("x{}", "é".repeat(CHUNK_LIMIT_BYTES));
-    let kept = out.accept(&chunk("a-1", 1, "text", &text)).unwrap();
-    assert!(kept.len() <= CHUNK_LIMIT_BYTES, "{}", kept.len());
-    assert_eq!(kept.len(), CHUNK_LIMIT_BYTES - 1);
+    let long = format!("x{}", "é".repeat(CHUNK_LIMIT_BYTES));
+    let kept = turn().accept(&chunk("a-1", 1, "text", &long));
+    assert_eq!(kept, text(&long[..CHUNK_LIMIT_BYTES - 1]));
 }
 
-/// A turn writes at most the daemon's per-turn limit, then says so once and
+/// A turn shows at most the daemon's per-turn limit, then says so once and
 /// drops the rest.
 #[test]
 fn a_turn_stops_at_the_turn_limit() {
-    let mut out = TurnOutput::new("a-1");
+    let mut out = turn();
     let full = "y".repeat(CHUNK_LIMIT_BYTES);
-    let mut written = 0;
-    let mut last = String::new();
-    while let Some(text) = out.accept(&chunk("a-1", 1, "text", &full)) {
-        written += text.trim_end_matches(&format!("\n{LIMIT_NOTICE}\n")).len();
-        last = text;
+    for _ in 0..TURN_OUTPUT_LIMIT_BYTES / CHUNK_LIMIT_BYTES {
+        assert_eq!(out.accept(&chunk("a-1", 1, "text", &full)), text(&full));
     }
-    assert_eq!(written, TURN_OUTPUT_LIMIT_BYTES);
-    assert!(last.ends_with(&format!("{LIMIT_NOTICE}\n")), "{last}");
-    assert_eq!(out.accept(&chunk("a-1", 1, "status", "more")), None);
+    assert_eq!(
+        out.accept(&chunk("a-1", 1, "text", "z")).last(),
+        Some(&note("status", LIMIT_NOTICE))
+    );
+    assert_eq!(out.accept(&chunk("a-1", 1, "status", "more")), []);
 }
 
-/// Streamed replies are not written twice; a daemon that streamed nothing
+/// Streamed replies are not shown twice; a daemon that streamed nothing
 /// still shows its reply, and spend or proxy problems are shown.
 #[test]
 fn turn_end_shows_the_reply_only_when_nothing_streamed() {
@@ -99,23 +117,50 @@ fn turn_end_shows_the_reply_only_when_nothing_streamed() {
         json!({ "text": "Done.", "report": { "stop_reason": "end_turn" },
         "proxyKilled": true, "quotaProblem": "spend cap reached" }),
     );
-    let quiet = TurnOutput::new("a-1");
-    let end = quiet.end(&answer);
-    assert!(end.starts_with("Done.\n[warn] the egress proxy"), "{end}");
-    assert!(end.contains("\n[quota] spend cap reached\n"), "{end}");
-    assert!(end.ends_with("\n[turn ended] end_turn\n"), "{end}");
+    let (shown, last, end) = turn().end(&answer);
+    assert_eq!(shown[0], ChatOut::Stream("Done.".to_owned()));
+    assert!(matches!(&shown[1], ChatOut::Block(_, t) if t.starts_with("warn: the egress proxy")));
+    assert_eq!(shown[2], note("quota", "spend cap reached"));
+    assert_eq!(
+        last,
+        (ChatBlockKind::TurnMeta, "a-1 · turn ended".to_owned())
+    );
+    assert_eq!(end, TurnEnd::Failed, "the proxy stopped the agent");
 
-    let mut streamed = TurnOutput::new("a-1");
+    let mut streamed = turn();
     let _ = streamed.accept(&chunk("a-1", 1, "text", "Done."));
-    assert!(!streamed.end(&answer).contains("Done."));
+    assert_eq!(streamed.end(&answer).0.len(), 2);
 }
 
-/// A failed prompt (unknown agent, daemon gone) ends the turn with the error.
+/// Only a turn the agent finished counts as one; the user's own cancel is
+/// no failure.
 #[test]
-fn turn_end_shows_errors() {
-    let out = TurnOutput::new("a-1");
+fn turn_end_tells_failures_from_cancels() {
+    let end = |reason: &str| {
+        let answer = Ok(json!({ "text": "", "report": { "stop_reason": reason } }));
+        let (_, (_, text), end) = turn().end(&answer);
+        (text, end)
+    };
     assert_eq!(
-        out.end(&Err("unknown agent `a-1`".to_owned())),
-        "\n[error] unknown agent `a-1`\n"
+        end("completed"),
+        ("a-1 · turn ended".to_owned(), TurnEnd::Finished)
     );
+    assert_eq!(
+        end("cancelled"),
+        ("a-1 · turn ended: cancelled".to_owned(), TurnEnd::Cancelled)
+    );
+    assert_eq!(
+        end("api_error"),
+        ("a-1 · turn ended: api_error".to_owned(), TurnEnd::Failed)
+    );
+    let (shown, last, end) = turn().end(&Err("unknown agent `a-1`".to_owned()));
+    assert_eq!(shown, []);
+    assert_eq!(
+        last,
+        (
+            ChatBlockKind::Notice,
+            "error: unknown agent `a-1`".to_owned()
+        )
+    );
+    assert_eq!(end, TurnEnd::Failed);
 }

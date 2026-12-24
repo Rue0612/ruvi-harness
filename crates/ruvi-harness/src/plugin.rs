@@ -154,6 +154,10 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_INPUT_CLOSED => self.chats.closed(params),
             #[cfg(unix)]
+            methods::CHAT_OPEN => self.chats.opened(&self.host, params),
+            #[cfg(unix)]
+            methods::REVIEW_RESOLVED => self.chats.review_resolved(params),
+            #[cfg(unix)]
             methods::UI_FLOW_ACTION => self.chats.flow_action(&self.host, &params),
             #[cfg(unix)]
             methods::UI_FLOW_CLOSED => self.chats.flow_closed(&params),
@@ -395,7 +399,7 @@ async fn report(host: &Host, ui: bool, outcome: Outcome) {
         let params = TabOpenParams {
             root,
             title,
-            transcript: false,
+            chat: false,
         };
         if let Err(err) = host.request::<_, Value>(methods::TAB_OPEN, &params).await {
             message = format!("cannot open a tab: {}", err.message);
@@ -405,7 +409,7 @@ async fn report(host: &Host, ui: bool, outcome: Outcome) {
     show(host, ui, level, message).await;
 }
 
-async fn show(host: &Host, ui: bool, level: Level, message: String) {
+pub(crate) async fn show(host: &Host, ui: bool, level: Level, message: String) {
     if !ui {
         host.notify(methods::LOG, &json!({ "message": message, "level": level }));
         return;
