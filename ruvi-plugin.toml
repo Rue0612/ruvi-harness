@@ -22,7 +22,7 @@ aarch64-macos = "ruvi-harness-aarch64-macos"
 config = "agents"
 
 [activation]
-commands = [{ name = "Harness", desc = "Start screen for a new agent, and: new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running", complete = true, args = [
+commands = [{ name = "Harness", desc = "Start and manage coding agents", complete = true, args = [
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
   { name = "open", desc = "Open an agent's worktree in a tab" },

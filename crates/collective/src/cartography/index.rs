@@ -1,0 +1,289 @@
+//! Scoped symbol name and file-import indexes used during symbol graph builds.
+
+use std::collections::{HashMap, HashSet};
+
+use super::graph::{GraphFile, NodeId};
+use super::names::{in_scope, path_key_into, qualname_segments};
+use super::refs::Import;
+use super::symbol::SymbolKind;
+
+/// Every non-module symbol's full name, partitioned into three tiers keyed by
+/// last segment: per-file, per-crate, and global.
+pub(super) struct NameIndex<'a> {
+    segments: Vec<&'a str>,
+    entries: Vec<NameEntry>,
+    by_file: Vec<HashMap<&'a str, Vec<u32>>>,
+    file_crate: Vec<usize>,
+    by_crate: Vec<HashMap<&'a str, Vec<u32>>>,
+    by_last: HashMap<&'a str, Vec<u32>>,
+}
+
+#[derive(Clone, Copy)]
+struct NameEntry {
+    node: NodeId,
+    start: usize,
+    len: usize,
+}
+
+impl<'a> NameIndex<'a> {
+    pub(super) fn new(files: impl Iterator<Item = &'a GraphFile>) -> Self {
+        let mut segments = Vec::new();
+        let mut entries = Vec::new();
+        let mut by_file = Vec::new();
+        let mut file_crate = Vec::new();
+        let mut crate_ids: HashMap<Option<&'a str>, usize> = HashMap::new();
+        let mut by_crate: Vec<HashMap<&'a str, Vec<u32>>> = Vec::new();
+        let mut by_last: HashMap<&'a str, Vec<u32>> = HashMap::new();
+
+        for (file_index, file) in files.enumerate() {
+            let crate_key = file.place().crate_name.as_deref();
+            let crate_id = *crate_ids.entry(crate_key).or_insert_with(|| {
+                let id = by_crate.len();
+                by_crate.push(HashMap::new());
+                id
+            });
+            file_crate.push(crate_id);
+            let mut file_bucket: HashMap<&'a str, Vec<u32>> =
+                HashMap::with_capacity(file.symbols.len());
+            let crate_bucket = &mut by_crate[crate_id];
+
+            for (symbol_index, symbol) in file.symbols.iter().enumerate() {
+                // Nothing calls a module or uses it as a type, and its name
+                // is often a method's too (`text.parse()`).
+                if symbol.kind == SymbolKind::Mod {
+                    continue;
+                }
+                let start = segments.len();
+                if let Some(crate_name) = crate_key {
+                    segments.push(crate_name);
+                }
+                segments.extend(file.place().module.iter().map(String::as_str));
+                segments.extend(qualname_segments(&symbol.qualname));
+                let len = segments.len() - start;
+                let Some(&last) = segments.last().filter(|_| len > 0) else {
+                    continue;
+                };
+                let entry_index = node_part(entries.len());
+                entries.push(NameEntry {
+                    node: NodeId {
+                        file: node_part(file_index),
+                        symbol: node_part(symbol_index),
+                    },
+                    start,
+                    len,
+                });
+                file_bucket.entry(last).or_default().push(entry_index);
+                crate_bucket.entry(last).or_default().push(entry_index);
+                by_last.entry(last).or_default().push(entry_index);
+            }
+            by_file.push(file_bucket);
+        }
+
+        Self {
+            segments,
+            entries,
+            by_file,
+            file_crate,
+            by_crate,
+            by_last,
+        }
+    }
+
+    /// Nodes in `file` whose full name ends with `key`.
+    pub(super) fn matching_in_file<'q>(
+        &'q self,
+        file: u32,
+        key: &'q [&'q str],
+    ) -> impl Iterator<Item = NodeId> + 'q {
+        let bucket = key
+            .last()
+            .and_then(|last| self.by_file.get(file as usize)?.get(last));
+        self.matching_bucket(bucket, key)
+    }
+
+    /// Nodes in `file`'s crate whose full name ends with `key`.
+    pub(super) fn matching_in_crate<'q>(
+        &'q self,
+        file: u32,
+        key: &'q [&'q str],
+    ) -> impl Iterator<Item = NodeId> + 'q {
+        let bucket = key.last().and_then(|last| {
+            let crate_id = *self.file_crate.get(file as usize)?;
+            self.by_crate.get(crate_id)?.get(last)
+        });
+        self.matching_bucket(bucket, key)
+    }
+
+    /// Nodes anywhere in the tree whose full name ends with `key`.
+    pub(super) fn matching_global<'q>(
+        &'q self,
+        key: &'q [&'q str],
+    ) -> impl Iterator<Item = NodeId> + 'q {
+        let bucket = key.last().and_then(|last| self.by_last.get(last));
+        self.matching_bucket(bucket, key)
+    }
+
+    fn matching_bucket<'q>(
+        &'q self,
+        bucket: Option<&'q Vec<u32>>,
+        key: &'q [&'q str],
+    ) -> impl Iterator<Item = NodeId> + 'q {
+        bucket
+            .into_iter()
+            .flatten()
+            .map(|&index| self.entries[index as usize])
+            .filter(move |entry| {
+                !key.is_empty()
+                    && self.segments[entry.start..entry.start + entry.len].ends_with(key)
+            })
+            .map(|entry| entry.node)
+    }
+}
+
+/// Precomputed normalized import paths for one file, stored in one flat buffer.
+pub(super) struct ExpandedImports<'a> {
+    segments: Vec<&'a str>,
+    ranges: Vec<(usize, usize)>,
+}
+
+impl<'a> ExpandedImports<'a> {
+    pub(super) fn new(imports: &'a [Import], own_crate: Option<&'a str>) -> Self {
+        let mut segments = Vec::new();
+        let mut ranges = Vec::with_capacity(imports.len());
+        let mut buf = Vec::new();
+        for import in imports {
+            path_key_into(&import.path, own_crate, &mut buf);
+            let start = segments.len();
+            segments.extend_from_slice(&buf);
+            ranges.push((start, segments.len()));
+        }
+        Self { segments, ranges }
+    }
+
+    fn get(&self, index: usize) -> Option<&[&'a str]> {
+        let &(start, end) = self.ranges.get(index)?;
+        Some(&self.segments[start..end])
+    }
+}
+
+/// Visible named aliases (first match in declaration order) and glob imports
+/// for one effective source scope.
+#[derive(Default)]
+pub(super) struct ScopeImports<'a> {
+    named: HashMap<&'a str, usize>,
+    globs: Vec<usize>,
+}
+
+/// Per-file import visibility index, caching resolved [`ScopeImports`] by the
+/// set of matching inline module scopes.
+pub(super) struct ImportScopes<'a> {
+    imports: &'a [Import],
+    non_empty_scopes: Vec<&'a str>,
+    root: ScopeImports<'a>,
+    scoped: HashMap<Vec<usize>, ScopeImports<'a>>,
+    scope_buf: Vec<usize>,
+}
+
+impl<'a> ImportScopes<'a> {
+    pub(super) fn new(imports: &'a [Import]) -> Self {
+        let mut non_empty_scopes = Vec::new();
+        let mut seen_scopes: HashSet<&'a str> = HashSet::new();
+        let mut root = ScopeImports::default();
+
+        for (index, import) in imports.iter().enumerate() {
+            if import.scope.is_empty() {
+                if import.is_glob() {
+                    root.globs.push(index);
+                } else {
+                    root.named.entry(import.alias.as_str()).or_insert(index);
+                }
+            } else if seen_scopes.insert(import.scope.as_str()) {
+                non_empty_scopes.push(import.scope.as_str());
+            }
+        }
+
+        Self {
+            imports,
+            non_empty_scopes,
+            root,
+            scoped: HashMap::new(),
+            scope_buf: Vec::new(),
+        }
+    }
+
+    /// Returns a view of the imports visible from `qualname`, backed by the
+    /// file's pre-expanded `paths`.
+    pub(super) fn view_for<'s, 'p>(
+        &'s mut self,
+        qualname: &str,
+        paths: &'p ExpandedImports<'a>,
+    ) -> ScopeView<'s, 'p, 'a> {
+        let scope = self.for_scope(qualname);
+        ScopeView { scope, paths }
+    }
+
+    fn for_scope(&mut self, qualname: &str) -> &ScopeImports<'a> {
+        if self.non_empty_scopes.is_empty() {
+            return &self.root;
+        }
+        self.scope_buf.clear();
+        for (index, scope) in self.non_empty_scopes.iter().enumerate() {
+            if in_scope(qualname, scope) {
+                self.scope_buf.push(index);
+            }
+        }
+        if self.scope_buf.is_empty() {
+            return &self.root;
+        }
+        if !self.scoped.contains_key(&self.scope_buf) {
+            let built = build_scope_imports(self.imports, qualname);
+            self.scoped.insert(self.scope_buf.clone(), built);
+        }
+        &self.scoped[&self.scope_buf]
+    }
+}
+
+/// Borrowed view of one source symbol's visible imports.
+#[derive(Clone, Copy)]
+pub(super) struct ScopeView<'s, 'p, 'a> {
+    scope: &'s ScopeImports<'a>,
+    paths: &'p ExpandedImports<'a>,
+}
+
+impl<'s, 'p, 'a> ScopeView<'s, 'p, 'a> {
+    pub(super) fn named(self, alias: &str) -> Option<&'p [&'a str]> {
+        let &index = self.scope.named.get(alias)?;
+        self.paths.get(index)
+    }
+
+    pub(super) fn has_globs(self) -> bool {
+        !self.scope.globs.is_empty()
+    }
+
+    pub(super) fn globs(self) -> impl Iterator<Item = &'p [&'a str]> + use<'s, 'p, 'a> {
+        let paths = self.paths;
+        self.scope
+            .globs
+            .iter()
+            .filter_map(move |&index| paths.get(index))
+    }
+}
+
+fn build_scope_imports<'a>(imports: &'a [Import], qualname: &str) -> ScopeImports<'a> {
+    let mut scope = ScopeImports::default();
+    for (index, import) in imports.iter().enumerate() {
+        if !in_scope(qualname, &import.scope) {
+            continue;
+        }
+        if import.is_glob() {
+            scope.globs.push(index);
+        } else {
+            scope.named.entry(import.alias.as_str()).or_insert(index);
+        }
+    }
+    scope
+}
+
+fn node_part(index: usize) -> u32 {
+    u32::try_from(index).unwrap_or(u32::MAX)
+}

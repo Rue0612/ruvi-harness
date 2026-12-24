@@ -23,6 +23,7 @@ use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use collective::private_fs::create_private_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -63,9 +64,6 @@ const GIT_WORKTREES_DIR: &str = "worktrees";
 const GITDIR_FILE: &str = "gitdir";
 /// Name of the `.git` file at the top of a linked worktree.
 const DOT_GIT: &str = ".git";
-/// Permissions of the directories created for worktrees (owner only).
-#[cfg(unix)]
-const DIR_MODE: u32 = 0o700;
 
 fn format_lock_suffix(reason: &str) -> String {
     if reason.is_empty() {
@@ -223,18 +221,6 @@ pub fn next_id(agent: &str, taken: &[String]) -> String {
         .map(|n| format!("{agent}-{n}"))
         .find(|id| !taken.iter().any(|t| t == id))
         .unwrap_or_default()
-}
-
-/// Creates `dir` and its parents, owner-only on Unix.
-fn create_private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(DIR_MODE);
-    }
-    builder.create(dir)
 }
 
 /// `path` with links resolved when it exists, as given otherwise.
