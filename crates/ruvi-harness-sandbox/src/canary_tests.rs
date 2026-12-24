@@ -115,3 +115,93 @@ fn everyday_values_are_masked_without_counting_as_secrets() {
         ScanVerdict::RegisteredSecret
     );
 }
+
+#[test]
+fn detects_json_escaped_canaries_secrets_and_patterns() {
+    let mut reg = CanaryRegistry::new();
+    let canary = "RUVI_CANARY_0123456789abcdef0123456789abcdef";
+    reg.register_canary(canary);
+    reg.register_secret("TEST_SECRET_MARKER_VALUE_12345");
+    reg.register_secret("secret_😀_surrogate");
+    reg.register_secret("quote\"and/slash\nline");
+    let scanner = SecretScanner::new(&reg);
+
+    // \uXXXX-escaped canary, registered secret, and provider key pattern.
+    assert_eq!(
+        scanner.scan_str(r#"{"content":"\u0052UVI_CANARY_0123456789abcdef0123456789abcdef"}"#),
+        ScanVerdict::CanaryTriggered {
+            token: canary.to_owned()
+        }
+    );
+    assert_eq!(
+        scanner.scan_str(r#"{"content":"\u0054EST_SECRET_MARKER_VALUE_12345"}"#),
+        ScanVerdict::RegisteredSecret
+    );
+    let escaped_ant = [r"\u0073k-ant-", "api03_ABCDEFGHIJKLMNOPQRST"].concat();
+    assert_eq!(
+        scanner.scan_str(&escaped_ant),
+        ScanVerdict::SecretPattern {
+            kind: "anthropic_key"
+        }
+    );
+
+    // UTF-16 surrogate pair escape (\uD83D\uDE00 == U+1F600 😀).
+    assert_eq!(
+        scanner.scan_str(r#"{"content":"secret_\uD83D\uDE00_surrogate"}"#),
+        ScanVerdict::RegisteredSecret
+    );
+
+    // Standard JSON backslash escapes.
+    assert_eq!(
+        scanner.scan_str(r#"{"content":"quote\"and\/slash\nline"}"#),
+        ScanVerdict::RegisteredSecret
+    );
+
+    // Combined JSON escape + URL percent-encoding.
+    assert_eq!(
+        scanner.scan_str(r#"{"content":"\u002552UVI_CANARY_0123456789abcdef0123456789abcdef"}"#),
+        ScanVerdict::CanaryTriggered {
+            token: canary.to_owned()
+        }
+    );
+    assert_eq!(
+        scanner.scan_str(r#"{"content":"%54\u0045ST_SECRET_MARKER_VALUE_12345"}"#),
+        ScanVerdict::RegisteredSecret
+    );
+}
+
+#[test]
+fn malformed_json_escapes_and_unpaired_surrogates_do_not_panic_or_fail_open() {
+    let mut reg = CanaryRegistry::new();
+    let canary = "RUVI_CANARY_0123456789abcdef0123456789abcdef";
+    reg.register_canary(canary);
+    let scanner = SecretScanner::new(&reg);
+
+    // Malformed escapes without secrets stay clean and do not panic.
+    for benign in [
+        r"\",
+        r"\u",
+        r"\u12",
+        r"\uZZZZ",
+        r"\uD800",
+        r"\uDC00",
+        r"\uD800\u0041",
+        r"\q",
+    ] {
+        assert_eq!(scanner.scan_str(benign), ScanVerdict::Clean, "{benign}");
+    }
+
+    // Malformed prefix or unpaired surrogate before an escaped canary still catches it.
+    assert_eq!(
+        scanner.scan_str(r"\uZZZZ\u0052UVI_CANARY_0123456789abcdef0123456789abcdef"),
+        ScanVerdict::CanaryTriggered {
+            token: canary.to_owned()
+        }
+    );
+    assert_eq!(
+        scanner.scan_str(r"\uD800\u0052UVI_CANARY_0123456789abcdef0123456789abcdef"),
+        ScanVerdict::CanaryTriggered {
+            token: canary.to_owned()
+        }
+    );
+}

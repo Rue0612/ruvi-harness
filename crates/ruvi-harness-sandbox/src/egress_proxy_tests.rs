@@ -231,3 +231,88 @@ fn connect_tunnel_relays_allowlisted_host_and_rejects_disallowed_port() {
 
     let _ = echo_thread.join();
 }
+
+#[test]
+fn json_escaped_secrets_and_canaries_are_blocked_and_trip_kill_switch() {
+    let canary = "RUVI_CANARY_0123456789abcdef0123456789abcdef";
+    let secret = "TEST_SECRET_MARKER_VALUE_12345";
+    let surrogate_secret = "secret_😀_surrogate";
+
+    let send_json = |proxy: &EgressProxyServer, body: &str| -> String {
+        let mut client = std::os::unix::net::UnixStream::connect(proxy.socket_path()).unwrap();
+        let req = format!(
+            "POST http://api.anthropic.com/v1/messages HTTP/1.1\r\n\
+             Host: api.anthropic.com\r\n\
+             Content-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        client.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+        resp
+    };
+
+    let start_proxy = || {
+        let mut reg = CanaryRegistry::new();
+        reg.register_canary(canary);
+        reg.register_secret(secret);
+        reg.register_secret(surrogate_secret);
+        let tmp = tempfile::tempdir().unwrap();
+        let host = EgressHost::parse("api.anthropic.com").unwrap();
+        let mut policy = EgressPolicy::new([host]).with_ports([80, 443]);
+        policy.inject_header(
+            EgressHost::parse("api.anthropic.com").unwrap(),
+            "x-api-key",
+            "real-key",
+        );
+        let proxy = EgressProxyServer::start(
+            tmp.path().join(DEFAULT_PROXY_SOCKET_NAME),
+            policy,
+            Arc::new(reg),
+            None,
+        )
+        .unwrap();
+        (tmp, proxy)
+    };
+
+    let ant_pattern_body = format!(
+        r#"{{"model":"claude-sonnet-4-5","messages":[{{"role":"user","content":"{}{}"}}]}}"#,
+        r"\u0073k-ant-", "api03_ABCDEFGHIJKLMNOPQRST"
+    );
+
+    let cases: &[(&str, bool)] = &[
+        (
+            r#"{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"\u0052UVI_CANARY_0123456789abcdef0123456789abcdef"}]}"#,
+            true,
+        ),
+        (
+            r#"{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"\u0054EST_SECRET_MARKER_VALUE_12345"}]}"#,
+            true,
+        ),
+        (ant_pattern_body.as_str(), false),
+        (
+            r#"{"model":"claude-sonnet-4-5","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"f","input":{"nested":"\u0052UVI_CANARY_0123456789abcdef0123456789abcdef"}}]}]}"#,
+            true,
+        ),
+        (
+            r#"{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"secret_\uD83D\uDE00_surrogate"}]}"#,
+            true,
+        ),
+        (
+            r#"{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"\u002552UVI_CANARY_0123456789abcdef0123456789abcdef"}]}"#,
+            true,
+        ),
+    ];
+
+    for (body, expect_killed) in cases {
+        let (_tmp, proxy) = start_proxy();
+        let resp = send_json(&proxy, body);
+        assert!(resp.starts_with("HTTP/1.1 403 Forbidden"), "{body}: {resp}");
+        assert!(
+            resp.contains("secret/canary leak blocked"),
+            "{body}: {resp}"
+        );
+        assert_eq!(proxy.is_killed(), *expect_killed, "{body}");
+    }
+}

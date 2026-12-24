@@ -6,13 +6,13 @@
 //! code or open stored files is refused, and so is one the server could read
 //! differently from this parser. The body itself is never rewritten.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::fmt;
 
-use serde::de::{
-    DeserializeSeed, Deserializer, Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor,
-};
+use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
+
+use crate::canary::{ScanVerdict, SecretScanner};
 
 /// Paths that take a conversation as a `POST`.
 const CONVERSATION_PATHS: &[&str] = &["/v1/messages", "/v1/messages/count_tokens"];
@@ -43,13 +43,23 @@ const ALLOWED_TOOL_PREFIXES: &[&str] = &[
 /// The server never acts on them, so any JSON is fine there.
 const OPAQUE_FIELDS: &[&str] = &["input", "input_schema", "input_examples", "schema"];
 
+/// Why a credential-host request was rejected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RequestRuleError {
+    /// The request violated structural or policy rules for credential hosts.
+    Refused(&'static str),
+    /// A decoded JSON key or string value triggered the secret/canary scanner.
+    SecretLeak(ScanVerdict),
+}
+
 /// Checks a request to a credential host, or says why it is refused.
 pub(crate) fn check_request(
     method: &str,
     path: &str,
     headers: &[(String, String)],
     body: &[u8],
-) -> Result<(), &'static str> {
+    scanner: &SecretScanner<'_>,
+) -> Result<(), RequestRuleError> {
     let (path, query) = match path.split_once('?') {
         Some((path, query)) => (path, Some(query)),
         None => (path, None),
@@ -58,17 +68,23 @@ pub(crate) fn check_request(
         return if body.is_empty() {
             Ok(())
         } else {
-            Err("a model list request takes no body")
+            Err(RequestRuleError::Refused(
+                "a model list request takes no body",
+            ))
         };
     }
     let is_conversation = method == "POST" && CONVERSATION_PATHS.contains(&path);
     if !is_conversation || query.is_some_and(|query| query != BETA_QUERY) {
-        return Err("only model conversations, token counts and model lists are allowed here");
+        return Err(RequestRuleError::Refused(
+            "only model conversations, token counts and model lists are allowed here",
+        ));
     }
     if !is_plain_json(headers) {
-        return Err("the request must be uncompressed UTF-8 application/json");
+        return Err(RequestRuleError::Refused(
+            "the request must be uncompressed UTF-8 application/json",
+        ));
     }
-    check_body(body)
+    check_body(body, scanner)
 }
 
 fn is_models_path(path: &str) -> bool {
@@ -107,19 +123,25 @@ fn is_plain_json(headers: &[(String, String)]) -> bool {
         .any(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
 }
 
-fn check_body(body: &[u8]) -> Result<(), &'static str> {
+fn check_body(body: &[u8], scanner: &SecretScanner<'_>) -> Result<(), RequestRuleError> {
     let refusal = Cell::new("the request must be one JSON object without repeated fields");
+    let leak = RefCell::new(None);
     let walk = Walk {
         place: Place::Plain,
         refusal: &refusal,
+        scanner,
+        leak: &leak,
     };
     let mut parser = serde_json::Deserializer::from_slice(body);
     let checked = walk
         .deserialize(&mut parser)
         .and_then(|seen| parser.end().map(|()| seen));
+    if let Some(verdict) = leak.into_inner() {
+        return Err(RequestRuleError::SecretLeak(verdict));
+    }
     match checked {
         Ok(Seen::Object) => Ok(()),
-        _ => Err(refusal.get()),
+        _ => Err(RequestRuleError::Refused(refusal.get())),
     }
 }
 
@@ -142,6 +164,7 @@ enum Place {
     Plain,
     ToolList,
     Tool,
+    Opaque,
 }
 
 /// What the rules need to know about a value already checked.
@@ -160,6 +183,9 @@ struct Walk<'a> {
     place: Place,
     /// Why the request is refused, once parsing stops with an error.
     refusal: &'a Cell<&'static str>,
+    scanner: &'a SecretScanner<'a>,
+    /// First non-clean secret verdict seen in any decoded JSON key or string.
+    leak: &'a RefCell<Option<ScanVerdict>>,
 }
 
 impl Walk<'_> {
@@ -170,6 +196,15 @@ impl Walk<'_> {
     fn refuse<E: serde::de::Error>(self, reason: &'static str) -> E {
         self.refusal.set(reason);
         E::custom(reason)
+    }
+
+    fn scan_text<E: serde::de::Error>(self, text: &str) -> Result<(), E> {
+        let verdict = self.scanner.scan_str(text);
+        if verdict != ScanVerdict::Clean {
+            *self.leak.borrow_mut() = Some(verdict);
+            return Err(E::custom("secret/canary leak blocked"));
+        }
+        Ok(())
     }
 
     fn check_field<E: serde::de::Error>(self, name: &str, value: &Seen) -> Result<(), E> {
@@ -220,13 +255,18 @@ impl<'de> Visitor<'de> for Walk<'_> {
         Ok(Seen::Other)
     }
 
-    fn visit_str<E>(self, text: &str) -> Result<Seen, E> {
+    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Seen, E> {
+        self.scan_text(text)?;
+        if self.place == Place::Opaque {
+            return Ok(Seen::Other);
+        }
         Ok(Seen::Text(text.to_owned()))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Seen, A::Error> {
         let item = self.at(match self.place {
             Place::ToolList => Place::Tool,
+            Place::Opaque => Place::Opaque,
             Place::Plain | Place::Tool => Place::Plain,
         });
         let mut seen = Seen::EmptyList;
@@ -237,15 +277,23 @@ impl<'de> Visitor<'de> for Walk<'_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Seen, A::Error> {
+        if self.place == Place::Opaque {
+            while let Some(name) = map.next_key::<String>()? {
+                self.scan_text(&name)?;
+                map.next_value_seed(self)?;
+            }
+            return Ok(Seen::Object);
+        }
         let mut names = BTreeSet::new();
         let mut kind = None;
         while let Some(name) = map.next_key::<String>()? {
+            self.scan_text(&name)?;
             if names.contains(&name) {
                 // Parsers disagree on which copy counts.
                 return Err(A::Error::custom("repeated field"));
             }
             if OPAQUE_FIELDS.contains(&name.as_str()) {
-                map.next_value::<IgnoredAny>()?;
+                map.next_value_seed(self.at(Place::Opaque))?;
             } else {
                 let value = map.next_value_seed(self.at(match name.as_str() {
                     TOOLS_FIELD => Place::ToolList,

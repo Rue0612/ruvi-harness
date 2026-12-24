@@ -17,7 +17,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::canary_patterns::{
-    base64_canary_variants, detect_secret_pattern, percent_decode_if_present,
+    base64_canary_variants, detect_secret_pattern, json_unescape_if_present,
+    percent_decode_if_present,
 };
 use crate::plain_value::is_plain_value;
 
@@ -158,26 +159,38 @@ impl<'a> SecretScanner<'a> {
 
     /// Scans UTF-8 text in priority order: canary -> registered secret -> pattern.
     ///
-    /// Detects raw, URL percent-encoded, and base64-encoded (standard and
-    /// URL-safe) canary tokens as well as URL percent-encoded registered
-    /// secrets.
+    /// Detects raw, JSON-escaped, URL percent-encoded, and base64-encoded
+    /// (standard and URL-safe) canary tokens as well as JSON-escaped and URL
+    /// percent-encoded registered secrets and credential patterns.
     #[must_use]
     pub fn scan_str(&self, payload: &str) -> ScanVerdict {
-        let decoded = percent_decode_if_present(payload);
-        if let Some(token) = self.find_canary(payload, decoded.as_deref()) {
+        let percent_decoded = percent_decode_if_present(payload);
+        let json_unescaped = json_unescape_if_present(payload);
+        let json_percent_decoded = json_unescaped
+            .as_deref()
+            .and_then(percent_decode_if_present);
+        let candidates = [
+            Some(payload),
+            percent_decoded.as_deref(),
+            json_unescaped.as_deref(),
+            json_percent_decoded.as_deref(),
+        ];
+        if let Some(token) = self.find_canary(&candidates) {
             return ScanVerdict::CanaryTriggered { token };
         }
         for secret in &self.registry.secrets {
-            if payload.contains(secret.as_str())
-                || decoded
-                    .as_deref()
-                    .is_some_and(|d| d.contains(secret.as_str()))
+            if candidates
+                .iter()
+                .flatten()
+                .any(|text| text.contains(secret.as_str()))
             {
                 return ScanVerdict::RegisteredSecret;
             }
         }
-        if let Some(kind) = detect_secret_pattern(payload)
-            .or_else(|| decoded.as_deref().and_then(detect_secret_pattern))
+        if let Some(kind) = candidates
+            .iter()
+            .flatten()
+            .find_map(|text| detect_secret_pattern(text))
         {
             return ScanVerdict::SecretPattern { kind };
         }
@@ -190,17 +203,21 @@ impl<'a> SecretScanner<'a> {
         self.scan_str(&String::from_utf8_lossy(payload))
     }
 
-    fn find_canary(&self, payload: &str, decoded: Option<&str>) -> Option<String> {
+    fn find_canary(&self, candidates: &[Option<&str>]) -> Option<String> {
         for token in &self.registry.canaries {
-            if payload.contains(token.as_str())
-                || decoded.is_some_and(|d| d.contains(token.as_str()))
+            if candidates
+                .iter()
+                .flatten()
+                .any(|text| text.contains(token.as_str()))
             {
                 return Some(token.clone());
             }
             if let Some(variants) = self.registry.encoded_canaries.get(token)
                 && variants.iter().any(|encoded| {
-                    payload.contains(encoded.as_str())
-                        || decoded.is_some_and(|d| d.contains(encoded.as_str()))
+                    candidates
+                        .iter()
+                        .flatten()
+                        .any(|text| text.contains(encoded.as_str()))
                 })
             {
                 return Some(token.clone());
