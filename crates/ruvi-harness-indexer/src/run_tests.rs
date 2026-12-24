@@ -11,7 +11,7 @@ use collective::cartography::wire::{
 use crate::index::index_whole;
 use crate::pool::WorkerPool;
 use crate::precheck::MAX_BRACKET_DEPTH;
-use crate::run::{Mode, serve, serve_index_pipelined};
+use crate::run::{Mode, caught, serve, serve_index_pipelined};
 use crate::split::PARALLEL_MIN_BYTES;
 
 fn encode_frames(blobs: &[&[u8]]) -> Vec<u8> {
@@ -174,4 +174,24 @@ fn stubs_mode_stays_intact() {
     assert_eq!(frames.len(), 1);
     let result: StubsResult = wire::decode_json(&frames[0]).expect("decode stubs");
     assert_eq!(result.functions.len(), 1);
+}
+
+#[test]
+fn a_panicking_job_leaves_the_worker_running() {
+    // Verifies a panic costs only its own job. A dead worker would leave
+    // queued jobs unanswered until the daemon's deadline.
+    let pool = WorkerPool::new(1);
+    pool.submit(|| panic!("job"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    pool.submit(move || tx.send(()).expect("send"));
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the worker runs the next job");
+}
+
+#[test]
+fn a_panic_while_parsing_is_an_error_answer() {
+    // Verifies the pipeline always hears from a job, so it never blocks on a
+    // blob whose parse panicked.
+    assert!(matches!(caught(|| panic!("parse")), Err(WireError::Io(_))));
+    assert_eq!(caught(|| Ok(vec![1])).expect("frame"), [1]);
 }
