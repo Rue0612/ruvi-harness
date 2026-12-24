@@ -5,17 +5,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::capsule::{CapsuleError, TaskCapsule, validate_task_id};
+use crate::private_fs::{create_private_dir, private_options};
 
 /// Subdirectory under `data_dir` storing serialized [`TaskCapsule`] files.
 pub const CAPSULES_DIR: &str = "capsules";
 /// File extension for capsule JSON files.
 const CAPSULE_EXT: &str = "json";
-/// Owner-only permissions for directories created by `collective`.
-#[cfg(unix)]
-const PRIVATE_DIR_MODE: u32 = 0o700;
-/// Owner-only permissions for files written by `collective`.
-#[cfg(unix)]
-const PRIVATE_FILE_MODE: u32 = 0o600;
 
 /// Failure reading or writing the local `collective` store.
 #[derive(Debug, thiserror::Error)]
@@ -131,27 +126,9 @@ impl CollectiveStore {
     }
 }
 
-fn create_private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(PRIVATE_DIR_MODE);
-    }
-    builder.create(dir)
-}
-
 fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(PRIVATE_FILE_MODE);
-    }
-    let mut file = opts.open(path)?;
+    let mut file = private_options().write(true).create_new(true).open(path)?;
     if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
         drop(file);
         let _ = fs::remove_file(path);
@@ -177,6 +154,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+
+            use crate::private_fs::{PRIVATE_DIR_MODE, PRIVATE_FILE_MODE};
             let dir_mode = fs::metadata(store.capsules_dir())
                 .unwrap()
                 .permissions()
