@@ -81,12 +81,12 @@ impl Drop for RunSlot {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ReviewProofsParams {
-    repo_path: PathBuf,
-    id: String,
+pub(crate) struct ReviewProofsParams {
+    pub repo_path: PathBuf,
+    pub id: String,
     /// `base` and `head` of the `review/prepare` answer.
-    base: String,
-    head: String,
+    pub base: String,
+    pub head: String,
 }
 
 /// The two scratch worktrees' consoles.
@@ -182,31 +182,44 @@ impl Supervisor {
         dir: &Path,
         git_common_dir: &Path,
     ) -> Result<ScratchConsole, RpcError> {
+        let side = |names| self.zone_cargo(id, dir, names, git_common_dir, PROOF_RUN_TIMEOUT);
+        Ok(ScratchConsole {
+            red: side((RED_DIR, RED_TARGET_DIR))?,
+            head: side((HEAD_DIR, HEAD_TARGET_DIR))?,
+        })
+    }
+
+    /// A Zone C `cargo` console of the scratch worktree `dir/worktree`,
+    /// building into `dir/target`.
+    pub(crate) fn zone_cargo(
+        &self,
+        id: &str,
+        dir: &Path,
+        (worktree, target): (&str, &str),
+        git_common_dir: &Path,
+        timeout: Duration,
+    ) -> Result<ZoneCCargo, RpcError> {
         let trampoline = self
             .trampoline
             .clone()
             .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
         let path_var = std::env::var_os(PATH_ENV);
         let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
-        let side = |worktree: &str, target: &str| ZoneCCargo {
+        Ok(ZoneCCargo {
             zone: Arc::new(ZoneCCommand {
-                launcher: ZoneLauncher::new(trampoline.clone(), path_var.as_deref()),
+                launcher: ZoneLauncher::new(trampoline, path_var.as_deref()),
                 leases: Arc::new(self.clone()),
                 task_id: id.to_owned(),
                 worktree: dir.join(worktree),
                 git_common_dir: git_common_dir.to_path_buf(),
                 console_dir: dir.join(CONSOLE_DIR),
                 canary_env_file: None,
-                path_var: path_var.clone(),
+                path_var,
                 seq: AtomicU64::new(0),
             }),
             target_dir: dir.join(target),
-            home: home.clone(),
-            timeout: PROOF_RUN_TIMEOUT,
-        };
-        Ok(ScratchConsole {
-            red: side(RED_DIR, RED_TARGET_DIR),
-            head: side(HEAD_DIR, HEAD_TARGET_DIR),
+            home,
+            timeout,
         })
     }
 }
@@ -260,7 +273,10 @@ fn answer(
 
 /// Every crate directory of the head tree (`""` for the root) and what its
 /// manifest and file layout say.
-fn crate_infos(reader: &mut GitReader, listing: &TreeListing) -> BTreeMap<String, CrateInfo> {
+pub(crate) fn crate_infos(
+    reader: &mut GitReader,
+    listing: &TreeListing,
+) -> BTreeMap<String, CrateInfo> {
     let paths: BTreeSet<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
     let mut crates = BTreeMap::new();
     for file in &listing.files {

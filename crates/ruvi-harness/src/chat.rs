@@ -79,6 +79,20 @@ impl Chats {
         }
     }
 
+    /// Takes a `ui/flow/action` of a review's walkthrough.
+    pub fn flow_action(&self, host: &Host, params: &Value) {
+        if let Some(reviews) = &self.reviews {
+            reviews.mutations.action(host, params);
+        }
+    }
+
+    /// Takes a `ui/flow/closed`.
+    pub fn flow_closed(&self, params: &Value) {
+        if let Some(reviews) = &self.reviews {
+            reviews.mutations.closed(params);
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<u64, Chat>> {
         // A panic while holding the lock leaves the map usable.
         self.open.lock().unwrap_or_else(PoisonError::into_inner)

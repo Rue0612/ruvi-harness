@@ -128,7 +128,7 @@ fn is_test_file(path: &str) -> bool {
 /// The crate, target and libtest path of a test, from the nearest crate
 /// directory above its file. A module declared with `#[path]` is not seen;
 /// its test is then not found in the head run and dropped.
-fn locate(key: &SymbolKey, crate_dirs: &BTreeSet<String>) -> Option<PlannedTest> {
+pub(crate) fn locate(key: &SymbolKey, crate_dirs: &BTreeSet<String>) -> Option<PlannedTest> {
     let (crate_dir, rest) = crate_dirs
         .iter()
         .filter_map(|dir| relative(&key.path, dir).map(|rest| (dir, rest)))

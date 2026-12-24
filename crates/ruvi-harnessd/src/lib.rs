@@ -54,6 +54,7 @@ pub mod explain;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
+pub mod mutation;
 pub mod peer;
 pub mod proofs;
 pub mod quotas;
@@ -69,6 +70,8 @@ mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_explain;
+#[cfg(unix)]
+mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;

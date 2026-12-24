@@ -19,6 +19,7 @@ pub mod plugin;
 pub mod protocol;
 #[cfg(unix)]
 mod review;
+mod review_mutants;
 mod review_proofs;
 
 pub use ruvi_harness_sandbox as sandbox;

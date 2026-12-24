@@ -1,6 +1,6 @@
 # 0010. A reviewer that proves what it finds
 
-Accepted, 2026-12-23. The signals are built, the rest isn't. Design: [`reviewer-design.md`](../reviewer-design.md).
+Accepted, 2026-12-23. The signals and mutation testing are built, the model part isn't. Design: [`reviewer-design.md`](../reviewer-design.md).
 
 **Decision:** a review also looks for problems that no test covers.
 - **Without a model, always on:** changed functions that no test reaches, and new use of processes, network, files or environment variables.
@@ -9,7 +9,7 @@ Accepted, 2026-12-23. The signals are built, the rest isn't. Design: [`reviewer-
 - **You pick the reviewer each time,** from the agents in your `config.toml`. There is no default. Another company's model has other blind spots, but your code also goes to that company.
 - **Findings must be proven:** the reviewer writes a test and the harness runs it. What it can't prove shows as a suspicion.
 - **Findings** get their own `Findings` group in the map and a comment on the line.
-- **Order:** the signals now, the model part after the Collective (v2). When mutation testing comes is still open.
+- **Order:** the signals first, then mutation testing, both before the Collective. The model part comes after the Collective (v2). Mutation testing moved ahead of it on 2026-12-24, to use it sooner.
 
 **Why:** Red→Green proves that a test catches the change, not that the change has the right tests. The harness already knows most of the rest at 0 tokens. For the model, a diff is cheap: 1,000 to 20,000 tokens in the four PRs we measured. Exploring the repository is what costs.
 

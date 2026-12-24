@@ -30,6 +30,7 @@ pub mod graph;
 pub mod names;
 pub mod reach;
 pub mod refs;
+pub mod stubs;
 pub mod symbol;
 pub mod wire;
 

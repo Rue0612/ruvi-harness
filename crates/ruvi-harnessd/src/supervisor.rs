@@ -255,6 +255,7 @@ impl Supervisor {
             "worktree/prune_finished" => self.handle_prune_finished(params),
             "review/prepare" => self.handle_review_prepare(params),
             "review/proofs" => self.handle_review_proofs(params),
+            "review/mutants" => self.handle_review_mutants(params),
             "review/explain" => self.handle_review_explain(params),
             "review/explain_cancel" => self.handle_review_explain_cancel(&params),
             "agent/start" => self.handle_agent_start(params),

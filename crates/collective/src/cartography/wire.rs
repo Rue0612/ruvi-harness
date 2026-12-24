@@ -32,6 +32,10 @@ use super::symbol::SymbolRecord;
 /// Name in the [`Hello`] frame.
 pub const WIRE_FORMAT: &str = "ruvi-harness-indexer";
 
+/// Helper argument that asks for broken bodies
+/// ([`StubsResult`](super::stubs::StubsResult) frames) instead of symbols.
+pub const STUBS_FLAG: &str = "--stubs";
+
 /// Version of this framing and of the JSON messages. Any incompatible change
 /// bumps it.
 pub const WIRE_VERSION: u32 = 3;
