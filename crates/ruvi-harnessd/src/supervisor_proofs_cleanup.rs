@@ -17,6 +17,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use crate::supervisor::Supervisor;
+use crate::supervisor_mutants::{MUTANT_DIR, mutants_slot};
 use crate::supervisor_proofs::{HEAD_DIR, PROOFS_DIR, RED_DIR, RunSlot};
 use crate::worktrees::{WorktreeError, WorktreeStore, validate_agent_name};
 
@@ -47,7 +48,9 @@ impl Supervisor {
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
-            let Some(_slot) = RunSlot::take(&id) else {
+            let (Some(_proofs), Some(_mutants)) =
+                (RunSlot::take(&id), RunSlot::take(&mutants_slot(&id)))
+            else {
                 continue;
             };
             if let Err(err) = remove_proofs(store, &entry.path().join(PROOFS_DIR)) {
@@ -68,7 +71,7 @@ pub(crate) fn remove_proofs(store: &WorktreeStore, dir: &Path) -> Result<(), Wor
     if !is_real_dir(dir)? {
         return Ok(());
     }
-    for side in [RED_DIR, HEAD_DIR] {
+    for side in [RED_DIR, HEAD_DIR, MUTANT_DIR] {
         let side = dir.join(side);
         if is_real_dir(&side)? {
             store.remove_scratch(&side)?;

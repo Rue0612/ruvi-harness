@@ -21,6 +21,7 @@ mod qualname;
 mod refs;
 mod run;
 mod split;
+mod stubs;
 
 #[cfg(test)]
 mod extract_tests;
@@ -34,8 +35,12 @@ mod precheck_tests;
 mod refs_tests;
 #[cfg(test)]
 mod split_tests;
+#[cfg(test)]
+mod stubs_tests;
 
 use std::process::ExitCode;
+
+use collective::cartography::wire::STUBS_FLAG;
 
 const USAGE: &str = "\
 ruvi-harness-indexer: confined Rust parser helper for ruvi-harness.
@@ -46,13 +51,15 @@ it is not meant to be run by hand.
 
 Usage:
   ruvi-harness-indexer            index blobs from stdin
+  ruvi-harness-indexer --stubs    suggest broken bodies for mutation testing
   ruvi-harness-indexer --version | --help
 ";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     match (args.next().as_deref(), args.next()) {
-        (None, _) => run::run_stdio(),
+        (None, _) => run::run_stdio(run::Mode::Index),
+        (Some(STUBS_FLAG), None) => run::run_stdio(run::Mode::Stubs),
         (Some("--version"), None) => {
             println!("ruvi-harness-indexer {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

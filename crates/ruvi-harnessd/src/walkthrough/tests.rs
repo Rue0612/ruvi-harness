@@ -141,6 +141,7 @@ fn a_turn_becomes_cohorts_risks_and_links() {
             "sym:src/store.rs:save:fn",
             "sym:src/store.rs:old:fn",
             "file:Cargo.toml",
+            "mutate",
         ]
     );
     let disk = node(&flow, "sym:src/store.rs:Disk:struct");
@@ -231,7 +232,7 @@ fn too_many_nodes_collapse_to_files_then_directories() {
         files: &[changed(LIB, Status::Added)],
         held: &[],
     });
-    assert_eq!(ids(&flow), ["summary", "file:src/lib.rs"]);
+    assert_eq!(ids(&flow), ["summary", "file:src/lib.rs", "mutate"]);
     assert_eq!(
         node(&flow, "file:src/lib.rs")["body"],
         format!("{MAX_FLOW_NODES} added, 0 changed, 0 removed symbols.")

@@ -5,9 +5,11 @@
 //! CPU limit (`docs/cartography-design.md` §1). The helper reads blob bytes
 //! on stdin and writes answers on stdout, so it needs no file at all.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use collective::cartography::wire::STUBS_FLAG;
 use ruvi_harness_sandbox::{
     Bubblewrap, HelperSpec, LOADER_DIRS, ResourceLimits, SandboxPolicy, helper_bwrap_args,
 };
@@ -61,6 +63,16 @@ impl IndexerSandbox {
     /// A confined helper process, ready for its pipes.
     #[must_use]
     pub fn command(&self) -> Command {
+        self.command_with(&[])
+    }
+
+    /// A confined helper process that suggests broken bodies.
+    #[must_use]
+    pub fn stubs_command(&self) -> Command {
+        self.command_with(&[OsString::from(STUBS_FLAG)])
+    }
+
+    fn command_with(&self, args: &[OsString]) -> Command {
         let policy = self.policy();
         let spec = HelperSpec {
             policy: &policy,
@@ -73,7 +85,7 @@ impl IndexerSandbox {
                 &self.trampoline,
                 &spec,
                 self.helper.as_os_str(),
-                &[],
+                args,
             ))
             .current_dir(INDEXER_WORKING_DIR)
             .env_clear();

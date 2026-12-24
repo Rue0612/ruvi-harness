@@ -16,6 +16,7 @@ mod batch;
 mod cache;
 mod helper;
 mod manifest;
+pub mod stubs;
 mod tree;
 
 pub use self::batch::{BlobIndex, DEFAULT_BLOB_TIMEOUT, IndexerError, SkipCause, index_blobs};

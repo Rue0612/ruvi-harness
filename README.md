@@ -97,6 +97,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. Files you also changed, deletions, and binary or large files are listed for `git merge`.
+- **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
 - **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out.
 
 ## Configuration
@@ -117,6 +118,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_session_tokens` | `2000000` | Tokens for all agents until the daemon restarts |
 | `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25) |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository |
+| `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
 
 ### Agents
 

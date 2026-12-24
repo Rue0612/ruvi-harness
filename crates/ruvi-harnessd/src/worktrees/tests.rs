@@ -424,3 +424,34 @@ fn protected_files_with_real_content_or_writable_are_committed() {
     let files = run_git(&wt.path, &["show", "--name-only", "--format=", "HEAD"]);
     assert_eq!(files, ".envrc\n.mcp.json");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_broken_file_is_written_by_git_and_never_through_a_link() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let dir = f.data.join("scratch");
+    let staging = f.data.join("staging");
+    let head = run_git(&f.repo, &["rev-parse", "HEAD"]);
+    store.prepare_scratch(&dir, &head, None).unwrap();
+    // What a test run could leave behind.
+    let outside = f.data.join("outside");
+    std::fs::write(&outside, "safe").unwrap();
+    std::fs::remove_file(dir.join("a.txt")).unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("a.txt")).unwrap();
+
+    store
+        .write_scratch(&dir, "a.txt", "broken\n", &staging)
+        .unwrap();
+
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "safe");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+        "broken\n"
+    );
+    assert!(!dir.join("a.txt").is_symlink());
+
+    store.prepare_scratch(&dir, &head, None).unwrap();
+
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+}

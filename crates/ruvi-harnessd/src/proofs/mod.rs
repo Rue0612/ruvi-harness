@@ -14,8 +14,8 @@ pub use self::flow::{
     BUILD_ONLY_GROUP, GATES_NODE_ID, PROOFS_TAG, TESTS_GROUP, TestNode, gate_node, group_of,
     proof_node, proof_record, test_groups,
 };
-pub(crate) use self::plan::is_test;
 pub use self::plan::{PlannedTest, ProofPlan, TestTarget, Unprovable, plan_proofs};
+pub(crate) use self::plan::{is_test, locate};
 
 /// What one test did in one run of `cargo test`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

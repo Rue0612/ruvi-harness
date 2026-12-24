@@ -39,6 +39,8 @@ pub mod methods {
     pub const REVIEW_PROPOSE: &str = "review/propose";
     pub const UI_FLOW_OPEN: &str = "ui/flow/open";
     pub const UI_FLOW_UPDATE: &str = "ui/flow/update";
+    pub const UI_FLOW_ACTION: &str = "ui/flow/action";
+    pub const UI_FLOW_CLOSED: &str = "ui/flow/closed";
 }
 
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),

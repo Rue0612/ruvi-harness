@@ -129,7 +129,11 @@ pub fn run_proofs(
 
 /// `cargo test` arguments for `tests` of one target, or `None` when the
 /// crate has no package or no target of that kind.
-fn test_args(info: &CrateInfo, target: &TestTarget, tests: &[&PlannedTest]) -> Option<Vec<String>> {
+pub(crate) fn test_args(
+    info: &CrateInfo,
+    target: &TestTarget,
+    tests: &[&PlannedTest],
+) -> Option<Vec<String>> {
     let package = info.package.as_ref()?;
     let mut args = vec!["test".to_owned(), "-p".to_owned(), package.clone()];
     match target {
