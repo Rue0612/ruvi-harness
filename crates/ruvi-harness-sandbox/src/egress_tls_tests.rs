@@ -41,8 +41,8 @@ fn forward(name: &str, port: u16) -> ProxyRequestKind {
         host: host(name),
         port,
         path: "/v1/messages".to_owned(),
-        headers: Vec::new(),
-        body: Vec::new(),
+        headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+        body: b"{}".to_vec(),
     }
 }
 
@@ -64,16 +64,25 @@ fn credential_host_forward_on_another_port_is_denied() {
 }
 
 #[test]
-fn connect_to_a_credential_host_stays_an_opaque_tunnel() {
-    // The proxy cannot see inside a CONNECT tunnel, so it never injects there.
+fn connect_to_a_credential_host_is_denied() {
+    // The proxy cannot check a request inside an opaque tunnel.
     let policy = credential_policy();
     let kind = ProxyRequestKind::Connect {
         host: host(CREDENTIAL_HOST),
         port: DEFAULT_HTTPS_PORT,
         initial_bytes: Vec::new(),
     };
-    let route = route_request(&policy, &kind).unwrap();
-    assert!(!route.tls);
+    assert!(route_request(&policy, &kind).is_err());
+}
+
+#[test]
+fn credential_host_forward_outside_the_request_rules_is_denied() {
+    let policy = credential_policy();
+    let mut kind = forward(CREDENTIAL_HOST, DEFAULT_HTTP_PORT);
+    if let ProxyRequestKind::Forward { path, .. } = &mut kind {
+        "/v1/files".clone_into(path);
+    }
+    assert!(route_request(&policy, &kind).is_err());
 }
 
 #[test]
@@ -103,6 +112,27 @@ fn injected_headers_replace_agent_headers_case_insensitively() {
             ("Authorization".to_owned(), REAL_TOKEN.to_owned()),
         ]
     );
+}
+
+#[test]
+fn agent_credentials_never_travel_next_to_the_injected_one() {
+    let agent = [
+        ("X-Api-Key", "other"),
+        ("x_api_key", "other"),
+        ("Cookie", "session=other"),
+        ("anthropic-beta", "effort-2025-11-24"),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let injected = vec![("Authorization".to_owned(), REAL_TOKEN.to_owned())];
+    let merged = merge_injected_headers(&agent, &injected);
+    let names: Vec<&str> = merged.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["anthropic-beta", "Authorization"]);
+}
+
+#[test]
+fn a_host_without_injected_headers_keeps_the_agents_own_credential() {
+    let agent = vec![("authorization".to_owned(), "Bearer own".to_owned())];
+    assert_eq!(merge_injected_headers(&agent, &[]), agent);
 }
 
 /// Local TLS server for `CREDENTIAL_HOST`; returns its address, the decrypted
@@ -165,7 +195,7 @@ fn send_through_proxy(policy: EgressPolicy, request: &[u8]) -> String {
 
 const AGENT_REQUEST: &[u8] = b"POST http://api.anthropic.com/v1/messages HTTP/1.1\r\n\
 Host: api.anthropic.com\r\nauthorization: Bearer placeholder\r\n\
-Content-Length: 5\r\n\r\nhello";
+Content-Type: application/json\r\nContent-Length: 13\r\n\r\n{\"stream\":1}\n";
 
 #[test]
 fn credential_request_reaches_upstream_over_tls_with_only_the_real_token() {
@@ -185,7 +215,7 @@ fn credential_request_reaches_upstream_over_tls_with_only_the_real_token() {
         "{seen}"
     );
     assert!(!seen.contains("placeholder"), "{seen}");
-    assert!(seen.ends_with("\r\n\r\nhello"), "{seen}");
+    assert!(seen.ends_with("\r\n\r\n{\"stream\":1}\n"), "{seen}");
 }
 
 #[test]

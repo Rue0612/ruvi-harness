@@ -49,6 +49,7 @@ pub mod config_backends;
 pub mod connection;
 pub mod explain;
 pub mod git;
+pub mod git_config;
 pub mod git_reader;
 pub mod mutation;
 pub mod peer;
