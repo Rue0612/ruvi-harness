@@ -136,7 +136,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 # The logo's animation. It plays once and stops.
 [plugin.ruvi-harness.config.home]
 animation = true  # false shows the finished logo
-blinks = 3        # before the h stays lit, 0 to 20
+blinks = 2        # before the h stays lit, 0 to 20
 # Milliseconds, 1 to 10000.
 type_ms = 140     # each letter of "ruvi"
 blink_ms = 600    # each half of a blink

@@ -41,7 +41,7 @@ impl Default for HomeConfig {
     fn default() -> Self {
         Self {
             animation: true,
-            blinks: 3,
+            blinks: 2,
             type_ms: 140,
             blink_ms: 600,
             start_ms: 300,
