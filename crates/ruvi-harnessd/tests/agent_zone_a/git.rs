@@ -10,6 +10,9 @@ use super::{Fixture, call, start_agent};
 
 /// Prompt that makes the fake driver report what git shows it.
 pub const GIT_PROMPT: &str = "look at git";
+/// The file added to the agent's worktree. `git status` also lists the empty
+/// files that the sandbox mounts over absent settings.
+const WORK_FILE: &str = "work.txt";
 /// Names the repository's shared git directory, which Zone A must hide.
 pub const SHARED_GIT_ENV: &str = "RUVI_AGENT_TEST_SHARED_GIT";
 
@@ -50,7 +53,7 @@ pub fn look() -> String {
     format!(
         "commits={} changes={} shared={} own={} write={}",
         count(&["log", "--all", "--format=commit %H"], "commit "),
-        count(&["status", "--short"], "?? "),
+        count(&["status", "--short"], &format!("?? {WORK_FILE}")),
         shared.join("HEAD").exists(),
         own.join("HEAD").exists(),
         std::fs::write(own.join("HEAD"), "x").is_ok(),
@@ -77,7 +80,7 @@ pub fn the_agent_reads_only_its_own_git(fx: &Fixture) {
     let agent = &ids[0];
     let worktree = call(&sup, "worktree/get", &on(agent)).unwrap();
     let path = PathBuf::from(worktree["worktree"]["path"].as_str().unwrap());
-    std::fs::write(path.join("work.txt"), "work\n").unwrap();
+    std::fs::write(path.join(WORK_FILE), "work\n").unwrap();
     assert_eq!(look(agent), seen(1, 1));
     call(&sup, "worktree/checkpoint", &on(agent)).unwrap();
     assert_eq!(look(agent), seen(2, 0));
