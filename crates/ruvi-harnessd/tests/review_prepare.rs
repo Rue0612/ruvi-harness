@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 const OLD_RS: &str = "pub fn answer() -> u32 { 42 }\n";
 const NEW_RS: &str = "pub fn answer() -> u32 { 43 }\n";
 const ADDED_MD: &str = "# Notes\n";
+const HIDDEN_MD: &str = "# Odd\na\u{200b}b\n";
 const GONE_TXT: &str = "bye\n";
 const BINARY: &[u8] = b"\x00\x01\x02";
 
@@ -112,6 +113,7 @@ fn the_agents_changes_become_a_plan() {
     let (id, worktree) = fx.new_worktree();
     write(&worktree, "src/lib.rs", NEW_RS.as_bytes());
     write(&worktree, "docs/notes.md", ADDED_MD.as_bytes());
+    write(&worktree, "docs/odd.md", HIDDEN_MD.as_bytes());
     write(&worktree, "logo.bin", BINARY);
     fs::remove_file(worktree.join("gone.txt")).expect("remove");
     let answer = fx.prepare(&id, None);
@@ -162,6 +164,13 @@ fn check_walkthrough(result: &Value) {
     assert_eq!(ids[0], "summary", "{flow}");
     assert!(ids.contains(&"sym:src/lib.rs:answer:fn"), "{flow}");
     assert!(ids.contains(&"file:docs/notes.md"), "{flow}");
+    let odd = flow["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .find(|n| n["id"] == "file:docs/odd.md")
+        .expect("odd.md");
+    assert_eq!(odd["kind"], "risk", "{flow}");
 }
 
 #[test]

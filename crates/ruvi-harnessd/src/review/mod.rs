@@ -6,10 +6,13 @@
 //! user's current text is still the base text happens in the plugin, which
 //! sees open buffers.
 
+mod hidden_lines;
 mod plan;
 
+pub use self::hidden_lines::{HiddenLine, hidden_chars, hidden_lines};
 pub use self::plan::{BlobSource, build_plan};
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
@@ -129,6 +132,9 @@ pub struct ReviewPlan {
     pub changes: Vec<FileChange>,
     /// Changed files left out, in git's order.
     pub left_out: Vec<LeftOut>,
+    /// By path, the lines that bring in invisible characters; not sent to
+    /// the plugin, since the map has them.
+    pub hidden: BTreeMap<String, Vec<HiddenLine>>,
     /// Entries git's diff left out before this module saw them (symlinks,
     /// submodules, unsafe paths).
     pub skipped: Skipped,

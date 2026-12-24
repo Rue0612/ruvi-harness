@@ -47,6 +47,7 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 - a removed test, unless it only moved
 - a new or changed function with no test found that reaches it ([reviewer](./reviewer-design.md), §1)
 - new use of processes, network, file writes or environment variables, outside tests
+- a line that brings in invisible characters, or a file with one in its name. The node opens with the lines and the codes (`U+202E`). A line outside every changed symbol, such as a comment, gives its file a node. A line the file already had doesn't count, nor what makes an emoji
 - `Cargo.toml`, `Cargo.lock`, `deny.toml`, `build.rs` and `.github/workflows/`
 
 **Edges** go from what is needed to what needs it: "used by", "implemented by", "verified by". Edges to a risk are red. Over 128, edges between groups go first.

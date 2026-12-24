@@ -205,3 +205,23 @@ fn an_unreadable_blob_is_an_error() {
     let mut blobs = Blobs::default();
     assert!(build_plan(&mut blobs, diff(vec![change("a.rs", None, Some(oid(9)))])).is_err());
 }
+
+#[test]
+fn lines_with_new_invisible_characters_are_noted_even_when_left_out() {
+    let mut blobs = Blobs::default();
+    let old = blobs.text(1, "fa\u{200c}rsi\n");
+    let new = blobs.text(2, "fa\u{200c}rsi\na\u{202e}b\n");
+    let huge = blobs.text(3, &format!("\u{200b}{}", "x".repeat(MAX_REVIEW_BYTES)));
+    let plan = build_plan(
+        &mut blobs,
+        diff(vec![
+            change("a.rs", Some(old), Some(new)),
+            change("same.rs", Some(old), Some(old)),
+            change("huge.txt", None, Some(huge)),
+        ]),
+    )
+    .expect("plan");
+    assert_eq!(plan.hidden.keys().collect::<Vec<_>>(), ["a.rs", "huge.txt"]);
+    assert_eq!(plan.hidden["a.rs"][0].line, 2);
+    assert_eq!(plan.left_out[0].path, "huge.txt");
+}

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::mutation::is_function;
 use crate::proofs::PROOFS_TAG;
 
+use super::hidden::HAS_HIDDEN;
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
     MAX_NODE_TITLE_CHARS, MUTATE_ACTION_ID, MUTATE_KEY, MUTATE_NODE_ID, STEP_MODE_MAX_NODES,
@@ -212,8 +213,10 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
         .collect();
     let count = |s: Status| members.iter().filter(|m| m.status == s).count();
     let what = if dirs { "files or symbols" } else { "symbols" };
+    let hidden = members.iter().any(|m| m.hidden);
     let body = format!(
-        "{} added, {} changed, {} removed {what}.",
+        "{}{} added, {} changed, {} removed {what}.",
+        if hidden { HAS_HIDDEN } else { "" },
         count(Status::Added),
         count(Status::Changed),
         count(Status::Removed)
@@ -230,6 +233,7 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
         cohort: file_cohort(&group),
         risk: members.iter().any(|m| m.risk),
         cosmetic: members.iter().all(|m| m.cosmetic),
+        hidden,
         body,
         status,
         also: statuses.collect(),
