@@ -8,10 +8,10 @@
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::proofs::PROOFS_TAG;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::host::Host;
 use crate::protocol::methods;
 use crate::review::{Review, point_into};
 

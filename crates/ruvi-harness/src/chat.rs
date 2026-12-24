@@ -22,12 +22,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::worktrees::{AgentWorktree, WorktreeError};
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
 use crate::chat_feed::{Feed, Opens, named_file};
 use crate::chat_output;
 use crate::chat_turn::Turn;
-use crate::host::{Host, HostError};
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::outcome::Outcomes;
 use crate::protocol::{

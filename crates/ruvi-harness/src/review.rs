@@ -16,11 +16,11 @@ use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::host::{Host, HostError};
 use crate::protocol::{Position, methods};
 use crate::review_mutants::Mutations;
 use crate::review_proofs::{OpenedReview, add_proofs};

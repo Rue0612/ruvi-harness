@@ -5,10 +5,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::complete::{Item, running_items, worktree_items};
-use crate::host::Host;
 use crate::protocol::Level;
 use crate::protocol_home::{ListView, Span, Style, ViewKey, ViewKeyParams, ViewRef, methods};
 

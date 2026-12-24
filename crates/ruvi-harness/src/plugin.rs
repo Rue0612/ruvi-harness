@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ruvi_harnessd::config::HarnessConfig;
+use ruvi_plugin_sdk::tokio::framing::{read_message, write_message};
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
@@ -21,10 +23,8 @@ use crate::commands::{
 use crate::complete;
 use crate::confirm;
 use crate::diagnostics;
-use crate::framing::{read_message, write_message};
 #[cfg(unix)]
 use crate::home::{Home, Place};
-use crate::host::{Host, HostError};
 use crate::protocol::{
     CommandCompleteParams, CommandRunParams, ConfirmResult, INVALID_PARAMS, InitializeParams,
     Level, METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams,

@@ -33,6 +33,7 @@ too_many_lines = "warn"
 collective = { version = "0.1.5", path = "crates/collective" }
 ruvi-harness-sandbox = { version = "0.1.5", path = "crates/ruvi-harness-sandbox" }
 ruvi-harnessd = { version = "0.1.5", path = "crates/ruvi-harnessd" }
+ruvi-plugin-sdk = { git = "https://github.com/Rue0612/ruvi", branch = "stitch/extract-ruvi-plugin-sdk-jm0-ebf7928a-2124-4986-b166-01b1986ee8e6", features = ["tokio"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = { version = "1.1", default-features = false, features = ["std", "parse", "serde", "display"] }

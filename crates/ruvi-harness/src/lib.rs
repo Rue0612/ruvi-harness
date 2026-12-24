@@ -18,13 +18,11 @@ pub mod commands;
 pub mod complete;
 pub mod confirm;
 mod diagnostics;
-mod framing;
 #[cfg(unix)]
 mod home;
 mod home_facts;
 mod home_logo;
 mod home_mark;
-mod host;
 mod mode;
 #[cfg(unix)]
 mod outcome;

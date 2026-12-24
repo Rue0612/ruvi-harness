@@ -407,3 +407,18 @@ async fn chat_without_a_daemon_opens_no_tab() {
         "{message}"
     );
 }
+
+#[tokio::test]
+async fn host_close_wakes_pending_waiters() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let host = Host::new(tx);
+    let call = tokio::spawn({
+        let host = host.clone();
+        async move { host.request::<_, Value>("review/propose", &json!({})).await }
+    });
+    let _sent = rx.recv().await.unwrap();
+    host.close();
+    let err = call.await.unwrap().unwrap_err();
+    assert!(err.message.contains("gone"), "{err}");
+    assert_eq!(rx.recv().await.unwrap(), Value::Null);
+}
