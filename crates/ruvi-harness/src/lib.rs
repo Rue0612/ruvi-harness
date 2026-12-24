@@ -12,20 +12,29 @@ mod chat_feed;
 mod chat_marks;
 #[cfg(unix)]
 mod chat_output;
+#[cfg(unix)]
+mod chat_turn;
 pub mod commands;
 pub mod complete;
 pub mod confirm;
 mod diagnostics;
 mod framing;
+#[cfg(unix)]
+mod home;
+mod home_logo;
 mod host;
+mod mode;
 #[cfg(unix)]
 mod outcome;
 pub mod plugin;
 pub mod protocol;
+pub mod protocol_home;
 #[cfg(unix)]
 mod review;
 mod review_mutants;
 mod review_proofs;
+#[cfg(unix)]
+mod worktrees_view;
 
 pub use ruvi_harness_sandbox as sandbox;
 pub use ruvi_harnessd::{config, git, worktrees};

@@ -411,7 +411,7 @@ fn backend_list_names_backends_without_their_secrets() {
 
     assert_eq!(
         answer["result"],
-        json!({ "backends": [{ "id": "claude", "kind": "driver" }] }),
+        json!({ "backends": [{ "id": "claude", "kind": "driver" }], "last": null }),
         "completion needs ids and kinds only, never commands or env"
     );
 }

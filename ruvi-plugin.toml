@@ -22,7 +22,7 @@ assets = { x86_64-linux  = "ruvi-harness-x86_64-linux",
 config = "agents"
 
 [activation]
-commands = [{ name = "Harness", desc = "Agents and their worktrees: new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running", complete = true, args = [
+commands = [{ name = "Harness", desc = "Start screen for a new agent, and: new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running", complete = true, args = [
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
   { name = "open", desc = "Open an agent's worktree in a tab" },
@@ -35,7 +35,10 @@ commands = [{ name = "Harness", desc = "Agents and their worktrees: new, list, o
   { name = "cancel", desc = "Stop the turn a running agent is on" },
   { name = "stop", desc = "End a running agent, keeping its worktree" },
   { name = "running", desc = "Show the running agents" },
-] }]
+] },
+{ name = "HarnessWorktrees", desc = "List the agent worktrees and open one" }]
+keys = [{ mode = "n", lhs = "<leader>hn", command = "Harness", desc = "[H]arness [N]ew agent" },
+        { mode = "n", lhs = "<leader>hw", command = "HarnessWorktrees", desc = "[H]arness [W]orktrees" }]
 startup  = false
 
 [permissions]

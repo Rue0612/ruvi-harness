@@ -57,6 +57,7 @@ fn main() -> ExitCode {
 fn plugin_mode() -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_io()
+        .enable_time()
         .build()
     {
         Ok(runtime) => runtime,

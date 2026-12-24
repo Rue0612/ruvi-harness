@@ -6,7 +6,7 @@ use super::*;
 
 #[test]
 fn parse_subcommands() {
-    assert_eq!(parse(""), Ok(Subcommand::List), "bare :Harness lists");
+    assert_eq!(parse(""), Ok(Subcommand::Home), "bare :Harness is the home");
     assert_eq!(parse("list"), Ok(Subcommand::List));
     assert_eq!(parse("new claude"), Ok(Subcommand::New("claude".into())));
     assert_eq!(parse("open a-1"), Ok(Subcommand::Open("a-1".into())));

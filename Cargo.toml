@@ -44,7 +44,7 @@ syn = { version = "=3.0.10", default-features = false, features = ["full", "pars
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["span-locations"] }
 quote = { version = "1.0.47", default-features = false }
 thiserror = "2.0"
-tokio = { version = "1.53", features = ["rt", "macros", "io-util", "io-std", "sync"] }
+tokio = { version = "1.53", features = ["rt", "macros", "io-util", "io-std", "sync", "time"] }
 landlock = "0.4"
 # System call filter of the zones (ADR 0011); `libc` only names the calls.
 seccompiler = { version = "0.5", default-features = false }

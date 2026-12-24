@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::config_agents::AgentConfig;
+pub use crate::config_home::{HomeConfig, KeysConfig};
 
 use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
@@ -105,6 +106,10 @@ pub struct HarnessConfig {
     /// Agents `agent/start` can launch, by id
     /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).
     pub agents: BTreeMap<String, AgentConfig>,
+    /// The home tab's logo animation (harness ADR `0022`).
+    pub home: HomeConfig,
+    /// Keys of the home tab and of the chat's text box.
+    pub keys: KeysConfig,
 }
 
 impl Default for HarnessConfig {
@@ -124,6 +129,8 @@ impl Default for HarnessConfig {
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
             agents: BTreeMap::new(),
+            home: HomeConfig::default(),
+            keys: KeysConfig::default(),
         }
     }
 }
