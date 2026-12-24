@@ -6,6 +6,8 @@
 //! notification and per turn. The `agent/prompt` response still carries the
 //! whole reply.
 
+use std::sync::{Mutex, PoisonError};
+
 use serde_json::json;
 
 use crate::agent_confirm::{ConfirmContext, SUMMARY_LIMIT, decide};
@@ -99,6 +101,22 @@ impl<'a, 'p> TurnRelay<'a, 'p> {
                 }),
             );
         }
+    }
+}
+
+/// A relay shared by the turn and the thread that answers its tools' asks,
+/// so the client sees one question at a time.
+impl TurnHooks for &Mutex<TurnRelay<'_, '_>> {
+    fn permission(&mut self, request: &PermissionRequest) -> PermissionDecision {
+        self.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .permission(request)
+    }
+
+    fn event(&mut self, event: &AgentEvent) {
+        self.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .event(event);
     }
 }
 

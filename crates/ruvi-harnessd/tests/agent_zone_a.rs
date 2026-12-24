@@ -9,6 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use ruvi_harness_sandbox::MCP_SOCKET_NAME;
+use ruvi_harnessd::agent_shell::{DENY_PLAN, DENY_USER};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::connection::serve_connection;
@@ -48,6 +49,11 @@ const EXPLAIN_PROMPT_START: &str = "You are explaining one change";
 const EXPLAIN_ANSWER: &str = "It now returns 43.";
 /// Prompt that makes the fake driver ask to run a tool.
 const ASK_PROMPT: &str = "ask to run a tool";
+/// Prompt that makes the fake driver call the `shell` tool, on the socket and
+/// without asking first, and report what came back.
+const SHELL_PROMPT: &str = "run a shell command";
+/// The command line it runs: it writes a file in the worktree.
+const SHELL_COMMAND: &str = "echo written > from-shell.txt; cat from-shell.txt";
 /// Home file target and contents checked inside the zone.
 const LOGIN_TARGET: &str = ".fake/login.json";
 const LOGIN_TEXT: &str = "{\"token\":\"user-owned\"}";
@@ -86,6 +92,7 @@ fn main() {
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
     tool_asks_reach_the_client(&fx);
+    shell_commands_wait_for_the_client(&fx);
     output_streams_before_the_response(&fx);
     a_closed_client_does_not_stall_the_agent(&fx);
     spend::a_tripped_spend_cap_refuses_the_next_prompt(&fx);
@@ -94,7 +101,7 @@ fn main() {
     spend::a_capped_agent_that_reports_nothing_is_refused(&fx);
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
-    println!("agent_zone_a: all 12 checks passed");
+    println!("agent_zone_a: all 13 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -344,13 +351,26 @@ impl PeerAsk for FakeClient {
 
 /// Prompts with [`ASK_PROMPT`]; returns the agent's reply and what was asked.
 fn ask_turn(sup: &Supervisor, fx: &Fixture, id: &str, extra: &Value) -> (String, Vec<Value>) {
-    let mut params = json!({ "repoPath": fx.repo, "id": id, "prompt": ASK_PROMPT });
+    client_turn(sup, fx, id, ASK_PROMPT, true, extra)
+}
+
+/// Prompts with `prompt` and a client that gives `allow` to every ask;
+/// returns the agent's reply and what was asked.
+fn client_turn(
+    sup: &Supervisor,
+    fx: &Fixture,
+    id: &str,
+    prompt: &str,
+    allow: bool,
+    extra: &Value,
+) -> (String, Vec<Value>) {
+    let mut params = json!({ "repoPath": fx.repo, "id": id, "prompt": prompt });
     params
         .as_object_mut()
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
     let mut client = FakeClient {
-        allow: true,
+        allow,
         asked: Vec::new(),
     };
     let msg = json!({ "jsonrpc": "2.0", "id": 3, "method": "agent/prompt", "params": params });
@@ -360,6 +380,61 @@ fn ask_turn(sup: &Supervisor, fx: &Fixture, id: &str, extra: &Value) -> (String,
         .unwrap_or_default()
         .to_owned();
     (text, client.asked)
+}
+
+/// `shell` asks by itself, whether or not the driver asked: a no, Plan mode
+/// or a client that takes no questions leaves the command unrun, and a yes
+/// runs it in the agent's worktree.
+fn shell_commands_wait_for_the_client(fx: &Fixture) {
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let started = call(
+        &sup,
+        "agent/start",
+        &json!({ "repoPath": fx.repo, "backend": BACKEND }),
+    )
+    .unwrap();
+    let id = started["agent"]["id"].as_str().unwrap().to_owned();
+    let written =
+        PathBuf::from(started["agent"]["worktree"].as_str().unwrap()).join("from-shell.txt");
+    let turn = |allow, extra: Value| client_turn(&sup, fx, &id, SHELL_PROMPT, allow, &extra);
+
+    let refusals = [
+        (false, json!({ "confirm": true }), DENY_USER, 1),
+        (true, json!({}), DENY_USER, 0),
+        (
+            true,
+            json!({ "confirm": true, "mode": "plan" }),
+            DENY_PLAN,
+            0,
+        ),
+    ];
+    for (allow, extra, line, asks) in refusals {
+        let (text, asked) = turn(allow, extra);
+        assert_eq!(text, line);
+        assert_eq!(asked.len(), asks);
+        assert!(!written.exists(), "{line}");
+    }
+
+    let (text, asked) = turn(true, json!({ "confirm": true }));
+    assert!(
+        text.starts_with("written\nshell exited with status 0"),
+        "{text}"
+    );
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["tool"], "shell");
+    assert_eq!(
+        asked[0]["input"],
+        json!({ "command": SHELL_COMMAND }).to_string()
+    );
+    assert!(written.exists());
+
+    call(
+        &sup,
+        "agent/stop",
+        &json!({ "repoPath": fx.repo, "id": id }),
+    )
+    .unwrap();
+    println!("test shell_commands_wait_for_the_client ... ok");
 }
 
 fn tool_asks_reach_the_client(fx: &Fixture) {

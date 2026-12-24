@@ -1,0 +1,128 @@
+//! `shell` for real: bash runs in Zone C with the agent's worktree writable
+//! and no network, login or `.git` to change, and leaves no process behind.
+
+mod zone_c;
+
+use std::fs;
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ruvi_harness_sandbox::DEFAULT_CONSOLE_TIMEOUT;
+use ruvi_harnessd::agent_shell::ZoneCShell;
+use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
+use ruvi_harnessd::agent_zone_c::{CommandConsole, ConsoleRun};
+use zone_c::{Leases, zone, zone_c_available};
+
+/// How long the background program of the test would run.
+const BACKGROUND_SECS: u64 = 60;
+/// Time limit of the command that must hit it.
+const SHORT_TIMEOUT: Duration = Duration::from_secs(2);
+
+struct Fixture {
+    tmp: tempfile::TempDir,
+    leases: Arc<Leases>,
+    shell: ZoneCShell,
+}
+
+fn fixture(timeout: Duration) -> Fixture {
+    let tmp = tempfile::tempdir().unwrap();
+    for dir in ["worktree", "git", "home/.cargo"] {
+        fs::create_dir_all(tmp.path().join(dir)).unwrap();
+    }
+    fs::write(tmp.path().join("home/.cargo/credentials.toml"), "secret\n").unwrap();
+    fs::write(tmp.path().join("home/login.json"), "secret\n").unwrap();
+    let leases = Arc::new(Leases::default());
+    let agent_dir = tmp.path().join("agent");
+    let shell = ZoneCShell(ZoneCCargo {
+        zone: zone(
+            &tmp.path().join("worktree"),
+            &tmp.path().join("git"),
+            &agent_dir,
+            &leases,
+        ),
+        target_dir: agent_dir.join("target"),
+        home: Some(tmp.path().join("home")),
+        timeout,
+    });
+    Fixture { tmp, leases, shell }
+}
+
+impl Fixture {
+    fn path(&self, name: &str) -> PathBuf {
+        self.tmp.path().join(name)
+    }
+
+    fn run(&self, command: &str) -> ConsoleRun {
+        self.shell
+            .run(&["-c".to_owned(), command.to_owned()])
+            .unwrap()
+    }
+}
+
+/// Pipes and redirections work and the files land in the worktree; the next
+/// command starts at its root again, without the first one's variables.
+#[test]
+fn a_command_line_changes_the_worktree_and_starts_fresh() {
+    if !zone_c_available("shell_zone") {
+        return;
+    }
+    let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
+    let run = fx.run("mkdir sub && cd sub && LEFT=over && printf 'b\\na\\n' | sort > out.txt");
+    assert_eq!(run.exit_code, Some(0), "{run:?}");
+    let written = fs::read_to_string(fx.path("worktree/sub/out.txt")).unwrap();
+    assert_eq!(written, "a\nb\n");
+    let run = fx.run("echo \"$PWD|$LEFT\"; exit 3");
+    let root = fx.path("worktree").display().to_string();
+    assert_eq!(run.stdout, format!("{root}|\n"));
+    assert_eq!(run.exit_code, Some(3));
+    let leases = fx.leases.0.lock().unwrap();
+    assert_eq!(leases.len(), 4, "each command returned its lease");
+}
+
+/// A command reaches no network, not even this machine's own ports, no file
+/// of the user's home and nothing it could change in `.git`.
+#[test]
+fn a_command_reaches_nothing_else() {
+    if !zone_c_available("shell_zone") {
+        return;
+    }
+    let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let at = |name: &str| fx.path(name).display().to_string();
+    let attempts = [
+        format!("exec 3<>/dev/tcp/127.0.0.1/{port}"),
+        format!("cat '{}'", at("home/login.json")),
+        format!("cat '{}'", at("home/.cargo/credentials.toml")),
+        format!("touch '{}'", at("git/config")),
+        format!("touch '{}'", at("outside")),
+    ];
+    for attempt in attempts {
+        let run = fx.run(&attempt);
+        assert_ne!(run.exit_code, Some(0), "{attempt}: {run:?}");
+        assert!(!run.stdout.contains("secret"), "{attempt}");
+    }
+    assert!(!fx.path("git/config").exists());
+    assert!(!fx.path("outside").exists());
+}
+
+/// A program left in the background ends with its command, and a command
+/// that runs too long is stopped.
+#[test]
+fn nothing_outlives_the_command() {
+    if !zone_c_available("shell_zone") {
+        return;
+    }
+    let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
+    let started = Instant::now();
+    let run = fx.run(&format!("sleep {BACKGROUND_SECS} & echo done"));
+    assert_eq!((run.stdout.as_str(), run.timed_out), ("done\n", false));
+    assert!(started.elapsed() < Duration::from_secs(BACKGROUND_SECS));
+
+    let fx = fixture(SHORT_TIMEOUT);
+    let run = fx.run(&format!("sleep {BACKGROUND_SECS}"));
+    assert!(run.timed_out, "{run:?}");
+    assert_eq!(run.exit_code, None);
+}

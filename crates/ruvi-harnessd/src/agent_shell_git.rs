@@ -37,7 +37,7 @@ pub const DENY_BROKER: &str = "this git command is not available to agents; use 
 /// Environment for git in Zone C: no system or global configuration, no
 /// optional index writes, no prompts, and no colour whatever the repository
 /// configures (`GIT_CONFIG_COUNT` entries override repository files).
-const GIT_ENV: &[(&str, &str)] = &[
+pub(crate) const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_OPTIONAL_LOCKS", "0"),

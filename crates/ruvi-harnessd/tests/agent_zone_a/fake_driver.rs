@@ -1,17 +1,21 @@
 //! The fake driver `agent_zone_a` starts in Zone A: speaks driver protocol v1
 //! on stdio and reports what it sees.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
+use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use serde_json::{Value, json};
 
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
 use super::{
     ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_ANSWER, EXPLAIN_PROMPT_START, FAIL_PROMPT,
     FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET,
-    LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
+    LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, SHELL_COMMAND, SHELL_PROMPT, SILENT_PROMPT,
+    STREAM_PROMPT, WAIT_PROMPT,
 };
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
@@ -48,8 +52,7 @@ pub fn run_fake_driver() {
                     .is_some_and(|p| p.starts_with(EXPLAIN_PROMPT_START)) =>
             {
                 let text = format!("mode={} {EXPLAIN_ANSWER}", msg["params"]["mode"]);
-                emit(&mut out, &json!({ "type": "text_delta", "text": text }));
-                reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
+                say(&mut out, &id.unwrap(), &text);
             }
             "driver/prompt" if msg["params"]["prompt"] == STREAM_PROMPT => {
                 for event in [
@@ -84,6 +87,9 @@ pub fn run_fake_driver() {
                 );
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
+            "driver/prompt" if msg["params"]["prompt"] == SHELL_PROMPT => {
+                say(&mut out, &id.unwrap(), &shell_answer());
+            }
             "driver/prompt" if msg["params"]["prompt"] == SILENT_PROMPT => {
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
@@ -116,6 +122,29 @@ pub fn run_fake_driver() {
             _ => {}
         }
     }
+}
+
+/// What the `shell` tool answers when called straight on the MCP socket.
+fn shell_answer() -> String {
+    let socket = PathBuf::from(ZONE_A_MCP_DIR).join(MCP_SOCKET_NAME);
+    let mut stream = UnixStream::connect(socket).unwrap();
+    let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": TOOL_SHELL, "arguments": { "command": SHELL_COMMAND } } });
+    writeln!(stream, "{request}").unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    let answer: Value = serde_json::from_str(&line).unwrap();
+    answer["result"]["content"][0]["text"]
+        .as_str()
+        .map_or(line, str::to_owned)
+}
+
+/// Answers the prompt `id` with `text` and ends the turn.
+fn say(out: &mut std::io::Stdout, id: &Value, text: &str) {
+    emit(out, &json!({ "type": "text_delta", "text": text }));
+    let resp = json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
+    writeln!(out, "{resp}").unwrap();
+    out.flush().unwrap();
 }
 
 fn usage() -> Value {
