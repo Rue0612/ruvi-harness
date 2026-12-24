@@ -30,17 +30,22 @@ pub mod methods {
     pub const UI_INPUT_OPEN: &str = "ui/input/open";
     pub const UI_INPUT_SUBMIT: &str = "ui/input/submit";
     pub const UI_INPUT_CLOSED: &str = "ui/input/closed";
-    pub const EDITOR_STREAM_OPEN: &str = "editor/stream/open";
-    pub const EDITOR_STREAM_WRITE: &str = "editor/stream/write";
-    pub const EDITOR_STREAM_CLOSE: &str = "editor/stream/close";
     pub const EDITOR_STATE: &str = "editor/state";
     pub const EDITOR_TEXT: &str = "editor/text";
     pub const EDITOR_DIAGNOSTICS: &str = "editor/diagnostics";
+    pub const EDITOR_OPEN: &str = "editor/open";
     pub const REVIEW_PROPOSE: &str = "review/propose";
+    pub const REVIEW_FOCUS: &str = "review/focus";
+    pub const REVIEW_RESOLVED: &str = "review/resolved";
     pub const UI_FLOW_OPEN: &str = "ui/flow/open";
     pub const UI_FLOW_UPDATE: &str = "ui/flow/update";
     pub const UI_FLOW_ACTION: &str = "ui/flow/action";
     pub const UI_FLOW_CLOSED: &str = "ui/flow/closed";
+    pub const CHAT_APPEND: &str = "chat/append";
+    pub const CHAT_WRITE: &str = "chat/write";
+    pub const CHAT_UPDATE: &str = "chat/update";
+    pub const CHAT_PENDING: &str = "chat/pending";
+    pub const CHAT_OPEN: &str = "chat/open";
 }
 
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
@@ -106,9 +111,70 @@ pub enum Level {
 pub struct TabOpenParams {
     pub root: PathBuf,
     pub title: String,
-    /// Show a transcript buffer the plugin owns (Ruvi ADR 0022).
+    /// Show a chat Ruvi draws from typed blocks (Ruvi ADR 0032).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub transcript: bool,
+    pub chat: bool,
+}
+
+/// What a chat block is (Ruvi ADR 0032); Ruvi picks its look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatBlockKind {
+    User,
+    Agent,
+    Tool,
+    TurnMeta,
+    Review,
+    ReviewEnded,
+    Question,
+    Permission,
+    Notice,
+}
+
+/// One chat block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatBlock {
+    pub id: u64,
+    pub kind: ChatBlockKind,
+    pub text: String,
+}
+
+/// `chat/append` parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatAppendParams {
+    pub tab: u64,
+    pub blocks: Vec<ChatBlock>,
+}
+
+/// `chat/write` parameters: text added at the end of a block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatWriteParams {
+    pub tab: u64,
+    pub block: u64,
+    pub text: String,
+}
+
+/// `chat/update` parameters: a block's text replaced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatUpdateParams {
+    pub tab: u64,
+    pub block: u64,
+    pub text: String,
+}
+
+/// `chat/pending` parameters: every block of the chat that waits for the
+/// user.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatPendingParams {
+    pub tab: u64,
+    pub blocks: Vec<u64>,
+}
+
+/// `chat/open` notification: the user opened a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct ChatOpenParams {
+    pub tab: u64,
+    pub block: u64,
 }
 
 /// One answer in a `ui/confirm` dialog.
@@ -135,12 +201,10 @@ pub struct ConfirmResult {
     pub choice: Option<String>,
 }
 
-/// `tab/open` result. `buffer` is the transcript, when one was asked for.
+/// `tab/open` result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub struct TabOpenResult {
     pub tab: u64,
-    #[serde(default)]
-    pub buffer: Option<u64>,
 }
 
 /// `ui/input/open` parameters: a text box docked at the bottom of `tab`
@@ -158,11 +222,14 @@ pub struct InputOpenResult {
     pub input: u64,
 }
 
-/// `ui/input/submit` notification: the user sent `text` from `input`.
+/// `ui/input/submit` notification: the user sent `text` from `input`, as a
+/// reply to the chat's `marked` blocks.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct InputSubmitParams {
     pub input: u64,
     pub text: String,
+    #[serde(default)]
+    pub marked: Vec<u64>,
 }
 
 /// `ui/input/closed` notification: `input` went away with its tab.
@@ -176,32 +243,6 @@ pub struct InputClosedParams {
 pub struct Position {
     pub line: usize,
     pub col: usize,
-}
-
-/// `editor/stream/open` parameters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct StreamOpenParams {
-    pub buffer: u64,
-    pub at: Position,
-}
-
-/// `editor/stream/open` result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-pub struct StreamOpenResult {
-    pub stream: u64,
-}
-
-/// `editor/stream/write` parameters.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct StreamWriteParams {
-    pub stream: u64,
-    pub text: String,
-}
-
-/// `editor/stream/close` parameters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct StreamCloseParams {
-    pub stream: u64,
 }
 
 /// `editor/diagnostics` parameters: no `buffer`, so every buffer's.

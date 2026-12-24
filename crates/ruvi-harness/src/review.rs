@@ -73,6 +73,12 @@ pub(crate) struct Prepared {
     pub walkthrough: Option<Value>,
 }
 
+/// `review/propose`'s answer.
+#[derive(Debug, Deserialize)]
+struct Opened {
+    review: u64,
+}
+
 /// What the agent changed, as the daemon read it.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -256,8 +262,9 @@ pub(crate) fn end_of(text: &str) -> Position {
     }
 }
 
-/// Runs the review of `target`'s last turn and returns what the chat shows
-/// about it, if anything.
+/// Runs the review of `target`'s last turn. `opened` gets the review's id
+/// and note as soon as Ruvi opened it, before its map: the user may end it
+/// from then on. Returns what else the chat shows, if anything.
 ///
 /// # Errors
 /// When the daemon or Ruvi refuses a call. The agent's work stays on its
@@ -266,6 +273,7 @@ pub async fn after_turn(
     host: &Host,
     target: &Target,
     reviews: &Reviews,
+    opened: impl FnOnce(u64, String) + Send,
 ) -> Result<Option<String>, String> {
     let since = reviews.since(target);
     let prepared = {
@@ -301,7 +309,7 @@ pub async fn after_turn(
         return Ok(summary);
     }
     let count = review.proposed.len();
-    let opened: Value = host
+    let shown: Opened = host
         .request(
             methods::REVIEW_PROPOSE,
             &json!({
@@ -313,33 +321,35 @@ pub async fn after_turn(
         .await
         .map_err(|err| err.message)?;
     reviews.reviewed(target, head.clone());
-    let mut note = format!("review {} opened with {count} files", opened["review"]);
+    let files = if count == 1 { "file" } else { "files" };
+    let mut note = format!("Review {} · {count} {files}", shown.review);
     if let Some(summary) = summary {
         let _ = write!(note, "\n{summary}");
     }
-    if let Some(mut flow) = walkthrough {
-        point_into(&mut flow, &opened["review"], &review);
-        match host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
-            Ok(shown) => {
-                reviews
-                    .mutations
-                    .opened(&shown["flow"], target, &base, &head, &flow["nodes"]);
-                let opened = OpenedReview {
-                    target: target.clone(),
-                    base,
-                    head,
-                    flow: shown["flow"].clone(),
-                    review: opened["review"].clone(),
-                    files: review,
-                };
-                tokio::spawn(add_proofs(host.clone(), opened));
-            }
-            Err(err) => {
-                let _ = write!(note, "\nno walkthrough: {}", err.message);
-            }
+    opened(shown.review, note);
+    let Some(mut flow) = walkthrough else {
+        return Ok(None);
+    };
+    let review_id = json!(shown.review);
+    point_into(&mut flow, &review_id, &review);
+    match host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
+        Ok(shown) => {
+            reviews
+                .mutations
+                .opened(&shown["flow"], target, &base, &head, &flow["nodes"]);
+            let opened = OpenedReview {
+                target: target.clone(),
+                base,
+                head,
+                flow: shown["flow"].clone(),
+                review: review_id,
+                files: review,
+            };
+            tokio::spawn(add_proofs(host.clone(), opened));
+            Ok(None)
         }
+        Err(err) => Ok(Some(format!("no walkthrough: {}", err.message))),
     }
-    Ok(Some(note))
 }
 
 /// Points the walkthrough's review targets into review `id`. A node whose

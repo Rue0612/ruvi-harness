@@ -98,6 +98,8 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 `<Tab>` completes subcommands, ids and agent names.
 
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. The `shell` tool always asks.
+- **Chat:** `<CR>` on a review opens it, and on a tool's line the file it names. Open reviews, questions, reject reasons not sent yet and failed turns wait in the pending list (`<leader>hp`).
+- **Reject reasons:** what you write when you reject a change goes to the agent with your next message.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. Files you also changed, deletions, and binary or large files are listed for `git merge`.
 - **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
 - **History:** an agent's `git log` starts at the version it started from ([why](./docs/decisions/0018-git-directory-per-agent.md)).

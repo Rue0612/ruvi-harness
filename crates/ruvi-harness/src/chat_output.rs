@@ -1,50 +1,98 @@
-//! What the chat tab writes into its transcript (harness decision `0005`).
+//! What the chat tab shows (harness decision `0005`, Ruvi ADR 0032): typed
+//! blocks Ruvi draws, and the agent's text streamed into its own block.
 //!
 //! Agent output is untrusted: it is written as plain text, never read as a
 //! command, stripped of control characters, and bounded per chunk and per
 //! turn with the daemon's own limits, so a misbehaving daemon or driver
 //! cannot flood the editor either.
 
+use std::path::Path;
+
 use ruvi_harnessd::agent_output::{CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES};
 use serde_json::Value;
 
-/// Put before each line the user sent, in the transcript.
-const USER_LINE_PREFIX: &str = "> ";
-/// Written once a turn reaches [`TURN_OUTPUT_LIMIT_BYTES`].
-const LIMIT_NOTICE: &str = "[status] live output limit reached; the rest of this turn is not shown";
+use crate::protocol::ChatBlockKind;
 
-/// The user's message as the transcript shows it: each line quoted, with a
-/// blank line around it.
-#[must_use]
-pub fn user_text(text: &str) -> String {
-    let quoted: Vec<String> = clean(text)
-        .lines()
-        .map(|line| format!("{USER_LINE_PREFIX}{line}"))
-        .collect();
-    format!("\n{}\n\n", quoted.join("\n"))
+/// Shown once a turn reaches [`TURN_OUTPUT_LIMIT_BYTES`].
+const LIMIT_NOTICE: &str = "live output limit reached; the rest of this turn is not shown";
+
+/// Stop reasons of a turn that ended as it should: the chat says only that
+/// it ended. Any other reason is shown.
+const NORMAL_STOPS: &[&str] = &["done", "end_turn", "completed"];
+/// Stop reason of a turn the user cancelled.
+const CANCELLED_STOP: &str = "cancelled";
+
+/// A tool line without its name said twice (drivers write `Edit: Edit
+/// src/lib.rs`), and with paths from the `worktree`.
+fn tool(line: &str, worktree: &str) -> ChatOut {
+    let line = clean(line).replace(worktree, "");
+    let (name, rest) = line.split_once(": ").unwrap_or(("", &line));
+    let twice = rest
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix(' '));
+    ChatOut::Tool {
+        names: twice.unwrap_or(rest).to_owned(),
+        text: if twice.is_some() {
+            rest.to_owned()
+        } else {
+            line.clone()
+        },
+    }
 }
 
-/// A line the plugin itself writes (`[busy] ...`, `[error] ...`).
+/// How a turn ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnEnd {
+    /// The agent answered.
+    Finished,
+    /// The user stopped it.
+    Cancelled,
+    /// An error or a limit stopped it.
+    Failed,
+}
+
+/// One thing the chat shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatOut {
+    /// A new block.
+    Block(ChatBlockKind, String),
+    /// A tool call: its line, and the words that may name a file.
+    Tool { text: String, names: String },
+    /// More of the agent's text, at the end of its open block (a new one
+    /// when the last block is not the agent's text).
+    Stream(String),
+}
+
+/// The user's message.
 #[must_use]
-pub fn note(tag: &str, text: &str) -> String {
-    format!("\n[{tag}] {}\n", clean(text))
+pub fn user_text(text: &str) -> ChatOut {
+    ChatOut::Block(ChatBlockKind::User, clean(text))
+}
+
+/// A note the plugin itself shows (`busy: ...`, `error: ...`).
+#[must_use]
+pub fn note(tag: &str, text: &str) -> ChatOut {
+    ChatOut::Block(ChatBlockKind::Notice, format!("{tag}: {}", clean(text)))
 }
 
 /// Filters and bounds the `agent/output` notifications of one turn.
 #[derive(Debug)]
 pub struct TurnOutput {
     id: String,
+    /// The agent's worktree, with the `/` after it.
+    worktree: String,
     turn: Option<u64>,
     written: usize,
     limited: bool,
 }
 
 impl TurnOutput {
-    /// Output of agent `id`'s next turn.
+    /// Output of the next turn of agent `id`, which works in `worktree`.
     #[must_use]
-    pub fn new(id: &str) -> Self {
+    pub fn new(id: &str, worktree: &Path) -> Self {
         Self {
             id: id.to_owned(),
+            worktree: format!("{}/", worktree.display()),
             turn: None,
             written: 0,
             limited: false,
@@ -57,10 +105,14 @@ impl TurnOutput {
         self.written > 0
     }
 
-    /// The transcript text for one `agent/output` notification, or `None` when
-    /// it is not for this agent and turn, is malformed, or the turn is over
-    /// its limit. The first turn number seen is this turn's.
-    pub fn accept(&mut self, params: &Value) -> Option<String> {
+    /// What one `agent/output` notification shows, or nothing when it is
+    /// not for this agent and turn, is malformed, or the turn is over its
+    /// limit. The first turn number seen is this turn's.
+    pub fn accept(&mut self, params: &Value) -> Vec<ChatOut> {
+        self.accept_one(params).unwrap_or_default()
+    }
+
+    fn accept_one(&mut self, params: &Value) -> Option<Vec<ChatOut>> {
         if self.limited || params["id"].as_str() != Some(self.id.as_str()) {
             return None;
         }
@@ -75,54 +127,73 @@ impl TurnOutput {
         let kept = &chunk[..floor_boundary(chunk, left)];
         self.limited = kept.len() < chunk.len();
         self.written += kept.len();
-        let mut out = match kind {
-            "text" => clean(kept),
-            "tool" => note("tool", kept),
+        let mut out = vec![match kind {
+            "text" => ChatOut::Stream(clean(kept)),
+            "tool" => tool(kept, &self.worktree),
             "status" => note("status", kept),
             _ => return None,
-        };
+        }];
         if self.limited {
-            out.push('\n');
-            out.push_str(LIMIT_NOTICE);
-            out.push('\n');
+            out.push(note("status", LIMIT_NOTICE));
         }
         Some(out)
     }
 
-    /// What closes the turn in the transcript, from the `agent/prompt`
-    /// answer. The reply itself is written only when nothing streamed (a
-    /// daemon that does not stream), bounded like streamed output.
+    /// What closes the turn, from the `agent/prompt` answer: what to show,
+    /// then the turn's last block, and how it ended. The reply itself is
+    /// shown only when nothing streamed (a daemon that does not stream),
+    /// bounded like streamed output.
     #[must_use]
-    pub fn end(&self, answer: &Result<Value, String>) -> String {
+    pub fn end(
+        &self,
+        answer: &Result<Value, String>,
+    ) -> (Vec<ChatOut>, (ChatBlockKind, String), TurnEnd) {
         let res = match answer {
             Ok(res) => res,
-            Err(err) => return note("error", err),
+            Err(err) => {
+                let last = (ChatBlockKind::Notice, format!("error: {}", clean(err)));
+                return (Vec::new(), last, TurnEnd::Failed);
+            }
         };
-        let mut out = String::new();
+        let mut out = Vec::new();
         if !self.wrote_any() {
             let text = res["text"].as_str().unwrap_or_default();
-            out.push_str(&clean(
-                &text[..floor_boundary(text, TURN_OUTPUT_LIMIT_BYTES)],
-            ));
+            let text = clean(&text[..floor_boundary(text, TURN_OUTPUT_LIMIT_BYTES)]);
+            if !text.is_empty() {
+                out.push(ChatOut::Stream(text));
+            }
         }
-        if res["proxyKilled"].as_bool() == Some(true) {
-            out.push_str(&note(
+        let proxy_killed = res["proxyKilled"].as_bool() == Some(true);
+        if proxy_killed {
+            out.push(note(
                 "warn",
                 "the egress proxy cut the agent off because a secret tried to leave the sandbox",
             ));
         }
         if let Some(problem) = res["quotaProblem"].as_str() {
-            out.push_str(&note("quota", problem));
+            out.push(note("quota", problem));
         }
-        let reason = res["report"]["stop_reason"].as_str().unwrap_or("done");
-        out.push_str(&note("turn ended", reason));
-        out
+        let reason = res["report"]["stop_reason"]
+            .as_str()
+            .unwrap_or(NORMAL_STOPS[0]);
+        let normal = NORMAL_STOPS.contains(&reason);
+        let text = if normal {
+            format!("{} · turn ended", self.id)
+        } else {
+            format!("{} · turn ended: {}", self.id, clean(reason))
+        };
+        let end = match reason {
+            CANCELLED_STOP => TurnEnd::Cancelled,
+            _ if normal && !proxy_killed => TurnEnd::Finished,
+            _ => TurnEnd::Failed,
+        };
+        (out, (ChatBlockKind::TurnMeta, text), end)
     }
 }
 
 /// `text` without control characters, except newlines and tabs: no escape
 /// sequence from an agent reaches the editor.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .collect()

@@ -1,0 +1,175 @@
+//! How a review's end reaches its chat and its agent.
+
+use std::path::PathBuf;
+
+use serde_json::json;
+use tokio::sync::mpsc;
+
+use super::*;
+use crate::host::Host;
+
+const REVIEW: u64 = 5;
+
+fn target() -> Target {
+    Target {
+        id: "a-1".to_owned(),
+        project_root: PathBuf::from("/project"),
+        socket: PathBuf::from("/nowhere.sock"),
+    }
+}
+
+/// A fake Ruvi that answers every call and keeps the chat's blocks.
+#[derive(Default)]
+struct Shown {
+    blocks: BTreeMap<u64, String>,
+    waiting: Vec<u64>,
+}
+
+struct Tab {
+    host: Host,
+    rx: mpsc::UnboundedReceiver<Value>,
+    shown: Shown,
+}
+
+impl Tab {
+    fn open() -> (Self, Feed) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let host = Host::new(tx);
+        let feed = Feed::new(host.clone(), 1);
+        let shown = Shown::default();
+        (Self { host, rx, shown }, feed)
+    }
+
+    /// Takes the next `calls` calls.
+    async fn take(&mut self, calls: usize) -> &Shown {
+        for _ in 0..calls {
+            let call = self.rx.recv().await.unwrap();
+            self.host
+                .complete(&json!({ "jsonrpc": "2.0", "id": call["id"], "result": null }));
+            let (params, shown) = (&call["params"], &mut self.shown);
+            let text = |value: &Value| value["text"].as_str().unwrap().to_owned();
+            match call["method"].as_str().unwrap() {
+                "chat/append" => {
+                    let block = &params["blocks"][0];
+                    shown
+                        .blocks
+                        .insert(block["id"].as_u64().unwrap(), text(block));
+                }
+                "chat/update" => {
+                    let block = params["block"].as_u64().unwrap();
+                    shown.blocks.insert(block, text(params));
+                }
+                "chat/pending" => {
+                    shown.waiting = serde_json::from_value(params["blocks"].clone()).unwrap();
+                }
+                other => panic!("{other}"),
+            }
+        }
+        assert!(self.rx.is_empty(), "more calls than expected");
+        &self.shown
+    }
+}
+
+fn rejected(review: u64, reason: &str) -> Value {
+    json!({
+        "review": review,
+        "decision": "partial",
+        "applied": [{
+            "path": "/project/src/lib.rs",
+            "acceptedHunks": 1,
+            "rejectedHunks": 1,
+            "rejectionReasons": [{ "baseLine": 3, "baseLines": 1, "reason": reason }],
+        }],
+    })
+}
+
+/// A review waits in its chat until it ends. Its reasons then wait there
+/// and go with every message until a turn that carried them succeeds.
+#[tokio::test]
+async fn reasons_wait_until_a_turn_that_carried_them_succeeds() {
+    let (outcomes, (mut tab, feed)) = (Outcomes::default(), Tab::open());
+    outcomes.opened(REVIEW, &target(), &feed, "Review 5 · 1 file".to_owned());
+    assert_eq!(tab.take(2).await.waiting, [1]);
+    outcomes.resolved(rejected(REVIEW, "keep the old doc"));
+    let shown = tab.take(3).await;
+    assert_eq!(shown.waiting, [2]);
+    assert_eq!(
+        shown.blocks[&2],
+        format!(
+            "Review 5 ended: partial\nsrc/lib.rs: 1 accepted, 1 rejected\n  \
+             line 3: keep the old doc\n{REASONS_WAIT}"
+        )
+    );
+
+    let feedback = outcomes.feedback(&target()).unwrap();
+    assert_eq!(
+        feedback.text,
+        format!("{FEEDBACK_HEADER}\n- src/lib.rs, line 3: keep the old doc\n\n{FEEDBACK_END}\n\n")
+    );
+    // The turn failed: the next message carries them again.
+    assert_eq!(outcomes.feedback(&target()).as_ref(), Some(&feedback));
+
+    outcomes.delivered(&feedback);
+    let shown = tab.take(2).await;
+    assert_eq!(shown.waiting, [] as [u64; 0]);
+    assert!(shown.blocks[&2].ends_with("Your reasons were sent"));
+    assert_eq!(outcomes.feedback(&target()), None);
+}
+
+/// Reasons given while a turn runs were not in its message, so they stay.
+#[tokio::test]
+async fn reasons_given_during_a_turn_stay() {
+    let (outcomes, (_tab, feed)) = (Outcomes::default(), Tab::open());
+    for review in [REVIEW, REVIEW + 1] {
+        outcomes.opened(review, &target(), &feed, String::new());
+    }
+    outcomes.resolved(rejected(REVIEW, "first"));
+    let sent = outcomes.feedback(&target()).unwrap();
+    outcomes.resolved(rejected(REVIEW + 1, "second"));
+    outcomes.delivered(&sent);
+    let next = outcomes.feedback(&target()).unwrap().text;
+    assert!(next.contains("second") && !next.contains("first"), "{next}");
+}
+
+/// A cancelled review says so and sends the agent nothing; a review no
+/// chat waits for, or a malformed notification, is ignored.
+#[tokio::test]
+async fn cancelled_and_unknown_reviews_send_nothing_to_the_agent() {
+    let (outcomes, (mut tab, feed)) = (Outcomes::default(), Tab::open());
+    outcomes.opened(REVIEW, &target(), &feed, String::new());
+    outcomes.resolved(json!({ "review": REVIEW + 1, "decision": "rejected" }));
+    outcomes.resolved(json!({ "review": "five" }));
+    assert_eq!(tab.take(2).await.waiting, [1]);
+    outcomes.resolved(json!({ "review": REVIEW, "decision": "rejected", "applied": [] }));
+    let shown = tab.take(2).await;
+    assert_eq!(shown.waiting, [] as [u64; 0]);
+    assert_eq!(shown.blocks[&2], "Review 5 closed, nothing applied");
+    assert_eq!(outcomes.feedback(&target()), None);
+}
+
+/// A chat opened again on the same agent shows what still waits; another
+/// agent's does not.
+#[tokio::test]
+async fn a_new_chat_shows_what_still_waits() {
+    let (outcomes, (_old_tab, old)) = (Outcomes::default(), Tab::open());
+    outcomes.opened(REVIEW, &target(), &old, "open".to_owned());
+    outcomes.opened(REVIEW + 1, &target(), &old, "ended".to_owned());
+    outcomes.resolved(rejected(REVIEW + 1, "why"));
+
+    let (mut other_tab, other) = Tab::open();
+    let stranger = Target {
+        id: "b-1".to_owned(),
+        ..target()
+    };
+    outcomes.reopened(&stranger, &other);
+    assert_eq!(other_tab.take(0).await.blocks.len(), 0);
+
+    let (mut tab, feed) = Tab::open();
+    outcomes.reopened(&target(), &feed);
+    let shown = tab.take(4).await;
+    assert_eq!(shown.waiting, [1, 2]);
+    assert_eq!(shown.blocks[&1], "open");
+    assert_eq!(feed.opens(1), Some(Opens::Review(REVIEW)));
+    outcomes.resolved(json!({ "review": REVIEW, "decision": "accepted" }));
+    assert_eq!(tab.take(2).await.waiting, [2]);
+}
