@@ -81,7 +81,8 @@ Teams are formed for each goal. A specialty lives in the role and the instructio
 **A team can span two projects,** such as a plugin and the editor it runs in:
 
 - **The plan** names the project of each piece. What one project promises the other is a contract, like any other.
-- **An agent works in one project** and changes nothing in the other. Each project keeps its own accepted line and reviews.
+- **A piece belongs to one project,** and its agent changes nothing in the other meanwhile. Work that touches both is split in two pieces, one for each. The same agent may do one after the other: the only case where an agent takes a second piece.
+- **Each project keeps its own accepted line, reviews and merge,** so it is clear what you accept in each.
 - **Tests run on both new versions together,** besides each project's own.
 - **Merges can't happen at once.** The provider goes first, and each side must also pass with the other's old version. You merge, as always.
 
