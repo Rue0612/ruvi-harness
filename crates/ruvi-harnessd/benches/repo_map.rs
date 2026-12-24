@@ -140,6 +140,7 @@ impl CachedSource {
                 tree: self.tree,
                 files,
                 skipped: BTreeSet::new(),
+                retryable: false,
             },
         ))
     }

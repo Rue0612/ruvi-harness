@@ -22,10 +22,10 @@ use crate::agent_shell_git::ShellGit;
 use crate::agent_surgical::SurgicalReads;
 use crate::agent_surgical_map::{MapFiles, MapQuery, MapSource};
 use crate::cartography::{
-    BlobIndex, DEFAULT_BLOB_TIMEOUT, Indexer, RUST_SOURCE_SUFFIX, TreeIndexError, TreeSymbols,
-    index_blobs, index_tree_symbols,
+    BlobIndex, DEFAULT_BLOB_TIMEOUT, RUST_SOURCE_SUFFIX, TreeSymbols, index_blobs,
+    index_tree_symbols,
 };
-use crate::git_reader::{GitReadError, ObjectId, should_reopen};
+use crate::git_reader::ObjectId;
 use crate::supervisor::Supervisor;
 use crate::worktrees::WorktreeStore;
 
@@ -84,24 +84,6 @@ impl WorktreeMap {
     }
 }
 
-enum CommittedError {
-    Git(GitReadError),
-    Other(String),
-}
-
-impl CommittedError {
-    fn should_drop_reader(&self) -> bool {
-        matches!(self, Self::Git(err) if should_reopen(err))
-    }
-
-    fn into_message(self) -> String {
-        match self {
-            Self::Git(err) => err.to_string(),
-            Self::Other(msg) => msg,
-        }
-    }
-}
-
 impl MapBackend for WorktreeMap {
     fn status(&self) -> Result<WorktreeStatus, String> {
         let args: Vec<String> = STATUS_ARGS.iter().map(|&arg| arg.to_owned()).collect();
@@ -120,37 +102,24 @@ impl MapBackend for WorktreeMap {
         if let Some(cached) = tree_cache.get_by_commit(&commit) {
             return Ok(cached);
         }
-        self.supervisor
-            .with_object_reader(
-                objects_dir,
-                CommittedError::should_drop_reader,
-                CommittedError::Other,
-                |reader| {
-                    let tree = reader.tree_of(commit).map_err(CommittedError::Git)?;
-                    if let Some(cached) = tree_cache.get(&tree) {
-                        tree_cache.record_commit_tree(commit, tree);
-                        return Ok(cached);
-                    }
-                    let sandbox = self
-                        .supervisor
-                        .indexer_sandbox()
-                        .map_err(CommittedError::Other)?;
-                    let launch = || sandbox.command();
-                    let mut indexer = Indexer {
-                        reader,
-                        cache: &self.supervisor.cartography.blobs,
-                        launch: &launch,
-                        timeout: DEFAULT_BLOB_TIMEOUT,
-                    };
-                    let symbols =
-                        index_tree_symbols(&mut indexer, tree).map_err(|err| match err {
-                            TreeIndexError::Git(git) => CommittedError::Git(git),
-                            TreeIndexError::Indexer(idx) => CommittedError::Other(idx.to_string()),
-                        })?;
-                    Ok(tree_cache.insert(Some(commit), symbols))
-                },
-            )
-            .map_err(CommittedError::into_message)
+        let mut reader = self.supervisor.shared_object_reader(objects_dir);
+        let tree = reader
+            .request(|reader| reader.tree_of(commit))
+            .map_err(|err| err.to_string())?;
+        if let Some(cached) = tree_cache.get(&tree) {
+            tree_cache.record_commit_tree(commit, tree);
+            return Ok(cached);
+        }
+        let sandbox = self.supervisor.indexer_sandbox()?;
+        let symbols = index_tree_symbols(
+            &mut reader,
+            &self.supervisor.cartography.blobs,
+            &|| sandbox.command(),
+            DEFAULT_BLOB_TIMEOUT,
+            tree,
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(tree_cache.insert(Some(commit), symbols))
     }
 
     fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {

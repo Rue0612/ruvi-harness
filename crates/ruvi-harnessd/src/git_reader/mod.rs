@@ -47,7 +47,7 @@ pub use self::version::{GitRelease, PATCHED_RELEASES, is_patched, parse_git_vers
 pub(crate) use self::confine::is_executable_file;
 #[cfg(test)]
 pub(crate) use self::pool::ReaderPool;
-pub(crate) use self::pool::{SharedGitReaders, should_reopen};
+pub(crate) use self::pool::{SharedGitReaders, SharedReader};
 pub(crate) use self::watchdog::Watchdog;
 
 /// Largest blob the reader returns; larger blobs are reported, not read. The

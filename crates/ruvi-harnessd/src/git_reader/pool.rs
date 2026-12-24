@@ -6,6 +6,10 @@
 //! spawning `bwrap git version` on every call. If a reader process fails or
 //! times out, the broken reader is dropped so the next read reopens a fresh
 //! one.
+//!
+//! The lock of a repository's reader is taken for one request at a time,
+//! never while its files are parsed, so an agent does not wait for the
+//! index another agent is building.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -45,33 +49,19 @@ impl<R> fmt::Debug for ReaderPool<R> {
 }
 
 impl<R> ReaderPool<R> {
-    /// Runs `f` with the shared reader for `objects_dir`, opening one via
-    /// `open` when absent. When `f` returns an error for which `should_drop`
-    /// is true, the cached reader is discarded so the next call reopens a
-    /// fresh one.
-    pub(crate) fn with_reader<T, E>(
-        &self,
-        objects_dir: &Path,
-        open: impl FnOnce() -> Result<R, E>,
-        should_drop: impl Fn(&E) -> bool,
-        f: impl FnOnce(&mut R) -> Result<T, E>,
-    ) -> Result<T, E> {
-        let slot = self.repo_slot(objects_dir);
-        let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
-        let reader = match guard.as_mut() {
-            Some(reader) => reader,
-            None => guard.insert(open()?),
-        };
-        let result = f(reader);
-        if let Err(ref err) = result
-            && should_drop(err)
-        {
-            *guard = None;
+    /// The shared reader of `objects_dir`, which `open` opens when a request
+    /// finds none.
+    pub(crate) fn reader<O>(&self, objects_dir: &Path, open: O) -> SharedReader<R, O>
+    where
+        O: Fn() -> Result<R, GitReadError>,
+    {
+        SharedReader {
+            slot: self.repo_slot(objects_dir),
+            open,
         }
-        result
     }
 
-    fn repo_slot(&self, objects_dir: &Path) -> Arc<Mutex<Option<R>>> {
+    fn repo_slot(&self, objects_dir: &Path) -> ReaderSlot<R> {
         let mut repos = self.repos.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(
             repos
@@ -81,10 +71,38 @@ impl<R> ReaderPool<R> {
     }
 }
 
+/// One repository's shared reader, locked for one request at a time.
+pub(crate) struct SharedReader<R, O> {
+    slot: ReaderSlot<R>,
+    open: O,
+}
+
+impl<R, O: Fn() -> Result<R, GitReadError>> SharedReader<R, O> {
+    /// Runs one git request. When it fails because of the reader itself, the
+    /// reader is discarded, so the next request opens a fresh one.
+    pub(crate) fn request<T>(
+        &self,
+        run: impl FnOnce(&mut R) -> Result<T, GitReadError>,
+    ) -> Result<T, GitReadError> {
+        let mut guard = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let reader = match guard.as_mut() {
+            Some(reader) => reader,
+            None => guard.insert((self.open)()?),
+        };
+        let result = run(reader);
+        if let Err(ref err) = result
+            && should_reopen(err)
+        {
+            *guard = None;
+        }
+        result
+    }
+}
+
 /// Whether a [`GitReadError`] means the reader process itself failed or timed
 /// out and should be reopened on the next read.
 #[must_use]
-pub(crate) const fn should_reopen(err: &GitReadError) -> bool {
+const fn should_reopen(err: &GitReadError) -> bool {
     !matches!(err, GitReadError::NotFound { .. })
 }
 
@@ -96,7 +114,7 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{GitReadError, ReaderPool, should_reopen};
+    use super::{GitReadError, ReaderPool};
     use crate::git_reader::ObjectId;
 
     #[test]
@@ -106,43 +124,33 @@ mod tests {
         let opens = AtomicUsize::new(0);
         let open = || Ok::<usize, GitReadError>(opens.fetch_add(1, Ordering::SeqCst) + 1);
 
-        let first = pool
-            .with_reader(repo, open, should_reopen, |id| Ok(*id))
-            .unwrap();
-        let second = pool
-            .with_reader(repo, open, should_reopen, |id| Ok(*id))
-            .unwrap();
-        assert_eq!(first, 1);
-        assert_eq!(second, 1);
+        let reader = pool.reader(repo, open);
+
+        assert_eq!(reader.request(|id| Ok(*id)).unwrap(), 1);
+        // A second handle on the same repository shares the open reader.
+        assert_eq!(pool.reader(repo, open).request(|id| Ok(*id)).unwrap(), 1);
         assert_eq!(opens.load(Ordering::SeqCst), 1);
 
         // NotFound keeps the healthy reader alive.
         let missing = ObjectId::parse(&"11".repeat(20)).unwrap();
-        let _ = pool.with_reader(repo, open, should_reopen, |_| {
+        let _ = reader.request(|_| {
             Err::<(), _>(GitReadError::NotFound {
                 id: missing,
                 expected: "commit",
             })
         });
-        let still_first = pool
-            .with_reader(repo, open, should_reopen, |id| Ok(*id))
-            .unwrap();
-        assert_eq!(still_first, 1);
+        assert_eq!(reader.request(|id| Ok(*id)).unwrap(), 1);
 
-        // Timeout drops the reader so the next call reopens a fresh one.
-        let err = pool
-            .with_reader(repo, open, should_reopen, |_| {
+        // Timeout drops the reader so the next request opens a fresh one.
+        let err = reader
+            .request(|_| {
                 Err::<(), _>(GitReadError::Timeout {
                     command: "cat-file",
                 })
             })
             .unwrap_err();
         assert!(matches!(err, GitReadError::Timeout { .. }));
-
-        let reopened = pool
-            .with_reader(repo, open, should_reopen, |id| Ok(*id))
-            .unwrap();
-        assert_eq!(reopened, 2);
+        assert_eq!(reader.request(|id| Ok(*id)).unwrap(), 2);
         assert_eq!(opens.load(Ordering::SeqCst), 2);
     }
 }

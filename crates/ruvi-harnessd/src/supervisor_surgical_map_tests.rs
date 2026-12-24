@@ -19,10 +19,10 @@ use super::{MapBackend, resolve_worktree_map, slice_committed};
 use crate::agent_surgical_map::{MapFiles, MapQuery, MapSource, SurgicalMap};
 use crate::cartography::{
     BlobIndex, BlobKey, DEFAULT_CACHE_BYTES, DEFAULT_TREE_CACHE_BYTES, RepoTreeSymbolCaches,
-    SharedBlobCache, SkipCause, TreeReader, TreeSymbols, index_tree_symbols_with,
+    SharedBlobCache, SkipCause, TreeReader, TreeSymbols, index_tree_symbols,
 };
 use crate::git_reader::{
-    BlobRead, GitReadError, ObjectId, ReaderPool, Skipped, TreeFile, TreeListing, should_reopen,
+    BlobRead, GitReadError, ObjectId, ReaderPool, Skipped, TreeFile, TreeListing,
 };
 
 const HASH: &str = "sha256-ast1:4444444444444444444444444444444444444444444444444444444444444444";
@@ -184,44 +184,32 @@ impl MapBackend for Harness {
         if let Some(cached) = tree_cache.get_by_commit(&commit) {
             return Ok(cached);
         }
-        self.readers
-            .with_reader(
-                &self.repo_dir,
-                || {
-                    self.counters.reader_opens.fetch_add(1, Ordering::SeqCst);
-                    Ok(FakeGitReader {
-                        commit_trees: self.commit_trees.lock().unwrap().clone(),
-                        trees: self.trees.lock().unwrap().clone(),
-                        blobs: self.blobs.lock().unwrap().clone(),
-                        counters: Arc::clone(&self.counters),
-                    })
-                },
-                should_reopen,
-                |reader| {
-                    let tree = reader.tree_of(commit)?;
-                    if let Some(cached) = tree_cache.get(&tree) {
-                        tree_cache.record_commit_tree(commit, tree);
-                        return Ok(cached);
-                    }
-                    let launch = || -> Command { panic!("unexpected helper spawn") };
-                    let symbols = index_tree_symbols_with(
-                        reader,
-                        &self.blob_cache,
-                        &launch,
-                        Duration::from_secs(1),
-                        tree,
-                    )
-                    .map_err(|err| match err {
-                        crate::cartography::TreeIndexError::Git(git) => git,
-                        crate::cartography::TreeIndexError::Indexer(idx) => GitReadError::Failed {
-                            command: "indexer",
-                            detail: idx.to_string(),
-                        },
-                    })?;
-                    Ok(tree_cache.insert(Some(commit), symbols))
-                },
-            )
-            .map_err(|err| err.to_string())
+        let mut reader = self.readers.reader(&self.repo_dir, || {
+            self.counters.reader_opens.fetch_add(1, Ordering::SeqCst);
+            Ok(FakeGitReader {
+                commit_trees: self.commit_trees.lock().unwrap().clone(),
+                trees: self.trees.lock().unwrap().clone(),
+                blobs: self.blobs.lock().unwrap().clone(),
+                counters: Arc::clone(&self.counters),
+            })
+        });
+        let tree = reader
+            .request(|reader| reader.tree_of(commit))
+            .map_err(|err| err.to_string())?;
+        if let Some(cached) = tree_cache.get(&tree) {
+            tree_cache.record_commit_tree(commit, tree);
+            return Ok(cached);
+        }
+        let launch = || -> Command { panic!("unexpected helper spawn") };
+        let symbols = index_tree_symbols(
+            &mut reader,
+            &self.blob_cache,
+            &launch,
+            Duration::from_secs(1),
+            tree,
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(tree_cache.insert(Some(commit), symbols))
     }
 
     fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
@@ -435,6 +423,7 @@ fn slice_committed_handles_disjoint_and_unicode_bounds() {
         tree: oid(99),
         files,
         skipped: BTreeSet::from(["crates/a/bad.rs".to_owned(), "crates/b/bad.rs".to_owned()]),
+        retryable: false,
     };
 
     for (prefix, after) in [

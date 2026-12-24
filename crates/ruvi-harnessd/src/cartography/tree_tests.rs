@@ -12,9 +12,11 @@ use collective::cartography::symbol::{LineSpan, SymbolKind, SymbolRecord};
 use collective::cartography::wire::{self, BlobResult, Hello};
 use collective::memory::anchor::TaggedHash;
 
-use super::{FileIndex, TreeReader, index_tree_symbols_with, index_tree_with};
+use super::{FileIndex, TreeReader, index_tree_symbols, index_tree_with};
 use crate::cartography::{BlobIndex, BlobKey, DEFAULT_CACHE_BYTES, SharedBlobCache, SkipCause};
-use crate::git_reader::{BlobRead, GitReadError, ObjectId, Skipped, TreeFile, TreeListing};
+use crate::git_reader::{
+    BlobRead, GitReadError, ObjectId, ReaderPool, Skipped, TreeFile, TreeListing,
+};
 
 /// A valid `sha256-ast1` hash for test records.
 const HASH: &str = "sha256-ast1:2222222222222222222222222222222222222222222222222222222222222222";
@@ -321,9 +323,20 @@ fn caches_too_large_but_not_timed_out() {
         Some(&BlobIndex::Skipped(SkipCause::TooLarge))
     );
     assert_eq!(hits[1], None);
+
+    let symbols = index_tree_symbols(
+        &mut reader,
+        &cache,
+        &launch,
+        Duration::from_millis(100),
+        tree,
+    )
+    .expect("index finishes with skips");
+    assert_eq!(symbols.skipped.len(), 2);
+    assert!(symbols.retryable, "a missed deadline is worth another try");
 }
 
-/// `index_tree_symbols_with` skips `Cargo.toml` manifests, reuses `SharedBlobCache`,
+/// `index_tree_symbols` skips `Cargo.toml` manifests, reuses `SharedBlobCache`,
 /// and records skipped Rust paths without cloning `FileRefs`.
 #[test]
 fn symbols_only_indexing_skips_manifests_and_tracks_skipped_paths() {
@@ -344,17 +357,60 @@ fn symbols_only_indexing_skips_manifests_and_tracks_skipped_paths() {
             ("src/big.rs", big_blob),
         ],
     );
-    // Do NOT add `manifest_blob` to `reader.blobs`: if `index_tree_symbols_with`
+    // Do NOT add `manifest_blob` to `reader.blobs`: if `index_tree_symbols`
     // tried to read any `Cargo.toml`, `MockReader::read_blob` would return NotFound.
     reader.add_blob(big_blob, BlobRead::TooLarge { size: 99_999_999 });
 
     let launch = || -> Command { panic!("no helper spawn expected for cached + TooLarge blobs") };
-    let symbols =
-        index_tree_symbols_with(&mut reader, &cache, &launch, TEST_TIMEOUT, tree).unwrap();
+    let symbols = index_tree_symbols(&mut reader, &cache, &launch, TEST_TIMEOUT, tree).unwrap();
 
     assert_eq!(symbols.tree, tree);
     assert_eq!(symbols.files.len(), 1);
     assert_eq!(symbols.files["src/lib.rs"].symbols()[0].qualname, "kept");
     assert!(symbols.skipped.contains("src/big.rs"));
     assert_eq!(symbols.skipped.len(), 1);
+    assert!(!symbols.retryable, "the same file would be skipped again");
+}
+
+/// While one agent's tree is parsed, another agent of the same repository can
+/// use its shared reader: the lock is held for each git request alone.
+#[test]
+fn the_shared_reader_is_free_while_files_are_parsed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let response = dir.path().join("a.bin");
+    write_helper_response(
+        &response,
+        &[BlobResult::Ok {
+            symbols: vec![symbol_record("a")],
+            refs: FileRefs::default(),
+        }],
+    );
+    let (tree, blob) = (id(70), id(71));
+    let open = move || {
+        let mut reader = MockReader::new();
+        reader.add_tree(tree, vec![("src/a.rs", blob)]);
+        reader.add_blob(blob, BlobRead::Bytes(b"pub fn a() {}".to_vec()));
+        Ok(reader)
+    };
+    let pool = ReaderPool::default();
+    let repo = Path::new("/repo/.git/objects");
+    let launch = || {
+        let (done_tx, done_rx) = mpsc::channel();
+        let mut other = pool.reader(repo, open);
+        std::thread::spawn(move || {
+            let _ = done_tx.send(other.list_tree(tree).is_ok());
+        });
+        assert_eq!(done_rx.recv_timeout(SYNC_TIMEOUT), Ok(true));
+        cat_command(&response)
+    };
+    let cache = SharedBlobCache::new(DEFAULT_CACHE_BYTES);
+    let symbols = index_tree_symbols(
+        &mut pool.reader(repo, open),
+        &cache,
+        &launch,
+        TEST_TIMEOUT,
+        tree,
+    )
+    .expect("index");
+    assert_eq!(symbols.files.len(), 1);
 }

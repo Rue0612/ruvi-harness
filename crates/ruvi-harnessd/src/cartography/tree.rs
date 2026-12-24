@@ -16,7 +16,7 @@ use super::build_code::BuildCode;
 use super::cache::{BlobKey, SharedBlobCache};
 use super::manifest::{MANIFEST_NAME, MAX_MANIFESTS, crate_name};
 use crate::git_reader::{
-    BlobRead, GitReadError, GitReader, ObjectId, Skipped, TreeFile, TreeListing,
+    BlobRead, GitReadError, GitReader, ObjectId, SharedReader, Skipped, TreeFile, TreeListing,
 };
 
 /// Paths that end with this are indexed (Rust only in v1, design §8).
@@ -49,6 +49,9 @@ pub struct TreeSymbols {
     pub files: BTreeMap<String, FileSymbols>,
     /// Committed Rust paths that could not be indexed.
     pub skipped: BTreeSet<String>,
+    /// Whether a path was skipped for a reason that may pass, such as a
+    /// missed deadline, so indexing the tree again may find more.
+    pub retryable: bool,
 }
 
 /// The symbols of one tree.
@@ -112,6 +115,20 @@ impl TreeReader for GitReader {
     }
 }
 
+impl<R, O> TreeReader for SharedReader<R, O>
+where
+    R: TreeReader,
+    O: Fn() -> Result<R, GitReadError>,
+{
+    fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError> {
+        self.request(|reader| reader.list_tree(tree))
+    }
+
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
+        self.request(|reader| reader.read_blob(blob))
+    }
+}
+
 /// What indexing a tree uses.
 pub struct Indexer<'a> {
     /// Confined access to the repository's objects.
@@ -154,20 +171,7 @@ pub fn index_tree(indexer: &mut Indexer<'_>, tree: ObjectId) -> Result<TreeIndex
 ///
 /// A [`TreeIndexError`] when git or the helper fails as a whole. A single
 /// blob the helper cannot handle is recorded in [`TreeSymbols::skipped`].
-pub fn index_tree_symbols(
-    indexer: &mut Indexer<'_>,
-    tree: ObjectId,
-) -> Result<TreeSymbols, TreeIndexError> {
-    index_tree_symbols_with(
-        indexer.reader,
-        indexer.cache,
-        indexer.launch,
-        indexer.timeout,
-        tree,
-    )
-}
-
-pub(crate) fn index_tree_symbols_with<R: TreeReader>(
+pub(crate) fn index_tree_symbols<R: TreeReader>(
     reader: &mut R,
     cache: &SharedBlobCache,
     launch: &dyn Fn() -> Command,
@@ -183,8 +187,10 @@ pub(crate) fn index_tree_symbols_with<R: TreeReader>(
     let answers = resolve_rust_blobs(reader, cache, launch, timeout, &rust)?;
     let mut files = BTreeMap::new();
     let mut skipped = BTreeSet::new();
+    let mut retryable = false;
     for file in rust {
         let parsed = answers.get(&file.blob).and_then(|answer| {
+            retryable |= !should_cache(answer);
             let BlobIndex::Symbols { symbols, .. } = answer.as_ref() else {
                 return None;
             };
@@ -203,6 +209,7 @@ pub(crate) fn index_tree_symbols_with<R: TreeReader>(
         tree,
         files,
         skipped,
+        retryable,
     })
 }
 

@@ -27,12 +27,13 @@ pub use self::cache::{BlobCache, BlobKey, DEFAULT_CACHE_BYTES, SharedBlobCache};
 pub use self::helper::{
     INDEXER_CPU_SECS, INDEXER_NOFILE, INDEXER_PROGRAM_NAME, IndexerSandbox, find_indexer,
 };
+#[cfg(test)]
+pub(crate) use self::tree::TreeReader;
+pub(crate) use self::tree::index_tree_symbols;
 pub use self::tree::{
     FileIndex, Indexer, MAX_BATCH_BYTES, RUST_SOURCE_SUFFIX, TreeIndex, TreeIndexError,
-    TreeSymbols, index_tree, index_tree_symbols,
+    TreeSymbols, index_tree,
 };
-#[cfg(test)]
-pub(crate) use self::tree::{TreeReader, index_tree_symbols_with};
 pub use self::tree_cache::{
     DEFAULT_TREE_CACHE_BYTES, RepoTreeSymbolCaches, SharedTreeSymbolCache, TreeSymbolCache,
 };

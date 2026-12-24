@@ -102,13 +102,14 @@ impl TreeSymbolCache {
     }
 
     /// Stores `symbols` for `symbols.tree` and evicts least-recently-used
-    /// entries until the cache fits within `capacity`.
+    /// entries until the cache fits within `capacity`. A tree that may index
+    /// better next time ([`TreeSymbols::retryable`]) is answered but not kept.
     pub fn insert(&mut self, symbols: TreeSymbols) -> Arc<TreeSymbols> {
         let tree = symbols.tree;
         let symbols = Arc::new(symbols);
         let bytes = tree_cost(&symbols);
         self.remove(&tree);
-        if bytes > self.capacity {
+        if symbols.retryable || bytes > self.capacity {
             return symbols;
         }
         let now = self.tick();
@@ -351,6 +352,7 @@ mod tests {
             tree: id(tree_id),
             files,
             skipped: BTreeSet::new(),
+            retryable: false,
         }
     }
 
@@ -391,6 +393,24 @@ mod tests {
         assert!(handle.join().is_err());
 
         assert_eq!(cache.len(), 1);
+        assert!(cache.get_by_commit(&commit).is_some());
+    }
+
+    /// A missed deadline may depend on load, so the tree is indexed again
+    /// instead of missing that file for as long as the cache lives.
+    #[test]
+    fn a_tree_worth_retrying_is_not_kept() {
+        let cache = SharedTreeSymbolCache::default();
+        let commit = id(10);
+        let mut tree = sample_tree(11, "src/lib.rs");
+        tree.skipped.insert("src/slow.rs".to_owned());
+        tree.retryable = true;
+        let answer = cache.insert(Some(commit), tree.clone());
+        assert!(answer.skipped.contains("src/slow.rs"));
+        assert!(cache.get_by_commit(&commit).is_none());
+
+        tree.retryable = false;
+        let _ = cache.insert(Some(commit), tree);
         assert!(cache.get_by_commit(&commit).is_some());
     }
 

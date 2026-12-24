@@ -11,7 +11,7 @@ use ruvi_harness_sandbox::Bubblewrap;
 use crate::cartography::{
     DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, TreeIndex, find_indexer, index_tree,
 };
-use crate::git_reader::{GitReader, GitReaderSpec, ObjectId, TreeDiff};
+use crate::git_reader::{GitReadError, GitReader, GitReaderSpec, ObjectId, SharedReader, TreeDiff};
 use crate::review::{ReviewPlan, build_plan};
 use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
@@ -102,44 +102,29 @@ impl Supervisor {
 
     /// The confined reader of the repository's objects.
     pub(crate) fn object_reader(&self, store: &WorktreeStore) -> Result<GitReader, RpcError> {
-        let spec = self.reader_spec(&store.common_dir().join(OBJECTS_DIR))?;
-        GitReader::open(spec).map_err(err_code(REVIEW_ERROR))
+        self.reader_spec(&store.common_dir().join(OBJECTS_DIR))
+            .and_then(GitReader::open)
+            .map_err(err_code(REVIEW_ERROR))
     }
 
-    /// Runs `f` with the shared confined [`GitReader`] for `objects_dir`,
-    /// reusing an open reader across calls and dropping it to reopen on
-    /// process failure or timeout.
-    pub(crate) fn with_object_reader<T, E>(
-        &self,
-        objects_dir: &Path,
-        should_drop: impl Fn(&E) -> bool,
-        map_open_err: impl Fn(String) -> E,
-        f: impl FnOnce(&mut GitReader) -> Result<T, E>,
-    ) -> Result<T, E> {
-        self.cartography.readers.with_reader(
-            objects_dir,
-            || {
-                let spec = self
-                    .reader_spec(objects_dir)
-                    .map_err(|(_, line)| map_open_err(line))?;
-                GitReader::open(spec).map_err(|err| map_open_err(err.to_string()))
-            },
-            should_drop,
-            f,
-        )
+    /// The shared confined reader of `objects_dir`, which stays open across
+    /// calls and is opened again after a process failure or timeout.
+    pub(crate) fn shared_object_reader<'a>(
+        &'a self,
+        objects_dir: &'a Path,
+    ) -> SharedReader<GitReader, impl Fn() -> Result<GitReader, GitReadError> + 'a> {
+        self.cartography.readers.reader(objects_dir, move || {
+            GitReader::open(self.reader_spec(objects_dir)?)
+        })
     }
 
-    fn reader_spec(&self, objects_dir: &Path) -> Result<GitReaderSpec, RpcError> {
-        let trampoline = self
-            .trampoline
-            .clone()
-            .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
+    fn reader_spec(&self, objects_dir: &Path) -> Result<GitReaderSpec, GitReadError> {
+        let trampoline = self.trampoline.clone().ok_or(GitReadError::NoTrampoline)?;
         GitReaderSpec::new(
             trampoline,
             self.collective.data_dir().join(GIT_SHIMS_DIR),
             objects_dir.to_path_buf(),
         )
-        .map_err(err_code(REVIEW_ERROR))
     }
 
     /// Where the indexer helper runs, or why it cannot.
