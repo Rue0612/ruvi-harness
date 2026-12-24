@@ -267,14 +267,20 @@ fn handle_client(mut client: std::os::unix::net::UnixStream, ctx: &ServerContext
         }
     };
 
-    if check_and_trip_kill_switch(&request, ctx) {
+    let scanner = crate::canary::SecretScanner::new(&ctx.registry);
+    if check_and_trip_kill_switch(&request, &scanner, ctx) {
         reply_error_and_close(&mut client, 403, "Forbidden", "secret/canary leak blocked");
         return;
     }
 
-    let route = match crate::egress_tls::route_request(&ctx.policy, &request.kind) {
+    let route = match crate::egress_tls::route_request(&ctx.policy, &request.kind, &scanner) {
         Ok(route) => route,
-        Err(reason) => {
+        Err(crate::egress_tls::RouteError::SecretLeak(verdict)) => {
+            trip_kill_switch(&verdict, ctx);
+            reply_error_and_close(&mut client, 403, "Forbidden", "secret/canary leak blocked");
+            return;
+        }
+        Err(crate::egress_tls::RouteError::Denied(reason)) => {
             reply_error_and_close(&mut client, 403, "Forbidden", reason);
             return;
         }
@@ -307,14 +313,11 @@ fn handle_client(mut client: std::os::unix::net::UnixStream, ctx: &ServerContext
 #[cfg(unix)]
 fn check_and_trip_kill_switch(
     request: &crate::egress_proxy_parse::ParsedProxyRequest,
+    scanner: &crate::canary::SecretScanner<'_>,
     ctx: &ServerContext,
 ) -> bool {
-    use std::sync::atomic::Ordering;
-
-    use crate::canary::SecretScanner;
     use crate::egress_proxy_parse::ProxyRequestKind;
 
-    let scanner = SecretScanner::new(&ctx.registry);
     let head_verdict = scanner.scan_bytes(&request.raw_head);
     let verdict = if head_verdict == ScanVerdict::Clean {
         match &request.kind {
@@ -327,6 +330,14 @@ fn check_and_trip_kill_switch(
     if verdict == ScanVerdict::Clean {
         return false;
     }
+    trip_kill_switch(&verdict, ctx);
+    true
+}
+
+#[cfg(unix)]
+fn trip_kill_switch(verdict: &ScanVerdict, ctx: &ServerContext) {
+    use std::sync::atomic::Ordering;
+
     if matches!(
         verdict,
         ScanVerdict::CanaryTriggered { .. } | ScanVerdict::RegisteredSecret
@@ -334,9 +345,8 @@ fn check_and_trip_kill_switch(
         ctx.killed.store(true, Ordering::Release);
     }
     if let Some(cb) = &ctx.on_kill_switch {
-        cb(&verdict);
+        cb(verdict);
     }
-    true
 }
 
 #[cfg(unix)]

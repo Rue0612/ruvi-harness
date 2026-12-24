@@ -20,8 +20,10 @@ use rustls::pki_types::CertificateDer;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
+use crate::canary::{ScanVerdict, SecretScanner};
 use crate::egress_proxy::EgressPolicy;
 use crate::egress_proxy_parse::{DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, ProxyRequestKind};
+use crate::egress_request_rules::RequestRuleError;
 use crate::zones::EgressHost;
 
 /// Request headers that can sign in to an LLM API.
@@ -38,6 +40,15 @@ pub(crate) struct UpstreamRoute<'a> {
     pub tls: bool,
 }
 
+/// Why [`route_request`] refused an outbound request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RouteError {
+    /// Denied by policy or credential-host structural rules.
+    Denied(&'static str),
+    /// A decoded JSON string or key triggered the secret/canary scanner.
+    SecretLeak(ScanVerdict),
+}
+
 /// Picks the upstream for `kind`, or the reason it is denied.
 ///
 /// Forward requests to a credential host must target the plain HTTP port, pass
@@ -46,10 +57,13 @@ pub(crate) struct UpstreamRoute<'a> {
 pub(crate) fn route_request<'a>(
     policy: &EgressPolicy,
     kind: &'a ProxyRequestKind,
-) -> Result<UpstreamRoute<'a>, &'static str> {
+    scanner: &SecretScanner<'_>,
+) -> Result<UpstreamRoute<'a>, RouteError> {
     let route = match kind {
         ProxyRequestKind::Connect { host, .. } if policy.is_credential_host(host) => {
-            return Err("credential hosts take no tunnel; use plain http://");
+            return Err(RouteError::Denied(
+                "credential hosts take no tunnel; use plain http://",
+            ));
         }
         ProxyRequestKind::Forward {
             method,
@@ -60,9 +74,15 @@ pub(crate) fn route_request<'a>(
             body,
         } if policy.is_credential_host(host) => {
             if *port != DEFAULT_HTTP_PORT {
-                return Err("credential hosts take plain http:// on the default port");
+                return Err(RouteError::Denied(
+                    "credential hosts take plain http:// on the default port",
+                ));
             }
-            crate::egress_request_rules::check_request(method, path, headers, body)?;
+            crate::egress_request_rules::check_request(method, path, headers, body, scanner)
+                .map_err(|err| match err {
+                    RequestRuleError::Refused(reason) => RouteError::Denied(reason),
+                    RequestRuleError::SecretLeak(verdict) => RouteError::SecretLeak(verdict),
+                })?;
             UpstreamRoute {
                 host,
                 port: DEFAULT_HTTPS_PORT,
@@ -79,7 +99,7 @@ pub(crate) fn route_request<'a>(
     if policy.is_allowed(route.host, route.port) {
         Ok(route)
     } else {
-        Err("egress host/port denied")
+        Err(RouteError::Denied("egress host/port denied"))
     }
 }
 
