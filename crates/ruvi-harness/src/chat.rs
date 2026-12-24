@@ -27,7 +27,8 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use crate::chat_feed::{Feed, Opens, named_file};
-use crate::chat_output;
+use crate::chat_history::Saver;
+use crate::chat_output::{self, ChatOut};
 use crate::chat_turn::Turn;
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::outcome::{Agent, Outcomes};
@@ -54,7 +55,7 @@ const SEE_FAILURE: &str = "a turn failed";
 const OLD_RUVI: &str = "this Ruvi has no chat view (Ruvi decision 0032); update it";
 
 /// Where a chat's daemon calls go.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     /// The running agent's id.
     pub id: String,
@@ -86,15 +87,28 @@ pub struct Chats {
     outcomes: Outcomes,
     /// Told when what waits for the user changes.
     news: Arc<Notify>,
+    /// Set when the chats are saved.
+    saver: Option<Saver>,
 }
 
 impl Chats {
-    /// Chats whose turns end in a review when the daemon's write policy is
-    /// `review`.
-    pub fn reviewing() -> Self {
+    /// Chats that are saved, and whose turns end in a review when the
+    /// daemon's write policy is `review`.
+    pub fn new(host: Host) -> Self {
         Self {
             reviews: Some(Reviews::default()),
+            saver: Some(Saver::new(host)),
             ..Self::default()
+        }
+    }
+
+    /// Saves what the open chats show, before the plugin ends.
+    pub async fn finish(&self) {
+        for chat in self.lock().values() {
+            chat.feed.flush();
+        }
+        if let Some(saver) = &self.saver {
+            saver.finish().await;
         }
     }
 
@@ -138,11 +152,11 @@ impl Chats {
             .collect()
     }
 
-    /// The tab of the open chat with the agent in `worktree`.
-    pub fn tab_of(&self, worktree: &Path) -> Option<u64> {
+    /// The open chat with the agent in `worktree`.
+    pub fn with(&self, worktree: &Path) -> Option<Feed> {
         let chats = self.lock();
         let chat = chats.values().find(|chat| chat.worktree == worktree)?;
-        Some(chat.feed.tab())
+        Some(chat.feed.clone())
     }
 
     /// Takes a `review/resolved`.
@@ -355,10 +369,12 @@ pub struct Start {
     pub mode: Mode,
     /// The key that switches it.
     pub mode_key: String,
+    /// What the chat says first, after what it showed before.
+    pub notice: Option<ChatOut>,
 }
 
-/// Opens the chat tab on `worktree`, with its docked input. Returns the
-/// input's id.
+/// Opens the chat tab on `worktree`, with what the chat showed before and
+/// its docked input. Returns the input's id.
 pub async fn open(
     host: &Host,
     chats: &Chats,
@@ -366,6 +382,11 @@ pub async fn open(
     worktree: PathBuf,
     start: Start,
 ) -> Result<u64, HostError> {
+    // Read first: a box that is open must send.
+    let history = match &chats.saver {
+        Some(saver) => saver.read(&target).await,
+        None => Ok(Vec::new()),
+    };
     let TabOpenResult { tab } = host
         .request(
             methods::TAB_OPEN,
@@ -398,8 +419,18 @@ pub async fn open(
             },
             _ => err,
         })?;
-    let feed = Feed::new(host.clone(), tab, Arc::clone(&chats.news));
+    let mut feed = Feed::new(host.clone(), tab, Arc::clone(&chats.news));
+    if let Err(err) = &history {
+        let problem = format!("{}: cannot show the earlier messages: {err}", target.id);
+        crate::plugin::show(host, true, Level::Warn, problem).await;
+    }
+    if let Some(saver) = &chats.saver {
+        feed = feed.saved(saver.clone(), target.clone(), history.unwrap_or_default());
+    }
     chats.outcomes.reopened(&target, &feed);
+    if let Some(notice) = start.notice {
+        feed.show(notice);
+    }
     let chat = Chat {
         target,
         worktree,

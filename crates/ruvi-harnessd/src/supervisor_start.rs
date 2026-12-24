@@ -84,19 +84,21 @@ impl Supervisor {
     }
 
     /// Goes on with a saved chat: the same agent, with its memory, in its
-    /// worktree. One that is gone is made again.
+    /// worktree. One that is gone is made again, which `remade` tells.
     pub(crate) fn handle_chat_continue(&self, params: Value) -> RpcResult {
         let req: AgentIdParams = parse_params(params)?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         let key = ChatKey::new(store.repo_root(), &req.id).map_err(err_code(CHAT_ERROR))?;
         let hold = self.chats.hold(&key).map_err(err_code(CHAT_ERROR))?;
-        let chat = self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
+        let mut chat = self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
         let config = self.agent_config(&chat.backend)?;
         let lease_id = self.acquire_agent_lease(&chat.backend)?;
-        let started = self.go_on(&store, &config, lease_id, hold, chat);
+        let started = self.go_on(&store, &config, lease_id, hold, &mut chat);
         // What was made stays: nothing here says that nobody else uses it.
-        self.answer(lease_id, started)
+        let mut answer = self.answer(lease_id, started)?;
+        answer["remade"] = json!(chat.remade);
+        Ok(answer)
     }
 
     fn go_on(
@@ -105,7 +107,7 @@ impl Supervisor {
         config: &BackendConfig,
         lease_id: u64,
         hold: Hold,
-        mut chat: Chat,
+        chat: &mut Chat,
     ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
         let (worktree, remade) = store
             .get_or_remake(&chat.id)
@@ -114,7 +116,7 @@ impl Supervisor {
         // told even if this start fails.
         chat.remade |= remade;
         self.chats
-            .store(&hold, &chat)
+            .store(&hold, chat)
             .map_err(err_code(CHAT_ERROR))?;
         self.start(Start {
             backend: &chat.backend,
@@ -123,7 +125,7 @@ impl Supervisor {
             worktree: &worktree,
             lease_id,
             hold,
-            resume: Some(&chat),
+            resume: Some(chat),
         })
     }
 

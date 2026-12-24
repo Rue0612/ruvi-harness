@@ -14,7 +14,12 @@ fn plugin() -> (Plugin, mpsc::UnboundedReceiver<Value>) {
     (Plugin::new(Host::new(tx)), rx)
 }
 
-fn initialize(plugin: &mut Plugin, granted: &[&str], data: &std::path::Path, root: &Value) {
+pub(super) fn initialize(
+    plugin: &mut Plugin,
+    granted: &[&str],
+    data: &std::path::Path,
+    root: &Value,
+) {
     plugin.handle(
         &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": 1, "ruviVersion": "0.1.0", "name": "ruvi-harness",

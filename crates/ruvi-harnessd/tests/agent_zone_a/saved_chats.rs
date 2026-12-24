@@ -116,17 +116,18 @@ pub fn a_worktree_that_is_gone_is_made_again(fx: &Fixture) {
     on(&sup, fx, "worktree/remove", &id).unwrap();
     assert!(!path.exists());
 
-    on(&sup, fx, "chat/continue", &id).unwrap();
+    let remade = || on(&sup, fx, "chat/continue", &id).unwrap()["remade"].clone();
+    assert_eq!(remade(), true);
     assert_eq!(worktree(&sup, fx, &id), path);
     on(&sup, fx, "agent/stop", &id).unwrap();
-    on(&sup, fx, "chat/continue", &id).unwrap();
+    assert_eq!(remade(), true);
     let seen = ask(&sup, fx, &id);
     assert_eq!(
         (&seen["told"], &seen["memory"]),
         (&json!(true), &json!(NOTE))
     );
     on(&sup, fx, "agent/stop", &id).unwrap();
-    on(&sup, fx, "chat/continue", &id).unwrap();
+    assert_eq!(remade(), false);
     assert_eq!(ask(&sup, fx, &id)["told"], false);
     on(&sup, fx, "agent/stop", &id).unwrap();
     println!("test a_worktree_that_is_gone_is_made_again ... ok");

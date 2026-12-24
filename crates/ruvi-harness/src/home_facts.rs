@@ -1,5 +1,5 @@
 //! What the home asks the daemon: the agents, the one started last, how many
-//! run and how many worktrees the project has.
+//! run and how many worktrees and saved chats the project has.
 
 use std::path::PathBuf;
 
@@ -30,6 +30,8 @@ pub(crate) struct Facts {
     /// The one started last.
     pub(crate) last: Option<String>,
     pub(crate) worktrees: Option<usize>,
+    /// Saved chats.
+    pub(crate) chats: Option<usize>,
     /// Running agents, in every project.
     pub(crate) running: Option<usize>,
 }
@@ -49,10 +51,10 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
         .call("backend/list", &Value::Null)
         .map_err(|err| told(&err))?;
     let agents = backends["backends"].as_array().into_iter().flatten();
-    let worktrees = place.root.as_ref().and_then(|root| {
-        let list = client.call("worktree/list", &json!({ "repoPath": root }));
-        Some(list.ok()?["worktrees"].as_array()?.len())
-    });
+    let count = |method: &str, of: &str| {
+        let list = client.call(method, &json!({ "repoPath": place.root.as_ref()? }));
+        Some(list.ok()?[of].as_array()?.len())
+    };
     let running = client.call("agent/list", &Value::Null);
     Ok(Facts {
         agents: agents
@@ -60,7 +62,8 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
             .filter_map(|a| Some(a["id"].as_str()?.to_owned()))
             .collect(),
         last: backends["last"].as_str().map(str::to_owned),
-        worktrees,
+        worktrees: count("worktree/list", "worktrees"),
+        chats: count("chat/list", "chats"),
         running: running
             .ok()
             .and_then(|r| Some(r["agents"].as_array()?.len())),

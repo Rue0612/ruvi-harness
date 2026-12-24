@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::host::Host;
+use ruvi_harnessd::chats::messages::Block;
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -176,4 +177,42 @@ async fn a_new_chat_shows_what_still_waits() {
     assert_eq!(feed.opens(1), Some(Opens::Review(REVIEW)));
     outcomes.resolved(json!({ "review": REVIEW, "decision": "accepted" }));
     assert_eq!(tab.take(2).await.waiting, [2]);
+}
+
+/// A saved chat has the block already, so what waits is not shown twice.
+/// Reasons that no Ruvi has any more were never sent.
+#[tokio::test]
+async fn what_waits_is_shown_once_in_a_saved_chat() {
+    let saver = crate::chat_history::Saver::new(Tab::open().0.host);
+    let block = |feed: &Feed, id: u64, text: &str| {
+        let (writer, block) = feed.origin(id).unwrap();
+        let (kind, text) = ("review".to_owned(), text.to_owned());
+        Block {
+            writer,
+            block,
+            kind,
+            text,
+            names: None,
+        }
+    };
+    let (outcomes, (_old_tab, old)) = (Outcomes::default(), Tab::open());
+    let old = old.saved(saver.clone(), target(), Vec::new());
+    outcomes.opened(REVIEW, &target(), &old, "open".to_owned());
+    let lost = format!("Review 4 ended: partial\n{REASONS_WAIT}");
+    let history = vec![block(&old, 99, &lost), block(&old, 1, "open")];
+
+    let (mut tab, feed) = Tab::open();
+    let feed = feed.saved(saver, target(), history);
+    outcomes.reopened(&target(), &feed);
+    let calls = [tab.rx.recv().await.unwrap()];
+    assert_eq!(calls[0]["params"]["blocks"].as_array().unwrap().len(), 2);
+    tab.host
+        .complete(&json!({ "id": calls[0]["id"], "result": null }));
+    let shown = tab.take(2).await;
+    assert_eq!(shown.waiting, [2]);
+    assert_eq!(
+        shown.blocks[&1],
+        format!("Review 4 ended: partial\n{REASONS_LOST}")
+    );
+    assert_eq!(feed.opens(2), Some(Opens::Review(REVIEW)));
 }

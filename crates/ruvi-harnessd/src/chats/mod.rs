@@ -55,7 +55,7 @@ pub enum ChatError {
     Json(#[from] serde_json::Error),
 }
 
-/// A chat, as [`CHAT_FILE`] keeps it.
+/// A chat, as `chat.json` keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Chat {
@@ -303,7 +303,7 @@ fn names(dir: &Path) -> io::Result<Vec<String>> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
     };
-    let name = |entry: io::Result<fs::DirEntry>| Some(entry.ok()?.file_name().into_string().ok()?);
+    let name = |entry: io::Result<fs::DirEntry>| entry.ok()?.file_name().into_string().ok();
     Ok(entries.filter_map(name).collect())
 }
 

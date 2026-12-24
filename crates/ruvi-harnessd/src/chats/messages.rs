@@ -97,7 +97,7 @@ fn ends_a_line(file: &mut File) -> std::io::Result<bool> {
     file.seek(SeekFrom::End(-1))?;
     let mut last = [0];
     file.read_exact(&mut last)?;
-    Ok(last == [b'\n'])
+    Ok(&last == b"\n")
 }
 
 /// The newest blocks of the file at `path`, by their number in it. A line

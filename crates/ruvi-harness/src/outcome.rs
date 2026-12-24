@@ -24,6 +24,8 @@ use crate::protocol::ChatBlockKind;
 const FEEDBACK_HEADER: &str = "In the review of your last change, the user rejected these parts:";
 /// Ends the block of a review whose reasons were not sent yet.
 const REASONS_WAIT: &str = "Your reasons go to the agent with your next message";
+/// Ends it instead in a saved chat, when the Ruvi that had them is gone.
+const REASONS_LOST: &str = "Your reasons were not sent";
 
 /// What the user owes an agent whose reasons were not sent yet.
 const SEND_REASONS: &str = "send your reasons";
@@ -78,10 +80,12 @@ impl Shown {
         }
     }
 
-    /// Shows the block in `feed` instead.
+    /// Shows the block in `feed` instead, once: a saved chat has it already.
     fn move_to(&mut self, feed: &Feed, kind: ChatBlockKind, opens: Opens) {
         self.feed.settle(self.block);
-        self.block = feed.wait(kind, &self.text, Some(opens));
+        let origin = self.feed.origin(self.block);
+        let there = origin.and_then(|origin| feed.wait_again(&origin, opens.clone()));
+        self.block = there.unwrap_or_else(|| feed.wait(kind, &self.text, Some(opens)));
         self.feed = feed.clone();
     }
 }
@@ -183,6 +187,9 @@ impl Outcomes {
             if shown.agent == agent {
                 shown.move_to(feed, ChatBlockKind::ReviewEnded, Opens::Reasons);
             }
+        }
+        for (block, text) in feed.settled_with(REASONS_WAIT) {
+            feed.update(block, &text.replace(REASONS_WAIT, REASONS_LOST));
         }
     }
 
