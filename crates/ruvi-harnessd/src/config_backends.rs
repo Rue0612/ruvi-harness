@@ -31,7 +31,7 @@ const RESERVED_ENV: &[&str] = &[
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackendConfig {
-    /// Protocol spoken on stdio: `"driver"` or `"acp"`.
+    /// Protocol spoken on stdio. Only `"driver"` starts (harness ADR `0017`).
     pub kind: BackendKind,
     /// Program and arguments, run inside Zone A. A leading `~/` means the
     /// home directory.
@@ -167,12 +167,6 @@ pub enum BackendConfigError {
         /// Offending key.
         key: String,
     },
-    /// A token cap on an agent that cannot report tokens.
-    #[error(
-        "agent `{0}`: `max_session_tokens` needs token counts, which ACP does not report; \
-         use `max_session_cost_micros`"
-    )]
-    TokenCapOnAcp(String),
     /// A timeout (named second) is zero.
     #[error("agent `{0}`: `{1}` must be at least 1")]
     ZeroTimeout(String, &'static str),
@@ -204,9 +198,6 @@ impl BackendConfig {
                 id.to_owned(),
                 "permission_timeout_secs",
             ));
-        }
-        if self.kind == BackendKind::Acp && self.max_session_tokens.is_some() {
-            return Err(BackendConfigError::TokenCapOnAcp(id.to_owned()));
         }
         self.parsed_hosts(id)?;
         if let Some(inject) = self

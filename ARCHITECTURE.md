@@ -8,7 +8,7 @@ Local decisions are in [`docs/decisions/`](./docs/decisions/README.md). These [R
 2. **Code maps at 0 tokens:** a local Rust index draws call graphs, blast radius and walkthroughs. A model runs only when you ask for an explanation.
 3. **Agents that don't collide:** one worktree each today, coordination by symbol in v2.
 4. **Zero trust:** agents, drivers, repositories and commands may all be malicious.
-5. **Any provider:** ACP agents, or drivers in their own repositories. A `TaskCapsule` carries the task from one to another.
+5. **Any provider,** through a driver in its own repository. ACP agents don't start ([0017](./docs/decisions/0017-no-acp-agents.md)). A `TaskCapsule` carries the task from one to another.
 
 ## 2. Crates
 

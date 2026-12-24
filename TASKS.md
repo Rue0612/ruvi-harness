@@ -4,7 +4,7 @@ Every task follows [`AGENTS.md`](./AGENTS.md) and ships as small PRs.
 
 ## v0, done
 
-Daemon, three zones, quotas, worktrees, ACP and driver agents, tool permission dialog, `TaskCapsule`, release workflow.
+Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `TaskCapsule`, release workflow.
 
 ## v1, in progress
 
