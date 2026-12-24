@@ -16,8 +16,9 @@ pub const AGENT_CONFIRM: &str = "agent/confirm";
 pub const AGENT_OUTPUT: &str = "agent/output";
 
 /// The other end of a connection, which the daemon may ask a question or
-/// notify.
-pub trait PeerAsk {
+/// notify. `Send`, because an agent's tools ask from another thread than the
+/// turn's.
+pub trait PeerAsk: Send {
     /// Sends `method` with `params` and waits up to `timeout` for the answer.
     ///
     /// Returns the answer's `result`, or `None` on an error answer, a timeout

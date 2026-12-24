@@ -20,6 +20,7 @@ Daemon, three zones, quotas, worktrees, ACP and driver agents, tool permission d
 **1.2 Tools and checks**
 - [x] `verify` tool, with the line and column of a syntax error ([design](./docs/verification-design.md))
 - [x] `git` and `cargo` shims, with compact output ([design](./docs/command-shims-design.md))
+- [x] `shell` tool: any command, in Zone C, after you allow it ([decision 0015](./docs/decisions/0015-shell-tool.md))
 - [x] Wasted calls in the flight recorder ([design](./docs/flight-recorder-design.md))
 - [x] Surgical reads and edits for agents ([design](./docs/surgical-tools-design.md))
 - [x] `repo_map` for agents, of the code as it is now ([design](./docs/surgical-tools-design.md))

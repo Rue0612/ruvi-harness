@@ -23,6 +23,7 @@ use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
+use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENT_LOG, AgentInfo, AgentSlot, ZoneResources};
 use crate::backend::acp::AcpBackend;
 use crate::backend::driver::DriverBackend;
@@ -79,6 +80,8 @@ pub struct LaunchInputs<'a> {
     pub mcp_service: Arc<dyn AgentToolService>,
     /// The current turn's execution mode, shared with those tools.
     pub turn_mode: Arc<TurnMode>,
+    /// Where those tools ask the user of the current turn.
+    pub asks: Arc<TurnAsks>,
     /// The current turn's editor diagnostics, shared with those tools.
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The task's flight recorder.
@@ -230,6 +233,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         lease_id: input.lease_id,
         permission_timeout: Duration::from_secs(config.permission_timeout_secs),
         turn_mode: Arc::clone(&input.turn_mode),
+        asks: Arc::clone(&input.asks),
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         stats: Arc::clone(&input.stats),
         secrets,

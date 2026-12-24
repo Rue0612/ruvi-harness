@@ -31,7 +31,7 @@ AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blaz
 - **Your files stay yours.** Each agent works on its own branch, outside your project. Nothing changes until you accept it in Ruvi.
 - **Your API keys stay out.** A proxy adds them outside the sandbox, and only reaches the hosts you allow.
 - **You're asked first.** When an agent asks to run a tool, Ruvi asks you. No answer means no.
-- **Commands are locked down too.** `cargo` and `git` run in a second sandbox with no network, and a repository's Git hooks never run.
+- **Commands are locked down too.** `cargo`, `git` and the `shell` tool run in a second sandbox with no network, and a repository's Git hooks never run.
 - **Built against real attacks.** We studied what went wrong in other agent tools, and [how to stop it here](./ARCHITECTURE.md#7-threats-seen-in-other-tools).
 
 **Run a swarm, keep the bill small**
@@ -97,7 +97,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 
 `<Tab>` completes subcommands, ids and agent names.
 
-- **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no.
+- **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The `shell` tool always asks, and never sends you a shortened command.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. Files you also changed, deletions, and binary or large files are listed for `git merge`.
 - **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out.
 

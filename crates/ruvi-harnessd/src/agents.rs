@@ -15,6 +15,7 @@ use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
+use crate::agent_turn_asks::TurnAsks;
 pub use crate::agents_launch::{LaunchError, LaunchInputs, launch};
 use crate::backend::{AgentBackend, CancelHandle};
 use crate::spend::AgentSpend;
@@ -66,6 +67,8 @@ pub struct AgentSlot {
     pub permission_timeout: Duration,
     /// The current turn's execution mode, read by the agent's MCP tools.
     pub turn_mode: Arc<TurnMode>,
+    /// Where the agent's MCP tools ask the user of the current turn.
+    pub asks: Arc<TurnAsks>,
     /// The editor diagnostics of the current turn, read by `lsp_diagnostics`.
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The task's flight recorder.

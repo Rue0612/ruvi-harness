@@ -4,8 +4,9 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use collective::mcp::McpHandler;
 use ruvi_harness_sandbox::{Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, ZoneLauncher};
@@ -16,6 +17,7 @@ use crate::agent_confirm::ConfirmContext;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
+use crate::agent_shell::{Shell, ZoneCShell};
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
@@ -23,10 +25,11 @@ use crate::agent_stats::{AgentStats, Recorded};
 use crate::agent_surgical::{SurgicalReads, SymbolSource, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
+use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, READ_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
-use crate::backend::{AgentEvent, PromptRequest, TurnReport};
+use crate::backend::{AgentEvent, PromptRequest, TurnHooks, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
@@ -111,7 +114,7 @@ impl CommandLeases for Supervisor {
 }
 
 impl Supervisor {
-    /// The console tools (`shell_cargo`, `shell_git`, `verify`, and the
+    /// The console tools (`shell_cargo`, `shell_git`, `shell`, `verify`, and the
     /// surgical reads) of the agent
     /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
     /// with the agent's own target dir; `verify` hashes and reads changed
@@ -123,6 +126,7 @@ impl Supervisor {
         agent_dir: &Path,
         trampoline: &Path,
         turn_mode: &Arc<TurnMode>,
+        asks: &Arc<TurnAsks>,
     ) -> AgentCapsuleTools {
         let path_var = std::env::var_os(PATH_ENV);
         let indexer = indexer_sandbox(trampoline, path_var.as_deref());
@@ -143,6 +147,12 @@ impl Supervisor {
             home: std::env::var_os(HOME_ENV).map(PathBuf::from),
             timeout: DEFAULT_CONSOLE_TIMEOUT,
         };
+        let shell = Shell::new(
+            Box::new(ZoneCShell(cargo.clone())),
+            worktree.path.clone(),
+            Arc::clone(turn_mode),
+            Arc::clone(asks),
+        );
         let program = |program| -> Box<dyn CommandConsole> {
             Box::new(ZoneCProgram {
                 zone: Arc::clone(&zone),
@@ -195,6 +205,7 @@ impl Supervisor {
         AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
             .with_shell_cargo(cargo)
             .with_shell_git(git)
+            .with_shell(shell)
             .with_verify(Arc::new(verifier))
             .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
             .with_surgical_reads(reads)
@@ -234,6 +245,7 @@ impl Supervisor {
             .join(project_key(store.repo_root()))
             .join(&worktree.id);
         let turn_mode = Arc::new(TurnMode::default());
+        let asks = Arc::new(TurnAsks::default());
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let stats = Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id));
         let tools = self
@@ -243,6 +255,7 @@ impl Supervisor {
                 &agent_dir,
                 &trampoline,
                 &turn_mode,
+                &asks,
             )
             .with_stats(Arc::clone(&stats))
             .with_diagnostics(Arc::clone(&diagnostics));
@@ -257,6 +270,7 @@ impl Supervisor {
             lease_id,
             mcp_service: Arc::new(tools),
             turn_mode: Arc::clone(&turn_mode),
+            asks,
             editor_diagnostics: diagnostics,
             stats,
         });
@@ -337,19 +351,23 @@ impl Supervisor {
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
-        let metered = Metered::new(relay, |tokens, cost| {
+        let relay = Mutex::new(relay);
+        let metered = Metered::new(&relay, |tokens, cost| {
             // A tripped global cap is reported once the turn ends.
             let _ = self.record_usage(tokens, cost);
         });
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
-        let result = backend.send_prompt_hooked(
-            &PromptRequest {
-                session_id: slot.info.session_id.clone(),
-                prompt: req.prompt,
-                mode,
-            },
-            &mut recorded,
-        );
+        let prompt = PromptRequest {
+            session_id: slot.info.session_id.clone(),
+            prompt: req.prompt,
+            mode,
+        };
+        // The agent's tools ask from their own threads while the turn runs.
+        let result = thread::scope(|scope| {
+            let (_open, incoming) = slot.asks.open();
+            scope.spawn(|| incoming.answer_with(|ask| (&relay).permission(ask)));
+            backend.send_prompt_hooked(&prompt, &mut recorded)
+        });
         // Recorded whatever happened, so a failed turn still counts.
         slot.stats.record(recorded.records());
         let ended_normally = result.as_ref().is_ok_and(ended_normally);

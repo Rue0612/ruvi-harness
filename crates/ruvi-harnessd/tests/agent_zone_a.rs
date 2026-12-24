@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 mod explain;
 #[path = "agent_zone_a/fake_driver.rs"]
 mod fake_driver;
+#[path = "agent_zone_a/shell.rs"]
+mod shell;
 #[path = "agent_zone_a/spend.rs"]
 mod spend;
 #[path = "agent_zone_a/turn_mode.rs"]
@@ -86,6 +88,7 @@ fn main() {
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
     tool_asks_reach_the_client(&fx);
+    shell::shell_commands_wait_for_the_client(&fx);
     output_streams_before_the_response(&fx);
     a_closed_client_does_not_stall_the_agent(&fx);
     spend::a_tripped_spend_cap_refuses_the_next_prompt(&fx);
@@ -94,7 +97,7 @@ fn main() {
     spend::a_capped_agent_that_reports_nothing_is_refused(&fx);
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
-    println!("agent_zone_a: all 12 checks passed");
+    println!("agent_zone_a: all 13 checks passed");
 }
 
 fn bwrap_works() -> bool {

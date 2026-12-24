@@ -96,6 +96,21 @@ fn console_results_by_exit_status() {
     assert_eq!(no_match, None);
 }
 
+/// A `shell` command that failed gave an answer, whatever its status; one
+/// that was stopped gave none.
+#[test]
+fn only_a_stopped_shell_command_is_failed() {
+    let mut seen = SeenCalls::default();
+    let args = json!({ "command": "exit 128" });
+    for code in [1, 128] {
+        let result = console(&format!("status {code}"), &json!(code));
+        assert_eq!(record(TOOL_SHELL, &args, &result, &mut seen), None);
+    }
+    let stopped = console("stopped", &Value::Null);
+    let stopped = record(TOOL_SHELL, &args, &stopped, &mut seen);
+    assert_eq!(reason(stopped), Some(WastedReason::Failed));
+}
+
 /// The same tool, arguments and result again is a repeat, even though each
 /// answer names a new `output_read` handle; the repeat carries the two
 /// hashes. A new result is not a repeat.
