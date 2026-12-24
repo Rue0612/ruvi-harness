@@ -7,7 +7,7 @@
 //! configured agent in its own worktree, inside the Zone A
 //! sandbox; `:Harness prompt {id} {text}`, `:Harness chat {id}`,
 //! `:Harness cancel {id}`, `:Harness stop {id}` and `:Harness running` drive
-//! it. In plugin mode, commands
+//! it, and `:Harness map` shows them all. In plugin mode, commands
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
@@ -22,11 +22,13 @@ use crate::protocol::{Level, METHOD_NOT_FOUND};
 pub const COMMAND_NAME: &str = "Harness";
 /// The command that lists the worktrees in a window, which a key can run.
 pub const WORKTREES_COMMAND_NAME: &str = "HarnessWorktrees";
+/// The command that opens the map of agents, which a key can run.
+pub const MAP_COMMAND_NAME: &str = "HarnessMap";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
 const SUBCOMMANDS: &str =
-    "new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running";
+    "map, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -41,13 +43,15 @@ const AGENT_CONFIRM: &str = ruvi_harnessd::peer::AGENT_CONFIRM;
 const AGENTS_NEED_DAEMON: &str = "agents run only through ruvi-harnessd";
 /// What runs without Ruvi answer for the home and `chat`: only the plugin
 /// opens their tabs.
-const TABS_NEED_RUVI: &str = "the home and chats open only inside Ruvi";
+const TABS_NEED_RUVI: &str = "the home, the map and chats open only inside Ruvi";
 
 /// One `:Harness` subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subcommand {
     /// Open the home tab (harness decision `0022`).
     Home,
+    /// Open the map of the running agents (harness decision `0023`).
+    Map,
     /// Create a worktree for this agent name.
     New(String),
     /// Show every agent worktree.
@@ -84,6 +88,7 @@ impl Subcommand {
         !matches!(
             self,
             Self::Home
+                | Self::Map
                 | Self::Prompt(..)
                 | Self::Chat(_)
                 | Self::Cancel(_)
@@ -134,6 +139,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
     };
     match sub {
         "" => Ok(Subcommand::Home),
+        "map" if rest.is_empty() => Ok(Subcommand::Map),
         "new" => one("an agent name").map(Subcommand::New),
         "list" if rest.is_empty() => Ok(Subcommand::List),
         "open" => one("an agent id").map(Subcommand::Open),
@@ -304,7 +310,9 @@ fn run_via_client(
             };
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
-        Subcommand::Home | Subcommand::Chat(_) => Outcome::warn(TABS_NEED_RUVI.to_owned()),
+        Subcommand::Home | Subcommand::Map | Subcommand::Chat(_) => {
+            Outcome::warn(TABS_NEED_RUVI.to_owned())
+        }
         Subcommand::Cancel(id) => {
             call(
                 "agent/cancel",
@@ -462,7 +470,9 @@ fn run_in(
                 )),
             }
         }
-        Subcommand::Home | Subcommand::Chat(_) => Outcome::warn(TABS_NEED_RUVI.to_owned()),
+        Subcommand::Home | Subcommand::Map | Subcommand::Chat(_) => {
+            Outcome::warn(TABS_NEED_RUVI.to_owned())
+        }
         Subcommand::Start(_)
         | Subcommand::Prompt(..)
         | Subcommand::Cancel(_)

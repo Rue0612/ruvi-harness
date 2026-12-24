@@ -6,6 +6,10 @@
 //! exposes the `sandbox-exec` trampoline from `ruvi-harness-sandbox`.
 
 #[cfg(unix)]
+mod agents_map;
+#[cfg(unix)]
+mod agents_map_cards;
+#[cfg(unix)]
 mod chat;
 #[cfg(unix)]
 mod chat_feed;

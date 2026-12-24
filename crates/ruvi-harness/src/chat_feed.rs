@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ruvi_harnessd::backend::permission::cut_chars;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use crate::chat_marks::Mark;
 use crate::chat_output::ChatOut;
@@ -45,6 +45,8 @@ pub enum Opens {
 pub struct Feed {
     tab: u64,
     calls: mpsc::UnboundedSender<(&'static str, Value)>,
+    /// Told when what waits for the user changes.
+    news: Arc<Notify>,
     state: Arc<Mutex<State>>,
 }
 
@@ -60,8 +62,9 @@ struct State {
 }
 
 impl Feed {
-    /// A feed for the chat in `tab`.
-    pub fn new(host: Host, tab: u64) -> Self {
+    /// A feed for the chat in `tab`, which tells `news` when what waits for
+    /// the user changes.
+    pub fn new(host: Host, tab: u64, news: Arc<Notify>) -> Self {
         let (calls, mut rx) = mpsc::unbounded_channel::<(&'static str, Value)>();
         tokio::spawn(async move {
             while let Some((method, params)) = rx.recv().await {
@@ -71,6 +74,7 @@ impl Feed {
         Self {
             tab,
             calls,
+            news,
             state: Arc::default(),
         }
     }
@@ -123,6 +127,13 @@ impl Feed {
         self.settle_where(|id, _| id == block);
     }
 
+    /// Whether a turn that failed waits for the user.
+    pub fn has_failed_turn(&self) -> bool {
+        let state = self.lock();
+        let mut waiting = state.waiting.iter();
+        waiting.any(|id| state.opens.get(id) == Some(&Opens::FailedTurn))
+    }
+
     /// No failed turn waits for the user any more.
     pub fn settle_failed_turns(&self) {
         self.settle_where(|_, opens| opens == Some(&Opens::FailedTurn));
@@ -171,6 +182,7 @@ impl Feed {
         let blocks = state.waiting.iter().copied().collect();
         let tab = self.tab;
         self.call(methods::CHAT_PENDING, &ChatPendingParams { tab, blocks });
+        self.news.notify_one();
     }
 
     fn block(&self, kind: ChatBlockKind, text: &str, opens: Option<Opens>, waits: bool) -> u64 {

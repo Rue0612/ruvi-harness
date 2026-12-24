@@ -83,6 +83,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | Command | What it does |
 |---|---|
 | `:Harness` | Start screen: write what you want, and a new agent starts on it |
+| `:Harness map` | Map of the running agents, in every project |
 | `:HarnessWorktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:Harness start {agent}` | Start an agent in a new worktree |
 | `:Harness chat {id}` | Chat in a new tab. Closing it stops the current turn |
@@ -100,6 +101,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 `<Tab>` completes subcommands, ids and agent names.
 
 - **Start screen:** `<leader>hn` opens it, and `home = "ruvi-harness"` in your `config.toml` makes it Ruvi's first screen. `<CR>` starts the agent, `<Tab>` switches Build and Plan, `<C-a>` the agent. `<Esc>` shows the menu and `i` goes back to the text.
+- **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `q` goes back. Needs a Ruvi with decision 0042.
 - **Build and Plan:** in Plan the agent only reads. `<Tab>` switches them in a chat too, for your next message.
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. The `shell` tool always asks.
 - **Chat:** `<CR>` on a review opens it, and on a tool's line the file it names. Open reviews, questions, reject reasons not sent yet and failed turns wait in the pending list (`<leader>hp`).
@@ -148,7 +150,8 @@ frame_ms = 70     # each frame of the dots, 17 to build the cursor
 switch_mode = "<Tab>"   # Build or Plan, here and in chats
 switch_agent = "<C-a>"
 # In the menu.
-new_agent = "n"
+new_agent = "n"         # on the map too, if a letter or digit
+map = "m"
 pending = "p"
 worktrees = "w"
 ```

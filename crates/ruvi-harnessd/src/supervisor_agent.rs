@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use collective::mcp::McpHandler;
 use ruvi_harness_sandbox::{Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, ZoneLauncher};
@@ -56,6 +57,10 @@ const HOME_ENV: &str = "HOME";
 
 /// Stop reason of a turn ended by `agent/cancel`, in both protocols.
 const STOP_CANCELLED: &str = "cancelled";
+
+/// Longest `agent/list` waits for a change. A client that left meanwhile
+/// holds its connection until then.
+const LIST_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -278,6 +283,7 @@ impl Supervisor {
             editor_diagnostics: diagnostics,
             marked,
             stats,
+            changes: Arc::clone(self.agents.changes()),
         });
         match launched {
             Ok((slot, capabilities)) => {
@@ -324,6 +330,7 @@ impl Supervisor {
             info: &slot.info,
             mode,
             timeout: slot.permission_timeout,
+            activity: &slot.activity,
         };
         let mut backend = slot
             .backend
@@ -357,6 +364,7 @@ impl Supervisor {
         // it drops first: Plan again before the next turn takes the lock.
         let _mode = slot.turn_mode.for_turn(mode);
         // Numbered under the lock, so numbers follow the order turns run.
+        let _working = slot.activity.turn(&req.prompt);
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
@@ -432,8 +440,16 @@ impl Supervisor {
         json!({ "backends": backends, "last": last })
     }
 
-    pub(crate) fn handle_agent_list(&self) -> Value {
-        json!({ "agents": self.agents.list() })
+    /// The running agents and what they do. With the `seen` of an earlier
+    /// answer, waits up to [`LIST_WAIT`] for something else to tell.
+    pub(crate) fn handle_agent_list(&self, params: &Value) -> Value {
+        let changes = self.agents.changes();
+        if let Some(seen) = params["seen"].as_u64() {
+            changes.wait(seen, LIST_WAIT);
+        }
+        // Counted first: a change while listing is told again.
+        let seen = changes.count();
+        json!({ "agents": self.agents.list(), "seen": seen })
     }
 
     pub(crate) fn agent_slot(

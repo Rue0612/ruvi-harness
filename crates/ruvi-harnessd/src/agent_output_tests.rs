@@ -7,6 +7,7 @@ use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::{Value, json};
 
 use super::{CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES, TurnRelay};
+use crate::agent_activity::Activity;
 use crate::agent_confirm::{ConfirmContext, INPUT_LIMIT, SUMMARY_LIMIT};
 use crate::agents::AgentInfo;
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
@@ -53,6 +54,7 @@ fn relay(events: &[AgentEvent]) -> Vec<Value> {
         info: &info,
         mode: ExecutionMode::Build,
         timeout: Duration::from_secs(1),
+        activity: &Activity::default(),
     };
     let mut relay = TurnRelay::new(ctx, TURN, Some(&mut peer), false);
     for event in events {
@@ -139,6 +141,7 @@ fn asks_need_the_confirm_flag() {
             info: &info,
             mode: ExecutionMode::Build,
             timeout: Duration::from_secs(1),
+            activity: &Activity::default(),
         };
         let decision = TurnRelay::new(ctx, TURN, Some(&mut peer), confirm).permission(&request);
         assert_eq!(decision, expected);
@@ -155,6 +158,7 @@ fn a_call_too_long_to_show_is_refused_with_a_status_line() {
         info: &info,
         mode: ExecutionMode::Build,
         timeout: Duration::from_secs(1),
+        activity: &Activity::default(),
     };
     let request = PermissionRequest {
         tool: "Write".into(),

@@ -23,13 +23,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::worktrees::{AgentWorktree, WorktreeError};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use crate::chat_feed::{Feed, Opens, named_file};
 use crate::chat_output;
 use crate::chat_turn::Turn;
 use crate::host::{Host, HostError};
 use crate::mode::{Mode, SWITCH_MODE};
-use crate::outcome::Outcomes;
+use crate::outcome::{Agent, Outcomes};
 use crate::protocol::{
     ChatOpenParams, InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, Level,
     METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, methods,
@@ -47,6 +48,8 @@ const INPUT_PLACEHOLDER: &str = "Message the agent; <CR> sends, <C-j> adds a lin
 const REASONS_HINT: &str = "these reasons go to the agent with your next message";
 /// Told when the user opens a review that is over.
 const REVIEW_OVER: &str = "this review is over";
+/// What the user owes an agent whose turn failed.
+const SEE_FAILURE: &str = "a turn failed";
 /// Why no chat opens in a Ruvi without the chat view.
 const OLD_RUVI: &str = "this Ruvi has no chat view (Ruvi decision 0032); update it";
 
@@ -81,6 +84,8 @@ pub struct Chats {
     reviews: Option<Reviews>,
     /// The reviews that wait for the user, and the reasons owed to agents.
     outcomes: Outcomes,
+    /// Told when what waits for the user changes.
+    news: Arc<Notify>,
 }
 
 impl Chats {
@@ -110,6 +115,34 @@ impl Chats {
     fn lock(&self) -> MutexGuard<'_, HashMap<u64, Chat>> {
         // A panic while holding the lock leaves the map usable.
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Told when [`Self::needs`] may have changed.
+    pub fn news(&self) -> &Notify {
+        &self.news
+    }
+
+    /// What each agent needs from the user in this Ruvi, a review before
+    /// anything else.
+    pub fn needs(&self) -> HashMap<Agent, String> {
+        let failed: Vec<Agent> = self
+            .lock()
+            .values()
+            .filter(|chat| chat.feed.has_failed_turn())
+            .map(|chat| (chat.target.project_root.clone(), chat.target.id.clone()))
+            .collect();
+        let failed = failed.into_iter().map(|a| (a, SEE_FAILURE.to_owned()));
+        failed
+            .chain(self.outcomes.needs())
+            .map(|((root, id), what)| ((root.canonicalize().unwrap_or(root), id), what))
+            .collect()
+    }
+
+    /// The tab of the open chat with the agent in `worktree`.
+    pub fn tab_of(&self, worktree: &Path) -> Option<u64> {
+        let chats = self.lock();
+        let chat = chats.values().find(|chat| chat.worktree == worktree)?;
+        Some(chat.feed.tab())
     }
 
     /// Takes a `review/resolved`.
@@ -229,6 +262,7 @@ impl Chats {
         let Some(chat) = self.lock().remove(&input) else {
             return;
         };
+        self.news.notify_one();
         if chat.busy.load(Ordering::Acquire) {
             let target = chat.target;
             tokio::task::spawn_blocking(move || {
@@ -364,7 +398,7 @@ pub async fn open(
             },
             _ => err,
         })?;
-    let feed = Feed::new(host.clone(), tab);
+    let feed = Feed::new(host.clone(), tab, Arc::clone(&chats.news));
     chats.outcomes.reopened(&target, &feed);
     let chat = Chat {
         target,

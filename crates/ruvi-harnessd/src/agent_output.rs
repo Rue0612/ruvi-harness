@@ -142,6 +142,7 @@ impl TurnHooks for TurnRelay<'_, '_> {
     }
 
     fn event(&mut self, event: &AgentEvent) {
+        self.ctx.activity.saw(event);
         match event {
             AgentEvent::TextDelta { text } => self.stream(OutputKind::Text, text),
             AgentEvent::ToolCall { tool, summary } => {
@@ -154,7 +155,7 @@ impl TurnHooks for TurnRelay<'_, '_> {
 }
 
 /// `tool: summary`, or the tool alone when the summary adds nothing.
-fn tool_line(tool: &str, summary: &str) -> String {
+pub(crate) fn tool_line(tool: &str, summary: &str) -> String {
     let tool = cut_chars(tool, SUMMARY_LIMIT);
     let summary = cut_chars(summary, SUMMARY_LIMIT);
     if summary.is_empty() || summary == tool {

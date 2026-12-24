@@ -36,6 +36,8 @@ const PLACEHOLDER: &str = "What should the agent do?";
 const SWITCH_AGENT: &str = "agent";
 /// What the menu sends for its worktrees line.
 pub const WORKTREES: &str = "worktrees";
+/// What the menu sends for its map line.
+pub const MAP: &str = "map";
 /// Between the mode and the agent.
 const SEPARATOR: &str = " · ";
 /// In the place of the agent when the config has none that can start.
@@ -66,6 +68,7 @@ struct State {
     agent: usize,
     mode: Mode,
     worktrees: Option<usize>,
+    running: Option<usize>,
     message: Option<Span>,
     /// An agent is starting: one at a time.
     starting: bool,
@@ -97,9 +100,16 @@ impl State {
             note: String::new(),
             note_style: Style::Muted,
         };
+        let open = self.running.map(|n| format!("{n} open"));
         let count = self.worktrees.map(|n| n.to_string());
         vec![
             item(&self.keys.new_agent, "New agent", HomeItemKind::Write),
+            HomeItem {
+                action: MAP.to_owned(),
+                note: open.unwrap_or_default(),
+                note_style: Style::Info,
+                ..item(&self.keys.map, "Map of the agents", HomeItemKind::Action)
+            },
             item(&self.keys.pending, "Pending", HomeItemKind::Pending),
             HomeItem {
                 action: WORKTREES.to_owned(),
@@ -129,6 +139,7 @@ impl State {
                 self.agent = at.unwrap_or(0);
                 self.agents = Some(facts.agents);
                 self.worktrees = facts.worktrees;
+                self.running = facts.running;
                 self.message.take_if(|m| m.style == Style::Warn);
             }
             Err(problem) => self.message = Some(Span::new(problem, Style::Warn)),
@@ -223,6 +234,7 @@ impl Home {
             agent: 0,
             mode: Mode::default(),
             worktrees: None,
+            running: None,
             message: None,
             starting: false,
         };
@@ -284,12 +296,11 @@ impl Home {
         })
     }
 
-    /// Whether a `home/action` asks for the worktrees.
-    pub fn wants_worktrees(&self, params: Value) -> bool {
-        let action: Result<HomeActionParams, _> = serde_json::from_value(params);
-        action.is_ok_and(|a| {
-            a.action == WORKTREES && self.lock().as_ref().is_some_and(|s| s.tab == a.tab)
-        })
+    /// The menu line a `home/action` of the open home asks for.
+    pub fn action(&self, params: Value) -> Option<String> {
+        let HomeActionParams { tab, action } = serde_json::from_value(params).ok()?;
+        let open = self.lock();
+        open.as_ref().filter(|s| s.tab == tab).map(|_| action)
     }
 
     /// Takes a `ui/input/closed`: the home's tab is gone.
