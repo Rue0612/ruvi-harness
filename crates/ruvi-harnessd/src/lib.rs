@@ -19,10 +19,12 @@
 pub mod agent_confirm;
 pub mod agent_diagnostics;
 #[cfg(unix)]
+mod agent_home;
 pub mod agent_mcp;
 pub mod agent_mcp_service;
 pub mod agent_output;
 pub mod agent_output_read;
+pub mod agent_shell;
 pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
 pub mod agent_shell_git;
@@ -31,6 +33,7 @@ pub mod agent_stats_calls;
 pub mod agent_surgical;
 pub mod agent_surgical_edit;
 pub mod agent_surgical_map;
+pub mod agent_turn_asks;
 pub mod agent_verify;
 mod agent_verify_steps;
 pub mod agent_zone_c;
@@ -51,6 +54,7 @@ pub mod explain;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
+pub mod mutation;
 pub mod peer;
 pub mod proofs;
 pub mod quotas;
@@ -66,6 +70,8 @@ mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_explain;
+#[cfg(unix)]
+mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;

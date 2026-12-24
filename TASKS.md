@@ -27,11 +27,13 @@ Daemon, three zones, quotas, worktrees, ACP and driver agents, tool permission d
 **1.2 Tools and checks**
 - [x] `verify` tool, with the line and column of a syntax error ([design](./docs/verification-design.md))
 - [x] `git` and `cargo` shims, with compact output ([design](./docs/command-shims-design.md))
+- [x] `shell` tool: any command, in Zone C, after you allow it ([decision 0015](./docs/decisions/0015-shell-tool.md))
 - [x] Wasted calls in the flight recorder ([design](./docs/flight-recorder-design.md))
 - [x] Surgical reads and edits for agents ([design](./docs/surgical-tools-design.md))
 - [x] `repo_map` for agents, of the code as it is now ([design](./docs/surgical-tools-design.md))
 - [x] Red→Green proofs and gate badges in the review ([design](./docs/test-proofs-design.md))
 - [x] Review signals without a model: untested functions, new use of processes, network and files ([design](./docs/reviewer-design.md))
+- [x] Mutation testing on demand, from the review map ([design](./docs/reviewer-design.md))
 - [ ] LSP quickfix step in `verify`, once Ruvi's API can apply code actions
 
 **1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4.

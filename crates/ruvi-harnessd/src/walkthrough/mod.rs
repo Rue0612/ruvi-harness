@@ -77,6 +77,13 @@ pub struct ChangedFile {
     pub status: Status,
 }
 
+/// Id of the node that runs mutation testing.
+pub const MUTATE_NODE_ID: &str = "mutate";
+/// Id of its action, as `ui/flow/action` names it.
+pub const MUTATE_ACTION_ID: &str = "mutate";
+/// Key of its action.
+const MUTATE_KEY: &str = "t";
+
 /// What a walkthrough is built from.
 pub struct WalkthroughInput<'a> {
     /// The symbol graph of the base tree.

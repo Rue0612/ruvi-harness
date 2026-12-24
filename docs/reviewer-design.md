@@ -1,6 +1,6 @@
 # Reviewer design
 
-Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md)). Built: the signals of §1, except the rows marked "later", and the pairing of §2.
+Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md)). Built: the signals of §1, except the rows marked "later", the pairing of §2, and §3.
 
 ## 1. Signals, at 0 tokens
 
@@ -41,7 +41,18 @@ A refactor must keep its tests. The `tests` gate runs them on the new code. A re
 
 ## 3. Mutation testing, on demand
 
-The parser helper suggests simple bodies from the return type (`true`, `()`, `Ok(())`, `Default::default()`). Only the tests that reach the function run.
+The review map has a **Test the tests** node. Press `t` on it. The harness replaces the body of each changed function with a simple one, and runs only the tests that reach it. The parser helper picks the bodies from the return type:
+
+| Returns | Bodies tried |
+|---|---|
+| Nothing | `()` |
+| `bool` | `true`, `false` |
+| An integer | `0`, `1` |
+| A float, `&str`, `Option` | `0.0`, `""`, `None` |
+| `Result<()>`, other `Result` | `Ok(())`, `Ok(Default::default())` |
+| Anything else owned | `Default::default()` |
+
+Other references, pointers, `!` and `impl Trait` get none, and neither does a body that already is the replacement. The helper only names a body from that list, never sends code.
 
 | With the broken body | Shows as |
 |---|---|
@@ -50,7 +61,10 @@ The parser helper suggests simple bodies from the return type (`true`, `()`, `Ok
 | It doesn't build | Not counted |
 | Stopped by the time limit | Unfinished |
 
-It costs one build for each broken body, so there's a limit per review, and the review says how many functions were left out. The time isn't measured yet.
+- A test that doesn't pass before anything is broken proves nothing, so it isn't used.
+- A function no test reaches is already a risk (§1), so it isn't broken.
+- It costs one build for each broken body. `max_mutated_functions` limits a run, and the map says how many functions were left out.
+- It runs in Zone C, in its own worktree and build directory. Git writes each broken file, so a link planted by a test is never followed.
 
 ## 4. The model
 

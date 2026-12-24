@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use crate::chat::Target;
 use crate::host::{Host, HostError};
 use crate::protocol::{Position, methods};
+use crate::review_mutants::Mutations;
 use crate::review_proofs::{OpenedReview, add_proofs};
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
@@ -36,11 +37,15 @@ const REVIEW_TITLE_PREFIX: &str = "Review";
 /// The head each agent's last review ended at, so the next review holds only
 /// later work.
 #[derive(Clone, Default)]
-pub struct Reviews(Arc<Mutex<HashMap<(PathBuf, String), String>>>);
+pub struct Reviews {
+    heads: Arc<Mutex<HashMap<(PathBuf, String), String>>>,
+    /// The open walkthroughs that can test their tests.
+    pub(crate) mutations: Mutations,
+}
 
 impl Reviews {
     fn lock(&self) -> MutexGuard<'_, HashMap<(PathBuf, String), String>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.heads.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn key(target: &Target) -> (PathBuf, String) {
@@ -316,6 +321,9 @@ pub async fn after_turn(
         point_into(&mut flow, &opened["review"], &review);
         match host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
             Ok(shown) => {
+                reviews
+                    .mutations
+                    .opened(&shown["flow"], target, &base, &head, &flow["nodes"]);
                 let opened = OpenedReview {
                     target: target.clone(),
                     base,

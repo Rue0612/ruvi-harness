@@ -39,6 +39,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         extra_env: &[("HTTP_PROXY", "http://127.0.0.1:8080")],
         tool_paths: &[],
         read_only_files: &[],
+        writable_dirs: &[],
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,
@@ -223,6 +224,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
         extra_env: &[],
         tool_paths: &[&tool],
         read_only_files: &[(&login, &placed)],
+        writable_dirs: &[],
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,
@@ -244,6 +246,57 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
         bind_at(&agent_tmp) < bind_at(&placed),
         "the file is mounted over its writable parent: {args:?}"
     );
+}
+
+/// A read-only home inside the writable temporary directory, a file placed in
+/// it, and the one directory of it that stays writable: each is mounted after
+/// the directory around it.
+#[test]
+fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path().join("worktree");
+    let agent_tmp = tmp.path().join("tmp");
+    let empty_ro = tmp.path().join("empty");
+    let home = agent_tmp.join("home");
+    let sessions = home.join(".agent/sessions");
+    for d in [&wt, &sessions, &empty_ro] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let (login, placed) = (tmp.path().join("login"), home.join(".agent/login"));
+    let launcher = ZoneLauncher {
+        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
+    };
+    let spec = ZoneASpec {
+        worktree: &wt,
+        git_common_dir: tmp.path(),
+        tmp_dir: &agent_tmp,
+        proxy_socket_dir: tmp.path(),
+        mcp_socket_dir: None,
+        path_var: None,
+        home: None,
+        limits: ResourceLimits::console_defaults(),
+        extra_env: &[],
+        tool_paths: &[],
+        read_only_files: &[(&home, &home), (&login, &placed)],
+        writable_dirs: &[&sessions],
+        shimmed_programs: &[],
+        hidden_dirs: &[],
+        canary_env_file: None,
+    };
+    let (args, _guard) = launcher
+        .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])
+        .unwrap();
+    let mount = |flag: &str, dest: &Path| {
+        args.windows(3)
+            .position(|w| w[0] == flag && w[2] == dest.as_os_str())
+            .unwrap_or_else(|| panic!("no {flag} at {}: {args:?}", dest.display()))
+    };
+    let around = mount("--bind-try", &agent_tmp);
+    let read_only = mount("--ro-bind", &home);
+    assert!(around < read_only, "{args:?}");
+    assert!(read_only < mount("--ro-bind", &placed), "{args:?}");
+    assert!(read_only < mount("--bind-try", &sessions), "{args:?}");
 }
 
 /// The agent's MCP directory is mounted read-only at the fixed in-zone path,
@@ -277,6 +330,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
         extra_env: &[],
         tool_paths: &[],
         read_only_files: &[],
+        writable_dirs: &[],
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,

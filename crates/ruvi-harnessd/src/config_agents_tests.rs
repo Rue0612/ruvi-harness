@@ -44,7 +44,8 @@ fn install(root: &Path, id: &str, url: &str, driver: &str) {
 
 const DEFAULTS: &str = "[driver]\negress_hosts = [\"api.anthropic.com\"]\n\
                         tool_paths = [\"~/.local/share/claude\"]\n\
-                        home_files = [{ source = \"~/.claude/.credentials.json\", target = \".claude/.credentials.json\" }]\n";
+                        home_files = [{ source = \"~/.claude/.credentials.json\", target = \".claude/.credentials.json\" }]\n\
+                        home_writable = [\".claude/projects\"]\n";
 
 #[test]
 fn a_release_driver_runs_the_installed_executable_with_its_defaults() {
@@ -66,6 +67,7 @@ fn a_release_driver_runs_the_installed_executable_with_its_defaults() {
     assert_eq!(config.egress_hosts, ["api.anthropic.com"]);
     assert_eq!(config.tool_paths, ["~/.local/share/claude"]);
     assert_eq!(config.home_files[0].target, ".claude/.credentials.json");
+    assert_eq!(config.home_writable, [".claude/projects"]);
 }
 
 #[test]
@@ -74,6 +76,7 @@ fn a_key_the_user_writes_replaces_the_driver_default() {
     install(tmp.path(), "claude", URL, DEFAULTS);
     let mut entry = by_release();
     entry.home_files = Some(Vec::new());
+    entry.home_writable = Some(Vec::new());
     entry.egress_hosts = Some(vec!["api.example.com".to_owned()]);
     let config = entry.resolve("claude", tmp.path()).unwrap();
     assert_eq!(config.home_files, Vec::new());

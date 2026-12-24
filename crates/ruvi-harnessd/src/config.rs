@@ -22,6 +22,9 @@ pub const DEFAULT_CHECKPOINT_EMAIL: &str = "ruvi-harness@localhost";
 /// Default message of a checkpoint commit made without one.
 pub const DEFAULT_CHECKPOINT_MESSAGE: &str = "Checkpoint";
 
+/// Default most functions one mutation run breaks.
+pub const DEFAULT_MAX_MUTATED_FUNCTIONS: usize = 10;
+
 /// Post-turn write application policy configured in trusted user config
 /// (`docs/decisions/0001-opt-in-write-policy.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +100,8 @@ pub struct HarnessConfig {
     pub max_session_cost_micros: u64,
     /// Maximum clean, merged, unlocked worktrees kept per repository.
     pub max_finished_worktrees: usize,
+    /// Most changed functions one mutation run breaks. Each costs a build.
+    pub max_mutated_functions: usize,
     /// Agents `agent/start` can launch, by id
     /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).
     pub agents: BTreeMap<String, AgentConfig>,
@@ -117,6 +122,7 @@ impl Default for HarnessConfig {
             max_session_tokens: DEFAULT_MAX_SESSION_TOKENS,
             max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
+            max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
             agents: BTreeMap::new(),
         }
     }

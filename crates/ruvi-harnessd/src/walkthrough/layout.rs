@@ -6,12 +6,13 @@ use std::fmt::Write as _;
 use collective::cartography::graph::{Coverage, EdgeKind, NodeId, SymbolGraph};
 use serde_json::{Value, json};
 
+use crate::mutation::is_function;
 use crate::proofs::PROOFS_TAG;
 
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
-    MAX_NODE_TITLE_CHARS, STEP_MODE_MAX_NODES, SUMMARY_NODE_ID, SYMBOLS_FIELD, Status,
-    WalkthroughInput, clip, file_cohort, node_of,
+    MAX_NODE_TITLE_CHARS, MUTATE_ACTION_ID, MUTATE_KEY, MUTATE_NODE_ID, STEP_MODE_MAX_NODES,
+    SUMMARY_NODE_ID, SYMBOLS_FIELD, Status, WalkthroughInput, clip, file_cohort, node_of,
 };
 
 /// Whole-change facts for the summary node.
@@ -45,7 +46,12 @@ pub(crate) fn flow(
 ) -> Value {
     let total = items.len();
     let per_cohort = cohort_counts(&items);
-    let room = MAX_FLOW_NODES - 1;
+    // Room for the summary node, and for the mutation one when there is a
+    // changed function to break.
+    let mutable = items
+        .iter()
+        .any(|item| item.status != Status::Removed && item.key.as_ref().is_some_and(is_function));
+    let room = MAX_FLOW_NODES - 1 - usize::from(mutable);
     let (items, level) = if items.len() <= room {
         (items, Level::Symbols)
     } else {
@@ -76,6 +82,9 @@ pub(crate) fn flow(
         "target": { "kind": "none" },
     })];
     nodes.extend(order.iter().map(|&i| node_json(&items[i], held)));
+    if mutable {
+        nodes.push(mutate_node());
+    }
     let edges: Vec<Value> = edges
         .iter()
         .map(|e| {
@@ -112,6 +121,18 @@ pub(crate) fn flow(
             { "id": PROOFS_TAG, "label": "Proofs", "style": "ok" },
         ],
         (SYMBOLS_FIELD): symbols,
+    })
+}
+
+/// The map item that runs mutation testing (`docs/reviewer-design.md` §3).
+fn mutate_node() -> Value {
+    json!({
+        "id": MUTATE_NODE_ID,
+        "title": "Test the tests",
+        "body": "Breaks each changed function on purpose and shows the ones no test notices. Each one costs a build. Press t on this card to run; from the map, m opens the card.",
+        "kind": "question",
+        "target": { "kind": "none" },
+        "actions": [{ "id": MUTATE_ACTION_ID, "label": "Run", "key": MUTATE_KEY }],
     })
 }
 

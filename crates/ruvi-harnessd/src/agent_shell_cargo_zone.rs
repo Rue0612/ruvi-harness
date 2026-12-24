@@ -15,7 +15,7 @@ const HOME_ENV: &str = "HOME";
 const CARGO_COLOR_ENV: (&str, &str) = ("CARGO_TERM_COLOR", "never");
 
 /// Where and how one agent's cargo commands run.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ZoneCCargo {
     /// The agent's Zone C.
     pub zone: Arc<ZoneCCommand>,
@@ -27,8 +27,18 @@ pub struct ZoneCCargo {
     pub timeout: Duration,
 }
 
-impl CommandConsole for ZoneCCargo {
-    fn run(&self, args: &[String]) -> Result<ConsoleRun, String> {
+impl ZoneCCargo {
+    /// Runs `program` with `args` where and how cargo runs, with `extra_env`
+    /// besides cargo's own environment.
+    ///
+    /// # Errors
+    /// A line for the agent when the run could not start.
+    pub fn run_program(
+        &self,
+        program: &str,
+        args: &[String],
+        extra_env: &[(&str, &str)],
+    ) -> Result<ConsoleRun, String> {
         let home = self
             .home
             .as_ref()
@@ -37,13 +47,20 @@ impl CommandConsole for ZoneCCargo {
         if let Some(home) = &home {
             env.push((HOME_ENV, home.as_str()));
         }
+        env.extend_from_slice(extra_env);
         let setup = CommandSetup {
-            program: CARGO_PROGRAM,
+            program,
             target_dir: Some(&self.target_dir),
             home: self.home.as_deref(),
             env: &env,
             timeout: self.timeout,
         };
         self.zone.run(&setup, args)
+    }
+}
+
+impl CommandConsole for ZoneCCargo {
+    fn run(&self, args: &[String]) -> Result<ConsoleRun, String> {
+        self.run_program(CARGO_PROGRAM, args, &[])
     }
 }

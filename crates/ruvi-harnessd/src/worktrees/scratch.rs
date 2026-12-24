@@ -15,6 +15,8 @@ use crate::git::Git;
 /// Git's global option that turns off pathspec magic and globs, so a path
 /// from a tree is only ever that path.
 const LITERAL_PATHSPECS: &str = "--literal-pathspecs";
+/// Git's index mode of a file that is not executable.
+const REGULAR_FILE_MODE: &str = "100644";
 /// File inside a worktree that names its git directory.
 const DOT_GIT: &str = ".git";
 
@@ -82,6 +84,32 @@ impl WorktreeStore {
                 git.run(&args)?;
             }
         }
+        Ok(())
+    }
+
+    /// Replaces the file at `path` of the scratch worktree at `dir` with
+    /// `text`. Git writes it, from a copy the daemon puts at `staging`, so
+    /// a link left in the worktree is replaced and never followed.
+    ///
+    /// # Errors
+    /// When git or writing `staging` fails.
+    pub fn write_scratch(
+        &self,
+        dir: &Path,
+        path: &str,
+        text: &str,
+        staging: &Path,
+    ) -> Result<(), WorktreeError> {
+        let git_dir = self
+            .scratch_git_dir(dir)
+            .ok_or_else(|| WorktreeError::Gone(dir.to_string_lossy().into_owned()))?;
+        let git = Git::in_worktree(&git_dir, dir);
+        std::fs::write(staging, text)?;
+        let source = staging.to_string_lossy();
+        let blob = git.run(&["hash-object", "-w", "--no-filters", "--", &source])?;
+        let entry = format!("{REGULAR_FILE_MODE},{blob},{path}");
+        git.run(&["update-index", "--cacheinfo", &entry])?;
+        git.run(&["checkout-index", "--force", "--", path])?;
         Ok(())
     }
 

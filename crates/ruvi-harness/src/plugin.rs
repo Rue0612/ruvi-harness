@@ -153,6 +153,10 @@ impl Plugin {
             methods::UI_INPUT_SUBMIT => self.chats.submit(&self.host, params),
             #[cfg(unix)]
             methods::UI_INPUT_CLOSED => self.chats.closed(params),
+            #[cfg(unix)]
+            methods::UI_FLOW_ACTION => self.chats.flow_action(&self.host, &params),
+            #[cfg(unix)]
+            methods::UI_FLOW_CLOSED => self.chats.flow_closed(&params),
             methods::INITIALIZED => {
                 for problem in std::mem::take(&mut self.problems) {
                     self.tell_user(Level::Warn, &problem);

@@ -34,7 +34,7 @@ flowchart LR
 
 | Zone | Runs | Can reach |
 |---|---|---|
-| **A** | Agents and drivers | Its worktree, a private home and temp directory, and the egress proxy |
+| **A** | Agents and drivers | Its worktree, a read-only private home ([0016](./docs/decisions/0016-read-only-agent-home.md)), a temp directory, and the egress proxy |
 | **B** | `ruvi-harnessd`, trusted | A Unix socket only (`0700` directory, `0600` socket, same user by `SO_PEERCRED`). No TCP port |
 | **C** | One console command | Its worktree and build directory. No network and no secrets |
 
@@ -47,7 +47,7 @@ Console commands have three tiers:
 
 - **Tier 0:** built into the daemon, no shell. For example diagnostics.
 - **Tier 1:** allowlisted offline commands, in Zone C: `cargo check`, `test`, `clippy`, `fmt`, read-only Git, `pytest`.
-- **Tier 2:** anything else, including the network. It needs your approval, which shows the exact `argv`, directory, network use and writable paths.
+- **Tier 2:** anything else, including the network. It needs your approval, which shows the exact command. Agents get here with the `shell` tool, always in Zone C with no network ([0015](./docs/decisions/0015-shell-tool.md)).
 
 Plan mode is read-only because the daemon refuses to write, not because a prompt says so.
 
