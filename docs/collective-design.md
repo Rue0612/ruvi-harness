@@ -78,6 +78,14 @@ A team is a few agents, an area of the code, a budget, and contracts with the ot
 
 Teams are formed for each goal. A specialty lives in the role and the instructions, not in the team's borders.
 
+**A team can span two projects,** such as a plugin and the editor it runs in:
+
+- **The plan** names the project of each piece. What one project promises the other is a contract, like any other.
+- **A piece belongs to one project,** and its agent changes nothing in the other meanwhile. Work that touches both is split in two pieces, one for each. The same agent may do one after the other: the only case where an agent takes a second piece.
+- **Each project keeps its own accepted line, reviews and merge,** so it is clear what you accept in each.
+- **Tests run on both new versions together,** besides each project's own.
+- **Merges can't happen at once.** The provider goes first, and each side must also pass with the other's old version. You merge, as always.
+
 ## 5. Avoiding conflicts
 
 Cheapest first. Most conflicts should die in the first three.
@@ -194,5 +202,8 @@ If orchestrators don't pay for themselves, they stay off.
 | 17 | Roles: tester and reviewer | the builder can't touch its test |
 | 18 | Orchestrator on call | a refused contract gives a new plan, and nothing runs before your yes |
 | 19 | Benchmark, with and without orchestrators | section 9 |
+| | **E. Teams across two projects** | |
+| 20 | Plan with a project for each piece; contracts between projects | a piece can't change the other project; a plan without the join order is refused |
+| 21 | Both new versions tested together, and each with the other's old one | a change that breaks the old version of the other side is held |
 
 Part A is useful alone, with two agents you start by hand, and PR 1 goes first. Only Rust has symbols and built-in tests today, so teams start with Rust only.
