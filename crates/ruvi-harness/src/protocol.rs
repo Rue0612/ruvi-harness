@@ -188,6 +188,8 @@ pub struct ChatOpenParams {
 pub struct ConfirmChoice {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<char>,
 }
 
 /// `ui/confirm` parameters: a question in Ruvi's standard choice dialog.
