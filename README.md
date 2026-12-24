@@ -95,7 +95,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 
 `<Tab>` completes subcommands, ids and agent names.
 
-- **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The `shell` tool always asks, and shows the whole command.
+- **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The `shell` tool always asks, and never sends you a shortened command.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. Files you also changed, deletions, and binary or large files are listed for `git merge`.
 - **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out.
 
