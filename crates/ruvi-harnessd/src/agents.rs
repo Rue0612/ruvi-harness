@@ -11,6 +11,7 @@ use std::time::Duration;
 use ruvi_harness_sandbox::{CanaryRegistry, EgressProxyServer, StubGuard};
 use serde::Serialize;
 
+use crate::agent_activity::{Activity, Changes, Doing};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
@@ -27,7 +28,7 @@ pub const AGENTS_DIR: &str = "agents";
 /// File receiving the agent process's stderr.
 pub const AGENT_LOG: &str = "agent.log";
 
-/// What `agent/list` and `agent/start` report about an agent.
+/// What an agent is, as `agent/start` reports it.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInfo {
@@ -45,6 +46,17 @@ pub struct AgentInfo {
     pub session_id: String,
     /// The agent's stderr log.
     pub log: PathBuf,
+}
+
+/// An agent in `agent/list`, with what it does now.
+#[derive(Clone, Debug, Serialize)]
+pub struct ListedAgent {
+    /// What the agent is.
+    #[serde(flatten)]
+    pub info: AgentInfo,
+    /// What it does.
+    #[serde(flatten)]
+    pub doing: Doing,
 }
 
 /// Processes and files that live as long as the agent.
@@ -79,6 +91,8 @@ pub struct AgentSlot {
     pub marked: Arc<MarkedMessages>,
     /// The task's flight recorder.
     pub stats: Arc<AgentStats>,
+    /// What the agent does now.
+    pub activity: Activity,
     /// Secrets and canaries the agent's proxy watches for.
     pub secrets: Arc<CanaryRegistry>,
     pub(crate) turns: AtomicU64,
@@ -133,7 +147,10 @@ type AgentMap = BTreeMap<(PathBuf, String), Arc<AgentSlot>>;
 
 /// Running agents keyed by `(repository root, agent id)`.
 #[derive(Clone, Default)]
-pub struct AgentTable(Arc<Mutex<AgentMap>>);
+pub struct AgentTable {
+    agents: Arc<Mutex<AgentMap>>,
+    changes: Arc<Changes>,
+}
 
 impl std::fmt::Debug for AgentTable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -145,7 +162,7 @@ impl std::fmt::Debug for AgentTable {
 
 impl AgentTable {
     fn lock(&self) -> std::sync::MutexGuard<'_, AgentMap> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.agents.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Adds a started agent.
@@ -153,6 +170,7 @@ impl AgentTable {
         let slot = Arc::new(slot);
         let key = (slot.info.repo_root.clone(), slot.info.id.clone());
         self.lock().insert(key, Arc::clone(&slot));
+        self.changes.tell();
         slot
     }
 
@@ -167,13 +185,26 @@ impl AgentTable {
     /// Takes the agent `id` on `repo_root` out of the table.
     #[must_use]
     pub fn remove(&self, repo_root: &Path, id: &str) -> Option<Arc<AgentSlot>> {
-        self.lock()
-            .remove(&(repo_root.to_path_buf(), id.to_owned()))
+        let removed = self
+            .lock()
+            .remove(&(repo_root.to_path_buf(), id.to_owned()));
+        self.changes.tell();
+        removed
+    }
+
+    /// Counts what changes in the agents and what they do.
+    #[must_use]
+    pub const fn changes(&self) -> &Arc<Changes> {
+        &self.changes
     }
 
     /// Every running agent.
     #[must_use]
-    pub fn list(&self) -> Vec<AgentInfo> {
-        self.lock().values().map(|s| s.info.clone()).collect()
+    pub fn list(&self) -> Vec<ListedAgent> {
+        let listed = |slot: &Arc<AgentSlot>| ListedAgent {
+            info: slot.info.clone(),
+            doing: slot.activity.doing(),
+        };
+        self.lock().values().map(listed).collect()
     }
 }

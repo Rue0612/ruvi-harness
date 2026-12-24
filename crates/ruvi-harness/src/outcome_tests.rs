@@ -35,7 +35,7 @@ impl Tab {
     fn open() -> (Self, Feed) {
         let (tx, rx) = mpsc::unbounded_channel();
         let host = Host::new(tx);
-        let feed = Feed::new(host.clone(), 1);
+        let feed = Feed::new(host.clone(), 1, Arc::default());
         let shown = Shown::default();
         (Self { host, rx, shown }, feed)
     }
@@ -90,9 +90,12 @@ async fn reasons_wait_until_a_turn_that_carried_them_succeeds() {
     let (outcomes, (mut tab, feed)) = (Outcomes::default(), Tab::open());
     outcomes.opened(REVIEW, &target(), &feed, "Review 5 · 1 file".to_owned());
     assert_eq!(tab.take(2).await.waiting, [1]);
+    let needs = || outcomes.needs().into_iter().map(|(_, what)| what);
+    assert_eq!(needs().collect::<Vec<_>>(), ["review 5"]);
     outcomes.resolved(rejected(REVIEW, "keep the old doc"));
     let shown = tab.take(3).await;
     assert_eq!(shown.waiting, [2]);
+    assert_eq!(needs().collect::<Vec<_>>(), [SEND_REASONS]);
     assert_eq!(
         shown.blocks[&2],
         format!(
@@ -114,6 +117,7 @@ async fn reasons_wait_until_a_turn_that_carried_them_succeeds() {
     assert_eq!(shown.waiting, [] as [u64; 0]);
     assert!(shown.blocks[&2].ends_with("Your reasons were sent"));
     assert_eq!(outcomes.feedback(&target()), None);
+    assert_eq!(needs().count(), 0);
 }
 
 /// Reasons given while a turn runs were not in its message, so they stay.
