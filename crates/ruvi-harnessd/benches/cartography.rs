@@ -231,7 +231,7 @@ mod linux {
         let Some(last) = samples.len().checked_sub(1) else {
             return Duration::ZERO;
         };
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             clippy::cast_precision_loss,
@@ -241,7 +241,7 @@ mod linux {
         samples[index.min(last)]
     }
 
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "line and byte counts far below 2^52"
     )]
@@ -259,7 +259,7 @@ mod linux {
         usize::from(measured > target)
     }
 
-    #[allow(clippy::cast_precision_loss, reason = "durations far below 2^52 us")]
+    #[expect(clippy::cast_precision_loss, reason = "durations far below 2^52 us")]
     fn millis(duration: Duration) -> String {
         format!("{:.3} ms", duration.as_micros() as f64 / MICROS_PER_MILLI)
     }
