@@ -103,6 +103,8 @@ fn purge_removes_the_file_and_second_purge_is_not_found() {
 fn notes_are_private_to_the_owner() {
     // Verifies notes may hold sensitive text, so dir is 0700 and file is 0600.
     use std::os::unix::fs::PermissionsExt;
+
+    use crate::private_fs::{PRIVATE_DIR_MODE, PRIVATE_FILE_MODE};
     let dir = tempfile::tempdir().unwrap();
     let path = write_note(dir.path(), &sample("n-1"), "x").unwrap();
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;

@@ -10,9 +10,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use collective::private_fs::create_private_dir;
 use ruvi_harness_sandbox::ZoneGit;
 
-use super::{DOT_GIT, WorktreeError, WorktreeStore, create_private_dir};
+use super::{DOT_GIT, WorktreeError, WorktreeStore};
 use crate::git::{Git, GitError};
 
 /// The file mounted over the worktree's `.git`.

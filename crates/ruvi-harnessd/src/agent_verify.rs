@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_git::ShellGit;
+use crate::agent_surgical::FileReader;
 use crate::agent_verify_steps::{LoopRunner, Snapshot};
 use crate::agent_zone_c::{CommandConsole, CommandSetup, ConsoleRun, ShellAnswer, ZoneCCommand};
 use crate::cartography::IndexerSandbox;
@@ -80,8 +81,8 @@ pub struct VerifyTools {
     pub cargo: Arc<ShellCargo>,
     /// [`HASH_PROGRAM`] in Zone C.
     pub hasher: Box<dyn CommandConsole>,
-    /// [`READ_PROGRAM`] in Zone C.
-    pub reader: Box<dyn CommandConsole>,
+    /// Reads changed Rust files in Zone C.
+    pub reader: Box<dyn FileReader>,
     /// The confined parser helper; without it the syntax step reports itself
     /// unavailable and the rest still runs.
     pub indexer: Option<IndexerSandbox>,

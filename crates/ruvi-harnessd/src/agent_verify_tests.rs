@@ -10,12 +10,14 @@ use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
-use ruvi_harness_sandbox::ExecutionMode;
+use ruvi_harness_sandbox::{Bubblewrap, ExecutionMode};
 
 use super::*;
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_git::ShellGit;
+use crate::agent_surgical::FileReader;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun};
+use crate::cartography::IndexerSandbox;
 
 const OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const CHECK_OK: &str = "{\"reason\":\"build-finished\",\"success\":true}\n";
@@ -40,17 +42,15 @@ impl CommandConsole for Scripted {
     }
 }
 
-/// Stands in for the Zone C hash and read programs: answers from the
-/// worktree on disk, as `sha256sum -z -- <paths>` and
-/// `head -c <limit> -- <path>` would, and records every call.
+/// Stands in for the Zone C hash program: answers from the worktree on disk,
+/// as `sha256sum -z -- <paths>` would, and records every call.
 #[derive(Debug)]
-struct FilePrograms {
+struct HashProgram {
     root: PathBuf,
-    hashes: bool,
     calls: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
-impl CommandConsole for FilePrograms {
+impl CommandConsole for HashProgram {
     fn run(&self, args: &[String]) -> Result<ConsoleRun, String> {
         self.calls.lock().unwrap().push(args.to_vec());
         let paths = &args[args.iter().position(|arg| arg == "--").unwrap() + 1..];
@@ -59,16 +59,45 @@ impl CommandConsole for FilePrograms {
             let Ok(bytes) = fs::read(self.root.join(path)) else {
                 return Ok(run(1, &stdout));
             };
-            if self.hashes {
-                for byte in Sha256::digest(&bytes) {
-                    let _ = write!(stdout, "{byte:02x}");
-                }
-                let _ = write!(stdout, "  {path}\0");
-            } else {
-                stdout.push_str(&String::from_utf8_lossy(&bytes));
+            for byte in Sha256::digest(&bytes) {
+                let _ = write!(stdout, "{byte:02x}");
             }
+            let _ = write!(stdout, "  {path}\0");
         }
         Ok(run(0, &stdout))
+    }
+}
+
+/// Stands in for [`crate::agent_surgical::ZoneCReader`], recording single and
+/// batched calls separately.
+#[derive(Debug)]
+struct RecordingReader {
+    root: PathBuf,
+    single_calls: Arc<Mutex<Vec<String>>>,
+    batch_calls: Arc<Mutex<Vec<Vec<String>>>>,
+}
+
+impl FileReader for RecordingReader {
+    fn read(&self, path: &str, limit: u32) -> Result<Vec<u8>, String> {
+        self.single_calls.lock().unwrap().push(path.to_owned());
+        let mut bytes = fs::read(self.root.join(path)).map_err(|err| err.to_string())?;
+        bytes.truncate(usize::try_from(limit).unwrap());
+        Ok(bytes)
+    }
+
+    fn read_batch(&self, paths: &[&str], limit: u32) -> Vec<Result<Vec<u8>, String>> {
+        self.batch_calls
+            .lock()
+            .unwrap()
+            .push(paths.iter().map(|&path| path.to_owned()).collect());
+        paths
+            .iter()
+            .map(|path| {
+                let mut bytes = fs::read(self.root.join(path)).map_err(|err| err.to_string())?;
+                bytes.truncate(usize::try_from(limit).unwrap());
+                Ok(bytes)
+            })
+            .collect()
     }
 }
 
@@ -87,12 +116,18 @@ struct Fixture {
     runs: Arc<Mutex<Vec<Vec<String>>>>,
     answers: Arc<Mutex<Vec<(&'static str, ConsoleRun)>>>,
     file_calls: Arc<Mutex<Vec<Vec<String>>>>,
+    read_single_calls: Arc<Mutex<Vec<String>>>,
+    read_batch_calls: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 impl Fixture {
     /// A worktree where `Cargo.toml` changed, git and cargo succeeding, in
     /// a Build turn.
     fn new() -> Self {
+        Self::with_indexer(None)
+    }
+
+    fn with_indexer(indexer: Option<IndexerSandbox>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("Cargo.toml"), "[package]\n").unwrap();
         let runs = Arc::default();
@@ -114,17 +149,21 @@ impl Fixture {
         let git = ShellGit::new(Box::new(console()), worktree.clone(), Arc::clone(&mode));
         let cargo = ShellCargo::new(Box::new(console()), worktree.clone(), Arc::clone(&mode));
         let file_calls: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
-        let programs = |hashes| FilePrograms {
-            root: worktree.clone(),
-            hashes,
-            calls: Arc::clone(&file_calls),
-        };
+        let read_single_calls: Arc<Mutex<Vec<String>>> = Arc::default();
+        let read_batch_calls: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
         let tools = VerifyTools {
             git: Arc::new(git),
             cargo: Arc::new(cargo),
-            hasher: Box::new(programs(true)),
-            reader: Box::new(programs(false)),
-            indexer: None,
+            hasher: Box::new(HashProgram {
+                root: worktree.clone(),
+                calls: Arc::clone(&file_calls),
+            }),
+            reader: Box::new(RecordingReader {
+                root: worktree.clone(),
+                single_calls: Arc::clone(&read_single_calls),
+                batch_calls: Arc::clone(&read_batch_calls),
+            }),
+            indexer,
         };
         let verifier = Verifier::new(tools, worktree, Arc::clone(&mode));
         Self {
@@ -134,6 +173,8 @@ impl Fixture {
             runs,
             answers,
             file_calls,
+            read_single_calls,
+            read_batch_calls,
         }
     }
 
@@ -276,4 +317,31 @@ fn files_are_hashed_in_zone_c_after_an_options_end() {
     let _ = fx.verifier.run();
     let calls = fx.file_calls.lock().unwrap();
     assert_eq!(calls[0], ["-z", "--", "-n", "Cargo.toml"]);
+}
+
+/// Regression: `LoopRunner::syntax` reads 10 changed `.rs` files in a single
+/// `read_batch` call instead of 10 individual reads.
+#[test]
+fn syntax_reads_ten_changed_rust_files_in_one_batch() {
+    let dummy_indexer = IndexerSandbox {
+        bubblewrap: Bubblewrap::at(PathBuf::from("/nonexistent/bwrap")),
+        trampoline: PathBuf::from("/nonexistent/ruvi-harnessd"),
+        helper: PathBuf::from("/nonexistent/ruvi-harness-indexer"),
+    };
+    let fx = Fixture::with_indexer(Some(dummy_indexer));
+    let mut status = format!("# branch.oid {OID}\0");
+    let mut expected = Vec::new();
+    for i in 0..10 {
+        let name = format!("file_{i:02}.rs");
+        fs::write(fx.dir.path().join(&name), format!("pub fn f{i}() {{}}\n")).unwrap();
+        let _ = write!(status, "? {name}\0");
+        expected.push(name);
+    }
+    fx.answer("status", run(0, &status));
+    let _ = fx.verifier.run();
+
+    assert_eq!(fx.read_single_calls.lock().unwrap().len(), 0);
+    let batches = fx.read_batch_calls.lock().unwrap();
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0], expected);
 }
