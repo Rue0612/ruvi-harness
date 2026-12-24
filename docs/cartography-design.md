@@ -51,6 +51,7 @@ The harness starts no language server. The plugin reads Ruvi's `editor/diagnosti
 
 - The daemon keeps only those of files in the agent's worktree, for that turn, checked and limited in size.
 - The agent reads them with `lsp_diagnostics` (optional `path`): errors first, `path:line:col` from 1, up to 50 lines, then an `output_read` handle.
+- No language server runs in a worktree, so the tool's description and every answer say an empty list proves nothing and point to the build or tests through `shell`.
 - No diagnostics in a prompt means "not available", never the old ones. Files the agent changes in the turn aren't checked again; `verify` does that.
 
 **Rejected:** our own `rust-analyzer`. It runs build scripts and macros, which are repository code.

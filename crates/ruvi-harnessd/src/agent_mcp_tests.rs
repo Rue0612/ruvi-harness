@@ -319,8 +319,8 @@ fn lsp_diagnostics_serves_the_store_it_was_given() {
                 "params": { "name": TOOL_LSP_DIAGNOSTICS, "arguments": {} } }),
         )
         .unwrap();
-    assert_eq!(
-        answer["result"]["content"][0]["text"],
-        "editor diagnostics: 1 error, 0 warnings, 0 other\na.rs:1:1: error: boom"
+    let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.ends_with("editor diagnostics: 1 error, 0 warnings, 0 other\na.rs:1:1: error: boom")
     );
 }
