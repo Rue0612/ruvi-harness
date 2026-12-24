@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{TaskStats, TokenSource, TurnUsage, WastedCall, WastedReason};
 use crate::capsule::{CapsuleError, validate_task_id};
-use crate::memory::events::{create_private_dir, private_options};
+use crate::private_fs::{create_private_dir, private_options};
 
 /// Version written to, and the newest accepted from, every line.
 pub const STATS_FORMAT_VERSION: u32 = 1;
