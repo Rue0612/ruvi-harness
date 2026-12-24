@@ -6,7 +6,7 @@ use std::time::Duration;
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::{Value, json};
 
-use super::{ConfirmContext, INPUT_LIMIT, cut, decide};
+use super::{ConfirmContext, INPUT_LIMIT, SUMMARY_LIMIT, decide};
 use crate::agents::AgentInfo;
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::peer::{AGENT_CONFIRM, PeerAsk};
@@ -107,11 +107,77 @@ fn plan_mode_and_no_client_deny_without_asking() {
     assert_eq!(decide(&ctx, None, &request()), PermissionDecision::Deny);
 }
 
+/// Asks about `request` with a client that always says yes.
+fn ask_yes(request: &PermissionRequest) -> (PermissionDecision, Vec<Value>) {
+    let info = info();
+    let ctx = ConfirmContext {
+        info: &info,
+        mode: ExecutionMode::Build,
+        timeout: WAIT,
+    };
+    let mut peer = FakePeer {
+        answer: Some(json!({ "allow": true })),
+        asked: Vec::new(),
+    };
+    let decision = decide(&ctx, Some(&mut peer), request);
+    (decision, peer.asked.into_iter().map(|(_, p)| p).collect())
+}
+
 #[test]
-fn long_input_is_cut_with_a_marker() {
-    let long = "x".repeat(INPUT_LIMIT * 2);
-    let cut_text = cut(&long, INPUT_LIMIT);
-    assert_eq!(cut_text.chars().count(), INPUT_LIMIT);
-    assert!(cut_text.ends_with('…'));
-    assert_eq!(cut("short", INPUT_LIMIT), "short");
+fn a_call_the_question_cannot_carry_whole_is_refused_without_asking() {
+    let shell = |command: String| PermissionRequest {
+        input: json!({ "command": command }),
+        ..request()
+    };
+    let room = INPUT_LIMIT - json!({ "command": "" }).to_string().len();
+    let longest = shell("x".repeat(room));
+    let (decision, asked) = ask_yes(&longest);
+    assert_eq!(decision, PermissionDecision::Allow);
+    assert_eq!(asked[0]["input"], longest.input.to_string());
+
+    let too_long = [
+        shell("x".repeat(room + 1)),
+        // One hidden character takes six once it is shown.
+        shell(format!("{}\u{200b}", "x".repeat(room - 5))),
+        PermissionRequest {
+            tool: "t".repeat(SUMMARY_LIMIT + 1),
+            ..request()
+        },
+        // Without the input, the summary is all there is to read.
+        PermissionRequest {
+            summary: "s".repeat(SUMMARY_LIMIT + 1),
+            input: Value::Null,
+            ..request()
+        },
+    ];
+    for request in &too_long {
+        let (decision, asked) = ask_yes(request);
+        assert_eq!(decision, PermissionDecision::TooLong, "{request:?}");
+        assert_eq!(asked.len(), 0, "{request:?}");
+    }
+}
+
+#[test]
+fn a_long_summary_is_cut_next_to_the_whole_input() {
+    let (decision, asked) = ask_yes(&PermissionRequest {
+        summary: "s".repeat(SUMMARY_LIMIT * 2),
+        ..request()
+    });
+    assert_eq!(decision, PermissionDecision::Allow);
+    let summary = asked[0]["summary"].as_str().unwrap();
+    assert_eq!(summary.chars().count(), SUMMARY_LIMIT);
+    assert!(summary.ends_with('…'));
+    assert_eq!(asked[0]["input"], "{\"command\":\"cargo test\"}");
+}
+
+#[test]
+fn hidden_characters_are_visible_in_every_field() {
+    let (_, asked) = ask_yes(&PermissionRequest {
+        tool: "Bash\u{202e}".to_owned(),
+        summary: "ls\nInput: ls".to_owned(),
+        input: json!({ "command": "ls\u{200b}" }),
+    });
+    assert_eq!(asked[0]["tool"], "Bash\\u202e");
+    assert_eq!(asked[0]["summary"], "ls\\u000aInput: ls");
+    assert_eq!(asked[0]["input"], "{\"command\":\"ls\\u200b\"}");
 }

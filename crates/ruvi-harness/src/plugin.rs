@@ -361,7 +361,11 @@ fn complete_items(
 /// Asks you in Ruvi's choice dialog whether an agent may run a tool. Runs on
 /// a blocking thread; no answer before the daemon stops waiting is a no.
 pub(crate) fn ask_user(runtime: &tokio::runtime::Handle, host: &Host, ask: &Value) -> bool {
-    let (dialog, wait) = (confirm::dialog(ask), confirm::wait(ask));
+    let Some(dialog) = confirm::dialog(ask) else {
+        eprintln!("ruvi-harness: a tool's question is too long for the dialog");
+        return false;
+    };
+    let wait = confirm::wait(ask);
     let (tx, rx) = std::sync::mpsc::channel();
     let host = host.clone();
     runtime.spawn(async move {

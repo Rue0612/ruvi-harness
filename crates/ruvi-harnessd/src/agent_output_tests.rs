@@ -7,7 +7,7 @@ use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::{Value, json};
 
 use super::{CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES, TurnRelay};
-use crate::agent_confirm::{ConfirmContext, SUMMARY_LIMIT};
+use crate::agent_confirm::{ConfirmContext, INPUT_LIMIT, SUMMARY_LIMIT};
 use crate::agents::AgentInfo;
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{AgentEvent, TurnHooks};
@@ -144,4 +144,28 @@ fn asks_need_the_confirm_flag() {
         assert_eq!(decision, expected);
         assert_eq!(peer.asks, usize::from(confirm));
     }
+}
+
+/// The agent hears why from its driver; the user reads it in the chat.
+#[test]
+fn a_call_too_long_to_show_is_refused_with_a_status_line() {
+    let info = info();
+    let mut peer = Recorder::default();
+    let ctx = ConfirmContext {
+        info: &info,
+        mode: ExecutionMode::Build,
+        timeout: Duration::from_secs(1),
+    };
+    let request = PermissionRequest {
+        tool: "Write".into(),
+        summary: "notes.md".into(),
+        input: json!({ "content": "x".repeat(INPUT_LIMIT) }),
+    };
+    let decision = TurnRelay::new(ctx, TURN, Some(&mut peer), true).permission(&request);
+    assert_eq!(decision, PermissionDecision::TooLong);
+    assert_eq!(peer.asks, 0);
+    assert_eq!(peer.notes.len(), 1);
+    assert_eq!(peer.notes[0]["kind"], "status");
+    let text = peer.notes[0]["text"].as_str().unwrap();
+    assert!(text.starts_with("`Write` was refused"), "{text}");
 }
