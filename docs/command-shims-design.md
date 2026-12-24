@@ -43,7 +43,7 @@ The shim calls `shell_git` or `shell_cargo` on the agent's own MCP socket. Agent
 ## 3. Behavior
 
 - **`git`:** `classify_git` decides. Allowed commands run with safe arguments. Others print one fixed line with the alternative and run nothing. **Never a silent rewrite.**
-- **`cargo`:** `check`, `test`, `clippy` and `fmt --check` run offline in Zone C, with the agent's own `CARGO_TARGET_DIR`. Anything else is refused.
+- **`cargo`:** `check`, `test`, `clippy` and `fmt --check` run offline in Zone C, with the agent's own `CARGO_TARGET_DIR`. Anything else is refused. Your `~/.cargo/config.toml` doesn't apply there, because it can hold tokens: put settings the build needs in the project's `.cargo/config.toml`.
 - **Output:** the short version, then `full output: output_read <handle>`.
 
 ## 4. Steps, all done

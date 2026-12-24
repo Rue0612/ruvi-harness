@@ -177,8 +177,11 @@ pub const DEVICE_WRITE_PATHS: &[&str] = &["/dev/null"];
 /// The agent's own `/proc` entry.
 pub const PROC_SELF: &str = "/proc/self";
 /// Toolchain directories under `$HOME` an agent may read and run, so it can
-/// build (`cargo` is a `rustup` proxy that reads both).
-pub const HOME_TOOLCHAIN_DIRS: &[&str] = &[".cargo", ".rustup"];
+/// build (`cargo` is a `rustup` proxy that reads both). The same list as
+/// Ruvi's plugin sandbox: not all of `.cargo`, whose `credentials.toml` and
+/// `config.toml` can hold registry tokens.
+pub const HOME_TOOLCHAIN_DIRS: &[&str] =
+    &[".cargo/bin", ".cargo/registry", ".cargo/git", ".rustup"];
 /// DNS resolver configuration; with the network, its target is readable too
 /// (it is often a link into `/run`).
 pub const RESOLV_CONF: &str = "/etc/resolv.conf";
