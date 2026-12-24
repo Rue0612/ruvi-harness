@@ -3,12 +3,12 @@
 #![cfg(target_os = "linux")]
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, ResourceLimits, ZoneASpec, ZoneCSpec,
-    ZoneLauncher,
+    ZoneGit, ZoneLauncher,
 };
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
@@ -69,7 +69,10 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
         Zone::Console => {
             let spec = ZoneCSpec {
                 worktree: &worktree,
-                git_common_dir: &git,
+                git: ZoneGit {
+                    dir: &git,
+                    link: Path::new("/dev/null"),
+                },
                 tmp_dir: &own_tmp,
                 cargo_target_dir: None,
                 canary_env_file: None,
@@ -91,7 +94,10 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                     .unwrap();
             let spec = ZoneASpec {
                 worktree: &worktree,
-                git_common_dir: &git,
+                git: ZoneGit {
+                    dir: &git,
+                    link: Path::new("/dev/null"),
+                },
                 tmp_dir: &own_tmp,
                 proxy_socket_dir: &proxy,
                 mcp_socket_dir: None,

@@ -73,7 +73,7 @@ pub mod zones;
 pub use self::bubblewrap::Bubblewrap;
 pub use self::bwrap::{
     BUBBLEWRAP_PROGRAM, DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
-    PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec,
+    PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit,
     ZoneLauncher, is_mount_placeholder,
 };
 pub use self::canary::{

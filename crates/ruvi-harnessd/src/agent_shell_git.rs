@@ -114,7 +114,8 @@ pub fn definition() -> Value {
     json!({
         "name": TOOL_SHELL_GIT,
         "description": "Run a read-only git command (status, diff, log, show, rev-parse, \
-                        ls-files or blame) at the worktree root. Answers with the first \
+                        ls-files or blame) at the worktree root. The history starts at \
+                        the version you started from. Answers with the first \
                         lines and a handle for output_read.",
         "inputSchema": {
             "type": "object",

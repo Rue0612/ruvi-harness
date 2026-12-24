@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use ruvi_harness_sandbox::ZoneLauncher;
 use ruvi_harnessd::agent_zone_c::{CommandLeases, ZoneCCommand};
+use ruvi_harnessd::worktrees::AgentGit;
 
 /// Leases handed out and returned, in order.
 #[derive(Debug, Default)]
@@ -42,12 +43,17 @@ pub fn zone_c_available(test: &str) -> bool {
 }
 
 /// The agent's Zone C for `worktree`, with its directories under `agent_dir`.
+/// A `git` that was never filled becomes an empty directory.
 pub fn zone(
     worktree: &Path,
-    git_common_dir: &Path,
+    git: &AgentGit,
     agent_dir: &Path,
     leases: &Arc<Leases>,
 ) -> Arc<ZoneCCommand> {
+    if !git.zone().link.exists() {
+        std::fs::create_dir_all(git.zone().dir).unwrap();
+        std::fs::write(git.zone().link, "").unwrap();
+    }
     let path_var = std::env::var_os("PATH");
     Arc::new(ZoneCCommand {
         launcher: ZoneLauncher::new(
@@ -57,7 +63,7 @@ pub fn zone(
         leases: Arc::clone(leases) as Arc<dyn CommandLeases>,
         task_id: "probe-task".to_owned(),
         worktree: worktree.to_path_buf(),
-        git_common_dir: git_common_dir.to_path_buf(),
+        git: git.clone(),
         console_dir: agent_dir.join("console"),
         canary_env_file: None,
         path_var,

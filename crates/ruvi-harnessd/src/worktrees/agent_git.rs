@@ -1,0 +1,239 @@
+//! The git directory a sandboxed worktree sees (decision 0018).
+//!
+//! The repository's own git directory never enters a sandbox. Each worktree
+//! gets a small one of its own, written only by the daemon: the version the
+//! work started from, cut from what came before, the checkpoints made since,
+//! one branch and one index. The daemon itself keeps using the repository's
+//! records, so reviews, checkpoints and merges don't depend on this copy.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use ruvi_harness_sandbox::ZoneGit;
+
+use super::{DOT_GIT, WorktreeError, WorktreeStore, create_private_dir};
+use crate::git::{Git, GitError};
+
+/// The file mounted over the worktree's `.git`.
+const LINK_FILE: &str = "link";
+/// Git's file naming the commits whose parents are absent.
+const SHALLOW_FILE: &str = "shallow";
+/// Git's index, inside a git directory.
+const INDEX_FILE: &str = "index";
+/// Git's configuration, inside a git directory.
+const CONFIG_FILE: &str = "config";
+/// Packs, inside a git directory.
+const PACK_DIR: &str = "objects/pack";
+/// Start of a pack's file names.
+const PACK_PREFIX: &str = "pack";
+/// `core` settings that decide how files are compared with the index. Without
+/// the repository's own, unchanged files would show as changed.
+const FILE_SETTINGS: &[&str] = &[
+    "autocrlf",
+    "eol",
+    "filemode",
+    "ignorecase",
+    "precomposeunicode",
+    "symlinks",
+];
+/// The only values of [`FILE_SETTINGS`] that are copied.
+const FILE_SETTING_VALUES: &[&str] = &["true", "false", "input", "lf", "crlf", "native"];
+
+/// Start of the `core` section added to the configuration: a reflog would
+/// name commits that a new start removed.
+const NO_REFLOG: &str = "[core]\n\tlogallrefupdates = false\n";
+
+/// Where one worktree's own git directory lives, outside the worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentGit {
+    root: PathBuf,
+    dir: PathBuf,
+    link: PathBuf,
+}
+
+impl AgentGit {
+    /// The git directory kept under `root`, which holds nothing else.
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            dir: root.join(DOT_GIT),
+            link: root.join(LINK_FILE),
+            root,
+        }
+    }
+
+    /// The paths a sandbox mounts.
+    #[must_use]
+    pub fn zone(&self) -> ZoneGit<'_> {
+        ZoneGit {
+            dir: &self.dir,
+            link: &self.link,
+        }
+    }
+
+    /// Deletes it.
+    pub(super) fn remove(&self) -> std::io::Result<()> {
+        if self.root.exists() {
+            fs::remove_dir_all(&self.root)?;
+        }
+        Ok(())
+    }
+
+    /// Git run on this directory alone, away from the worktree's files. The
+    /// directory is named, so git never looks for another one around it.
+    fn git(&self) -> Git {
+        Git::in_worktree(&self.dir, &self.root)
+    }
+
+    /// The commit it is at, once it was filled.
+    fn head(&self) -> Option<String> {
+        self.git().run(&["rev-parse", "--verify", "HEAD"]).ok()
+    }
+}
+
+impl WorktreeStore {
+    /// Brings `git` to the commit checked out at `worktree`, creating it the
+    /// first time; does nothing when it is already there.
+    ///
+    /// A commit made right on top of the last one is added to it. After
+    /// anything else, such as a merge or a rebase, it starts over from the
+    /// new commit, so no history the worktree did not make gets in.
+    ///
+    /// # Errors
+    /// When the worktree is gone, or git or the file system fails.
+    pub fn sync_agent_git(
+        &self,
+        worktree: &Path,
+        branch: &str,
+        git: &AgentGit,
+    ) -> Result<(), WorktreeError> {
+        let real_dir = self
+            .record_of(worktree)
+            .ok_or_else(|| WorktreeError::Gone(worktree.to_string_lossy().into_owned()))?;
+        let real = Git::in_worktree(&real_dir, worktree);
+        let tip = real.run(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+        let tip = tip.as_str();
+        if !git.link.is_file() {
+            self.create_agent_git(&real, branch, git)?;
+        }
+        let old = git.head();
+        if old.as_deref() == Some(tip) {
+            return Ok(());
+        }
+        let parents = real.run(&["rev-parse", &format!("{tip}^@")])?;
+        let packs = git.dir.join(PACK_DIR);
+        let base = packs.join(PACK_PREFIX);
+        let pack = |revisions: &str| {
+            let base = base.to_string_lossy();
+            real.run_with_input(&["pack-objects", "--revs", "--quiet", &base], revisions)
+        };
+        // `--shallow` hides a commit's parents from the walk: it keeps older
+        // objects out of a new start, and does not take them for granted when
+        // the new commit brings one of them back.
+        if let Some(old) = old.filter(|old| *old == parents) {
+            pack(&format!("--shallow {old}\n{tip}\n^{old}\n"))?;
+            copy_index(&real_dir, git, tip)?;
+            set_head(git, branch, tip)?;
+        } else {
+            let kept = pack(&format!("--shallow {tip}\n{tip}\n"))?;
+            fs::write(git.dir.join(SHALLOW_FILE), format!("{tip}\n"))?;
+            copy_index(&real_dir, git, tip)?;
+            set_head(git, branch, tip)?;
+            remove_other_packs(&packs, &kept)?;
+        }
+        Ok(())
+    }
+
+    /// Creates `git` without any commit: no remotes, hooks or templates, and
+    /// from the repository's configuration only [`FILE_SETTINGS`].
+    fn create_agent_git(
+        &self,
+        real: &Git,
+        branch: &str,
+        git: &AgentGit,
+    ) -> Result<(), WorktreeError> {
+        // What a creation that stopped halfway left was never used.
+        git.remove()?;
+        create_private_dir(&git.root)?;
+        let format = real.run(&["rev-parse", "--show-object-format"])?;
+        let format = format!("--object-format={format}");
+        let root = git.root.to_string_lossy();
+        self.repo()
+            .run(&["init", "--quiet", "--template=", &format, "--", &root])?;
+        let mut config = fs::read_to_string(git.dir.join(CONFIG_FILE))?;
+        config.push_str(&file_settings(&real.run_raw_bytes(&[
+            "config",
+            "--list",
+            "--no-includes",
+            "-z",
+        ])?));
+        fs::write(git.dir.join(CONFIG_FILE), config)?;
+        git.git()
+            .run(&["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")])?;
+        // Last: it marks the directory as created.
+        fs::write(&git.link, format!("gitdir: {}\n", git.dir.display()))?;
+        Ok(())
+    }
+}
+
+/// The [`FILE_SETTINGS`] in the output of `git config --list -z`, as a
+/// configuration section.
+fn file_settings(listing: &[u8]) -> String {
+    let text = String::from_utf8_lossy(listing);
+    let mut section = String::from(NO_REFLOG);
+    for (name, value) in text.split('\0').filter_map(|line| line.split_once('\n')) {
+        let value = value.to_ascii_lowercase();
+        if let Some(key) = name.strip_prefix("core.")
+            && FILE_SETTINGS.contains(&key)
+            && FILE_SETTING_VALUES.contains(&value.as_str())
+        {
+            let _ = writeln!(section, "\t{key} = {value}");
+        }
+    }
+    section
+}
+
+/// Points the branch of `git` at `tip`. Runs after the objects and the index
+/// are there: a branch at `tip` means nothing is missing.
+fn set_head(git: &AgentGit, branch: &str, tip: &str) -> Result<(), GitError> {
+    git.git()
+        .run(&["update-ref", &format!("refs/heads/{branch}"), tip])?;
+    Ok(())
+}
+
+/// Gives `git` an index of `tip`. It starts from the worktree's own index,
+/// which knows the size and time of every file: a sandbox can't save them,
+/// so without them each `git status` would read every file again.
+fn copy_index(real_dir: &Path, git: &AgentGit, tip: &str) -> Result<(), WorktreeError> {
+    let (source, index) = (real_dir.join(INDEX_FILE), git.dir.join(INDEX_FILE));
+    // What is staged but not committed is not in `git`, hence `--reset`.
+    let reset = || git.git().run(&["read-tree", "--reset", tip]);
+    if fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_file()) {
+        fs::copy(&source, &index)?;
+        if reset().is_ok() {
+            return Ok(());
+        }
+    }
+    // An index that is no use alone, such as a split one: start without it.
+    if index.exists() {
+        fs::remove_file(&index)?;
+    }
+    reset()?;
+    Ok(())
+}
+
+/// Deletes every pack that is not one of `kept`, the ids git printed.
+fn remove_other_packs(packs: &Path, kept: &str) -> std::io::Result<()> {
+    for entry in fs::read_dir(packs)?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !kept.lines().any(|id| name.contains(id)) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "agent_git_tests.rs"]
+mod tests;

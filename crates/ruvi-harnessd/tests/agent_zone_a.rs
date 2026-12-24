@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 mod explain;
 #[path = "agent_zone_a/fake_driver.rs"]
 mod fake_driver;
+#[path = "agent_zone_a/git.rs"]
+mod git;
 #[path = "agent_zone_a/home.rs"]
 mod home;
 #[path = "agent_zone_a/shell.rs"]
@@ -29,6 +31,7 @@ mod spend;
 #[path = "agent_zone_a/turn_mode.rs"]
 mod turn_mode;
 use fake_driver::run_fake_driver;
+use git::git;
 
 /// Environment variable that turns this binary into the fake driver.
 const ROLE_ENV: &str = "RUVI_AGENT_TEST_ROLE";
@@ -99,7 +102,8 @@ fn main() {
     spend::a_capped_agent_that_reports_nothing_is_refused(&fx);
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
-    println!("agent_zone_a: all 13 checks passed");
+    git::the_agent_reads_only_its_own_git(&fx);
+    println!("agent_zone_a: all 14 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -148,7 +152,8 @@ impl Fixture {
         let mut entry = json!({
             "kind": "driver",
             "command": [command],
-            "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo, GIT_HELPERS_ENV: helpers },
+            "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo,
+                git::SHARED_GIT_ENV: self.repo.join(".git"), GIT_HELPERS_ENV: helpers },
             "home_files": [{ "source": self.login, "target": LOGIN_TARGET }],
             "home_writable": [home::WRITABLE_DIR],
         });
@@ -182,22 +187,6 @@ fn call(sup: &Supervisor, method: &str, params: &Value) -> Result<Value, String>
         Some(err) => Err(err["message"].as_str().unwrap_or_default().to_owned()),
         None => Ok(resp["result"].clone()),
     }
-}
-
-fn git(dir: &Path, args: &[&str]) {
-    let ok = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-        .status()
-        .unwrap()
-        .success();
-    assert!(ok, "git {args:?}");
 }
 
 fn unknown_backend_is_an_error(fx: &Fixture) {

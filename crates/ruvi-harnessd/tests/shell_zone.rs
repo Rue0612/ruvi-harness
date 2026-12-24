@@ -13,6 +13,7 @@ use ruvi_harness_sandbox::DEFAULT_CONSOLE_TIMEOUT;
 use ruvi_harnessd::agent_shell::ZoneCShell;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_zone_c::{CommandConsole, ConsoleRun};
+use ruvi_harnessd::worktrees::AgentGit;
 use zone_c::{Leases, zone, zone_c_available};
 
 /// How long the background program of the test would run.
@@ -28,7 +29,7 @@ struct Fixture {
 
 fn fixture(timeout: Duration) -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
-    for dir in ["worktree", "git", "home/.cargo"] {
+    for dir in ["worktree", "home/.cargo"] {
         fs::create_dir_all(tmp.path().join(dir)).unwrap();
     }
     fs::write(tmp.path().join("home/.cargo/credentials.toml"), "secret\n").unwrap();
@@ -38,7 +39,7 @@ fn fixture(timeout: Duration) -> Fixture {
     let shell = ZoneCShell(ZoneCCargo {
         zone: zone(
             &tmp.path().join("worktree"),
-            &tmp.path().join("git"),
+            &AgentGit::new(tmp.path().join("git")),
             &agent_dir,
             &leases,
         ),
@@ -96,7 +97,7 @@ fn a_command_reaches_nothing_else() {
         format!("exec 3<>/dev/tcp/127.0.0.1/{port}"),
         format!("cat '{}'", at("home/login.json")),
         format!("cat '{}'", at("home/.cargo/credentials.toml")),
-        format!("touch '{}'", at("git/config")),
+        format!("touch '{}'", at("git/.git/config")),
         format!("touch '{}'", at("outside")),
     ];
     for attempt in attempts {
@@ -104,7 +105,7 @@ fn a_command_reaches_nothing_else() {
         assert_ne!(run.exit_code, Some(0), "{attempt}: {run:?}");
         assert!(!run.stdout.contains("secret"), "{attempt}");
     }
-    assert!(!fx.path("git/config").exists());
+    assert!(!fx.path("git/.git/config").exists());
     assert!(!fx.path("outside").exists());
 }
 

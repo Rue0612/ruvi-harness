@@ -13,6 +13,8 @@ use std::time::Duration;
 use collective::compact::clean_line;
 use ruvi_harness_sandbox::{ResourceLimits, ZoneCSpec, ZoneLauncher};
 
+use crate::worktrees::AgentGit;
+
 /// Prefix of each command's private temporary directory.
 const COMMAND_DIR_PREFIX: &str = "cmd-";
 
@@ -95,8 +97,8 @@ pub struct ZoneCCommand {
     pub task_id: String,
     /// The agent's worktree, where commands run.
     pub worktree: PathBuf,
-    /// Shared `.git` directory, mounted read-only.
-    pub git_common_dir: PathBuf,
+    /// The worktree's own git directory, mounted read-only.
+    pub git: AgentGit,
     /// Parent of the per-command temporary directories.
     pub console_dir: PathBuf,
     /// Optional canary `.env` overlay mounted read-only over `<worktree>/.env`.
@@ -212,7 +214,7 @@ impl ZoneCCommand {
             .filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()));
         let spec = ZoneCSpec {
             worktree: &self.worktree,
-            git_common_dir: &self.git_common_dir,
+            git: self.git.zone(),
             tmp_dir: &tmp_dir,
             cargo_target_dir: setup.target_dir,
             canary_env_file,

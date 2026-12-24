@@ -105,10 +105,10 @@ pub struct AgentSandbox<'a> {
     /// The agent's worktree: readable, writable and runnable (build scripts
     /// and test binaries live there).
     pub worktree: &'a Path,
-    /// The git directory shared by every worktree: read-only, so the agent
-    /// can run `git status`, `git diff` and `git log` but never commit or
-    /// move a branch.
-    pub git_common_dir: &'a Path,
+    /// The worktree's own git directory: read-only, so the agent can run
+    /// `git status`, `git diff` and `git log` but never commit or move a
+    /// branch.
+    pub git_dir: &'a Path,
     /// The agent's private temporary directory (`TMPDIR`).
     pub tmp_dir: &'a Path,
     /// `$PATH`: its directories are readable and runnable.
@@ -128,12 +128,7 @@ impl AgentSandbox<'_> {
             network: self.network,
             ..SandboxPolicy::default()
         };
-        populate_base_paths(
-            &mut policy,
-            self.worktree,
-            self.git_common_dir,
-            self.tmp_dir,
-        );
+        populate_base_paths(&mut policy, self.worktree, self.git_dir, self.tmp_dir);
         if self.network {
             policy.read.extend(resolver_target());
         }
@@ -155,6 +150,9 @@ impl AgentSandbox<'_> {
             .args(args)
             .current_dir(self.worktree)
             .env("TMPDIR", self.tmp_dir)
+            // The worktree's `.git` names the directory every worktree shares.
+            .env("GIT_DIR", self.git_dir)
+            .env("GIT_WORK_TREE", self.worktree)
             // The agent cannot read the home directory either.
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG);
         command
@@ -164,13 +162,13 @@ impl AgentSandbox<'_> {
 pub(crate) fn populate_base_paths(
     policy: &mut SandboxPolicy,
     worktree: &Path,
-    git_common_dir: &Path,
+    git_dir: &Path,
     tmp_dir: &Path,
 ) {
     policy.read.extend(paths(SYSTEM_READ_DIRS));
     policy.read.extend(paths(DEVICE_READ_PATHS));
     policy.read.push(PathBuf::from(PROC_SELF));
-    policy.read.push(git_common_dir.to_path_buf());
+    policy.read.push(git_dir.to_path_buf());
     policy.write.extend(paths(DEVICE_WRITE_PATHS));
     policy.write.push(worktree.to_path_buf());
     policy.write.push(tmp_dir.to_path_buf());

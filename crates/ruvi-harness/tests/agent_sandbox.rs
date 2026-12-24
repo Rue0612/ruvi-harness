@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use ruvi_harness::sandbox::{AgentSandbox, SANDBOX_FAILURE_EXIT};
-use ruvi_harness::worktrees::{AgentWorktree, WorktreeStore};
+use ruvi_harness::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
 const HARNESS: &str = env!("CARGO_BIN_EXE_ruvi-harness");
 
@@ -33,6 +33,7 @@ struct Fixture {
     repo: std::path::PathBuf,
     store: WorktreeStore,
     agent: AgentWorktree,
+    agent_git: AgentGit,
     other: AgentWorktree,
     tmp_dir: std::path::PathBuf,
 }
@@ -48,6 +49,10 @@ fn fixture() -> Fixture {
     let store = WorktreeStore::open(&repo, &tmp.path().join("data")).unwrap();
     let agent = store.create("agent").unwrap();
     let other = store.create("other").unwrap();
+    let agent_git = AgentGit::new(tmp.path().join("agent-git"));
+    store
+        .sync_agent_git(&agent.path, &agent.branch, &agent_git)
+        .unwrap();
     let tmp_dir = tmp.path().join("agent-tmp");
     std::fs::create_dir_all(&tmp_dir).unwrap();
     Fixture {
@@ -55,6 +60,7 @@ fn fixture() -> Fixture {
         repo,
         store,
         agent,
+        agent_git,
         other,
         tmp_dir,
     }
@@ -66,7 +72,7 @@ fn as_agent(f: &Fixture, script: &str) -> Option<Output> {
     let path = std::env::var_os("PATH");
     let sandbox = AgentSandbox {
         worktree: &f.agent.path,
-        git_common_dir: f.store.common_dir(),
+        git_dir: f.agent_git.zone().dir,
         tmp_dir: &f.tmp_dir,
         path_var: path.as_deref(),
         home: None,
@@ -104,7 +110,7 @@ fn the_agent_changes_its_worktree_and_reads_the_repository() {
     );
     assert!(
         stdout.contains("init"),
-        "git log reads the shared history: {stdout}"
+        "git log reads the version it started from: {stdout}"
     );
 }
 
@@ -114,7 +120,8 @@ fn the_agent_cannot_commit_or_touch_anything_else() {
     let attempts = [
         format!("echo x > {}/README", f.repo.display()),
         format!("echo x > {}/README", f.other.path.display()),
-        format!("echo x > {}/config", f.store.common_dir().display()),
+        format!("echo x > {}/config", f.agent_git.zone().dir.display()),
+        format!("cat {}/config", f.store.common_dir().display()),
         "git -c user.name=a -c user.email=a@b commit --allow-empty -m escape".to_owned(),
         "git branch escape".to_owned(),
         format!("cat {}", Path::new(HARNESS).display()),

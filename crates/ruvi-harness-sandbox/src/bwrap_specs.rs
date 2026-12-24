@@ -12,13 +12,24 @@ use crate::policy::{
     populate_base_paths,
 };
 
+/// The git directory of one sandboxed worktree. It holds only what the
+/// sandbox may read: never the directory the repository's worktrees share.
+#[derive(Clone, Copy, Debug)]
+pub struct ZoneGit<'a> {
+    /// The git directory, mounted read-only.
+    pub dir: &'a Path,
+    /// A file naming `dir`, mounted read-only over the worktree's `.git`,
+    /// which names the shared directory.
+    pub link: &'a Path,
+}
+
 /// Parameters for launching an agent or driver in Zone A (no `--share-net`).
 #[derive(Clone, Copy, Debug)]
 pub struct ZoneASpec<'a> {
     /// Isolated Git worktree for this agent.
     pub worktree: &'a Path,
-    /// Common `.git` directory mounted read-only.
-    pub git_common_dir: &'a Path,
+    /// The worktree's own git directory.
+    pub git: ZoneGit<'a>,
     /// Per-agent private `TMPDIR`.
     pub tmp_dir: &'a Path,
     /// Directory containing only this agent's `proxy.sock` (mounted RW).
@@ -62,12 +73,7 @@ impl ZoneASpec<'_> {
             limits: self.limits,
             ..SandboxPolicy::default()
         };
-        populate_base_paths(
-            &mut policy,
-            self.worktree,
-            self.git_common_dir,
-            self.tmp_dir,
-        );
+        populate_base_paths(&mut policy, self.worktree, self.git.dir, self.tmp_dir);
         policy.write.push(self.proxy_socket_dir.to_path_buf());
         policy.proxy_socket = Some(self.proxy_socket_dir.join(DEFAULT_PROXY_SOCKET_NAME));
         if let Some(canary) = self.canary_env_file {
@@ -96,8 +102,8 @@ impl ZoneASpec<'_> {
 pub struct ZoneCSpec<'a> {
     /// Isolated Git worktree for this agent.
     pub worktree: &'a Path,
-    /// Common `.git` directory mounted read-only.
-    pub git_common_dir: &'a Path,
+    /// The worktree's own git directory.
+    pub git: ZoneGit<'a>,
     /// Per-command private `TMPDIR`.
     pub tmp_dir: &'a Path,
     /// Optional isolated `CARGO_TARGET_DIR` mounted read-write.
@@ -125,12 +131,7 @@ impl ZoneCSpec<'_> {
             limits: self.limits,
             ..SandboxPolicy::default()
         };
-        populate_base_paths(
-            &mut policy,
-            self.worktree,
-            self.git_common_dir,
-            self.tmp_dir,
-        );
+        populate_base_paths(&mut policy, self.worktree, self.git.dir, self.tmp_dir);
         if let Some(target_dir) = self.cargo_target_dir {
             policy.write.push(target_dir.to_path_buf());
             // Compiled test binaries, build scripts, and proc-macros run from

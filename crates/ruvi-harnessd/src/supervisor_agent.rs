@@ -38,11 +38,13 @@ use crate::supervisor::{
     WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::supervisor_surgical_map::WorktreeMap;
-use crate::worktrees::{AgentWorktree, WorktreeStore, project_key};
+use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
 
 /// Directory under an agent's own directory holding its console commands'
 /// private temporary directories.
 const CONSOLE_DIR: &str = "console";
+/// The agent's own git directory, inside its directory.
+const GIT_DIR: &str = "git";
 /// Directory under an agent's own directory used as its `CARGO_TARGET_DIR`.
 const CARGO_TARGET_SUBDIR: &str = "target";
 /// The daemon's search path, passed to Zone C.
@@ -122,7 +124,7 @@ impl Supervisor {
     fn console_tools(
         &self,
         worktree: &AgentWorktree,
-        git_common_dir: &Path,
+        git: &AgentGit,
         agent_dir: &Path,
         trampoline: &Path,
         turn_mode: &Arc<TurnMode>,
@@ -135,7 +137,7 @@ impl Supervisor {
             leases: Arc::new(self.clone()),
             task_id: worktree.id.clone(),
             worktree: worktree.path.clone(),
-            git_common_dir: git_common_dir.to_path_buf(),
+            git: git.clone(),
             console_dir: agent_dir.join(CONSOLE_DIR),
             canary_env_file: Some(agent_dir.join(crate::agents_launch::CANARY_ENV_FILE)),
             path_var,
@@ -244,27 +246,21 @@ impl Supervisor {
             .join(AGENTS_DIR)
             .join(project_key(store.repo_root()))
             .join(&worktree.id);
+        let git = AgentGit::new(agent_dir.join(GIT_DIR));
         let turn_mode = Arc::new(TurnMode::default());
         let asks = Arc::new(TurnAsks::default());
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let stats = Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id));
         let tools = self
-            .console_tools(
-                &worktree,
-                store.common_dir(),
-                &agent_dir,
-                &trampoline,
-                &turn_mode,
-                &asks,
-            )
+            .console_tools(&worktree, &git, &agent_dir, &trampoline, &turn_mode, &asks)
             .with_stats(Arc::clone(&stats))
             .with_diagnostics(Arc::clone(&diagnostics));
         let launched = launch(&LaunchInputs {
             backend_id: &req.backend,
             config: &config,
             worktree: &worktree,
-            repo_root: store.repo_root(),
-            git_common_dir: store.common_dir(),
+            store: &store,
+            git,
             agent_dir: agent_dir.clone(),
             trampoline: &trampoline,
             lease_id,
@@ -341,6 +337,7 @@ impl Supervisor {
         if let Some(refusal) = slot.spend().refusal() {
             return Err((QUOTA_EXHAUSTED, refusal));
         }
+        self.sync_git(slot)?;
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         // Under the lock too, so a prompt queued behind this turn cannot
@@ -379,6 +376,14 @@ impl Supervisor {
         let problems: Vec<String> = agent_problem.into_iter().chain(global_problem).collect();
         let problem = (!problems.is_empty()).then(|| problems.join("; "));
         Ok((report, problem))
+    }
+
+    /// Shows the agent the checkpoints made since its last turn.
+    fn sync_git(&self, slot: &AgentSlot) -> Result<(), RpcError> {
+        let info = &slot.info;
+        WorktreeStore::open(&info.repo_root, self.collective.data_dir())
+            .and_then(|store| store.sync_agent_git(&info.worktree, &info.branch, &slot.git))
+            .map_err(err_code(WORKTREE_ERROR))
     }
 
     pub(crate) fn handle_agent_cancel(&self, params: Value) -> RpcResult {

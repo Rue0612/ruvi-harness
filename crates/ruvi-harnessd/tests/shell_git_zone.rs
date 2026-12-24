@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_shell_git::{ShellGit, ZoneCGit};
+use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
 use serde_json::json;
 use zone_c::{Leases, zone, zone_c_available};
 
@@ -53,11 +54,11 @@ fn write_hook(dir: &Path, marker_dir: &Path, name: &str) -> String {
     path.display().to_string()
 }
 
-/// A repository whose `.git/config` and `.gitattributes` name programs, with
-/// an agent worktree holding one uncommitted change. The hooks live in, and
+/// A worktree whose `.gitattributes` and own git configuration name programs,
+/// holding one uncommitted change. The hooks live in, and
 /// write to, the worktree, which Zone C can both execute and write: a hook
 /// that ran would leave its marker.
-fn hostile_repo(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+fn hostile_repo(root: &Path) -> (AgentGit, std::path::PathBuf) {
     let repo = root.join("repo");
     let worktree = root.join("worktree");
     fs::create_dir_all(&repo).unwrap();
@@ -71,15 +72,19 @@ fn hostile_repo(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
         &["worktree", "add", "-q", "-b", "agent", "../worktree"],
     );
     fs::write(worktree.join("a.txt"), "one\ntwo\n").unwrap();
+    let git = AgentGit::new(root.join("git"));
+    WorktreeStore::open(&repo, &root.join("data"))
+        .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
+        .unwrap();
 
     let hooks = worktree.join(".hooks");
     fs::create_dir_all(&hooks).unwrap();
     for (name, key) in HOSTILE_HOOKS {
         let hook = write_hook(&hooks, &worktree, name);
-        host_git(&repo, &["config", key, &hook]);
+        host_git(git.zone().dir, &["config", key, &hook]);
     }
-    host_git(&repo, &["config", "color.ui", "always"]);
-    (repo.join(".git"), worktree)
+    host_git(git.zone().dir, &["config", "color.ui", "always"]);
+    (git, worktree)
 }
 
 /// Read-only commands see the agent's real change, print no colour although
@@ -91,10 +96,10 @@ fn git_reads_a_hostile_repository_without_running_its_programs() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
-    let (git_dir, worktree) = hostile_repo(tmp.path());
+    let (git, worktree) = hostile_repo(tmp.path());
     let leases = Arc::new(Leases::default());
     let console = ZoneCGit {
-        zone: zone(&worktree, &git_dir, &tmp.path().join("agent"), &leases),
+        zone: zone(&worktree, &git, &tmp.path().join("agent"), &leases),
     };
     let tool = ShellGit::new(
         Box::new(console),

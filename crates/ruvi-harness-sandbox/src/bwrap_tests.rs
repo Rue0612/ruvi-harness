@@ -2,10 +2,37 @@
 
 use std::fs;
 
-use crate::bwrap_args::collect_worktree_guards_for_test;
+use crate::bwrap_args::{
+    BindSource, DEV_NULL, collect_worktree_guards, collect_worktree_guards_for_test,
+};
 use crate::policy::ResourceLimits;
 
 use super::*;
+
+/// The git directory `dir` of a worktree whose `.git` doesn't matter.
+fn no_link(dir: &Path) -> ZoneGit<'_> {
+    ZoneGit {
+        dir,
+        link: Path::new(DEV_NULL),
+    }
+}
+
+/// Both zones mount the link they are given over the worktree's `.git`,
+/// read-only: that file names the directory every worktree shares.
+#[test]
+fn the_worktrees_git_file_is_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (wt, link) = (tmp.path().join("wt"), tmp.path().join("link"));
+    fs::create_dir(&wt).unwrap();
+    fs::write(wt.join(".git"), "gitdir: /shared\n").unwrap();
+    let mut binds = std::collections::BTreeMap::new();
+    let guard = collect_worktree_guards(&mut binds, &wt, &link, tmp.path(), None).unwrap();
+    assert_eq!(
+        binds.get(&wt.join(".git")),
+        Some(&BindSource::ExactReadOnly(link))
+    );
+    assert!(!guard.absent_files().contains(&wt.join(".git")));
+}
 
 #[test]
 fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
@@ -29,7 +56,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
 
     let zone_a = ZoneASpec {
         worktree: &wt,
-        git_common_dir: &git_dir,
+        git: no_link(&git_dir),
         tmp_dir: &agent_tmp,
         proxy_socket_dir: &proxy_dir,
         mcp_socket_dir: None,
@@ -66,7 +93,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
 
     let zone_c = ZoneCSpec {
         worktree: &wt,
-        git_common_dir: &git_dir,
+        git: no_link(&git_dir),
         tmp_dir: &agent_tmp,
         cargo_target_dir: None,
         canary_env_file: Some(&canary_env),
@@ -108,7 +135,8 @@ fn stub_guard_removes_only_empty_absent_stubs() {
     fs::create_dir_all(wt.join(".claude")).unwrap();
     fs::write(wt.join(".claude/keep.json"), "{}").unwrap();
 
-    let guard = collect_worktree_guards_for_test(&wt, &empty_dir, None).unwrap();
+    let guard =
+        collect_worktree_guards_for_test(&wt, Path::new(DEV_NULL), &empty_dir, None).unwrap();
     assert_eq!(guard.absent_dirs(), &[wt.join(".ruvi"), wt.join(".cargo")]);
     assert_eq!(
         guard.absent_files(),
@@ -163,7 +191,8 @@ fn symlinked_protected_path_in_worktree_is_rejected() {
     }
     symlink(&outside, wt.join(".claude")).unwrap();
 
-    let err = collect_worktree_guards_for_test(&wt, &empty_dir, None).unwrap_err();
+    let err =
+        collect_worktree_guards_for_test(&wt, Path::new(DEV_NULL), &empty_dir, None).unwrap_err();
     assert!(matches!(err, SandboxError::PathEscape(_)));
 }
 
@@ -176,7 +205,7 @@ fn run_zone_c_fails_closed_when_bwrap_missing_on_linux() {
     };
     let spec = ZoneCSpec {
         worktree: tmp.path(),
-        git_common_dir: tmp.path(),
+        git: no_link(tmp.path()),
         tmp_dir: tmp.path(),
         cargo_target_dir: None,
         canary_env_file: None,
@@ -214,7 +243,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
     };
     let spec = ZoneASpec {
         worktree: &wt,
-        git_common_dir: tmp.path(),
+        git: no_link(tmp.path()),
         tmp_dir: &agent_tmp,
         proxy_socket_dir: &proxy_dir,
         mcp_socket_dir: None,
@@ -269,7 +298,7 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
     };
     let spec = ZoneASpec {
         worktree: &wt,
-        git_common_dir: tmp.path(),
+        git: no_link(tmp.path()),
         tmp_dir: &agent_tmp,
         proxy_socket_dir: tmp.path(),
         mcp_socket_dir: None,
@@ -320,7 +349,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
     };
     let mut spec = ZoneASpec {
         worktree: &wt,
-        git_common_dir: tmp.path(),
+        git: no_link(tmp.path()),
         tmp_dir: &agent_tmp,
         proxy_socket_dir: &proxy_dir,
         mcp_socket_dir: Some(&mcp_dir),
@@ -388,7 +417,7 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
     };
     let spec = ZoneCSpec {
         worktree: &wt,
-        git_common_dir: &git_dir,
+        git: no_link(&git_dir),
         tmp_dir: &cmd_tmp,
         cargo_target_dir: Some(&target_dir),
         canary_env_file: Some(&canary_env),
