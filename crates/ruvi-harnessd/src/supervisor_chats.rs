@@ -1,0 +1,149 @@
+//! `chat/*` JSON-RPC handlers on [`Supervisor`]: the chats kept on disk
+//! (harness decision `0024`). `chat/continue` is in `supervisor_start`.
+
+use std::path::PathBuf;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::agents::AgentSlot;
+use crate::chats::messages::Block;
+use crate::chats::{ChatKey, now};
+use crate::supervisor::{
+    CHAT_ERROR, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
+    parse_params,
+};
+use crate::supervisor_agent::AgentIdParams;
+use crate::worktrees::WorktreeStore;
+
+/// How every method here starts.
+pub(crate) const CHAT_METHODS: &str = "chat/";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatListParams {
+    repo_path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct ChatSaveParams {
+    #[serde(flatten)]
+    chat: AgentIdParams,
+    blocks: Vec<Block>,
+}
+
+#[derive(Deserialize)]
+struct ChatReadParams {
+    #[serde(flatten)]
+    chat: AgentIdParams,
+    /// Where the page starts: the `next` of the one before.
+    #[serde(default)]
+    from: usize,
+}
+
+impl Supervisor {
+    pub(crate) fn dispatch_chat(&self, method: &str, params: Value) -> RpcResult {
+        match method {
+            "chat/save" => self.handle_chat_save(params),
+            "chat/list" => self.handle_chat_list(params),
+            "chat/read" => self.handle_chat_read(params),
+            "chat/delete" => self.handle_chat_delete(params),
+            "chat/continue" => self.handle_chat_continue(params),
+            _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
+        }
+    }
+
+    fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
+        WorktreeStore::open(repo_path, self.collective.data_dir())
+            .map(|store| store.repo_root().to_path_buf())
+            .map_err(err_code(WORKTREE_ERROR))
+    }
+
+    fn chat_key(&self, params: &AgentIdParams) -> Result<ChatKey, RpcError> {
+        let root = self.chat_root(&params.repo_path)?;
+        ChatKey::new(&root, &params.id).map_err(err_code(CHAT_ERROR))
+    }
+
+    /// Keeps blocks a chat's tab showed. `saved` is `false` when the chat is
+    /// gone, which is no problem: it was deleted.
+    fn handle_chat_save(&self, params: Value) -> RpcResult {
+        let req: ChatSaveParams = parse_params(params)?;
+        let key = self.chat_key(&req.chat)?;
+        let saved = self
+            .chats
+            .save(&key, &req.blocks)
+            .map_err(err_code(CHAT_ERROR))?;
+        Ok(json!({ "saved": saved }))
+    }
+
+    /// The project's chats, the one used last first.
+    fn handle_chat_list(&self, params: Value) -> RpcResult {
+        let req: ChatListParams = parse_params(params)?;
+        let root = self.chat_root(&req.repo_path)?;
+        let chats = self.chats.list(&root).map_err(err_code(CHAT_ERROR))?;
+        let listed = chats.into_iter().map(|chat| {
+            json!({
+                "id": chat.id,
+                "backend": chat.backend,
+                "title": chat.title,
+                "lastUsed": chat.last_used,
+                "running": self.agents.get(&root, &chat.id).is_some(),
+            })
+        });
+        Ok(json!({ "chats": listed.collect::<Vec<_>>() }))
+    }
+
+    fn handle_chat_read(&self, params: Value) -> RpcResult {
+        let req: ChatReadParams = parse_params(params)?;
+        let key = self.chat_key(&req.chat)?;
+        let page = self
+            .chats
+            .read(&key, req.from)
+            .map_err(err_code(CHAT_ERROR))?;
+        Ok(json!(page))
+    }
+
+    fn handle_chat_delete(&self, params: Value) -> RpcResult {
+        let req: AgentIdParams = parse_params(params)?;
+        let key = self.chat_key(&req)?;
+        self.chats
+            .load(&key)
+            .and_then(|_| self.chats.hold(&key))
+            .and_then(|hold| self.chats.delete(&hold))
+            .map_err(err_code(CHAT_ERROR))?;
+        Ok(json!({ "deleted": req.id }))
+    }
+
+    /// A turn starts in the agent's chat, so its time starts again and the
+    /// agent hears that its files may have changed.
+    pub(crate) fn chat_goes_on(&self, slot: &AgentSlot) {
+        let title = slot.activity.doing().task;
+        let kept = self.chats.change(&slot.chat, |chat| {
+            chat.title = chat.title.take().or(title);
+            chat.last_used = now();
+            chat.remade = false;
+        });
+        if let Err(err) = kept {
+            eprintln!("ruvi-harnessd: chat `{}`: {err}", slot.chat.id());
+        }
+    }
+
+    /// Deletes a chat that is not to be kept now that its agent ended.
+    pub(crate) fn tidy_chat(&self, key: &ChatKey) {
+        if let Err(err) = self.chats.tidy(key, self.config.saved_chats_days) {
+            eprintln!("ruvi-harnessd: chat `{}` is not deleted: {err}", key.id());
+        }
+    }
+
+    /// Deletes the chats of every project that were not used for
+    /// `saved_chats_days`.
+    pub fn tidy_chats(&self) {
+        if let Err(err) = self.chats.tidy_all(self.config.saved_chats_days) {
+            eprintln!("ruvi-harnessd: old chats are not deleted: {err}");
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "supervisor_chats_tests.rs"]
+mod tests;

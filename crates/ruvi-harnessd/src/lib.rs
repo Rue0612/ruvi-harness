@@ -47,6 +47,8 @@ mod agents_launch;
 pub mod backend;
 pub mod cartography;
 #[cfg(unix)]
+pub mod chats;
+#[cfg(unix)]
 pub mod client;
 pub mod config;
 pub mod config_agents;
@@ -76,6 +78,8 @@ pub mod supervisor;
 mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
+mod supervisor_chats;
+#[cfg(unix)]
 mod supervisor_explain;
 #[cfg(unix)]
 mod supervisor_mutants;
@@ -83,6 +87,8 @@ mod supervisor_mutants;
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 mod supervisor_review;
+#[cfg(unix)]
+mod supervisor_start;
 pub mod supervisor_surgical_map;
 mod supervisor_worktree;
 pub mod trusted_config;

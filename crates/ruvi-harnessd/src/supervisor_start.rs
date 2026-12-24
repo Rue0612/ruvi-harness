@@ -1,0 +1,235 @@
+//! Starting an agent on [`Supervisor`]: a new one, or the one a saved chat
+//! goes on with (harness ADR `0003`, decision `0024`).
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::agent_chat_read::MarkedMessages;
+use crate::agent_diagnostics::EditorDiagnostics;
+use crate::agent_shell_cargo::TurnMode;
+use crate::agent_stats::AgentStats;
+use crate::agent_turn_asks::TurnAsks;
+use crate::agents::{AGENTS_DIR, AgentInfo, LaunchInputs, launch};
+use crate::backend::BackendCapabilities;
+use crate::chats::{Chat, ChatKey, Hold, now};
+use crate::config_backends::BackendConfig;
+use crate::last_agent;
+use crate::supervisor::{
+    AGENT_ERROR, CHAT_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
+    parse_params,
+};
+use crate::supervisor_agent::AgentIdParams;
+use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
+
+/// The agent's own git directory, inside its directory.
+const GIT_DIR: &str = "git";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentStartParams {
+    repo_path: PathBuf,
+    backend: String,
+}
+
+/// What an agent starts with.
+struct Start<'a> {
+    backend: &'a str,
+    config: &'a BackendConfig,
+    store: &'a WorktreeStore,
+    worktree: &'a AgentWorktree,
+    lease_id: u64,
+    hold: Hold,
+    /// The chat to go on with.
+    resume: Option<&'a Chat>,
+}
+
+impl Supervisor {
+    pub(crate) fn handle_agent_start(&self, params: Value) -> RpcResult {
+        let req: AgentStartParams = parse_params(params)?;
+        let config = self.agent_config(&req.backend)?;
+        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let lease_id = self.acquire_agent_lease(&req.backend)?;
+        let started = store
+            .create(&req.backend)
+            .map_err(err_code(WORKTREE_ERROR))
+            .and_then(|worktree| {
+                let key = ChatKey::new(store.repo_root(), &worktree.id);
+                let started = key
+                    .and_then(|key| self.chats.hold(&key))
+                    .map_err(err_code(CHAT_ERROR))
+                    .and_then(|hold| {
+                        self.start(Start {
+                            backend: &req.backend,
+                            config: &config,
+                            store: &store,
+                            worktree: &worktree,
+                            lease_id,
+                            hold,
+                            resume: None,
+                        })
+                    });
+                started.inspect_err(|_| {
+                    let _ = store.remove(&worktree.id, true);
+                    if let Ok(key) = ChatKey::new(store.repo_root(), &worktree.id) {
+                        self.tidy_chat(&key);
+                    }
+                })
+            });
+        self.answer(lease_id, started)
+    }
+
+    /// Goes on with a saved chat: the same agent, with its memory, in its
+    /// worktree. One that is gone is made again.
+    pub(crate) fn handle_chat_continue(&self, params: Value) -> RpcResult {
+        let req: AgentIdParams = parse_params(params)?;
+        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let key = ChatKey::new(store.repo_root(), &req.id).map_err(err_code(CHAT_ERROR))?;
+        let hold = self.chats.hold(&key).map_err(err_code(CHAT_ERROR))?;
+        let chat = self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
+        let config = self.agent_config(&chat.backend)?;
+        let lease_id = self.acquire_agent_lease(&chat.backend)?;
+        let started = self.go_on(&store, &config, lease_id, hold, chat);
+        // What was made stays: nothing here says that nobody else uses it.
+        self.answer(lease_id, started)
+    }
+
+    fn go_on(
+        &self,
+        store: &WorktreeStore,
+        config: &BackendConfig,
+        lease_id: u64,
+        hold: Hold,
+        mut chat: Chat,
+    ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
+        let (worktree, remade) = store
+            .get_or_remake(&chat.id)
+            .map_err(err_code(WORKTREE_ERROR))?;
+        // Kept before the agent starts, and until it had a turn: it must be
+        // told even if this start fails.
+        chat.remade |= remade;
+        self.chats
+            .store(&hold, &chat)
+            .map_err(err_code(CHAT_ERROR))?;
+        self.start(Start {
+            backend: &chat.backend,
+            config,
+            store,
+            worktree: &worktree,
+            lease_id,
+            hold,
+            resume: Some(&chat),
+        })
+    }
+
+    /// Answers with the agent that `started`. One that didn't gives its
+    /// lease back.
+    fn answer(
+        &self,
+        lease_id: u64,
+        started: Result<(AgentInfo, BackendCapabilities), RpcError>,
+    ) -> RpcResult {
+        match started {
+            Ok((agent, capabilities)) => {
+                Ok(json!({ "agent": agent, "capabilities": capabilities }))
+            }
+            Err(err) => {
+                self.release_lease(lease_id);
+                Err(err)
+            }
+        }
+    }
+
+    fn agent_config(&self, backend: &str) -> Result<BackendConfig, RpcError> {
+        let entry = self
+            .config
+            .agents
+            .get(backend)
+            .ok_or_else(|| (AGENT_ERROR, format!("no agent `{backend}` in config")))?;
+        entry
+            .resolve(backend, &self.sidecars_dir)
+            .map_err(err_code(AGENT_ERROR))
+    }
+
+    /// Starts the agent in its worktree and keeps its chat. Leaves nothing
+    /// of its own behind when it fails.
+    fn start(&self, start: Start<'_>) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
+        let Start {
+            backend,
+            worktree,
+            store,
+            ..
+        } = start;
+        let trampoline = self.trampoline.clone().ok_or_else(|| {
+            let problem = "cannot find the ruvi-harnessd executable";
+            (AGENT_ERROR, problem.to_owned())
+        })?;
+        let data_dir = self.collective.data_dir();
+        let agent_dir = data_dir
+            .join(AGENTS_DIR)
+            .join(project_key(store.repo_root()))
+            .join(&worktree.id);
+        let git = AgentGit::new(agent_dir.join(GIT_DIR));
+        let turn_mode = Arc::new(TurnMode::default());
+        let asks = Arc::new(TurnAsks::default());
+        let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
+        let marked = Arc::new(MarkedMessages::default());
+        let stats = Arc::new(AgentStats::open(data_dir, &worktree.id));
+        let tools = self
+            .console_tools(worktree, &git, &agent_dir, &trampoline, &turn_mode, &asks)
+            .with_stats(Arc::clone(&stats))
+            .with_diagnostics(Arc::clone(&diagnostics))
+            .with_marked(Arc::clone(&marked));
+        let memory = self.chats.memory_dir(start.hold.key());
+        let hold = Arc::new(start.hold);
+        let launched = launch(&LaunchInputs {
+            backend_id: backend,
+            config: start.config,
+            worktree,
+            store,
+            git,
+            agent_dir: agent_dir.clone(),
+            trampoline: &trampoline,
+            lease_id: start.lease_id,
+            mcp_service: Arc::new(tools),
+            turn_mode,
+            asks,
+            editor_diagnostics: diagnostics,
+            marked,
+            stats,
+            changes: Arc::clone(self.agents.changes()),
+            hold: Arc::clone(&hold),
+            memory,
+            resume: start.resume,
+        });
+        let kept = launched.map_err(err_code(AGENT_ERROR)).and_then(|started| {
+            let chat = Chat {
+                id: worktree.id.clone(),
+                backend: backend.to_owned(),
+                session_id: started.0.info.session_id.clone(),
+                title: start.resume.and_then(|chat| chat.title.clone()),
+                last_used: now(),
+                remade: start.resume.is_some_and(|chat| chat.remade),
+            };
+            match self.chats.store(&hold, &chat) {
+                Ok(()) => Ok(started),
+                Err(err) => {
+                    started.0.stop();
+                    Err((CHAT_ERROR, err.to_string()))
+                }
+            }
+        });
+        let (slot, capabilities) = kept.inspect_err(|_| {
+            let _ = fs::remove_dir_all(&agent_dir);
+        })?;
+        let slot = self.agents.insert(slot);
+        // The home only offers another agent first without it.
+        let _ = last_agent::save(data_dir, backend);
+        Ok((slot.info.clone(), capabilities))
+    }
+}

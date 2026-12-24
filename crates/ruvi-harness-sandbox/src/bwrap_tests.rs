@@ -292,6 +292,7 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
         fs::create_dir_all(d).unwrap();
     }
     let (login, placed) = (tmp.path().join("login"), home.join(".agent/login"));
+    let kept = tmp.path().join("kept");
     let launcher = ZoneLauncher {
         trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
         bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
@@ -308,7 +309,7 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
         extra_env: &[],
         tool_paths: &[],
         read_only_files: &[(&home, &home), (&login, &placed)],
-        writable_dirs: &[&sessions],
+        writable_dirs: &[(&kept, &sessions)],
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,
@@ -325,7 +326,13 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
     let read_only = mount("--ro-bind", &home);
     assert!(around < read_only, "{args:?}");
     assert!(read_only < mount("--ro-bind", &placed), "{args:?}");
-    assert!(read_only < mount("--bind-try", &sessions), "{args:?}");
+    let writable = mount("--bind", &sessions);
+    assert!(read_only < writable, "{args:?}");
+    assert_eq!(
+        args[writable + 1],
+        kept.as_os_str(),
+        "kept outside the home"
+    );
 }
 
 /// The agent's MCP directory is mounted read-only at the fixed in-zone path,

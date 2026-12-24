@@ -23,6 +23,7 @@ const BWRAP_CHDIR: &str = "--chdir";
 const BWRAP_DEV: &str = "--dev";
 const BWRAP_PROC: &str = "--proc";
 const BWRAP_RO_BIND: &str = "--ro-bind";
+const BWRAP_BIND: &str = "--bind";
 const BWRAP_RO_BIND_TRY: &str = "--ro-bind-try";
 const BWRAP_BIND_TRY: &str = "--bind-try";
 const BWRAP_SEPARATOR: &str = "--";
@@ -35,6 +36,7 @@ pub(crate) enum BindSource {
     SelfReadWriteTry,
     SelfReadOnlyTry,
     ExactReadOnly(PathBuf),
+    ExactReadWrite(PathBuf),
 }
 
 pub(crate) struct LaunchInputs<'a> {
@@ -47,6 +49,7 @@ pub(crate) struct LaunchInputs<'a> {
     pub path_var: Option<&'a OsStr>,
     pub extra_env: &'a [(&'a str, &'a str)],
     pub read_only_files: &'a [(&'a Path, &'a Path)],
+    pub writable_dirs: &'a [(&'a Path, &'a Path)],
     pub empty_ro_dir: &'a Path,
 }
 
@@ -71,6 +74,12 @@ pub(crate) fn build_bwrap_args(
         binds.insert(
             dest.to_path_buf(),
             BindSource::ExactReadOnly(source.to_path_buf()),
+        );
+    }
+    for (source, dest) in inputs.writable_dirs {
+        binds.insert(
+            dest.to_path_buf(),
+            BindSource::ExactReadWrite(source.to_path_buf()),
         );
     }
 
@@ -210,6 +219,11 @@ fn push_bind(argv: &mut Vec<OsString>, dest: PathBuf, source: BindSource) {
         BindSource::SelfReadOnlyTry => {
             argv.push(OsString::from(BWRAP_RO_BIND_TRY));
             argv.push(dest.as_os_str().to_owned());
+            argv.push(dest.into_os_string());
+        }
+        BindSource::ExactReadWrite(src) => {
+            argv.push(OsString::from(BWRAP_BIND));
+            argv.push(src.into_os_string());
             argv.push(dest.into_os_string());
         }
         BindSource::ExactReadOnly(src) => {

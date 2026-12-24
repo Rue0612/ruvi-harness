@@ -133,6 +133,7 @@ impl ZoneLauncher {
             path_var: spec.path_var,
             extra_env: spec.extra_env,
             read_only_files: &read_only,
+            writable_dirs: spec.writable_dirs,
             empty_ro_dir,
         };
         build_bwrap_args(&self.trampoline, &inputs, program, args)
@@ -157,6 +158,7 @@ impl ZoneLauncher {
             path_var: spec.path_var,
             extra_env: spec.extra_env,
             read_only_files: &[],
+            writable_dirs: &[],
             empty_ro_dir,
         };
         build_bwrap_args(&self.trampoline, &inputs, program, args)
@@ -212,6 +214,7 @@ impl ZoneLauncher {
             path_var: spec.path_var,
             extra_env: spec.extra_env,
             read_only_files: &[],
+            writable_dirs: &[],
             empty_ro_dir: &empty_ro_dir,
         };
         let (bwrap_args, mut guard) =

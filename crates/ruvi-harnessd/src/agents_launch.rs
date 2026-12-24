@@ -33,6 +33,7 @@ use crate::backend::mcp_server::McpServerSpec;
 use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
+use crate::chats::{Chat, Hold};
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::shim;
 use crate::spend::AgentSpend;
@@ -54,6 +55,11 @@ const WORKTREE_DOT_ENV: &str = ".env";
 const HOME_ENV: &str = "HOME";
 /// Environment variable naming the executable search path.
 const PATH_ENV: &str = "PATH";
+/// Told to an agent that goes on in a worktree made again.
+const FILES_CHANGED: &str = "This conversation goes on after its worktree was removed. The worktree \
+was made again from the project, so files may not be as you remember them, and changes that were \
+never committed are gone. Read a file again before you rely on what you knew about it.";
+
 /// Everything [`launch`] needs that the supervisor already resolved.
 pub struct LaunchInputs<'a> {
     /// Backend id.
@@ -87,6 +93,12 @@ pub struct LaunchInputs<'a> {
     pub stats: Arc<AgentStats>,
     /// Counts what changes in the agents.
     pub changes: Arc<Changes>,
+    /// The right to the agent's chat, which the agent keeps while it runs.
+    pub hold: Arc<Hold>,
+    /// Where the agent's memory is kept.
+    pub memory: PathBuf,
+    /// The chat to go on with, for an agent that ran before.
+    pub resume: Option<&'a Chat>,
 }
 
 /// Why an agent could not start.
@@ -166,7 +178,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let agent_dir = input.agent_dir.clone();
     let _ = fs::remove_dir_all(&agent_dir);
     let dirs = prepare_agent_dirs(input, &agent_dir)?;
-    let home = agent_home::prepare(config, &dirs.home)?;
+    let home = agent_home::prepare(config, &dirs.home, &input.memory)?;
 
     let kill_target: Arc<Mutex<Option<CancelHandle>>> = Arc::new(Mutex::new(None));
     let (proxy, mcp, secrets, canary_env) =
@@ -175,12 +187,8 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let path_var = std::env::var_os(PATH_ENV);
     let tools: Vec<PathBuf> = tool_paths(config);
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
-    let ro_refs: Vec<(&Path, &Path)> = home
-        .read_only
-        .iter()
-        .map(|(s, d)| (s.as_path(), d.as_path()))
-        .collect();
-    let writable_refs: Vec<&Path> = home.writable.iter().map(PathBuf::as_path).collect();
+    let ro_refs = path_pairs(&home.read_only);
+    let writable_refs = path_pairs(&home.writable);
     let helper_dir = shim::git_helper_dir(path_var.as_deref())?;
     let home_str = dirs.home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
@@ -214,8 +222,11 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         task_id: worktree.id.clone(),
         cwd: worktree.path.clone(),
         model: None,
-        resume_session_id: None,
-        capsule_context: None,
+        resume_session_id: input.resume.map(|chat| chat.session_id.clone()),
+        capsule_context: input
+            .resume
+            .filter(|chat| chat.remade)
+            .map(|_| FILES_CHANGED.to_owned()),
         mcp_servers: harness_mcp_servers(input.trampoline),
     })?;
     let cancel = backend.cancel_handle(&session.session_id)?;
@@ -236,7 +247,11 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         marked: Arc::clone(&input.marked),
         stats: Arc::clone(&input.stats),
-        activity: Activity::new(Arc::clone(&input.changes)),
+        activity: Activity::new(
+            Arc::clone(&input.changes),
+            input.resume.and_then(|chat| chat.title.clone()),
+        ),
+        chat: input.hold.key().clone(),
         secrets,
         turns: AtomicU64::new(0),
         spend: Mutex::new(AgentSpend::new(
@@ -249,9 +264,15 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
             mcp,
             _guard: guard,
             agent_dir,
+            _hold: Arc::clone(&input.hold),
         })),
     };
     Ok((slot, caps))
+}
+
+fn path_pairs(pairs: &[(PathBuf, PathBuf)]) -> Vec<(&Path, &Path)> {
+    let paths = pairs.iter();
+    paths.map(|(s, d)| (s.as_path(), d.as_path())).collect()
 }
 
 fn agent_info(input: &LaunchInputs<'_>, session_id: String, log: PathBuf) -> AgentInfo {

@@ -30,9 +30,9 @@ pub mod methods {
     /// Initialize driver and return capabilities/model catalog.
     pub const INITIALIZE: &str = "driver/initialize";
     /// Open or resume a driver session inside an isolated worktree. Params
-    /// are [`super::super::SessionOpenRequest`] in `snake_case`; the optional
-    /// `mcp_servers` (omitted when empty) lists daemon-generated stdio MCP
-    /// servers as `{"args": [..], "command": "/abs/path", "name": ".."}`,
+    /// are [`super::super::SessionOpenRequest`] in `camelCase`. The optional
+    /// `mcp_servers`, the one name in `snake_case`, lists daemon-generated
+    /// stdio MCP servers (omitted when empty) as `{"args": [..], "command": "/abs/path", "name": ".."}`,
     /// which the driver passes to its agent (e.g. Claude Code
     /// `--mcp-config`) and never merges with repository MCP config.
     pub const SESSION_OPEN: &str = "driver/session_open";

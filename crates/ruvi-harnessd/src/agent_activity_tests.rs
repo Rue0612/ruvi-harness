@@ -70,9 +70,16 @@ fn the_task_is_the_first_message_and_cannot_hide_or_flood() {
 }
 
 #[test]
+fn a_chat_that_goes_on_keeps_its_first_message() {
+    let activity = Activity::new(Arc::default(), Some("first".to_owned()));
+    drop(activity.turn("second"));
+    assert_eq!(activity.doing().task.as_deref(), Some("first"));
+}
+
+#[test]
 fn waiting_ends_with_a_change_and_only_with_one() {
     let changes = Arc::new(Changes::default());
-    let activity = Activity::new(Arc::clone(&changes));
+    let activity = Activity::new(Arc::clone(&changes), None);
     let seen = changes.count();
     let waiter = thread::spawn({
         let changes = Arc::clone(&changes);

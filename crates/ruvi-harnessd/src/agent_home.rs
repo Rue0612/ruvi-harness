@@ -10,22 +10,27 @@ use crate::agents_launch::LaunchError;
 use crate::config_backends::{BackendConfig, expand_home};
 
 /// Owner-only permissions for an agent's directories.
-const PRIVATE_DIR_MODE: u32 = 0o700;
+pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
 /// Owner-only permissions for the mount points of home files.
-const PRIVATE_FILE_MODE: u32 = 0o600;
+pub(crate) const PRIVATE_FILE_MODE: u32 = 0o600;
 
 /// How the sandbox mounts an agent's home.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct AgentHome {
     /// The home itself, then each home file, as `(source, destination)`.
     pub read_only: Vec<(PathBuf, PathBuf)>,
-    /// Directories in the home that stay writable.
-    pub writable: Vec<PathBuf>,
+    /// Directories in the home that stay writable, as `(source,
+    /// destination)`: what the agent keeps there outlives its home.
+    pub writable: Vec<(PathBuf, PathBuf)>,
 }
 
 /// Fills `home`, an empty private directory, with a mount point for each home
-/// file and with the writable directories.
-pub(crate) fn prepare(config: &BackendConfig, home: &Path) -> Result<AgentHome, LaunchError> {
+/// file and with the writable directories, which are kept in `memory`.
+pub(crate) fn prepare(
+    config: &BackendConfig,
+    home: &Path,
+    memory: &Path,
+) -> Result<AgentHome, LaunchError> {
     let mut read_only = vec![(home.to_path_buf(), home.to_path_buf())];
     for file in &config.home_files {
         let source = expand_home(&file.source);
@@ -35,14 +40,22 @@ pub(crate) fn prepare(config: &BackendConfig, home: &Path) -> Result<AgentHome, 
     }
     let mut writable = Vec::new();
     for dir in &config.home_writable {
-        let dir = home.join(dir);
-        ensure_private_dir(&dir).map_err(|err| LaunchError::HomeFile(dir.clone(), err))?;
-        writable.push(dir);
+        let (source, dest) = (memory.join(kept_name(dir)), home.join(dir));
+        for dir in [&source, &dest] {
+            ensure_private_dir(dir).map_err(|err| LaunchError::HomeFile(dir.clone(), err))?;
+        }
+        writable.push((source, dest));
     }
     Ok(AgentHome {
         read_only,
         writable,
     })
+}
+
+/// Where the writable directory `dir` is kept: one name, so no part of the
+/// path is ever a link an agent made.
+fn kept_name(dir: &str) -> String {
+    dir.replace('%', "%25").replace('/', "%2F")
 }
 
 /// An empty file at `dest`, which must exist before `bwrap` binds `source`
