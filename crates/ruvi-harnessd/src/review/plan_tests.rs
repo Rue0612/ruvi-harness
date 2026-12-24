@@ -225,3 +225,20 @@ fn lines_with_new_invisible_characters_are_noted_even_when_left_out() {
     assert_eq!(plan.hidden["a.rs"][0].line, 2);
     assert_eq!(plan.left_out[0].path, "huge.txt");
 }
+
+#[test]
+fn a_new_text_that_names_its_interpreter_is_a_script() {
+    let mut blobs = Blobs::default();
+    let script = blobs.text(1, "#!/bin/sh\nls\n");
+    let rust = blobs.text(2, "#![forbid(unsafe_code)]\n");
+    let plan = build_plan(
+        &mut blobs,
+        diff(vec![
+            change("release", None, Some(script)),
+            change("lib.rs", None, Some(rust)),
+            change("gone", Some(script), None),
+        ]),
+    )
+    .expect("plan");
+    assert_eq!(plan.scripts.iter().collect::<Vec<_>>(), ["release"]);
+}

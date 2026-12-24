@@ -108,7 +108,7 @@ fn sentence(place: &str, chars: &BTreeSet<char>) -> String {
 }
 
 /// `a, b, c and 2 more`.
-fn named(mut all: impl ExactSizeIterator<Item = String>) -> String {
+pub(super) fn named(mut all: impl ExactSizeIterator<Item = String>) -> String {
     let first: Vec<String> = all.by_ref().take(MAX_NAMED).collect();
     let mut text = first.join(", ");
     if all.len() > 0 {

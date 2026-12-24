@@ -13,6 +13,7 @@
 //! the rest of the batch goes to a fresh helper process.
 
 mod batch;
+mod build_code;
 mod cache;
 mod helper;
 mod manifest;
@@ -20,6 +21,7 @@ pub mod stubs;
 mod tree;
 
 pub use self::batch::{BlobIndex, DEFAULT_BLOB_TIMEOUT, IndexerError, SkipCause, index_blobs};
+pub use self::build_code::BuildCode;
 pub use self::cache::{BlobCache, BlobKey, DEFAULT_CACHE_BYTES, SharedBlobCache};
 pub use self::helper::{
     INDEXER_CPU_SECS, INDEXER_NOFILE, INDEXER_PROGRAM_NAME, IndexerSandbox, find_indexer,

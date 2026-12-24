@@ -48,7 +48,25 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 - a new or changed function with no test found that reaches it ([reviewer](./reviewer-design.md), §1)
 - new use of processes, network, file writes or environment variables, outside tests
 - a line that brings in invisible characters, or a file with one in its name. The node opens with the lines and the codes (`U+202E`). A line outside every changed symbol, such as a comment, gives its file a node. A line the file already had doesn't count, nor what makes an emoji
-- `Cargo.toml`, `Cargo.lock`, `deny.toml`, `build.rs` and `.github/workflows/`
+- a file that can run once you accept it, by the table below, and `deny.toml`
+
+**What runs once accepted.** The node opens with when it runs, and the summary opens with the names of these files, except scripts. Names count in any case, because some file systems ignore it.
+
+| Runs | Files |
+|---|---|
+| At the next build, which rust-analyzer can start by itself | `build.rs`, a build script the manifest names, the sources of a procedural macro's crate outside its tests |
+| Chooses what a build runs | `Cargo.toml`, `Cargo.lock`, `rust-toolchain`, `rust-toolchain.toml`, `.cargo/` |
+| Names commands for rust-analyzer | `rust-analyzer.toml`, `.rust-analyzer.toml` |
+| At the next commit | `.githooks/`, `.husky/`, `.pre-commit-config.yaml` |
+| When VS Code or an editor made from it opens the project | `.vscode/` |
+| When an AI agent starts here | `.claude/`, `.codex/`, `.gemini/`, `.agents/` and its older names, `.mcp.json` |
+| Read as orders by AI agents | `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md` |
+| On the CI server after a push | `.github/workflows/`, `.github/actions/` |
+| Only when something calls it | shell scripts, `Makefile`, `justfile`, a file that opens with `#!` |
+
+- Other code runs when you run the project, so it isn't in the table: marking everything would mark nothing.
+- Not seen: what a build script or a macro takes from other files and crates.
+- When directories don't all fit, the ones with a risk stay.
 
 **Edges** go from what is needed to what needs it: "used by", "implemented by", "verified by". Edges to a risk are red. Over 128, edges between groups go first.
 

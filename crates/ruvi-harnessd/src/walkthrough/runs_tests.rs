@@ -1,0 +1,141 @@
+//! What runs once accepted, on the map.
+
+use super::*;
+
+const BUILD: &str = "Runs on your machine at the next build";
+const SETTINGS: &str = "Chooses what the next build runs on your machine";
+
+fn flow(files: &[ChangedFile]) -> Value {
+    let side = |body| {
+        graph(&[
+            file("build.rs", &[("main", SymbolKind::Fn, body, 1, &[])]),
+            file(
+                "macros/src/lib.rs",
+                &[
+                    ("derive", SymbolKind::Fn, body, 1, &[]),
+                    ("tests::derives", SymbolKind::Fn, body, 9, &[]),
+                ],
+            ),
+        ])
+    };
+    build_flow(&WalkthroughInput {
+        base: &side("old"),
+        head: &side("new"),
+        files,
+        held: &[],
+    })
+}
+
+fn body(node: &Value) -> &str {
+    node["body"].as_str().unwrap()
+}
+
+#[test]
+fn each_kind_of_file_is_known_by_its_path() {
+    for (path, runs) in [
+        ("crates/x/build.rs", Runs::BuildCode),
+        ("Cargo.lock", Runs::BuildSettings),
+        (".cargo/config.toml", Runs::BuildSettings),
+        ("crates/x/.cargo/config", Runs::BuildSettings),
+        (".Cargo/Config.toml", Runs::BuildSettings),
+        ("rust-toolchain", Runs::BuildSettings),
+        ("rust-analyzer.toml", Runs::RustAnalyzer),
+        (".husky/pre-commit", Runs::GitHook),
+        (".vscode/tasks.json", Runs::CodeEditor),
+        (".claude/settings.json", Runs::AgentSettings),
+        (".agents/hooks.json", Runs::AgentSettings),
+        (".mcp.json", Runs::AgentSettings),
+        ("docs/AGENTS.md", Runs::AgentText),
+        (".github/workflows/ci.yml", Runs::Ci),
+        (".github/actions/setup/run.sh", Runs::Ci),
+        ("tools/release.sh", Runs::Script),
+        ("Makefile", Runs::Script),
+    ] {
+        assert_eq!(runs_by_path(path), Some(runs), "{path}");
+        assert!(is_risk_path(path), "{path}");
+    }
+    for path in [
+        "src/lib.rs",
+        "README.md",
+        "config.toml",
+        "clippy.toml",
+        "cargo/config.toml",
+        ".github/dependabot.yml",
+        "x/.github/workflows/ci.yml",
+        "sh",
+    ] {
+        assert_eq!(runs_by_path(path), None, "{path}");
+        assert!(!is_risk_path(path), "{path}");
+    }
+    assert!(is_risk_path("deny.toml"));
+}
+
+#[test]
+fn a_file_that_runs_is_a_risk_and_says_when() {
+    let flow = flow(&[
+        changed(".cargo/config.toml", Status::Added),
+        changed("build.rs", Status::Changed),
+    ]);
+    let config = node(&flow, "file:.cargo/config.toml");
+    assert_eq!(config["kind"], "risk");
+    assert!(body(config).starts_with(SETTINGS), "{config}");
+    let main = node(&flow, "sym:build.rs:main:fn");
+    assert!(body(main).starts_with(BUILD), "{main}");
+    assert!(body(main).contains("Changed."), "{main}");
+    let summary = node(&flow, SUMMARY_NODE_ID);
+    assert!(
+        body(summary)
+            .starts_with("Can run on their own once accepted: .cargo/config.toml, build.rs. "),
+        "{summary}"
+    );
+}
+
+#[test]
+fn a_procedural_macro_runs_but_its_tests_do_not() {
+    let flow = flow(&[ChangedFile {
+        build_code: true,
+        ..changed("macros/src/lib.rs", Status::Changed)
+    }]);
+    let derive = node(&flow, "sym:macros/src/lib.rs:derive:fn");
+    assert_eq!(derive["kind"], "risk");
+    assert!(body(derive).starts_with(BUILD), "{derive}");
+    let test = node(&flow, "sym:macros/src/lib.rs:tests::derives:fn");
+    assert!(!body(test).contains(BUILD), "{test}");
+}
+
+/// A script waits to be called, so the summary leaves it out.
+#[test]
+fn a_script_is_a_risk_that_the_summary_does_not_name() {
+    let flow = flow(&[ChangedFile {
+        script: true,
+        ..changed("tools/release", Status::Added)
+    }]);
+    let script = node(&flow, "file:tools/release");
+    assert_eq!(script["kind"], "risk");
+    assert!(body(script).starts_with("A script: "), "{script}");
+    assert!(!body(node(&flow, SUMMARY_NODE_ID)).contains("once accepted"));
+}
+
+#[test]
+fn a_removed_file_does_not_run() {
+    let flow = flow(&[changed(".cargo/config.toml", Status::Removed)]);
+    let config = node(&flow, "file:.cargo/config.toml");
+    assert_eq!(body(config), "Removed file.");
+    assert!(!body(node(&flow, SUMMARY_NODE_ID)).contains("once accepted"));
+}
+
+/// Directories that don't fit are left out, but never one with a risk.
+#[test]
+fn a_collapsed_directory_still_says_it_and_is_never_left_out() {
+    let mut files: Vec<ChangedFile> = (0..MAX_FLOW_NODES * 2)
+        .map(|i| changed(&format!("d{i}/a.txt"), Status::Changed))
+        .collect();
+    files.push(changed(".cargo/config.toml", Status::Added));
+    let flow = flow(&files);
+    let cargo = node(&flow, "dir:.cargo");
+    assert_eq!(cargo["kind"], "risk");
+    assert!(
+        body(cargo).starts_with("Has files that can run on their own. "),
+        "{cargo}"
+    );
+}

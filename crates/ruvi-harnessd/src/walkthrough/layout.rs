@@ -10,6 +10,7 @@ use crate::mutation::is_function;
 use crate::proofs::PROOFS_TAG;
 
 use super::hidden::HAS_HIDDEN;
+use super::runs::HAS_RUNS;
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
     MAX_NODE_TITLE_CHARS, MUTATE_ACTION_ID, MUTATE_KEY, MUTATE_NODE_ID, STEP_MODE_MAX_NODES,
@@ -22,6 +23,8 @@ pub(crate) struct Facts<'a> {
     pub uncertain: usize,
     pub coverage: Coverage,
     pub held: &'a [(String, String)],
+    /// Names the files that run on their own, or empty.
+    pub runs: String,
 }
 
 /// How far the nodes were collapsed to fit the budget.
@@ -61,6 +64,8 @@ pub(crate) fn flow(
             (files, Level::Files)
         } else {
             let mut dirs = collapse(files, |path| dir_of(path).to_owned(), true);
+            // What doesn't fit is never a risk while something else is.
+            dirs.sort_by_key(|dir| !dir.risk);
             dirs.truncate(room);
             (dirs, Level::Directories)
         }
@@ -214,9 +219,11 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
     let count = |s: Status| members.iter().filter(|m| m.status == s).count();
     let what = if dirs { "files or symbols" } else { "symbols" };
     let hidden = members.iter().any(|m| m.hidden);
+    let runs = members.iter().find_map(|m| m.runs);
     let body = format!(
-        "{}{} added, {} changed, {} removed {what}.",
+        "{}{}{} added, {} changed, {} removed {what}.",
         if hidden { HAS_HIDDEN } else { "" },
+        runs.map_or("", |runs| if dirs { HAS_RUNS } else { runs.sentence() }),
         count(Status::Added),
         count(Status::Changed),
         count(Status::Removed)
@@ -234,6 +241,7 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
         risk: members.iter().any(|m| m.risk),
         cosmetic: members.iter().all(|m| m.cosmetic),
         hidden,
+        runs,
         body,
         status,
         also: statuses.collect(),
@@ -348,7 +356,7 @@ fn summary(
         .iter()
         .map(|(c, n)| format!("{} {n}", c.label()))
         .collect();
-    let mut text = format!("{total} changes: {}.", cohorts.join(", "));
+    let mut text = format!("{}{total} changes: {}.", facts.runs, cohorts.join(", "));
     match level {
         Level::Symbols => {}
         Level::Files => text.push_str(" Shown as one node per file."),

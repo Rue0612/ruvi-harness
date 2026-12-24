@@ -2,6 +2,8 @@
 
 use collective::cartography::symbol::{QUALNAME_SEPARATOR, SymbolKind};
 
+use super::runs::runs_by_path;
+
 /// Path segments that mark presentation code.
 pub const UI_PATH_SEGMENTS: &[&str] = &[
     "ui", "tui", "gui", "view", "views", "render", "theme", "keymap", "widgets",
@@ -16,10 +18,8 @@ const TEST_QUALNAME_SEGMENT: &str = "tests";
 const DOC_EXTENSIONS: &[&str] = &["md"];
 /// Extensions of manifests and data contracts.
 const CONTRACT_EXTENSIONS: &[&str] = &["toml", "json", "yaml", "yml"];
-/// Files that change dependencies, builds or CI.
-const RISK_FILE_NAMES: &[&str] = &["Cargo.toml", "Cargo.lock", "deny.toml", "build.rs"];
-/// Directory whose files are CI workflows.
-const RISK_DIR_PREFIX: &str = ".github/workflows/";
+/// Rules a build or a check follows, which run nothing themselves.
+const RULE_FILE_NAMES: &[&str] = &["deny.toml"];
 
 /// The review zones, in the order a reader goes through them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,9 +110,10 @@ pub fn symbol_cohort(path: &str, qualname: &str, kind: SymbolKind) -> Cohort {
     }
 }
 
-/// Whether a change to `path` touches dependencies, builds or CI.
+/// Whether a change to `path` is a risk, whatever it holds: it can run, or
+/// says what may.
 #[must_use]
 pub fn is_risk_path(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    RISK_FILE_NAMES.contains(&name) || path.starts_with(RISK_DIR_PREFIX)
+    RULE_FILE_NAMES.contains(&name) || runs_by_path(path).is_some()
 }

@@ -11,11 +11,13 @@ mod cohort;
 mod hidden;
 mod layout;
 mod moves;
+mod runs;
 mod test_reach;
 
 use self::access::new_access;
 pub use self::cohort::{Cohort, UI_PATH_SEGMENTS, file_cohort, is_risk_path, symbol_cohort};
 use self::moves::Moves;
+pub use self::runs::{Runs, runs_by_path};
 use self::test_reach::{NO_TEST_FOUND, TestReach};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,6 +82,10 @@ pub struct ChangedFile {
     pub status: Status,
     /// Its lines that bring in invisible characters.
     pub hidden: Vec<HiddenLine>,
+    /// Whether cargo runs it while it builds, by the head's manifests.
+    pub build_code: bool,
+    /// Whether it names its interpreter on the first line (`#!`).
+    pub script: bool,
 }
 
 /// Id of the node that runs mutation testing.
@@ -114,6 +120,8 @@ pub(crate) struct Item {
     pub cosmetic: bool,
     /// Whether it brings in invisible characters.
     pub hidden: bool,
+    /// When it runs once accepted.
+    pub runs: Option<Runs>,
     pub line: u32,
     /// The graph node it stands for: in the head, or in the base when
     /// removed.
@@ -171,6 +179,7 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
             items.push(file_item(input, file));
         }
     }
+    runs::mark(input.files, &mut items);
     hidden::mark(input, &mut items);
     let held: BTreeMap<&str, &str> = input
         .held
@@ -189,6 +198,7 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
         uncertain: blast.uncertain,
         coverage: input.head.coverage(),
         held: input.held,
+        runs: runs::summary(input.files),
     };
     layout::flow(input, items, &held, &facts)
 }
@@ -331,6 +341,7 @@ fn symbol_item(
         risk,
         cosmetic: false,
         hidden: false,
+        runs: None,
         line: lines.map_or(0, |l| l.start),
         node,
         key: Some(key.clone()),
@@ -380,6 +391,7 @@ fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {
         risk: is_risk_path(&file.path),
         cosmetic,
         hidden: false,
+        runs: None,
         line: 0,
         node: None,
         key: None,

@@ -12,6 +12,7 @@ use collective::cartography::refs::FileRefs;
 use collective::cartography::symbol::FileSymbols;
 
 use super::batch::{BlobIndex, IndexerError, SkipCause, index_blobs};
+use super::build_code::BuildCode;
 use super::cache::{BlobCache, BlobKey};
 use super::manifest::{MANIFEST_NAME, MAX_MANIFESTS, crate_name};
 use crate::git_reader::{BlobRead, GitReadError, GitReader, ObjectId, Skipped, TreeFile};
@@ -45,6 +46,8 @@ pub struct TreeIndex {
     pub files: BTreeMap<String, FileIndex>,
     /// The names its crates give themselves.
     pub crates: CrateNames,
+    /// What cargo runs while it builds them.
+    pub build_code: BuildCode,
     /// Regular files that are not Rust sources.
     pub other_files: usize,
     /// Entries the tree listing left out.
@@ -119,7 +122,7 @@ pub fn index_tree(indexer: &mut Indexer<'_>, tree: ObjectId) -> Result<TreeIndex
         }
     }
     parse_missing(indexer, &missing, &mut answers)?;
-    let crates = crate_names(indexer.reader, &other)?;
+    let (crates, build_code) = read_manifests(indexer.reader, &other)?;
     let files = rust
         .into_iter()
         .map(|file| {
@@ -137,14 +140,19 @@ pub fn index_tree(indexer: &mut Indexer<'_>, tree: ObjectId) -> Result<TreeIndex
         tree,
         files,
         crates,
+        build_code,
         other_files: other.len(),
         skipped: listing.skipped,
     })
 }
 
-/// The name of each crate among `files`, by directory. A manifest that is
-/// too large or in an unusual form is left out.
-fn crate_names(reader: &mut GitReader, files: &[TreeFile]) -> Result<CrateNames, GitReadError> {
+/// The name of each crate among `files`, by directory, and what a build
+/// runs. A manifest that is too large or in an unusual form gives no name.
+fn read_manifests(
+    reader: &mut GitReader,
+    files: &[TreeFile],
+) -> Result<(CrateNames, BuildCode), GitReadError> {
+    let mut build_code = BuildCode::default();
     let mut crates = CrateNames::new();
     let manifests = files.iter().filter_map(|file| {
         let dir = file.path.strip_suffix(MANIFEST_NAME)?;
@@ -156,13 +164,14 @@ fn crate_names(reader: &mut GitReader, files: &[TreeFile]) -> Result<CrateNames,
         Some((dir, file.blob))
     });
     for (dir, blob) in manifests.take(MAX_MANIFESTS) {
-        if let BlobRead::Bytes(bytes) = reader.read_blob(blob)?
-            && let Some(name) = crate_name(&bytes)
-        {
-            crates.insert(dir.to_owned(), name);
+        if let BlobRead::Bytes(bytes) = reader.read_blob(blob)? {
+            build_code.add(dir, &bytes);
+            if let Some(name) = crate_name(&bytes) {
+                crates.insert(dir.to_owned(), name);
+            }
         }
     }
-    Ok(crates)
+    Ok((crates, build_code))
 }
 
 /// Reads and parses `missing` in batches of at most [`MAX_BATCH_BYTES`],
