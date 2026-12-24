@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::host::Host;
 use ruvi_harnessd::backend::permission::cut_chars;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -15,7 +16,6 @@ use tokio::sync::{Notify, mpsc};
 
 use crate::chat_marks::Mark;
 use crate::chat_output::ChatOut;
-use crate::host::Host;
 use crate::protocol::{
     ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatUpdateParams,
     ChatWriteParams, methods,

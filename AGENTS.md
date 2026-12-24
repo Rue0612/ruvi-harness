@@ -33,7 +33,25 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
 
 ## Checks
 
+Human developers can opt in to local pre-commit checks (formatting, 500-line file-size limit, and strict Clippy) with:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+Hooks remain strictly opt-in for human developers; per rule 10, `ruvi-harness` never enables or executes repository hooks inside agent worktrees.
+
+Run `./scripts/check.sh --fast` for routine checks, or `./scripts/check.sh` for full CI parity (use `--allow-missing-tools` if Rust 1.89 or `cargo-deny` is not installed locally).
+
+Individual CI gates:
+
 - `cargo fmt --all --check`
+- 500-line Rust file-size check on all tracked `.rs` files (`git ls-files '*.rs'`, enforced by `file-size` in CI and `file_size_limits` test)
 - `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked --document-private-items`
+- Parser isolation check: `cargo tree -p ruvi-harnessd -e normal,no-proc-macro --target all --locked --prefix none` must never list `syn` or `ruvi-harness-indexer`
 - `cargo test --workspace --locked`
 - `cargo test -p collective --locked`
+- `RUSTUP_TOOLCHAIN=1.89 cargo check --workspace --locked` (MSRV from `Cargo.toml`)
+- `cargo deny --locked check licenses bans sources` and `cargo deny --locked check advisories`
+- `cargo build --workspace --release --locked` and `--version`/`--help` smoke tests for `ruvi-harness`, `ruvi-harnessd`, `collective`, and `ruvi-harness-indexer`

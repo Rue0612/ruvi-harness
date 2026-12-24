@@ -35,8 +35,8 @@ mod linux {
     use collective::cartography::graph::{NodeId, SymbolGraph};
     use ruvi_harness_sandbox::Bubblewrap;
     use ruvi_harnessd::cartography::{
-        BlobCache, DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, Indexer, IndexerSandbox,
-        RUST_SOURCE_SUFFIX, find_indexer, index_blobs, index_tree,
+        DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, Indexer, IndexerSandbox, RUST_SOURCE_SUFFIX,
+        SharedBlobCache, find_indexer, index_blobs, index_tree,
     };
     use ruvi_harnessd::git_reader::{BlobRead, GitReader, GitReaderSpec, ObjectId};
 
@@ -97,12 +97,12 @@ mod linux {
             blobs.len()
         );
 
-        let mut cache = BlobCache::new(DEFAULT_CACHE_BYTES);
+        let cache = SharedBlobCache::new(DEFAULT_CACHE_BYTES);
         let start = Instant::now();
         let index = index_tree(
             &mut Indexer {
                 reader: &mut reader,
-                cache: &mut cache,
+                cache: &cache,
                 launch: &launch,
                 timeout: DEFAULT_BLOB_TIMEOUT,
             },
@@ -231,7 +231,7 @@ mod linux {
         let Some(last) = samples.len().checked_sub(1) else {
             return Duration::ZERO;
         };
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             clippy::cast_precision_loss,
@@ -241,7 +241,7 @@ mod linux {
         samples[index.min(last)]
     }
 
-    #[allow(
+    #[expect(
         clippy::cast_precision_loss,
         reason = "line and byte counts far below 2^52"
     )]
@@ -259,7 +259,7 @@ mod linux {
         usize::from(measured > target)
     }
 
-    #[allow(clippy::cast_precision_loss, reason = "durations far below 2^52 us")]
+    #[expect(clippy::cast_precision_loss, reason = "durations far below 2^52 us")]
     fn millis(duration: Duration) -> String {
         format!("{:.3} ms", duration.as_micros() as f64 / MICROS_PER_MILLI)
     }

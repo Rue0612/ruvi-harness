@@ -80,10 +80,9 @@ impl WorktreeMap {
         let tree = reader.tree_of(commit).map_err(|err| err.to_string())?;
         let sandbox = self.supervisor.indexer_sandbox()?;
         let launch = || sandbox.command();
-        let mut cache = self.supervisor.index_cache.lock();
         let mut indexer = Indexer {
             reader: &mut reader,
-            cache: &mut cache,
+            cache: &self.supervisor.index_cache,
             launch: &launch,
             timeout: DEFAULT_BLOB_TIMEOUT,
         };
