@@ -286,3 +286,15 @@ fn build_only_proofs_get_their_own_group() {
     assert_eq!(test_groups([Proof::NoProof]).len(), 1);
     assert_eq!(test_groups([]), Vec::<serde_json::Value>::new());
 }
+
+/// Verifies that a test that only changed place gets no proof: it passes on
+/// both sides by design, which would read as "No proof".
+#[test]
+fn a_moved_test_gets_no_proof() {
+    let new = key("tests/api.rs", "works", SymbolKind::Fn);
+    let old = key("tests/old.rs", "works", SymbolKind::Fn);
+    let mut moved = diff(std::slice::from_ref(&new), &[]);
+    moved.moved_symbols.insert(new, old);
+    let plan = plan_proofs(&moved, &set(&[""]), &set(&["tests/api.rs"]));
+    assert!(plan.tests.is_empty() && plan.unprovable.is_empty());
+}

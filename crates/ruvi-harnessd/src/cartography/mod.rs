@@ -5,7 +5,8 @@
 //! blobs with the confined [`git_reader`](crate::git_reader), sends them to
 //! `ruvi-harness-indexer` running in the sandbox ([`IndexerSandbox`]), checks
 //! every answer as untrusted ([`index_blobs`]), and keeps the results in
-//! memory, keyed by content ([`BlobCache`]). [`index_tree`] puts the three together for one tree.
+//! memory, keyed by content ([`BlobCache`]). [`index_tree`] puts the three
+//! together for one tree, with the crate names its manifests give.
 //!
 //! Fail closed: a blob the helper skips, crashes on, or does not answer in
 //! time yields no symbols. A crash or a missed deadline costs only that blob;
@@ -14,6 +15,7 @@
 mod batch;
 mod cache;
 mod helper;
+mod manifest;
 mod tree;
 
 pub use self::batch::{BlobIndex, DEFAULT_BLOB_TIMEOUT, IndexerError, SkipCause, index_blobs};

@@ -42,16 +42,18 @@ Good to know:
 Inside a group, a symbol comes before the ones that use it. The index doesn't know what is `pub`, so a public function is in Core Logic. Security limits can't be seen in syntax, so they have no group.
 
 **Risk** only for:
-- a removed symbol that something still uses
+- a removed symbol that something still uses, or a moved one that an old caller no longer finds
 - a changed symbol with 10 or more uses (`HIGH_FAN_IN`)
-- a removed test
+- a removed test, unless it only moved
+- a new or changed function with no test found that reaches it ([reviewer](./reviewer-design.md), §1)
+- new use of processes, network, file writes or environment variables, outside tests
 - `Cargo.toml`, `Cargo.lock`, `deny.toml`, `build.rs` and `.github/workflows/`
 
 **Edges** go from what is needed to what needs it: "used by", "implemented by", "verified by". Edges to a risk are red. Over 128, edges between groups go first.
 
 **Filters:** Added, Changed, Removed, Risks. With more than 8 nodes it opens as a map, otherwise step by step.
 
-**Text:** a fixed sentence with facts, like "Changed. 4 callers, 2 of them in this change." The title has the lines. A node points to its file; pointing to the exact change waits for Ruvi decision 0028.
+**Text:** a fixed sentence with facts, like "Changed. 4 callers, 2 of them in this change." A symbol that only moved says from where or to where, and gets no test signal. The title has the lines. A node points to its file; pointing to the exact change waits for Ruvi decision 0028.
 
 **Actions:** ask (`r`), request a change (`e`) and explain (`x`), when Ruvi can show the answers.
 

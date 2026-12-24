@@ -158,8 +158,9 @@ fn a_turn_becomes_cohorts_risks_and_links() {
     let save = node(&flow, "sym:src/store.rs:save:fn");
     assert_eq!(
         save["body"],
-        "Changed. 1 callers, 0 of them in this change. 1 symbols depend on it (0 uncertain)."
+        "Changed. 1 callers, 0 of them in this change. 1 symbols depend on it (0 uncertain). No test found that reaches it."
     );
+    assert_eq!(save["kind"], "risk");
     assert_eq!(node(&flow, "file:src/notes.rs")["kind"], "tip");
     assert_eq!(node(&flow, "file:Cargo.toml")["kind"], "risk");
     assert_eq!(node(&flow, "file:Cargo.toml")["group"], "API / Contracts");
@@ -172,7 +173,7 @@ fn a_turn_becomes_cohorts_risks_and_links() {
             "from": "sym:src/store.rs:Disk:struct",
             "to": "sym:src/store.rs:save:fn",
             "label": "used by",
-            "style": "default",
+            "style": "risk",
         }])
     );
     let summary = node(&flow, SUMMARY_NODE_ID)["body"]
@@ -280,4 +281,198 @@ fn cohorts_follow_the_rules_in_order() {
 fn long_titles_and_bodies_are_clipped() {
     assert_eq!(clip("abc", 3), "abc");
     assert_eq!(clip("abcd", 3), "ab…");
+}
+
+/// Verifies that only functions the graph shows no test for become a risk:
+/// a chain of calls counts, an ambiguous one is said to be uncertain, and
+/// code the graph cannot judge stays quiet.
+#[test]
+fn a_function_no_test_reaches_is_a_risk() {
+    use SymbolKind::{Fn, Method, Struct};
+    const TESTS: &str = "src/store_tests.rs";
+    let head = graph(&[
+        file(
+            STORE,
+            &[
+                ("direct", Fn, "a", 1, &["inner"]),
+                ("inner", Fn, "b", 4, &[]),
+                ("lonely", Fn, "c", 7, &[]),
+                ("main", Fn, "d", 10, &["lonely"]),
+                ("<Disk as Display>::fmt", Method, "e", 13, &[]),
+                ("Disk", Struct, "f", 16, &[]),
+                ("A::twin", Method, "g", 19, &[]),
+                ("B::twin", Method, "h", 22, &[]),
+            ],
+        ),
+        file(
+            TESTS,
+            &[
+                ("works", Fn, "t", 1, &["direct", "twin"]),
+                ("Fake::unused", Method, "u", 4, &[]),
+            ],
+        ),
+    ]);
+    let flow = build_flow(&WalkthroughInput {
+        base: &graph(&[]),
+        head: &head,
+        files: &[changed(STORE, Status::Added), changed(TESTS, Status::Added)],
+        held: &[],
+    });
+    let symbol = |path: &str, name: &str, kind: SymbolKind| {
+        let found = node(&flow, &format!("sym:{path}:{name}:{kind}"));
+        let body = found["body"].as_str().unwrap().to_owned();
+        (found["kind"] == "risk", body)
+    };
+    let (risk, body) = symbol(STORE, "lonely", Fn);
+    assert!(risk && body.ends_with(NO_TEST_FOUND), "{body}");
+    let (risk, body) = symbol(STORE, "A::twin", Method);
+    assert!(
+        !risk && body.ends_with(test_reach::UNCERTAIN_TEST),
+        "{body}"
+    );
+    for (path, name, kind) in [
+        (STORE, "direct", Fn),
+        (STORE, "inner", Fn),
+        (STORE, "main", Fn),
+        (STORE, "<Disk as Display>::fmt", Method),
+        (STORE, "Disk", Struct),
+        (TESTS, "Fake::unused", Method),
+    ] {
+        let (risk, body) = symbol(path, name, kind);
+        assert!(!risk && body.ends_with("symbols."), "{name}: {body}");
+    }
+}
+
+/// Verifies that a file split does not raise false risks: a moved function
+/// is not "untested", and a moved test is not a removed one.
+#[test]
+fn moved_symbols_say_where_and_are_no_risk() {
+    use SymbolKind::Fn;
+    let old = graph(&[file(
+        STORE,
+        &[("save", Fn, "a", 1, &[]), ("tests::works", Fn, "t", 5, &[])],
+    )]);
+    let new = graph(&[file(
+        NOTES,
+        &[
+            ("save", Fn, "a", 9, &[]),
+            ("tests::works", Fn, "t", 12, &[]),
+        ],
+    )]);
+    let flow = build_flow(&WalkthroughInput {
+        base: &old,
+        head: &new,
+        files: &[
+            changed(STORE, Status::Removed),
+            changed(NOTES, Status::Added),
+        ],
+        held: &[],
+    });
+    for name in ["save", "tests::works"] {
+        let now = node(&flow, &format!("sym:{NOTES}:{name}:fn"));
+        assert_eq!(now["kind"], "explain", "{now}");
+        assert_eq!(now["body"], "Moved from src/store.rs, with the same code.");
+        let before = node(&flow, &format!("sym:{STORE}:{name}:fn"));
+        assert_eq!(before["kind"], "explain", "{before}");
+        assert_eq!(
+            before["body"],
+            "Moved to src/notes.rs. Nothing outside this change used it."
+        );
+    }
+}
+
+/// Verifies that only access the old version did not have is reported, and
+/// that it is a risk in code but only a fact in tests.
+#[test]
+fn new_access_outside_the_program_is_a_risk() {
+    use SymbolKind::Fn;
+    // Calls are single segments in these fixtures, so a type stands for its
+    // whole path (`std::process::Command`).
+    let side = |save: &[&str], check: &[&str]| {
+        graph(&[
+            file(STORE, &[("save", Fn, save[0], 1, save)]),
+            file("src/store_tests.rs", &[("check", Fn, check[0], 1, check)]),
+        ])
+    };
+    let old = side(&["OpenOptions"], &["save"]);
+    let new = side(
+        &["Command", "OpenOptions", "TcpStream"],
+        &["Command", "save"],
+    );
+    let flow = build_flow(&WalkthroughInput {
+        base: &old,
+        head: &new,
+        files: &[
+            changed(STORE, Status::Changed),
+            changed("src/store_tests.rs", Status::Changed),
+        ],
+        held: &[],
+    });
+    let save = node(&flow, "sym:src/store.rs:save:fn");
+    let body = save["body"].as_str().unwrap();
+    assert!(
+        body.ends_with(" New here: starts processes, uses the network."),
+        "{body}"
+    );
+    assert_eq!(save["kind"], "risk");
+    let check = node(&flow, "sym:src/store_tests.rs:check:fn");
+    let body = check["body"].as_str().unwrap();
+    assert!(body.ends_with(" New here: starts processes."), "{body}");
+    assert_eq!(check["kind"], "explain");
+}
+
+/// Verifies that a caller the change left alone is a risk only when it no
+/// longer reaches the moved function: here `lost` finds a new local `save`.
+#[test]
+fn a_moved_symbol_is_a_risk_when_a_caller_loses_it() {
+    use SymbolKind::Fn;
+    const KEEPS: &str = "src/keeps.rs";
+    const LOSES: &str = "src/loses.rs";
+    let keeps = || file(KEEPS, &[("kept", Fn, "k", 1, &["save"])]);
+    let old = [
+        file(STORE, &[("save", Fn, "a", 1, &[])]),
+        keeps(),
+        file(LOSES, &[("lost", Fn, "l", 1, &["save"])]),
+    ];
+    let new = [
+        file(NOTES, &[("save", Fn, "a", 9, &[])]),
+        keeps(),
+        file(
+            LOSES,
+            &[
+                ("lost", Fn, "l", 1, &["save"]),
+                ("save", Fn, "other", 5, &[]),
+            ],
+        ),
+    ];
+    let before = |new: &[(FileSymbols, FileRefs)]| {
+        let flow = build_flow(&WalkthroughInput {
+            base: &graph(&old),
+            head: &graph(new),
+            files: &[
+                changed(STORE, Status::Removed),
+                changed(NOTES, Status::Added),
+                changed(LOSES, Status::Changed),
+            ],
+            held: &[],
+        });
+        let moved = node(&flow, &format!("sym:{STORE}:save:fn"));
+        (
+            moved["kind"] == "risk",
+            moved["body"].as_str().unwrap().to_owned(),
+        )
+    };
+    let (risk, body) = before(&new);
+    assert!(risk, "{body}");
+    assert_eq!(
+        body,
+        "Moved to src/notes.rs. 1 callers outside this change don't find it there."
+    );
+    // `lost` went away with its file, so only `kept` is left to ask.
+    let (risk, body) = before(&[file(NOTES, &[("save", Fn, "a", 9, &[])]), keeps()]);
+    assert!(!risk, "{body}");
+    assert_eq!(
+        body,
+        "Moved to src/notes.rs. Every caller outside this change finds it there."
+    );
 }

@@ -1,6 +1,6 @@
 # Reviewer design
 
-Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md)). Not built.
+Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md)). Built: the signals of §1, except the rows marked "later", and the pairing of §2.
 
 ## 1. Signals, at 0 tokens
 
@@ -8,18 +8,20 @@ Always on, in the changed symbol's own node.
 
 | Signal | How | Shows as |
 |---|---|---|
-| No test found that reaches a changed function | The blast radius over the new graph has no test | Risk |
-| Red→Green tests that reach it | The same walk, plus the proofs | Fact |
+| No test found that reaches a changed function | Follow the calls of every test in the new graph | Risk |
+| Red→Green tests that reach it | The same walk, plus the proofs | Fact, later |
 | New use of processes, network, file writes or environment variables | Names in the new code and not in the old, against a fixed list | Risk |
 | New `unsafe`, or a changed signature or `pub` | The parser helper must report them first (new wire version) | Risk, later |
 
-- The graph goes by name, so the text says "no test **found**". It can't see a test that runs the program as a process.
+- The graph goes by name, so the text says "no test **found**". It can't see a test that runs the program as a process, or a function passed as a value.
+- A test that reaches a function only through an ambiguous name is said to be uncertain, and isn't a risk. `main`, and trait methods with no caller in the graph (such as `fmt`, which `std` calls), get no signal.
+- New access goes by name too, for `std`, `tokio` and `async_std`. A wrapper in another crate or a macro body isn't seen, so it's a hint, and the sandbox is the guard. In tests it's a fact.
 - Callers outside the change stay a fact. As a risk, they would mark 14 of the 17 functions with a signal in ruvi #160.
 - It can't see intent: wrong code with a test that agrees passes.
 
 ## 2. Code that only moved
 
-A symbol's hash doesn't include its path, so it survives a move. Today the diff compares by path, and a move looks like one removal and one addition. Pairing them by hash is new.
+A symbol's hash doesn't include its path, so it survives a move. The diff compares by path, where a move looks like one removal and one addition, and then pairs them by hash.
 
 A moved function is skipped only when all of this is true:
 - No other symbol has the same hash.

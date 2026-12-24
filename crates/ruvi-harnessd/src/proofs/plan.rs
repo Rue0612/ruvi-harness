@@ -84,7 +84,8 @@ pub fn plan_proofs(
 ) -> ProofPlan {
     let mut plan = ProofPlan::default();
     for key in diff.added_symbols.iter().chain(&diff.changed_symbols) {
-        if !is_test(key) {
+        // A test that only moved says nothing about this change.
+        if !is_test(key) || diff.moved_symbols.contains_key(key) {
             continue;
         }
         if !is_test_file(&key.path) {
@@ -106,7 +107,7 @@ pub fn plan_proofs(
 }
 
 /// Whether `key` may be a test: a free `fn` in a test module or test file.
-fn is_test(key: &SymbolKey) -> bool {
+pub(crate) fn is_test(key: &SymbolKey) -> bool {
     key.kind == SymbolKind::Fn
         && (key
             .qualname
