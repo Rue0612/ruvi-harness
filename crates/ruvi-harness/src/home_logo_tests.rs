@@ -60,9 +60,25 @@ fn every_frame_has_the_same_width() {
     for name in names(&HomeConfig::default()) {
         assert_eq!(name.chars().count(), 12, "{name:?}");
     }
-    let lines = logo(&[]);
-    let marks = &lines[..MARK.len()];
-    for line in marks {
-        assert_eq!(text(line).chars().count(), DOTS_WIDTH + MARK_WIDTH);
+    for frame in frames(&HomeConfig::default()) {
+        for line in frame.mark.lines() {
+            assert_eq!(text(&line).chars().count(), home_mark::WIDTH);
+        }
     }
+}
+
+/// The big cursor does what the small one does, and is an h in dots once it
+/// came apart.
+#[test]
+fn the_mark_follows_the_name() {
+    let frames = frames(&HomeConfig::default());
+    assert_eq!(frames[0].mark, Mark::new(false, Cursor::Lit));
+    assert_eq!(frames[1].mark, Mark::new(false, Cursor::Dark));
+    assert_eq!(frames[3].mark, Mark::new(true, Cursor::Lit));
+    let whole = Mark::new(true, Cursor::Dots(WHOLE));
+    let apart = frames.iter().position(|f| f.mark == whole).unwrap();
+    let lit = Mark::new(true, Cursor::Lit);
+    assert!(frames[apart..].iter().all(|f| f.mark != lit));
+    let last = frames.last().unwrap();
+    assert_eq!(last.mark, Mark::new(true, Cursor::Dots(HELD)));
 }

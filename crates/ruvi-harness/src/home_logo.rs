@@ -1,5 +1,5 @@
-//! The home's logo: the mark, still, and under it the name with the
-//! animation of the brand guide (`docs/brand/README.md`, "Animation").
+//! The home's logo: the big mark and, under it, the name, both on the frames
+//! of the brand guide's animation (`docs/brand/README.md`, "Animation").
 //!
 //! `ruvi` is typed, the cursor becomes a braille spinner while `arness` forms
 //! from dots, then it blinks on the h, rebuilding its dots, and stays lit.
@@ -9,27 +9,8 @@ use std::time::Duration;
 
 use ruvi_harnessd::config::HomeConfig;
 
+use crate::home_mark::{self, Mark};
 use crate::protocol_home::{Span, Style};
-
-/// The mark, line by line: the r, then the cursor with its missing corner
-/// and its dots.
-const MARK: &[(&str, &str)] = &[
-    ("       ", "       ⠐⢀⠐⢀     "),
-    ("       ", "         ⠶⠰⠆⠈⡀  "),
-    ("       ", "██████    ⠛⠰⠆⠄⠁ "),
-    ("       ", "████████      ⠁ "),
-    ("       ", "████████        "),
-    ("██▀▀██ ", "████████        "),
-    ("██   ▀ ", "████████        "),
-    ("██     ", "████████        "),
-    ("       ", "████████        "),
-    ("       ", "████████        "),
-];
-/// Columns of the mark, which the name is centered under.
-const MARK_WIDTH: usize = 23;
-/// Columns the dots take right of the cursor. The mark is centered without
-/// them.
-const DOTS_WIDTH: usize = 8;
 
 /// The first word of the name, which is typed.
 const TYPED: &str = "ruvi";
@@ -44,7 +25,9 @@ const SPINNER: &[&str] = &["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷
 /// A letter settling out of dots.
 const SETTLING: &[&str] = &["⡀", "⠄", "⢂", "⡡", "⢕", "⡵", "⣫", "⣷", "⣿"];
 /// The cursor filling from the bottom.
-const REBUILDING: &[&str] = &["⣀", "⣤", "⣶", "⣷"];
+const REBUILDING: &[&str] = &["⣀", "⣤", "⣶", HELD];
+/// What the big cursor stays as once it came apart: an h in dots.
+const HELD: &str = "⣷";
 /// Frames of the spinner before the first blink.
 const SPINNER_FRAMES: usize = 17;
 /// Each letter starts this many fifths of a frame after the one before it.
@@ -56,16 +39,18 @@ const TURNS: usize = 3 * FIFTHS;
 const FORMS: usize = 6 * FIFTHS;
 
 /// One frame of the name and how long it stays.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
+    pub mark: Mark,
     pub name: Vec<Span>,
     pub lasts: Duration,
 }
 
 /// The cursor's cell.
-#[derive(Clone, Copy)]
-enum Cursor {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cursor {
     Lit,
+    #[default]
     Dark,
     Dots(&'static str),
 }
@@ -99,12 +84,17 @@ fn rest_of_formed() -> Span {
 }
 
 /// The whole name with the cursor on the h.
-fn finished(state: Cursor) -> Vec<Span> {
-    name(vec![
+fn finished(state: Cursor) -> (Mark, Vec<Span>) {
+    let big = match state {
+        Cursor::Lit => Cursor::Dots(HELD),
+        other => other,
+    };
+    let line = name(vec![
         Span::new(format!("{TYPED} "), Style::Normal),
         cursor(state, &FORMED[..1]),
         rest_of_formed(),
-    ])
+    ]);
+    (Mark::new(true, big), line)
 }
 
 /// The letter `index` of `arness` in spinner frame `frame`, once it shows.
@@ -127,19 +117,24 @@ fn forming(index: usize, frame: usize) -> Option<Span> {
 /// Every frame of the animation, in order. With it off, only the last one.
 #[must_use]
 pub fn frames(config: &HomeConfig) -> Vec<Frame> {
-    let last = || Frame {
-        name: finished(Cursor::Lit),
+    let (mark, line) = finished(Cursor::Lit);
+    let last = Frame {
+        mark,
+        name: line,
         lasts: Duration::ZERO,
     };
     if !config.animation {
-        return vec![last()];
+        return vec![last];
     }
     let mut frames = Vec::new();
-    let mut add = |name: Vec<Span>, millis: u64| {
+    let mut add = |(mark, name): (Mark, Vec<Span>), millis: u64| {
         let lasts = Duration::from_millis(millis);
-        frames.push(Frame { name, lasts });
+        frames.push(Frame { mark, name, lasts });
     };
-    let typed = |text: &str, state| name(vec![Span::new(text, Style::Normal), cursor(state, " ")]);
+    let typed = |text: &str, state| {
+        let line = name(vec![Span::new(text, Style::Normal), cursor(state, " ")]);
+        (Mark::new(!text.is_empty(), state), line)
+    };
     add(typed("", Cursor::Lit), config.blink_ms);
     add(typed("", Cursor::Dark), config.blink_ms);
     add(typed("", Cursor::Lit), config.start_ms);
@@ -159,7 +154,7 @@ pub fn frames(config: &HomeConfig) -> Vec<Frame> {
         let spinner = Cursor::Dots(SPINNER[frame % SPINNER.len()]);
         let mut spans = vec![Span::new(&*after, Style::Normal), cursor(spinner, " ")];
         spans.extend((0..FORMED.len() - 1).map_while(|index| forming(index, frame)));
-        add(name(spans), config.frame_ms);
+        add((Mark::new(true, spinner), name(spans)), config.frame_ms);
     }
     for _ in 0..config.blinks {
         for dots in REBUILDING {
@@ -171,28 +166,18 @@ pub fn frames(config: &HomeConfig) -> Vec<Frame> {
     for dots in REBUILDING {
         add(finished(Cursor::Dots(dots)), config.frame_ms);
     }
-    frames.push(last());
+    frames.push(last);
     frames
 }
 
-/// The mark with `name` under it.
+/// What `frame` shows: the mark with the name under it.
 #[must_use]
-pub fn logo(name: &[Span]) -> Vec<Vec<Span>> {
-    let margin = Span::new(" ".repeat(DOTS_WIDTH), Style::Normal);
-    let mut lines: Vec<Vec<Span>> = MARK
-        .iter()
-        .map(|(letter, cursor)| {
-            vec![
-                margin.clone(),
-                Span::new(*letter, Style::Normal),
-                Span::new(*cursor, Style::Brand),
-            ]
-        })
-        .collect();
-    let width: usize = name.iter().map(|s| s.text.chars().count()).sum();
-    let left = (DOTS_WIDTH + MARK_WIDTH).saturating_sub(width) / 2;
+pub fn logo(frame: &Frame) -> Vec<Vec<Span>> {
+    let mut lines = frame.mark.lines();
+    let width: usize = frame.name.iter().map(|s| s.text.chars().count()).sum();
+    let left = home_mark::WIDTH.saturating_sub(width) / 2;
     let mut line = vec![Span::new(" ".repeat(left), Style::Normal)];
-    line.extend_from_slice(name);
+    line.extend_from_slice(&frame.name);
     lines.push(Vec::new());
     lines.push(line);
     lines

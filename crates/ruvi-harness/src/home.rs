@@ -58,8 +58,8 @@ struct State {
     /// Goes to the task that sends every update, in order.
     updates: mpsc::UnboundedSender<HomeUpdateParams>,
     keys: KeysConfig,
-    /// The logo's name, as the animation left it.
-    name: Vec<Span>,
+    /// The logo, as the animation left it.
+    frame: Frame,
     /// `None` until the daemon answered.
     agents: Option<Vec<String>>,
     /// Index of the chosen agent.
@@ -112,7 +112,7 @@ impl State {
     fn shown(&self) -> HomeUpdateParams {
         HomeUpdateParams {
             tab: self.tab,
-            logo: logo(&self.name),
+            logo: logo(&self.frame),
             status: self.status(),
             accent: self.mode.style(),
             message: self.message.clone(),
@@ -218,7 +218,7 @@ impl Home {
             input: None,
             updates,
             keys: config.keys.clone(),
-            name: frames.first().map(|f| f.name.clone()).unwrap_or_default(),
+            frame: frames.first().cloned().unwrap_or_default(),
             agents: None,
             agent: 0,
             mode: Mode::default(),
@@ -258,10 +258,11 @@ impl Home {
     /// is sent.
     async fn animate(self, tab: u64, frames: Vec<Frame>) {
         for frame in frames {
-            if !self.change(tab, |state| state.name = frame.name) {
+            let lasts = frame.lasts;
+            if !self.change(tab, |state| state.frame = frame) {
                 return;
             }
-            tokio::time::sleep(frame.lasts).await;
+            tokio::time::sleep(lasts).await;
         }
     }
 
