@@ -129,7 +129,7 @@ fn mutate_node() -> Value {
     json!({
         "id": MUTATE_NODE_ID,
         "title": "Test the tests",
-        "body": "Breaks each changed function on purpose and shows the ones no test notices. Each one costs a build. Press t to run.",
+        "body": "Breaks each changed function on purpose and shows the ones no test notices. Each one costs a build. Press t on this card to run; from the map, m opens the card.",
         "kind": "question",
         "target": { "kind": "none" },
         "actions": [{ "id": MUTATE_ACTION_ID, "label": "Run", "key": MUTATE_KEY }],
