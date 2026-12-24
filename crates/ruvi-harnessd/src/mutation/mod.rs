@@ -2,7 +2,7 @@
 //! functions to break, which tests reach each one, and what the runs say.
 //!
 //! This module decides from data alone. The scratch worktree and Zone C are
-//! its caller's, behind [`MutationTree`].
+//! its caller's, behind [`run::MutationTree`].
 
 mod report;
 pub mod run;
