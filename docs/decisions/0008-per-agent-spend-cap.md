@@ -1,6 +1,6 @@
 # 0008. Each agent has its own spend cap
 
-Accepted, 2026-12-16
+Accepted, 2026-12-16. Decision 0017 stops ACP agents from starting, so the ACP rules below no longer apply.
 
 **Decision:**
 - `max_session_cost_micros` and `max_session_tokens` in an agent's table cap **each running agent**. The first one reached counts. Only the user sets them, never the driver. No value means no cap.

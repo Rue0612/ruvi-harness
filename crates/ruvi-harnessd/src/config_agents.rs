@@ -39,7 +39,8 @@ const SYNC_HINT: &str = "run `ruvi --sync`";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
-    /// Protocol spoken on stdio: `"driver"` or `"acp"`.
+    /// Protocol spoken on stdio. `"acp"` is read, but the agent does not start
+    /// (harness ADR `0017`).
     pub kind: BackendKind,
     /// Program and arguments of a driver you build yourself. A leading `~/`
     /// means the home directory. Exclusive with `url`.
@@ -131,6 +132,13 @@ pub enum AgentConfigError {
         /// What is wrong.
         message: &'static str,
     },
+    /// An ACP agent, which cannot prove that it runs commands only through
+    /// the harness (harness ADR `0017`).
+    #[error(
+        "agent `{0}`: ACP agents can't start, because the harness can't check the commands \
+         they run; use one with a driver"
+    )]
+    AcpRefused(String),
     /// Ruvi has not installed the driver, or installed it from another URL.
     #[error("agent `{id}`: {message}; {SYNC_HINT}")]
     NotInstalled {
@@ -160,7 +168,7 @@ impl AgentConfig {
     /// process starts. `sidecars_dir` is Ruvi's [`SIDECARS_DIR`].
     ///
     /// # Errors
-    /// A table that is not one of the two forms, a driver Ruvi has not
+    /// An ACP agent, a table that is not one of the two forms, a driver Ruvi has not
     /// installed from this `url`, unreadable install files, or unsafe
     /// settings.
     pub fn resolve(
@@ -168,6 +176,9 @@ impl AgentConfig {
         id: &str,
         sidecars_dir: &Path,
     ) -> Result<BackendConfig, AgentConfigError> {
+        if self.kind == BackendKind::Acp {
+            return Err(AgentConfigError::AcpRefused(id.to_owned()));
+        }
         let shape = |message| AgentConfigError::Shape {
             id: id.to_owned(),
             message,

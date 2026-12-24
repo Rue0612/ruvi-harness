@@ -158,25 +158,36 @@ fn an_agent_name_is_never_a_path() {
 
 #[test]
 fn a_command_agent_keeps_working_without_ruvi() {
-    let config = agent(json!({ "kind": "acp", "command": ["~/bin/agent", "--acp"] }))
+    let config = agent(json!({ "kind": "driver", "command": ["~/bin/agent", "--stdio"] }))
         .resolve("local", Path::new("/nowhere"))
         .unwrap();
-    assert_eq!(config.command, ["~/bin/agent", "--acp"]);
+    assert_eq!(config.command, ["~/bin/agent", "--stdio"]);
 }
 
 #[test]
-fn the_users_spend_cap_reaches_each_agent_and_acp_takes_no_token_cap() {
+fn the_users_spend_cap_reaches_each_agent() {
     let dir = Path::new("/nowhere");
     let capped = json!({ "kind": "driver", "command": ["d"],
         "max_session_tokens": 7, "max_session_cost_micros": 9 });
     let cap = agent(capped).resolve("claude", dir).unwrap().spend_cap();
     assert_eq!((cap.tokens, cap.cost_micros), (Some(7), Some(9)));
+}
 
-    let acp = json!({ "kind": "acp", "command": ["a"], "max_session_cost_micros": 9 });
-    agent(acp).resolve("local", dir).unwrap();
-    let acp = json!({ "kind": "acp", "command": ["a"], "max_session_tokens": 7 });
-    let err = agent(acp).resolve("local", dir).unwrap_err().to_string();
-    assert!(err.contains("use `max_session_cost_micros`"), "{err}");
+/// Nothing in ACP proves that an agent runs commands only through the
+/// harness, so none starts (harness ADR `0017`), whatever else its table says.
+#[test]
+fn an_acp_agent_is_refused_before_anything_else_is_checked() {
+    let tmp = tempfile::tempdir().unwrap();
+    for table in [
+        json!({ "kind": "acp", "command": ["a"] }),
+        json!({ "kind": "acp", "url": URL, "version": "0.1" }),
+        json!({ "kind": "acp" }),
+    ] {
+        let err = agent(table.clone())
+            .resolve("local", tmp.path())
+            .unwrap_err();
+        assert_eq!(err, AgentConfigError::AcpRefused("local".into()), "{table}");
+    }
 }
 
 /// The cap is the user's policy: a driver's own defaults cannot set or widen

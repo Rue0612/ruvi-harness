@@ -39,7 +39,7 @@ AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blaz
 - **Many agents at once,** in one project or several.
 - **Spending has a limit,** for each agent and for all of them together.
 - **Less noise in the context.** Agents can read and edit one function instead of a whole file. They get short `cargo` and `git` output, and one `verify` tool that checks syntax, format and build.
-- **Bring your agent.** Claude Code with your own login or API key, or any agent that speaks ACP.
+- **Bring your agent.** Claude Code with your own login or API key, or any agent with a driver.
 - **No telemetry, no npm, no `unsafe` in our code.**
 
 ## What's next
@@ -128,10 +128,10 @@ Each agent is a `[plugin.ruvi-harness.config.agents.<id>]` table. Ruvi downloads
 
 | Key | Default | Meaning |
 |---|---|---|
-| `kind` | required | `"driver"` or `"acp"` |
+| `kind` | required | `"driver"`. ACP agents (`"acp"`) don't start: the harness can't check the commands they run ([decision 0017](./docs/decisions/0017-no-acp-agents.md)) |
 | `url`, `version` | none | A driver Ruvi installs from its releases |
 | `args` | `[]` | Arguments for that driver |
-| `command` | none | Program and arguments of an agent you installed yourself, instead of `url` |
+| `command` | none | Program and arguments of a driver you installed yourself, instead of `url` |
 | `egress_hosts` | driver's, or `[]` | Hosts it can reach, on port 443 |
 | `env` | driver's, or `{}` | Variables. The agent can read them, so no secrets. `HOME`, `PATH`, `TMPDIR`, `GIT_CONFIG_GLOBAL` and the proxy variables are reserved |
 | `tool_paths` | driver's, or `[]` | Extra directories it can read and execute |
@@ -141,7 +141,7 @@ Each agent is a `[plugin.ruvi-harness.config.agents.<id>]` table. Ruvi downloads
 | `turn_timeout_secs` | `1800` | Time limit of a turn |
 | `permission_timeout_secs` | `300` | How long a tool question waits before it counts as no |
 | `max_session_cost_micros` | no cap | Cost cap for each running agent. `5000000` is $5 |
-| `max_session_tokens` | no cap | Token cap for each running agent. Not for `"acp"`, which reports no tokens |
+| `max_session_tokens` | no cap | Token cap for each running agent |
 
 A key you write replaces the driver's default completely.
 
@@ -155,10 +155,10 @@ home_files = []
 env        = { ANTHROPIC_BASE_URL = "http://api.anthropic.com", ANTHROPIC_API_KEY = "placeholder" }
 inject     = [{ host = "api.anthropic.com", header = "x-api-key", value_file = "~/.config/ruvi/anthropic-key" }]
 
-# Your own ACP agent.
+# A driver you built yourself.
 [plugin.ruvi-harness.config.agents.my-agent]
-kind         = "acp"
-command      = ["~/.local/bin/my-agent", "--acp"]
+kind         = "driver"
+command      = ["~/.local/bin/my-agent-driver"]
 egress_hosts = ["api.example.com"]
 ```
 
