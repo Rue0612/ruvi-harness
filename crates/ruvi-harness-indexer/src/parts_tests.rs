@@ -1,9 +1,11 @@
 //! Tests that a file indexed in parts gives what it gives whole.
 
 use std::fmt::Write as _;
+use std::sync::mpsc;
 
 use crate::index::{index_blob, index_whole};
 use crate::parts::{index_part, parallel_with};
+use crate::pool::{self, WorkerPool};
 use crate::precheck::outline;
 use crate::split::PARALLEL_MIN_BYTES;
 
@@ -84,4 +86,47 @@ fn a_part_that_fails_falls_back_to_the_whole_file() {
         index_blob(source.as_bytes()),
         index_whole(source.as_bytes())
     );
+}
+
+#[test]
+fn parallel_with_reuses_persistent_pool_across_multiple_files() {
+    // Verifies repeated `parallel_with` calls match `index_part` across
+    // multiple distinct large files while reusing the exact same worker
+    // threads (no new threads spawned per call) and clearing thread-local
+    // `proc_macro2` spans on every work unit.
+    let before_ids = pool::global().worker_ids();
+    assert_ne!(before_ids.len(), 0);
+
+    for round in 0..8 {
+        let source = format!(
+            "use a::Dep{round};\n\nimpl S{round} {{\n{}}}\n",
+            methods().replace("Other", &format!("Dep{round}"))
+        );
+        let outline = outline(source.as_bytes()).expect("shallow");
+        let parts = parallel_with(&source, &outline, THREADS).expect("cut and joined");
+        let whole = index_part(&source).expect("indexes whole");
+        assert_eq!(parts.symbols, whole.symbols);
+        assert_eq!(parts.refs, whole.refs);
+        assert_eq!(parts.imports, whole.imports);
+    }
+
+    assert_eq!(pool::global().worker_ids(), before_ids);
+}
+
+#[test]
+fn parallel_with_does_not_reenter_pool_from_worker_thread() {
+    // Verifies that calling `parallel_with` from inside a pool worker returns
+    // `None` instead of deadlocking on the pool queue.
+    let source = format!(
+        "use std::fmt;\n\nstruct Other;\n\n{}",
+        methods().replace("&self, ", "")
+    );
+    let pool = WorkerPool::new(1);
+    let (tx, rx) = mpsc::channel();
+    pool.submit(move || {
+        assert!(pool::is_worker_thread());
+        let outline = outline(source.as_bytes()).expect("shallow");
+        let _ = tx.send(parallel_with(&source, &outline, THREADS).is_none());
+    });
+    assert!(rx.recv().expect("worker completed"));
 }

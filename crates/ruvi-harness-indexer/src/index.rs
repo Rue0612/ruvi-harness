@@ -12,8 +12,7 @@ use crate::precheck::outline;
 pub fn index_blob(bytes: &[u8]) -> BlobResult {
     let result = classify(bytes);
     // `proc-macro2` keeps every parsed file's text for span lookups until
-    // the thread forgets it; the helper parses many blobs per run. Part
-    // threads forget theirs when they end.
+    // the thread forgets it; the helper parses many blobs per run.
     proc_macro2::extra::invalidate_current_thread_spans();
     match result {
         Ok((symbols, refs)) => BlobResult::Ok { symbols, refs },
@@ -21,9 +20,9 @@ pub fn index_blob(bytes: &[u8]) -> BlobResult {
     }
 }
 
-/// [`index_blob`] that never cuts the file: the reference the parts must
-/// match.
-#[cfg(test)]
+/// Indexes one blob without splitting it across worker threads. Used by
+/// cross-file pool workers so they never re-enter the pool and deadlock, and
+/// by tests as the whole-file reference.
 pub fn index_whole(bytes: &[u8]) -> BlobResult {
     let result = classify_with(bytes, false);
     proc_macro2::extra::invalidate_current_thread_spans();

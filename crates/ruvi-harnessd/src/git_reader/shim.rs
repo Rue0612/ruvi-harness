@@ -11,6 +11,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use collective::private_fs::create_private_dir;
 use sha2::{Digest, Sha256};
 
 /// `HEAD` of the shim: an unborn branch (the shim has no refs).
@@ -31,9 +32,6 @@ const SHIM_ALTERNATES: &str = "objects/info/alternates";
 const SHIM_NAME_HEX_LEN: usize = 32;
 /// Suffix of a file being written before it is renamed into place.
 const TEMP_SUFFIX: &str = ".tmp";
-/// Owner-only permissions of shim directories.
-#[cfg(unix)]
-const SHIM_DIR_MODE: u32 = 0o700;
 
 /// Why a shim cannot serve a repository.
 #[derive(Debug, thiserror::Error)]
@@ -98,14 +96,6 @@ fn alternates_line(objects: &Path) -> Result<Vec<u8>, ShimError> {
     let mut line = bytes.to_vec();
     line.push(b'\n');
     Ok(line)
-}
-
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, SHIM_DIR_MODE);
-    builder.create(dir)
 }
 
 /// Writes `contents` to a temporary file and renames it over `path`, so a

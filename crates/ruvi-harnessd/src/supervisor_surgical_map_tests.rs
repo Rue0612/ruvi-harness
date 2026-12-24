@@ -224,19 +224,20 @@ impl MapBackend for Harness {
             .map_err(|err| err.to_string())
     }
 
-    fn read_dirty(&self, path: &str) -> Result<(String, String), String> {
-        self.counters
-            .dirty_reads
-            .lock()
-            .unwrap()
-            .push(path.to_owned());
-        self.dirty_files
-            .lock()
-            .unwrap()
-            .get(path)
-            .cloned()
-            .unwrap_or_else(|| Err(format!("missing dirty file {path}")))
-            .map(|text| (path.to_owned(), text))
+    fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
+        let mut recorded = self.counters.dirty_reads.lock().unwrap();
+        let dirty = self.dirty_files.lock().unwrap();
+        paths
+            .iter()
+            .map(|&path| {
+                recorded.push(path.to_owned());
+                dirty
+                    .get(path)
+                    .cloned()
+                    .unwrap_or_else(|| Err(format!("missing dirty file {path}")))
+                    .map(|text| (path.to_owned(), text))
+            })
+            .collect()
     }
 
     fn index_dirty(&self, blobs: &[&[u8]]) -> Result<Vec<BlobIndex>, String> {

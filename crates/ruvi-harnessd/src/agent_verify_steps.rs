@@ -29,13 +29,11 @@ const MAX_GIT_ERROR_LINES: usize = 5;
 /// Paths hashed by one [`crate::agent_verify::HASH_PROGRAM`] run, so a long
 /// change list never exceeds the system's argument size.
 pub const MAX_PATHS_PER_HASH_RUN: usize = 256;
-/// Changed Rust files the syntax step reads (one Zone C run each); the rest
-/// are listed as not checked.
+/// Changed Rust files the syntax step reads in one batch; the rest are listed
+/// as not checked.
 pub const MAX_SYNTAX_FILES: usize = 256;
-/// Option of the read program limiting how many bytes it prints.
-const READ_LIMIT_OPTION: &str = "-c";
-/// Ends the options of the hash and read programs, so a path starting with
-/// `-` stays a path.
+/// Ends the options of the hash program, so a path starting with `-` stays a
+/// path.
 const OPTIONS_END: &str = "--";
 /// Option of the hash program ending each entry with NUL, so a path may
 /// hold any character.
@@ -126,20 +124,30 @@ impl<'a> LoopRunner<'a> {
         self.full
     }
 
-    /// The text of `path`, read in Zone C, or `None` when it could not be
-    /// read or is larger than the parser helper takes. Invalid UTF-8 reads
-    /// lossily; `cargo check` reports it.
-    fn read(&self, path: &str) -> Option<Vec<u8>> {
-        let limit = MAX_BLOB_BYTES.checked_add(1)?;
-        let args = [
-            READ_LIMIT_OPTION.to_owned(),
-            limit.to_string(),
-            OPTIONS_END.to_owned(),
-            path.to_owned(),
-        ];
-        let run = self.verifier.tools.reader.run(&args).ok()?;
-        let fits = u32::try_from(run.stdout.len()).is_ok_and(|len| len <= MAX_BLOB_BYTES);
-        (run.exit_code == Some(EXIT_OK) && fits).then(|| run.stdout.into_bytes())
+    /// Reads up to [`MAX_SYNTAX_FILES`] paths in one batched Zone C call,
+    /// returning `None` for unreadable, oversized, or uncapped paths.
+    fn read_capped(&self, paths: &[&str]) -> Vec<Option<Vec<u8>>> {
+        let count = paths.len().min(MAX_SYNTAX_FILES);
+        let Some(limit) = MAX_BLOB_BYTES.checked_add(1) else {
+            return vec![None; paths.len()];
+        };
+        let mut contents: Vec<Option<Vec<u8>>> = if count == 0 {
+            Vec::new()
+        } else {
+            self.verifier
+                .tools
+                .reader
+                .read_batch(&paths[..count], limit)
+                .into_iter()
+                .map(|result| {
+                    result.ok().filter(|bytes| {
+                        u32::try_from(bytes.len()).is_ok_and(|len| len <= MAX_BLOB_BYTES)
+                    })
+                })
+                .collect()
+        };
+        contents.resize(paths.len(), None);
+        contents
     }
 
     /// Runs one cargo step; `Err` holds the step's result when it could not
@@ -198,15 +206,7 @@ impl StepRunner for LoopRunner<'_> {
         let paths: Vec<&str> = rust_files(status)
             .map(|index| status.changes[index].path.as_str())
             .collect();
-        let contents: Vec<Option<Vec<u8>>> = paths
-            .iter()
-            .enumerate()
-            .map(|(index, path)| {
-                (index < MAX_SYNTAX_FILES)
-                    .then(|| self.read(path))
-                    .flatten()
-            })
-            .collect();
+        let contents = self.read_capped(&paths);
         let files: Vec<(&str, Option<&[u8]>)> = paths
             .iter()
             .zip(&contents)

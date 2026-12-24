@@ -8,8 +8,10 @@
 //! written so far, attributes the crash to the next blob, and skips it
 //! (design §1: a helper crash skips that file).
 
+use std::collections::BTreeMap;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::process::ExitCode;
+use std::sync::mpsc;
 use std::thread;
 
 use collective::cartography::stubs::StubsResult;
@@ -17,7 +19,8 @@ use collective::cartography::wire::{
     self, BlobResult, Hello, MAX_BLOB_BYTES, SkipReason, WireError,
 };
 
-use crate::index::index_blob;
+use crate::index::{index_blob, index_whole};
+use crate::pool::{self, WorkerPool};
 use crate::stubs::stubs_of;
 
 /// What the helper answers for each blob.
@@ -79,29 +82,200 @@ pub fn serve<R: Read, W: Write>(
     mode: Mode,
 ) -> Result<(), WireError> {
     send(output, &wire::encode_json(&Hello::current())?)?;
+    match mode {
+        Mode::Stubs => serve_stubs(input, output),
+        Mode::Index => serve_index(input, output),
+    }
+}
+
+/// Serial loop for [`Mode::Stubs`].
+fn serve_stubs<R: Read, W: Write>(input: &mut R, output: &mut W) -> Result<(), WireError> {
     while let Some(len) = wire::read_frame_len(input)? {
-        if mode == Mode::Stubs {
-            let result = if len > MAX_BLOB_BYTES {
-                wire::skip_payload(input, len)?;
-                StubsResult::default()
-            } else {
-                stubs_of(&wire::read_payload(input, len)?)
-            };
-            send(output, &encode_stubs(&result)?)?;
-            continue;
-        }
         let result = if len > MAX_BLOB_BYTES {
             wire::skip_payload(input, len)?;
-            BlobResult::Skipped {
-                reason: SkipReason::TooLarge,
-                at: None,
-            }
+            StubsResult::default()
         } else {
-            index_blob(&wire::read_payload(input, len)?)
+            stubs_of(&wire::read_payload(input, len)?)
         };
-        send(output, &encode_result(&result)?)?;
+        send(output, &encode_stubs(&result)?)?;
     }
     Ok(())
+}
+
+/// Indexing loop: handles the first blob directly on the calling thread so
+/// single-blob requests pay no cross-file queue overhead (while large files
+/// still use the persistent part pool), then pipelines subsequent blobs across
+/// the persistent worker pool in a bounded window.
+fn serve_index<R: Read, W: Write>(input: &mut R, output: &mut W) -> Result<(), WireError> {
+    let Some(first_len) = wire::read_frame_len(input)? else {
+        return Ok(());
+    };
+    let first = read_and_index_one(input, first_len)?;
+    send(output, &encode_result(&first)?)?;
+
+    let Some(second_len) = wire::read_frame_len(input)? else {
+        return Ok(());
+    };
+    let workers = pool::worker_count();
+    if workers < 2 {
+        serve_index_serial(input, output, second_len)
+    } else {
+        serve_index_pipelined(input, output, second_len, pool::global(), workers * 2)
+    }
+}
+
+/// Reads and indexes one blob synchronously on the calling thread.
+fn read_and_index_one<R: Read>(input: &mut R, len: u32) -> Result<BlobResult, WireError> {
+    if len > MAX_BLOB_BYTES {
+        wire::skip_payload(input, len)?;
+        Ok(too_large_result())
+    } else {
+        Ok(index_blob(&wire::read_payload(input, len)?))
+    }
+}
+
+/// Serial fallback for single-core environments.
+fn serve_index_serial<R: Read, W: Write>(
+    input: &mut R,
+    output: &mut W,
+    first_len: u32,
+) -> Result<(), WireError> {
+    let mut pending = Some(first_len);
+    while let Some(len) = pending.take() {
+        let result = read_and_index_one(input, len)?;
+        send(output, &encode_result(&result)?)?;
+        pending = wire::read_frame_len(input)?;
+    }
+    Ok(())
+}
+
+/// Encoded answer frame paired with its input sequence number.
+type ReadyFrame = (u64, Result<Vec<u8>, WireError>);
+
+/// Pipelines blobs across `pool` with at most `window` blobs in flight,
+/// emitting encoded frames to `output` strictly in input order.
+pub(crate) fn serve_index_pipelined<R: Read, W: Write>(
+    input: &mut R,
+    output: &mut W,
+    first_len: u32,
+    pool: &WorkerPool,
+    window: usize,
+) -> Result<(), WireError> {
+    let window = u64::try_from(window.max(1)).unwrap_or(u64::MAX);
+    let (tx, rx) = mpsc::channel::<ReadyFrame>();
+    let mut ready = BTreeMap::new();
+    let mut next_submit = 0u64;
+    let mut next_write = 0u64;
+    let mut pending = Some(first_len);
+
+    while let Some(len) = pending.take() {
+        drain_ready(&rx, &mut ready, &mut next_write, output)?;
+        while next_submit.saturating_sub(next_write) >= window {
+            let Ok((seq, encoded)) = rx.recv() else {
+                return Err(WireError::Truncated);
+            };
+            ready.insert(seq, encoded);
+            flush_ready(&mut ready, &mut next_write, output)?;
+        }
+
+        if len > MAX_BLOB_BYTES {
+            if let Err(err) = wire::skip_payload(input, len) {
+                drop(tx);
+                let _ = drain_remaining(&rx, &mut ready, &mut next_write, next_submit, output);
+                return Err(err);
+            }
+            ready.insert(next_submit, encode_result(&too_large_result()));
+            next_submit += 1;
+        } else {
+            let payload = match wire::read_payload(input, len) {
+                Ok(payload) => payload,
+                Err(err) => {
+                    drop(tx);
+                    let _ = drain_remaining(&rx, &mut ready, &mut next_write, next_submit, output);
+                    return Err(err);
+                }
+            };
+            let seq = next_submit;
+            next_submit += 1;
+            let job_tx = tx.clone();
+            pool.submit(move || {
+                let result = index_whole(&payload);
+                let _ = job_tx.send((seq, encode_result(&result)));
+            });
+        }
+
+        drain_ready(&rx, &mut ready, &mut next_write, output)?;
+        match wire::read_frame_len(input) {
+            Ok(next_len) => pending = next_len,
+            Err(err) => {
+                drop(tx);
+                let _ = drain_remaining(&rx, &mut ready, &mut next_write, next_submit, output);
+                return Err(err);
+            }
+        }
+    }
+
+    drop(tx);
+    drain_remaining(&rx, &mut ready, &mut next_write, next_submit, output)
+}
+
+/// Pulls any already-completed frames off `rx` without blocking and flushes
+/// any contiguous prefix starting at `next_write`.
+fn drain_ready<W: Write>(
+    rx: &mpsc::Receiver<ReadyFrame>,
+    ready: &mut BTreeMap<u64, Result<Vec<u8>, WireError>>,
+    next_write: &mut u64,
+    output: &mut W,
+) -> Result<(), WireError> {
+    while let Ok((seq, encoded)) = rx.try_recv() {
+        ready.insert(seq, encoded);
+    }
+    flush_ready(ready, next_write, output)
+}
+
+/// Waits for all remaining submitted frames up to `target` and writes them in
+/// order.
+fn drain_remaining<W: Write>(
+    rx: &mpsc::Receiver<ReadyFrame>,
+    ready: &mut BTreeMap<u64, Result<Vec<u8>, WireError>>,
+    next_write: &mut u64,
+    target: u64,
+    output: &mut W,
+) -> Result<(), WireError> {
+    flush_ready(ready, next_write, output)?;
+    while *next_write < target {
+        let Ok((seq, encoded)) = rx.recv() else {
+            return Err(WireError::Truncated);
+        };
+        ready.insert(seq, encoded);
+        flush_ready(ready, next_write, output)?;
+    }
+    Ok(())
+}
+
+/// Writes and flushes every contiguous ready frame starting at `next_write`.
+fn flush_ready<W: Write>(
+    ready: &mut BTreeMap<u64, Result<Vec<u8>, WireError>>,
+    next_write: &mut u64,
+    output: &mut W,
+) -> Result<(), WireError> {
+    let mut wrote = false;
+    while let Some(encoded) = ready.remove(next_write) {
+        wire::write_frame(output, &encoded?)?;
+        *next_write += 1;
+        wrote = true;
+    }
+    if wrote {
+        output.flush()?;
+    }
+    Ok(())
+}
+
+fn too_large_result() -> BlobResult {
+    BlobResult::Skipped {
+        reason: SkipReason::TooLarge,
+        at: None,
+    }
 }
 
 /// An answer past the frame cap becomes an empty one.

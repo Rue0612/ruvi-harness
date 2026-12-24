@@ -17,7 +17,6 @@ use std::sync::{Arc, OnceLock};
 
 use collective::cartography::symbol::FileSymbols;
 use collective::verify::status::{MAX_CHANGED_PATHS, STATUS_ARGS, WorktreeStatus, parse_status};
-use serde_json::json;
 
 use crate::agent_shell_git::ShellGit;
 use crate::agent_surgical::SurgicalReads;
@@ -41,7 +40,7 @@ const OBJECTS_DIR: &str = "objects";
 pub(crate) trait MapBackend {
     fn status(&self) -> Result<WorktreeStatus, String>;
     fn committed(&self, head: &str) -> Result<Arc<TreeSymbols>, String>;
-    fn read_dirty(&self, path: &str) -> Result<(String, String), String>;
+    fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>>;
     fn index_dirty(&self, blobs: &[&[u8]]) -> Result<Vec<BlobIndex>, String>;
 }
 
@@ -154,8 +153,8 @@ impl MapBackend for WorktreeMap {
             .map_err(CommittedError::into_message)
     }
 
-    fn read_dirty(&self, path: &str) -> Result<(String, String), String> {
-        self.reads.file(&json!({ "path": path }))
+    fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
+        self.reads.files(paths)
     }
 
     fn index_dirty(&self, blobs: &[&[u8]]) -> Result<Vec<BlobIndex>, String> {
@@ -194,7 +193,7 @@ pub(crate) fn resolve_worktree_map<B: MapBackend>(
         }
         None => (BTreeMap::new(), BTreeSet::new()),
     };
-    let mut texts = Vec::new();
+    let mut present = Vec::new();
     for change in status
         .changes
         .iter()
@@ -203,13 +202,18 @@ pub(crate) fn resolve_worktree_map<B: MapBackend>(
         // A changed file's committed symbols (or committed skip) no longer describe it.
         files.remove(&change.path);
         skipped.remove(&change.path);
-        if change.deleted {
-            continue;
+        if !change.deleted {
+            present.push(change.path.as_str());
         }
-        match backend.read_dirty(&change.path) {
-            Ok(read) => texts.push(read),
-            Err(_) => {
-                skipped.insert(change.path.clone());
+    }
+    let mut texts = Vec::new();
+    if !present.is_empty() {
+        for (path, read) in present.iter().zip(backend.read_dirty(&present)) {
+            match read {
+                Ok(read) => texts.push(read),
+                Err(_) => {
+                    skipped.insert((*path).to_owned());
+                }
             }
         }
     }
@@ -306,3 +310,101 @@ fn prefix_upper_bound(prefix: &str) -> Option<String> {
 #[cfg(test)]
 #[path = "supervisor_surgical_map_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod batch_tests {
+    use std::fmt::Write as _;
+    use std::fs;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::agent_shell_cargo::TurnMode;
+    use crate::agent_surgical::FileReader;
+    use crate::agent_zone_c::{CommandConsole, ConsoleRun};
+    use crate::config::HarnessConfig;
+
+    #[derive(Debug)]
+    struct StaticGit(String);
+
+    impl CommandConsole for StaticGit {
+        fn run(&self, _args: &[String]) -> Result<ConsoleRun, String> {
+            Ok(ConsoleRun {
+                exit_code: Some(0),
+                stdout: self.0.clone(),
+                ..ConsoleRun::default()
+            })
+        }
+    }
+
+    #[derive(Debug)]
+    struct CountingReader {
+        root: PathBuf,
+        single_calls: Arc<Mutex<usize>>,
+        batch_calls: Arc<Mutex<Vec<Vec<String>>>>,
+    }
+
+    impl FileReader for CountingReader {
+        fn read(&self, path: &str, limit: u32) -> Result<Vec<u8>, String> {
+            *self.single_calls.lock().unwrap() += 1;
+            let mut bytes = fs::read(self.root.join(path)).map_err(|e| e.to_string())?;
+            bytes.truncate(usize::try_from(limit).unwrap());
+            Ok(bytes)
+        }
+
+        fn read_batch(&self, paths: &[&str], limit: u32) -> Vec<Result<Vec<u8>, String>> {
+            self.batch_calls
+                .lock()
+                .unwrap()
+                .push(paths.iter().map(|&p| p.to_owned()).collect());
+            paths
+                .iter()
+                .map(|path| {
+                    let mut bytes = fs::read(self.root.join(path)).map_err(|e| e.to_string())?;
+                    bytes.truncate(usize::try_from(limit).unwrap());
+                    Ok(bytes)
+                })
+                .collect()
+        }
+    }
+
+    /// Regression: `WorktreeMap::files` issues one `read_batch` call for 10
+    /// changed `.rs` files instead of 10 individual reads.
+    #[test]
+    fn worktree_map_batches_ten_changed_rust_files_in_one_call() {
+        let tmp = tempfile::tempdir().unwrap();
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(wt.join("src")).unwrap();
+        let mut status = String::from("# branch.oid (initial)\0");
+        let mut expected = Vec::new();
+        for i in 0..10 {
+            let rel = format!("src/m{i:02}.rs");
+            fs::write(wt.join(&rel), format!("pub fn m{i}() {{}}\n")).unwrap();
+            let _ = write!(status, "? {rel}\0");
+            expected.push(rel);
+        }
+        let wt = wt.canonicalize().unwrap();
+        let mode = Arc::new(TurnMode::default());
+        let git = Arc::new(ShellGit::new(Box::new(StaticGit(status)), wt.clone(), mode));
+        let single_calls = Arc::new(Mutex::new(0));
+        let batch_calls = Arc::new(Mutex::new(Vec::new()));
+        let reads = Arc::new(SurgicalReads::new(
+            Box::new(CountingReader {
+                root: wt.clone(),
+                single_calls: Arc::clone(&single_calls),
+                batch_calls: Arc::clone(&batch_calls),
+            }),
+            wt.clone(),
+            None,
+        ));
+        let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default());
+        let map = WorktreeMap::new(supervisor, wt, git, reads);
+
+        // `indexer_sandbox()` may fail when `bwrap` is absent, after the batch read runs.
+        let _ = map.files(MapQuery::default());
+
+        assert_eq!(*single_calls.lock().unwrap(), 0);
+        let batches = batch_calls.lock().unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0], expected);
+    }
+}

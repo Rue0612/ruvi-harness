@@ -27,7 +27,7 @@ use crate::agent_surgical::{SurgicalReads, SymbolSource, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
 use crate::agent_turn_asks::TurnAsks;
-use crate::agent_verify::{HASH_PROGRAM, READ_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
+use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
 use crate::backend::{AgentEvent, PromptRequest, TurnHooks, TurnReport};
@@ -161,13 +161,13 @@ impl Supervisor {
             Arc::clone(turn_mode),
             Arc::clone(asks),
         );
-        let program = |program| -> Box<dyn CommandConsole> {
-            Box::new(ZoneCProgram {
-                zone: Arc::clone(&zone),
-                program,
-            })
-        };
-        let (hasher, reader) = (program(HASH_PROGRAM), program(READ_PROGRAM));
+        let hasher: Box<dyn CommandConsole> = Box::new(ZoneCProgram {
+            zone: Arc::clone(&zone),
+            program: HASH_PROGRAM,
+        });
+        let reader = Box::new(ZoneCReader {
+            zone: Arc::clone(&zone),
+        });
         let reads = SurgicalReads::new(
             Box::new(ZoneCReader {
                 zone: Arc::clone(&zone),

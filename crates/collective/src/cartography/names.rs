@@ -155,6 +155,24 @@ pub fn path_key(path: &[String], own_crate: Option<&str>) -> Vec<String> {
     key
 }
 
+/// Writes the normalized segments of `path` into `out` without cloning strings.
+pub(crate) fn path_key_into<'a>(
+    path: &'a [String],
+    own_crate: Option<&'a str>,
+    out: &mut Vec<&'a str>,
+) {
+    out.clear();
+    for (index, segment) in path.iter().enumerate() {
+        if index == 0 && segment == CRATE_KEYWORD {
+            if let Some(crate_name) = own_crate {
+                out.push(crate_name);
+            }
+        } else if !SCOPE_KEYWORDS.contains(&segment.as_str()) {
+            out.push(segment.as_str());
+        }
+    }
+}
+
 /// Whether a full name ends with `key` (a non-empty key).
 #[must_use]
 pub fn ends_with(full_name: &[String], key: &[String]) -> bool {

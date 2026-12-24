@@ -16,6 +16,7 @@ mod index;
 mod macro_tokens;
 mod normalize;
 mod parts;
+mod pool;
 mod precheck;
 mod qualname;
 mod refs;
@@ -33,6 +34,8 @@ mod parts_tests;
 mod precheck_tests;
 #[cfg(test)]
 mod refs_tests;
+#[cfg(test)]
+mod run_tests;
 #[cfg(test)]
 mod split_tests;
 #[cfg(test)]
