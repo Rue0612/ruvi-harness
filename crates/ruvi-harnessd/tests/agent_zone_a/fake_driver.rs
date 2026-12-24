@@ -10,12 +10,12 @@ use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
 use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use serde_json::{Value, json};
 
+use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
 use super::{
     ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_ANSWER, EXPLAIN_PROMPT_START, FAIL_PROMPT,
     FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET,
-    LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, SHELL_COMMAND, SHELL_PROMPT, SILENT_PROMPT,
-    STREAM_PROMPT, WAIT_PROMPT,
+    LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
 };
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
