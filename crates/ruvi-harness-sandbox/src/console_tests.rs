@@ -193,6 +193,21 @@ fn broker_blocks_smuggling_and_path_escapes() {
         ConsoleDecision::Escalate(_)
     ));
 
+    // `rg --hostname-bin` runs a program of the agent's choice.
+    let rg_hostname = vec!["--hostname-bin=./tool".to_owned(), "x".to_owned()];
+    assert!(matches!(
+        broker.evaluate(&ConsoleRequest {
+            mode: ExecutionMode::Plan,
+            program: "rg",
+            args: &rg_hostname,
+            cwd: &wt,
+            worktree: &wt,
+            writable_paths: &writable,
+            wants_network: false,
+        }),
+        ConsoleDecision::Escalate(_)
+    ));
+
     // `fd -x sh` cannot bypass Tier 2 through search tools.
     let fd_exec = vec![".".to_owned(), "-x".to_owned(), "sh".to_owned()];
     assert!(matches!(

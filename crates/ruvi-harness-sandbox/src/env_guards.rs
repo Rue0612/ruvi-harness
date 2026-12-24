@@ -1,0 +1,101 @@
+//! Masks `.env` secret files in the worktree for Zones A and C.
+//!
+//! The top-level `.env` shows its canary overlay. Every other secret file, at
+//! any depth, shows nothing.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::bwrap::{SandboxError, StubGuard, WORKTREE_DOT_ENV, WORKTREE_DOT_GIT};
+use crate::bwrap_args::{BindSource, DEV_NULL, check_not_symlink};
+use crate::path_guard::PathEscapeError;
+
+/// Prefix matching `.env.*` secret files (`.env.local`, `.env.production`).
+const DOT_ENV_VARIANT_PREFIX: &str = ".env.";
+/// Non-secret `.env.*` template suffixes that remain readable inside sandboxes.
+const ALLOWED_ENV_TEMPLATE_SUFFIXES: &[&str] = &["example", "sample", "template"];
+
+/// Mounts a mask over every `.env` secret file of `worktree`.
+pub(crate) fn collect_dot_env_guards(
+    binds: &mut BTreeMap<PathBuf, BindSource>,
+    guard: &mut StubGuard,
+    worktree: &Path,
+    empty_ro_dir: &Path,
+    canary_env_file: Option<&Path>,
+) -> Result<(), SandboxError> {
+    for (path, is_dir) in secret_env_files(worktree)? {
+        let source = if is_dir {
+            empty_ro_dir.to_path_buf()
+        } else {
+            PathBuf::from(DEV_NULL)
+        };
+        binds.insert(path, BindSource::ExactReadOnly(source));
+    }
+    let dot_env = worktree.join(WORKTREE_DOT_ENV);
+    let exists = check_not_symlink(worktree, &dot_env)?;
+    if let Some(canary) = canary_env_file {
+        if !exists {
+            guard.push_absent_file(dot_env.clone());
+        }
+        binds.insert(dot_env, BindSource::ExactReadOnly(canary.to_path_buf()));
+    }
+    Ok(())
+}
+
+/// Whether a file of this name holds secrets.
+fn is_secret_env_name(name: &str) -> bool {
+    name == WORKTREE_DOT_ENV
+        || name
+            .strip_prefix(DOT_ENV_VARIANT_PREFIX)
+            .is_some_and(|suffix| {
+                !ALLOWED_ENV_TEMPLATE_SUFFIXES
+                    .iter()
+                    .any(|allowed| suffix.eq_ignore_ascii_case(allowed))
+            })
+}
+
+/// Every secret file below `worktree`, and whether it is a directory.
+///
+/// Links are never followed. One below the top level needs no mask: its target
+/// is either masked itself, outside the sandbox, or readable anyway. A
+/// directory that cannot be read is an error, because it could hide a file.
+fn secret_env_files(worktree: &Path) -> Result<Vec<(PathBuf, bool)>, SandboxError> {
+    let mut found = Vec::new();
+    let mut pending = vec![worktree.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // Removed since it was listed, by the agent or a build.
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(SandboxError::Io(err)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(SandboxError::Io)?;
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(SandboxError::Io(err)),
+            };
+            let name = entry.file_name();
+            let secret = name.to_str().is_some_and(is_secret_env_name);
+            if secret && kind.is_symlink() && dir == worktree {
+                return Err(SandboxError::PathEscape(PathEscapeError::EscapesRoot {
+                    candidate: entry.path(),
+                    root: worktree.to_path_buf(),
+                }));
+            }
+            if secret && !kind.is_symlink() {
+                found.push((entry.path(), kind.is_dir()));
+            } else if kind.is_dir() && name != WORKTREE_DOT_GIT {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+#[path = "env_guards_tests.rs"]
+mod tests;

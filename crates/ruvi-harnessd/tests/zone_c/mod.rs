@@ -59,6 +59,7 @@ pub fn zone(
         worktree: worktree.to_path_buf(),
         git_common_dir: git_common_dir.to_path_buf(),
         console_dir: agent_dir.join("console"),
+        canary_env_file: None,
         path_var,
         seq: AtomicU64::new(0),
     })

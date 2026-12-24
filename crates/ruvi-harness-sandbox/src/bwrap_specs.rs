@@ -46,6 +46,8 @@ pub struct ZoneASpec<'a> {
     /// Host directories hidden behind an empty read-only directory, such as
     /// git's helper directory, which holds a second copy of `git`.
     pub hidden_dirs: &'a [&'a Path],
+    /// Optional canary `.env` overlay mounted read-only over `<worktree>/.env`.
+    pub canary_env_file: Option<&'a Path>,
 }
 
 impl ZoneASpec<'_> {
@@ -65,6 +67,9 @@ impl ZoneASpec<'_> {
         );
         policy.write.push(self.proxy_socket_dir.to_path_buf());
         policy.proxy_socket = Some(self.proxy_socket_dir.join(DEFAULT_PROXY_SOCKET_NAME));
+        if let Some(canary) = self.canary_env_file {
+            policy.read.push(canary.to_path_buf());
+        }
         append_search_and_toolchain_paths(&mut policy, self.worktree, self.path_var, self.home);
         for tool in self.tool_paths {
             policy.read.push(tool.to_path_buf());

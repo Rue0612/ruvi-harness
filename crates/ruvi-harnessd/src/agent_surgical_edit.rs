@@ -6,10 +6,12 @@
 //! its own fields and a call that mixes them is refused before it runs.
 //!
 //! The file is read again through the same confined path as the reads, the
-//! edit is checked against its current text, and the new text is written by
-//! [`WRITE_PROGRAM`] in the agent's own Zone C, never by the daemon: the
-//! kernel then keeps the write inside the worktree whatever links the path
-//! goes through. Plan mode never edits.
+//! edit is checked against its current text, and the new text is written in
+//! the agent's own Zone C, never by the daemon: the kernel then keeps the
+//! write inside the worktree whatever links the path goes through. It goes
+//! to a temporary file that replaces the edited one in one rename, so a
+//! write that stops partway leaves the file as it was. Plan mode never
+//! edits.
 
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -29,9 +31,29 @@ use crate::agent_zone_c::{CommandSetup, ZoneCCommand};
 pub const TOOL_EDIT_SYMBOL: &str = "edit_symbol";
 /// Tool name: replace a line range of a file.
 pub const TOOL_EDIT_SLICE: &str = "edit_slice";
-/// Program that writes its standard input to the file it is given
-/// (`tee -- <path>`), run in Zone C.
+/// Program that writes its standard input to the temporary file
+/// (`tee -- <temporary>`), run in Zone C like every step of a write.
 pub const WRITE_PROGRAM: &str = "tee";
+/// Program that makes the temporary file (`mktemp -- <template>`).
+const TEMP_PROGRAM: &str = "mktemp";
+/// Name of the temporary file next to the edited one; `mktemp` replaces the
+/// `X`s.
+const TEMP_TEMPLATE: &str = ".ruvi-edit.XXXXXXXXXX";
+/// The part of [`TEMP_TEMPLATE`] `mktemp` replaces.
+const TEMP_RANDOM: char = 'X';
+/// Program that gives the temporary file the edited file's mode
+/// (`chmod --reference=<path> -- <temporary>`).
+const MODE_PROGRAM: &str = "chmod";
+const MODE_FROM_OPTION: &str = "--reference=";
+/// Program that renames the temporary file over the edited one in one step
+/// (`mv -f -T -- <temporary> <path>`).
+const RENAME_PROGRAM: &str = "mv";
+const RENAME_FORCE: &str = "-f";
+/// Never moves the file into a directory of that name.
+const RENAME_NO_DIR: &str = "-T";
+/// Program that removes the temporary file after a failed step.
+const REMOVE_PROGRAM: &str = "rm";
+const REMOVE_FORCE: &str = "-f";
 /// End of a program's options, so a path is never read as one.
 const OPTIONS_END: &str = "--";
 /// The exit code of a run that succeeded.
@@ -51,29 +73,83 @@ pub trait FileWriter: Send + Sync + Debug {
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String>;
 }
 
-/// [`WRITE_PROGRAM`] in the agent's Zone C.
+/// Writes a file in the agent's Zone C without ever leaving it cut short:
+/// the text goes to a new temporary file next to it, which takes the
+/// file's mode and then replaces it in one rename. A write that stops
+/// partway (a timeout, a kill, a full disk) leaves the file as it was.
 #[derive(Debug)]
 pub struct ZoneCWriter {
     /// The agent's Zone C.
     pub zone: Arc<ZoneCCommand>,
 }
 
-impl FileWriter for ZoneCWriter {
-    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+impl ZoneCWriter {
+    /// Runs `program` with `args` (and `input`) in Zone C; `Err` names the
+    /// step that failed.
+    fn step(&self, program: &str, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
         let setup = CommandSetup {
-            program: WRITE_PROGRAM,
+            program,
             target_dir: None,
             home: None,
             env: &[],
             timeout: DEFAULT_CONSOLE_TIMEOUT,
         };
-        let args = [OPTIONS_END.to_owned(), path.to_owned()];
-        let run = self.zone.run_with_input(&setup, &args, Some(bytes))?;
+        let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
+        let run = self.zone.run_with_input(&setup, &args, input)?;
         if run.exit_code == Some(EXIT_OK) {
-            Ok(())
+            Ok(run.stdout)
         } else {
-            Err(format!("cannot write `{path}`"))
+            Err(program.to_owned())
         }
+    }
+
+    /// A new, empty temporary file next to `path`, made by `mktemp` so it
+    /// never reuses an existing name.
+    fn temporary(&self, path: &str) -> Result<String, String> {
+        let template = match path.rsplit_once('/') {
+            Some((dir, _)) => format!("{dir}/{TEMP_TEMPLATE}"),
+            None => TEMP_TEMPLATE.to_owned(),
+        };
+        let out = self.step(TEMP_PROGRAM, &[OPTIONS_END, &template], None)?;
+        let made = String::from_utf8(out).map_err(|_| TEMP_PROGRAM.to_owned())?;
+        let made = made.strip_suffix('\n').unwrap_or(&made);
+        let prefix = template.trim_end_matches(TEMP_RANDOM);
+        let valid = made.len() == template.len()
+            && made.starts_with(prefix)
+            && !made.contains(['\n', '\0']);
+        if valid {
+            Ok(made.to_owned())
+        } else {
+            Err(TEMP_PROGRAM.to_owned())
+        }
+    }
+}
+
+impl FileWriter for ZoneCWriter {
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let cannot =
+            |step: String| format!("cannot write `{path}` ({step} failed); it is unchanged");
+        let temporary = self.temporary(path).map_err(cannot)?;
+        let reference = format!("{MODE_FROM_OPTION}{path}");
+        let written = self
+            .step(MODE_PROGRAM, &[&reference, OPTIONS_END, &temporary], None)
+            .and_then(|_| self.step(WRITE_PROGRAM, &[OPTIONS_END, &temporary], Some(bytes)))
+            .and_then(|_| {
+                self.step(
+                    RENAME_PROGRAM,
+                    &[RENAME_FORCE, RENAME_NO_DIR, OPTIONS_END, &temporary, path],
+                    None,
+                )
+            });
+        if let Err(step) = written {
+            let _ = self.step(
+                REMOVE_PROGRAM,
+                &[REMOVE_FORCE, OPTIONS_END, &temporary],
+                None,
+            );
+            return Err(cannot(step));
+        }
+        Ok(())
     }
 }
 

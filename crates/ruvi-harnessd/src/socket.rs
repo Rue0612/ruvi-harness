@@ -134,9 +134,29 @@ pub fn verify_peer(stream: &UnixStream) -> Result<PeerCredentials, SocketError> 
 }
 
 fn ensure_private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true).mode(SOCKET_DIR_MODE);
-    builder.create(dir)?;
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory for daemon socket dir",
+                ));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true).mode(SOCKET_DIR_MODE);
+            builder.create(dir)?;
+            let meta = fs::symlink_metadata(dir)?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory for daemon socket dir",
+                ));
+            }
+        }
+        Err(err) => return Err(err),
+    }
     fs::set_permissions(dir, Permissions::from_mode(SOCKET_DIR_MODE))
 }
 

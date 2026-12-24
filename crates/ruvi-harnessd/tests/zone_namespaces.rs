@@ -113,6 +113,7 @@ fn agents_cannot_create_user_namespaces() {
         read_only_files: &[],
         shimmed_programs: &[],
         hidden_dirs: &[],
+        canary_env_file: None,
     };
     let (mut command, _guard) = launcher
         .zone_a_command(&spec, OsStr::new("sh"), &probe_args())

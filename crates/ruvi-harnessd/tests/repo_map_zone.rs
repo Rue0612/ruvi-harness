@@ -1,0 +1,103 @@
+//! `repo_map` over a real worktree: the committed files come from git's
+//! objects through the confined reader and parser helper, and the files the
+//! agent changed are read again in its Zone C, so the map shows the
+//! worktree as it is now. Needs bwrap, so it runs in Linux CI and is
+//! skipped elsewhere.
+
+mod zone_c;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use ruvi_harnessd::agent_shell_cargo::TurnMode;
+use ruvi_harnessd::agent_shell_git::{ShellGit, ZoneCGit};
+use ruvi_harnessd::agent_surgical::{SurgicalReads, ZoneCReader};
+use ruvi_harnessd::agent_surgical_map::SurgicalMap;
+use ruvi_harnessd::config::HarnessConfig;
+use ruvi_harnessd::supervisor::Supervisor;
+use ruvi_harnessd::supervisor_surgical_map::WorktreeMap;
+use serde_json::json;
+use zone_c::{Leases, zone, zone_c_available};
+
+fn host_git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// A function the agent added, a file it created and a file it deleted all
+/// show in the map as they are now, before any commit.
+#[test]
+fn the_map_shows_the_worktree_as_it_is_now() {
+    if !zone_c_available("repo_map_zone") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let worktree = tmp.path().join("worktree");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    host_git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("src/lib.rs"), "pub fn kept() {}\n").unwrap();
+    fs::write(repo.join("src/old.rs"), "pub fn gone() {}\n").unwrap();
+    host_git(&repo, &["add", "."]);
+    host_git(&repo, &["commit", "-q", "-m", "first"]);
+    host_git(
+        &repo,
+        &["worktree", "add", "-q", "-b", "agent", "../worktree"],
+    );
+    fs::write(
+        worktree.join("src/lib.rs"),
+        "pub fn kept() {}\n\npub fn added() {}\n",
+    )
+    .unwrap();
+    fs::write(worktree.join("src/new.rs"), "pub fn fresh() {}\n").unwrap();
+    fs::remove_file(worktree.join("src/old.rs")).unwrap();
+    let worktree = worktree.canonicalize().unwrap();
+
+    let leases = Arc::new(Leases::default());
+    let zone = zone(
+        &worktree,
+        &repo.join(".git"),
+        &tmp.path().join("agent"),
+        &leases,
+    );
+    // Plan mode, the default: a map only reads.
+    let mode = Arc::new(TurnMode::default());
+    let git = Arc::new(ShellGit::new(
+        Box::new(ZoneCGit {
+            zone: Arc::clone(&zone),
+        }),
+        worktree.clone(),
+        Arc::clone(&mode),
+    ));
+    let reads = Arc::new(SurgicalReads::new(
+        Box::new(ZoneCReader { zone }),
+        worktree.clone(),
+        None,
+    ));
+    let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default())
+        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+    let map = SurgicalMap::new(Box::new(WorktreeMap::new(supervisor, worktree, git, reads)));
+
+    let text = map.repo_map(&json!({})).unwrap();
+
+    assert!(text.starts_with("MAP 2 files, 3 symbols\n"), "{text}");
+    for line in [
+        "src/lib.rs",
+        "  fn kept L1-1",
+        "  fn added L3-3",
+        "src/new.rs",
+        "  fn fresh L1-1",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line} in {text}");
+    }
+    assert!(!text.contains("old.rs"), "{text}");
+    assert!(!text.contains("gone"), "{text}");
+}

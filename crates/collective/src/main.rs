@@ -133,10 +133,17 @@ fn run_status(data_dir: PathBuf) -> ExitCode {
 fn run_mcp(data_dir: PathBuf) -> ExitCode {
     let handler = McpHandler::new(CollectiveStore::new(data_dir));
     let stdin = io::stdin();
+    let mut reader = stdin.lock();
     let mut stdout = io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else {
-            return ExitCode::FAILURE;
+    let mut buf = Vec::new();
+    loop {
+        match read_bounded_line(&mut reader, &mut buf, MAX_MCP_LINE_LEN) {
+            Ok(Some(())) => {}
+            Ok(None) => return ExitCode::SUCCESS,
+            Err(_) => return ExitCode::FAILURE,
+        }
+        let Ok(line) = std::str::from_utf8(&buf) else {
+            continue;
         };
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -151,5 +158,53 @@ fn run_mcp(data_dir: PathBuf) -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    ExitCode::SUCCESS
+}
+
+/// Largest newline-delimited MCP request accepted on stdin, in bytes (4 MiB).
+const MAX_MCP_LINE_LEN: usize = 4 * 1024 * 1024;
+
+/// Reads a single `\n`-terminated line up to `max_bytes`, failing with
+/// [`io::ErrorKind::InvalidData`] if the line exceeds the limit.
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> io::Result<Option<()>> {
+    use std::io::Read;
+    buf.clear();
+    let read = reader
+        .by_ref()
+        .take(max_bytes as u64 + 1)
+        .read_until(b'\n', buf)?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if buf.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "MCP request line exceeds maximum length",
+        ));
+    }
+    Ok(Some(()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_line_reader_rejects_oversized_mcp_lines() {
+        let mut exact = io::Cursor::new(b"12345\n");
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_bounded_line(&mut exact, &mut buf, 6).unwrap(),
+            Some(())
+        );
+        assert_eq!(buf, b"12345\n");
+        assert_eq!(read_bounded_line(&mut exact, &mut buf, 6).unwrap(), None);
+
+        let mut over = io::Cursor::new(b"123456\n");
+        let err = read_bounded_line(&mut over, &mut buf, 6).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
 }

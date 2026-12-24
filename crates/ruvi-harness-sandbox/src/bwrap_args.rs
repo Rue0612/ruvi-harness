@@ -7,10 +7,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::bwrap::{
-    PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES, SandboxError, StubGuard, WORKTREE_DOT_ENV,
-    WORKTREE_DOT_GIT,
+    PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES, SandboxError, StubGuard, WORKTREE_DOT_GIT,
 };
-use crate::path_guard::{PathEscapeError, confine_path};
+use crate::env_guards::collect_dot_env_guards;
+use crate::path_guard::PathEscapeError;
 use crate::policy::SandboxPolicy;
 use crate::{NO_GLOBAL_CONFIG, SANDBOX_EXEC_ARG};
 
@@ -28,7 +28,7 @@ const BWRAP_BIND_TRY: &str = "--bind-try";
 const BWRAP_SEPARATOR: &str = "--";
 const DEV_DIR: &str = "/dev";
 const PROC_DIR: &str = "/proc";
-const DEV_NULL: &str = "/dev/null";
+pub(crate) const DEV_NULL: &str = "/dev/null";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BindSource {
@@ -159,6 +159,9 @@ fn collect_worktree_guards(
     let dot_git = worktree.join(WORKTREE_DOT_GIT);
     if check_not_symlink(worktree, &dot_git)? {
         binds.insert(dot_git.clone(), BindSource::ExactReadOnly(dot_git));
+    } else {
+        guard.push_absent_file(dot_git.clone());
+        binds.insert(dot_git, BindSource::ExactReadOnly(PathBuf::from(DEV_NULL)));
     }
     for rel in PROTECTED_WORKTREE_DIRS {
         let dest = worktree.join(rel);
@@ -178,21 +181,13 @@ fn collect_worktree_guards(
             binds.insert(dest, BindSource::ExactReadOnly(PathBuf::from(DEV_NULL)));
         }
     }
-    if let Some(canary) = canary_env_file {
-        let dot_env = worktree.join(WORKTREE_DOT_ENV);
-        if check_not_symlink(worktree, &dot_env)? {
-            binds.insert(dot_env, BindSource::ExactReadOnly(canary.to_path_buf()));
-        }
-    }
+    collect_dot_env_guards(binds, &mut guard, worktree, empty_ro_dir, canary_env_file)?;
     Ok(guard)
 }
 
-fn check_not_symlink(worktree: &Path, candidate: &Path) -> Result<bool, SandboxError> {
+pub(crate) fn check_not_symlink(worktree: &Path, candidate: &Path) -> Result<bool, SandboxError> {
     match fs::symlink_metadata(candidate) {
         Ok(meta) if meta.file_type().is_symlink() => {
-            if let Ok(resolved) = confine_path(worktree, candidate) {
-                let _ = resolved;
-            }
             Err(SandboxError::PathEscape(PathEscapeError::EscapesRoot {
                 candidate: candidate.to_path_buf(),
                 root: worktree.to_path_buf(),

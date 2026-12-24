@@ -42,6 +42,7 @@ fn spec<'a>(
         read_only_files: &[],
         shimmed_programs: shims,
         hidden_dirs: hidden,
+        canary_env_file: None,
     }
 }
 

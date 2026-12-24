@@ -18,6 +18,7 @@ use crate::bwrap_args::{LaunchInputs, build_bwrap_args};
 use crate::bwrap_exec::{create_empty_guard_dir, wait_with_timeout};
 use crate::path_guard::PathEscapeError;
 
+pub use crate::bwrap_exec::MAX_ZONE_C_OUTPUT_BYTES;
 pub use crate::bwrap_specs::{StubGuard, ZoneASpec, ZoneCSpec, is_mount_placeholder};
 
 /// Bubblewrap executable name searched on `$PATH`.
@@ -25,12 +26,13 @@ pub const BUBBLEWRAP_PROGRAM: &str = "bwrap";
 /// Default wall-clock timeout for Zone C console commands.
 pub const DEFAULT_CONSOLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Worktree directories mounted read-only (with an empty overlay if absent).
-pub const PROTECTED_WORKTREE_DIRS: &[&str] = &[".claude", ".ruvi"];
+pub const PROTECTED_WORKTREE_DIRS: &[&str] = &[".claude", ".ruvi", ".cargo"];
 /// Worktree files mounted read-only (overlaid with `/dev/null` if absent).
-pub const PROTECTED_WORKTREE_FILES: &[&str] = &[".mcp.json", ".envrc"];
+pub const PROTECTED_WORKTREE_FILES: &[&str] =
+    &[".mcp.json", ".envrc", ".gitattributes", ".gitmodules"];
 /// Worktree `.git` entry protected read-only inside the sandbox.
 pub(crate) const WORKTREE_DOT_GIT: &str = ".git";
-/// Worktree `.env` file overlaid with canary values in Zone C.
+/// Worktree `.env` file overlaid with canary values in Zones A and C.
 pub(crate) const WORKTREE_DOT_ENV: &str = ".env";
 
 /// Why a top-level `bwrap + Landlock` sandbox launch failed.
@@ -69,9 +71,9 @@ pub enum SandboxError {
 pub struct RunOutcome {
     /// Process exit code, or `None` if killed by signal or timeout.
     pub exit_code: Option<i32>,
-    /// Captured standard output bytes.
+    /// Captured standard output bytes (capped at [`MAX_ZONE_C_OUTPUT_BYTES`]).
     pub stdout: Vec<u8>,
-    /// Captured standard error bytes.
+    /// Captured standard error bytes (capped at [`MAX_ZONE_C_OUTPUT_BYTES`]).
     pub stderr: Vec<u8>,
     /// `true` when the command exceeded its wall-clock timeout and its
     /// process tree was terminated.
@@ -126,7 +128,7 @@ impl ZoneLauncher {
             worktree: spec.worktree,
             tmp_dir: spec.tmp_dir,
             cargo_target_dir: None,
-            canary_env_file: None,
+            canary_env_file: spec.canary_env_file,
             path_var: spec.path_var,
             extra_env: spec.extra_env,
             read_only_files: &read_only,
@@ -196,7 +198,7 @@ impl ZoneLauncher {
             .bubblewrap
             .as_ref()
             .ok_or(SandboxError::BubblewrapMissing)?;
-        let empty_ro_dir = create_empty_guard_dir()?;
+        let empty_ro_dir = create_empty_guard_dir(spec.tmp_dir)?;
         let policy = spec.policy();
         let inputs = LaunchInputs {
             policy: &policy,
@@ -209,7 +211,14 @@ impl ZoneLauncher {
             read_only_files: &[],
             empty_ro_dir: &empty_ro_dir,
         };
-        let (bwrap_args, mut guard) = build_bwrap_args(&self.trampoline, &inputs, program, args)?;
+        let (bwrap_args, mut guard) =
+            match build_bwrap_args(&self.trampoline, &inputs, program, args) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    let _ = std::fs::remove_dir(&empty_ro_dir);
+                    return Err(err);
+                }
+            };
         guard.own_empty_ro_dir(empty_ro_dir);
 
         let mut command = bubblewrap.command();

@@ -460,6 +460,8 @@ impl WorktreeStore {
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]
+mod nested_tests;
+#[cfg(test)]
 mod scratch_tests;
 #[cfg(test)]
 mod tests;

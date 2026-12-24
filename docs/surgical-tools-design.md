@@ -1,6 +1,6 @@
 # Surgical tools design
 
-Built in `collective::surgical`. Agents call `read_symbol`, `read_slice`, `edit_symbol` and `edit_slice`; `repo_map` isn't served yet. Code cites the section numbers.
+Built in `collective::surgical`. Agents call `repo_map`, `read_symbol`, `read_slice`, `edit_symbol` and `edit_slice`. Code cites the section numbers.
 
 ## 1. Shape
 
@@ -10,7 +10,7 @@ Pure functions: the daemon gives the file's text and the symbols of **that same 
 
 - One line for each file, then one for each symbol: kind, name and lines, indented by depth.
 - Files are sorted by path, symbols by line. You can filter by path prefix.
-- 16 KiB by default, 256 KiB at most. Whole files are left out past that, and the last line counts them.
+- 16 KiB by default, 256 KiB at most. Whole files are left out past that, and the last line names the `after` path of the next page.
 - No hashes: about 70 bytes each, for text the agent hasn't read.
 
 ## 3. `read_symbol` and `read_slice`
@@ -45,8 +45,10 @@ An edit replaces whole lines, named by symbol or by line range, and needs the ha
 
 - **Path:** inside the worktree only. No `..`, no link that leaves it, no `.git`.
 - **Read:** `head -c` in the agent's Zone C, never the daemon. A file that isn't UTF-8, or is too large, is refused.
-- **Edit:** the file is read again and checked, then `tee` writes it in the agent's Zone C. It's read back, and the answer has the new hash only if the text is exactly right.
+- **Edit:** the file is read again and checked, then written in the agent's Zone C: `tee` fills a temporary file next to it (`mktemp`, same mode), and `mv -f -T` renames it over the file, so a write that stops partway leaves the file as it was. It's read back, and the answer has the new hash only if the text is exactly right.
 
-**Rejected:** the daemon writes the file after checking the path. A link swapped in between could send the text outside the worktree.
+- **Map:** the code as it is now. The commit the worktree sits on is indexed from git's objects, with the shared cache. Rust files that `git status` shows changed are read in the agent's Zone C and indexed again; deleted ones leave the map. Files that can't be indexed are counted on the last line. If `git status` can't list every changed file, the map is refused.
 
-**Left to do:** `repo_map`, and counting `UNCHANGED` in the flight recorder.
+**Rejected:** the daemon writes the file after checking the path. A link swapped in between could send the text outside the worktree. For the map: the last commit only (misses the agent's own changes), and indexing every file on each call (slow on large trees).
+
+**Left to do:** counting `UNCHANGED` in the flight recorder.

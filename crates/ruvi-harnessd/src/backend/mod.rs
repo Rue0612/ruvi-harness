@@ -273,9 +273,41 @@ pub enum BackendError {
     Json(#[from] serde_json::Error),
 }
 
+/// File permissions for per-agent stderr log files (`0600`, owner-only).
+#[cfg(unix)]
+const PRIVATE_LOG_MODE: u32 = 0o600;
+
+/// Opens (or creates) an agent stderr log file with owner-only permissions
+/// (`0600` on Unix) and refuses symlinks.
+pub(crate) fn open_private_log(path: &std::path::Path) -> io::Result<std::fs::File> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing symlink for agent stderr log",
+        ));
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(PRIVATE_LOG_MODE);
+    }
+    let file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(PRIVATE_LOG_MODE))?;
+    }
+    Ok(file)
+}
+
 /// A ready-made cancel notification for one session. It shares the backend's
 /// stdin, so it can be sent from another thread while
 /// [`AgentBackend::send_prompt`] is still waiting for the turn to end.
+#[derive(Clone)]
 pub struct CancelHandle {
     writer: stdio::RpcWriter,
     method: &'static str,
@@ -288,6 +320,12 @@ impl CancelHandle {
         self.writer
             .clone()
             .send_notification(self.method, &self.params)
+    }
+
+    /// Closes the backend's stdin transport immediately (used by the egress
+    /// security kill-switch so a compromised agent cannot keep conversing).
+    pub fn close_transport(&self) {
+        self.writer.clone().close();
     }
 }
 
