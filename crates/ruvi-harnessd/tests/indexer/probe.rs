@@ -12,14 +12,18 @@ use ruvi_harnessd::cartography::BlobIndex;
 pub const ROLE_ENV: &str = "RUVI_INDEXER_TEST_ROLE";
 /// Hash of every symbol the probes report.
 const HASH: &str = "sha256-ast1:1111111111111111111111111111111111111111111111111111111111111111";
+/// The blob that makes [`Role::CrashOnHostile`] exit.
+pub const HOSTILE_BLOB: &[u8] = b"hostile";
 /// How long the hanging probe sleeps (the runner kills it long before).
 const HANG_SECS: u64 = 600;
 
 /// What a probe does.
 #[derive(Clone, Copy, Debug)]
 pub enum Role {
-    /// Answers the first blob, then exits without answering the second.
-    CrashOnSecond,
+    /// Answers the first blob, then reads the rest before it answers them,
+    /// as the real helper may. It exits when it reads [`HOSTILE_BLOB`], so
+    /// the answers it still owes are lost.
+    CrashOnHostile,
     /// Says hello, then never answers.
     Hang,
     /// Answers with bytes that are not JSON.
@@ -39,7 +43,7 @@ pub enum Role {
 }
 
 const ROLES: [Role; 9] = [
-    Role::CrashOnSecond,
+    Role::CrashOnHostile,
     Role::Hang,
     Role::Garbage,
     Role::Oversized,
@@ -98,23 +102,46 @@ pub fn run(name: &str) {
         }
         _ => send(&mut out, &Hello::current()),
     }
-    let mut answered = 0;
+    if matches!(role, Role::CrashOnHostile) {
+        crash_on_hostile(&mut input, &mut out);
+        return;
+    }
     while let Some(len) = wire::read_frame_len(&mut input).expect("frame") {
         wire::skip_payload(&mut input, len).expect("payload");
-        answer(role, answered, &mut out);
-        answered += 1;
+        answer(role, &mut out);
     }
     drain(&mut input);
 }
 
-fn answer(role: Role, answered: usize, out: &mut impl Write) {
-    let ok = BlobResult::Ok {
+fn crash_on_hostile(input: &mut impl Read, out: &mut impl Write) {
+    let mut owed = 0;
+    let mut first = true;
+    while let Some(len) = wire::read_frame_len(input).expect("frame") {
+        if wire::read_payload(input, len).expect("payload") == HOSTILE_BLOB {
+            std::process::exit(1);
+        }
+        if first {
+            send(out, &good_result());
+        } else {
+            owed += 1;
+        }
+        first = false;
+    }
+    for _ in 0..owed {
+        send(out, &good_result());
+    }
+}
+
+/// What a probe that works answers.
+fn good_result() -> BlobResult {
+    BlobResult::Ok {
         symbols: vec![record("answer")],
         refs: FileRefs::default(),
-    };
+    }
+}
+
+fn answer(role: Role, out: &mut impl Write) {
     match role {
-        Role::CrashOnSecond if answered == 1 => std::process::exit(1),
-        Role::CrashOnSecond => send(out, &ok),
         Role::Hang => std::thread::sleep(std::time::Duration::from_secs(HANG_SECS)),
         Role::Garbage => {
             wire::write_frame(out, b"not json").expect("write");
@@ -153,7 +180,7 @@ fn answer(role: Role, answered: usize, out: &mut impl Write) {
                 at: None,
             },
         ),
-        Role::WrongHello | Role::Silent => {}
+        Role::CrashOnHostile | Role::WrongHello | Role::Silent => {}
     }
 }
 

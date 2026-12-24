@@ -1,9 +1,7 @@
 //! Indexing a large file in parts on several threads, and joining the
 //! parts' results into the whole file's ([`crate::split`] cuts the file).
 
-use std::num::NonZero;
-use std::sync::OnceLock;
-use std::thread;
+use std::sync::mpsc;
 
 use collective::cartography::ast1::hash_encoded;
 use collective::cartography::refs::{Import, SymbolRef};
@@ -13,13 +11,10 @@ use collective::cartography::wire::{SkipReason, SourcePosition};
 use crate::extract::{Braced, file_symbols};
 use crate::hash::close;
 use crate::normalize::normalize;
+use crate::pool::{self, SpanResetGuard};
 use crate::precheck::Outline;
 use crate::refs::file_imports;
-use crate::run::PARSE_STACK_BYTES;
-use crate::split::{MAX_PART_THREADS, PartPlan, plan};
-
-/// Name of a thread that indexes one part of a file.
-const PART_THREAD_NAME: &str = "indexer-part";
+use crate::split::{PartPlan, plan, plan_lines};
 
 /// What one piece of source (the whole file, or one part of it) holds.
 #[derive(Default)]
@@ -82,41 +77,51 @@ pub fn index_part(source: &str) -> Result<Part, Skip> {
     })
 }
 
-/// Indexes a large file in parts, one thread each, and joins them. `None`
-/// when the file stays whole or any part fails: the caller then indexes
-/// the whole file, which also gives the right skip reason.
+/// Indexes a large file in parts across the persistent worker pool and joins
+/// them. `None` when the file stays whole, when called from a pool worker, or
+/// when any part fails: the caller then indexes the whole file, which also
+/// gives the right skip reason.
 pub fn parallel(source: &str, outline: &Outline) -> Option<Part> {
-    parallel_with(source, outline, part_threads())
+    parallel_with(source, outline, pool::worker_count())
 }
 
-/// [`parallel`] for `threads` threads, whatever the machine offers.
+/// [`parallel`] for `threads` parts, whatever the machine offers.
 pub fn parallel_with(source: &str, outline: &Outline, threads: usize) -> Option<Part> {
+    if pool::is_worker_thread() {
+        return None;
+    }
     let plans = plan(source, outline, threads);
     if plans.len() < 2 {
         return None;
     }
-    let results: Vec<Option<(Part, usize)>> = thread::scope(|scope| {
-        let workers: Vec<_> = plans
-            .iter()
-            .map(|part_plan| {
-                thread::Builder::new()
-                    .name(PART_THREAD_NAME.to_owned())
-                    .stack_size(PARSE_STACK_BYTES)
-                    .spawn_scoped(scope, move || {
-                        let (text, lines_before) = part_plan.text(source);
-                        index_part(&text).ok().map(|part| (part, lines_before))
-                    })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .map(|worker| worker.ok().and_then(|handle| handle.join().ok().flatten()))
-            .collect()
-    });
+    let lines = plan_lines(source, &plans);
+    let pool = pool::global();
+    let (tx, rx) = mpsc::channel();
+    for (offset, (part_plan, &part_lines)) in plans[1..].iter().zip(&lines[1..]).enumerate() {
+        let index = offset + 1;
+        let text = part_plan.text_with_lines(source, part_lines).into_owned();
+        let job_tx = tx.clone();
+        pool.submit(move || {
+            let _ = job_tx.send((index, index_part(&text).ok()));
+        });
+    }
+    drop(tx);
+
+    let first = {
+        let _guard = SpanResetGuard;
+        let text = plans[0].text_with_lines(source, lines[0]);
+        index_part(&text).ok()
+    };
+
+    let mut results: Vec<Option<Part>> = (0..plans.len()).map(|_| None).collect();
+    results[0] = first;
+    for (index, part) in rx {
+        results[index] = part;
+    }
+
     let mut joiner = Joiner::default();
-    for (part_plan, result) in plans.iter().zip(results) {
-        let (part, lines_before) = result?;
-        joiner.add(part_plan, part, lines_before)?;
+    for ((part_plan, part_lines), result) in plans.iter().zip(lines).zip(results) {
+        joiner.add(part_plan, result?, part_lines.lines_before)?;
     }
     Some(joiner.whole)
 }
@@ -183,15 +188,4 @@ impl Joiner {
 /// A part's line as the file's.
 fn shift(line: u32, lines_before: usize) -> u32 {
     line.saturating_add(u32::try_from(lines_before).unwrap_or(u32::MAX))
-}
-
-/// How many threads a large file is cut for: the threads the machine
-/// offers, at most [`MAX_PART_THREADS`]. Asked once per process.
-fn part_threads() -> usize {
-    static THREADS: OnceLock<usize> = OnceLock::new();
-    *THREADS.get_or_init(|| {
-        thread::available_parallelism()
-            .map_or(1, NonZero::get)
-            .min(MAX_PART_THREADS)
-    })
 }
