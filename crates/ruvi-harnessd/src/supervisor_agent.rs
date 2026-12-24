@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, ZoneLauncher, find_bubblewrap};
+use ruvi_harness_sandbox::{Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, ZoneLauncher};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -435,7 +435,7 @@ pub(crate) fn turn_text(report: &TurnReport) -> String {
 /// and the helper installed next to the daemon (`trampoline`).
 fn indexer_sandbox(trampoline: &Path, path_var: Option<&OsStr>) -> Option<IndexerSandbox> {
     Some(IndexerSandbox {
-        bubblewrap: find_bubblewrap(path_var)?,
+        bubblewrap: Bubblewrap::find(path_var)?,
         trampoline: trampoline.to_path_buf(),
         helper: find_indexer(trampoline)?,
     })

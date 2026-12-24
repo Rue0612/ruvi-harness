@@ -31,6 +31,7 @@
 //!   Tier 0/1/2 console policy, and single-parse strict ASCII [`zones::EgressHost`]
 //!   validation (closing SOCKS5/proxy null-byte allowlist bypasses).
 
+mod bubblewrap;
 pub mod bwrap;
 mod bwrap_args;
 mod bwrap_exec;
@@ -67,6 +68,7 @@ mod shim_mounts;
 mod zone_a;
 pub mod zones;
 
+pub use self::bubblewrap::Bubblewrap;
 pub use self::bwrap::{
     BUBBLEWRAP_PROGRAM, DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
     PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec,
@@ -90,7 +92,7 @@ pub use self::egress_proxy::{
 #[cfg(unix)]
 pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};
 pub use self::git_shim::{GitShimDecision, classify_git};
-pub use self::helper::{HelperSpec, find_bubblewrap, helper_bwrap_args};
+pub use self::helper::{HelperSpec, helper_bwrap_args};
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
 pub use self::policy::{
     AgentSandbox, ArgsError, DEFAULT_CONSOLE_CPU_SECS, DEFAULT_CONSOLE_FSIZE_BYTES,

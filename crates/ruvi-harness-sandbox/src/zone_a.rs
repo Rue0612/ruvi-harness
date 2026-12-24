@@ -21,7 +21,7 @@ impl ZoneLauncher {
         program: &OsStr,
         args: &[OsString],
     ) -> Result<(Command, StubGuard), SandboxError> {
-        let bwrap_bin = self
+        let bubblewrap = self
             .bubblewrap
             .as_ref()
             .ok_or(SandboxError::BubblewrapMissing)?;
@@ -35,7 +35,7 @@ impl ZoneLauncher {
             }
         };
         guard.own_empty_ro_dir(empty_ro_dir);
-        let mut command = Command::new(bwrap_bin);
+        let mut command = bubblewrap.command();
         command.args(bwrap_args);
         Ok((command, guard))
     }

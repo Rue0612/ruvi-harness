@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::json;
 
-use ruvi_harness_sandbox::find_bubblewrap;
+use ruvi_harness_sandbox::Bubblewrap;
 
 use crate::cartography::{DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, find_indexer, index_tree};
 use crate::git_reader::{GitReader, GitReaderSpec, ObjectId, TreeDiff};
@@ -115,7 +115,7 @@ impl Supervisor {
         let helper = find_indexer(&trampoline)
             .ok_or("the indexer helper is not installed next to the daemon")?;
         let bubblewrap =
-            find_bubblewrap(std::env::var_os("PATH").as_deref()).ok_or("bwrap is not in PATH")?;
+            Bubblewrap::find(std::env::var_os("PATH").as_deref()).ok_or("bwrap is not in PATH")?;
         Ok(IndexerSandbox {
             bubblewrap,
             trampoline,

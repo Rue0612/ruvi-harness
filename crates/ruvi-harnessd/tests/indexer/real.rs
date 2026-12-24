@@ -49,7 +49,7 @@ fn sandbox() -> Option<IndexerSandbox> {
         return None;
     };
     let Some(bubblewrap) =
-        ruvi_harness_sandbox::find_bubblewrap(std::env::var_os("PATH").as_deref())
+        ruvi_harness_sandbox::Bubblewrap::find(std::env::var_os("PATH").as_deref())
     else {
         assert!(std::env::var_os(CI_ENV).is_none(), "bwrap is not installed");
         eprintln!("skipping real-helper checks: bwrap is not installed");
@@ -67,14 +67,16 @@ fn sandbox() -> Option<IndexerSandbox> {
 fn policy_reads_only_loaders_and_the_helper() {
     let helper = helper_path();
     let sandbox = IndexerSandbox {
-        bubblewrap: PathBuf::from(PLACEHOLDER_BWRAP),
+        bubblewrap: ruvi_harness_sandbox::Bubblewrap::at(PathBuf::from(PLACEHOLDER_BWRAP)),
         trampoline: PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
         helper: helper.clone(),
     };
     let command = sandbox.command();
     assert_eq!(command.get_program(), PLACEHOLDER_BWRAP);
     let args: Vec<_> = command.get_args().collect();
-    assert_eq!(args.first().copied(), Some("--unshare-all".as_ref()));
+    for option in ["--unshare-all", "--disable-userns"] {
+        assert!(args.contains(&option.as_ref()), "{option}");
+    }
     assert!(!args.contains(&"--share-net".as_ref()));
     assert_eq!(args.last().copied(), Some(helper.as_os_str()));
     let policy = sandbox.policy();
