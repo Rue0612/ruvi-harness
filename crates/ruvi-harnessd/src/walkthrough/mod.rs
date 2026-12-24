@@ -6,10 +6,16 @@
 //! first and writes its id into every `review` target before opening the
 //! flow.
 
+mod access;
 mod cohort;
 mod layout;
+mod moves;
+mod test_reach;
 
+use self::access::new_access;
 pub use self::cohort::{Cohort, UI_PATH_SEGMENTS, file_cohort, is_risk_path, symbol_cohort};
+use self::moves::Moves;
+use self::test_reach::{NO_TEST_FOUND, TestReach};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -130,6 +136,11 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
         .chain(&diff.changed_symbols)
         .chain(&diff.removed_symbols)
         .collect();
+    let turn = Turn {
+        changed: changed_keys,
+        moves: Moves::new(&diff),
+        reach: TestReach::new(input.head),
+    };
     let mut items = Vec::new();
     for (keys, status) in [
         (&diff.added_symbols, Status::Added),
@@ -137,10 +148,10 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
         (&diff.removed_symbols, Status::Removed),
     ] {
         for key in keys {
-            items.push(symbol_item(input, &changed_keys, key, status));
+            items.push(symbol_item(input, &turn, key, status));
         }
     }
-    let with_symbols: BTreeSet<&str> = changed_keys.iter().map(|k| k.path.as_str()).collect();
+    let with_symbols: BTreeSet<&str> = turn.changed.iter().map(|k| k.path.as_str()).collect();
     for file in input.files {
         if !with_symbols.contains(file.path.as_str()) {
             items.push(file_item(input, file));
@@ -184,9 +195,46 @@ fn callers(graph: &SymbolGraph, node: NodeId) -> BTreeSet<NodeId> {
         .collect()
 }
 
+/// What the nodes of one turn are judged by.
+struct Turn<'a> {
+    /// Every added, changed or removed symbol.
+    changed: BTreeSet<&'a SymbolKey>,
+    moves: Moves<'a>,
+    reach: TestReach<'a>,
+}
+
+/// The body and risk of a symbol that is now `new`. `users` called it before
+/// and did not change; they are fine when they call `new` now, through a
+/// `pub use` for example.
+fn moved_away(input: &WalkthroughInput<'_>, new: &SymbolKey, users: &[NodeId]) -> (String, bool) {
+    let now: BTreeSet<SymbolKey> = node_of(input.head, new)
+        .map(|node| callers(input.head, node))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|node| input.head.key(node))
+        .collect();
+    let lost = users
+        .iter()
+        .filter(|node| {
+            input
+                .base
+                .key(**node)
+                .is_some_and(|key| !now.contains(&key))
+        })
+        .count();
+    let callers = if users.is_empty() {
+        "Nothing outside this change used it.".to_owned()
+    } else if lost == 0 {
+        "Every caller outside this change finds it there.".to_owned()
+    } else {
+        format!("{lost} callers outside this change don't find it there.")
+    };
+    (format!("Moved to {}. {callers}", new.path), lost > 0)
+}
+
 fn symbol_item(
     input: &WalkthroughInput<'_>,
-    changed: &BTreeSet<&SymbolKey>,
+    turn: &Turn<'_>,
     key: &SymbolKey,
     status: Status,
 ) -> Item {
@@ -197,7 +245,7 @@ fn symbol_item(
     };
     let node = node_of(graph, key);
     let lines = node.and_then(|n| graph.symbol(n)).map(|(_, s)| s.lines);
-    let in_change = |n: &NodeId| graph.key(*n).is_some_and(|k| changed.contains(&k));
+    let in_change = |n: &NodeId| graph.key(*n).is_some_and(|k| turn.changed.contains(&k));
     let cohort = symbol_cohort(&key.path, &key.qualname, key.kind);
     let (body, risk) = match (status, node) {
         (Status::Added, Some(node)) => {
@@ -222,20 +270,40 @@ fn symbol_item(
             None => ("Changed.".to_owned(), false),
         },
         (Status::Removed, Some(node)) => {
-            let outside = callers(graph, node)
-                .iter()
+            let users: Vec<NodeId> = callers(graph, node)
+                .into_iter()
                 .filter(|n| !in_change(n))
-                .count();
-            let test = cohort == Cohort::TestsDocs
-                && matches!(key.kind, SymbolKind::Fn | SymbolKind::Method);
-            let body = if outside == 0 {
-                "Removed. Nothing outside this change used it.".to_owned()
+                .collect();
+            if let Some(new) = turn.moves.to(key) {
+                moved_away(input, new, &users)
             } else {
-                format!("Removed. {outside} callers outside this change still name it.")
-            };
-            (body, outside > 0 || test)
+                let test = cohort == Cohort::TestsDocs
+                    && matches!(key.kind, SymbolKind::Fn | SymbolKind::Method);
+                let body = if users.is_empty() {
+                    "Removed. Nothing outside this change used it.".to_owned()
+                } else {
+                    format!(
+                        "Removed. {} callers outside this change still name it.",
+                        users.len()
+                    )
+                };
+                (body, test || !users.is_empty())
+            }
         }
         (_, None) => (format!("{}.", capitalized(status.tag())), false),
+    };
+    let mut risk = risk || is_risk_path(&key.path);
+    let body = match status {
+        Status::Removed => body,
+        Status::Added | Status::Changed => match (turn.moves.from(key), node) {
+            (Some(old), _) => format!("Moved from {}, with the same code.", old.path),
+            (None, Some(node)) => {
+                let (signals, risky) = signals(input, turn, key, node, cohort);
+                risk |= risky;
+                format!("{body}{signals}")
+            }
+            (None, None) => body,
+        },
     };
     let title = symbol_title(&key.qualname, lines);
     Item {
@@ -245,13 +313,33 @@ fn symbol_item(
         body,
         status,
         cohort,
-        risk: risk || is_risk_path(&key.path),
+        risk,
         cosmetic: false,
         line: lines.map_or(0, |l| l.start),
         node,
         key: Some(key.clone()),
         also: BTreeSet::new(),
     }
+}
+
+/// The sentences to add to the body of a new or changed symbol, each after a
+/// space, and whether one of them is a risk. Test code may touch files and
+/// processes, so there it is only a fact.
+fn signals(
+    input: &WalkthroughInput<'_>,
+    turn: &Turn<'_>,
+    key: &SymbolKey,
+    node: NodeId,
+    cohort: Cohort,
+) -> (String, bool) {
+    let untested = turn.reach.note(key, node);
+    let access = new_access(input.head, node, input.base, node_of(input.base, key));
+    let risk = untested == Some(NO_TEST_FOUND) || (access.is_some() && cohort != Cohort::TestsDocs);
+    let text = untested
+        .into_iter()
+        .chain(access.as_deref())
+        .fold(String::new(), |text, sentence| text + " " + sentence);
+    (text, risk)
 }
 
 fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {

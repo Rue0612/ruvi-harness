@@ -64,6 +64,7 @@ fn writer_with_path(
             worktree: worktree.to_path_buf(),
             git_common_dir: git_dir.to_path_buf(),
             console_dir: console.to_path_buf(),
+            canary_env_file: None,
             path_var,
             seq: AtomicU64::new(0),
         }),

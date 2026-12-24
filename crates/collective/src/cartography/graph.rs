@@ -7,13 +7,16 @@
 //! keeps an edge to each, marked ambiguous; a name with none is counted as
 //! unresolved. `contains` edges follow from qualname nesting.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use super::names::{FilePlace, ends_with, in_scope, path_key, qualname_segments, shared_scope};
+use super::ambient::{Ambient, ambient_use};
+use super::names::{
+    CrateNames, FilePlace, ends_with, in_scope, path_key, qualname_segments, shared_scope,
+};
 use super::refs::{FileRefs, Import, RefKind, SymbolRef};
-use super::symbol::{FileSymbols, QUALNAME_SEPARATOR, SymbolRecord};
+use super::symbol::{FileSymbols, QUALNAME_SEPARATOR, SymbolKind, SymbolRecord};
 
 /// Candidates one name may resolve to before it counts as too common to
 /// mean anything (a method name such as `new`), and stays unresolved.
@@ -94,6 +97,7 @@ pub struct SymbolGraph {
     files: Vec<GraphFile>,
     edges: Vec<Edge>,
     incoming: HashMap<NodeId, Vec<usize>>,
+    ambient: HashMap<NodeId, BTreeSet<Ambient>>,
     coverage: Coverage,
 }
 
@@ -107,13 +111,21 @@ impl SymbolGraph {
     /// list are ignored.
     #[must_use]
     pub fn build(files: &[FileInput<'_>]) -> Self {
+        Self::build_with_crates(files, &CrateNames::new())
+    }
+
+    /// Like [`build`](Self::build), with the names the crates give
+    /// themselves. Without them, `tests/` of a crate at the repository root
+    /// reaches none of its functions.
+    #[must_use]
+    pub fn build_with_crates(files: &[FileInput<'_>], crates: &CrateNames) -> Self {
         let files: Vec<(GraphFile, &FileRefs)> = files
             .iter()
             .map(|(symbols, refs)| {
                 let file = GraphFile {
                     path: symbols.path().to_owned(),
                     symbols: symbols.symbols().to_vec(),
-                    place: FilePlace::of(symbols.path()),
+                    place: FilePlace::of(symbols.path(), crates),
                 };
                 (file, *refs)
             })
@@ -137,6 +149,19 @@ impl SymbolGraph {
         &self.files
     }
 
+    /// Every symbol, in file order.
+    pub fn nodes(&self) -> impl Iterator<Item = NodeId> {
+        self.files
+            .iter()
+            .enumerate()
+            .flat_map(|(file, graph_file)| {
+                (0..graph_file.symbols.len()).map(move |symbol| NodeId {
+                    file: node_part(file),
+                    symbol: node_part(symbol),
+                })
+            })
+    }
+
     /// Every resolved edge.
     #[must_use]
     pub fn edges(&self) -> &[Edge] {
@@ -147,6 +172,11 @@ impl SymbolGraph {
     #[must_use]
     pub fn coverage(&self) -> Coverage {
         self.coverage
+    }
+
+    /// What `node` names that reaches outside the program.
+    pub fn ambient(&self, node: NodeId) -> impl Iterator<Item = Ambient> {
+        self.ambient.get(&node).into_iter().flatten().copied()
     }
 
     /// The symbol behind `node`, if it exists.
@@ -245,6 +275,9 @@ impl SymbolGraph {
             source,
         };
         let targets = lookup.resolve(&reference.path);
+        if let Some(found) = lookup.ambient(&reference.path, targets.is_empty()) {
+            self.ambient.entry(from).or_default().insert(found);
+        }
         let ambiguous = targets.len() > 1;
         match targets.len() {
             0 => self.coverage.unresolved += 1,
@@ -288,6 +321,11 @@ impl NameIndex {
         for (file_index, file) in files.enumerate() {
             crates.push(file.place.crate_name.clone());
             for (symbol_index, symbol) in file.symbols.iter().enumerate() {
+                // Nothing calls a module or uses it as a type, and its name
+                // is often a method's too (`text.parse()`).
+                if symbol.kind == SymbolKind::Mod {
+                    continue;
+                }
                 let full = file.place.full_name(&symbol.qualname);
                 let Some(last) = full.last().cloned() else {
                     continue;
@@ -360,15 +398,24 @@ impl Lookup<'_> {
         )
     }
 
+    /// The `use` items the source can see.
+    fn visible_imports(&self) -> impl Iterator<Item = &Import> {
+        self.imports
+            .iter()
+            .filter(|import| in_scope(&self.source.qualname, &import.scope))
+    }
+
+    fn ambient(&self, path: &[String], unresolved: bool) -> Option<Ambient> {
+        let own_crate = self.graph_file.place.crate_name.as_deref();
+        let key = path_key(path, own_crate);
+        ambient_use(&key, self.visible_imports(), own_crate, unresolved)
+    }
+
     /// Candidates through a `use` visible from the source: a named import
     /// whose alias is the key's first segment, else glob imports.
     fn imported(&self, key: &[String], own_crate: Option<&str>) -> Option<Vec<NodeId>> {
-        let visible = self
-            .imports
-            .iter()
-            .filter(|import| in_scope(&self.source.qualname, &import.scope));
         let mut globs = Vec::new();
-        for import in visible {
+        for import in self.visible_imports() {
             if import.is_glob() {
                 globs.push(import);
             } else if key.first() == Some(&import.alias) {

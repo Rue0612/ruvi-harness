@@ -24,7 +24,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
 
     let launcher = ZoneLauncher {
         trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
     };
 
     let zone_a = ZoneASpec {
@@ -41,6 +41,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         read_only_files: &[],
         shimmed_programs: &[],
         hidden_dirs: &[],
+        canary_env_file: None,
     };
     let (a_args, a_guard) = launcher
         .build_zone_a_args(&zone_a, &empty_ro, OsStr::new("claude"), &[])
@@ -56,7 +57,11 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         "Zone A relays its proxy socket: {a_args:?}"
     );
     assert_eq!(a_guard.absent_dirs().len(), PROTECTED_WORKTREE_DIRS.len());
-    assert_eq!(a_guard.absent_files().len(), PROTECTED_WORKTREE_FILES.len());
+    // Absent `.git` is guarded alongside every entry in `PROTECTED_WORKTREE_FILES`.
+    assert_eq!(
+        a_guard.absent_files().len(),
+        PROTECTED_WORKTREE_FILES.len() + 1
+    );
 
     let zone_c = ZoneCSpec {
         worktree: &wt,
@@ -103,22 +108,44 @@ fn stub_guard_removes_only_empty_absent_stubs() {
     fs::write(wt.join(".claude/keep.json"), "{}").unwrap();
 
     let guard = collect_worktree_guards_for_test(&wt, &empty_dir, None).unwrap();
-    assert_eq!(guard.absent_dirs(), &[wt.join(".ruvi")]);
+    assert_eq!(guard.absent_dirs(), &[wt.join(".ruvi"), wt.join(".cargo")]);
     assert_eq!(
         guard.absent_files(),
-        &[wt.join(".mcp.json"), wt.join(".envrc")]
+        &[
+            wt.join(".git"),
+            wt.join(".mcp.json"),
+            wt.join(".envrc"),
+            wt.join(".gitattributes"),
+            wt.join(".gitmodules"),
+        ]
     );
 
     // Simulate mount-point stubs created by bwrap on the host.
     fs::create_dir_all(wt.join(".ruvi")).unwrap();
-    fs::write(wt.join(".mcp.json"), b"").unwrap();
-    fs::write(wt.join(".envrc"), b"").unwrap();
+    fs::create_dir_all(wt.join(".cargo")).unwrap();
+    for file in [
+        ".git",
+        ".mcp.json",
+        ".envrc",
+        ".gitattributes",
+        ".gitmodules",
+    ] {
+        fs::write(wt.join(file), b"").unwrap();
+    }
     drop(guard);
 
     assert!(wt.join(".claude/keep.json").exists());
     assert!(!wt.join(".ruvi").exists());
-    assert!(!wt.join(".mcp.json").exists());
-    assert!(!wt.join(".envrc").exists());
+    assert!(!wt.join(".cargo").exists());
+    for file in [
+        ".git",
+        ".mcp.json",
+        ".envrc",
+        ".gitattributes",
+        ".gitmodules",
+    ] {
+        assert!(!wt.join(file).exists(), "{file} stub should be removed");
+    }
 }
 
 #[cfg(unix)]
@@ -182,7 +209,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
     let placed = agent_tmp.join("home/login.json");
     let launcher = ZoneLauncher {
         trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
     };
     let spec = ZoneASpec {
         worktree: &wt,
@@ -198,6 +225,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
         read_only_files: &[(&login, &placed)],
         shimmed_programs: &[],
         hidden_dirs: &[],
+        canary_env_file: None,
     };
     let policy = spec.policy();
     assert!(policy.execute.contains(&tool) && policy.read.contains(&tool));
@@ -235,7 +263,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
     }
     let launcher = ZoneLauncher {
         trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
     };
     let mut spec = ZoneASpec {
         worktree: &wt,
@@ -251,6 +279,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
         read_only_files: &[],
         shimmed_programs: &[],
         hidden_dirs: &[],
+        canary_env_file: None,
     };
     let (args, _guard) = launcher
         .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])
@@ -301,7 +330,7 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
 
     let launcher = ZoneLauncher {
         trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(PathBuf::from("/usr/bin/bwrap")),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
     };
     let spec = ZoneCSpec {
         worktree: &wt,

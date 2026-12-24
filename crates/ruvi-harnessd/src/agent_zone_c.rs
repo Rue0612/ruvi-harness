@@ -99,6 +99,8 @@ pub struct ZoneCCommand {
     pub git_common_dir: PathBuf,
     /// Parent of the per-command temporary directories.
     pub console_dir: PathBuf,
+    /// Optional canary `.env` overlay mounted read-only over `<worktree>/.env`.
+    pub canary_env_file: Option<PathBuf>,
     /// The daemon's `PATH`.
     pub path_var: Option<OsString>,
     /// Numbers the temporary directories.
@@ -130,6 +132,27 @@ impl Drop for LeaseGuard<'_> {
     fn drop(&mut self) {
         self.leases.release(self.lease_id);
     }
+}
+
+/// Owner-only permissions for Zone C per-command scratch directories.
+#[cfg(unix)]
+const PRIVATE_CONSOLE_DIR_MODE: u32 = 0o700;
+
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(PRIVATE_CONSOLE_DIR_MODE);
+    }
+    builder.create(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(PRIVATE_CONSOLE_DIR_MODE))?;
+    }
+    Ok(())
 }
 
 impl ZoneCCommand {
@@ -179,15 +202,20 @@ impl ZoneCCommand {
         };
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let tmp_dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
-        let prepared = fs::create_dir_all(&tmp_dir)
-            .and_then(|()| setup.target_dir.map_or(Ok(()), fs::create_dir_all));
+        let prepared = create_private_dir(&self.console_dir)
+            .and_then(|()| create_private_dir(&tmp_dir))
+            .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir));
         prepared.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
+        let canary_env_file = self
+            .canary_env_file
+            .as_deref()
+            .filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()));
         let spec = ZoneCSpec {
             worktree: &self.worktree,
             git_common_dir: &self.git_common_dir,
             tmp_dir: &tmp_dir,
             cargo_target_dir: setup.target_dir,
-            canary_env_file: None,
+            canary_env_file,
             path_var: self.path_var.as_deref(),
             home: setup.home,
             limits: ResourceLimits::console_defaults(),

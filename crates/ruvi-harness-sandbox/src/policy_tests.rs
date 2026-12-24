@@ -44,9 +44,18 @@ fn the_agent_writes_only_its_worktree_tmp_and_dev_null() {
 #[test]
 fn path_dirs_and_toolchains_are_runnable_once_each() {
     let policy = agent(false);
-    for dir in ["/home/u/bin", "/home/u/.cargo", "/home/u/.rustup"] {
+    for dir in [
+        "/home/u/bin",
+        "/home/u/.cargo/bin",
+        "/home/u/.cargo/registry",
+        "/home/u/.cargo/git",
+        "/home/u/.rustup",
+    ] {
         assert!(policy.execute.contains(&PathBuf::from(dir)), "{dir}");
         assert!(policy.read.contains(&PathBuf::from(dir)), "{dir}");
+    }
+    for hidden in ["/home/u/.cargo", "/home/u/.cargo/credentials.toml"] {
+        assert!(!policy.read.contains(&PathBuf::from(hidden)), "{hidden}");
     }
     assert!(
         !policy.execute.contains(&PathBuf::from("relative")),

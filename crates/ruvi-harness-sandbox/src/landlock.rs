@@ -20,7 +20,7 @@ const CORE_DUMP_LIMIT: u64 = 0;
 /// Start of the error when the kernel enforces no Landlock rules.
 pub const LANDLOCK_OFF: &str = "Landlock is not available, so the agent would not be confined";
 
-/// Applies `policy` to this process for good. Answers the Landlock ABI the
+/// Applies `policy` and the system call filter to this process for good. Answers the Landlock ABI the
 /// kernel enforced. Fails when the kernel enforces nothing: an agent never
 /// runs unconfined by surprise.
 ///
@@ -64,7 +64,10 @@ pub fn apply(policy: &SandboxPolicy, connect_port: Option<u16>) -> Result<u32, S
         return Err("cannot set no_new_privs".to_owned());
     }
     match status.landlock {
-        LandlockStatus::Available { effective_abi, .. } => Ok(effective_abi as u32),
+        LandlockStatus::Available { effective_abi, .. } => {
+            super::seccomp::apply()?;
+            Ok(effective_abi as u32)
+        }
         _ => Err(format!(
             "{LANDLOCK_OFF} (Linux 5.13 or newer, with Landlock enabled)"
         )),

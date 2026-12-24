@@ -4,8 +4,8 @@
 //! Pure security crate with zero UI, daemon, or LLM logic:
 //! - [`AgentSandbox`] / [`SandboxPolicy`] / [`ResourceLimits`]: allow-list
 //!   construction, resource limits, and trampoline argument codec.
-//! - [`exec`]: Landlock sandbox trampoline (`sandbox-exec`), fail-closed on
-//!   unsupported kernels and platforms.
+//! - [`exec`]: Landlock and system call filter trampoline (`sandbox-exec`,
+//!   decision 0011), fail-closed on unsupported kernels and platforms.
 //! - [`bwrap`]: top-level `bwrap --unshare-all` + Landlock launcher for Zones A
 //!   and C with read-only config/hook overlays, canary `.env` mounting, and
 //!   hard timeout process-tree kill.
@@ -31,21 +31,25 @@
 //!   Tier 0/1/2 console policy, and single-parse strict ASCII [`zones::EgressHost`]
 //!   validation (closing SOCKS5/proxy null-byte allowlist bypasses).
 
+mod bubblewrap;
 pub mod bwrap;
 mod bwrap_args;
 mod bwrap_exec;
 mod bwrap_specs;
 pub mod canary;
+mod canary_patterns;
 pub mod cargo_shim;
 pub mod console;
 #[cfg(unix)]
 mod egress_bridge;
 #[cfg(unix)]
 mod egress_forward;
+mod egress_policy;
 pub mod egress_proxy;
 mod egress_proxy_parse;
 #[cfg(unix)]
 mod egress_tls;
+mod env_guards;
 pub mod exec;
 #[cfg(target_os = "linux")]
 mod exec_relay;
@@ -56,18 +60,23 @@ mod landlock;
 #[cfg(unix)]
 pub mod mcp_bridge;
 pub mod path_guard;
+mod plain_value;
 mod policy;
+#[cfg(target_os = "linux")]
+mod seccomp;
 mod shim_mounts;
 mod zone_a;
 pub mod zones;
 
+pub use self::bubblewrap::Bubblewrap;
 pub use self::bwrap::{
-    BUBBLEWRAP_PROGRAM, DEFAULT_CONSOLE_TIMEOUT, PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES,
-    RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneLauncher, is_mount_placeholder,
+    BUBBLEWRAP_PROGRAM, DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
+    PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec,
+    ZoneLauncher, is_mount_placeholder,
 };
 pub use self::canary::{
-    CANARY_PREFIX, CanaryRegistry, ScanVerdict, SecretScanner, build_canary_env,
-    is_sensitive_env_key, write_canary_env_file,
+    CANARY_PREFIX, CanaryRegistry, MAX_ENV_FILE_BYTES, ScanVerdict, SecretScanner,
+    build_canary_env, is_sensitive_env_key, write_canary_env_file,
 };
 pub use self::cargo_shim::{CargoOutputKind, CargoShimDecision, classify_cargo};
 pub use self::console::{
@@ -77,12 +86,13 @@ pub use self::console::{
 };
 pub use self::egress_proxy::{
     DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
-    KillSwitchCallback, MAX_PROXY_HEADER_BYTES, ProxyParseError, is_public_routable_ip,
+    KillSwitchCallback, MAX_PROXY_CONNECTIONS, MAX_PROXY_HEADER_BYTES, MAX_UPSTREAM_RESPONSE_BYTES,
+    ProxyParseError, is_public_routable_ip,
 };
 #[cfg(unix)]
 pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};
 pub use self::git_shim::{GitShimDecision, classify_git};
-pub use self::helper::{HelperSpec, find_bubblewrap, helper_bwrap_args};
+pub use self::helper::{HelperSpec, helper_bwrap_args};
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
 pub use self::policy::{
     AgentSandbox, ArgsError, DEFAULT_CONSOLE_CPU_SECS, DEFAULT_CONSOLE_FSIZE_BYTES,
@@ -167,8 +177,11 @@ pub const DEVICE_WRITE_PATHS: &[&str] = &["/dev/null"];
 /// The agent's own `/proc` entry.
 pub const PROC_SELF: &str = "/proc/self";
 /// Toolchain directories under `$HOME` an agent may read and run, so it can
-/// build (`cargo` is a `rustup` proxy that reads both).
-pub const HOME_TOOLCHAIN_DIRS: &[&str] = &[".cargo", ".rustup"];
+/// build (`cargo` is a `rustup` proxy that reads both). The same list as
+/// Ruvi's plugin sandbox: not all of `.cargo`, whose `credentials.toml` and
+/// `config.toml` can hold registry tokens.
+pub const HOME_TOOLCHAIN_DIRS: &[&str] =
+    &[".cargo/bin", ".cargo/registry", ".cargo/git", ".rustup"];
 /// DNS resolver configuration; with the network, its target is readable too
 /// (it is often a link into `/run`).
 pub const RESOLV_CONF: &str = "/etc/resolv.conf";

@@ -1,0 +1,100 @@
+# Reviewer design
+
+Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md)). Built: the signals of §1, except the rows marked "later", and the pairing of §2.
+
+## 1. Signals, at 0 tokens
+
+Always on, in the changed symbol's own node.
+
+| Signal | How | Shows as |
+|---|---|---|
+| No test found that reaches a changed function | Follow the calls of every test in the new graph | Risk |
+| Red→Green tests that reach it | The same walk, plus the proofs | Fact, later |
+| New use of processes, network, file writes or environment variables | Names in the new code and not in the old, against a fixed list | Risk |
+| New `unsafe`, or a changed signature or `pub` | The parser helper must report them first (new wire version) | Risk, later |
+
+- The graph goes by name, so the text says "no test **found**". It can't see a test that runs the program as a process, or a function passed as a value.
+- A test that reaches a function only through an ambiguous name is said to be uncertain, and isn't a risk. `main`, and trait methods with no caller in the graph (such as `fmt`, which `std` calls), get no signal.
+- New access goes by name too, for `std`, `tokio` and `async_std`. A wrapper in another crate or a macro body isn't seen, so it's a hint, and the sandbox is the guard. In tests it's a fact.
+- Callers outside the change stay a fact. As a risk, they would mark 14 of the 17 functions with a signal in ruvi #160.
+- It can't see intent: wrong code with a test that agrees passes.
+
+## 2. Code that only moved
+
+A symbol's hash doesn't include its path, so it survives a move. The diff compares by path, where a move looks like one removal and one addition, and then pairs them by hash.
+
+A moved function is skipped only when all of this is true:
+- No other symbol has the same hash.
+- Its names, with imports expanded, still lead to the same symbols and leave the same names unresolved. The same text can mean something else in another module.
+- No name is ambiguous.
+
+If only its visibility changed, like `fn` to `pub(super) fn`, the reviewer gets just the signature. That needs a second hash without visibility from the parser helper. Until then it gets the whole function.
+
+`use` lines and other text outside symbols are always read. The review counts what it skipped. In two real refactors, before the name check:
+
+| PR | Functions new or changed by path | Same hash | Only visibility changed | Left to read |
+|---|---|---|---|---|
+| ruvi #88, files split | 360 | 266 | 93 | 1 |
+| ruvi #87, folders moved | 500 | 487 | 0 | 13 |
+
+A refactor must keep its tests. The `tests` gate runs them on the new code. A removed test is a risk, and a test made weaker shows as **No proof**, because it also passes on the old code.
+
+## 3. Mutation testing, on demand
+
+The parser helper suggests simple bodies from the return type (`true`, `()`, `Ok(())`, `Default::default()`). Only the tests that reach the function run.
+
+| With the broken body | Shows as |
+|---|---|
+| A test fails | Fact: the tests protect this function |
+| Every test passes | Risk: no test notices |
+| It doesn't build | Not counted |
+| Stopped by the time limit | Unfinished |
+
+It costs one build for each broken body, so there's a limit per review, and the review says how many functions were left out. The time isn't measured yet.
+
+## 4. The model
+
+Each part is one turn, with no tools:
+- **It gets** your goal, the signals, the diff without tests, and the lines that call the changed code. It never gets the author agent's summary, which could argue for its own change.
+- **It answers** with up to five findings: file, line, one sentence and, if possible, a test.
+- **Before each part,** you see the estimated tokens and the hosts the agent can reach.
+- **The limit** on what it reads and the single turn bound the cost. The agent's own spend cap (decision 0008) is only checked between turns.
+
+Estimated tokens to read, at 3.5 bytes each, give or take 30%:
+
+| PR | Only the risky functions | Diff without tests, plus callers | Whole changed files |
+|---|---|---|---|
+| ruvi #168 | 300 | 1,300 | 31,000 |
+| harness #90 | 1,900 | 7,500 | 33,000 |
+| harness #93 | 3,800 | 8,100 | 26,000 |
+| ruvi #160 | 7,000 | 19,500 | 128,000 |
+
+The agent's own prompt and its answer come on top. Measure them on a real run before building this part.
+
+## 5. Proof
+
+The harness runs each finding's test twice on the old code and twice on the new code.
+
+| Old code | New code | Shows as |
+|---|---|---|
+| Passes | Fails at an assertion or a panic | **Green→Red**: the change altered this behavior |
+| Doesn't build | Fails at an assertion or a panic | **Fails on new code**, weaker: only the model says what was expected |
+| Fails | Fails | **Not from this change** |
+| Any | Passes | Dropped, and counted in the summary |
+| Any | Doesn't build, or stopped by the time limit | **Suspicion** |
+
+A finding without a test, or with two different results on the same code, is a suspicion too.
+
+**A failing test isn't a bug yet.** At Meta, 8 of 41 reported ones were real ([arXiv:2601.22832](https://arxiv.org/abs/2601.22832)). You read the test and decide. If you agree, the test goes to the author agent like a reject reason, and once fixed it becomes a Red→Green proof.
+
+## 6. Security
+
+- **The reviewer** runs in an empty directory and reaches only its model's hosts. Every permission request is denied. Plan mode isn't enough: Zone A mounts the worktree writable in every mode.
+- **Its tests** and the broken bodies run in Zone C, each in its own copy with its own build directory, so they can't plant a binary that a proof would use. The harness picks the test's file, never the model.
+- **Its text** passes the same checks as explanations ([walkthrough](./walkthrough-design.md)).
+
+## 7. Where findings show
+
+- **Map:** a `Findings · 3` group, each finding linked to its symbol. Ruvi must count them, and today it only draws `passed/total`, so this needs a Ruvi decision.
+- **Code:** a comment on the line (Ruvi decision 0031).
+- **The test** opens read-only. Still to check: whether Ruvi can open a file outside the project.

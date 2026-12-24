@@ -21,11 +21,11 @@ impl ZoneLauncher {
         program: &OsStr,
         args: &[OsString],
     ) -> Result<(Command, StubGuard), SandboxError> {
-        let bwrap_bin = self
+        let bubblewrap = self
             .bubblewrap
             .as_ref()
             .ok_or(SandboxError::BubblewrapMissing)?;
-        let empty_ro_dir = crate::bwrap_exec::create_empty_guard_dir()?;
+        let empty_ro_dir = crate::bwrap_exec::create_empty_guard_dir(spec.tmp_dir)?;
         let built = self.build_zone_a_args(spec, &empty_ro_dir, program, args);
         let (bwrap_args, mut guard) = match built {
             Ok(pair) => pair,
@@ -35,7 +35,7 @@ impl ZoneLauncher {
             }
         };
         guard.own_empty_ro_dir(empty_ro_dir);
-        let mut command = Command::new(bwrap_bin);
+        let mut command = bubblewrap.command();
         command.args(bwrap_args);
         Ok((command, guard))
     }

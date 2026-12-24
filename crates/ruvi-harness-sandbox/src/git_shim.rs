@@ -93,6 +93,7 @@ const FORBIDDEN_LONG_OPTIONS: &[&str] = &[
     "--upload-pack",
     "--receive-pack",
     "--exec-path",
+    "--paginate",
 ];
 
 /// Short option that sets configuration (`-c name=value`).
@@ -181,11 +182,11 @@ fn has_forbidden_option(args: &[&str]) -> bool {
         .any(|&arg| is_forbidden_option(arg))
 }
 
-fn is_forbidden_option(arg: &str) -> bool {
-    if arg == FORBIDDEN_SHORT_OPTION {
+pub(crate) fn is_forbidden_option(arg: &str) -> bool {
+    if arg.starts_with(FORBIDDEN_SHORT_OPTION) {
         return true;
     }
-    if !arg.starts_with(LONG_OPTION_PREFIX) {
+    if !arg.starts_with(LONG_OPTION_PREFIX) || arg == LONG_OPTION_PREFIX {
         return false;
     }
     let name = arg

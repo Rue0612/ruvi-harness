@@ -6,29 +6,33 @@
 //! while any real secret values are registered in [`CanaryRegistry`] so the
 //! egress scanner immediately catches exfiltration attempts.
 
-use std::collections::BTreeSet;
 use std::collections::hash_map::RandomState;
-use std::fmt::Write as _;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Write as _};
 use std::fs;
 use std::hash::{BuildHasher, Hasher};
-use std::io;
-use std::path::Path;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::canary_patterns::{
+    base64_canary_variants, detect_secret_pattern, percent_decode_if_present,
+};
+use crate::plain_value::is_plain_value;
+
 /// Prefix of every generated canary token.
 pub const CANARY_PREFIX: &str = "RUVI_CANARY_";
+/// Maximum permitted size of a source `.env` file read by
+/// [`write_canary_env_file`] (1 MiB).
+pub const MAX_ENV_FILE_BYTES: u64 = 1024 * 1024;
 /// Number of random bytes encoded as lowercase hex in each canary token.
 const CANARY_RANDOM_BYTES: usize = 16;
 /// Minimum length of an auto-registered `.env` secret value to avoid false
 /// positives on trivial values like `0` or `false`.
 const MIN_AUTO_REGISTER_SECRET_LEN: usize = 6;
-/// Minimum suffix length for `sk-ant-` and `sk-proj-` API keys.
-const MIN_LLM_KEY_SUFFIX_LEN: usize = 16;
-/// Minimum suffix length for GitHub PAT tokens (`ghp_` / `github_pat_`).
-const MIN_GITHUB_PAT_SUFFIX_LEN: usize = 20;
-/// Exact length of an AWS Access Key ID suffix after `AKIA`.
-const AWS_KEY_SUFFIX_LEN: usize = 16;
+/// Maximum attempts to allocate an exclusive temporary file name.
+const MAX_TEMP_ATTEMPTS: usize = 32;
 /// Read-only permissions on generated canary `.env` overlay files.
 #[cfg(unix)]
 const CANARY_FILE_MODE: u32 = 0o400;
@@ -52,12 +56,23 @@ const SENSITIVE_KEY_MARKERS: &[&str] = &[
 ];
 
 static FALLBACK_COUNTER: AtomicU64 = AtomicU64::new(1);
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Tracks active honeypot canary tokens and known real secret values.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct CanaryRegistry {
     canaries: BTreeSet<String>,
+    encoded_canaries: BTreeMap<String, Vec<String>>,
     secrets: BTreeSet<String>,
+}
+
+impl fmt::Debug for CanaryRegistry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CanaryRegistry")
+            .field("canaries_count", &self.canaries.len())
+            .field("secrets_count", &self.secrets.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl CanaryRegistry {
@@ -75,7 +90,7 @@ impl CanaryRegistry {
         for byte in bytes {
             let _ = write!(token, "{byte:02x}");
         }
-        self.canaries.insert(token.clone());
+        self.record_canary(token.clone());
         token
     }
 
@@ -83,8 +98,14 @@ impl CanaryRegistry {
     pub fn register_canary(&mut self, token: impl Into<String>) {
         let token = token.into();
         if !token.is_empty() {
-            self.canaries.insert(token);
+            self.record_canary(token);
         }
+    }
+
+    fn record_canary(&mut self, token: String) {
+        let variants = base64_canary_variants(&token);
+        self.encoded_canaries.insert(token.clone(), variants);
+        self.canaries.insert(token);
     }
 
     /// Registers a known real secret value for exfiltration detection.
@@ -136,21 +157,28 @@ impl<'a> SecretScanner<'a> {
     }
 
     /// Scans UTF-8 text in priority order: canary -> registered secret -> pattern.
+    ///
+    /// Detects raw, URL percent-encoded, and base64-encoded (standard and
+    /// URL-safe) canary tokens as well as URL percent-encoded registered
+    /// secrets.
     #[must_use]
     pub fn scan_str(&self, payload: &str) -> ScanVerdict {
-        for token in &self.registry.canaries {
-            if payload.contains(token.as_str()) {
-                return ScanVerdict::CanaryTriggered {
-                    token: token.clone(),
-                };
-            }
+        let decoded = percent_decode_if_present(payload);
+        if let Some(token) = self.find_canary(payload, decoded.as_deref()) {
+            return ScanVerdict::CanaryTriggered { token };
         }
         for secret in &self.registry.secrets {
-            if payload.contains(secret.as_str()) {
+            if payload.contains(secret.as_str())
+                || decoded
+                    .as_deref()
+                    .is_some_and(|d| d.contains(secret.as_str()))
+            {
                 return ScanVerdict::RegisteredSecret;
             }
         }
-        if let Some(kind) = detect_secret_pattern(payload) {
+        if let Some(kind) = detect_secret_pattern(payload)
+            .or_else(|| decoded.as_deref().and_then(detect_secret_pattern))
+        {
             return ScanVerdict::SecretPattern { kind };
         }
         ScanVerdict::Clean
@@ -160,6 +188,25 @@ impl<'a> SecretScanner<'a> {
     #[must_use]
     pub fn scan_bytes(&self, payload: &[u8]) -> ScanVerdict {
         self.scan_str(&String::from_utf8_lossy(payload))
+    }
+
+    fn find_canary(&self, payload: &str, decoded: Option<&str>) -> Option<String> {
+        for token in &self.registry.canaries {
+            if payload.contains(token.as_str())
+                || decoded.is_some_and(|d| d.contains(token.as_str()))
+            {
+                return Some(token.clone());
+            }
+            if let Some(variants) = self.registry.encoded_canaries.get(token)
+                && variants.iter().any(|encoded| {
+                    payload.contains(encoded.as_str())
+                        || decoded.is_some_and(|d| d.contains(encoded.as_str()))
+                })
+            {
+                return Some(token.clone());
+            }
+        }
+        None
     }
 }
 
@@ -175,7 +222,8 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
 /// Rewrites `.env` contents replacing sensitive variable values with freshly
 /// generated canary tokens while preserving comments, blank lines, and
 /// non-sensitive configuration keys. Real secret values are registered in
-/// `registry` for leak detection.
+/// `registry` for leak detection, except addresses, names and numbers, which
+/// appear in ordinary requests too.
 pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> String {
     let mut out = String::with_capacity(original.len());
     for line in original.lines() {
@@ -202,6 +250,7 @@ pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> String
         if is_sensitive_env_key(key) && !unquoted.is_empty() {
             if unquoted.len() >= MIN_AUTO_REGISTER_SECRET_LEN
                 && !unquoted.starts_with(CANARY_PREFIX)
+                && !is_plain_value(unquoted)
             {
                 registry.register_secret(unquoted);
             }
@@ -215,23 +264,54 @@ pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> String
     out
 }
 
-/// Reads `source_env`, replaces sensitive values with canary tokens via
+/// Reads `source_env` (verifying it is a regular non-symlink file within
+/// [`MAX_ENV_FILE_BYTES`]), replaces sensitive values with canary tokens via
 /// [`build_canary_env`], and atomically writes `dest_file` (`0400` on Unix).
 pub fn write_canary_env_file(
     source_env: &Path,
     dest_file: &Path,
     registry: &mut CanaryRegistry,
 ) -> io::Result<()> {
-    let original = fs::read_to_string(source_env)?;
+    let original = read_regular_env_file(source_env)?;
     let sanitized = build_canary_env(&original, registry);
     let parent = dest_file.parent().unwrap_or_else(|| Path::new("."));
     let file_name = dest_file.file_name().map_or_else(
         || "canary.env".to_owned(),
         |n| n.to_string_lossy().into_owned(),
     );
-    let tmp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
-    write_readonly_file(&tmp_path, sanitized.as_bytes())?;
-    fs::rename(&tmp_path, dest_file)
+    let tmp_path = write_exclusive_readonly_temp(parent, &file_name, sanitized.as_bytes())?;
+    if let Err(err) = fs::rename(&tmp_path, dest_file) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
+    let meta = fs::symlink_metadata(source_env)?;
+    if !meta.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "canary source .env must be a regular non-symlink file",
+        ));
+    }
+    if meta.len() > MAX_ENV_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "canary source .env exceeds maximum allowed size",
+        ));
+    }
+    let file = fs::File::open(source_env)?;
+    let mut raw = Vec::new();
+    let limit = MAX_ENV_FILE_BYTES.saturating_add(1);
+    file.take(limit).read_to_end(&mut raw)?;
+    if u64::try_from(raw.len()).unwrap_or(u64::MAX) > MAX_ENV_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "canary source .env exceeds maximum allowed size",
+        ));
+    }
+    String::from_utf8(raw).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
 }
 
 fn unquote_env_value(raw: &str) -> &str {
@@ -245,97 +325,61 @@ fn unquote_env_value(raw: &str) -> &str {
     }
 }
 
-fn write_readonly_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn write_exclusive_readonly_temp(
+    parent: &Path,
+    file_name: &str,
+    bytes: &[u8],
+) -> io::Result<PathBuf> {
     use std::io::Write;
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(TEMP_FILE_MODE);
-    }
-    let mut file = opts.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(CANARY_FILE_MODE))?;
-    }
-    Ok(())
-}
 
-fn detect_secret_pattern(payload: &str) -> Option<&'static str> {
-    if has_prefixed_token(payload, "sk-ant-", MIN_LLM_KEY_SUFFIX_LEN, is_key_char) {
-        return Some("anthropic_key");
-    }
-    if has_prefixed_token(payload, "sk-proj-", MIN_LLM_KEY_SUFFIX_LEN, is_key_char) {
-        return Some("openai_key");
-    }
-    if has_prefixed_token(payload, "ghp_", MIN_GITHUB_PAT_SUFFIX_LEN, |b| {
-        b.is_ascii_alphanumeric()
-    }) || has_prefixed_token(payload, "github_pat_", MIN_GITHUB_PAT_SUFFIX_LEN, |b| {
-        b.is_ascii_alphanumeric() || b == b'_'
-    }) {
-        return Some("github_pat");
-    }
-    if has_aws_access_key(payload) {
-        return Some("aws_access_key");
-    }
-    if payload.contains("-----BEGIN ") && payload.contains("PRIVATE KEY-----") {
-        return Some("pem_private_key");
-    }
-    None
-}
-
-fn is_key_char(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
-}
-
-fn has_prefixed_token(
-    payload: &str,
-    prefix: &str,
-    min_suffix_len: usize,
-    valid_char: fn(u8) -> bool,
-) -> bool {
-    let mut offset = 0usize;
-    while let Some(pos) = payload[offset..].find(prefix) {
-        let start = offset + pos + prefix.len();
-        let suffix_len = payload.as_bytes()[start..]
-            .iter()
-            .take_while(|&&b| valid_char(b))
-            .count();
-        if suffix_len >= min_suffix_len {
-            return true;
+    let mut opened = None;
+    for _ in 0..MAX_TEMP_ATTEMPTS {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(TEMP_FILE_MODE);
         }
-        offset = start;
-    }
-    false
-}
-
-fn has_aws_access_key(payload: &str) -> bool {
-    let prefix = "AKIA";
-    let mut offset = 0usize;
-    while let Some(pos) = payload[offset..].find(prefix) {
-        let start = offset + pos + prefix.len();
-        let bytes = &payload.as_bytes()[start..];
-        let run_len = bytes
-            .iter()
-            .take_while(|&&b| b.is_ascii_uppercase() || b.is_ascii_digit())
-            .count();
-        if run_len == AWS_KEY_SUFFIX_LEN {
-            return true;
+        match opts.open(&tmp_path) {
+            Ok(file) => {
+                opened = Some((tmp_path, file));
+                break;
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
         }
-        offset = start;
     }
-    false
+    let (tmp_path, mut file) = opened.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not allocate unique temporary canary file",
+        )
+    })?;
+    let write_res = (|| -> io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(CANARY_FILE_MODE))?;
+        }
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        drop(file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(tmp_path)
 }
 
 fn random_bytes() -> [u8; CANARY_RANDOM_BYTES] {
     let mut buf = [0u8; CANARY_RANDOM_BYTES];
     #[cfg(unix)]
     {
-        use std::io::Read;
         if let Ok(mut file) = fs::File::open("/dev/urandom")
             && file.read_exact(&mut buf).is_ok()
         {

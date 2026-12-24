@@ -154,10 +154,13 @@ pub(crate) fn relay_over_tls(
         Ok(tls)
     });
     match sent {
-        Ok(mut tls) => {
+        Ok(tls) => {
             // A peer that closes without `close_notify` ends the copy with an
             // error after every byte it sent was already relayed.
-            let _ = io::copy(&mut tls, &mut client);
+            let _ = io::copy(
+                &mut io::Read::take(tls, crate::egress_proxy::MAX_UPSTREAM_RESPONSE_BYTES),
+                &mut client,
+            );
         }
         Err(_) => crate::egress_proxy::reply_error_and_close(
             &mut client,

@@ -22,8 +22,9 @@ Daemon, three zones, quotas, worktrees, ACP and driver agents, tool permission d
 - [x] `git` and `cargo` shims, with compact output ([design](./docs/command-shims-design.md))
 - [x] Wasted calls in the flight recorder ([design](./docs/flight-recorder-design.md))
 - [x] Surgical reads and edits for agents ([design](./docs/surgical-tools-design.md))
-- [ ] Give agents `repo_map`: the library is done
+- [x] `repo_map` for agents, of the code as it is now ([design](./docs/surgical-tools-design.md))
 - [x] Red→Green proofs and gate badges in the review ([design](./docs/test-proofs-design.md))
+- [x] Review signals without a model: untested functions, new use of processes, network and files ([design](./docs/reviewer-design.md))
 - [ ] LSP quickfix step in `verify`, once Ruvi's API can apply code actions
 
 **1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4.
@@ -45,6 +46,7 @@ Daemon, three zones, quotas, worktrees, ACP and driver agents, tool permission d
 - [ ] 2.1 A Git tree for each edit turn (`refs/ruvi/ephemeral/<agent>/<seq>`), automatic merge of different symbols, alerts on the same symbol, optional fork and reconcile
 - [ ] 2.2 Shared notes and test cache for each repository, going back in time, two models on the same task, and `:HarnessTeach` to skip what you already know
 - [ ] 2.3 Many tasks on one screen, with a drawer to switch
+- [ ] 2.4 AI reviewer on demand, after 2.1 and 2.2 ([design](./docs/reviewer-design.md))
 - [ ] README and demo GIF for v2
 
 ## v3: remote, routing and proofs

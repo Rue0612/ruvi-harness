@@ -14,9 +14,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use crate::SANDBOX_EXEC_ARG;
-use crate::bwrap::BUBBLEWRAP_PROGRAM;
 use crate::bwrap_args::{BindSource, base_args, collect_policy_binds, push_binds};
-use crate::bwrap_exec::find_executable;
 use crate::policy::SandboxPolicy;
 
 const BWRAP_SETENV: &str = "--setenv";
@@ -34,14 +32,8 @@ pub struct HelperSpec<'a> {
     pub env: &'a [(&'a str, &'a str)],
 }
 
-/// The `bwrap` executable in the absolute directories of `path_var`.
-#[must_use]
-pub fn find_bubblewrap(path_var: Option<&OsStr>) -> Option<PathBuf> {
-    find_executable(BUBBLEWRAP_PROGRAM, path_var)
-}
-
-/// The `bwrap` arguments that run `program args` as a helper through
-/// `trampoline`.
+/// The arguments for [`crate::Bubblewrap::command`] that run `program args` as
+/// a helper through `trampoline`.
 #[must_use]
 pub fn helper_bwrap_args(
     trampoline: &Path,
