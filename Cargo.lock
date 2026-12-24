@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "collective"
-version = "0.1.2"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -754,7 +754,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ruvi-harness"
-version = "0.1.2"
+version = "0.1.5"
 dependencies = [
  "ruvi-harness-sandbox",
  "ruvi-harnessd",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "ruvi-harness-indexer"
-version = "0.1.2"
+version = "0.1.5"
 dependencies = [
  "collective",
  "proc-macro2",
@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "ruvi-harness-sandbox"
-version = "0.1.2"
+version = "0.1.5"
 dependencies = [
  "landlock",
  "libc",
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "ruvi-harnessd"
-version = "0.1.2"
+version = "0.1.5"
 dependencies = [
  "agent-client-protocol-schema",
  "collective",
