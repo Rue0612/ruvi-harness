@@ -7,9 +7,9 @@
 //! `lsp_diagnostics` tool. Without an answer the prompt carries none, and
 //! the tool says so.
 
+use crate::host::Host;
 use serde_json::Value;
 
-use crate::host::Host;
 use crate::protocol::{EditorDiagnosticsParams, methods};
 
 /// The key of the diagnostics in the `agent/prompt` params.
