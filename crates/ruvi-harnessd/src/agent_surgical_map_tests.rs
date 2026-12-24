@@ -1,5 +1,7 @@
 //! `repo_map` over a fixed set of indexed files.
 
+use std::sync::{Arc, Mutex};
+
 use collective::cartography::ast1::Ast1Hasher;
 use collective::cartography::symbol::{LineSpan, SymbolKind, SymbolRecord};
 use serde_json::json;
@@ -22,7 +24,7 @@ fn record(qualname: &str, start: u32, end: u32) -> SymbolRecord {
 struct Fixed;
 
 impl MapSource for Fixed {
-    fn files(&self) -> Result<MapFiles, String> {
+    fn files(&self, _query: MapQuery<'_>) -> Result<MapFiles, String> {
         let file = |path: &str, name: &str| {
             FileSymbols::new(path.to_owned(), vec![record(name, 1, 3)]).unwrap()
         };
@@ -42,7 +44,7 @@ impl MapSource for Fixed {
 struct Broken;
 
 impl MapSource for Broken {
-    fn files(&self) -> Result<MapFiles, String> {
+    fn files(&self, _query: MapQuery<'_>) -> Result<MapFiles, String> {
         Err("the parser helper is not installed".to_owned())
     }
 }
@@ -129,7 +131,7 @@ fn unindexed_files_are_counted() {
     #[derive(Debug)]
     struct OneBad;
     impl MapSource for OneBad {
-        fn files(&self) -> Result<MapFiles, String> {
+        fn files(&self, _query: MapQuery<'_>) -> Result<MapFiles, String> {
             Ok(MapFiles {
                 files: Vec::new(),
                 unindexed: 1,
@@ -140,4 +142,39 @@ fn unindexed_files_are_counted() {
         .repo_map(&json!({}))
         .unwrap();
     assert!(text.contains("1 Rust files could not be indexed"), "{text}");
+}
+
+/// `repo_map` forwards both `path_prefix` and `after` into [`MapSource::files`].
+#[test]
+fn repo_map_forwards_prefix_and_after_to_source() {
+    type RecordedQueries = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+    #[derive(Debug)]
+    struct Recording {
+        seen: RecordedQueries,
+    }
+    impl MapSource for Recording {
+        fn files(&self, query: MapQuery<'_>) -> Result<MapFiles, String> {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((query.path_prefix.to_owned(), query.after.map(str::to_owned)));
+            Ok(MapFiles::default())
+        }
+    }
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let tools = SurgicalMap::new(Box::new(Recording {
+        seen: Arc::clone(&seen),
+    }));
+    let _ = tools.repo_map(&json!({})).unwrap();
+    let _ = tools
+        .repo_map(&json!({ "path_prefix": "crates/a/", "after": "crates/a/lib.rs" }))
+        .unwrap();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            (String::new(), None),
+            ("crates/a/".to_owned(), Some("crates/a/lib.rs".to_owned())),
+        ]
+    );
 }

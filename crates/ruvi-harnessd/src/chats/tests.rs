@@ -2,6 +2,8 @@
 
 use std::os::unix::fs::symlink;
 
+use collective::private_fs::PRIVATE_FILE_MODE;
+
 use super::messages::{Block, Page};
 use super::*;
 
@@ -136,7 +138,7 @@ fn half_a_line_loses_only_itself() {
     let key = fx.chat("claude-1", 0);
     fx.chats.save(&key, &[block("a", 1, "one")]).unwrap();
     let path = fx.chats.dir(&key).join("messages.jsonl");
-    let mut file = OpenOptions::new().append(true).open(path).unwrap();
+    let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
     file.write_all(b"{\"writer\":\"a\",\"blo").unwrap();
     fx.chats.save(&key, &[block("a", 3, "three")]).unwrap();
     let texts = fx.chats.read(&key, 0).unwrap().blocks;

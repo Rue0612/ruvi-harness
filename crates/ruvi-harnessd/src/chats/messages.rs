@@ -8,9 +8,10 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 
+use collective::private_fs::private_options;
 use serde::{Deserialize, Serialize};
 
-use super::{ChatError, ChatKey, Chats, lock, private_file};
+use super::{ChatError, ChatKey, Chats, lock};
 
 /// The file, inside the chat's directory.
 const MESSAGES_FILE: &str = "messages.jsonl";
@@ -59,7 +60,11 @@ impl Chats {
             lines.push(b'\n');
         }
         let path = self.dir(key).join(MESSAGES_FILE);
-        let mut file = private_file().read(true).append(true).open(path)?;
+        let mut file = private_options()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(path)?;
         if !ends_a_line(&mut file)? {
             lines.insert(0, b'\n');
         }

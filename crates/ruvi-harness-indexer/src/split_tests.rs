@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::precheck::outline;
-use crate::split::{PARALLEL_MIN_BYTES, PartPlan, opens_container, plan, starts_item};
+use crate::split::{PARALLEL_MIN_BYTES, PartPlan, opens_container, plan, plan_lines, starts_item};
 
 /// Threads the plans in these tests are made for.
 const THREADS: usize = 4;
@@ -170,5 +170,27 @@ fn containers_are_told_apart_by_their_keyword() {
         "",
     ] {
         assert!(!opens_container(header.as_bytes()), "{header}");
+    }
+}
+
+#[test]
+fn plan_lines_matches_per_part_text_for_items_and_members() {
+    // Verifies the single forward pass in `plan_lines` produces identical
+    // `lines_before` and materialized text to `PartPlan::text`.
+    let items_source = format!("use std::fmt;\n\n{}", functions(""));
+    let members_source = format!(
+        "use a::b;\n\nimpl<T> Trait for S<T> {{\n{}}}\n\nfn tail() {{}}\n",
+        functions("    ")
+    );
+    for source in [items_source, members_source] {
+        let parts = plans(&source);
+        assert!(parts.len() > 1);
+        let precomputed = plan_lines(&source, &parts);
+        assert_eq!(precomputed.len(), parts.len());
+        for (part, lines) in parts.iter().zip(precomputed) {
+            let (expected_text, expected_lines_before) = part.text(&source);
+            assert_eq!(lines.lines_before, expected_lines_before);
+            assert_eq!(part.text_with_lines(&source, lines), expected_text);
+        }
     }
 }

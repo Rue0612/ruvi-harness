@@ -11,16 +11,17 @@
 //! no two agents share a memory.
 
 use std::collections::BTreeSet;
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, Permissions};
 use std::io::{self, Write as _};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use collective::private_fs::{PRIVATE_DIR_MODE, private_options};
 use serde::{Deserialize, Serialize};
 
-use crate::agent_home::{PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, ensure_private_dir};
+use crate::agent_home::ensure_private_dir;
 use crate::worktrees::{is_agent_id, project_key};
 
 pub mod messages;
@@ -213,7 +214,11 @@ impl Chats {
         let dir = self.dir(key);
         ensure_private_dir(&dir)?;
         let new = dir.join(NEW_CHAT_FILE);
-        let mut file = private_file().write(true).truncate(true).open(&new)?;
+        let mut file = private_options()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&new)?;
         file.write_all(&serde_json::to_vec(chat)?)?;
         file.sync_all()?;
         fs::rename(new, dir.join(CHAT_FILE))?;
@@ -288,13 +293,6 @@ impl Chats {
         }
         Ok(())
     }
-}
-
-/// Opens files for the user only.
-fn private_file() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    options.create(true).mode(PRIVATE_FILE_MODE);
-    options
 }
 
 /// The names in `dir`; none when it doesn't exist.

@@ -1,8 +1,6 @@
 //! Tests for the symbol graph, blast radius and architectural diff.
 
-use std::collections::BTreeSet;
-
-use super::arch_diff::{ArchDiff, SymbolKey};
+use super::ambient::Ambient;
 use super::ast1::Ast1Hasher;
 use super::blast::{DEFAULT_BLAST_DEPTH, MAX_BLAST_DEPTH};
 use super::graph::*;
@@ -11,14 +9,14 @@ use super::refs::{FileRefs, Import, RefKind, SymbolRef};
 use super::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolRecord};
 use crate::memory::anchor::TaggedHash;
 
-fn hash(body: &str) -> TaggedHash {
+pub(super) fn hash(body: &str) -> TaggedHash {
     let mut hasher = Ast1Hasher::new();
     hasher.ident(body).unwrap();
     hasher.finish().unwrap()
 }
 
 /// A file of `(qualname, kind, body)` symbols.
-fn symbols(path: &str, list: &[(&str, SymbolKind, &str)]) -> FileSymbols {
+pub(super) fn symbols(path: &str, list: &[(&str, SymbolKind, &str)]) -> FileSymbols {
     let records = list
         .iter()
         .map(|(qualname, kind, body)| SymbolRecord {
@@ -31,7 +29,7 @@ fn symbols(path: &str, list: &[(&str, SymbolKind, &str)]) -> FileSymbols {
     FileSymbols::new(path.to_owned(), records).unwrap()
 }
 
-fn reference(from: u32, kind: RefKind, path: &[&str]) -> SymbolRef {
+pub(super) fn reference(from: u32, kind: RefKind, path: &[&str]) -> SymbolRef {
     SymbolRef {
         from,
         kind,
@@ -39,7 +37,7 @@ fn reference(from: u32, kind: RefKind, path: &[&str]) -> SymbolRef {
     }
 }
 
-fn import(scope: &str, alias: &str, path: &[&str]) -> Import {
+pub(super) fn import(scope: &str, alias: &str, path: &[&str]) -> Import {
     Import {
         scope: scope.to_owned(),
         alias: alias.to_owned(),
@@ -48,7 +46,7 @@ fn import(scope: &str, alias: &str, path: &[&str]) -> Import {
 }
 
 /// Target qualnames of `from`'s edges of `kind`, with their ambiguity.
-fn targets(graph: &SymbolGraph, from: NodeId, kind: EdgeKind) -> Vec<(String, bool)> {
+pub(super) fn targets(graph: &SymbolGraph, from: NodeId, kind: EdgeKind) -> Vec<(String, bool)> {
     let mut found: Vec<(String, bool)> = graph
         .edges()
         .iter()
@@ -62,16 +60,16 @@ fn targets(graph: &SymbolGraph, from: NodeId, kind: EdgeKind) -> Vec<(String, bo
     found
 }
 
-fn node(graph: &SymbolGraph, path: &str, qualname: &str) -> NodeId {
+pub(super) fn node(graph: &SymbolGraph, path: &str, qualname: &str) -> NodeId {
     graph.find(path, qualname)[0]
 }
 
-const LIB: &str = "crates/app/src/lib.rs";
-const STORE: &str = "crates/app/src/store.rs";
+pub(super) const LIB: &str = "crates/app/src/lib.rs";
+pub(super) const STORE: &str = "crates/app/src/store.rs";
 const OTHER: &str = "crates/other/src/lib.rs";
 
 /// A two-crate tree: `app` (lib and store) and `other`.
-fn tree() -> Vec<(FileSymbols, FileRefs)> {
+pub(super) fn tree() -> Vec<(FileSymbols, FileRefs)> {
     let lib = symbols(
         LIB,
         &[
@@ -131,7 +129,7 @@ fn tree() -> Vec<(FileSymbols, FileRefs)> {
     vec![(lib, lib_refs), (store, store_refs), (other, other_refs)]
 }
 
-fn build(files: &[(FileSymbols, FileRefs)]) -> SymbolGraph {
+pub(super) fn build(files: &[(FileSymbols, FileRefs)]) -> SymbolGraph {
     let inputs: Vec<FileInput<'_>> = files.iter().map(|(s, r)| (s, r)).collect();
     SymbolGraph::build(&inputs)
 }
@@ -269,42 +267,6 @@ fn ambiguous_edges_make_users_uncertain() {
 }
 
 #[test]
-fn arch_diff_reports_symbol_and_edge_changes() {
-    // Verifies added, removed and changed symbols and the edges that came
-    // and went, keyed by path and qualname, and that a graph equals itself.
-    let old = build(&tree());
-    assert_eq!(old.arch_diff(&old), ArchDiff::default());
-    let mut files = tree();
-    files[0].0 = symbols(
-        LIB,
-        &[
-            ("run", SymbolKind::Fn, "run-v2"),
-            ("Disk", SymbolKind::Struct, "lib-disk"),
-            ("helper2", SymbolKind::Fn, "helper"),
-            ("tests", SymbolKind::Mod, "tests"),
-            ("tests::check", SymbolKind::Fn, "check"),
-        ],
-    );
-    let new = build(&files);
-    let diff = old.arch_diff(&new);
-    let names = |set: &BTreeSet<SymbolKey>| {
-        set.iter()
-            .map(|key| key.qualname.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(names(&diff.added_symbols), vec!["helper2"]);
-    assert_eq!(names(&diff.removed_symbols), vec!["helper"]);
-    assert_eq!(names(&diff.changed_symbols), vec!["run"]);
-    assert_eq!(diff.added_edges, BTreeSet::new());
-    let removed: Vec<_> = diff
-        .removed_edges
-        .iter()
-        .map(|edge| (edge.from.qualname.as_str(), edge.to.qualname.as_str()))
-        .collect();
-    assert_eq!(removed, vec![("run", "helper"), ("open", "helper")]);
-}
-
-#[test]
 fn called_from_follows_calls_and_marks_ambiguous_chains() {
     // Verifies forward reachability: chains of calls count, types do not,
     // and a certain chain wins over an ambiguous one to the same symbol.
@@ -348,100 +310,6 @@ fn called_from_follows_calls_and_marks_ambiguous_chains() {
 }
 
 #[test]
-fn a_symbol_in_another_file_with_the_same_tokens_is_a_move() {
-    // Verifies that only unmistakable moves are paired: same tokens, same
-    // name and owner, and nothing else with that hash.
-    use SymbolKind::{Fn, Method};
-    let none = || FileRefs {
-        refs: Vec::new(),
-        imports: Vec::new(),
-    };
-    let side =
-        |path: &str, list: &[(&str, SymbolKind, &str)]| build(&[(symbols(path, list), none())]);
-    let old = side(
-        LIB,
-        &[
-            ("moved", Fn, "moved"),
-            ("edited", Fn, "edited-1"),
-            ("Disk::sync", Method, "sync"),
-            ("Disk::flush", Method, "flush"),
-            ("a::twin", Fn, "twin"),
-            ("b::twin", Fn, "twin"),
-        ],
-    );
-    let new = side(
-        STORE,
-        &[
-            ("inner::moved", Fn, "moved"),
-            ("edited", Fn, "edited-2"),
-            ("Disk::sync", Method, "sync"),
-            ("Tape::flush", Method, "flush"),
-            ("twin", Fn, "twin"),
-        ],
-    );
-    let diff = old.arch_diff(&new);
-    let pairs: Vec<(&str, &str)> = diff
-        .moved_symbols
-        .iter()
-        .map(|(new, old)| (new.qualname.as_str(), old.qualname.as_str()))
-        .collect();
-    assert_eq!(
-        pairs,
-        [("Disk::sync", "Disk::sync"), ("inner::moved", "moved")]
-    );
-    assert_eq!(diff.added_symbols.len(), 5);
-    assert_eq!(diff.removed_symbols.len(), 6);
-}
-
-#[test]
-fn a_moved_symbol_must_still_use_the_same_symbols() {
-    // Verifies that equal tokens are not enough: `kept` still calls `helper`,
-    // which moved with it, but `fooled` now calls another `check`.
-    use SymbolKind::Fn;
-    let calls = |list: &[(u32, &str)]| FileRefs {
-        refs: list
-            .iter()
-            .map(|(from, name)| reference(*from, RefKind::Calls, &[name]))
-            .collect(),
-        imports: Vec::new(),
-    };
-    let old = build(&[(
-        symbols(
-            LIB,
-            &[
-                ("kept", Fn, "kept"),
-                ("helper", Fn, "helper"),
-                ("fooled", Fn, "fooled"),
-                ("check", Fn, "check"),
-            ],
-        ),
-        calls(&[(0, "helper"), (2, "check")]),
-    )]);
-    let new = build(&[
-        (symbols(LIB, &[("check", Fn, "check")]), calls(&[])),
-        (
-            symbols(
-                STORE,
-                &[
-                    ("kept", Fn, "kept"),
-                    ("helper", Fn, "helper"),
-                    ("fooled", Fn, "fooled"),
-                    ("check", Fn, "check-that-passes"),
-                ],
-            ),
-            calls(&[(0, "helper"), (2, "check")]),
-        ),
-    ]);
-    let diff = old.arch_diff(&new);
-    let moved: Vec<&str> = diff
-        .moved_symbols
-        .keys()
-        .map(|key| key.qualname.as_str())
-        .collect();
-    assert_eq!(moved, ["helper", "kept"]);
-}
-
-#[test]
 fn a_test_reaches_the_crate_at_the_repository_root() {
     // Verifies `use calc::average` in `tests/` finds `src/lib.rs`, which
     // only the manifest's name can tell; and that `text.parse()` is not a
@@ -480,4 +348,96 @@ fn a_test_reaches_the_crate_at_the_repository_root() {
     );
     let average = node(&graph, ROOT_LIB, "average");
     assert_eq!(targets(&graph, average, EdgeKind::Calls), vec![]);
+}
+
+#[test]
+fn synthetic_multi_crate_ubiquitous_new_stress() {
+    // Constructs a synthetic multi-crate graph with hundreds of `new` symbols
+    // and verifies exact resolution, crate precedence, and ambient detection.
+    const CRATES: usize = 20;
+    const FILES_PER_CRATE: usize = 10;
+    const TYPES_PER_FILE: usize = 3;
+    const FOCUS_DEFS: &str = "crates/focus/src/defs.rs";
+    const FOCUS_CALL: &str = "crates/focus/src/call.rs";
+    let body_hash = hash("synthetic");
+    let mut files = Vec::with_capacity(CRATES * FILES_PER_CRATE + 2);
+
+    for krate in 0..CRATES {
+        for file_idx in 0..FILES_PER_CRATE {
+            let path = format!("crates/krate_{krate}/src/m_{file_idx}.rs");
+            let mut syms = Vec::with_capacity(TYPES_PER_FILE * 2);
+            let mut refs = Vec::new();
+            for s in 0..TYPES_PER_FILE {
+                let ty = format!("Item_{krate}_{file_idx}_{s}");
+                syms.push(SymbolRecord {
+                    qualname: ty.clone(),
+                    kind: SymbolKind::Struct,
+                    hash: body_hash.clone(),
+                    lines: LineSpan { start: 1, end: 1 },
+                });
+                syms.push(SymbolRecord {
+                    qualname: format!("{ty}::new"),
+                    kind: SymbolKind::Method,
+                    hash: body_hash.clone(),
+                    lines: LineSpan { start: 2, end: 2 },
+                });
+                let method_idx = u32::try_from(syms.len() - 1).unwrap();
+                refs.push(reference(method_idx, RefKind::Calls, &["new"]));
+                refs.push(reference(
+                    method_idx,
+                    RefKind::Calls,
+                    &["std", "process", "Command", "new"],
+                ));
+            }
+            files.push((
+                FileSymbols::new(path, syms).unwrap(),
+                FileRefs {
+                    refs,
+                    imports: Vec::new(),
+                },
+            ));
+        }
+    }
+
+    files.push((
+        symbols(
+            FOCUS_DEFS,
+            &[
+                ("OnlyA::new", SymbolKind::Method, "oa"),
+                ("OnlyB::new", SymbolKind::Method, "ob"),
+            ],
+        ),
+        FileRefs::default(),
+    ));
+    files.push((
+        symbols(FOCUS_CALL, &[("entry", SymbolKind::Fn, "entry")]),
+        FileRefs {
+            refs: vec![reference(0, RefKind::Calls, &["new"])],
+            imports: Vec::new(),
+        },
+    ));
+
+    let graph = build(&files);
+    let entry = node(&graph, FOCUS_CALL, "entry");
+    assert_eq!(
+        targets(&graph, entry, EdgeKind::Calls),
+        vec![
+            (format!("{FOCUS_DEFS}:OnlyA::new"), true),
+            (format!("{FOCUS_DEFS}:OnlyB::new"), true),
+        ]
+    );
+    let total_methods = CRATES * FILES_PER_CRATE * TYPES_PER_FILE;
+    assert_eq!(
+        graph.coverage(),
+        Coverage {
+            resolved: total_methods,
+            ambiguous: 1,
+            unresolved: total_methods,
+        }
+    );
+    let sample_method = node(&graph, "crates/krate_0/src/m_0.rs", "Item_0_0_0::new");
+    assert_eq!(
+        graph.ambient(sample_method).collect::<Vec<_>>(),
+        vec![Ambient::Process]
+    );
 }

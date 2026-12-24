@@ -7,9 +7,14 @@
 //! with [`validate_records`].
 //!
 //! When the helper ends early (a crash on hostile input), misses a deadline
-//! or writes something malformed, the blob it was on is skipped and the
-//! rest of the batch goes to a fresh process. Every process answers at least
-//! one blob, so a batch of `n` blobs needs at most `n` processes.
+//! or writes something malformed, the rest of the batch goes to a fresh
+//! process. A malformed answer names its blob, which is skipped. A crash or a
+//! missed deadline does not: the helper answers the first blob before it
+//! reads the next one, then parses several at once, so any of them may be the
+//! cause. Only a process that fails on its first blob skips it; otherwise the
+//! first blob without an answer is tried again, first in its process. Every
+//! process settles at least one blob, so a batch of `n` blobs needs at most
+//! `n` processes.
 
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::process::{ChildStdin, Command, Stdio};
@@ -56,9 +61,9 @@ pub enum SkipCause {
     InvalidSymbols,
     /// The helper's answer was too large or did not decode.
     Malformed,
-    /// The helper ended while on this blob.
+    /// The helper ended while on this blob alone.
     Crashed,
-    /// The helper did not answer in time and was stopped.
+    /// The helper did not answer this blob alone in time and was stopped.
     TimedOut,
 }
 
@@ -105,7 +110,7 @@ pub fn index_blobs(
     Ok(answers)
 }
 
-/// One helper process over `blobs`: answers a non-empty prefix of them.
+/// One helper process over `blobs`: settles a non-empty prefix of them.
 fn run_once(
     mut command: Command,
     blobs: &[&[u8]],
@@ -172,6 +177,9 @@ fn read_answers(
                 answers.push(BlobIndex::Skipped(SkipCause::Malformed));
                 break;
             }
+            // Another blob may have caused it (see the module docs), so the
+            // next process starts with this one.
+            Ok(None) | Err(_) if !answers.is_empty() => break,
             Ok(None) | Err(_) => {
                 let cause = if watchdog.expired() {
                     SkipCause::TimedOut

@@ -18,6 +18,10 @@ pub enum GitReadError {
     /// without their namespaces.
     #[error("bwrap (bubblewrap) was not found in PATH; install it to read repositories")]
     BubblewrapNotFound,
+    /// The daemon's own program, which starts every confined process, is
+    /// unknown.
+    #[error("no sandbox trampoline")]
+    NoTrampoline,
     /// Git is older than the version floor, or its version is unknown.
     #[error("git {found} is below the reader's version floor (CVE-2026-111760); update git")]
     GitTooOld {

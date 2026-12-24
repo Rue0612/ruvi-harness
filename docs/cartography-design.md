@@ -10,6 +10,7 @@ Decided, 2026-12-17, and built. A local index of symbols, their links and their 
 - `syn` doesn't recover from errors. A file that doesn't parse is skipped and keeps its last good map.
 - The helper is `ruvi-harness-indexer` ([decision 0009](./decisions/0009-parser-helper-crate.md)). It runs in `bwrap --unshare-all` and Landlock: no network, no writes, no files but its own, a clean environment, and CPU and open file limits. Without `bwrap` it doesn't run.
 - Limits: input size, bracket depth (checked before `syn`), output size and time. A crash, timeout or limit skips that file, and the rest goes to a new process. A timeout isn't cached.
+- The first file is answered alone, then up to 8 are parsed at once. A crash or timeout after the first answer doesn't show which file caused it, so a new process starts at the first file without an answer. Only a file that fails first in its process is skipped.
 - **Format:** `u32le` length, then the payload. In: file bytes. Out: a JSON hello (`format`, `version`, `scheme`, `parser`; any difference is refused), then one JSON answer per file: `{"status":"ok","symbols":[…]}` or `{"status":"skipped","reason":…}`. JSON reuses `serde_json`, so the daemon has no new decoder.
 - Files of 16 KiB or more are split between up to 8 threads, at whole items. If a part fails, the whole file runs on one thread, so the result never changes.
 

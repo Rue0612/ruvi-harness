@@ -49,41 +49,118 @@ pub enum PartPlan {
     },
 }
 
+/// Precomputed newline counts for one [`PartPlan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartLines {
+    /// Newlines in `source` before the part's first line.
+    pub lines_before: usize,
+    /// For [`PartPlan::Members`], newlines between `header.end` and
+    /// `members.start`. Zero for [`PartPlan::Items`].
+    pub gap: usize,
+}
+
 impl PartPlan {
     /// The text the part's thread parses, and how many lines of the file
     /// come before that text's first line. A members part's text pads the
     /// gap between the header and the members with newlines, so every line
     /// in it shifts by the same amount.
+    #[cfg(test)]
     #[must_use]
     pub fn text<'a>(&self, source: &'a str) -> (Cow<'a, str>, usize) {
+        let lines = match self {
+            Self::Items(range) => PartLines {
+                lines_before: lines_before(source, range.start),
+                gap: 0,
+            },
+            Self::Members {
+                header, members, ..
+            } => PartLines {
+                lines_before: lines_before(source, header.start),
+                gap: count_newlines(&source[header.end..members.start]),
+            },
+        };
+        (self.text_with_lines(source, lines), lines.lines_before)
+    }
+
+    /// Materializes the part's text using newline counts precomputed by
+    /// [`plan_lines`], avoiding rescanning from byte 0.
+    #[must_use]
+    pub fn text_with_lines<'a>(&self, source: &'a str, lines: PartLines) -> Cow<'a, str> {
         match self {
-            Self::Items(range) => (
-                Cow::Borrowed(&source[range.clone()]),
-                lines_before(source, range.start),
-            ),
+            Self::Items(range) => Cow::Borrowed(&source[range.clone()]),
             Self::Members {
                 header,
                 members,
                 last,
                 ..
             } => {
-                let gap = lines_before(
-                    &source[header.end..members.start],
-                    members.start - header.end,
-                );
                 let mut text = String::with_capacity(
-                    header.len() + gap + members.len() + SYNTHETIC_CLOSE.len(),
+                    header.len() + lines.gap + members.len() + SYNTHETIC_CLOSE.len(),
                 );
                 text.push_str(&source[header.clone()]);
-                text.extend(iter::repeat_n('\n', gap));
+                text.extend(iter::repeat_n('\n', lines.gap));
                 text.push_str(&source[members.clone()]);
                 if !last {
                     text.push_str(SYNTHETIC_CLOSE);
                 }
-                (Cow::Owned(text), lines_before(source, header.start))
+                Cow::Owned(text)
             }
         }
     }
+}
+
+/// Computes [`PartLines`] for every plan in `plans` in a single forward pass
+/// over `source`, scanning each byte at most once when `plans` are ordered.
+#[must_use]
+pub fn plan_lines(source: &str, plans: &[PartPlan]) -> Vec<PartLines> {
+    let mut out = Vec::with_capacity(plans.len());
+    let mut cursor = 0usize;
+    let mut lines = 0usize;
+    let mut cached_header: Option<(usize, usize, usize, usize)> = None;
+
+    let mut lines_at = |offset: usize| -> usize {
+        if offset >= cursor {
+            lines += count_newlines(&source[cursor..offset]);
+            cursor = offset;
+            lines
+        } else {
+            count_newlines(&source[..offset])
+        }
+    };
+
+    for part in plans {
+        match part {
+            PartPlan::Items(range) => {
+                out.push(PartLines {
+                    lines_before: lines_at(range.start),
+                    gap: 0,
+                });
+            }
+            PartPlan::Members {
+                header, members, ..
+            } => {
+                let (header_start_lines, header_end_lines) = match cached_header {
+                    Some((start, end, start_lines, end_lines))
+                        if start == header.start && end == header.end =>
+                    {
+                        (start_lines, end_lines)
+                    }
+                    _ => {
+                        let start_lines = lines_at(header.start);
+                        let end_lines = lines_at(header.end);
+                        cached_header = Some((header.start, header.end, start_lines, end_lines));
+                        (start_lines, end_lines)
+                    }
+                };
+                let members_start_lines = lines_at(members.start);
+                out.push(PartLines {
+                    lines_before: header_start_lines,
+                    gap: members_start_lines.saturating_sub(header_end_lines),
+                });
+            }
+        }
+    }
+    out
 }
 
 /// The parts of `source` for `threads` threads, in order and covering it.
@@ -293,7 +370,13 @@ fn block_comment_len(rest: &[u8]) -> Option<usize> {
 
 /// Number of `\n` before `offset`: what turns a part's 1-based line into
 /// the file's.
+#[cfg(test)]
 #[must_use]
 pub fn lines_before(source: &str, offset: usize) -> usize {
-    source[..offset].matches('\n').count()
+    count_newlines(&source[..offset])
+}
+
+/// Counts ASCII newlines in `text`.
+fn count_newlines(text: &str) -> usize {
+    text.matches('\n').count()
 }

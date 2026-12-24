@@ -175,3 +175,82 @@ fn bad_arguments_are_explained() {
             .contains("kind")
     );
 }
+
+/// `SurgicalReads::files` confines every path first and reads all valid files
+/// in one `read_batch` call while rejecting invalid UTF-8 and escapes.
+#[test]
+fn surgical_reads_files_batches_ten_files_in_one_call() {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug)]
+    struct CountingReader {
+        root: PathBuf,
+        single_calls: Arc<Mutex<usize>>,
+        batch_calls: Arc<Mutex<Vec<Vec<String>>>>,
+    }
+
+    impl FileReader for CountingReader {
+        fn read(&self, path: &str, limit: u32) -> Result<Vec<u8>, String> {
+            *self.single_calls.lock().unwrap() += 1;
+            let mut bytes = std::fs::read(self.root.join(path)).map_err(|e| e.to_string())?;
+            bytes.truncate(usize::try_from(limit).unwrap());
+            Ok(bytes)
+        }
+
+        fn read_batch(&self, paths: &[&str], limit: u32) -> Vec<Result<Vec<u8>, String>> {
+            self.batch_calls
+                .lock()
+                .unwrap()
+                .push(paths.iter().map(|&p| p.to_owned()).collect());
+            paths
+                .iter()
+                .map(|path| {
+                    let mut bytes =
+                        std::fs::read(self.root.join(path)).map_err(|e| e.to_string())?;
+                    bytes.truncate(usize::try_from(limit).unwrap());
+                    Ok(bytes)
+                })
+                .collect()
+        }
+    }
+
+    let (_tmp, root) = worktree();
+    let mut names = Vec::new();
+    for i in 0..10 {
+        let rel = format!("src/f{i:02}.rs");
+        std::fs::write(root.join(&rel), format!("pub fn f{i}() {{}}\n")).unwrap();
+        names.push(rel);
+    }
+    std::fs::write(root.join("src/bin.rs"), [0xff, 0xfe]).unwrap();
+
+    let single_calls = Arc::new(Mutex::new(0));
+    let batch_calls = Arc::new(Mutex::new(Vec::new()));
+    let tools = SurgicalReads::new(
+        Box::new(CountingReader {
+            root: root.clone(),
+            single_calls: Arc::clone(&single_calls),
+            batch_calls: Arc::clone(&batch_calls),
+        }),
+        root,
+        None,
+    );
+
+    let mut input: Vec<&str> = names.iter().map(String::as_str).collect();
+    input.push("../escape.rs");
+    input.push("src/bin.rs");
+    let results = tools.files(&input);
+
+    assert_eq!(*single_calls.lock().unwrap(), 0);
+    let batches = batch_calls.lock().unwrap();
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].len(), 11);
+    assert_eq!(results.len(), 12);
+    for (i, res) in results[..10].iter().enumerate() {
+        assert_eq!(
+            res.as_ref().unwrap(),
+            &(names[i].clone(), format!("pub fn f{i}() {{}}\n"))
+        );
+    }
+    assert!(results[10].is_err());
+    assert!(results[11].as_ref().unwrap_err().contains("not UTF-8"));
+}
