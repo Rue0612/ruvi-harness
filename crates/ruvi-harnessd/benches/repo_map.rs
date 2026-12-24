@@ -352,7 +352,7 @@ fn percentile(mut samples: Vec<Duration>) -> Duration {
     let Some(last) = samples.len().checked_sub(1) else {
         return Duration::ZERO;
     };
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss,
@@ -362,12 +362,12 @@ fn percentile(mut samples: Vec<Duration>) -> Duration {
     samples[index.min(last)]
 }
 
-#[allow(clippy::cast_precision_loss, reason = "durations far below 2^52 us")]
+#[expect(clippy::cast_precision_loss, reason = "durations far below 2^52 us")]
 fn millis(duration: Duration) -> String {
     format!("{:.3} ms", duration.as_micros() as f64 / MICROS_PER_MILLI)
 }
 
-#[allow(clippy::cast_precision_loss, reason = "durations far below 2^52 ns")]
+#[expect(clippy::cast_precision_loss, reason = "durations far below 2^52 ns")]
 fn ratio_duration(numerator: Duration, denominator: Duration) -> f64 {
     numerator.as_nanos() as f64 / denominator.as_nanos().max(1) as f64
 }
