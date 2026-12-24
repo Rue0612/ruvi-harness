@@ -16,6 +16,8 @@ use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT, PeerAsk};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
+#[path = "agent_zone_a/chat.rs"]
+mod chat;
 #[path = "agent_zone_a/explain.rs"]
 mod explain;
 #[path = "agent_zone_a/fake_driver.rs"]
@@ -94,6 +96,7 @@ fn main() {
     start_prompt_cancel_and_stop(&fx);
     tool_asks_reach_the_client(&fx);
     shell::shell_commands_wait_for_the_client(&fx);
+    chat::an_agent_reads_only_its_own_marks(&fx);
     output_streams_before_the_response(&fx);
     a_closed_client_does_not_stall_the_agent(&fx);
     spend::a_tripped_spend_cap_refuses_the_next_prompt(&fx);
@@ -103,7 +106,7 @@ fn main() {
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
     git::the_agent_reads_only_its_own_git(&fx);
-    println!("agent_zone_a: all 14 checks passed");
+    println!("agent_zone_a: all 15 checks passed");
 }
 
 fn bwrap_works() -> bool {

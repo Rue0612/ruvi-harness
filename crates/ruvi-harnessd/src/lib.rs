@@ -16,6 +16,7 @@
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
 
 #[cfg(unix)]
+pub mod agent_chat_read;
 pub mod agent_confirm;
 pub mod agent_diagnostics;
 #[cfg(unix)]

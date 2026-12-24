@@ -13,6 +13,7 @@ use ruvi_harness_sandbox::{Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, Z
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent_chat_read::{MarkedMessage, MarkedMessages};
 use crate::agent_confirm::ConfirmContext;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp_service::AgentCapsuleTools;
@@ -89,6 +90,10 @@ pub(crate) struct AgentPromptParams {
     /// for the turn. Missing means none this turn.
     #[serde(default)]
     pub(crate) diagnostics: Option<Value>,
+    /// The chat messages this prompt replies to: all `chat_read` shows for
+    /// the turn.
+    #[serde(default)]
+    pub(crate) marked: Vec<MarkedMessage>,
 }
 
 mod optional_mode {
@@ -250,11 +255,13 @@ impl Supervisor {
         let turn_mode = Arc::new(TurnMode::default());
         let asks = Arc::new(TurnAsks::default());
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
+        let marked = Arc::new(MarkedMessages::default());
         let stats = Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id));
         let tools = self
             .console_tools(&worktree, &git, &agent_dir, &trampoline, &turn_mode, &asks)
             .with_stats(Arc::clone(&stats))
-            .with_diagnostics(Arc::clone(&diagnostics));
+            .with_diagnostics(Arc::clone(&diagnostics))
+            .with_marked(Arc::clone(&marked));
         let launched = launch(&LaunchInputs {
             backend_id: &req.backend,
             config: &config,
@@ -268,6 +275,7 @@ impl Supervisor {
             turn_mode: Arc::clone(&turn_mode),
             asks,
             editor_diagnostics: diagnostics,
+            marked,
             stats,
         });
         match launched {
@@ -340,6 +348,7 @@ impl Supervisor {
         self.sync_git(slot)?;
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
+        slot.marked.replace(req.marked);
         // Under the lock too, so a prompt queued behind this turn cannot
         // change what this turn's tools may do. Declared after `backend`, so
         // it drops first: Plan again before the next turn takes the lock.

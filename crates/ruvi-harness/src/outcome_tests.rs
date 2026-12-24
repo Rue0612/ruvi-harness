@@ -104,7 +104,7 @@ async fn reasons_wait_until_a_turn_that_carried_them_succeeds() {
     let feedback = outcomes.feedback(&target()).unwrap();
     assert_eq!(
         feedback.text,
-        format!("{FEEDBACK_HEADER}\n- src/lib.rs, line 3: keep the old doc\n\n{FEEDBACK_END}\n\n")
+        format!("{FEEDBACK_HEADER}\n- src/lib.rs, line 3: keep the old doc\n\n")
     );
     // The turn failed: the next message carries them again.
     assert_eq!(outcomes.feedback(&target()).as_ref(), Some(&feedback));

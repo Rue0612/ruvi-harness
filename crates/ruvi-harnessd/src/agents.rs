@@ -11,6 +11,7 @@ use std::time::Duration;
 use ruvi_harness_sandbox::{CanaryRegistry, EgressProxyServer, StubGuard};
 use serde::Serialize;
 
+use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_shell_cargo::TurnMode;
@@ -74,6 +75,8 @@ pub struct AgentSlot {
     pub asks: Arc<TurnAsks>,
     /// The editor diagnostics of the current turn, read by `lsp_diagnostics`.
     pub editor_diagnostics: Arc<EditorDiagnostics>,
+    /// The messages the current turn replies to, read by `chat_read`.
+    pub marked: Arc<MarkedMessages>,
     /// The task's flight recorder.
     pub stats: Arc<AgentStats>,
     /// Secrets and canaries the agent's proxy watches for.

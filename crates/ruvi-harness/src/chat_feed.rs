@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::chat_marks::Mark;
 use crate::chat_output::ChatOut;
 use crate::host::Host;
 use crate::protocol::{
@@ -52,6 +53,8 @@ struct State {
     last_id: u64,
     /// The agent's open block and the characters in it.
     streaming: Option<(u64, usize)>,
+    /// What each block shows.
+    shown: BTreeMap<u64, (ChatBlockKind, String)>,
     opens: BTreeMap<u64, Opens>,
     waiting: BTreeSet<u64>,
 }
@@ -108,6 +111,9 @@ impl Feed {
     /// Replaces a block's text.
     pub fn update(&self, block: u64, text: &str) {
         let text = cut_chars(text, BLOCK_CHARS);
+        if let Some((_, shown)) = self.lock().shown.get_mut(&block) {
+            shown.clone_from(&text);
+        }
         let tab = self.tab;
         self.call(methods::CHAT_UPDATE, &ChatUpdateParams { tab, block, text });
     }
@@ -126,6 +132,29 @@ impl Feed {
     #[must_use]
     pub fn opens(&self, block: u64) -> Option<Opens> {
         self.lock().opens.get(&block).cloned()
+    }
+
+    /// The blocks the user marked, in the order given. One the chat no
+    /// longer has is left out.
+    #[must_use]
+    pub fn marked(&self, blocks: &[u64]) -> Vec<Mark> {
+        let state = self.lock();
+        let is_agent =
+            |(_, (kind, _)): &(&u64, &(ChatBlockKind, String))| *kind == ChatBlockKind::Agent;
+        let last = state.shown.iter().rev().find(is_agent).map(|(id, _)| *id);
+        let mark = |id: &u64| {
+            let (kind, text) = state.shown.get(id)?;
+            Some(Mark {
+                kind: *kind,
+                text: text.clone(),
+                words: match state.opens.get(id) {
+                    Some(Opens::File(words)) => Some(words.clone()),
+                    _ => None,
+                },
+                last: last == Some(*id),
+            })
+        };
+        blocks.iter().filter_map(mark).collect()
     }
 
     fn settle_where(&self, settled: impl Fn(u64, Option<&Opens>) -> bool) {
@@ -163,8 +192,10 @@ impl Feed {
         let id = state.last_id;
         // Ruvi refuses a list that names a block it dropped.
         let oldest = (id + 1).saturating_sub(KEPT_BLOCKS);
+        state.shown = state.shown.split_off(&oldest);
         state.opens = state.opens.split_off(&oldest);
         state.waiting = state.waiting.split_off(&oldest);
+        state.shown.insert(id, (kind, text.clone()));
         let blocks = vec![ChatBlock { id, kind, text }];
         let tab = self.tab;
         self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
@@ -185,6 +216,9 @@ impl Feed {
             let (part, tail) = rest.split_at(end);
             let (text, added) = (part.to_owned(), part.chars().count());
             state.streaming = Some(if let Some((block, chars)) = open {
+                if let Some((_, shown)) = state.shown.get_mut(&block) {
+                    shown.push_str(&text);
+                }
                 let tab = self.tab;
                 self.call(methods::CHAT_WRITE, &ChatWriteParams { tab, block, text });
                 (block, chars + added)

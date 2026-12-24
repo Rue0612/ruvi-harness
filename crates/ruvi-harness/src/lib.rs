@@ -9,6 +9,7 @@
 mod chat;
 #[cfg(unix)]
 mod chat_feed;
+mod chat_marks;
 #[cfg(unix)]
 mod chat_output;
 pub mod commands;

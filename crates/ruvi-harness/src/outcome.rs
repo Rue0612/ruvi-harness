@@ -22,8 +22,6 @@ use crate::protocol::ChatBlockKind;
 
 /// Opens the rejection reasons sent ahead of the user's next message.
 const FEEDBACK_HEADER: &str = "In the review of your last change, the user rejected these parts:";
-/// Separates the rejection reasons from the user's own message.
-const FEEDBACK_END: &str = "The user's message follows.";
 /// Ends the block of a review whose reasons were not sent yet.
 const REASONS_WAIT: &str = "Your reasons go to the agent with your next message";
 
@@ -181,7 +179,7 @@ impl Outcomes {
         let reviews: Vec<u64> = mine().map(|(review, _)| *review).collect();
         let reasons: String = mine().map(|(_, r)| r.text.as_str()).collect();
         (!reviews.is_empty()).then(|| Feedback {
-            text: format!("{FEEDBACK_HEADER}\n{reasons}\n{FEEDBACK_END}\n\n"),
+            text: format!("{FEEDBACK_HEADER}\n{reasons}\n"),
             reviews,
         })
     }
