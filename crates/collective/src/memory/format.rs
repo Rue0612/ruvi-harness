@@ -15,18 +15,16 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(unix)]
+use crate::private_fs::PRIVATE_DIR_MODE;
+use crate::private_fs::{create_private_dir, private_options};
+
 /// Value of the `format` field identifying a memory directory.
 pub const MEMORY_FORMAT_NAME: &str = "collective-memory";
 /// Memory format version this build reads and writes.
 pub const MEMORY_FORMAT_VERSION: u32 = 1;
 /// Name of the version file inside the memory directory.
 pub const FORMAT_FILE: &str = "format.json";
-/// Owner-only permissions for directories created by `collective`.
-#[cfg(unix)]
-const PRIVATE_DIR_MODE: u32 = 0o700;
-/// Owner-only permissions for files written by `collective`.
-#[cfg(unix)]
-const PRIVATE_FILE_MODE: u32 = 0o600;
 
 /// One migration step; index `i` of [`MIGRATORS`] migrates `i + 1` to `i + 2`.
 type Migrator = fn(&Path) -> Result<(), FormatError>;
@@ -176,29 +174,15 @@ fn write_version(memory_dir: &Path, version: u32) -> Result<(), FormatError> {
         version,
     };
     let tmp = memory_dir.join(format!(".{FORMAT_FILE}.{}.tmp", std::process::id()));
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(PRIVATE_FILE_MODE);
-    }
-    let mut out = opts.open(&tmp)?;
+    let mut out = private_options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&tmp)?;
     out.write_all(&serde_json::to_vec(&file)?)?;
     out.sync_all()?;
     fs::rename(&tmp, memory_dir.join(FORMAT_FILE))?;
     Ok(())
-}
-
-fn create_private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(PRIVATE_DIR_MODE);
-    }
-    builder.create(dir)
 }
 
 #[cfg(test)]

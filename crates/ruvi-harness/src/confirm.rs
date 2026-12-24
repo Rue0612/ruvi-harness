@@ -86,10 +86,14 @@ pub fn dialog(ask: &Value) -> Option<ConfirmParams> {
             ConfirmChoice {
                 id: DENY.to_owned(),
                 label: "Deny".to_owned(),
+                shortcut: Some('d'),
             },
             ConfirmChoice {
                 id: ALLOW.to_owned(),
                 label: "Allow once".to_owned(),
+                // No letter: the dialog opens over whatever you are typing,
+                // and one stray key must not run a tool.
+                shortcut: None,
             },
         ],
         cancel_id: Some(DENY.to_owned()),

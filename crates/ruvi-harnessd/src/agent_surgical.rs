@@ -21,6 +21,7 @@ use ruvi_harness_sandbox::DEFAULT_CONSOLE_TIMEOUT;
 use ruvi_harness_sandbox::path_guard::confine_path;
 use serde_json::{Value, json};
 
+use crate::agent_surgical_batch::read_batch_in_zone;
 use crate::agent_verify::READ_PROGRAM;
 use crate::agent_zone_c::{CommandSetup, ZoneCCommand};
 use crate::cartography::{BlobIndex, DEFAULT_BLOB_TIMEOUT, IndexerSandbox, SkipCause, index_blobs};
@@ -48,6 +49,11 @@ pub trait FileReader: Send + Sync + Debug {
     /// # Errors
     /// A line for the agent when the file cannot be read.
     fn read(&self, path: &str, limit: u32) -> Result<Vec<u8>, String>;
+
+    /// Reads up to `limit` bytes of each path in `paths`, in order.
+    fn read_batch(&self, paths: &[&str], limit: u32) -> Vec<Result<Vec<u8>, String>> {
+        paths.iter().map(|path| self.read(path, limit)).collect()
+    }
 }
 
 /// Gives the symbols of one file's bytes.
@@ -87,6 +93,10 @@ impl FileReader for ZoneCReader {
         } else {
             Err(format!("cannot read `{path}`"))
         }
+    }
+
+    fn read_batch(&self, paths: &[&str], limit: u32) -> Vec<Result<Vec<u8>, String>> {
+        read_batch_in_zone(&self.zone, paths, limit)
     }
 }
 
@@ -179,15 +189,50 @@ impl SurgicalReads {
     pub(crate) fn file(&self, arguments: &Value) -> Result<(String, String), String> {
         let path = confined(&self.worktree, string_arg(arguments, "path")?)?;
         let limit = MAX_READ_BYTES.checked_add(1).ok_or("read limit overflow")?;
-        let bytes = self.reader.read(&path, limit)?;
-        if u32::try_from(bytes.len()).map_or(true, |len| len > MAX_READ_BYTES) {
-            return Err(format!(
-                "`{path}` is larger than {MAX_READ_BYTES} bytes; these tools do not read it"
-            ));
-        }
-        let text = String::from_utf8(bytes).map_err(|_| format!("`{path}` is not UTF-8 text"))?;
-        Ok((path, text))
+        decode_read(path.clone(), self.reader.read(&path, limit))
     }
+
+    /// Confines each path in `paths`, reads all confined files in one batch,
+    /// and validates size and UTF-8 per file while preserving input order.
+    pub(crate) fn files(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
+        let Some(limit) = MAX_READ_BYTES.checked_add(1) else {
+            return paths
+                .iter()
+                .map(|_| Err("read limit overflow".to_owned()))
+                .collect();
+        };
+        let mut results: Vec<Option<Result<(String, String), String>>> = vec![None; paths.len()];
+        let mut to_read: Vec<(usize, String)> = Vec::new();
+        for (index, &raw_path) in paths.iter().enumerate() {
+            match confined(&self.worktree, raw_path) {
+                Ok(path) => to_read.push((index, path)),
+                Err(err) => results[index] = Some(Err(err)),
+            }
+        }
+        if !to_read.is_empty() {
+            let batch_paths: Vec<&str> = to_read.iter().map(|(_, path)| path.as_str()).collect();
+            let raw = self.reader.read_batch(&batch_paths, limit);
+            for ((index, path), bytes) in to_read.into_iter().zip(raw) {
+                results[index] = Some(decode_read(path, bytes));
+            }
+        }
+        results
+            .into_iter()
+            .map(|item| item.unwrap_or_else(|| Err("file read did not answer".to_owned())))
+            .collect()
+    }
+}
+
+/// Validates size and UTF-8 for one file read.
+fn decode_read(path: String, bytes: Result<Vec<u8>, String>) -> Result<(String, String), String> {
+    let bytes = bytes?;
+    if u32::try_from(bytes.len()).map_or(true, |len| len > MAX_READ_BYTES) {
+        return Err(format!(
+            "`{path}` is larger than {MAX_READ_BYTES} bytes; these tools do not read it"
+        ));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| format!("`{path}` is not UTF-8 text"))?;
+    Ok((path, text))
 }
 
 /// `path` as a repository path inside `worktree`, after following its

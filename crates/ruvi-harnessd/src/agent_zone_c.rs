@@ -136,23 +136,15 @@ impl Drop for LeaseGuard<'_> {
     }
 }
 
-/// Owner-only permissions for Zone C per-command scratch directories.
-#[cfg(unix)]
-const PRIVATE_CONSOLE_DIR_MODE: u32 = 0o700;
-
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(PRIVATE_CONSOLE_DIR_MODE);
-    }
-    builder.create(dir)?;
+    collective::private_fs::create_private_dir(dir)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dir, fs::Permissions::from_mode(PRIVATE_CONSOLE_DIR_MODE))?;
+        fs::set_permissions(
+            dir,
+            fs::Permissions::from_mode(collective::private_fs::PRIVATE_DIR_MODE),
+        )?;
     }
     Ok(())
 }

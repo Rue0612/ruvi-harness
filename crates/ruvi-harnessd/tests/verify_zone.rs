@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::Command;
 
 use collective::verify::fingerprint::is_sha256_hex;
+use ruvi_harnessd::agent_surgical::{FileReader, ZoneCReader};
 use ruvi_harnessd::agent_verify::{HASH_PROGRAM, READ_PROGRAM, ZoneCProgram};
 use ruvi_harnessd::agent_zone_c::CommandConsole;
 use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
@@ -77,4 +78,17 @@ fn files_are_read_in_zone_c_and_outside_links_fail() {
         .unwrap();
     assert!(!leaked.stdout.contains("SECRET"), "{leaked:?}");
     assert_ne!(leaked.exit_code, Some(0));
+
+    fs::write(worktree.join("extra.rs"), "pub fn extra() {}\n").unwrap();
+    let leases_before = leases.0.lock().unwrap().len();
+    let batch_reader = ZoneCReader {
+        zone: std::sync::Arc::clone(&zone),
+    };
+    let batch = batch_reader.read_batch(&["main.rs", "leak.rs", "extra.rs"], 100);
+    assert_eq!(batch.len(), 3);
+    assert_eq!(batch[0].as_deref(), Ok(&b"fn main() {}\n"[..]));
+    assert!(batch[1].is_err(), "{batch:?}");
+    assert_eq!(batch[2].as_deref(), Ok(&b"pub fn extra() {}\n"[..]));
+    // One acquire + one release for all 3 files in the batch.
+    assert_eq!(leases.0.lock().unwrap().len() - leases_before, 2);
 }
