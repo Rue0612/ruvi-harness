@@ -35,8 +35,8 @@ mod linux {
     use collective::cartography::graph::{NodeId, SymbolGraph};
     use ruvi_harness_sandbox::Bubblewrap;
     use ruvi_harnessd::cartography::{
-        BlobCache, DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, Indexer, IndexerSandbox,
-        RUST_SOURCE_SUFFIX, find_indexer, index_blobs, index_tree,
+        DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, Indexer, IndexerSandbox, RUST_SOURCE_SUFFIX,
+        SharedBlobCache, find_indexer, index_blobs, index_tree,
     };
     use ruvi_harnessd::git_reader::{BlobRead, GitReader, GitReaderSpec, ObjectId};
 
@@ -97,12 +97,12 @@ mod linux {
             blobs.len()
         );
 
-        let mut cache = BlobCache::new(DEFAULT_CACHE_BYTES);
+        let cache = SharedBlobCache::new(DEFAULT_CACHE_BYTES);
         let start = Instant::now();
         let index = index_tree(
             &mut Indexer {
                 reader: &mut reader,
-                cache: &mut cache,
+                cache: &cache,
                 launch: &launch,
                 timeout: DEFAULT_BLOB_TIMEOUT,
             },

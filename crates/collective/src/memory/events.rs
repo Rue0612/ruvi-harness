@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::private_fs::{create_private_dir, private_options};
+
 /// Version written to, and the newest accepted from, every event line.
 pub const EVENT_FORMAT_VERSION: u32 = 1;
 /// Directory (inside the memory dir) holding the segment files.
@@ -22,10 +24,6 @@ pub const SEGMENT_SIZE_CAP_BYTES: u64 = 8 * 1024 * 1024;
 const SEGMENT_EXT: &str = "jsonl";
 /// Width of the zero-padded first sequence number in a segment file name.
 const SEQ_NAME_WIDTH: usize = 20;
-#[cfg(unix)]
-const PRIVATE_DIR_MODE: u32 = 0o700;
-#[cfg(unix)]
-const PRIVATE_FILE_MODE: u32 = 0o600;
 
 /// What happened. Ids and hashes only, never note text or command output.
 ///
@@ -260,29 +258,6 @@ fn scan_segment(path: &Path, is_last: bool, out: &mut Scan) -> Result<u64, Event
         offset += raw.len();
     }
     Ok(offset as u64)
-}
-
-/// Creates `dir` and its missing parents, owner-only on Unix.
-pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(PRIVATE_DIR_MODE);
-    }
-    builder.create(dir)
-}
-
-/// Open options that create owner-only files on Unix.
-pub(crate) fn private_options() -> OpenOptions {
-    let mut opts = OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(PRIVATE_FILE_MODE);
-    }
-    opts
 }
 
 #[cfg(test)]

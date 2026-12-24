@@ -24,6 +24,7 @@ pub fn run_all() {
         };
         linux::indexes_blobs_in_the_sandbox(&sandbox);
         linux::indexes_a_tree_and_reuses_the_cache(&sandbox);
+        linux::cached_tree_does_not_wait_for_blocked_indexer(&sandbox);
     }
 }
 
@@ -128,12 +129,15 @@ mod linux {
     use std::path::Path;
     use std::process::Command;
 
+    use std::sync::mpsc;
+    use std::time::Duration;
+
     use collective::cartography::blast::DEFAULT_BLAST_DEPTH;
     use collective::cartography::refs::{RefKind, SymbolRef};
     use collective::cartography::symbol::SymbolKind;
     use ruvi_harnessd::cartography::{
-        BlobCache, BlobIndex, DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, FileIndex, Indexer,
-        IndexerSandbox, SkipCause, index_blobs, index_tree,
+        BlobIndex, DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, FileIndex, Indexer, IndexerSandbox,
+        SharedBlobCache, SkipCause, index_blobs, index_tree,
     };
     use ruvi_harnessd::git_reader::{GitReadError, GitReader, GitReaderSpec, ObjectId};
 
@@ -290,7 +294,7 @@ mod linux {
             }
             Err(err) => panic!("open: {err}"),
         };
-        let mut cache = BlobCache::new(DEFAULT_CACHE_BYTES);
+        let cache = SharedBlobCache::new(DEFAULT_CACHE_BYTES);
         let launches = Launches {
             sandbox,
             count: Cell::new(0),
@@ -301,7 +305,7 @@ mod linux {
         let index = index_tree(
             &mut Indexer {
                 reader: &mut reader,
-                cache: &mut cache,
+                cache: &cache,
                 launch: &launch,
                 timeout: DEFAULT_BLOB_TIMEOUT,
             },
@@ -342,7 +346,7 @@ mod linux {
         let index = index_tree(
             &mut Indexer {
                 reader: &mut reader,
-                cache: &mut cache,
+                cache: &cache,
                 launch: &launch,
                 timeout: DEFAULT_BLOB_TIMEOUT,
             },
@@ -360,5 +364,111 @@ mod linux {
             .collect();
         assert_eq!(changed, ["answer"]);
         assert_eq!(diff.added_edges.len() + diff.removed_edges.len(), 0);
+    }
+
+    /// A cached `index_tree` completes while another `index_tree` is blocked
+    /// inside its helper launch on a cache miss.
+    pub fn cached_tree_does_not_wait_for_blocked_indexer(sandbox: &IndexerSandbox) {
+        let repo = Repo::new();
+        repo.write("src/lib.rs", LIB_RS);
+        let first = repo.commit("first");
+        repo.write("src/lib.rs", CHANGED_RS);
+        let second = repo.commit("second");
+
+        let shims = tempfile::tempdir().expect("temp dir");
+        let spec = GitReaderSpec::new(
+            sandbox.trampoline.clone(),
+            shims.path().to_path_buf(),
+            repo.path().join(".git/objects"),
+        )
+        .expect("git and bwrap in PATH");
+        let mut reader = match GitReader::open(spec.clone()) {
+            Ok(reader) => reader,
+            Err(GitReadError::GitTooOld { found }) => {
+                eprintln!("skipping concurrent check: {found} is below the reader's version floor");
+                return;
+            }
+            Err(err) => panic!("open: {err}"),
+        };
+        let first_tree = reader.tree_of(first).expect("first tree");
+        let second_tree = reader.tree_of(second).expect("second tree");
+        let cache = SharedBlobCache::new(DEFAULT_CACHE_BYTES);
+        let launch = || sandbox.command();
+        let _ = index_tree(
+            &mut Indexer {
+                reader: &mut reader,
+                cache: &cache,
+                launch: &launch,
+                timeout: DEFAULT_BLOB_TIMEOUT,
+            },
+            first_tree,
+        )
+        .expect("warm first tree");
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (hit_done_tx, hit_done_rx) = mpsc::channel();
+        let timeout = Duration::from_secs(5);
+
+        std::thread::scope(|scope| {
+            let cache_miss = &cache;
+            let spec_miss = spec.clone();
+            let miss = scope.spawn(move || {
+                let mut miss_reader = GitReader::open(spec_miss).expect("miss reader");
+                let blocked_launch = || {
+                    entered_tx.send(()).expect("signal helper entry");
+                    release_rx.recv_timeout(timeout).expect("release helper");
+                    sandbox.command()
+                };
+                index_tree(
+                    &mut Indexer {
+                        reader: &mut miss_reader,
+                        cache: cache_miss,
+                        launch: &blocked_launch,
+                        timeout: DEFAULT_BLOB_TIMEOUT,
+                    },
+                    second_tree,
+                )
+                .expect("second tree")
+            });
+
+            entered_rx
+                .recv_timeout(timeout)
+                .expect("miss thread entered launch");
+
+            let cache_hit = &cache;
+            let spec_hit = spec.clone();
+            let hit = scope.spawn(move || {
+                let mut hit_reader = GitReader::open(spec_hit).expect("hit reader");
+                let no_launch = || -> Command { panic!("cached tree must not launch helper") };
+                let index = index_tree(
+                    &mut Indexer {
+                        reader: &mut hit_reader,
+                        cache: cache_hit,
+                        launch: &no_launch,
+                        timeout: DEFAULT_BLOB_TIMEOUT,
+                    },
+                    first_tree,
+                )
+                .expect("cached first tree");
+                hit_done_tx.send(()).expect("signal hit done");
+                index
+            });
+
+            let hit_done = hit_done_rx.recv_timeout(timeout);
+            let _ = release_tx.send(());
+            assert!(
+                hit_done.is_ok(),
+                "cached index_tree blocked behind active helper"
+            );
+            assert_eq!(
+                file_symbols(&hit.join().expect("hit").files["src/lib.rs"]),
+                2
+            );
+            assert_eq!(
+                file_symbols(&miss.join().expect("miss").files["src/lib.rs"]),
+                2
+            );
+        });
     }
 }

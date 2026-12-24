@@ -147,10 +147,9 @@ impl Supervisor {
     ) -> Result<[TreeIndex; 2], String> {
         let sandbox = self.indexer_sandbox()?;
         let launch = || sandbox.command();
-        let mut cache = self.index_cache.lock();
         let mut indexer = Indexer {
             reader,
-            cache: &mut cache,
+            cache: &self.index_cache,
             launch: &launch,
             timeout: DEFAULT_BLOB_TIMEOUT,
         };
