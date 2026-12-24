@@ -16,11 +16,13 @@ It replaces the versioning item of [Ruvi decision 0017](https://github.com/Rue06
 8. **Accepted code reaches running agents as soon as you accept it,** between their steps. The map is live for all. Unaccepted code never crosses. A spike stays on the version it started from, and nothing leaves it until it becomes normal work.
 9. **The benchmark has two goals, reported apart, and reaching either counts.** Speed: at least as many goals solved, in 25% less time until accepted, with at most twice the tokens. Quality: more goals solved, even if slower.
 10. **Time-Travel, A/B Duel and `:HarnessTeach` go to a "later" list.**
+11. **A team can span two projects, right after several teams work in one.** Each agent works in one of them. The provider merges first, and each side works with the other's old version.
 
 **Why:**
 - Splitting a goal takes judgment. Handing out, checking and joining don't, so code does them for no tokens and can't be talked into anything.
 - A fresh agent for each piece has a short history.
 - Only accepted code crosses, so one fooled agent doesn't fool the rest.
+- Two repositories never merge at the same instant, so between the two merges one side always meets the other's old version.
 - The map costs no model, so an explorer has to prove it adds something.
 
 **Rejected:**
@@ -34,6 +36,8 @@ It replaces the versioning item of [Ruvi decision 0017](https://github.com/Rue06
 - Always starting the team you asked for: it spends for nothing.
 - Explorer or tester from the start: more agents before we know they pay.
 - Sharing accepted work only when you commit: agents drift more.
+- Two projects from the start: joining and testing several teams in one is already the hardest part.
+- One team per project, with nothing shared: no one would test the two new versions together.
 - A builder that writes its own judging test: whoever writes the code shouldn't write its proof.
 
 **Evidence:** none of these compares our options on a large Rust project.
