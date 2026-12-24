@@ -42,8 +42,28 @@ fn definition_names_the_tool() {
 #[test]
 fn says_when_there_is_no_snapshot() {
     let answer = store().answer(&json!({})).unwrap();
-    assert_eq!(answer.compact, NO_SNAPSHOT);
+    assert_eq!(
+        answer.compact,
+        format!("{NO_LANGUAGE_SERVER}\n{NO_SNAPSHOT}")
+    );
     assert_eq!(answer.full, None);
+}
+
+/// No language server runs in a worktree, so an agent must not read an empty
+/// list as clean code: the description and every answer say so and name the
+/// way to check.
+#[test]
+fn warns_that_an_empty_list_proves_nothing() {
+    let description = definition()["description"].as_str().unwrap().to_owned();
+    assert!(description.contains(NO_LANGUAGE_SERVER));
+    let store = store();
+    store.replace(Some(&json!([])));
+    for arguments in [json!({}), json!({ "path": "src" })] {
+        let answer = compact(&store, &arguments);
+        assert!(answer.starts_with(NO_LANGUAGE_SERVER), "{answer}");
+        assert!(answer.contains("0 errors"), "{answer}");
+    }
+    assert!(NO_LANGUAGE_SERVER.contains("`shell`"));
 }
 
 /// A prompt's diagnostics are served for the worktree only, and a later
@@ -57,7 +77,7 @@ fn serves_the_worktree_part_and_clears_on_a_bare_prompt() {
     assert!(all.contains("src/lib.rs:2:1: error: in worktree"));
     assert!(!all.contains("user checkout"));
     store.replace(None);
-    assert_eq!(compact(&store, &json!({})), NO_SNAPSHOT);
+    assert!(compact(&store, &json!({})).ends_with(NO_SNAPSHOT));
 }
 
 /// The `path` filter keeps one directory; a path that is absolute or climbs

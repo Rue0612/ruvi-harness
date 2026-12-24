@@ -1,5 +1,5 @@
-//! The `lsp_diagnostics` tool: what the editor's language server reported
-//! for the agent's worktree (`docs/cartography-design.md` §3).
+//! The `lsp_diagnostics` tool: what the editor reported for the agent's
+//! worktree (`docs/cartography-design.md` §3).
 //!
 //! The harness runs no language server. The plugin reads Ruvi's diagnostics
 //! (`editor/diagnostics`) when it sends `agent/prompt` and attaches them as
@@ -9,6 +9,9 @@
 //!
 //! The store belongs to one agent and is reached only through that agent's
 //! own MCP socket. The tool only reads, so Plan mode keeps it.
+//!
+//! No language server runs in a worktree, so the description and every answer
+//! start from [`NO_LANGUAGE_SERVER`]: an empty list is not a clean check.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -18,9 +21,13 @@ use serde_json::{Value, json};
 
 /// Tool name: the editor's diagnostics for files in the worktree.
 pub const TOOL_LSP_DIAGNOSTICS: &str = "lsp_diagnostics";
+/// Said in the description and ahead of every answer.
+pub const NO_LANGUAGE_SERVER: &str = "No language server runs in your worktree, so an empty \
+     list proves nothing: check the code with the project's build or tests through the \
+     `shell` tool (offered in Build turns).";
 /// Answer when the last prompt carried no diagnostics.
 pub const NO_SNAPSHOT: &str = "editor diagnostics: not available for this turn \
-     (the editor sent none; it may lack the editor-read grant or have no language server)";
+     (the editor sent none; it may lack the editor-read grant)";
 
 /// One agent's latest editor diagnostics.
 #[derive(Debug)]
@@ -66,14 +73,14 @@ impl EditorDiagnostics {
         let snapshot = self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(snapshot) = snapshot.as_ref() else {
             return Ok(DiagnosticsAnswer {
-                compact: NO_SNAPSHOT.to_owned(),
+                compact: warned(NO_SNAPSHOT),
                 full: None,
             });
         };
         let prefix = prefix.as_deref();
         let cut = snapshot.count(prefix) > MAX_SHOWN_DIAGNOSTICS;
         Ok(DiagnosticsAnswer {
-            compact: snapshot.render(prefix, MAX_SHOWN_DIAGNOSTICS),
+            compact: warned(&snapshot.render(prefix, MAX_SHOWN_DIAGNOSTICS)),
             full: cut.then(|| snapshot.render(prefix, usize::MAX)),
         })
     }
@@ -87,6 +94,11 @@ pub struct DiagnosticsAnswer {
     /// Every diagnostic, kept behind an `output_read` handle; `None` when
     /// the compact text already shows them all.
     pub full: Option<String>,
+}
+
+/// `answer` behind the warning, so it is read before any error count.
+fn warned(answer: &str) -> String {
+    format!("{NO_LANGUAGE_SERVER}\n{answer}")
 }
 
 /// The optional `path` filter: relative to the worktree, without `..`.
@@ -116,11 +128,12 @@ fn path_argument(arguments: &Value) -> Result<Option<PathBuf>, String> {
 pub fn definition() -> Value {
     json!({
         "name": TOOL_LSP_DIAGNOSTICS,
-        "description": "Errors and warnings the editor's language server reported for files \
-                        in your worktree, as the editor showed them when this turn's prompt \
-                        was sent (files open in the editor only). Errors first, 1-based \
-                        path:line:col; a long list ends with a handle for output_read. \
-                        Optional `path` keeps one file or directory.",
+        "description": format!(
+            "Errors and warnings the editor showed for files in your worktree when this \
+             turn's prompt was sent (files open in the editor only). {NO_LANGUAGE_SERVER} \
+             Errors first, 1-based path:line:col; a long list ends with a handle for \
+             output_read. Optional `path` keeps one file or directory."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
