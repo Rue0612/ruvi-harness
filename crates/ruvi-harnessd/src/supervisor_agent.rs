@@ -32,6 +32,7 @@ use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
 use crate::backend::{AgentEvent, PromptRequest, TurnHooks, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
+use crate::last_agent;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
 use crate::supervisor::{
@@ -281,6 +282,8 @@ impl Supervisor {
         match launched {
             Ok((slot, capabilities)) => {
                 let slot = self.agents.insert(slot);
+                // The home only offers another agent first without it.
+                let _ = last_agent::save(self.collective.data_dir(), &req.backend);
                 Ok(json!({ "agent": slot.info, "capabilities": capabilities }))
             }
             Err(err) => {
@@ -414,8 +417,9 @@ impl Supervisor {
         Ok(json!({ "stopped": slot.info }))
     }
 
-    /// The configured agents, for completion: id and kind only, never the
-    /// command, environment or credentials of an agent.
+    /// The configured agents, for completion and the home: id and kind only,
+    /// never the command, environment or credentials of an agent. `last` is
+    /// the one started last, when there is one.
     pub(crate) fn handle_backend_list(&self) -> Value {
         let backends: Vec<Value> = self
             .config
@@ -423,7 +427,9 @@ impl Supervisor {
             .iter()
             .map(|(id, backend)| json!({ "id": id, "kind": backend.kind }))
             .collect();
-        json!({ "backends": backends })
+        let last = last_agent::load(self.collective.data_dir())
+            .filter(|id| self.config.agents.contains_key(id));
+        json!({ "backends": backends, "last": last })
     }
 
     pub(crate) fn handle_agent_list(&self) -> Value {

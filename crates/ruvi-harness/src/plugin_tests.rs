@@ -91,6 +91,30 @@ async fn bad_arguments_answer_at_once_and_explain() {
     );
 }
 
+/// The home opens from the command and from Ruvi's `home/show`, which puts
+/// it in the place of the empty tab.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_command_and_ruvi_open_the_home() {
+    let command = json!({ "id": 3, "method": "command/run",
+        "params": { "name": "Harness", "args": "" } });
+    let show = json!({ "method": "home/show", "params": {} });
+    for (message, at_start) in [(command, false), (show, true)] {
+        let (mut plugin, mut rx) = plugin();
+        let data = tempfile::tempdir().unwrap();
+        initialize(&mut plugin, &["ui"], data.path(), &json!("/p"));
+        plugin.handle(&message);
+        let open = loop {
+            let sent = rx.recv().await.unwrap();
+            if sent["method"] == methods::TAB_OPEN {
+                break sent;
+            }
+        };
+        assert_eq!(open["params"]["home"], true);
+        assert_eq!(open["params"]["atStart"].as_bool(), Some(at_start));
+    }
+}
+
 #[tokio::test]
 async fn agent_warns_clearly_when_daemon_is_not_running() {
     let (mut plugin, mut rx) = plugin();

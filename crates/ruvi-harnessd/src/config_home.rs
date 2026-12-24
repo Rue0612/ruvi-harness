@@ -1,0 +1,130 @@
+//! Settings of the harness's home tab (`[plugin.ruvi-harness.config.home]`)
+//! and of its keys (`[plugin.ruvi-harness.config.keys]`), harness decision
+//! `0022`. The daemon only checks them; the plugin uses them.
+
+use std::ops::RangeInclusive;
+
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
+
+/// Times the animation takes, in milliseconds.
+const MILLIS: RangeInclusive<u64> = 1..=10_000;
+/// Blinks before the cursor stays lit.
+const BLINKS: RangeInclusive<u32> = 0..=20;
+
+/// The logo's animation, as the brand guide has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HomeConfig {
+    /// `false` shows the finished logo at once.
+    pub animation: bool,
+    /// Blinks on the h before the cursor stays lit.
+    #[serde(deserialize_with = "blinks")]
+    pub blinks: u32,
+    /// Per letter of `ruvi`.
+    #[serde(deserialize_with = "millis")]
+    pub type_ms: u64,
+    /// Lit, then dark, this long in each blink.
+    #[serde(deserialize_with = "millis")]
+    pub blink_ms: u64,
+    /// The short pauses before `ruvi` and before `harness`.
+    #[serde(deserialize_with = "millis")]
+    pub start_ms: u64,
+    /// How long the cursor waits after `ruvi`.
+    #[serde(deserialize_with = "millis")]
+    pub hold_ms: u64,
+    /// Per frame of the braille dots.
+    #[serde(deserialize_with = "millis")]
+    pub frame_ms: u64,
+}
+
+impl Default for HomeConfig {
+    fn default() -> Self {
+        Self {
+            animation: true,
+            blinks: 2,
+            type_ms: 140,
+            blink_ms: 600,
+            start_ms: 300,
+            hold_ms: 520,
+            frame_ms: 70,
+        }
+    }
+}
+
+/// Keys of the home and of the chat's text box, in Vim notation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct KeysConfig {
+    /// Switches Build and Plan, while writing.
+    pub switch_mode: String,
+    /// Goes to the next agent, while writing in the home.
+    pub switch_agent: String,
+    /// The home's menu: write to a new agent.
+    pub new_agent: String,
+    /// The home's menu: what waits for you.
+    pub pending: String,
+    /// The home's menu: the worktrees.
+    pub worktrees: String,
+}
+
+impl Default for KeysConfig {
+    fn default() -> Self {
+        Self {
+            switch_mode: "<Tab>".to_owned(),
+            switch_agent: "<C-a>".to_owned(),
+            new_agent: "n".to_owned(),
+            pending: "p".to_owned(),
+            worktrees: "w".to_owned(),
+        }
+    }
+}
+
+fn millis<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    let value = u64::deserialize(deserializer)?;
+    in_range(value, &MILLIS)
+}
+
+fn blinks<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let value = u32::deserialize(deserializer)?;
+    in_range(value, &BLINKS)
+}
+
+fn in_range<T, E>(value: T, range: &RangeInclusive<T>) -> Result<T, E>
+where
+    T: PartialOrd + std::fmt::Display,
+    E: Error,
+{
+    if range.contains(&value) {
+        return Ok(value);
+    }
+    let (from, to) = (range.start(), range.end());
+    Err(E::custom(format!("{value} is not from {from} to {to}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn each_key_has_a_default() {
+        let home: HomeConfig = serde_json::from_value(json!({ "blinks": 0 })).unwrap();
+        assert_eq!((home.blinks, home.type_ms, home.animation), (0, 140, true));
+        let keys: KeysConfig = serde_json::from_value(json!({ "pending": "e" })).unwrap();
+        assert_eq!((keys.pending.as_str(), keys.worktrees.as_str()), ("e", "w"));
+    }
+
+    #[test]
+    fn values_that_would_never_end_or_flood_the_screen_are_refused() {
+        for bad in [
+            json!({ "frame_ms": 0 }),
+            json!({ "blink_ms": 10_001 }),
+            json!({ "blinks": 21 }),
+            json!({ "speed": 2 }),
+        ] {
+            let read: Result<HomeConfig, _> = serde_json::from_value(bad.clone());
+            assert!(read.is_err(), "{bad}");
+        }
+    }
+}

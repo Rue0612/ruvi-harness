@@ -20,13 +20,14 @@ use crate::protocol::{Level, METHOD_NOT_FOUND};
 
 /// Name of the command this plugin adds.
 pub const COMMAND_NAME: &str = "Harness";
+/// The command that lists the worktrees in a window, which a key can run.
+pub const WORKTREES_COMMAND_NAME: &str = "HarnessWorktrees";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
 const SUBCOMMANDS: &str =
     "new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running";
 
-/// What in-process runs answer for agent commands.
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
 /// `0004`).
@@ -36,13 +37,17 @@ pub type ConfirmAsk<'a> = dyn FnMut(&serde_json::Value) -> bool + 'a;
 #[cfg(unix)]
 const AGENT_CONFIRM: &str = ruvi_harnessd::peer::AGENT_CONFIRM;
 
+/// What in-process runs answer for agent commands.
 const AGENTS_NEED_DAEMON: &str = "agents run only through ruvi-harnessd";
-/// What runs without Ruvi answer for `chat`: only the plugin opens its tab.
-const CHAT_NEEDS_RUVI: &str = "chat opens only inside Ruvi";
+/// What runs without Ruvi answer for the home and `chat`: only the plugin
+/// opens their tabs.
+const TABS_NEED_RUVI: &str = "the home and chats open only inside Ruvi";
 
 /// One `:Harness` subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subcommand {
+    /// Open the home tab (harness decision `0022`).
+    Home,
     /// Create a worktree for this agent name.
     New(String),
     /// Show every agent worktree.
@@ -78,7 +83,12 @@ impl Subcommand {
     pub fn uses_git(&self) -> bool {
         !matches!(
             self,
-            Self::Prompt(..) | Self::Chat(_) | Self::Cancel(_) | Self::Stop(_) | Self::Running
+            Self::Home
+                | Self::Prompt(..)
+                | Self::Chat(_)
+                | Self::Cancel(_)
+                | Self::Stop(_)
+                | Self::Running
         )
     }
 }
@@ -112,11 +122,10 @@ impl Outcome {
     }
 }
 
-/// Parses the text after `:Harness`. No subcommand means `list`.
+/// Parses the text after `:Harness`. No subcommand means the home.
 pub fn parse(args: &str) -> Result<Subcommand, String> {
     let args = args.trim();
     let (sub, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
-    let sub = if sub.is_empty() { "list" } else { sub };
     let rest = rest.trim();
     let one = |what: &str| match rest {
         "" => Err(format!("{sub} needs {what}")),
@@ -124,6 +133,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         arg => Ok(arg.to_owned()),
     };
     match sub {
+        "" => Ok(Subcommand::Home),
         "new" => one("an agent name").map(Subcommand::New),
         "list" if rest.is_empty() => Ok(Subcommand::List),
         "open" => one("an agent id").map(Subcommand::Open),
@@ -294,7 +304,7 @@ fn run_via_client(
             };
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
-        Subcommand::Chat(_) => Outcome::warn(CHAT_NEEDS_RUVI.to_owned()),
+        Subcommand::Home | Subcommand::Chat(_) => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         Subcommand::Cancel(id) => {
             call(
                 "agent/cancel",
@@ -452,7 +462,7 @@ fn run_in(
                 )),
             }
         }
-        Subcommand::Chat(_) => Outcome::warn(CHAT_NEEDS_RUVI.to_owned()),
+        Subcommand::Home | Subcommand::Chat(_) => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         Subcommand::Start(_)
         | Subcommand::Prompt(..)
         | Subcommand::Cancel(_)

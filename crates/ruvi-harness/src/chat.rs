@@ -21,21 +21,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::client::DaemonClient;
-use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
 use ruvi_harnessd::worktrees::{AgentWorktree, WorktreeError};
 use serde_json::{Value, json};
 
 use crate::chat_feed::{Feed, Opens, named_file};
-use crate::chat_marks::{Mark, Marked};
-use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
-use crate::confirm;
+use crate::chat_output;
+use crate::chat_turn::Turn;
 use crate::host::{Host, HostError};
-use crate::outcome::{Feedback, Outcomes};
+use crate::mode::{Mode, SWITCH_MODE};
+use crate::outcome::Outcomes;
 use crate::protocol::{
-    ChatBlockKind, ChatOpenParams, InputClosedParams, InputOpenParams, InputOpenResult,
-    InputSubmitParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, methods,
+    ChatOpenParams, InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, Level,
+    METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, methods,
 };
-use crate::review::{self, Reviews};
+use crate::protocol_home::{InputKeyParams, InputStatusParams, methods as home_methods};
+use crate::review::Reviews;
 
 /// Title prefix of a chat tab.
 const TAB_TITLE_PREFIX: &str = "Chat";
@@ -47,11 +47,6 @@ const INPUT_PLACEHOLDER: &str = "Message the agent; <CR> sends, <C-j> adds a lin
 const REASONS_HINT: &str = "these reasons go to the agent with your next message";
 /// Told when the user opens a review that is over.
 const REVIEW_OVER: &str = "this review is over";
-/// Follows the number of marked messages the agent does not get.
-const MARKS_LEFT_OUT: &str =
-    "marked message(s) did not reach the agent: too much text, or gone from the chat";
-/// Separates what the harness says ahead of a message from the user's words.
-const MESSAGE_FOLLOWS: &str = "The user's message follows.";
 /// Why no chat opens in a Ruvi without the chat view.
 const OLD_RUVI: &str = "this Ruvi has no chat view (Ruvi decision 0032); update it";
 
@@ -74,6 +69,8 @@ struct Chat {
     feed: Feed,
     /// A turn is running: one at a time per chat.
     busy: Arc<AtomicBool>,
+    /// What the next message is sent in.
+    mode: Mode,
 }
 
 /// The open chats, by input box.
@@ -131,6 +128,12 @@ impl Chats {
         else {
             return;
         };
+        self.send(host, input, &text, &marked);
+    }
+
+    /// Sends `text` from the box `input` to its agent, as a reply to the
+    /// `marked` blocks.
+    pub fn send(&self, host: &Host, input: u64, text: &str, marked: &[u64]) {
         let text = text.trim();
         let chats = self.lock();
         let Some(chat) = chats.get(&input) else {
@@ -150,7 +153,7 @@ impl Chats {
             return;
         }
         chat.feed.settle_failed_turns();
-        let marks = chat.feed.marked(&marked);
+        let marks = chat.feed.marked(marked);
         chat.feed.show(chat_output::user_text(text));
         let turn = Turn {
             host: host.clone(),
@@ -158,15 +161,30 @@ impl Chats {
             worktree: chat.worktree.clone(),
             feed: chat.feed.clone(),
             text: text.to_owned(),
+            mode: chat.mode,
             marked: marked.len(),
             marks,
             feedback: self.outcomes.feedback(&chat.target),
         };
         let (busy, chats) = (chat.busy.clone(), self.clone());
         tokio::spawn(async move {
-            turn.run(&chats).await;
+            turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
             busy.store(false, Ordering::Release);
         });
+    }
+
+    /// Takes a `ui/input/key`: switches the mode of the chat's next message.
+    /// The turn that runs keeps the one it started in.
+    pub fn key(&self, host: &Host, params: Value) {
+        let Ok(InputKeyParams { input, action }) = serde_json::from_value(params) else {
+            return;
+        };
+        let mut chats = self.lock();
+        let Some(chat) = chats.get_mut(&input).filter(|_| action == SWITCH_MODE) else {
+            return;
+        };
+        chat.mode = chat.mode.switched();
+        show_mode(host, input, chat.mode);
     }
 
     /// Takes a `chat/open`: shows what the block stands for.
@@ -265,95 +283,6 @@ pub fn is_running(list: &Value, id: &str, worktree: &Path) -> bool {
     })
 }
 
-/// One message to the agent and what comes of it.
-struct Turn {
-    host: Host,
-    target: Target,
-    worktree: PathBuf,
-    feed: Feed,
-    text: String,
-    /// How many blocks the user marked, and those the chat still has.
-    marked: usize,
-    marks: Vec<Mark>,
-    feedback: Option<Feedback>,
-}
-
-/// What the agent reads: what the harness says `ahead`, then the user's
-/// words.
-fn prompt(ahead: &str, text: &str) -> String {
-    if ahead.is_empty() {
-        return text.to_owned();
-    }
-    format!("{ahead}{MESSAGE_FOLLOWS}\n\n{text}")
-}
-
-impl Turn {
-    async fn run(mut self, chats: &Chats) {
-        let diagnostics = crate::diagnostics::fetch(&self.host).await;
-        let runtime = tokio::runtime::Handle::current();
-        let (host, target, feed) = (self.host.clone(), self.target.clone(), self.feed.clone());
-        let output = TurnOutput::new(&self.target.id, &self.worktree);
-        let feedback = self.feedback.as_ref().map(|f| f.text.as_str());
-        let (feedback, text) = (feedback.unwrap_or_default().to_owned(), self.text.clone());
-        let (worktree, count) = (self.worktree.clone(), self.marked);
-        let marks = std::mem::take(&mut self.marks);
-        let ended = tokio::task::spawn_blocking(move || {
-            let marked = Marked::new(&worktree, marks);
-            let left_out = count - marked.messages.len();
-            if left_out > 0 {
-                let told = format!("{left_out} {MARKS_LEFT_OUT}");
-                feed.show(chat_output::note("marked", &told));
-            }
-            let mut params = json!({
-                "repoPath": target.project_root,
-                "id": target.id,
-                "prompt": prompt(&(marked.prompt() + &feedback), &text),
-                "confirm": true,
-            });
-            crate::diagnostics::attach(&mut params, diagnostics);
-            marked.attach(&mut params);
-            run_turn(&target, &params, output, &feed, &mut |ask| {
-                let words = confirm::question(ask);
-                let block = feed.wait(ChatBlockKind::Permission, &words, None);
-                let allowed = crate::plugin::ask_user(&runtime, &host, ask);
-                let answer = if allowed {
-                    "allowed once"
-                } else {
-                    "not allowed"
-                };
-                feed.settle(block);
-                feed.update(block, &format!("{words}\n{answer}"));
-                allowed
-            })
-        })
-        .await;
-        match ended {
-            Ok(TurnEnd::Finished) => {
-                if let Some(feedback) = &self.feedback {
-                    chats.outcomes.delivered(feedback);
-                }
-            }
-            Ok(TurnEnd::Cancelled | TurnEnd::Failed) => {}
-            Err(err) => eprintln!("ruvi-harness: a chat turn failed: {err}"),
-        }
-        if let Some(reviews) = &chats.reviews {
-            self.review(reviews, &chats.outcomes).await;
-        }
-    }
-
-    /// Opens the review of the turn's work, which waits in the chat.
-    async fn review(&self, reviews: &Reviews, outcomes: &Outcomes) {
-        let opened = |review, note| outcomes.opened(review, &self.target, &self.feed, note);
-        let note = match review::after_turn(&self.host, &self.target, reviews, opened).await {
-            Ok(note) => note,
-            Err(err) => Some(format!("no review of this turn: {err}")),
-        };
-        if let Some(note) = note {
-            self.feed.show(chat_output::note("review", &note));
-        }
-    }
-}
-
 async fn tell(host: &Host, message: &str) {
     crate::plugin::show(host, true, Level::Info, message.to_owned()).await;
 }
@@ -373,14 +302,36 @@ async fn open_file(host: &Host, worktree: &Path, words: &str) {
     }
 }
 
+/// Shows `mode` in the statusline. An older Ruvi has no place for it.
+fn show_mode(host: &Host, input: u64, mode: Mode) {
+    let (host, status) = (host.clone(), vec![mode.span()]);
+    tokio::spawn(async move {
+        let params = InputStatusParams { input, status };
+        let shown = host.request::<_, Value>(home_methods::UI_INPUT_STATUS, &params);
+        if let Err(err) = shown.await {
+            eprintln!("ruvi-harness: cannot show the mode: {err}");
+        }
+    });
+}
+
+/// How a chat starts.
+#[derive(Clone, Debug, Default)]
+pub struct Start {
+    /// The mode of its first message.
+    pub mode: Mode,
+    /// The key that switches it.
+    pub mode_key: String,
+}
+
 /// Opens the chat tab on `worktree`, with its docked input. Returns the
-/// message to show.
+/// input's id.
 pub async fn open(
     host: &Host,
     chats: &Chats,
     target: Target,
     worktree: PathBuf,
-) -> Result<String, HostError> {
+    start: Start,
+) -> Result<u64, HostError> {
     let TabOpenResult { tab } = host
         .request(
             methods::TAB_OPEN,
@@ -398,6 +349,7 @@ pub async fn open(
                 tab,
                 prompt: INPUT_PROMPT.to_owned(),
                 placeholder: INPUT_PLACEHOLDER.to_owned(),
+                keys: vec![Mode::key(&start.mode_key)],
             },
         )
         .await?;
@@ -412,7 +364,6 @@ pub async fn open(
             },
             _ => err,
         })?;
-    let message = format!("{}: chat opened in a new tab", target.id);
     let feed = Feed::new(host.clone(), tab);
     chats.outcomes.reopened(&target, &feed);
     let chat = Chat {
@@ -420,51 +371,11 @@ pub async fn open(
         worktree,
         feed,
         busy: Arc::default(),
+        mode: start.mode,
     };
     chats.lock().insert(input, chat);
-    Ok(message)
-}
-
-/// Runs one turn: `agent/prompt` with `params`, its output shown in `feed`.
-/// Tool asks go to `confirm`. Blocks on the daemon.
-fn run_turn(
-    target: &Target,
-    params: &Value,
-    mut output: TurnOutput,
-    feed: &Feed,
-    confirm: &mut dyn FnMut(&Value) -> bool,
-) -> TurnEnd {
-    let answer = DaemonClient::new(&target.socket)
-        .call_streaming(
-            "agent/prompt",
-            params,
-            &mut |method, ask| {
-                if method == AGENT_CONFIRM {
-                    Ok(json!({ "allow": confirm(ask) }))
-                } else {
-                    Err((METHOD_NOT_FOUND, format!("unknown ask `{method}`")))
-                }
-            },
-            &mut |method, note| {
-                if method == AGENT_OUTPUT {
-                    for shown in output.accept(note) {
-                        feed.show(shown);
-                    }
-                }
-            },
-        )
-        .map_err(|err| err.to_string());
-    let (shown, last, end) = output.end(&answer);
-    for out in shown {
-        feed.show(out);
-    }
-    match (&end, last) {
-        (TurnEnd::Failed, (kind, text)) => {
-            feed.wait(kind, &text, Some(Opens::FailedTurn));
-        }
-        (_, (kind, text)) => feed.show(ChatOut::Block(kind, text)),
-    }
-    end
+    show_mode(host, input, start.mode);
+    Ok(input)
 }
 
 #[cfg(test)]

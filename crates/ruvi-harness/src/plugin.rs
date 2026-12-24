@@ -14,18 +14,30 @@ use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
 #[cfg(unix)]
-use crate::chat::{self, Chats};
-use crate::commands::{self, COMMAND_NAME, ConfirmAsk, Outcome, Subcommand};
+use crate::chat::Chats;
+use crate::commands::{
+    self, COMMAND_NAME, ConfirmAsk, Outcome, Subcommand, WORKTREES_COMMAND_NAME,
+};
 use crate::complete;
 use crate::confirm;
 use crate::diagnostics;
 use crate::framing::{read_message, write_message};
+#[cfg(unix)]
+use crate::home::{Home, Place};
 use crate::host::{Host, HostError};
 use crate::protocol::{
     CommandCompleteParams, CommandRunParams, ConfirmResult, INVALID_PARAMS, InitializeParams,
     Level, METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams,
     methods,
 };
+#[cfg(unix)]
+use crate::protocol_home::methods as home_methods;
+#[cfg(unix)]
+use crate::worktrees_view::WorktreesView;
+
+#[cfg(unix)]
+#[path = "plugin_tabs.rs"]
+mod tabs;
 
 /// The grant `ui/notify` and `tab/open` need; without it, messages go to
 /// Ruvi's log.
@@ -71,6 +83,23 @@ enum Flow {
 struct Session {
     root: Option<PathBuf>,
     data_dir: PathBuf,
+    config: Arc<HarnessConfig>,
+}
+
+impl Session {
+    fn socket(&self) -> PathBuf {
+        self.data_dir
+            .join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME)
+    }
+
+    #[cfg(unix)]
+    fn place(&self) -> Place {
+        Place {
+            root: self.root.clone(),
+            data_dir: self.data_dir.clone(),
+            socket: self.socket(),
+        }
+    }
 }
 
 struct Plugin {
@@ -85,6 +114,10 @@ struct Plugin {
     /// The open chat tabs.
     #[cfg(unix)]
     chats: Chats,
+    #[cfg(unix)]
+    home: Home,
+    #[cfg(unix)]
+    worktrees: WorktreesView,
 }
 
 impl Plugin {
@@ -97,6 +130,10 @@ impl Plugin {
             busy: Arc::new(AtomicBool::new(false)),
             #[cfg(unix)]
             chats: Chats::reviewing(),
+            #[cfg(unix)]
+            home: Home::default(),
+            #[cfg(unix)]
+            worktrees: WorktreesView::default(),
         }
     }
 
@@ -150,9 +187,34 @@ impl Plugin {
     fn notification(&mut self, method: &str, params: Value) -> Flow {
         match method {
             #[cfg(unix)]
-            methods::UI_INPUT_SUBMIT => self.chats.submit(&self.host, params),
+            methods::UI_INPUT_SUBMIT => self.submit(params),
             #[cfg(unix)]
-            methods::UI_INPUT_CLOSED => self.chats.closed(params),
+            methods::UI_INPUT_CLOSED => {
+                self.home.closed(&params);
+                self.chats.closed(params);
+            }
+            #[cfg(unix)]
+            home_methods::UI_INPUT_KEY => {
+                if !self.home.key(&params) {
+                    self.chats.key(&self.host, params);
+                }
+            }
+            #[cfg(unix)]
+            home_methods::HOME_SHOW => self.open_home(true),
+            #[cfg(unix)]
+            home_methods::HOME_ACTION => {
+                if self.home.wants_worktrees(params) {
+                    self.list_worktrees();
+                }
+            }
+            #[cfg(unix)]
+            home_methods::UI_KEY => {
+                if let Some(id) = self.worktrees.key(&self.host, params) {
+                    self.run_command(Subcommand::Open(id));
+                }
+            }
+            #[cfg(unix)]
+            home_methods::UI_CLOSED => self.worktrees.closed(params),
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
@@ -190,34 +252,43 @@ impl Plugin {
                 missing.join(", ")
             ));
         }
-        let (_, problem) = HarnessConfig::from_value(&params.config);
+        let (config, problem) = HarnessConfig::from_value(&params.config);
         self.problems.extend(problem);
         self.granted = params.granted;
         self.session = Some(Session {
             root: params.root,
             data_dir: params.data_dir,
+            config: Arc::new(config),
         });
     }
 
-    /// Runs `:Harness` off the message loop. Ruvi gets its answer at once; the
-    /// result comes as a message.
+    /// Runs a command of the plugin.
     fn command(&self, run: &CommandRunParams) {
+        #[cfg(unix)]
+        if run.name == WORKTREES_COMMAND_NAME {
+            return self.list_worktrees();
+        }
         if run.name != COMMAND_NAME {
             self.tell_user(Level::Error, &format!("unknown command :{}", run.name));
             return;
         }
-        let sub = match commands::parse(&run.args) {
-            Ok(sub) => sub,
-            Err(err) => return self.tell_user(Level::Error, &format!(":{COMMAND_NAME}: {err}")),
+        match commands::parse(&run.args) {
+            Ok(sub) => self.run_command(sub),
+            Err(err) => self.tell_user(Level::Error, &format!(":{COMMAND_NAME}: {err}")),
+        }
+    }
+
+    /// Runs `:Harness` off the message loop. Ruvi gets its answer at once; the
+    /// result comes as a message.
+    fn run_command(&self, sub: Subcommand) {
+        #[cfg(unix)]
+        if sub == Subcommand::Home {
+            return self.open_home(false);
+        }
+        let Some((root, session)) = self.project() else {
+            return;
         };
-        let Some(Session {
-            root: Some(root),
-            data_dir,
-        }) = self.session.clone()
-        else {
-            return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: no project is open"));
-        };
-        let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
+        let socket_path = session.socket();
         if let Subcommand::Chat(id) = sub {
             return self.chat(id, root, socket_path);
         }
@@ -251,35 +322,27 @@ impl Plugin {
         });
     }
 
-    /// Opens a chat tab with running agent `id`, off the message loop. The
-    /// tab needs the `ui` grant, and the agent must run.
-    #[cfg(unix)]
-    fn chat(&self, id: String, project_root: PathBuf, socket: PathBuf) {
+    /// The project and the session, or a message when no project is open.
+    fn project(&self) -> Option<(PathBuf, Session)> {
+        let open = self
+            .session
+            .clone()
+            .and_then(|s| Some((s.root.clone()?, s)));
+        if open.is_none() {
+            self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: no project is open"));
+        }
+        open
+    }
+
+    /// Whether `what` may use Ruvi's screen; says so when it may not.
+    fn needs_ui(&self, what: &str) -> bool {
         if !self.has_ui() {
-            return self.tell_user(
+            self.tell_user(
                 Level::Warn,
-                &format!(":{COMMAND_NAME} chat needs the {UI_GRANT} grant"),
+                &format!(":{COMMAND_NAME} {what} needs the {UI_GRANT} grant"),
             );
         }
-        let (host, chats) = (self.host.clone(), self.chats.clone());
-        let target = chat::Target {
-            id,
-            project_root,
-            socket,
-        };
-        tokio::spawn(async move {
-            let lookup = target.clone();
-            let (level, message) =
-                match tokio::task::spawn_blocking(move || chat::locate(&lookup)).await {
-                    Ok(Ok(worktree)) => match chat::open(&host, &chats, target, worktree).await {
-                        Ok(message) => (Level::Info, message),
-                        Err(err) => (Level::Error, format!("cannot open a chat: {}", err.message)),
-                    },
-                    Ok(Err(problem)) => (Level::Warn, problem),
-                    Err(err) => (Level::Error, format!("failed: {err}")),
-                };
-            show(&host, true, level, message).await;
-        });
+        self.has_ui()
     }
 
     #[cfg(not(unix))]
@@ -320,6 +383,7 @@ impl Plugin {
                     Some(Session {
                         root: Some(root),
                         data_dir,
+                        ..
                     }),
                 ) => tokio::task::spawn_blocking(move || complete_items(source, &root, &data_dir))
                     .await

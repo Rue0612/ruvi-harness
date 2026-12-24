@@ -10,6 +10,8 @@ use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::chat_output::ChatOut;
+use crate::protocol::ChatBlockKind;
 
 const ID: &str = "a-1";
 const TAB: u64 = 1;
@@ -124,14 +126,30 @@ fn reply(writer: &mut UnixStream, request: &Value, result: &Value) {
     writeln!(writer, "{message}").unwrap();
 }
 
-/// Opens a chat through the fake Ruvi, answering its three requests.
+fn start() -> Start {
+    Start {
+        mode_key: "<Tab>".to_owned(),
+        ..Start::default()
+    }
+}
+
+/// Takes the next call, which must show a mode, and returns its name.
+async fn mode_shown(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>) -> String {
+    let call = expect(rx, home_methods::UI_INPUT_STATUS).await;
+    assert_eq!(call["params"]["input"], INPUT);
+    answer(host, &call, &Value::Null);
+    let name = &call["params"]["status"][0]["text"];
+    name.as_str().unwrap().to_owned()
+}
+
+/// Opens a chat through the fake Ruvi, answering its requests.
 async fn open_chat(dir: &Path) -> (Host, mpsc::UnboundedReceiver<Value>, Chats) {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (host, chats) = (Host::new(tx), Chats::default());
     let opening = tokio::spawn({
         let (host, chats, target) = (host.clone(), chats.clone(), target(dir));
         let worktree = dir.join("wt");
-        async move { open(&host, &chats, target, worktree).await }
+        async move { open(&host, &chats, target, worktree, start()).await }
     });
     // A tab of its own with the input docked in it: never a split or panel
     // (decision 0005, Ruvi decision 0032).
@@ -149,10 +167,8 @@ async fn open_chat(dir: &Path) -> (Host, mpsc::UnboundedReceiver<Value>, Chats) 
     let probe = expect(&mut rx, methods::CHAT_PENDING).await;
     assert_eq!(probe["params"], json!({ "tab": TAB, "blocks": [] }));
     answer(&host, &probe, &Value::Null);
-    assert_eq!(
-        opening.await.unwrap().unwrap(),
-        "a-1: chat opened in a new tab"
-    );
+    assert_eq!(opening.await.unwrap().unwrap(), INPUT);
+    assert_eq!(mode_shown(&host, &mut rx).await, "Build");
     (host, rx, chats)
 }
 
@@ -165,7 +181,7 @@ async fn open_fails_without_the_chat_view() {
     let dir = tempfile::tempdir().unwrap();
     let opening = tokio::spawn({
         let (host, chats, target) = (host.clone(), chats.clone(), target(dir.path()));
-        async move { open(&host, &chats, target, PathBuf::from("/wt")).await }
+        async move { open(&host, &chats, target, PathBuf::from("/wt"), start()).await }
     });
     let tab = expect(&mut rx, methods::TAB_OPEN).await;
     answer(&host, &tab, &json!({ "tab": TAB }));
@@ -193,7 +209,7 @@ async fn submit_prompts_the_agent_and_streams_its_output() {
                 assert_eq!(request["method"], "agent/prompt");
                 assert_eq!(
                     request["params"],
-                    json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "confirm": true,
+                    json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "mode": "build", "confirm": true,
                         "diagnostics": [{ "message": "m" }] })
                 );
                 for (id, text) in [(ID, "Hel"), ("b-2", "not mine"), (ID, "lo")] {

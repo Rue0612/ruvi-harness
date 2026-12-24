@@ -82,6 +82,8 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 
 | Command | What it does |
 |---|---|
+| `:Harness` | Start screen: write what you want, and a new agent starts on it |
+| `:HarnessWorktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:Harness start {agent}` | Start an agent in a new worktree |
 | `:Harness chat {id}` | Chat in a new tab. Closing it stops the current turn |
 | `:Harness prompt {id} {text}` | Send one message and show the answer |
@@ -89,7 +91,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | `:Harness stop {id}` | End the agent and keep its worktree |
 | `:Harness running` | List running agents |
 | `:Harness new {name}` | New worktree on `ruvi/agent/{name}-{n}`, from `HEAD`. Names use `a-z`, `0-9` and `-`, up to 32 characters |
-| `:Harness list` or `:Harness` | List worktrees |
+| `:Harness list` | List worktrees in a message |
 | `:Harness open {id}` | Open the worktree in a tab |
 | `:Harness checkpoint {id} [message]` | Commit everything in the worktree |
 | `:Harness remove {id}` | Remove the worktree and branch, unless work would be lost |
@@ -97,6 +99,8 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 
 `<Tab>` completes subcommands, ids and agent names.
 
+- **Start screen:** `<leader>hn` opens it, and `home = "ruvi-harness"` in your `config.toml` makes it Ruvi's first screen. `<CR>` starts the agent, `<Tab>` switches Build and Plan, `<C-a>` the agent. `<Esc>` shows the menu and `i` goes back to the text.
+- **Build and Plan:** in Plan the agent only reads. `<Tab>` switches them in a chat too, for your next message.
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. The `shell` tool always asks.
 - **Chat:** `<CR>` on a review opens it, and on a tool's line the file it names. Open reviews, questions, reject reasons not sent yet and failed turns wait in the pending list (`<leader>hp`).
 - **Marked messages:** press `v` on messages in the chat, then `i` to reply to them. The agent is told which ones they are, and reads their text with its `chat_read` tool. It can't read the rest of the chat.
@@ -125,6 +129,29 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25) |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
+
+### Start screen
+
+```toml
+# The logo's animation. It plays once and stops.
+[plugin.ruvi-harness.config.home]
+animation = true  # false shows the finished logo
+blinks = 2        # before the h stays lit, 0 to 20
+# Milliseconds, 1 to 10000.
+type_ms = 140     # each letter of "ruvi"
+blink_ms = 600    # each half of a blink
+start_ms = 300    # the short waits before typing and before the dots
+hold_ms = 520     # "ruvi", once typed
+frame_ms = 70     # each frame of the dots, 17 to build the cursor
+
+[plugin.ruvi-harness.config.keys]
+switch_mode = "<Tab>"   # Build or Plan, here and in chats
+switch_agent = "<C-a>"
+# In the menu.
+new_agent = "n"
+pending = "p"
+worktrees = "w"
+```
 
 ### Agents
 

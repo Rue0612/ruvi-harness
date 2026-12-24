@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::protocol_home::ViewKey;
+
 /// Plugin protocol version this plugin speaks.
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -14,6 +16,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const METHOD_NOT_FOUND: i64 = -32601;
 /// JSON-RPC error code for parameters that do not fit the method.
 pub const INVALID_PARAMS: i64 = -32602;
+
+/// JSON-RPC error code when Ruvi refuses a call.
+pub const PERMISSION_DENIED: i64 = -32010;
 
 /// Method names, as in Ruvi's `ruvi_protocols::plugin::methods`.
 pub mod methods {
@@ -214,6 +219,9 @@ pub struct InputOpenParams {
     pub tab: u64,
     pub prompt: String,
     pub placeholder: String,
+    /// The plugin's own keys while the user writes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<ViewKey>,
 }
 
 /// `ui/input/open` result.
