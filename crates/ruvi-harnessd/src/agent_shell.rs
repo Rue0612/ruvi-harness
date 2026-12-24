@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use collective::compact::clean_line;
-use ruvi_harness_sandbox::{ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, ExecutionMode};
+use ruvi_harness_sandbox::{
+    ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, ExecutionMode, REPORT_PREFIX,
+};
 use serde_json::{Value, json};
 
 use crate::agent_confirm::INPUT_LIMIT;
