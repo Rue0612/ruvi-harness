@@ -1,13 +1,13 @@
 # 0002. The proxy opens TLS and adds the API key
 
-Accepted, 2026-12-15
+Accepted, 2026-12-15. Decision 0014 checks each request and refuses tunnels to a credential host.
 
 **Decision:** a host with an injected header is a credential host.
 - The agent sends plain `http://host/...` to the proxy with a placeholder key, on port 80 only.
 - The proxy opens TLS to `host:443` and checks the certificate against Mozilla's roots (`webpki-roots`). If that fails, it answers `502` and sends nothing.
 - The real header replaces every header of the same name, in any case.
 - The allowlist checks the port really used, 443.
-- A `CONNECT` tunnel to that host gets no header. Neither do other hosts.
+- Other hosts get no header.
 - New crates: `rustls` with `ring`, and `webpki-roots`.
 
 **Why:** LLM APIs are HTTPS only, and a proxy can't add a header inside a `CONNECT` tunnel. This way the key never enters the sandbox, and the secret scanner still checks the request. Bundled roots work the same on every system.

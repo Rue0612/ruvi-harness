@@ -75,7 +75,7 @@ pub(super) fn nested_repositories(git: &Git) -> Result<Vec<String>, GitError> {
             let entry = std::str::from_utf8(entry).ok();
             let path = entry.and_then(|entry| entry.split_once('\t'));
             path.map(|(_, path)| path.to_owned())
-                .ok_or_else(|| GitError {
+                .ok_or_else(|| GitError::Failed {
                     command: "ls-files".to_owned(),
                     message: "a repository inside the worktree has a name that is not UTF-8"
                         .to_owned(),

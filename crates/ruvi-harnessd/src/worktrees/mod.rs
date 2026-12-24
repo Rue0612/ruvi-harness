@@ -246,7 +246,10 @@ impl WorktreeStore {
     pub fn open(project: &Path, data_dir: &Path) -> Result<Self, WorktreeError> {
         let common = Git::in_dir(project)
             .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
-            .map_err(|_| WorktreeError::NotARepo(project.to_path_buf()))?;
+            .map_err(|err| match err {
+                GitError::Failed { .. } => WorktreeError::NotARepo(project.to_path_buf()),
+                refused @ GitError::Refused(_) => refused.into(),
+            })?;
         let common_dir = PathBuf::from(common);
         // The main worktree is the parent of the common `.git` directory; a
         // bare repository has none.
@@ -457,6 +460,8 @@ impl WorktreeStore {
     }
 }
 
+#[cfg(test)]
+mod config_tests;
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]

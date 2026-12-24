@@ -2,7 +2,8 @@
 //!
 //! Every call disables repository hooks and `core.fsmonitor`, never enters
 //! submodules, reads no global config, never prompts, and returns git's trimmed stdout or a [`GitError`]
-//! with its stderr. Calls that touch an agent's worktree name its git
+//! with its stderr. A repository whose own config names a program gets no
+//! call at all (see [`crate::git_config`]). Calls that touch an agent's worktree name its git
 //! directory and work tree explicitly (see [`Git::in_worktree`]): the `.git`
 //! file inside a worktree is written by the agent, so it is never trusted to
 //! say where the repository is.
@@ -12,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub use ruvi_harness_sandbox::NO_GLOBAL_CONFIG;
+
+use crate::git_config::{LIST_ARGS, ProgramSetting, program_setting};
 
 /// `core.hooksPath` while the harness runs git: repository hooks never run.
 const NO_HOOKS: &str = "core.hooksPath=/dev/null";
@@ -33,12 +36,18 @@ const NO_RECURSE: &str = "submodule.recurse=false";
 
 /// A failed git call.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("git {command}: {message}")]
-pub struct GitError {
-    /// The git arguments that failed.
-    pub command: String,
-    /// What git printed on stderr, or why it could not run.
-    pub message: String,
+pub enum GitError {
+    /// Git ran and failed, or could not run.
+    #[error("git {command}: {message}")]
+    Failed {
+        /// The git arguments that failed.
+        command: String,
+        /// What git printed on stderr, or why it could not run.
+        message: String,
+    },
+    /// Git was not started, because the repository's config names a program.
+    #[error(transparent)]
+    Refused(#[from] ProgramSetting),
 }
 
 /// Where a git command runs.
@@ -72,12 +81,21 @@ impl Git {
         }
     }
 
+    /// Runs `git <args>` like [`Self::start`], unless the repository's config
+    /// names a program. Every call checks it, since it can change at any time.
+    fn execute(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, GitError> {
+        if let Some(setting) = program_setting(&self.start(LIST_ARGS, &[])?) {
+            return Err(setting.into());
+        }
+        self.start(args, env)
+    }
+
     /// Runs `git <args>` with extra environment variables; returns raw stdout bytes.
     ///
     /// Repository config can name an external diff helper, which no `-c` value
     /// turns off: a command that prints a diff must pass `--no-ext-diff` and
     /// `--no-textconv`.
-    fn execute(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, GitError> {
+    fn start(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, GitError> {
         let mut command = Command::new(GIT_PROGRAM);
         command.args(["-c", NO_RECURSE]);
         command.args(self.location_args());
@@ -98,14 +116,14 @@ impl Git {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
             .envs(env.iter().copied());
-        let output = command.output().map_err(|e| GitError {
+        let output = command.output().map_err(|e| GitError::Failed {
             command: args.first().copied().unwrap_or_default().to_owned(),
             message: format!("could not run git: {e}"),
         })?;
         if output.status.success() {
             Ok(output.stdout)
         } else {
-            Err(GitError {
+            Err(GitError::Failed {
                 command: args.join(" "),
                 message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
             })
