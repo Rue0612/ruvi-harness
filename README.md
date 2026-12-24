@@ -68,6 +68,8 @@ version = "0.1"
 
 On macOS, agents don't start yet, because there's no sandbox for them. The plugin itself needs `allow_unsandboxed = true` there (`:help allow_unsandboxed`).
 
+Agents don't work in Git LFS projects yet, or where the project's own `.git/config` names a program, like `core.sshCommand` or `gpg.program`. Move those settings to `~/.gitconfig` ([why](./docs/decisions/0012-git-config-that-names-programs.md)).
+
 Start the daemon, then use `:Harness` in Ruvi:
 
 ```sh
