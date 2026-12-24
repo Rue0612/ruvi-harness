@@ -7,9 +7,11 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
+use ruvi_harnessd::agent_chat_read::TOOL_CHAT_READ;
 use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use serde_json::{Value, json};
 
+use super::chat::CHAT_PROMPT;
 use super::git::{GIT_PROMPT, look};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
@@ -56,12 +58,7 @@ pub fn run_fake_driver() {
                 say(&mut out, &id.unwrap(), &text);
             }
             "driver/prompt" if msg["params"]["prompt"] == STREAM_PROMPT => {
-                for event in [
-                    json!({ "type": "text_delta", "text": "one " }),
-                    json!({ "type": "tool_call", "tool": "Bash", "summary": "Run: ls" }),
-                    json!({ "type": "text_delta", "text": "two" }),
-                    json!({ "type": "quota_exhausted", "provider_id": BACKEND, "reason": "slow down" }),
-                ] {
+                for event in stream_events() {
                     emit(&mut out, &event);
                 }
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
@@ -89,17 +86,21 @@ pub fn run_fake_driver() {
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == SHELL_PROMPT => {
-                say(&mut out, &id.unwrap(), &shell_answer());
+                say(
+                    &mut out,
+                    &id.unwrap(),
+                    &tool_answer(TOOL_SHELL, &json!({ "command": SHELL_COMMAND })),
+                );
+            }
+            "driver/prompt" if msg["params"]["prompt"] == CHAT_PROMPT => {
+                let answer = tool_answer(TOOL_CHAT_READ, &json!({ "message": 1 }));
+                say(&mut out, &id.unwrap(), &answer);
             }
             "driver/prompt" if msg["params"]["prompt"] == SILENT_PROMPT => {
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == FAIL_PROMPT => {
-                emit(&mut out, &usage());
-                let error = json!({ "code": -32000, "message": "the model call failed" });
-                let resp = json!({ "jsonrpc": "2.0", "id": id, "error": error });
-                writeln!(out, "{resp}").unwrap();
-                out.flush().unwrap();
+                fail(&mut out, id.as_ref());
             }
             "driver/prompt" => {
                 emit(
@@ -134,12 +135,12 @@ fn answer(msg: &Value, mcp_server: &Value) -> String {
     }
 }
 
-/// What the `shell` tool answers when called straight on the MCP socket.
-fn shell_answer() -> String {
+/// What `tool` answers when called straight on the MCP socket.
+fn tool_answer(tool: &str, arguments: &Value) -> String {
     let socket = PathBuf::from(ZONE_A_MCP_DIR).join(MCP_SOCKET_NAME);
     let mut stream = UnixStream::connect(socket).unwrap();
     let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": { "name": TOOL_SHELL, "arguments": { "command": SHELL_COMMAND } } });
+        "params": { "name": tool, "arguments": arguments } });
     writeln!(stream, "{request}").unwrap();
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
@@ -147,6 +148,25 @@ fn shell_answer() -> String {
     answer["result"]["content"][0]["text"]
         .as_str()
         .map_or(line, str::to_owned)
+}
+
+/// One of each kind of output.
+fn stream_events() -> [Value; 4] {
+    [
+        json!({ "type": "text_delta", "text": "one " }),
+        json!({ "type": "tool_call", "tool": "Bash", "summary": "Run: ls" }),
+        json!({ "type": "text_delta", "text": "two" }),
+        json!({ "type": "quota_exhausted", "provider_id": BACKEND, "reason": "slow down" }),
+    ]
+}
+
+/// Reports usage, then fails the prompt `id`.
+fn fail(out: &mut std::io::Stdout, id: Option<&Value>) {
+    emit(out, &usage());
+    let error = json!({ "code": -32000, "message": "the model call failed" });
+    let resp = json!({ "jsonrpc": "2.0", "id": id, "error": error });
+    writeln!(out, "{resp}").unwrap();
+    out.flush().unwrap();
 }
 
 /// Answers the prompt `id` with `text` and ends the turn.

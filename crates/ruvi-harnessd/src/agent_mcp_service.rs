@@ -6,10 +6,11 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use collective::compact::outputs::OutputStore;
+use collective::compact::outputs::{MAX_READ_BYTES, MAX_READ_LINES, OutputStore};
 use collective::mcp::{INVALID_PARAMS, METHOD_NOT_FOUND, McpHandler, TOOL_READ_CAPSULE};
 use serde_json::{Value, json};
 
+use crate::agent_chat_read::{self, MarkedMessages, TOOL_CHAT_READ};
 use crate::agent_diagnostics::{self, DiagnosticsAnswer, EditorDiagnostics, TOOL_LSP_DIAGNOSTICS};
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell::{self, Shell, TOOL_SHELL};
@@ -38,6 +39,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_SHELL,
     TOOL_VERIFY,
     TOOL_LSP_DIAGNOSTICS,
+    TOOL_CHAT_READ,
     TOOL_READ_SLICE,
     TOOL_READ_SYMBOL,
     TOOL_EDIT_SLICE,
@@ -77,8 +79,8 @@ pub trait AgentToolService: Send + Sync {
 
 /// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`], and
 /// only its own task capsule; plus `output_read` over this agent's own
-/// command outputs, and `shell_cargo`, `shell_git`, `shell`, `verify` and
-/// `lsp_diagnostics` when given. One instance serves one agent.
+/// command outputs, and `shell_cargo`, `shell_git`, `shell`, `verify`,
+/// `lsp_diagnostics` and `chat_read` when given. One instance serves one agent.
 #[derive(Debug)]
 pub struct AgentCapsuleTools {
     handler: McpHandler,
@@ -89,6 +91,7 @@ pub struct AgentCapsuleTools {
     verify: Option<Arc<Verifier>>,
     stats: Option<Arc<AgentStats>>,
     diagnostics: Option<Arc<EditorDiagnostics>>,
+    marked: Option<Arc<MarkedMessages>>,
     reads: Option<Arc<SurgicalReads>>,
     edits: Option<Arc<SurgicalEdits>>,
     map: Option<Arc<SurgicalMap>>,
@@ -108,6 +111,7 @@ impl AgentCapsuleTools {
             verify: None,
             stats: None,
             diagnostics: None,
+            marked: None,
             reads: None,
             edits: None,
             map: None,
@@ -154,6 +158,14 @@ impl AgentCapsuleTools {
     #[must_use]
     pub fn with_diagnostics(mut self, store: Arc<EditorDiagnostics>) -> Self {
         self.diagnostics = Some(store);
+        self
+    }
+
+    /// Also serves `chat_read` from `store`, which the supervisor refreshes
+    /// at each prompt.
+    #[must_use]
+    pub fn with_marked(mut self, store: Arc<MarkedMessages>) -> Self {
+        self.marked = Some(store);
         self
     }
 
@@ -221,6 +233,22 @@ impl AgentCapsuleTools {
         }
     }
 
+    /// `chat_read`'s answer: the whole message, or its first page with a
+    /// handle to the rest.
+    fn message_result(&self, result: Result<String, String>) -> Value {
+        let text = match result {
+            Ok(text) => text,
+            Err(line) => return tool_error(&line),
+        };
+        if text.len() <= MAX_READ_BYTES && text.lines().count() <= MAX_READ_LINES {
+            return tool_text(&text);
+        }
+        let handle = self.store_output(&text);
+        let outputs = self.outputs.lock().unwrap_or_else(PoisonError::into_inner);
+        let page = agent_output_read::first_page(&outputs, &handle);
+        tool_text(&format!("{page}\n{FULL_OUTPUT_PREFIX}{handle}"))
+    }
+
     /// Notes the answered call in the flight recorder, when there is one.
     fn record(&self, message: &Value, result: &Value) {
         if let Some(stats) = &self.stats {
@@ -258,6 +286,10 @@ impl AgentCapsuleTools {
             TOOL_LSP_DIAGNOSTICS => Some(self.diagnostics.as_ref().map_or_else(
                 || tool_error("lsp_diagnostics is not available to this agent"),
                 |store| self.diagnostics_result(store.answer(arguments)),
+            )),
+            TOOL_CHAT_READ => Some(self.marked.as_ref().map_or_else(
+                || tool_error("chat_read is not available to this agent"),
+                |store| self.message_result(store.answer(arguments)),
             )),
             name @ (TOOL_READ_SLICE | TOOL_READ_SYMBOL) => Some(self.reads.as_ref().map_or_else(
                 || tool_error(&format!("{name} is not available to this agent")),
@@ -320,6 +352,9 @@ impl AgentToolService for AgentCapsuleTools {
                     if self.diagnostics.is_some() {
                         tools.push(agent_diagnostics::definition());
                     }
+                    if self.marked.is_some() {
+                        tools.push(agent_chat_read::definition());
+                    }
                     if self.reads.is_some() {
                         tools.push(agent_surgical::slice_definition());
                         tools.push(agent_surgical::symbol_definition());
@@ -381,3 +416,7 @@ fn error_response(id: &Value, code: i64, message: &str) -> Value {
         "error": { "code": code, "message": message }
     })
 }
+
+#[cfg(test)]
+#[path = "agent_mcp_chat_tests.rs"]
+mod chat_tests;

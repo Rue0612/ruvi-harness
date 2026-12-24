@@ -128,6 +128,8 @@ impl Supervisor {
                 // No editor read stands behind this turn, so the agent is told
                 // none are available rather than shown the last prompt's.
                 diagnostics: None,
+                // The user marked nothing for this turn.
+                marked: Vec::new(),
             },
             None,
         );

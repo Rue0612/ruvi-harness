@@ -49,6 +49,13 @@ pub fn call(store: &OutputStore, arguments: &Value) -> Value {
     }
 }
 
+/// The first page of the output behind `handle`, as the tool shows it.
+pub(crate) fn first_page(store: &OutputStore, handle: &str) -> String {
+    store
+        .read(handle, LineRange::default())
+        .map_or_else(|err| err.to_string(), |slice| render(&slice))
+}
+
 /// `offset` and `limit` from the arguments, defaulting to the first page.
 fn line_range(arguments: &Value) -> Result<LineRange, String> {
     let mut range = LineRange::default();

@@ -116,3 +116,38 @@ fn a_tool_line_names_only_files_of_the_worktree() {
     }
     assert_eq!(named(&secret.display().to_string()), None);
 }
+
+/// A marked block is what the user sees in it now, and only the agent's
+/// newest text is its last message.
+#[tokio::test]
+async fn marked_blocks_carry_what_the_chat_shows() {
+    let (_host, _rx, feed) = feed();
+    feed.show(ChatOut::Stream("old".to_owned()));
+    let asked = feed.wait(ChatBlockKind::Permission, "ask", None);
+    feed.update(asked, "ask\nallowed once");
+    feed.show(ChatOut::Stream("Hel".to_owned()));
+    feed.show(ChatOut::Stream("lo".to_owned()));
+    feed.show(ChatOut::Tool {
+        text: "Edit a.rs".to_owned(),
+        names: "a.rs".to_owned(),
+    });
+    let mark = |kind, text: &str, last| Mark {
+        kind,
+        text: text.to_owned(),
+        words: None,
+        last,
+    };
+    let tool = Mark {
+        words: Some("a.rs".to_owned()),
+        ..mark(ChatBlockKind::Tool, "Edit a.rs", false)
+    };
+    assert_eq!(
+        feed.marked(&[1, 2, 3, 4, 99]),
+        [
+            mark(ChatBlockKind::Agent, "old", false),
+            mark(ChatBlockKind::Permission, "ask\nallowed once", false),
+            mark(ChatBlockKind::Agent, "Hello", true),
+            tool,
+        ]
+    );
+}

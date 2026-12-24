@@ -17,6 +17,7 @@ use ruvi_harness_sandbox::{
     ResourceLimits, ScanVerdict, ZoneASpec, ZoneLauncher, write_canary_env_file,
 };
 
+use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_home::{self, ensure_private_dir};
 use crate::agent_mcp::AgentMcpServer;
@@ -79,6 +80,8 @@ pub struct LaunchInputs<'a> {
     pub asks: Arc<TurnAsks>,
     /// The current turn's editor diagnostics, shared with those tools.
     pub editor_diagnostics: Arc<EditorDiagnostics>,
+    /// The messages the current turn replies to, shared with those tools.
+    pub marked: Arc<MarkedMessages>,
     /// The task's flight recorder.
     pub stats: Arc<AgentStats>,
 }
@@ -237,6 +240,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         turn_mode: Arc::clone(&input.turn_mode),
         asks: Arc::clone(&input.asks),
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
+        marked: Arc::clone(&input.marked),
         stats: Arc::clone(&input.stats),
         secrets,
         turns: AtomicU64::new(0),
