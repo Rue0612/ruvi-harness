@@ -39,7 +39,7 @@ flowchart LR
 | **C** | One console command | Its worktree and build directory. No network and no secrets |
 
 - Zones A and C start with `bwrap --unshare-all`, then Landlock and a system call filter ([0011](./docs/decisions/0011-zone-system-call-filter.md)). If any can't be enforced, nothing runs.
-- **Egress:** the proxy allows only the listed hosts, blocks a request it can read that carries a secret, and adds API keys itself ([decision 0002](./docs/decisions/0002-credential-hosts-tls-origination.md)).
+- **Egress:** the proxy allows only the listed hosts, blocks a request it can read that carries a secret, and adds API keys itself ([decision 0002](./docs/decisions/0002-credential-hosts-tls-origination.md)). A request that gets a key must be a plain model conversation ([decision 0014](./docs/decisions/0014-credential-host-request-rules.md)).
 - **Zone C:** `.git` is read-only, missing config and hook paths are covered by empty read-only files, and CPU, memory and time are limited. A timeout kills the whole process tree.
 - **Quotas** (agents, commands, disk, tokens, cost) count across all projects.
 

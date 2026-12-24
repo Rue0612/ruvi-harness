@@ -18,7 +18,8 @@ use ruvi_harness_sandbox::{PathEscapeError, confine_path};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::git::Git;
+use crate::git::{Git, GitError};
+use crate::git_config::ProgramSetting;
 
 /// Number of leading SHA-256 digest bytes encoded in canonical `repo_id`s.
 const REPO_ID_HASH_BYTES: usize = 8;
@@ -45,7 +46,10 @@ impl RepoIdentity {
     pub fn resolve(path: &Path) -> Result<Self, RegistryError> {
         let common = Git::in_dir(path)
             .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
-            .map_err(|_| RegistryError::NotAGitRepo(path.to_path_buf()))?;
+            .map_err(|err| match err {
+                GitError::Failed { .. } => RegistryError::NotAGitRepo(path.to_path_buf()),
+                GitError::Refused(setting) => RegistryError::Refused(setting),
+            })?;
         let common_path = PathBuf::from(common);
         let common_dir = fs::canonicalize(&common_path).unwrap_or(common_path);
         let raw_root = match common_dir.file_name() {
@@ -169,6 +173,9 @@ pub enum RegistryError {
     /// Path does not belong to a non-bare Git repository.
     #[error("not a non-bare git repository: {0}")]
     NotAGitRepo(PathBuf),
+    /// The repository's config names a program, so no git command runs there.
+    #[error(transparent)]
+    Refused(ProgramSetting),
     /// Path is outside every repository explicitly attached to `task_id`.
     #[error("task `{task_id}` is not attached to `{candidate}`")]
     UnattachedRepo {
