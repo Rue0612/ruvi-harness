@@ -1,7 +1,7 @@
 //! `review/prepare`: what an agent's work since a commit holds for Ruvi's
 //! `review/propose` (`docs/walkthrough-design.md` §2).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::json;
@@ -11,7 +11,7 @@ use ruvi_harness_sandbox::Bubblewrap;
 use crate::cartography::{
     DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, TreeIndex, find_indexer, index_tree,
 };
-use crate::git_reader::{GitReader, GitReaderSpec, ObjectId, TreeDiff};
+use crate::git_reader::{GitReadError, GitReader, GitReaderSpec, ObjectId, SharedReader, TreeDiff};
 use crate::review::{ReviewPlan, build_plan};
 use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
@@ -102,17 +102,29 @@ impl Supervisor {
 
     /// The confined reader of the repository's objects.
     pub(crate) fn object_reader(&self, store: &WorktreeStore) -> Result<GitReader, RpcError> {
-        let trampoline = self
-            .trampoline
-            .clone()
-            .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
-        let spec = GitReaderSpec::new(
+        self.reader_spec(&store.common_dir().join(OBJECTS_DIR))
+            .and_then(GitReader::open)
+            .map_err(err_code(REVIEW_ERROR))
+    }
+
+    /// The shared confined reader of `objects_dir`, which stays open across
+    /// calls and is opened again after a process failure or timeout.
+    pub(crate) fn shared_object_reader<'a>(
+        &'a self,
+        objects_dir: &'a Path,
+    ) -> SharedReader<GitReader, impl Fn() -> Result<GitReader, GitReadError> + 'a> {
+        self.cartography.readers.reader(objects_dir, move || {
+            GitReader::open(self.reader_spec(objects_dir)?)
+        })
+    }
+
+    fn reader_spec(&self, objects_dir: &Path) -> Result<GitReaderSpec, GitReadError> {
+        let trampoline = self.trampoline.clone().ok_or(GitReadError::NoTrampoline)?;
+        GitReaderSpec::new(
             trampoline,
             self.collective.data_dir().join(GIT_SHIMS_DIR),
-            store.common_dir().join(OBJECTS_DIR),
+            objects_dir.to_path_buf(),
         )
-        .map_err(err_code(REVIEW_ERROR))?;
-        GitReader::open(spec).map_err(err_code(REVIEW_ERROR))
     }
 
     /// Where the indexer helper runs, or why it cannot.
@@ -149,7 +161,7 @@ impl Supervisor {
         let launch = || sandbox.command();
         let mut indexer = Indexer {
             reader,
-            cache: &self.index_cache,
+            cache: &self.cartography.blobs,
             launch: &launch,
             timeout: DEFAULT_BLOB_TIMEOUT,
         };

@@ -101,3 +101,105 @@ fn the_map_shows_the_worktree_as_it_is_now() {
     assert!(!text.contains("old.rs"), "{text}");
     assert!(!text.contains("gone"), "{text}");
 }
+
+/// Multi-page walks, prefix filters, and unindexed committed files fixed or
+/// deleted in the worktree all produce exact `repo_map` output.
+#[test]
+fn multi_page_prefix_and_unindexed_worktree_walks() {
+    if !zone_c_available("repo_map_zone") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let worktree = tmp.path().join("worktree");
+    fs::create_dir_all(repo.join("crates/a/src")).unwrap();
+    fs::create_dir_all(repo.join("crates/b/src")).unwrap();
+    host_git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+    fs::write(repo.join("crates/a/src/a1.rs"), "pub fn alpha_one() {}\n").unwrap();
+    fs::write(repo.join("crates/a/src/a2.rs"), "pub fn alpha_two() {}\n").unwrap();
+    fs::write(repo.join("crates/a/src/bad.rs"), "pub fn broken( {\n").unwrap();
+    fs::write(repo.join("crates/b/src/b1.rs"), "pub fn beta_one() {}\n").unwrap();
+    host_git(&repo, &["add", "."]);
+    host_git(&repo, &["commit", "-q", "-m", "first"]);
+    host_git(
+        &repo,
+        &["worktree", "add", "-q", "-b", "agent", "../worktree"],
+    );
+    // Dirty file outside `crates/a/` prefix.
+    fs::write(
+        worktree.join("crates/b/src/b1.rs"),
+        "pub fn beta_two() {}\n",
+    )
+    .unwrap();
+    let worktree = worktree.canonicalize().unwrap();
+
+    let leases = Arc::new(Leases::default());
+    let git = AgentGit::new(tmp.path().join("git"));
+    WorktreeStore::open(&repo, &tmp.path().join("data"))
+        .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
+        .unwrap();
+    let zone = zone(&worktree, &git, &tmp.path().join("agent"), &leases);
+    let mode = Arc::new(TurnMode::default());
+    let git = Arc::new(ShellGit::new(
+        Box::new(ZoneCGit {
+            zone: Arc::clone(&zone),
+        }),
+        worktree.clone(),
+        Arc::clone(&mode),
+    ));
+    let reads = Arc::new(SurgicalReads::new(
+        Box::new(ZoneCReader { zone }),
+        worktree.clone(),
+        None,
+    ));
+    let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default())
+        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+    let map = SurgicalMap::new(Box::new(WorktreeMap::new(
+        supervisor,
+        worktree.clone(),
+        git,
+        reads,
+    )));
+
+    // Multi-page walk under `crates/a/` sees both valid files and reports 1 unindexed.
+    let mut after: Option<String> = None;
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        let mut args = json!({ "path_prefix": "crates/a/", "max_bytes": 55 });
+        if let Some(a) = &after {
+            args["after"] = json!(a);
+        }
+        let page = map.repo_map(&args).unwrap();
+        for path in ["crates/a/src/a1.rs", "crates/a/src/a2.rs"] {
+            if page.lines().any(|line| line == path) {
+                seen.push(path);
+            }
+        }
+        assert!(!page.contains("crates/b/"), "{page}");
+        after = page
+            .lines()
+            .find_map(|line| line.strip_prefix("next page: repo_map after="))
+            .map(str::to_owned);
+        if after.is_none() {
+            break;
+        }
+    }
+    assert_eq!(seen, ["crates/a/src/a1.rs", "crates/a/src/a2.rs"]);
+
+    // Fixing `crates/a/src/bad.rs` in the worktree removes the unindexed count.
+    fs::write(worktree.join("crates/a/src/bad.rs"), "pub fn fixed() {}\n").unwrap();
+    let fixed = map
+        .repo_map(&json!({ "path_prefix": "crates/a/" }))
+        .unwrap();
+    assert!(fixed.contains("fn fixed L1-1"), "{fixed}");
+    assert!(!fixed.contains("could not be indexed"), "{fixed}");
+
+    // Deleting `crates/a/src/bad.rs` keeps unindexed at 0.
+    fs::remove_file(worktree.join("crates/a/src/bad.rs")).unwrap();
+    let deleted = map
+        .repo_map(&json!({ "path_prefix": "crates/a/" }))
+        .unwrap();
+    assert!(!deleted.contains("bad.rs"), "{deleted}");
+    assert!(!deleted.contains("could not be indexed"), "{deleted}");
+}

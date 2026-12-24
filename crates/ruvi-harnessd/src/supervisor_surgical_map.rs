@@ -1,26 +1,29 @@
 //! Where `repo_map` takes its symbols: the agent's worktree as it is now.
 //!
-//! The commit the worktree sits on is indexed from git's objects by the
-//! confined reader and parser helper, through the shared per-blob cache, so
-//! an unchanged file is parsed once for every agent. The files `git status`
-//! shows changed are then read again through the surgical reads (path
-//! confined, `head` in the agent's Zone C) and indexed from those bytes; a
-//! deleted file leaves the map. So the map agrees with what `read_symbol`
-//! answers.
+//! The commit the worktree sits on is indexed symbols-only from git's objects
+//! by the shared confined per-repository reader and parser helper, through the
+//! shared per-blob cache and a bounded per-repository LRU cache of committed
+//! tree symbol maps. Subsequent paginated or prefix-filtered calls reuse the
+//! cached committed tree and slice only the matching range with
+//! [`BTreeMap::range`]. The files `git status` shows changed are read through
+//! surgical reads (Zone C) and indexed only when they are Rust files matching
+//! `path_prefix` and `after`; deleted files leave the map and clear any
+//! committed skipped entry so `unindexed` stays exact.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use collective::cartography::symbol::FileSymbols;
 use collective::verify::status::{MAX_CHANGED_PATHS, STATUS_ARGS, WorktreeStatus, parse_status};
 
 use crate::agent_shell_git::ShellGit;
 use crate::agent_surgical::SurgicalReads;
-use crate::agent_surgical_map::{MapFiles, MapSource};
+use crate::agent_surgical_map::{MapFiles, MapQuery, MapSource};
 use crate::cartography::{
-    BlobIndex, DEFAULT_BLOB_TIMEOUT, FileIndex, Indexer, RUST_SOURCE_SUFFIX, index_blobs,
-    index_tree,
+    BlobIndex, DEFAULT_BLOB_TIMEOUT, RUST_SOURCE_SUFFIX, TreeSymbols, index_blobs,
+    index_tree_symbols,
 };
 use crate::git_reader::ObjectId;
 use crate::supervisor::Supervisor;
@@ -28,6 +31,18 @@ use crate::worktrees::WorktreeStore;
 
 /// The exit code of a run that succeeded.
 const EXIT_OK: i32 = 0;
+/// Objects directory inside a repository's common git directory.
+const OBJECTS_DIR: &str = "objects";
+
+/// Internal backend seam so [`WorktreeMap`]'s caching, range-slicing, and
+/// query-scoped dirty-file filtering are regression-tested and benchmarked
+/// without requiring `bwrap`.
+pub(crate) trait MapBackend {
+    fn status(&self) -> Result<WorktreeStatus, String>;
+    fn committed(&self, head: &str) -> Result<Arc<TreeSymbols>, String>;
+    fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>>;
+    fn index_dirty(&self, blobs: &[&[u8]]) -> Result<Vec<BlobIndex>, String>;
+}
 
 /// The map of one agent's worktree.
 #[derive(Debug)]
@@ -36,6 +51,7 @@ pub struct WorktreeMap {
     worktree: PathBuf,
     git: Arc<ShellGit>,
     reads: Arc<SurgicalReads>,
+    objects_dir: OnceLock<PathBuf>,
 }
 
 impl WorktreeMap {
@@ -53,10 +69,22 @@ impl WorktreeMap {
             worktree,
             git,
             reads,
+            objects_dir: OnceLock::new(),
         }
     }
 
-    /// The worktree's status, read in Zone C.
+    fn objects_dir(&self) -> Result<&Path, String> {
+        if let Some(dir) = self.objects_dir.get() {
+            return Ok(dir.as_path());
+        }
+        let store = WorktreeStore::open(&self.worktree, self.supervisor.collective.data_dir())
+            .map_err(|err| err.to_string())?;
+        let dir = store.common_dir().join(OBJECTS_DIR);
+        Ok(self.objects_dir.get_or_init(|| dir).as_path())
+    }
+}
+
+impl MapBackend for WorktreeMap {
     fn status(&self) -> Result<WorktreeStatus, String> {
         let args: Vec<String> = STATUS_ARGS.iter().map(|&arg| arg.to_owned()).collect();
         let run = self.git.run(&args)?;
@@ -67,77 +95,100 @@ impl WorktreeMap {
         }
     }
 
-    /// The Rust files of commit `head`, by path, and how many failed.
-    fn committed(&self, head: &str) -> Result<(BTreeMap<String, FileSymbols>, usize), String> {
-        let store = WorktreeStore::open(&self.worktree, self.supervisor.collective.data_dir())
-            .map_err(|err| err.to_string())?;
-        let mut reader = self
-            .supervisor
-            .object_reader(&store)
-            .map_err(|(_, line)| line)?;
+    fn committed(&self, head: &str) -> Result<Arc<TreeSymbols>, String> {
+        let objects_dir = self.objects_dir()?;
         let commit = ObjectId::parse(head).map_err(|err| err.to_string())?;
-        let tree = reader.tree_of(commit).map_err(|err| err.to_string())?;
-        let sandbox = self.supervisor.indexer_sandbox()?;
-        let launch = || sandbox.command();
-        let mut indexer = Indexer {
-            reader: &mut reader,
-            cache: &self.supervisor.index_cache,
-            launch: &launch,
-            timeout: DEFAULT_BLOB_TIMEOUT,
-        };
-        let index = index_tree(&mut indexer, tree).map_err(|err| err.to_string())?;
-        let mut files = BTreeMap::new();
-        let mut failed = 0;
-        for (path, file) in index.files {
-            match file {
-                FileIndex::Symbols { symbols, .. } => {
-                    files.insert(path, symbols);
-                }
-                FileIndex::Skipped(_) => failed += 1,
-            }
+        let tree_cache = self.supervisor.cartography.trees.for_repo(objects_dir);
+        if let Some(cached) = tree_cache.get_by_commit(&commit) {
+            return Ok(cached);
         }
-        Ok((files, failed))
+        let mut reader = self.supervisor.shared_object_reader(objects_dir);
+        let tree = reader
+            .request(|reader| reader.tree_of(commit))
+            .map_err(|err| err.to_string())?;
+        if let Some(cached) = tree_cache.get(&tree) {
+            tree_cache.record_commit_tree(commit, tree);
+            return Ok(cached);
+        }
+        let sandbox = self.supervisor.indexer_sandbox()?;
+        let symbols = index_tree_symbols(
+            &mut reader,
+            &self.supervisor.cartography.blobs,
+            &|| sandbox.command(),
+            DEFAULT_BLOB_TIMEOUT,
+            tree,
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(tree_cache.insert(Some(commit), symbols))
+    }
+
+    fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
+        self.reads.files(paths)
+    }
+
+    fn index_dirty(&self, blobs: &[&[u8]]) -> Result<Vec<BlobIndex>, String> {
+        let sandbox = self.supervisor.indexer_sandbox()?;
+        index_blobs(&|| sandbox.command(), blobs, DEFAULT_BLOB_TIMEOUT)
+            .map_err(|err| err.to_string())
     }
 }
 
 impl MapSource for WorktreeMap {
-    fn files(&self) -> Result<MapFiles, String> {
-        let status = self.status()?;
-        if status.truncated {
-            // Some changed files are not listed, so the map could show their
-            // old symbols as current: refuse instead.
-            return Err(format!(
-                "more than {MAX_CHANGED_PATHS} files changed; the map cannot tell which \
-                 symbols are current"
-            ));
+    fn files(&self, query: MapQuery<'_>) -> Result<MapFiles, String> {
+        resolve_worktree_map(self, query)
+    }
+}
+
+/// Core `WorktreeMap::files` algorithm: checks live `git status`, slices
+/// committed symbols and skipped paths via `BTreeMap::range` / `BTreeSet::range`,
+/// and overlays only matching dirty `.rs` files.
+pub(crate) fn resolve_worktree_map<B: MapBackend>(
+    backend: &B,
+    query: MapQuery<'_>,
+) -> Result<MapFiles, String> {
+    let status = backend.status()?;
+    if status.truncated {
+        // Some changed files are not listed, so the map could show their
+        // old symbols as current: refuse instead.
+        return Err(format!(
+            "more than {MAX_CHANGED_PATHS} files changed; the map cannot tell which \
+             symbols are current"
+        ));
+    }
+    let (mut files, mut skipped) = match &status.head {
+        Some(head) => {
+            let committed = backend.committed(head)?;
+            slice_committed(&committed, query)
         }
-        let (mut files, mut unindexed) = match &status.head {
-            Some(head) => self.committed(head)?,
-            None => (BTreeMap::new(), 0),
-        };
-        let mut present = Vec::new();
-        for change in status
-            .changes
-            .iter()
-            .filter(|c| c.path.ends_with(RUST_SOURCE_SUFFIX))
-        {
-            // A changed file's committed symbols no longer describe it.
-            files.remove(&change.path);
-            if !change.deleted {
-                present.push(change.path.as_str());
-            }
+        None => (BTreeMap::new(), BTreeSet::new()),
+    };
+    let mut present = Vec::new();
+    for change in status
+        .changes
+        .iter()
+        .filter(|c| c.path.ends_with(RUST_SOURCE_SUFFIX) && query.matches(&c.path))
+    {
+        // A changed file's committed symbols (or committed skip) no longer describe it.
+        files.remove(&change.path);
+        skipped.remove(&change.path);
+        if !change.deleted {
+            present.push(change.path.as_str());
         }
-        let mut texts = Vec::new();
-        for read in self.reads.files(&present) {
+    }
+    let mut texts = Vec::new();
+    if !present.is_empty() {
+        for (path, read) in present.iter().zip(backend.read_dirty(&present)) {
             match read {
                 Ok(read) => texts.push(read),
-                Err(_) => unindexed += 1,
+                Err(_) => {
+                    skipped.insert((*path).to_owned());
+                }
             }
         }
-        let sandbox = self.supervisor.indexer_sandbox()?;
+    }
+    if !texts.is_empty() {
         let blobs: Vec<&[u8]> = texts.iter().map(|(_, text)| text.as_bytes()).collect();
-        let answers = index_blobs(&|| sandbox.command(), &blobs, DEFAULT_BLOB_TIMEOUT)
-            .map_err(|err| err.to_string())?;
+        let answers = backend.index_dirty(&blobs)?;
         for ((path, _), answer) in texts.into_iter().zip(answers) {
             let symbols = match answer {
                 BlobIndex::Symbols { symbols, .. } => FileSymbols::new(path.clone(), symbols).ok(),
@@ -147,18 +198,90 @@ impl MapSource for WorktreeMap {
                 Some(symbols) => {
                     files.insert(path, symbols);
                 }
-                None => unindexed += 1,
+                None => {
+                    skipped.insert(path);
+                }
             }
         }
-        Ok(MapFiles {
-            files: files.into_values().collect(),
-            unindexed,
-        })
     }
+    Ok(MapFiles {
+        files: files.into_values().collect(),
+        unindexed: skipped.len(),
+    })
+}
+
+/// Slices committed files and skipped paths to the range matching `query`.
+#[must_use]
+pub fn slice_committed(
+    committed: &TreeSymbols,
+    query: MapQuery<'_>,
+) -> (BTreeMap<String, FileSymbols>, BTreeSet<String>) {
+    let Some((start, end)) = query_bounds(query) else {
+        return (BTreeMap::new(), BTreeSet::new());
+    };
+    let end_ref = match &end {
+        Bound::Included(s) => Bound::Included(s.as_str()),
+        Bound::Excluded(s) => Bound::Excluded(s.as_str()),
+        Bound::Unbounded => Bound::Unbounded,
+    };
+    let files = committed
+        .files
+        .range::<str, _>((start, end_ref))
+        .map(|(path, symbols)| (path.clone(), symbols.clone()))
+        .collect();
+    let skipped = committed
+        .skipped
+        .range::<str, _>((start, end_ref))
+        .cloned()
+        .collect();
+    (files, skipped)
+}
+
+/// Computes non-empty lexicographical range bounds for `query`, returning
+/// `None` when `after` is already past `path_prefix` (avoiding a `BTreeMap::range`
+/// panic on inverted bounds).
+fn query_bounds(query: MapQuery<'_>) -> Option<(Bound<&str>, Bound<String>)> {
+    let start = match query.after {
+        Some(after) if after >= query.path_prefix => Bound::Excluded(after),
+        _ if !query.path_prefix.is_empty() => Bound::Included(query.path_prefix),
+        _ => Bound::Unbounded,
+    };
+    let end = if query.path_prefix.is_empty() {
+        Bound::Unbounded
+    } else {
+        prefix_upper_bound(query.path_prefix).map_or(Bound::Unbounded, Bound::Excluded)
+    };
+    if let Bound::Excluded(ref upper) = end
+        && matches!(start, Bound::Included(s) | Bound::Excluded(s) if s >= upper.as_str())
+    {
+        return None;
+    }
+    Some((start, end))
+}
+
+/// Smallest valid UTF-8 string strictly greater than every string starting with
+/// `prefix`, or `None` if `prefix` consists solely of `char::MAX`.
+fn prefix_upper_bound(prefix: &str) -> Option<String> {
+    for (idx, ch) in prefix.char_indices().rev() {
+        if ch == char::MAX {
+            continue;
+        }
+        // `0xD7FF + 1` is the start of the surrogate range; skip to `0xE000`.
+        let next = char::from_u32(u32::from(ch) + 1).unwrap_or('\u{E000}');
+        let mut upper = String::with_capacity(idx + next.len_utf8());
+        upper.push_str(&prefix[..idx]);
+        upper.push(next);
+        return Some(upper);
+    }
+    None
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "supervisor_surgical_map_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+mod batch_tests {
     use std::fmt::Write as _;
     use std::fs;
     use std::sync::{Arc, Mutex};
@@ -246,7 +369,7 @@ mod tests {
         let map = WorktreeMap::new(supervisor, wt, git, reads);
 
         // `indexer_sandbox()` may fail when `bwrap` is absent, after the batch read runs.
-        let _ = map.files();
+        let _ = map.files(MapQuery::default());
 
         assert_eq!(*single_calls.lock().unwrap(), 0);
         let batches = batch_calls.lock().unwrap();

@@ -32,13 +32,31 @@ pub struct MapFiles {
     pub unindexed: usize,
 }
 
+/// Filters passed to [`MapSource::files`] so sources only load and index
+/// matching files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MapQuery<'a> {
+    /// Only files whose path starts with this; empty for every file.
+    pub path_prefix: &'a str,
+    /// Only files whose path sorts strictly after this.
+    pub after: Option<&'a str>,
+}
+
+impl MapQuery<'_> {
+    /// Whether `path` matches both `path_prefix` and `after`.
+    #[must_use]
+    pub fn matches(&self, path: &str) -> bool {
+        path.starts_with(self.path_prefix) && self.after.is_none_or(|after| path > after)
+    }
+}
+
 /// Gives the symbols of the project's Rust files.
 pub trait MapSource: Send + Sync + Debug {
-    /// The indexed files.
+    /// The indexed files matching `query`.
     ///
     /// # Errors
     /// A line for the agent when the files cannot be indexed.
-    fn files(&self) -> Result<MapFiles, String>;
+    fn files(&self, query: MapQuery<'_>) -> Result<MapFiles, String>;
 }
 
 /// One agent's `repo_map`.
@@ -70,13 +88,15 @@ impl SurgicalMap {
                 .ok_or("`max_bytes` must be a positive integer")?
                 .min(MAX_MAP_BYTES),
         };
+        let query = MapQuery {
+            path_prefix: prefix,
+            after,
+        };
         let MapFiles {
             mut files,
             unindexed,
-        } = self.source.files()?;
-        files.retain(|file| {
-            file.path().starts_with(prefix) && after.is_none_or(|after| file.path() > after)
-        });
+        } = self.source.files(query)?;
+        files.retain(|file| query.matches(file.path()));
         files.sort_by(|left, right| left.path().cmp(right.path()));
         let options = MapOptions {
             path_prefix: prefix,
