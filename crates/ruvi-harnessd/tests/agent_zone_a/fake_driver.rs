@@ -165,7 +165,7 @@ fn observations(mcp_server: &Value) -> String {
     let login_write = std::fs::OpenOptions::new().append(true).open(&login_path);
     let host_file = std::fs::read_dir(std::env::var_os(PRIVATE_ENV).unwrap_or_default());
     format!(
-        "cwd={} login={} login_write={} proxy={} host_file={} mcp_tools={} {}",
+        "cwd={} login={} login_write={} home={} proxy={} host_file={} mcp_tools={} {}",
         std::env::current_dir().unwrap_or_default().display(),
         if login.as_deref() == Some(LOGIN_TEXT) {
             "ok"
@@ -177,6 +177,7 @@ fn observations(mcp_server: &Value) -> String {
         } else {
             "allowed"
         },
+        super::home::probe(&home),
         std::env::var("HTTP_PROXY").unwrap_or_default(),
         if host_file.is_err() {
             "denied"

@@ -37,9 +37,12 @@ pub struct ZoneASpec<'a> {
     /// Extra host paths made readable and executable (an agent's own binary
     /// and the tools it runs that live outside `$PATH`).
     pub tool_paths: &'a [&'a Path],
-    /// Host files mounted read-only at another path (`(source, destination)`),
-    /// such as an agent's own login file placed in its private home.
+    /// Host paths mounted read-only at a path of the zone (`(source,
+    /// destination)`), such as an agent's private home, and its own login
+    /// file placed in it.
     pub read_only_files: &'a [(&'a Path, &'a Path)],
+    /// Existing directories that stay writable inside a read-only path.
+    pub writable_dirs: &'a [&'a Path],
     /// Program names whose every copy on `path_var` is covered by the
     /// trampoline's command shim; needs `mcp_socket_dir` (shims design §2.4).
     pub shimmed_programs: &'a [&'a str],
@@ -80,6 +83,9 @@ impl ZoneASpec<'_> {
                 .iter()
                 .map(|(_, dest)| dest.to_path_buf()),
         );
+        policy
+            .write
+            .extend(self.writable_dirs.iter().map(|dir| dir.to_path_buf()));
         dedup_policy(&mut policy);
         policy
     }

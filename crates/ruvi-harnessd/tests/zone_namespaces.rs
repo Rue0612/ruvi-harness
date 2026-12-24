@@ -111,6 +111,7 @@ fn agents_cannot_create_user_namespaces() {
         extra_env: &[],
         tool_paths: &[],
         read_only_files: &[],
+        writable_dirs: &[],
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,

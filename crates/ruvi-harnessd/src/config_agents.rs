@@ -68,6 +68,10 @@ pub struct AgentConfig {
     /// default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_files: Option<Vec<HomeFile>>,
+    /// Directories in that home the agent may write; replaces the driver's
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_writable: Option<Vec<String>>,
     /// Headers the proxy adds for a host (never a driver default).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inject: Vec<InjectHeader>,
@@ -98,6 +102,8 @@ struct DriverDefaults {
     tool_paths: Vec<String>,
     #[serde(default)]
     home_files: Vec<HomeFile>,
+    #[serde(default)]
+    home_writable: Vec<String>,
 }
 
 /// The part of `ruvi-sidecar.toml` the daemon reads; the rest is Ruvi's.
@@ -189,6 +195,7 @@ impl AgentConfig {
             env: self.env.clone().unwrap_or(defaults.env),
             tool_paths: self.tool_paths.clone().unwrap_or(defaults.tool_paths),
             home_files: self.home_files.clone().unwrap_or(defaults.home_files),
+            home_writable: self.home_writable.clone().unwrap_or(defaults.home_writable),
             inject: self.inject.clone(),
             turn_timeout_secs: self.turn_timeout_secs,
             permission_timeout_secs: self.permission_timeout_secs,

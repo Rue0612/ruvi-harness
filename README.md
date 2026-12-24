@@ -131,7 +131,8 @@ Each agent is a `[plugin.ruvi-harness.config.agents.<id>]` table. Ruvi downloads
 | `egress_hosts` | driver's, or `[]` | Hosts it can reach, on port 443 |
 | `env` | driver's, or `{}` | Variables. The agent can read them, so no secrets. `HOME`, `PATH`, `TMPDIR`, `GIT_CONFIG_GLOBAL` and the proxy variables are reserved |
 | `tool_paths` | driver's, or `[]` | Extra directories it can read and execute |
-| `home_files` | driver's, or `[]` | `{ source, target, copy = false }`: your files in its private home, read-only unless `copy = true` |
+| `home_files` | driver's, or `[]` | `{ source, target }`: your files in its private home, read-only |
+| `home_writable` | driver's, or `[]` | Directories in that home it can write, such as `[".agent/sessions"]`. The rest is read-only ([decision 0016](./docs/decisions/0016-read-only-agent-home.md)) |
 | `inject` | `[]` | `{ host, header, value_file }`: a header the proxy adds. `host` must be in `egress_hosts` |
 | `turn_timeout_secs` | `1800` | Time limit of a turn |
 | `permission_timeout_secs` | `300` | How long a tool question waits before it counts as no |
@@ -167,7 +168,7 @@ egress_hosts = ["api.example.com"]
 
 ## Security
 
-- **Agents** see only their worktree, a private home and the proxy. The proxy allows listed hosts, and refuses IP addresses and local networks.
+- **Agents** see only their worktree, a private home they can't change and the proxy. The proxy allows listed hosts, and refuses IP addresses and local networks.
 - **API keys** stay in the daemon. A Claude subscription is different: `claude` logs in by itself and reads its own login file, read-only ([decision 0003](./docs/decisions/0003-agent-launch-and-login.md)).
 - **Commands** such as `cargo test` run with no network and no secrets.
 - **The daemon** opens no TCP port, only a Unix socket for your user. It never runs a repository's Git hooks.

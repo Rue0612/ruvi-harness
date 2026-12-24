@@ -6,7 +6,7 @@ Accepted, 2026-12-16
 - `backends` becomes `[plugin.ruvi-harness.config.agents.<id>]`. The old name is refused with an error that names the new one.
 - An agent can name a driver by `url` and `version`. `ruvi --sync` downloads it, checks its SHA-256 and pins it in `packages.lock` (Ruvi decision 0025). Only the agents you list are downloaded.
 - The daemon runs `<ruvi data>/plugin-sidecars/ruvi-harness/<id>/bin/<executable>` with `args`. If it's missing or came from another `url`, the agent doesn't start and the error says to run `ruvi --sync`.
-- The driver's `ruvi-sidecar.toml` has defaults in `[driver]` for `egress_hosts`, `env`, `tool_paths` and `home_files`. A key you write replaces its default completely. `inject` and timeouts have no driver default.
+- The driver's `ruvi-sidecar.toml` has defaults in `[driver]` for `egress_hosts`, `env`, `tool_paths`, `home_files` and `home_writable` ([0016](./0016-read-only-agent-home.md)). A key you write replaces its default completely. `inject` and timeouts have no driver default.
 - `command` stays for a driver you build, instead of `url`.
 
 **Why:** you write one short table and get the same lock and checksum as plugins. The driver's author knows which hosts and files it needs.
