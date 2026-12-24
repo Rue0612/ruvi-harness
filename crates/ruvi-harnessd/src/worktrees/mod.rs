@@ -13,7 +13,8 @@
 //! copying ([`mod@include`]), and finished-worktree retention caps ([`retention`]).
 //!
 //! The harness, not the agent, makes the commits on an agent's branch
-//! ([`WorktreeStore::checkpoint`]): agents see the repository read-only.
+//! ([`WorktreeStore::checkpoint`]): agents see a read-only git directory
+//! of their own ([`AgentGit`]).
 //!
 //! Every call runs `git` and blocks, so callers run them off the async
 //! runtime's threads.
@@ -27,6 +28,7 @@ use sha2::{Digest, Sha256};
 
 use crate::git::{Git, GitError};
 
+mod agent_git;
 mod changes;
 pub mod include;
 pub mod locks;
@@ -35,6 +37,7 @@ pub mod retention;
 mod review_range;
 pub mod scratch;
 
+pub use self::agent_git::AgentGit;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{
     LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
@@ -368,17 +371,19 @@ impl WorktreeStore {
     /// the worktree's `.git`. The `.git` file inside the worktree is never
     /// read, since the agent can change it.
     pub fn git_dir_of(&self, worktree: &AgentWorktree) -> Result<PathBuf, WorktreeError> {
-        let wanted = canonical(&worktree.path.join(DOT_GIT));
-        let entries = std::fs::read_dir(self.common_dir.join(GIT_WORKTREES_DIR))?;
-        for entry in entries.flatten() {
-            let Ok(text) = std::fs::read_to_string(entry.path().join(GITDIR_FILE)) else {
-                continue;
-            };
-            if canonical(Path::new(text.trim_end())) == wanted {
-                return Ok(entry.path());
-            }
-        }
-        Err(WorktreeError::Gone(worktree.id.clone()))
+        self.record_of(&worktree.path)
+            .ok_or_else(|| WorktreeError::Gone(worktree.id.clone()))
+    }
+
+    /// The git directory whose `gitdir` file names the `.git` of the worktree
+    /// at `path`.
+    pub(super) fn record_of(&self, path: &Path) -> Option<PathBuf> {
+        let wanted = canonical(&path.join(DOT_GIT));
+        let entries = std::fs::read_dir(self.common_dir.join(GIT_WORKTREES_DIR)).ok()?;
+        entries.flatten().map(|e| e.path()).find(|entry| {
+            std::fs::read_to_string(entry.join(GITDIR_FILE))
+                .is_ok_and(|text| canonical(Path::new(text.trim_end())) == wanted)
+        })
     }
 
     /// Git run against the files of `worktree`.

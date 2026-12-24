@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use ruvi_harness_sandbox::{
     Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, HelperSpec, LOADER_DIRS,
     ResourceLimits, SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, SandboxPolicy, ZoneASpec, ZoneCSpec,
-    ZoneLauncher, helper_bwrap_args,
+    ZoneGit, ZoneLauncher, helper_bwrap_args,
 };
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
@@ -67,7 +67,10 @@ fn console_commands_cannot_create_user_namespaces() {
     let launcher = ZoneLauncher::new(PathBuf::from(DAEMON), path_var.as_deref());
     let spec = ZoneCSpec {
         worktree: &dirs.worktree,
-        git_common_dir: &dirs.git,
+        git: ZoneGit {
+            dir: &dirs.git,
+            link: Path::new("/dev/null"),
+        },
         tmp_dir: &dirs.tmp,
         cargo_target_dir: None,
         canary_env_file: None,
@@ -101,7 +104,10 @@ fn agents_cannot_create_user_namespaces() {
         std::os::unix::net::UnixListener::bind(dirs.proxy.join(DEFAULT_PROXY_SOCKET_NAME)).unwrap();
     let spec = ZoneASpec {
         worktree: &dirs.worktree,
-        git_common_dir: &dirs.git,
+        git: ZoneGit {
+            dir: &dirs.git,
+            link: Path::new("/dev/null"),
+        },
         tmp_dir: &dirs.tmp,
         proxy_socket_dir: &dirs.proxy,
         mcp_socket_dir: None,

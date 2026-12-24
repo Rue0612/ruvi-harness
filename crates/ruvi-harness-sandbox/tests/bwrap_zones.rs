@@ -24,7 +24,7 @@ mod linux {
     use ruvi_harness_sandbox::{
         CanaryRegistry, DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
         EgressProxyServer, ResourceLimits, SANDBOX_EXEC_ARG, ScanVerdict, SecretScanner, ZoneASpec,
-        ZoneCSpec, ZoneLauncher, write_canary_env_file,
+        ZoneCSpec, ZoneGit, ZoneLauncher, write_canary_env_file,
     };
 
     const PROBE_NET_ARG: &str = "probe-net";
@@ -293,7 +293,7 @@ mod linux {
             let tmp = tempfile::tempdir().unwrap();
             let tmp_root = tmp.path().to_path_buf();
             let worktree = tmp_root.join("worktree");
-            let git_dir = tmp_root.join("git-common");
+            let git_dir = tmp_root.join("git");
             let agent_tmp = tmp_root.join("agent-tmp");
             for dir in [&worktree, &git_dir, &agent_tmp] {
                 fs::create_dir_all(dir).unwrap();
@@ -308,6 +308,13 @@ mod linux {
             }
         }
 
+        fn git(&self) -> ZoneGit<'_> {
+            ZoneGit {
+                dir: &self.git_dir,
+                link: Path::new("/dev/null"),
+            }
+        }
+
         fn zone_c<'a>(
             &'a self,
             path_var: Option<&'a std::ffi::OsStr>,
@@ -316,7 +323,7 @@ mod linux {
         ) -> ZoneCSpec<'a> {
             ZoneCSpec {
                 worktree: &self.worktree,
-                git_common_dir: &self.git_dir,
+                git: self.git(),
                 tmp_dir: &self.agent_tmp,
                 cargo_target_dir: None,
                 canary_env_file,
@@ -409,7 +416,7 @@ mod linux {
             let path_var = std::env::join_paths(paths).unwrap();
             let spec = ZoneASpec {
                 worktree: &f.worktree,
-                git_common_dir: &f.git_dir,
+                git: f.git(),
                 tmp_dir: &f.agent_tmp,
                 proxy_socket_dir: &proxy_dir,
                 mcp_socket_dir: None,

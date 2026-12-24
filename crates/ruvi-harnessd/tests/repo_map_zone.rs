@@ -18,6 +18,7 @@ use ruvi_harnessd::agent_surgical_map::SurgicalMap;
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::supervisor::Supervisor;
 use ruvi_harnessd::supervisor_surgical_map::WorktreeMap;
+use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
 use serde_json::json;
 use zone_c::{Leases, zone, zone_c_available};
 
@@ -62,12 +63,11 @@ fn the_map_shows_the_worktree_as_it_is_now() {
     let worktree = worktree.canonicalize().unwrap();
 
     let leases = Arc::new(Leases::default());
-    let zone = zone(
-        &worktree,
-        &repo.join(".git"),
-        &tmp.path().join("agent"),
-        &leases,
-    );
+    let git = AgentGit::new(tmp.path().join("git"));
+    WorktreeStore::open(&repo, &tmp.path().join("data"))
+        .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
+        .unwrap();
+    let zone = zone(&worktree, &git, &tmp.path().join("agent"), &leases);
     // Plan mode, the default: a map only reads.
     let mode = Arc::new(TurnMode::default());
     let git = Arc::new(ShellGit::new(

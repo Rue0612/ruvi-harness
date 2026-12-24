@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicU64;
 use ruvi_harness_sandbox::ZoneLauncher;
 use ruvi_harnessd::agent_surgical_edit::{FileWriter, ZoneCWriter};
 use ruvi_harnessd::agent_zone_c::{CommandLeases, ZoneCCommand};
+use ruvi_harnessd::worktrees::AgentGit;
 
 /// Whether Zone C can run here; Linux CI must be able to, so there a
 /// missing `bwrap` fails the test instead of skipping it.
@@ -43,13 +44,13 @@ impl CommandLeases for NoQuota {
     fn release(&self, _lease_id: u64) {}
 }
 
-fn writer(worktree: &Path, git_dir: &Path, console: &Path) -> ZoneCWriter {
-    writer_with_path(worktree, git_dir, console, std::env::var_os("PATH"))
+fn writer(worktree: &Path, git: &AgentGit, console: &Path) -> ZoneCWriter {
+    writer_with_path(worktree, git, console, std::env::var_os("PATH"))
 }
 
 fn writer_with_path(
     worktree: &Path,
-    git_dir: &Path,
+    git: &AgentGit,
     console: &Path,
     path_var: Option<std::ffi::OsString>,
 ) -> ZoneCWriter {
@@ -62,7 +63,7 @@ fn writer_with_path(
             leases: Arc::new(NoQuota),
             task_id: "probe-1".to_owned(),
             worktree: worktree.to_path_buf(),
-            git_common_dir: git_dir.to_path_buf(),
+            git: git.clone(),
             console_dir: console.to_path_buf(),
             canary_env_file: None,
             path_var,
@@ -176,16 +177,17 @@ fn a_write_keeps_the_file_mode() {
     assert_eq!(mode, 0o750);
 }
 
-fn dirs(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+fn dirs(root: &Path) -> (PathBuf, AgentGit, PathBuf) {
     let wt = root.join("wt");
-    let git = root.join("git");
     let console = root.join("console");
-    for dir in [&wt, &git, &console] {
+    let git = AgentGit::new(root.join("git"));
+    for dir in [&wt, git.zone().dir, &console] {
         fs::create_dir_all(dir).unwrap();
     }
+    fs::write(git.zone().link, "").unwrap();
     (
         wt.canonicalize().unwrap(),
-        git.canonicalize().unwrap(),
+        git,
         console.canonicalize().unwrap(),
     )
 }

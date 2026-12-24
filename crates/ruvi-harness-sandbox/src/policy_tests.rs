@@ -8,7 +8,7 @@ use super::*;
 fn agent(network: bool) -> SandboxPolicy {
     AgentSandbox {
         worktree: Path::new("/data/worktrees/p/a-1"),
-        git_common_dir: Path::new("/src/p/.git"),
+        git_dir: Path::new("/src/p/.git"),
         tmp_dir: Path::new("/data/agent-tmp/a-1"),
         path_var: Some(std::ffi::OsStr::new(
             "/usr/bin:relative:/home/u/bin:/usr/bin",
@@ -125,7 +125,7 @@ fn bad_args_are_refused() {
 fn the_command_goes_through_the_trampoline_in_the_worktree() {
     let sandbox = AgentSandbox {
         worktree: Path::new("/w"),
-        git_common_dir: Path::new("/g"),
+        git_dir: Path::new("/g"),
         tmp_dir: Path::new("/t"),
         path_var: None,
         home: None,

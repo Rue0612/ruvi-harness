@@ -40,6 +40,7 @@ pub(crate) enum BindSource {
 pub(crate) struct LaunchInputs<'a> {
     pub policy: &'a SandboxPolicy,
     pub worktree: &'a Path,
+    pub git_link: &'a Path,
     pub tmp_dir: &'a Path,
     pub cargo_target_dir: Option<&'a Path>,
     pub canary_env_file: Option<&'a Path>,
@@ -62,6 +63,7 @@ pub(crate) fn build_bwrap_args(
     let guard = collect_worktree_guards(
         &mut binds,
         inputs.worktree,
+        inputs.git_link,
         inputs.empty_ro_dir,
         inputs.canary_env_file,
     )?;
@@ -149,20 +151,19 @@ pub(crate) fn collect_policy_binds(
     }
 }
 
-fn collect_worktree_guards(
+pub(crate) fn collect_worktree_guards(
     binds: &mut BTreeMap<PathBuf, BindSource>,
     worktree: &Path,
+    git_link: &Path,
     empty_ro_dir: &Path,
     canary_env_file: Option<&Path>,
 ) -> Result<StubGuard, SandboxError> {
     let mut guard = StubGuard::default();
     let dot_git = worktree.join(WORKTREE_DOT_GIT);
-    if check_not_symlink(worktree, &dot_git)? {
-        binds.insert(dot_git.clone(), BindSource::ExactReadOnly(dot_git));
-    } else {
+    if !check_not_symlink(worktree, &dot_git)? {
         guard.push_absent_file(dot_git.clone());
-        binds.insert(dot_git, BindSource::ExactReadOnly(PathBuf::from(DEV_NULL)));
     }
+    binds.insert(dot_git, BindSource::ExactReadOnly(git_link.to_path_buf()));
     for rel in PROTECTED_WORKTREE_DIRS {
         let dest = worktree.join(rel);
         if check_not_symlink(worktree, &dest)? {
@@ -270,12 +271,14 @@ fn push_env_and_trampoline(
 #[cfg(test)]
 pub(crate) fn collect_worktree_guards_for_test(
     worktree: &Path,
+    git_link: &Path,
     empty_ro_dir: &Path,
     canary_env_file: Option<&Path>,
 ) -> Result<StubGuard, SandboxError> {
     collect_worktree_guards(
         &mut BTreeMap::new(),
         worktree,
+        git_link,
         empty_ro_dir,
         canary_env_file,
     )

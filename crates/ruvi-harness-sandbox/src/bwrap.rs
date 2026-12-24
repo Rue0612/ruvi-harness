@@ -19,7 +19,7 @@ use crate::bwrap_exec::{create_empty_guard_dir, wait_with_timeout};
 use crate::path_guard::PathEscapeError;
 
 pub use crate::bwrap_exec::MAX_ZONE_C_OUTPUT_BYTES;
-pub use crate::bwrap_specs::{StubGuard, ZoneASpec, ZoneCSpec, is_mount_placeholder};
+pub use crate::bwrap_specs::{StubGuard, ZoneASpec, ZoneCSpec, ZoneGit, is_mount_placeholder};
 
 /// Bubblewrap executable name searched on `$PATH`.
 pub const BUBBLEWRAP_PROGRAM: &str = "bwrap";
@@ -126,6 +126,7 @@ impl ZoneLauncher {
         let inputs = LaunchInputs {
             policy: &policy,
             worktree: spec.worktree,
+            git_link: spec.git.link,
             tmp_dir: spec.tmp_dir,
             cargo_target_dir: None,
             canary_env_file: spec.canary_env_file,
@@ -149,6 +150,7 @@ impl ZoneLauncher {
         let inputs = LaunchInputs {
             policy: &policy,
             worktree: spec.worktree,
+            git_link: spec.git.link,
             tmp_dir: spec.tmp_dir,
             cargo_target_dir: spec.cargo_target_dir,
             canary_env_file: spec.canary_env_file,
@@ -203,6 +205,7 @@ impl ZoneLauncher {
         let inputs = LaunchInputs {
             policy: &policy,
             worktree: spec.worktree,
+            git_link: spec.git.link,
             tmp_dir: spec.tmp_dir,
             cargo_target_dir: spec.cargo_target_dir,
             canary_env_file: spec.canary_env_file,

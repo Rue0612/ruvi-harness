@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::shim_mounts;
 use crate::bubblewrap::Bubblewrap;
-use crate::bwrap::{SandboxError, ZoneASpec};
+use crate::bwrap::{SandboxError, ZoneASpec, ZoneGit};
 use crate::policy::ResourceLimits;
 
 /// Mode of a file anyone may run.
@@ -30,7 +30,10 @@ fn spec<'a>(
 ) -> ZoneASpec<'a> {
     ZoneASpec {
         worktree: root,
-        git_common_dir: root,
+        git: ZoneGit {
+            dir: root,
+            link: root,
+        },
         tmp_dir: root,
         proxy_socket_dir: root,
         mcp_socket_dir: mcp,

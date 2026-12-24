@@ -109,15 +109,8 @@ impl Supervisor {
             .sources(&mut reader, &listing, &targets)
             .map_err(|e| (REVIEW_ERROR, e))?;
         let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
-        let console = |timeout| {
-            self.zone_cargo(
-                &agent.id,
-                &dir,
-                (MUTANT_DIR, MUTANT_TARGET_DIR),
-                store.common_dir(),
-                timeout,
-            )
-        };
+        let console =
+            |timeout| self.zone_cargo(&agent.id, &dir, (MUTANT_DIR, MUTANT_TARGET_DIR), timeout);
         let tree = ScratchTree {
             store: &store,
             dir: dir.join(MUTANT_DIR),

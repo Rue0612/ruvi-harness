@@ -19,6 +19,7 @@ use crate::agent_turn_asks::TurnAsks;
 pub use crate::agents_launch::{LaunchError, LaunchInputs, launch};
 use crate::backend::{AgentBackend, CancelHandle};
 use crate::spend::AgentSpend;
+use crate::worktrees::AgentGit;
 
 /// Directory under the daemon data dir holding one directory per agent.
 pub const AGENTS_DIR: &str = "agents";
@@ -57,6 +58,8 @@ pub(crate) struct ZoneResources {
 pub struct AgentSlot {
     /// What the agent is.
     pub info: AgentInfo,
+    /// The git directory the agent sees.
+    pub git: AgentGit,
     /// The backend, locked for the whole of a turn.
     pub backend: Mutex<Box<dyn AgentBackend + Send>>,
     /// Cancels the turn in flight without the backend lock.

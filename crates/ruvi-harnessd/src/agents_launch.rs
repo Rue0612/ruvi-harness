@@ -34,7 +34,7 @@ use crate::backend::{
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::shim;
 use crate::spend::AgentSpend;
-use crate::worktrees::AgentWorktree;
+use crate::worktrees::{AgentGit, AgentWorktree, WorktreeError, WorktreeStore};
 
 /// Per-agent directory holding only its `proxy.sock`.
 const PROXY_DIR: &str = "proxy";
@@ -60,10 +60,11 @@ pub struct LaunchInputs<'a> {
     pub config: &'a BackendConfig,
     /// The fresh worktree the agent works in.
     pub worktree: &'a AgentWorktree,
-    /// Repository root.
-    pub repo_root: &'a Path,
-    /// Shared git directory, mounted read-only.
-    pub git_common_dir: &'a Path,
+    /// The repository's worktrees.
+    pub store: &'a WorktreeStore,
+    /// The agent's own git directory, inside `agent_dir`, filled by
+    /// [`launch`] and mounted read-only.
+    pub git: AgentGit,
     /// This agent's directory (created empty by [`launch`]).
     pub agent_dir: PathBuf,
     /// The `sandbox-exec` trampoline (`ruvi-harnessd` itself).
@@ -107,6 +108,9 @@ pub enum LaunchError {
     /// The agent's MCP socket could not be created.
     #[error("cannot create the agent's MCP socket: {0}")]
     McpSocket(#[from] crate::socket::SocketError),
+    /// The agent's git directory could not be written.
+    #[error(transparent)]
+    Git(#[from] WorktreeError),
     /// Filesystem or proxy failure.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -155,7 +159,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     } = *input;
     let agent_dir = input.agent_dir.clone();
     let _ = fs::remove_dir_all(&agent_dir);
-    let dirs = prepare_agent_dirs(&agent_dir)?;
+    let dirs = prepare_agent_dirs(input, &agent_dir)?;
     let home = agent_home::prepare(config, &dirs.home)?;
 
     let kill_target: Arc<Mutex<Option<CancelHandle>>> = Arc::new(Mutex::new(None));
@@ -177,7 +181,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let spec = ZoneASpec {
         worktree: &worktree.path,
-        git_common_dir: input.git_common_dir,
+        git: input.git.zone(),
         tmp_dir: &dirs.tmp_dir,
         proxy_socket_dir: &dirs.proxy_dir,
         mcp_socket_dir: Some(&dirs.mcp_dir),
@@ -217,7 +221,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let info = AgentInfo {
         id: worktree.id.clone(),
         backend: backend_id.to_owned(),
-        repo_root: input.repo_root.to_path_buf(),
+        repo_root: input.store.repo_root().to_path_buf(),
         worktree: worktree.path.clone(),
         branch: worktree.branch.clone(),
         session_id: session.session_id,
@@ -225,6 +229,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     };
     let slot = AgentSlot {
         info,
+        git: input.git.clone(),
         backend: Mutex::new(backend),
         cancel,
         lease_id: input.lease_id,
@@ -250,7 +255,11 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     Ok((slot, caps))
 }
 
-fn prepare_agent_dirs(agent_dir: &Path) -> io::Result<AgentDirs> {
+/// Creates the agent's directories and fills its git directory.
+fn prepare_agent_dirs(
+    input: &LaunchInputs<'_>,
+    agent_dir: &Path,
+) -> Result<AgentDirs, LaunchError> {
     let proxy_dir = agent_dir.join(PROXY_DIR);
     let mcp_dir = agent_dir.join(MCP_DIR);
     let tmp_dir = agent_dir.join(TMP_DIR);
@@ -258,6 +267,8 @@ fn prepare_agent_dirs(agent_dir: &Path) -> io::Result<AgentDirs> {
     for dir in [agent_dir, &tmp_dir, &home, &proxy_dir, &mcp_dir] {
         ensure_private_dir(dir)?;
     }
+    let AgentWorktree { path, branch, .. } = input.worktree;
+    input.store.sync_agent_git(path, branch, &input.git)?;
     Ok(AgentDirs {
         proxy_dir,
         mcp_dir,

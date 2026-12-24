@@ -10,6 +10,7 @@ use std::sync::Arc;
 use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode};
 use ruvi_harnessd::agent_shell_cargo::{ShellCargo, TurnMode};
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
+use ruvi_harnessd::worktrees::AgentGit;
 use serde_json::json;
 use zone_c::{Leases, zone, zone_c_available};
 
@@ -33,12 +34,11 @@ fn cargo_check_runs_in_zone_c() {
     }
     let tmp = tempfile::tempdir().unwrap();
     let worktree = tmp.path().join("worktree");
-    let git_dir = tmp.path().join("git");
-    std::fs::create_dir_all(&git_dir).unwrap();
+    let git = AgentGit::new(tmp.path().join("git"));
     write_crate(&worktree, "pub fn answer() -> u32 {\n    42\n}\n");
     let leases = Arc::new(Leases::default());
     let console = ZoneCCargo {
-        zone: zone(&worktree, &git_dir, &tmp.path().join("agent"), &leases),
+        zone: zone(&worktree, &git, &tmp.path().join("agent"), &leases),
         target_dir: tmp.path().join("agent/target"),
         home: std::env::var_os("HOME").map(PathBuf::from),
         timeout: DEFAULT_CONSOLE_TIMEOUT,
@@ -115,13 +115,12 @@ fn build_scripts_cannot_read_cargo_credentials() {
     std::os::unix::fs::symlink(toolchains, home.join(".rustup")).unwrap();
 
     let worktree = tmp.path().join("worktree");
-    let git_dir = tmp.path().join("git");
-    std::fs::create_dir_all(&git_dir).unwrap();
+    let git = AgentGit::new(tmp.path().join("git"));
     write_crate(&worktree, "");
     std::fs::write(worktree.join("build.rs"), HOME_PROBE).unwrap();
     let leases = Arc::new(Leases::default());
     let console = ZoneCCargo {
-        zone: zone(&worktree, &git_dir, &tmp.path().join("agent"), &leases),
+        zone: zone(&worktree, &git, &tmp.path().join("agent"), &leases),
         target_dir: tmp.path().join("agent/target"),
         home: Some(home),
         timeout: DEFAULT_CONSOLE_TIMEOUT,

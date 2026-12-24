@@ -10,6 +10,7 @@ use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
 use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use serde_json::{Value, json};
 
+use super::git::{GIT_PROMPT, look};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
 use super::{
@@ -103,7 +104,7 @@ pub fn run_fake_driver() {
             "driver/prompt" => {
                 emit(
                     &mut out,
-                    &json!({ "type": "text_delta", "text": observations(&mcp_server) }),
+                    &json!({ "type": "text_delta", "text": answer(&msg, &mcp_server) }),
                 );
                 emit(&mut out, &usage());
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
@@ -121,6 +122,15 @@ pub fn run_fake_driver() {
             }
             _ => {}
         }
+    }
+}
+
+/// The answer to a prompt that needs no steps of its own.
+fn answer(msg: &Value, mcp_server: &Value) -> String {
+    if msg["params"]["prompt"] == GIT_PROMPT {
+        look()
+    } else {
+        observations(mcp_server)
     }
 }
 

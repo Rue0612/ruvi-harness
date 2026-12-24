@@ -31,7 +31,7 @@ use crate::supervisor::{
 };
 use crate::supervisor_proofs_cleanup::remove_proofs;
 use crate::walkthrough::Status;
-use crate::worktrees::scratch::Overlay;
+use crate::worktrees::scratch::{Overlay, scratch_git};
 use crate::worktrees::{WorktreeStore, project_key};
 
 /// Directory under an agent's data directory that holds its proof runs.
@@ -155,7 +155,7 @@ impl Supervisor {
             .prepare_scratch(&dir.join(RED_DIR), base.as_str(), Some(&overlay))
             .and_then(|()| store.prepare_scratch(&dir.join(HEAD_DIR), head.as_str(), None))
             .map_err(err_code(WORKTREE_ERROR))?;
-        let console = self.scratch_console(&agent.id, &dir, store.common_dir())?;
+        let console = self.scratch_console(&agent.id, &dir)?;
         let gates = crates.contains_key("");
         let report = run_proofs(&plan, &crates, &console, gates);
         if store.get(&agent.id).is_err() {
@@ -176,13 +176,8 @@ impl Supervisor {
     }
 
     /// Zone C consoles of the red and head scratch worktrees under `dir`.
-    fn scratch_console(
-        &self,
-        id: &str,
-        dir: &Path,
-        git_common_dir: &Path,
-    ) -> Result<ScratchConsole, RpcError> {
-        let side = |names| self.zone_cargo(id, dir, names, git_common_dir, PROOF_RUN_TIMEOUT);
+    fn scratch_console(&self, id: &str, dir: &Path) -> Result<ScratchConsole, RpcError> {
+        let side = |names| self.zone_cargo(id, dir, names, PROOF_RUN_TIMEOUT);
         Ok(ScratchConsole {
             red: side((RED_DIR, RED_TARGET_DIR))?,
             head: side((HEAD_DIR, HEAD_TARGET_DIR))?,
@@ -196,7 +191,6 @@ impl Supervisor {
         id: &str,
         dir: &Path,
         (worktree, target): (&str, &str),
-        git_common_dir: &Path,
         timeout: Duration,
     ) -> Result<ZoneCCargo, RpcError> {
         let trampoline = self
@@ -211,7 +205,7 @@ impl Supervisor {
                 leases: Arc::new(self.clone()),
                 task_id: id.to_owned(),
                 worktree: dir.join(worktree),
-                git_common_dir: git_common_dir.to_path_buf(),
+                git: scratch_git(&dir.join(worktree)),
                 console_dir: dir.join(CONSOLE_DIR),
                 canary_env_file: None,
                 path_var,

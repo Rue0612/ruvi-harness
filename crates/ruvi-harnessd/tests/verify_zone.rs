@@ -11,6 +11,7 @@ use std::process::Command;
 use collective::verify::fingerprint::is_sha256_hex;
 use ruvi_harnessd::agent_verify::{HASH_PROGRAM, READ_PROGRAM, ZoneCProgram};
 use ruvi_harnessd::agent_zone_c::CommandConsole;
+use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
 use zone_c::{Leases, zone, zone_c_available};
 
 fn host_git(dir: &Path, args: &[&str]) {
@@ -48,12 +49,11 @@ fn files_are_read_in_zone_c_and_outside_links_fail() {
     std::os::unix::fs::symlink(&secret, worktree.join("leak.rs")).unwrap();
 
     let leases = std::sync::Arc::new(Leases::default());
-    let zone = zone(
-        &worktree,
-        &repo.join(".git"),
-        &tmp.path().join("agent"),
-        &leases,
-    );
+    let git = AgentGit::new(tmp.path().join("git"));
+    WorktreeStore::open(&repo, &tmp.path().join("data"))
+        .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
+        .unwrap();
+    let zone = zone(&worktree, &git, &tmp.path().join("agent"), &leases);
     let program = |program| ZoneCProgram {
         zone: std::sync::Arc::clone(&zone),
         program,

@@ -7,9 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{
-    GIT_WORKTREES_DIR, GITDIR_FILE, WorktreeError, WorktreeStore, canonical, create_private_dir,
-};
+use super::{AgentGit, WorktreeError, WorktreeStore, create_private_dir};
 use crate::git::Git;
 
 /// Git's global option that turns off pathspec magic and globs, so a path
@@ -17,8 +15,10 @@ use crate::git::Git;
 const LITERAL_PATHSPECS: &str = "--literal-pathspecs";
 /// Git's index mode of a file that is not executable.
 const REGULAR_FILE_MODE: &str = "100644";
-/// File inside a worktree that names its git directory.
-const DOT_GIT: &str = ".git";
+/// Added to a scratch worktree's path to name its [`AgentGit`].
+const SCRATCH_GIT_SUFFIX: &str = "-git";
+/// The branch a sandboxed scratch worktree sees.
+const SCRATCH_BRANCH: &str = "scratch";
 
 /// Paths a scratch checkout takes from another commit.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -31,9 +31,18 @@ pub struct Overlay<'a> {
     pub remove: &'a [String],
 }
 
+/// The git directory a sandbox sees for the scratch worktree at `dir`.
+#[must_use]
+pub fn scratch_git(dir: &Path) -> AgentGit {
+    let mut root = dir.as_os_str().to_owned();
+    root.push(SCRATCH_GIT_SUFFIX);
+    AgentGit::new(PathBuf::from(root))
+}
+
 impl WorktreeStore {
     /// Makes `dir` a detached checkout of `commit` with exactly its files
-    /// (untracked and ignored files removed), then applies `overlay`.
+    /// (untracked and ignored files removed), then applies `overlay`,
+    /// and brings its [`scratch_git`] to `commit`.
     /// Creates the worktree the first time; later calls reuse it.
     ///
     /// # Errors
@@ -44,7 +53,7 @@ impl WorktreeStore {
         commit: &str,
         overlay: Option<&Overlay<'_>>,
     ) -> Result<(), WorktreeError> {
-        let git = if let Some(git_dir) = self.scratch_git_dir(dir) {
+        let git = if let Some(git_dir) = self.record_of(dir) {
             let git = Git::in_worktree(&git_dir, dir);
             git.run(&["checkout", "--quiet", "--force", "--detach", commit])?;
             git.run(&["clean", "-ffdxq"])?;
@@ -61,7 +70,7 @@ impl WorktreeStore {
                 "worktree", "add", "--quiet", "--detach", "--", &path, commit,
             ])?;
             let git_dir = self
-                .scratch_git_dir(dir)
+                .record_of(dir)
                 .ok_or_else(|| WorktreeError::Gone(path.into_owned()))?;
             Git::in_worktree(&git_dir, dir)
         };
@@ -84,7 +93,7 @@ impl WorktreeStore {
                 git.run(&args)?;
             }
         }
-        Ok(())
+        self.sync_agent_git(dir, SCRATCH_BRANCH, &scratch_git(dir))
     }
 
     /// Replaces the file at `path` of the scratch worktree at `dir` with
@@ -101,7 +110,7 @@ impl WorktreeStore {
         staging: &Path,
     ) -> Result<(), WorktreeError> {
         let git_dir = self
-            .scratch_git_dir(dir)
+            .record_of(dir)
             .ok_or_else(|| WorktreeError::Gone(dir.to_string_lossy().into_owned()))?;
         let git = Git::in_worktree(&git_dir, dir);
         std::fs::write(staging, text)?;
@@ -118,7 +127,8 @@ impl WorktreeStore {
     /// # Errors
     /// When git fails.
     pub fn remove_scratch(&self, dir: &Path) -> Result<(), WorktreeError> {
-        if self.scratch_git_dir(dir).is_some() {
+        scratch_git(dir).remove()?;
+        if self.record_of(dir).is_some() {
             let path = dir.to_string_lossy();
             self.repo()
                 .run(&["worktree", "remove", "--force", "--", &path])?;
@@ -126,16 +136,5 @@ impl WorktreeStore {
             std::fs::remove_dir_all(dir)?;
         }
         Ok(())
-    }
-
-    /// The git directory whose `gitdir` file names `dir`'s `.git`, from the
-    /// repository's own records; the `.git` file in `dir` is never read.
-    fn scratch_git_dir(&self, dir: &Path) -> Option<PathBuf> {
-        let wanted = canonical(&dir.join(DOT_GIT));
-        let entries = std::fs::read_dir(self.common_dir.join(GIT_WORKTREES_DIR)).ok()?;
-        entries.flatten().map(|e| e.path()).find(|entry| {
-            std::fs::read_to_string(entry.join(GITDIR_FILE))
-                .is_ok_and(|text| canonical(Path::new(text.trim_end())) == wanted)
-        })
     }
 }

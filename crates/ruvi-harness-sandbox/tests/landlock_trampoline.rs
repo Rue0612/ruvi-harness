@@ -33,16 +33,11 @@ fn trampoline_probe() {
     std::process::exit(code);
 }
 
-fn run_confined(
-    worktree: &Path,
-    git_common_dir: &Path,
-    tmp_dir: &Path,
-    script: &str,
-) -> Option<Output> {
+fn run_confined(worktree: &Path, git_dir: &Path, tmp_dir: &Path, script: &str) -> Option<Output> {
     let path_var = std::env::var_os("PATH");
     let sandbox = AgentSandbox {
         worktree,
-        git_common_dir,
+        git_dir,
         tmp_dir,
         path_var: path_var.as_deref(),
         home: None,

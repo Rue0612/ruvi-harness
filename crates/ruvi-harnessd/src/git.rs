@@ -9,8 +9,9 @@
 //! say where the repository is.
 
 use std::ffi::OsString;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 
 pub use ruvi_harness_sandbox::NO_GLOBAL_CONFIG;
 
@@ -84,18 +85,27 @@ impl Git {
     /// Runs `git <args>` like [`Self::start`], unless the repository's config
     /// names a program. Every call checks it, since it can change at any time.
     fn execute(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, GitError> {
-        if let Some(setting) = program_setting(&self.start(LIST_ARGS, &[])?) {
-            return Err(setting.into());
-        }
-        self.start(args, env)
+        self.check_config()?;
+        self.start(args, env, None)
     }
 
-    /// Runs `git <args>` with extra environment variables; returns raw stdout bytes.
+    /// Refuses a repository whose config names a program.
+    fn check_config(&self) -> Result<(), GitError> {
+        program_setting(&self.start(LIST_ARGS, &[], None)?).map_or(Ok(()), |s| Err(s.into()))
+    }
+
+    /// Runs `git <args>` with extra environment variables and `input` as its
+    /// standard input; returns raw stdout bytes.
     ///
     /// Repository config can name an external diff helper, which no `-c` value
     /// turns off: a command that prints a diff must pass `--no-ext-diff` and
     /// `--no-textconv`.
-    fn start(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, GitError> {
+    fn start(
+        &self,
+        args: &[&str],
+        env: &[(&str, &str)],
+        input: Option<&str>,
+    ) -> Result<Vec<u8>, GitError> {
         let mut command = Command::new(GIT_PROGRAM);
         command.args(["-c", NO_RECURSE]);
         command.args(self.location_args());
@@ -116,7 +126,7 @@ impl Git {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
             .envs(env.iter().copied());
-        let output = command.output().map_err(|e| GitError::Failed {
+        let output = output_with(&mut command, input).map_err(|e| GitError::Failed {
             command: args.first().copied().unwrap_or_default().to_owned(),
             message: format!("could not run git: {e}"),
         })?;
@@ -148,6 +158,15 @@ impl Git {
         self.run_with_env(args, &[])
     }
 
+    /// Runs `git <args>` with `input` as its standard input; returns its
+    /// trimmed stdout. For commands that read all of `input` before they
+    /// print.
+    pub fn run_with_input(&self, args: &[&str], input: &str) -> Result<String, GitError> {
+        self.check_config()?;
+        let stdout = self.start(args, &[], Some(input))?;
+        Ok(String::from_utf8_lossy(&stdout).trim().to_owned())
+    }
+
     fn location_args(&self) -> Vec<OsString> {
         match self {
             Self::In(dir) => vec!["-C".into(), dir.into()],
@@ -162,4 +181,21 @@ impl Git {
             }
         }
     }
+}
+
+/// Runs `command` to its end, with `input` as its standard input when given.
+fn output_with(command: &mut Command, input: Option<&str>) -> io::Result<Output> {
+    let Some(input) = input else {
+        return command.output();
+    };
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // A command that stopped early says why on stderr.
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    child.wait_with_output()
 }
