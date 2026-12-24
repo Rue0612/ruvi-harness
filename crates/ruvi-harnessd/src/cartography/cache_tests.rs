@@ -4,7 +4,7 @@ use collective::cartography::refs::{FileRefs, Import, RefKind, SymbolRef};
 use collective::cartography::symbol::{LineSpan, SymbolKind, SymbolRecord};
 use collective::memory::anchor::TaggedHash;
 
-use super::{BlobCache, BlobIndex, BlobKey, SkipCause};
+use super::{BlobCache, BlobIndex, BlobKey, SharedBlobCache, SkipCause};
 use crate::git_reader::ObjectId;
 
 /// A valid `sha256-ast1` hash for test records.
@@ -122,4 +122,33 @@ fn only_timeouts_are_not_deterministic() {
     assert!(!SkipCause::TimedOut.is_deterministic());
     assert!(SkipCause::Crashed.is_deterministic());
     assert!(SkipCause::TooLarge.is_deterministic());
+}
+
+/// Batch lookup and insert on [`SharedBlobCache`] preserve exact LRU eviction
+/// and byte accounting.
+#[test]
+fn shared_cache_batch_operations_preserve_lru_accounting() {
+    let one = charged(symbols(1));
+    let cache = SharedBlobCache::new(2 * one);
+    assert!(cache.is_empty());
+    assert_eq!(cache.get_batch(&[]), Vec::new());
+    assert_eq!(cache.insert_batch(Vec::new()), Vec::new());
+
+    let stored = cache.insert_batch(vec![(key(1), symbols(1)), (key(2), symbols(1))]);
+    assert_eq!(stored.len(), 2);
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.used_bytes(), 2 * one);
+
+    // Touch key(1) via batch lookup so key(2) becomes least recently used.
+    let hits = cache.get_batch(&[key(1), key(9)]);
+    assert_eq!(hits[0].as_deref(), Some(&symbols(1)));
+    assert_eq!(hits[1], None);
+
+    // Inserting key(3) evicts key(2), not key(1).
+    let _ = cache.insert_batch(vec![(key(3), symbols(1))]);
+    let after = cache.get_batch(&[key(1), key(2), key(3)]);
+    assert!(after[0].is_some());
+    assert!(after[1].is_none());
+    assert!(after[2].is_some());
+    assert_eq!(cache.used_bytes(), 2 * one);
 }
