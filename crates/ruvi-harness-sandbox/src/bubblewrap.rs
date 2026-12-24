@@ -30,8 +30,10 @@ impl Bubblewrap {
     pub fn find(path_var: Option<&OsStr>) -> Option<Self> {
         let path = find_executable(BUBBLEWRAP_PROGRAM, path_var)?;
         // Dropped only when it is the option that fails: a `bwrap` that does
-        // not work at all keeps it, and reports its own error at the launch.
-        let refuses_option = !starts(&path, &NO_USER_NAMESPACES) && starts(&path, &[]);
+        // not work, or could not be tried, keeps it and reports its own error
+        // at the launch.
+        let refuses_option = matches!(works(&path, &NO_USER_NAMESPACES), Ok(false))
+            && matches!(works(&path, &[]), Ok(true));
         if refuses_option {
             eprintln!(
                 "{REPORT_PREFIX} {} cannot forbid user namespaces inside the zones; \
@@ -66,7 +68,8 @@ impl Bubblewrap {
     }
 }
 
-fn starts(bwrap: &Path, options: &[&str]) -> bool {
+/// Whether a trial sandbox runs; an error when `bwrap` itself cannot start.
+fn works(bwrap: &Path, options: &[&str]) -> std::io::Result<bool> {
     Command::new(bwrap)
         .args(options)
         .args(TRIAL_SANDBOX)
@@ -74,7 +77,7 @@ fn starts(bwrap: &Path, options: &[&str]) -> bool {
         .arg("--version")
         .stdin(Stdio::null())
         .output()
-        .is_ok_and(|output| output.status.success())
+        .map(|output| output.status.success())
 }
 
 #[cfg(all(test, unix))]

@@ -5,7 +5,15 @@ fn find_fake(script: &str) -> Option<Bubblewrap> {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(BUBBLEWRAP_PROGRAM);
-    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    // Written by another process: a file open for writing here could reach a
+    // child of a parallel test, and then it cannot be run ("text file busy").
+    let written = Command::new("/bin/sh")
+        .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$0\""])
+        .arg(&path)
+        .arg(script)
+        .status()
+        .unwrap();
+    assert!(written.success());
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     Bubblewrap::find(Some(dir.path().as_os_str()))
 }
