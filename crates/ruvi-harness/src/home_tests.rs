@@ -6,6 +6,7 @@ use std::path::Path;
 
 use ruvi_harnessd::config::HomeConfig;
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+use serde_json::json;
 
 use super::*;
 
@@ -72,6 +73,7 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
     vec![
         ("backend/list", Ok(backends)),
         ("worktree/list", Ok(worktrees)),
+        ("chat/list", Ok(json!({ "chats": [{}, {}, {}, {}] }))),
         ("agent/list", Ok(json!({ "agents": [{}, {}, {}] }))),
     ]
 }
@@ -105,8 +107,8 @@ impl Rig {
             .await;
         let keys: Vec<&Value> = input["keys"].as_array().unwrap().iter().collect();
         assert_eq!(
-            (&keys[0]["key"], &keys[1]["key"]),
-            (&json!("<Tab>"), &json!("<C-a>"))
+            (&keys[0]["key"], &keys[1]["key"], &keys[2]["key"]),
+            (&json!("<Tab>"), &json!("<C-a>"), &json!("<C-o>"))
         );
         opening.await.unwrap().unwrap();
         rig
@@ -162,10 +164,10 @@ async fn it_offers_the_last_agent_and_real_counts() {
     let update = rig.shows(|u| agent(u) == "codex").await;
     let menu = &update["menu"];
     let keys = menu.as_array().unwrap().iter().map(|line| &line["key"]);
-    assert_eq!(keys.collect::<Vec<_>>(), ["n", "m", "p", "w"]);
+    assert_eq!(keys.collect::<Vec<_>>(), ["n", "m", "p", "w", "c"]);
     assert_eq!(
-        (&menu[1]["note"], &menu[3]["note"]),
-        (&json!("3 open"), &json!("2"))
+        (&menu[1]["note"], &menu[3]["note"], &menu[4]["note"]),
+        (&json!("3 open"), &json!("2"), &json!("4"))
     );
     let chosen = |tab: u64| rig.home.action(json!({ "tab": tab, "action": MAP }));
     assert_eq!(
@@ -174,6 +176,8 @@ async fn it_offers_the_last_agent_and_real_counts() {
     );
 
     let press = |action: &str| json!({ "input": BOX, "action": action });
+    assert!(rig.home.asks_chats(&press(CHATS)));
+    assert!(!rig.home.asks_chats(&press(SWITCH_AGENT)));
     assert!(rig.home.key(&press(SWITCH_AGENT)));
     rig.shows(|u| agent(u) == "claude").await;
     assert!(rig.home.key(&press(SWITCH_MODE)));

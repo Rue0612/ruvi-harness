@@ -1,0 +1,154 @@
+//! Daemons for the tests of the saved chats: a real one, and one whose
+//! answers a test gives.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use ruvi_harnessd::chats::{Chat, ChatKey, Chats, now};
+use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use crate::chat::Target;
+use crate::host::Host;
+
+/// Answers every request to `socket` with `answer`, until the test ends.
+fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
+    let listener = DaemonSocket::bind(socket).unwrap();
+    let answer = Arc::new(answer);
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept_verified() {
+            let answer = Arc::clone(&answer);
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                reader.read_line(&mut line).unwrap();
+                if let Ok(request) = serde_json::from_str(&line)
+                    && let Some(answer) = answer(&request)
+                {
+                    let _ = writeln!(stream, "{answer}");
+                }
+            });
+        }
+    });
+}
+
+/// A real daemon that serves one project.
+pub struct Daemon {
+    dir: tempfile::TempDir,
+}
+
+impl Daemon {
+    pub fn new() -> Self {
+        let daemon = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        std::fs::create_dir(daemon.root()).unwrap();
+        let git = crate::git::Git::in_dir(&daemon.root());
+        git.run(&["init", "--quiet"]).unwrap();
+        let sup = Supervisor::new(daemon.data(), GlobalQuotas::default());
+        serve(daemon.socket(), move |request| sup.handle_request(request));
+        daemon
+    }
+
+    pub fn root(&self) -> PathBuf {
+        self.dir.path().canonicalize().unwrap().join("project")
+    }
+
+    fn data(&self) -> PathBuf {
+        self.dir.path().join("data")
+    }
+
+    pub fn socket(&self) -> PathBuf {
+        self.data().join(DEFAULT_SOCKET_NAME)
+    }
+
+    /// The chat of agent `id`, saved as one that did `title` `ago` seconds
+    /// ago.
+    pub fn chat(&self, id: &str, title: &str, ago: u64) -> Target {
+        let chats = Chats::new(&self.data());
+        let hold = chats.hold(&ChatKey::new(&self.root(), id).unwrap());
+        let chat = Chat {
+            id: id.to_owned(),
+            backend: "claude".to_owned(),
+            session_id: "s-1".to_owned(),
+            title: Some(title.to_owned()),
+            last_used: now() - ago,
+            remade: false,
+        };
+        chats.store(&hold.unwrap(), &chat).unwrap();
+        Target {
+            id: id.to_owned(),
+            project_root: self.root(),
+            socket: self.socket(),
+        }
+    }
+}
+
+/// A daemon in `dir` that gives each method its answer, and an error to any
+/// other. Returns the methods it was asked for.
+pub fn fake(dir: &Path, answers: &[(&str, Value)]) -> Arc<Mutex<Vec<String>>> {
+    let answers: HashMap<String, Value> = answers
+        .iter()
+        .map(|(method, answer)| ((*method).to_owned(), answer.clone()))
+        .collect();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&asked);
+    serve(dir.join(DEFAULT_SOCKET_NAME), move |request| {
+        let method = request["method"].as_str().unwrap().to_owned();
+        let answer = answers.get(&method).map_or_else(
+            || {
+                let problem = format!("no {method} here");
+                json!({ "id": request["id"], "error": { "code": -1, "message": problem } })
+            },
+            |answer| json!({ "id": request["id"], "result": answer }),
+        );
+        seen.lock().unwrap().push(method);
+        Some(answer)
+    });
+    asked
+}
+
+/// Ruvi's end of the plugin.
+pub struct Ruvi {
+    pub host: Host,
+    calls: mpsc::UnboundedReceiver<Value>,
+}
+
+impl Ruvi {
+    pub fn new() -> Self {
+        let (tx, calls) = mpsc::unbounded_channel();
+        let host = Host::new(tx);
+        Self { host, calls }
+    }
+
+    /// The next call, answered with `result`: its method and parameters.
+    pub async fn next(&mut self, result: &Value) -> (String, Value) {
+        let mut call = self.calls.recv().await.unwrap();
+        self.host
+            .complete(&json!({ "id": call["id"], "result": result }));
+        let method = call["method"].as_str().unwrap().to_owned();
+        (method, call["params"].take())
+    }
+
+    /// Skips an answer to one of Ruvi's own requests.
+    pub async fn skip(&mut self) {
+        let answer = self.calls.recv().await.unwrap();
+        assert!(answer.get("method").is_none(), "{answer}");
+    }
+
+    /// The parameters of the next call, which must be a `method`.
+    pub async fn take(&mut self, method: &str, result: &Value) -> Value {
+        let (called, params) = self.next(result).await;
+        assert_eq!(called, method, "{params}");
+        params
+    }
+
+    /// Whether nothing was called.
+    pub fn is_quiet(&self) -> bool {
+        self.calls.is_empty()
+    }
+}

@@ -19,8 +19,11 @@ use tokio::sync::mpsc;
 use crate::agents_map::AgentsMap;
 #[cfg(unix)]
 use crate::chat::Chats;
+#[cfg(unix)]
+use crate::chats_view::ChatsView;
 use crate::commands::{
-    self, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, Outcome, Subcommand, WORKTREES_COMMAND_NAME,
+    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, Outcome, Subcommand,
+    WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
@@ -68,6 +71,8 @@ pub async fn run() -> io::Result<()> {
             break;
         }
     }
+    #[cfg(unix)]
+    plugin.chats.finish().await;
     host.close();
     let _ = writer.await;
     Ok(())
@@ -121,24 +126,28 @@ struct Plugin {
     map: AgentsMap,
     #[cfg(unix)]
     worktrees: WorktreesView,
+    #[cfg(unix)]
+    saved: ChatsView,
 }
 
 impl Plugin {
     fn new(host: Host) -> Self {
         Self {
+            #[cfg(unix)]
+            chats: Chats::new(host.clone()),
             host,
             session: None,
             granted: Vec::new(),
             problems: Vec::new(),
             busy: Arc::new(AtomicBool::new(false)),
             #[cfg(unix)]
-            chats: Chats::reviewing(),
-            #[cfg(unix)]
             home: Home::default(),
             #[cfg(unix)]
             map: AgentsMap::default(),
             #[cfg(unix)]
             worktrees: WorktreesView::default(),
+            #[cfg(unix)]
+            saved: ChatsView::default(),
         }
     }
 
@@ -199,23 +208,18 @@ impl Plugin {
                 self.chats.closed(params);
             }
             #[cfg(unix)]
-            home_methods::UI_INPUT_KEY => {
-                if !self.home.key(&params) {
-                    self.chats.key(&self.host, params);
-                }
-            }
+            home_methods::UI_INPUT_KEY => self.input_key(params),
             #[cfg(unix)]
             home_methods::HOME_SHOW => self.open_home(true),
             #[cfg(unix)]
             home_methods::HOME_ACTION => self.home_action(params),
             #[cfg(unix)]
-            home_methods::UI_KEY => {
-                if let Some(id) = self.worktrees.key(&self.host, params) {
-                    self.run_command(Subcommand::Open(id));
-                }
-            }
+            home_methods::UI_KEY => self.view_key(params),
             #[cfg(unix)]
-            home_methods::UI_CLOSED => self.worktrees.closed(params),
+            home_methods::UI_CLOSED => {
+                self.saved.closed(&params);
+                self.worktrees.closed(params);
+            }
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
@@ -272,6 +276,7 @@ impl Plugin {
         match run.name.as_str() {
             WORKTREES_COMMAND_NAME => return self.list_worktrees(),
             MAP_COMMAND_NAME => return self.open_map(),
+            CHAT_COMMAND_NAME => return self.list_chats(),
             _ => {}
         }
         if run.name != COMMAND_NAME {
@@ -291,15 +296,13 @@ impl Plugin {
         match sub {
             Subcommand::Home => return self.open_home(false),
             Subcommand::Map => return self.open_map(),
+            Subcommand::Chat => return self.list_chats(),
             _ => {}
         }
         let Some((root, session)) = self.project() else {
             return;
         };
         let socket_path = session.socket();
-        if let Subcommand::Chat(id) = sub {
-            return self.chat(id, root, socket_path);
-        }
         let uses_git = sub.uses_git();
         if uses_git && self.busy.swap(true, Ordering::AcqRel) {
             return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: still busy"));

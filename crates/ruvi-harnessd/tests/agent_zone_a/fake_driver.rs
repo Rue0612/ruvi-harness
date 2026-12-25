@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::chat::CHAT_PROMPT;
 use super::git::{GIT_PROMPT, look};
+use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
 use super::{
@@ -29,7 +30,7 @@ pub fn run_fake_driver() {
     // The waiting turn reports its tools' mode when cancelled; once a probe
     // ran, a cancel between turns writes that mode to a file instead.
     let (mut probe_turn, mut probing) = (false, false);
-    let mut mcp_server = Value::Null;
+    let mut opened = Value::Null;
     let mut lines = stdin.lock().lines().map_while(Result::ok);
     while let Some(line) = lines.next() {
         let msg: Value = serde_json::from_str(&line).unwrap();
@@ -42,7 +43,7 @@ pub fn run_fake_driver() {
         match msg["method"].as_str().unwrap_or_default() {
             "driver/initialize" => reply(&mut out, &id.unwrap(), json!({ "protocolVersion": 1 })),
             "driver/session_open" => {
-                mcp_server = msg["params"]["mcp_servers"][0].clone();
+                opened = msg["params"].clone();
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == WAIT_PROMPT => waiting = id,
@@ -105,7 +106,7 @@ pub fn run_fake_driver() {
             "driver/prompt" => {
                 emit(
                     &mut out,
-                    &json!({ "type": "text_delta", "text": answer(&msg, &mcp_server) }),
+                    &json!({ "type": "text_delta", "text": answer(&msg, &opened) }),
                 );
                 emit(&mut out, &usage());
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
@@ -126,12 +127,13 @@ pub fn run_fake_driver() {
     }
 }
 
-/// The answer to a prompt that needs no steps of its own.
-fn answer(msg: &Value, mcp_server: &Value) -> String {
-    if msg["params"]["prompt"] == GIT_PROMPT {
-        look()
-    } else {
-        observations(mcp_server)
+/// The answer to a prompt that needs no steps of its own, in the session
+/// `opened` with.
+fn answer(msg: &Value, opened: &Value) -> String {
+    match msg["params"]["prompt"].as_str() {
+        Some(GIT_PROMPT) => look(),
+        Some(REMEMBER_PROMPT) => remember(opened),
+        _ => observations(&opened["mcp_servers"][0]),
     }
 }
 

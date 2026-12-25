@@ -5,27 +5,26 @@
 //! and what it shows is real: the agents in the config, the mode, and how
 //! many worktrees the project has. Ruvi itself counts what waits for you.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::host::{Host, HostError};
-use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::{HarnessConfig, KeysConfig};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::mpsc;
 
-use crate::chat::{self, Chats, Start, Target};
+use crate::chat::{Chats, Start};
 pub use crate::home_facts::Place;
-use crate::home_facts::{Facts, facts, told};
+use crate::home_facts::{Facts, facts};
+use crate::home_launch::Launch;
 use crate::home_logo::{Frame, frames, logo};
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::protocol::{
-    InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, Level,
-    METHOD_NOT_FOUND, TabOpenResult, methods,
+    InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, METHOD_NOT_FOUND,
+    TabOpenResult, methods,
 };
 use crate::protocol_home::{
     HomeActionParams, HomeItem, HomeItemKind, HomeOpenParams, HomeUpdateParams, InputKeyParams,
-    InputRestoreParams, Span, Style, ViewKey, methods as home_methods,
+    Span, Style, ViewKey, methods as home_methods,
 };
 
 /// The tab's title.
@@ -38,6 +37,8 @@ const SWITCH_AGENT: &str = "agent";
 pub const WORKTREES: &str = "worktrees";
 /// What the menu sends for its map line.
 pub const MAP: &str = "map";
+/// What the menu and the box send for the saved chats.
+pub const CHATS: &str = "chats";
 /// Between the mode and the agent.
 const SEPARATOR: &str = " · ";
 /// In the place of the agent when the config has none that can start.
@@ -45,7 +46,7 @@ const NO_AGENT: &str = "no agent in config.toml";
 /// In a message, before the daemon said which agents there are.
 const ANY_AGENT: &str = "the agent";
 /// Why nothing starts without an agent.
-const NO_AGENT_ERROR: &str =
+pub(crate) const NO_AGENT_ERROR: &str =
     "No agent to start: add one to [plugin.ruvi-harness.config.agents] in config.toml.";
 /// Why nothing starts outside a project.
 const NO_PROJECT_ERROR: &str = "No project is open: start Ruvi inside a Git repository.";
@@ -53,7 +54,7 @@ const NO_PROJECT_ERROR: &str = "No project is open: start Ruvi inside a Git repo
 const OLD_RUVI: &str = "this Ruvi has no home tab (Ruvi decision 0041); update it";
 
 /// What the open home shows.
-struct State {
+pub(crate) struct State {
     tab: u64,
     /// The text box, once it is open.
     input: Option<u64>,
@@ -68,6 +69,7 @@ struct State {
     agent: usize,
     mode: Mode,
     worktrees: Option<usize>,
+    chats: Option<usize>,
     running: Option<usize>,
     message: Option<Span>,
     /// An agent is starting: one at a time.
@@ -77,6 +79,12 @@ struct State {
 impl State {
     fn chosen(&self) -> Option<&String> {
         self.agents.as_ref()?.get(self.agent)
+    }
+
+    /// Says why no agent started; another may now.
+    pub(crate) fn did_not_start(&mut self, problem: &str) {
+        self.message = Some(Span::new(problem, Style::Error));
+        self.starting = false;
     }
 
     fn status(&self) -> Vec<Span> {
@@ -101,7 +109,7 @@ impl State {
             note_style: Style::Muted,
         };
         let open = self.running.map(|n| format!("{n} open"));
-        let count = self.worktrees.map(|n| n.to_string());
+        let count = |n: Option<usize>| n.map(|n| n.to_string()).unwrap_or_default();
         vec![
             item(&self.keys.new_agent, "New agent", HomeItemKind::Write),
             HomeItem {
@@ -113,8 +121,13 @@ impl State {
             item(&self.keys.pending, "Pending", HomeItemKind::Pending),
             HomeItem {
                 action: WORKTREES.to_owned(),
-                note: count.unwrap_or_default(),
+                note: count(self.worktrees),
                 ..item(&self.keys.worktrees, "Worktrees", HomeItemKind::Action)
+            },
+            HomeItem {
+                action: CHATS.to_owned(),
+                note: count(self.chats),
+                ..item(&self.keys.chats, "Chats", HomeItemKind::Action)
             },
         ]
     }
@@ -139,6 +152,7 @@ impl State {
                 self.agent = at.unwrap_or(0);
                 self.agents = Some(facts.agents);
                 self.worktrees = facts.worktrees;
+                self.chats = facts.chats;
                 self.running = facts.running;
                 self.message.take_if(|m| m.style == Style::Warn);
             }
@@ -160,7 +174,7 @@ impl Home {
     }
 
     /// Changes the home in `tab` and shows it. `false` once it is closed.
-    fn change(&self, tab: u64, change: impl FnOnce(&mut State)) -> bool {
+    pub(crate) fn change(&self, tab: u64, change: impl FnOnce(&mut State)) -> bool {
         let mut open = self.lock();
         let Some(state) = open.as_mut().filter(|s| s.tab == tab) else {
             return false;
@@ -202,7 +216,7 @@ impl Home {
 
     /// Asks the daemon what the home in `tab` shows. Returns the chosen
     /// agent, or why there was no answer.
-    async fn ask(&self, tab: u64, place: Place) -> Result<Option<String>, String> {
+    pub(crate) async fn ask(&self, tab: u64, place: Place) -> Result<Option<String>, String> {
         let facts = tokio::task::spawn_blocking(move || facts(&place)).await;
         let facts = facts.unwrap_or_else(|err| Err(err.to_string()));
         let problem = facts.as_ref().err().cloned();
@@ -234,6 +248,7 @@ impl Home {
             agent: 0,
             mode: Mode::default(),
             worktrees: None,
+            chats: None,
             running: None,
             message: None,
             starting: false,
@@ -256,6 +271,7 @@ impl Home {
             keys: vec![
                 Mode::key(&config.keys.switch_mode),
                 ViewKey::new(&config.keys.switch_agent, SWITCH_AGENT, "agent"),
+                ViewKey::new(&config.keys.open_chats, CHATS, "chats"),
             ],
         };
         let InputOpenResult { input } = host.request(methods::UI_INPUT_OPEN, &params).await?;
@@ -280,10 +296,7 @@ impl Home {
 
     /// Takes a `ui/input/key`. Returns whether the box was the home's.
     pub fn key(&self, params: &Value) -> bool {
-        let Ok(InputKeyParams { input, action }) = serde_json::from_value(params.clone()) else {
-            return false;
-        };
-        let Some(tab) = self.tab_of(input) else {
+        let Some((tab, action)) = self.key_of(params) else {
             return false;
         };
         self.change(tab, |state| match action.as_str() {
@@ -294,6 +307,18 @@ impl Home {
             }
             _ => {}
         })
+    }
+
+    /// Whether a `ui/input/key` of the home asks for the saved chats.
+    pub fn asks_chats(&self, params: &Value) -> bool {
+        self.key_of(params)
+            .is_some_and(|(_, action)| action == CHATS)
+    }
+
+    /// The home's tab and what the key in its box does.
+    fn key_of(&self, params: &Value) -> Option<(u64, String)> {
+        let InputKeyParams { input, action } = serde_json::from_value(params.clone()).ok()?;
+        Some((self.tab_of(input)?, action))
     }
 
     /// The menu line a `home/action` of the open home asks for.
@@ -358,6 +383,7 @@ impl Home {
                 let start = Start {
                     mode: self.mode(),
                     mode_key: self.mode_key(),
+                    ..Start::default()
                 };
                 tokio::spawn(launch.run(agent, root, place.clone(), start));
             }
@@ -376,97 +402,6 @@ impl Home {
         let open = self.lock();
         let keys = open.as_ref().map(|s| s.keys.clone()).unwrap_or_default();
         keys.switch_mode
-    }
-}
-
-/// One text on its way to a new agent.
-struct Launch {
-    home: Home,
-    host: Host,
-    chats: Chats,
-    tab: u64,
-    input: u64,
-    text: String,
-}
-
-impl Launch {
-    /// Starts `agent`, or the one the daemon names now when it didn't answer
-    /// before: it may be running since.
-    async fn run(self, agent: Option<String>, root: PathBuf, place: Place, start: Start) {
-        let socket = place.socket.clone();
-        let agent = match agent {
-            Some(agent) => agent,
-            None => match self.home.ask(self.tab, place).await {
-                Ok(Some(agent)) => agent,
-                Ok(None) => return self.fail(NO_AGENT_ERROR.to_owned()),
-                Err(problem) => return self.fail(problem),
-            },
-        };
-        let (ask, daemon) = (
-            json!({ "repoPath": root, "backend": agent }),
-            socket.clone(),
-        );
-        let started = tokio::task::spawn_blocking(move || {
-            DaemonClient::new(daemon)
-                .call("agent/start", &ask)
-                .map_err(|err| told(&err))
-        })
-        .await
-        .unwrap_or_else(|err| Err(err.to_string()));
-        let info = match started {
-            Ok(mut answer) => answer["agent"].take(),
-            Err(problem) => return self.fail(format!("{agent} did not start: {problem}")),
-        };
-        let id = info["id"].as_str().unwrap_or_default().to_owned();
-        let worktree = PathBuf::from(info["worktree"].as_str().unwrap_or_default());
-        let target = Target {
-            id: id.clone(),
-            project_root: root,
-            socket,
-        };
-        match chat::open(&self.host, &self.chats, target, worktree, start).await {
-            Ok(chat) => {
-                self.chats.send(&self.host, chat, &self.text, &[]);
-                let close = json!({ "tab": self.tab });
-                let _ = self
-                    .host
-                    .request::<_, Value>(home_methods::HOME_CLOSE, &close)
-                    .await;
-            }
-            Err(err) => self.fail(format!(
-                "{id} started, but its chat did not open: {}. Try :Harness chat {id}",
-                err.message
-            )),
-        }
-    }
-
-    /// Says why the text wasn't used, and puts it back in the box. With the
-    /// home closed meanwhile, the reason is a message.
-    fn fail(self, problem: String) {
-        let shown = self.home.change(self.tab, |state| {
-            state.message = Some(Span::new(&*problem, Style::Error));
-            state.starting = false;
-        });
-        if shown {
-            return self.give_back();
-        }
-        let host = self.host;
-        tokio::spawn(async move {
-            crate::plugin::show(&host, true, Level::Error, problem).await;
-        });
-    }
-
-    fn give_back(self) {
-        let params = InputRestoreParams {
-            input: self.input,
-            text: self.text,
-        };
-        let host = self.host;
-        tokio::spawn(async move {
-            let _ = host
-                .request::<_, Value>(home_methods::UI_INPUT_RESTORE, &params)
-                .await;
-        });
     }
 }
 

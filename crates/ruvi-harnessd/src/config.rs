@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::chats::DEFAULT_SAVED_CHATS_DAYS;
 use crate::config_agents::AgentConfig;
 pub use crate::config_home::{HomeConfig, KeysConfig};
 
@@ -107,6 +108,9 @@ pub struct HarnessConfig {
     pub max_finished_worktrees: usize,
     /// Most changed functions one mutation run breaks. Each costs a build.
     pub max_mutated_functions: usize,
+    /// Days a chat is kept after its last use. `0` deletes it when its agent
+    /// ends (harness decision `0024`).
+    pub saved_chats_days: u32,
     /// Agents `agent/start` can launch, by id
     /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).
     pub agents: BTreeMap<String, AgentConfig>,
@@ -132,6 +136,7 @@ impl Default for HarnessConfig {
             max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
+            saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
             agents: BTreeMap::new(),
             home: HomeConfig::default(),
             keys: KeysConfig::default(),
@@ -208,6 +213,7 @@ mod tests {
             "fallback_agents": ["opencode", "claude"],
             "max_global_agents": 8,
             "max_finished_worktrees": 3,
+            "saved_chats_days": 7,
         }));
         assert_eq!(problem, None);
         assert_eq!(config.checkpoint_name, "Rue");
@@ -217,6 +223,7 @@ mod tests {
         assert_eq!(config.fallback_agents, ["opencode", "claude"]);
         assert_eq!(config.global_quotas().max_global_agents, 8);
         assert_eq!(config.retention_policy().max_finished_worktrees, 3);
+        assert_eq!(config.saved_chats_days, 7);
     }
 
     #[test]

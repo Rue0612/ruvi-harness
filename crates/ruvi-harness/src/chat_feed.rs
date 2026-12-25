@@ -10,12 +10,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::host::Host;
 use ruvi_harnessd::backend::permission::cut_chars;
+use ruvi_harnessd::chats::messages::Block;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 
+use crate::chat::Target;
+use crate::chat_history::{Saver, TOGETHER, writer};
 use crate::chat_marks::Mark;
-use crate::chat_output::ChatOut;
+use crate::chat_output::{ChatOut, clean};
 use crate::protocol::{
     ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatUpdateParams,
     ChatWriteParams, methods,
@@ -40,6 +43,17 @@ pub enum Opens {
     Reasons,
 }
 
+/// Where a saved block came from: the tab that showed it first and its
+/// number there.
+pub type Origin = (String, u64);
+
+/// Where a tab's blocks are saved.
+struct Keep {
+    saver: Saver,
+    target: Target,
+    writer: String,
+}
+
 /// A handle on one chat tab's blocks.
 #[derive(Clone)]
 pub struct Feed {
@@ -47,6 +61,7 @@ pub struct Feed {
     calls: mpsc::UnboundedSender<(&'static str, Value)>,
     /// Told when what waits for the user changes.
     news: Arc<Notify>,
+    keep: Option<Arc<Keep>>,
     state: Arc<Mutex<State>>,
 }
 
@@ -59,6 +74,8 @@ struct State {
     shown: BTreeMap<u64, (ChatBlockKind, String)>,
     opens: BTreeMap<u64, Opens>,
     waiting: BTreeSet<u64>,
+    /// The blocks read from the saved chat.
+    origins: BTreeMap<u64, Origin>,
 }
 
 impl Feed {
@@ -75,8 +92,101 @@ impl Feed {
             tab,
             calls,
             news,
+            keep: None,
             state: Arc::default(),
         }
+    }
+
+    /// Shows `history`, what `target`'s chat showed before, and saves what
+    /// comes after it.
+    #[must_use]
+    pub fn saved(mut self, saver: Saver, target: Target, history: Vec<Block>) -> Self {
+        self.keep = Some(Arc::new(Keep {
+            saver,
+            target,
+            writer: writer(),
+        }));
+        let mut state = self.lock();
+        let mut shown = Vec::new();
+        for block in history {
+            // Another version may know more kinds.
+            let Ok(kind) = serde_json::from_value::<ChatBlockKind>(json!(block.kind)) else {
+                continue;
+            };
+            let text = cut_chars(&clean(&block.text), BLOCK_CHARS);
+            state.last_id += 1;
+            let id = state.last_id;
+            state.shown.insert(id, (kind, text.clone()));
+            state.origins.insert(id, (block.writer, block.block));
+            if let Some(names) = block.names {
+                state.opens.insert(id, Opens::File(names));
+            }
+            shown.push(ChatBlock { id, kind, text });
+        }
+        drop(state);
+        let tab = self.tab;
+        for blocks in shown.chunks(TOGETHER) {
+            let blocks = blocks.to_vec();
+            self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
+        }
+        self
+    }
+
+    /// Saves block `id` as it is now.
+    fn keep(&self, state: &State, id: u64) {
+        let (Some(keep), Some((kind, text))) = (&self.keep, state.shown.get(&id)) else {
+            return;
+        };
+        let origin = state.origins.get(&id).cloned();
+        let (writer, block) = origin.unwrap_or_else(|| (keep.writer.clone(), id));
+        let block = Block {
+            writer,
+            block,
+            kind: json!(kind).as_str().unwrap_or_default().to_owned(),
+            text: text.clone(),
+            names: match state.opens.get(&id) {
+                Some(Opens::File(names)) => Some(names.clone()),
+                _ => None,
+            },
+        };
+        keep.saver.save(&keep.target, block);
+    }
+
+    /// Saves the text that still streams.
+    pub fn flush(&self) {
+        let state = self.lock();
+        if let Some((id, _)) = state.streaming {
+            self.keep(&state, id);
+        }
+    }
+
+    /// What names `block` in the saved chat.
+    #[must_use]
+    pub fn origin(&self, block: u64) -> Option<Origin> {
+        let writer = || Some((self.keep.as_ref()?.writer.clone(), block));
+        self.lock().origins.get(&block).cloned().or_else(writer)
+    }
+
+    /// The block read from `origin` waits for the user again. Returns its id
+    /// in this tab, if the tab has it.
+    pub fn wait_again(&self, origin: &Origin, opens: Opens) -> Option<u64> {
+        let mut state = self.lock();
+        let id = *state.origins.iter().find(|(_, from)| *from == origin)?.0;
+        state.opens.insert(id, opens);
+        state.waiting.insert(id);
+        self.send_waiting(&state);
+        Some(id)
+    }
+
+    /// The blocks that end with `words` and don't wait for the user.
+    #[must_use]
+    pub fn settled_with(&self, words: &str) -> Vec<(u64, String)> {
+        let state = self.lock();
+        let shown = state.shown.iter();
+        shown
+            .filter(|(id, (_, text))| text.ends_with(words) && !state.waiting.contains(id))
+            .map(|(id, (_, text))| (*id, text.clone()))
+            .collect()
     }
 
     /// The tab the chat is in.
@@ -115,9 +225,11 @@ impl Feed {
     /// Replaces a block's text.
     pub fn update(&self, block: u64, text: &str) {
         let text = cut_chars(text, BLOCK_CHARS);
-        if let Some((_, shown)) = self.lock().shown.get_mut(&block) {
+        let mut state = self.lock();
+        if let Some((_, shown)) = state.shown.get_mut(&block) {
             shown.clone_from(&text);
         }
+        self.keep(&state, block);
         let tab = self.tab;
         self.call(methods::CHAT_UPDATE, &ChatUpdateParams { tab, block, text });
     }
@@ -187,16 +299,24 @@ impl Feed {
 
     fn block(&self, kind: ChatBlockKind, text: &str, opens: Option<Opens>, waits: bool) -> u64 {
         let mut state = self.lock();
-        state.streaming = None;
+        self.end_stream(&mut state);
         let id = self.append(&mut state, kind, cut_chars(text, BLOCK_CHARS));
         if let Some(opens) = opens {
             state.opens.insert(id, opens);
         }
+        self.keep(&state, id);
         if waits {
             state.waiting.insert(id);
             self.send_waiting(&state);
         }
         id
+    }
+
+    /// The agent's open block gets no more text, so it is saved.
+    fn end_stream(&self, state: &mut State) {
+        if let Some((id, _)) = state.streaming.take() {
+            self.keep(state, id);
+        }
     }
 
     fn append(&self, state: &mut State, kind: ChatBlockKind, text: String) -> u64 {
@@ -207,6 +327,7 @@ impl Feed {
         state.shown = state.shown.split_off(&oldest);
         state.opens = state.opens.split_off(&oldest);
         state.waiting = state.waiting.split_off(&oldest);
+        state.origins = state.origins.split_off(&oldest);
         state.shown.insert(id, (kind, text.clone()));
         let blocks = vec![ChatBlock { id, kind, text }];
         let tab = self.tab;
@@ -235,6 +356,7 @@ impl Feed {
                 self.call(methods::CHAT_WRITE, &ChatWriteParams { tab, block, text });
                 (block, chars + added)
             } else {
+                self.end_stream(&mut state);
                 (self.append(&mut state, ChatBlockKind::Agent, text), added)
             });
             rest = tail;

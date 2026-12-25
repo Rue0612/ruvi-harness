@@ -15,6 +15,7 @@ pub mod methods {
     pub const UI_INPUT_RESTORE: &str = "ui/input/restore";
     pub const UI_INPUT_STATUS: &str = "ui/input/status";
     pub const UI_OPEN: &str = "ui/open";
+    pub const UI_UPDATE: &str = "ui/update";
     pub const UI_CLOSE: &str = "ui/close";
     pub const UI_KEY: &str = "ui/key";
     pub const UI_CLOSED: &str = "ui/closed";
@@ -160,6 +161,14 @@ pub struct ListView {
     pub list: bool,
     pub lines: Vec<Vec<Span>>,
     pub keys: Vec<ViewKey>,
+}
+
+/// `ui/update` parameters: all the window shows from now on.
+#[derive(Clone, Debug, Serialize)]
+pub struct ViewUpdate {
+    pub view: u64,
+    #[serde(flatten)]
+    pub list: ListView,
 }
 
 /// `ui/open` result, and the parameters that name an open window.

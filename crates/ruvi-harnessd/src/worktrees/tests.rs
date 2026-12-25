@@ -8,7 +8,7 @@ use std::process::Command;
 use super::porcelain::{agent_worktrees, parse_porcelain};
 use super::*;
 
-fn run_git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn run_git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -29,7 +29,7 @@ fn run_git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// Every `ruvi/agent/*` branch, one per line.
-fn agent_refs(repo: &Path) -> String {
+pub(super) fn agent_refs(repo: &Path) -> String {
     run_git(
         repo,
         &[
@@ -41,13 +41,13 @@ fn agent_refs(repo: &Path) -> String {
 }
 
 /// A repository with one commit, plus a separate data directory.
-struct Fixture {
+pub(super) struct Fixture {
     _tmp: tempfile::TempDir,
-    repo: PathBuf,
-    data: PathBuf,
+    pub(super) repo: PathBuf,
+    pub(super) data: PathBuf,
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("project");
     let data = tmp.path().join("data");

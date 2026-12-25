@@ -27,8 +27,8 @@ fn driver_session_open_carries_the_mcp_field_exactly() {
     assert_eq!(
         bytes,
         concat!(
-            r#"{"task_id":"t-1","cwd":"/work/t-1","model":null,"#,
-            r#""resume_session_id":null,"capsule_context":null,"#,
+            r#"{"taskId":"t-1","cwd":"/work/t-1","model":null,"#,
+            r#""resumeSessionId":null,"capsuleContext":null,"#,
             r#""mcp_servers":[{"args":["mcp-bridge"],"#,
             r#""command":"/opt/ruvi/bin/ruvi-harnessd","name":"ruvi-harness"}]}"#
         )

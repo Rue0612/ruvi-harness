@@ -125,7 +125,7 @@ pub struct TabOpenParams {
 }
 
 /// What a chat block is (Ruvi ADR 0032); Ruvi picks its look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatBlockKind {
     User,

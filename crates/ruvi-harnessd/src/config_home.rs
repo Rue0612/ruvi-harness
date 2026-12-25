@@ -68,6 +68,12 @@ pub struct KeysConfig {
     pub pending: String,
     /// The home's menu: the worktrees.
     pub worktrees: String,
+    /// The home's menu: the saved chats.
+    pub chats: String,
+    /// The saved chats, while writing in the home.
+    pub open_chats: String,
+    /// Deletes the chat under the cursor, in the list of saved chats.
+    pub delete_chat: String,
 }
 
 impl Default for KeysConfig {
@@ -79,6 +85,9 @@ impl Default for KeysConfig {
             map: "m".to_owned(),
             pending: "p".to_owned(),
             worktrees: "w".to_owned(),
+            chats: "c".to_owned(),
+            open_chats: "<C-o>".to_owned(),
+            delete_chat: "d".to_owned(),
         }
     }
 }

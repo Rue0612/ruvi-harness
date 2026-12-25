@@ -1,6 +1,6 @@
 # 0023. The harness has a map of its agents
 
-Accepted, 2026-12-24. Uses Ruvi decision 0042.
+Accepted, 2026-12-24. Uses Ruvi decision 0042. [0024](./0024-saved-chats.md) also saves the first message.
 
 **Decision:**
 - **`:Harness map` shows every running agent of every project,** also those with their chat closed or open in another Ruvi. Ruvi draws the map and moves in it. The plugin sends projects, agents and links.

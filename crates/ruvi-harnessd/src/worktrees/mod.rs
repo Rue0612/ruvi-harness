@@ -27,6 +27,7 @@ use collective::private_fs::create_private_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::chats::CHATS_DIR;
 use crate::git::{Git, GitError};
 
 mod agent_git;
@@ -34,6 +35,7 @@ mod changes;
 pub mod include;
 pub mod locks;
 mod porcelain;
+mod remake;
 pub mod retention;
 mod review_range;
 pub mod scratch;
@@ -43,6 +45,7 @@ pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{
     LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
 };
+pub use self::remake::is_agent_id;
 pub use self::retention::{DEFAULT_MAX_FINISHED_WORKTREES, RetentionPolicy};
 pub use self::review_range::ReviewRange;
 
@@ -164,6 +167,8 @@ pub struct WorktreeStore {
     common_dir: PathBuf,
     /// `<data_dir>/worktrees/<project key>`.
     base: PathBuf,
+    /// The project's saved chats, whose ids stay theirs.
+    chats: PathBuf,
 }
 
 /// Checks an agent name: 1 to [`MAX_AGENT_NAME_LEN`] bytes of `a-z`, `0-9`
@@ -247,11 +252,13 @@ impl WorktreeStore {
             _ => None,
         }
         .ok_or_else(|| WorktreeError::NotARepo(project.to_path_buf()))?;
-        let base = data_dir.join(WORKTREES_DIR).join(project_key(&repo_root));
+        let key = project_key(&repo_root);
+        let base = data_dir.join(WORKTREES_DIR).join(&key);
         Ok(Self {
             repo_root,
             common_dir,
             base,
+            chats: data_dir.join(CHATS_DIR).join(key),
         })
     }
 
@@ -328,11 +335,10 @@ impl WorktreeStore {
         let mut taken = self.agent_branches()?;
         // A leftover directory (e.g. a worktree removed by hand) also blocks a
         // name: never write into a directory the harness did not just create.
-        if let Ok(dir) = std::fs::read_dir(&self.base) {
-            taken.extend(
-                dir.flatten()
-                    .map(|e| e.file_name().to_string_lossy().into_owned()),
-            );
+        // So does a saved chat, which goes on under its own id.
+        for dir in [&self.base, &self.chats].map(std::fs::read_dir) {
+            let entries = dir.into_iter().flatten().flatten();
+            taken.extend(entries.map(|e| e.file_name().to_string_lossy().into_owned()));
         }
         let id = next_id(agent, &taken);
         let path = self.base.join(&id);

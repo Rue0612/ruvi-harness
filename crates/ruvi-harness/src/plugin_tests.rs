@@ -14,7 +14,12 @@ fn plugin() -> (Plugin, mpsc::UnboundedReceiver<Value>) {
     (Plugin::new(Host::new(tx)), rx)
 }
 
-fn initialize(plugin: &mut Plugin, granted: &[&str], data: &std::path::Path, root: &Value) {
+pub(super) fn initialize(
+    plugin: &mut Plugin,
+    granted: &[&str],
+    data: &std::path::Path,
+    root: &Value,
+) {
     plugin.handle(
         &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": 1, "ruviVersion": "0.1.0", "name": "ruvi-harness",
@@ -378,7 +383,7 @@ async fn chat_needs_the_ui_grant() {
     initialize(&mut plugin, &[], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "id": 6, "method": "command/run",
-        "params": { "name": "Harness", "args": "chat a-1" } }));
+        "params": { "name": "Harness", "args": "chat" } }));
     assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
     let logged = rx.recv().await.unwrap();
     assert_eq!(logged["params"]["level"], "warn");
@@ -396,7 +401,7 @@ async fn chat_without_a_daemon_opens_no_tab() {
     initialize(&mut plugin, &["ui"], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "id": 7, "method": "command/run",
-        "params": { "name": "Harness", "args": "chat a-1" } }));
+        "params": { "name": "Harness", "args": "chat" } }));
     assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
     let shown = rx.recv().await.unwrap();
     assert_eq!(shown["method"], "ui/notify");

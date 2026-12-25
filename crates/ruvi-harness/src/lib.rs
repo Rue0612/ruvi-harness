@@ -13,11 +13,15 @@ mod agents_map_cards;
 mod chat;
 #[cfg(unix)]
 mod chat_feed;
+#[cfg(unix)]
+mod chat_history;
 mod chat_marks;
 #[cfg(unix)]
 mod chat_output;
 #[cfg(unix)]
 mod chat_turn;
+#[cfg(unix)]
+mod chats_view;
 pub mod commands;
 pub mod complete;
 pub mod confirm;
@@ -25,6 +29,8 @@ mod diagnostics;
 #[cfg(unix)]
 mod home;
 mod home_facts;
+#[cfg(unix)]
+mod home_launch;
 mod home_logo;
 mod home_mark;
 mod host;
@@ -38,6 +44,8 @@ pub mod protocol_home;
 mod review;
 mod review_mutants;
 mod review_proofs;
+#[cfg(all(test, unix))]
+mod test_daemon;
 #[cfg(unix)]
 mod worktrees_view;
 

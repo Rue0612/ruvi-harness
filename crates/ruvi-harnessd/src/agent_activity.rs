@@ -1,7 +1,8 @@
 //! What each running agent does now, for the map of agents (harness decision
 //! `0023`): the user's first message to it, its state and its last action.
 //!
-//! It lives in memory only and ends with the agent. The words are the
+//! It lives in memory and ends with the agent; only the first message stays,
+//! as the title of the saved chat (decision `0024`). The words are the
 //! user's and the agent's, so they are data: one line, cut, with hidden
 //! characters made visible.
 
@@ -108,11 +109,16 @@ impl Drop for Until<'_> {
 }
 
 impl Activity {
-    /// The activity of a new agent, told to `changes`.
+    /// The activity of an agent that just started, told to `changes`. One
+    /// that goes on with a chat has its `task` already.
     #[must_use]
-    pub fn new(changes: Arc<Changes>) -> Self {
+    pub fn new(changes: Arc<Changes>, task: Option<String>) -> Self {
+        let doing = Doing {
+            task,
+            ..Doing::default()
+        };
         Self {
-            doing: Mutex::default(),
+            doing: Mutex::new(doing),
             changes,
         }
     }

@@ -37,6 +37,7 @@ AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blaz
 **Run a swarm, keep the bill small**
 
 - **Many agents at once,** in one project or several.
+- **Pick up where you left off.** Chats are saved, and an old one goes on with the agent's memory.
 - **Spending has a limit,** for each agent and for all of them together.
 - **Less noise in the context.** Agents can read and edit one function instead of a whole file. They get short `cargo` and `git` output, and one `verify` tool that checks syntax, format and build.
 - **Bring your agent.** Claude Code with your own login or API key, or any agent with a driver.
@@ -86,10 +87,10 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | `:Harness map` | Map of the running agents, in every project |
 | `:HarnessWorktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:Harness start {agent}` | Start an agent in a new worktree |
-| `:Harness chat {id}` | Chat in a new tab. Closing it stops the current turn |
+| `:Harness chat` | List this project's chats. `<CR>` goes on with one, also after its agent ended |
 | `:Harness prompt {id} {text}` | Send one message and show the answer |
 | `:Harness cancel {id}` | Stop the current turn |
-| `:Harness stop {id}` | End the agent and keep its worktree |
+| `:Harness stop {id}` | End the agent. Its worktree and chat stay |
 | `:Harness running` | List running agents |
 | `:Harness new {name}` | New worktree on `ruvi/agent/{name}-{n}`, from `HEAD`. Names use `a-z`, `0-9` and `-`, up to 32 characters |
 | `:Harness list` | List worktrees in a message |
@@ -101,10 +102,11 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 `<Tab>` completes subcommands, ids and agent names.
 
 - **Start screen:** `<leader>hn` opens it, and `home = "ruvi-harness"` in your `config.toml` makes it Ruvi's first screen. `<CR>` starts the agent, `<Tab>` switches Build and Plan, `<C-a>` the agent. `<Esc>` shows the menu and `i` goes back to the text.
+- **Saved chats:** `<leader>hc`, `<C-o>` on the start screen or `c` in its menu lists this project's chats. `<CR>` goes on with one, even if its agent ended or its worktree is gone. `d` deletes it at once, for good. A chat not used for 30 days goes by itself ([decision 0024](./docs/decisions/0024-saved-chats.md)).
 - **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `q` goes back. Needs a Ruvi with decision 0042.
 - **Build and Plan:** in Plan the agent only reads. `<Tab>` switches them in a chat too, for your next message.
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. The `shell` tool always asks.
-- **Chat:** `<CR>` on a review opens it, and on a tool's line the file it names. Open reviews, questions, reject reasons not sent yet and failed turns wait in the pending list (`<leader>hp`).
+- **Chat:** each one is a tab, and closing it stops the current turn. `<CR>` on a review opens it, and on a tool's line the file it names. Open reviews, questions, reject reasons not sent yet and failed turns wait in the pending list (`<leader>hp`).
 - **Marked messages:** press `v` on messages in the chat, then `i` to reply to them. The agent is told which ones they are, and reads their text with its `chat_read` tool. It can't read the rest of the chat.
 - **Reject reasons:** what you write when you reject a change goes to the agent with your next message.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. Files you also changed, deletions, and binary or large files are listed for `git merge`.
@@ -130,6 +132,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_session_tokens` | `2000000` | Tokens for all agents until the daemon restarts |
 | `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25) |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository |
+| `saved_chats_days` | `30` | Days a chat is kept after its last message. `0` deletes it when its agent ends |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
 
 ### Start screen
@@ -154,6 +157,10 @@ new_agent = "n"         # on the map too, if a letter or digit
 map = "m"
 pending = "p"
 worktrees = "w"
+chats = "c"
+# The saved chats.
+open_chats = "<C-o>"    # while you write
+delete_chat = "d"       # in the list
 ```
 
 ### Agents
@@ -208,6 +215,7 @@ egress_hosts = ["api.example.com"]
 
 - **Agents** see only their worktree, a private home they can't change and the proxy. The proxy allows listed hosts, and refuses IP addresses and local networks.
 - **API keys** stay in the daemon. The proxy adds yours only to model conversations, and refuses the ones that use server tools such as web search, or content given by link ([decision 0014](./docs/decisions/0014-credential-host-request-rules.md)). A Claude subscription is different: `claude` logs in by itself and reads its own login file, read-only ([decision 0003](./docs/decisions/0003-agent-launch-and-login.md)).
+- **Saved chats** are plain files that only your user can read. An agent sees its own memory, never a chat's files or another agent's.
 - **Commands** such as `cargo test` run with no network and no secrets.
 - **The daemon** opens no TCP port, only a Unix socket for your user. It never runs a repository's Git hooks.
 

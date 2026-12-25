@@ -14,23 +14,22 @@ use ruvi_harness_sandbox::{Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, Z
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent_chat_read::{MarkedMessage, MarkedMessages};
+use crate::agent_chat_read::MarkedMessage;
 use crate::agent_confirm::ConfirmContext;
-use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
 use crate::agent_shell::{Shell, ZoneCShell};
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
-use crate::agent_stats::{AgentStats, Recorded};
+use crate::agent_stats::Recorded;
 use crate::agent_surgical::{SurgicalReads, SymbolSource, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
-use crate::agents::{AGENTS_DIR, AgentSlot, LaunchInputs, launch};
+use crate::agents::AgentSlot;
 use crate::backend::{AgentEvent, PromptRequest, TurnHooks, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::last_agent;
@@ -41,13 +40,11 @@ use crate::supervisor::{
     WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::supervisor_surgical_map::WorktreeMap;
-use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
+use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
 /// Directory under an agent's own directory holding its console commands'
 /// private temporary directories.
 const CONSOLE_DIR: &str = "console";
-/// The agent's own git directory, inside its directory.
-const GIT_DIR: &str = "git";
 /// Directory under an agent's own directory used as its `CARGO_TARGET_DIR`.
 const CARGO_TARGET_SUBDIR: &str = "target";
 /// The daemon's search path, passed to Zone C.
@@ -64,16 +61,9 @@ const LIST_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AgentStartParams {
-    repo_path: PathBuf,
-    backend: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AgentIdParams {
-    repo_path: PathBuf,
-    id: String,
+pub(crate) struct AgentIdParams {
+    pub(crate) repo_path: PathBuf,
+    pub(crate) id: String,
 }
 
 #[derive(Deserialize)]
@@ -132,7 +122,7 @@ impl Supervisor {
     /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
     /// with the agent's own target dir; `verify` hashes and reads changed
     /// files with read-only programs in the same Zone C.
-    fn console_tools(
+    pub(crate) fn console_tools(
         &self,
         worktree: &AgentWorktree,
         git: &AgentGit,
@@ -225,82 +215,6 @@ impl Supervisor {
             .with_surgical_edits(Arc::new(edits))
     }
 
-    pub(crate) fn handle_agent_start(&self, params: Value) -> RpcResult {
-        let req: AgentStartParams = parse_params(params)?;
-        let entry = self
-            .config
-            .agents
-            .get(&req.backend)
-            .ok_or_else(|| (AGENT_ERROR, format!("no agent `{}` in config", req.backend)))?;
-        let config = entry
-            .resolve(&req.backend, &self.sidecars_dir)
-            .map_err(err_code(AGENT_ERROR))?;
-        let trampoline = self.trampoline.clone().ok_or_else(|| {
-            (
-                AGENT_ERROR,
-                "cannot find the ruvi-harnessd executable".to_owned(),
-            )
-        })?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
-        let lease_id = self.acquire_agent_lease(&req.backend)?;
-        let worktree = match store.create(&req.backend) {
-            Ok(worktree) => worktree,
-            Err(err) => {
-                self.release_lease(lease_id);
-                return Err((WORKTREE_ERROR, err.to_string()));
-            }
-        };
-        let agent_dir = self
-            .collective
-            .data_dir()
-            .join(AGENTS_DIR)
-            .join(project_key(store.repo_root()))
-            .join(&worktree.id);
-        let git = AgentGit::new(agent_dir.join(GIT_DIR));
-        let turn_mode = Arc::new(TurnMode::default());
-        let asks = Arc::new(TurnAsks::default());
-        let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
-        let marked = Arc::new(MarkedMessages::default());
-        let stats = Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id));
-        let tools = self
-            .console_tools(&worktree, &git, &agent_dir, &trampoline, &turn_mode, &asks)
-            .with_stats(Arc::clone(&stats))
-            .with_diagnostics(Arc::clone(&diagnostics))
-            .with_marked(Arc::clone(&marked));
-        let launched = launch(&LaunchInputs {
-            backend_id: &req.backend,
-            config: &config,
-            worktree: &worktree,
-            store: &store,
-            git,
-            agent_dir: agent_dir.clone(),
-            trampoline: &trampoline,
-            lease_id,
-            mcp_service: Arc::new(tools),
-            turn_mode: Arc::clone(&turn_mode),
-            asks,
-            editor_diagnostics: diagnostics,
-            marked,
-            stats,
-            changes: Arc::clone(self.agents.changes()),
-        });
-        match launched {
-            Ok((slot, capabilities)) => {
-                let slot = self.agents.insert(slot);
-                // The home only offers another agent first without it.
-                let _ = last_agent::save(self.collective.data_dir(), &req.backend);
-                Ok(json!({ "agent": slot.info, "capabilities": capabilities }))
-            }
-            Err(err) => {
-                self.release_lease(lease_id);
-                let _ = store.remove(&worktree.id, true);
-                let _ = std::fs::remove_dir_all(&agent_dir);
-                Err((AGENT_ERROR, err.to_string()))
-            }
-        }
-    }
-
     pub(crate) fn handle_agent_prompt(
         &self,
         params: Value,
@@ -365,6 +279,7 @@ impl Supervisor {
         let _mode = slot.turn_mode.for_turn(mode);
         // Numbered under the lock, so numbers follow the order turns run.
         let _working = slot.activity.turn(&req.prompt);
+        self.chat_goes_on(slot);
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
@@ -422,6 +337,7 @@ impl Supervisor {
             .ok_or_else(|| unknown_agent(&req.id))?;
         slot.stop();
         self.release_lease(slot.lease_id);
+        self.tidy_chat(&slot.chat);
         Ok(json!({ "stopped": slot.info }))
     }
 

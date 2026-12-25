@@ -1,5 +1,5 @@
-//! The tabs and windows the plugin opens: the home, chats and the list of
-//! worktrees.
+//! The tabs and windows the plugin opens: the home, chats and the lists of
+//! worktrees and saved chats.
 
 use std::path::PathBuf;
 
@@ -7,9 +7,21 @@ use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
 use crate::agents_map::{Chosen, OnMap};
-use crate::chat;
+use crate::chat::{self, Target};
+use crate::chat_feed::Feed;
+use crate::chat_history::{GoesOn, find, go_on};
+use crate::chat_output;
+use crate::chats_view::Source;
+use crate::commands::Subcommand;
 use crate::home;
+use crate::host::Host;
 use crate::protocol::{Level, PERMISSION_DENIED, methods};
+
+/// Told, after the agent's id, when its chat goes on.
+const GOES_ON: &str = "goes on where it stopped";
+/// Shown in a chat whose worktree was gone. The agent hears it too.
+const REMADE: &str =
+    "this chat's worktree was gone, so the agent goes on in a new one; files may differ";
 
 impl Plugin {
     /// Takes a `ui/input/submit`, from the home's box or a chat's.
@@ -45,7 +57,28 @@ impl Plugin {
         match self.home.action(params).as_deref() {
             Some(home::MAP) => self.open_map(),
             Some(home::WORKTREES) => self.list_worktrees(),
+            Some(home::CHATS) => self.list_chats(),
             _ => {}
+        }
+    }
+
+    /// Takes a `ui/input/key`, of the home's box or a chat's.
+    pub(super) fn input_key(&self, params: Value) {
+        if self.home.asks_chats(&params) {
+            self.list_chats();
+        } else if !self.home.key(&params) {
+            self.chats.key(&self.host, params);
+        }
+    }
+
+    /// Takes a `ui/key`, of one of the lists.
+    pub(super) fn view_key(&self, params: Value) {
+        if let Some(id) = self.saved.key(&self.host, &params) {
+            if let Some((root, session)) = self.project() {
+                self.chat(id, root, session.socket());
+            }
+        } else if let Some(id) = self.worktrees.key(&self.host, params) {
+            self.run_command(Subcommand::Open(id));
         }
     }
 
@@ -80,18 +113,88 @@ impl Plugin {
             return;
         };
         let socket = session.socket();
-        let Some(tab) = self.chats.tab_of(&agent.worktree) else {
+        let Some(chat) = self.chats.with(&agent.worktree) else {
             return self.chat(agent.id, agent.repo_root, socket);
         };
         let host = self.host.clone();
+        tokio::spawn(async move { go_to(&host, &chat).await });
+    }
+
+    /// Lists the project's saved chats in a window.
+    pub(super) fn list_chats(&self) {
+        let Some((root, session)) = self.project().filter(|_| self.needs_ui("chat")) else {
+            return;
+        };
+        let source = Source {
+            root,
+            socket: session.socket(),
+            delete_key: session.config.keys.delete_chat.clone(),
+        };
+        let (view, host) = (self.saved.clone(), self.host.clone());
+        tokio::spawn(async move { view.show(&host, source).await });
+    }
+
+    /// Goes to the chat with agent `id`, or opens it in a tab, off the
+    /// message loop. An agent that ended starts again.
+    pub(super) fn chat(&self, id: String, project_root: PathBuf, socket: PathBuf) {
+        if !self.needs_ui("chat") {
+            return;
+        }
+        let target = Target {
+            id,
+            project_root,
+            socket,
+        };
+        let mut start = self.chat_start();
+        let (host, chats) = (self.host.clone(), self.chats.clone());
         tokio::spawn(async move {
-            let focus = json!({ "tab": tab });
-            let went = host.request::<_, Value>(methods::TAB_FOCUS, &focus);
-            if let Err(err) = went.await {
-                let message = format!("cannot go to the chat: {}", err.message);
-                show(&host, true, Level::Error, message).await;
+            let id = target.id.clone();
+            let running = match look(&target, find).await {
+                Ok(running) => running,
+                Err(problem) => return show(&host, true, Level::Warn, problem).await,
+            };
+            let started = running.is_none();
+            let agent = if let Some(worktree) = running {
+                let remade = false;
+                Ok(GoesOn { worktree, remade })
+            } else {
+                show(&host, true, Level::Info, format!("{id}: starting again…")).await;
+                look(&target, go_on).await
+            };
+            let agent = match agent {
+                Ok(agent) => agent,
+                Err(problem) => {
+                    let message = format!("{id} did not start: {problem}");
+                    return show(&host, true, Level::Error, message).await;
+                }
+            };
+            let notice = agent.remade.then(|| chat_output::note("worktree", REMADE));
+            if let Some(chat) = chats.with(&agent.worktree) {
+                if let Some(notice) = notice {
+                    chat.show(notice);
+                }
+                go_to(&host, &chat).await;
+            } else {
+                start.notice = notice;
+                let opened = chat::open(&host, &chats, target, agent.worktree, start);
+                if let Err(err) = opened.await {
+                    let message = format!("cannot open the chat: {}", err.message);
+                    return show(&host, true, Level::Error, message).await;
+                }
+            }
+            if started {
+                show(&host, true, Level::Info, format!("{id}: {GOES_ON}")).await;
             }
         });
+    }
+
+    /// How a chat starts, but for what the home chose.
+    fn chat_start(&self) -> chat::Start {
+        let keys = self.session.as_ref().map(|s| s.config.keys.clone());
+        chat::Start {
+            mode_key: keys.unwrap_or_default().switch_mode,
+            ..chat::Start::default()
+        }
     }
 
     /// Lists the project's worktrees in a window.
@@ -102,39 +205,28 @@ impl Plugin {
         let (view, host) = (self.worktrees.clone(), self.host.clone());
         tokio::spawn(async move { view.show(&host, root, session.socket()).await });
     }
+}
 
-    /// Opens a chat tab with running agent `id`, off the message loop. The
-    /// tab needs the `ui` grant, and the agent must run.
-    pub(super) fn chat(&self, id: String, project_root: PathBuf, socket: PathBuf) {
-        if !self.needs_ui("chat") {
-            return;
-        }
-        let keys = self.session.as_ref().map(|s| s.config.keys.clone());
-        let start = chat::Start {
-            mode_key: keys.unwrap_or_default().switch_mode,
-            ..chat::Start::default()
-        };
-        let (host, chats) = (self.host.clone(), self.chats.clone());
-        let target = chat::Target {
-            id,
-            project_root,
-            socket,
-        };
-        let opened = format!("{}: chat opened in a new tab", target.id);
-        tokio::spawn(async move {
-            let lookup = target.clone();
-            let (level, message) =
-                match tokio::task::spawn_blocking(move || chat::locate(&lookup)).await {
-                    Ok(Ok(worktree)) => match chat::open(&host, &chats, target, worktree, start)
-                        .await
-                    {
-                        Ok(_) => (Level::Info, opened),
-                        Err(err) => (Level::Error, format!("cannot open a chat: {}", err.message)),
-                    },
-                    Ok(Err(problem)) => (Level::Warn, problem),
-                    Err(err) => (Level::Error, format!("failed: {err}")),
-                };
-            show(&host, true, level, message).await;
-        });
+/// Goes to the tab of `chat`.
+async fn go_to(host: &Host, chat: &Feed) {
+    let focus = json!({ "tab": chat.tab() });
+    let went = host.request::<_, Value>(methods::TAB_FOCUS, &focus);
+    if let Err(err) = went.await {
+        let message = format!("cannot go to the chat: {}", err.message);
+        show(host, true, Level::Error, message).await;
     }
 }
+
+/// Asks the daemon about `target` with `ask`, off the message loop.
+async fn look<T: Send + 'static>(
+    target: &Target,
+    ask: fn(&Target) -> Result<T, String>,
+) -> Result<T, String> {
+    let target = target.clone();
+    let asked = tokio::task::spawn_blocking(move || ask(&target));
+    asked.await.unwrap_or_else(|err| Err(err.to_string()))
+}
+
+#[cfg(test)]
+#[path = "plugin_tabs_tests.rs"]
+mod tests;

@@ -1,0 +1,173 @@
+//! Keeps what every chat shows in the daemon, and reads it back (harness
+//! decision `0024`).
+//!
+//! One thread does both, in order: a chat opened again shows all that the
+//! tab before it did.
+
+use std::hash::{BuildHasher as _, RandomState};
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use ruvi_harnessd::chats::messages::Block;
+use ruvi_harnessd::client::{ClientError, DaemonClient};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::oneshot;
+
+use crate::chat::{Target, locate};
+use crate::host::Host;
+use crate::protocol::{Level, NotifyParams, methods};
+
+/// Most blocks sent in one call. A full one takes 128 KiB, and a call to
+/// the daemon at most 4 MiB.
+pub const TOGETHER: usize = 16;
+/// How long a plugin that ends waits for the last blocks. Ruvi stops it
+/// after two seconds.
+const LAST_WAIT: Duration = Duration::from_secs(1);
+
+enum Job {
+    Save(Target, Block),
+    Read(Target, oneshot::Sender<Result<Vec<Block>, String>>),
+    /// Tells that everything before it is done.
+    Done(oneshot::Sender<()>),
+}
+
+/// Saves and reads the chats of this Ruvi.
+#[derive(Clone)]
+pub struct Saver {
+    jobs: Sender<Job>,
+}
+
+#[derive(Deserialize)]
+struct Page {
+    blocks: Vec<Block>,
+    next: Option<usize>,
+}
+
+impl Saver {
+    /// Tells `host`'s user the first time a chat can't be saved.
+    pub fn new(host: Host) -> Self {
+        let (jobs, todo) = channel();
+        std::thread::spawn(move || work(&todo, &host));
+        Self { jobs }
+    }
+
+    /// Saves `block` of `target`'s chat, or changes it.
+    pub fn save(&self, target: &Target, block: Block) {
+        let _ = self.jobs.send(Job::Save(target.clone(), block));
+    }
+
+    /// What `target`'s chat showed, oldest first.
+    pub async fn read(&self, target: &Target) -> Result<Vec<Block>, String> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.jobs.send(Job::Read(target.clone(), tx));
+        rx.await.unwrap_or_else(|err| Err(err.to_string()))
+    }
+
+    /// Waits a moment until everything is saved.
+    pub async fn finish(&self) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.jobs.send(Job::Done(tx));
+        let _ = tokio::time::timeout(LAST_WAIT, rx).await;
+    }
+}
+
+/// Does each job until every [`Saver`] is gone.
+fn work(todo: &Receiver<Job>, host: &Host) {
+    let (mut next, mut told) = (None, false);
+    while let Some(job) = next.take().or_else(|| todo.recv().ok()) {
+        match job {
+            Job::Save(target, block) => {
+                let mut blocks = vec![block];
+                while next.is_none() && blocks.len() < TOGETHER {
+                    match todo.try_recv() {
+                        Ok(Job::Save(same, block)) if same == target => blocks.push(block),
+                        Ok(other) => next = Some(other),
+                        Err(_) => break,
+                    }
+                }
+                match call(&target, "chat/save", json!({ "blocks": blocks })) {
+                    // The turn already says that the daemon is gone.
+                    Ok(_) | Err(ClientError::NotRunning(_)) => {}
+                    Err(err) if !told => {
+                        told = true;
+                        let params = NotifyParams {
+                            message: format!("chats are not saved: {err}"),
+                            level: Level::Warn,
+                        };
+                        let _ = host.start_request(methods::UI_NOTIFY, &params);
+                    }
+                    Err(_) => {}
+                }
+            }
+            Job::Read(target, answer) => {
+                let _ = answer.send(read(&target).map_err(|err| err.to_string()));
+            }
+            Job::Done(answer) => {
+                let _ = answer.send(());
+            }
+        }
+    }
+}
+
+/// Calls `method` on `target`'s chat, with `params` besides.
+fn call(target: &Target, method: &str, mut params: Value) -> Result<Value, ClientError> {
+    params["repoPath"] = json!(target.project_root);
+    params["id"] = json!(target.id);
+    DaemonClient::new(&target.socket).call(method, &params)
+}
+
+fn read(target: &Target) -> Result<Vec<Block>, ClientError> {
+    let (mut blocks, mut from) = (Vec::new(), Some(0));
+    while let Some(start) = from {
+        let page: Page =
+            serde_json::from_value(call(target, "chat/read", json!({ "from": start }))?)?;
+        blocks.extend(page.blocks);
+        // Never back: a daemon that errs must not keep this going.
+        from = page.next.filter(|next| *next > start);
+    }
+    Ok(blocks)
+}
+
+/// The agent of a saved chat, running again.
+pub struct GoesOn {
+    /// Where it works.
+    pub worktree: PathBuf,
+    /// Its worktree was gone, so it works in a new one.
+    pub remade: bool,
+}
+
+/// The worktree of `target`'s agent if it runs, or nothing if it ended and
+/// left a saved chat. Blocks on the daemon.
+pub fn find(target: &Target) -> Result<Option<PathBuf>, String> {
+    let problem = match locate(target) {
+        Ok(worktree) => return Ok(Some(worktree)),
+        Err(problem) => problem,
+    };
+    let listed = call(target, "chat/list", json!({})).unwrap_or_default();
+    let mut chats = listed["chats"].as_array().into_iter().flatten();
+    if chats.any(|chat| chat["id"] == *target.id) {
+        Ok(None)
+    } else {
+        Err(problem)
+    }
+}
+
+/// Starts the agent of `target`'s saved chat again. Blocks on the daemon.
+pub fn go_on(target: &Target) -> Result<GoesOn, String> {
+    let started = call(target, "chat/continue", json!({})).map_err(|err| err.to_string())?;
+    Ok(GoesOn {
+        worktree: PathBuf::from(started["agent"]["worktree"].as_str().unwrap_or_default()),
+        remade: started["remade"] == true,
+    })
+}
+
+/// A name no other tab has, for the blocks it saves.
+pub fn writer() -> String {
+    format!("{:016x}", RandomState::new().hash_one(std::process::id()))
+}
+
+#[cfg(test)]
+#[path = "chat_history_tests.rs"]
+mod tests;

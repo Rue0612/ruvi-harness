@@ -1,0 +1,134 @@
+//! What a chat showed, saved in a real daemon and read back.
+
+use std::sync::Arc;
+
+use super::*;
+use crate::chat_feed::{Feed, Opens};
+use crate::chat_output::ChatOut;
+use crate::protocol::ChatBlockKind;
+use crate::test_daemon::{Daemon, Ruvi};
+
+const ID: &str = "claude-1";
+
+/// A tab with `target`'s chat as it was saved.
+async fn open(ruvi: &Ruvi, saver: &Saver, target: &Target, tab: u64) -> Feed {
+    let history = saver.read(target).await.unwrap();
+    Feed::new(ruvi.host.clone(), tab, Arc::default()).saved(saver.clone(), target.clone(), history)
+}
+
+fn stream(feed: &Feed, text: &str) {
+    feed.show(ChatOut::Stream(text.to_owned()));
+}
+
+/// Every kind of block comes back in order, with streamed text whole and a
+/// block that changed as it was last.
+#[tokio::test]
+async fn a_chat_opened_again_shows_what_it_did() {
+    let (daemon, mut ruvi) = (Daemon::new(), Ruvi::new());
+    let target = daemon.chat(ID, "Fix it", 0);
+    let saver = Saver::new(ruvi.host.clone());
+    let first = open(&ruvi, &saver, &target, 1).await;
+    first.show(crate::chat_output::user_text("Fix it"));
+    stream(&first, "On ");
+    stream(&first, "it.");
+    first.show(ChatOut::Tool {
+        text: "Edit src/lib.rs".to_owned(),
+        names: "src/lib.rs".to_owned(),
+    });
+    let ask = first.wait(ChatBlockKind::Permission, "Run?", None);
+    first.update(ask, "Run?\nallowed once");
+    stream(&first, "Done, but");
+    first.flush();
+    for method in ["append", "append", "write", "append", "append", "pending"] {
+        ruvi.take(&format!("chat/{method}"), &Value::Null).await;
+    }
+    ruvi.take(methods::CHAT_UPDATE, &Value::Null).await;
+    ruvi.take(methods::CHAT_APPEND, &Value::Null).await;
+
+    let again = open(&ruvi, &saver, &target, 2).await;
+    let shown = ruvi.take(methods::CHAT_APPEND, &Value::Null).await;
+    assert_eq!(
+        shown["blocks"],
+        json!([
+            { "id": 1, "kind": "user", "text": "Fix it" },
+            { "id": 2, "kind": "agent", "text": "On it." },
+            { "id": 3, "kind": "tool", "text": "Edit src/lib.rs" },
+            { "id": 4, "kind": "permission", "text": "Run?\nallowed once" },
+            { "id": 5, "kind": "agent", "text": "Done, but" },
+        ])
+    );
+    assert_eq!(again.opens(3), Some(Opens::File("src/lib.rs".to_owned())));
+
+    // What comes next goes after it, also in the next tab.
+    again.show(crate::chat_output::user_text("And now?"));
+    ruvi.take(methods::CHAT_APPEND, &Value::Null).await;
+    let texts = |blocks: Vec<Block>| blocks.into_iter().map(|b| b.text).collect::<Vec<_>>();
+    let all = texts(saver.read(&target).await.unwrap());
+    assert_eq!(all.len(), 6);
+    assert_eq!(all[5], "And now?");
+}
+
+/// A long chat arrives whole, in calls that Ruvi and the daemon take.
+#[tokio::test]
+async fn a_long_chat_comes_back_whole() {
+    let (daemon, mut ruvi) = (Daemon::new(), Ruvi::new());
+    let target = daemon.chat(ID, "Fix it", 0);
+    let saver = Saver::new(ruvi.host.clone());
+    let long = "é\n".repeat(16 * 1024);
+    let first = open(&ruvi, &saver, &target, 1).await;
+    for _ in 0..50 {
+        first.show(crate::chat_output::user_text(&long));
+        ruvi.take(methods::CHAT_APPEND, &Value::Null).await;
+    }
+    open(&ruvi, &saver, &target, 2).await;
+    let mut blocks = 0;
+    while blocks < 50 {
+        let shown = ruvi.take(methods::CHAT_APPEND, &Value::Null).await;
+        let shown = shown["blocks"].as_array().unwrap();
+        assert!(shown.len() <= TOGETHER && shown.iter().all(|b| b["text"] == *long));
+        blocks += shown.len();
+    }
+}
+
+/// A chat that was deleted stays deleted, without a word: the user did it.
+#[tokio::test]
+async fn a_deleted_chat_takes_no_more() {
+    let (daemon, mut ruvi) = (Daemon::new(), Ruvi::new());
+    let target = daemon.chat(ID, "Fix it", 0);
+    let saver = Saver::new(ruvi.host.clone());
+    let feed = open(&ruvi, &saver, &target, 1).await;
+    call(&target, "chat/delete", json!({})).unwrap();
+    feed.show(crate::chat_output::user_text("Still there?"));
+    ruvi.take(methods::CHAT_APPEND, &Value::Null).await;
+    saver.finish().await;
+    assert!(ruvi.is_quiet());
+    assert!(saver.read(&target).await.is_err());
+}
+
+/// The first problem is told, and only the first.
+#[tokio::test]
+async fn a_chat_that_cannot_be_saved_says_so_once() {
+    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
+    crate::test_daemon::fake(dir.path(), &[]);
+    let target = Target {
+        id: ID.to_owned(),
+        project_root: "/p".into(),
+        socket: dir.path().join("daemon.sock"),
+    };
+    let saver = Saver::new(ruvi.host.clone());
+    let feed = Feed::new(ruvi.host.clone(), 1, Arc::default());
+    let feed = feed.saved(saver.clone(), target, Vec::new());
+    for _ in 0..3 {
+        feed.show(crate::chat_output::user_text("Hi"));
+        saver.finish().await;
+    }
+    let mut told = Vec::new();
+    for _ in 0..4 {
+        let (method, params) = ruvi.next(&Value::Null).await;
+        if method == methods::UI_NOTIFY {
+            told.push(params["message"].clone());
+        }
+    }
+    assert_eq!(told, ["chats are not saved: no chat/save here"]);
+    assert!(ruvi.is_quiet());
+}

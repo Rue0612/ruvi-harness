@@ -21,6 +21,10 @@ use ruvi_harness_sandbox::mcp_bridge::{self, MCP_BRIDGE_ARG};
 use ruvi_harnessd::shim;
 use ruvi_harnessd::trusted_config::{default_harness_data_dir, default_ruvi_config_path};
 
+/// How often chats not used for `saved_chats_days` are looked for.
+#[cfg(unix)]
+const TIDY_CHATS_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 const USAGE: &str = "\
 ruvi-harnessd: user-level zero-trust supervisor daemon for ruvi-harness.
 
@@ -164,6 +168,13 @@ fn serve(
         }
     };
     let supervisor = Supervisor::with_config(data_dir, trusted_config);
+    let tidying = supervisor.clone();
+    std::thread::spawn(move || {
+        loop {
+            tidying.tidy_chats();
+            std::thread::sleep(TIDY_CHATS_EVERY);
+        }
+    });
     let limiter = ConnectionLimiter::new(MAX_DAEMON_CONNECTIONS);
     eprintln!("ruvi-harnessd: listening on {}", listener.path().display());
     loop {

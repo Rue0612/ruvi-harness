@@ -6,12 +6,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use collective::capsule::TaskCapsule;
-use collective::store::{CollectiveStore, StoreError};
+use collective::store::CollectiveStore;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agents::AgentTable;
 use crate::cartography::CartographyState;
+use crate::chats::Chats;
 use crate::config::HarnessConfig;
 use crate::config_agents::default_sidecars_dir;
 use crate::explain::PendingExplains;
@@ -19,6 +20,7 @@ use crate::peer::PeerAsk;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
+use crate::supervisor_chats::CHAT_METHODS;
 use crate::worktrees::WorktreeStore;
 
 /// Default agent name used when `task/attach_repo` provisions a worktree without
@@ -44,6 +46,8 @@ pub const WORKTREE_ERROR: i64 = -32003;
 pub const AGENT_ERROR: i64 = -32004;
 /// JSON-RPC error code: the review of an agent's work could not be read.
 pub const REVIEW_ERROR: i64 = -32005;
+/// JSON-RPC error code: a saved chat could not be used.
+pub const CHAT_ERROR: i64 = -32007;
 /// JSON-RPC error code: a queued request was cancelled before it ran.
 pub const CANCELLED: i64 = -32006;
 
@@ -71,6 +75,8 @@ pub struct Supervisor {
     pub(crate) cartography: CartographyState,
     /// Explanations waiting for their agent's turn.
     pub(crate) explains: PendingExplains,
+    /// The chats kept on disk.
+    pub(crate) chats: Chats,
 }
 
 #[derive(Deserialize)]
@@ -144,8 +150,10 @@ impl Supervisor {
             quotas: QuotaEnforcer::new(initial_quotas),
             registry: TaskRepoRegistry::new(),
         };
+        let collective = CollectiveStore::new(data_dir);
         Self {
-            collective: CollectiveStore::new(data_dir),
+            chats: Chats::new(collective.data_dir()),
+            collective,
             config,
             initial_quotas,
             state: Arc::new(Mutex::new(state)),
@@ -263,6 +271,7 @@ impl Supervisor {
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
             "agent/list" => Ok(self.handle_agent_list(&params)),
+            _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
@@ -450,26 +459,6 @@ impl Supervisor {
     fn handle_repo_list(&self) -> RpcResult {
         let state = self.lock_state()?;
         Ok(json!({ "repos": state.registry.list_repos() }))
-    }
-
-    fn sync_capsule_repos(
-        &self,
-        task_id: &str,
-        goal: &str,
-        repos: Vec<collective::capsule::AttachedRepo>,
-    ) -> Result<(), RpcError> {
-        let mut capsule = match self.collective.load_capsule(task_id) {
-            Ok(existing) => existing,
-            Err(StoreError::NotFound(_)) => {
-                TaskCapsule::new(task_id, goal).map_err(err_code(INTERNAL_ERROR))?
-            }
-            Err(err) => return Err((INTERNAL_ERROR, err.to_string())),
-        };
-        capsule.attached_repos = repos;
-        self.collective
-            .save_capsule(&capsule)
-            .map_err(err_code(INTERNAL_ERROR))?;
-        Ok(())
     }
 }
 

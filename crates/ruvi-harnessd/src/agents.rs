@@ -20,6 +20,7 @@ use crate::agent_stats::AgentStats;
 use crate::agent_turn_asks::TurnAsks;
 pub use crate::agents_launch::{LaunchError, LaunchInputs, launch};
 use crate::backend::{AgentBackend, CancelHandle};
+use crate::chats::{ChatKey, Hold};
 use crate::spend::AgentSpend;
 use crate::worktrees::AgentGit;
 
@@ -65,6 +66,8 @@ pub(crate) struct ZoneResources {
     pub(crate) mcp: AgentMcpServer,
     pub(crate) _guard: StubGuard,
     pub(crate) agent_dir: PathBuf,
+    /// Dropped last, once nothing uses the agent's memory.
+    pub(crate) _hold: Arc<Hold>,
 }
 
 /// One running agent.
@@ -93,6 +96,8 @@ pub struct AgentSlot {
     pub stats: Arc<AgentStats>,
     /// What the agent does now.
     pub activity: Activity,
+    /// Its saved chat.
+    pub chat: ChatKey,
     /// Secrets and canaries the agent's proxy watches for.
     pub secrets: Arc<CanaryRegistry>,
     pub(crate) turns: AtomicU64,
@@ -121,7 +126,7 @@ impl AgentSlot {
     }
 
     /// Ends the backend, the proxy and the mount stubs, and removes the
-    /// agent's directory. The worktree stays.
+    /// agent's directory. The worktree and the saved chat stay.
     pub fn stop(&self) {
         let _ = self.cancel.send();
         let _ = self
