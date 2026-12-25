@@ -1,9 +1,10 @@
 # 0024. Chats are saved, and go on after their agent ended
 
-Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message is now on disk, as the chat's title.
+Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message is now on disk, as the chat's title. Changes [0005](./0005-v1-agent-chat-tab.md): `:Harness chat` takes no id.
 
 **Decision:**
 - **The daemon saves each chat** in `chats/` of its data directory: what the tab showed, and the agent's own memory (the `home_writable` directories of [0016](./0016-read-only-agent-home.md)). Only your user can read it. No sandbox sees it, except the memory, in the agent it belongs to.
+- **`:Harness chat` lists the project's chats,** the last used first, without a search. `<leader>hc` and the start screen open the same list.
 - **Opening a chat goes on with it.** An agent that ended starts again with the same id, memory and worktree.
 - **A worktree that is gone is made again,** on the agent's branch if it is still there, else from today's `HEAD`. The agent is told that files may differ.
 - **`saved_chats_days`** (30) counts from the last message. `0` deletes a chat when its agent ends. The daemon looks every hour. It never deletes the chat of a running agent, a worktree or a branch.
@@ -14,6 +15,7 @@ Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message
 **Why:** closing Ruvi or stopping an agent lost the conversation.
 
 **Rejected:**
+- `:Harness chat <id>`: nobody remembers ids, and the list shows them.
 - The plugin saves the chats: two Ruvis would write the same files, and the daemon needs the memory anyway.
 - Rebuild the chat from the agent's own files: each agent has its own format, and they lack reviews and your answers.
 - Send the old text to a new agent: it costs the tokens again and loses the tool calls.

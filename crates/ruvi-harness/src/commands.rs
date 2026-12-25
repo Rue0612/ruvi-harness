@@ -5,9 +5,9 @@
 //! `:Harness checkpoint {id} [message]`, `:Harness remove {id}` and
 //! `:Harness discard {id}` work with them. `:Harness start {agent}` starts a
 //! configured agent in its own worktree, inside the Zone A
-//! sandbox; `:Harness prompt {id} {text}`, `:Harness chat {id}`,
-//! `:Harness cancel {id}`, `:Harness stop {id}` and `:Harness running` drive
-//! it, and `:Harness map` shows them all. In plugin mode, commands
+//! sandbox; `:Harness prompt {id} {text}`, `:Harness cancel {id}`,
+//! `:Harness stop {id}` and `:Harness running` drive it, `:Harness chat`
+//! lists the chats, and `:Harness map` shows the agents. In plugin mode, commands
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
@@ -24,6 +24,8 @@ pub const COMMAND_NAME: &str = "Harness";
 pub const WORKTREES_COMMAND_NAME: &str = "HarnessWorktrees";
 /// The command that opens the map of agents, which a key can run.
 pub const MAP_COMMAND_NAME: &str = "HarnessMap";
+/// The command that lists the chats, which a key can run.
+pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
@@ -44,6 +46,9 @@ const AGENTS_NEED_DAEMON: &str = "agents run only through ruvi-harnessd";
 /// What runs without Ruvi answer for the home and `chat`: only the plugin
 /// opens their tabs.
 const TABS_NEED_RUVI: &str = "the home, the map and chats open only inside Ruvi";
+
+/// `chat` took an agent id once.
+const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and <CR> opens one";
 
 /// One `:Harness` subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,8 +74,9 @@ pub enum Subcommand {
     Start(String),
     /// Send the text to a running agent and wait for its turn to end.
     Prompt(String, String),
-    /// Open a chat tab with a running agent (harness decision `0005`).
-    Chat(String),
+    /// List the project's chats, to go on with one (harness decision
+    /// `0024`).
+    Chat,
     /// Stop the turn a running agent is on.
     Cancel(String),
     /// End a running agent. Its worktree stays.
@@ -90,7 +96,7 @@ impl Subcommand {
             Self::Home
                 | Self::Map
                 | Self::Prompt(..)
-                | Self::Chat(_)
+                | Self::Chat
                 | Self::Cancel(_)
                 | Self::Stop(_)
                 | Self::Running
@@ -165,7 +171,8 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
             }
             Ok(Subcommand::Prompt(id.to_owned(), text.to_owned()))
         }
-        "chat" => one("an agent id").map(Subcommand::Chat),
+        "chat" if rest.is_empty() => Ok(Subcommand::Chat),
+        "chat" => Err(CHAT_TAKES_NO_ID.to_owned()),
         "cancel" => one("an agent id").map(Subcommand::Cancel),
         "stop" => one("an agent id").map(Subcommand::Stop),
         "running" if rest.is_empty() => Ok(Subcommand::Running),
@@ -310,7 +317,7 @@ fn run_via_client(
             };
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
-        Subcommand::Home | Subcommand::Map | Subcommand::Chat(_) => {
+        Subcommand::Home | Subcommand::Map | Subcommand::Chat => {
             Outcome::warn(TABS_NEED_RUVI.to_owned())
         }
         Subcommand::Cancel(id) => {
@@ -470,7 +477,7 @@ fn run_in(
                 )),
             }
         }
-        Subcommand::Home | Subcommand::Map | Subcommand::Chat(_) => {
+        Subcommand::Home | Subcommand::Map | Subcommand::Chat => {
             Outcome::warn(TABS_NEED_RUVI.to_owned())
         }
         Subcommand::Start(_)

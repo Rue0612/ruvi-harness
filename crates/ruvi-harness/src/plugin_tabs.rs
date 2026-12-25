@@ -9,7 +9,7 @@ use super::{Plugin, Session, show};
 use crate::agents_map::{Chosen, OnMap};
 use crate::chat::{self, Target};
 use crate::chat_feed::Feed;
-use crate::chat_history::{GoesOn, go_on};
+use crate::chat_history::{GoesOn, find, go_on};
 use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
@@ -74,7 +74,9 @@ impl Plugin {
     /// Takes a `ui/key`, of one of the lists.
     pub(super) fn view_key(&self, params: Value) {
         if let Some(id) = self.saved.key(&self.host, &params) {
-            self.open_saved(id);
+            if let Some((root, session)) = self.project() {
+                self.chat(id, root, session.socket());
+            }
         } else if let Some(id) = self.worktrees.key(&self.host, params) {
             self.run_command(Subcommand::Open(id));
         }
@@ -120,7 +122,7 @@ impl Plugin {
 
     /// Lists the project's saved chats in a window.
     pub(super) fn list_chats(&self) {
-        let Some((root, session)) = self.project().filter(|_| self.needs_ui("chats")) else {
+        let Some((root, session)) = self.project().filter(|_| self.needs_ui("chat")) else {
             return;
         };
         let source = Source {
@@ -132,27 +134,30 @@ impl Plugin {
         tokio::spawn(async move { view.show(&host, source).await });
     }
 
-    /// Goes on with saved chat `id`: starts its agent again unless it runs,
-    /// and goes to its tab or opens one.
-    fn open_saved(&self, id: String) {
-        let Some((project_root, session)) = self.project() else {
+    /// Goes to the chat with agent `id`, or opens it in a tab, off the
+    /// message loop. An agent that ended starts again.
+    pub(super) fn chat(&self, id: String, project_root: PathBuf, socket: PathBuf) {
+        if !self.needs_ui("chat") {
             return;
-        };
+        }
         let target = Target {
             id,
             project_root,
-            socket: session.socket(),
+            socket,
         };
         let mut start = self.chat_start();
         let (host, chats) = (self.host.clone(), self.chats.clone());
         tokio::spawn(async move {
             let id = target.id.clone();
-            let mut started = false;
-            let agent = if let Ok(worktree) = look(&target, chat::locate).await {
+            let running = match look(&target, find).await {
+                Ok(running) => running,
+                Err(problem) => return show(&host, true, Level::Warn, problem).await,
+            };
+            let started = running.is_none();
+            let agent = if let Some(worktree) = running {
                 let remade = false;
                 Ok(GoesOn { worktree, remade })
             } else {
-                started = true;
                 show(&host, true, Level::Info, format!("{id}: starting again…")).await;
                 look(&target, go_on).await
             };
@@ -199,37 +204,6 @@ impl Plugin {
         };
         let (view, host) = (self.worktrees.clone(), self.host.clone());
         tokio::spawn(async move { view.show(&host, root, session.socket()).await });
-    }
-
-    /// Opens a chat tab with running agent `id`, off the message loop. The
-    /// tab needs the `ui` grant, and the agent must run.
-    pub(super) fn chat(&self, id: String, project_root: PathBuf, socket: PathBuf) {
-        if !self.needs_ui("chat") {
-            return;
-        }
-        let start = self.chat_start();
-        let (host, chats) = (self.host.clone(), self.chats.clone());
-        let target = Target {
-            id,
-            project_root,
-            socket,
-        };
-        let opened = format!("{}: chat opened in a new tab", target.id);
-        tokio::spawn(async move {
-            let lookup = target.clone();
-            let (level, message) =
-                match tokio::task::spawn_blocking(move || chat::locate(&lookup)).await {
-                    Ok(Ok(worktree)) => match chat::open(&host, &chats, target, worktree, start)
-                        .await
-                    {
-                        Ok(_) => (Level::Info, opened),
-                        Err(err) => (Level::Error, format!("cannot open a chat: {}", err.message)),
-                    },
-                    Ok(Err(problem)) => (Level::Warn, problem),
-                    Err(err) => (Level::Error, format!("failed: {err}")),
-                };
-            show(&host, true, level, message).await;
-        });
     }
 }
 

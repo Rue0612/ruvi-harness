@@ -117,6 +117,21 @@ async fn a_chat_whose_agent_ended_goes_on() {
     assert_eq!(told, [format!("claude-1: {GOES_ON}")]);
 }
 
+/// `:Harness chat` and its key open the list of the home.
+#[tokio::test]
+async fn the_command_and_the_key_list_the_chats() {
+    let mut rig = Rig::new(&[], &[]).await;
+    for (name, args) in [("Harness", "chat"), ("HarnessChat", "")] {
+        rig.plugin.handle(&json!({ "id": 5, "method": "command/run",
+            "params": { "name": name, "args": args } }));
+        rig.ruvi.skip().await;
+        let view = rig
+            .take(home_methods::UI_OPEN, &json!({ "view": VIEW }))
+            .await;
+        assert_eq!(view["title"], "Chats");
+    }
+}
+
 /// An agent that runs is not started again, and an open chat is gone to.
 #[tokio::test]
 async fn a_chat_whose_agent_runs_opens_once() {
@@ -147,6 +162,17 @@ async fn a_chat_that_cannot_go_on_says_why() {
         "claude-1 did not start: no chat/continue here"
     );
     assert!(rig.ruvi.is_quiet() && rig.dir.path().exists());
+}
+
+/// An id without a chat starts nothing.
+#[tokio::test]
+async fn an_unknown_chat_is_said_to_be_one() {
+    let mut rig = Rig::new(&[], &[]).await;
+    let socket = rig.plugin.session.as_ref().unwrap().socket();
+    rig.plugin.chat("claude-9".to_owned(), "/p".into(), socket);
+    let told = rig.take(methods::UI_NOTIFY, &Value::Null).await;
+    assert_eq!(told["level"], "warn");
+    assert!(!rig.was_asked("chat/continue"));
 }
 
 /// The key in the home's menu and the one in its box open the list.

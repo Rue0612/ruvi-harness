@@ -1,6 +1,6 @@
 # 0005. Agent chat tab in v1
 
-Accepted, 2026-12-16. [0020](./0020-chat-blocks-and-pending.md) replaces how the text is written.
+Accepted, 2026-12-16. [0020](./0020-chat-blocks-and-pending.md) replaces how the text is written. [0024](./0024-saved-chats.md) replaces the command: it lists the chats.
 
 **Decision:**
 - `:Harness chat <id>` opens a tab in the agent's worktree, with a transcript and an input box at the bottom (Ruvi decision 0022). Never a side panel or split (Ruvi decision 0004).

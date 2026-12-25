@@ -57,8 +57,8 @@ Plan mode is read-only because the daemon refuses to write, not because a prompt
 - A task has a chat, a `TaskCapsule` and one or more repositories you approved, with one worktree for each. An agent can't find any other repository.
 - Agents on the same repository will share its code graph, test cache and notes, keyed by the repository (v2). Chats stay separate.
 - `:Harness` opens the start screen: the text you write starts an agent and is its first message ([0022](./docs/decisions/0022-start-screen.md)).
-- `:Harness chat <id>` opens a tab with a chat and an input box, never a side panel ([0005](./docs/decisions/0005-v1-agent-chat-tab.md), [0020](./docs/decisions/0020-chat-blocks-and-pending.md)). The daemon streams `agent/output { id, turn, kind, text }`: untrusted text with a size limit. The messages you mark reach the agent by name, never quoted ([0021](./docs/decisions/0021-marked-messages-by-name.md)).
-- The daemon saves each chat and its agent's memory, and starts the agent again when you open it ([0024](./docs/decisions/0024-saved-chats.md)).
+- Each chat is a tab with an input box, never a side panel ([0005](./docs/decisions/0005-v1-agent-chat-tab.md), [0020](./docs/decisions/0020-chat-blocks-and-pending.md)). The daemon streams `agent/output { id, turn, kind, text }`: untrusted text with a size limit. The messages you mark reach the agent by name, never quoted ([0021](./docs/decisions/0021-marked-messages-by-name.md)).
+- The daemon saves each chat and its agent's memory, and starts the agent again when you open it from `:Harness chat` ([0024](./docs/decisions/0024-saved-chats.md)).
 - Later: one screen with every task, and a drawer to switch between them.
 
 ## 5. `TaskCapsule` and running out of quota

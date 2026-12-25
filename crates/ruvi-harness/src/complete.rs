@@ -48,7 +48,7 @@ pub fn source(args: &str) -> Option<Source> {
     }
     match *words.first()? {
         "open" | "checkpoint" | "remove" | "discard" => Some(Source::Worktrees),
-        "prompt" | "chat" | "cancel" | "stop" => Some(Source::Running),
+        "prompt" | "cancel" | "stop" => Some(Source::Running),
         "start" => Some(Source::Backends),
         _ => None,
     }

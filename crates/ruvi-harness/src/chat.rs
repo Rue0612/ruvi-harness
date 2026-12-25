@@ -1,4 +1,4 @@
-//! `:Harness chat {id}`: a chat with a running agent in a new tab (harness
+//! A chat with an agent in a tab (harness
 //! decision `0005`, Ruvi ADR 0022).
 //!
 //! The tab is rooted at the agent's worktree and shows a chat Ruvi draws
@@ -13,7 +13,8 @@
 //!
 //! Closing the tab while a turn runs **cancels** the turn (`agent/cancel`):
 //! an agent must not keep working where nobody can see it. The agent itself
-//! keeps running; `:Harness chat` opens a new tab on it.
+//! keeps running; `:Harness chat` lists the chats, and opening one starts its
+//! agent again if it ended (harness decision `0024`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

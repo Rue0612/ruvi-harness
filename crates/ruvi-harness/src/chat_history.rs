@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use crate::chat::Target;
+use crate::chat::{Target, locate};
 use crate::host::Host;
 use crate::protocol::{Level, NotifyParams, methods};
 
@@ -136,6 +136,22 @@ pub struct GoesOn {
     pub worktree: PathBuf,
     /// Its worktree was gone, so it works in a new one.
     pub remade: bool,
+}
+
+/// The worktree of `target`'s agent if it runs, or nothing if it ended and
+/// left a saved chat. Blocks on the daemon.
+pub fn find(target: &Target) -> Result<Option<PathBuf>, String> {
+    let problem = match locate(target) {
+        Ok(worktree) => return Ok(Some(worktree)),
+        Err(problem) => problem,
+    };
+    let listed = call(target, "chat/list", json!({})).unwrap_or_default();
+    let mut chats = listed["chats"].as_array().into_iter().flatten();
+    if chats.any(|chat| chat["id"] == *target.id) {
+        Ok(None)
+    } else {
+        Err(problem)
+    }
 }
 
 /// Starts the agent of `target`'s saved chat again. Blocks on the daemon.

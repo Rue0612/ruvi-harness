@@ -22,7 +22,8 @@ use crate::chat::Chats;
 #[cfg(unix)]
 use crate::chats_view::ChatsView;
 use crate::commands::{
-    self, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, Outcome, Subcommand, WORKTREES_COMMAND_NAME,
+    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, Outcome, Subcommand,
+    WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
@@ -275,6 +276,7 @@ impl Plugin {
         match run.name.as_str() {
             WORKTREES_COMMAND_NAME => return self.list_worktrees(),
             MAP_COMMAND_NAME => return self.open_map(),
+            CHAT_COMMAND_NAME => return self.list_chats(),
             _ => {}
         }
         if run.name != COMMAND_NAME {
@@ -294,15 +296,13 @@ impl Plugin {
         match sub {
             Subcommand::Home => return self.open_home(false),
             Subcommand::Map => return self.open_map(),
+            Subcommand::Chat => return self.list_chats(),
             _ => {}
         }
         let Some((root, session)) = self.project() else {
             return;
         };
         let socket_path = session.socket();
-        if let Subcommand::Chat(id) = sub {
-            return self.chat(id, root, socket_path);
-        }
         let uses_git = sub.uses_git();
         if uses_git && self.busy.swap(true, Ordering::AcqRel) {
             return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: still busy"));
