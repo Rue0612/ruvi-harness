@@ -60,6 +60,11 @@ pub const WORKTREES_DIR: &str = "worktrees";
 pub const MAX_AGENT_NAME_LEN: usize = 32;
 /// Bytes of the project path's SHA-256 kept in the project key (as hex).
 const PROJECT_KEY_HASH_BYTES: usize = 4;
+/// Longest a file name may be, in bytes (`NAME_MAX`).
+const MAX_FILE_NAME_BYTES: usize = 255;
+/// Most of a project's name kept in its key, so that with `-` and the hash,
+/// two characters for each byte, it can still name a directory.
+const MAX_PROJECT_KEY_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * PROJECT_KEY_HASH_BYTES;
 /// Directory inside the git common directory with one entry per linked
 /// worktree.
 const GIT_WORKTREES_DIR: &str = "worktrees";
@@ -189,8 +194,8 @@ pub fn validate_agent_name(name: &str) -> Result<(), WorktreeError> {
 }
 
 /// Directory name for a project's worktrees: the project's directory name
-/// (only safe characters kept) and a short hash of its full path, so two
-/// projects with the same name never share a directory.
+/// (only safe characters kept, as many as fit) and a short hash of its full
+/// path, so two projects with the same name never share a directory.
 #[must_use]
 pub fn project_key(repo_root: &Path) -> String {
     let name: String = repo_root
@@ -199,6 +204,7 @@ pub fn project_key(repo_root: &Path) -> String {
         .unwrap_or_default()
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(MAX_PROJECT_KEY_NAME)
         .collect();
     let digest = Sha256::digest(repo_root.as_os_str().as_encoded_bytes());
     let hash = digest[..PROJECT_KEY_HASH_BYTES]

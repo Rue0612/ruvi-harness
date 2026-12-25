@@ -5,6 +5,7 @@ use std::io::{self, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
+use ruvi_harness_sandbox::unix_socket;
 use serde_json::{Value, json};
 
 use crate::connection::{BoundedLine, MAX_DAEMON_LINE_BYTES, read_bounded_line};
@@ -99,7 +100,7 @@ impl DaemonClient {
         on_note: &mut NoteHandler<'_>,
     ) -> Result<Value, ClientError> {
         let mut stream =
-            UnixStream::connect(&self.socket_path).map_err(|err| match err.kind() {
+            unix_socket::connect(&self.socket_path).map_err(|err| match err.kind() {
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
                     ClientError::NotRunning(self.socket_path.clone())
                 }

@@ -352,6 +352,8 @@ mod linux {
         /// Longest the Zone A probe may take: a hang fails the test instead of
         /// stalling CI.
         const PROBE_DEADLINE: Duration = Duration::from_secs(20);
+        /// The longest name a directory may have, in bytes.
+        const LONGEST_NAME: usize = 255;
         /// Poll interval while waiting for the probe.
         const PROBE_POLL: Duration = Duration::from_millis(20);
 
@@ -402,7 +404,8 @@ mod linux {
 
         pub fn reaches_only_its_proxy_relay(launcher: &ZoneLauncher) {
             let f = Fixture::new();
-            let proxy_dir = f.tmp_root.join("proxy");
+            // Longer than a socket's address: a project's name is in it.
+            let proxy_dir = f.tmp_root.join("p".repeat(LONGEST_NAME)).join("proxy");
             let _proxy = EgressProxyServer::start(
                 proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),
                 EgressPolicy::new([]),

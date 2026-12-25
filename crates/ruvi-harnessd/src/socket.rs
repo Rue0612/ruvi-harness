@@ -10,6 +10,8 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
+use ruvi_harness_sandbox::unix_socket;
+
 /// Default socket filename inside the daemon's private directory.
 pub const DEFAULT_SOCKET_NAME: &str = "daemon.sock";
 /// Owner-only directory permissions enforced on the socket parent directory.
@@ -72,9 +74,10 @@ impl DaemonSocket {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .ok_or_else(|| SocketError::InvalidPath(path.clone()))?;
+        unix_socket::check_path(&path)?;
         ensure_private_dir(parent)?;
         cleanup_stale_socket(&path)?;
-        let listener = UnixListener::bind(&path)?;
+        let listener = unix_socket::bind(&path)?;
         fs::set_permissions(&path, Permissions::from_mode(SOCKET_FILE_MODE))?;
         Ok(Self { path, listener })
     }
@@ -170,7 +173,7 @@ fn cleanup_stale_socket(path: &Path) -> Result<(), SocketError> {
         return Err(SocketError::NotASocket(path.to_path_buf()));
     }
     // If another live daemon responds on this socket, never unlink it.
-    if UnixStream::connect(path).is_ok() {
+    if unix_socket::connect(path).is_ok() {
         return Err(SocketError::AlreadyInUse(path.to_path_buf()));
     }
     fs::remove_file(path)?;

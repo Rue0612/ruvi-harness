@@ -117,6 +117,7 @@ impl ZoneLauncher {
                 .map(|dest| (self.trampoline.as_path(), dest.as_path())),
         );
         read_only.extend(spec.hidden_dirs.iter().map(|dir| (empty_ro_dir, *dir)));
+        read_only.push((spec.proxy_socket_dir, Path::new(crate::ZONE_A_PROXY_DIR)));
         if let Some(mcp_dir) = spec.mcp_socket_dir {
             read_only.push((mcp_dir, Path::new(crate::ZONE_A_MCP_DIR)));
             // The agent starts `<trampoline> mcp-bridge` as its MCP server.

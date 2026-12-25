@@ -112,9 +112,10 @@ impl EgressProxyServer {
         let parent = socket_path.parent().ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "socket has no parent")
         })?;
+        crate::unix_socket::check_path(&socket_path)?;
         ensure_private_dir(parent)?;
         cleanup_stale_socket(&socket_path)?;
-        let listener = std::os::unix::net::UnixListener::bind(&socket_path)?;
+        let listener = crate::unix_socket::bind(&socket_path)?;
         std::fs::set_permissions(
             &socket_path,
             std::os::unix::fs::PermissionsExt::from_mode(SOCKET_FILE_MODE),
@@ -160,7 +161,7 @@ impl EgressProxyServer {
     pub fn shutdown(&mut self) {
         self.shutdown
             .store(true, std::sync::atomic::Ordering::Release);
-        let _ = std::os::unix::net::UnixStream::connect(&self.socket_path);
+        let _ = crate::unix_socket::connect(&self.socket_path);
         if let Some(handle) = self.accept_thread.take() {
             let _ = handle.join();
         }
@@ -475,7 +476,7 @@ fn cleanup_stale_socket(path: &std::path::Path) -> std::io::Result<()> {
             "refusing to replace non-socket path",
         ));
     }
-    if std::os::unix::net::UnixStream::connect(path).is_ok() {
+    if crate::unix_socket::connect(path).is_ok() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::AddrInUse,
             "proxy socket is already active",
