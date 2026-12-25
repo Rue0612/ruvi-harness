@@ -178,7 +178,7 @@ fn assert_disjoint_and_same_fn_fixtures(merger: &dyn LineMerger, parser: &dyn Sy
     else {
         panic!("expected clean disjoint join");
     };
-    assert!(both_sides.is_empty());
+    assert_eq!(both_sides, Vec::new());
     assert!(text.contains("raw.trim_start()") && text.contains("status={code}"));
 
     // 2. Same Rust function edited on different lines -> joined AND marked.
@@ -274,7 +274,7 @@ fn assert_comments_cfg_non_rust_and_pre_holds(merger: &dyn LineMerger, parser: &
     else {
         panic!("expected clean comment join");
     };
-    assert!(both_sides.is_empty());
+    assert_eq!(both_sides, Vec::new());
     assert!(text.contains("/// Greets a caller.") && text.contains("// Assemble greeting."));
 
     // Ambiguous cfg variants fail closed.
@@ -311,7 +311,7 @@ fn assert_comments_cfg_non_rust_and_pre_holds(merger: &dyn LineMerger, parser: &
     ) else {
         panic!("expected toml join");
     };
-    assert!(both_sides.is_empty());
+    assert_eq!(both_sides, Vec::new());
     assert!(text.contains("0.2.0") && text.contains("default = [\"fast\"]"));
 }
 
