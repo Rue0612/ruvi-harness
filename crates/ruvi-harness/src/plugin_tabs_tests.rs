@@ -101,17 +101,20 @@ async fn a_chat_whose_agent_ended_goes_on() {
     let input = json!({ "input": 8 });
     rig.take(methods::UI_INPUT_OPEN, &input).await;
     rig.take(methods::CHAT_PENDING, &Value::Null).await;
-    let mut shown = Vec::new();
-    while shown.len() < 2 {
+    let (mut shown, mut told) = (Vec::new(), Vec::new());
+    while shown.len() < 2 || told.is_empty() {
         let (method, params) = rig.next(&Value::Null).await;
-        if method == methods::CHAT_APPEND {
-            shown.push(params["blocks"][0]["text"].clone());
+        match method.as_str() {
+            methods::CHAT_APPEND => shown.push(params["blocks"][0]["text"].clone()),
+            methods::UI_NOTIFY => told.push(params["message"].clone()),
+            _ => {}
         }
     }
     assert_eq!(
         shown,
         [json!("Fix it"), json!(format!("worktree: {REMADE}"))]
     );
+    assert_eq!(told, [format!("claude-1: {GOES_ON}")]);
 }
 
 /// An agent that runs is not started again, and an open chat is gone to.

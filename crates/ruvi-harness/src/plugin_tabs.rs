@@ -17,6 +17,8 @@ use crate::home;
 use crate::host::Host;
 use crate::protocol::{Level, PERMISSION_DENIED, methods};
 
+/// Told, after the agent's id, when its chat goes on.
+const GOES_ON: &str = "goes on where it stopped";
 /// Shown in a chat whose worktree was gone. The agent hears it too.
 const REMADE: &str =
     "this chat's worktree was gone, so the agent goes on in a new one; files may differ";
@@ -145,10 +147,12 @@ impl Plugin {
         let (host, chats) = (self.host.clone(), self.chats.clone());
         tokio::spawn(async move {
             let id = target.id.clone();
+            let mut started = false;
             let agent = if let Ok(worktree) = look(&target, chat::locate).await {
                 let remade = false;
                 Ok(GoesOn { worktree, remade })
             } else {
+                started = true;
                 show(&host, true, Level::Info, format!("{id}: starting again…")).await;
                 look(&target, go_on).await
             };
@@ -164,13 +168,17 @@ impl Plugin {
                 if let Some(notice) = notice {
                     chat.show(notice);
                 }
-                return go_to(&host, &chat).await;
+                go_to(&host, &chat).await;
+            } else {
+                start.notice = notice;
+                let opened = chat::open(&host, &chats, target, agent.worktree, start);
+                if let Err(err) = opened.await {
+                    let message = format!("cannot open the chat: {}", err.message);
+                    return show(&host, true, Level::Error, message).await;
+                }
             }
-            start.notice = notice;
-            let opened = chat::open(&host, &chats, target, agent.worktree, start);
-            if let Err(err) = opened.await {
-                let message = format!("cannot open the chat: {}", err.message);
-                show(&host, true, Level::Error, message).await;
+            if started {
+                show(&host, true, Level::Info, format!("{id}: {GOES_ON}")).await;
             }
         });
     }
