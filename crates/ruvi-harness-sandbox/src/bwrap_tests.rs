@@ -77,12 +77,26 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
     assert!(!a_args.iter().any(|a| a == "--share-net"));
     assert!(a_args.iter().any(|a| a == "--unshare-all"));
     assert!(a_args.iter().any(|a| a == "--clearenv"));
-    let relayed = proxy_dir.join(crate::DEFAULT_PROXY_SOCKET_NAME);
+    let relayed = Path::new(crate::ZONE_A_PROXY_DIR).join(crate::DEFAULT_PROXY_SOCKET_NAME);
     assert!(
         a_args
             .windows(2)
             .any(|w| w[0] == crate::PROXY_SOCKET_FLAG && w[1] == relayed.as_os_str()),
         "Zone A relays its proxy socket: {a_args:?}"
+    );
+    let mount = [
+        OsStr::new("--ro-bind"),
+        proxy_dir.as_os_str(),
+        OsStr::new(crate::ZONE_A_PROXY_DIR),
+    ];
+    assert!(a_args.windows(mount.len()).any(|w| w == mount));
+    assert_eq!(
+        a_args
+            .iter()
+            .filter(|a| *a == proxy_dir.as_os_str())
+            .count(),
+        1,
+        "the zone never sees where it is on the host: {a_args:?}"
     );
     assert_eq!(a_guard.absent_dirs().len(), PROTECTED_WORKTREE_DIRS.len());
     // Absent `.git` is guarded alongside every entry in `PROTECTED_WORKTREE_FILES`.

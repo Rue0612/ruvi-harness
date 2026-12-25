@@ -67,6 +67,8 @@ mod policy;
 #[cfg(target_os = "linux")]
 mod seccomp;
 mod shim_mounts;
+#[cfg(unix)]
+pub mod unix_socket;
 mod zone_a;
 pub mod zones;
 
@@ -125,6 +127,9 @@ pub const RLIMIT_AS_FLAG: &str = "--rlimit-as";
 /// loopback TCP port to it and points the proxy variables
 /// ([`PROXY_ENV_VARS`]) of the program at that port (Zone A).
 pub const PROXY_SOCKET_FLAG: &str = "--proxy-socket";
+/// Fixed path inside Zone A where the directory of the agent's egress proxy is
+/// mounted read-only. It holds only [`DEFAULT_PROXY_SOCKET_NAME`].
+pub const ZONE_A_PROXY_DIR: &str = "/run/ruvi-harness/proxy";
 /// Fixed path inside Zone A where the agent's private MCP directory is
 /// mounted read-only. The directory holds only [`MCP_SOCKET_NAME`], served by
 /// the daemon for that one agent, so the socket itself names the caller.

@@ -6,6 +6,9 @@ use std::thread;
 
 use super::*;
 
+/// The longest name a directory may have, in bytes.
+const LONGEST_NAME: usize = 255;
+
 #[test]
 fn bind_hardens_permissions_verifies_same_uid_and_cleans_up_on_drop() {
     let tmp = tempfile::tempdir().unwrap();
@@ -57,4 +60,40 @@ fn bind_refuses_to_overwrite_regular_files() {
         Err(SocketError::NotASocket(_))
     ));
     assert_eq!(fs::read(&regular).unwrap(), b"important");
+}
+
+/// A long home must not make the daemon take the place of a live one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_long_path_is_as_safe_as_a_short_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("d".repeat(LONGEST_NAME));
+    let path = dir.join(DEFAULT_SOCKET_NAME);
+    let socket = DaemonSocket::bind(&path).unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        (mode(&dir), mode(&path)),
+        (SOCKET_DIR_MODE, SOCKET_FILE_MODE)
+    );
+    assert!(matches!(
+        DaemonSocket::bind(&path),
+        Err(SocketError::AlreadyInUse(_))
+    ));
+    let client = thread::spawn({
+        let path = path.clone();
+        move || unix_socket::connect(&path).unwrap()
+    });
+    socket.accept_verified().unwrap();
+    client.join().unwrap();
+    drop(socket);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_path_that_cannot_work_makes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let err = DaemonSocket::bind(dir.join("s".repeat(LONGEST_NAME))).unwrap_err();
+    assert!(err.to_string().contains("too long"), "{err}");
+    assert!(!dir.exists());
 }

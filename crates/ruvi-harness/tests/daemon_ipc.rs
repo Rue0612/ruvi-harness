@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ruvi_harness::commands::{Subcommand, run_via_daemon};
 use ruvi_harness::git::NO_GLOBAL_CONFIG;
 use ruvi_harness::protocol::Level;
+use ruvi_harness_sandbox::unix_socket;
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use ruvi_harnessd::supervisor::Supervisor;
 use ruvi_harnessd::trusted_config::load_trusted_config;
@@ -22,6 +23,9 @@ use serde_json::Value;
 const PROBE_SOCK_ENV: &str = "RUVI_DAEMON_IPC_PROBE_SOCK";
 #[cfg(target_os = "linux")]
 const PROBE_FORBIDDEN_ENV: &str = "RUVI_DAEMON_IPC_PROBE_FORBIDDEN";
+/// The longest name a directory may have, in bytes.
+#[cfg(target_os = "linux")]
+const LONGEST_NAME: usize = 255;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -86,7 +90,7 @@ impl ServerHandle {
 impl Drop for ServerHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        let _ = std::os::unix::net::UnixStream::connect(&self.socket_path);
+        let _ = unix_socket::connect(&self.socket_path);
         if let Some(handle) = self.join.take() {
             let _ = handle.join();
         }
@@ -176,12 +180,19 @@ fn landlock_probe() {
 #[cfg(target_os = "linux")]
 #[test]
 fn confined_landlock_plugin_can_talk_to_daemon_sock_without_network_grant() {
+    confined_plugin_talks_to_the_daemon("plugin-data");
+    // Longer than a socket's address, as in a long home.
+    confined_plugin_talks_to_the_daemon(&"d".repeat(LONGEST_NAME));
+}
+
+#[cfg(target_os = "linux")]
+fn confined_plugin_talks_to_the_daemon(plugin_data: &str) {
     use ruvi_harness::sandbox::{
         LOADER_DIRS, SANDBOX_EXEC_ARG, SANDBOX_FAILURE_EXIT, SYSTEM_READ_DIRS, SandboxPolicy,
     };
 
     let tmp = tempfile::tempdir().unwrap();
-    let data = tmp.path().join("plugin-data/ruvi-harness");
+    let data = tmp.path().join(plugin_data).join("ruvi-harness");
     let forbidden = tmp.path().join("outside-forbidden.txt");
     let config_path = tmp.path().join("missing.toml");
 

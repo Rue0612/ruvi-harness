@@ -32,7 +32,8 @@ pub struct ZoneASpec<'a> {
     pub git: ZoneGit<'a>,
     /// Per-agent private `TMPDIR`.
     pub tmp_dir: &'a Path,
-    /// Directory containing only this agent's `proxy.sock` (mounted RW).
+    /// Host directory holding only this agent's `proxy.sock`, mounted read-only
+    /// at [`crate::ZONE_A_PROXY_DIR`].
     pub proxy_socket_dir: &'a Path,
     /// Host directory holding only this agent's MCP socket, mounted read-only
     /// at [`crate::ZONE_A_MCP_DIR`]; `None` gives the agent no MCP endpoint.
@@ -75,8 +76,8 @@ impl ZoneASpec<'_> {
             ..SandboxPolicy::default()
         };
         populate_base_paths(&mut policy, self.worktree, self.git.dir, self.tmp_dir);
-        policy.write.push(self.proxy_socket_dir.to_path_buf());
-        policy.proxy_socket = Some(self.proxy_socket_dir.join(DEFAULT_PROXY_SOCKET_NAME));
+        policy.proxy_socket =
+            Some(Path::new(crate::ZONE_A_PROXY_DIR).join(DEFAULT_PROXY_SOCKET_NAME));
         if let Some(canary) = self.canary_env_file {
             policy.read.push(canary.to_path_buf());
         }

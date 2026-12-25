@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use ruvi_harness_sandbox::unix_socket;
 use serde_json::{Value, json};
 
 use crate::agent_mcp_service::{AgentToolService, McpCaller};
@@ -98,7 +99,7 @@ impl AgentMcpServer {
         self.shutdown.store(true, Ordering::Release);
         if let Some(handle) = self.accept_thread.take() {
             // Wakes the blocked `accept`.
-            let _ = UnixStream::connect(&self.socket_path);
+            let _ = unix_socket::connect(&self.socket_path);
             let _ = handle.join();
         }
         let open = self

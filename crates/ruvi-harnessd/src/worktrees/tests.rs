@@ -93,6 +93,18 @@ fn project_key_keeps_name_and_separates_same_named_projects() {
     assert_eq!(a, project_key(Path::new("/home/rue/a/ruvi")), "stable");
 }
 
+/// Keys that fit stay as they are: worktrees and chats on disk are found by
+/// them.
+#[test]
+fn a_project_key_is_never_too_long_to_name_a_directory() {
+    let key = |len: usize| project_key(&Path::new("/p").join("n".repeat(len)));
+    assert!(
+        key(MAX_PROJECT_KEY_NAME).starts_with(&format!("{}-", "n".repeat(MAX_PROJECT_KEY_NAME)))
+    );
+    assert_eq!(key(MAX_PROJECT_KEY_NAME).len(), MAX_FILE_NAME_BYTES);
+    assert_eq!(key(MAX_FILE_NAME_BYTES).len(), MAX_FILE_NAME_BYTES);
+}
+
 #[test]
 fn porcelain_keeps_only_agent_branches_and_parses_locks() {
     let text = "worktree /p\nHEAD 1\nbranch refs/heads/main\n\n\

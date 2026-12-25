@@ -65,6 +65,8 @@ const CANCEL_DELAY: Duration = Duration::from_millis(300);
 /// Longest the turn after an abandoned one may take.
 const STALL_LIMIT: Duration = Duration::from_secs(30);
 const BACKEND: &str = "fake";
+/// The longest name a directory may have, in bytes.
+const LONGEST_NAME: usize = 255;
 /// Usage the fake driver reports for an ordinary prompt.
 const INPUT_TOKENS: u64 = 3;
 const OUTPUT_TOKENS: u64 = 4;
@@ -109,7 +111,11 @@ fn main() {
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
     saved_chats::a_running_agents_chat_stays(&fx);
-    println!("agent_zone_a: all 18 checks passed");
+    // No name of a project or a home may keep its agents from starting.
+    let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
+    start_prompt_cancel_and_stop(&long);
+    saved_chats::a_stopped_agent_goes_on_with_its_memory(&long);
+    println!("agent_zone_a: all 20 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -128,9 +134,14 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::at("repo", "data")
+    }
+
+    /// With a project and a data directory of these names.
+    fn at(repo: &str, data: &str) -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().join("repo");
-        let data = tmp.path().join("data");
+        let repo = tmp.path().join(repo);
+        let data = tmp.path().join(data);
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]);
         std::fs::write(repo.join("README.md"), "hi\n").unwrap();
