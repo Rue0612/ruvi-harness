@@ -60,7 +60,7 @@ One graph: goal, teams, agents, pieces, contracts, functions and proofs, joined 
 4. **You approve the plan.** This is where text written by an agent reaches the others, so a person reads it first. Its length is capped, and invisible characters are shown. A new plan needs the same yes; only moving pieces around does not. With several teams, each orchestrator repairs its own part, and the owner of a contract proposes its new version.
 5. **The harness opens a fresh agent for each ready piece,** up to the agent limit. When the piece is done, the agent closes. Its state stays on disk, so it can come back to answer a review. A stuck agent is closed, and another is opened on the same piece. When it counts as stuck: [decision 0032](./decisions/0032-permanent-teams-and-stuck-agents.md).
 
-**Contracts let agents work at the same time.** A contract is the signature of a function or type that crosses two pieces. The harness writes it as an empty stub in both worktrees. A stub has names and types only, with no comments, attributes or text values.
+**Contracts let agents work at the same time.** A contract is the signature of a function or type that crosses two pieces. The harness writes it as an empty stub in both worktrees. A stub has names and types only, with no comments, attributes or text values ([decision 0035](./decisions/0035-contracts-and-their-stubs.md)). Before your review, the work of both is joined and tested as one ([decision 0036](./decisions/0036-tasks-tested-together.md)).
 
 | Role | Does | Cannot | When |
 | :-- | :-- | :-- | :-- |
@@ -110,7 +110,7 @@ Cheapest first. Most conflicts should die in the first three.
 | Hand over | piece, accepted version, ids of proofs and of failing tests | taken, or refused with a failing test's id |
 | Help | piece, reason from a list, failing test's id | the harness closes the agent and opens another on the piece |
 
-- **A test crosses as id, pass or fail, and line.** Its code and output are text from another agent. To let the other side read a test, you accept it first.
+- **A test crosses as id, pass or fail, and file.** Its code and output are text from another agent. To let the other side read a test, you accept it first.
 - **Two rounds, then a fixed rule:** the plan's owner keeps the function; with no owner, whoever changed it first. The other adapts. No form has a deadline or a rank, and no answer never means yes.
 - **If the rule can't solve it,** for example when both tests can't pass, it goes to you. A new plan needs your yes.
 - **Delivered in time.** A form arrives with the next tool result, and the harness's edit tools don't change a disputed function until its question is answered. An agent's own editor can't be held, so the join is the net.

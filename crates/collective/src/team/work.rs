@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{AfterFailure, TeamError};
+use super::{AfterFailure, Code, TeamError};
 
 /// Failures of one kind that close an agent.
 pub(super) const MAX_SAME_FAILURES: usize = 3;
@@ -62,6 +62,18 @@ pub(super) enum Stage {
         agent: String,
         failures: Vec<Failure>,
     },
+    /// Its test passes with its work alone, and it waits to be tested with
+    /// the work of others.
+    Joining {
+        agent: String,
+        failures: Vec<Failure>,
+    },
+    /// Its agent has to open again and hear `prompt`.
+    Back {
+        agent: String,
+        failures: Vec<Failure>,
+        prompt: String,
+    },
     Review {
         agent: String,
     },
@@ -77,6 +89,9 @@ pub struct Work {
     pub(super) agents_left: usize,
     pub(super) tokens: u64,
     closed: Vec<Closed>,
+    /// The commits of its last agent.
+    #[serde(default)]
+    pub(super) code: Option<Code>,
 }
 
 impl Default for Work {
@@ -86,6 +101,7 @@ impl Default for Work {
             agents_left: MAX_AGENTS,
             tokens: 0,
             closed: Vec::new(),
+            code: None,
         }
     }
 }
@@ -98,6 +114,25 @@ impl Work {
             Stage::Working { agent, .. } => Some(agent),
             _ => None,
         }
+    }
+
+    /// The agent that has it, also while it is closed: it waits for others,
+    /// for a place or for the user's review.
+    #[must_use]
+    pub fn its_agent(&self) -> Option<&str> {
+        match &self.stage {
+            Stage::Working { agent, .. }
+            | Stage::Joining { agent, .. }
+            | Stage::Back { agent, .. }
+            | Stage::Review { agent } => Some(agent),
+            Stage::Open | Stage::Stuck | Stage::Done => None,
+        }
+    }
+
+    /// The commits of its last agent.
+    #[must_use]
+    pub const fn code(&self) -> Option<&Code> {
+        self.code.as_ref()
     }
 
     /// The agent whose work waits for the user's review.
@@ -113,7 +148,9 @@ impl Work {
     #[must_use]
     pub const fn tries(&self) -> usize {
         match &self.stage {
-            Stage::Working { failures, .. } => failures.len(),
+            Stage::Working { failures, .. }
+            | Stage::Joining { failures, .. }
+            | Stage::Back { failures, .. } => failures.len(),
             _ => 0,
         }
     }
