@@ -16,7 +16,7 @@ use crate::chat::Target;
 use crate::host::Host;
 
 /// Answers every request to `socket` with `answer`, until the test ends.
-fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
+pub fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
     let listener = DaemonSocket::bind(socket).unwrap();
     let answer = Arc::new(answer);
     std::thread::spawn(move || {
@@ -79,6 +79,10 @@ impl Daemon {
             last_used: now() - ago,
             remade: false,
             reviewed: None,
+            reviewed_test: false,
+            model: None,
+            unread: false,
+            memory: 0,
         };
         chats.store(&hold.unwrap(), &chat).unwrap();
         Target {
@@ -92,12 +96,30 @@ impl Daemon {
 /// A daemon in `dir` that gives each method its answer, and an error to any
 /// other. Returns the methods it was asked for.
 pub fn fake(dir: &Path, answers: &[(&str, Value)]) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&asked);
+    fake_told(dir, answers, move |request| {
+        let method = request["method"].as_str().unwrap().to_owned();
+        seen.lock().unwrap().push(method);
+    });
+    asked
+}
+
+/// Like [`fake`], but returns the whole requests.
+pub fn fake_calls(dir: &Path, answers: &[(&str, Value)]) -> Arc<Mutex<Vec<Value>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&asked);
+    fake_told(dir, answers, move |request| {
+        seen.lock().unwrap().push(request.clone());
+    });
+    asked
+}
+
+fn fake_told(dir: &Path, answers: &[(&str, Value)], tell: impl Fn(&Value) + Send + Sync + 'static) {
     let answers: HashMap<String, Value> = answers
         .iter()
         .map(|(method, answer)| ((*method).to_owned(), answer.clone()))
         .collect();
-    let asked = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&asked);
     serve(dir.join(DEFAULT_SOCKET_NAME), move |request| {
         let method = request["method"].as_str().unwrap().to_owned();
         let answer = answers.get(&method).map_or_else(
@@ -107,10 +129,9 @@ pub fn fake(dir: &Path, answers: &[(&str, Value)]) -> Arc<Mutex<Vec<String>>> {
             },
             |answer| json!({ "id": request["id"], "result": answer }),
         );
-        seen.lock().unwrap().push(method);
+        tell(request);
         Some(answer)
     });
-    asked
 }
 
 /// Ruvi's end of the plugin.
@@ -133,6 +154,17 @@ impl Ruvi {
             .complete(&json!({ "id": call["id"], "result": result }));
         let method = call["method"].as_str().unwrap().to_owned();
         (method, call["params"].take())
+    }
+
+    /// The next call, not answered yet.
+    pub async fn call(&mut self) -> Value {
+        self.calls.recv().await.unwrap()
+    }
+
+    /// Answers `call`.
+    pub fn answer(&self, call: &Value, result: &Value) {
+        self.host
+            .complete(&json!({ "id": call["id"], "result": result }));
     }
 
     /// Skips an answer to one of Ruvi's own requests.

@@ -213,7 +213,8 @@ pub(crate) fn index_tree_symbols<R: TreeReader>(
     })
 }
 
-fn index_tree_with<R: TreeReader>(
+/// Like [`index_tree`], with a reader that others may share.
+pub(crate) fn index_tree_with<R: TreeReader>(
     reader: &mut R,
     cache: &SharedBlobCache,
     launch: &dyn Fn() -> Command,

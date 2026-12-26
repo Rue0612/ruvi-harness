@@ -369,7 +369,9 @@ fn permission_outcome(params: Value, ask: &mut PermissionAsk<'_>) -> RequestPerm
     };
     let wanted = match ask(&request) {
         PermissionDecision::Allow => PermissionOptionKind::AllowOnce,
-        PermissionDecision::Deny | PermissionDecision::TooLong => PermissionOptionKind::RejectOnce,
+        PermissionDecision::Deny | PermissionDecision::TooLong | PermissionDecision::Later => {
+            PermissionOptionKind::RejectOnce
+        }
     };
     req.options
         .iter()

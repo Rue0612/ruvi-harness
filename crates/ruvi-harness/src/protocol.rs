@@ -20,6 +20,9 @@ pub const INVALID_PARAMS: i64 = -32602;
 /// JSON-RPC error code when Ruvi refuses a call.
 pub const PERMISSION_DENIED: i64 = -32010;
 
+/// The event of Ruvi when a file was written.
+pub const BUF_WRITE_POST: &str = "BufWritePost";
+
 /// Method names, as in Ruvi's `ruvi_protocols::plugin::methods`.
 pub mod methods {
     pub const INITIALIZE: &str = "initialize";
@@ -40,10 +43,14 @@ pub mod methods {
     pub const EDITOR_STATE: &str = "editor/state";
     pub const EDITOR_TEXT: &str = "editor/text";
     pub const EDITOR_DIAGNOSTICS: &str = "editor/diagnostics";
+    pub const EDITOR_EVENT: &str = "editor/event";
     pub const EDITOR_OPEN: &str = "editor/open";
     pub const REVIEW_PROPOSE: &str = "review/propose";
     pub const REVIEW_FOCUS: &str = "review/focus";
+    /// Plugin → Ruvi request: propose an open review again.
+    pub const REVIEW_UPDATE: &str = "review/update";
     pub const REVIEW_RESOLVED: &str = "review/resolved";
+    pub const REVIEW_UNDONE: &str = "review/undone";
     pub const UI_FLOW_OPEN: &str = "ui/flow/open";
     pub const UI_FLOW_UPDATE: &str = "ui/flow/update";
     pub const UI_FLOW_FOCUS: &str = "ui/flow/focus";
@@ -54,6 +61,11 @@ pub mod methods {
     pub const CHAT_UPDATE: &str = "chat/update";
     pub const CHAT_PENDING: &str = "chat/pending";
     pub const CHAT_OPEN: &str = "chat/open";
+    pub const CHAT_PLACE: &str = "chat/place";
+    /// Ruvi → plugin: the user wants the chat's card on the map.
+    pub const CHAT_MAP: &str = "chat/map";
+    pub const UI_PENDING: &str = "ui/pending";
+    pub const UI_PENDING_OPEN: &str = "ui/pending/open";
 }
 
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
@@ -176,6 +188,43 @@ pub struct ChatUpdateParams {
 pub struct ChatPendingParams {
     pub tab: u64,
     pub blocks: Vec<u64>,
+}
+
+/// `chat/place` parameters: where a chat is on the map.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatPlaceParams {
+    pub tab: u64,
+    /// The way to it, the outermost first.
+    pub trail: Vec<String>,
+    /// What the pending list calls the chat.
+    pub name: String,
+    /// The map of its minimap, as `ui/flow/open` takes one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map: Option<Value>,
+}
+
+/// One thing of `ui/pending` that waits for the user outside the open chats.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PendingItem {
+    pub id: String,
+    pub kind: &'static str,
+    pub text: String,
+    pub place: String,
+}
+
+/// `ui/pending/open` notification: the user chose one.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct PendingOpenParams {
+    pub id: String,
+    /// Show its card on the map instead.
+    #[serde(default)]
+    pub map: bool,
+}
+
+/// `chat/map` notification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct ChatMapParams {
+    pub tab: u64,
 }
 
 /// `chat/open` notification: the user opened a block.
