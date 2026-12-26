@@ -4,14 +4,17 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_harnessd::config::HarnessConfig;
 use serde_json::{Value, json};
 
 use super::tabs::open_chat;
 use super::{Plugin, show};
+use crate::agents_map::{AgentsMap, Wish};
 use crate::agents_map_cards::{MAX_TEXT, OPEN};
 use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
@@ -21,6 +24,7 @@ use crate::protocol::{ConfirmChoice, ConfirmParams, Level};
 use crate::team_list::{Task, TaskState, Teams};
 use crate::team_map::OnTeam;
 use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
+use crate::team_map_drafts::{ASK, PLAN, REFUSE, START, UNDO};
 
 /// How long a question of the map waits for its answer.
 const WAIT: Duration = Duration::from_secs(60 * 60);
@@ -36,6 +40,8 @@ struct Doing {
     about: OnTeam,
     socket: PathBuf,
     start: Start,
+    map: AgentsMap,
+    config: Arc<HarnessConfig>,
 }
 
 /// A question whose first answer changes nothing.
@@ -102,7 +108,7 @@ impl Doing {
         open_chat(self.host, self.chats, target, self.start).await;
     }
 
-    async fn run(self, action: String) {
+    async fn run(self, Wish { action, text }: Wish) {
         let goal = json!({ "goal": self.about.goal });
         let task = self.about.task.clone();
         let task_id = task.as_ref().map(|task| task.id.clone());
@@ -113,6 +119,11 @@ impl Doing {
                 Some(task) => return self.decide(task, on_task).await,
                 None => return,
             },
+            PLAN => return self.read_plan().await,
+            START => return self.start_plan().await,
+            REFUSE => return self.refuse_plan().await,
+            ASK => return self.ask_for_changes(&text).await,
+            UNDO => return self.undo_plan().await,
             STOP => {
                 if !self.sure_to_stop().await {
                     return;
@@ -171,7 +182,7 @@ impl Doing {
 
 impl Plugin {
     /// Does what the user chose on a card of a team.
-    pub(super) fn team_action(&self, about: OnTeam, action: String) {
+    pub(super) fn team_action(&self, about: OnTeam, wish: Wish) {
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -180,9 +191,11 @@ impl Plugin {
             chats: self.chats.clone(),
             socket: session.socket(),
             start: self.chat_start(),
+            map: self.map.clone(),
+            config: Arc::clone(&session.config),
             about,
         };
-        tokio::spawn(doing.run(action));
+        tokio::spawn(doing.run(wish));
     }
 
     /// The user accepted all that `agent` did. When it did a task that waits
@@ -223,6 +236,9 @@ fn accept_task(client: &DaemonClient, root: &Path, agent: &str) -> Result<(), St
     }
     Ok(())
 }
+
+#[path = "plugin_plan.rs"]
+mod plan;
 
 #[cfg(test)]
 #[path = "plugin_team_tests.rs"]

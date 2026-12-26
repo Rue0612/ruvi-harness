@@ -40,6 +40,10 @@ mod host;
 mod mode;
 #[cfg(unix)]
 mod outcome;
+#[cfg(unix)]
+mod plan_pages;
+#[cfg(unix)]
+mod plan_view;
 pub mod plugin;
 pub mod protocol;
 pub mod protocol_home;
@@ -59,6 +63,8 @@ mod team_list;
 mod team_map;
 #[cfg(unix)]
 mod team_map_cards;
+#[cfg(unix)]
+mod team_map_drafts;
 #[cfg(unix)]
 mod team_places;
 #[cfg(all(test, unix))]

@@ -12,15 +12,14 @@ use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
 
 use crate::agents_map_cards::{
-    Cards, DEFAULT, INFO, MUTED, OK, OnMap, SEPARATOR, WARN, agent_card, card_id, count,
-    project_name, span,
+    Cards, DEFAULT, MUTED, OK, OnMap, agent_card, card_id, project_name,
 };
 use crate::outcome::Agent;
-use crate::team_list::{Area, Goal, Task, TaskState, Teams, in_area, uses};
+use crate::team_list::{Area, Draft, Goal, Gone, Task, TaskState, Teams, in_area, uses};
 use crate::team_map_cards::{
-    ACCENT, Card, goal_card, need_you, project_card, small_goal_card, task_card, team_card,
-    working_in,
+    ACCENT, Card, goal_card, project_card, small_goal_card, task_card, team_card, working_in,
 };
+use crate::team_map_drafts::gone_card;
 use crate::team_places::{
     Places, Slot, beyond, numbered, side_slots, slot, team_slots, unnumbered,
 };
@@ -41,6 +40,10 @@ pub struct OnTeam {
     pub name: String,
     /// The task, on the card of an agent.
     pub task: Option<Task>,
+    /// What an answer to its plan names, while that waits for one.
+    pub draft: Option<Draft>,
+    /// How many pages of the plan the user did not read.
+    pub unread: usize,
 }
 
 /// What the map is drawn from.
@@ -291,6 +294,8 @@ impl<'a> Drawing<'a, '_> {
             goal: goal.id.clone(),
             name: goal.name.clone(),
             task: task.cloned(),
+            draft: goal.draft.clone(),
+            unread: goal.unread(),
         };
         self.map.teams.insert(id.to_owned(), about);
     }
@@ -389,8 +394,22 @@ impl<'a> Drawing<'a, '_> {
             let near = side.map_or_else(|| vec![numbered(number, across)], side_slots);
             wanted.push((task_id(task), near));
         }
+        let gone = goal.draft.iter().flat_map(|draft| &draft.gone);
+        // Another task may have its place now, and that one stays.
+        let is_free = |gone: &&Gone| goal.tasks.iter().all(|task| task.place != gone.place);
+        let gone: Vec<_> = gone.filter(is_free).filter(|_| goal.unread() > 0).collect();
+        let gone_id = |gone: &Gone| card_id("x", &Path::new(&map).join(&gone.id));
+        for gone in &gone {
+            let near = gone.place.map(|place| numbered(place, across));
+            wanted.push((gone_id(gone), near.into_iter().collect()));
+        }
         let places = self.places.give(&wanted);
         let at = |id: &str| places.get(id).copied();
+        for gone in gone {
+            let id = gone_id(gone);
+            self.put(&id, on, at(&id), None, gone_card(gone));
+            self.join(&map, &id, MUTED);
+        }
 
         let keys = self.scene.keys;
         self.put(
@@ -429,69 +448,10 @@ impl<'a> Drawing<'a, '_> {
             }
         }
     }
-
-    /// The map, with its first line and the card to start on.
-    fn finish(mut self, own: &Path) -> Cards {
-        let teams = self.scene.teams;
-        let goals = teams.goals.len();
-        let needs = {
-            let mut roots: BTreeSet<&Path> = teams.goals.iter().map(|g| &*g.repo_root).collect();
-            roots.extend(self.scene.agents.iter().map(|a| &*a.repo_root));
-            roots.into_iter().map(|root| self.needs(root)).sum()
-        };
-        let mut parts = vec![span(&count(goals, "goal"), DEFAULT)];
-        let areas = self.areas_of(own).len();
-        if areas > 0 {
-            parts.push(span(&count(areas, "team"), DEFAULT));
-        }
-        parts.push(span(&count(self.scene.agents.len(), "agent"), INFO));
-        if needs > 0 {
-            parts.push(span(&need_you(needs), WARN));
-        }
-        if self.left_out > 0 {
-            parts.push(span(&format!("{} not shown", self.left_out), WARN));
-        }
-        for part in parts {
-            if !self.map.summary.is_empty() {
-                self.map.summary.push(span(SEPARATOR, MUTED));
-            }
-            self.map.summary.push(part);
-        }
-        self.map.first = self.first(own);
-        let shown = self.map.nodes.iter().filter_map(|node| node["id"].as_str());
-        self.places.keep(&shown.collect());
-        let known: BTreeSet<&str> = self
-            .map
-            .nodes
-            .iter()
-            .filter_map(|node| node["id"].as_str())
-            .collect();
-        let whole = |edge: &Value| {
-            let has = |end: &str| edge[end].as_str().is_some_and(|id| known.contains(id));
-            has("from") && has("to")
-        };
-        let edges = std::mem::take(&mut self.map.edges);
-        self.map.edges = edges.into_iter().filter(whole).collect();
-        self.map
-    }
-
-    /// The first card of the outer map with something that waits for the
-    /// user.
-    fn first(&self, own: &Path) -> Option<String> {
-        let goals = self.goals_of(own);
-        let waits = |area: &&&Area| in_area(&goals, &area.id).iter().any(|g| g.needs() > 0);
-        let alone = self.alone_in(own);
-        let agent = alone.iter().find(|agent| agent.waits());
-        let agent = agent.map(|agent| card_id("a", &agent.worktree));
-        let mut here = goals.iter().filter(|goal| goal.areas.len() != 1);
-        let goal = here.find(|goal| goal.needs() > 0);
-        let areas = self.areas_of(own);
-        let area = areas.iter().find(waits);
-        agent
-            .or_else(|| goal.map(|goal| goal_id(None, goal)))
-            .or_else(|| area.map(|area| card_id("t", &area.repo_root.join(&area.id))))
-    }
 }
+
+#[path = "team_map_end.rs"]
+mod end;
 
 #[cfg(test)]
 #[path = "team_map_tests.rs"]

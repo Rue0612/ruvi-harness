@@ -12,6 +12,15 @@ fn about(state: &str) -> OnTeam {
         goal: "goal-1".to_owned(),
         name: "More languages".to_owned(),
         task: serde_json::from_value(task).unwrap(),
+        draft: None,
+        unread: 0,
+    }
+}
+
+fn wish(action: &str) -> Wish {
+    Wish {
+        action: action.to_owned(),
+        text: String::new(),
     }
 }
 
@@ -59,12 +68,12 @@ impl Rig {
 #[tokio::test]
 async fn a_goal_stops_only_after_a_yes() {
     let mut rig = Rig::new().await;
-    rig.plugin.team_action(about("working"), STOP.to_owned());
+    rig.plugin.team_action(about("working"), wish(STOP));
     let no = json!({ "choice": NOTHING });
     let asked = rig.ruvi.take("ui/confirm", &no).await;
     assert_eq!(asked["cancelId"], NOTHING);
     assert_eq!(asked["choices"][0]["id"], NOTHING, "selected at first");
-    rig.plugin.team_action(about("working"), STOP.to_owned());
+    rig.plugin.team_action(about("working"), wish(STOP));
     // The no has reached the plugin once the next question comes.
     let yes = json!({ "choice": STOP });
     rig.ruvi.take("ui/confirm", &yes).await;
@@ -76,7 +85,7 @@ async fn a_goal_stops_only_after_a_yes() {
 #[tokio::test]
 async fn a_stuck_task_says_what_happened_and_asks() {
     let mut rig = Rig::new().await;
-    rig.plugin.team_action(about("stuck"), DECIDE.to_owned());
+    rig.plugin.team_action(about("stuck"), wish(DECIDE));
     let again = json!({ "choice": RETRY });
     let asked = rig.ruvi.take("ui/confirm", &again).await;
     let message = asked["message"].as_str().unwrap();
@@ -91,7 +100,7 @@ async fn a_stuck_task_says_what_happened_and_asks() {
 #[tokio::test]
 async fn a_refusal_of_the_daemon_is_told() {
     let mut rig = Rig::new().await;
-    rig.plugin.team_action(about("working"), PAUSE.to_owned());
+    rig.plugin.team_action(about("working"), wish(PAUSE));
     let told = rig.ruvi.take("ui/notify", &json!(null)).await;
     assert!(told["message"].as_str().unwrap().contains("team/pause"));
 }

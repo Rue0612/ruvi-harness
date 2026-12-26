@@ -73,6 +73,9 @@ impl Plugin {
 
     /// Takes a `ui/key`, of one of the lists.
     pub(super) fn view_key(&self, params: Value) {
+        if self.map.plans.key(&self.host, &self.chats, &params) {
+            return;
+        }
         if let Some(id) = self.saved.key(&self.host, &params) {
             if let Some((root, session)) = self.project() {
                 self.chat(id, root, session.socket());
@@ -102,7 +105,7 @@ impl Plugin {
             None => self.chats.flow_action(&self.host, params),
             Some(Chosen::New) => self.open_home(false),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
-            Some(Chosen::Team(about, action)) => self.team_action(*about, action),
+            Some(Chosen::Team(about, wish)) => self.team_action(*about, wish),
             Some(Chosen::Nothing) => {}
         }
     }

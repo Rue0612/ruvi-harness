@@ -220,6 +220,7 @@ impl Plugin {
             home_methods::UI_KEY => self.view_key(params),
             #[cfg(unix)]
             home_methods::UI_CLOSED => {
+                self.map.plans.closed(&params);
                 self.saved.closed(&params);
                 self.worktrees.closed(params);
             }
