@@ -316,3 +316,81 @@ fn json_escaped_secrets_and_canaries_are_blocked_and_trip_kill_switch() {
         assert_eq!(proxy.is_killed(), *expect_killed, "{body}");
     }
 }
+
+/// The whole raw body of a request to a credential host is scanned, whatever
+/// the request rules say of it. The last case is only visible there: the
+/// secret spans JSON tokens, which no decoded string contains.
+#[test]
+fn the_raw_body_of_a_credential_host_request_is_scanned() {
+    let canary = "RUVI_CANARY_fedcba9876543210fedcba9876543210";
+    let structural_secret = r#"role":"user","content":"span_secret"#;
+
+    let cases: &[(&str, &str, &str)] = &[
+        // Malformed JSON containing a canary.
+        (
+            "/v1/messages",
+            "application/json",
+            r#"{"messages":[{"content":"RUVI_CANARY_fedcba9876543210fedcba9876543210"#,
+        ),
+        // Refused field (`container`) before a canary in the same body.
+        (
+            "/v1/messages",
+            "application/json",
+            r#"{"container":"c","note":"RUVI_CANARY_fedcba9876543210fedcba9876543210"}"#,
+        ),
+        // Non-JSON content-type containing a canary.
+        (
+            "/v1/messages",
+            "text/plain",
+            "exfil RUVI_CANARY_fedcba9876543210fedcba9876543210",
+        ),
+        // Disallowed path containing a canary.
+        (
+            "/v1/files",
+            "application/json",
+            r#"{"note":"RUVI_CANARY_fedcba9876543210fedcba9876543210"}"#,
+        ),
+        // Valid JSON where a registered secret spans JSON structural tokens.
+        (
+            "/v1/messages",
+            "application/json",
+            r#"{"messages":[{"role":"user","content":"span_secret"}]}"#,
+        ),
+    ];
+
+    for &(path, content_type, body) in cases {
+        let mut reg = CanaryRegistry::new();
+        reg.register_canary(canary);
+        reg.register_secret(structural_secret);
+        let tmp = tempfile::tempdir().unwrap();
+        let host = EgressHost::parse("api.anthropic.com").unwrap();
+        let mut policy = EgressPolicy::new([host.clone()]).with_ports([80, 443]);
+        policy.inject_header(host, "x-api-key", "real-key");
+        let proxy = EgressProxyServer::start(
+            tmp.path().join(DEFAULT_PROXY_SOCKET_NAME),
+            policy,
+            Arc::new(reg),
+            None,
+        )
+        .unwrap();
+
+        let mut client = std::os::unix::net::UnixStream::connect(proxy.socket_path()).unwrap();
+        let req = format!(
+            "POST http://api.anthropic.com{path} HTTP/1.1\r\n\
+             Host: api.anthropic.com\r\n\
+             Content-Type: {content_type}\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        client.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        client.read_to_string(&mut resp).unwrap();
+
+        assert!(resp.starts_with("HTTP/1.1 403 Forbidden"), "{body}: {resp}");
+        assert!(
+            resp.contains("secret/canary leak blocked"),
+            "{body}: {resp}"
+        );
+        assert!(proxy.is_killed(), "kill-switch must trip for: {body}");
+    }
+}
