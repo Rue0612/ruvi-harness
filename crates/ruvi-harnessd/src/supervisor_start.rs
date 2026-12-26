@@ -307,8 +307,14 @@ impl Supervisor {
             }
         });
         let (slot, capabilities) = kept.map_err(|err| {
-            let err =
-                launch_log::enrich_agent_error(data_dir, &project, &worktree.id, &agent_dir, err);
+            let err = launch_log::enrich_agent_error(
+                data_dir,
+                &project,
+                &worktree.id,
+                &agent_dir,
+                self.config.saved_launch_logs_days,
+                err,
+            );
             let _ = fs::remove_dir_all(&agent_dir);
             err
         })?;
@@ -319,6 +325,17 @@ impl Supervisor {
         let models = capabilities.models.iter().map(|model| model.id.as_str());
         let _ = self.models.learn(backend, models);
         Ok((slot.info.clone(), capabilities))
+    }
+
+    /// Deletes saved launch logs older than `saved_launch_logs_days` (or all
+    /// of them when `saved_launch_logs_days == 0`).
+    pub fn tidy_launch_logs(&self) {
+        if let Err(err) = launch_log::tidy_all(
+            self.collective.data_dir(),
+            self.config.saved_launch_logs_days,
+        ) {
+            eprintln!("ruvi-harnessd: old launch logs are not deleted: {err}");
+        }
     }
 }
 

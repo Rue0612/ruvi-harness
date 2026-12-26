@@ -21,7 +21,7 @@ use ruvi_harness_sandbox::mcp_bridge::{self, MCP_BRIDGE_ARG};
 use ruvi_harnessd::shim;
 use ruvi_harnessd::trusted_config::{default_harness_data_dir, default_ruvi_config_path};
 
-/// How often chats and teams not used for `saved_chats_days` are looked for.
+/// How often expired chats, teams, and launch logs are looked for.
 #[cfg(unix)]
 const TIDY_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
@@ -175,6 +175,7 @@ fn serve(
         loop {
             tidying.tidy_chats();
             tidying.tidy_teams();
+            tidying.tidy_launch_logs();
             std::thread::sleep(TIDY_EVERY);
         }
     });

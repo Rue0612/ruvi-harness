@@ -26,6 +26,8 @@ pub const DEFAULT_CHECKPOINT_MESSAGE: &str = "Checkpoint";
 
 /// Default most functions one mutation run breaks.
 pub const DEFAULT_MAX_MUTATED_FUNCTIONS: usize = 10;
+/// Default days a failed launch's stderr log is kept on disk (`0` = off).
+pub const DEFAULT_SAVED_LAUNCH_LOGS_DAYS: u32 = 0;
 
 /// Post-turn write application policy configured in trusted user config
 /// (`docs/decisions/0001-opt-in-write-policy.md`).
@@ -112,6 +114,9 @@ pub struct HarnessConfig {
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
     pub saved_chats_days: u32,
+    /// Days a failed launch's stderr log is kept on disk. `0` (default) writes
+    /// no launch logs to disk and removes any leftover ones on sweep.
+    pub saved_launch_logs_days: u32,
     /// Gives agents `propose_team` (harness decision `0031`). Off until a whole team was tried (`0038`).
     pub teams: bool,
     /// Agents `agent/start` can launch, by id
@@ -140,6 +145,7 @@ impl Default for HarnessConfig {
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
+            saved_launch_logs_days: DEFAULT_SAVED_LAUNCH_LOGS_DAYS,
             teams: false,
             agents: BTreeMap::new(),
             home: HomeConfig::default(),
@@ -218,6 +224,7 @@ mod tests {
             "max_global_agents": 8,
             "max_finished_worktrees": 3,
             "saved_chats_days": 7,
+            "saved_launch_logs_days": 3,
         }));
         assert_eq!(problem, None);
         assert_eq!(config.checkpoint_name, "Rue");
@@ -228,6 +235,8 @@ mod tests {
         assert_eq!(config.global_quotas().max_global_agents, 8);
         assert_eq!(config.retention_policy().max_finished_worktrees, 3);
         assert_eq!(config.saved_chats_days, 7);
+        assert_eq!(config.saved_launch_logs_days, 3);
+        assert_eq!(HarnessConfig::default().saved_launch_logs_days, 0);
     }
 
     #[test]
