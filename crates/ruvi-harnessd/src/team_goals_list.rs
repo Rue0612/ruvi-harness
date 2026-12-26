@@ -4,17 +4,38 @@ use collective::plan::{Contract, Task};
 use collective::team::{Closed, GoalState, TaskState, Why};
 use serde_json::{Value, json};
 
-use super::Goal;
+use super::{Goal, Kept};
 use crate::hidden_chars::show_hidden;
+use crate::team_asks::call_json;
+
+/// What the card of a task says about other goals.
+#[derive(Default)]
+pub(super) struct Others {
+    /// Works that fail with its own.
+    pub clashes: Vec<Value>,
+    /// Those that go before it.
+    pub waits_for: Vec<Value>,
+}
+
+impl Kept {
+    /// What the card of `task` in goal `id` says about other goals.
+    pub(super) fn others(&self, id: &str, task: &str) -> Others {
+        Others {
+            clashes: self.clashes_json(id, task),
+            waits_for: self.waits_for_json(id, task),
+        }
+    }
+}
 
 impl Goal {
-    pub(super) fn to_json(&self, id: &str) -> Value {
+    /// `others` tells what the card of a task says about other goals.
+    pub(super) fn to_json(&self, id: &str, others: impl Fn(&str) -> Others) -> Value {
         let tasks: Vec<Value> = self
             .team
             .plan()
             .tasks
             .iter()
-            .map(|task| self.task_json(task))
+            .map(|task| self.task_json(task, &others(&task.id)))
             .collect();
         let count = |state| {
             let tasks = self.team.plan().tasks.iter();
@@ -36,6 +57,7 @@ impl Goal {
             "doneAt": self.done_at,
             "areas": self.areas,
             "place": self.place,
+            "chosen": self.chosen,
             "contracts": self.contracts_json(),
             "tasks": tasks,
         })
@@ -63,7 +85,7 @@ impl Goal {
         plan.contracts.iter().map(contract).collect()
     }
 
-    fn task_json(&self, task: &Task) -> Value {
+    fn task_json(&self, task: &Task, others: &Others) -> Value {
         let work = self.team.work(&task.id);
         let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
         json!({
@@ -81,6 +103,9 @@ impl Goal {
             "tries": work.map(collective::team::Work::tries),
             "tokens": work.map(collective::team::Work::tokens),
             "closed": closed,
+            "asks": work.map(|work| work.asks().map(call_json).collect::<Vec<_>>()),
+            "clashes": others.clashes,
+            "waitsFor": others.waits_for,
         })
     }
 }
@@ -100,6 +125,7 @@ const fn task_state(state: TaskState) -> &'static str {
         TaskState::Next => "next",
         TaskState::Paused => "paused",
         TaskState::Working => "working",
+        TaskState::NeedsYes => "needs_yes",
         TaskState::Joining => "joining",
         TaskState::NeedsReview => "needs_review",
         TaskState::Stuck => "stuck",

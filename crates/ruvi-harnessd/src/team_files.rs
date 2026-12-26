@@ -12,10 +12,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use collective::private_fs::private_options;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-
-use crate::agent_home::ensure_private_dir;
 
 /// Directory under the data directory that holds the goals.
 const TEAMS_DIR: &str = "teams";

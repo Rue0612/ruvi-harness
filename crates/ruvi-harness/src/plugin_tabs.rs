@@ -1,29 +1,28 @@
 //! The tabs and windows the plugin opens: the home, chats and the lists of
 //! worktrees and saved chats.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use ruvi_plugin_sdk::protocol::{Level, PERMISSION_DENIED, methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
-use crate::agents_map::{Chosen, OnMap};
+use crate::agents_map::{Chosen, OnMap, OnModel};
 use crate::areas_state;
 use crate::chat::{self, Chats, Target};
 use crate::chat_feed::Feed;
-use crate::chat_history::{GoesOn, find, go_on};
+use crate::chat_history::{GoesOn, REMADE, find, go_on, of_a_team};
 use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
-use crate::host::Host;
-use crate::models_view::{Asked, FromChat};
-use crate::protocol::{Level, PERMISSION_DENIED, methods};
+use crate::models_rows::Choice;
+use crate::models_view::{Asked, For, Who, ask};
+use crate::team_waits::TeamWaits;
 
 /// Told, after the agent's id, when its chat goes on.
 const GOES_ON: &str = "goes on where it stopped";
-/// Shown in a chat whose worktree was gone. The agent hears it too.
-const REMADE: &str =
-    "this chat's worktree was gone, so the agent goes on in a new one; files may differ";
 
 impl Plugin {
     /// Takes a `ui/input/submit`, from the home's box or a chat's.
@@ -94,7 +93,10 @@ impl Plugin {
     /// Takes a `ui/flow/closed`, of whichever map it was.
     pub(super) fn flow_closed(&self, params: &Value) {
         self.map.closed(params);
-        self.teams.flow_closed(params);
+        if self.teams.flow_closed(params) {
+            let (map, host) = (self.map.clone(), self.host.clone());
+            tokio::spawn(async move { map.focus(&host).await });
+        }
         self.chats.flow_closed(params);
     }
 
@@ -125,13 +127,35 @@ impl Plugin {
     }
 
     /// Opens the window of AI models, from the home or from a chat.
-    fn show_models(&self, chat: Option<FromChat>) {
+    fn show_models(&self, one: Option<For>) {
         let Some(session) = self.session.clone().filter(|_| self.needs_ui("models")) else {
             return;
         };
         let (view, host) = (self.models.clone(), self.host.clone());
         let (socket, keys) = (session.socket(), session.config.keys.clone());
-        tokio::spawn(async move { view.show(&host, socket, keys, chat).await });
+        tokio::spawn(async move { view.show(&host, socket, keys, one).await });
+    }
+
+    /// Opens the window of AI models for the agent of a card.
+    fn show_card_models(&self, card: OnModel) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let target = Target {
+            id: card.id.clone(),
+            project_root: card.root.clone(),
+            socket: session.socket(),
+        };
+        let (view, host) = (self.models.clone(), self.host.clone());
+        let keys = session.config.keys.clone();
+        tokio::spawn(async move {
+            let now = chat::running_ai(&target).await;
+            let one = For {
+                who: Who::Card(card),
+                now,
+            };
+            view.show(&host, target.socket, keys, Some(one)).await;
+        });
     }
 
     /// Does what a key of the window of AI models asked.
@@ -148,9 +172,20 @@ impl Plugin {
                     home.choice_changed(place).await;
                 });
             }
-            Asked::Change { input, to } => {
+            Asked::Change { who, to } => {
                 let chats = self.chats.clone();
-                tokio::spawn(async move { chats.change_ai(&host, input, to).await });
+                // An open chat shows what changed, also when the map asked.
+                let input = match &who {
+                    Who::Chat(input) => Some(*input),
+                    Who::Card(card) => chats.box_of(&card.root, &card.id),
+                };
+                tokio::spawn(async move {
+                    match (input, who) {
+                        (Some(input), _) => chats.change_ai(&host, input, to).await,
+                        (None, Who::Card(card)) => change_card(&host, &socket, &card, &to).await,
+                        (None, Who::Chat(_)) => {}
+                    }
+                });
             }
         }
     }
@@ -169,8 +204,9 @@ impl Plugin {
         });
     }
 
-    /// Opens the teams of the project, to change and confirm them.
-    pub(super) fn open_teams(&self) {
+    /// Opens the teams of the project, to change and confirm them. Closing
+    /// them goes back to the map when they were opened `from_map`.
+    pub(super) fn open_teams(&self, from_map: bool) {
         let Some((root, session)) = self.project().filter(|_| self.needs_ui("teams")) else {
             return;
         };
@@ -180,7 +216,7 @@ impl Plugin {
             keys: session.config.keys.teams.clone(),
         };
         let (screen, host) = (self.teams.clone(), self.host.clone());
-        tokio::spawn(async move { screen.open(&host, source).await });
+        tokio::spawn(async move { screen.open(&host, source, from_map).await });
     }
 
     /// Takes a `ui/flow/action`, of a map or of a review's.
@@ -191,7 +227,9 @@ impl Plugin {
         match self.map.action(params) {
             None => self.chats.flow_action(&self.host, params),
             Some(Chosen::New) => self.open_home(false),
+            Some(Chosen::Teams) => self.open_teams(true),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
+            Some(Chosen::Model(card)) => self.show_card_models(card),
             Some(Chosen::Team(about, wish)) => self.team_action(*about, wish),
             Some(Chosen::Nothing) => {}
         }
@@ -207,7 +245,7 @@ impl Plugin {
             return self.chat(agent.id, agent.repo_root, socket);
         };
         let host = self.host.clone();
-        tokio::spawn(async move { go_to(&host, &chat).await });
+        tokio::spawn(async move { go_to(&host, &chat, None).await });
     }
 
     /// Lists the project's saved chats in a window.
@@ -261,15 +299,22 @@ impl Plugin {
 }
 
 /// Goes to the chat with `target`, or opens it in a tab. An agent that ended
-/// starts again.
+/// starts again, but for a team's, which opens asleep.
 pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
     let id = target.id.clone();
     let running = match look(&target, find).await {
         Ok(running) => running,
         Err(problem) => return show(&host, true, Level::Warn, problem).await,
     };
-    let started = running.is_none();
-    let agent = if let Some(worktree) = running {
+    // An older daemon marks no chat as a team's.
+    start.asleep = look(&target, of_a_team).await.unwrap_or(false);
+    let resting = match &running {
+        // Without its worktree, only its agent can make a new one.
+        None if start.asleep => look(&target, chat::worktree).await.ok(),
+        _ => None,
+    };
+    let started = running.is_none() && resting.is_none();
+    let agent = if let Some(worktree) = running.or(resting) {
         let remade = false;
         Ok(GoesOn { worktree, remade })
     } else {
@@ -288,7 +333,8 @@ pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut star
         if let Some(notice) = notice {
             chat.show(notice);
         }
-        go_to(&host, &chat).await;
+        chats.review_again(&host, &target);
+        go_to(&host, &chat, None).await;
     } else {
         start.notice = notice;
         start.goes_on = true;
@@ -303,9 +349,60 @@ pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut star
     }
 }
 
-/// Goes to the tab of `chat`.
-async fn go_to(host: &Host, chat: &Feed) {
-    let focus = json!({ "tab": chat.tab() });
+/// Opens the chat with `target` as it is, or goes to it: its agent closed,
+/// and only a message of the user starts it again. Selects the question
+/// about the call with `hash`.
+pub(super) async fn open_asking(
+    host: Host,
+    (chats, waits): (Chats, TeamWaits),
+    target: Target,
+    mut start: chat::Start,
+    hash: &str,
+) {
+    if chats.asking(&target, hash).is_none() {
+        let Ok(worktree) = look(&target, chat::worktree).await else {
+            // A new worktree needs its agent.
+            return open_chat(host, chats, target, start).await;
+        };
+        start.asleep = true;
+        let opened = chat::open(&host, &chats, target.clone(), worktree, start);
+        if let Err(err) = opened.await {
+            let message = format!("cannot open the chat: {}", err.message);
+            return show(&host, true, Level::Error, message).await;
+        }
+    }
+    waits.refresh(&host, &chats, &target.socket).await;
+    let Some((chat, block)) = chats.asking(&target, hash) else {
+        return;
+    };
+    let feed = chat.clone();
+    let _ = tokio::task::spawn_blocking(move || feed.wait_shown()).await;
+    go_to(&host, &chat, block).await;
+}
+
+/// Changes the model of an agent with no open chat, and says so.
+async fn change_card(host: &Host, socket: &Path, card: &OnModel, to: &Choice) {
+    let params = json!({
+        "repoPath": card.root,
+        "id": card.id,
+        "agent": to.agent,
+        "model": to.model,
+    });
+    match ask(socket, "agent/model", params).await {
+        Ok(_) => {
+            let message = format!("{}: {} from its next turn", card.id, to.name());
+            show(host, true, Level::Info, message).await;
+        }
+        Err(problem) => show(host, true, Level::Warn, problem).await,
+    }
+}
+
+/// Goes to the tab of `chat`, and to a block of it.
+async fn go_to(host: &Host, chat: &Feed, block: Option<u64>) {
+    let mut focus = json!({ "tab": chat.tab() });
+    if let Some(block) = block {
+        focus["block"] = json!(block);
+    }
     let went = host.request::<_, Value>(methods::TAB_FOCUS, &focus);
     if let Err(err) = went.await {
         let message = format!("cannot go to the chat: {}", err.message);

@@ -12,11 +12,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ruvi_harness::commands::{Subcommand, run_via_daemon};
 use ruvi_harness::git::NO_GLOBAL_CONFIG;
-use ruvi_harness::protocol::Level;
 use ruvi_harness_sandbox::unix_socket;
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use ruvi_harnessd::supervisor::Supervisor;
 use ruvi_harnessd::trusted_config::load_trusted_config;
+use ruvi_plugin_sdk::protocol::Level;
 use serde_json::Value;
 
 #[cfg(target_os = "linux")]

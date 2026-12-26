@@ -259,7 +259,9 @@ impl Supervisor {
     ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
-        let out = self.run_turn(&slot, req, peer)?;
+        let turn = self.run_turn(&slot, req, peer);
+        self.close_if_idle(&slot);
+        let out = turn?;
         let turn_usage: TurnSpendSummary = out.usage.summary();
         Ok(json!({
             "report": out.report,

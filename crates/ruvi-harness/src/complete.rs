@@ -130,6 +130,24 @@ pub fn fetch(
     })
 }
 
+/// The values of `source` from the daemon of `data_dir`; none when it does not
+/// answer.
+#[cfg(unix)]
+pub(crate) fn items(source: Source, root: &Path, data_dir: &Path) -> Vec<Item> {
+    let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
+    fetch(
+        &ruvi_harnessd::client::DaemonClient::new(socket_path),
+        source,
+        root,
+    )
+    .unwrap_or_default()
+}
+
+#[cfg(not(unix))]
+pub(crate) fn items(_source: Source, _root: &Path, _data_dir: &Path) -> Vec<Item> {
+    Vec::new()
+}
+
 #[cfg(test)]
 #[path = "complete_tests.rs"]
 mod tests;

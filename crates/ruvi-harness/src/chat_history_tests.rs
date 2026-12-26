@@ -1,19 +1,19 @@
 //! What a chat showed, saved in a real daemon and read back.
 
-use std::sync::Arc;
+use crate::news::News;
 
 use super::*;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_output::ChatOut;
-use crate::protocol::ChatBlockKind;
 use crate::test_daemon::{Daemon, Ruvi};
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 
 const ID: &str = "claude-1";
 
 /// A tab with `target`'s chat as it was saved.
 async fn open(ruvi: &Ruvi, saver: &Saver, target: &Target, tab: u64) -> Feed {
     let history = saver.read(target).await.unwrap();
-    Feed::new(ruvi.host.clone(), tab, Arc::default()).saved(saver.clone(), target.clone(), history)
+    Feed::new(ruvi.host.clone(), tab, News::default()).saved(saver.clone(), target.clone(), history)
 }
 
 fn stream(feed: &Feed, text: &str) {
@@ -116,7 +116,7 @@ async fn a_chat_that_cannot_be_saved_says_so_once() {
         socket: dir.path().join("daemon.sock"),
     };
     let saver = Saver::new(ruvi.host.clone());
-    let feed = Feed::new(ruvi.host.clone(), 1, Arc::default());
+    let feed = Feed::new(ruvi.host.clone(), 1, News::default());
     let feed = feed.saved(saver.clone(), target, Vec::new());
     for _ in 0..3 {
         feed.show(crate::chat_output::user_text("Hi"));

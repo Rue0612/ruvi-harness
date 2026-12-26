@@ -69,7 +69,7 @@ impl Supervisor {
 
 /// Whether agents take `path` as orders or settings when they start: a new
 /// version never reaches one that runs.
-fn waits_for_a_start(path: &str) -> bool {
+pub(crate) fn waits_for_a_start(path: &str) -> bool {
     matches!(
         runs_by_path(path),
         Some(Runs::AgentText | Runs::AgentSettings)

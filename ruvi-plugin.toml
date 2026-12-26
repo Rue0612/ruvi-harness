@@ -46,7 +46,10 @@ keys = [{ mode = "n", lhs = "<leader>hn", command = "Harness", desc = "[H]arness
         { mode = "n", lhs = "<leader>hm", command = "HarnessMap", desc = "[H]arness [M]ap" },
         { mode = "n", lhs = "<leader>hw", command = "HarnessWorktrees", desc = "[H]arness [W]orktrees" },
         { mode = "n", lhs = "<leader>hc", command = "HarnessChat", desc = "[H]arness [C]hats" }]
-startup  = false
+# Starts after Ruvi's first screen, so what the teams wait for is in the pending
+# list before the first use. With `teams` off it says and does nothing until
+# used (harness decision 0053).
+startup  = true
 
 [permissions]
 # Narrowed zero-trust thin-plugin grants (ADR 0015):

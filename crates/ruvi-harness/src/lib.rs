@@ -45,12 +45,13 @@ mod home_facts;
 mod home_launch;
 mod home_logo;
 mod home_mark;
-mod host;
 mod mode;
 #[cfg(unix)]
 mod models_rows;
 #[cfg(unix)]
 mod models_view;
+#[cfg(unix)]
+mod news;
 #[cfg(unix)]
 mod outcome;
 #[cfg(unix)]
@@ -60,8 +61,6 @@ mod plan_text;
 #[cfg(unix)]
 mod plan_view;
 pub mod plugin;
-pub mod protocol;
-pub mod protocol_home;
 #[cfg(unix)]
 mod review;
 mod review_accepted;
@@ -74,6 +73,7 @@ mod review_share;
 #[cfg(unix)]
 mod review_wire;
 #[cfg(unix)]
+mod team_asks;
 mod team_card;
 #[cfg(unix)]
 mod team_list;
@@ -81,10 +81,14 @@ mod team_list;
 mod team_map;
 #[cfg(unix)]
 mod team_map_cards;
+mod team_map_clashes;
 #[cfg(unix)]
 mod team_map_drafts;
 #[cfg(unix)]
+mod team_minimap;
 mod team_places;
+#[cfg(unix)]
+mod team_waits;
 #[cfg(all(test, unix))]
 mod test_daemon;
 mod usage;

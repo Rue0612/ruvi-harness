@@ -24,11 +24,15 @@ use crate::chats::now;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 
+#[path = "team_goals_clash.rs"]
+mod clash;
 #[path = "team_drafts.rs"]
 mod drafts;
 #[path = "team_goals_list.rs"]
 mod list;
 
+use self::clash::Clash;
+pub use self::clash::{ClashWhy, Reviewed, Side};
 use self::drafts::Draft;
 pub use self::drafts::{DraftError, NewDraft};
 
@@ -81,6 +85,9 @@ pub struct Goal {
     /// has none.
     #[serde(default)]
     place: Option<u32>,
+    /// Whether that place was picked for it.
+    #[serde(default)]
+    chosen: bool,
     /// The area of each task that has one.
     #[serde(default)]
     task_areas: BTreeMap<String, String>,
@@ -106,6 +113,7 @@ impl Goal {
             stopped: false,
             areas: Vec::new(),
             place: None,
+            chosen: false,
             task_areas: BTreeMap::new(),
             tests: RunStop::default(),
         }
@@ -191,6 +199,8 @@ struct Kept {
     /// The plans that wait for the user, with ids of the same count.
     drafts: BTreeMap<String, Draft>,
     areas: ProjectAreas,
+    /// Works of two goals that fail together.
+    clashes: Vec<Clash>,
 }
 
 impl Kept {
@@ -209,6 +219,7 @@ impl Kept {
         goal.areas.clear();
         goal.task_areas.clear();
         goal.place = None;
+        goal.chosen = false;
         let chosen = chosen.map(str::to_owned);
         let mut used: Vec<String> = chosen.clone().into_iter().collect();
         for task in &goal.team.plan().tasks {
@@ -253,6 +264,7 @@ impl Goals {
             goals: BTreeMap::new(),
             drafts: BTreeMap::new(),
             areas,
+            clashes: Vec::new(),
         };
         Self {
             kept: Arc::new(Mutex::new(kept)),
@@ -461,7 +473,8 @@ impl Goals {
     #[must_use]
     pub fn list(&self) -> Vec<Value> {
         let kept = self.lock();
-        let goals = kept.goals.iter().map(|(id, goal)| goal.to_json(id));
+        let goals = kept.goals.iter();
+        let goals = goals.map(|(id, goal)| goal.to_json(id, |task| kept.others(id, task)));
         let drafts = kept.drafts.iter().map(|(id, draft)| draft.to_json(id));
         goals.chain(drafts).collect()
     }
@@ -471,9 +484,14 @@ impl Goals {
 fn number(id: &str) -> Option<u64> {
     id.strip_prefix(ID_PREFIX)?.parse().ok()
 }
+#[path = "team_goals_places.rs"]
+mod places;
 #[path = "team_goals_queue.rs"]
 mod queue;
 
+#[cfg(test)]
+#[path = "team_goals_places_tests.rs"]
+mod places_tests;
 #[cfg(test)]
 #[path = "team_goals_tests.rs"]
 mod tests;

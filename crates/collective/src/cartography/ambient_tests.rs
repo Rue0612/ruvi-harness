@@ -1,6 +1,7 @@
 //! Tests for the names that reach outside the program.
 
-use super::ambient::{Ambient, ambient_use};
+use super::ambient::{Ambient, ambient_with_expanded};
+use super::names::path_key_into;
 use super::refs::Import;
 
 fn path(text: &str) -> Vec<String> {
@@ -16,7 +17,31 @@ fn import(alias: &str, from: &str) -> Import {
 }
 
 fn found(name: &str, imports: &[Import], unresolved: bool) -> Option<Ambient> {
-    ambient_use(&path(name), imports.iter(), Some("app"), unresolved)
+    let raw_key = path(name);
+    let mut key = Vec::new();
+    path_key_into(&raw_key, Some("app"), &mut key);
+    let expanded_imports: Vec<Vec<&str>> = imports
+        .iter()
+        .map(|import| {
+            let mut buf = Vec::new();
+            path_key_into(&import.path, Some("app"), &mut buf);
+            buf
+        })
+        .collect();
+    let named_path = key.first().and_then(|first| {
+        imports
+            .iter()
+            .zip(&expanded_imports)
+            .find(|(import, _)| !import.is_glob() && import.alias == *first)
+            .map(|(_, path)| path.as_slice())
+    });
+    let glob_paths = imports
+        .iter()
+        .zip(&expanded_imports)
+        .filter(|(import, _)| import.is_glob())
+        .map(|(_, path)| path.as_slice());
+    let mut scratch = Vec::new();
+    ambient_with_expanded(&key, named_path, glob_paths, unresolved, &mut scratch)
 }
 
 #[test]

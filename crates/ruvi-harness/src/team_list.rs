@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use crate::outcome::Agent;
+
 /// What an answer without teams, or from an older daemon, has.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -25,6 +27,9 @@ pub struct Area {
     pub paths: Vec<String>,
     /// Its number on the project's map.
     pub place: u32,
+    /// Whether that was picked for it, not just the lowest free one.
+    #[serde(default)]
+    pub chosen: bool,
 }
 
 /// Where a goal is.
@@ -52,6 +57,8 @@ pub enum TaskState {
     Next,
     Paused,
     Working,
+    /// Its agent wants to do something that needs the user's yes.
+    NeedsYes,
     /// It passed alone, and is tested with the tasks it depends on.
     Joining,
     NeedsReview,
@@ -90,6 +97,8 @@ pub struct Goal {
     /// Its number on the project's map, when that shows it.
     #[serde(default)]
     pub place: Option<u32>,
+    #[serde(default)]
+    pub chosen: bool,
     pub tasks: Vec<Task>,
     /// What only a draft has.
     #[serde(flatten)]
@@ -156,6 +165,15 @@ pub struct Task {
     /// The agents that gave up on it.
     #[serde(default)]
     pub closed: Option<Vec<Closed>>,
+    /// The calls of its agent that wait for the user's yes.
+    #[serde(default)]
+    pub asks: Option<Vec<Ask>>,
+    /// The works of other goals that fail with its own.
+    #[serde(default)]
+    pub clashes: Vec<Clash>,
+    /// The goals whose turn comes before its own.
+    #[serde(default)]
+    pub waits_for: Vec<OtherGoal>,
     /// Of its page, in a draft.
     #[serde(default)]
     pub hash: Option<String>,
@@ -165,6 +183,38 @@ pub struct Task {
     /// Whether the user read its page.
     #[serde(skip)]
     pub read: bool,
+}
+
+/// A call that an agent makes only with the user's yes.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Ask {
+    pub tool: String,
+    #[serde(default)]
+    pub summary: String,
+    /// All that the call has.
+    #[serde(default)]
+    pub input: String,
+    /// The user's answer names it.
+    #[serde(default)]
+    pub hash: String,
+}
+
+/// A work of another goal that passes alone, as this task's does, and fails
+/// with it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Clash {
+    /// The id of that goal.
+    pub goal: String,
+    /// What it is called.
+    pub name: String,
+    pub why: String,
+}
+
+/// Another goal, as the card of a task names it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct OtherGoal {
+    /// What it is called.
+    pub name: String,
 }
 
 /// An agent that a task had.
@@ -180,13 +230,40 @@ impl Task {
         self.closed.as_deref().unwrap_or_default()
     }
 
+    /// The calls that wait for the user's yes.
+    pub fn asks(&self) -> &[Ask] {
+        self.asks.as_deref().unwrap_or_default()
+    }
+
     /// Whether it waits for the user.
     pub const fn needs_user(&self) -> bool {
-        matches!(self.state, TaskState::NeedsReview | TaskState::Stuck)
+        matches!(
+            self.state,
+            TaskState::NeedsYes | TaskState::NeedsReview | TaskState::Stuck
+        )
     }
 }
 
 impl Teams {
+    /// The task that `agent` has, or gave up on.
+    pub fn task_of(&self, (root, id): &Agent) -> Option<(&Goal, &Task)> {
+        let has = |task: &&Task| {
+            task.agent.as_ref() == Some(id) || task.closed().iter().any(|c| c.agent == *id)
+        };
+        let mut goals = self.goals.iter().filter(|goal| goal.repo_root == *root);
+        goals.find_map(|goal| Some((goal, goal.tasks.iter().find(has)?)))
+    }
+
+    /// The name of the team that does `task` of `goal`, or all of `goal`.
+    pub fn team_of(&self, goal: &Goal, task: Option<&Task>) -> Option<&str> {
+        let its = task.and_then(|task| task.area.as_ref());
+        let only = goal.areas.first().filter(|_| goal.areas.len() == 1);
+        let id = its.or_else(|| only.map(|area| &area.id))?;
+        let mut areas = self.areas.iter();
+        let area = areas.find(|area| area.repo_root == goal.repo_root && area.id == *id);
+        area.map(|area| area.name.as_str())
+    }
+
     /// Marks the pages whose hash is in `read`.
     pub fn mark(&mut self, read: &HashSet<String>) {
         for goal in &mut self.goals {
@@ -226,6 +303,36 @@ impl Goal {
     pub fn working(&self) -> impl Iterator<Item = &Task> {
         let working = |t: &&Task| t.state == TaskState::Working;
         self.tasks.iter().filter(working)
+    }
+}
+
+/// What a card of a team is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnTeam {
+    /// The project.
+    pub root: PathBuf,
+    /// The goal's id.
+    pub goal: String,
+    /// What the goal is called.
+    pub name: String,
+    /// The task, on the card of an agent.
+    pub task: Option<Task>,
+    /// What an answer to its plan names, while that waits for one.
+    pub draft: Option<Draft>,
+    /// How many pages of the plan the user did not read.
+    pub unread: usize,
+}
+
+impl OnTeam {
+    pub fn of(goal: &Goal, task: Option<&Task>) -> Self {
+        Self {
+            root: goal.repo_root.clone(),
+            goal: goal.id.clone(),
+            name: goal.name.clone(),
+            task: task.cloned(),
+            draft: goal.draft.clone(),
+            unread: goal.unread(),
+        }
     }
 }
 

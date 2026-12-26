@@ -8,9 +8,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::host::{Host, HostError};
 use ruvi_harnessd::config::HarnessConfig;
+use ruvi_plugin_sdk::protocol::{
+    Capability, CommandCompleteParams, CommandRunParams, INVALID_PARAMS, InitializeParams, Level,
+    METHOD_NOT_FOUND, MessageParams, PROTOCOL_VERSION, TabOpenParams, methods,
+};
 use ruvi_plugin_sdk::tokio::framing::{read_message, write_message};
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
@@ -35,16 +39,24 @@ use crate::home::{Home, Place};
 #[cfg(unix)]
 use crate::models_view::ModelsView;
 #[cfg(unix)]
-use crate::plan_text::PlanTexts;
-use crate::protocol::{
-    BUF_WRITE_POST as WRITTEN, CommandCompleteParams, CommandRunParams, INVALID_PARAMS,
-    InitializeParams, Level, METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS,
-    TabOpenParams, methods,
-};
+use crate::plan_text::{PlanTexts, WRITTEN};
 #[cfg(unix)]
-use crate::protocol_home::methods as home_methods;
+use crate::team_waits::TeamWaits;
 #[cfg(unix)]
 use crate::worktrees_view::WorktreesView;
+
+#[path = "plugin_start.rs"]
+mod start;
+
+/// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
+/// as named in the plugin's `allow` list.
+pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
+    Capability::Ui,
+    Capability::Review,
+    Capability::EditorRead,
+    Capability::ProjectRead,
+    Capability::ListenLocal,
+];
 
 #[cfg(unix)]
 #[path = "plugin_tabs.rs"]
@@ -52,10 +64,6 @@ mod tabs;
 #[cfg(unix)]
 #[path = "plugin_team.rs"]
 mod team;
-
-/// The grant `ui/notify` and `tab/open` need; without it, messages go to
-/// Ruvi's log.
-const UI_GRANT: &str = "ui";
 
 /// Runs the plugin until Ruvi sends `exit` or closes stdin.
 pub async fn run() -> io::Result<()> {
@@ -125,9 +133,11 @@ impl Session {
 struct Plugin {
     host: Host,
     session: Option<Session>,
-    granted: Vec<String>,
-    /// Problems found in `initialize`, shown once Ruvi may be called.
+    granted: Vec<Capability>,
+    /// Problems found in `initialize`, not yet shown (see `plugin_start.rs`).
     problems: Vec<String>,
+    /// Ruvi said `initialized`: it may be called.
+    ready: bool,
     /// One git-changing `:Harness` at a time: two git commands on one
     /// repository can race. Prompts, cancel and stop do not take it.
     busy: Arc<AtomicBool>,
@@ -138,6 +148,8 @@ struct Plugin {
     home: Home,
     #[cfg(unix)]
     map: AgentsMap,
+    #[cfg(unix)]
+    waits: TeamWaits,
     #[cfg(unix)]
     teams: AreasScreen,
     #[cfg(unix)]
@@ -160,11 +172,14 @@ impl Plugin {
             session: None,
             granted: Vec::new(),
             problems: Vec::new(),
+            ready: false,
             busy: Arc::new(AtomicBool::new(false)),
             #[cfg(unix)]
             home: Home::default(),
             #[cfg(unix)]
             map: AgentsMap::default(),
+            #[cfg(unix)]
+            waits: TeamWaits::default(),
             #[cfg(unix)]
             teams: AreasScreen::default(),
             #[cfg(unix)]
@@ -215,6 +230,7 @@ impl Plugin {
             methods::SHUTDOWN => Ok(Value::Null),
             methods::COMMAND_RUN => {
                 let run: CommandRunParams = serde_json::from_value(params).map_err(invalid)?;
+                self.tell_problems();
                 self.command(&run);
                 Ok(Value::Null)
             }
@@ -232,19 +248,26 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_INPUT_CLOSED => self.input_closed(params),
             #[cfg(unix)]
-            home_methods::UI_INPUT_KEY => self.input_key(params),
+            methods::UI_INPUT_KEY => self.input_key(params),
             #[cfg(unix)]
-            home_methods::HOME_SHOW => self.open_home(true),
+            methods::HOME_SHOW => {
+                self.tell_problems();
+                self.open_home(true);
+            }
             #[cfg(unix)]
-            home_methods::HOME_ACTION => self.home_action(params),
+            methods::HOME_ACTION => self.home_action(params),
             #[cfg(unix)]
             methods::EDITOR_EVENT => self.texts.saved(&self.host, &params),
             #[cfg(unix)]
-            home_methods::UI_KEY => self.view_key(params),
+            methods::UI_KEY => self.view_key(params),
             #[cfg(unix)]
-            home_methods::UI_CLOSED => self.view_closed(params),
+            methods::UI_CLOSED => self.view_closed(params),
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
+            #[cfg(unix)]
+            methods::CHAT_MAP => self.chat_map(params),
+            #[cfg(unix)]
+            methods::UI_PENDING_OPEN => self.pending_open(params),
             #[cfg(unix)]
             methods::REVIEW_RESOLVED => self.review_resolved(params),
             #[cfg(unix)]
@@ -253,11 +276,7 @@ impl Plugin {
             methods::UI_FLOW_ACTION => self.flow_action(&params),
             #[cfg(unix)]
             methods::UI_FLOW_CLOSED => self.flow_closed(&params),
-            methods::INITIALIZED => {
-                for problem in std::mem::take(&mut self.problems) {
-                    self.tell_user(Level::Warn, &problem);
-                }
-            }
+            methods::INITIALIZED => self.initialized(),
             methods::EXIT => return Flow::Exit,
             _ => {}
         }
@@ -274,7 +293,8 @@ impl Plugin {
         let missing: Vec<&str> = REQUIRED_GRANTS
             .iter()
             .copied()
-            .filter(|g| !params.granted.iter().any(|have| have == g))
+            .filter(|g| !params.granted.contains(g))
+            .map(Capability::name)
             .collect();
         if !missing.is_empty() {
             self.problems.push(format!(
@@ -307,7 +327,7 @@ impl Plugin {
         }
         match commands::parse(&run.args) {
             Ok(sub) => self.run_command(sub),
-            Err(err) => self.tell_user(Level::Error, &format!(":{COMMAND_NAME}: {err}")),
+            Err(err) => self.tell_user(Level::Error, &err),
         }
     }
 
@@ -318,7 +338,7 @@ impl Plugin {
         match sub {
             Subcommand::Home => return self.open_home(false),
             Subcommand::Map => return self.open_map(),
-            Subcommand::Teams => return self.open_teams(),
+            Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
             _ => {}
         }
@@ -328,7 +348,7 @@ impl Plugin {
         let socket_path = session.socket();
         let uses_git = sub.uses_git();
         if uses_git && self.busy.swap(true, Ordering::AcqRel) {
-            return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: still busy"));
+            return self.tell_user(Level::Warn, "still busy");
         }
         let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
         let (asker, runtime) = (self.host.clone(), tokio::runtime::Handle::current());
@@ -364,7 +384,7 @@ impl Plugin {
             .clone()
             .and_then(|s| Some((s.root.clone()?, s)));
         if open.is_none() {
-            self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: no project is open"));
+            self.tell_user(Level::Warn, "no project is open");
         }
         open
     }
@@ -374,7 +394,10 @@ impl Plugin {
         if !self.has_ui() {
             self.tell_user(
                 Level::Warn,
-                &format!(":{COMMAND_NAME} {what} needs the {UI_GRANT} grant"),
+                &format!(
+                    ":{COMMAND_NAME} {what} needs the {} grant",
+                    Capability::Ui.name()
+                ),
             );
         }
         self.has_ui()
@@ -420,7 +443,7 @@ impl Plugin {
                         data_dir,
                         ..
                     }),
-                ) => tokio::task::spawn_blocking(move || complete_items(source, &root, &data_dir))
+                ) => tokio::task::spawn_blocking(move || complete::items(source, &root, &data_dir))
                     .await
                     .unwrap_or_default(),
                 _ => Vec::new(),
@@ -430,7 +453,7 @@ impl Plugin {
     }
 
     fn has_ui(&self) -> bool {
-        self.granted.iter().any(|g| g == UI_GRANT)
+        self.granted.contains(&Capability::Ui)
     }
 
     /// Shows `message` in Ruvi, or logs it when the plugin may not.
@@ -440,39 +463,18 @@ impl Plugin {
     }
 }
 
-/// The values of `source` from the daemon; none when it does not answer.
-#[cfg(unix)]
-fn complete_items(
-    source: complete::Source,
-    root: &std::path::Path,
-    data_dir: &std::path::Path,
-) -> Vec<complete::Item> {
-    let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
-    let client = ruvi_harnessd::client::DaemonClient::new(socket_path);
-    complete::fetch(&client, source, root).unwrap_or_default()
-}
-
-#[cfg(not(unix))]
-fn complete_items(
-    _source: complete::Source,
-    _root: &std::path::Path,
-    _data_dir: &std::path::Path,
-) -> Vec<complete::Item> {
-    Vec::new()
-}
-
 /// Opens the tab an outcome asks for, then shows its message.
 async fn report(host: &Host, ui: bool, outcome: Outcome) {
-    let Outcome {
-        mut message,
-        mut level,
-        open_tab,
-    } = outcome;
-    if let Some((root, title)) = open_tab.filter(|_| ui) {
+    let (mut message, mut level) = (outcome.message, outcome.level);
+    if let Some((root, title)) = outcome.open_tab.filter(|_| ui) {
         let params = TabOpenParams {
-            root,
-            title,
+            root: root.to_string_lossy().into_owned(),
+            title: Some(title),
+            focus: true,
+            transcript: false,
             chat: false,
+            home: false,
+            at_start: false,
         };
         if let Err(err) = host.request::<_, Value>(methods::TAB_OPEN, &params).await {
             message = format!("cannot open a tab: {}", err.message);
@@ -483,11 +485,11 @@ async fn report(host: &Host, ui: bool, outcome: Outcome) {
 }
 
 pub(crate) async fn show(host: &Host, ui: bool, level: Level, message: String) {
+    let params = MessageParams { message, level };
     if !ui {
-        host.notify(methods::LOG, &json!({ "message": message, "level": level }));
+        host.notify(methods::LOG, &params);
         return;
     }
-    let params = NotifyParams { message, level };
     if let Err(err) = host.request::<_, Value>(methods::UI_NOTIFY, &params).await {
         eprintln!("ruvi-harness: cannot show a message: {err}");
     }

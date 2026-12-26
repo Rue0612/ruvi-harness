@@ -1,24 +1,25 @@
 //! One turn of a chat: a message to the agent, the output it streams back,
 //! and the review of its work (harness decision `0005`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::host::Host;
 use ruvi_harnessd::agent_team::{AGENT_TEAM, CHOICE, TeamChoice};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
+use ruvi_plugin_sdk::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND, TabRef};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::chat::Target;
+use crate::chat::{Target, is_running};
 use crate::chat_feed::{Feed, Opens};
+use crate::chat_history::{REMADE, find, go_on};
 use crate::chat_marks::{Mark, Marked};
 use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
 use crate::confirm;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
-use crate::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND};
 use crate::review::{self, Reviews};
 use crate::team_card;
 
@@ -48,6 +49,8 @@ pub struct Turn {
     pub marked: usize,
     pub marks: Vec<Mark>,
     pub feedback: Option<Feedback>,
+    /// Its agent may have closed, and then starts again first.
+    pub wakes: bool,
 }
 
 /// What the agent reads: what the harness says `ahead`, then the user's
@@ -63,6 +66,12 @@ impl Turn {
     /// Sends the message and shows the turn. `reviews` opens the review of
     /// its work.
     pub async fn run(mut self, reviews: Option<&Reviews>, outcomes: &Outcomes) -> Ended {
+        if self.wakes && !self.wake().await {
+            return Ended {
+                end: TurnEnd::Failed,
+                alone: false,
+            };
+        }
         let diagnostics = crate::diagnostics::fetch(&self.host).await;
         let runtime = tokio::runtime::Handle::current();
         let (host, target, feed) = (self.host.clone(), self.target.clone(), self.feed.clone());
@@ -91,7 +100,8 @@ impl Turn {
             crate::diagnostics::attach(&mut params, diagnostics);
             marked.attach(&mut params);
             let mut team = |ask: &Value| {
-                let choice = choose_team(&runtime, &host, &feed, ask);
+                let waits = || is_at_work(&target, &worktree);
+                let choice = choose_team(&runtime, &host, &feed, ask, waits);
                 chosen.store(choice == Some(TeamChoice::OneAgent), Ordering::Release);
                 choice
             };
@@ -100,7 +110,7 @@ impl Turn {
                 let block = feed.wait(ChatBlockKind::Permission, &words, None);
                 // Ruvi must have the block before the question names it.
                 feed.wait_shown();
-                let tab = feed.tab();
+                let tab = TabRef(feed.tab());
                 let at = Some(ChatBlockRef { tab, block });
                 let outcome = crate::plugin::ask_user(&runtime, &host, ask, at);
                 feed.settle(block);
@@ -129,6 +139,29 @@ impl Turn {
         Ended { end, alone }
     }
 
+    /// Starts the agent again if it closed. `false` when it can't.
+    async fn wake(&self) -> bool {
+        let target = self.target.clone();
+        let woken = tokio::task::spawn_blocking(move || match find(&target)? {
+            Some(_) => Ok(false),
+            None => go_on(&target).map(|agent| agent.remade),
+        });
+        match woken.await.unwrap_or_else(|err| Err(err.to_string())) {
+            Ok(remade) => {
+                if remade {
+                    self.feed.show(chat_output::note("worktree", REMADE));
+                }
+                true
+            }
+            Err(problem) => {
+                let text = format!("{} did not start: {problem}", self.target.id);
+                let opens = Some(Opens::FailedTurn);
+                self.feed.wait(ChatBlockKind::Notice, &text, opens);
+                false
+            }
+        }
+    }
+
     /// Opens the review of the turn's work, which waits in the chat.
     async fn review(&self, reviews: &Reviews, outcomes: &Outcomes) {
         let opened = |review, note| outcomes.opened(review, &self.target, &self.feed, note);
@@ -142,18 +175,26 @@ impl Turn {
     }
 }
 
+/// Whether the agent of `target` still runs. A daemon that doesn't answer
+/// says nothing about it.
+fn is_at_work(target: &Target, worktree: &Path) -> bool {
+    let listed = DaemonClient::new(&target.socket).call("agent/list", &Value::Null);
+    listed.map_or(true, |list| is_running(&list, &target.id, worktree))
+}
+
 /// Shows the card that says one agent is enough, and returns the choice.
 fn choose_team(
     runtime: &tokio::runtime::Handle,
     host: &Host,
     feed: &Feed,
     ask: &Value,
+    waits: impl FnMut() -> bool,
 ) -> Option<TeamChoice> {
     let block = feed.wait(ChatBlockKind::Question, &team_card::words(ask, None), None);
     // Ruvi must have the block before the question names it.
     feed.wait_shown();
-    let tab = feed.tab();
-    let choice = team_card::ask(runtime, host, ask, ChatBlockRef { tab, block });
+    let tab = TabRef(feed.tab());
+    let choice = team_card::ask(runtime, host, ask, ChatBlockRef { tab, block }, waits);
     feed.settle(block);
     feed.update(block, &team_card::words(ask, Some(&choice)));
     choice.ok()

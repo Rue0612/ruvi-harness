@@ -6,32 +6,35 @@
 //! in the daemon for something to change, so an idle map costs nothing.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
+use ruvi_plugin_sdk::protocol::{INVALID_PARAMS, Level, methods};
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{Cards, MUTED, NEW, OPEN, Running, cards};
+use crate::agents_map_cards::{Cards, MODEL, MUTED, NEW, OPEN, Running, cards};
 use crate::agents_map_changes::changes;
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
-use crate::host::{Host, HostError};
 use crate::plan_view::PlanView;
-use crate::protocol::{INVALID_PARAMS, Level, methods};
-use crate::team_map::OnTeam;
+use crate::team_list::OnTeam;
+use crate::team_map::Born;
+use crate::team_map_cards::ALL_TEAMS;
 use crate::team_places::Places;
 
 /// The tab's title.
 const TITLE: &str = "Harness map";
 /// Changes this close together show at once.
-const GROUPED: Duration = Duration::from_millis(200);
+pub const GROUPED: Duration = Duration::from_millis(200);
 /// How long the open map waits to look for a daemon that stopped.
-const RETRY: Duration = Duration::from_secs(5);
+pub const RETRY: Duration = Duration::from_secs(5);
 /// Why no map opens in a Ruvi without its layout.
 const OLD_RUVI: &str = "this Ruvi has no map of agents (Ruvi decision 0042); update it";
 /// Why there is no map with a daemon that doesn't say what agents do.
@@ -52,12 +55,25 @@ struct Open {
 pub enum Chosen {
     /// Start an agent.
     New,
+    /// List all the teams of the project.
+    Teams,
     /// Open this one's chat.
     Agent(OnMap),
+    /// Change the model of an agent.
+    Model(OnModel),
     /// Do this with a goal or a task.
     Team(Box<OnTeam>, Wish),
     /// A card that is gone.
     Nothing,
+}
+
+/// The agent whose model a card asks to change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnModel {
+    pub root: PathBuf,
+    pub id: String,
+    /// It does a task of a team, so another agent can't take its place.
+    pub in_team: bool,
 }
 
 /// What to do with a goal or a task.
@@ -116,24 +132,51 @@ impl Source {
         let needs = self.chats.needs();
         let mut running = running.clone();
         self.plans.mark(&mut running.teams);
-        cards(&running, &needs, own.as_deref(), &self.keys, &mut places)
+        let map = cards(&running, &needs, own.as_deref(), &self.keys, &mut places);
+        self.keep(&map.born);
+        map
     }
 
-    /// Asks the daemon for the agents, or for the next change after `seen`.
-    /// A thread of its own waits, so that it never keeps the plugin running.
-    async fn ask(&self, seen: Option<u64>) -> Result<Running, String> {
-        let client = DaemonClient::new(&self.place.socket);
-        let (tx, rx) = oneshot::channel();
-        std::thread::spawn(move || {
-            let params = seen.map_or(Value::Null, |seen| json!({ "seen": seen }));
-            let answer = client.call("agent/list", &params);
-            let running = answer.map_err(|err| told(&err)).and_then(|answer| {
-                serde_json::from_value(answer).map_err(|_| OLD_DAEMON.to_owned())
+    /// Has the daemon keep the places picked for new cards. A thread of its
+    /// own waits for the answer, so that the map never does.
+    fn keep(&self, born: &[Born]) {
+        for born in born.iter().cloned() {
+            let client = DaemonClient::new(&self.place.socket);
+            std::thread::spawn(move || {
+                let params = json!({
+                    "repoPath": born.root,
+                    "teams": born.teams,
+                    "goals": born.goals,
+                });
+                if let Err(err) = client.call("team/set_places", &params) {
+                    eprintln!(
+                        "ruvi-harness: the places of the map are not kept: {}",
+                        told(&err)
+                    );
+                }
             });
-            let _ = tx.send(running);
-        });
-        rx.await.unwrap_or_else(|err| Err(err.to_string()))
+        }
     }
+
+    async fn ask(&self, seen: Option<u64>) -> Result<Running, String> {
+        running(&self.place.socket, seen).await
+    }
+}
+
+/// Asks the daemon for the agents, or for the next change after `seen`.
+/// A thread of its own waits, so that it never keeps the plugin running.
+pub async fn running(socket: &Path, seen: Option<u64>) -> Result<Running, String> {
+    let client = DaemonClient::new(socket);
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        let params = seen.map_or(Value::Null, |seen| json!({ "seen": seen }));
+        let answer = client.call("agent/list", &params);
+        let running = answer
+            .map_err(|err| told(&err))
+            .and_then(|answer| serde_json::from_value(answer).map_err(|_| OLD_DAEMON.to_owned()));
+        let _ = tx.send(running);
+    });
+    rx.await.unwrap_or_else(|err| Err(err.to_string()))
 }
 
 impl AgentsMap {
@@ -151,6 +194,30 @@ impl AgentsMap {
         let focus = json!({ "flow": flow });
         let went = host.request::<_, Value>(methods::UI_FLOW_FOCUS, &focus);
         went.await.is_ok()
+    }
+
+    /// Goes to the card of `about` on the open map, or to that of its goal.
+    pub async fn go_to(&self, host: &Host, about: &OnTeam) {
+        let params = {
+            let open = self.lock();
+            let Some(open) = open.as_ref() else {
+                return;
+            };
+            let id = |on: &OnTeam| on.task.as_ref().map(|task| task.id.clone());
+            let cards = open.teams.iter().filter(|(_, on)| on.goal == about.goal);
+            // The same card may be on two maps: always go to the same one.
+            let card = cards.min_by_key(|(card, on)| (id(on) != id(about), (*card).clone()));
+            let Some((card, _)) = card else {
+                return;
+            };
+            json!({ "flow": open.flow, "node": card })
+        };
+        if let Err(err) = host
+            .request::<_, Value>(methods::UI_FLOW_FOCUS, &params)
+            .await
+        {
+            eprintln!("ruvi-harness: cannot go to the card: {}", err.message);
+        }
     }
 
     /// Opens the map, or goes to the open one. `keys` has those of
@@ -206,6 +273,7 @@ impl AgentsMap {
     /// Shows every change until map `flow` closes.
     async fn follow(self, source: Source, flow: u64, mut running: Running, mut shown: Shown) {
         let mut problem = None;
+        let mut heard = source.chats.news().listen();
         loop {
             {
                 let next = source.ask(problem.is_none().then_some(running.seen));
@@ -220,7 +288,7 @@ impl AgentsMap {
                     }
                     let answer = tokio::select! {
                         answer = &mut next => answer,
-                        () = source.chats.news().notified() => continue,
+                        _ = heard.changed() => continue,
                         () = self.closing.notified() => continue,
                     };
                     match answer {
@@ -299,7 +367,24 @@ impl AgentsMap {
         Some(
             match (action, open.agents.get(node), open.teams.get(node)) {
                 (NEW, ..) => Chosen::New,
+                (ALL_TEAMS, ..) => Chosen::Teams,
                 (OPEN, Some(agent), _) => Chosen::Agent(agent.clone()),
+                (MODEL, Some(agent), _) => Chosen::Model(OnModel {
+                    root: agent.repo_root.clone(),
+                    id: agent.id.clone(),
+                    in_team: false,
+                }),
+                (MODEL, None, Some(team)) => {
+                    let agent = team.task.as_ref().and_then(|task| task.agent.clone());
+                    match agent {
+                        Some(id) => Chosen::Model(OnModel {
+                            root: team.root.clone(),
+                            id,
+                            in_team: true,
+                        }),
+                        None => Chosen::Nothing,
+                    }
+                }
                 (_, _, Some(team)) => {
                     let wish = Wish {
                         action: action.to_owned(),

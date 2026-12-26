@@ -8,6 +8,7 @@
 //! longer has the task is refused.
 
 pub mod areas;
+mod asks;
 mod brief;
 pub mod contracts;
 pub mod names;
@@ -23,6 +24,8 @@ mod work;
 
 #[cfg(test)]
 mod areas_tests;
+#[cfg(test)]
+mod asks_tests;
 #[cfg(test)]
 mod brief_tests;
 #[cfg(test)]
@@ -42,6 +45,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::plan::{Plan, Problem, Task};
 
+pub use self::asks::{Asked, Call, MAX_ASKS};
 pub use self::brief::{brief, keep_contracts, try_again};
 use self::saved::SavedTeam;
 pub use self::start_map::{START_MAP_BYTES, start_map};
@@ -64,6 +68,8 @@ pub enum TaskState {
     Paused,
     /// Its agent works on it.
     Working,
+    /// Its agent wants to make a call that needs the user's yes.
+    NeedsYes,
     /// Its test passes with its work alone. It waits to be tested with the
     /// work of the tasks whose contracts it uses.
     Joining,
@@ -117,6 +123,14 @@ pub enum TeamError {
     /// The task does not wait for the user's decision.
     #[error("the task is not stuck")]
     NotStuck,
+    /// The agent of the task did not ask for that, or not any more.
+    #[error("the task does not wait for that answer")]
+    NotAsked,
+    /// A second new name while the first one waits.
+    #[error(
+        "you asked the user for a new name in this contract already: wait for that answer first"
+    )]
+    NameAsked,
 }
 
 /// A plan that runs. Reading a saved one checks it again.
@@ -166,6 +180,9 @@ impl Team {
     #[must_use]
     pub fn state(&self, task: &str) -> Option<TaskState> {
         let work = self.work.get(task)?;
+        if work.asks().next().is_some() {
+            return Some(TaskState::NeedsYes);
+        }
         Some(match work.stage {
             Stage::Open if !self.may_start(task) => TaskState::Waiting,
             Stage::Open | Stage::Back { .. } if self.paused.is_some() => TaskState::Paused,
@@ -262,6 +279,7 @@ impl Team {
         work.give(agent);
         work.code = None;
         work.mail = Mail::default();
+        work.asks.clear();
         self.join_talks(task);
         Ok(())
     }
@@ -307,6 +325,7 @@ impl Team {
     pub fn lost(&mut self, task: &str, agent: &str) -> Result<(), TeamError> {
         let work = self.work_mut(task)?;
         work.failures_of(agent)?;
+        work.asks.clear();
         work.stage = Stage::Open;
         self.leave_talks(task);
         Ok(())
@@ -321,6 +340,7 @@ impl Team {
     pub fn passed(&mut self, task: &str, agent: &str) -> Result<(), TeamError> {
         let work = self.work_mut(task)?;
         let failures = std::mem::take(work.failures_of(agent)?);
+        work.asks.clear();
         let agent = agent.to_owned();
         let alone = work.code.as_ref().is_none_or(|code| code.with.is_empty());
         work.stage = if alone {
