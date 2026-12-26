@@ -87,6 +87,10 @@ fn a_goal_stays_where_the_user_put_it() {
         (&none["areas"], &none["tasks"][0]["area"]),
         (&json!([]), &Value::Null)
     );
+    assert_eq!(
+        none["place"], 2,
+        "the project's map shows it, after the area"
+    );
 }
 
 #[test]

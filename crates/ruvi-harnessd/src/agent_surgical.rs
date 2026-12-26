@@ -23,6 +23,7 @@ use ruvi_harness_sandbox::DEFAULT_CONSOLE_TIMEOUT;
 use ruvi_harness_sandbox::path_guard::confine_path;
 use serde_json::{Value, json};
 
+use crate::agent_shown::ShownLines;
 use crate::agent_surgical_batch::read_batch_in_zone;
 use crate::agent_verify::READ_PROGRAM;
 use crate::agent_zone_c::{CommandSetup, ZoneCCommand};
@@ -126,6 +127,7 @@ pub struct SurgicalReads {
     reader: Box<dyn FileReader>,
     worktree: PathBuf,
     symbols: Option<Box<dyn SymbolSource>>,
+    shown: ShownLines,
 }
 
 impl SurgicalReads {
@@ -141,7 +143,23 @@ impl SurgicalReads {
             reader,
             worktree,
             symbols,
+            shown: ShownLines::default(),
         }
+    }
+
+    /// Reads the worktree of `zone`, in that Zone C.
+    #[must_use]
+    pub fn in_zone(zone: &Arc<ZoneCCommand>, indexer: Option<IndexerSandbox>) -> Self {
+        let reader = ZoneCReader {
+            zone: Arc::clone(zone),
+        };
+        let symbols = indexer.map(|sandbox| -> Box<dyn SymbolSource> { Box::new(sandbox) });
+        Self::new(Box::new(reader), zone.worktree.clone(), symbols)
+    }
+
+    /// The lines the agent was shown.
+    pub(crate) const fn shown(&self) -> &ShownLines {
+        &self.shown
     }
 
     /// `read_slice`'s answer to `arguments`.
@@ -154,6 +172,7 @@ impl SurgicalReads {
         let known = known_arg(arguments)?;
         let (path, text) = self.file(arguments)?;
         let excerpt = read_slice(&path, &text, start, end).map_err(|err| err.to_string())?;
+        self.shown.note(&excerpt.path, &excerpt.text);
         Ok(answer(&excerpt, known.as_ref()))
     }
 
@@ -174,6 +193,7 @@ impl SurgicalReads {
         let symbols = FileSymbols::new(path, records).map_err(|err| err.to_string())?;
         let excerpt =
             read_symbol(&symbols, &text, qualname, kind).map_err(|err| err.to_string())?;
+        self.shown.note(&excerpt.path, &excerpt.text);
         Ok(answer(&excerpt, known.as_ref()))
     }
 

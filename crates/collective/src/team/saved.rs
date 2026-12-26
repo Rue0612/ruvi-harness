@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use super::talk::Agreement;
 use super::{Team, Work};
 use crate::plan::Plan;
 
@@ -14,6 +15,8 @@ pub(super) struct SavedTeam {
     plan: Plan,
     work: BTreeMap<String, Work>,
     paused: Option<String>,
+    #[serde(default)]
+    agreements: BTreeMap<String, Agreement>,
 }
 
 /// Why a saved team can't go on.
@@ -39,6 +42,7 @@ impl TryFrom<SavedTeam> for Team {
         Ok(Self {
             work: saved.work,
             paused: saved.paused,
+            agreements: saved.agreements,
             ..new
         })
     }

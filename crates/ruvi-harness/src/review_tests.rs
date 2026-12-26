@@ -127,6 +127,24 @@ fn a_review_without_held_files_has_no_summary() {
 }
 
 #[test]
+fn the_review_says_which_file_is_the_test_that_judged_the_work() {
+    let mut review = Review::default();
+    let work = Work {
+        target: target(Path::new("/s"), Path::new(ROOT)),
+        base: "b".repeat(40),
+        head: "h".repeat(40),
+        plan: serde_json::from_value(json!({ "judgingTest": "tests/a.rs" })).unwrap(),
+    };
+    assert_eq!(work.summary(&review), None, "you have it already");
+    let test = write("tests/a.rs", None, NEW);
+    review.add(Path::new(ROOT), test, Current::Missing);
+    assert_eq!(
+        work.summary(&review).unwrap(),
+        "tests/a.rs is the test of the plan that judged this work. The agent did not write it."
+    );
+}
+
+#[test]
 fn files_past_the_budget_are_held() {
     let mut review = Review::default();
     let big = "x".repeat(PROPOSE_BUDGET_BYTES / 2);
@@ -283,7 +301,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
     assert_eq!(reviews.since(&target), Some("h".repeat(40)));
     // Closing Ruvi now would lose the review, so its work is not done yet.
     assert_eq!(heads.recv().unwrap(), "b".repeat(40));
-    reviews.resolved(&json!({ "review": 5, "decision": "accepted" }));
+    reviews.resolved(&host, &json!({ "review": 5, "decision": "accepted" }));
     let done = tokio::task::spawn_blocking(move || heads.recv().unwrap());
     assert_eq!(done.await.unwrap(), "h".repeat(40));
     let seen = served.join().unwrap().unwrap();
