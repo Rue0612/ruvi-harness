@@ -1,8 +1,7 @@
 use super::check::{MAX_CONVENTIONS, MAX_TASKS, MAX_TEXT_CHARS};
 use super::{Item, MAX_PLAN_BYTES, Plan, PlanError, Problem};
 
-/// A small plan that passes.
-pub(super) const EXAMPLE: &str = include_str!("example.toml");
+const EXAMPLE: &str = Plan::EXAMPLE;
 
 pub(super) fn example() -> Plan {
     Plan::from_toml(EXAMPLE).unwrap()

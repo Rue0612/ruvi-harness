@@ -22,6 +22,7 @@ use crate::agent_stats::AgentStats;
 use crate::agent_surgical::{self, SurgicalReads, TOOL_READ_SLICE, TOOL_READ_SYMBOL};
 use crate::agent_surgical_edit::{self, SurgicalEdits, TOOL_EDIT_SLICE, TOOL_EDIT_SYMBOL};
 use crate::agent_surgical_map::{self, SurgicalMap, TOOL_REPO_MAP};
+use crate::agent_team::{self, TOOL_PROPOSE_TEAM, TeamProposals};
 use crate::agent_verify::{self, TOOL_VERIFY, Verifier};
 use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
 
@@ -50,6 +51,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_LIST_FILES,
     TOOL_SEARCH_TEXT,
     TOOL_CREATE_FILE,
+    TOOL_PROPOSE_TEAM,
 ];
 /// Line after a compact answer naming where the full output is.
 pub(crate) const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
@@ -85,7 +87,7 @@ pub trait AgentToolService: Send + Sync {
 /// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`], and
 /// only its own task capsule; plus `output_read` over this agent's own
 /// command outputs, and `shell_cargo`, `shell_git`, `shell`, `verify`,
-/// `lsp_diagnostics` and `chat_read` when given. One instance serves one agent.
+/// `lsp_diagnostics`, `chat_read` and `propose_team` when given. One instance serves one agent.
 #[derive(Debug)]
 pub struct AgentCapsuleTools {
     handler: McpHandler,
@@ -102,6 +104,7 @@ pub struct AgentCapsuleTools {
     map: Option<Arc<SurgicalMap>>,
     search: Option<FileSearch>,
     creates: Option<FileCreates>,
+    teams: Option<TeamProposals>,
 }
 
 impl AgentCapsuleTools {
@@ -124,6 +127,7 @@ impl AgentCapsuleTools {
             map: None,
             search: None,
             creates: None,
+            teams: None,
         }
     }
 
@@ -210,6 +214,13 @@ impl AgentCapsuleTools {
     #[must_use]
     pub fn with_file_creates(mut self, creates: FileCreates) -> Self {
         self.creates = Some(creates);
+        self
+    }
+
+    /// Also serves `propose_team` through `teams`, when there is one.
+    #[must_use]
+    pub fn with_teams(mut self, teams: Option<TeamProposals>) -> Self {
+        self.teams = teams;
         self
     }
 
@@ -361,6 +372,13 @@ impl AgentCapsuleTools {
                         .map_or_else(|line| tool_error(&line), |text| tool_text(&text))
                 },
             )),
+            TOOL_PROPOSE_TEAM => Some(self.teams.as_ref().map_or_else(
+                || tool_error("propose_team is not available to this agent"),
+                |teams| {
+                    let answer = teams.propose(arguments);
+                    answer.map_or_else(|line| tool_error(&line), |text| tool_text(&text))
+                },
+            )),
             _ => None,
         }
     }
@@ -413,6 +431,9 @@ impl AgentToolService for AgentCapsuleTools {
                     }
                     if self.creates.as_ref().is_some_and(FileCreates::is_offered) {
                         tools.push(agent_file_create::definition());
+                    }
+                    if self.teams.is_some() {
+                        tools.push(agent_team::definition());
                     }
                 }
                 Some(response)

@@ -272,3 +272,14 @@ fn failed_tests_are_their_own_category() {
         "{text}"
     );
 }
+
+/// A program that starts at that moment holds a copy of every open file until
+/// it runs. That copy must not keep the lock of a log that was closed.
+#[test]
+fn a_closed_log_is_free_even_while_a_copy_of_its_file_is_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first = StatsLog::open(tmp.path(), TASK).unwrap();
+    let _copy = first.file.try_clone().unwrap();
+    drop(first);
+    assert!(StatsLog::open(tmp.path(), TASK).is_ok());
+}

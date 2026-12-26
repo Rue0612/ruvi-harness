@@ -8,9 +8,10 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::agent_confirm::{ConfirmContext, SUMMARY_LIMIT, decide};
+use crate::agent_team::{AGENT_TEAM, TOOL_PROPOSE_TEAM, TeamChoice, TeamQuestion};
 use crate::backend::permission::{
     PermissionDecision, PermissionRequest, TOO_LONG_MESSAGE, cut_chars,
 };
@@ -71,6 +72,27 @@ impl<'a, 'p> TurnRelay<'a, 'p> {
             streamed: 0,
             limited: false,
         }
+    }
+
+    /// Asks the user whether one agent or a team does the work. Choosing
+    /// writes nothing, so a Plan turn asks too.
+    pub fn choose(&mut self, question: &TeamQuestion) -> Option<TeamChoice> {
+        let peer = self.peer.as_deref_mut().filter(|_| self.confirm)?;
+        let _asking = self.ctx.activity.asking(&PermissionRequest {
+            tool: TOOL_PROPOSE_TEAM.to_owned(),
+            summary: String::new(),
+            input: Value::Null,
+        });
+        let timeout = self.ctx.timeout;
+        let params = json!({
+            "id": self.ctx.info.id,
+            "goal": question.goal,
+            "tasks": question.tasks,
+            "atOnce": question.at_once,
+            "speedupPercent": question.speedup_percent,
+            "timeoutSecs": timeout.as_secs(),
+        });
+        TeamChoice::read(&peer.ask(AGENT_TEAM, &params, timeout)?)
     }
 
     /// Sends `text` in chunks, up to what is left of the turn's limit.

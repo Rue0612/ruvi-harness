@@ -49,6 +49,8 @@ mod review_mutants;
 mod review_proofs;
 #[cfg(unix)]
 mod review_wire;
+#[cfg(unix)]
+mod team_card;
 #[cfg(all(test, unix))]
 mod test_daemon;
 #[cfg(unix)]

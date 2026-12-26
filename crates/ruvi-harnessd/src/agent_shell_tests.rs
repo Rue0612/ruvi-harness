@@ -74,10 +74,13 @@ impl Fixture {
         thread::scope(|scope| {
             let user = scope.spawn(move || {
                 let mut asked = Vec::new();
-                incoming.answer_with(|request| {
-                    asked.push(request.clone());
-                    decision
-                });
+                incoming.answer_with(
+                    |request| {
+                        asked.push(request.clone());
+                        decision
+                    },
+                    |_| None,
+                );
                 asked
             });
             let answer = self.tool.execute(&json!({ "command": command }));

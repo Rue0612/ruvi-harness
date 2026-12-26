@@ -31,13 +31,16 @@ fn the_running_turn_answers() {
     let (open, incoming) = asks.open();
     thread::scope(|scope| {
         scope.spawn(|| {
-            incoming.answer_with(|asked| {
-                if asked.tool == "yes" {
-                    PermissionDecision::Allow
-                } else {
-                    PermissionDecision::Deny
-                }
-            });
+            incoming.answer_with(
+                |asked| {
+                    if asked.tool == "yes" {
+                        PermissionDecision::Allow
+                    } else {
+                        PermissionDecision::Deny
+                    }
+                },
+                |_| None,
+            );
         });
         assert_eq!(asks.ask(request("yes")), PermissionDecision::Allow);
         assert_eq!(asks.ask(request("no")), PermissionDecision::Deny);
@@ -55,10 +58,13 @@ fn a_yes_after_the_turn_ended_is_a_no() {
     let (answer, wait_answer) = mpsc::channel();
     thread::scope(|scope| {
         scope.spawn(move || {
-            incoming.answer_with(|_| {
-                shown.send(()).unwrap();
-                wait_answer.recv().unwrap()
-            });
+            incoming.answer_with(
+                |_| {
+                    shown.send(()).unwrap();
+                    wait_answer.recv().unwrap()
+                },
+                |_| None,
+            );
         });
         let asked = scope.spawn(|| asks.ask(request("shell")));
         wait_shown.recv().unwrap();
@@ -76,12 +82,78 @@ fn a_yes_after_the_agent_was_stopped_is_a_no() {
     let (open, incoming) = asks.open();
     thread::scope(|scope| {
         scope.spawn(|| {
-            incoming.answer_with(|_| {
-                asks.stop();
-                PermissionDecision::Allow
-            });
+            incoming.answer_with(
+                |_| {
+                    asks.stop();
+                    PermissionDecision::Allow
+                },
+                |_| None,
+            );
         });
         assert_eq!(asks.ask(request("shell")), PermissionDecision::Deny);
+        drop(open);
+    });
+}
+
+fn team_question() -> TeamQuestion {
+    TeamQuestion {
+        goal: "Tokens in the list".to_owned(),
+        tasks: 2,
+        at_once: 1,
+        speedup_percent: 100,
+    }
+}
+
+/// The choice reaches the tool, and never the answer to another question.
+#[test]
+fn the_running_turn_chooses() {
+    let asks = TurnAsks::default();
+    assert_eq!(asks.choose(team_question()), None, "no turn runs");
+    let (open, incoming) = asks.open();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            incoming.answer_with(
+                |_| PermissionDecision::Deny,
+                |asked| (*asked == team_question()).then_some(TeamChoice::Team),
+            );
+        });
+        assert_eq!(asks.choose(team_question()), Some(TeamChoice::Team));
+        assert_eq!(asks.ask(request("shell")), PermissionDecision::Deny);
+        drop(open);
+    });
+}
+
+/// A choice made after the turn ended, or once the agent was stopped, does
+/// not count.
+#[test]
+fn a_late_choice_is_none() {
+    let asks = TurnAsks::default();
+    let (open, incoming) = asks.open();
+    let mut open = Some(open);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            incoming.answer_with(
+                |_| PermissionDecision::Deny,
+                |_| {
+                    open.take();
+                    Some(TeamChoice::OneAgent)
+                },
+            );
+        });
+        assert_eq!(asks.choose(team_question()), None);
+    });
+    let (open, incoming) = asks.open();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            incoming.answer_with(
+                |_| PermissionDecision::Deny,
+                |_| {
+                    asks.stop();
+                    Some(TeamChoice::OneAgent)
+                },
+            );
+        });
+        assert_eq!(asks.choose(team_question()), None);
         drop(open);
     });
 }
