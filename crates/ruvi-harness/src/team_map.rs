@@ -15,9 +15,10 @@ use crate::agents_map_cards::{
     Cards, DEFAULT, MUTED, OnMap, agent_card, card_id, project_name, span,
 };
 use crate::outcome::Agent;
-use crate::team_list::{Area, Draft, Goal, Task, Teams, in_area, uses};
+use crate::team_list::{Area, Goal, OnTeam, Task, Teams, in_area, uses};
 use crate::team_map_cards::{
-    ACCENT, ALL_TEAMS, Card, On, action, goal_card, project_card, small_goal_card, team_card,
+    ACCENT, ALL_TEAMS, Card, MAX_LINES, On, action, goal_card, project_card, small_goal_card,
+    team_card,
 };
 use crate::team_places::{Places, Slot, between, number_of, slot, team_slot, unnumbered};
 
@@ -33,23 +34,6 @@ pub struct Born {
     pub root: PathBuf,
     /// By the goal's id.
     pub goals: BTreeMap<String, u32>,
-}
-
-/// What a card of a team is about.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OnTeam {
-    /// The project.
-    pub root: PathBuf,
-    /// The goal's id.
-    pub goal: String,
-    /// What the goal is called.
-    pub name: String,
-    /// The task, on the card of an agent.
-    pub task: Option<Task>,
-    /// What an answer to its plan names, while that waits for one.
-    pub draft: Option<Draft>,
-    /// How many pages of the plan the user did not read.
-    pub unread: usize,
 }
 
 /// What the map is drawn from.
@@ -358,19 +342,13 @@ impl<'a> Drawing<'a, '_> {
         let theirs = areas.iter().filter(|area| uses(goal, &area.id));
         let names: Vec<_> = theirs.map(|area| area.name.as_str()).collect();
         card.lines.pop_if(|line| line.is_empty());
+        // The last one says the least.
+        card.lines.truncate(MAX_LINES - 1);
         card.lines.push(vec![span(&names.join(" + "), MUTED)]);
     }
 
     fn remember(&mut self, id: &str, goal: &Goal, task: Option<&Task>) {
-        let about = OnTeam {
-            root: goal.repo_root.clone(),
-            goal: goal.id.clone(),
-            name: goal.name.clone(),
-            task: task.cloned(),
-            draft: goal.draft.clone(),
-            unread: goal.unread(),
-        };
-        self.map.teams.insert(id.to_owned(), about);
+        self.map.teams.insert(id.to_owned(), OnTeam::of(goal, task));
     }
 
     /// The agent of `task`, when it runs.

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::chat::Target;
 use crate::chat_feed::{Feed, Opens};
+use crate::chat_history::{REMADE, find, go_on};
 use crate::chat_marks::{Mark, Marked};
 use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
 use crate::confirm;
@@ -48,6 +49,8 @@ pub struct Turn {
     pub marked: usize,
     pub marks: Vec<Mark>,
     pub feedback: Option<Feedback>,
+    /// Its agent may have closed, and then starts again first.
+    pub wakes: bool,
 }
 
 /// What the agent reads: what the harness says `ahead`, then the user's
@@ -63,6 +66,12 @@ impl Turn {
     /// Sends the message and shows the turn. `reviews` opens the review of
     /// its work.
     pub async fn run(mut self, reviews: Option<&Reviews>, outcomes: &Outcomes) -> Ended {
+        if self.wakes && !self.wake().await {
+            return Ended {
+                end: TurnEnd::Failed,
+                alone: false,
+            };
+        }
         let diagnostics = crate::diagnostics::fetch(&self.host).await;
         let runtime = tokio::runtime::Handle::current();
         let (host, target, feed) = (self.host.clone(), self.target.clone(), self.feed.clone());
@@ -127,6 +136,29 @@ impl Turn {
         }
         let alone = self.mode == Mode::Plan && alone.load(Ordering::Acquire);
         Ended { end, alone }
+    }
+
+    /// Starts the agent again if it closed. `false` when it can't.
+    async fn wake(&self) -> bool {
+        let target = self.target.clone();
+        let woken = tokio::task::spawn_blocking(move || match find(&target)? {
+            Some(_) => Ok(false),
+            None => go_on(&target).map(|agent| agent.remade),
+        });
+        match woken.await.unwrap_or_else(|err| Err(err.to_string())) {
+            Ok(remade) => {
+                if remade {
+                    self.feed.show(chat_output::note("worktree", REMADE));
+                }
+                true
+            }
+            Err(problem) => {
+                let text = format!("{} did not start: {problem}", self.target.id);
+                let opens = Some(Opens::FailedTurn);
+                self.feed.wait(ChatBlockKind::Notice, &text, opens);
+                false
+            }
+        }
     }
 
     /// Opens the review of the turn's work, which waits in the chat.

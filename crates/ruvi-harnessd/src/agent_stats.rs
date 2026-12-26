@@ -160,7 +160,10 @@ impl<H: TurnHooks> Recorded<H> {
 impl<H: TurnHooks> TurnHooks for Recorded<H> {
     fn permission(&mut self, request: &PermissionRequest) -> PermissionDecision {
         let decision = self.hooks.permission(request);
-        if decision != PermissionDecision::Allow {
+        if matches!(
+            decision,
+            PermissionDecision::Deny | PermissionDecision::TooLong
+        ) {
             self.wasted.push(StatsRecord::Wasted {
                 agent: self.agent.clone(),
                 turn: self.turn,

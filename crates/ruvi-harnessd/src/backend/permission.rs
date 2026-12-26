@@ -37,12 +37,20 @@ pub enum PermissionDecision {
     /// Refuse the tool without asking, because its question is too long to
     /// show whole.
     TooLong,
+    /// Refuse the tool for now: the user is asked, and the agent hears the
+    /// answer in a later turn.
+    Later,
 }
 
 /// Why a tool call is refused with [`PermissionDecision::TooLong`], for the
 /// agent and the user.
 pub const TOO_LONG_MESSAGE: &str = "input exceeded 1500-character limit and could not be shown \
      whole, so nobody was asked; split it into smaller calls";
+
+/// Why a tool call is refused with [`PermissionDecision::Later`], for the
+/// agent.
+pub const LATER_MESSAGE: &str = "this call needs the user's yes, and they were asked; do what you \
+     can without it, then end your turn: you go on when they answered";
 
 /// Asks someone about a tool call and returns the answer.
 pub type PermissionAsk<'a> = dyn FnMut(&PermissionRequest) -> PermissionDecision + 'a;
