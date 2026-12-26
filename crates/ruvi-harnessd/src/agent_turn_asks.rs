@@ -20,16 +20,20 @@ struct Ask {
 
 /// Where one agent's tools ask the user of the current turn.
 #[derive(Debug, Default)]
-pub struct TurnAsks(Mutex<Option<Sender<Ask>>>);
+pub struct TurnAsks {
+    turn: Mutex<Option<Sender<Ask>>>,
+    stopped: AtomicBool,
+}
 
 impl TurnAsks {
     /// Asks the running turn and waits for the answer. No turn, or a turn
-    /// that ended before the answer came, is a no.
+    /// that ended before the answer came, is a no. So is every answer once
+    /// the agent was stopped.
     #[must_use]
     pub fn ask(&self, request: PermissionRequest) -> PermissionDecision {
         let (answer, wait) = mpsc::channel();
         let sent = self
-            .0
+            .turn
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
@@ -37,14 +41,24 @@ impl TurnAsks {
         if !sent {
             return PermissionDecision::Deny;
         }
-        wait.recv().unwrap_or(PermissionDecision::Deny)
+        let decision = wait.recv().unwrap_or(PermissionDecision::Deny);
+        if self.stopped.load(Ordering::Acquire) {
+            return PermissionDecision::Deny;
+        }
+        decision
+    }
+
+    /// Makes every answer from now on a no, also to a question the user still
+    /// sees: the agent was stopped.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
     }
 
     /// Opens the questions for one turn, until the guard drops.
     #[must_use]
     pub fn open(&self) -> (OpenAsks<'_>, IncomingAsks) {
         let (sender, receiver) = mpsc::channel();
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
+        *self.turn.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
         let ended = Arc::new(AtomicBool::new(false));
         let open = OpenAsks {
             asks: self,
@@ -65,7 +79,7 @@ impl Drop for OpenAsks<'_> {
     fn drop(&mut self) {
         self.ended.store(true, Ordering::Release);
         self.asks
-            .0
+            .turn
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();

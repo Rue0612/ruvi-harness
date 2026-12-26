@@ -67,3 +67,21 @@ fn a_yes_after_the_turn_ended_is_a_no() {
         assert_eq!(asked.join().unwrap(), PermissionDecision::Deny);
     });
 }
+
+/// A yes to a question still on screen when the agent was stopped does not
+/// count, though its turn has not ended yet.
+#[test]
+fn a_yes_after_the_agent_was_stopped_is_a_no() {
+    let asks = TurnAsks::default();
+    let (open, incoming) = asks.open();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            incoming.answer_with(|_| {
+                asks.stop();
+                PermissionDecision::Allow
+            });
+        });
+        assert_eq!(asks.ask(request("shell")), PermissionDecision::Deny);
+        drop(open);
+    });
+}

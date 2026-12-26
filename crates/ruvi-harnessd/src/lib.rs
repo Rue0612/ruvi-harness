@@ -33,6 +33,8 @@ pub mod agent_shell_cargo_zone;
 pub mod agent_shell_git;
 pub mod agent_stats;
 pub mod agent_stats_calls;
+#[cfg(unix)]
+mod agent_stop;
 pub mod agent_surgical;
 mod agent_surgical_batch;
 pub mod agent_surgical_edit;

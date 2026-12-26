@@ -15,6 +15,7 @@ use super::chat::CHAT_PROMPT;
 use super::git::{GIT_PROMPT, look};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
+use super::stop::{DEAF_PROMPT, go_deaf};
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
 use super::{
     ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_ANSWER, EXPLAIN_PROMPT_START, FAIL_PROMPT,
@@ -47,6 +48,7 @@ pub fn run_fake_driver() {
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == WAIT_PROMPT => waiting = id,
+            "driver/prompt" if msg["params"]["prompt"] == DEAF_PROMPT => go_deaf(),
             "driver/prompt" if msg["params"]["prompt"] == PROBE_PROMPT => {
                 (waiting, probe_turn, probing) = (id, true, true);
             }

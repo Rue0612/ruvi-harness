@@ -311,6 +311,7 @@ pub(crate) fn open_private_log(path: &std::path::Path) -> io::Result<std::fs::Fi
 #[derive(Clone)]
 pub struct CancelHandle {
     writer: stdio::RpcWriter,
+    process: stdio::AgentProcess,
     method: &'static str,
     params: serde_json::Value,
 }
@@ -327,6 +328,11 @@ impl CancelHandle {
     /// security kill-switch so a compromised agent cannot keep conversing).
     pub fn close_transport(&self) {
         self.writer.clone().close();
+    }
+
+    /// Kills the backend's process, so a turn in flight fails at once.
+    pub fn kill(&self) {
+        self.process.kill();
     }
 }
 
