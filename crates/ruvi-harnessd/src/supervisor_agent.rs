@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 
 use crate::agent_chat_read::MarkedMessage;
 use crate::agent_confirm::ConfirmContext;
+use crate::agent_file_create::FileCreates;
+use crate::agent_file_search::FileSearch;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
 use crate::agent_shell::{Shell, ZoneCShell};
@@ -180,6 +182,8 @@ impl Supervisor {
             }),
             Arc::clone(turn_mode),
         );
+        let search = FileSearch::in_zone(&zone);
+        let creates = FileCreates::in_zone(&zone, &reads, turn_mode);
         let git = ZoneCGit { zone };
         let cargo = Arc::new(ShellCargo::new(
             Box::new(cargo),
@@ -213,6 +217,8 @@ impl Supervisor {
             .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
             .with_surgical_reads(reads)
             .with_surgical_edits(Arc::new(edits))
+            .with_file_search(search)
+            .with_file_creates(creates)
     }
 
     pub(crate) fn handle_agent_prompt(

@@ -10,6 +10,8 @@
 //! decoded lossily, so the hash is of the file's real bytes.
 
 use std::fmt::Debug;
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -192,6 +194,16 @@ impl SurgicalReads {
         decode_read(path.clone(), self.reader.read(&path, limit))
     }
 
+    /// `path` as a repository path where nothing exists yet.
+    pub(crate) fn new_path(&self, path: &str) -> Result<String, String> {
+        let path = confined(&self.worktree, path)?;
+        match fs::symlink_metadata(self.worktree.join(&path)) {
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(path),
+            Ok(_) => Err(format!("`{path}` already exists")),
+            Err(_) => Err(format!("`{path}` cannot be created")),
+        }
+    }
+
     /// Confines each path in `paths`, reads all confined files in one batch,
     /// and validates size and UTF-8 per file while preserving input order.
     pub(crate) fn files(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
@@ -238,7 +250,7 @@ fn decode_read(path: String, bytes: Result<Vec<u8>, String>) -> Result<(String, 
 /// `path` as a repository path inside `worktree`, after following its
 /// links; refuses a path that leaves the worktree, names it or goes into
 /// git's own files.
-fn confined(worktree: &Path, path: &str) -> Result<String, String> {
+pub(crate) fn confined(worktree: &Path, path: &str) -> Result<String, String> {
     let candidate = Path::new(path);
     if path.is_empty() || candidate.is_absolute() {
         return Err("`path` must be relative to the worktree".to_owned());

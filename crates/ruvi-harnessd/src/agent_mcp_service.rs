@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 use crate::agent_chat_read::{self, MarkedMessages, TOOL_CHAT_READ};
 use crate::agent_diagnostics::{self, DiagnosticsAnswer, EditorDiagnostics, TOOL_LSP_DIAGNOSTICS};
+use crate::agent_file_create::{self, FileCreates, TOOL_CREATE_FILE};
+use crate::agent_file_search::{self, FileSearch, TOOL_LIST_FILES, TOOL_SEARCH_TEXT};
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell::{self, Shell, TOOL_SHELL};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
@@ -45,6 +47,9 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_EDIT_SLICE,
     TOOL_EDIT_SYMBOL,
     TOOL_REPO_MAP,
+    TOOL_LIST_FILES,
+    TOOL_SEARCH_TEXT,
+    TOOL_CREATE_FILE,
 ];
 /// Line after a compact answer naming where the full output is.
 pub(crate) const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
@@ -95,6 +100,8 @@ pub struct AgentCapsuleTools {
     reads: Option<Arc<SurgicalReads>>,
     edits: Option<Arc<SurgicalEdits>>,
     map: Option<Arc<SurgicalMap>>,
+    search: Option<FileSearch>,
+    creates: Option<FileCreates>,
 }
 
 impl AgentCapsuleTools {
@@ -115,6 +122,8 @@ impl AgentCapsuleTools {
             reads: None,
             edits: None,
             map: None,
+            search: None,
+            creates: None,
         }
     }
 
@@ -190,6 +199,20 @@ impl AgentCapsuleTools {
         self
     }
 
+    /// Also serves `list_files` and `search_text` through `search`.
+    #[must_use]
+    pub fn with_file_search(mut self, search: FileSearch) -> Self {
+        self.search = Some(search);
+        self
+    }
+
+    /// Also serves `create_file` through `creates`, in Build turns.
+    #[must_use]
+    pub fn with_file_creates(mut self, creates: FileCreates) -> Self {
+        self.creates = Some(creates);
+        self
+    }
+
     /// Keeps `text` as a full command output and returns the handle that
     /// `output_read` takes.
     pub fn store_output(&self, text: &str) -> String {
@@ -233,9 +256,9 @@ impl AgentCapsuleTools {
         }
     }
 
-    /// `chat_read`'s answer: the whole message, or its first page with a
-    /// handle to the rest.
-    fn message_result(&self, result: Result<String, String>) -> Value {
+    /// The answer of `chat_read`, `list_files` or `search_text`: the whole
+    /// text, or its first page with a handle to the rest.
+    fn paged_result(&self, result: Result<String, String>) -> Value {
         let text = match result {
             Ok(text) => text,
             Err(line) => return tool_error(&line),
@@ -289,7 +312,7 @@ impl AgentCapsuleTools {
             )),
             TOOL_CHAT_READ => Some(self.marked.as_ref().map_or_else(
                 || tool_error("chat_read is not available to this agent"),
-                |store| self.message_result(store.answer(arguments)),
+                |store| self.paged_result(store.answer(arguments)),
             )),
             name @ (TOOL_READ_SLICE | TOOL_READ_SYMBOL) => Some(self.reads.as_ref().map_or_else(
                 || tool_error(&format!("{name} is not available to this agent")),
@@ -317,6 +340,24 @@ impl AgentCapsuleTools {
                 || tool_error("repo_map is not available to this agent"),
                 |map| {
                     map.repo_map(arguments)
+                        .map_or_else(|line| tool_error(&line), |text| tool_text(&text))
+                },
+            )),
+            name @ (TOOL_LIST_FILES | TOOL_SEARCH_TEXT) => Some(self.search.as_ref().map_or_else(
+                || tool_error(&format!("{name} is not available to this agent")),
+                |search| {
+                    self.paged_result(if name == TOOL_LIST_FILES {
+                        search.list_files(arguments)
+                    } else {
+                        search.search_text(arguments)
+                    })
+                },
+            )),
+            TOOL_CREATE_FILE => Some(self.creates.as_ref().map_or_else(
+                || tool_error("create_file is not available to this agent"),
+                |creates| {
+                    creates
+                        .create_file(arguments)
                         .map_or_else(|line| tool_error(&line), |text| tool_text(&text))
                 },
             )),
@@ -365,6 +406,13 @@ impl AgentToolService for AgentCapsuleTools {
                     if self.edits.is_some() {
                         tools.push(agent_surgical_edit::slice_definition());
                         tools.push(agent_surgical_edit::symbol_definition());
+                    }
+                    if self.search.is_some() {
+                        tools.push(agent_file_search::list_definition());
+                        tools.push(agent_file_search::search_definition());
+                    }
+                    if self.creates.as_ref().is_some_and(FileCreates::is_offered) {
+                        tools.push(agent_file_create::definition());
                     }
                 }
                 Some(response)

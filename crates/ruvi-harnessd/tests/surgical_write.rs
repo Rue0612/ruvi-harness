@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use ruvi_harness_sandbox::ZoneLauncher;
+use ruvi_harnessd::agent_file_create::FileCreator;
 use ruvi_harnessd::agent_surgical_edit::{FileWriter, ZoneCWriter};
 use ruvi_harnessd::agent_zone_c::{CommandLeases, ZoneCCommand};
 use ruvi_harnessd::worktrees::AgentGit;
@@ -175,6 +176,56 @@ fn a_write_keeps_the_file_mode() {
 
     let mode = fs::metadata(&script).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o750);
+}
+
+/// A new file and its directories are created with exactly the bytes, an
+/// ordinary mode and nothing left beside it.
+#[test]
+fn creates_a_file_and_its_directories() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if !zone_c_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (wt, git, console) = dirs(tmp.path());
+
+    writer(&wt, &git, &console)
+        .create("src/deep/new.rs", b"new\n")
+        .unwrap();
+
+    let new = wt.join("src/deep/new.rs");
+    assert_eq!(fs::read_to_string(&new).unwrap(), "new\n");
+    let meta = fs::metadata(&new).unwrap();
+    assert_eq!(meta.nlink(), 1);
+    assert_eq!(meta.permissions().mode() & 0o711, 0o600);
+    assert_eq!(fs::read_dir(new.parent().unwrap()).unwrap().count(), 1);
+}
+
+/// A name that is taken, even by a link that leads nowhere, is left as it
+/// was, and so is everything outside the worktree.
+#[test]
+fn a_taken_name_is_never_overwritten() {
+    if !zone_c_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (wt, git, console) = dirs(tmp.path());
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(wt.join("lib.rs"), "mine\n").unwrap();
+    fs::create_dir(wt.join("dir")).unwrap();
+    std::os::unix::fs::symlink(outside.join("new"), wt.join("dangling")).unwrap();
+    std::os::unix::fs::symlink(&outside, wt.join("out")).unwrap();
+
+    let writer = writer(&wt, &git, &console);
+    for path in ["lib.rs", "dir", "dangling", "out/new"] {
+        assert!(writer.create(path, b"taken\n").is_err(), "{path}");
+    }
+
+    assert_eq!(fs::read_to_string(wt.join("lib.rs")).unwrap(), "mine\n");
+    assert_eq!(fs::read_dir(wt.join("dir")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&wt).unwrap().count(), 4);
 }
 
 fn dirs(root: &Path) -> (PathBuf, AgentGit, PathBuf) {
