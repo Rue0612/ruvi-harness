@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::chats::DEFAULT_SAVED_CHATS_DAYS;
 use crate::config_agents::AgentConfig;
-pub use crate::config_home::{HomeConfig, KeysConfig};
+pub use crate::config_home::{HomeConfig, KeysConfig, TeamKeys};
 
 use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
@@ -112,7 +112,7 @@ pub struct HarnessConfig {
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
     pub saved_chats_days: u32,
-    /// Gives agents `propose_team` (harness decision `0031`). Off until a chat can start a team.
+    /// Gives agents `propose_team` (harness decision `0031`). Off until a whole team was tried (`0038`).
     pub teams: bool,
     /// Agents `agent/start` can launch, by id
     /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).

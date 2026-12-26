@@ -12,12 +12,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use collective::private_fs::private_options;
-
-use crate::agent_home::ensure_private_dir;
-use crate::team_goals::Goal;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 /// Directory under the data directory that holds the goals.
 const TEAMS_DIR: &str = "teams";
+/// The one that holds the plans that wait for the user.
+const DRAFTS_DIR: &str = "team-drafts";
 /// How the file of a goal ends.
 const FILE_SUFFIX: &str = ".json";
 /// What a new file adds to its name, before it takes the place of the old one.
@@ -44,12 +46,21 @@ impl TeamFiles {
         }
     }
 
+    /// The files of the plans that wait for the user, kept as long.
+    #[must_use]
+    pub fn drafts(&self) -> Self {
+        Self {
+            dir: self.dir.with_file_name(DRAFTS_DIR),
+            days: self.days,
+        }
+    }
+
     /// Writes the goal whole or not at all.
     ///
     /// # Errors
     ///
     /// When its file can't be written.
-    pub fn save(&self, id: &str, goal: &Goal) -> io::Result<()> {
+    pub fn save(&self, id: &str, goal: &impl Serialize) -> io::Result<()> {
         if self.days == 0 {
             return Ok(());
         }
@@ -77,7 +88,7 @@ impl TeamFiles {
     /// # Errors
     ///
     /// When the directory can't be read.
-    pub fn load(&self) -> io::Result<Vec<(String, io::Result<Goal>)>> {
+    pub fn load<T: DeserializeOwned>(&self) -> io::Result<Vec<(String, io::Result<T>)>> {
         let read = |path: &Path| Ok(serde_json::from_slice(&fs::read(path)?)?);
         let goals = self.paths()?.into_iter().filter_map(|path| {
             let id = path.file_name()?.to_str()?.strip_suffix(FILE_SUFFIX)?;

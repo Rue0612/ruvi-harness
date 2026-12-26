@@ -9,6 +9,9 @@ use super::refs::{FileRefs, Import, RefKind, SymbolRef};
 use super::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolRecord};
 use crate::memory::anchor::TaggedHash;
 
+#[path = "graph_index_tests.rs"]
+mod index_parity;
+
 pub(super) fn hash(body: &str) -> TaggedHash {
     let mut hasher = Ast1Hasher::new();
     hasher.ident(body).unwrap();

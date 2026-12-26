@@ -10,14 +10,18 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
+use crate::outcome::Outcomes;
 use crate::review_accepted::Accepted;
+use crate::review_again::Tests;
 use crate::review_mutants::Mutations;
+use crate::review_share::Shared;
 
 /// An agent: its project and id.
-type Agent = (PathBuf, String);
+pub(crate) type Agent = (PathBuf, String);
 
 /// One agent's reviews.
 struct Progress {
@@ -46,6 +50,12 @@ pub struct Reviews {
     pub(crate) mutations: Mutations,
     /// The buffers with accepted code that is not saved.
     pub(crate) accepted: Accepted,
+    /// Where the chats show their reviews.
+    pub(crate) outcomes: Outcomes,
+    /// The open reviews, joined and tested again when the accepted line moves.
+    pub(crate) tests: Tests,
+    /// The accepted code the running agents got.
+    shared: Shared,
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -58,6 +68,14 @@ fn agent_of(target: &Target) -> Agent {
 }
 
 impl Reviews {
+    /// The reviews of the chats that show them in `outcomes`.
+    pub(crate) fn new(outcomes: Outcomes) -> Self {
+        Self {
+            outcomes,
+            ..Self::default()
+        }
+    }
+
     /// The head of `target`'s last review in this Ruvi. Without one the
     /// daemon says where the next review starts.
     pub(crate) fn since(&self, target: &Target) -> Option<String> {
@@ -89,8 +107,9 @@ impl Reviews {
         progress.open.extend(open);
     }
 
-    /// Takes a `review/resolved`: the user is done with that review.
-    pub(crate) fn resolved(&self, params: &Value) {
+    /// Takes a `review/resolved`: the user is done with that review, and the
+    /// others it touches are joined and tested again.
+    pub(crate) fn resolved(&self, host: &Host, params: &Value) {
         self.accepted.resolved(params);
         let Some(review) = params["review"].as_u64() else {
             return;
@@ -98,8 +117,33 @@ impl Reviews {
         let agent = lock(&self.agents)
             .iter_mut()
             .find_map(|(agent, p)| p.open.remove(&review).map(|_| agent.clone()));
-        if let Some(agent) = agent {
-            drop(self.save_in_background(agent));
+        let Some(agent) = agent else {
+            return;
+        };
+        let saved = self.save_in_background(agent.clone());
+        if let Some(opened) = self.tests.waiting(review) {
+            self.shared.accepted(host, opened, params);
+        }
+        let touched = self.tests.ended(agent, review, params);
+        if touched.is_empty() {
+            return;
+        }
+        let (tests, host) = (self.tests.clone(), host.clone());
+        tokio::spawn(async move {
+            // The daemon joins from how far the user is done.
+            let _ = saved.await;
+            tests.again(&host, &touched);
+        });
+    }
+
+    /// Takes a `review/undone`: code accepted in a finished review left the
+    /// user's files or came back, so the open reviews are joined and tested
+    /// again without it or with it.
+    pub(crate) fn undone(&self, host: &Host, params: &Value) {
+        self.accepted.undone(params);
+        self.shared.undone(params);
+        if let Some(review) = params["review"].as_u64() {
+            self.tests.again(host, &self.tests.count_on(review));
         }
     }
 

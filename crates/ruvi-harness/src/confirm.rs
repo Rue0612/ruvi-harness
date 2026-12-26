@@ -8,15 +8,15 @@ use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
 use ruvi_harnessd::backend::permission::{DEFAULT_PERMISSION_TIMEOUT, TOO_LONG_MESSAGE, cut_chars};
 use serde_json::Value;
 
-use crate::host::Host;
 use crate::protocol::{ChatBlockRef, ConfirmChoice, ConfirmParams, ConfirmResult, methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Choice id that lets the tool run once.
 pub const ALLOW: &str = "allow";
 /// Choice id that refuses the tool; also what closing the dialog picks.
 pub const DENY: &str = "deny";
 /// Longest title Ruvi's dialog takes, in characters.
-const TITLE_LIMIT: usize = 80;
+pub(crate) const TITLE_LIMIT: usize = 80;
 /// Longest message Ruvi's dialog takes, in characters.
 const MESSAGE_LIMIT: usize = DIALOG_MESSAGE_LIMIT;
 

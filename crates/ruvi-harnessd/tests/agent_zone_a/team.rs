@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
+use super::explain::assert_unavailable;
 use super::git::git;
+use super::team_asks::is_answer;
+use super::team_clash::FIX_PROMPT;
 use super::{BACKEND, Fixture, call};
 
 /// How the first message of a team's agent starts.
@@ -21,14 +24,14 @@ pub const CUT_PROMPT_START: &str = "Your last turn was cut short.";
 const REVIEW_PROMPT: &str = "review: add a comment";
 /// The task that is right at the second try, the one after it, and the one
 /// that never is.
-const FIRST: &str = "first";
+pub const FIRST: &str = "first";
 const AFTER: &str = "after";
 const NEVER: &str = "never";
 /// Where the fake agent keeps which task it has.
 const TASK_FILE: &str = "task-name";
 /// A token only the tests' code has.
 const SECRET: &str = "secret_of_the_test";
-const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+pub const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 /// Longest any step of the team may take: some builds.
 const LONGEST: Duration = Duration::from_secs(180);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
@@ -39,10 +42,16 @@ pub fn is_team_prompt(prompt: &str) -> bool {
         || prompt.starts_with(FAILED_PROMPT_START)
         || prompt.starts_with(CUT_PROMPT_START)
         || prompt == REVIEW_PROMPT
+        || prompt.contains(FIX_PROMPT)
+        || is_answer(prompt)
 }
 
 /// Does the task as told. Runs in the agent.
 pub fn work(prompt: &str) -> String {
+    let done = super::team_queue::work(prompt).or_else(|| super::team_clash::work(prompt));
+    if let Some(done) = done.or_else(|| super::team_asks::work(prompt)) {
+        return done;
+    }
     if prompt.starts_with(TEAM_PROMPT_START) {
         let task = [FIRST, AFTER, NEVER]
             .into_iter()
@@ -53,6 +62,7 @@ pub fn work(prompt: &str) -> String {
         write_answer(task, u32::from(task == AFTER));
         let test = std::fs::read_to_string(format!("tests/{task}.rs")).unwrap();
         std::fs::write("seen", format!("{}{test}", prompt.contains(SECRET))).unwrap();
+        std::fs::write("brief", prompt).unwrap();
         return "done".to_owned();
     }
     let task = std::fs::read_to_string(TASK_FILE).unwrap();
@@ -72,7 +82,7 @@ fn write_answer(task: &str, answer: u32) {
     std::fs::write(format!("src/{task}.rs"), code).unwrap();
 }
 
-fn plan() -> String {
+pub fn plan() -> String {
     let task = |id: &str, after: &str| {
         format!(
             r#"
@@ -100,7 +110,7 @@ fn {id}_answers() {{
 }
 
 /// A crate with one empty module for each task.
-fn project() -> Fixture {
+pub fn project() -> Fixture {
     let fx = Fixture::at("crate", "team-data");
     let modules = [FIRST, NEVER, AFTER].map(|task| format!("pub mod {task};\n"));
     std::fs::create_dir(fx.repo.join("src")).unwrap();
@@ -118,11 +128,11 @@ fn project() -> Fixture {
     fx
 }
 
-fn goal_now(sup: &Supervisor) -> Value {
+pub fn goal_now(sup: &Supervisor) -> Value {
     call(sup, "agent/list", &Value::Null).unwrap()["goals"][0].clone()
 }
 
-fn task_now(goal: &Value, id: &str) -> Value {
+pub fn task_now(goal: &Value, id: &str) -> Value {
     let tasks = goal["tasks"].as_array().unwrap();
     tasks.iter().find(|task| task["id"] == id).unwrap().clone()
 }
@@ -145,17 +155,54 @@ fn wait_for(sup: &Supervisor, task: &str, state: &str) -> Value {
     }
 }
 
-fn read(sup: &Supervisor, fx: &Fixture, agent: &Value, path: &str) -> String {
+pub fn read(sup: &Supervisor, fx: &Fixture, agent: &Value, path: &str) -> String {
     let params = json!({ "repoPath": fx.repo, "id": agent });
     let got = call(sup, "worktree/get", &params).unwrap();
     let worktree = Path::new(got["worktree"]["path"].as_str().unwrap()).join(path);
     std::fs::read_to_string(worktree).unwrap()
 }
 
-fn on(sup: &Supervisor, method: &str, extra: &Value) -> Result<Value, String> {
+pub fn on(sup: &Supervisor, method: &str, extra: &Value) -> Result<Value, String> {
     let mut params = json!({ "goal": "goal-1" });
     super::extend(&mut params, extra);
     call(sup, method, &params)
+}
+
+fn prepare(sup: &Supervisor, fx: &Fixture, agent: &Value, since: Option<&Value>) -> Value {
+    let mut params = json!({ "repoPath": fx.repo, "id": agent });
+    if let Some(since) = since {
+        params["since"] = since.clone();
+    }
+    call(sup, "review/prepare", &params).unwrap()
+}
+
+fn proposes_the_test(prepared: &Value) -> bool {
+    let changes = prepared["plan"]["changes"].as_array().unwrap();
+    let test = changes.iter().find(|c| c["path"] == "tests/first.rs");
+    test.is_some_and(|c| c["text"].as_str().is_some_and(|text| text.contains(SECRET)))
+}
+
+/// The review of a task's work also has the test that judged it, once, and
+/// the agent still doesn't.
+fn the_review_has_the_test(sup: &Supervisor, fx: &Fixture, agent: &Value) {
+    let review = prepare(sup, fx, agent, None);
+    assert!(proposes_the_test(&review), "{review}");
+    assert_eq!(review["plan"]["judgingTest"], "tests/first.rs");
+    assert_eq!(read(sup, fx, agent, "tests/first.rs"), "");
+    let explain = json!({
+        "repoPath": fx.repo, "id": agent, "base": review["base"], "head": review["head"],
+        "path": "tests/first.rs", "qualname": "first_answers", "kind": "fn",
+        "title": "", "facts": "", "request": "r-1",
+    });
+    let err = call(sup, "review/explain", &explain).unwrap_err();
+    assert!(err.contains("must not see"), "{err}");
+
+    let again = prepare(sup, fx, agent, Some(&review["head"]));
+    assert_eq!(again["plan"]["changes"], json!([]), "{again}");
+    let done = json!({ "repoPath": fx.repo, "id": agent, "head": review["head"] });
+    call(sup, "chat/reviewed", &done).unwrap();
+    let again = prepare(sup, fx, agent, None);
+    assert_eq!(again["plan"]["changes"], json!([]), "{again}");
 }
 
 pub fn a_team_does_its_plan() {
@@ -171,6 +218,9 @@ pub fn a_team_does_its_plan() {
     let agent = first["agent"].clone();
     assert_eq!(first["closed"], json!([]));
     assert_eq!(read(&sup, &fx, &agent, "seen"), "false", "no test's code");
+    let brief = read(&sup, &fx, &agent, "brief");
+    let map = brief.split_once("MAP ").expect("the project map").1;
+    assert!(map.contains("src/first.rs"), "{map}");
     let told = read(&sup, &fx, &agent, "told");
     assert!(told.contains("first_answers"), "{told}");
     assert!(told.contains("left: 0"), "{told}");
@@ -192,7 +242,9 @@ pub fn a_team_does_its_plan() {
     let code = read(&sup, &fx, &agent, "src/first.rs");
     assert!(code.starts_with("// Asked for."), "{code}");
 
+    the_review_has_the_test(&sup, &fx, &agent);
     on(&sup, "team/accept", &json!({ "task": FIRST })).unwrap();
+    assert!(!proposes_the_test(&prepare(&sup, &fx, &agent, None)));
     wait_for(&sup, AFTER, "needs_review");
     on(&sup, "team/accept", &json!({ "task": AFTER })).unwrap();
     on(&sup, "team/accept", &json!({ "task": NEVER })).unwrap_err();
@@ -218,7 +270,7 @@ pub fn a_team_does_its_plan() {
     println!("test a_team_does_its_plan ... ok");
 }
 
-fn wait_for_no_agent(sup: &Supervisor) {
+pub fn wait_for_no_agent(sup: &Supervisor) {
     let start = Instant::now();
     while call(sup, "daemon/status", &Value::Null).unwrap()["quotaSnapshot"]["usage"]["active_agents"]
         != 0
@@ -228,8 +280,24 @@ fn wait_for_no_agent(sup: &Supervisor) {
     }
 }
 
+/// The supervisor of a daemon that started again with the goal `saved` in
+/// `file`. The threads of the one before are still in this process, and may
+/// delete the file of their stopped goal once more: then it starts again.
+pub fn started_again(file: &Path, saved: &[u8], start: impl Fn() -> Supervisor) -> Supervisor {
+    let begin = Instant::now();
+    loop {
+        std::fs::write(file, saved).unwrap();
+        let sup = start();
+        sup.bring_teams_back();
+        if goal_now(&sup) != Value::Null {
+            return sup;
+        }
+        assert!(begin.elapsed() < LONGEST, "the goal is not back");
+    }
+}
+
 /// Waits until `goal` looks right.
-fn wait_until(sup: &Supervisor, right: impl Fn(&Value) -> bool) -> Value {
+pub fn wait_until(sup: &Supervisor, right: impl Fn(&Value) -> bool) -> Value {
     let start = Instant::now();
     loop {
         let goal = goal_now(sup);
@@ -316,7 +384,39 @@ pub fn a_team_that_cannot_start_says_why() {
     git(&fx.repo, &["commit", "-q", "-m", "test"]);
     let err = start(&plan()).unwrap_err();
     assert!(err.contains("must be a new file"), "{err}");
+    suggests_areas(&sup, &fx, &now);
     println!("test a_team_that_cannot_start_says_why ... ok");
+}
+
+/// The committed code suggests an area, and those of the user, `areas`, stay.
+fn suggests_areas(sup: &Supervisor, fx: &Fixture, areas: &Value) {
+    std::fs::create_dir_all(fx.repo.join("chat/src")).unwrap();
+    for name in ["input", "list", "tab"] {
+        let code = format!("pub fn {name}() {{}}\n");
+        std::fs::write(fx.repo.join(format!("chat/src/{name}.rs")), code).unwrap();
+    }
+    git(&fx.repo, &["add", "."]);
+    git(&fx.repo, &["commit", "-q", "-m", "chat"]);
+    let project = json!({ "repoPath": fx.repo });
+    match call(sup, "team/suggest_areas", &project) {
+        Ok(suggested) => {
+            // The modules of the tasks have no word in common.
+            let expected = json!([
+                { "name": "Team 1", "paths": ["src"] },
+                { "name": "Chat", "paths": ["chat"] },
+            ]);
+            assert_eq!(suggested, json!({ "areas": expected, "busy": [] }));
+        }
+        Err(why) => assert_unavailable(&why),
+    }
+    let mut draft = project.clone();
+    draft["areas"] = json!([{ "name": "Chat", "paths": ["chat", "chat/src/tab.rs"] }]);
+    let counts = call(sup, "team/count_files", &draft).unwrap();
+    assert_eq!(counts["areas"], json!([[2, 1]]));
+    draft["areas"][0]["name"] = json!("");
+    let refused = call(sup, "team/count_files", &draft).unwrap_err();
+    assert!(refused.contains("a team's name"), "{refused}");
+    assert_eq!(&call(sup, "team/areas", &project).unwrap(), areas);
 }
 
 /// After the daemon started again the team waits for the user, and then the
@@ -339,10 +439,8 @@ pub fn a_team_goes_on_after_the_daemon_started_again() {
     on(&sup, "team/stop", &json!({})).unwrap();
     assert!(!file.exists(), "a stopped goal leaves the disk");
     wait_for_no_agent(&sup);
-    std::fs::write(&file, saved).unwrap();
 
-    let sup = fx.supervisor_with(&exe, &one, &json!({}));
-    sup.bring_teams_back();
+    let sup = started_again(&file, &saved, || fx.supervisor_with(&exe, &one, &json!({})));
     let goal = goal_now(&sup);
     assert_eq!(goal["state"], "paused");
     let list = call(&sup, "agent/list", &Value::Null).unwrap();

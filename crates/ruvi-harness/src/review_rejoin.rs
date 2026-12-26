@@ -1,0 +1,79 @@
+//! An open review joined again with the user's files, after they changed
+//! (`docs/collective-design.md` §8, Ruvi's decision 0050).
+
+use ruvi_plugin_sdk::tokio::host::Host;
+use serde_json::{Value, json};
+
+use crate::protocol::methods;
+use crate::review::{assemble_review, nodes_of, point_into};
+use crate::review_proofs::OpenedReview;
+
+/// JSON-RPC error code for an edit of a buffer that changed since it was
+/// read.
+const STALE_VERSION: i64 = -32011;
+/// How often a join starts over because the user was typing in the file.
+const MAX_TRIES: usize = 3;
+
+/// Joins the work of `opened` with the user's files as they are now, and
+/// updates the review in Ruvi and in its chat. Returns it as it is now, or
+/// `None` when that changes nothing or nothing can be joined.
+///
+/// # Errors
+/// When a file can't be read or joined, or Ruvi refuses the update. The
+/// review is as it was then.
+pub(crate) async fn rejoin(
+    host: &Host,
+    opened: &OpenedReview,
+) -> Result<Option<OpenedReview>, String> {
+    let mut tries = 1;
+    loop {
+        let files = assemble_review(host, &opened.work).await?;
+        if let Some(err) = files.join_failed {
+            // Without the join the agent's changes would vanish from the tab.
+            return Err(err);
+        }
+        if files.proposed == opened.files.proposed {
+            return Ok(None);
+        }
+        if files.proposed.is_empty() {
+            // Ruvi can't show a review of nothing; its map says why.
+            return Ok(None);
+        }
+        let update = json!({
+            "review": opened.review,
+            "description": opened.work.summary(&files).unwrap_or_default(),
+            "changes": files.proposed,
+        });
+        match host
+            .request::<_, Value>(methods::REVIEW_UPDATE, &update)
+            .await
+        {
+            Ok(_) => {
+                let note = opened.work.note(opened.review, &files);
+                opened.outcomes.updated(opened.review, note);
+                return Ok(Some(OpenedReview {
+                    files,
+                    ..opened.clone()
+                }));
+            }
+            Err(err) if err.code == STALE_VERSION && tries < MAX_TRIES => tries += 1,
+            Err(err) => return Err(err.message),
+        }
+    }
+}
+
+/// Points `raw_nodes`, as the daemon sent them, into `joined`, and returns
+/// the ones that differ from `before`.
+pub(crate) fn changed_nodes(
+    joined: &mut OpenedReview,
+    raw_nodes: Vec<Value>,
+    before: &[Value],
+) -> Vec<Value> {
+    let mut flow = json!({ "nodes": raw_nodes });
+    point_into(&mut flow, &json!(joined.review), &joined.files);
+    let nodes = nodes_of(&flow);
+    let changed = nodes.iter().filter(|node| !before.contains(node));
+    let changed = changed.cloned().collect();
+    (joined.raw_nodes, joined.nodes) = (raw_nodes, nodes);
+    changed
+}

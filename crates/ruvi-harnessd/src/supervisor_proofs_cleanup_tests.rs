@@ -44,14 +44,16 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().join("repo");
+        // Canonical paths, so they compare equal to what git reports (the
+        // temporary folder of macOS is behind a symlink).
+        let root = tmp.path().canonicalize().unwrap();
+        let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "--quiet", "--initial-branch=main"]);
         std::fs::write(repo.join("lib.rs"), "pub fn v() {}\n").unwrap();
         git(&repo, &["add", "lib.rs"]);
         git(&repo, &["commit", "--quiet", "-m", "init"]);
-        let repo = repo.canonicalize().unwrap();
-        let sup = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default());
+        let sup = Supervisor::with_config(root.join("data"), HarnessConfig::default());
         Self {
             _tmp: tmp,
             sup,

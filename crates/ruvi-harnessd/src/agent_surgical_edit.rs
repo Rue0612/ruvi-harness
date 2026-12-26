@@ -200,6 +200,18 @@ impl FileCreator for ZoneCWriter {
     }
 }
 
+impl ZoneCWriter {
+    /// Removes the file at `path`.
+    ///
+    /// # Errors
+    /// A line that says why it is still there.
+    pub(crate) fn remove(&self, path: &str) -> Result<(), String> {
+        self.step(REMOVE_PROGRAM, &[OPTIONS_END, path], None)
+            .map(drop)
+            .map_err(|step| format!("cannot remove `{path}` ({step} failed)"))
+    }
+}
+
 /// One agent's surgical edits.
 #[derive(Debug)]
 pub struct SurgicalEdits {

@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use collective::plan::Plan;
-use collective::team::{Failure, Team, Why};
+use collective::team::{Code, Failure, Team, Why};
 use serde_json::json;
 
-use super::{Goals, NewGoal};
+use super::{Goal, Goals, NewGoal};
 use crate::agent_activity::Changes;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
@@ -15,11 +15,11 @@ use crate::team_files::TeamFiles;
 const EXAMPLE: &str = include_str!("../../collective/src/plan/example.toml");
 
 /// With no days, nothing is written.
-fn no_files() -> TeamFiles {
+pub(super) fn no_files() -> TeamFiles {
     TeamFiles::new(Path::new("/nonexistent"), 0)
 }
 
-fn no_areas() -> ProjectAreas {
+pub(super) fn no_areas() -> ProjectAreas {
     ProjectAreas::new(Path::new("/nonexistent"))
 }
 
@@ -89,6 +89,42 @@ fn a_goal_is_listed_with_its_tasks() {
             "failure": { "message": "left: 1", "at": "src/a.rs:1:2" } }])
     );
     assert_eq!(goal["tasks"][1]["needs"], json!(["ChatTokens"]));
+}
+
+#[test]
+fn a_goal_is_listed_with_what_its_tasks_share() {
+    let (goals, id) = goals();
+    let contract = goals.list()[0]["contracts"][0].clone();
+    assert_eq!(contract["name"], "ChatTokens");
+    assert_eq!(contract["version"], 1);
+    assert_eq!(contract["owner"], "save-tokens");
+    assert_eq!(contract["users"], json!(["show-tokens"]));
+
+    let tests = goals.look(&id, Goal::tests).unwrap();
+    goals.change(&id, Goal::stop);
+    assert!(tests.is_stopped(), "a test that runs ends with the goal");
+}
+
+#[test]
+fn a_task_that_waits_for_the_other_side_is_joining() {
+    let (goals, id) = goals();
+    goals.change(&id, |goal| {
+        let code = Code {
+            head: "h".to_owned(),
+            base: "b".to_owned(),
+            tip: None,
+            with: vec!["show-tokens".to_owned()],
+        };
+        let task = "save-tokens";
+        goal.team.start(task, "claude-1").unwrap();
+        goal.team.started_from(task, "claude-1", code).unwrap();
+        goal.team.passed(task, "claude-1").unwrap();
+    });
+    let task = goals.list()[0]["tasks"][0].clone();
+    assert_eq!(
+        (&task["state"], &task["agent"]),
+        (&json!("joining"), &json!("claude-1"))
+    );
 }
 
 #[test]

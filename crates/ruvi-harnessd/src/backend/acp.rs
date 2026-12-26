@@ -1,5 +1,5 @@
 //! Native Agent Client Protocol (ACP) adapter built on
-//! [`agent_client_protocol_schema::v1`] types and [`StdioJsonRpc`].
+//! [`agent_client_protocol_schema::v1`] types and [`super::stdio::StdioJsonRpc`].
 //!
 //! All incoming agent strings, tool updates, and permission requests are treated
 //! as untrusted (`session/request_permission` goes to the caller's permission
@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 use agent_client_protocol_schema::ProtocolVersion;
@@ -25,26 +25,20 @@ use serde_json::Value;
 
 use super::acp_cost::RunningCost;
 use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest};
-use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
+use super::stdio::RpcWriter;
+use super::transport::{BackendTransport, RPC_METHOD_NOT_FOUND, reject_unexpected_incoming};
 use super::{
     AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
-    DEFAULT_TURN_TIMEOUT, PromptRequest, QuotaExhaustedEvent, SessionHandle, SessionOpenRequest,
-    TurnHooks, TurnReport,
+    PromptRequest, QuotaExhaustedEvent, SessionHandle, SessionOpenRequest, TurnHooks, TurnReport,
 };
 
-/// Native ACP JSON-RPC error code conventionally used or custom rate-limit code.
-const RPC_METHOD_NOT_FOUND: i64 = -32601;
+/// Native ACP JSON-RPC error code conventionally used for custom rate-limit responses.
 const RPC_RATE_LIMITED: i64 = -32029;
 const HTTP_TOO_MANY_REQUESTS: u16 = 429;
 
 /// Client adapter speaking standard ACP v1 over stdio JSON-RPC 2.0.
 pub struct AcpBackend {
-    provider_id: String,
-    command: Command,
-    timeout: Duration,
-    turn_timeout: Duration,
-    stderr_log: Option<PathBuf>,
-    transport: Option<StdioJsonRpc>,
+    transport: BackendTransport,
     pending_contexts: BTreeMap<String, String>,
     costs: BTreeMap<String, RunningCost>,
 }
@@ -57,9 +51,11 @@ impl AcpBackend {
         program: impl AsRef<Path>,
         args: Vec<OsString>,
     ) -> Self {
-        let mut command = Command::new(program.as_ref());
-        command.args(args);
-        Self::from_command(provider_id, command)
+        Self {
+            transport: BackendTransport::new(provider_id, program, args),
+            pending_contexts: BTreeMap::new(),
+            costs: BTreeMap::new(),
+        }
     }
 
     /// Configures a backend launched by a ready `command`, such as the Zone A
@@ -67,12 +63,7 @@ impl AcpBackend {
     #[must_use]
     pub fn from_command(provider_id: impl Into<String>, command: Command) -> Self {
         Self {
-            provider_id: provider_id.into(),
-            command,
-            timeout: DEFAULT_RPC_TIMEOUT,
-            turn_timeout: DEFAULT_TURN_TIMEOUT,
-            stderr_log: None,
-            transport: None,
+            transport: BackendTransport::from_command(provider_id, command),
             pending_contexts: BTreeMap::new(),
             costs: BTreeMap::new(),
         }
@@ -81,50 +72,35 @@ impl AcpBackend {
     /// Appends environment variables passed to the ACP subprocess.
     #[must_use]
     pub fn with_env(mut self, envs: Vec<(OsString, OsString)>) -> Self {
-        self.command.envs(envs);
+        self.transport = self.transport.with_env(envs);
         self
     }
 
     /// Overrides the per-RPC wall-clock timeout.
     #[must_use]
     pub const fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+        self.transport.timeout = timeout;
         self
     }
 
     /// Appends the backend's stderr to `path` instead of discarding it.
     #[must_use]
     pub fn with_stderr_log(mut self, path: PathBuf) -> Self {
-        self.stderr_log = Some(path);
+        self.transport = self.transport.with_stderr_log(path);
         self
     }
 
     /// Overrides the wall-clock limit of one prompt turn.
     #[must_use]
     pub const fn with_turn_timeout(mut self, timeout: Duration) -> Self {
-        self.turn_timeout = timeout;
+        self.transport.turn_timeout = timeout;
         self
-    }
-
-    fn ensure_transport(&mut self) -> Result<&mut StdioJsonRpc, BackendError> {
-        if self.transport.is_none() {
-            let stderr = match &self.stderr_log {
-                Some(path) => Stdio::from(super::open_private_log(path)?),
-                None => Stdio::null(),
-            };
-            self.transport = Some(StdioJsonRpc::spawn_with_stderr(
-                &mut self.command,
-                self.timeout,
-                stderr,
-            )?);
-        }
-        self.transport.as_mut().ok_or(BackendError::TransportClosed)
     }
 }
 
 impl AgentBackend for AcpBackend {
     fn provider_id(&self) -> &str {
-        &self.provider_id
+        self.transport.provider_id()
     }
 
     fn initialize(&mut self) -> Result<BackendCapabilities, BackendError> {
@@ -135,15 +111,17 @@ impl AgentBackend for AcpBackend {
                 env!("CARGO_PKG_VERSION"),
             ));
         let params = serde_json::to_value(req)?;
-        let raw = self.ensure_transport()?.call_with_handler(
+        let raw = self.transport.ensure_transport()?.call_with_handler(
             AGENT_METHOD_NAMES.initialize,
             &params,
-            reject_unexpected_incoming,
+            |writer, msg| {
+                reject_unexpected_incoming(writer, msg, "method not handled during setup")
+            },
         )?;
         let resp: InitializeResponse = serde_json::from_value(raw)?;
         let _ = resp.agent_capabilities;
         Ok(BackendCapabilities {
-            provider_id: self.provider_id.clone(),
+            provider_id: self.provider_id().to_owned(),
             kind: BackendKind::Acp,
             models: Vec::new(),
             supports_fork: false,
@@ -154,10 +132,12 @@ impl AgentBackend for AcpBackend {
 
     fn open_session(&mut self, req: &SessionOpenRequest) -> Result<SessionHandle, BackendError> {
         let params = new_session_params(req)?;
-        let raw = self.ensure_transport()?.call_with_handler(
+        let raw = self.transport.ensure_transport()?.call_with_handler(
             AGENT_METHOD_NAMES.session_new,
             &params,
-            reject_unexpected_incoming,
+            |writer, msg| {
+                reject_unexpected_incoming(writer, msg, "method not handled during setup")
+            },
         )?;
         let resp: NewSessionResponse = serde_json::from_value(raw)?;
         let session_id = resp.session_id.0.to_string();
@@ -166,7 +146,7 @@ impl AgentBackend for AcpBackend {
                 .insert(session_id.clone(), ctx.clone());
         }
         Ok(SessionHandle {
-            provider_id: self.provider_id.clone(),
+            provider_id: self.provider_id().to_owned(),
             session_id,
         })
     }
@@ -195,9 +175,9 @@ impl AgentBackend for AcpBackend {
         );
         let params = serde_json::to_value(acp_req)?;
         let mut events = Vec::new();
-        let turn_timeout = self.turn_timeout;
+        let turn_timeout = self.transport.turn_timeout();
         let mut cost = self.costs.remove(&req.session_id).unwrap_or_default();
-        let outcome = self.ensure_transport()?.call_with_timeout(
+        let outcome = self.transport.ensure_transport()?.call_with_timeout(
             AGENT_METHOD_NAMES.session_prompt,
             &params,
             turn_timeout,
@@ -226,7 +206,7 @@ impl AgentBackend for AcpBackend {
                 let http_status =
                     message_mentions_429(code, &message).then_some(HTTP_TOO_MANY_REQUESTS);
                 let quota = QuotaExhaustedEvent {
-                    provider_id: self.provider_id.clone(),
+                    provider_id: self.provider_id().to_owned(),
                     reason: message,
                     retry_after_secs: None,
                     http_status,
@@ -248,7 +228,7 @@ impl AgentBackend for AcpBackend {
 
     fn cancel_handle(&mut self, session_id: &str) -> Result<CancelHandle, BackendError> {
         let note = CancelNotification::new(SessionId::new(session_id));
-        let transport = self.ensure_transport()?;
+        let transport = self.transport.ensure_transport()?;
         Ok(CancelHandle {
             params: serde_json::to_value(note)?,
             writer: transport.writer(),
@@ -258,10 +238,7 @@ impl AgentBackend for AcpBackend {
     }
 
     fn shutdown(&mut self) -> Result<(), BackendError> {
-        if let Some(mut transport) = self.transport.take() {
-            transport.shutdown()?;
-        }
-        Ok(())
+        self.transport.shutdown()
     }
 }
 
@@ -280,13 +257,6 @@ pub(crate) fn new_session_params(req: &SessionOpenRequest) -> Result<Value, Back
     Ok(serde_json::to_value(
         NewSessionRequest::new(&req.cwd).mcp_servers(servers),
     )?)
-}
-
-fn reject_unexpected_incoming(writer: &mut RpcWriter, msg: &Value) -> Result<(), BackendError> {
-    if let (Some(id), Some(_method)) = (msg.get("id"), msg.get("method")) {
-        writer.send_error(id, RPC_METHOD_NOT_FOUND, "method not handled during setup")?;
-    }
-    Ok(())
 }
 
 fn handle_prompt_incoming(
@@ -399,7 +369,9 @@ fn permission_outcome(params: Value, ask: &mut PermissionAsk<'_>) -> RequestPerm
     };
     let wanted = match ask(&request) {
         PermissionDecision::Allow => PermissionOptionKind::AllowOnce,
-        PermissionDecision::Deny | PermissionDecision::TooLong => PermissionOptionKind::RejectOnce,
+        PermissionDecision::Deny | PermissionDecision::TooLong | PermissionDecision::Later => {
+            PermissionOptionKind::RejectOnce
+        }
     };
     req.options
         .iter()

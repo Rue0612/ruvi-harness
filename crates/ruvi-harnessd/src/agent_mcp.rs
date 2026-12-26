@@ -8,7 +8,7 @@
 //! each at most [`MAX_MCP_MESSAGE_BYTES`]; a longer one closes the connection.
 
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_bytes};
 use ruvi_harness_sandbox::unix_socket;
 use serde_json::{Value, json};
 
@@ -169,20 +170,19 @@ pub fn serve_mcp_connection(
     let mut reader = BufReader::new(stream);
     let mut line = Vec::new();
     loop {
-        line.clear();
-        let Ok(read) = read_message(&mut reader, &mut line) else {
+        let Ok(read) = read_bounded_bytes(&mut reader, &mut line, MAX_MCP_MESSAGE_BYTES) else {
             return;
         };
         let answer = match read {
-            Message::End => return,
-            Message::TooLong => {
+            BoundedLine::Eof => return,
+            BoundedLine::TooLong => {
                 let too_long = format!("message longer than {MAX_MCP_MESSAGE_BYTES} bytes");
                 let _ = write_message(&mut writer, &error(INVALID_REQUEST, &too_long));
                 let _ = writer.shutdown(Shutdown::Both);
                 return;
             }
-            Message::Line if line.trim_ascii().is_empty() => continue,
-            Message::Line => match serde_json::from_slice::<Value>(&line) {
+            BoundedLine::Line(bytes) if bytes.trim_ascii().is_empty() => continue,
+            BoundedLine::Line(bytes) => match serde_json::from_slice::<Value>(bytes) {
                 Ok(message) => service.handle(caller, &message),
                 Err(err) => Some(error(PARSE_ERROR, &err.to_string())),
             },
@@ -193,33 +193,6 @@ pub fn serve_mcp_connection(
             return;
         }
     }
-}
-
-/// One read from the connection.
-enum Message {
-    /// A whole line (or the last bytes before EOF) is in the buffer.
-    Line,
-    /// The peer closed the connection.
-    End,
-    /// The line exceeds [`MAX_MCP_MESSAGE_BYTES`].
-    TooLong,
-}
-
-/// Reads up to one newline without ever buffering more than the limit.
-fn read_message(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Message> {
-    // One extra byte for the newline, one more to notice an oversized line.
-    let cap = u64::try_from(MAX_MCP_MESSAGE_BYTES).unwrap_or(u64::MAX) + 2;
-    let read = reader.by_ref().take(cap).read_until(b'\n', line)?;
-    if read == 0 {
-        return Ok(Message::End);
-    }
-    if line.last() == Some(&b'\n') {
-        line.pop();
-    }
-    if line.len() > MAX_MCP_MESSAGE_BYTES {
-        return Ok(Message::TooLong);
-    }
-    Ok(Message::Line)
 }
 
 fn write_message(writer: &mut UnixStream, message: &Value) -> io::Result<()> {

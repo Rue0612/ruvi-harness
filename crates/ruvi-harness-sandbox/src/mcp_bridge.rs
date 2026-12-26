@@ -14,6 +14,8 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::thread;
 
+use crate::bounded_line::{BoundedLine, read_bounded_bytes};
+
 /// First argument selecting the bridge mode of the trampoline binaries.
 pub const MCP_BRIDGE_ARG: &str = "mcp-bridge";
 /// Largest MCP message, newline excluded, carried in either direction.
@@ -69,23 +71,21 @@ where
 /// Forwards whole lines until EOF; refuses one over the bound without
 /// forwarding any of it.
 fn copy_messages(mut reader: impl BufRead, writer: &mut impl Write) -> io::Result<()> {
-    // One extra byte for the newline, one more to notice an oversized line.
-    let cap = u64::try_from(MAX_MCP_MESSAGE_BYTES).unwrap_or(u64::MAX) + 2;
     let mut line = Vec::new();
     loop {
-        line.clear();
-        if reader.by_ref().take(cap).read_until(b'\n', &mut line)? == 0 {
-            return Ok(());
+        match read_bounded_bytes(&mut reader, &mut line, MAX_MCP_MESSAGE_BYTES)? {
+            BoundedLine::Eof => return Ok(()),
+            BoundedLine::TooLong => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("message longer than {MAX_MCP_MESSAGE_BYTES} bytes"),
+                ));
+            }
+            BoundedLine::Line(bytes) => {
+                writer.write_all(bytes)?;
+                writer.flush()?;
+            }
         }
-        let body = line.strip_suffix(b"\n").unwrap_or(&line);
-        if body.len() > MAX_MCP_MESSAGE_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("message longer than {MAX_MCP_MESSAGE_BYTES} bytes"),
-            ));
-        }
-        writer.write_all(&line)?;
-        writer.flush()?;
     }
 }
 

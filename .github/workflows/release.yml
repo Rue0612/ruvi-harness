@@ -29,7 +29,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A fixed name: ci.yml, called below, sees this workflow's name in
+  # `github.workflow`. With the same group, GitHub cancels its CI job as a
+  # deadlock and the release never builds.
+  group: release-assets-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -278,17 +281,11 @@ jobs:
         with:
           name: release-bundle
           path: dist
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify release bundle
         run: |
           chmod 0755 dist/ruvi-harness-* dist/ruvi-harnessd-* dist/collective-*
           (cd dist && sha256sum -c SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            --generate-notes \
-            dist/*
+      # Before publishing, so a release never exists without its provenance.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -296,6 +293,15 @@ jobs:
             dist/ruvi-harness-*
             dist/ruvi-harnessd-*
             dist/collective-*
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --generate-notes \
+            dist/*
 
   attach-macos:
     name: Attach macOS executables to the release
@@ -314,7 +320,7 @@ jobs:
         with:
           name: dist-aarch64-macos
           path: macos
-      - name: Upload macOS executables and refresh SHA256SUMS
+      - name: Stage macOS executables and refresh SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -333,11 +339,16 @@ jobs:
             LC_ALL=C sha256sum ruvi-harness-* ruvi-harnessd-* collective-* > SHA256SUMS
             sha256sum -c SHA256SUMS
           )
-          gh release upload "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --clobber \
-            dist/*-aarch64-macos dist/SHA256SUMS
+      # Before publishing, so a release never exists without its provenance.
       - name: Attest macOS build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*-aarch64-macos
+      - name: Upload macOS executables and refreshed SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber \
+            dist/*-aarch64-macos dist/SHA256SUMS
