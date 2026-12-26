@@ -165,9 +165,11 @@ struct Plugin {
 
 impl Plugin {
     fn new(host: Host) -> Self {
+        #[cfg(unix)]
+        let home = Home::default();
         Self {
             #[cfg(unix)]
-            chats: Chats::new(host.clone()),
+            chats: Chats::new(host.clone(), home.sign_ins.clone()),
             host,
             session: None,
             granted: Vec::new(),
@@ -175,7 +177,7 @@ impl Plugin {
             ready: false,
             busy: Arc::new(AtomicBool::new(false)),
             #[cfg(unix)]
-            home: Home::default(),
+            home,
             #[cfg(unix)]
             map: AgentsMap::default(),
             #[cfg(unix)]

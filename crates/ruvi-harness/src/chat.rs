@@ -39,6 +39,7 @@ use crate::models_rows::Choice;
 use crate::news::News;
 use crate::outcome::{Agent, Outcomes};
 use crate::review::Reviews;
+use crate::sign_in_view::SignInView;
 
 /// Title prefix of a chat tab.
 const TAB_TITLE_PREFIX: &str = "Chat";
@@ -96,17 +97,20 @@ pub struct Chats {
     news: News,
     /// Set when the chats are saved.
     saver: Option<Saver>,
+    /// Signs an agent in again when its sign-in ends.
+    sign_ins: SignInView,
 }
 
 impl Chats {
     /// Chats that are saved, and whose turns end in a review when the
     /// daemon's write policy is `review`.
-    pub fn new(host: Host) -> Self {
+    pub fn new(host: Host, sign_ins: SignInView) -> Self {
         let outcomes = Outcomes::default();
         Self {
             reviews: Some(Reviews::new(outcomes.clone())),
             outcomes,
             saver: Some(Saver::new(host)),
+            sign_ins,
             ..Self::default()
         }
     }
@@ -227,6 +231,7 @@ impl Chats {
         tokio::spawn(async move {
             let mut message = message;
             loop {
+                let sent = message.clone();
                 let turn = Turn {
                     host: host.clone(),
                     target: target.clone(),
@@ -241,6 +246,13 @@ impl Chats {
                     limit_key: limit_key.clone(),
                 };
                 let ended = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
+                if let Some(when) = ended.signed_out {
+                    let place = (&target, &feed, input);
+                    if let Some(again) = chats.sign_in_again(&host, place, sent, when).await {
+                        message = again;
+                        continue;
+                    }
+                }
                 let alone = ended.alone && matches!(ended.end, TurnEnd::Finished);
                 let alone = alone.then(|| chats.work_alone(&host, input)).flatten();
                 // Before those that wait: it goes on with the turn's goal.
@@ -466,6 +478,8 @@ pub(crate) use ai::runs as running_ai;
 mod asks;
 #[path = "chat_locate.rs"]
 mod locate;
+#[path = "chat_sign_in.rs"]
+mod sign_in;
 #[path = "chat_team.rs"]
 mod team;
 #[path = "chat_unfinished.rs"]

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::chat::{Start, open};
+use crate::sign_in_view::SignInView;
 use crate::test_daemon::{Ruvi, fake};
 use ruvi_plugin_sdk::protocol::methods;
 
@@ -62,7 +63,10 @@ async fn reopened_with(
         project_root: dir.path().join("project"),
         socket: dir.path().join("daemon.sock"),
     };
-    let (host, chats) = (ruvi.host.clone(), Chats::new(ruvi.host.clone()));
+    let (host, chats) = (
+        ruvi.host.clone(),
+        Chats::new(ruvi.host.clone(), SignInView::default()),
+    );
     tokio::spawn(async move { open(&host, &chats, target, worktree, start).await });
     let mut calls = Vec::new();
     let quiet = Duration::from_millis(500);
@@ -174,7 +178,10 @@ async fn a_message_sent_while_it_opens_waits() {
         project_root: dir.path().join("project"),
         socket: dir.path().join("daemon.sock"),
     };
-    let (host, chats) = (ruvi.host.clone(), Chats::new(ruvi.host.clone()));
+    let (host, chats) = (
+        ruvi.host.clone(),
+        Chats::new(ruvi.host.clone(), SignInView::default()),
+    );
     let (opening, worktree) = (chats.clone(), dir.path().join("worktree"));
     let started = host.clone();
     tokio::spawn(async move { open(&started, &opening, target, worktree, Start::default()).await });
