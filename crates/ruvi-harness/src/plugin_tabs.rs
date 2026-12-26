@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ruvi_plugin_sdk::protocol::{Level, PERMISSION_DENIED, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
@@ -18,7 +19,6 @@ use crate::commands::Subcommand;
 use crate::home;
 use crate::models_rows::Choice;
 use crate::models_view::{Asked, For, Who, ask};
-use crate::protocol::{Level, PERMISSION_DENIED, methods};
 use crate::team_waits::TeamWaits;
 
 /// Told, after the agent's id, when its chat goes on.

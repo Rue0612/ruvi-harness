@@ -4,13 +4,11 @@
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::protocol::methods;
+use ruvi_plugin_sdk::protocol::{STALE_VERSION, methods};
+
 use crate::review::{assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
 
-/// JSON-RPC error code for an edit of a buffer that changed since it was
-/// read.
-const STALE_VERSION: i64 = -32011;
 /// How often a join starts over because the user was typing in the file.
 const MAX_TRIES: usize = 3;
 

@@ -2,10 +2,10 @@
 
 use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use ruvi_harnessd::agent_team_forms::TOOL_TEAM_FORM;
+use ruvi_plugin_sdk::protocol::{ChatBlockRef, UiConfirmParams};
 use serde_json::{Value, json};
 
 use crate::confirm::{self, DENY, TITLE_LIMIT};
-use crate::protocol::{ChatBlockRef, ConfirmParams};
 use crate::team_list::Ask;
 
 /// Stands between the names and the contract in the summary of a new name.
@@ -76,7 +76,7 @@ fn one_line(ask: &Ask) -> Option<String> {
 ///
 /// It has no choice for a chat that closes: that is no answer, and the call
 /// goes on waiting.
-pub fn card(ask: &Ask, at: ChatBlockRef) -> Option<ConfirmParams> {
+pub fn card(ask: &Ask, at: ChatBlockRef) -> Option<UiConfirmParams> {
     let Ask {
         tool,
         summary,
@@ -84,7 +84,7 @@ pub fn card(ask: &Ask, at: ChatBlockRef) -> Option<ConfirmParams> {
         ..
     } = ask;
     let whole = json!({ "tool": tool, "summary": summary, "input": input });
-    let mut params = ConfirmParams {
+    let mut params = UiConfirmParams {
         cancel_id: None,
         default_id: Some(DENY.to_owned()),
         ..confirm::card(&whole, at)?
@@ -100,7 +100,7 @@ pub fn card(ask: &Ask, at: ChatBlockRef) -> Option<ConfirmParams> {
 }
 
 /// The question about a new name, which is a yes or a no.
-fn about_name(mut params: ConfirmParams, ask: &Ask) -> ConfirmParams {
+fn about_name(mut params: UiConfirmParams, ask: &Ask) -> UiConfirmParams {
     let summary = &ask.summary;
     let shown = if let Some(title) = name_question(ask) {
         params.title = title;

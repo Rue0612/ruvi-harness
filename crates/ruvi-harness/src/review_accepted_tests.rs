@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::Accepted;
-use crate::protocol::methods;
+use ruvi_plugin_sdk::protocol::methods;
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Only buffers with accepted lines that are still unsaved are sent, with the

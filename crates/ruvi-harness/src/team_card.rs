@@ -3,10 +3,10 @@
 //! the numbers on it, and its answers only call a function: no model runs.
 
 use ruvi_harnessd::agent_team::TeamChoice;
+use ruvi_plugin_sdk::protocol::{ChatBlockRef, ConfirmChoice, UiConfirmParams};
 use serde_json::Value;
 
 use crate::confirm::{AskOutcome, choose, wait};
-use crate::protocol::{ChatBlockRef, ConfirmChoice, ConfirmParams};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// The card's title.
@@ -48,13 +48,13 @@ fn message(ask: &Value) -> String {
 
 /// The card in block `at` of the agent's chat.
 #[must_use]
-pub fn card(ask: &Value, at: ChatBlockRef) -> ConfirmParams {
+pub fn card(ask: &Value, at: ChatBlockRef) -> UiConfirmParams {
     let choice = |choice: TeamChoice| ConfirmChoice {
         id: choice.id().to_owned(),
         label: label(choice).to_owned(),
         shortcut: None,
     };
-    ConfirmParams {
+    UiConfirmParams {
         title: TITLE.to_owned(),
         message: message(ask),
         choices: TeamChoice::ALL.map(choice).to_vec(),

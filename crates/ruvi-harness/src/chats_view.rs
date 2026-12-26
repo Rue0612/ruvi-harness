@@ -6,14 +6,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::protocol::{
+    Level, Span, Style, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chat_output::clean;
-use crate::protocol::Level;
-use crate::protocol_home::{
-    ListView, Span, Style, ViewKey, ViewKeyParams, ViewRef, ViewUpdate, methods,
-};
+use crate::mode::{span, view_key};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// What the window sends for the key that opens a chat.
@@ -26,8 +26,8 @@ const DELETE: &str = "delete";
 /// to delete one line.
 const DELETE_PAUSE: Duration = Duration::from_millis(400);
 /// Size of the window, in percent of the screen.
-const WIDTH: u16 = 70;
-const HEIGHT: u16 = 50;
+const WIDTH: u8 = 70;
+const HEIGHT: u8 = 50;
 /// Columns between the parts of a line.
 const GAP: usize = 2;
 /// Told when there is nothing to list.
@@ -60,7 +60,7 @@ pub struct Source {
 
 /// The open window.
 struct Open {
-    view: u64,
+    view: ViewId,
     source: Source,
     /// The chat on each of its lines.
     ids: Vec<String>,
@@ -107,29 +107,29 @@ fn lines(chats: &[Saved], now: u64) -> Vec<Vec<Span>> {
             Style::Muted
         };
         vec![
-            Span::new(format!("{:ids$}", chat.id), Style::Normal),
-            Span::new(format!("{:whens$}", when(chat)), style),
+            span(format!("{:ids$}", chat.id), Style::Normal),
+            span(format!("{:whens$}", when(chat)), style),
             match &chat.title {
-                Some(title) => Span::new(clean(title).replace('\n', " "), Style::Normal),
-                None => Span::new(NO_MESSAGE, Style::Muted),
+                Some(title) => span(clean(title).replace('\n', " "), Style::Normal),
+                None => span(NO_MESSAGE, Style::Muted),
             },
         ]
     };
     chats.iter().map(line).collect()
 }
 
-fn list(chats: &[Saved], source: &Source) -> ListView {
+fn list(chats: &[Saved], source: &Source) -> View {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    ListView {
-        kind: "float",
-        title: "Chats".to_owned(),
-        width: WIDTH,
-        height: HEIGHT,
+    View {
+        kind: ViewKind::Float,
+        title: Some("Chats".to_owned()),
+        width: Some(WIDTH),
+        height: Some(HEIGHT),
         list: true,
         lines: lines(chats, now.unwrap_or_default().as_secs()),
         keys: vec![
-            ViewKey::new(OPEN_KEY, OPEN, "continue"),
-            ViewKey::new(&source.delete_key, DELETE, "delete"),
+            view_key(OPEN_KEY, OPEN, "continue"),
+            view_key(&source.delete_key, DELETE, "delete"),
         ],
     }
 }
@@ -158,7 +158,7 @@ fn ids(chats: Vec<Saved>) -> Vec<String> {
     chats.into_iter().map(|chat| chat.id).collect()
 }
 
-async fn close(host: &Host, view: u64) {
+async fn close(host: &Host, view: ViewId) {
     let _ = host
         .request::<_, Value>(methods::UI_CLOSE, &ViewRef { view })
         .await;
@@ -200,7 +200,7 @@ impl ChatsView {
     /// Takes a `ui/key`: deletes the chat, or closes the window and returns
     /// the chat to go on with.
     pub fn key(&self, host: &Host, params: &Value) -> Option<String> {
-        let ViewKeyParams { view, action, line } = serde_json::from_value(params.clone()).ok()?;
+        let UiKeyParams { view, action, line } = serde_json::from_value(params.clone()).ok()?;
         let mut open = self.lock();
         let shown = open.as_mut().filter(|o| o.view == view && !o.deleting)?;
         let id = shown.ids.get(line?)?.clone();
@@ -222,7 +222,7 @@ impl ChatsView {
     }
 
     /// Deletes chat `id` and shows what is left.
-    async fn delete(&self, host: &Host, view: u64, source: &Source, id: &str) {
+    async fn delete(&self, host: &Host, view: ViewId, source: &Source, id: &str) {
         let deleted = delete(source, id).await;
         let left = fetch(source).await;
         match left {
@@ -231,8 +231,8 @@ impl ChatsView {
                 close(host, view).await;
             }
             Ok(chats) => {
-                let list = list(&chats, source);
-                let update = ViewUpdate { view, list };
+                let content = list(&chats, source);
+                let update = UiUpdateParams { view, content };
                 let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
                 if let Some(open) = self.lock().as_mut().filter(|o| o.view == view) {
                     open.ids = ids(chats);

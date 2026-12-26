@@ -11,7 +11,7 @@ use std::path::Path;
 use ruvi_harnessd::agent_output::{CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES};
 use serde_json::Value;
 
-use crate::protocol::ChatBlockKind;
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 
 /// Shown once a turn reaches [`TURN_OUTPUT_LIMIT_BYTES`].
 const LIMIT_NOTICE: &str = "live output limit reached; the rest of this turn is not shown";

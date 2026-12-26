@@ -9,6 +9,9 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use ruvi_plugin_sdk::protocol::{
+    Level, UiConfirmResult, UiKeyParams, UiUpdateParams, ViewId, ViewRef, methods,
+};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,8 +25,6 @@ use crate::areas_draft::Draft;
 use crate::areas_state::{Areas, Problem, Source, State, USE, question, start, suggested};
 use crate::areas_window::{self as window, MARK, SEND, SPLIT, TAKE_OUT, Window};
 use crate::plugin::show;
-use crate::protocol::{ConfirmResult, Level, methods};
-use crate::protocol_home::{ViewKeyParams, ViewRef, ViewUpdate, methods as view_methods};
 
 /// The tab's title.
 const TITLE: &str = "Harness teams";
@@ -142,7 +143,12 @@ impl AreasScreen {
 
     /// Takes a `ui/key`. Returns whether it is of this screen's window.
     pub fn key(&self, host: &Host, params: &Value) -> bool {
-        let Ok(ViewKeyParams { view, action, line }) = ViewKeyParams::deserialize(params) else {
+        let Ok(UiKeyParams {
+            view: ViewId(view),
+            action,
+            line,
+        }) = UiKeyParams::deserialize(params)
+        else {
             return false;
         };
         let open = self.with(|state| state.window.as_ref().map(|window| window.view));
@@ -367,7 +373,7 @@ impl AreasScreen {
             let same = "these teams are already in use".to_owned();
             return show(host, true, Level::Info, same).await;
         };
-        let answer = host.request::<_, ConfirmResult>(methods::UI_CONFIRM, &question);
+        let answer = host.request::<_, UiConfirmResult>(methods::UI_CONFIRM, &question);
         let yes = match answer.await {
             Ok(answer) => answer.choice.as_deref() == Some(USE),
             Err(err) => return show(host, true, Level::Error, err.message).await,
@@ -424,11 +430,8 @@ impl AreasScreen {
             let empty = "this team has no folder yet: add one on its card".to_owned();
             return show(host, true, Level::Info, empty).await;
         }
-        match host
-            .request::<_, ViewRef>(view_methods::UI_OPEN, &list)
-            .await
-        {
-            Ok(ViewRef { view }) => {
+        match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
+            Ok(ViewRef { view: ViewId(view) }) => {
                 self.with(|state| {
                     state.window = Some(Window {
                         view,
@@ -452,22 +455,23 @@ impl AreasScreen {
                 window::list(&state.draft, counts, team, marked, &state.source.keys)?;
             let view = window.view;
             window.lines = lines;
-            (!window.lines.is_empty()).then_some(ViewUpdate { view, list })
+            (!window.lines.is_empty()).then_some(UiUpdateParams {
+                view: ViewId(view),
+                content: list,
+            })
         });
         let Some(update) = update.flatten() else {
             return self.close_window(host).await;
         };
-        let _ = host
-            .request::<_, Value>(view_methods::UI_UPDATE, &update)
-            .await;
+        let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
     }
 
     async fn close_window(&self, host: &Host) {
         if let Some(window) = self.with(|state| state.window.take()).flatten() {
-            let view = ViewRef { view: window.view };
-            let _ = host
-                .request::<_, Value>(view_methods::UI_CLOSE, &view)
-                .await;
+            let view = ViewRef {
+                view: ViewId(window.view),
+            };
+            let _ = host.request::<_, Value>(methods::UI_CLOSE, &view).await;
         }
     }
 }

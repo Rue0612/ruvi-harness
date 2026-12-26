@@ -1,8 +1,8 @@
 //! The window of AI models against a fake daemon.
 
 use super::*;
-use crate::protocol_home::methods as host_methods;
 use crate::test_daemon::{Ruvi, fake};
+use ruvi_plugin_sdk::protocol::methods as host_methods;
 
 const VIEW: u64 = 5;
 

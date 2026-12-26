@@ -9,6 +9,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ruvi_harnessd::config::HarnessConfig;
+use ruvi_plugin_sdk::protocol::{
+    Capability, CommandCompleteParams, CommandRunParams, INVALID_PARAMS, InitializeParams, Level,
+    METHOD_NOT_FOUND, MessageParams, PROTOCOL_VERSION, TabOpenParams, methods,
+};
 use ruvi_plugin_sdk::tokio::framing::{read_message, write_message};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
@@ -35,18 +39,21 @@ use crate::home::{Home, Place};
 #[cfg(unix)]
 use crate::models_view::ModelsView;
 #[cfg(unix)]
-use crate::plan_text::PlanTexts;
-use crate::protocol::{
-    BUF_WRITE_POST as WRITTEN, CommandCompleteParams, CommandRunParams, INVALID_PARAMS,
-    InitializeParams, Level, METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS,
-    TabOpenParams, methods,
-};
-#[cfg(unix)]
-use crate::protocol_home::methods as home_methods;
+use crate::plan_text::{PlanTexts, WRITTEN};
 #[cfg(unix)]
 use crate::team_waits::TeamWaits;
 #[cfg(unix)]
 use crate::worktrees_view::WorktreesView;
+
+/// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
+/// as named in the plugin's `allow` list.
+pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
+    Capability::Ui,
+    Capability::Review,
+    Capability::EditorRead,
+    Capability::ProjectRead,
+    Capability::ListenLocal,
+];
 
 #[cfg(unix)]
 #[path = "plugin_tabs.rs"]
@@ -54,10 +61,6 @@ mod tabs;
 #[cfg(unix)]
 #[path = "plugin_team.rs"]
 mod team;
-
-/// The grant `ui/notify` and `tab/open` need; without it, messages go to
-/// Ruvi's log.
-const UI_GRANT: &str = "ui";
 
 /// Runs the plugin until Ruvi sends `exit` or closes stdin.
 pub async fn run() -> io::Result<()> {
@@ -127,7 +130,7 @@ impl Session {
 struct Plugin {
     host: Host,
     session: Option<Session>,
-    granted: Vec<String>,
+    granted: Vec<Capability>,
     /// Problems found in `initialize`, shown once Ruvi may be called.
     problems: Vec<String>,
     /// One git-changing `:Harness` at a time: two git commands on one
@@ -238,17 +241,17 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_INPUT_CLOSED => self.input_closed(params),
             #[cfg(unix)]
-            home_methods::UI_INPUT_KEY => self.input_key(params),
+            methods::UI_INPUT_KEY => self.input_key(params),
             #[cfg(unix)]
-            home_methods::HOME_SHOW => self.open_home(true),
+            methods::HOME_SHOW => self.open_home(true),
             #[cfg(unix)]
-            home_methods::HOME_ACTION => self.home_action(params),
+            methods::HOME_ACTION => self.home_action(params),
             #[cfg(unix)]
             methods::EDITOR_EVENT => self.texts.saved(&self.host, &params),
             #[cfg(unix)]
-            home_methods::UI_KEY => self.view_key(params),
+            methods::UI_KEY => self.view_key(params),
             #[cfg(unix)]
-            home_methods::UI_CLOSED => self.view_closed(params),
+            methods::UI_CLOSED => self.view_closed(params),
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
@@ -286,7 +289,8 @@ impl Plugin {
         let missing: Vec<&str> = REQUIRED_GRANTS
             .iter()
             .copied()
-            .filter(|g| !params.granted.iter().any(|have| have == g))
+            .filter(|g| !params.granted.contains(g))
+            .map(Capability::name)
             .collect();
         if !missing.is_empty() {
             self.problems.push(format!(
@@ -386,7 +390,10 @@ impl Plugin {
         if !self.has_ui() {
             self.tell_user(
                 Level::Warn,
-                &format!(":{COMMAND_NAME} {what} needs the {UI_GRANT} grant"),
+                &format!(
+                    ":{COMMAND_NAME} {what} needs the {} grant",
+                    Capability::Ui.name()
+                ),
             );
         }
         self.has_ui()
@@ -442,7 +449,7 @@ impl Plugin {
     }
 
     fn has_ui(&self) -> bool {
-        self.granted.iter().any(|g| g == UI_GRANT)
+        self.granted.contains(&Capability::Ui)
     }
 
     /// Shows `message` in Ruvi, or logs it when the plugin may not.
@@ -454,16 +461,16 @@ impl Plugin {
 
 /// Opens the tab an outcome asks for, then shows its message.
 async fn report(host: &Host, ui: bool, outcome: Outcome) {
-    let Outcome {
-        mut message,
-        mut level,
-        open_tab,
-    } = outcome;
-    if let Some((root, title)) = open_tab.filter(|_| ui) {
+    let (mut message, mut level) = (outcome.message, outcome.level);
+    if let Some((root, title)) = outcome.open_tab.filter(|_| ui) {
         let params = TabOpenParams {
-            root,
-            title,
+            root: root.to_string_lossy().into_owned(),
+            title: Some(title),
+            focus: true,
+            transcript: false,
             chat: false,
+            home: false,
+            at_start: false,
         };
         if let Err(err) = host.request::<_, Value>(methods::TAB_OPEN, &params).await {
             message = format!("cannot open a tab: {}", err.message);
@@ -474,11 +481,11 @@ async fn report(host: &Host, ui: bool, outcome: Outcome) {
 }
 
 pub(crate) async fn show(host: &Host, ui: bool, level: Level, message: String) {
+    let params = MessageParams { message, level };
     if !ui {
-        host.notify(methods::LOG, &json!({ "message": message, "level": level }));
+        host.notify(methods::LOG, &params);
         return;
     }
-    let params = NotifyParams { message, level };
     if let Err(err) = host.request::<_, Value>(methods::UI_NOTIFY, &params).await {
         eprintln!("ruvi-harness: cannot show a message: {err}");
     }
