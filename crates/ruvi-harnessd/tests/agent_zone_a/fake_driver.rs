@@ -12,6 +12,7 @@ use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use serde_json::{Value, json};
 
 use super::chat::CHAT_PROMPT;
+use super::draft::{PROPOSE_PROMPT, propose};
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::git::{GIT_PROMPT, look};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
@@ -137,6 +138,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
     match msg["params"]["prompt"].as_str() {
         Some(GIT_PROMPT) => look(),
         Some(TAMPER_PROMPT) => tamper(),
+        Some(PROPOSE_PROMPT) => propose(),
         Some(REMEMBER_PROMPT) => remember(opened),
         Some(prompt) if is_team_prompt(prompt) => work(prompt),
         Some(LONG_COMMAND_PROMPT) => tool_answer(TOOL_SHELL, &json!({ "command": LONG_COMMAND })),
@@ -145,7 +147,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
 }
 
 /// What `tool` answers when called straight on the MCP socket.
-fn tool_answer(tool: &str, arguments: &Value) -> String {
+pub fn tool_answer(tool: &str, arguments: &Value) -> String {
     let socket = PathBuf::from(ZONE_A_MCP_DIR).join(MCP_SOCKET_NAME);
     let mut stream = UnixStream::connect(socket).unwrap();
     let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",

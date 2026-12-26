@@ -21,7 +21,7 @@ pub const CUT_PROMPT_START: &str = "Your last turn was cut short.";
 const REVIEW_PROMPT: &str = "review: add a comment";
 /// The task that is right at the second try, the one after it, and the one
 /// that never is.
-const FIRST: &str = "first";
+pub const FIRST: &str = "first";
 const AFTER: &str = "after";
 const NEVER: &str = "never";
 /// Where the fake agent keeps which task it has.
@@ -72,7 +72,7 @@ fn write_answer(task: &str, answer: u32) {
     std::fs::write(format!("src/{task}.rs"), code).unwrap();
 }
 
-fn plan() -> String {
+pub fn plan() -> String {
     let task = |id: &str, after: &str| {
         format!(
             r#"
@@ -100,7 +100,7 @@ fn {id}_answers() {{
 }
 
 /// A crate with one empty module for each task.
-fn project() -> Fixture {
+pub fn project() -> Fixture {
     let fx = Fixture::at("crate", "team-data");
     let modules = [FIRST, NEVER, AFTER].map(|task| format!("pub mod {task};\n"));
     std::fs::create_dir(fx.repo.join("src")).unwrap();
@@ -118,7 +118,7 @@ fn project() -> Fixture {
     fx
 }
 
-fn goal_now(sup: &Supervisor) -> Value {
+pub fn goal_now(sup: &Supervisor) -> Value {
     call(sup, "agent/list", &Value::Null).unwrap()["goals"][0].clone()
 }
 
@@ -152,7 +152,7 @@ fn read(sup: &Supervisor, fx: &Fixture, agent: &Value, path: &str) -> String {
     std::fs::read_to_string(worktree).unwrap()
 }
 
-fn on(sup: &Supervisor, method: &str, extra: &Value) -> Result<Value, String> {
+pub fn on(sup: &Supervisor, method: &str, extra: &Value) -> Result<Value, String> {
     let mut params = json!({ "goal": "goal-1" });
     super::extend(&mut params, extra);
     call(sup, method, &params)
@@ -218,7 +218,7 @@ pub fn a_team_does_its_plan() {
     println!("test a_team_does_its_plan ... ok");
 }
 
-fn wait_for_no_agent(sup: &Supervisor) {
+pub fn wait_for_no_agent(sup: &Supervisor) {
     let start = Instant::now();
     while call(sup, "daemon/status", &Value::Null).unwrap()["quotaSnapshot"]["usage"]["active_agents"]
         != 0
@@ -229,7 +229,7 @@ fn wait_for_no_agent(sup: &Supervisor) {
 }
 
 /// Waits until `goal` looks right.
-fn wait_until(sup: &Supervisor, right: impl Fn(&Value) -> bool) -> Value {
+pub fn wait_until(sup: &Supervisor, right: impl Fn(&Value) -> bool) -> Value {
     let start = Instant::now();
     loop {
         let goal = goal_now(sup);

@@ -14,7 +14,7 @@ use collective::team::{Team, TeamError, Why};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::hidden_chars::show_hidden;
+use crate::hidden_chars::{show_hidden, show_hidden_lines};
 use crate::supervisor::{
     INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
@@ -86,6 +86,9 @@ impl Supervisor {
     pub(crate) fn dispatch_team(&self, method: &str, params: Value) -> RpcResult {
         match method {
             "team/start" => self.handle_team_start(params),
+            "team/plan" => self.handle_team_plan(params),
+            "team/approve" => self.handle_team_approve(params),
+            "team/refuse" => self.handle_team_refuse(params),
             "team/pause" => self.handle_team_pause(params),
             "team/go_on" => self.handle_team_go_on(params),
             "team/stop" => self.handle_team_stop(params),
@@ -104,7 +107,8 @@ impl Supervisor {
         let req: TeamStartParams = parse_params(params)?;
         let refuse = |why: String| (INVALID_PARAMS, why);
         // The parser quotes the plan's own lines.
-        let plan = Plan::from_toml(&req.plan).map_err(|err| refuse(shown(&err.to_string())))?;
+        let plan = Plan::from_toml(&req.plan)
+            .map_err(|err| refuse(show_hidden_lines(&err.to_string())))?;
         let team = Team::new(plan).map_err(|problems| {
             let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
             refuse(lines.join("\n"))
@@ -137,7 +141,7 @@ impl Supervisor {
         let req: SetAreasParams = parse_params(params)?;
         let root = self.repo_root_of(&req.repo_path)?;
         let areas = self.goals.set_areas(&root, req.areas);
-        let areas = areas.map_err(|why| (INVALID_PARAMS, shown(&why)))?;
+        let areas = areas.map_err(|why| (INVALID_PARAMS, show_hidden_lines(&why)))?;
         Ok(json!({ "areas": areas_json(&root, &areas) }))
     }
 
@@ -255,11 +259,6 @@ impl Supervisor {
             }
         }
     }
-}
-
-fn shown(text: &str) -> String {
-    let lines: Vec<String> = text.lines().map(show_hidden).collect();
-    lines.join("\n")
 }
 
 fn no_goal(id: &str) -> RpcError {

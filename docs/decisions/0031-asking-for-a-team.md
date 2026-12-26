@@ -7,8 +7,8 @@ Accepted, 2026-12-26. Builds decision 6 of [0013](./0013-collective.md), on the 
 - **The harness checks the plan** and answers with every problem. If one agent is enough, it asks you on a card in the chat (`agent/team`). The numbers on the card are counted by the harness, and its only text from the agent is the goal, with invisible characters shown.
 - **"One agent, start now":** in Plan, the chat goes to Build and the same agent starts the work with its plan. In Build it goes on in the same turn.
 - **Closing the card, or no answer in five minutes, starts nothing.**
-- **`teams`** in the config turns all of this on. It is off until a chat can start a team: until then a plan that fits a team, or your choice of a team, only says so.
-- Nothing about the plan is saved, except the card in the saved chat.
+- **`teams`** in the config turns all of this on. It is off until a screen shows the plans.
+- **A plan that fits a team, or your choice of a team,** leaves the plan as a draft for you ([0036](./0036-a-plan-waits-as-a-draft.md)).
 
 **Why:** a plan for a team is still a plan, so there is nothing new to learn. The check costs no tokens. Writing the plan does, but one agent uses it too.
 

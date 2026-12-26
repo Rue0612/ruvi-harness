@@ -11,17 +11,23 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use collective::plan::Task;
 use collective::team::areas::{AreaError, Areas, WantedArea, take_place};
-use collective::team::{Closed, GoalState, TaskState, Team, TeamError, Why};
+use collective::team::{GoalState, Team, TeamError};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::agent_activity::Changes;
 use crate::chats::now;
-use crate::hidden_chars::show_hidden;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
+
+#[path = "team_drafts.rs"]
+mod drafts;
+#[path = "team_goals_json.rs"]
+mod listed;
+
+use self::drafts::Draft;
+pub use self::drafts::{DraftError, NewDraft};
 
 /// How a goal's id starts.
 const ID_PREFIX: &str = "goal-";
@@ -74,9 +80,29 @@ pub struct Goal {
     /// The area of each task that has one.
     #[serde(default)]
     task_areas: BTreeMap<String, String>,
+    /// The place of each task among those of the goal.
+    #[serde(default)]
+    task_places: BTreeMap<String, u32>,
 }
 
 impl Goal {
+    /// A goal with no areas yet, and its tasks in the plan's order.
+    fn new(repo_root: PathBuf, backend: String, team: Team, max_tokens: Option<u64>) -> Self {
+        let ids = team.plan().tasks.iter().map(|task| task.id.clone());
+        Self {
+            repo_root,
+            backend,
+            task_places: ids.zip(1..).collect(),
+            team,
+            max_tokens,
+            done_at: None,
+            stopped: false,
+            areas: Vec::new(),
+            place: None,
+            task_areas: BTreeMap::new(),
+        }
+    }
+
     /// Whether nobody works on it any more, for good.
     #[must_use]
     pub const fn is_over(&self) -> bool {
@@ -135,97 +161,6 @@ impl Goal {
         }
         Ok(())
     }
-
-    fn to_json(&self, id: &str) -> Value {
-        let tasks: Vec<Value> = self
-            .team
-            .plan()
-            .tasks
-            .iter()
-            .zip(1..)
-            .map(|(task, place)| self.task_json(task, place))
-            .collect();
-        let count = |state| {
-            let tasks = self.team.plan().tasks.iter();
-            tasks
-                .filter(|t| self.team.state(&t.id) == Some(state))
-                .count()
-        };
-        json!({
-            "id": id,
-            "name": show_hidden(&self.team.plan().goal),
-            "repoRoot": self.repo_root,
-            "state": if self.stopped { "stopped" } else { goal_state(self.team.goal_state()) },
-            "paused": self.team.paused(),
-            "done": count(TaskState::Done),
-            "total": tasks.len(),
-            "running": count(TaskState::Working),
-            "tokens": self.team.tokens(),
-            "maxTokens": self.max_tokens,
-            "doneAt": self.done_at,
-            "areas": self.areas,
-            "place": self.place,
-            "tasks": tasks,
-        })
-    }
-
-    /// `place` is that of the task among those of its goal: a plan never
-    /// changes, so its order is enough.
-    fn task_json(&self, task: &Task, place: u32) -> Value {
-        let work = self.team.work(&task.id);
-        let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
-        json!({
-            "id": task.id,
-            "goal": show_hidden(&task.goal),
-            "state": self.team.state(&task.id).map(task_state),
-            "after": task.after,
-            "provides": task.provides,
-            "needs": task.needs,
-            "test": task.test.name,
-            "area": self.task_areas.get(&task.id),
-            "place": place,
-            "agent": work.and_then(|work| work.agent().or_else(|| work.in_review())),
-            "tries": work.map(collective::team::Work::tries),
-            "tokens": work.map(collective::team::Work::tokens),
-            "closed": closed,
-        })
-    }
-}
-
-const fn goal_state(state: GoalState) -> &'static str {
-    match state {
-        GoalState::Waiting => "waiting",
-        GoalState::Running => "running",
-        GoalState::Paused => "paused",
-        GoalState::Done => "done",
-    }
-}
-
-const fn task_state(state: TaskState) -> &'static str {
-    match state {
-        TaskState::Waiting => "waiting",
-        TaskState::Next => "next",
-        TaskState::Paused => "paused",
-        TaskState::Working => "working",
-        TaskState::NeedsReview => "needs_review",
-        TaskState::Stuck => "stuck",
-        TaskState::Done => "done",
-    }
-}
-
-fn closed_json(closed: &Closed) -> Value {
-    let (why, failure) = match &closed.why {
-        Why::SameFailure(failure) => ("same_failure", Some(failure)),
-        Why::Limit => ("limit", None),
-        Why::Ended => ("ended", None),
-        Why::Stopped => ("stopped", None),
-        Why::Unsafe => ("unsafe", None),
-    };
-    json!({
-        "agent": closed.agent,
-        "why": why,
-        "failure": failure.map(|f| json!({ "message": f.message, "at": f.at })),
-    })
 }
 
 #[derive(Debug)]
@@ -233,14 +168,18 @@ struct Kept {
     /// How many goals there were.
     count: u64,
     goals: BTreeMap<String, Goal>,
+    /// The plans that wait for the user, with ids of the same count.
+    drafts: BTreeMap<String, Draft>,
     areas: ProjectAreas,
 }
 
 impl Kept {
-    /// The goals on the maps of the project at `root`.
+    /// The goals on the maps of the project at `root`, drafts too.
     fn goals_of(&self, root: &Path) -> impl Iterator<Item = &Goal> {
         let root = root.to_path_buf();
-        self.goals.values().filter(move |g| g.repo_root == root)
+        let drafts = self.drafts.values().map(Draft::goal);
+        let goals = self.goals.values().chain(drafts);
+        goals.filter(move |g| g.repo_root == root)
     }
 
     /// Gives `goal` its areas and a free place on each map that shows it.
@@ -291,6 +230,7 @@ impl Goals {
         let kept = Kept {
             count: 0,
             goals: BTreeMap::new(),
+            drafts: BTreeMap::new(),
             areas,
         };
         Self {
@@ -315,11 +255,16 @@ impl Goals {
         let mut kept = self.lock();
         kept.areas.load()?;
         self.files.tidy()?;
-        for (id, goal) in self.files.load()? {
-            let Some(number) = id.strip_prefix(ID_PREFIX).and_then(|n| n.parse().ok()) else {
+        self.load_drafts(&mut kept)?;
+        for (id, goal) in self.files.load::<Goal>()? {
+            let Some(number) = number(&id) else {
                 continue;
             };
             kept.count = kept.count.max(number);
+            // Approved just before the daemon ended.
+            if kept.drafts.remove(&id).is_some() {
+                self.delete_draft(&id);
+            }
             match goal {
                 Ok(mut goal) => {
                     if goal.is_moving() {
@@ -340,8 +285,11 @@ impl Goals {
     /// When a file can't be deleted.
     pub fn tidy(&self) -> io::Result<()> {
         let mut kept = self.lock();
-        let gone = self.files.tidy()?;
+        let mut gone = self.files.tidy()?;
         kept.goals.retain(|id, _| !gone.contains(id));
+        let drafts = self.files.drafts().tidy()?;
+        kept.drafts.retain(|id, _| !drafts.contains(id));
+        gone.extend(drafts);
         drop(kept);
         if !gone.is_empty() {
             self.changes.tell();
@@ -401,17 +349,7 @@ impl Goals {
     /// When the project has not the area it should go in.
     pub fn add(&self, new: NewGoal) -> Result<String, AreaError> {
         let mut kept = self.lock();
-        let mut goal = Goal {
-            repo_root: new.repo_root,
-            backend: new.backend,
-            team: new.team,
-            max_tokens: new.max_tokens,
-            done_at: None,
-            stopped: false,
-            areas: Vec::new(),
-            place: None,
-            task_areas: BTreeMap::new(),
-        };
+        let mut goal = Goal::new(new.repo_root, new.backend, new.team, new.max_tokens);
         kept.place(&mut goal, new.area.as_deref())?;
         kept.count += 1;
         let id = format!("{ID_PREFIX}{}", kept.count);
@@ -466,11 +404,15 @@ impl Goals {
     #[must_use]
     pub fn list(&self) -> Vec<Value> {
         let kept = self.lock();
-        kept.goals
-            .iter()
-            .map(|(id, goal)| goal.to_json(id))
-            .collect()
+        let goals = kept.goals.iter().map(|(id, goal)| goal.to_json(id));
+        let drafts = kept.drafts.iter().map(|(id, draft)| draft.to_json(id));
+        goals.chain(drafts).collect()
     }
+}
+
+/// The number in the id of a goal.
+fn number(id: &str) -> Option<u64> {
+    id.strip_prefix(ID_PREFIX)?.parse().ok()
 }
 
 #[cfg(test)]

@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 #[path = "agent_zone_a/chat.rs"]
 mod chat;
+#[path = "agent_zone_a/draft.rs"]
+mod draft;
 #[path = "agent_zone_a/explain.rs"]
 mod explain;
 #[path = "agent_zone_a/fake_driver.rs"]
@@ -128,7 +130,8 @@ fn main() {
     team::a_team_keeps_its_limits();
     team::a_team_that_cannot_start_says_why();
     team::a_team_goes_on_after_the_daemon_started_again();
-    println!("agent_zone_a: all 27 checks passed");
+    draft::a_proposed_plan_waits_for_the_user();
+    println!("agent_zone_a: all 28 checks passed");
 }
 
 fn bwrap_works() -> bool {

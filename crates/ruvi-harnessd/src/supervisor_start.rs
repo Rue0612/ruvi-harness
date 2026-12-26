@@ -198,6 +198,8 @@ impl Supervisor {
         let marked = Arc::new(MarkedMessages::default());
         let stats = Arc::new(AgentStats::open(data_dir, &worktree.id));
         let place = ConsolePlace {
+            repo_root: store.repo_root(),
+            backend,
             worktree,
             git: &git,
             own_git: store
