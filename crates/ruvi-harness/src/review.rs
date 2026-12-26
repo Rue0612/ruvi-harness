@@ -195,7 +195,7 @@ async fn assemble_review(
         let target = target.clone();
         let base = base.to_owned();
         let head = head.to_owned();
-        tokio::task::spawn_blocking(move || join_diverged(&target, &base, &head, join_files))
+        tokio::task::spawn_blocking(move || join_diverged(&target, &base, &head, &join_files))
             .await
             .map_err(|err| err.to_string())?
     };
@@ -329,7 +329,7 @@ fn join_diverged(
     target: &Target,
     base: &str,
     head: &str,
-    files: Vec<Value>,
+    files: &[Value],
 ) -> Result<Vec<JoinFileResult>, String> {
     let params = json!({
         "repoPath": target.project_root,

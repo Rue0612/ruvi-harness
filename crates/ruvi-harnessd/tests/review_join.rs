@@ -207,7 +207,7 @@ impl Fixture {
         Some((base, head))
     }
 
-    fn join(&self, base: &str, head: &str, files: Value) -> Value {
+    fn join(&self, base: &str, head: &str, files: &Value) -> Value {
         self.call(
             "review/join",
             &json!({
@@ -222,7 +222,7 @@ impl Fixture {
 
 /// Returns `results` from a `review/join` response, or `None` when sandbox
 /// prerequisites (`bwrap`, indexer helper, git floor) are missing.
-fn results_or_skip(answer: &Value) -> Option<&Vec<Value>> {
+fn results_or_skip(answer: &Value) -> Option<&[Value]> {
     if let Some(error) = answer.get("error") {
         let message = error["message"].as_str().unwrap_or_default();
         assert_eq!(error["code"], REVIEW_ERROR, "{answer}");
@@ -236,7 +236,12 @@ fn results_or_skip(answer: &Value) -> Option<&Vec<Value>> {
         }
         panic!("unexpected review/join error: {answer}");
     }
-    Some(answer["result"]["results"].as_array().expect("results"))
+    Some(
+        answer["result"]["results"]
+            .as_array()
+            .expect("results")
+            .as_slice(),
+    )
 }
 
 #[test]
@@ -255,7 +260,7 @@ fn two_agents_and_unsaved_edit_all_survive() {
     let join_a = fx.join(
         &base_a,
         &head_a,
-        json!([{ "path": "src/lib.rs", "current": USER_UNSAVED_LIB }]),
+        &json!([{ "path": "src/lib.rs", "current": USER_UNSAVED_LIB }]),
     );
     let Some(res_a) = results_or_skip(&join_a) else {
         return;
@@ -271,7 +276,7 @@ fn two_agents_and_unsaved_edit_all_survive() {
     let join_b = fx.join(
         &base_b,
         &head_b,
-        json!([{ "path": "src/lib.rs", "current": text_a }]),
+        &json!([{ "path": "src/lib.rs", "current": text_a }]),
     );
     let Some(res_b) = results_or_skip(&join_b) else {
         return;
@@ -296,7 +301,7 @@ fn same_function_edited_on_both_sides_is_joined_and_marked() {
     let answer = fx.join(
         &base,
         &head,
-        json!([{ "path": "src/lib.rs", "current": SHARED_USER }]),
+        &json!([{ "path": "src/lib.rs", "current": SHARED_USER }]),
     );
     let Some(results) = results_or_skip(&answer) else {
         return;
@@ -323,7 +328,7 @@ fn overlapping_conflict_is_held() {
     let answer = fx.join(
         &base,
         &head,
-        json!([{ "path": "src/lib.rs", "current": CONFLICT_USER }]),
+        &json!([{ "path": "src/lib.rs", "current": CONFLICT_USER }]),
     );
     let Some(results) = results_or_skip(&answer) else {
         return;
@@ -344,7 +349,7 @@ fn path_outside_diff_is_rejected() {
     let answer = fx.join(
         &base,
         &head,
-        json!([{ "path": "Cargo.toml", "current": "x" }]),
+        &json!([{ "path": "Cargo.toml", "current": "x" }]),
     );
     let Some(error) = answer.get("error") else {
         panic!("expected error for path outside diff, got {answer}");
