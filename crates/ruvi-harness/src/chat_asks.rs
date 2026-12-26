@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use ruvi_harnessd::client::DaemonClient;
-use ruvi_plugin_sdk::tokio::host::Host;
+use ruvi_plugin_sdk::protocol::{ChatBlockRef, ChatPlaceParams, TabRef, UiConfirmResult, methods};
 use serde_json::json;
 use tokio::sync::oneshot;
 
@@ -15,16 +15,18 @@ use crate::agents_map_cards::project_name;
 use crate::chat_feed::Feed;
 use crate::confirm::allowed;
 use crate::outcome::Agent;
-use crate::protocol::{ChatBlockRef, ChatPlaceParams, ConfirmResult, methods};
-use crate::team_asks::{card, words};
+use crate::team_asks::{card, is_new_name, words};
 use crate::team_list::{Ask, Goal, Task, Teams};
 use crate::team_minimap::minimap;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Separates a team from its agent.
 const STEP: &str = " › ";
 
 const ALLOWED: &str = "You allowed it once.";
 const DENIED: &str = "You denied it.";
+const YES: &str = "You said yes.";
+const NO: &str = "You said no.";
 /// The goal was stopped, or another Ruvi answered.
 const OVER: &str = "It doesn't wait for you any more.";
 const NO_ANSWER: &str = "Not answered. Open this chat again to answer.";
@@ -78,7 +80,13 @@ impl Question {
     async fn run(self, gone: oneshot::Receiver<()>) {
         let tab = self.feed.tab();
         let block = self.block;
-        let Some(card) = card(&self.ask, ChatBlockRef { tab, block }) else {
+        let Some(card) = card(
+            &self.ask,
+            ChatBlockRef {
+                tab: TabRef(tab),
+                block,
+            },
+        ) else {
             return self.end(TOO_LONG);
         };
         // Ruvi must have the block before the question names it.
@@ -99,7 +107,8 @@ impl Question {
             }
         };
         let result = match answer {
-            Ok(Ok(result)) => serde_json::from_value::<ConfirmResult>(result).unwrap_or_default(),
+            Ok(Ok(result)) => serde_json::from_value::<UiConfirmResult>(result)
+                .unwrap_or(UiConfirmResult { choice: None }),
             Ok(Err(problem)) => return self.end(&format!("Not asked: {}", problem.message)),
             Err(_) => return,
         };
@@ -120,7 +129,12 @@ impl Question {
         });
         let told = tokio::task::spawn_blocking(move || client.call("team/allow", &params)).await;
         match told {
-            Ok(Ok(_)) => self.end(if allow { ALLOWED } else { DENIED }),
+            Ok(Ok(_)) => self.end(match (is_new_name(&self.ask), allow) {
+                (true, true) => YES,
+                (true, false) => NO,
+                (false, true) => ALLOWED,
+                (false, false) => DENIED,
+            }),
             Ok(Err(problem)) => {
                 self.end(&format!("Your answer did not arrive: {problem}"));
                 // It is asked again if it still waits.
@@ -240,10 +254,10 @@ fn place(tab: u64, teams: &Teams, goal: &Goal, task: &Task, agent: &Agent) -> Ch
     let project = project_name(Path::new(&agent.0));
     let steps = [Some(&*project), team, Some(&goal.name), Some(&task.id)];
     ChatPlaceParams {
-        tab,
+        tab: TabRef(tab),
         trail: steps.into_iter().flatten().map(one_line).collect(),
         name: one_line(&team_place(team, &agent.1)),
-        map: minimap(teams, goal, task),
+        map: minimap(teams, goal, task).and_then(|v| serde_json::from_value(v).ok()),
     }
 }
 

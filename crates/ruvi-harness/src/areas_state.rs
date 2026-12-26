@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::client::{ClientError, DaemonClient};
 use ruvi_harnessd::config::TeamKeys;
+use ruvi_plugin_sdk::protocol::{ConfirmChoice, INVALID_PARAMS, Level, UiConfirmParams};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -18,7 +19,6 @@ use crate::areas_draft::{Draft, Told};
 use crate::areas_window::Window;
 use crate::home_facts::told;
 use crate::plugin::show;
-use crate::protocol::{ConfirmChoice, ConfirmParams, INVALID_PARAMS, Level};
 use crate::team_list::Teams;
 
 /// Told while the daemon reads the code, which takes longer the first time.
@@ -186,7 +186,7 @@ pub async fn start(host: &Host, source: Source) -> Result<State, Problem> {
 }
 
 /// The question before the teams count.
-pub fn question(state: &State) -> ConfirmParams {
+pub fn question(state: &State) -> UiConfirmParams {
     let project = state.source.project();
     let teams = count(state.draft.teams.len(), "team");
     let mut lines = vec![
@@ -203,7 +203,7 @@ pub fn question(state: &State) -> ConfirmParams {
         label: label.to_owned(),
         shortcut: None,
     };
-    ConfirmParams {
+    UiConfirmParams {
         title: cut_chars(&format!("Use {teams} in {project}?"), TITLE_CHARS),
         message: lines.join("\n"),
         choices: vec![choice(NOT_YET, "Not yet"), choice(USE, "Use them")],

@@ -72,7 +72,7 @@ fn a_task_has_its_work_and_its_test() {
             "small",
             "Do keep",
             "",
-            "Only it changes   src/keep.rs",
+            "Changes only      src/keep.rs",
             "Gives             nothing",
             "Uses              HintList from ask",
             "Waits for         nothing",

@@ -18,6 +18,7 @@ use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::json;
 
 use crate::agents::AgentSlot;
+use crate::chats::ChatKey;
 use crate::models::ModelUse;
 use crate::supervisor::{QUOTA_EXHAUSTED, RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
@@ -189,6 +190,9 @@ impl Supervisor {
         };
         let started = self.start_new(&store, (&backend, &config, model), lease_id, prepare);
         let (info, _) = started.inspect_err(|_| self.release_lease(lease_id))?;
+        if let Ok(key) = ChatKey::new(store.repo_root(), &info.id) {
+            self.mark_team(&key);
+        }
         // It did nothing yet.
         let forget = || {
             self.close_agent(&root, &info.id);

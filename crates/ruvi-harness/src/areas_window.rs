@@ -4,11 +4,12 @@
 use std::collections::BTreeSet;
 
 use ruvi_harnessd::config::TeamKeys;
+use ruvi_plugin_sdk::protocol::{Style, View, ViewKind};
 
 use crate::agents_map_cards::count;
 use crate::areas_cards::Counts;
 use crate::areas_draft::Draft;
-use crate::protocol_home::{ListView, Span, Style, ViewKey};
+use crate::mode::{span, view_key};
 
 /// What the window sends.
 pub const MARK: &str = "mark";
@@ -16,8 +17,8 @@ pub const SPLIT: &str = "split";
 pub const SEND: &str = "send";
 pub const TAKE_OUT: &str = "take-out";
 /// Size of the window, in percent of the screen.
-const WIDTH: u16 = 80;
-const HEIGHT: u16 = 70;
+const WIDTH: u8 = 80;
+const HEIGHT: u8 = 70;
 /// Before a marked path, and before any other.
 const MARKED: &str = "● ";
 const NOT_MARKED: &str = "  ";
@@ -62,7 +63,7 @@ pub fn list(
     team: u64,
     marked: &BTreeSet<String>,
     keys: &TeamKeys,
-) -> Option<(ListView, Vec<String>)> {
+) -> Option<(View, Vec<String>)> {
     let at = draft.teams.iter().position(|one| one.card == team)?;
     let none = Counts::default();
     let paths = counts.unwrap_or(&none).paths(draft, at);
@@ -73,23 +74,23 @@ pub fn list(
         let files = files.map(|files| count(files, "file"));
         let style = if mark { Style::Accent } else { Style::Normal };
         vec![
-            Span::new(if mark { MARKED } else { NOT_MARKED }, Style::Warn),
-            Span::new(format!("{path:width$}"), style),
-            Span::new(files.unwrap_or_default(), Style::Muted),
+            span(if mark { MARKED } else { NOT_MARKED }, Style::Warn),
+            span(format!("{path:width$}"), style),
+            span(files.unwrap_or_default(), Style::Muted),
         ]
     };
-    let view = ListView {
-        kind: "float",
-        title: format!("Team {}", draft.teams[at].name),
-        width: WIDTH,
-        height: HEIGHT,
-        list: true,
+    let view = View {
+        kind: ViewKind::Float,
+        title: Some(format!("Team {}", draft.teams[at].name)),
         lines: paths.iter().map(line).collect(),
+        width: Some(WIDTH),
+        height: Some(HEIGHT),
+        list: true,
         keys: vec![
-            ViewKey::new(&keys.mark, MARK, "mark"),
-            ViewKey::new(&keys.split, SPLIT, "split"),
-            ViewKey::new(&keys.send, SEND, "send to a team"),
-            ViewKey::new(&keys.take_out, TAKE_OUT, "take out"),
+            view_key(&keys.mark, MARK, "mark"),
+            view_key(&keys.split, SPLIT, "split"),
+            view_key(&keys.send, SEND, "send to a team"),
+            view_key(&keys.take_out, TAKE_OUT, "take out"),
         ],
     };
     let lines = paths.iter().map(|(path, _)| (*path).to_owned()).collect();

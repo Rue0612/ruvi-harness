@@ -267,7 +267,22 @@ pub fn a_team_does_its_plan() {
     assert_eq!(status["quotaSnapshot"]["usage"]["active_agents"], 0);
     let gone = call(&sup, "team/read", &json!({})).unwrap();
     assert_eq!(gone["read"], json!(["goal-1"]));
+    a_message_holds_no_place(&sup, &fx, &agent);
     println!("test a_team_does_its_plan ... ok");
+}
+
+/// Talking to a team's agent after its task starts it for that turn alone.
+fn a_message_holds_no_place(sup: &Supervisor, fx: &Fixture, agent: &Value) {
+    let listed = call(sup, "chat/list", &json!({ "repoPath": fx.repo })).unwrap();
+    let chats = listed["chats"].as_array().unwrap();
+    let chat = chats.iter().find(|chat| chat["id"] == *agent).unwrap();
+    assert_eq!(chat["team"], true, "{chat}");
+    let its = json!({ "repoPath": fx.repo, "id": agent });
+    call(sup, "chat/continue", &its).unwrap();
+    let turn = json!({ "repoPath": fx.repo, "id": agent, "prompt": REVIEW_PROMPT });
+    call(sup, "agent/prompt", &turn).unwrap();
+    let status = call(sup, "daemon/status", &Value::Null).unwrap();
+    assert_eq!(status["quotaSnapshot"]["usage"]["active_agents"], 0);
 }
 
 pub fn wait_for_no_agent(sup: &Supervisor) {
@@ -366,6 +381,9 @@ pub fn a_team_that_cannot_start_says_why() {
     let set = call(&sup, "team/set_areas", &areas).unwrap();
     let now = call(&sup, "team/areas", &json!({ "repoPath": fx.repo })).unwrap();
     assert_eq!(set, now);
+    let unknown = json!({ "repoPath": fx.repo, "goals": { "goal-9": 4 } });
+    let err = call(&sup, "team/set_places", &unknown).unwrap_err();
+    assert!(err.contains("no goal"), "{err}");
     let unknown = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan(), "area": "x" });
     let err = call(&sup, "team/start", &unknown).unwrap_err();
     assert!(err.contains("no such team"), "{err}");

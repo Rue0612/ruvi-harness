@@ -117,7 +117,7 @@ impl Rig {
             (&tab["home"], &tab["atStart"]),
             (&json!(true), &json!(true))
         );
-        let first = rig.take(home_methods::HOME_UPDATE, &Value::Null).await;
+        let first = rig.take(methods::HOME_UPDATE, &Value::Null).await;
         assert_eq!(first["status"][0]["text"], "Build");
         let input = rig
             .take(methods::UI_INPUT_OPEN, &json!({ "input": BOX }))
@@ -153,7 +153,7 @@ impl Rig {
     /// The first update that `matches`.
     async fn shows(&mut self, matches: impl Fn(&Value) -> bool) -> Value {
         loop {
-            let update = self.take(home_methods::HOME_UPDATE, &Value::Null).await;
+            let update = self.take(methods::HOME_UPDATE, &Value::Null).await;
             if matches(&update) {
                 return update;
             }
@@ -235,11 +235,11 @@ async fn a_text_becomes_the_first_message_of_a_new_chat() {
             .complete(&json!({ "id": call["id"], "result": null }));
         let method = call["method"].as_str().unwrap().to_owned();
         match method.as_str() {
-            home_methods::UI_INPUT_STATUS => {
+            methods::UI_INPUT_STATUS => {
                 assert_eq!(call["params"]["status"][0]["text"], "Plan");
                 assert_eq!(call["params"]["status"][1]["text"], " · codex · o3");
             }
-            home_methods::HOME_CLOSE => assert_eq!(call["params"]["tab"], TAB),
+            methods::HOME_CLOSE => assert_eq!(call["params"]["tab"], TAB),
             methods::CHAT_APPEND => {
                 assert_eq!(call["params"]["blocks"][0]["text"], "Count words");
             }
@@ -265,7 +265,7 @@ async fn a_failed_start_gives_the_text_back() {
         update["message"]["text"],
         "codex did not start: claude is not installed"
     );
-    let back = rig.take(home_methods::UI_INPUT_RESTORE, &Value::Null).await;
+    let back = rig.take(methods::UI_INPUT_RESTORE, &Value::Null).await;
     assert_eq!(back, json!({ "input": BOX, "text": "Count words" }));
 }
 
@@ -282,7 +282,7 @@ async fn without_the_daemon_it_says_so() {
         "{message}"
     );
     assert!(rig.submit("Count words"));
-    rig.take(home_methods::UI_INPUT_RESTORE, &Value::Null).await;
+    rig.take(methods::UI_INPUT_RESTORE, &Value::Null).await;
 }
 
 #[tokio::test]
@@ -310,7 +310,7 @@ async fn a_daemon_started_later_is_found() {
     };
     rig.shows(off).await;
     assert!(rig.submit("Count words"));
-    let back = rig.take(home_methods::UI_INPUT_RESTORE, &Value::Null).await;
+    let back = rig.take(methods::UI_INPUT_RESTORE, &Value::Null).await;
     assert_eq!(back["text"], "Count words");
     rig.shows(|u| off(u) && u["message"]["style"] == "error")
         .await;

@@ -6,14 +6,15 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ruvi_plugin_sdk::tokio::host::Host;
-use serde_json::{Value, json};
+use ruvi_plugin_sdk::protocol::{METHOD_NOT_FOUND, UiPendingItem, UiPendingParams, methods};
+use serde_json::Value;
 
 use crate::agents_map::{GROUPED, RETRY, running};
 use crate::chat::{Chats, one_line, team_place};
 use crate::outcome::Agent;
-use crate::protocol::{METHOD_NOT_FOUND, PendingItem, methods};
+use crate::team_asks::listed;
 use crate::team_list::{Goal, GoalState, OnTeam, Task, TaskState, Teams};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Most items Ruvi takes.
 const MAX_ITEMS: usize = 200;
@@ -21,7 +22,7 @@ const MAX_ITEMS: usize = 200;
 /// One thing of a team that waits for the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waits {
-    pub item: PendingItem,
+    pub item: UiPendingItem,
     pub about: OnTeam,
     /// Of the call that waits for a yes.
     pub hash: Option<String>,
@@ -30,7 +31,7 @@ pub struct Waits {
 #[derive(Default)]
 struct State {
     teams: Teams,
-    sent: Vec<PendingItem>,
+    sent: Vec<UiPendingItem>,
     /// This Ruvi lists only what is in the chats.
     old_ruvi: bool,
 }
@@ -76,13 +77,15 @@ impl TeamWaits {
     async fn show(&self, host: &Host, chats: &Chats, root: &Path) {
         let teams = self.show_in_chats(host, chats);
         let items = list(&teams, root, chats);
-        let items: Vec<PendingItem> = items.into_iter().map(|waits| waits.item).collect();
+        let items: Vec<UiPendingItem> = items.into_iter().map(|waits| waits.item).collect();
         let params = {
             let mut state = self.lock();
             if state.old_ruvi || state.sent == items {
                 return;
             }
-            let params = json!({ "items": items });
+            let params = UiPendingParams {
+                items: items.clone(),
+            };
             state.sent = items;
             params
         };
@@ -149,12 +152,13 @@ fn list(teams: &Teams, root: &Path, chats: &Chats) -> Vec<Waits> {
 }
 
 fn of_goal(teams: &Teams, goal: &Goal) -> Vec<Waits> {
-    let item = |id: String, kind, text: String, place: Option<String>| PendingItem {
-        id: one_line(&id),
-        kind,
-        text: one_line(&text),
-        place: one_line(&place.unwrap_or_default()),
-    };
+    let item =
+        |id: String, kind: &'static str, text: String, place: Option<String>| UiPendingItem {
+            id: one_line(&id),
+            kind: kind.to_owned(),
+            text: one_line(&text),
+            place: one_line(&place.unwrap_or_default()),
+        };
     if goal.state == GoalState::Draft {
         let tasks = goal.tasks.len();
         let what = if tasks == 1 { "task" } else { "tasks" };
@@ -174,7 +178,7 @@ fn of_task(
     teams: &Teams,
     goal: &Goal,
     task: &Task,
-    item: &dyn Fn(String, &'static str, String, Option<String>) -> PendingItem,
+    item: &dyn Fn(String, &'static str, String, Option<String>) -> UiPendingItem,
 ) -> Vec<Waits> {
     let team = teams.team_of(goal, Some(task));
     let its = |agent: Option<&String>| match agent {
@@ -191,7 +195,7 @@ fn of_task(
         TaskState::NeedsYes => {
             let asks = task.asks().iter().map(|ask| {
                 let id = format!("{id}/{}", ask.hash);
-                let text = format!("Allow {}? {}", ask.tool, ask.summary);
+                let text = listed(ask);
                 let item = item(id, "permission", text, its(task.agent.as_ref()));
                 waits(item, Some(ask.hash.clone()))
             });

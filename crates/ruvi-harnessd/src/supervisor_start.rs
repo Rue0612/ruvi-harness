@@ -18,7 +18,7 @@ use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENTS_DIR, AgentInfo, LaunchInputs, launch};
 use crate::backend::BackendCapabilities;
-use crate::chats::{Chat, ChatKey, Hold, now};
+use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
@@ -66,6 +66,7 @@ impl Supervisor {
         let model = req.model.clone().or_else(chosen);
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
+        self.repo_cache.insert(&req.repo_path, &store);
         let lease_id = self.acquire_agent_lease(&req.backend)?;
         let started = self.start_new(&store, (&req.backend, &config, model), lease_id, |_| Ok(()));
         self.answer(lease_id, started)
@@ -116,6 +117,7 @@ impl Supervisor {
         let req: AgentIdParams = parse_params(params)?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
+        self.repo_cache.insert(&req.repo_path, &store);
         let key = ChatKey::new(store.repo_root(), &req.id).map_err(err_code(CHAT_ERROR))?;
         let hold = self.chats.hold(&key).map_err(err_code(CHAT_ERROR))?;
         let mut chat = self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
@@ -332,5 +334,6 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         model: None,
         unread: resume.is_some_and(|chat| chat.unread),
         memory: 0,
+        works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
     }
 }

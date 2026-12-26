@@ -15,6 +15,9 @@
 //! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
 
+/// The last number a card of the map can be put at.
+pub use collective::team::areas::MAX_PLACE;
+
 #[cfg(unix)]
 pub mod agent_accepted;
 pub mod agent_activity;
@@ -107,6 +110,8 @@ mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
+#[cfg(unix)]
+mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
 #[cfg(unix)]

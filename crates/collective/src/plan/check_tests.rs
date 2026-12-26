@@ -67,6 +67,73 @@ fn two_tasks_cannot_own_the_same_code() {
     assert_eq!(problems(|plan| plan.tasks[1].owns.push(other)), []);
 }
 
+/// They never run at once, and the later one starts from the accepted work.
+#[test]
+fn a_task_may_own_the_code_of_one_it_comes_after() {
+    let view = item("crates/ruvi-harness/src/chats_view.rs");
+    let with_last = |after: &str| {
+        problems(|plan| {
+            let mut last = plan.tasks[0].clone();
+            last.id = "count-lines".to_owned();
+            last.provides.clear();
+            last.test.file = item("tests/count_lines.rs");
+            last.after = vec![after.to_owned()];
+            plan.tasks[1].after = vec!["save-tokens".to_owned()];
+            // It shares code with both.
+            last.owns.push(view);
+            plan.tasks.push(last);
+        })
+    };
+    // Also after the first one, through the second.
+    assert_eq!(with_last("show-tokens"), []);
+}
+
+#[test]
+fn two_tasks_after_the_same_one_cannot_share_code() {
+    let found = problems(|plan| {
+        let mut last = plan.tasks[1].clone();
+        last.id = "count-lines".to_owned();
+        last.test.file = item("tests/count_lines.rs");
+        plan.tasks[1].after = vec!["save-tokens".to_owned()];
+        last.after = vec!["save-tokens".to_owned()];
+        plan.tasks.push(last);
+    });
+    let [Problem::Overlap { first, second, .. }] = found.as_slice() else {
+        panic!("{found:?}");
+    };
+    assert_eq!([first, second], ["show-tokens", "count-lines"]);
+}
+
+/// Needing a contract does not make a task wait, so both would run at once.
+#[test]
+fn needing_a_contract_is_not_coming_after() {
+    let shared = "crates/ruvi-harnessd/src/supervisor_chats.rs";
+    let found = problems(|plan| plan.tasks[1].owns.push(item(shared)));
+    assert_eq!(found, [overlap(shared)]);
+}
+
+#[test]
+fn a_later_task_keeps_the_contracts_in_the_code_it_owns() {
+    let mut plan = example();
+    let names = |plan: &Plan, at: usize| -> Vec<String> {
+        let kept = plan.contracts_kept_by(&plan.tasks[at]);
+        kept.iter().map(|c| c.name.clone()).collect()
+    };
+    let mut last = plan.tasks[0].clone();
+    last.id = "count-lines".to_owned();
+    last.provides.clear();
+    last.after = vec!["save-tokens".to_owned()];
+    plan.tasks.push(last);
+    assert_eq!(names(&plan, 0), ["ChatTokens"], "writes it");
+    assert_eq!(names(&plan, 1), [""; 0], "does not own its code");
+    assert_eq!(names(&plan, 2), ["ChatTokens"], "changes its code later");
+
+    // The one that goes first can't keep what nobody wrote yet.
+    plan.tasks[2].after.clear();
+    plan.tasks[0].after = vec!["count-lines".to_owned()];
+    assert_eq!(names(&plan, 2), [""; 0]);
+}
+
 fn overlap(at: &str) -> Problem {
     Problem::Overlap {
         first: "save-tokens".to_owned(),
