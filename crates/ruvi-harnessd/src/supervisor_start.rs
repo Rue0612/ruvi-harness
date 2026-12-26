@@ -22,7 +22,7 @@ use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
 };
-use crate::supervisor_agent::AgentIdParams;
+use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
 
 /// The agent's own git directory, inside its directory.
@@ -182,8 +182,17 @@ impl Supervisor {
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let marked = Arc::new(MarkedMessages::default());
         let stats = Arc::new(AgentStats::open(data_dir, &worktree.id));
+        let place = ConsolePlace {
+            worktree,
+            git: &git,
+            own_git: store
+                .worktree_git(worktree)
+                .map_err(err_code(WORKTREE_ERROR))?,
+            agent_dir: &agent_dir,
+            trampoline: &trampoline,
+        };
         let tools = self
-            .console_tools(worktree, &git, &agent_dir, &trampoline, &turn_mode, &asks)
+            .console_tools(place, &turn_mode, &asks)
             .with_stats(Arc::clone(&stats))
             .with_diagnostics(Arc::clone(&diagnostics))
             .with_marked(Arc::clone(&marked));

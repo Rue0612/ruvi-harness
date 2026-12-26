@@ -14,6 +14,7 @@ use ruvi_harnessd::agent_file_create::FileCreates;
 use ruvi_harnessd::agent_file_search::FileSearch;
 use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_surgical::{SurgicalReads, ZoneCReader};
+use ruvi_harnessd::git::Git;
 use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
 use serde_json::json;
 use zone_c::{Leases, zone, zone_c_available};
@@ -49,6 +50,8 @@ fn a_created_file_is_listed_found_and_seen_by_git() {
         &["worktree", "add", "-q", "-b", "agent", "../worktree"],
     );
     let worktree = tmp.path().join("worktree").canonicalize().unwrap();
+    fs::write(repo.join(".git/info/exclude"), "/private.txt\n").unwrap();
+    let own_git = Git::in_worktree(&repo.join(".git/worktrees/worktree"), &worktree);
     let git = AgentGit::new(tmp.path().join("git"));
     WorktreeStore::open(&repo, &tmp.path().join("data"))
         .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
@@ -61,7 +64,7 @@ fn a_created_file_is_listed_found_and_seen_by_git() {
     let reads = Arc::new(SurgicalReads::new(Box::new(reader), worktree.clone(), None));
     let mode = Arc::new(TurnMode::default());
     mode.set(ExecutionMode::Build);
-    let creates = FileCreates::in_zone(&zone, &reads, &mode);
+    let creates = FileCreates::in_zone(&zone, &reads, own_git, &mode);
     let search = FileSearch::in_zone(&zone);
 
     let new = json!({ "path": "src/new/mod.rs", "text": "pub fn new() {}\n" });
@@ -71,13 +74,11 @@ fn a_created_file_is_listed_found_and_seen_by_git() {
         "{answer}"
     );
     assert!(creates.create_file(&new).unwrap_err().contains("exists"));
-    let ignored = json!({ "path": "out.log", "text": "x\n" });
-    assert!(
-        creates
-            .create_file(&ignored)
-            .unwrap_err()
-            .contains("ignores")
-    );
+    for path in ["out.log", "private.txt"] {
+        let ignored = json!({ "path": path, "text": "x\n" });
+        let err = creates.create_file(&ignored).unwrap_err();
+        assert!(err.contains("ignores"), "{path}: {err}");
+    }
 
     assert_eq!(
         search.list_files(&json!({})).unwrap(),

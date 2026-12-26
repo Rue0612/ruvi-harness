@@ -53,15 +53,13 @@ An edit replaces whole lines, named by symbol or by line range, and needs the ha
 
 ## 7. `list_files`, `search_text` and `create_file`
 
-For agents that run without a terminal and file tools of their own. All three stay in the worktree and run in the agent's Zone C.
+For agents that run without a terminal and file tools of their own. All three stay in the worktree, and what the agent asks for runs in its Zone C.
 
 - `list_files(path?)`: one path per line, as the files are now. It has what git tracks and new files git doesn't ignore. A name that can't be shown on one line is only counted.
 - `search_text(text, regex?, path?)`: `path:line:text`, found by `git grep` in those same files. The text is literal unless `regex` is true. Binary files and links are skipped, and long lines are cut.
 - `path` is one file or directory, never a pattern. Long answers continue with `output_read`. A search that hits the time or size limit is an error, never a partial answer.
 - `create_file(path, text)`: a new text file and the directories it needs. The text goes to a temporary file, and `ln -T` gives it its name, which fails if anything has that name, even a broken link. It's read back, and the answer has the lines and hash that `edit_slice` takes.
-- `create_file` refuses what the review could not show: a path git ignores, text with a NUL, a name with invisible characters. Plan mode doesn't list it or run it.
-
-**Known limit:** a path hidden only by the project's `.git/info/exclude` is created but isn't in the review, because the agent's Git directory doesn't have that file ([0018](./decisions/0018-git-directory-per-agent.md)).
+- `create_file` refuses what the review could not show: a path git ignores, text with a NUL, a name with invisible characters. The daemon's own git judges the path, the one that saves the agent's work, so `.git/info/exclude` counts too. Plan mode doesn't list it or run it.
 
 **Rejected:**
 - `create_file` with an overwrite option: `edit_slice` already changes files, and only text the agent has read.

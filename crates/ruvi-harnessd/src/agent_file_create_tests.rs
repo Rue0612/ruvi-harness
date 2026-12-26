@@ -1,5 +1,5 @@
-//! New files over a real directory, with a writer and a git that stand in
-//! for Zone C.
+//! New files over a real directory, with a writer that stands in for
+//! Zone C, in a real repository.
 
 use std::path::PathBuf;
 
@@ -8,11 +8,6 @@ use serde_json::json;
 
 use super::*;
 use crate::agent_surgical::FileReader;
-use crate::agent_zone_c::ConsoleRun;
-
-const IGNORED: i32 = 0;
-const NOT_IGNORED: i32 = 1;
-const GIT_FAILED: i32 = 128;
 
 #[derive(Debug)]
 struct DirReader(PathBuf);
@@ -40,19 +35,6 @@ impl FileCreator for DirCreator {
     }
 }
 
-/// `git check-ignore` with a fixed exit status.
-#[derive(Debug)]
-struct CheckIgnore(i32);
-
-impl CommandConsole for CheckIgnore {
-    fn run(&self, _args: &[String]) -> Result<ConsoleRun, String> {
-        Ok(ConsoleRun {
-            exit_code: Some(self.0),
-            ..ConsoleRun::default()
-        })
-    }
-}
-
 struct Fixture {
     tmp: tempfile::TempDir,
     mode: Arc<TurnMode>,
@@ -61,7 +43,11 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join("wt/src")).unwrap();
+        let root = tmp.path().join("wt");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        Git::in_dir(&root).run(&["init", "--quiet"]).unwrap();
+        std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(root.join(".git/info/exclude"), "/private.txt\n").unwrap();
         std::fs::write(tmp.path().join("wt/src/lib.rs"), "mine\n").unwrap();
         let mode = Arc::new(TurnMode::default());
         mode.set(ExecutionMode::Build);
@@ -72,19 +58,22 @@ impl Fixture {
         self.tmp.path().join("wt")
     }
 
-    fn files(&self, check_ignore: i32, garble: bool) -> FileCreates {
+    fn files(&self, garble: bool) -> FileCreates {
         let root = self.root();
         let reads = SurgicalReads::new(Box::new(DirReader(root.clone())), root.clone(), None);
         FileCreates::new(
             Arc::new(reads),
-            Box::new(DirCreator { root, garble }),
-            Box::new(CheckIgnore(check_ignore)),
+            Box::new(DirCreator {
+                root: root.clone(),
+                garble,
+            }),
+            Git::in_dir(&root),
             Arc::clone(&self.mode),
         )
     }
 
     fn create(&self, path: &str, text: &str) -> Result<String, String> {
-        self.files(NOT_IGNORED, false)
+        self.files(false)
             .create_file(&json!({ "path": path, "text": text }))
     }
 }
@@ -155,32 +144,39 @@ fn paths_outside_the_worktree_and_in_git_are_refused() {
 #[test]
 fn plan_mode_creates_nothing() {
     let fx = Fixture::new();
-    assert!(fx.files(NOT_IGNORED, false).is_offered());
+    assert!(fx.files(false).is_offered());
     fx.mode.set(ExecutionMode::Plan);
-    assert!(!fx.files(NOT_IGNORED, false).is_offered());
+    assert!(!fx.files(false).is_offered());
     assert!(fx.create("new.rs", "x\n").unwrap_err().contains("Plan"));
     assert!(!fx.root().join("new.rs").exists());
 }
 
-/// What the review would not show is not created: a file git ignores, one
-/// git cannot judge, one it would call binary, and a name or a size that
-/// can't be shown.
+/// What the review would not show is not created: a file git ignores, by the
+/// project's rules or by the ones the user keeps out of the repository, one
+/// git would call binary, and a name or a size that can't be shown.
 #[test]
 fn what_the_review_would_not_show_is_refused() {
     let fx = Fixture::new();
-    for status in [IGNORED, GIT_FAILED] {
-        let err = fx
-            .files(status, false)
-            .create_file(&json!({ "path": "new.log", "text": "x\n" }))
-            .unwrap_err();
-        assert!(err.contains("review"), "{err}");
+    for path in ["new.log", "src/new.log", "private.txt"] {
+        let err = fx.create(path, "x\n").unwrap_err();
+        assert!(err.contains("review"), "{path}: {err}");
     }
-    assert!(fx.create("new.log", "a\0b").is_err());
+    assert!(fx.create("new.rs", "a\0b").is_err());
     assert!(fx.create("a\nb.rs", "x\n").is_err());
     assert!(fx.create("a\u{202e}b.rs", "x\n").is_err());
     let large = "x".repeat(usize::try_from(MAX_READ_BYTES).unwrap() + 1);
-    assert!(fx.create("new.log", &large).is_err());
-    assert_eq!(std::fs::read_dir(fx.root()).unwrap().count(), 1);
+    assert!(fx.create("new.rs", &large).is_err());
+    assert_eq!(std::fs::read_dir(fx.root()).unwrap().count(), 3);
+}
+
+/// When git cannot say whether it ignores a path, nothing is created.
+#[test]
+fn a_path_git_cannot_judge_is_refused() {
+    let fx = Fixture::new();
+    std::fs::remove_dir_all(fx.root().join(".git")).unwrap();
+    std::fs::write(fx.root().join(".git"), "not a repository").unwrap();
+    assert!(fx.create("new.rs", "x\n").is_err());
+    assert!(!fx.root().join("new.rs").exists());
 }
 
 /// A file that does not read back as the given text is reported.
@@ -188,7 +184,7 @@ fn what_the_review_would_not_show_is_refused() {
 fn a_file_that_does_not_read_back_is_reported() {
     let fx = Fixture::new();
     let err = fx
-        .files(NOT_IGNORED, true)
+        .files(true)
         .create_file(&json!({ "path": "new.rs", "text": "x\n" }))
         .unwrap_err();
     assert!(err.contains("read it"), "{err}");

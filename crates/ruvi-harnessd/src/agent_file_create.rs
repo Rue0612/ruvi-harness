@@ -10,26 +10,20 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use collective::surgical::text_hash;
-use ruvi_harness_sandbox::{ExecutionMode, GIT_SHIM_SAFETY_ARGS};
+use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::{Value, json};
 
 use crate::agent_file_search::can_be_shown;
 use crate::agent_shell_cargo::TurnMode;
-use crate::agent_shell_git::ZoneCGit;
 use crate::agent_surgical::{MAX_READ_BYTES, SurgicalReads, string_arg};
 use crate::agent_surgical_edit::ZoneCWriter;
-use crate::agent_zone_c::{CommandConsole, ZoneCCommand};
+use crate::agent_zone_c::ZoneCCommand;
+use crate::git::Git;
 
 /// Tool name: create one file.
 pub const TOOL_CREATE_FILE: &str = "create_file";
 /// First word of a created file's answer.
 const CREATED_KEYWORD: &str = "CREATED";
-/// Asks git, by its exit status, whether it ignores a path.
-const CHECK_IGNORE_ARGS: &[&str] = &["check-ignore", "-q", "--"];
-/// Start of a path given to git, so it never reads one as a pattern.
-const HERE: &str = "./";
-/// Exit status for a path git does not ignore.
-const EXIT_NOT_IGNORED: i32 = 1;
 /// Refusal in Plan mode.
 const PLAN_REFUSAL: &str = "files are not created in Plan mode";
 
@@ -49,18 +43,20 @@ pub trait FileCreator: Send + Sync + Debug {
 pub struct FileCreates {
     reads: Arc<SurgicalReads>,
     creator: Box<dyn FileCreator>,
-    git: Box<dyn CommandConsole>,
+    git: Git,
     mode: Arc<TurnMode>,
 }
 
 impl FileCreates {
-    /// Creates files where `reads` reads them, through `creator`, asking
-    /// `git` what it ignores, only while `mode` is Build.
+    /// Creates files where `reads` reads them, through `creator`, only while
+    /// `mode` is Build. `git` is the daemon's own, the one that saves the
+    /// agent's work for the review, so both ignore the same files: the
+    /// agent's git does not know the rules kept outside the project's files.
     #[must_use]
     pub fn new(
         reads: Arc<SurgicalReads>,
         creator: Box<dyn FileCreator>,
-        git: Box<dyn CommandConsole>,
+        git: Git,
         mode: Arc<TurnMode>,
     ) -> Self {
         Self {
@@ -71,25 +67,18 @@ impl FileCreates {
         }
     }
 
-    /// Creates files in `zone`, where `reads` reads them.
+    /// Like [`Self::new`], creating the files in `zone`.
     #[must_use]
     pub fn in_zone(
         zone: &Arc<ZoneCCommand>,
         reads: &Arc<SurgicalReads>,
+        git: Git,
         mode: &Arc<TurnMode>,
     ) -> Self {
         let creator = ZoneCWriter {
             zone: Arc::clone(zone),
         };
-        let git = ZoneCGit {
-            zone: Arc::clone(zone),
-        };
-        Self::new(
-            Arc::clone(reads),
-            Box::new(creator),
-            Box::new(git),
-            Arc::clone(mode),
-        )
+        Self::new(Arc::clone(reads), Box::new(creator), git, Arc::clone(mode))
     }
 
     /// Whether the agent sees the tool now: only in a Build turn.
@@ -137,16 +126,12 @@ impl FileCreates {
 
     /// Refuses a path git ignores, or one git cannot judge.
     fn refuse_ignored(&self, path: &str) -> Result<(), String> {
-        let path = format!("{HERE}{path}");
-        let args: Vec<String> = [GIT_SHIM_SAFETY_ARGS, CHECK_IGNORE_ARGS, &[&path]]
-            .concat()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        if self.git.run(&args)?.exit_code == Some(EXIT_NOT_IGNORED) {
-            Ok(())
-        } else {
-            Err("git ignores this path, so the review would not show the file".to_owned())
+        match self.git.ignores(path) {
+            Ok(false) => Ok(()),
+            Ok(true) => {
+                Err("git ignores this path, so the review would not show the file".to_owned())
+            }
+            Err(_) => Err("git could not tell whether the review would show the file".to_owned()),
         }
     }
 }

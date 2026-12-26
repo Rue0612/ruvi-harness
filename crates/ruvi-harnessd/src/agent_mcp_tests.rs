@@ -372,7 +372,7 @@ fn file_tools_are_served_and_long_lists_have_a_handle() {
     let creates = FileCreates::new(
         reads,
         Box::new(ManyFiles),
-        Box::new(ManyFiles),
+        crate::git::Git::in_dir(&root),
         Arc::clone(&mode),
     );
     let tools = AgentCapsuleTools::new(McpHandler::new(CollectiveStore::new(root.join("data"))))

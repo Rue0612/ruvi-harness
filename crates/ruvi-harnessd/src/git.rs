@@ -34,6 +34,13 @@ const GIT_PROGRAM: &str = "git";
 /// `submodule.recurse` while the harness runs git: no command follows a
 /// repository inside the worktree, whose config the agent can write.
 const NO_RECURSE: &str = "submodule.recurse=false";
+/// Exit status of `git check-ignore` for a path that is ignored.
+const EXIT_IGNORED: i32 = 0;
+/// Exit status of `git check-ignore` for a path that is not ignored.
+const EXIT_NOT_IGNORED: i32 = 1;
+/// Start of a path given to `git check-ignore`, so that it never reads one
+/// as a pattern.
+const HERE: &str = "./";
 
 /// A failed git call.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -106,6 +113,38 @@ impl Git {
         env: &[(&str, &str)],
         input: Option<&str>,
     ) -> Result<Vec<u8>, GitError> {
+        let output = self.output(args, env, input)?;
+        if output.status.success() {
+            Ok(output.stdout)
+        } else {
+            Err(failure(args, &output))
+        }
+    }
+
+    /// Whether the ignore rules git uses here leave out `path`, a file that
+    /// may not exist yet.
+    ///
+    /// # Errors
+    /// When git cannot tell.
+    pub fn ignores(&self, path: &str) -> Result<bool, GitError> {
+        self.check_config()?;
+        let path = format!("{HERE}{path}");
+        let args = ["check-ignore", "--quiet", "--", &path];
+        let output = self.output(&args, &[], None)?;
+        match output.status.code() {
+            Some(EXIT_IGNORED) => Ok(true),
+            Some(EXIT_NOT_IGNORED) => Ok(false),
+            _ => Err(failure(&args, &output)),
+        }
+    }
+
+    /// Runs `git <args>` to its end, whatever its exit status.
+    fn output(
+        &self,
+        args: &[&str],
+        env: &[(&str, &str)],
+        input: Option<&str>,
+    ) -> Result<Output, GitError> {
         let mut command = Command::new(GIT_PROGRAM);
         command.args(["-c", NO_RECURSE]);
         command.args(self.location_args());
@@ -126,18 +165,10 @@ impl Git {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
             .envs(env.iter().copied());
-        let output = output_with(&mut command, input).map_err(|e| GitError::Failed {
+        output_with(&mut command, input).map_err(|e| GitError::Failed {
             command: args.first().copied().unwrap_or_default().to_owned(),
             message: format!("could not run git: {e}"),
-        })?;
-        if output.status.success() {
-            Ok(output.stdout)
-        } else {
-            Err(GitError::Failed {
-                command: args.join(" "),
-                message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            })
-        }
+        })
     }
 
     /// Runs `git <args>` with extra environment variables; returns its
@@ -180,6 +211,14 @@ impl Git {
                 vec!["-C".into(), work_tree.into(), git_dir_arg, work_tree_arg]
             }
         }
+    }
+}
+
+/// What a git call that failed printed.
+fn failure(args: &[&str], output: &Output) -> GitError {
+    GitError::Failed {
+        command: args.join(" "),
+        message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
     }
 }
 
