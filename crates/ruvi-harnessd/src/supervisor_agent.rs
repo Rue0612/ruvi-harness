@@ -367,7 +367,7 @@ impl Supervisor {
             } else if slot.proxy_killed() {
                 killed_agent(&slot.info.id)
             } else {
-                (AGENT_ERROR, err.to_string())
+                self.turn_error(&slot.info.backend, &err)
             }
         })?;
         let quota_problem = self.turn_quota_problem(agent_problem);

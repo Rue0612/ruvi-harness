@@ -209,7 +209,12 @@ pub fn find(target: &Target) -> Result<Option<PathBuf>, String> {
 
 /// Starts the agent of `target`'s saved chat again. Blocks on the daemon.
 pub fn go_on(target: &Target) -> Result<GoesOn, String> {
-    let started = call(target, "chat/continue", json!({})).map_err(|err| err.to_string())?;
+    start_again(target).map_err(|err| err.to_string())
+}
+
+/// Like [`go_on`], with the daemon's own error.
+pub fn start_again(target: &Target) -> Result<GoesOn, ClientError> {
+    let started = call(target, "chat/continue", json!({}))?;
     Ok(GoesOn {
         worktree: PathBuf::from(started["agent"]["worktree"].as_str().unwrap_or_default()),
         remade: started["remade"] == true,

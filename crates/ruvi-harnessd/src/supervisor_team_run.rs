@@ -20,7 +20,9 @@ use serde_json::json;
 use crate::agents::AgentSlot;
 use crate::chats::ChatKey;
 use crate::models::ModelUse;
-use crate::supervisor::{QUOTA_EXHAUSTED, RpcError, Supervisor, WORKTREE_ERROR, err_code};
+use crate::supervisor::{
+    NOT_SIGNED_IN, QUOTA_EXHAUSTED, RpcError, Supervisor, WORKTREE_ERROR, err_code,
+};
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
 use crate::supervisor_team_ask::KeptForUser;
 use crate::supervisor_team_contracts::Starting;
@@ -400,6 +402,8 @@ impl Supervisor {
             }
             Ok(_) => Turn::Done,
             Err(_) if slot.spend().refusal().is_some() => Turn::Over(Why::Limit),
+            // The team goes on once the user signed in.
+            Err((NOT_SIGNED_IN, why)) => Turn::Cut(why),
             Err((_, why)) if self.check_session_budgets().is_err() => Turn::Cut(why),
             Err(_) => Turn::Over(Why::Ended),
         }

@@ -15,6 +15,8 @@ const COMMAND: &str = "sign-in";
 const DIR_ENV: &str = "FAKE_CONFIG_DIR";
 const LOGIN_FILE: &str = "login.json";
 const NAME: &str = "someone@example.com";
+/// The provider no longer takes the login of a turn with this prompt.
+pub const ENDED_PROMPT: &str = "ended login";
 
 /// The driver's side: whether this process was asked for a sign-in step,
 /// which it then does. A login that exists is renewed by replacing its file.
@@ -69,6 +71,12 @@ pub fn agents_use_the_login_the_harness_keeps(fx: &Fixture) {
     let account: Value = json!({ "name": NAME, "plan": "max", "endsAt": null });
     let status = call(&sup, "sign_in/status", &agent);
     assert_eq!(status, Ok(json!({ "account": account })));
+    let ended = json!({ "repoPath": fx.repo, "id": id, "prompt": ENDED_PROMPT });
+    let refused = call(&sup, "agent/prompt", &ended).unwrap_err();
+    assert!(refused.contains("the sign-in of agent"), "{refused}");
+    // The agent waits for the login: it did not stop.
+    let seen = call(&sup, "agent/prompt", &check).unwrap()["text"].to_string();
+    assert!(seen.contains("login=ok"), "{seen}");
     call(
         &sup,
         "agent/stop",

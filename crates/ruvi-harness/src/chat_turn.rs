@@ -14,10 +14,11 @@ use serde_json::{Value, json};
 
 use crate::chat::{Target, is_running};
 use crate::chat_feed::{Feed, Opens};
-use crate::chat_history::{REMADE, find, go_on};
+use crate::chat_history::{REMADE, find, start_again};
 use crate::chat_marks::{Mark, Marked};
 use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
 use crate::confirm;
+use crate::home_launch::signed_out;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
 use crate::review::{self, Reviews};
@@ -34,6 +35,17 @@ pub struct Ended {
     pub end: TurnEnd,
     /// The user chose one agent for the plan of a turn that only read.
     pub alone: bool,
+    /// It failed because the agent's sign-in ended.
+    pub signed_out: Option<SignedOut>,
+}
+
+/// How far a turn came before the agent's sign-in ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignedOut {
+    /// The agent did nothing with the message.
+    Before,
+    /// It had started to work.
+    Midway,
 }
 
 /// One message to the agent and what comes of it.
@@ -68,10 +80,13 @@ impl Turn {
     /// Sends the message and shows the turn. `reviews` opens the review of
     /// its work.
     pub async fn run(mut self, reviews: Option<&Reviews>, outcomes: &Outcomes) -> Ended {
-        if self.wakes && !self.wake().await {
+        if self.wakes
+            && let Err(signed_out) = self.wake().await
+        {
             return Ended {
                 end: TurnEnd::Failed,
                 alone: false,
+                signed_out,
             };
         }
         let diagnostics = crate::diagnostics::fetch(&self.host).await;
@@ -122,9 +137,9 @@ impl Turn {
             run_turn(&target, &params, output, &feed, &mut allow, &mut team)
         })
         .await;
-        let end = ended.unwrap_or_else(|err| {
+        let (end, signed_out) = ended.unwrap_or_else(|err| {
             eprintln!("ruvi-harness: a chat turn failed: {err}");
-            TurnEnd::Failed
+            (TurnEnd::Failed, None)
         });
         match end {
             TurnEnd::Finished => {
@@ -138,28 +153,41 @@ impl Turn {
             self.review(reviews, outcomes).await;
         }
         let alone = self.mode == Mode::Plan && alone.load(Ordering::Acquire);
-        Ended { end, alone }
+        Ended {
+            end,
+            alone,
+            signed_out,
+        }
     }
 
-    /// Starts the agent again if it closed. `false` when it can't.
-    async fn wake(&self) -> bool {
+    /// Starts the agent again if it closed. When it can't, says whether only
+    /// a sign-in is missing.
+    async fn wake(&self) -> Result<(), Option<SignedOut>> {
         let target = self.target.clone();
-        let woken = tokio::task::spawn_blocking(move || match find(&target)? {
-            Some(_) => Ok(false),
-            None => go_on(&target).map(|agent| agent.remade),
+        let woken = tokio::task::spawn_blocking(move || {
+            match find(&target).map_err(|problem| (problem, false))? {
+                Some(_) => Ok(false),
+                None => start_again(&target)
+                    .map(|agent| agent.remade)
+                    .map_err(|err| (err.to_string(), signed_out(&err))),
+            }
         });
-        match woken.await.unwrap_or_else(|err| Err(err.to_string())) {
+        match woken
+            .await
+            .unwrap_or_else(|err| Err((err.to_string(), false)))
+        {
             Ok(remade) => {
                 if remade {
                     self.feed.show(chat_output::note("worktree", REMADE));
                 }
-                true
+                Ok(())
             }
-            Err(problem) => {
+            Err((_, true)) => Err(Some(SignedOut::Before)),
+            Err((problem, false)) => {
                 let text = format!("{} did not start: {problem}", self.target.id);
                 let opens = Some(Opens::FailedTurn);
                 self.feed.wait(ChatBlockKind::Notice, &text, opens);
-                false
+                Err(None)
             }
         }
     }
@@ -203,8 +231,8 @@ fn choose_team(
 }
 
 /// Runs one turn: `agent/prompt` with `params`, its output shown in `feed`.
-/// Tool asks go to `confirm`, and one agent or a team to `team`. Blocks on
-/// the daemon.
+/// Tool asks go to `confirm`, and one agent or a team to `team`. A sign-in that
+/// ended is left for the caller to show. Blocks on the daemon.
 fn run_turn(
     target: &Target,
     params: &Value,
@@ -212,26 +240,32 @@ fn run_turn(
     feed: &Feed,
     confirm: &mut dyn FnMut(&Value) -> bool,
     team: &mut dyn FnMut(&Value) -> Option<TeamChoice>,
-) -> TurnEnd {
-    let answer = DaemonClient::new(&target.socket)
-        .call_streaming(
-            "agent/prompt",
-            params,
-            &mut |method, ask| match method {
-                AGENT_CONFIRM => Ok(json!({ "allow": confirm(ask) })),
-                AGENT_TEAM => Ok(json!({ CHOICE: team(ask).map(TeamChoice::id) })),
-                _ => Err((METHOD_NOT_FOUND, format!("unknown ask `{method}`"))),
-            },
-            &mut |method, note| {
-                if method == AGENT_OUTPUT {
-                    for shown in output.accept(note) {
-                        feed.show(shown);
-                    }
+) -> (TurnEnd, Option<SignedOut>) {
+    let answer = DaemonClient::new(&target.socket).call_streaming(
+        "agent/prompt",
+        params,
+        &mut |method, ask| match method {
+            AGENT_CONFIRM => Ok(json!({ "allow": confirm(ask) })),
+            AGENT_TEAM => Ok(json!({ CHOICE: team(ask).map(TeamChoice::id) })),
+            _ => Err((METHOD_NOT_FOUND, format!("unknown ask `{method}`"))),
+        },
+        &mut |method, note| {
+            if method == AGENT_OUTPUT {
+                for shown in output.accept(note) {
+                    feed.show(shown);
                 }
-            },
-        )
-        .map_err(|err| err.to_string());
-    let (shown, last, end) = output.end(&answer);
+            }
+        },
+    );
+    if answer.as_ref().is_err_and(signed_out) {
+        let when = if output.wrote_any() {
+            SignedOut::Midway
+        } else {
+            SignedOut::Before
+        };
+        return (TurnEnd::Failed, Some(when));
+    }
+    let (shown, last, end) = output.end(&answer.map_err(|err| err.to_string()));
     for out in shown {
         feed.show(out);
     }
@@ -241,5 +275,5 @@ fn run_turn(
         }
         (_, (kind, text)) => feed.show(ChatOut::Block(kind, text)),
     }
-    end
+    (end, None)
 }

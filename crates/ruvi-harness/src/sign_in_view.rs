@@ -2,6 +2,7 @@
 //! as, and signing them in and out. The daemon runs the provider's program,
 //! and Ruvi opens the browser after asking.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -14,7 +15,7 @@ use ruvi_plugin_sdk::protocol::{
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::mode::view_key;
 use crate::models_view::ask;
@@ -61,6 +62,8 @@ impl Open {
 #[derive(Clone, Default)]
 pub struct SignInView {
     open: Arc<Mutex<Option<Open>>>,
+    /// How many times each agent was signed in here.
+    signed_in: Arc<watch::Sender<HashMap<String, u64>>>,
 }
 
 /// Who is signed in, for each agent with a login that the harness keeps.
@@ -101,6 +104,26 @@ impl SignInView {
                 *self.lock() = Some(open);
             }
             Err(err) => crate::plugin::show(host, true, Level::Error, err.message).await,
+        }
+    }
+
+    /// Follows how many times each agent was signed in, from any window.
+    pub fn signed_in(&self) -> watch::Receiver<HashMap<String, u64>> {
+        self.signed_in.subscribe()
+    }
+
+    /// Signs `agent` in at once, in a window that closes when it worked.
+    /// Otherwise the window stays, and says why.
+    pub async fn sign_in(&self, host: &Host, socket: PathBuf, agent: &str) {
+        self.show(host, socket, Some(agent)).await;
+        let at = self.lock().as_ref().and_then(|open| match open.page {
+            Page::Agent(at) if open.agents[at].missing.is_none() => Some(at),
+            _ => None,
+        });
+        if let Some(at) = at
+            && self.start(host, at).await
+        {
+            self.close(host).await;
         }
     }
 
@@ -158,10 +181,12 @@ impl SignInView {
         Some((open.socket.clone(), open.agents.get(at)?.agent.clone()))
     }
 
-    async fn start(&self, host: &Host, at: usize) {
+    /// Returns whether someone signed in.
+    async fn start(&self, host: &Host, at: usize) -> bool {
         let Some((socket, agent)) = self.place(at) else {
-            return;
+            return false;
         };
+        let name = agent.clone();
         self.change(host, |open| {
             open.page = Page::Waiting(at, Browser::NoPage);
             open.address = None;
@@ -193,11 +218,17 @@ impl SignInView {
         let answer = asked.await;
         browsing.abort();
         let answer = match answer {
-            Ok(Err(ClientError::DaemonError { code, .. })) if code == CANCELLED => return,
+            Ok(Err(ClientError::DaemonError { code, .. })) if code == CANCELLED => return false,
             Ok(answer) => answer.map_err(|err| err.to_string()),
             Err(err) => Err(err.to_string()),
         };
+        let signed_in = answer.is_ok();
         self.ended(host, at, answer).await;
+        if signed_in {
+            self.signed_in
+                .send_modify(|times| *times.entry(name).or_default() += 1);
+        }
+        signed_in
     }
 
     /// Shows the account at `at` after a step that the daemon answered so.

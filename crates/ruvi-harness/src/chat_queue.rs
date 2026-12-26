@@ -25,6 +25,7 @@ const FAILED: &str = "the turn failed";
 const CLOSED: &str = "the chat was closed";
 
 /// A message as the user sent it.
+#[derive(Clone)]
 pub struct Message {
     pub text: String,
     /// The mode the box showed when it was sent.
@@ -38,8 +39,8 @@ pub struct Message {
 struct State {
     running: bool,
     closed: bool,
-    /// Each with the block that shows it waits.
-    waiting: VecDeque<(u64, Message)>,
+    /// Each with the block that shows it waits, if one does.
+    waiting: VecDeque<(Option<u64>, Message)>,
 }
 
 /// One chat's messages on their way to its agent.
@@ -74,8 +75,14 @@ impl Outbox {
         }
         let words = format!("waiting: {}", clean(&message.text));
         let block = feed.put(ChatBlockKind::Notice, &words);
-        state.waiting.push_back((block, message));
+        state.waiting.push_back((Some(block), message));
         None
+    }
+
+    /// `message` did not reach the agent: it goes back to the box with those
+    /// that wait, once [`Self::next`] says that its turn failed.
+    pub fn take_back(&self, message: Message) {
+        self.lock().waiting.push_front((None, message));
     }
 
     /// The tab is gone. Says whether a turn runs.
@@ -97,7 +104,9 @@ impl Outbox {
                 let next = state.waiting.pop_front();
                 state.running = next.is_some();
                 return next.map(|(block, message)| {
-                    feed.update(block, SENT);
+                    if let Some(block) = block {
+                        feed.update(block, SENT);
+                    }
                     message
                 });
             }
@@ -105,7 +114,9 @@ impl Outbox {
         state.running = false;
         let mut back = Vec::new();
         for (block, message) in state.waiting.drain(..) {
-            feed.update(block, &format!("not sent, {why}: {}", clean(&message.text)));
+            if let Some(block) = block {
+                feed.update(block, &format!("not sent, {why}: {}", clean(&message.text)));
+            }
             back.push(message.text);
         }
         if !state.closed && !back.is_empty() {

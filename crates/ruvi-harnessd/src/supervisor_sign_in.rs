@@ -4,12 +4,15 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::backend::BackendError;
+use crate::backend::driver;
 use crate::config_backends::BackendConfig;
 use crate::peer::PeerAsk;
 use crate::sign_in::SignIn;
 use crate::sign_in_start::StartError;
 use crate::supervisor::{
-    AGENT_ERROR, CANCELLED, METHOD_NOT_FOUND, RpcResult, Supervisor, parse_params,
+    AGENT_ERROR, CANCELLED, METHOD_NOT_FOUND, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor,
+    parse_params,
 };
 
 /// What every method of the sign-in starts with.
@@ -96,6 +99,22 @@ impl Supervisor {
             }))
         };
         self.config.agents.keys().filter_map(of).collect()
+    }
+
+    /// Why a turn of an agent of `backend` failed. When its login ended, and
+    /// the harness keeps that login, the user only has to sign in again.
+    pub(crate) fn turn_error(&self, backend: &str, err: &BackendError) -> RpcError {
+        let ended =
+            matches!(err, BackendError::RpcError { code, .. } if *code == driver::NOT_SIGNED_IN);
+        let config = self.agent_config(backend).ok().filter(|_| ended);
+        if config.is_some_and(|config| self.sign_in_of(backend, &config).is_some()) {
+            let what = "ended: choose Sign-ins in :Harness";
+            return (
+                NOT_SIGNED_IN,
+                format!("the sign-in of agent `{backend}` {what}"),
+            );
+        }
+        (AGENT_ERROR, err.to_string())
     }
 
     /// The login that the harness keeps for `agent`, if it keeps one.

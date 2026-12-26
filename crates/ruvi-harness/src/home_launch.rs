@@ -117,6 +117,6 @@ impl Launch {
 }
 
 /// Whether an agent only needs the user to sign in.
-const fn signed_out(err: &ClientError) -> bool {
+pub(crate) const fn signed_out(err: &ClientError) -> bool {
     matches!(err, ClientError::DaemonError { code, .. } if *code == NOT_SIGNED_IN)
 }
