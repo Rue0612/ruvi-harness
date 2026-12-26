@@ -43,8 +43,8 @@ const ALONE_LATER: &str = "The user chose one agent: you. No team starts. This t
 /// Nobody chose.
 const NO_ANSWER: &str = "One agent is enough for this plan, and the user did not choose. Nothing \
      starts. End your turn.";
-/// A good plan, while teams do not run.
-const NOT_YET: &str = "The plan passed every check, but teams of agents cannot run yet. Nothing \
+/// A good plan, while a chat can't start a team.
+const NOT_YET: &str = "The plan passed every check, but a chat cannot start a team yet. Nothing \
      starts. Tell the user, and end your turn.";
 
 /// What the user is asked when one agent is enough.

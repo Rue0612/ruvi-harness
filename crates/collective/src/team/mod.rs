@@ -8,18 +8,24 @@
 //! longer has the task is refused.
 
 mod brief;
+mod saved;
 mod work;
 
 #[cfg(test)]
 mod brief_tests;
 #[cfg(test)]
+mod saved_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::plan::{Plan, Problem, Task};
 
 pub use self::brief::{brief, try_again};
+use self::saved::SavedTeam;
 pub use self::work::{Closed, Failure, Why, Work};
 use self::work::{MAX_SAME_FAILURES, Stage};
 
@@ -86,8 +92,9 @@ pub enum TeamError {
     NotStuck,
 }
 
-/// A plan that runs.
-#[derive(Clone, Debug)]
+/// A plan that runs. Reading a saved one checks it again.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(try_from = "SavedTeam")]
 pub struct Team {
     plan: Plan,
     work: BTreeMap<String, Work>,
@@ -190,7 +197,7 @@ impl Team {
         self.paused.as_deref()
     }
 
-    /// Opens no more agents. Those at work go on.
+    /// Opens no more agents. A turn that runs ends first.
     pub fn pause(&mut self, why: &str) {
         self.paused = Some(why.to_owned());
     }
@@ -248,6 +255,19 @@ impl Team {
     /// When the task is not with that agent.
     pub fn close(&mut self, task: &str, agent: &str, why: Why) -> Result<AfterFailure, TeamError> {
         self.work_mut(task)?.close(agent, why)
+    }
+
+    /// `agent` is gone with its memory, and it is not its fault: the task
+    /// waits for a new one, which does not count as one more.
+    ///
+    /// # Errors
+    ///
+    /// When the task is not with that agent.
+    pub fn lost(&mut self, task: &str, agent: &str) -> Result<(), TeamError> {
+        let work = self.work_mut(task)?;
+        work.failures_of(agent)?;
+        work.stage = Stage::Open;
+        Ok(())
     }
 
     /// The test of `task` passes: the user reviews what `agent` did.

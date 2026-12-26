@@ -133,8 +133,8 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_session_tokens` | `2000000` | Tokens for all agents until the daemon restarts |
 | `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25) |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository |
-| `saved_chats_days` | `30` | Days a chat is kept after its last message. `0` deletes it when its agent ends |
-| `teams` | `false` | Lets agents propose a team, in Plan or in Build. Teams can't run yet: today the harness only checks the plan and says if one agent is enough ([decision 0031](./docs/decisions/0031-asking-for-a-team.md)) |
+| `saved_chats_days` | `30` | Days a chat is kept after its last message, and an idle team after its last change. `0` deletes a chat when its agent ends, and never writes a team to disk |
+| `teams` | `false` | Lets agents propose a team, in Plan or in Build. A chat can't start several agents yet: today the harness only checks the plan and says if one agent is enough ([decision 0031](./docs/decisions/0031-asking-for-a-team.md)) |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
 
 ### Start screen

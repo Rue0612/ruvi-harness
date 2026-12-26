@@ -99,7 +99,18 @@ mod supervisor_review;
 #[cfg(unix)]
 mod supervisor_start;
 pub mod supervisor_surgical_map;
+#[cfg(unix)]
+mod supervisor_team;
+#[cfg(unix)]
+mod supervisor_team_run;
+#[cfg(unix)]
+mod supervisor_team_test;
 mod supervisor_worktree;
+#[cfg(unix)]
+mod team_files;
+#[cfg(unix)]
+mod team_goals;
+mod team_judge;
 pub mod trusted_config;
 pub mod walkthrough;
 pub mod worktrees;

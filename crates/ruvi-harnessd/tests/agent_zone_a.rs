@@ -34,6 +34,8 @@ mod spend;
 mod stop;
 #[path = "agent_zone_a/stream.rs"]
 mod stream;
+#[path = "agent_zone_a/team.rs"]
+mod team;
 #[path = "agent_zone_a/turn_mode.rs"]
 mod turn_mode;
 use fake_driver::run_fake_driver;
@@ -122,7 +124,11 @@ fn main() {
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&long);
-    println!("agent_zone_a: all 23 checks passed");
+    team::a_team_does_its_plan();
+    team::a_team_keeps_its_limits();
+    team::a_team_that_cannot_start_says_why();
+    team::a_team_goes_on_after_the_daemon_started_again();
+    println!("agent_zone_a: all 27 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -272,7 +278,8 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     assert!(text.contains("login_write=denied home=ok"), "{text}");
     assert!(text.contains("proxy=http://127.0.0.1:"), "{text}");
     assert!(text.contains("host_file=denied"), "{text}");
-    let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS.len();
+    // `propose_team` is off by default.
+    let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS.len() - 1;
     assert!(
         text.contains(&format!("mcp_tools={tools}")),
         "the agent reaches its MCP socket through the daemon-named bridge: {text}"

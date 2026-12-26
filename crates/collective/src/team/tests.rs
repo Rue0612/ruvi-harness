@@ -28,18 +28,18 @@ code = "fn {id}_works() {{}}"
     Plan::from_toml(&text.concat()).unwrap()
 }
 
-fn team() -> Team {
+pub(super) fn team() -> Team {
     Team::new(plan()).unwrap()
 }
 
 /// A team whose `store` is with `claude-1`.
-fn working() -> Team {
+pub(super) fn working() -> Team {
     let mut team = team();
     team.start("store", "claude-1").unwrap();
     team
 }
 
-fn failure(message: &str) -> Failure {
+pub(super) fn failure(message: &str) -> Failure {
     Failure {
         message: message.to_owned(),
         at: None,

@@ -21,6 +21,9 @@ pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, 
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
 use crate::supervisor_chats::CHAT_METHODS;
+use crate::supervisor_team::TEAM_METHODS;
+use crate::team_files::TeamFiles;
+use crate::team_goals::Goals;
 use crate::worktrees::WorktreeStore;
 
 /// Default agent name used when `task/attach_repo` provisions a worktree without
@@ -77,6 +80,8 @@ pub struct Supervisor {
     pub(crate) explains: PendingExplains,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
+    /// What teams of agents work on.
+    pub(crate) goals: Goals,
 }
 
 #[derive(Deserialize)]
@@ -151,13 +156,16 @@ impl Supervisor {
             registry: TaskRepoRegistry::new(),
         };
         let collective = CollectiveStore::new(data_dir);
+        let agents = AgentTable::default();
+        let team_files = TeamFiles::new(collective.data_dir(), config.saved_chats_days);
         Self {
+            goals: Goals::new(Arc::clone(agents.changes()), team_files),
             chats: Chats::new(collective.data_dir()),
             collective,
             config,
             initial_quotas,
             state: Arc::new(Mutex::new(state)),
-            agents: AgentTable::default(),
+            agents,
             trampoline: std::env::current_exe().ok(),
             sidecars_dir: default_sidecars_dir(),
             cartography: CartographyState::default(),
@@ -273,6 +281,7 @@ impl Supervisor {
             "agent/stop" => self.handle_agent_stop(params),
             "agent/list" => Ok(self.handle_agent_list(&params)),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
+            _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
@@ -282,40 +291,6 @@ impl Supervisor {
         self.state
             .lock()
             .map_err(|_| (INTERNAL_ERROR, "supervisor state lock poisoned".to_owned()))
-    }
-
-    pub(crate) fn acquire_agent_lease(&self, task_id: &str) -> Result<u64, RpcError> {
-        self.lock_state()?
-            .quotas
-            .acquire_agent(task_id)
-            .map_err(map_quota_error)
-    }
-
-    pub(crate) fn acquire_command_lease(&self, task_id: &str) -> Result<u64, RpcError> {
-        self.lock_state()?
-            .quotas
-            .acquire_command(task_id)
-            .map_err(map_quota_error)
-    }
-
-    pub(crate) fn release_lease(&self, lease_id: u64) {
-        if let Ok(mut state) = self.lock_state() {
-            let _ = state.quotas.release(lease_id);
-        }
-    }
-
-    pub(crate) fn check_session_budgets(&self) -> Result<(), RpcError> {
-        self.lock_state()?
-            .quotas
-            .check_session_budgets()
-            .map_err(map_quota_error)
-    }
-
-    pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
-        self.lock_state()?
-            .quotas
-            .record_usage(tokens, cost_micros)
-            .map_err(map_quota_error)
     }
 
     fn handle_status(&self) -> RpcResult {
@@ -484,6 +459,9 @@ fn capsule_repos(task: &TaskRecord) -> Vec<collective::capsule::AttachedRepo> {
 pub(crate) fn err_code<E: std::fmt::Display>(code: i64) -> impl FnOnce(E) -> RpcError {
     move |err| (code, err.to_string())
 }
+
+#[path = "supervisor_leases.rs"]
+mod leases;
 
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]

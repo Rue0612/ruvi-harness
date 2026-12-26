@@ -109,9 +109,10 @@ pub struct HarnessConfig {
     /// Most changed functions one mutation run breaks. Each costs a build.
     pub max_mutated_functions: usize,
     /// Days a chat is kept after its last use. `0` deletes it when its agent
-    /// ends (harness decision `0024`).
+    /// ends (harness decision `0024`). An idle team is kept as long, and with
+    /// `0` none is written to disk (`0033`).
     pub saved_chats_days: u32,
-    /// Gives agents `propose_team` (harness decision `0031`). Off until teams can run.
+    /// Gives agents `propose_team` (harness decision `0031`). Off until a chat can start a team.
     pub teams: bool,
     /// Agents `agent/start` can launch, by id
     /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).

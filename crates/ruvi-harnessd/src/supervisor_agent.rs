@@ -60,7 +60,7 @@ const PATH_ENV: &str = "PATH";
 const HOME_ENV: &str = "HOME";
 
 /// Stop reason of a turn ended by `agent/cancel`, in both protocols.
-const STOP_CANCELLED: &str = "cancelled";
+pub(crate) const STOP_CANCELLED: &str = "cancelled";
 
 /// Longest `agent/list` waits for a change. A client that left meanwhile
 /// holds its connection until then.
@@ -387,13 +387,18 @@ impl Supervisor {
         let req: AgentIdParams = parse_params(params)?;
         let root = self.repo_root_of(&req.repo_path)?;
         let slot = self
-            .agents
-            .remove(&root, &req.id)
+            .close_agent(&root, &req.id)
             .ok_or_else(|| unknown_agent(&req.id))?;
+        Ok(json!({ "stopped": slot.info }))
+    }
+
+    /// Ends agent `id` of `root`, when it runs. Its worktree and chat stay.
+    pub(crate) fn close_agent(&self, root: &Path, id: &str) -> Option<Arc<AgentSlot>> {
+        let slot = self.agents.remove(root, id)?;
         slot.stop();
         self.release_lease(slot.lease_id);
         self.tidy_chat(&slot.chat);
-        Ok(json!({ "stopped": slot.info }))
+        Some(slot)
     }
 
     /// The configured agents, for completion and the home: id and kind only,
@@ -420,7 +425,7 @@ impl Supervisor {
         }
         // Counted first: a change while listing is told again.
         let seen = changes.count();
-        json!({ "agents": self.agents.list(), "seen": seen })
+        json!({ "agents": self.agents.list(), "goals": self.goals.list(), "seen": seen })
     }
 
     pub(crate) fn agent_slot(
