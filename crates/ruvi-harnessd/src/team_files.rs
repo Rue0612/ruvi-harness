@@ -20,8 +20,8 @@ use crate::team_goals::Goal;
 const TEAMS_DIR: &str = "teams";
 /// How the file of a goal ends.
 const FILE_SUFFIX: &str = ".json";
-/// How a new one ends, before it takes the place of the old one.
-const NEW_SUFFIX: &str = ".json.new";
+/// What a new file adds to its name, before it takes the place of the old one.
+const NEW_SUFFIX: &str = ".new";
 /// One day.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -44,10 +44,6 @@ impl TeamFiles {
         }
     }
 
-    fn file(&self, id: &str, suffix: &str) -> PathBuf {
-        self.dir.join(format!("{id}{suffix}"))
-    }
-
     /// Writes the goal whole or not at all.
     ///
     /// # Errors
@@ -57,16 +53,8 @@ impl TeamFiles {
         if self.days == 0 {
             return Ok(());
         }
-        ensure_private_dir(&self.dir)?;
-        let new = self.file(id, NEW_SUFFIX);
-        let mut file = private_options()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&new)?;
-        file.write_all(&serde_json::to_vec(goal)?)?;
-        file.sync_all()?;
-        fs::rename(new, self.file(id, FILE_SUFFIX))
+        let name = format!("{id}{FILE_SUFFIX}");
+        write_whole(&self.dir, &name, &serde_json::to_vec(goal)?)
     }
 
     /// Deletes the goal, when it is there.
@@ -75,8 +63,8 @@ impl TeamFiles {
     ///
     /// When its file can't be deleted.
     pub fn delete(&self, id: &str) -> io::Result<()> {
-        for suffix in [NEW_SUFFIX, FILE_SUFFIX] {
-            match fs::remove_file(self.file(id, suffix)) {
+        for suffix in [NEW_SUFFIX, ""] {
+            match fs::remove_file(self.dir.join(format!("{id}{FILE_SUFFIX}{suffix}"))) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
                 _ => {}
             }
@@ -128,4 +116,22 @@ impl TeamFiles {
             entries => entries?.map(|entry| Ok(entry?.path())).collect(),
         }
     }
+}
+
+/// Writes the file `name` of the private directory `dir` whole or not at all.
+///
+/// # Errors
+///
+/// When it can't be written.
+pub fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    ensure_private_dir(dir)?;
+    let new = dir.join(format!("{name}{NEW_SUFFIX}"));
+    let mut file = private_options()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&new)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(new, dir.join(name))
 }

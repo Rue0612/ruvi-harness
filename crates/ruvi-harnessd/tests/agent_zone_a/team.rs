@@ -294,8 +294,19 @@ pub fn a_team_that_cannot_start_says_why() {
     let err = start("goal = 1").unwrap_err();
     assert!(err.contains("goal"), "{err}");
 
+    let areas = json!({ "repoPath": fx.repo, "areas": [{ "name": "Core", "paths": ["src"] }] });
+    let set = call(&sup, "team/set_areas", &areas).unwrap();
+    let now = call(&sup, "team/areas", &json!({ "repoPath": fx.repo })).unwrap();
+    assert_eq!(set, now);
+    let unknown = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan(), "area": "x" });
+    let err = call(&sup, "team/start", &unknown).unwrap_err();
+    assert!(err.contains("no such team"), "{err}");
+
     start(&plan()).unwrap();
     let goal = wait_until(&sup, |goal| goal["state"] == "paused");
+    assert_eq!(goal["areas"], json!([{ "id": "area-1", "place": 1 }]));
+    let list = call(&sup, "agent/list", &Value::Null).unwrap();
+    assert_eq!(list["areas"], now["areas"]);
     assert_eq!(task_now(&goal, FIRST)["closed"], json!([]), "not its fault");
     on(&sup, "team/stop", &json!({})).unwrap();
 

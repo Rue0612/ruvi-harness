@@ -106,6 +106,8 @@ mod supervisor_team_run;
 mod supervisor_team_test;
 mod supervisor_worktree;
 #[cfg(unix)]
+mod team_areas;
+#[cfg(unix)]
 mod team_files;
 #[cfg(unix)]
 mod team_goals;

@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 
 use collective::plan::Plan;
+use collective::team::areas::WantedArea;
 use collective::team::{Team, TeamError, Why};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,6 +19,7 @@ use crate::supervisor::{
     INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
 };
+use crate::team_areas::areas_json;
 use crate::team_goals::{Goal, NewGoal};
 use crate::worktrees::WorktreeStore;
 
@@ -34,6 +36,23 @@ struct TeamStartParams {
     plan: String,
     #[serde(default)]
     max_tokens: Option<u64>,
+    /// The area the user puts it in. The files of the tasks add others.
+    #[serde(default)]
+    area: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AreasParams {
+    repo_path: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetAreasParams {
+    repo_path: PathBuf,
+    /// All of them: one that is not here goes.
+    areas: Vec<WantedArea>,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +93,8 @@ impl Supervisor {
             "team/accept" => self.handle_team_accept(params),
             "team/retry" => self.handle_team_retry(params),
             "team/answer" => self.handle_team_answer(params),
+            "team/areas" => self.handle_team_areas(params),
+            "team/set_areas" => self.handle_team_set_areas(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
     }
@@ -97,9 +118,27 @@ impl Supervisor {
             backend: req.backend,
             team,
             max_tokens: req.max_tokens,
+            area: req.area,
         });
+        let goal = goal.map_err(|err| refuse(err.to_string()))?;
         self.run_goal(&goal);
         Ok(json!({ "goal": goal }))
+    }
+
+    /// The areas of a project.
+    fn handle_team_areas(&self, params: Value) -> RpcResult {
+        let req: AreasParams = parse_params(params)?;
+        let root = self.repo_root_of(&req.repo_path)?;
+        Ok(json!({ "areas": areas_json(&root, &self.goals.areas(&root)) }))
+    }
+
+    /// The user writes the areas of a project, or accepts suggested ones.
+    fn handle_team_set_areas(&self, params: Value) -> RpcResult {
+        let req: SetAreasParams = parse_params(params)?;
+        let root = self.repo_root_of(&req.repo_path)?;
+        let areas = self.goals.set_areas(&root, req.areas);
+        let areas = areas.map_err(|why| (INVALID_PARAMS, shown(&why)))?;
+        Ok(json!({ "areas": areas_json(&root, &areas) }))
     }
 
     /// Takes the teams back that the last daemon had. No agent works before

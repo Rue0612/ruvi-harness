@@ -411,7 +411,12 @@ impl Supervisor {
         }
         // Counted first: a change while listing is told again.
         let seen = changes.count();
-        json!({ "agents": self.agents.list(), "goals": self.goals.list(), "seen": seen })
+        json!({
+            "agents": self.agents.list(),
+            "goals": self.goals.list(),
+            "areas": self.goals.list_areas(),
+            "seen": seen,
+        })
     }
 
     pub(crate) fn agent_slot(
@@ -423,7 +428,7 @@ impl Supervisor {
         self.agents.get(&root, id).ok_or_else(|| unknown_agent(id))
     }
 
-    fn repo_root_of(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
+    pub(crate) fn repo_root_of(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
         WorktreeStore::open(repo_path, self.collective.data_dir())
             .map(|store| store.repo_root().to_path_buf())
             .map_err(err_code(WORKTREE_ERROR))
