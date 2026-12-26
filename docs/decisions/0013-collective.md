@@ -1,13 +1,13 @@
 # 0013. The Collective: teams of agents on one map
 
-Accepted, 2026-12-24. Not built yet. Design: [`collective-design.md`](../collective-design.md).
+Accepted, 2026-12-24. Not built yet. Design: [`collective-design.md`](../collective-design.md). Item 2 is superseded by [0032](./0032-permanent-teams-and-stuck-agents.md).
 
 It replaces the versioning item of [Ruvi decision 0017](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0017-bio-temporal-ast-memory-and-collective-crate.md) and the orchestrator agent of [Ruvi decision 0008](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0008-ai-harness-plugin.md).
 
 **Decision:** you approve a plan, the harness runs its pieces with agents on one shared map, and each review reaches you joined and tested with the others.
 
 1. **The orchestrator plans, sleeps, and wakes only if something goes wrong.** With several teams, each has its own.
-2. **Teams are formed for each goal.**
+2. **Teams are formed for each goal.** Superseded by 0032.
 3. **Agents don't pick their pieces.** The harness, in code with no model, opens a fresh agent for each ready piece, up to the agent limit.
 4. **An agent closes when its piece is done** (one exception in 11). If it gets stuck, the harness closes it and opens another on the same piece.
 5. **Two agents that disagree get two rounds, then a fixed rule.** If the rule can't solve it, for example when both tests can't pass, you decide.

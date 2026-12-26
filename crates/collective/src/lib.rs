@@ -18,4 +18,5 @@ pub mod private_fs;
 pub mod stats;
 pub mod store;
 pub mod surgical;
+pub mod team;
 pub mod verify;
