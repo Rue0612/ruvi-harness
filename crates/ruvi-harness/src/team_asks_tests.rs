@@ -68,7 +68,7 @@ fn a_new_name_is_a_yes_or_no_about_the_signature() {
          Asked: pub fn count() -> Total"
     );
     assert_eq!(asked(&[name_ask()]), "add a new name");
-    assert_eq!(listed(&name_ask()), "New name `Total` in contract `Count`?");
+    assert_eq!(listed(&name_ask()), "New name `Total`?");
 }
 
 #[test]

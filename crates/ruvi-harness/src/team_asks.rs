@@ -8,6 +8,8 @@ use crate::confirm::{self, DENY, TITLE_LIMIT};
 use crate::protocol::{ChatBlockRef, ConfirmParams};
 use crate::team_list::Ask;
 
+/// Stands between the names and the contract in the summary of a new name.
+const IN_CONTRACT: &str = " in contract ";
 /// Title of a question about new names that don't fit in one.
 const NEW_NAME_TITLE: &str = "Allow a new name?";
 
@@ -34,7 +36,10 @@ fn name_question(ask: &Ask) -> Option<String> {
 pub fn listed(ask: &Ask) -> String {
     let Ask { tool, summary, .. } = ask;
     if is_new_name(ask) {
-        return format!("{}?", summary.lines().next().unwrap_or_default());
+        // Ruvi's list is narrow: the card says which contract.
+        let line = summary.lines().next().unwrap_or_default();
+        let names = line.split(IN_CONTRACT).next().unwrap_or(line);
+        return format!("{names}?");
     }
     format!("Allow {tool}? {summary}")
 }
