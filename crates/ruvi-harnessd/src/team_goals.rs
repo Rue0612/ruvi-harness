@@ -23,11 +23,15 @@ use crate::chats::now;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 
+#[path = "team_goals_clash.rs"]
+mod clash;
 #[path = "team_drafts.rs"]
 mod drafts;
 #[path = "team_goals_list.rs"]
 mod list;
 
+use self::clash::Clash;
+pub use self::clash::{ClashWhy, Reviewed, Side};
 use self::drafts::Draft;
 pub use self::drafts::{DraftError, NewDraft};
 
@@ -190,6 +194,8 @@ struct Kept {
     /// The plans that wait for the user, with ids of the same count.
     drafts: BTreeMap<String, Draft>,
     areas: ProjectAreas,
+    /// Works of two goals that fail together.
+    clashes: Vec<Clash>,
 }
 
 impl Kept {
@@ -252,6 +258,7 @@ impl Goals {
             goals: BTreeMap::new(),
             drafts: BTreeMap::new(),
             areas,
+            clashes: Vec::new(),
         };
         Self {
             kept: Arc::new(Mutex::new(kept)),
@@ -448,7 +455,10 @@ impl Goals {
     #[must_use]
     pub fn list(&self) -> Vec<Value> {
         let kept = self.lock();
-        let goals = kept.goals.iter().map(|(id, goal)| goal.to_json(id));
+        let goals = kept.goals.iter().map(|(id, goal)| {
+            let clashes = |task: &str| kept.clashes_json(id, task);
+            goal.to_json(id, clashes)
+        });
         let drafts = kept.drafts.iter().map(|(id, draft)| draft.to_json(id));
         goals.chain(drafts).collect()
     }

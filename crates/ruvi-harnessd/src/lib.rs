@@ -115,6 +115,7 @@ pub mod supervisor_surgical_map;
 #[cfg(unix)]
 mod supervisor_team;
 #[cfg(unix)]
+mod supervisor_team_clash;
 mod supervisor_team_contracts;
 #[cfg(unix)]
 mod supervisor_team_run;

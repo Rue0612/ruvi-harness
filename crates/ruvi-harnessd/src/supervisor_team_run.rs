@@ -73,6 +73,7 @@ impl Supervisor {
     /// Opens the agents of `goal` until it is over.
     pub(crate) fn run_goal(&self, goal: &str) {
         self.test_goal_together(goal);
+        self.test_goal_with_others(goal);
         let (supervisor, goal) = (self.clone(), goal.to_owned());
         thread::spawn(move || {
             supervisor.bring_back(&goal);

@@ -121,6 +121,24 @@ impl Team {
         })
     }
 
+    /// The works that wait for the user's review, in the plan's order, each
+    /// with those it has to be with. One that waits for a change in those is
+    /// left out.
+    #[must_use]
+    pub fn reviewed(&self) -> Vec<Together> {
+        let reviewed = self.plan.tasks.iter().filter_map(|task| {
+            let agent = self.work.get(&task.id)?.in_review()?;
+            let mut works = Vec::new();
+            self.collect(&task.id, true, &mut BTreeSet::new(), &mut works)?;
+            Some(Together {
+                task: task.id.clone(),
+                agent: agent.to_owned(),
+                works,
+            })
+        });
+        reviewed.collect()
+    }
+
     /// Adds the work of `task` after that of the tasks it has to be with.
     /// `None` when one of them did not pass.
     fn collect(
