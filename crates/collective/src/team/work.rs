@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::asks::Ask;
 use super::talk::Mail;
 use super::talk_answers::HelpReason;
 use super::{AfterFailure, Code, TeamError};
@@ -109,6 +110,9 @@ pub struct Work {
     /// What other agents and the harness have for its agent.
     #[serde(default)]
     pub(super) mail: Mail,
+    /// What its agent asked the user for.
+    #[serde(default)]
+    pub(super) asks: Vec<Ask>,
 }
 
 impl Default for Work {
@@ -121,6 +125,7 @@ impl Default for Work {
             done_by: None,
             code: None,
             mail: Mail::default(),
+            asks: Vec::new(),
         }
     }
 }
@@ -216,6 +221,7 @@ impl Work {
 
     pub(super) fn close(&mut self, agent: &str, why: Why) -> Result<AfterFailure, TeamError> {
         self.failures_of(agent)?;
+        self.asks.clear();
         // The user stopped it, or has to look at what it did or got, so nobody
         // takes over by itself.
         let decided = matches!(why, Why::Stopped | Why::Unsafe | Why::RefusedWork { .. });

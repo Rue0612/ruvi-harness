@@ -74,6 +74,7 @@ mod review_share;
 #[cfg(unix)]
 mod review_wire;
 #[cfg(unix)]
+mod team_asks;
 mod team_card;
 #[cfg(unix)]
 mod team_list;

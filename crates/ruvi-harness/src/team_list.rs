@@ -52,6 +52,8 @@ pub enum TaskState {
     Next,
     Paused,
     Working,
+    /// Its agent wants to do something that needs the user's yes.
+    NeedsYes,
     /// It passed alone, and is tested with the tasks it depends on.
     Joining,
     NeedsReview,
@@ -156,6 +158,9 @@ pub struct Task {
     /// The agents that gave up on it.
     #[serde(default)]
     pub closed: Option<Vec<Closed>>,
+    /// The calls of its agent that wait for the user's yes.
+    #[serde(default)]
+    pub asks: Option<Vec<Ask>>,
     /// The works of other goals that fail with its own.
     #[serde(default)]
     pub clashes: Vec<Clash>,
@@ -168,6 +173,12 @@ pub struct Task {
     /// Whether the user read its page.
     #[serde(skip)]
     pub read: bool,
+}
+
+/// A call that an agent makes only with the user's yes.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Ask {
+    pub tool: String,
 }
 
 /// A work of another goal that passes alone, as this task's does, and fails
@@ -194,9 +205,17 @@ impl Task {
         self.closed.as_deref().unwrap_or_default()
     }
 
+    /// The calls that wait for the user's yes.
+    pub fn asks(&self) -> &[Ask] {
+        self.asks.as_deref().unwrap_or_default()
+    }
+
     /// Whether it waits for the user.
     pub const fn needs_user(&self) -> bool {
-        matches!(self.state, TaskState::NeedsReview | TaskState::Stuck)
+        matches!(
+            self.state,
+            TaskState::NeedsYes | TaskState::NeedsReview | TaskState::Stuck
+        )
     }
 }
 

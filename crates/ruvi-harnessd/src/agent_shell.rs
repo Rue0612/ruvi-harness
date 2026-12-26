@@ -22,7 +22,7 @@ use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::GIT_ENV;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun, ShellAnswer, answer_with};
-use crate::backend::permission::{PermissionDecision, PermissionRequest};
+use crate::backend::permission::{LATER_MESSAGE, PermissionDecision, PermissionRequest};
 use crate::hidden_chars::is_hidden;
 
 /// Tool name: run one command line.
@@ -105,8 +105,12 @@ impl Shell {
             summary: ASK_SUMMARY.to_owned(),
             input,
         };
-        if self.asks.ask(request) != PermissionDecision::Allow {
-            return Err(DENY_USER.to_owned());
+        match self.asks.ask(request) {
+            PermissionDecision::Allow => {}
+            PermissionDecision::Later => return Err(LATER_MESSAGE.to_owned()),
+            PermissionDecision::Deny | PermissionDecision::TooLong => {
+                return Err(DENY_USER.to_owned());
+            }
         }
         Ok(answer(&self.console.run(&args)?))
     }

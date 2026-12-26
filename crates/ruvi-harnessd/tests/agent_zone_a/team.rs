@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::explain::assert_unavailable;
 use super::git::git;
+use super::team_asks::is_answer;
 use super::team_clash::FIX_PROMPT;
 use super::{BACKEND, Fixture, call};
 
@@ -42,12 +43,13 @@ pub fn is_team_prompt(prompt: &str) -> bool {
         || prompt.starts_with(CUT_PROMPT_START)
         || prompt == REVIEW_PROMPT
         || prompt.contains(FIX_PROMPT)
+        || is_answer(prompt)
 }
 
 /// Does the task as told. Runs in the agent.
 pub fn work(prompt: &str) -> String {
-    if let Some(done) = super::team_queue::work(prompt).or_else(|| super::team_clash::work(prompt))
-    {
+    let done = super::team_queue::work(prompt).or_else(|| super::team_clash::work(prompt));
+    if let Some(done) = done.or_else(|| super::team_asks::work(prompt)) {
         return done;
     }
     if prompt.starts_with(TEAM_PROMPT_START) {
@@ -278,6 +280,22 @@ pub fn wait_for_no_agent(sup: &Supervisor) {
     }
 }
 
+/// The supervisor of a daemon that started again with the goal `saved` in
+/// `file`. The threads of the one before are still in this process, and may
+/// delete the file of their stopped goal once more: then it starts again.
+pub fn started_again(file: &Path, saved: &[u8], start: impl Fn() -> Supervisor) -> Supervisor {
+    let begin = Instant::now();
+    loop {
+        std::fs::write(file, saved).unwrap();
+        let sup = start();
+        sup.bring_teams_back();
+        if goal_now(&sup) != Value::Null {
+            return sup;
+        }
+        assert!(begin.elapsed() < LONGEST, "the goal is not back");
+    }
+}
+
 /// Waits until `goal` looks right.
 pub fn wait_until(sup: &Supervisor, right: impl Fn(&Value) -> bool) -> Value {
     let start = Instant::now();
@@ -421,10 +439,8 @@ pub fn a_team_goes_on_after_the_daemon_started_again() {
     on(&sup, "team/stop", &json!({})).unwrap();
     assert!(!file.exists(), "a stopped goal leaves the disk");
     wait_for_no_agent(&sup);
-    std::fs::write(&file, saved).unwrap();
 
-    let sup = fx.supervisor_with(&exe, &one, &json!({}));
-    sup.bring_teams_back();
+    let sup = started_again(&file, &saved, || fx.supervisor_with(&exe, &one, &json!({})));
     let goal = goal_now(&sup);
     assert_eq!(goal["state"], "paused");
     let list = call(&sup, "agent/list", &Value::Null).unwrap();

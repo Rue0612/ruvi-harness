@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::Goal;
 use crate::hidden_chars::show_hidden;
+use crate::team_asks::call_json;
 
 impl Goal {
     /// `clashes` tells what the card of a task says about other goals.
@@ -82,6 +83,7 @@ impl Goal {
             "tries": work.map(collective::team::Work::tries),
             "tokens": work.map(collective::team::Work::tokens),
             "closed": closed,
+            "asks": work.map(|work| work.asks().map(call_json).collect::<Vec<_>>()),
             "clashes": clashes,
         })
     }
@@ -102,6 +104,7 @@ const fn task_state(state: TaskState) -> &'static str {
         TaskState::Next => "next",
         TaskState::Paused => "paused",
         TaskState::Working => "working",
+        TaskState::NeedsYes => "needs_yes",
         TaskState::Joining => "joining",
         TaskState::NeedsReview => "needs_review",
         TaskState::Stuck => "stuck",
