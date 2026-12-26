@@ -55,6 +55,11 @@ impl Outbox {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Makes messages wait, as they do for a turn, until [`Self::next`].
+    pub fn hold(&self) {
+        self.lock().running = true;
+    }
+
     #[cfg(test)]
     pub fn is_running(&self) -> bool {
         self.lock().running
