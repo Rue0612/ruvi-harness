@@ -19,6 +19,9 @@ const GOAL_TRIES: usize = 8;
 const GOAL_TRIES_OF_MANY: usize = 4;
 /// The places tried for a team that comes without a goal of the map.
 const ALONE_TRIES: usize = 10;
+/// The rows from the middle that a new card stays within: it goes further only
+/// when there is no place within them.
+const NEAR_ROWS: u16 = 4;
 /// Seconds that each place further from the middle is worth, so that a map
 /// stays close.
 const FAR: f64 = 0.5;
@@ -156,7 +159,8 @@ impl Board {
         }
         let taken = self.taken();
         let free = team_candidates().filter(|at| !taken.contains(at));
-        let free: Vec<Slot> = free.take(TEAM_TRIES).collect();
+        let mut free = nearest_rows(free, new.len());
+        free.truncate(TEAM_TRIES);
         let mut sets = vec![Vec::new()];
         for _ in &new {
             sets = sets
@@ -185,7 +189,8 @@ impl Board {
             let cards: Vec<Slot> = board.teams.values().copied().chain([MIDDLE]).collect();
             let taken = board.taken();
             let free = between(&theirs, &cards).into_iter();
-            for at in free.filter(|at| !taken.contains(at)).take(tries) {
+            let free = nearest_rows(free.filter(|at| !taken.contains(at)), 1);
+            for at in free.into_iter().take(tries) {
                 board.goals.push((teams.to_vec(), at));
                 let cost = board.seconds() + far(&set);
                 if best.as_ref().is_none_or(|best| cost < best.0) {
@@ -203,7 +208,7 @@ impl Board {
     /// for each shared goal.
     pub fn add_team(&mut self, id: &str, mates: &[Slot]) -> Option<Slot> {
         self.busy.insert(id.to_owned());
-        let near = near_teams(mates, &self.taken());
+        let near = nearest_rows(near_teams(mates, &self.taken()).into_iter(), 1);
         let cost = |at: &Slot| {
             let mut board = self.clone();
             board.teams.insert(id.to_owned(), *at);
@@ -217,6 +222,16 @@ impl Board {
         self.teams.insert(id.to_owned(), at);
         Some(at)
     }
+}
+
+/// The `places` within [`NEAR_ROWS`], in their order, and with fewer than
+/// `need` of them, the first ones further out too.
+fn nearest_rows(places: impl Iterator<Item = Slot>, need: usize) -> Vec<Slot> {
+    let (mut near, far): (Vec<Slot>, Vec<Slot>) =
+        places.partition(|at| at.1.unsigned_abs() <= NEAR_ROWS);
+    let missing = need.saturating_sub(near.len());
+    near.extend(far.into_iter().take(missing));
+    near
 }
 
 fn far(new: &[Slot]) -> f64 {
