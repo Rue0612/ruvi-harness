@@ -30,6 +30,8 @@ pub(crate) use crate::confirm::ask_user;
 use crate::diagnostics;
 #[cfg(unix)]
 use crate::home::{Home, Place};
+#[cfg(unix)]
+use crate::models_view::ModelsView;
 use crate::protocol::{
     CommandCompleteParams, CommandRunParams, INVALID_PARAMS, InitializeParams, Level,
     METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams, methods,
@@ -131,6 +133,8 @@ struct Plugin {
     worktrees: WorktreesView,
     #[cfg(unix)]
     saved: ChatsView,
+    #[cfg(unix)]
+    models: ModelsView,
 }
 
 impl Plugin {
@@ -151,6 +155,8 @@ impl Plugin {
             worktrees: WorktreesView::default(),
             #[cfg(unix)]
             saved: ChatsView::default(),
+            #[cfg(unix)]
+            models: ModelsView::default(),
         }
     }
 
@@ -221,6 +227,7 @@ impl Plugin {
             #[cfg(unix)]
             home_methods::UI_CLOSED => {
                 self.saved.closed(&params);
+                self.models.closed(&params);
                 self.worktrees.closed(params);
             }
             #[cfg(unix)]

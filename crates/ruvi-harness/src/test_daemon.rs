@@ -79,6 +79,9 @@ impl Daemon {
             last_used: now() - ago,
             remade: false,
             reviewed: None,
+            model: None,
+            unread: false,
+            memory: 0,
         };
         chats.store(&hold.unwrap(), &chat).unwrap();
         Target {

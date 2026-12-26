@@ -86,6 +86,15 @@ pub struct KeysConfig {
     pub read_goal: String,
     /// The map: takes every finished goal off it.
     pub read_all: String,
+    /// The home's menu: the AI models.
+    pub models: String,
+    /// Changes the AI of a chat, while writing in it.
+    pub change_model: String,
+    /// Goes to the next role, in a chat's window of AI models.
+    pub next_role: String,
+    /// In the home's window of AI models: goes back, or drops the choice of
+    /// a role.
+    pub back: String,
 }
 
 impl Default for KeysConfig {
@@ -106,6 +115,10 @@ impl Default for KeysConfig {
             retry_task: "t".to_owned(),
             read_goal: "r".to_owned(),
             read_all: "R".to_owned(),
+            models: "a".to_owned(),
+            change_model: "<C-a>".to_owned(),
+            next_role: "<Tab>".to_owned(),
+            back: "<BS>".to_owned(),
         }
     }
 }

@@ -400,6 +400,15 @@ impl Goals {
         goals.find(|(_, goal)| its(goal)).map(|(id, _)| id.clone())
     }
 
+    /// Whether `agent` of `root` has a task of a goal, also while it waits
+    /// for others or for the review.
+    #[must_use]
+    pub fn have_agent(&self, root: &Path, agent: &str) -> bool {
+        let kept = self.lock();
+        let mut goals = kept.goals_of(root);
+        goals.any(|goal| !goal.is_over() && goal.team.has_agent(agent))
+    }
+
     /// Changes goal `id`, when there is one, and tells it.
     pub fn change<T>(&self, id: &str, change: impl FnOnce(&mut Goal) -> T) -> Option<T> {
         // Saved under the lock, so an older state never comes last.

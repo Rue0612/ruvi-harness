@@ -36,10 +36,9 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
-use crate::backend::{AgentEvent, PromptRequest, TurnHooks, TurnReport};
+use crate::backend::{AgentBackend, AgentEvent, PromptRequest, TurnHooks, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
-use crate::last_agent;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
 use crate::supervisor::{
@@ -307,7 +306,7 @@ impl Supervisor {
             return Err((QUOTA_EXHAUSTED, refusal));
         }
         let news = slot.accepted.before_turn();
-        self.sync_git(slot)?;
+        self.make_ready(slot, &mut **backend)?;
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         slot.marked.replace(req.marked);
@@ -370,8 +369,10 @@ impl Supervisor {
         Ok((report, problem))
     }
 
-    /// Shows the agent the checkpoints made since its last turn.
-    fn sync_git(&self, slot: &AgentSlot) -> Result<(), RpcError> {
+    /// Gives the agent the model chosen for it, and shows it the checkpoints
+    /// made since its last turn.
+    fn make_ready(&self, slot: &AgentSlot, backend: &mut dyn AgentBackend) -> Result<(), RpcError> {
+        self.switch_model(slot, backend)?;
         let info = &slot.info;
         WorktreeStore::open(&info.repo_root, self.collective.data_dir())
             .and_then(|store| store.sync_agent_git(&info.worktree, &info.branch, &slot.git))
@@ -396,26 +397,17 @@ impl Supervisor {
 
     /// Ends agent `id` of `root`, when it runs. Its worktree and chat stay.
     pub(crate) fn close_agent(&self, root: &Path, id: &str) -> Option<Arc<AgentSlot>> {
-        let slot = self.agents.remove(root, id)?;
-        slot.stop();
-        self.release_lease(slot.lease_id);
+        let slot = self.end_agent(root, id)?;
         self.tidy_chat(&slot.chat);
         Some(slot)
     }
 
-    /// The configured agents, for completion and the home: id and kind only,
-    /// never the command, environment or credentials of an agent. `last` is
-    /// the one started last, when there is one.
-    pub(crate) fn handle_backend_list(&self) -> Value {
-        let backends: Vec<Value> = self
-            .config
-            .agents
-            .iter()
-            .map(|(id, backend)| json!({ "id": id, "kind": backend.kind }))
-            .collect();
-        let last = last_agent::load(self.collective.data_dir())
-            .filter(|id| self.config.agents.contains_key(id));
-        json!({ "backends": backends, "last": last })
+    /// Like [`Self::close_agent`], for a chat that goes on at once.
+    pub(crate) fn end_agent(&self, root: &Path, id: &str) -> Option<Arc<AgentSlot>> {
+        let slot = self.agents.remove(root, id)?;
+        slot.stop();
+        self.release_lease(slot.lease_id);
+        Some(slot)
     }
 
     /// The running agents and what they do. With the `seen` of an earlier

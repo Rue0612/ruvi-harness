@@ -32,12 +32,13 @@ use crate::chat_output::{self, ChatOut, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::mode::{Mode, SWITCH_MODE};
+use crate::models_rows::Choice;
 use crate::outcome::{Agent, Outcomes};
 use crate::protocol::{
     ChatOpenParams, InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, Level,
     METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, methods,
 };
-use crate::protocol_home::{InputKeyParams, InputStatusParams, methods as home_methods};
+use crate::protocol_home::InputKeyParams;
 use crate::review::Reviews;
 
 /// Title prefix of a chat tab.
@@ -76,6 +77,8 @@ struct Chat {
     outbox: Outbox,
     /// What the next message is sent in.
     mode: Mode,
+    /// The agent and model it talks to, when the daemon said.
+    ai: Option<Choice>,
 }
 
 /// The open chats, by input box.
@@ -261,7 +264,7 @@ impl Chats {
             return;
         };
         chat.mode = chat.mode.switched();
-        show_mode(host, input, chat.mode);
+        ai::show_status(host, input, chat.mode, chat.ai.as_ref());
     }
 
     /// Takes a `chat/open`: shows what the block stands for.
@@ -386,18 +389,6 @@ async fn open_file(host: &Host, worktree: &Path, words: &str) {
     }
 }
 
-/// Shows `mode` in the statusline. An older Ruvi has no place for it.
-fn show_mode(host: &Host, input: u64, mode: Mode) {
-    let (host, status) = (host.clone(), vec![mode.span()]);
-    tokio::spawn(async move {
-        let params = InputStatusParams { input, status };
-        let shown = host.request::<_, Value>(home_methods::UI_INPUT_STATUS, &params);
-        if let Err(err) = shown.await {
-            eprintln!("ruvi-harness: cannot show the mode: {err}");
-        }
-    });
-}
-
 /// How a chat starts.
 #[derive(Clone, Debug, Default)]
 pub struct Start {
@@ -405,6 +396,8 @@ pub struct Start {
     pub mode: Mode,
     /// The key that switches it.
     pub mode_key: String,
+    /// The key that changes its agent or model; empty for none.
+    pub ai_key: String,
     /// What the chat says first, after what it showed before.
     pub notice: Option<ChatOut>,
 }
@@ -442,7 +435,7 @@ pub async fn open(
                 tab,
                 prompt: INPUT_PROMPT.to_owned(),
                 placeholder: INPUT_PLACEHOLDER.to_owned(),
-                keys: vec![Mode::key(&start.mode_key)],
+                keys: ai::box_keys(&start),
             },
         )
         .await?;
@@ -469,21 +462,30 @@ pub async fn open(
     if let Some(notice) = start.notice {
         feed.show(notice);
     }
+    // Asked only where the chat can change it.
+    let ai = match start.ai_key.as_str() {
+        "" => None,
+        _ => ai::running(&target).await,
+    };
+    let shown = ai.clone();
     let chat = Chat {
         target,
         worktree,
         feed,
         outbox: Outbox::default(),
         mode: start.mode,
+        ai,
     };
     chats.lock().insert(input, chat);
-    show_mode(host, input, start.mode);
+    ai::show_status(host, input, start.mode, shown.as_ref());
     if earlier {
         chats.review_unfinished(host, input);
     }
     Ok(input)
 }
 
+#[path = "chat_ai.rs"]
+mod ai;
 #[path = "chat_team.rs"]
 mod team;
 #[path = "chat_unfinished.rs"]
