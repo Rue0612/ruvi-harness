@@ -86,8 +86,8 @@ fn mode(bits: u32) -> Permissions {
     Permissions::from_mode(bits)
 }
 
-/// This binary, laid out as Ruvi installs a driver, with its fixed files.
-fn install(sidecars: &Path) -> PathBuf {
+/// This binary, laid out as Ruvi installs a driver, with its `driver` table.
+pub fn install(sidecars: &Path, driver: &str) -> PathBuf {
     let dir = sidecars.join("ruvi-harness").join(BACKEND);
     let program = dir.join("bin").join(EXECUTABLE);
     fs::create_dir_all(program.parent().unwrap()).unwrap();
@@ -98,20 +98,11 @@ fn install(sidecars: &Path) -> PathBuf {
         format!("url = \"{URL}\"\nexecutable = \"{EXECUTABLE}\"\n"),
     )
     .unwrap();
-    fs::write(
-        dir.join("source").join("ruvi-sidecar.toml"),
-        format!(
-            "[driver]\nenv = {{ {ROLE_ENV} = \"{DRIVER_ROLE}\" }}\n\
-             home_writable = [\"{WRITABLE_DIR}\"]\n\
-             home_fixed = [\n  {{ target = \"{SETTINGS}\", text = '{SETTINGS_TEXT}' }},\n  \
-             {{ target = \"{HOOKS}\", text = '{{driver}} hook' }},\n]\n"
-        ),
-    )
-    .unwrap();
+    fs::write(dir.join("source").join("ruvi-sidecar.toml"), driver).unwrap();
     program
 }
 
-fn supervisor(fx: &Fixture, sidecars: &Path) -> Supervisor {
+pub fn supervisor(fx: &Fixture, sidecars: &Path) -> Supervisor {
     let agent = json!({ "kind": "driver", "url": URL, "version": "0.1" });
     let (config, problem) = HarnessConfig::from_value(&json!({ "agents": { BACKEND: agent } }));
     assert_eq!(problem, None);
@@ -122,7 +113,15 @@ fn supervisor(fx: &Fixture, sidecars: &Path) -> Supervisor {
 
 pub fn the_agent_cannot_change_a_fixed_file(fx: &Fixture) {
     let tmp = tempfile::tempdir().unwrap();
-    let program = install(tmp.path());
+    let program = install(
+        tmp.path(),
+        &format!(
+            "[driver]\nenv = {{ {ROLE_ENV} = \"{DRIVER_ROLE}\" }}\n\
+             home_writable = [\"{WRITABLE_DIR}\"]\n\
+             home_fixed = [\n  {{ target = \"{SETTINGS}\", text = '{SETTINGS_TEXT}' }},\n  \
+             {{ target = \"{HOOKS}\", text = '{{driver}} hook' }},\n]\n"
+        ),
+    );
     let sup = supervisor(fx, tmp.path());
     let id = start_agent(&sup, fx);
     let on = |method: &str| {

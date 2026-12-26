@@ -57,6 +57,7 @@ pub mod agents;
 #[cfg(unix)]
 mod agents_launch;
 pub mod backend;
+mod bare_zone;
 pub mod cartography;
 #[cfg(unix)]
 pub mod chats;
@@ -66,6 +67,7 @@ pub mod config;
 pub mod config_agents;
 pub mod config_backends;
 mod config_home;
+pub mod config_sign_in;
 #[cfg(unix)]
 pub mod connection;
 pub mod explain;
@@ -87,6 +89,10 @@ pub mod quotas;
 pub mod registry;
 pub mod review;
 pub mod shim;
+#[cfg(unix)]
+pub mod sign_in;
+mod sign_in_run;
+pub mod sign_in_start;
 #[cfg(unix)]
 pub mod socket;
 pub mod spend;
@@ -117,6 +123,8 @@ mod supervisor_proofs_cleanup;
 mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
+#[cfg(unix)]
+pub mod supervisor_sign_in;
 #[cfg(unix)]
 mod supervisor_start;
 pub mod supervisor_surgical_map;

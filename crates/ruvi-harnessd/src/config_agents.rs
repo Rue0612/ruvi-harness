@@ -18,6 +18,7 @@ use crate::config_backends::{
     BackendConfig, BackendConfigError, FixedFile, HomeFile, InjectHeader,
     default_permission_timeout_secs, default_turn_timeout_secs,
 };
+use crate::config_sign_in::SignInConfig;
 use crate::trusted_config::HARNESS_PLUGIN_NAME;
 
 /// Directory under Ruvi's data home holding every plugin's sidecars.
@@ -111,6 +112,9 @@ struct DriverDefaults {
     /// harness's tools (harness ADR `0028`).
     #[serde(default)]
     home_fixed: Vec<FixedFile>,
+    /// Only the driver knows how its program signs in (harness ADR `0058`).
+    #[serde(default)]
+    sign_in: Option<SignInConfig>,
 }
 
 /// The part of `ruvi-sidecar.toml` the daemon reads; the rest is Ruvi's.
@@ -213,6 +217,8 @@ impl AgentConfig {
             tool_paths: self.tool_paths.clone().unwrap_or(defaults.tool_paths),
             home_files: self.home_files.clone().unwrap_or(defaults.home_files),
             home_fixed: defaults.home_fixed,
+            // Files the user placed are their own choice of login.
+            sign_in: defaults.sign_in.filter(|_| self.home_files.is_none()),
             home_writable: self.home_writable.clone().unwrap_or(defaults.home_writable),
             inject: self.inject.clone(),
             turn_timeout_secs: self.turn_timeout_secs,

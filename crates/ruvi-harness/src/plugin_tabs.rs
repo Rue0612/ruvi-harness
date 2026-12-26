@@ -17,6 +17,7 @@ use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
+use crate::home_sign_ins::SIGN_INS;
 use crate::limits_view::{Agent, LimitsView};
 use crate::models_rows::Choice;
 use crate::models_view::{Asked, For, ModelsView, Who, ask};
@@ -68,6 +69,7 @@ impl Plugin {
             Some(home::WORKTREES) => self.list_worktrees(),
             Some(home::CHATS) => self.list_chats(),
             Some(home::MODELS) => self.show_models(None),
+            Some(SIGN_INS) => self.show_sign_ins(),
             Some(home::LIMITS) => self.show_limits(None),
             _ => {}
         }
@@ -90,6 +92,7 @@ impl Plugin {
     pub(super) fn view_closed(&self, params: Value) {
         self.map.plans.closed(&params);
         self.saved.closed(&params);
+        self.home.sign_ins.closed(&params);
         self.windows.models.closed(&params);
         self.windows.limits.closed(&params);
         self.teams.view_closed(&params);
@@ -129,6 +132,11 @@ impl Plugin {
         }
         if let Some(asked) = self.windows.models.key(&self.host, &params) {
             self.do_asked(asked);
+        } else if let Some(row) = self.home.sign_ins.key(&params) {
+            if let Some(session) = self.session.as_ref() {
+                let (home, host, socket) = (self.home.clone(), self.host.clone(), session.socket());
+                tokio::spawn(async move { home.take_sign_in(&host, &socket, row).await });
+            }
         } else if let Some(set) = self.windows.limits.key(&self.host, &params) {
             let (view, host) = (self.windows.limits.clone(), self.host.clone());
             let home = self.home.clone();
@@ -146,6 +154,16 @@ impl Plugin {
         } else if let Some(id) = self.worktrees.key(&self.host, params) {
             self.run_command(Subcommand::Open(id));
         }
+    }
+
+    /// Opens the window of sign-ins.
+    fn show_sign_ins(&self) {
+        let Some(session) = self.session.as_ref().filter(|_| self.needs_ui("sign-ins")) else {
+            return;
+        };
+        let (view, host) = (self.home.sign_ins.clone(), self.host.clone());
+        let socket = session.socket();
+        tokio::spawn(async move { view.show(&host, socket, None).await });
     }
 
     /// Opens the window of AI models, from the home or from a chat.

@@ -1,0 +1,294 @@
+//! The window of sign-ins (harness ADR `0058`): who the agents are signed in
+//! as, and signing them in and out. The daemon runs the provider's program,
+//! and Ruvi opens the browser after asking.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::supervisor::CANCELLED;
+use ruvi_harnessd::supervisor_sign_in::SIGN_IN_OPEN;
+use ruvi_plugin_sdk::protocol::{
+    BrowserOpenParams, BrowserOpenResult, Capability, Level, METHOD_NOT_FOUND, PERMISSION_DENIED,
+    UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+};
+use ruvi_plugin_sdk::tokio::host::Host;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use crate::mode::view_key;
+use crate::models_view::ask;
+use crate::sign_in_rows::{Browser, Page, Row, Screen, SignIn, screen};
+
+/// What the window sends for the key that takes a line.
+const CHOOSE: &str = "choose";
+/// The key that does.
+const CHOOSE_KEY: &str = "<CR>";
+/// Size of the window, in percent of the screen.
+const WIDTH: u8 = 72;
+const HEIGHT: u8 = 60;
+
+struct Open {
+    view: u64,
+    socket: PathBuf,
+    agents: Vec<SignIn>,
+    page: Page,
+    problem: Option<String>,
+    /// The page of the provider, while the user signs in.
+    address: Option<String>,
+    rows: Vec<Row>,
+}
+
+impl Open {
+    fn view(&mut self) -> View {
+        let Screen { title, lines, rows } =
+            screen(&self.agents, &self.page, self.problem.as_deref());
+        self.rows = rows;
+        View {
+            kind: ViewKind::Float,
+            title: Some(title),
+            lines,
+            width: Some(WIDTH),
+            height: Some(HEIGHT),
+            list: true,
+            cursor: self.rows.iter().position(|row| *row != Row::Text),
+            keys: vec![view_key(CHOOSE_KEY, CHOOSE, "choose")],
+        }
+    }
+}
+
+/// The window, when it is open.
+#[derive(Clone, Default)]
+pub struct SignInView {
+    open: Arc<Mutex<Option<Open>>>,
+}
+
+/// Who is signed in, for each agent with a login that the harness keeps.
+pub(crate) async fn list(socket: &std::path::Path) -> Result<Vec<SignIn>, String> {
+    let mut answer = ask(socket, "sign_in/list", json!({})).await?;
+    serde_json::from_value(answer["signIns"].take()).map_err(|err| err.to_string())
+}
+
+impl SignInView {
+    fn lock(&self) -> MutexGuard<'_, Option<Open>> {
+        // A panic while holding the lock leaves the state usable.
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Opens the window: on `agent`, on the only one there is, or on them all.
+    pub async fn show(&self, host: &Host, socket: PathBuf, agent: Option<&str>) {
+        let agents = match list(&socket).await {
+            Ok(agents) => agents,
+            Err(problem) => return crate::plugin::show(host, true, Level::Warn, problem).await,
+        };
+        let wanted = agents
+            .iter()
+            .position(|one| Some(one.agent.as_str()) == agent);
+        let only = (agents.len() == 1).then_some(0);
+        let mut open = Open {
+            view: 0,
+            socket,
+            agents,
+            page: wanted.or(only).map_or(Page::Agents, Page::Agent),
+            problem: None,
+            address: None,
+            rows: Vec::new(),
+        };
+        let view = open.view();
+        match host.request::<_, ViewRef>(methods::UI_OPEN, &view).await {
+            Ok(ViewRef { view: ViewId(view) }) => {
+                open.view = view;
+                *self.lock() = Some(open);
+            }
+            Err(err) => crate::plugin::show(host, true, Level::Error, err.message).await,
+        }
+    }
+
+    /// The line that a `ui/key` of this window takes, for [`Self::take`].
+    /// `None` when it isn't its own.
+    pub fn key(&self, params: &Value) -> Option<Row> {
+        let UiKeyParams {
+            view: ViewId(view),
+            action,
+            line,
+        } = serde_json::from_value(params.clone()).ok()?;
+        let open = self.lock();
+        let open = open.as_ref().filter(|o| o.view == view)?;
+        let row = line.and_then(|line| open.rows.get(line)).copied();
+        Some(row.filter(|_| action == CHOOSE).unwrap_or(Row::Text))
+    }
+
+    /// Does what `row` says. Returns whether who is signed in may have
+    /// changed.
+    pub async fn take(&self, host: &Host, row: Row) -> bool {
+        match row {
+            Row::Text => {}
+            Row::Show(at) => self.change(host, |open| open.page = Page::Agent(at)).await,
+            Row::Start(at) => {
+                self.start(host, at).await;
+                return true;
+            }
+            Row::OpenAgain => self.browse(host).await,
+            Row::Close => self.close(host).await,
+            Row::SignOut(at) => {
+                self.sign_out(host, at).await;
+                return true;
+            }
+        }
+        false
+    }
+
+    async fn change(&self, host: &Host, change: impl FnOnce(&mut Open)) {
+        let update = self.lock().as_mut().map(|open| {
+            change(open);
+            UiUpdateParams {
+                view: ViewId(open.view),
+                content: open.view(),
+            }
+        });
+        if let Some(update) = update {
+            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
+        }
+    }
+
+    /// The daemon and the agent at `at` of the open window.
+    fn place(&self, at: usize) -> Option<(PathBuf, String)> {
+        let open = self.lock();
+        let open = open.as_ref()?;
+        Some((open.socket.clone(), open.agents.get(at)?.agent.clone()))
+    }
+
+    async fn start(&self, host: &Host, at: usize) {
+        let Some((socket, agent)) = self.place(at) else {
+            return;
+        };
+        self.change(host, |open| {
+            open.page = Page::Waiting(at, Browser::NoPage);
+            open.address = None;
+            open.problem = None;
+        })
+        .await;
+        let (pages, mut page) = mpsc::unbounded_channel();
+        let asked = tokio::task::spawn_blocking(move || {
+            let mut no_asks =
+                |ask: &str, _: &Value| Err((METHOD_NOT_FOUND, format!("unknown ask `{ask}`")));
+            DaemonClient::new(socket).call_streaming(
+                "sign_in/start",
+                &json!({ "agent": agent }),
+                &mut no_asks,
+                &mut |note, params| {
+                    let url = params["url"].as_str().filter(|_| note == SIGN_IN_OPEN);
+                    let _ = url.map(|url| pages.send(url.to_owned()));
+                },
+            )
+        });
+        // Its own task: the user may finish while Ruvi still asks.
+        let (this, ruvi) = (self.clone(), host.clone());
+        let browsing = tokio::spawn(async move {
+            while let Some(url) = page.recv().await {
+                this.change(&ruvi, |open| open.address = Some(url)).await;
+                this.browse(&ruvi).await;
+            }
+        });
+        let answer = asked.await;
+        browsing.abort();
+        let answer = match answer {
+            Ok(Err(ClientError::DaemonError { code, .. })) if code == CANCELLED => return,
+            Ok(answer) => answer.map_err(|err| err.to_string()),
+            Err(err) => Err(err.to_string()),
+        };
+        self.ended(host, at, answer).await;
+    }
+
+    /// Shows the account at `at` after a step that the daemon answered so.
+    async fn ended(&self, host: &Host, at: usize, answer: Result<Value, String>) {
+        self.change(host, |open| {
+            open.address = None;
+            open.page = Page::Agent(at);
+            open.problem = answer.as_ref().err().cloned();
+            if let (Ok(mut answer), Some(one)) = (answer, open.agents.get_mut(at)) {
+                one.account = serde_json::from_value(answer["account"].take()).ok();
+                one.problem = None;
+            }
+        })
+        .await;
+    }
+
+    /// Asks Ruvi to open the page of the sign-in that waits.
+    async fn browse(&self, host: &Host) {
+        let address = self.lock().as_ref().and_then(|open| open.address.clone());
+        let Some(url) = address else { return };
+        self.browser(host, Browser::Asking).await;
+        let params = BrowserOpenParams { url: url.clone() };
+        let answer = host
+            .request::<_, BrowserOpenResult>(methods::BROWSER_OPEN, &params)
+            .await;
+        let browser = match answer {
+            Ok(BrowserOpenResult { opened: true }) => Browser::Opened,
+            Ok(BrowserOpenResult { opened: false }) => Browser::Refused,
+            Err(err) => {
+                let why = match err.code {
+                    METHOD_NOT_FOUND => "this Ruvi can't open it, so update Ruvi".to_owned(),
+                    PERMISSION_DENIED => format!(
+                        "add \"{}\" to allow in [plugin.ruvi-harness]",
+                        Capability::OpenLinks.name()
+                    ),
+                    _ => err.message,
+                };
+                Browser::Failed(why, url)
+            }
+        };
+        self.browser(host, browser).await;
+    }
+
+    /// Shows how the page got to the browser, while the sign-in still waits.
+    async fn browser(&self, host: &Host, now: Browser) {
+        self.change(host, |open| {
+            if let Page::Waiting(_, browser) = &mut open.page {
+                *browser = now;
+            }
+        })
+        .await;
+    }
+
+    async fn sign_out(&self, host: &Host, at: usize) {
+        let Some((socket, agent)) = self.place(at) else {
+            return;
+        };
+        let answer = ask(&socket, "sign_in/end", json!({ "agent": agent })).await;
+        self.ended(host, at, answer).await;
+    }
+
+    async fn close(&self, host: &Host) {
+        let Some(open) = self.lock().take() else {
+            return;
+        };
+        let params = ViewRef {
+            view: ViewId(open.view),
+        };
+        let _ = host.request::<_, Value>(methods::UI_CLOSE, &params).await;
+        cancel(&open).await;
+    }
+
+    /// Takes a `ui/closed`: a sign-in that waits is cancelled.
+    pub fn closed(&self, params: &Value) {
+        let Ok(ViewRef { view: ViewId(view) }) = serde_json::from_value(params.clone()) else {
+            return;
+        };
+        if let Some(open) = self.lock().take_if(|open| open.view == view) {
+            tokio::spawn(async move { cancel(&open).await });
+        }
+    }
+}
+
+async fn cancel(open: &Open) {
+    if let Page::Waiting(at, _) = open.page {
+        let agent = &open.agents[at].agent;
+        // An error means that nothing waits.
+        let _ = ask(&open.socket, "sign_in/cancel", json!({ "agent": agent })).await;
+    }
+}
+
+#[cfg(test)]
+#[path = "sign_in_view_tests.rs"]
+mod tests;

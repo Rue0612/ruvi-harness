@@ -55,4 +55,6 @@ startup  = true
 # Narrowed zero-trust thin-plugin grants (ADR 0015):
 # `:harness` forwards requests over `daemon.sock` inside Ruvi's plugin data dir
 # (`listen-local`) to `ruvi-harnessd`; no `exec`, `network`, or `git-write` in the editor sandbox.
-request = ["ui", "review", "editor-read", "project-read", "listen-local"]
+# `open-links` lets it ask Ruvi to open the page where you sign in: Ruvi shows
+# the address and asks every time.
+request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links"]

@@ -22,8 +22,10 @@ use crate::peer::PeerAsk;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
+use crate::sign_in_start::SigningIn;
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
+use crate::supervisor_sign_in::SIGN_IN_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
@@ -57,6 +59,8 @@ pub const REVIEW_ERROR: i64 = -32005;
 pub const CHAT_ERROR: i64 = -32007;
 /// JSON-RPC error code: a queued request was cancelled before it ran.
 pub const CANCELLED: i64 = -32006;
+/// Nobody is signed in to the agent's provider.
+pub const NOT_SIGNED_IN: i64 = -32008;
 
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;
@@ -92,6 +96,8 @@ pub struct Supervisor {
     pub(crate) limits: Limits,
     /// The AI models the user chose.
     pub(crate) models: Models,
+    /// The sign-in that waits for the user.
+    pub(crate) signing_in: Arc<SigningIn>,
 }
 
 #[derive(Deserialize)]
@@ -185,6 +191,7 @@ impl Supervisor {
             sidecars_dir: default_sidecars_dir(),
             cartography: CartographyState::default(),
             explains: PendingExplains::default(),
+            signing_in: Arc::default(),
         }
     }
 
@@ -299,6 +306,7 @@ impl Supervisor {
             "agent/model" => self.handle_agent_model(params),
             "model/list" => Ok(self.handle_model_ask(&params)),
             "model/set" => self.handle_model_set(params),
+            _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
             "limit/list" => self.handle_limit_list(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),

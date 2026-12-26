@@ -160,6 +160,7 @@ fn list(chats: &[Saved], source: &Source) -> View {
         width: Some(WIDTH),
         height: Some(HEIGHT),
         list: true,
+        cursor: None,
         lines: lines(chats, now.unwrap_or_default().as_secs()),
         keys: vec![
             view_key(OPEN_KEY, OPEN, "continue"),

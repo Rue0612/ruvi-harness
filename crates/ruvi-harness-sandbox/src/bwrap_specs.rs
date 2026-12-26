@@ -38,6 +38,10 @@ pub struct ZoneASpec<'a> {
     /// Host directory holding only this agent's MCP socket, mounted read-only
     /// at [`crate::ZONE_A_MCP_DIR`]; `None` gives the agent no MCP endpoint.
     pub mcp_socket_dir: Option<&'a Path>,
+    /// Empty host directory where the trampoline leaves a socket that reaches
+    /// the zone's own loopback ports, for a sign-in whose answer comes from
+    /// the browser. The program may then listen, still on that loopback only.
+    pub callback_dir: Option<&'a Path>,
     /// Host `$PATH` directories made readable and executable.
     pub path_var: Option<&'a OsStr>,
     /// Optional `$HOME` for `.cargo` and `.rustup` read/execute access.
@@ -78,6 +82,9 @@ impl ZoneASpec<'_> {
         populate_base_paths(&mut policy, self.worktree, self.git.dir, self.tmp_dir);
         policy.proxy_socket =
             Some(Path::new(crate::ZONE_A_PROXY_DIR).join(DEFAULT_PROXY_SOCKET_NAME));
+        policy.callback_socket = self
+            .callback_dir
+            .map(|_| Path::new(crate::ZONE_A_CALLBACK_DIR).join(crate::CALLBACK_SOCKET_NAME));
         if let Some(canary) = self.canary_env_file {
             policy.read.push(canary.to_path_buf());
         }

@@ -216,6 +216,7 @@ fn confined_plugin_talks_to_the_daemon(plugin_data: &str) {
         execute: LOADER_DIRS.iter().map(Into::into).collect(),
         network: false,
         proxy_socket: None,
+        callback_socket: None,
         limits: ruvi_harness::sandbox::ResourceLimits::default(),
     };
     policy.read.push(exe_dir.clone());
