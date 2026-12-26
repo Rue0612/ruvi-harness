@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::team_list::Teams;
-use crate::team_places::{between, number_of, team_slot};
+use crate::team_places::{between, number_of, team_near};
 
 /// Teams `0..count` in the places the daemon gives, and `goals` of them.
 fn teams_of(count: usize, goals: &[(usize, Vec<usize>)]) -> Teams {
@@ -75,26 +75,85 @@ fn a_new_goal_moves_no_team_on_a_teams_map() {
     }
 }
 
+/// Interface, Language server, Editing, Packages, Plugins and Search, in the
+/// order their goals started.
+fn example() -> Vec<(usize, Vec<usize>)> {
+    let goals = [[0, 1], [1, 2], [0, 3], [0, 2], [3, 4], [5, 1]];
+    goals.iter().map(|of| of.to_vec()).enumerate().collect()
+}
+
+/// The place of each card of the project's map, by its title.
+fn titled(map: &Cards) -> BTreeMap<String, (i64, i64)> {
+    let nodes = map.nodes.iter().filter(|n| n["card"]["map"].is_null());
+    let at = |n: &Value, way: &str| n["card"]["place"][way].as_i64().unwrap();
+    nodes
+        .map(|n| {
+            let title = n["title"].as_str().unwrap().to_owned();
+            (title, (at(n, "column"), at(n, "row")))
+        })
+        .collect()
+}
+
+/// The goals start one at a time, and Ruvi draws after each.
 #[test]
-fn teams_leave_the_corners_to_goals() {
-    let taken: BTreeSet<_> = (1..=40).map(team_slot).collect();
-    assert_eq!(taken.len(), 40, "one place each");
-    for corner in [(1, -1), (1, 1), (-1, -1), (-1, 1), MIDDLE] {
-        assert!(!taken.contains(&corner), "{corner:?}");
+fn a_team_is_born_near_the_teams_it_shares_goals_with() {
+    let mut places = Places::default();
+    let mut born = Vec::new();
+    let mut map = None;
+    for started in 1..=6 {
+        let teams = kept(teams_of(11, &example()[..started]), &born);
+        let drawn = draw(&teams, &mut places);
+        born.extend(drawn.born.clone());
+        map = Some(drawn);
+    }
+    let now = titled(&map.unwrap());
+    let teams = [(-1, 0), (0, -1), (1, 0), (0, 1), (-1, 2), (-1, -2)];
+    let goals = [(-1, -1), (1, -1), (-1, 1), (1, 1), (0, 2), (0, -2)];
+    for (n, place) in teams.iter().enumerate() {
+        assert_eq!(now[&format!("T{n}")], *place, "team {n}: {now:?}");
+    }
+    for (n, place) in goals.iter().enumerate() {
+        assert_eq!(now[&format!("G{n}")], *place, "goal {n}: {now:?}");
+    }
+    let born_teams: usize = born.iter().map(|born| born.teams.len()).sum();
+    assert_eq!(born_teams, 6, "each once, and idle teams get no place");
+}
+
+/// A team keeps its place while it is idle and after Ruvi starts again, and
+/// no new card takes it.
+#[test]
+fn a_team_keeps_the_place_it_was_born_in() {
+    let map = draw(&teams_of(11, &example()), &mut Places::default());
+    let again = draw(
+        &kept(teams_of(11, &example()), &map.born),
+        &mut Places::default(),
+    );
+    assert_eq!(titled(&again), titled(&map));
+    assert!(again.born.is_empty(), "{:?}", again.born);
+
+    // Search and Plugins are idle now, and two other teams start.
+    let later = vec![(0, vec![0, 1]), (6, vec![6, 7])];
+    let now = titled(&draw(
+        &kept(teams_of(11, &later), &map.born),
+        &mut Places::default(),
+    ));
+    let before = titled(&map);
+    assert_eq!(now["T0"], before["T0"]);
+    for new in ["T6", "T7"] {
+        assert!(!before.values().any(|at| *at == now[new]), "{new}: {now:?}");
     }
 }
 
-/// With many teams, a goal of the first two is in the corner between them.
+/// Corners stay free for goals, and no line runs along the middle column.
 #[test]
-fn a_goal_of_two_sides_stays_between_them() {
-    for count in [2, 4, 8, 11, 16] {
-        let map = draw(&teams_of(count, &[(0, vec![0, 1])]), &mut Places::default());
-        let goal = map
-            .nodes
-            .iter()
-            .find(|n| n["card"]["map"].is_null() && n["title"] == "G0");
-        let place = &goal.unwrap()["card"]["place"];
-        assert_eq!(*place, json!({ "column": 1, "row": -1 }), "{count} teams");
+fn no_team_is_born_in_a_corner_or_far_up_the_middle() {
+    let taken = BTreeSet::new();
+    let mut taken = taken;
+    for _ in 0..30 {
+        let at = team_near(&[], &taken).unwrap();
+        assert!(!(at.0.abs() == 1 && at.1.abs() == 1), "{at:?}");
+        assert!(at.0 != 0 || at.1.abs() == 1, "{at:?}");
+        assert!(taken.insert(at), "{at:?}");
     }
 }
 
@@ -136,6 +195,12 @@ fn no_card_moves_over_a_history_of_goals() {
 
 /// The teams and goals of `teams_of`, as after the daemon kept `born`.
 fn kept(mut teams: Teams, born: &[Born]) -> Teams {
+    for area in &mut teams.areas {
+        let number = born.iter().find_map(|born| born.teams.get(&area.id));
+        if let Some(&number) = number {
+            (area.place, area.chosen) = (number, true);
+        }
+    }
     for goal in &mut teams.goals {
         let number = born.iter().find_map(|born| born.goals.get(&goal.id));
         if let Some(&number) = number {

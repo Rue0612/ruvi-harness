@@ -151,6 +151,7 @@ fn main() {
     team::a_team_goes_on_after_the_daemon_started_again();
     contracts::a_broken_contract_fails_both_sides();
     forms::agents_change_a_contract_between_them();
+    forms::a_new_name_waits_for_the_user();
     team_asks::a_call_waits_for_the_user();
     team_queue::two_goals_need_one_file_and_neither_is_lost();
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();

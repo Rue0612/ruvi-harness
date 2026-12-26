@@ -25,7 +25,7 @@ Accepted, 2026-12-26. Details section 6 of [the Collective's design](../collecti
 - Interrupt a turn to deliver: a turn cut short is paid twice.
 
 **Limits:**
-- A new name is refused. Asking you for it needs a new message to the editor.
+- A new name was refused. It now asks you ([0051](./0051-a-new-name-asks-you.md)).
 - A judging test doesn't change with its contract. If they no longer fit, the task gets stuck and you decide.
 - An agent can still choose which existing names it puts together, and which test it names.
 - What an agent hears from others comes with a harness tool or its next turn.

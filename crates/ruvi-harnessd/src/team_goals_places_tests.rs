@@ -60,7 +60,7 @@ fn wanted(places: &[(&str, u32)]) -> BTreeMap<String, u32> {
 }
 
 fn set(goals: &Goals, them: &[(&str, u32)]) -> Result<(), String> {
-    goals.set_places(Path::new(ROOT), &wanted(them))
+    goals.set_places(Path::new(ROOT), &wanted(&[]), &wanted(them))
 }
 
 /// The places of the goals, and whether each was picked.
@@ -101,7 +101,7 @@ fn two_goals_never_take_one_place_and_nothing_changes_then() {
     set(&goals, &[(&first, 8), (&second, 8)]).unwrap_err();
     assert_eq!(places(&goals), at(&[(3, false), (4, false)]));
     set(&goals, &[(&first, 4), (&second, 3)]).unwrap();
-    // A team's number stands for another place.
+    // A team that was never put anywhere only has a number.
     set(&goals, &[(&first, 1)]).unwrap();
 }
 
@@ -164,4 +164,34 @@ fn only_a_change_of_place_is_told() {
     assert_eq!(changes.count(), seen, "it is there already");
     set(&goals, &[(&goal, 4)]).unwrap();
     assert_eq!(changes.count(), seen + 1);
+}
+
+fn set_teams(goals: &Goals, teams: &[(&str, u32)]) -> Result<(), String> {
+    goals.set_places(Path::new(ROOT), &wanted(teams), &wanted(&[]))
+}
+
+/// The place of each team, and whether it was picked.
+fn team_places(goals: &Goals) -> Vec<(Value, Value)> {
+    let areas = goals.list_areas().into_iter();
+    areas
+        .map(|area| (area["place"].clone(), area["chosen"].clone()))
+        .collect()
+}
+
+#[test]
+fn a_team_keeps_the_place_it_was_put_at_and_shares_it_with_no_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let goals = teams(dir.path(), &Arc::default());
+    let goal = add(&goals, ROOT);
+    set(&goals, &[(&goal, 5)]).unwrap();
+
+    set_teams(&goals, &[("area-9", 6)]).unwrap_err();
+    set_teams(&goals, &[("area-1", 5)]).unwrap_err();
+    set_teams(&goals, &[("area-1", 6), ("area-2", 6)]).unwrap_err();
+    set_teams(&goals, &[("area-1", 6)]).unwrap();
+    set(&goals, &[(&goal, 6)]).unwrap_err();
+    assert_eq!(team_places(&goals), at(&[(6, true), (2, false)]));
+
+    let again = teams(dir.path(), &Arc::default());
+    assert_eq!(team_places(&again), at(&[(6, true), (2, false)]));
 }
