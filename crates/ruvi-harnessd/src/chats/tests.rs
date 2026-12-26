@@ -38,6 +38,7 @@ impl Fixture {
             title: Some(format!("chat with {id}")),
             last_used: now() - days * DAY.as_secs(),
             remade: false,
+            reviewed: None,
         };
         let hold = self.chats.hold(&key).unwrap();
         self.chats.store(&hold, &chat).unwrap();

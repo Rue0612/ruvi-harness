@@ -39,6 +39,7 @@ fn fixture() -> Fixture {
         title: Some("Fix the counter".to_owned()),
         last_used: now(),
         remade: false,
+        reviewed: None,
     };
     sup.chats
         .store(&sup.chats.hold(&key).unwrap(), &chat)
@@ -131,4 +132,61 @@ fn an_unknown_chat_or_method_is_an_error() {
     assert_eq!(fx.call("chat/delete", &outside), Err(CHAT_ERROR));
     assert_eq!(fx.call("chat/save", &Value::Null), Err(INVALID_PARAMS));
     assert_eq!(fx.call("chat/rename", &Value::Null), Err(METHOD_NOT_FOUND));
+}
+
+/// Where a review of the agent's work starts when the client names no commit.
+fn base(fx: &Fixture, store: &WorktreeStore) -> String {
+    let range = store.review_range(ID).unwrap();
+    let base = fx.sup.review_base(store, ID, &range).unwrap();
+    base.as_str().to_owned()
+}
+
+fn commit(dir: &Path, message: &str) -> String {
+    let identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+    let commit = ["commit", "--quiet", "--allow-empty", "-m", message];
+    git(dir, &[&identity[..], &commit].concat());
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// A new Ruvi names no commit: the review must still start where the user's
+/// last one ended, or what they accepted then counts as their own change.
+#[test]
+fn a_review_starts_where_the_last_one_the_user_ended_did() {
+    let fx = fixture();
+    let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
+    let (worktree, _) = store.get_or_remake(ID).unwrap();
+    let fork = git(&fx.repo, &["rev-parse", "HEAD"]);
+    let first = commit(&worktree.path, "one");
+    commit(&worktree.path, "two");
+    assert_eq!(base(&fx, &store), fork);
+    fx.call("chat/reviewed", &json!({ "head": first })).unwrap();
+    assert_eq!(base(&fx, &store), first);
+
+    // Merged since: the work before the fork point is the user's by now.
+    git(
+        &fx.repo,
+        &[
+            "merge",
+            "--quiet",
+            "--ff-only",
+            &format!("{BRANCH_PREFIX}{ID}"),
+        ],
+    );
+    assert_eq!(base(&fx, &store), git(&fx.repo, &["rev-parse", "HEAD"]));
+}
+
+/// The branch can be made again or rebased: a commit it no longer holds says
+/// nothing about it.
+#[test]
+fn a_reviewed_commit_the_branch_lost_is_ignored() {
+    let fx = fixture();
+    let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
+    store.get_or_remake(ID).unwrap();
+    let fork = git(&fx.repo, &["rev-parse", "HEAD"]);
+    for head in ["f".repeat(40), commit(&fx.repo, "elsewhere")] {
+        fx.call("chat/reviewed", &json!({ "head": head })).unwrap();
+        assert_eq!(base(&fx, &store), fork);
+    }
+    let bad = fx.call("chat/reviewed", &json!({ "head": "HEAD~1" }));
+    assert_eq!(bad, Err(INVALID_PARAMS));
 }

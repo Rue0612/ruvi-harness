@@ -230,6 +230,7 @@ impl Supervisor {
                 title: start.resume.and_then(|chat| chat.title.clone()),
                 last_used: now(),
                 remade: start.resume.is_some_and(|chat| chat.remade),
+                reviewed: start.resume.and_then(|chat| chat.reviewed.clone()),
             };
             match self.chats.store(&hold, &chat) {
                 Ok(()) => Ok(started),

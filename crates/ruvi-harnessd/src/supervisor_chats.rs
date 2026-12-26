@@ -9,9 +9,10 @@ use serde_json::{Value, json};
 use crate::agents::AgentSlot;
 use crate::chats::messages::Block;
 use crate::chats::{ChatKey, now};
+use crate::git_reader::ObjectId;
 use crate::supervisor::{
-    CHAT_ERROR, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
-    parse_params,
+    CHAT_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
+    err_code, parse_params,
 };
 use crate::supervisor_agent::AgentIdParams;
 use crate::worktrees::WorktreeStore;
@@ -33,6 +34,13 @@ struct ChatSaveParams {
 }
 
 #[derive(Deserialize)]
+struct ChatReviewedParams {
+    #[serde(flatten)]
+    chat: AgentIdParams,
+    head: String,
+}
+
+#[derive(Deserialize)]
 struct ChatReadParams {
     #[serde(flatten)]
     chat: AgentIdParams,
@@ -44,6 +52,7 @@ struct ChatReadParams {
 impl Supervisor {
     pub(crate) fn dispatch_chat(&self, method: &str, params: Value) -> RpcResult {
         match method {
+            "chat/reviewed" => self.handle_chat_reviewed(params),
             "chat/save" => self.handle_chat_save(params),
             "chat/list" => self.handle_chat_list(params),
             "chat/read" => self.handle_chat_read(params),
@@ -74,6 +83,18 @@ impl Supervisor {
             .save(&key, &req.blocks)
             .map_err(err_code(CHAT_ERROR))?;
         Ok(json!({ "saved": saved }))
+    }
+
+    /// Keeps the commit the user's reviews of the agent's work got to.
+    fn handle_chat_reviewed(&self, params: Value) -> RpcResult {
+        let req: ChatReviewedParams = parse_params(params)?;
+        let head =
+            ObjectId::parse(&req.head).map_err(|err| (INVALID_PARAMS, format!("head: {err}")))?;
+        let key = self.chat_key(&req.chat)?;
+        self.chats
+            .change(&key, |chat| chat.reviewed = Some(head.as_str().to_owned()))
+            .map_err(err_code(CHAT_ERROR))?;
+        Ok(json!({}))
     }
 
     /// The project's chats, the one used last first.
