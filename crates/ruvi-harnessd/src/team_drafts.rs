@@ -101,6 +101,7 @@ impl Version {
         }
         if goal.place.is_some() && old.place.is_some() {
             goal.place = old.place;
+            goal.chosen = old.chosen;
         }
         let kept: BTreeMap<String, u32> = goal
             .task_places
@@ -121,6 +122,11 @@ impl Version {
 impl Draft {
     pub(super) const fn goal(&self) -> &Goal {
         &self.now.goal
+    }
+
+    /// The same, to move its card.
+    pub(super) const fn goal_mut(&mut self) -> &mut Goal {
+        &mut self.now.goal
     }
 
     /// Whether its text still says the goal it has: it is so unless its file
@@ -424,7 +430,7 @@ impl Goals {
         Ok(())
     }
 
-    fn save_draft(&self, id: &str, draft: &Draft) {
+    pub(super) fn save_draft(&self, id: &str, draft: &Draft) {
         if let Err(err) = self.files.drafts().save(id, draft) {
             eprintln!("ruvi-harnessd: the plan `{id}` is not saved: {err}");
         }
