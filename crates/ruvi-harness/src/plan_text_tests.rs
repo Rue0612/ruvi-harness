@@ -30,7 +30,7 @@ async fn opened(texts: &PlanTexts, ruvi: &mut Ruvi, dir: &Path) -> PathBuf {
 }
 
 fn written(path: &Path) -> Value {
-    json!({ "event": WRITTEN, "path": path })
+    json!({ "event": WRITTEN, "path": path, "buffer": 1 })
 }
 
 #[tokio::test]
@@ -50,6 +50,10 @@ async fn each_write_sends_the_text_and_names_the_last_one() {
     for new in ["one", "two"] {
         std::fs::write(&path, new).unwrap();
         texts.saved(&host, &written(&path));
+        let marks = ruvi
+            .take(methods::EDITOR_DIAGNOSTICS_SET, &json!(null))
+            .await;
+        assert_eq!(marks["diagnostics"], json!([]));
         let told = ruvi.take("ui/notify", &json!(null)).await;
         assert!(told["message"].as_str().unwrap().contains("has your text"));
     }
@@ -63,7 +67,7 @@ async fn each_write_sends_the_text_and_names_the_last_one() {
 }
 
 #[tokio::test]
-async fn a_problem_goes_to_its_line_and_the_text_stays() {
+async fn a_problem_is_marked_under_its_line_and_the_text_stays() {
     let dir = tempfile::tempdir().unwrap();
     let problems = json!([{ "line": 4, "message": "no such task" },
         { "line": null, "message": "another" }]);
@@ -75,6 +79,16 @@ async fn a_problem_goes_to_its_line_and_the_text_stays() {
     let path = opened(&texts, &mut ruvi, dir.path()).await;
     std::fs::write(&path, "wrong").unwrap();
     texts.saved(&ruvi.host.clone(), &written(&path));
+    let marks = ruvi
+        .take(methods::EDITOR_DIAGNOSTICS_SET, &json!(null))
+        .await;
+    assert_eq!(
+        marks["diagnostics"],
+        json!([
+            { "line": 3, "severity": "error", "message": "no such task" },
+            { "line": 0, "severity": "error", "message": "another" },
+        ])
+    );
     let went = ruvi
         .take(methods::EDITOR_OPEN, &json!({ "buffer": 1 }))
         .await;
@@ -85,7 +99,7 @@ async fn a_problem_goes_to_its_line_and_the_text_stays() {
     let told = ruvi.take("ui/notify", &json!(null)).await;
     assert_eq!(
         told["message"],
-        "the plan did not change: line 4: no such task (and 1 more problem)"
+        "the plan did not change: 2 problems, the first on line 4"
     );
     texts.finish(30);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "wrong");
@@ -107,6 +121,8 @@ async fn a_refusal_leaves_the_text() {
     let path = opened(&texts, &mut ruvi, dir.path()).await;
     std::fs::write(&path, "mine").unwrap();
     texts.saved(&ruvi.host.clone(), &written(&path));
+    ruvi.take(methods::EDITOR_DIAGNOSTICS_SET, &json!(null))
+        .await;
     let told = ruvi.take("ui/notify", &json!(null)).await;
     assert!(told["message"].as_str().unwrap().contains("still here"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
@@ -120,4 +136,21 @@ fn the_line_of_a_task_is_that_of_its_id() {
     assert_eq!(line_of(TEXT, "ask"), Some(4));
     assert_eq!(line_of("id='a'", "a"), Some(1));
     assert_eq!(line_of("ident = \"a\"\n", "a"), None);
+}
+
+/// A Ruvi that can't mark lines: the message has the first problem itself.
+#[test]
+fn an_unmarked_problem_is_told_whole() {
+    let one = [Problem {
+        line: Some(4),
+        message: "no such task".to_owned(),
+    }];
+    assert_eq!(
+        told(&one, false).unwrap(),
+        "the plan did not change: line 4: no such task"
+    );
+    assert_eq!(
+        told(&one, true).unwrap(),
+        "the plan did not change: 1 problem, on line 4"
+    );
 }
