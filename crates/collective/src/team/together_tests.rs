@@ -56,7 +56,7 @@ fn states(team: &Team) -> [TaskState; 3] {
     ["page", "show", "count"].map(|task| team.state(task).unwrap())
 }
 
-fn failure() -> Failure {
+pub(super) fn failure() -> Failure {
     Failure {
         message: "it panics".to_owned(),
         at: Some("tests/show.rs:3".to_owned()),
@@ -64,7 +64,7 @@ fn failure() -> Failure {
 }
 
 /// `show` and `count` passed alone.
-fn two_passed() -> (Team, Together) {
+pub(super) fn two_passed() -> (Team, Together) {
     let mut team = Team::new(plan()).unwrap();
     pass(&mut team, "show", "s1");
     assert_eq!(team.state("show"), Some(TaskState::Joining));
