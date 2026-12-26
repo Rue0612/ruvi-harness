@@ -140,7 +140,17 @@ fn check_body(body: &[u8], scanner: &SecretScanner<'_>) -> Result<(), RequestRul
         return Err(RequestRuleError::SecretLeak(verdict));
     }
     match checked {
-        Ok(Seen::Object) => Ok(()),
+        Ok(Seen::Object) => {
+            if scanner.has_structural_secret()
+                && let Ok(raw) = std::str::from_utf8(body)
+            {
+                let verdict = scanner.scan_str_raw_only(raw);
+                if verdict != ScanVerdict::Clean {
+                    return Err(RequestRuleError::SecretLeak(verdict));
+                }
+            }
+            Ok(())
+        }
         _ => Err(RequestRuleError::Refused(refusal.get())),
     }
 }

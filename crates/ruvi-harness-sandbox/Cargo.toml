@@ -9,6 +9,7 @@ description = "Zero-trust OS sandbox, strict egress host validation, and console
 publish = false
 
 [dependencies]
+aho-corasick.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,6 +27,10 @@ tempfile.workspace = true
 
 [[test]]
 name = "bwrap_zones"
+harness = false
+
+[[bench]]
+name = "canary_scanner"
 harness = false
 
 [lints]

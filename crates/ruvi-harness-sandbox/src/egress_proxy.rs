@@ -322,6 +322,11 @@ fn check_and_trip_kill_switch(
     let head_verdict = scanner.scan_bytes(&request.raw_head);
     let verdict = if head_verdict == ScanVerdict::Clean {
         match &request.kind {
+            // Credential-host forward bodies are scanned via `Walk` in
+            // `egress_request_rules` (with raw fallback on refusal).
+            ProxyRequestKind::Forward { host, .. } if ctx.policy.is_credential_host(host) => {
+                ScanVerdict::Clean
+            }
             ProxyRequestKind::Forward { body, .. } => scanner.scan_bytes(body),
             ProxyRequestKind::Connect { initial_bytes, .. } => scanner.scan_bytes(initial_bytes),
         }
