@@ -54,7 +54,10 @@ impl Goal {
             "test": task.test.name,
             "area": self.task_areas.get(&task.id),
             "place": self.task_places.get(&task.id),
-            "agent": work.and_then(|work| work.agent().or_else(|| work.in_review())),
+            "agent": work.and_then(|work| {
+                let had = work.in_review().or_else(|| work.done_by());
+                work.agent().or(had)
+            }),
             "tries": work.map(collective::team::Work::tries),
             "tokens": work.map(collective::team::Work::tokens),
             "closed": closed,

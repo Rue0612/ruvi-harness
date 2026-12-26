@@ -77,6 +77,9 @@ pub struct Work {
     pub(super) agents_left: usize,
     pub(super) tokens: u64,
     closed: Vec<Closed>,
+    /// The agent whose work the user accepted.
+    #[serde(default)]
+    pub(super) done_by: Option<String>,
 }
 
 impl Default for Work {
@@ -86,6 +89,7 @@ impl Default for Work {
             agents_left: MAX_AGENTS,
             tokens: 0,
             closed: Vec::new(),
+            done_by: None,
         }
     }
 }
@@ -107,6 +111,12 @@ impl Work {
             Stage::Review { agent } => Some(agent),
             _ => None,
         }
+    }
+
+    /// The agent whose work the user accepted.
+    #[must_use]
+    pub fn done_by(&self) -> Option<&str> {
+        self.done_by.as_deref()
     }
 
     /// How many times its agent said it was done and the test failed.

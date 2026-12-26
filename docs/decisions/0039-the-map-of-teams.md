@@ -8,7 +8,7 @@ Accepted, 2026-12-26. Extends [0023](./0023-map-of-agents.md) with [0034](./0034
 - **A card never moves while it exists.** The daemon's number gives its place, the nearest to the middle first. An agent of no team keeps the place it got for as long as this Ruvi runs.
 - **The card you came from is across the middle.** A goal of several teams has each one's agents on its side.
 - **A goal with one task has no map.** Its card shows the agent, and `<CR>` opens the chat.
-- **A review you accept whole accepts its task.** You don't say yes twice.
+- **A review you accept whole accepts its task.** You don't say yes twice. Marking a task as done without that review asks first, since none of its code enters your files.
 - **A finished goal stays until you mark it as read,** because Ruvi doesn't say when you enter a map.
 
 **Why:**

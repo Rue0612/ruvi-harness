@@ -166,7 +166,7 @@ delete_chat = "d"       # in the list
 # The map of teams: letters or digits. `a` on a card lists what it can do.
 pause_goal = "P"        # or go on with it
 stop_goal = "X"         # asks first
-accept_task = "y"       # work that waits for your review
+accept_task = "y"       # marks work under review as done: asks first
 retry_task = "t"        # a new agent for a stuck task
 read_goal = "r"         # takes a finished goal off the map
 read_all = "R"          # takes them all off

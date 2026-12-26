@@ -115,3 +115,20 @@ async fn an_accepted_review_accepts_its_task() {
     let asked = rig.asked.lock().unwrap();
     assert_eq!(asked.iter().filter(|m| *m == "team/accept").count(), 1);
 }
+
+#[tokio::test]
+async fn a_task_is_done_without_a_review_only_after_a_yes() {
+    let mut rig = Rig::new().await;
+    for choice in [NOTHING, ACCEPT] {
+        rig.plugin.team_action(about("needs_review"), wish(ACCEPT));
+        let asked = rig
+            .ruvi
+            .take("ui/confirm", &json!({ "choice": choice }))
+            .await;
+        assert_eq!(asked["choices"][0]["id"], NOTHING, "selected at first");
+        assert!(asked["message"].as_str().unwrap().contains("adds no code"));
+    }
+    rig.wait_for("team/accept").await;
+    let asked = rig.asked.lock().unwrap();
+    assert_eq!(asked.iter().filter(|m| *m == "team/accept").count(), 1);
+}

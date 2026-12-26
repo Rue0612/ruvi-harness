@@ -202,6 +202,7 @@ pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut star
         go_to(&host, &chat).await;
     } else {
         start.notice = notice;
+        start.goes_on = true;
         let opened = chat::open(&host, &chats, target, agent.worktree, start);
         if let Err(err) = opened.await {
             let message = format!("cannot open the chat: {}", err.message);

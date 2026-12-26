@@ -294,9 +294,10 @@ impl Team {
     /// When it does not wait for a review.
     pub fn accept(&mut self, task: &str) -> Result<(), TeamError> {
         let work = self.work_mut(task)?;
-        let Stage::Review { .. } = work.stage else {
+        let Stage::Review { agent } = &work.stage else {
             return Err(TeamError::NotInReview);
         };
+        work.done_by = Some(agent.clone());
         work.stage = Stage::Done;
         Ok(())
     }

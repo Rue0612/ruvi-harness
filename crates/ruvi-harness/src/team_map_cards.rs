@@ -384,10 +384,15 @@ fn task_actions(task: &Task, keys: &KeysConfig) -> Vec<Value> {
         actions.push(action(RETRY, "Try with a new agent", &keys.retry_task));
     }
     if task.agent.is_some() {
-        actions.push(action(OPEN, "Open the chat", ""));
+        let label = if task.state == TaskState::NeedsReview {
+            "Review its work"
+        } else {
+            "Open the chat"
+        };
+        actions.push(action(OPEN, label, ""));
     }
     if task.state == TaskState::NeedsReview {
-        actions.push(action(ACCEPT, "Accept its work", &keys.accept_task));
+        actions.push(action(ACCEPT, "Mark it as done", &keys.accept_task));
     }
     actions.push(action(PLAN, "Read its page of the plan", ""));
     actions
