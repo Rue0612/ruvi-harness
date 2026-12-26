@@ -65,6 +65,9 @@ pub(crate) struct Plan {
     pub left_out: Vec<LeftOut>,
     #[serde(default)]
     pub skipped: Skipped,
+    /// The path of the test that judged the work of a team's agent.
+    #[serde(default)]
+    pub judging_test: Option<String>,
 }
 
 impl Plan {

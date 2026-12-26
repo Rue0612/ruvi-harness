@@ -16,7 +16,7 @@ use super::names::Signature;
 use super::talk_answers::{FormError, MAX_PROPOSALS};
 use super::work::Stage;
 use super::{Team, Why, Work};
-use crate::plan::{Contract, Task};
+use crate::plan::{Contract, JudgingTest, Task};
 
 /// The tool with the forms.
 pub const TOOL_TEAM_FORM: &str = "team_form";
@@ -98,6 +98,15 @@ impl Team {
     pub fn has_agent(&self, agent: &str) -> bool {
         let mut works = self.work.values();
         works.any(|work| work.its_agent() == Some(agent))
+    }
+
+    /// The test that judged the work of `agent`, while that work waits for
+    /// the user's review.
+    #[must_use]
+    pub fn judged_by(&self, agent: &str) -> Option<&JudgingTest> {
+        let its = |(_, work): &(&String, &Work)| work.in_review() == Some(agent);
+        let (id, _) = self.work.iter().find(its)?;
+        Some(&self.plan.task(id)?.test)
     }
 
     /// The version of a contract: 1, and one more for each change.

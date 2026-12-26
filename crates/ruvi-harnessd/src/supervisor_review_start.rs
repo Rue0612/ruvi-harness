@@ -21,7 +21,7 @@ impl Supervisor {
     }
 
     /// The name of an index that nothing else uses.
-    fn free_index(&self, store: &WorktreeStore) -> PathBuf {
+    pub(crate) fn free_index(&self, store: &WorktreeStore) -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         self.agents_dir(store)

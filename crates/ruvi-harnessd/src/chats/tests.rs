@@ -39,6 +39,7 @@ impl Fixture {
             last_used: now() - days * DAY.as_secs(),
             remade: false,
             reviewed: None,
+            reviewed_test: false,
             model: None,
             unread: false,
             memory: 0,

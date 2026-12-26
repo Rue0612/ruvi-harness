@@ -163,6 +163,43 @@ pub fn on(sup: &Supervisor, method: &str, extra: &Value) -> Result<Value, String
     call(sup, method, &params)
 }
 
+fn prepare(sup: &Supervisor, fx: &Fixture, agent: &Value, since: Option<&Value>) -> Value {
+    let mut params = json!({ "repoPath": fx.repo, "id": agent });
+    if let Some(since) = since {
+        params["since"] = since.clone();
+    }
+    call(sup, "review/prepare", &params).unwrap()
+}
+
+fn proposes_the_test(prepared: &Value) -> bool {
+    let changes = prepared["plan"]["changes"].as_array().unwrap();
+    let test = changes.iter().find(|c| c["path"] == "tests/first.rs");
+    test.is_some_and(|c| c["text"].as_str().is_some_and(|text| text.contains(SECRET)))
+}
+
+/// The review of a task's work also has the test that judged it, once, and
+/// the agent still doesn't.
+fn the_review_has_the_test(sup: &Supervisor, fx: &Fixture, agent: &Value) {
+    let review = prepare(sup, fx, agent, None);
+    assert!(proposes_the_test(&review), "{review}");
+    assert_eq!(review["plan"]["judgingTest"], "tests/first.rs");
+    assert_eq!(read(sup, fx, agent, "tests/first.rs"), "");
+    let explain = json!({
+        "repoPath": fx.repo, "id": agent, "base": review["base"], "head": review["head"],
+        "path": "tests/first.rs", "qualname": "first_answers", "kind": "fn",
+        "title": "", "facts": "", "request": "r-1",
+    });
+    let err = call(sup, "review/explain", &explain).unwrap_err();
+    assert!(err.contains("must not see"), "{err}");
+
+    let again = prepare(sup, fx, agent, Some(&review["head"]));
+    assert_eq!(again["plan"]["changes"], json!([]), "{again}");
+    let done = json!({ "repoPath": fx.repo, "id": agent, "head": review["head"] });
+    call(sup, "chat/reviewed", &done).unwrap();
+    let again = prepare(sup, fx, agent, None);
+    assert_eq!(again["plan"]["changes"], json!([]), "{again}");
+}
+
 pub fn a_team_does_its_plan() {
     let fx = project();
     let one = json!({ "max_global_agents": 1 });
@@ -200,7 +237,9 @@ pub fn a_team_does_its_plan() {
     let code = read(&sup, &fx, &agent, "src/first.rs");
     assert!(code.starts_with("// Asked for."), "{code}");
 
+    the_review_has_the_test(&sup, &fx, &agent);
     on(&sup, "team/accept", &json!({ "task": FIRST })).unwrap();
+    assert!(!proposes_the_test(&prepare(&sup, &fx, &agent, None)));
     wait_for(&sup, AFTER, "needs_review");
     on(&sup, "team/accept", &json!({ "task": AFTER })).unwrap();
     on(&sup, "team/accept", &json!({ "task": NEVER })).unwrap_err();

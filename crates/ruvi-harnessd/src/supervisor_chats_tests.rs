@@ -40,6 +40,7 @@ fn fixture() -> Fixture {
         last_used: now(),
         remade: false,
         reviewed: None,
+        reviewed_test: false,
         model: None,
         unread: false,
         memory: 0,
