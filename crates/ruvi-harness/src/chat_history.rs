@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::chat::{Target, locate};
-use crate::host::Host;
 use crate::protocol::{Level, NotifyParams, methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Most blocks sent in one call. A full one takes 128 KiB, and a call to
 /// the daemon at most 4 MiB.

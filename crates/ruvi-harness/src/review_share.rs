@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::host::Host;
 use crate::protocol::methods;
 use crate::review_heads::lock;
 use crate::review_proofs::OpenedReview;

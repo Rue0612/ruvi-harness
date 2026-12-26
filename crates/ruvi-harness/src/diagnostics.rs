@@ -7,7 +7,7 @@
 //! `lsp_diagnostics` tool. Without an answer the prompt carries none, and
 //! the tool says so.
 
-use crate::host::Host;
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::Value;
 
 use crate::protocol::{EditorDiagnosticsParams, methods};

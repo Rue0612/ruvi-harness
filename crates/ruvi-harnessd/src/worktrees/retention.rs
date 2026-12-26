@@ -39,15 +39,6 @@ fn path_mtime_or_epoch(path: &Path) -> SystemTime {
 }
 
 impl WorktreeStore {
-    /// Copies `.worktreeinclude` matches from the main repository checkout into
-    /// `worktree_path`.
-    pub fn apply_worktree_includes(
-        &self,
-        worktree_path: &Path,
-    ) -> Result<super::IncludeReport, WorktreeError> {
-        super::include::copy_worktree_includes(&self.repo_root, worktree_path, &self.repo())
-    }
-
     /// Returns `true` when `worktree` exists on disk and has uncommitted or
     /// untracked changes, or a repository inside it.
     pub fn is_dirty(&self, worktree: &AgentWorktree) -> Result<bool, WorktreeError> {

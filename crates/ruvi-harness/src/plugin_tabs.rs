@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
@@ -15,7 +16,6 @@ use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
-use crate::host::Host;
 use crate::models_view::{Asked, FromChat};
 use crate::protocol::{Level, PERMISSION_DENIED, methods};
 use crate::team_waits::TeamWaits;
