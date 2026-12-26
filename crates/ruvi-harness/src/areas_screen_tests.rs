@@ -255,8 +255,10 @@ async fn closing_goes_back_to_the_map_only_when_it_came_from_there() {
         let _ = rig.ruvi.take(methods::UI_NOTIFY, &Value::Null).await;
         let _ = rig.ruvi.take(methods::UI_NOTIFY, &Value::Null).await;
         let flow = json!({ "flow": FLOW });
-        let _ = rig.ruvi.take(methods::UI_FLOW_OPEN, &flow).await;
+        let map = rig.ruvi.take(methods::UI_FLOW_OPEN, &flow).await;
         opening.await.unwrap();
+        // `-` closes it too, only when the map is behind it.
+        assert_eq!(map["back"], json!(from_map));
         assert!(!rig.screen.flow_closed(&json!({ "flow": FLOW + 1 })));
         assert_eq!(rig.screen.flow_closed(&flow), from_map);
     }
