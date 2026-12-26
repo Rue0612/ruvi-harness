@@ -37,7 +37,7 @@ pub(crate) use crate::review_wire::{
 pub(crate) use crate::review_wire::{LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of};
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
-const REVIEW_POLICY: &str = "review";
+pub(crate) const REVIEW_POLICY: &str = "review";
 /// Title prefix of a turn's review tab.
 const REVIEW_TITLE_PREFIX: &str = "Review";
 

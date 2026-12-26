@@ -193,6 +193,16 @@ impl Feed {
         Some(id)
     }
 
+    /// The line of the last review, when the chat never showed how it ended.
+    #[must_use]
+    pub fn unfinished_review(&self) -> Option<u64> {
+        let state = self.lock();
+        let last = state.shown.iter().rev().find(|(_, (kind, _))| {
+            matches!(kind, ChatBlockKind::Review | ChatBlockKind::ReviewEnded)
+        });
+        last.and_then(|(id, (kind, _))| (*kind == ChatBlockKind::Review).then_some(*id))
+    }
+
     /// The blocks that end with `words` and don't wait for the user.
     #[must_use]
     pub fn settled_with(&self, words: &str) -> Vec<(u64, String)> {
