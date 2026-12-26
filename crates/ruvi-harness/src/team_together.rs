@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::team_lines::{Link, seconds};
-use crate::team_places::{Slot, between, near_teams, team_candidates};
+use crate::team_places::{Slot, between, is_team_place, near_teams, team_candidates, tidy_places};
 
 /// The middle of a map.
 const MIDDLE: Slot = (0, 0);
@@ -22,6 +22,10 @@ const ALONE_TRIES: usize = 10;
 /// Seconds that each place further from the middle is worth, so that a map
 /// stays close.
 const FAR: f64 = 0.5;
+/// The most cards that a tidy-up moves or swaps, one at a time.
+const TIDY_MOVES: usize = 2;
+/// The seconds a move must save, so that nothing moves for little.
+const WORTH: f64 = 1.0;
 
 /// The cards of a project's map while places are picked.
 #[derive(Clone, Debug, Default)]
@@ -66,6 +70,77 @@ impl Board {
             }));
         }
         seconds(&cards, &links)
+    }
+
+    /// The map after the moves that make it read best: a card goes to a free
+    /// place, or swaps with another. Cards that are not teams with a card or
+    /// goals stay, and so does the place of an idle team.
+    #[must_use]
+    pub fn tidied(&self) -> Self {
+        let mut best = (self.seconds(), self.clone());
+        // No further out than the map reaches now: it would leave the screen.
+        let rows = self
+            .teams
+            .values()
+            .chain(self.goals.iter().map(|goal| &goal.1));
+        let reach = rows.chain(&self.others).map(|at| at.1.unsigned_abs()).max();
+        let reach = reach.unwrap_or_default();
+        for _ in 0..TIDY_MOVES {
+            let current = best.1.clone();
+            let mut next = None;
+            let mut cost = best.0 - WORTH;
+            for from in current.movable() {
+                for to in tidy_places().filter(|to| to.1.unsigned_abs() <= reach) {
+                    let Some(moved) = current.swapped(from, to) else {
+                        continue;
+                    };
+                    let seconds = moved.seconds();
+                    if seconds < cost {
+                        (cost, next) = (seconds, Some(moved));
+                    }
+                }
+            }
+            let Some(next) = next else {
+                break;
+            };
+            best = (cost, next);
+        }
+        best.1
+    }
+
+    /// The places of the cards that may move.
+    fn movable(&self) -> Vec<Slot> {
+        let teams = self.teams.iter().filter(|(id, _)| self.busy.contains(*id));
+        let teams = teams.map(|(_, at)| *at);
+        teams.chain(self.goals.iter().map(|goal| goal.1)).collect()
+    }
+
+    /// The map with the card at `from` at `to`, and the one that was there at
+    /// `from`. `None` when that can't be.
+    fn swapped(&self, from: Slot, to: Slot) -> Option<Self> {
+        let idle = self.teams.iter().filter(|(id, _)| !self.busy.contains(*id));
+        let kept = idle.map(|(_, at)| *at).chain(self.others.iter().copied());
+        if from == to || kept.chain([MIDDLE]).any(|at| at == to) {
+            return None;
+        }
+        let mut board = self.clone();
+        let swap = |at: &mut Slot| {
+            if *at == from {
+                *at = to;
+            } else if *at == to {
+                *at = from;
+            }
+        };
+        for (id, at) in &mut board.teams {
+            if self.busy.contains(id) {
+                swap(at);
+                if !is_team_place(*at) {
+                    return None;
+                }
+            }
+        }
+        board.goals.iter_mut().for_each(|goal| swap(&mut goal.1));
+        Some(board)
     }
 
     /// Places a goal of `teams`, and those of them that have no place, and

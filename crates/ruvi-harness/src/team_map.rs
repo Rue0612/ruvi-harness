@@ -73,6 +73,7 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
             teams: HashMap::new(),
             placed: true,
             born: Vec::new(),
+            tidy: None,
         },
     };
     let others: Vec<_> = roots.into_iter().collect();
@@ -237,6 +238,9 @@ impl<'a> Drawing<'a, '_> {
             let number = number_of(at(&goal_id(map, goal))?)?;
             Some((goal.id.clone(), number))
         });
+        if map.is_none() && self.scene.own == Some(root) {
+            self.map.tidy = Some(snapshot(root, &areas, &goals, &here, &places));
+        }
         let born = Born {
             root: root.to_path_buf(),
             teams: teams_born.collect(),
@@ -378,6 +382,7 @@ mod end;
 
 #[path = "team_map_places.rs"]
 mod places;
+use places::snapshot;
 
 #[cfg(test)]
 #[path = "team_map_tests.rs"]

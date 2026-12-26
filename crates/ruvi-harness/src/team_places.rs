@@ -59,22 +59,35 @@ pub fn slot(number: u32) -> Slot {
 /// The rows from the middle in which new teams are placed: enough for every
 /// team of a project's map.
 const TEAM_ROWS: i16 = 16;
+/// The rows from the middle to which a tidy-up moves cards.
+const TIDY_ROWS: i16 = 4;
 /// How many places beyond the near ones a goal of several teams looks at.
 const FURTHER: usize = 28;
 /// What a place costs when its card is not in line with a team's, or another
 /// card stands between them: more than a step or two.
 const OUT_OF_SIGHT: i16 = 3;
 
+/// Whether a team may be at `place`: not in a corner, which is for goals,
+/// nor up the middle column, where no line can go from it.
+pub fn is_team_place((column, row): Slot) -> bool {
+    let corner = column != 0 && row.abs() == 1;
+    !corner && (column != 0 || row.abs() == 1)
+}
+
+/// The places a tidy-up may move a card to: those near the middle that have
+/// a number.
+pub fn tidy_places() -> impl Iterator<Item = Slot> {
+    (-TIDY_ROWS..=TIDY_ROWS)
+        .flat_map(|row| [-1, 0, 1].map(|column| (column, row)))
+        .filter(|&at| at != (0, 0) && number_of(at).is_some())
+}
+
 /// Every place next to or near the middle that a team may take, the nearest
-/// first. Never in a corner, which is for goals, nor up the middle column,
-/// where no line can go from it.
+/// first.
 pub fn team_candidates() -> impl Iterator<Item = Slot> {
     let mut all: Vec<Slot> = (-TEAM_ROWS..=TEAM_ROWS)
         .flat_map(|row| [-1, 0, 1].map(|column| (column, row)))
-        .filter(|&(column, row)| {
-            let corner = column != 0 && row.abs() == 1;
-            !corner && (column != 0 || row.abs() == 1)
-        })
+        .filter(|&at| is_team_place(at))
         .collect();
     all.sort_by_key(|(column, row)| column.abs() + row.abs());
     all.into_iter()
