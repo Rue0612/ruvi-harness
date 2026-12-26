@@ -37,6 +37,8 @@ pub const WORKTREES: &str = "worktrees";
 pub const MAP: &str = "map";
 /// What the menu sends for its line of AI models.
 pub const MODELS: &str = "models";
+/// What the menu sends for the spending limits.
+pub const LIMITS: &str = "limits";
 /// What the menu and the box send for the saved chats.
 pub const CHATS: &str = "chats";
 /// Between the mode and the agent.
@@ -72,6 +74,8 @@ pub(crate) struct State {
     chats: Option<usize>,
     running: Option<usize>,
     default_ai: Option<Choice>,
+    /// What all agents spent, of their limit.
+    spent: Option<String>,
     chats_ai: Option<Choice>,
     message: Option<Span>,
     /// An agent is starting: one at a time.
@@ -146,6 +150,11 @@ impl State {
                     .unwrap_or_default(),
                 ..item(&self.keys.models, "AI models", HomeItemKind::Action)
             },
+            HomeItem {
+                action: LIMITS.to_owned(),
+                note: self.spent.clone().unwrap_or_default(),
+                ..item(&self.keys.limits, "Spending limits", HomeItemKind::Action)
+            },
         ]
     }
 
@@ -174,6 +183,7 @@ impl State {
                 self.chats = facts.chats;
                 self.running = facts.running;
                 self.default_ai = facts.default_ai;
+                self.spent = facts.spent;
                 self.chats_ai = facts.chats_ai;
                 self.message.take_if(|m| m.style == Style::Warn);
             }
@@ -295,6 +305,7 @@ impl Home {
             chats: None,
             running: None,
             default_ai: None,
+            spent: None,
             chats_ai: None,
             message: None,
             starting: false,
@@ -445,6 +456,7 @@ impl Home {
                     mode: self.mode(),
                     mode_key: self.keys().switch_mode,
                     ai_key: self.keys().change_model,
+                    limit_key: self.keys().change_limit,
                     ..Start::default()
                 };
                 tokio::spawn(launch.run(agent, root, place.clone(), start));

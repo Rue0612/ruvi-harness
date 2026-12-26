@@ -11,7 +11,7 @@ use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
 
 use crate::agents_map_cards::{
-    DEFAULT, INFO, MAX_TEXT, MUTED, OK, OPEN, OnMap, SEPARATOR, WARN, count, doing, model_action,
+    DEFAULT, INFO, MAX_TEXT, MUTED, OK, OPEN, OnMap, SEPARATOR, WARN, agent_actions, count, doing,
     span,
 };
 use crate::team_asks::asked;
@@ -406,7 +406,7 @@ pub fn task_card(
     let mut lines = vec![labelled("Task: ", &task.id, DEFAULT)];
     lines.extend(task_lines(goal, task, agent, owed));
     let mut actions = task_actions(task, keys);
-    actions.extend(agent.and_then(|agent| model_action(agent, keys)));
+    actions.extend(agent.into_iter().flat_map(|a| agent_actions(a, keys)));
     let section = cut_chars(&format!("The goal: {}", goal.name), MAX_SECTION);
     actions.extend(goal_actions(goal, keys).into_iter().map(|mut action| {
         action["section"] = json!(section);

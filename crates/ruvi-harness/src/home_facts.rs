@@ -4,8 +4,10 @@
 use std::path::PathBuf;
 
 use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::spend_format::format_usd;
 use serde_json::{Value, json};
 
+use crate::limits_rows::Limits;
 use crate::models_rows::{Choice, Choices};
 
 /// The kind of agent that never starts (harness decision `0017`).
@@ -37,6 +39,8 @@ pub(crate) struct Facts {
     /// Running agents, in every project.
     pub(crate) running: Option<usize>,
     /// The AI chosen for all, and the one chosen for chats.
+    /// What all agents spent, of their limit.
+    pub(crate) spent: Option<String>,
     pub(crate) default_ai: Option<Choice>,
     pub(crate) chats_ai: Option<Choice>,
 }
@@ -66,7 +70,15 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
     let choices: Choices = choices
         .and_then(|list| serde_json::from_value(list).ok())
         .unwrap_or_default();
+    let limits = client.call("limit/list", &json!({})).ok();
+    let limits: Option<Limits> = limits.and_then(|list| serde_json::from_value(list).ok());
+    let spent = limits.map(|limits| {
+        let cost = limits.all.cost;
+        let cap = cost.cap.map(format_usd).unwrap_or_default();
+        format!("{} of {cap}", format_usd(cost.used))
+    });
     Ok(Facts {
+        spent,
         chats_ai: choices.chats.or_else(|| choices.default.clone()),
         default_ai: choices.default,
         agents: agents
