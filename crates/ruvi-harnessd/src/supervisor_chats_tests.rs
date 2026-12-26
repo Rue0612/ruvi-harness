@@ -95,9 +95,7 @@ impl Fixture {
     fn call(&self, method: &str, more: &Value) -> Result<Value, i64> {
         let mut params = json!({ "repoPath": self.repo, "id": ID });
         let extra = more.as_object().into_iter().flatten();
-        for (name, value) in extra {
-            params[name] = value.clone();
-        }
+        extra.for_each(|(name, value)| params[name] = value.clone());
         let ask = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         let answer = self.sup.handle_request(&ask).unwrap();
         match answer.get("error") {
@@ -168,6 +166,7 @@ impl Fixture {
                 mcp,
                 _guard: StubGuard::default(),
                 agent_dir,
+                _renewal: None,
                 _hold: hold,
             })),
         };

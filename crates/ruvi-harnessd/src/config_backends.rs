@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::permission::DEFAULT_PERMISSION_TIMEOUT;
 use crate::backend::{BackendKind, DEFAULT_TURN_TIMEOUT};
+use crate::config_sign_in::{SignInConfig, parse_hosts};
 use crate::spend::SpendCap;
 use crate::trusted_config::HOME_ENV;
 
@@ -54,6 +55,10 @@ pub struct BackendConfig {
     /// agent (harness ADR `0028`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub home_fixed: Vec<FixedFile>,
+    /// How the agents' own login is made and kept, from the driver (harness
+    /// ADR `0056`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignInConfig>,
     /// Directories in that home the agent may write, relative and without
     /// `..`. The rest of the home is read-only (harness ADR `0016`).
     #[serde(default)]
@@ -234,6 +239,7 @@ impl BackendConfig {
             });
         }
         self.validate_home(id)?;
+        self.validate_sign_in(id)?;
         if let Some(key) = self.env.keys().find(|k| RESERVED_ENV.contains(&k.as_str())) {
             return Err(BackendConfigError::ReservedEnv {
                 id: id.to_owned(),
@@ -246,7 +252,9 @@ impl BackendConfig {
     /// Checks that the home's paths stay in it and that the agent can change
     /// no home file.
     fn validate_home(&self, id: &str) -> Result<(), BackendConfigError> {
-        let placed = || self.home_files.iter().map(|file| &file.target);
+        let login = self.sign_in.as_ref().map(|sign_in| &sign_in.target);
+        let files = || self.home_files.iter().map(|file| &file.target);
+        let placed = || files().chain(login);
         let fixed = || self.home_fixed.iter().map(|file| &file.target);
         if let Some(target) = placed()
             .chain(fixed())
@@ -287,16 +295,7 @@ impl BackendConfig {
 
     /// The egress hosts, parsed.
     pub fn parsed_hosts(&self, id: &str) -> Result<Vec<EgressHost>, BackendConfigError> {
-        self.egress_hosts
-            .iter()
-            .map(|host| {
-                EgressHost::parse(host).map_err(|err| BackendConfigError::BadHost {
-                    id: id.to_owned(),
-                    host: host.clone(),
-                    reason: err.to_string(),
-                })
-            })
-            .collect()
+        parse_hosts(id, &self.egress_hosts)
     }
 }
 

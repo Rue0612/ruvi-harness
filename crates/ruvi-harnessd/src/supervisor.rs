@@ -23,6 +23,7 @@ use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
+use crate::supervisor_sign_in::SIGN_IN_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
@@ -294,6 +295,7 @@ impl Supervisor {
             "agent/model" => self.handle_agent_model(params),
             "model/list" => Ok(self.handle_model_ask(&params)),
             "model/set" => self.handle_model_set(params),
+            _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             "backend/list" => Ok(self.handle_backend_list()),

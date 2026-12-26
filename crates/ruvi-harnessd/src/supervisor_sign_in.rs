@@ -1,0 +1,47 @@
+//! `sign_in/*`: who the agents of the config are signed in as, and signing
+//! them out (harness ADR `0056`).
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::config_backends::BackendConfig;
+use crate::sign_in::SignIn;
+use crate::supervisor::{AGENT_ERROR, METHOD_NOT_FOUND, RpcResult, Supervisor, parse_params};
+
+/// What every method of the sign-in starts with.
+pub(crate) const SIGN_IN_METHODS: &str = "sign_in/";
+
+#[derive(Deserialize)]
+struct SignInParams {
+    /// Name of the agent in the config.
+    agent: String,
+}
+
+impl Supervisor {
+    pub(crate) fn dispatch_sign_in(&self, method: &str, params: Value) -> RpcResult {
+        let req: SignInParams = parse_params(params)?;
+        let config = self.agent_config(&req.agent)?;
+        let fail = |problem: String| (AGENT_ERROR, problem);
+        let sign_in = self.sign_in_of(&req.agent, &config).ok_or_else(|| {
+            let agent = &req.agent;
+            fail(format!("the harness keeps no login for agent `{agent}`"))
+        })?;
+        match method.strip_prefix(SIGN_IN_METHODS) {
+            Some("status") => {
+                let account = sign_in.account().map_err(fail)?;
+                Ok(json!({ "account": account }))
+            }
+            Some("end") => {
+                sign_in.end().map_err(fail)?;
+                Ok(json!({ "account": null }))
+            }
+            _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
+        }
+    }
+
+    /// The login that the harness keeps for `agent`, if it keeps one.
+    pub(crate) fn sign_in_of(&self, agent: &str, config: &BackendConfig) -> Option<SignIn> {
+        let trampoline = self.trampoline.as_deref()?;
+        SignIn::new(self.collective.data_dir(), agent, config, trampoline)
+    }
+}

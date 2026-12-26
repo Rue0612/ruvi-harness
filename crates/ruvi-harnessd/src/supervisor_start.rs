@@ -269,6 +269,7 @@ impl Supervisor {
         let memory = self.chats.memory_dir(start.hold.key(), number);
         let told_first = self.told_at_start(&start)?;
         let hold = Arc::new(start.hold);
+        let sign_in = self.sign_in_of(backend, start.config);
         let launched = launch(&LaunchInputs {
             backend_id: backend,
             config: start.config,
@@ -292,6 +293,7 @@ impl Supervisor {
             model: start.model.clone(),
             resume: start.resume,
             told_first,
+            sign_in: sign_in.as_ref(),
             max_env_secrets: self.config.max_env_secrets,
         });
         let kept = launched.map_err(err_code(AGENT_ERROR)).and_then(|started| {

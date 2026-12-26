@@ -1,19 +1,33 @@
-//! The provider's program keeps the agents' login in a zone of its own, with
-//! the real daemon as the trampoline.
+//! The driver keeps the agents' login in a zone of its own, with the real
+//! daemon as the trampoline.
 #![cfg(target_os = "linux")]
 
-use std::ffi::OsString;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use ruvi_harnessd::sign_in::{SignIn, SignInStep};
+use ruvi_harnessd::config_backends::BackendConfig;
+use ruvi_harnessd::sign_in::{Account, SignIn};
+use serde_json::json;
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
-const DIR_ENV: &str = "LOGIN_DIR";
-/// Renews the login as a real one does, by replacing the file, and says if it
-/// could read or write a file of the user.
-const RENEW: &str = "echo new > \"$LOGIN_DIR/tmp\" && mv \"$LOGIN_DIR/tmp\" \"$LOGIN_DIR/login\"; \
-    if cat \"$0\" >/dev/null 2>&1; then echo read; fi; \
-    if echo x 2>/dev/null >> \"$0\"; then echo wrote; fi; echo done";
+const LOGIN_HOST: &str = "login.example.com";
+/// A driver whose login is the file `login`. `status` renews it as a real one
+/// does, by replacing the file, and names what it could do to the user's file.
+const DRIVER: &str = r#"#!/bin/sh
+[ "$1" = sign-in ] || exit 9
+cd "$TOOL_DIR" || exit 8
+seen=""
+if cat "$USERS_FILE" >/dev/null 2>&1; then seen="read"; fi
+if echo x 2>/dev/null >> "$USERS_FILE"; then seen="$seen wrote"; fi
+case "$2" in
+  status)
+    if [ ! -f login ]; then echo '{"account":null}'; exit; fi
+    echo renewed > tmp && mv tmp login
+    printf '{"account":{"name":"me%s","plan":"max","endsAt":null}}\n' "$seen" ;;
+  end) rm login; echo '{"account":null}' ;;
+esac
+"#;
 
 fn bwrap_works() -> bool {
     let works = std::process::Command::new("bwrap")
@@ -25,37 +39,58 @@ fn bwrap_works() -> bool {
     works
 }
 
+fn config(driver: &Path, users: &Path, hosts: &[&str]) -> BackendConfig {
+    serde_json::from_value(json!({
+        "kind": "driver",
+        "command": [driver],
+        "egress_hosts": hosts,
+        "env": { "USERS_FILE": users },
+        "sign_in": {
+            "dir_env": "TOOL_DIR", "file": "login", "target": ".tool/login",
+            "hosts": [LOGIN_HOST],
+        },
+    }))
+    .unwrap()
+}
+
 #[test]
-fn the_program_renews_the_login_and_sees_nothing_else() {
+fn the_driver_renews_the_login_and_sees_nothing_else() {
     if !bwrap_works() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
-    let users = tmp.path().join("users-file");
-    std::fs::write(&users, "mine").unwrap();
-    let sign_in = SignIn::new(&tmp.path().join("data"), "claude");
-    let args = [
-        OsString::from("-c"),
-        OsString::from(RENEW),
-        users.clone().into_os_string(),
-    ];
-    let step = SignInStep {
-        program: Path::new("/bin/sh"),
-        args: &args,
-        hosts: &[],
-        dir_env: DIR_ENV,
+    let (bin, data) = (tmp.path().join("bin"), tmp.path().join("data"));
+    fs::create_dir(&bin).unwrap();
+    let (driver, users) = (bin.join("driver"), tmp.path().join("users-file"));
+    fs::write(&driver, DRIVER).unwrap();
+    fs::set_permissions(&driver, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&users, "mine").unwrap();
+
+    let config = config(&driver, &users, &[LOGIN_HOST]);
+    config.validate("tool").unwrap();
+    let sign_in = SignIn::new(&data, "tool", &config, Path::new(DAEMON)).unwrap();
+    assert_eq!(sign_in.account(), Ok(None));
+    let login = data.join("sign-in/agent-tool/kept/login");
+    fs::write(&login, "old").unwrap();
+    let account = Account {
+        name: Some("me".to_owned()),
+        plan: Some("max".to_owned()),
+        ends_at: None,
     };
-    for _ in 0..2 {
-        let outcome = sign_in.run(&step, Path::new(DAEMON)).unwrap();
-        let stderr = String::from_utf8_lossy(&outcome.stderr);
-        assert_eq!(
-            String::from_utf8_lossy(&outcome.stdout),
-            "done\n",
-            "{stderr}"
-        );
-        assert_eq!(outcome.exit_code, Some(0), "{stderr}");
-    }
-    let login = std::fs::read_to_string(sign_in.kept().join("login")).unwrap();
-    assert_eq!(login, "new\n");
-    assert_eq!(std::fs::read_to_string(&users).unwrap(), "mine");
+    assert_eq!(sign_in.account(), Ok(Some(account)));
+    assert_eq!(fs::read_to_string(&login).unwrap(), "renewed\n");
+    assert_eq!(sign_in.end(), Ok(()));
+    assert!(!login.exists());
+    assert_eq!(fs::read_to_string(&users).unwrap(), "mine");
+}
+
+/// The driver only declares the site: the user opens it.
+#[test]
+fn a_site_the_user_did_not_list_is_named() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = config(Path::new("/opt/driver"), tmp.path(), &[]);
+    let sign_in = SignIn::new(tmp.path(), "tool", &config, Path::new(DAEMON)).unwrap();
+    let problem = sign_in.account().unwrap_err();
+    assert!(problem.contains(LOGIN_HOST), "{problem}");
+    assert!(problem.contains("egress_hosts"), "{problem}");
 }

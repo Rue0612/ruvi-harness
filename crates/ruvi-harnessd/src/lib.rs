@@ -67,6 +67,7 @@ pub mod config;
 pub mod config_agents;
 pub mod config_backends;
 mod config_home;
+pub mod config_sign_in;
 #[cfg(unix)]
 pub mod connection;
 pub mod explain;
@@ -118,6 +119,8 @@ mod supervisor_proofs_cleanup;
 mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
+#[cfg(unix)]
+mod supervisor_sign_in;
 #[cfg(unix)]
 mod supervisor_start;
 pub mod supervisor_surgical_map;
