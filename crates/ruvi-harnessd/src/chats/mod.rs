@@ -19,9 +19,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use collective::private_fs::{PRIVATE_DIR_MODE, private_options};
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use serde::{Deserialize, Serialize};
 
-use crate::agent_home::ensure_private_dir;
 use crate::worktrees::{is_agent_id, project_key};
 
 mod handover;

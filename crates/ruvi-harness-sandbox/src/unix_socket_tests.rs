@@ -41,6 +41,57 @@ fn a_path_that_cannot_work_says_so() {
     }
 }
 
+#[test]
+fn cleanup_stale_socket_ignores_missing_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("missing.sock");
+    cleanup_stale_socket(&missing).unwrap();
+}
+
+#[test]
+fn cleanup_stale_socket_rejects_non_socket() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("regular");
+    fs::write(&file, b"keep").unwrap();
+    assert!(matches!(
+        cleanup_stale_socket(&file),
+        Err(StaleSocketError::NotASocket)
+    ));
+    assert_eq!(fs::read(&file).unwrap(), b"keep");
+
+    let link = tmp.path().join("link.sock");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(matches!(
+        cleanup_stale_socket(&link),
+        Err(StaleSocketError::NotASocket)
+    ));
+    assert!(fs::symlink_metadata(&link).is_ok());
+}
+
+#[test]
+fn cleanup_stale_socket_rejects_active_socket() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("active.sock");
+    let _listener = bind(&path).unwrap();
+    assert!(matches!(
+        cleanup_stale_socket(&path),
+        Err(StaleSocketError::AlreadyInUse)
+    ));
+    assert!(path.exists());
+}
+
+#[test]
+fn cleanup_stale_socket_removes_dead_socket() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("stale.sock");
+    let listener = bind(&path).unwrap();
+    drop(listener);
+    assert!(path.exists());
+
+    cleanup_stale_socket(&path).unwrap();
+    assert!(!path.exists());
+}
+
 #[cfg(target_os = "linux")]
 mod long_paths {
     use std::fs;
