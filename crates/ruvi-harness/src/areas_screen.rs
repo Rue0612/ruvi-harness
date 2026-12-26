@@ -102,6 +102,9 @@ impl AreasScreen {
             map["title"] = json!(TITLE);
             map["layout"] = json!("around");
             map["mode"] = json!("map");
+            // With the map behind it, `-` closes the screen too. An older
+            // Ruvi ignores this, and `q` still closes.
+            map["back"] = json!(from_map);
             map["active"] = json!(state.draft.teams.first().map(|team| node_of(team.card)));
             map
         });
