@@ -1,0 +1,248 @@
+//! `review/join`: confined 3-way join for review files whose user copy diverged
+//! from the agent's base (`docs/collective-design.md` §8).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::git_reader::{BlobRead, GitReader, ObjectId};
+use crate::join::{
+    ConfinedMergeFile, FileSides, HoldReason, IndexerSymbolParser, JoinOutcome, SymbolHoldReason,
+    join_file_default,
+};
+use crate::review::MAX_REVIEW_FILES;
+use crate::supervisor::{
+    INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
+    parse_params,
+};
+use crate::worktrees::WorktreeStore;
+
+/// Directory under the daemon data dir holding temporary staging directories
+/// for confined `git merge-file` runs.
+const MERGE_STAGING_DIR: &str = "merge-staging";
+
+/// Parameters for `review/join`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewJoinParams {
+    /// Path to the repository root.
+    repo_path: PathBuf,
+    /// Commit hash of the review base.
+    base: String,
+    /// Commit hash of the agent's branch tip.
+    head: String,
+    /// Diverged files to 3-way join against the user's current text.
+    files: Vec<JoinFileRequest>,
+}
+
+/// One diverged file sent by the plugin to join against `base..head`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JoinFileRequest {
+    /// Path from the root of the repository.
+    path: String,
+    /// The user's current UTF-8 text (open buffer or disk), or `None` if absent.
+    #[serde(default)]
+    current: Option<String>,
+}
+
+/// One side of a file read from the confined git object reader.
+enum BlobSide {
+    Absent,
+    Bytes(Vec<u8>),
+    TooLarge,
+}
+
+impl Supervisor {
+    /// Runs confined 3-way joins for diverged files present in the `base..head`
+    /// diff and answers `{ results: [...] }`.
+    pub(crate) fn handle_review_join(&self, params: Value) -> RpcResult {
+        let req: ReviewJoinParams = parse_params(params)?;
+        let base =
+            ObjectId::parse(&req.base).map_err(|err| (INVALID_PARAMS, format!("base: {err}")))?;
+        let head =
+            ObjectId::parse(&req.head).map_err(|err| (INVALID_PARAMS, format!("head: {err}")))?;
+        validate_join_requests(&req.files)?;
+        if req.files.is_empty() {
+            return Ok(json!({ "results": [] }));
+        }
+        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let mut reader = self.object_reader(&store)?;
+        let diff_map = load_diff_map(&mut reader, base, head)?;
+        for file in &req.files {
+            if !diff_map.contains_key(&file.path) {
+                return Err((
+                    INVALID_PARAMS,
+                    format!("path not in review diff: {}", file.path),
+                ));
+            }
+        }
+        let trampoline = self
+            .trampoline
+            .clone()
+            .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
+        let staging_root = self.collective.data_dir().join(MERGE_STAGING_DIR);
+        let merger = ConfinedMergeFile::new(trampoline.clone(), staging_root)
+            .map_err(err_code(REVIEW_ERROR))?;
+        let parser = IndexerSymbolParser::new(trampoline).map_err(err_code(REVIEW_ERROR))?;
+        let mut results = Vec::with_capacity(req.files.len());
+        for file in req.files {
+            let &(base_oid, other_oid) = &diff_map[&file.path];
+            let outcome = join_one(&mut reader, &merger, &parser, &file, base_oid, other_oid)?;
+            results.push(outcome_json(&file.path, outcome));
+        }
+        Ok(json!({ "results": results }))
+    }
+}
+
+/// Rejects oversized batches and duplicate paths before touching git or staging.
+fn validate_join_requests(files: &[JoinFileRequest]) -> Result<(), RpcError> {
+    if files.len() > MAX_REVIEW_FILES {
+        return Err((
+            INVALID_PARAMS,
+            format!(
+                "too many files to join: {} (max {MAX_REVIEW_FILES})",
+                files.len()
+            ),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for file in files {
+        if !seen.insert(file.path.as_str()) {
+            return Err((
+                INVALID_PARAMS,
+                format!("duplicate path in join request: {}", file.path),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Maps every changed path between `base` and `head` to `(base_blob, head_blob)`.
+fn load_diff_map(
+    reader: &mut GitReader,
+    base: ObjectId,
+    head: ObjectId,
+) -> Result<BTreeMap<String, (Option<ObjectId>, Option<ObjectId>)>, RpcError> {
+    let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
+    let head_tree = reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?;
+    let diff = reader
+        .changed_files(base_tree, head_tree)
+        .map_err(err_code(REVIEW_ERROR))?;
+    Ok(diff
+        .changes
+        .into_iter()
+        .map(|change| (change.path, (change.old, change.new)))
+        .collect())
+}
+
+/// Reads `base_oid` and `other_oid` and runs [`join_file_default`].
+fn join_one(
+    reader: &mut GitReader,
+    merger: &ConfinedMergeFile,
+    parser: &IndexerSymbolParser,
+    file: &JoinFileRequest,
+    base_oid: Option<ObjectId>,
+    other_oid: Option<ObjectId>,
+) -> Result<JoinOutcome, RpcError> {
+    let base_side = read_blob_bytes(reader, base_oid)?;
+    let other_side = read_blob_bytes(reader, other_oid)?;
+    let (base_bytes, other_bytes) = match (base_side, other_side) {
+        (BlobSide::TooLarge, _) | (_, BlobSide::TooLarge) => {
+            return Ok(JoinOutcome::Held(HoldReason::TooLarge));
+        }
+        (base, other) => (blob_bytes(&base), blob_bytes(&other)),
+    };
+    let sides = FileSides {
+        path: &file.path,
+        base: base_bytes,
+        current: file.current.as_deref().map(str::as_bytes),
+        other: other_bytes,
+    };
+    join_file_default(sides, merger, parser).map_err(err_code(REVIEW_ERROR))
+}
+
+fn read_blob_bytes(reader: &mut GitReader, oid: Option<ObjectId>) -> Result<BlobSide, RpcError> {
+    let Some(oid) = oid else {
+        return Ok(BlobSide::Absent);
+    };
+    match reader.read_blob(oid).map_err(err_code(REVIEW_ERROR))? {
+        BlobRead::Bytes(bytes) => Ok(BlobSide::Bytes(bytes)),
+        BlobRead::TooLarge { .. } => Ok(BlobSide::TooLarge),
+    }
+}
+
+fn blob_bytes(side: &BlobSide) -> Option<&[u8]> {
+    match side {
+        BlobSide::Bytes(bytes) => Some(bytes.as_slice()),
+        BlobSide::Absent | BlobSide::TooLarge => None,
+    }
+}
+
+fn outcome_json(path: &str, outcome: JoinOutcome) -> Value {
+    match outcome {
+        JoinOutcome::Joined { text, both_sides } => json!({
+            "path": path,
+            "outcome": "joined",
+            "text": text,
+            "bothSides": both_sides,
+        }),
+        JoinOutcome::Deleted => json!({
+            "path": path,
+            "outcome": "deleted",
+        }),
+        JoinOutcome::Held(reason) => json!({
+            "path": path,
+            "outcome": "held",
+            "reason": hold_reason_code(&reason),
+            "detail": describe_hold_reason(&reason),
+        }),
+    }
+}
+
+fn hold_reason_code(reason: &HoldReason) -> &'static str {
+    match reason {
+        HoldReason::BothAdded => "both_added",
+        HoldReason::DeleteModifyConflict => "delete_modify_conflict",
+        HoldReason::Binary => "binary",
+        HoldReason::TooLarge => "too_large",
+        HoldReason::LineConflict => "line_conflict",
+        HoldReason::SymbolCheck(SymbolHoldReason::ParseFailed { .. }) => "symbol_parse_failed",
+        HoldReason::SymbolCheck(SymbolHoldReason::AmbiguousSymbol { .. }) => "symbol_ambiguous",
+        HoldReason::SymbolCheck(SymbolHoldReason::HashMismatch { .. }) => "symbol_hash_mismatch",
+        HoldReason::SymbolCheck(SymbolHoldReason::DeleteModifyConflict { .. }) => {
+            "symbol_delete_modify_conflict"
+        }
+    }
+}
+
+fn describe_hold_reason(reason: &HoldReason) -> String {
+    match reason {
+        HoldReason::BothAdded => "added on both sides".to_owned(),
+        HoldReason::DeleteModifyConflict => {
+            "deleted on one side and changed on the other".to_owned()
+        }
+        HoldReason::Binary => "binary".to_owned(),
+        HoldReason::TooLarge => "too large to join".to_owned(),
+        HoldReason::LineConflict => "line conflict on both sides".to_owned(),
+        HoldReason::SymbolCheck(SymbolHoldReason::ParseFailed { side }) => {
+            format!("symbol check could not parse {side}")
+        }
+        HoldReason::SymbolCheck(SymbolHoldReason::AmbiguousSymbol {
+            side,
+            qualname,
+            kind,
+        }) => {
+            format!("ambiguous symbol {kind} {qualname} in {side}")
+        }
+        HoldReason::SymbolCheck(SymbolHoldReason::HashMismatch { qualname, kind }) => {
+            format!("symbol check mismatch on {kind} {qualname}")
+        }
+        HoldReason::SymbolCheck(SymbolHoldReason::DeleteModifyConflict { qualname, kind }) => {
+            format!("symbol {kind} {qualname} deleted on one side and changed on the other")
+        }
+    }
+}

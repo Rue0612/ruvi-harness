@@ -44,6 +44,8 @@ pub mod protocol_home;
 mod review;
 mod review_mutants;
 mod review_proofs;
+#[cfg(unix)]
+mod review_wire;
 #[cfg(all(test, unix))]
 mod test_daemon;
 #[cfg(unix)]
