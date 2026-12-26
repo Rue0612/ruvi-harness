@@ -23,6 +23,7 @@ use collective::surgical::text_hash;
 use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode};
 use serde_json::{Value, json};
 
+use crate::agent_file_create::FileCreator;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_surgical::{SurgicalReads, kind_arg, line_arg, string_arg};
 use crate::agent_zone_c::{CommandSetup, ZoneCCommand};
@@ -54,6 +55,16 @@ const RENAME_NO_DIR: &str = "-T";
 /// Program that removes the temporary file after a failed step.
 const REMOVE_PROGRAM: &str = "rm";
 const REMOVE_FORCE: &str = "-f";
+/// Mode of a new file: what the umask allows, never executable.
+const MODE_NEW_FILE: &str = "=rw";
+/// Program that gives the temporary file its name, unless it is taken
+/// (`ln -T -- <temporary> <path>`).
+const LINK_PROGRAM: &str = "ln";
+/// Never links into a directory of that name.
+const LINK_NO_DIR: &str = "-T";
+/// Program that makes a new file's directories (`mkdir -p -- <dir>`).
+const DIR_PROGRAM: &str = "mkdir";
+const DIR_PARENTS: &str = "-p";
 /// End of a program's options, so a path is never read as one.
 const OPTIONS_END: &str = "--";
 /// The exit code of a run that succeeded.
@@ -123,33 +134,69 @@ impl ZoneCWriter {
             Err(TEMP_PROGRAM.to_owned())
         }
     }
+
+    /// Gives `temporary` its mode and its text.
+    fn fill(&self, temporary: &str, mode: &str, bytes: &[u8]) -> Result<(), String> {
+        self.step(MODE_PROGRAM, &[mode, OPTIONS_END, temporary], None)?;
+        self.step(WRITE_PROGRAM, &[OPTIONS_END, temporary], Some(bytes))?;
+        Ok(())
+    }
+
+    /// Runs `program` with `options` to give `temporary` the name `path`.
+    fn place(
+        &self,
+        program: &str,
+        options: &[&str],
+        temporary: &str,
+        path: &str,
+    ) -> Result<(), String> {
+        let args = [options, &[OPTIONS_END, temporary, path]].concat();
+        self.step(program, &args, None).map(drop)
+    }
+
+    /// Removes `temporary`, as far as it can.
+    fn discard(&self, temporary: &str) {
+        let _ = self.step(
+            REMOVE_PROGRAM,
+            &[REMOVE_FORCE, OPTIONS_END, temporary],
+            None,
+        );
+    }
 }
 
 impl FileWriter for ZoneCWriter {
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        let cannot =
-            |step: String| format!("cannot write `{path}` ({step} failed); it is unchanged");
-        let temporary = self.temporary(path).map_err(cannot)?;
-        let reference = format!("{MODE_FROM_OPTION}{path}");
-        let written = self
-            .step(MODE_PROGRAM, &[&reference, OPTIONS_END, &temporary], None)
-            .and_then(|_| self.step(WRITE_PROGRAM, &[OPTIONS_END, &temporary], Some(bytes)))
-            .and_then(|_| {
-                self.step(
-                    RENAME_PROGRAM,
-                    &[RENAME_FORCE, RENAME_NO_DIR, OPTIONS_END, &temporary, path],
-                    None,
-                )
-            });
-        if let Err(step) = written {
-            let _ = self.step(
-                REMOVE_PROGRAM,
-                &[REMOVE_FORCE, OPTIONS_END, &temporary],
-                None,
-            );
-            return Err(cannot(step));
-        }
-        Ok(())
+        let mode = format!("{MODE_FROM_OPTION}{path}");
+        let rename = [RENAME_FORCE, RENAME_NO_DIR];
+        self.temporary(path)
+            .and_then(|temporary| {
+                self.fill(&temporary, &mode, bytes)
+                    .and_then(|()| self.place(RENAME_PROGRAM, &rename, &temporary, path))
+                    .inspect_err(|_| self.discard(&temporary))
+            })
+            .map_err(|step| format!("cannot write `{path}` ({step} failed); it is unchanged"))
+    }
+}
+
+/// Creates a file the same way, but gives it its name with a hard link,
+/// which fails when anything already has that name, even a link that leads
+/// nowhere.
+impl FileCreator for ZoneCWriter {
+    fn create(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let directories = path.rsplit_once('/').map_or(Ok(()), |(dir, _)| {
+            self.step(DIR_PROGRAM, &[DIR_PARENTS, OPTIONS_END, dir], None)
+                .map(drop)
+        });
+        directories
+            .and_then(|()| self.temporary(path))
+            .and_then(|temporary| {
+                let created = self
+                    .fill(&temporary, MODE_NEW_FILE, bytes)
+                    .and_then(|()| self.place(LINK_PROGRAM, &[LINK_NO_DIR], &temporary, path));
+                self.discard(&temporary);
+                created
+            })
+            .map_err(|step| format!("cannot create `{path}` ({step} failed)"))
     }
 }
 

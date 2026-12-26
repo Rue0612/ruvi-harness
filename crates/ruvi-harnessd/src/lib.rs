@@ -21,6 +21,8 @@ pub mod agent_activity;
 pub mod agent_chat_read;
 pub mod agent_confirm;
 pub mod agent_diagnostics;
+pub mod agent_file_create;
+pub mod agent_file_search;
 #[cfg(unix)]
 mod agent_home;
 pub mod agent_mcp;

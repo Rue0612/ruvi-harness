@@ -1,6 +1,6 @@
 # Surgical tools design
 
-Built in `collective::surgical`. Agents call `repo_map`, `read_symbol`, `read_slice`, `edit_symbol` and `edit_slice`. Code cites the section numbers.
+Built in `collective::surgical`. Agents call `repo_map`, `read_symbol`, `read_slice`, `edit_symbol` and `edit_slice`. `list_files`, `search_text` and `create_file` (§7) are in the daemon. Code cites the section numbers.
 
 ## 1. Shape
 
@@ -50,5 +50,20 @@ An edit replaces whole lines, named by symbol or by line range, and needs the ha
 - **Map:** the code as it is now. The commit the worktree sits on is indexed from git's objects, with the shared cache. Rust files that `git status` shows changed are read in the agent's Zone C and indexed again; deleted ones leave the map. Files that can't be indexed are counted on the last line. If `git status` can't list every changed file, the map is refused.
 
 **Rejected:** the daemon writes the file after checking the path. A link swapped in between could send the text outside the worktree. For the map: the last commit only (misses the agent's own changes), and indexing every file on each call (slow on large trees).
+
+## 7. `list_files`, `search_text` and `create_file`
+
+For agents that run without a terminal and file tools of their own. All three stay in the worktree, and what the agent asks for runs in its Zone C.
+
+- `list_files(path?)`: one path per line, as the files are now. It has what git tracks and new files git doesn't ignore. A name that can't be shown on one line is only counted.
+- `search_text(text, regex?, path?)`: `path:line:text`, found by `git grep` in those same files. The text is literal unless `regex` is true. Binary files and links are skipped, and long lines are cut.
+- `path` is one file or directory, never a pattern. Long answers continue with `output_read`. A search that hits the time or size limit is an error, never a partial answer.
+- `create_file(path, text)`: a new text file and the directories it needs. The text goes to a temporary file, and `ln -T` gives it its name, which fails if anything has that name, even a broken link. It's read back, and the answer has the lines and hash that `edit_slice` takes.
+- `create_file` refuses what the review could not show: a path git ignores, text with a NUL, a name with invisible characters. The daemon's own git judges the path, the one that saves the agent's work, so `.git/info/exclude` counts too. Plan mode doesn't list it or run it.
+
+**Rejected:**
+- `create_file` with an overwrite option: `edit_slice` already changes files, and only text the agent has read.
+- `mv -n` to give the name: on some systems it succeeds without doing anything when the name is taken.
+- `git grep --untracked` alone: it skips tracked files that match an ignore rule.
 
 **Left to do:** counting `UNCHANGED` in the flight recorder.

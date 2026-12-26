@@ -324,3 +324,79 @@ fn lsp_diagnostics_serves_the_store_it_was_given() {
         text.ends_with("editor diagnostics: 1 error, 0 warnings, 0 other\na.rs:1:1: error: boom")
     );
 }
+
+/// The file tools are listed once the supervisor gives them, `create_file`
+/// only in a Build turn, and a long list is read on through its handle.
+#[test]
+fn file_tools_are_served_and_long_lists_have_a_handle() {
+    use std::fmt::Write as _;
+
+    use crate::agent_file_create::{FileCreates, FileCreator, TOOL_CREATE_FILE};
+    use crate::agent_file_search::{FileSearch, TOOL_LIST_FILES, TOOL_SEARCH_TEXT};
+    use crate::agent_shell_cargo::TurnMode;
+    use crate::agent_surgical::{FileReader, SurgicalReads};
+    use crate::agent_zone_c::{CommandConsole, ConsoleRun};
+    use ruvi_harness_sandbox::ExecutionMode;
+
+    /// Lists 500 files, and stands in for what the test does not reach.
+    #[derive(Debug)]
+    struct ManyFiles;
+    impl CommandConsole for ManyFiles {
+        fn run(&self, _args: &[String]) -> Result<ConsoleRun, String> {
+            let mut stdout = String::new();
+            for n in 0..500 {
+                write!(stdout, "H f{n:03}\0").unwrap();
+            }
+            Ok(ConsoleRun {
+                exit_code: Some(0),
+                stdout,
+                ..ConsoleRun::default()
+            })
+        }
+    }
+    impl FileReader for ManyFiles {
+        fn read(&self, _path: &str, _limit: u32) -> Result<Vec<u8>, String> {
+            Err("not read".to_owned())
+        }
+    }
+    impl FileCreator for ManyFiles {
+        fn create(&self, _path: &str, _bytes: &[u8]) -> Result<(), String> {
+            Err("not created".to_owned())
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_path_buf();
+    let mode = Arc::new(TurnMode::default());
+    let reads = Arc::new(SurgicalReads::new(Box::new(ManyFiles), root.clone(), None));
+    let creates = FileCreates::new(
+        reads,
+        Box::new(ManyFiles),
+        crate::git::Git::in_dir(&root),
+        Arc::clone(&mode),
+    );
+    let tools = AgentCapsuleTools::new(McpHandler::new(CollectiveStore::new(root.join("data"))))
+        .with_file_search(FileSearch::new(Box::new(ManyFiles), root))
+        .with_file_creates(creates);
+    let send = |method: &str, params: Value| {
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        tools.handle(&McpCaller::new(AGENT), &message).unwrap()
+    };
+    let offers = |name: &str| {
+        let list = send("tools/list", json!({}));
+        let listed = list["result"]["tools"].as_array().unwrap().clone();
+        listed.iter().any(|tool| tool["name"] == name)
+    };
+    assert!(offers(TOOL_LIST_FILES) && offers(TOOL_SEARCH_TEXT));
+    assert!(!offers(TOOL_CREATE_FILE));
+    mode.set(ExecutionMode::Build);
+    assert!(offers(TOOL_CREATE_FILE));
+
+    let answer = send("tools/call", json!({ "name": TOOL_LIST_FILES }));
+    let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("files: 500\nf000\n"), "{text}");
+    assert!(
+        text.ends_with("next offset 201]\nfull output: output_read out-1"),
+        "{text}"
+    );
+}

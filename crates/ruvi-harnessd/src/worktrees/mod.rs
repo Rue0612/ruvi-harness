@@ -385,7 +385,7 @@ impl WorktreeStore {
     }
 
     /// Git run against the files of `worktree`.
-    pub(super) fn worktree_git(&self, worktree: &AgentWorktree) -> Result<Git, WorktreeError> {
+    pub(crate) fn worktree_git(&self, worktree: &AgentWorktree) -> Result<Git, WorktreeError> {
         if worktree.missing {
             return Err(WorktreeError::Gone(worktree.id.clone()));
         }

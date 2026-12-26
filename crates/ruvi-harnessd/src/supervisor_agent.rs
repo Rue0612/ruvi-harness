@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 
 use crate::agent_chat_read::MarkedMessage;
 use crate::agent_confirm::ConfirmContext;
+use crate::agent_file_create::FileCreates;
+use crate::agent_file_search::FileSearch;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
 use crate::agent_shell::{Shell, ZoneCShell};
@@ -32,6 +34,7 @@ use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
 use crate::backend::{AgentEvent, PromptRequest, TurnHooks, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
+use crate::git::Git;
 use crate::last_agent;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
@@ -106,6 +109,20 @@ mod optional_mode {
     }
 }
 
+/// Where an agent's console tools work.
+pub(crate) struct ConsolePlace<'a> {
+    /// The agent's worktree.
+    pub(crate) worktree: &'a AgentWorktree,
+    /// The git directory its sandbox shows.
+    pub(crate) git: &'a AgentGit,
+    /// The daemon's own git over the worktree, which saves its files.
+    pub(crate) own_git: Git,
+    /// The agent's own directory.
+    pub(crate) agent_dir: &'a Path,
+    /// The daemon's executable.
+    pub(crate) trampoline: &'a Path,
+}
+
 impl CommandLeases for Supervisor {
     fn acquire(&self, task_id: &str) -> Result<u64, String> {
         self.acquire_command_lease(task_id).map_err(|(_, msg)| msg)
@@ -124,13 +141,17 @@ impl Supervisor {
     /// files with read-only programs in the same Zone C.
     pub(crate) fn console_tools(
         &self,
-        worktree: &AgentWorktree,
-        git: &AgentGit,
-        agent_dir: &Path,
-        trampoline: &Path,
+        place: ConsolePlace<'_>,
         turn_mode: &Arc<TurnMode>,
         asks: &Arc<TurnAsks>,
     ) -> AgentCapsuleTools {
+        let ConsolePlace {
+            worktree,
+            git,
+            own_git,
+            agent_dir,
+            trampoline,
+        } = place;
         let path_var = std::env::var_os(PATH_ENV);
         let indexer = indexer_sandbox(trampoline, path_var.as_deref());
         let zone = Arc::new(ZoneCCommand {
@@ -180,6 +201,8 @@ impl Supervisor {
             }),
             Arc::clone(turn_mode),
         );
+        let search = FileSearch::in_zone(&zone);
+        let creates = FileCreates::in_zone(&zone, &reads, own_git, turn_mode);
         let git = ZoneCGit { zone };
         let cargo = Arc::new(ShellCargo::new(
             Box::new(cargo),
@@ -213,6 +236,8 @@ impl Supervisor {
             .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
             .with_surgical_reads(reads)
             .with_surgical_edits(Arc::new(edits))
+            .with_file_search(search)
+            .with_file_creates(creates)
     }
 
     pub(crate) fn handle_agent_prompt(

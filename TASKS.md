@@ -32,6 +32,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Wasted calls in the flight recorder ([design](./docs/flight-recorder-design.md))
 - [x] Surgical reads and edits for agents ([design](./docs/surgical-tools-design.md))
 - [x] `repo_map` for agents, of the code as it is now ([design](./docs/surgical-tools-design.md))
+- [x] `list_files`, `search_text` and `create_file` for agents without a terminal ([design](./docs/surgical-tools-design.md))
 - [x] Red→Green proofs and gate badges in the review ([design](./docs/test-proofs-design.md))
 - [x] Review signals without a model: untested functions, new use of processes, network and files ([design](./docs/reviewer-design.md))
 - [x] Mutation testing on demand, from the review map ([design](./docs/reviewer-design.md))

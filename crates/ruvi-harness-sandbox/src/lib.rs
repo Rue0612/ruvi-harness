@@ -95,7 +95,7 @@ pub use self::egress_proxy::{
 };
 #[cfg(unix)]
 pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};
-pub use self::git_shim::{GitShimDecision, classify_git};
+pub use self::git_shim::{GIT_SHIM_SAFETY_ARGS, GitShimDecision, classify_git};
 pub use self::helper::{HelperSpec, helper_bwrap_args};
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
 pub use self::policy::{
