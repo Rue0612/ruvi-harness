@@ -136,7 +136,7 @@ fn removing_a_worktree_removes_its_proof_copies() {
 fn running_proofs_keep_their_copies_until_they_end() {
     let fx = Fixture::new();
     let (id, dir) = fx.agent_with_proofs("charlie");
-    let slot = RunSlot::take(&id).unwrap();
+    let slot = RunSlot::take(&dir).unwrap();
 
     fx.remove(&id);
     assert!(dir.join(HEAD_DIR).join("lib.rs").exists());
@@ -144,6 +144,21 @@ fn running_proofs_keep_their_copies_until_they_end() {
     drop(slot);
     assert_eq!(fx.sup.sweep_proofs(&fx.store()), Vec::<String>::new());
     assert!(!dir.exists());
+}
+
+/// Another project's agent with the same id has its own place, so its proofs
+/// don't wait for these.
+#[test]
+fn agents_with_one_id_in_two_projects_run_apart() {
+    let (one, two) = (Fixture::new(), Fixture::new());
+    let (id, dir) = one.agent_with_proofs("echo");
+    let (same_id, other_dir) = two.agent_with_proofs("echo");
+    assert_eq!(id, same_id);
+
+    let _running = RunSlot::take(&dir).unwrap();
+
+    assert!(RunSlot::take(&dir).is_none());
+    assert!(RunSlot::take(&other_dir).is_some());
 }
 
 /// Copies left by agents removed before this cleanup existed go at the

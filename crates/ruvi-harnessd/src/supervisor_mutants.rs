@@ -39,11 +39,6 @@ const MUTANT_RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5
 /// Deadline of the parser helper for one file's bodies.
 const STUBS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// The name of the slot that keeps two mutation runs of one agent apart.
-pub(crate) fn mutants_slot(id: &str) -> String {
-    format!("{id}/mutants")
-}
-
 struct ScratchTree<'a> {
     store: &'a WorktreeStore,
     dir: PathBuf,
@@ -87,7 +82,8 @@ impl Supervisor {
             .map_err(err_code(WORKTREE_ERROR))?;
         // Also checks that `id` names an agent, so it is safe in a path.
         let agent = store.get(&req.id).map_err(err_code(WORKTREE_ERROR))?;
-        let _slot = RunSlot::take(&mutants_slot(&agent.id)).ok_or_else(|| {
+        let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
+        let _slot = RunSlot::take(&dir.join(MUTANT_DIR)).ok_or_else(|| {
             (
                 REVIEW_ERROR,
                 format!("mutation testing of `{}` is already running", agent.id),
@@ -108,7 +104,6 @@ impl Supervisor {
         let sources = self
             .sources(&mut reader, &listing, &targets)
             .map_err(|e| (REVIEW_ERROR, e))?;
-        let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
         let console =
             |timeout| self.zone_cargo(&agent.id, &dir, (MUTANT_DIR, MUTANT_TARGET_DIR), timeout);
         let tree = ScratchTree {

@@ -65,16 +65,18 @@ const BIN_DIR: &str = "src/bin/";
 const PATH_ENV: &str = "PATH";
 const HOME_ENV: &str = "HOME";
 
-/// Agents whose proofs are running, so two runs never share a scratch tree.
-static RUNNING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The directories where proofs or mutants run, so two runs never share a
+/// scratch tree. Agents of two projects can have the same id, not the same
+/// directory.
+static RUNNING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-/// Takes an agent's place in [`RUNNING`] and gives it back on drop.
-pub(crate) struct RunSlot(String);
+/// Takes a directory's place in [`RUNNING`] and gives it back on drop.
+pub(crate) struct RunSlot(PathBuf);
 
 impl RunSlot {
-    pub(crate) fn take(id: &str) -> Option<Self> {
+    pub(crate) fn take(dir: &Path) -> Option<Self> {
         let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-        running.insert(id.to_owned()).then(|| Self(id.to_owned()))
+        running.insert(dir.to_owned()).then(|| Self(dir.to_owned()))
     }
 }
 
@@ -139,7 +141,8 @@ impl Supervisor {
             .map_err(err_code(WORKTREE_ERROR))?;
         // Also checks that `id` names an agent, so it is safe in a path.
         let agent = store.get(&req.id).map_err(err_code(WORKTREE_ERROR))?;
-        let _slot = RunSlot::take(&agent.id).ok_or_else(|| {
+        let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
+        let _slot = RunSlot::take(&dir).ok_or_else(|| {
             (
                 REVIEW_ERROR,
                 format!("proofs of `{}` are already running", agent.id),
@@ -149,7 +152,6 @@ impl Supervisor {
             return Err((INVALID_PARAMS, "too many open files".to_owned()));
         }
         let done = self.done_before(&store, &agent.id, base.as_str())?;
-        let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
         let answer = {
             let photo = Photo::new(&store, &dir, SCRATCH_DIRS, head.as_str())
                 .map_err(err_code(WORKTREE_ERROR))?;

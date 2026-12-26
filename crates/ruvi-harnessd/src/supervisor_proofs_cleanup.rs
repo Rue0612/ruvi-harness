@@ -17,7 +17,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use crate::supervisor::Supervisor;
-use crate::supervisor_mutants::{MUTANT_DIR, mutants_slot};
+use crate::supervisor_mutants::MUTANT_DIR;
 use crate::supervisor_proofs::{HEAD_DIR, PROOFS_DIR, RED_DIR, RunSlot};
 use crate::worktrees::{WorktreeError, WorktreeStore, validate_agent_name};
 
@@ -48,12 +48,13 @@ impl Supervisor {
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
+            let dir = entry.path().join(PROOFS_DIR);
             let (Some(_proofs), Some(_mutants)) =
-                (RunSlot::take(&id), RunSlot::take(&mutants_slot(&id)))
+                (RunSlot::take(&dir), RunSlot::take(&dir.join(MUTANT_DIR)))
             else {
                 continue;
             };
-            if let Err(err) = remove_proofs(store, &entry.path().join(PROOFS_DIR)) {
+            if let Err(err) = remove_proofs(store, &dir) {
                 kept.push(format!("{id}: {err}"));
             }
         }
