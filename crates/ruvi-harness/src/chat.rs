@@ -13,7 +13,7 @@
 //!
 //! Closing the tab while a turn runs **cancels** the turn (`agent/cancel`):
 //! an agent must not keep working where nobody can see it. The agent itself
-//! keeps running; `:Harness chat` lists the chats, and opening one starts its
+//! keeps running; `:harness chat` lists the chats, and opening one starts its
 //! agent again if it ended (harness decision `0024`).
 
 use std::collections::HashMap;
