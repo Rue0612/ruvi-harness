@@ -12,6 +12,7 @@ use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek as _, SeekFrom, Wr
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use collective::private_fs::private_options;
 use serde::{Deserialize, Serialize};
@@ -77,9 +78,22 @@ pub struct ReadPage {
     pub reset: bool,
 }
 
+/// Per-chat log state and byte-read counter shared across [`Chats`] clones.
+#[derive(Clone, Debug, Default)]
+pub(super) struct LogTracker {
+    states: Arc<Mutex<HashMap<ChatKey, LogState>>>,
+    read_bytes: Arc<AtomicU64>,
+}
+
+impl LogTracker {
+    pub(super) fn remove(&self, key: &ChatKey) {
+        lock(&self.states).remove(key);
+    }
+}
+
 /// In-memory tracking of a chat's `messages.jsonl` growth and compaction state.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct LogState {
+struct LogState {
     dirty: bool,
     active_lines: usize,
     total_lines: usize,
@@ -112,10 +126,17 @@ impl<R: Read> Read for CountingReader<'_, R> {
 }
 
 impl Chats {
+    /// Total bytes read from chat message logs through this handle.
+    #[must_use]
+    pub fn read_bytes(&self) -> u64 {
+        self.logs.read_bytes.load(Ordering::Relaxed)
+    }
+
     /// Adds `blocks` to the chat, or changes them. `false` when the chat is
     /// gone.
     pub fn save(&self, key: &ChatKey, blocks: &[Block]) -> Result<bool, ChatError> {
-        let _files = lock(&self.files);
+        let chat_lock = self.chat_lock(key);
+        let _files = lock(&chat_lock);
         match self.load(key) {
             Err(ChatError::NotFound(_)) => return Ok(false),
             chat => chat?,
@@ -140,7 +161,7 @@ impl Chats {
         drop(file);
 
         let should_compact = {
-            let mut logs = lock(&self.logs);
+            let mut logs = lock(&self.logs.states);
             let state = logs.entry(key.clone()).or_insert_with(|| {
                 seed_state_from_disk(&dir, before_meta.ino(), before_meta.len())
             });
@@ -170,7 +191,8 @@ impl Chats {
         revision: Option<u64>,
     ) -> Result<ReadPage, ChatError> {
         let opened = {
-            let _files = lock(&self.files);
+            let chat_lock = self.chat_lock(key);
+            let _files = lock(&chat_lock);
             self.load(key)?;
             let dir = self.dir(key);
             let path = dir.join(MESSAGES_FILE);
@@ -187,7 +209,7 @@ impl Chats {
                 file => file?,
             };
             let meta = file.metadata()?;
-            let generation = lock(&self.logs).get(key).map_or(0, |s| s.generation);
+            let generation = lock(&self.logs.states).get(key).map_or(0, |s| s.generation);
             let current_rev = file_revision(&meta, generation);
             if from > 0 && revision.is_some_and(|rev| rev != current_rev) {
                 return Ok(empty_read_page(true));
@@ -196,7 +218,7 @@ impl Chats {
         };
 
         let (file, snapshot_len, current_rev) = opened;
-        let page = read_slice(file, snapshot_len, from, &self.read_bytes)?;
+        let page = read_slice(file, snapshot_len, from, &self.logs.read_bytes)?;
         let next_rev = page.next.map(|_| current_rev);
         Ok(ReadPage {
             page,
@@ -206,11 +228,11 @@ impl Chats {
     }
 
     /// Whether `messages.jsonl` has uncompacted updates or does not match its
-    /// clean compaction metadata. Caller holds `self.files`.
+    /// clean compaction metadata. Caller holds this chat's lock.
     fn needs_compact_locked(&self, key: &ChatKey, dir: &Path, path: &Path) -> io::Result<bool> {
         let meta = fs::metadata(path)?;
         let (ino, len) = (meta.ino(), meta.len());
-        let mut logs = lock(&self.logs);
+        let mut logs = lock(&self.logs.states);
         if let Some(state) = logs.get(key)
             && !state.dirty
             && state.clean_ino == ino
@@ -235,11 +257,11 @@ impl Chats {
     }
 
     /// Atomically compacts `messages.jsonl` in exact first-appearance order,
-    /// keeping only the newest [`MAX_BLOCKS`] blocks. Caller holds `self.files`.
+    /// keeping only the newest [`MAX_BLOCKS`] blocks. Caller holds this chat's lock.
     fn compact_locked(&self, key: &ChatKey) -> Result<(), ChatError> {
         let dir = self.dir(key);
         let path = dir.join(MESSAGES_FILE);
-        let active = blocks(&path, &self.read_bytes)?;
+        let active = blocks(&path, &self.logs.read_bytes)?;
         let new = dir.join(NEW_MESSAGES_FILE);
         let mut out = BufWriter::new(
             private_options()
@@ -265,7 +287,7 @@ impl Chats {
         };
         write_compact_meta(&dir, disk)?;
 
-        let mut logs = lock(&self.logs);
+        let mut logs = lock(&self.logs.states);
         let state = logs.entry(key.clone()).or_default();
         state.dirty = false;
         state.active_lines = disk.lines;

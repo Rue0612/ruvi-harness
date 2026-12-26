@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+mod contracts;
 mod extract;
 mod hash;
 mod index;
@@ -24,6 +25,8 @@ mod run;
 mod split;
 mod stubs;
 
+#[cfg(test)]
+mod contracts_tests;
 #[cfg(test)]
 mod extract_tests;
 #[cfg(test)]
@@ -43,7 +46,7 @@ mod stubs_tests;
 
 use std::process::ExitCode;
 
-use collective::cartography::wire::STUBS_FLAG;
+use collective::cartography::wire::{CONTRACTS_FLAG, STUBS_FLAG};
 
 const USAGE: &str = "\
 ruvi-harness-indexer: confined Rust parser helper for ruvi-harness.
@@ -55,6 +58,8 @@ it is not meant to be run by hand.
 Usage:
   ruvi-harness-indexer            index blobs from stdin
   ruvi-harness-indexer --stubs    suggest broken bodies for mutation testing
+  ruvi-harness-indexer --contracts
+                                  say whether code keeps a plan's contracts
   ruvi-harness-indexer --version | --help
 ";
 
@@ -63,6 +68,7 @@ fn main() -> ExitCode {
     match (args.next().as_deref(), args.next()) {
         (None, _) => run::run_stdio(run::Mode::Index),
         (Some(STUBS_FLAG), None) => run::run_stdio(run::Mode::Stubs),
+        (Some(CONTRACTS_FLAG), None) => run::run_stdio(run::Mode::Contracts),
         (Some("--version"), None) => {
             println!("ruvi-harness-indexer {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

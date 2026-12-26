@@ -132,6 +132,10 @@ fn create_chat(chats: &Chats) -> ChatKey {
         last_used: now(),
         remade: false,
         reviewed: None,
+        reviewed_test: false,
+        model: None,
+        unread: false,
+        memory: 0,
     };
     let hold = chats.hold(&key).expect("hold");
     chats.store(&hold, &chat).expect("store");

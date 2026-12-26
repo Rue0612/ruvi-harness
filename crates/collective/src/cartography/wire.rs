@@ -36,6 +36,11 @@ pub const WIRE_FORMAT: &str = "ruvi-harness-indexer";
 /// ([`StubsResult`](super::stubs::StubsResult) frames) instead of symbols.
 pub const STUBS_FLAG: &str = "--stubs";
 
+/// Helper argument that asks whether code keeps contracts: each input frame is
+/// a [`ContractsAsk`](super::contracts::ContractsAsk) as JSON, and each answer
+/// a [`ContractsResult`](super::contracts::ContractsResult).
+pub const CONTRACTS_FLAG: &str = "--contracts";
+
 /// Version of this framing and of the JSON messages. Any incompatible change
 /// bumps it.
 pub const WIRE_VERSION: u32 = 3;

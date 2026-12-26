@@ -5,14 +5,15 @@
 //! `repo_map` calls on an unchanged `HEAD` commit avoid even `cat-file`
 //! round-trips while commits sharing a tree still hit the tree cache.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use collective::cartography::symbol::{FileSymbols, SymbolRecord};
+use collective::cartography::symbol::FileSymbols;
 
+use super::lru::{BoundedLru, ENTRY_OVERHEAD_BYTES, lock_or_recover, symbol_record_cost};
 use super::tree::TreeSymbols;
 use crate::git_reader::ObjectId;
 
@@ -20,30 +21,12 @@ use crate::git_reader::ObjectId;
 pub const DEFAULT_TREE_CACHE_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum number of `commit -> tree` mappings retained per repository.
 const MAX_COMMIT_TREE_ENTRIES: usize = 1024;
-/// Overhead counted per cached tree entry.
-const TREE_ENTRY_OVERHEAD_BYTES: usize = 128;
-
-struct TreeEntry {
-    symbols: Arc<TreeSymbols>,
-    bytes: usize,
-    last_use: u64,
-}
-
-struct CommitEntry {
-    tree: ObjectId,
-    last_use: u64,
-}
 
 /// A byte-bounded least-recently-used cache of committed [`TreeSymbols`]
 /// keyed by tree [`ObjectId`].
 pub struct TreeSymbolCache {
-    capacity: usize,
-    used: usize,
-    clock: u64,
-    entries: HashMap<ObjectId, TreeEntry>,
-    by_use: BTreeMap<u64, ObjectId>,
-    commits: HashMap<ObjectId, CommitEntry>,
-    commits_by_use: BTreeMap<u64, ObjectId>,
+    trees: BoundedLru<ObjectId, Arc<TreeSymbols>>,
+    commits: BoundedLru<ObjectId, ObjectId>,
 }
 
 impl TreeSymbolCache {
@@ -51,54 +34,27 @@ impl TreeSymbolCache {
     #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
-            capacity,
-            used: 0,
-            clock: 0,
-            entries: HashMap::new(),
-            by_use: BTreeMap::new(),
-            commits: HashMap::new(),
-            commits_by_use: BTreeMap::new(),
+            trees: BoundedLru::new(capacity),
+            commits: BoundedLru::new(MAX_COMMIT_TREE_ENTRIES),
         }
     }
 
     /// The cached symbol map for `tree`, now the most recently used.
     pub fn get(&mut self, tree: &ObjectId) -> Option<Arc<TreeSymbols>> {
-        let now = self.tick();
-        let entry = self.entries.get_mut(tree)?;
-        self.by_use.remove(&entry.last_use);
-        entry.last_use = now;
-        self.by_use.insert(now, *tree);
-        Some(Arc::clone(&entry.symbols))
+        self.trees.get(tree).map(Arc::clone)
     }
 
     /// Resolves `commit` through the cached `commit -> tree` map and returns
     /// its cached [`TreeSymbols`] if both are present.
     pub fn get_by_commit(&mut self, commit: &ObjectId) -> Option<Arc<TreeSymbols>> {
-        let tree = self.get_commit_tree(commit)?;
+        let tree = *self.commits.get(commit)?;
         self.get(&tree)
     }
 
     /// Records the immutable `commit -> tree` association, evicting the least
     /// recently used mapping when past the commit-map limit.
     pub fn record_commit_tree(&mut self, commit: ObjectId, tree: ObjectId) {
-        if let Some(old) = self.commits.remove(&commit) {
-            self.commits_by_use.remove(&old.last_use);
-        }
-        let now = self.tick();
-        self.commits.insert(
-            commit,
-            CommitEntry {
-                tree,
-                last_use: now,
-            },
-        );
-        self.commits_by_use.insert(now, commit);
-        while self.commits.len() > MAX_COMMIT_TREE_ENTRIES {
-            let Some((_, oldest)) = self.commits_by_use.pop_first() else {
-                break;
-            };
-            self.commits.remove(&oldest);
-        }
+        self.commits.insert(commit, tree, 1);
     }
 
     /// Stores `symbols` for `symbols.tree` and evicts least-recently-used
@@ -107,70 +63,31 @@ impl TreeSymbolCache {
     pub fn insert(&mut self, symbols: TreeSymbols) -> Arc<TreeSymbols> {
         let tree = symbols.tree;
         let symbols = Arc::new(symbols);
-        let bytes = tree_cost(&symbols);
-        self.remove(&tree);
-        if symbols.retryable || bytes > self.capacity {
+        if symbols.retryable {
+            self.trees.remove(&tree);
             return symbols;
         }
-        let now = self.tick();
-        self.entries.insert(
-            tree,
-            TreeEntry {
-                symbols: Arc::clone(&symbols),
-                bytes,
-                last_use: now,
-            },
-        );
-        self.by_use.insert(now, tree);
-        self.used += bytes;
-        while self.used > self.capacity {
-            let Some((_, oldest)) = self.by_use.pop_first() else {
-                break;
-            };
-            if let Some(entry) = self.entries.remove(&oldest) {
-                self.used -= entry.bytes;
-            }
-        }
+        let bytes = tree_cost(&symbols);
+        self.trees.insert(tree, Arc::clone(&symbols), bytes);
         symbols
     }
 
     /// Number of cached trees.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.trees.len()
     }
 
     /// Whether no trees are cached.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.trees.is_empty()
     }
 
     /// Estimated bytes held.
     #[must_use]
     pub const fn used_bytes(&self) -> usize {
-        self.used
-    }
-
-    fn get_commit_tree(&mut self, commit: &ObjectId) -> Option<ObjectId> {
-        let now = self.tick();
-        let entry = self.commits.get_mut(commit)?;
-        self.commits_by_use.remove(&entry.last_use);
-        entry.last_use = now;
-        self.commits_by_use.insert(now, *commit);
-        Some(entry.tree)
-    }
-
-    fn remove(&mut self, tree: &ObjectId) {
-        if let Some(entry) = self.entries.remove(tree) {
-            self.by_use.remove(&entry.last_use);
-            self.used -= entry.bytes;
-        }
-    }
-
-    fn tick(&mut self) -> u64 {
-        self.clock += 1;
-        self.clock
+        self.trees.used()
     }
 }
 
@@ -187,15 +104,11 @@ fn tree_cost(tree: &TreeSymbols) -> usize {
         .iter()
         .map(|path| size_of::<String>() + path.len())
         .sum();
-    TREE_ENTRY_OVERHEAD_BYTES + files + skipped
+    ENTRY_OVERHEAD_BYTES + files + skipped
 }
 
 fn file_symbols_cost(file: &FileSymbols) -> usize {
-    let symbols: usize = file
-        .symbols()
-        .iter()
-        .map(|s| size_of::<SymbolRecord>() + s.qualname.len() + s.hash.as_str().len())
-        .sum();
+    let symbols: usize = file.symbols().iter().map(symbol_record_cost).sum();
     file.path().len() + symbols
 }
 
@@ -264,7 +177,7 @@ impl SharedTreeSymbolCache {
     }
 
     fn lock(&self) -> MutexGuard<'_, TreeSymbolCache> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock_or_recover(&self.0)
     }
 }
 
@@ -302,7 +215,7 @@ impl RepoTreeSymbolCaches {
     /// Returns the shared tree cache for `objects_dir`, creating it on first use.
     #[must_use]
     pub fn for_repo(&self, objects_dir: &Path) -> SharedTreeSymbolCache {
-        let mut repos = self.repos.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut repos = lock_or_recover(&self.repos);
         repos
             .entry(objects_dir.to_path_buf())
             .or_insert_with(|| SharedTreeSymbolCache::new(self.capacity_per_repo))

@@ -61,3 +61,11 @@ harness = false
 [[bench]]
 name = "chat_read"
 harness = false
+
+[[bench]]
+name = "symbol_graph"
+harness = false
+
+[[bench]]
+name = "chat_save_concurrent"
+harness = false

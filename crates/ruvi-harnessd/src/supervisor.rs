@@ -16,11 +16,13 @@ use crate::chats::Chats;
 use crate::config::HarnessConfig;
 use crate::config_agents::default_sidecars_dir;
 use crate::explain::PendingExplains;
+use crate::models::Models;
 use crate::peer::PeerAsk;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
 use crate::supervisor_chats::CHAT_METHODS;
+use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_team::TEAM_METHODS;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
@@ -81,8 +83,12 @@ pub struct Supervisor {
     pub(crate) explains: PendingExplains,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
+    /// Bounded cache of verified `repo_path -> repo_root` resolutions.
+    pub(crate) repo_cache: RepoRootCache,
     /// What teams of agents work on.
     pub(crate) goals: Goals,
+    /// The AI models the user chose.
+    pub(crate) models: Models,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +169,8 @@ impl Supervisor {
         Self {
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             chats: Chats::new(collective.data_dir()),
+            models: Models::new(collective.data_dir()),
+            repo_cache: RepoRootCache::default(),
             collective,
             config,
             initial_quotas,
@@ -281,7 +289,11 @@ impl Supervisor {
             "agent/prompt" => self.handle_agent_prompt(params, peer),
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
+            "agent/accepted" => self.handle_agent_accepted(params),
             "agent/list" => Ok(self.handle_agent_list(&params)),
+            "agent/model" => self.handle_agent_model(params),
+            "model/list" => Ok(self.handle_model_list()),
+            "model/set" => self.handle_model_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
