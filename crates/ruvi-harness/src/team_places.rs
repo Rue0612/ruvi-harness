@@ -138,6 +138,11 @@ impl Places {
         given
     }
 
+    /// Whether card `id` has a place.
+    pub fn has(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+
     /// Forgets the cards that are not among `shown`.
     pub fn keep(&mut self, shown: &BTreeSet<&str>) {
         self.0.retain(|id, _| shown.contains(id.as_str()));

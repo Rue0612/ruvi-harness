@@ -42,7 +42,7 @@ const NONE_YET: &str = "none yet";
 /// The shape of a team's card: a folder, with its label on the tab.
 pub const FOLDER: &str = "folder";
 /// The most lines Ruvi takes in a card.
-const MAX_LINES: usize = 4;
+pub const MAX_LINES: usize = 4;
 /// What a task of a paused goal waits for.
 const WITH_THE_GOAL: &str = "Goes on with the goal";
 
@@ -254,6 +254,7 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
     } else {
         lines.push(vec![goal_words(goal, area)]);
     }
+    lines.extend(clash_line(&goal.tasks));
     if draft {
         // Nobody works on it.
     } else if middle && goal.tokens > 0 {
@@ -263,7 +264,6 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
     } else {
         lines.push(names(goal, area));
     }
-    lines.extend(clash_line(&goal.tasks));
     Card {
         title: goal.name.clone(),
         label: "GOAL",

@@ -1,7 +1,10 @@
 //! Which maps there are, where their cards go and what they say.
 
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::agents_map_cards::{NEW, WARN};
+use crate::team_places::beyond;
 
 const ROOT: &str = "/p/ruvi";
 
@@ -182,6 +185,7 @@ fn the_project_shows_its_teams_and_what_they_share() {
     assert_eq!(ui.1, ["2 goals", "1 needs you", ""]);
     assert_eq!(ui.2["card"]["status"]["text"], "2 agents");
     assert_eq!(ui.2["card"]["border"], "folder");
+    assert_eq!(outer["GOAL fast"].1[3], "Interface + Servers");
     assert_eq!(
         outer["GOAL fast"].1[..2],
         [" 0 of 2 · 2 teams", "1 needs you"]
@@ -412,9 +416,24 @@ fn works_that_fail_together_say_so_on_both_cards() {
         ]
     );
     assert_eq!(small.2["card"]["lines"][2][1]["style"], WARN);
-    assert_eq!(project["GOAL langs"].1[3], "Fails with: small +1");
+    assert_eq!(project["GOAL langs"].1[2], "Fails with: small +1");
     let langs = on(&map, Some(opens(&project, "GOAL langs")));
     assert_eq!(langs["AGENT c-go"].1[2], "Fails with: small +1");
     assert_eq!(langs["AGENT c-lua"].1[2], "Same code as: fast");
     assert_eq!(langs["AGENT c-zig"].1[2], "900 tokens");
+}
+
+/// Ruvi refuses the whole map for one card with more than four lines.
+#[test]
+fn a_goal_of_two_teams_that_fails_with_another_has_no_more_than_four_lines() {
+    let mut teams = teams();
+    let clash = json!({ "goal": "langs", "name": "langs", "why": "fails" });
+    let draw_task = &mut teams.goals[1].tasks[0];
+    draw_task.clashes = vec![serde_json::from_value(clash).unwrap()];
+    let map = draw(&teams, &agents(&["c-3"]), &mut Places::default());
+    let fast = &on(&map, None)["GOAL fast"].1;
+    assert_eq!(
+        fast[1..],
+        ["1 needs you", "Fails with: langs", "Interface + Servers"]
+    );
 }
