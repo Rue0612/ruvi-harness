@@ -1,4 +1,4 @@
-//! The window of AI models (harness decision `0037`): opened from the home,
+//! The window of AI models (harness decision `0042`): opened from the home,
 //! it lists the roles; opened from a chat, it has them on top. The daemon
 //! keeps the choices.
 
