@@ -15,7 +15,7 @@ async fn next(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>) -> (String, 
 fn feed() -> (Host, mpsc::UnboundedReceiver<Value>, Feed) {
     let (tx, rx) = mpsc::unbounded_channel();
     let host = Host::new(tx);
-    let feed = Feed::new(host.clone(), TAB, Arc::default());
+    let feed = Feed::new(host.clone(), TAB, News::default());
     (host, rx, feed)
 }
 
@@ -150,4 +150,19 @@ async fn marked_blocks_carry_what_the_chat_shows() {
             tool,
         ]
     );
+}
+
+#[tokio::test]
+async fn a_question_with_no_answer_waits_again_in_its_block() {
+    let (host, _rx) = {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        (Host::new(tx), rx)
+    };
+    let feed = Feed::new(host, TAB, News::default());
+    let old = feed.put(ChatBlockKind::Permission, "Allow shell? ls");
+    assert_eq!(feed.ask("Allow shell? ls"), old);
+    assert_ne!(feed.ask("Allow shell? ls"), old, "that one waits already");
+    feed.settle(old);
+    feed.update(old, "Allow shell? ls\nYou denied it.");
+    assert_ne!(feed.ask("Allow shell? ls"), old, "that one was answered");
 }

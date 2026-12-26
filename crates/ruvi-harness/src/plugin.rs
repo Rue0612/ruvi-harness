@@ -41,6 +41,8 @@ use crate::models_view::ModelsView;
 #[cfg(unix)]
 use crate::plan_text::{PlanTexts, WRITTEN};
 #[cfg(unix)]
+use crate::team_waits::TeamWaits;
+#[cfg(unix)]
 use crate::worktrees_view::WorktreesView;
 
 #[cfg(unix)]
@@ -132,6 +134,8 @@ struct Plugin {
     #[cfg(unix)]
     map: AgentsMap,
     #[cfg(unix)]
+    waits: TeamWaits,
+    #[cfg(unix)]
     teams: AreasScreen,
     #[cfg(unix)]
     worktrees: WorktreesView,
@@ -158,6 +162,8 @@ impl Plugin {
             home: Home::default(),
             #[cfg(unix)]
             map: AgentsMap::default(),
+            #[cfg(unix)]
+            waits: TeamWaits::default(),
             #[cfg(unix)]
             teams: AreasScreen::default(),
             #[cfg(unix)]
@@ -239,6 +245,10 @@ impl Plugin {
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
+            methods::CHAT_MAP => self.chat_map(params),
+            #[cfg(unix)]
+            methods::UI_PENDING_OPEN => self.pending_open(params),
+            #[cfg(unix)]
             methods::REVIEW_RESOLVED => self.review_resolved(params),
             #[cfg(unix)]
             methods::REVIEW_UNDONE => self.chats.review_undone(&self.host, &params),
@@ -250,6 +260,8 @@ impl Plugin {
                 for problem in std::mem::take(&mut self.problems) {
                     self.tell_user(Level::Warn, &problem);
                 }
+                #[cfg(unix)]
+                self.follow_teams();
             }
             methods::EXIT => return Flow::Exit,
             _ => {}
@@ -312,7 +324,7 @@ impl Plugin {
         match sub {
             Subcommand::Home => return self.open_home(false),
             Subcommand::Map => return self.open_map(),
-            Subcommand::Teams => return self.open_teams(),
+            Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
             _ => {}
         }
@@ -417,7 +429,7 @@ impl Plugin {
                         data_dir,
                         ..
                     }),
-                ) => tokio::task::spawn_blocking(move || complete_items(source, &root, &data_dir))
+                ) => tokio::task::spawn_blocking(move || complete::items(source, &root, &data_dir))
                     .await
                     .unwrap_or_default(),
                 _ => Vec::new(),
@@ -435,27 +447,6 @@ impl Plugin {
         let (host, ui, message) = (self.host.clone(), self.has_ui(), message.to_owned());
         tokio::spawn(async move { show(&host, ui, level, message).await });
     }
-}
-
-/// The values of `source` from the daemon; none when it does not answer.
-#[cfg(unix)]
-fn complete_items(
-    source: complete::Source,
-    root: &std::path::Path,
-    data_dir: &std::path::Path,
-) -> Vec<complete::Item> {
-    let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
-    let client = ruvi_harnessd::client::DaemonClient::new(socket_path);
-    complete::fetch(&client, source, root).unwrap_or_default()
-}
-
-#[cfg(not(unix))]
-fn complete_items(
-    _source: complete::Source,
-    _root: &std::path::Path,
-    _data_dir: &std::path::Path,
-) -> Vec<complete::Item> {
-    Vec::new()
 }
 
 /// Opens the tab an outcome asks for, then shows its message.

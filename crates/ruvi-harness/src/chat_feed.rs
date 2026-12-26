@@ -12,17 +12,18 @@ use crate::host::Host;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::chats::messages::Block;
 use ruvi_plugin_sdk::protocol::{
-    ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatUpdateParams,
-    ChatWriteParams, TabRef, methods,
+    ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatPlaceParams,
+    ChatUpdateParams, ChatWriteParams, TabRef, methods,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::mpsc;
 
 use crate::chat::Target;
 use crate::chat_history::{Saver, TOGETHER, writer};
 use crate::chat_marks::Mark;
 use crate::chat_output::{ChatOut, clean};
+use crate::news::News;
 
 /// Blocks Ruvi keeps in a chat; the oldest go first (`:help plugin-api`).
 const KEPT_BLOCKS: u64 = 2000;
@@ -68,7 +69,7 @@ pub struct Feed {
     tab: u64,
     calls: mpsc::UnboundedSender<Call>,
     /// Told when what waits for the user changes.
-    news: Arc<Notify>,
+    news: News,
     keep: Option<Arc<Keep>>,
     state: Arc<Mutex<State>>,
 }
@@ -89,7 +90,7 @@ struct State {
 impl Feed {
     /// A feed for the chat in `tab`, which tells `news` when what waits for
     /// the user changes.
-    pub fn new(host: Host, tab: u64, news: Arc<Notify>) -> Self {
+    pub fn new(host: Host, tab: u64, news: News) -> Self {
         let (calls, mut rx) = mpsc::unbounded_channel::<Call>();
         tokio::spawn(async move {
             while let Some(call) = rx.recv().await {
@@ -252,6 +253,28 @@ impl Feed {
         self.block(kind, text, opens, true)
     }
 
+    /// Adds a block that asks the user for a yes, and returns its id. The one
+    /// of an earlier tab that asks the same and got no answer waits again.
+    pub fn ask(&self, text: &str) -> u64 {
+        let mut state = self.lock();
+        let same = |(id, (kind, shown)): &(&u64, &(ChatBlockKind, String))| {
+            *kind == ChatBlockKind::Permission && shown == text && !state.waiting.contains(id)
+        };
+        let Some(id) = state.shown.iter().rev().find(same).map(|(id, _)| *id) else {
+            drop(state);
+            return self.wait(ChatBlockKind::Permission, text, None);
+        };
+        state.waiting.insert(id);
+        self.send_waiting(&state);
+        id
+    }
+
+    /// Says over the chat where it is on the map. An older Ruvi has no such
+    /// line.
+    pub fn place(&self, place: &ChatPlaceParams) {
+        self.call(methods::CHAT_PLACE, place);
+    }
+
     /// Blocks until Ruvi has every block shown so far, so a question can
     /// name one.
     pub fn wait_shown(&self) {
@@ -333,7 +356,7 @@ impl Feed {
         let blocks = state.waiting.iter().copied().collect();
         let tab = TabRef(self.tab);
         self.call(methods::CHAT_PENDING, &ChatPendingParams { tab, blocks });
-        self.news.notify_one();
+        self.news.tell();
     }
 
     fn block(&self, kind: ChatBlockKind, text: &str, opens: Option<Opens>, waits: bool) -> u64 {

@@ -1,6 +1,7 @@
 //! What the screen of a project's teams holds, and what it asks the daemon
 //! and the user (harness decision `0044`).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use ruvi_harnessd::backend::permission::cut_chars;
@@ -18,6 +19,7 @@ use crate::areas_window::Window;
 use crate::home_facts::told;
 use crate::host::Host;
 use crate::plugin::show;
+use crate::team_list::Teams;
 
 /// Told while the daemon reads the code, which takes longer the first time.
 pub const READING: &str = "reading the code to suggest teams…";
@@ -68,6 +70,27 @@ impl Source {
     }
 }
 
+/// How many goals each team of a project has, by the team's id.
+pub type Goals = BTreeMap<String, usize>;
+
+impl Source {
+    /// The goals of the teams now, those the user did not read included.
+    pub async fn goals(&self) -> Option<Goals> {
+        let client = DaemonClient::new(&self.socket);
+        let listed = tokio::task::spawn_blocking(move || client.call("agent/list", &Value::Null));
+        let listed = listed.await.ok()?.ok()?;
+        let teams: Teams = serde_json::from_value(listed).ok()?;
+        let root = self.root.canonicalize();
+        let root = root.unwrap_or_else(|_| self.root.clone());
+        let mut goals = Goals::new();
+        let ours = teams.goals.iter().filter(|goal| goal.repo_root == root);
+        for area in ours.flat_map(|goal| &goal.areas) {
+            *goals.entry(area.id.clone()).or_default() += 1;
+        }
+        Some(goals)
+    }
+}
+
 /// Why the daemon didn't answer.
 #[derive(Debug)]
 pub enum Problem {
@@ -101,6 +124,10 @@ pub struct State {
     pub picking: Option<Picking>,
     pub window: Option<Window>,
     pub note: Option<String>,
+    /// The goals of each team, by its id. `None` when the daemon can't say.
+    pub goals: Option<Goals>,
+    /// Whether closing the screen goes back to the map.
+    pub from_map: bool,
 }
 
 impl State {
@@ -111,6 +138,7 @@ impl State {
             counts: self.counts.as_ref(),
             picking: self.picking.as_ref(),
             note: self.note.as_deref(),
+            goals: self.goals.as_ref(),
             keys: &self.source.keys,
         };
         shown.map()
@@ -143,7 +171,10 @@ pub async fn start(host: &Host, source: Source) -> Result<State, Problem> {
         }
     }
     let counts = source.ask("team/count_files", Some(draft.wanted())).await;
+    let goals = source.goals().await;
     Ok(State {
+        goals,
+        from_map: false,
         source,
         flow: None,
         draft,

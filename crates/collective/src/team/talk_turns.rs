@@ -23,7 +23,7 @@ pub enum AfterTurn {
     GoOn(String),
     /// It let others wait, which counts as a try. It hears the text again.
     Unanswered(Failure, String),
-    /// It closes until the others answered.
+    /// It closes until the user or the others answered.
     Wait,
     /// It closes for good.
     Leave(Why),
@@ -56,6 +56,7 @@ impl Team {
     /// The letters for `agent`, which reads them now.
     pub fn take_letters(&mut self, agent: &str) -> Option<String> {
         let task = self.its_task(agent).ok()?;
+        self.knows_answers(&task);
         let letters = std::mem::take(&mut self.work.get_mut(&task)?.mail.letters);
         (!letters.is_empty()).then(|| letters.join("\n\n"))
     }
@@ -80,7 +81,7 @@ impl Team {
             };
             return AfterTurn::Unanswered(failure, question);
         }
-        if self.waits_for_answers(task) {
+        if self.waits_for_user(task) || self.waits_for_answers(task) {
             return AfterTurn::Wait;
         }
         if work.mail.outdated.is_empty() {
@@ -108,7 +109,7 @@ impl Team {
         )
     }
 
-    /// `agent` closes and waits for the answers of others. It opens again
+    /// `agent` closes and waits for the answers of the user or of others. It opens again
     /// once there are some.
     pub fn park(&mut self, task: &str, agent: &str) {
         let Some(work) = self.work.get_mut(task) else {
