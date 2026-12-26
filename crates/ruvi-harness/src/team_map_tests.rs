@@ -1,7 +1,10 @@
 //! Which maps there are, where their cards go and what they say.
 
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::agents_map_cards::NEW;
+use crate::team_places::beyond;
 
 const ROOT: &str = "/p/ruvi";
 
@@ -182,6 +185,7 @@ fn the_project_shows_its_teams_and_what_they_share() {
     assert_eq!(ui.1, ["2 goals", "1 needs you", ""]);
     assert_eq!(ui.2["card"]["status"]["text"], "2 agents");
     assert_eq!(ui.2["card"]["border"], "folder");
+    assert_eq!(outer["GOAL fast"].1[3], "Interface + Servers");
     assert_eq!(
         outer["GOAL fast"].1[..2],
         [" 0 of 2 · 2 teams", "1 needs you"]
