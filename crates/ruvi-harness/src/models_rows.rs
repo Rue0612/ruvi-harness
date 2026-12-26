@@ -1,4 +1,4 @@
-//! What the window of AI models shows (harness decision `0037`): the roles,
+//! What the window of AI models shows (harness decision `0042`): the roles,
 //! and the models to pick from for one of them. Only lines; `models_view`
 //! asks the daemon and takes the keys.
 

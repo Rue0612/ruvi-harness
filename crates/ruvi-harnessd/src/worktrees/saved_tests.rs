@@ -1,6 +1,7 @@
 //! The commit a new agent starts from, on real git repositories.
 
 use std::fs;
+use std::time::{Duration, SystemTime};
 
 use super::super::tests::{Fixture, fixture, run_git};
 use super::*;
@@ -94,4 +95,29 @@ fn the_projects_own_excludes_file_counts() {
     );
     fs::write(fx.repo.join("private.txt"), "mine\n").unwrap();
     assert_eq!(saved(&fx), store(&fx).head().unwrap());
+}
+
+/// A file saved in the same instant as the index, with the same size, looks
+/// unchanged. Git reads it again only while the index is no newer.
+#[test]
+fn a_file_saved_with_the_index_counts() {
+    let fx = fixture();
+    let file = fx.repo.join("a.txt");
+    let then = SystemTime::now() - Duration::from_secs(60);
+    let set_time = |path: &Path| {
+        let open = fs::File::options().append(true).open(path).unwrap();
+        open.set_modified(then).unwrap();
+    };
+    set_time(&file);
+    // Leaves only the size and the time to tell the two texts apart.
+    run_git(&fx.repo, &["config", "core.trustctime", "false"]);
+    run_git(&fx.repo, &["update-index", "--refresh"]);
+    let old = fs::read_to_string(&file).unwrap();
+    let new = old.to_uppercase();
+    assert_ne!(old, new);
+    fs::write(&file, &new).unwrap();
+    set_time(&file);
+    set_time(&fx.repo.join(".git/index"));
+    let agent = store(&fx).create_at("claude", &saved(&fx)).unwrap();
+    assert_eq!(fs::read_to_string(agent.path.join("a.txt")).unwrap(), new);
 }
