@@ -1,8 +1,9 @@
 //! Tests for the saved chats.
 
-use std::os::unix::fs::symlink;
+use std::fs::Permissions;
+use std::os::unix::fs::{PermissionsExt, symlink};
 
-use collective::private_fs::PRIVATE_FILE_MODE;
+use collective::private_fs::{PRIVATE_DIR_MODE, PRIVATE_FILE_MODE};
 
 use super::messages::{Block, Page};
 use super::*;
@@ -264,6 +265,126 @@ fn a_damaged_chat_goes_in_time() {
     assert!(fx.chats.dir(&key).exists());
     fx.chats.tidy_all(0).unwrap();
     assert!(!fx.chats.dir(&key).exists());
+}
+
+/// Paginates `chats` from offset zero using `read_page`, returning all blocks,
+/// page count, and total bytes read from disk.
+fn paginate_all(chats: &Chats, key: &ChatKey) -> (Vec<Block>, usize, u64) {
+    let before = chats.read_bytes();
+    let (mut from, mut revision, mut out, mut pages) = (Some(0usize), None, Vec::new(), 0usize);
+    while let Some(start) = from {
+        let res = chats.read_page(key, start, revision).unwrap();
+        assert!(!res.reset, "unexpected reset without concurrent writes");
+        let wire_bytes = serde_json::to_vec(&res).unwrap().len();
+        assert!(wire_bytes < crate::connection::MAX_DAEMON_LINE_BYTES / 2);
+        if let Some(next) = res.page.next {
+            assert!(next > start, "cursor must advance monotonically");
+            assert!(
+                res.revision.is_some(),
+                "multi-page read must carry revision"
+            );
+        }
+        revision = res.revision.or(revision);
+        out.extend(res.page.blocks);
+        from = res.page.next;
+        pages += 1;
+    }
+    let bytes_read = chats.read_bytes() - before;
+    (out, pages, bytes_read)
+}
+
+/// Paginating a compacted multi-page log reads `O(file_size)` total bytes
+/// (including after a daemon restart), and repeated block updates compact
+/// `messages.jsonl` while preserving order, `MAX_BLOCKS`, and `PAGE_BYTES`.
+#[test]
+fn compacted_log_paginates_in_linear_bytes_and_survives_restart() {
+    const TOTAL_BLOCKS: u64 = 2005;
+    const UPDATED_BLOCKS: u64 = 600;
+    let fx = fixture();
+    let key = fx.chat("claude-1", 0);
+    let payload = "a".repeat(4 * 1024);
+
+    // Save 2005 distinct blocks, then repeatedly update existing keys to force
+    // compaction during `save`.
+    let initial: Vec<Block> = (1..=TOTAL_BLOCKS)
+        .map(|n| block("w", n, &payload))
+        .collect();
+    fx.chats.save(&key, &initial).unwrap();
+    let updates: Vec<Block> = (6..6 + UPDATED_BLOCKS)
+        .map(|n| block("w", n, &format!("updated-{n}-{payload}")))
+        .collect();
+    fx.chats.save(&key, &updates).unwrap();
+
+    let dir = fx.chats.dir(&key);
+    let log_path = dir.join("messages.jsonl");
+    assert_eq!(mode(&log_path), PRIVATE_FILE_MODE);
+    assert_eq!(mode(&dir.join("messages.compact")), PRIVATE_FILE_MODE);
+
+    let line_count = fs::read_to_string(&log_path).unwrap().matches('\n').count();
+    assert_eq!(
+        line_count, 2000,
+        "compaction must bound messages.jsonl to MAX_BLOCKS"
+    );
+
+    let file_size = fs::metadata(&log_path).unwrap().len();
+    let (blocks, pages, bytes_read) = paginate_all(&fx.chats, &key);
+    assert!(pages >= 5, "expected multiple pages, got {pages}");
+    assert_eq!(blocks.len(), 2000);
+    let ids: Vec<u64> = blocks.iter().map(|b| b.block).collect();
+    assert_eq!(ids, (6..=TOTAL_BLOCKS).collect::<Vec<_>>());
+    assert!(blocks[0].text.starts_with("updated-6-"));
+    assert_eq!(
+        blocks[usize::try_from(UPDATED_BLOCKS).unwrap()].text,
+        payload
+    );
+
+    // O(file_size): each page reads only its own 1 MiB slice plus a small
+    // buffer overshoot. Full-file re-reads would read `pages * file_size`.
+    let max_expected = file_size + (pages as u64) * 64 * 1024;
+    assert!(
+        bytes_read <= max_expected && bytes_read < file_size * 2,
+        "expected O(file_size) reads: bytes_read={bytes_read}, file_size={file_size}, pages={pages}"
+    );
+
+    // Simulated daemon restart: a brand-new `Chats` instance must recognize
+    // the already-compacted file and paginate in O(file_size) without
+    // re-compacting.
+    let restarted = Chats::new(fx.dir.path());
+    let (again, again_pages, again_bytes) = paginate_all(&restarted, &key);
+    assert_eq!(again, blocks);
+    assert_eq!(again_pages, pages);
+    assert!(
+        again_bytes <= max_expected && again_bytes < file_size * 2,
+        "restarted daemon re-read too many bytes: {again_bytes} vs file_size={file_size}"
+    );
+}
+
+#[test]
+fn concurrent_write_invalidates_stale_page_revision() {
+    let fx = fixture();
+    let key = fx.chat("claude-1", 0);
+    let payload = "z".repeat(32 * 1024);
+    let initial: Vec<Block> = (1..=60).map(|n| block("a", n, &payload)).collect();
+    fx.chats.save(&key, &initial).unwrap();
+
+    let first = fx.chats.read_page(&key, 0, None).unwrap();
+    let next = first.page.next.expect("should span multiple pages");
+    let rev = first.revision.expect("multi-page read must carry revision");
+
+    // Concurrent update while reader is between pages.
+    fx.chats
+        .save(&key, &[block("a", 1, "changed-concurrently")])
+        .unwrap();
+
+    let stale = fx.chats.read_page(&key, next, Some(rev)).unwrap();
+    assert!(stale.reset, "stale revision must request restart");
+    assert_eq!(stale.page.blocks, []);
+    assert_eq!(stale.page.next, None);
+
+    // Restarting from offset zero compacts and returns consistent blocks.
+    let (all, _, _) = paginate_all(&fx.chats, &key);
+    assert_eq!(all.len(), 60);
+    assert_eq!(all[0].text, "changed-concurrently");
 }
 
 #[test]

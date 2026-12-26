@@ -26,6 +26,10 @@ pub const TOGETHER: usize = 16;
 /// after two seconds.
 const LAST_WAIT: Duration = Duration::from_secs(1);
 
+/// Maximum restarts when a concurrent save or compaction invalidates a
+/// multi-page read cursor.
+const MAX_READ_RETRIES: usize = 5;
+
 enum Job {
     Save(Target, Block),
     Read(Target, oneshot::Sender<Result<Vec<Block>, String>>),
@@ -43,6 +47,10 @@ pub struct Saver {
 struct Page {
     blocks: Vec<Block>,
     next: Option<usize>,
+    #[serde(default)]
+    revision: Option<u64>,
+    #[serde(default)]
+    reset: bool,
 }
 
 impl Saver {
@@ -119,15 +127,37 @@ fn call(target: &Target, method: &str, mut params: Value) -> Result<Value, Clien
 }
 
 fn read(target: &Target) -> Result<Vec<Block>, ClientError> {
-    let (mut blocks, mut from) = (Vec::new(), Some(0));
-    while let Some(start) = from {
-        let page: Page =
-            serde_json::from_value(call(target, "chat/read", json!({ "from": start }))?)?;
-        blocks.extend(page.blocks);
-        // Never back: a daemon that errs must not keep this going.
-        from = page.next.filter(|next| *next > start);
+    let mut retries = 0;
+    loop {
+        let (mut blocks, mut from, mut revision) = (Vec::new(), Some(0), None);
+        let mut restarted = false;
+        while let Some(start) = from {
+            let mut params = json!({ "from": start });
+            if let Some(rev) = revision {
+                params["revision"] = json!(rev);
+            }
+            let page: Page = serde_json::from_value(call(target, "chat/read", params)?)?;
+            if page.reset {
+                restarted = true;
+                break;
+            }
+            blocks.extend(page.blocks);
+            if page.revision.is_some() {
+                revision = page.revision;
+            }
+            // Never back: a daemon that errs must not keep this going.
+            from = page.next.filter(|next| *next > start);
+        }
+        if !restarted {
+            return Ok(blocks);
+        }
+        retries += 1;
+        if retries > MAX_READ_RETRIES {
+            return Err(ClientError::Io(std::io::Error::other(
+                "chat history changed repeatedly while reading",
+            )));
+        }
     }
-    Ok(blocks)
 }
 
 /// Shown in a chat whose worktree was gone. The agent hears it too.

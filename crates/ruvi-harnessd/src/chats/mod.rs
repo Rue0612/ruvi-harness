@@ -13,22 +13,24 @@
 use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]
 use std::fmt;
-use std::fs::{self, Permissions};
+use std::fs;
 use std::io::{self, Write as _};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use collective::private_fs::{PRIVATE_DIR_MODE, private_options};
+use collective::private_fs::private_options;
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use serde::{Deserialize, Serialize};
 
 use crate::worktrees::{is_agent_id, project_key};
 
+mod fs_ops;
 mod handover;
 pub mod messages;
+
+use fs_ops::{names, remove_tree};
 
 /// Directory under the data directory that holds every project's chats.
 pub const CHATS_DIR: &str = "chats";
@@ -207,6 +209,8 @@ pub struct Chats {
     held: Arc<Mutex<BTreeSet<ChatKey>>>,
     /// Per-chat locks; dropped weak entries are pruned on miss.
     locks: Arc<Mutex<HashMap<ChatKey, Weak<Mutex<()>>>>>,
+    /// Per-chat message log state and byte-read counter.
+    logs: messages::LogTracker,
     /// Staged delete directories currently being removed by this process.
     active_deletes: Arc<Mutex<BTreeSet<PathBuf>>>,
     /// Optional test hook invoked just before `remove_tree` runs outside locks.
@@ -222,6 +226,7 @@ impl Chats {
             root: data_dir.join(CHATS_DIR),
             held: Arc::default(),
             locks: Arc::default(),
+            logs: messages::LogTracker::default(),
             active_deletes: Arc::default(),
             #[cfg(test)]
             before_remove: RemoveHookSlot::default(),
@@ -382,6 +387,7 @@ impl Chats {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
                 Err(err) => return Err(err.into()),
             }
+            self.logs.remove(&hold.key);
         }
         #[cfg(test)]
         self.run_before_remove(&staged);
@@ -457,41 +463,6 @@ fn memory_name(number: u32) -> String {
         0 => MEMORY_DIR.to_owned(),
         _ => format!("{MEMORY_DIR}-{number}"),
     }
-}
-
-/// The names in `dir`; none when it doesn't exist.
-fn names(dir: &Path) -> io::Result<Vec<String>> {
-    let entries = match fs::read_dir(dir) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        entries => entries?,
-    };
-    let name = |entry: io::Result<fs::DirEntry>| entry.ok()?.file_name().into_string().ok();
-    Ok(entries.filter_map(name).collect())
-}
-
-/// Deletes `path` and all in it, without following links. An agent wrote part
-/// of it, and may have taken away the user's own rights on a directory.
-fn remove_tree(path: &Path) -> io::Result<()> {
-    if !fs::symlink_metadata(path)?.is_dir() {
-        return fs::remove_file(path);
-    }
-    if fs::remove_dir_all(path).is_ok() {
-        return Ok(());
-    }
-    open_up(path)?;
-    fs::remove_dir_all(path)
-}
-
-/// Gives the user every right on `dir` and the directories in it.
-fn open_up(dir: &Path) -> io::Result<()> {
-    fs::set_permissions(dir, Permissions::from_mode(PRIVATE_DIR_MODE))?;
-    for entry in fs::read_dir(dir)?.flatten() {
-        // Of the entry itself, never of what a link names.
-        if entry.file_type()?.is_dir() {
-            open_up(&entry.path())?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
