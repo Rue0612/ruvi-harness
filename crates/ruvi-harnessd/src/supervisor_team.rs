@@ -102,6 +102,22 @@ impl Supervisor {
         Ok(json!({ "goal": goal }))
     }
 
+    /// Takes the teams back that the last daemon had. No agent works before
+    /// the user goes on.
+    pub fn bring_teams_back(&self) {
+        match self.goals.load() {
+            Ok(goals) => goals.iter().for_each(|goal| self.run_goal(goal)),
+            Err(err) => eprintln!("ruvi-harnessd: the saved teams are not read: {err}"),
+        }
+    }
+
+    /// Deletes the teams that did not change for `saved_chats_days`.
+    pub fn tidy_teams(&self) {
+        if let Err(err) = self.goals.tidy() {
+            eprintln!("ruvi-harnessd: old teams are not deleted: {err}");
+        }
+    }
+
     fn change_goal<T>(
         &self,
         goal: &str,
@@ -135,16 +151,7 @@ impl Supervisor {
         let req: GoalParams = parse_params(params)?;
         let (root, agents) = self.change_goal(&req.goal, |goal| {
             goal.stop();
-            let working: Vec<(String, String)> = goal
-                .team
-                .plan()
-                .tasks
-                .iter()
-                .filter_map(|task| {
-                    let agent = goal.team.work(&task.id)?.agent()?;
-                    Some((task.id.clone(), agent.to_owned()))
-                })
-                .collect();
+            let working = goal.working();
             for (task, agent) in &working {
                 // Each has its task, so this cannot be refused.
                 let _ = goal.team.close(task, agent, Why::Stopped);

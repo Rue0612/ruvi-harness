@@ -127,7 +127,8 @@ fn main() {
     team::a_team_does_its_plan();
     team::a_team_keeps_its_limits();
     team::a_team_that_cannot_start_says_why();
-    println!("agent_zone_a: all 26 checks passed");
+    team::a_team_goes_on_after_the_daemon_started_again();
+    println!("agent_zone_a: all 27 checks passed");
 }
 
 fn bwrap_works() -> bool {

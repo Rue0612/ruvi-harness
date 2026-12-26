@@ -1,6 +1,8 @@
 //! What happened to one task: its agent, the tries, and the agents that
 //! gave up.
 
+use serde::{Deserialize, Serialize};
+
 use super::{AfterFailure, TeamError};
 
 /// Failures of one kind that close an agent.
@@ -9,7 +11,7 @@ pub(super) const MAX_SAME_FAILURES: usize = 3;
 const MAX_AGENTS: usize = 2;
 
 /// How a task's test failed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
     /// What went wrong. It never has the test's code.
     pub message: String,
@@ -27,7 +29,8 @@ impl Failure {
 }
 
 /// Why an agent closed without finishing.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Why {
     /// Its test kept failing in the same way.
     SameFailure(Failure),
@@ -42,7 +45,7 @@ pub enum Why {
 }
 
 /// An agent that closed without finishing. Its work stays for the user.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Closed {
     /// Its id.
     pub agent: String,
@@ -50,7 +53,8 @@ pub struct Closed {
     pub why: Why,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum Stage {
     /// With no agent.
     Open,
@@ -66,7 +70,7 @@ pub(super) enum Stage {
 }
 
 /// What happened to one task.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Work {
     pub(super) stage: Stage,
     /// Agents it may still get before the user decides.

@@ -12,9 +12,10 @@ use std::time::Duration;
 
 use collective::team::{AfterFailure, Failure, Why, brief, try_again};
 use ruvi_harness_sandbox::ExecutionMode;
+use serde_json::json;
 
 use crate::agents::AgentSlot;
-use crate::supervisor::{RpcError, Supervisor, WORKTREE_ERROR, err_code};
+use crate::supervisor::{QUOTA_EXHAUSTED, RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
 use crate::worktrees::WorktreeStore;
 
@@ -57,6 +58,7 @@ impl Supervisor {
     pub(crate) fn run_goal(&self, goal: &str) {
         let (supervisor, goal) = (self.clone(), goal.to_owned());
         thread::spawn(move || {
+            supervisor.bring_back(&goal);
             loop {
                 // Counted first: a change while opening is seen again.
                 let seen = supervisor.agents.changes().count();
@@ -80,6 +82,57 @@ impl Supervisor {
                 supervisor.agents.changes().wait(seen, LONGEST_WAIT);
             }
         });
+    }
+
+    /// Opens the agents again that a saved goal had at work, each with its
+    /// memory, once the user goes on. A new goal has none.
+    fn bring_back(&self, goal: &str) {
+        let had = self
+            .goals
+            .look(goal, |goal| (goal.repo_root.clone(), goal.working()));
+        let Some((root, working)) = had else {
+            return;
+        };
+        for (task, agent) in working {
+            let post = Post {
+                goal: goal.to_owned(),
+                task,
+                agent,
+                root: root.clone(),
+            };
+            self.reopen(&post);
+        }
+    }
+
+    fn reopen(&self, post: &Post) {
+        // What a run that was cut left.
+        self.remove_test_tree(&post.root, &post.agent);
+        while self.wait_to_go_on(post, |_| false) {
+            let chat = json!({ "repoPath": post.root, "id": post.agent });
+            // The user may have its chat open.
+            let open = self.agents.get(&post.root, &post.agent).is_some();
+            let back = if open {
+                Ok(())
+            } else {
+                self.handle_chat_continue(chat).map(drop)
+            };
+            match back {
+                Ok(()) => {
+                    return self.work_on(&post.goal, &post.task, &post.agent, GO_ON.to_owned());
+                }
+                Err((QUOTA_EXHAUSTED, why)) => self.pause(&post.goal, &why),
+                Err((_, why)) => {
+                    eprintln!(
+                        "ruvi-harnessd: agent `{}` does not come back: {why}",
+                        post.agent
+                    );
+                    self.goals.change(&post.goal, |goal| {
+                        // Refused when the user stopped it meanwhile.
+                        let _ = goal.team.lost(&post.task, &post.agent);
+                    });
+                }
+            }
+        }
     }
 
     fn pause(&self, goal: &str, why: &str) {
@@ -239,6 +292,14 @@ impl Supervisor {
     /// Waits until the team is not paused. `false` when the goal is over or
     /// the agent has no task any more.
     fn wait_while_paused(&self, post: &Post) -> bool {
+        // Its next turn finds out that it was stopped.
+        self.wait_to_go_on(post, |post| {
+            self.agents.get(&post.root, &post.agent).is_none()
+        })
+    }
+
+    /// The same, but also ends once `enough`.
+    fn wait_to_go_on(&self, post: &Post, enough: impl Fn(&Post) -> bool) -> bool {
         loop {
             let seen = self.agents.changes().count();
             let state = self.goals.look(&post.goal, |goal| {
@@ -246,12 +307,8 @@ impl Supervisor {
                 (its == Some(&post.agent), goal.team.paused().is_some())
             });
             match state {
-                Some((true, false)) => return true,
-                // Its next turn finds out that it was stopped.
-                Some((true, true)) if self.agents.get(&post.root, &post.agent).is_none() => {
-                    return true;
-                }
-                Some((true, true)) => self.agents.changes().wait(seen, LONGEST_WAIT),
+                Some((true, paused)) if !paused || enough(post) => return true,
+                Some((true, _)) => self.agents.changes().wait(seen, LONGEST_WAIT),
                 _ => return false,
             }
         }

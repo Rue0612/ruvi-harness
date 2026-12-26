@@ -15,6 +15,8 @@ use super::{BACKEND, Fixture, call};
 pub const TEAM_PROMPT_START: &str = "You are one agent of a team.";
 /// How the harness starts to say that the test failed.
 pub const FAILED_PROMPT_START: &str = "The test `";
+/// How the harness starts to tell an agent that its turn was cut.
+pub const CUT_PROMPT_START: &str = "Your last turn was cut short.";
 /// What the user asks in the review.
 const REVIEW_PROMPT: &str = "review: add a comment";
 /// The task that is right at the second try, the one after it, and the one
@@ -35,6 +37,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(50);
 pub fn is_team_prompt(prompt: &str) -> bool {
     prompt.starts_with(TEAM_PROMPT_START)
         || prompt.starts_with(FAILED_PROMPT_START)
+        || prompt.starts_with(CUT_PROMPT_START)
         || prompt == REVIEW_PROMPT
 }
 
@@ -303,4 +306,42 @@ pub fn a_team_that_cannot_start_says_why() {
     let err = start(&plan()).unwrap_err();
     assert!(err.contains("must be a new file"), "{err}");
     println!("test a_team_that_cannot_start_says_why ... ok");
+}
+
+/// After the daemon started again the team waits for the user, and then the
+/// same agent goes on. The plan leaves the disk with the goal.
+pub fn a_team_goes_on_after_the_daemon_started_again() {
+    let fx = project();
+    let exe = std::env::current_exe().unwrap();
+    let one = json!({ "max_global_agents": 1 });
+    let sup = fx.supervisor_with(&exe, &one, &json!({}));
+    let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan() });
+    call(&sup, "team/start", &start).unwrap();
+    let goal = wait_until(&sup, |goal| task_now(goal, FIRST)["state"] == "working");
+    let agent = task_now(&goal, FIRST)["agent"].clone();
+    on(&sup, "team/pause", &json!({})).unwrap();
+    wait_until(&sup, |goal| task_now(goal, FIRST)["tries"] == 1);
+
+    // Its agents end as with the daemon, and its file stays.
+    let file = fx.data.join("teams/goal-1.json");
+    let saved = std::fs::read(&file).unwrap();
+    on(&sup, "team/stop", &json!({})).unwrap();
+    assert!(!file.exists(), "a stopped goal leaves the disk");
+    wait_for_no_agent(&sup);
+    std::fs::write(&file, saved).unwrap();
+
+    let sup = fx.supervisor_with(&exe, &one, &json!({}));
+    sup.bring_teams_back();
+    let goal = goal_now(&sup);
+    assert_eq!(goal["state"], "paused");
+    let list = call(&sup, "agent/list", &Value::Null).unwrap();
+    assert_eq!(list["agents"], json!([]), "nobody opens by itself");
+    on(&sup, "team/go_on", &json!({})).unwrap();
+    let first = wait_for(&sup, FIRST, "needs_review");
+    assert_eq!((&first["agent"], &first["closed"]), (&agent, &json!([])));
+    let told = read(&sup, &fx, &agent, "told");
+    assert!(told.starts_with(CUT_PROMPT_START), "{told}");
+    on(&sup, "team/stop", &json!({})).unwrap();
+    assert!(!file.exists());
+    println!("test a_team_goes_on_after_the_daemon_started_again ... ok");
 }
