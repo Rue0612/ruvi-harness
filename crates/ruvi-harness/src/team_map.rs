@@ -161,6 +161,9 @@ impl<'a> Drawing<'a, '_> {
             self.left_out += 1;
             return;
         };
+        let named = std::env::current_exe().ok().and_then(|p| std::fs::read(p.with_file_name("places.json")).ok()).filter(|_| map.is_none());
+        let named = named.and_then(|b| serde_json::from_slice::<HashMap<String, Slot>>(&b).ok());
+        let at = named.and_then(|n| n.get(&card.title).copied()).unwrap_or(at);
         card.actions.push(self.scene.new.clone());
         self.map.nodes.push(card.node(id, map, at, opens));
     }
