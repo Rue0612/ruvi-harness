@@ -3,9 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use std::path::Path;
+
 use super::{Drawing, goal_id, team_id};
 use crate::team_list::{Area, Goal, uses};
 use crate::team_places::{Slot, slot};
+use crate::team_tidy::Tidy;
 use crate::team_together::Board;
 
 /// The places of a project's map: of its teams by their ids, and of the goals
@@ -109,4 +112,38 @@ impl Drawing<'_, '_> {
             goals: placed,
         }
     }
+}
+
+/// The project's map as drawn at `places`, by the cards' ids.
+pub(super) fn snapshot(
+    root: &Path,
+    areas: &[&Area],
+    goals: &[&Goal],
+    here: &[&Goal],
+    places: &BTreeMap<String, Slot>,
+) -> Tidy {
+    let mut tidy = Tidy {
+        root: root.to_path_buf(),
+        ..Tidy::default()
+    };
+    let mut others: BTreeMap<&String, Slot> = places.iter().map(|(id, at)| (id, *at)).collect();
+    for area in areas {
+        let Some(at) = others.remove(&team_id(area)) else {
+            continue;
+        };
+        tidy.board.teams.insert(area.id.clone(), at);
+        if goals.iter().any(|goal| uses(goal, &area.id)) {
+            tidy.board.busy.insert(area.id.clone());
+        }
+    }
+    for goal in here {
+        let Some(at) = others.remove(&goal_id(None, goal)) else {
+            continue;
+        };
+        let teams = goal.areas.iter().map(|used| used.id.clone()).collect();
+        tidy.board.goals.push((teams, at));
+        tidy.goals.push(goal.id.clone());
+    }
+    tidy.board.others = others.into_values().collect();
+    tidy
 }
