@@ -133,6 +133,25 @@ impl Outcomes {
         state.open.insert(review, shown);
     }
 
+    /// Shows review `review` of work from before on `block`, the line the
+    /// earlier chat had for it, or else on a new one.
+    pub fn opened_again(&self, review: u64, target: &Target, feed: &Feed, text: String) {
+        let opens = Opens::Review(review);
+        let line = feed.unfinished_review();
+        let line = line.and_then(|block| feed.wait_again(&feed.origin(block)?, opens));
+        let Some(block) = line else {
+            return self.opened(review, target, feed, text);
+        };
+        feed.update(block, &text);
+        let shown = Shown {
+            agent: agent_key(target),
+            feed: feed.clone(),
+            block,
+            text,
+        };
+        self.lock().open.insert(review, shown);
+    }
+
     /// What each agent needs from the user, a review last.
     pub fn needs(&self) -> Vec<(Agent, String)> {
         let state = self.lock();
