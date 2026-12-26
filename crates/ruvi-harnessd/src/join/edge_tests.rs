@@ -79,6 +79,8 @@ fn sym(qualname: &str, tag: &str) -> SymbolRecord {
 
 #[test]
 fn invalid_paths_fail_fast_across_all_branches_with_zero_calls() {
+    type SideTriple<'a> = (Option<&'a [u8]>, Option<&'a [u8]>, Option<&'a [u8]>);
+
     let invalid_paths = [
         "",
         "/etc/passwd",
@@ -87,7 +89,7 @@ fn invalid_paths_fail_fast_across_all_branches_with_zero_calls() {
         "a\0b.rs",
         "../notes.md",
     ];
-    let cases: &[(Option<&[u8]>, Option<&[u8]>, Option<&[u8]>)] = &[
+    let cases: &[SideTriple<'_>] = &[
         // Both absent
         (None, None, None),
         // Both added
