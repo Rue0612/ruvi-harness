@@ -1,5 +1,5 @@
 //! Native Agent Client Protocol (ACP) adapter built on
-//! [`agent_client_protocol_schema::v1`] types and [`StdioJsonRpc`].
+//! [`super::acp_wire`] types and [`StdioJsonRpc`].
 //!
 //! All incoming agent strings, tool updates, and permission requests are treated
 //! as untrusted (`session/request_permission` goes to the caller's permission
@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use agent_client_protocol_schema::ProtocolVersion;
-use agent_client_protocol_schema::v1::{
+use super::acp_wire::{
     AGENT_METHOD_NAMES, CLIENT_METHOD_NAMES, CancelNotification, ClientCapabilities, ContentBlock,
     Implementation, InitializeRequest, InitializeResponse, McpServer, McpServerStdio,
     NewSessionRequest, NewSessionResponse, PermissionOptionKind, PromptRequest as AcpPromptRequest,
-    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate,
+    PromptResponse, ProtocolVersion, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionNotification,
+    SessionUpdate,
 };
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::Value;
@@ -128,12 +128,14 @@ impl AgentBackend for AcpBackend {
     }
 
     fn initialize(&mut self) -> Result<BackendCapabilities, BackendError> {
-        let req = InitializeRequest::new(ProtocolVersion::V1)
-            .client_capabilities(ClientCapabilities::new())
-            .client_info(Implementation::new(
+        let req = InitializeRequest {
+            protocol_version: ProtocolVersion::V1,
+            client_capabilities: ClientCapabilities::default(),
+            client_info: Some(Implementation::new(
                 "ruvi-harnessd",
                 env!("CARGO_PKG_VERSION"),
-            ));
+            )),
+        };
         let params = serde_json::to_value(req)?;
         let raw = self.ensure_transport()?.call_with_handler(
             AGENT_METHOD_NAMES.initialize,
@@ -160,7 +162,7 @@ impl AgentBackend for AcpBackend {
             reject_unexpected_incoming,
         )?;
         let resp: NewSessionResponse = serde_json::from_value(raw)?;
-        let session_id = resp.session_id.0.to_string();
+        let session_id = resp.session_id.0.clone();
         if let Some(ctx) = &req.capsule_context {
             self.pending_contexts
                 .insert(session_id.clone(), ctx.clone());
@@ -189,10 +191,10 @@ impl AgentBackend for AcpBackend {
         }
         full_prompt.push_str(&req.prompt);
 
-        let acp_req = AcpPromptRequest::new(
-            SessionId::new(req.session_id.as_str()),
-            vec![ContentBlock::from(full_prompt)],
-        );
+        let acp_req = AcpPromptRequest {
+            session_id: SessionId::new(req.session_id.as_str()),
+            prompt: vec![ContentBlock::from(full_prompt)],
+        };
         let params = serde_json::to_value(acp_req)?;
         let mut events = Vec::new();
         let turn_timeout = self.turn_timeout;
@@ -247,7 +249,9 @@ impl AgentBackend for AcpBackend {
     }
 
     fn cancel_handle(&mut self, session_id: &str) -> Result<CancelHandle, BackendError> {
-        let note = CancelNotification::new(SessionId::new(session_id));
+        let note = CancelNotification {
+            session_id: SessionId::new(session_id),
+        };
         let transport = self.ensure_transport()?;
         Ok(CancelHandle {
             params: serde_json::to_value(note)?,
@@ -268,18 +272,22 @@ impl AgentBackend for AcpBackend {
 /// `session/new` parameters: the worktree and the daemon's MCP servers, each
 /// as a stdio server (the only transport every ACP v1 agent supports).
 pub(crate) fn new_session_params(req: &SessionOpenRequest) -> Result<Value, BackendError> {
-    let servers = req
+    let mcp_servers = req
         .mcp_servers
         .iter()
         .map(|server| {
-            McpServer::Stdio(
-                McpServerStdio::new(&server.name, &server.command).args(server.args.clone()),
-            )
+            McpServer::Stdio(McpServerStdio {
+                name: server.name.clone(),
+                command: server.command.clone(),
+                args: server.args.clone(),
+                env: Vec::new(),
+            })
         })
         .collect();
-    Ok(serde_json::to_value(
-        NewSessionRequest::new(&req.cwd).mcp_servers(servers),
-    )?)
+    Ok(serde_json::to_value(NewSessionRequest {
+        cwd: req.cwd.clone(),
+        mcp_servers,
+    })?)
 }
 
 fn reject_unexpected_incoming(writer: &mut RpcWriter, msg: &Value) -> Result<(), BackendError> {
@@ -304,7 +312,9 @@ fn handle_prompt_incoming(
     if let Some(id) = msg.get("id") {
         if method == CLIENT_METHOD_NAMES.session_request_permission {
             let mut ask = |request: &PermissionRequest| hooks.permission(request);
-            let reply = RequestPermissionResponse::new(permission_outcome(params, &mut ask));
+            let reply = RequestPermissionResponse {
+                outcome: permission_outcome(params, &mut ask),
+            };
             writer.send_response(id, &serde_json::to_value(reply)?)?;
         } else {
             writer.send_error(id, RPC_METHOD_NOT_FOUND, &format!("unsupported `{method}`"))?;
@@ -340,7 +350,7 @@ fn map_session_update(update: SessionUpdate) -> Option<AgentEvent> {
     match update {
         SessionUpdate::AgentMessageChunk(chunk) => match chunk.content {
             ContentBlock::Text(text) => Some(AgentEvent::TextDelta { text: text.text }),
-            _ => None,
+            ContentBlock::Other => None,
         },
         SessionUpdate::ToolCall(tc) => {
             let tool = tc.name.unwrap_or_else(|| tc.title.clone());
@@ -350,16 +360,13 @@ fn map_session_update(update: SessionUpdate) -> Option<AgentEvent> {
             })
         }
         SessionUpdate::ToolCallUpdate(tu) => {
-            let summary = tu
-                .fields
-                .title
-                .unwrap_or_else(|| tu.tool_call_id.0.to_string());
+            let summary = tu.fields.title.unwrap_or_else(|| tu.tool_call_id.0.clone());
             Some(AgentEvent::ToolCall {
-                tool: tu.tool_call_id.0.to_string(),
+                tool: tu.tool_call_id.0.clone(),
                 summary,
             })
         }
-        _ => None,
+        SessionUpdate::UsageUpdate(_) | SessionUpdate::Other => None,
     }
 }
 
@@ -391,7 +398,7 @@ fn permission_outcome(params: Value, ask: &mut PermissionAsk<'_>) -> RequestPerm
         .as_ref()
         .and_then(|kind| serde_json::to_value(kind).ok())
         .and_then(|kind| kind.as_str().map(str::to_owned))
-        .unwrap_or_else(|| req.tool_call.tool_call_id.0.to_string());
+        .unwrap_or_else(|| req.tool_call.tool_call_id.0.clone());
     let request = PermissionRequest {
         tool,
         summary: fields.title.clone().unwrap_or_default(),
@@ -405,9 +412,9 @@ fn permission_outcome(params: Value, ask: &mut PermissionAsk<'_>) -> RequestPerm
         .iter()
         .find(|option| option.kind == wanted)
         .map_or(RequestPermissionOutcome::Cancelled, |option| {
-            RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
-                option.option_id.clone(),
-            ))
+            RequestPermissionOutcome::Selected(SelectedPermissionOutcome {
+                option_id: option.option_id.clone(),
+            })
         })
 }
 

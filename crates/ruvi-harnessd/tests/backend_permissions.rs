@@ -6,13 +6,12 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 
-use agent_client_protocol_schema::ProtocolVersion;
-use agent_client_protocol_schema::v1::{
-    AgentCapabilities, InitializeResponse, NewSessionResponse, PromptResponse, SessionId,
-    StopReason,
-};
 use ruvi_harness_sandbox::ExecutionMode;
 use ruvi_harnessd::backend::acp::AcpBackend;
+use ruvi_harnessd::backend::acp_wire::{
+    AgentCapabilities, InitializeResponse, NewSessionResponse, PromptResponse, ProtocolVersion,
+    SessionId, StopReason,
+};
 use ruvi_harnessd::backend::driver::{DRIVER_PROTOCOL_VERSION, DriverBackend, methods};
 use ruvi_harnessd::backend::permission::{PermissionDecision, PermissionRequest};
 use ruvi_harnessd::backend::stdio::JSONRPC_VERSION;
@@ -73,18 +72,24 @@ fn driver_denies_without_an_asker() {
 }
 
 fn acp_allow_picks_allow_once() {
-    let outcome = acp_outcome(ACP_ALL_OPTIONS, PermissionDecision::Allow);
-    assert_eq!(outcome, r#"{"outcome":"selected","optionId":"once"}"#);
+    let outcome: Value =
+        serde_json::from_str(&acp_outcome(ACP_ALL_OPTIONS, PermissionDecision::Allow)).unwrap();
+    assert_eq!(
+        outcome,
+        json!({ "outcome": "selected", "optionId": "once" })
+    );
 }
 
 fn acp_deny_picks_reject_once() {
-    let outcome = acp_outcome(ACP_ALL_OPTIONS, PermissionDecision::Deny);
-    assert_eq!(outcome, r#"{"outcome":"selected","optionId":"no"}"#);
+    let outcome: Value =
+        serde_json::from_str(&acp_outcome(ACP_ALL_OPTIONS, PermissionDecision::Deny)).unwrap();
+    assert_eq!(outcome, json!({ "outcome": "selected", "optionId": "no" }));
 }
 
 fn acp_never_picks_allow_always() {
-    let outcome = acp_outcome(ACP_ALWAYS_ONLY, PermissionDecision::Allow);
-    assert_eq!(outcome, r#"{"outcome":"cancelled"}"#);
+    let outcome: Value =
+        serde_json::from_str(&acp_outcome(ACP_ALWAYS_ONLY, PermissionDecision::Allow)).unwrap();
+    assert_eq!(outcome, json!({ "outcome": "cancelled" }));
 }
 
 /// ACP maps `session/update` to events itself, so its live path is checked
@@ -217,14 +222,16 @@ fn run_probe(role: &str) {
                 );
                 json!({ "stopReason": "end_turn" })
             }
-            ("acp", "initialize") => serde_json::to_value(
-                InitializeResponse::new(ProtocolVersion::V1)
-                    .agent_capabilities(AgentCapabilities::new()),
-            )
+            ("acp", "initialize") => serde_json::to_value(InitializeResponse {
+                protocol_version: ProtocolVersion::V1,
+                agent_capabilities: AgentCapabilities::default(),
+                agent_info: None,
+            })
             .unwrap(),
-            ("acp", "session/new") => {
-                serde_json::to_value(NewSessionResponse::new(SessionId::new(SESSION))).unwrap()
-            }
+            ("acp", "session/new") => serde_json::to_value(NewSessionResponse {
+                session_id: SessionId::new(SESSION),
+            })
+            .unwrap(),
             ("acp", "session/prompt") => {
                 let all = msg.to_string().contains(ACP_ALL_OPTIONS);
                 acp_prompt(&mut reader, &mut out, all)
@@ -267,7 +274,10 @@ fn acp_prompt(reader: &mut impl BufRead, out: &mut impl Write, all: bool) -> Val
                         "content": { "type": "text", "text": answer["outcome"].to_string() } }
         }}),
     );
-    serde_json::to_value(PromptResponse::new(StopReason::EndTurn)).unwrap()
+    serde_json::to_value(PromptResponse {
+        stop_reason: StopReason::EndTurn,
+    })
+    .unwrap()
 }
 
 fn ask(reader: &mut impl BufRead, out: &mut impl Write, method: &str, params: &Value) -> Value {
