@@ -22,7 +22,7 @@ mod shape_tests;
 use serde::{Deserialize, Serialize};
 
 pub use self::check::Problem;
-pub use self::item::{Item, ItemError};
+pub use self::item::{Item, ItemError, MAX_ITEM_BYTES};
 pub use self::shape::{Shape, TeamSize};
 
 /// Largest plan, in bytes. A person reads all of it.
