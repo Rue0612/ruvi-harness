@@ -115,9 +115,13 @@ pub fn team_card(area: &Area, goals: &[&Goal], middle: bool) -> Card {
     let needs: usize = goals.iter().map(|goal| goal.needs()).sum();
     let mut lines = Vec::new();
     if !goals.is_empty() {
-        let goals = count(goals.len(), "goal");
-        lines.push(vec![span(&goals, MUTED)]);
-        lines.push(vec![span(&count(agents, "agent"), MUTED)]);
+        let (goals, agents) = (count(goals.len(), "goal"), count(agents, "agent"));
+        if middle {
+            lines.push(vec![span(&format!("{goals}{SEPARATOR}{agents}"), MUTED)]);
+        } else {
+            lines.push(vec![span(&goals, MUTED)]);
+            lines.push(vec![span(&agents, MUTED)]);
+        }
     }
     if middle && let Some(path) = area.paths.first() {
         let more = match area.paths.len() {
@@ -150,8 +154,8 @@ fn goal_words(goal: &Goal, area: Option<&str>) -> Value {
         GoalState::Stopped => span("stopped, not read", MUTED),
         _ if needs > 0 => span(&need_you(needs), WARN),
         GoalState::Paused => {
-            let why = goal.paused.as_deref().unwrap_or("nobody works on it");
-            span(&format!("paused: {why}"), WARN)
+            let why = goal.paused.as_deref().unwrap_or("paused");
+            span(why, WARN)
         }
         GoalState::Running => {
             let shared = area.filter(|_| goal.areas.len() > 1);
@@ -163,8 +167,9 @@ fn goal_words(goal: &Goal, area: Option<&str>) -> Value {
     }
 }
 
-/// The agents of a goal that work or wait for the user.
-fn names(goal: &Goal) -> Vec<Value> {
+/// The agents of a goal that work or wait for the user, in the team `area` or
+/// in all of them.
+fn names(goal: &Goal, area: Option<&str>) -> Vec<Value> {
     let style = |task: &Task| match task.state {
         TaskState::Working => Some(INFO),
         TaskState::NeedsReview => Some(WARN),
@@ -173,6 +178,7 @@ fn names(goal: &Goal) -> Vec<Value> {
     let named: Vec<_> = goal
         .tasks
         .iter()
+        .filter(|task| area.is_none() || task.area.as_deref() == area)
         .filter_map(|task| Some((task.agent.as_deref()?, style(task)?)))
         .collect();
     let mut line: Vec<Value> = named
@@ -189,7 +195,11 @@ fn names(goal: &Goal) -> Vec<Value> {
 /// A goal on the map of `area` or of the project, or in the `middle` of its
 /// own.
 pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfig) -> Card {
-    let done = format!("{} of {} done", goal.done, goal.tasks.len());
+    let done = if goal.state == GoalState::Draft {
+        count(goal.tasks.len(), "task")
+    } else {
+        format!("{} of {} done", goal.done, goal.tasks.len())
+    };
     let mut first = vec![span(&done, MUTED)];
     if goal.areas.len() > 1 && !middle {
         first.push(span(SEPARATOR, MUTED));
@@ -201,7 +211,7 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
         let spent = tokens(goal.tokens) + &limit.unwrap_or_default() + " tokens";
         lines.push(vec![span(&spent, MUTED)]);
     } else {
-        lines.push(names(goal));
+        lines.push(names(goal, area));
     }
     Card {
         title: goal.name.clone(),

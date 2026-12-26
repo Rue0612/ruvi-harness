@@ -8,8 +8,9 @@ const ROOT: &str = "/p/ruvi";
 fn task(id: &str, state: &str, area: Option<&str>, more: Value) -> Value {
     let mut task = json!({ "id": id, "goal": format!("Do {id}"), "state": state,
         "owns": [format!("crates/ruvi/src/{id}.rs")], "area": area });
-    let more = more.as_object().cloned().unwrap_or_default();
-    task.as_object_mut().unwrap().extend(more);
+    if let Value::Object(more) = more {
+        task.as_object_mut().unwrap().extend(more);
+    }
     task
 }
 
@@ -182,6 +183,11 @@ fn a_team_shows_its_goals_and_the_other_team_beyond_the_shared_one() {
     let team = on(&map, Some(opens(&on(&map, None), "TEAM Interface")));
     assert_eq!(team["TEAM Interface"].0, MIDDLE);
     assert_eq!(team["GOAL fast"].0, slot(1));
+    assert_eq!(
+        team["GOAL fast"].1[1..],
+        ["1 needs you", "c-3 "],
+        "not the other team's"
+    );
     assert_eq!(team["TEAM Servers"].0, beyond(slot(1)));
     // One task: the goal's card has its agent, and `<CR>` opens the chat.
     let small = &team["GOAL small"];
