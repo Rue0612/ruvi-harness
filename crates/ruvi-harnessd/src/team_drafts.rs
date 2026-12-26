@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use collective::plan::{Contract, Plan, Task};
+use collective::plan::{Contract, LineProblem, Plan, Task};
 use collective::team::Team;
 use collective::team::areas::take_place;
 
@@ -45,8 +45,10 @@ pub enum DraftError {
     Unknown(String),
     #[error("the plan changed since you read it: read it again")]
     Changed,
-    #[error("the plan is not valid: {0}")]
-    Invalid(String),
+    #[error("the plan is not valid")]
+    Invalid(Vec<LineProblem>),
+    #[error("the plan has no other text to go back to")]
+    NoOther,
     #[error("{MAX_WAITING} of your plans wait for the user already")]
     TooMany,
     #[error("you work on a task of a team: finish it, and leave new plans to the user")]
@@ -74,13 +76,9 @@ pub(super) struct Draft {
 impl Version {
     /// Checks the text: a team that runs is always the one its text says.
     fn new(new: &NewDraft) -> Result<Self, DraftError> {
-        let invalid = DraftError::Invalid;
-        let plan = Plan::from_toml(&new.text)
-            .map_err(|err| invalid(show_hidden_lines(&err.to_string())))?;
-        let team = Team::new(plan).map_err(|problems| {
-            let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
-            invalid(lines.join("\n"))
-        })?;
+        let plan = Plan::read(&new.text).map_err(DraftError::Invalid)?;
+        // It passed every check already.
+        let team = Team::new(plan).map_err(|_| DraftError::Invalid(Vec::new()))?;
         Ok(Self {
             text: new.text.clone(),
             goal: Goal::new(new.repo_root.clone(), new.backend.clone(), team, None),
@@ -268,6 +266,18 @@ impl Kept {
         }
     }
 
+    /// The draft `old` with `next` as its text. `old` must not be kept any
+    /// more, so its own cards don't take the places of the new ones.
+    fn follow(&self, old: Draft, mut next: Version) -> Draft {
+        self.place(&mut next.goal, None);
+        next.stay_like(&old.now);
+        Draft {
+            by: old.by,
+            now: next,
+            before: Some(old.now),
+        }
+    }
+
     /// Whether `agent` has a task of a goal of the project at `root`.
     fn has_task(&self, root: &Path, agent: &str) -> bool {
         let mut goals = self.goals.values().filter(|goal| goal.repo_root == root);
@@ -296,32 +306,24 @@ impl Goals {
             return Err(DraftError::HasTask);
         }
         let is_its = |d: &Draft| d.by == new.by && d.goal().repo_root == new.repo_root;
-        let (id, before) = if let Some(id) = replaces {
-            let old = kept.drafts.remove(id);
-            match old {
-                Some(old) if is_its(&old) => (id.to_owned(), Some(old.now)),
-                other => {
-                    // Another agent's stays as it was.
-                    kept.drafts.extend(other.map(|old| (id.to_owned(), old)));
-                    return Err(DraftError::Unknown(show_hidden(id)));
-                }
-            }
+        let (id, draft) = if let Some(id) = replaces {
+            let old = kept.drafts.get(id).filter(|draft| is_its(draft));
+            // Another agent's stays as it was.
+            old.ok_or_else(|| DraftError::Unknown(show_hidden(id)))?;
+            let old = kept.drafts.remove(id).ok_or(DraftError::Changed)?;
+            (id.to_owned(), kept.follow(old, version))
         } else {
             if kept.drafts.values().filter(|d| is_its(d)).count() >= MAX_WAITING {
                 return Err(DraftError::TooMany);
             }
             kept.count += 1;
-            (format!("{ID_PREFIX}{}", kept.count), None)
-        };
-        kept.place(&mut version.goal, None)
-            .map_err(|err| DraftError::Invalid(err.to_string()))?;
-        if let Some(before) = &before {
-            version.stay_like(before);
-        }
-        let draft = Draft {
-            by: new.by.clone(),
-            now: version,
-            before,
+            kept.place(&mut version.goal, None);
+            let draft = Draft {
+                by: new.by.clone(),
+                now: version,
+                before: None,
+            };
+            (format!("{ID_PREFIX}{}", kept.count), draft)
         };
         self.save_draft(&id, &draft);
         kept.drafts.insert(id.clone(), draft);
@@ -379,6 +381,55 @@ impl Goals {
         drop(kept);
         self.changes.tell();
         Ok(())
+    }
+
+    /// The user writes the next text of a draft. Returns its hash.
+    ///
+    /// # Errors
+    ///
+    /// When there is no such draft, its text is another one now, or the new
+    /// one is not a good plan.
+    pub fn rewrite(&self, id: &str, hash: &str, text: &str) -> Result<String, DraftError> {
+        let mut kept = self.lock();
+        let draft = kept.draft(id, hash)?;
+        let next = Version::new(&NewDraft {
+            repo_root: draft.goal().repo_root.clone(),
+            backend: draft.goal().backend.clone(),
+            by: draft.by.clone(),
+            text: text.to_owned(),
+        })?;
+        let hash = next.hash();
+        let old = kept.drafts.remove(id).ok_or(DraftError::Changed)?;
+        let draft = kept.follow(old, next);
+        self.save_draft(id, &draft);
+        kept.drafts.insert(id.to_owned(), draft);
+        drop(kept);
+        self.changes.tell();
+        Ok(hash)
+    }
+
+    /// Goes back to the text before the last change, once. Returns its hash.
+    ///
+    /// # Errors
+    ///
+    /// When there is no such draft, its text is another one now, or it has no
+    /// other.
+    pub fn undo(&self, id: &str, hash: &str) -> Result<String, DraftError> {
+        let mut kept = self.lock();
+        if kept.draft(id, hash)?.before.is_none() {
+            return Err(DraftError::NoOther);
+        }
+        let mut old = kept.drafts.remove(id).ok_or(DraftError::Changed)?;
+        let before = old.before.take().ok_or(DraftError::NoOther)?;
+        // Placed again: another goal may have taken a place it had.
+        let mut draft = kept.follow(old, before);
+        draft.before = None;
+        let hash = draft.now.hash();
+        self.save_draft(id, &draft);
+        kept.drafts.insert(id.to_owned(), draft);
+        drop(kept);
+        self.changes.tell();
+        Ok(hash)
     }
 
     /// The user said no: the draft goes, also from the disk.

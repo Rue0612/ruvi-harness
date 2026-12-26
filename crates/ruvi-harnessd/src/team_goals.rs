@@ -183,11 +183,12 @@ impl Kept {
     }
 
     /// Gives `goal` its areas and a free place on each map that shows it.
-    fn place(&self, goal: &mut Goal, chosen: Option<&str>) -> Result<(), AreaError> {
+    /// `chosen` is one of the project's areas.
+    fn place(&self, goal: &mut Goal, chosen: Option<&str>) {
         let areas = self.areas.of(&goal.repo_root);
-        if chosen.is_some_and(|id| areas.get(id).is_none()) {
-            return Err(AreaError::Unknown);
-        }
+        goal.areas.clear();
+        goal.task_areas.clear();
+        goal.place = None;
         let chosen = chosen.map(str::to_owned);
         let mut used: Vec<String> = chosen.clone().into_iter().collect();
         for task in &goal.team.plan().tasks {
@@ -211,7 +212,6 @@ impl Kept {
             taken.extend(self.goals_of(&goal.repo_root).filter_map(|g| g.place));
             goal.place = Some(take_place(&mut taken));
         }
-        Ok(())
     }
 }
 
@@ -350,7 +350,11 @@ impl Goals {
     pub fn add(&self, new: NewGoal) -> Result<String, AreaError> {
         let mut kept = self.lock();
         let mut goal = Goal::new(new.repo_root, new.backend, new.team, new.max_tokens);
-        kept.place(&mut goal, new.area.as_deref())?;
+        let areas = kept.areas.of(&goal.repo_root);
+        if new.area.as_ref().is_some_and(|id| areas.get(id).is_none()) {
+            return Err(AreaError::Unknown);
+        }
+        kept.place(&mut goal, new.area.as_deref());
         kept.count += 1;
         let id = format!("{ID_PREFIX}{}", kept.count);
         self.save(&id, &goal);

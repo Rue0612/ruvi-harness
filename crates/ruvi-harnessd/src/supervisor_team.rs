@@ -87,6 +87,8 @@ impl Supervisor {
         match method {
             "team/start" => self.handle_team_start(params),
             "team/plan" => self.handle_team_plan(params),
+            "team/change" => self.handle_team_change(params),
+            "team/undo" => self.handle_team_undo(params),
             "team/approve" => self.handle_team_approve(params),
             "team/refuse" => self.handle_team_refuse(params),
             "team/pause" => self.handle_team_pause(params),
