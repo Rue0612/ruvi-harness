@@ -25,7 +25,7 @@ pub struct EgressPolicy {
     pub injected_headers: BTreeMap<EgressHost, Vec<(String, String)>>,
     #[cfg(test)]
     pub(crate) test_upstream_override: Option<SocketAddr>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "tls"))]
     pub(crate) test_tls_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
 }
 
@@ -62,7 +62,7 @@ impl EgressPolicy {
             injected_headers: BTreeMap::new(),
             #[cfg(test)]
             test_upstream_override: None,
-            #[cfg(test)]
+            #[cfg(all(test, feature = "tls"))]
             test_tls_roots: Vec::new(),
         }
     }

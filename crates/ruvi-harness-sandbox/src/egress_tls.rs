@@ -10,14 +10,19 @@
 //! a credential host ([`crate::egress_request_rules`], harness ADR 0014), so it
 //! refuses a `CONNECT` tunnel there.
 
-use std::io::{self, Write};
+use std::io;
+#[cfg(feature = "tls")]
+use std::io::Write;
 use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
+#[cfg(feature = "tls")]
 use std::sync::Arc;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tls"))]
 use rustls::pki_types::CertificateDer;
+#[cfg(feature = "tls")]
 use rustls::pki_types::ServerName;
+#[cfg(feature = "tls")]
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
 use crate::canary::{ScanVerdict, SecretScanner};
@@ -104,11 +109,13 @@ pub(crate) fn route_request<'a>(
 }
 
 /// TLS client configuration shared by every re-originated request.
+#[cfg(feature = "tls")]
 #[derive(Clone, Debug)]
 pub(crate) struct TlsOriginator {
     config: Arc<ClientConfig>,
 }
 
+#[cfg(feature = "tls")]
 impl TlsOriginator {
     /// Trusts the bundled Mozilla root certificates (`webpki-roots`).
     pub(crate) fn with_bundled_roots() -> io::Result<Self> {
@@ -167,8 +174,22 @@ impl TlsOriginator {
     }
 }
 
+/// Stub originator compiled when the `tls` feature is disabled.
+#[cfg(not(feature = "tls"))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TlsOriginator;
+
+#[cfg(not(feature = "tls"))]
+impl TlsOriginator {
+    /// Returns a stub originator; TLS requests fail closed at relay time.
+    pub(crate) fn for_policy(_policy: &EgressPolicy) -> io::Result<Self> {
+        Ok(Self)
+    }
+}
+
 /// Sends a forward request to a credential host over TLS and streams the
 /// response back to `client`.
+#[cfg(feature = "tls")]
 pub(crate) fn relay_over_tls(
     mut client: UnixStream,
     upstream: TcpStream,
@@ -206,6 +227,23 @@ pub(crate) fn relay_over_tls(
     }
 }
 
+/// Fails closed when the `tls` feature is not compiled in.
+#[cfg(not(feature = "tls"))]
+pub(crate) fn relay_over_tls(
+    mut client: UnixStream,
+    _upstream: TcpStream,
+    _originator: &TlsOriginator,
+    _policy: &EgressPolicy,
+    _request: &ProxyRequestKind,
+) {
+    crate::egress_proxy::reply_error_and_close(
+        &mut client,
+        502,
+        "Bad Gateway",
+        "upstream TLS unavailable",
+    );
+}
+
 /// Agent headers without any credential, followed by the injected ones.
 ///
 /// Only the user's own credential may reach a credential host, so the agent's
@@ -234,6 +272,6 @@ pub(crate) fn merge_injected_headers(
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tls"))]
 #[path = "egress_tls_tests.rs"]
 mod tests;
