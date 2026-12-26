@@ -33,6 +33,9 @@ pub struct Plan {
     /// Of the text, while it is a draft.
     #[serde(default)]
     pub hash: Option<String>,
+    /// As it was written, while it is a draft.
+    #[serde(default)]
+    pub text: Option<String>,
     /// Of the first page, while it is a draft.
     #[serde(default)]
     pub page_hash: Option<String>,

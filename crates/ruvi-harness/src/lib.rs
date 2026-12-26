@@ -56,6 +56,8 @@ mod outcome;
 #[cfg(unix)]
 mod plan_pages;
 #[cfg(unix)]
+mod plan_text;
+#[cfg(unix)]
 mod plan_view;
 pub mod plugin;
 pub mod protocol;

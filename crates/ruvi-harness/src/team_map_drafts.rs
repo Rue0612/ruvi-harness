@@ -13,6 +13,7 @@ pub const PLAN: &str = "plan";
 pub const START: &str = "start";
 pub const REFUSE: &str = "refuse";
 pub const ASK: &str = "ask";
+pub const EDIT: &str = "edit";
 pub const UNDO: &str = "undo";
 
 /// In the box where the user writes what to change. Ruvi takes 48 characters.
@@ -74,7 +75,11 @@ pub fn draft_actions(draft: &Draft, keys: &KeysConfig) -> Vec<Value> {
     let mut ask = action(ASK, "Ask for changes", &keys.ask_plan);
     ask["input"] = json!(true);
     ask["placeholder"] = json!(ASK_HINT);
-    let mut actions = vec![action(START, "Start the goal", &keys.start_plan), ask];
+    let mut actions = vec![
+        action(START, "Start the goal", &keys.start_plan),
+        action(EDIT, "Edit the plan", &keys.edit_plan),
+        ask,
+    ];
     if draft.can_undo {
         actions.push(action(UNDO, "Undo the last change", &keys.undo_plan));
     }

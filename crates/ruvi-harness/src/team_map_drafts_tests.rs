@@ -112,7 +112,7 @@ fn every_action_of_a_plan_fits() {
             assert!(text.chars().count() <= MAX_ACTION, "{text}");
         }
     }
-    for id in [PLAN, START, ASK, UNDO, REFUSE] {
+    for id in [PLAN, START, EDIT, ASK, UNDO, REFUSE] {
         assert!(ids.contains(id), "{id}");
     }
 }

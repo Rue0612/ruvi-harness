@@ -34,9 +34,12 @@ use crate::diagnostics;
 use crate::home::{Home, Place};
 #[cfg(unix)]
 use crate::models_view::ModelsView;
+#[cfg(unix)]
+use crate::plan_text::PlanTexts;
 use crate::protocol::{
-    CommandCompleteParams, CommandRunParams, INVALID_PARAMS, InitializeParams, Level,
-    METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams, methods,
+    BUF_WRITE_POST as WRITTEN, CommandCompleteParams, CommandRunParams, INVALID_PARAMS,
+    InitializeParams, Level, METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS,
+    TabOpenParams, methods,
 };
 #[cfg(unix)]
 use crate::protocol_home::methods as home_methods;
@@ -80,6 +83,10 @@ pub async fn run() -> io::Result<()> {
     }
     #[cfg(unix)]
     plugin.chats.finish().await;
+    #[cfg(unix)]
+    if let Some(session) = &plugin.session {
+        plugin.texts.finish(session.config.saved_chats_days);
+    }
     host.close();
     let _ = writer.await;
     Ok(())
@@ -139,6 +146,9 @@ struct Plugin {
     saved: ChatsView,
     #[cfg(unix)]
     models: ModelsView,
+    /// The plans the user edits as text.
+    #[cfg(unix)]
+    texts: PlanTexts,
 }
 
 impl Plugin {
@@ -163,6 +173,8 @@ impl Plugin {
             saved: ChatsView::default(),
             #[cfg(unix)]
             models: ModelsView::default(),
+            #[cfg(unix)]
+            texts: PlanTexts::default(),
         }
     }
 
@@ -198,7 +210,7 @@ impl Plugin {
         match method {
             methods::INITIALIZE => {
                 self.initialize(serde_json::from_value(params).map_err(invalid)?);
-                Ok(json!({ "protocolVersion": PROTOCOL_VERSION, "subscribe": [] }))
+                Ok(json!({ "protocolVersion": PROTOCOL_VERSION, "subscribe": [WRITTEN] }))
             }
             methods::SHUTDOWN => Ok(Value::Null),
             methods::COMMAND_RUN => {
@@ -218,10 +230,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_INPUT_SUBMIT => self.submit(params),
             #[cfg(unix)]
-            methods::UI_INPUT_CLOSED => {
-                self.home.closed(&params);
-                self.chats.closed(params);
-            }
+            methods::UI_INPUT_CLOSED => self.input_closed(params),
             #[cfg(unix)]
             home_methods::UI_INPUT_KEY => self.input_key(params),
             #[cfg(unix)]
@@ -229,27 +238,21 @@ impl Plugin {
             #[cfg(unix)]
             home_methods::HOME_ACTION => self.home_action(params),
             #[cfg(unix)]
+            methods::EDITOR_EVENT => self.texts.saved(&self.host, &params),
+            #[cfg(unix)]
             home_methods::UI_KEY => self.view_key(params),
             #[cfg(unix)]
             home_methods::UI_CLOSED => self.view_closed(params),
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
-            methods::REVIEW_RESOLVED => {
-                if let Some(agent) = self.chats.review_resolved(&self.host, params) {
-                    self.accepted(agent);
-                }
-            }
+            methods::REVIEW_RESOLVED => self.review_resolved(params),
             #[cfg(unix)]
             methods::REVIEW_UNDONE => self.chats.review_undone(&self.host, &params),
             #[cfg(unix)]
             methods::UI_FLOW_ACTION => self.flow_action(&params),
             #[cfg(unix)]
-            methods::UI_FLOW_CLOSED => {
-                self.map.closed(&params);
-                self.teams.flow_closed(&params);
-                self.chats.flow_closed(&params);
-            }
+            methods::UI_FLOW_CLOSED => self.flow_closed(&params),
             methods::INITIALIZED => {
                 for problem in std::mem::take(&mut self.problems) {
                     self.tell_user(Level::Warn, &problem);

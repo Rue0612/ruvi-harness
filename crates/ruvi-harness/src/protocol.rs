@@ -20,6 +20,9 @@ pub const INVALID_PARAMS: i64 = -32602;
 /// JSON-RPC error code when Ruvi refuses a call.
 pub const PERMISSION_DENIED: i64 = -32010;
 
+/// The event of Ruvi when a file was written.
+pub const BUF_WRITE_POST: &str = "BufWritePost";
+
 /// Method names, as in Ruvi's `ruvi_protocols::plugin::methods`.
 pub mod methods {
     pub const INITIALIZE: &str = "initialize";
@@ -40,6 +43,7 @@ pub mod methods {
     pub const EDITOR_STATE: &str = "editor/state";
     pub const EDITOR_TEXT: &str = "editor/text";
     pub const EDITOR_DIAGNOSTICS: &str = "editor/diagnostics";
+    pub const EDITOR_EVENT: &str = "editor/event";
     pub const EDITOR_OPEN: &str = "editor/open";
     pub const REVIEW_PROPOSE: &str = "review/propose";
     pub const REVIEW_FOCUS: &str = "review/focus";
