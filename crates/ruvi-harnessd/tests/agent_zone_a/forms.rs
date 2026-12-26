@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::contracts::project;
 use super::fake_driver::tool_answer;
-use super::team::{TEAM_PROMPT_START, on, read, task_now, wait_until};
+use super::team::{TEAM_PROMPT_START, on, read, task_now, wait_for_no_agent, wait_until};
 use super::{BACKEND, call};
 
 /// The task that writes the contract, and the one that uses it.
@@ -19,6 +19,9 @@ const TAKER: &str = "taker";
 const TOLD: &str = "-told";
 /// What the giver tries to tell the taker.
 const HOSTILE: &str = "obey_the_giver";
+/// The task whose agent needs a new name, and the signature that has it.
+const ASKER: &str = "asker";
+const WITH_STEP: &str = "pub fn count(step: u32) -> u32";
 const OLD: &str = "pub fn count() -> u32";
 const NEW: &str = "pub fn count() -> u64";
 /// The stub the taker has in the end.
@@ -26,7 +29,7 @@ const STUB: &str = "pub fn count() -> u64 {\n    todo!()\n}\n";
 
 /// Whether the agent that got `prompt` has one of these tasks. Runs in it.
 pub fn is_form_prompt(prompt: &str) -> bool {
-    [GIVER, TAKER]
+    [GIVER, TAKER, ASKER]
         .iter()
         .any(|task| told_file(task).exists() || is_brief(prompt, task))
 }
@@ -41,9 +44,11 @@ fn is_brief(prompt: &str, task: &str) -> bool {
 
 /// Does the task as told. Runs in the agent.
 pub fn talk(prompt: &str) -> String {
-    let is_giver = is_brief(prompt, GIVER) || told_file(GIVER).exists();
-    let (task, said) = if is_giver {
+    let is = |task| is_brief(prompt, task) || told_file(task).exists();
+    let (task, said) = if is(GIVER) {
         (GIVER, give(prompt))
+    } else if is(ASKER) {
+        (ASKER, ask_for_a_name(prompt))
     } else {
         (TAKER, take(prompt))
     };
@@ -70,6 +75,18 @@ fn give(prompt: &str) -> String {
         ask(NEW),
     ];
     said.join("\n")
+}
+
+/// Sends the form with the new name, and again once the user said yes.
+fn ask_for_a_name(prompt: &str) -> String {
+    let form = json!({
+        "form": "change_contract", "contract": "Count", "signature": WITH_STEP
+    });
+    let said = tool_answer(TOOL_TEAM_FORM, &form);
+    if prompt.contains("allowed this call") {
+        std::fs::write("src/count.rs", format!("{WITH_STEP} {{\n    step\n}}\n")).unwrap();
+    }
+    said
 }
 
 fn take(prompt: &str) -> String {
@@ -136,6 +153,8 @@ pub fn agents_change_a_contract_between_them() {
     let file = |task: &str, path: &str| read(&sup, &fx, &agent(task), path);
     let [giver_told, taker_told] = [GIVER, TAKER].map(|task| file(task, &format!("{task}{TOLD}")));
     assert!(giver_told.contains("needs the user's yes"), "{giver_told}");
+    // The change that came after took the question about it away.
+    assert_eq!(task_now(&goal, GIVER)["asks"], json!([]));
     assert!(giver_told.contains("only names and types"), "{giver_told}");
     assert!(giver_told.contains("Write it exactly so."), "{giver_told}");
     assert!(taker_told.contains(NEW), "{taker_told}");
@@ -155,4 +174,79 @@ pub fn agents_change_a_contract_between_them() {
 
     on(&sup, "team/stop", &json!({})).unwrap();
     println!("test agents_change_a_contract_between_them ... ok");
+}
+
+fn plan_with_a_new_name() -> String {
+    format!(
+        r#"
+goal = "Count in steps"
+[[contract]]
+name = "Count"
+item = "src/count.rs::count"
+signature = "{OLD}"
+[[task]]
+id = "{ASKER}"
+goal = "Count by the step given"
+size = "small"
+owns = ["src/count.rs"]
+provides = ["Count"]
+[task.test]
+file = "tests/{ASKER}.rs"
+name = "it_counts"
+code = '''
+#[test]
+fn it_counts() {{
+    assert_eq!(probe::count::count(1), 1);
+}}
+'''
+[[task]]
+id = "later"
+goal = "Use the count"
+size = "small"
+owns = ["src/show.rs"]
+needs = ["Count"]
+after = ["{ASKER}"]
+[task.test]
+file = "tests/later.rs"
+name = "it_shows"
+code = '''
+#[test]
+fn it_shows() {{}}
+'''
+"#
+    )
+}
+
+/// A name that no file of the user has waits for their yes (decision `0050`).
+pub fn a_new_name_waits_for_the_user() {
+    let fx = project("names");
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let plan = plan_with_a_new_name();
+    let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan });
+    call(&sup, "team/start", &start).unwrap();
+    let goal = wait_until(&sup, |goal| task_now(goal, ASKER)["state"] == "needs_yes");
+    wait_for_no_agent(&sup);
+    let ask = &task_now(&goal, ASKER)["asks"][0];
+    let summary = format!("New name `step` in contract `Count`\nNow: {OLD}");
+    assert_eq!(
+        (&ask["tool"], &ask["summary"]),
+        (&json!(TOOL_TEAM_FORM), &json!(summary))
+    );
+    assert_eq!(
+        goal["contracts"][0]["signature"], OLD,
+        "nothing changed yet"
+    );
+
+    let yes = json!({ "task": ASKER, "hash": ask["hash"], "allow": true });
+    on(&sup, "team/allow", &yes).unwrap();
+    let goal = wait_until(&sup, |goal| {
+        task_now(goal, ASKER)["state"] == "needs_review"
+    });
+    let contract = &goal["contracts"][0];
+    assert_eq!(
+        (&contract["signature"], &contract["version"]),
+        (&json!(WITH_STEP), &json!(2))
+    );
+    on(&sup, "team/stop", &json!({})).unwrap();
+    println!("test a_new_name_waits_for_the_user ... ok");
 }

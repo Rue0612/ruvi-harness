@@ -3,8 +3,9 @@
 //! no answer is never a no.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
-use super::{Team, TeamError, Work};
+use super::{TOOL_TEAM_FORM, Team, TeamError, Work};
 
 /// Calls of one agent that may wait for the user at once.
 pub const MAX_ASKS: usize = 5;
@@ -21,9 +22,47 @@ pub struct Call {
 }
 
 impl Call {
-    /// Whether both do the same. The summary changes nothing.
+    /// Asks for the names in `new`, which `signature` adds to `contract`
+    /// (decision `0050`). `form` is the one the agent sent, and `now` the
+    /// signature the contract has.
+    #[must_use]
+    pub fn new_name(
+        form: &str,
+        contract: &str,
+        signature: &str,
+        new: &[String],
+        now: &str,
+    ) -> Self {
+        let names: Vec<String> = new.iter().map(|name| format!("`{name}`")).collect();
+        let plural = if new.len() == 1 { "name" } else { "names" };
+        let now = now.split_whitespace().collect::<Vec<_>>().join(" ");
+        Self {
+            tool: TOOL_TEAM_FORM.to_owned(),
+            summary: format!(
+                "New {plural} {} in contract `{contract}`\nNow: {now}",
+                names.join(", ")
+            ),
+            input: json!({ "form": form, "contract": contract, "signature": signature })
+                .to_string(),
+        }
+    }
+
+    /// The contract whose new name it asks for.
+    fn name_for(&self) -> Option<String> {
+        if self.tool != TOOL_TEAM_FORM {
+            return None;
+        }
+        let input: Value = serde_json::from_str(&self.input).ok()?;
+        input["contract"].as_str().map(str::to_owned)
+    }
+
+    /// Whether both do the same. The summary changes nothing, except for a
+    /// new name, whose summary is all the user reads about it: a driver must
+    /// not get that yes with other words.
     fn does_as(&self, other: &Self) -> bool {
-        self.tool == other.tool && self.input == other.input
+        self.tool == other.tool
+            && self.input == other.input
+            && (self.tool != TOOL_TEAM_FORM || self.summary == other.summary)
     }
 }
 
@@ -90,6 +129,44 @@ impl Team {
             answer: Answer::Open,
         });
         Ok(Asked::Waits)
+    }
+
+    /// `agent` needs the user's yes for a new name, one request at a time
+    /// for each contract.
+    ///
+    /// # Errors
+    ///
+    /// When the agent has no task, or asks for another name already.
+    pub fn ask_name(&mut self, agent: &str, call: Call) -> Result<Asked, TeamError> {
+        let task = self.task_of(agent).ok_or(TeamError::NotItsAgent)?;
+        let contract = call.name_for();
+        let other = self.work.get(task).is_some_and(|work| {
+            work.asks()
+                .any(|open| open.name_for() == contract && !open.does_as(&call))
+        });
+        if other {
+            return Err(TeamError::NameAsked);
+        }
+        self.ask_user(agent, call)
+    }
+
+    /// Whether the agent of `task` waits for the user to say whether it may
+    /// send what it has to say about `contract`.
+    pub(super) fn asks_name(&self, task: &str, contract: &str) -> bool {
+        let work = self.work.get(task);
+        work.is_some_and(|work| {
+            work.asks()
+                .any(|call| call.name_for().as_deref() == Some(contract))
+        })
+    }
+
+    /// The talk about `contract` moved on, so no request for a name in it is
+    /// about what there is now.
+    pub(super) fn drop_names(&mut self, contract: &str) {
+        for work in self.work.values_mut() {
+            work.asks
+                .retain(|ask| ask.call.name_for().as_deref() != Some(contract));
+        }
     }
 
     /// The user answers `call` of the agent of `task`, which hears it when it
