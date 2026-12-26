@@ -60,7 +60,11 @@ struct SetAreasParams {
 #[serde(rename_all = "camelCase")]
 struct SetPlacesParams {
     repo_path: PathBuf,
-    /// The number of the place of each goal, by its id.
+    /// The number of the place of each team, by its id.
+    #[serde(default)]
+    teams: BTreeMap<String, u32>,
+    /// The same for goals.
+    #[serde(default)]
     goals: BTreeMap<String, u32>,
 }
 
@@ -152,11 +156,11 @@ impl Supervisor {
         Ok(json!({ "areas": areas_json(&root, &self.goals.areas(&root)) }))
     }
 
-    /// Ruvi picked the places of new goals on the project's map.
+    /// Ruvi picked the places of new cards on the project's map.
     fn handle_team_set_places(&self, params: Value) -> RpcResult {
         let req: SetPlacesParams = parse_params(params)?;
         let root = self.repo_root_of(&req.repo_path)?;
-        let set = self.goals.set_places(&root, &req.goals);
+        let set = self.goals.set_places(&root, &req.teams, &req.goals);
         set.map_err(|why| (INVALID_PARAMS, why))?;
         Ok(json!({}))
     }

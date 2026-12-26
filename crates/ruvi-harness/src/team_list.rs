@@ -27,6 +27,9 @@ pub struct Area {
     pub paths: Vec<String>,
     /// Its number on the project's map.
     pub place: u32,
+    /// Whether that was picked for it, not just the lowest free one.
+    #[serde(default)]
+    pub chosen: bool,
 }
 
 /// Where a goal is.

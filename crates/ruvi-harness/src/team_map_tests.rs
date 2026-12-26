@@ -159,10 +159,11 @@ fn the_project_shows_its_teams_and_what_they_share() {
             "TEAM Servers"
         ]
     );
-    assert_eq!(outer["TEAM Interface"].0, slot(1));
-    assert_eq!(outer["TEAM Servers"].0, slot(2));
-    // Of two teams above and to the right: the diagonal between them.
-    assert_eq!(outer["GOAL fast"].0, (1, -1));
+    // Born on two sides next to each other, since they share a goal.
+    assert_eq!(outer["TEAM Interface"].0, (-1, 0));
+    assert_eq!(outer["TEAM Servers"].0, (0, -1));
+    // The diagonal between them.
+    assert_eq!(outer["GOAL fast"].0, (-1, -1));
     let ends: Vec<_> = map
         .edges
         .iter()
