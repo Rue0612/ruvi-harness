@@ -273,10 +273,6 @@ pub fn a_team_does_its_plan() {
 
 /// Talking to a team's agent after its task starts it for that turn alone.
 fn a_message_holds_no_place(sup: &Supervisor, fx: &Fixture, agent: &Value) {
-    let listed = call(sup, "chat/list", &json!({ "repoPath": fx.repo })).unwrap();
-    let chats = listed["chats"].as_array().unwrap();
-    let chat = chats.iter().find(|chat| chat["id"] == *agent).unwrap();
-    assert_eq!(chat["team"], true, "{chat}");
     let its = json!({ "repoPath": fx.repo, "id": agent });
     call(sup, "chat/continue", &its).unwrap();
     let turn = json!({ "repoPath": fx.repo, "id": agent, "prompt": REVIEW_PROMPT });

@@ -431,7 +431,7 @@ pub async fn open(
     let ai = if start.ai_key.is_empty() {
         None
     } else {
-        ai::running(&target).await
+        ai::runs(&target).await
     };
     let shown = ai.clone();
     let chat = Chat {
@@ -454,7 +454,7 @@ pub async fn open(
 
 #[path = "chat_ai.rs"]
 mod ai;
-pub(crate) use ai::running as running_ai;
+pub(crate) use ai::runs as running_ai;
 #[path = "chat_asks.rs"]
 mod asks;
 #[path = "chat_locate.rs"]
