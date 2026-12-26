@@ -140,6 +140,12 @@ fn a_sweep_over_the_project_says_nothing() {
 }
 
 #[test]
+fn an_area_whose_files_share_no_word_gets_a_number() {
+    let files = ["src/apple.rs", "src/lemon.rs", "src/pear.rs"];
+    assert_eq!(lines(&found(&files, &[], &[])), ["Team 1: src"]);
+}
+
+#[test]
 fn nothing_to_group_suggests_nothing() {
     assert_eq!(found(&[], &[], &[]), Suggestion::default());
     let few = ["src/a.rs", "src/b.rs", "README.md", "docs/c.md"];

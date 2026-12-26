@@ -28,7 +28,8 @@ pub fn names(modules: &[String], groups: &[Vec<usize>]) -> Vec<String> {
     // Best is in all of the area and nowhere else.
     let mut fits = Vec::new();
     for (group, words) in inside.iter().enumerate() {
-        for (word, &count) in words {
+        // A word of a single module says nothing about the others.
+        for (word, &count) in words.iter().filter(|(_, count)| **count > 1) {
             let fit = 2.0 * weight(count) / weight(groups[group].len() + everywhere[word]);
             fits.push((fit, Reverse(word), Reverse(group)));
         }

@@ -9,7 +9,7 @@ Accepted, 2026-12-26. Details [0032](./0032-permanent-teams-and-stuck-agents.md)
 - **Files with strong ties make an area** (the Louvain method). The same commit always gives the same areas.
 - **Busy files tie nothing:** those that more than 1 in 8 commits change. They come apart, in `busy`. A commit that changes more than 30 modules ties nothing either.
 - **An area gets whole directories** where most files are its own, and the single files that are elsewhere. Integration tests, docs and other files go with their directory.
-- **Its name is the word** that most of its paths have and other areas don't. You can change it.
+- **Its name is the word** that most of its paths have and other areas don't, or a number when they share none. You can change it.
 
 **Why:**
 - Uses alone put everything around the shared types. The history alone knows nothing of new files. Directories alone miss an area that crosses crates, such as a feature with its drawing and its logic.

@@ -333,8 +333,12 @@ fn suggests_areas(sup: &Supervisor, fx: &Fixture, areas: &Value) {
     let project = json!({ "repoPath": fx.repo });
     match call(sup, "team/suggest_areas", &project) {
         Ok(suggested) => {
-            let chat = json!([{ "name": "Chat", "paths": ["chat"] }]);
-            assert_eq!(suggested, json!({ "areas": chat, "busy": [] }));
+            // The modules of the tasks have no word in common.
+            let expected = json!([
+                { "name": "Team 1", "paths": ["src"] },
+                { "name": "Chat", "paths": ["chat"] },
+            ]);
+            assert_eq!(suggested, json!({ "areas": expected, "busy": [] }));
         }
         Err(why) => assert_unavailable(&why),
     }
