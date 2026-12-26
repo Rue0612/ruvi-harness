@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -238,7 +238,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let slot = AgentSlot {
         info: agent_info(input, session.session_id, log),
         git: input.git.clone(),
-        backend: Mutex::new(backend),
+        backend: Arc::new(Mutex::new(backend)),
         cancel,
         lease_id: input.lease_id,
         permission_timeout: Duration::from_secs(config.permission_timeout_secs),
@@ -253,6 +253,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         ),
         chat: input.hold.key().clone(),
         secrets,
+        stopped: AtomicBool::new(false),
         turns: AtomicU64::new(0),
         spend: Mutex::new(AgentSpend::new(
             &worktree.id,

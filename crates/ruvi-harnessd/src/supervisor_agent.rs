@@ -250,6 +250,10 @@ impl Supervisor {
             .backend
             .lock()
             .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+        // A prompt queued behind the last turn must not start the agent again.
+        if slot.is_stopped() {
+            return Err(stopped_agent(&req.id));
+        }
         if slot.proxy_killed() {
             return Err((
                 AGENT_ERROR,
@@ -306,7 +310,13 @@ impl Supervisor {
         let agent_problem = slot
             .spend()
             .record(&recorded.hooks().usage(), ended_normally);
-        let report = result.map_err(err_code(AGENT_ERROR))?;
+        let report = result.map_err(|err| {
+            if slot.is_stopped() {
+                stopped_agent(&slot.info.id)
+            } else {
+                (AGENT_ERROR, err.to_string())
+            }
+        })?;
         let global_problem = self.check_session_budgets().err().map(|(_, msg)| msg);
         let problems: Vec<String> = agent_problem.into_iter().chain(global_problem).collect();
         let problem = (!problems.is_empty()).then(|| problems.join("; "));
@@ -409,6 +419,10 @@ fn indexer_sandbox(trampoline: &Path, path_var: Option<&OsStr>) -> Option<Indexe
         trampoline: trampoline.to_path_buf(),
         helper: find_indexer(trampoline)?,
     })
+}
+
+fn stopped_agent(id: &str) -> RpcError {
+    (AGENT_ERROR, format!("agent `{id}` was stopped"))
 }
 
 fn unknown_agent(id: &str) -> RpcError {

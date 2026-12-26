@@ -248,9 +248,11 @@ impl AgentBackend for AcpBackend {
 
     fn cancel_handle(&mut self, session_id: &str) -> Result<CancelHandle, BackendError> {
         let note = CancelNotification::new(SessionId::new(session_id));
+        let transport = self.ensure_transport()?;
         Ok(CancelHandle {
             params: serde_json::to_value(note)?,
-            writer: self.ensure_transport()?.writer(),
+            writer: transport.writer(),
+            process: transport.process(),
             method: AGENT_METHOD_NAMES.session_cancel,
         })
     }

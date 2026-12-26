@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -17,9 +17,10 @@ use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
+use crate::agent_stop::{SharedBackend, end_backend};
 use crate::agent_turn_asks::TurnAsks;
 pub use crate::agents_launch::{LaunchError, LaunchInputs, launch};
-use crate::backend::{AgentBackend, CancelHandle};
+use crate::backend::CancelHandle;
 use crate::chats::{ChatKey, Hold};
 use crate::spend::AgentSpend;
 use crate::worktrees::AgentGit;
@@ -77,7 +78,7 @@ pub struct AgentSlot {
     /// The git directory the agent sees.
     pub git: AgentGit,
     /// The backend, locked for the whole of a turn.
-    pub backend: Mutex<Box<dyn AgentBackend + Send>>,
+    pub backend: SharedBackend,
     /// Cancels the turn in flight without the backend lock.
     pub cancel: CancelHandle,
     /// Quota lease held while the agent runs.
@@ -100,6 +101,8 @@ pub struct AgentSlot {
     pub chat: ChatKey,
     /// Secrets and canaries the agent's proxy watches for.
     pub secrets: Arc<CanaryRegistry>,
+    /// Set once the agent is told to stop: no turn starts after that.
+    pub(crate) stopped: AtomicBool,
     pub(crate) turns: AtomicU64,
     pub(crate) spend: Mutex<AgentSpend>,
     pub(crate) resources: Mutex<Option<ZoneResources>>,
@@ -125,15 +128,18 @@ impl AgentSlot {
             .is_some_and(|r| r.proxy.is_killed())
     }
 
+    /// `true` once [`Self::stop`] was called.
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
     /// Ends the backend, the proxy and the mount stubs, and removes the
-    /// agent's directory. The worktree and the saved chat stay.
+    /// agent's directory. The worktree and the saved chat stay. A turn in
+    /// flight gets a moment to end by itself, then its process is killed.
     pub fn stop(&self) {
-        let _ = self.cancel.send();
-        let _ = self
-            .backend
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .shutdown();
+        self.stopped.store(true, Ordering::Release);
+        self.asks.stop();
+        end_backend(&self.backend, &self.cancel);
         let taken = self
             .resources
             .lock()
