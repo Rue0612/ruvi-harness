@@ -2,13 +2,14 @@
 //! daemon's own asks and notifications back to the client while a request runs
 //! (harness ADR `0004`, decision `0005`).
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
 use serde_json::{Value, json};
 
 use crate::peer::PeerAsk;
@@ -81,42 +82,6 @@ impl Drop for ConnGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::Release);
     }
-}
-
-/// Outcome of reading one bounded newline-delimited line.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum BoundedLine {
-    /// Complete line (trailing `\n` stripped).
-    Line(String),
-    /// Peer closed the stream cleanly before any bytes arrived.
-    Eof,
-    /// Line exceeded `max_bytes` before reaching `\n`.
-    TooLong,
-}
-
-/// Reads a single newline-delimited UTF-8 line without buffering more than
-/// `max_bytes + 2` bytes.
-pub(crate) fn read_bounded_line(
-    reader: &mut impl BufRead,
-    max_bytes: usize,
-) -> io::Result<BoundedLine> {
-    let mut raw = Vec::new();
-    let cap = u64::try_from(max_bytes)
-        .unwrap_or(u64::MAX)
-        .saturating_add(2);
-    let read = reader.by_ref().take(cap).read_until(b'\n', &mut raw)?;
-    if read == 0 {
-        return Ok(BoundedLine::Eof);
-    }
-    if raw.last() == Some(&b'\n') {
-        raw.pop();
-    }
-    if raw.len() > max_bytes {
-        return Ok(BoundedLine::TooLong);
-    }
-    let text =
-        String::from_utf8(raw).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-    Ok(BoundedLine::Line(text))
 }
 
 /// Serves one accepted client until it hangs up or violates framing limits.
