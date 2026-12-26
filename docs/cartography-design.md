@@ -37,7 +37,7 @@ Research: [`cartography-git-access.md`](./cartography-git-access.md).
 ### 2b. The reader
 
 - The shim holds only `objects/info/alternates`, which points to the real objects.
-- Commands: `cat-file --batch-command`, `ls-tree -r -z` and `diff-tree --raw`. Never `diff`, `log -p`, `status` or `--textconv`. Always `--no-replace-objects`.
+- Commands: `cat-file --batch-command`, `ls-tree -r -z`, `diff-tree --raw` and `rev-list`. Never `diff`, `log -p`, `status` or `--textconv`. Always `--no-replace-objects`.
 - Ids must be full SHA-1. Size is checked before reading. Symlinks and submodules are skipped.
 - It runs in `bwrap` and Landlock with the shim, objects and system directories read-only, and no network.
 - One process per repository, shared by every worktree. A time limit kills it if it hangs, and the next read starts another.

@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::Arc;
 
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::join::MarkedSymbol;
@@ -28,19 +29,22 @@ use crate::protocol::Position;
 use crate::protocol::methods;
 pub use crate::review_heads::Reviews;
 use crate::review_io;
-use crate::review_proofs::{OpenedReview, add_proofs};
+use crate::review_proofs::OpenedReview;
+pub(crate) use crate::review_wire::{
+    Change, Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Plan, Prepared, Review,
+};
 #[cfg(test)]
 pub(crate) use crate::review_wire::{
-    Change, LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of, json_byte_len,
-};
-pub(crate) use crate::review_wire::{
-    Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Prepared, Review,
+    LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of, json_byte_len,
 };
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
 pub(crate) const REVIEW_POLICY: &str = "review";
 /// Title prefix of a turn's review tab.
 const REVIEW_TITLE_PREFIX: &str = "Review";
+/// Said of the file of a judging test.
+const JUDGED_THIS_WORK: &str = "is the test of the plan that judged this work. \
+    The agent did not write it.";
 
 /// Runs the review of `target`'s last turn. `opened` gets the review's id
 /// and note as soon as Ruvi opened it, before its map: the user may end it
@@ -81,75 +85,112 @@ pub async fn after_turn(
         reviews.reviewed(target, head).await;
         return Ok(None);
     }
-    let mut review = assemble_review(host, target, &base, &head, plan.changes).await?;
-    review.left_out(plan.left_out);
-    let branch = format!("{BRANCH_PREFIX}{}", target.id);
-    let summary = review.summary(&branch, &plan.skipped);
+    let work = Arc::new(Work {
+        target: target.clone(),
+        base,
+        head,
+        plan,
+    });
+    let review = assemble_review(host, &work).await?;
     if review.proposed.is_empty() {
-        reviews.reviewed(target, head).await;
-        return Ok(summary);
+        reviews.reviewed(target, work.head.clone()).await;
+        return Ok(work.summary(&review));
     }
-    let count = review.proposed.len();
     let shown: Opened = host
         .request(
             methods::REVIEW_PROPOSE,
             &json!({
                 "title": format!("{REVIEW_TITLE_PREFIX} {}", target.id),
-                "description": summary,
+                "description": work.summary(&review),
                 "changes": review.proposed,
             }),
         )
         .await
         .map_err(|err| err.message)?;
+    let note = work.note(shown.review, &review);
+    reviews.tests.opened(OpenedReview {
+        work: Arc::clone(&work),
+        review: shown.review,
+        files: review.clone(),
+        raw_nodes: Vec::new(),
+        nodes: Vec::new(),
+        accepted: reviews.accepted.clone(),
+        outcomes: reviews.outcomes.clone(),
+        mutations: reviews.mutations.clone(),
+    });
+    let head = work.head.clone();
     reviews
-        .proposed(target, shown.review, &base, head.clone())
+        .proposed(target, shown.review, &work.base, head)
         .await;
-    let files = if count == 1 { "file" } else { "files" };
-    let mut note = format!("Review {} · {count} {files}", shown.review);
-    if let Some(summary) = summary {
-        let _ = write!(note, "\n{summary}");
-    }
     opened(shown.review, note);
     let Some(mut flow) = walkthrough else {
         return Ok(None);
     };
-    let review_id = json!(shown.review);
-    point_into(&mut flow, &review_id, &review);
+    let raw_nodes = nodes_of(&flow);
+    point_into(&mut flow, &json!(shown.review), &review);
     match host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
-        Ok(shown) => {
+        Ok(answer) => {
+            let id = &answer["flow"];
             reviews
                 .mutations
-                .opened(&shown["flow"], target, &base, &head, &flow["nodes"]);
-            let opened = OpenedReview {
-                target: target.clone(),
-                base,
-                head,
-                flow: shown["flow"].clone(),
-                review: review_id,
-                files: review,
-                accepted: reviews.accepted.clone(),
-            };
-            tokio::spawn(add_proofs(host.clone(), opened));
+                .opened(id, target, &work.base, &work.head, &flow["nodes"]);
+            let nodes = (raw_nodes, nodes_of(&flow));
+            reviews.tests.mapped(host, shown.review, id, nodes);
             Ok(None)
         }
         Err(err) => Ok(Some(format!("no walkthrough: {}", err.message))),
     }
 }
 
-/// Inspects open buffers/disk for each changed file, sends diverged files
-/// through `review/join`, and returns the populated [`Review`].
-async fn assemble_review(
-    host: &Host,
-    target: &Target,
-    base: &str,
-    head: &str,
-    changes: Vec<crate::review_wire::Change>,
-) -> Result<Review, String> {
+/// The agent's commits a review is about, and what they changed.
+pub(crate) struct Work {
+    pub target: Target,
+    /// `base` and `head` of `review/prepare`.
+    pub base: String,
+    pub head: String,
+    pub plan: Plan,
+}
+
+impl Work {
+    /// Which file is the test that judged the work, what of `review` stays on
+    /// the agent's branch, and what both sides changed, if anything.
+    pub(crate) fn summary(&self, review: &Review) -> Option<String> {
+        let branch = format!("{BRANCH_PREFIX}{}", self.target.id);
+        let test = self.plan.judging_test.as_ref();
+        let test = test.filter(|path| review.proposed_paths.contains(*path));
+        let test = test.map(|path| format!("{path} {JUDGED_THIS_WORK}"));
+        let rest = review.summary(&branch, &self.plan.skipped);
+        let parts: Vec<String> = test.into_iter().chain(rest).collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+
+    /// What the chat says of review `id`.
+    pub(crate) fn note(&self, id: u64, review: &Review) -> String {
+        let count = review.proposed.len();
+        let files = if count == 1 { "file" } else { "files" };
+        let mut note = format!("Review {id} · {count} {files}");
+        if let Some(summary) = self.summary(review) {
+            let _ = write!(note, "\n{summary}");
+        }
+        note
+    }
+}
+
+pub(crate) fn nodes_of(flow: &Value) -> Vec<Value> {
+    flow["nodes"].as_array().cloned().unwrap_or_default()
+}
+
+/// What `work` proposes on the user's files as they are now: inspects open
+/// buffers/disk for each changed file, sends diverged files through `review/join`, and returns the populated [`Review`].
+pub(crate) async fn assemble_review(host: &Host, work: &Work) -> Result<Review, String> {
+    let target = &work.target;
     let buffers = open_buffers(host).await.map_err(|err| err.message)?;
+    let changes = work.plan.changes.clone();
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let currents =
         review_io::resolve_current_files(host, target.project_root.clone(), buffers, paths).await?;
     let root = target.project_root.clone();
+    let left_out = work.plan.left_out.clone();
     let (mut review, diverged) = tokio::task::spawn_blocking(move || {
         let mut review = Review::default();
         let mut diverged = Vec::new();
@@ -162,18 +203,18 @@ async fn assemble_review(
     })
     .await
     .map_err(|err| err.to_string())?;
-    if diverged.is_empty() {
-        return Ok(review);
+    if !diverged.is_empty() {
+        let target = target.clone();
+        let (base, head) = (work.base.clone(), work.head.clone());
+        review = tokio::task::spawn_blocking(move || {
+            apply_joined(&target, &base, &head, &mut review, diverged);
+            review
+        })
+        .await
+        .map_err(|err| err.to_string())?;
     }
-    let target = target.clone();
-    let base = base.to_owned();
-    let head = head.to_owned();
-    tokio::task::spawn_blocking(move || {
-        apply_joined(&target, &base, &head, &mut review, diverged);
-        review
-    })
-    .await
-    .map_err(|err| err.to_string())
+    review.left_out(left_out);
+    Ok(review)
 }
 
 /// Calls `review/join` on the daemon for `diverged` files and folds the results
@@ -183,7 +224,7 @@ fn apply_joined(
     base: &str,
     head: &str,
     review: &mut Review,
-    diverged: Vec<(crate::review_wire::Change, Current)>,
+    diverged: Vec<(Change, Current)>,
 ) {
     let join_files: Vec<Value> = diverged
         .iter()
@@ -214,6 +255,7 @@ fn apply_joined(
             for (change, _) in diverged {
                 review.hold(change.path, &why);
             }
+            review.join_failed = Some(err);
         }
     }
 }

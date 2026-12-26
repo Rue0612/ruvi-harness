@@ -56,7 +56,7 @@ pub(crate) struct JoinFileResult {
 }
 
 /// What the agent changed, as the daemon read it.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Plan {
     #[serde(default)]
@@ -65,6 +65,9 @@ pub(crate) struct Plan {
     pub left_out: Vec<LeftOut>,
     #[serde(default)]
     pub skipped: Skipped,
+    /// The path of the test that judged the work of a team's agent.
+    #[serde(default)]
+    pub judging_test: Option<String>,
 }
 
 impl Plan {
@@ -74,7 +77,7 @@ impl Plan {
 }
 
 /// One changed text file.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Change {
     pub path: String,
@@ -89,14 +92,14 @@ pub(crate) struct Change {
 }
 
 /// A changed file the daemon left out, and why.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub(crate) struct LeftOut {
     pub path: String,
     pub reason: String,
 }
 
 /// Entries git's diff left out.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Skipped {
     #[serde(default)]
@@ -139,6 +142,29 @@ pub(crate) struct OpenBuffer {
     pub modified: bool,
 }
 
+/// The user's copy of a proposed file, which the review was made on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Before {
+    pub path: String,
+    /// Its buffer, when it was open.
+    pub buffer: Option<u64>,
+    /// `None` without a file.
+    pub text: Option<String>,
+}
+
+impl Before {
+    fn new(path: &str, current: &Current) -> Self {
+        let (text, buffer) = match current {
+            Current::Text { text, buffer } => (Some(text.clone()), buffer.map(|(id, _)| id)),
+            Current::Missing | Current::Unreadable => (None, None),
+        };
+        Self {
+            path: path.to_owned(),
+            buffer,
+            text,
+        }
+    }
+}
 /// What one turn's review holds, built file by file.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Review {
@@ -146,10 +172,14 @@ pub(crate) struct Review {
     pub proposed: Vec<Value>,
     /// Their paths from the repository root.
     pub proposed_paths: BTreeSet<String>,
+    /// The user's copies they were made on. Some may not be proposed.
+    pub befores: Vec<Before>,
     /// Dual-edited Rust symbols per proposed path.
     pub both_sides: BTreeMap<String, Vec<MarkedSymbol>>,
     /// Paths and why they stay on the agent's branch.
     pub held: Vec<(String, String)>,
+    /// Why the daemon could not join the files that need it.
+    pub join_failed: Option<String>,
     bytes: usize,
 }
 
@@ -168,6 +198,7 @@ impl Review {
             self.hold(path, "deleted; Ruvi's review cannot delete files yet");
             return;
         };
+        self.befores.push(Before::new(&path, &current));
         let (old, buffer) = match (base_sha256, current) {
             (None, Current::Missing) => (String::new(), None),
             (Some(base), Current::Text { text, buffer }) if text_sha256(&text) == base => {
@@ -198,6 +229,7 @@ impl Review {
             return None;
         }
         if matches!(current, Current::Unreadable) {
+            self.befores.push(Before::new(&change.path, &current));
             self.hold(change.path, "changed on both sides");
             return None;
         }
@@ -210,6 +242,7 @@ impl Review {
             return Some((change, current));
         }
         let new_text = change.text?;
+        self.befores.push(Before::new(&change.path, &current));
         let (old, buffer) = match current {
             Current::Missing => (String::new(), None),
             Current::Text { text, buffer } => (text, buffer),
@@ -233,6 +266,7 @@ impl Review {
                     self.hold(path, "changed on both sides");
                     return;
                 };
+                self.befores.push(Before::new(&path, &current));
                 let (old, buffer) = match current {
                     Current::Text { text: old, buffer } => (old, buffer),
                     Current::Missing => (String::new(), None),

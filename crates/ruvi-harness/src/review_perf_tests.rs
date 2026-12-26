@@ -17,6 +17,27 @@ const BENCH_OPEN_BUFFERS: usize = 50;
 const BENCH_MATCHED_BUFFERS: usize = 25;
 const BENCH_FILE_BYTES: usize = 30 * 1024;
 
+fn test_target(id: &str, root: &Path, sock_dir: &Path) -> Target {
+    Target {
+        id: id.to_owned(),
+        project_root: root.to_path_buf(),
+        socket: sock_dir.join(DEFAULT_SOCKET_NAME),
+    }
+}
+
+fn work_for(target: Target, changes: Vec<Change>) -> Work {
+    let plan = Plan {
+        changes,
+        ..Default::default()
+    };
+    Work {
+        target,
+        base: "b".repeat(40),
+        head: "h".repeat(40),
+        plan,
+    }
+}
+
 /// Runs a minimal fake daemon serving one `review/prepare` and one `chat/reviewed`.
 fn review_daemon(dir: &Path, prepared: Value) -> std::thread::JoinHandle<()> {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
@@ -122,15 +143,13 @@ async fn after_turn_keeps_heartbeat_and_concurrent_host_messages_moving() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let host = Host::new(tx);
     let reviews = Reviews::default();
-    let target = Target {
-        id: "resp-1".to_owned(),
-        project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
-    };
+    let target = test_target("resp-1", root.path(), sock.path());
 
-    let done = Arc::new(AtomicBool::new(false));
-    let ticks = Arc::new(AtomicUsize::new(0));
-    let concurrent_msgs = Arc::new(AtomicUsize::new(0));
+    let (done, ticks, concurrent_msgs) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+    );
 
     let heartbeat = tokio::spawn({
         let (done, ticks, host) = (Arc::clone(&done), Arc::clone(&ticks), host.clone());
@@ -206,19 +225,17 @@ fn buffer_index_preserves_symlink_matching_and_first_buffer_precedence() {
     let link_file = link_root.join("a.rs");
     std::fs::write(&real_file, "fn a() {}\n").unwrap();
 
+    let open = |buffer, path, modified| OpenBuffer {
+        buffer,
+        path,
+        modified,
+    };
+
     // Earlier canonical match (index 0) must beat a later literal match (index 1),
     // matching `buffers.iter().find(|b| same(&b.path))`.
     let buffers = vec![
-        OpenBuffer {
-            buffer: 10,
-            path: real_file.clone(),
-            modified: false,
-        },
-        OpenBuffer {
-            buffer: 20,
-            path: link_file.clone(),
-            modified: true,
-        },
+        open(10, real_file.clone(), false),
+        open(20, link_file.clone(), true),
     ];
     let index = BufferIndex::build(&buffers);
     assert_eq!(index.find(&link_file), Some(0));
@@ -232,18 +249,7 @@ fn buffer_index_preserves_symlink_matching_and_first_buffer_precedence() {
 
     // Unsaved new buffer (nonexistent on disk) still matches by exact path.
     let missing = root.path().join("unsaved.rs");
-    let with_missing = vec![
-        OpenBuffer {
-            buffer: 30,
-            path: real_file,
-            modified: false,
-        },
-        OpenBuffer {
-            buffer: 40,
-            path: missing.clone(),
-            modified: true,
-        },
-    ];
+    let with_missing = vec![open(30, real_file, false), open(40, missing.clone(), true)];
     let missing_index = BufferIndex::build(&with_missing);
     assert_eq!(missing_index.find(&missing), Some(1));
 }
@@ -273,11 +279,7 @@ async fn out_of_order_editor_text_preserves_plan_order_and_bounds_concurrency() 
 
     let (tx, mut rx) = mpsc::unbounded_channel();
     let host = Host::new(tx);
-    let target = Target {
-        id: "order-1".to_owned(),
-        project_root: root.path().to_path_buf(),
-        socket: root.path().join(DEFAULT_SOCKET_NAME),
-    };
+    let target = test_target("order-1", root.path(), root.path());
 
     let in_flight = Arc::new(AtomicUsize::new(0));
     let max_in_flight = Arc::new(AtomicUsize::new(0));
@@ -318,7 +320,7 @@ async fn out_of_order_editor_text_preserves_plan_order_and_bounds_concurrency() 
         }
     });
 
-    let review = assemble_review(&host, &target, &"b".repeat(40), &"h".repeat(40), changes)
+    let review = assemble_review(&host, &work_for(target, changes))
         .await
         .unwrap();
     responder.abort();
@@ -404,17 +406,14 @@ async fn benchmark_200_files_50_buffers() {
 
     let (tx, mut rx) = mpsc::unbounded_channel();
     let host = Host::new(tx);
-    let target = Target {
-        id: "bench-1".to_owned(),
-        project_root: root.path().to_path_buf(),
-        socket: root.path().join(DEFAULT_SOCKET_NAME),
-    };
+    let target = test_target("bench-1", root.path(), root.path());
 
-    let done = Arc::new(AtomicBool::new(false));
-    let ticks = Arc::new(AtomicUsize::new(0));
-    let max_gap_us = Arc::new(AtomicUsize::new(0));
-    let in_flight = Arc::new(AtomicUsize::new(0));
-    let max_in_flight = Arc::new(AtomicUsize::new(0));
+    let (done, ticks, max_gap_us) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let (in_flight, max_in_flight) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
 
     let heartbeat = tokio::spawn({
         let (done, ticks, max_gap_us) = (
@@ -473,10 +472,9 @@ async fn benchmark_200_files_50_buffers() {
         }
     });
 
+    let work = work_for(target, changes);
     let started = Instant::now();
-    let review = assemble_review(&host, &target, &"b".repeat(40), &"h".repeat(40), changes)
-        .await
-        .unwrap();
+    let review = assemble_review(&host, &work).await.unwrap();
     let elapsed = started.elapsed();
     done.store(true, Ordering::Relaxed);
     responder.abort();

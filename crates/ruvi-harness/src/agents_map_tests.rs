@@ -71,7 +71,10 @@ impl Rig {
             data_dir: self.dir.path().to_owned(),
             socket: self.dir.path().join(DEFAULT_SOCKET_NAME),
         };
-        tokio::spawn(async move { map.open(&host, Chats::default(), place, "n").await })
+        tokio::spawn(async move {
+            map.open(&host, Chats::default(), place, &KeysConfig::default())
+                .await
+        })
     }
 
     /// The parameters of the next call, a `method`, answered with `answer`.
@@ -106,8 +109,6 @@ async fn the_map_follows_the_daemon_until_it_closes() {
     opening.await.unwrap().unwrap();
 
     let done = json!({ "result": null });
-    let same = rig.take(methods::UI_FLOW_UPDATE, &done).await;
-    assert_eq!(same["nodes"], map["nodes"]);
     let works = rig.take(methods::UI_FLOW_UPDATE, &done).await;
     assert_eq!(works["nodes"][1]["card"]["status"]["text"], "working");
     assert_eq!(works.get("active"), None, "the user's card stays selected");
@@ -157,6 +158,13 @@ async fn without_a_daemon_the_user_reads_why() {
         socket: dir.path().join(DEFAULT_SOCKET_NAME),
     };
     let map = AgentsMap::default();
-    let opened = map.open(&Host::new(tx), Chats::default(), place, "n").await;
+    let opened = map
+        .open(
+            &Host::new(tx),
+            Chats::default(),
+            place,
+            &KeysConfig::default(),
+        )
+        .await;
     assert!(opened.unwrap_err().1.contains("not running"));
 }
