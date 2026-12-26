@@ -37,9 +37,11 @@ collective = { version = "0.1.5", path = "crates/collective" }
 ruvi-harness-sandbox = { version = "0.1.5", path = "crates/ruvi-harness-sandbox" }
 ruvi-harnessd = { version = "0.1.5", path = "crates/ruvi-harnessd" }
 # Pinned to a commit on Ruvi's main, so it only moves when this line changes.
-ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "88998e734acef36471cc5c8aa6c838bd771b01bd", features = ["tokio"] }
+ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "fed2aab166ab46ed6748a3d6d492acf7e7bfcf3b", features = ["tokio"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# Single-pass multi-pattern scanner for outbound secret/canary detection.
+aho-corasick = "1.1"
 toml = { version = "1.1", default-features = false, features = ["std", "parse", "serde", "display"] }
 agent-client-protocol-schema = { version = "1", default-features = false }
 sha2 = "0.11"

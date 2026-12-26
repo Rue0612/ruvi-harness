@@ -292,6 +292,7 @@ impl Supervisor {
             model: start.model.clone(),
             resume: start.resume,
             told_first,
+            max_env_secrets: self.config.max_env_secrets,
         });
         let kept = launched.map_err(err_code(AGENT_ERROR)).and_then(|started| {
             let chat = Chat {
