@@ -52,6 +52,6 @@ startup  = true
 
 [permissions]
 # Narrowed zero-trust thin-plugin grants (ADR 0015):
-# `:Harness` forwards requests over `daemon.sock` inside Ruvi's plugin data dir
+# `:harness` forwards requests over `daemon.sock` inside Ruvi's plugin data dir
 # (`listen-local`) to `ruvi-harnessd`; no `exec`, `network`, or `git-write` in the editor sandbox.
 request = ["ui", "review", "editor-read", "project-read", "listen-local"]

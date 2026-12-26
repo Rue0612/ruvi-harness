@@ -59,7 +59,7 @@ fn locate_refuses_an_agent_that_is_not_running() {
         ],
     );
     let err = locate(&target(dir.path())).unwrap_err();
-    assert_eq!(err, "a-1: not running; start an agent with :Harness start");
+    assert_eq!(err, "a-1: not running; start an agent with :harness start");
     served.join().unwrap();
 }
 

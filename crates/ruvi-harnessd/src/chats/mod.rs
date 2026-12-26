@@ -56,7 +56,7 @@ pub enum ChatError {
     #[error("no saved chat `{0}`")]
     NotFound(String),
     /// Its agent runs, or it is being continued or deleted.
-    #[error("`{0}` is in use; stop its agent first with `:Harness stop {0}`")]
+    #[error("`{0}` is in use; stop its agent first with `:harness stop {0}`")]
     InUse(String),
     /// Its files could not be read or written.
     #[error("cannot use the saved chat: {0}")]

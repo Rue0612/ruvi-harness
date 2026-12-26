@@ -131,7 +131,7 @@ async fn a_teams_chat_opens_without_its_agent() {
     assert!(!rig.was_asked("chat/continue"));
 }
 
-/// `:Harness chat` and its key open the list of the home.
+/// `:harness chat` and its key open the list of the home.
 #[tokio::test]
 async fn the_command_and_the_key_list_the_chats() {
     let mut rig = Rig::new(&[], &[]).await;

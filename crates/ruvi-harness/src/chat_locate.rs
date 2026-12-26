@@ -35,7 +35,7 @@ pub fn locate(target: &Target) -> Result<PathBuf, String> {
         Ok(worktree)
     } else {
         Err(format!(
-            "{}: not running; start an agent with :Harness start",
+            "{}: not running; start an agent with :harness start",
             target.id
         ))
     }

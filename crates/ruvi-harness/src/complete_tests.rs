@@ -1,4 +1,4 @@
-//! Which values `:Harness` completes, and how the daemon's answers become
+//! Which values `:harness` completes, and how the daemon's answers become
 //! items.
 
 use serde_json::json;

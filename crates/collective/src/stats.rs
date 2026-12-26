@@ -1,4 +1,4 @@
-//! Pure types for the `:HarnessStats` token flight recorder
+//! Pure types for the `:harnessstats` token flight recorder
 //! (`docs/memory-design.md` §8). No I/O: persistence lives elsewhere.
 
 use serde::{Deserialize, Serialize};
