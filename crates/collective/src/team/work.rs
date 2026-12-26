@@ -1,0 +1,163 @@
+//! What happened to one task: its agent, the tries, and the agents that
+//! gave up.
+
+use super::{AfterFailure, TeamError};
+
+/// Failures of one kind that close an agent.
+pub(super) const MAX_SAME_FAILURES: usize = 3;
+/// Agents a task gets before the user decides.
+const MAX_AGENTS: usize = 2;
+
+/// How a task's test failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    /// What went wrong. It never has the test's code.
+    pub message: String,
+    /// Where, as `path:line:column`.
+    pub at: Option<String>,
+}
+
+impl Failure {
+    /// Whether both went wrong in the same way. Lines move as the agent
+    /// edits, so the place does not count.
+    #[must_use]
+    pub fn is_like(&self, other: &Self) -> bool {
+        self.message == other.message
+    }
+}
+
+/// Why an agent closed without finishing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Its test kept failing in the same way.
+    SameFailure(Failure),
+    /// It reached its limit of tokens or cost.
+    Limit,
+    /// Its process ended or could not go on.
+    Ended,
+    /// The user stopped it.
+    Stopped,
+}
+
+/// An agent that closed without finishing. Its work stays for the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Closed {
+    /// Its id.
+    pub agent: String,
+    /// Why it closed.
+    pub why: Why,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Stage {
+    /// With no agent.
+    Open,
+    Working {
+        agent: String,
+        failures: Vec<Failure>,
+    },
+    Review {
+        agent: String,
+    },
+    Stuck,
+    Done,
+}
+
+/// What happened to one task.
+#[derive(Clone, Debug)]
+pub struct Work {
+    pub(super) stage: Stage,
+    /// Agents it may still get before the user decides.
+    pub(super) agents_left: usize,
+    pub(super) tokens: u64,
+    closed: Vec<Closed>,
+}
+
+impl Default for Work {
+    fn default() -> Self {
+        Self {
+            stage: Stage::Open,
+            agents_left: MAX_AGENTS,
+            tokens: 0,
+            closed: Vec::new(),
+        }
+    }
+}
+
+impl Work {
+    /// The agent that works on it.
+    #[must_use]
+    pub fn agent(&self) -> Option<&str> {
+        match &self.stage {
+            Stage::Working { agent, .. } => Some(agent),
+            _ => None,
+        }
+    }
+
+    /// The agent whose work waits for the user's review.
+    #[must_use]
+    pub fn in_review(&self) -> Option<&str> {
+        match &self.stage {
+            Stage::Review { agent } => Some(agent),
+            _ => None,
+        }
+    }
+
+    /// How many times its agent said it was done and the test failed.
+    #[must_use]
+    pub const fn tries(&self) -> usize {
+        match &self.stage {
+            Stage::Working { failures, .. } => failures.len(),
+            _ => 0,
+        }
+    }
+
+    /// The agents that gave up, the first one first.
+    #[must_use]
+    pub fn closed(&self) -> &[Closed] {
+        &self.closed
+    }
+
+    /// The tokens of all its agents.
+    #[must_use]
+    pub const fn tokens(&self) -> u64 {
+        self.tokens
+    }
+
+    pub(super) const fn is_done(&self) -> bool {
+        matches!(self.stage, Stage::Done)
+    }
+
+    pub(super) fn give(&mut self, agent: &str) {
+        self.stage = Stage::Working {
+            agent: agent.to_owned(),
+            failures: Vec::new(),
+        };
+    }
+
+    /// The failures of `agent`, which must have the task.
+    pub(super) fn failures_of(&mut self, agent: &str) -> Result<&mut Vec<Failure>, TeamError> {
+        match &mut self.stage {
+            Stage::Working {
+                agent: its,
+                failures,
+            } if its == agent => Ok(failures),
+            _ => Err(TeamError::NotItsAgent),
+        }
+    }
+
+    pub(super) fn close(&mut self, agent: &str, why: Why) -> Result<AfterFailure, TeamError> {
+        self.failures_of(agent)?;
+        self.closed.push(Closed {
+            agent: agent.to_owned(),
+            why,
+        });
+        self.agents_left = self.agents_left.saturating_sub(1);
+        if self.agents_left == 0 {
+            self.stage = Stage::Stuck;
+            return Ok(AfterFailure::Stuck);
+        }
+        self.stage = Stage::Open;
+        Ok(AfterFailure::NewAgent)
+    }
+}
