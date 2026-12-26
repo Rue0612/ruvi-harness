@@ -1,4 +1,5 @@
-//! The plan of a team of agents (`docs/collective-design.md` §3).
+//! The plan of a team of agents (`docs/collective-design.md` §3, decision
+//! `0030`).
 //!
 //! A model writes it, so every part is untrusted: sizes are capped, unknown
 //! fields are refused, and names take a small set of characters, so none can
