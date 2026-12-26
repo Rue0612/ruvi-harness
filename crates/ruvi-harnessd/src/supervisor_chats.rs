@@ -102,9 +102,21 @@ impl Supervisor {
         let req: ChatReviewedParams = parse_params(params)?;
         let head =
             ObjectId::parse(&req.head).map_err(|err| (INVALID_PARAMS, format!("head: {err}")))?;
-        let key = self.chat_key(&req.chat)?;
+        let store = WorktreeStore::open(&req.chat.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let test = self.shows_test(&store, &req.chat.id, head.as_str());
+        // A review can start at a commit that is on no branch, made of the
+        // agent's work, accepted code and a judging test. Git deletes those in time.
+        let head = store
+            .review_range(&req.chat.id)
+            .and_then(|range| store.on_the_way(head.as_str(), &range.tip))
+            .unwrap_or_else(|_| head.as_str().to_owned());
+        let key = ChatKey::new(store.repo_root(), &req.chat.id).map_err(err_code(CHAT_ERROR))?;
         self.chats
-            .change(&key, |chat| chat.reviewed = Some(head.as_str().to_owned()))
+            .change(&key, |chat| {
+                chat.reviewed = Some(head);
+                chat.reviewed_test = test;
+            })
             .map_err(err_code(CHAT_ERROR))?;
         Ok(json!({}))
     }
@@ -118,6 +130,7 @@ impl Supervisor {
             json!({
                 "id": chat.id,
                 "backend": chat.backend,
+                "model": chat.model,
                 "title": chat.title,
                 "lastUsed": chat.last_used,
                 "running": self.agents.get(&root, &chat.id).is_some(),
@@ -154,7 +167,7 @@ impl Supervisor {
         let kept = self.chats.change(&slot.chat, |chat| {
             chat.title = chat.title.take().or(title);
             chat.last_used = now();
-            chat.remade = false;
+            (chat.remade, chat.unread) = (false, false);
         });
         if let Err(err) = kept {
             eprintln!("ruvi-harnessd: chat `{}`: {err}", slot.chat.id());

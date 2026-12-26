@@ -73,6 +73,10 @@ mod unix {
             last_used,
             remade: false,
             reviewed: None,
+            reviewed_test: false,
+            model: None,
+            unread: false,
+            memory: 0,
         };
         let hold = chats.hold(&key).expect("hold chat");
         chats.store(&hold, &chat).expect("store chat");
@@ -80,7 +84,7 @@ mod unix {
     }
 
     fn populate_memory_tree(chats: &Chats, key: &ChatKey) {
-        let mem = chats.memory_dir(key);
+        let mem = chats.memory_dir(key, 0);
         for d in 0..SUBDIRS_PER_CHAT {
             let sub = mem.join(format!("dir-{d:02}"));
             fs::create_dir_all(&sub).expect("create memory subdir");

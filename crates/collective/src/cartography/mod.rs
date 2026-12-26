@@ -10,6 +10,7 @@
 //! - [`ast1`]: the `sha256-ast1` symbol content hash over a parser-neutral
 //!   token stream (design §4).
 //! - [`blast`]: blast radius, reverse reachability bounded by depth.
+//! - [`contracts`]: whether code keeps the contracts of a team's plan.
 //! - [`graph`]: the symbol graph of a tree, references resolved by name.
 //! - [`join_check`]: pure `sha256-ast1` symbol verification for 3-way joins.
 //! - [`names`]: qualname segments, the crate and module a path implies, and
@@ -27,6 +28,7 @@ pub mod ambient;
 pub mod arch_diff;
 pub mod ast1;
 pub mod blast;
+pub mod contracts;
 pub mod graph;
 mod index;
 pub mod join_check;
