@@ -7,10 +7,9 @@
 //! overwritten. Everything else is listed in the review's description, and
 //! in the chat, for `git merge` of the agent's branch.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::host::{Host, HostError};
 use ruvi_harnessd::client::DaemonClient;
@@ -22,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::chat::Target;
 use crate::protocol::{Position, methods};
-use crate::review_mutants::Mutations;
+pub use crate::review_heads::Reviews;
 use crate::review_proofs::{OpenedReview, add_proofs};
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
@@ -33,33 +32,6 @@ const REVIEW_POLICY: &str = "review";
 const PROPOSE_BUDGET_BYTES: usize = 7 * 1024 * 1024;
 /// Title prefix of a turn's review tab.
 const REVIEW_TITLE_PREFIX: &str = "Review";
-
-/// The head each agent's last review ended at, so the next review holds only
-/// later work.
-#[derive(Clone, Default)]
-pub struct Reviews {
-    heads: Arc<Mutex<HashMap<(PathBuf, String), String>>>,
-    /// The open walkthroughs that can test their tests.
-    pub(crate) mutations: Mutations,
-}
-
-impl Reviews {
-    fn lock(&self) -> MutexGuard<'_, HashMap<(PathBuf, String), String>> {
-        self.heads.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn key(target: &Target) -> (PathBuf, String) {
-        (target.project_root.clone(), target.id.clone())
-    }
-
-    fn since(&self, target: &Target) -> Option<String> {
-        self.lock().get(&Self::key(target)).cloned()
-    }
-
-    fn reviewed(&self, target: &Target, head: String) {
-        self.lock().insert(Self::key(target), head);
-    }
-}
 
 /// `review/prepare`'s answer.
 #[derive(Debug, Deserialize)]
@@ -298,7 +270,7 @@ pub async fn after_turn(
         }
     };
     if plan.is_empty() {
-        reviews.reviewed(target, head);
+        reviews.reviewed(target, head).await;
         return Ok(None);
     }
     let buffers = open_buffers(host).await.map_err(|err| err.message)?;
@@ -311,7 +283,7 @@ pub async fn after_turn(
     let branch = format!("{BRANCH_PREFIX}{}", target.id);
     let summary = review.summary(&branch, &plan.skipped);
     if review.proposed.is_empty() {
-        reviews.reviewed(target, head);
+        reviews.reviewed(target, head).await;
         return Ok(summary);
     }
     let count = review.proposed.len();
@@ -326,7 +298,9 @@ pub async fn after_turn(
         )
         .await
         .map_err(|err| err.message)?;
-    reviews.reviewed(target, head.clone());
+    reviews
+        .proposed(target, shown.review, &base, head.clone())
+        .await;
     let files = if count == 1 { "file" } else { "files" };
     let mut note = format!("Review {} · {count} {files}", shown.review);
     if let Some(summary) = summary {

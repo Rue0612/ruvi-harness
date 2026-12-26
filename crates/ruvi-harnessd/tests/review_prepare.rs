@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ruvi_harnessd::chats::{Chat, ChatKey, Chats};
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::supervisor::{GlobalQuotas, INVALID_PARAMS, REVIEW_ERROR, Supervisor};
 use serde_json::{Value, json};
@@ -44,7 +45,7 @@ fn write(dir: &Path, path: &str, contents: &[u8]) {
 
 struct Fixture {
     _repo: tempfile::TempDir,
-    _data: tempfile::TempDir,
+    data: tempfile::TempDir,
     repo: PathBuf,
     supervisor: Supervisor,
 }
@@ -63,7 +64,7 @@ impl Fixture {
             .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
         Self {
             _repo: repo_dir,
-            _data: data_dir,
+            data: data_dir,
             repo,
             supervisor,
         }
@@ -206,6 +207,39 @@ fn since_limits_the_review_to_later_work() {
         .filter_map(|c| c["path"].as_str())
         .collect();
     assert_eq!(paths, ["docs/notes.md"]);
+}
+
+/// What a Ruvi opened again does: it names no commit.
+#[test]
+fn without_since_the_review_starts_at_the_head_the_chat_kept() {
+    let fx = Fixture::new();
+    let (id, worktree) = fx.new_worktree();
+    let chats = Chats::new(fx.data.path());
+    let repo = fx.repo.canonicalize().expect("repo");
+    let key = ChatKey::new(&repo, &id).expect("key");
+    let chat = Chat {
+        id: id.clone(),
+        backend: "test".to_owned(),
+        session_id: "s-1".to_owned(),
+        title: None,
+        last_used: 0,
+        remade: false,
+        reviewed: None,
+    };
+    let hold = chats.hold(&key).expect("hold");
+    chats.store(&hold, &chat).expect("chat");
+    write(&worktree, "src/lib.rs", NEW_RS.as_bytes());
+    let first = fx.prepare(&id, None);
+    if plan_or_skip(&first).is_none() {
+        return;
+    }
+    let head = first["result"]["head"].clone();
+    let params = json!({ "repoPath": fx.repo, "id": id, "head": head });
+    let kept = fx.call("chat/reviewed", &params);
+    assert_eq!(kept["result"], json!({}), "{kept}");
+    write(&worktree, "docs/notes.md", ADDED_MD.as_bytes());
+    let second = fx.prepare(&id, None);
+    assert_eq!(second["result"]["base"], head, "{second}");
 }
 
 #[test]

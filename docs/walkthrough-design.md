@@ -9,6 +9,7 @@ A flow has up to 64 nodes, 128 edges, 12 filters and 8 tags. Texts: 512 characte
 ## 2. The review
 
 1. **Trees:** from the agent's last review, or from `merge-base` the first time, to its new checkpoint.
+   The daemon keeps in the chat how far you finished or cancelled its reviews, so this also holds after you close Ruvi. A review still open then is proposed again.
 2. **Proposed files:** only if your text is still the one the agent started from, by SHA-256. A file you also changed is listed for `git merge`, never merged silently.
 3. **Edits:** the whole new text. Ruvi finds the changes itself.
 4. **Never proposed,** only listed with the reason: deleted, binary or too large files, symlinks and submodules.

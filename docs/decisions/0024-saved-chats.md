@@ -10,7 +10,7 @@ Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message
 - **`saved_chats_days`** (30) counts from the last message. `0` deletes a chat when its agent ends. The daemon looks every hour. It never deletes the chat of a running agent, a worktree or a branch.
 - **Deleting is at once and for good,** with one key and no question.
 - An id stays taken while its chat is saved, so no other agent gets the chat.
-- Five messages: `chat/save`, `chat/list`, `chat/read`, `chat/delete` and `chat/continue`.
+- Six messages: `chat/save`, `chat/list`, `chat/read`, `chat/delete`, `chat/continue` and `chat/reviewed`, which keeps how far you finished the agent's reviews.
 
 **Why:** closing Ruvi or stopping an agent lost the conversation.
 

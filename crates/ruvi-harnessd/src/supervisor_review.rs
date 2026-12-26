@@ -11,6 +11,7 @@ use ruvi_harness_sandbox::Bubblewrap;
 use crate::cartography::{
     DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, TreeIndex, find_indexer, index_tree,
 };
+use crate::chats::ChatKey;
 use crate::git_reader::{GitReadError, GitReader, GitReaderSpec, ObjectId, SharedReader, TreeDiff};
 use crate::review::{ReviewPlan, build_plan};
 use crate::supervisor::{
@@ -18,7 +19,7 @@ use crate::supervisor::{
     parse_params,
 };
 use crate::walkthrough::{ChangedFile, SYMBOLS_FIELD, Status, WalkthroughInput, build_flow};
-use crate::worktrees::WorktreeStore;
+use crate::worktrees::{ReviewRange, WorktreeStore};
 use collective::cartography::graph::SymbolGraph;
 
 /// Directory under the data dir that holds the git reader's shims.
@@ -31,8 +32,8 @@ const OBJECTS_DIR: &str = "objects";
 struct ReviewPrepareParams {
     repo_path: PathBuf,
     id: String,
-    /// The commit the previous review of this agent ended at; without it the
-    /// review starts where the agent's branch forked from `HEAD`.
+    /// The commit the previous review of this agent ended at; without it,
+    /// [`Supervisor::review_base`] says.
     #[serde(default)]
     since: Option<String>,
 }
@@ -64,7 +65,7 @@ impl Supervisor {
         let head = ObjectId::parse(&range.tip).map_err(err_code(REVIEW_ERROR))?;
         let base = match since {
             Some(since) => since,
-            None => ObjectId::parse(&range.fork).map_err(err_code(REVIEW_ERROR))?,
+            None => self.review_base(&store, &req.id, &range)?,
         };
         let mut reader = self.object_reader(&store)?;
         let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
@@ -98,6 +99,25 @@ impl Supervisor {
             answer["walkthroughSymbols"] = symbols;
         }
         Ok(answer)
+    }
+
+    /// Where a review of agent `id` starts when the client names no commit:
+    /// the one its chat kept, while that is still part of the agent's work,
+    /// else the fork point.
+    pub(crate) fn review_base(
+        &self,
+        store: &WorktreeStore,
+        id: &str,
+        range: &ReviewRange,
+    ) -> Result<ObjectId, RpcError> {
+        let reviewed = ChatKey::new(store.repo_root(), id)
+            .and_then(|key| self.chats.load(&key))
+            .ok()
+            .and_then(|chat| chat.reviewed)
+            .filter(|commit| ObjectId::parse(commit).is_ok())
+            .filter(|commit| store.is_in_range(commit, range));
+        let base = reviewed.as_ref().unwrap_or(&range.fork);
+        ObjectId::parse(base).map_err(err_code(REVIEW_ERROR))
     }
 
     /// The confined reader of the repository's objects.
