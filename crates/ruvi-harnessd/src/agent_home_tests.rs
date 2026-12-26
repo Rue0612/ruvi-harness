@@ -3,6 +3,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::config_backends::FixedFile;
 
 fn config(home_files: &serde_json::Value) -> BackendConfig {
     serde_json::from_value(json!({
@@ -62,4 +63,21 @@ fn a_missing_home_file_stops_the_start() {
     let config = config(&json!([{ "source": source, "target": ".agent/login" }]));
     let err = prepare(&config, &tmp.path().join("home"), tmp.path()).unwrap_err();
     assert!(matches!(err, LaunchError::HomeFile(path, _) if path == source));
+}
+
+#[test]
+fn a_fixed_file_is_written_in_the_read_only_home() {
+    const READ_ONLY: u32 = 0o400;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let mut config = config(&json!([]));
+    config.home_fixed = vec![FixedFile {
+        target: ".agent/settings.json".to_owned(),
+        text: "{}".to_owned(),
+    }];
+    let mounts = prepare(&config, &home, &tmp.path().join("memory")).unwrap();
+    assert_eq!(mounts.read_only, [(home.clone(), home.clone())]);
+    let file = home.join(".agent/settings.json");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{}");
+    assert_eq!(mode(&file), READ_ONLY);
 }

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use super::{BackendConfig, BackendConfigError, expand_home};
+use super::{BackendConfig, BackendConfigError, FixedFile, expand_home};
 use crate::backend::permission::DEFAULT_PERMISSION_TIMEOUT;
 use crate::backend::{BackendKind, DEFAULT_TURN_TIMEOUT};
 use crate::config::HarnessConfig;
@@ -189,4 +189,47 @@ fn home_files_are_never_writable() {
     copied.home_files[0].copy = true;
     let err = copied.validate("c").unwrap_err();
     assert!(err.to_string().contains("remove `copy`"), "{err}");
+}
+
+/// Nothing the user lists may replace a file the driver fixes, or let the
+/// agent write it.
+#[test]
+fn fixed_files_cannot_be_replaced_or_writable() {
+    let fixed = |target: &str| {
+        let mut agent = claude();
+        agent.home_writable = vec![".claude/projects".to_owned()];
+        agent.home_fixed = vec![FixedFile {
+            target: target.to_owned(),
+            text: "{}".to_owned(),
+        }];
+        agent
+    };
+    assert_eq!(fixed(".claude/settings.json").validate("c"), Ok(()));
+    for target in ["/etc/passwd", "../escape", ".", ""] {
+        let err = fixed(target).validate("c");
+        assert!(
+            matches!(err, Err(BackendConfigError::BadTarget { .. })),
+            "{target}"
+        );
+    }
+    for target in [".claude", ".claude/projects", ".claude/projects/x.json"] {
+        let err = fixed(target).validate("c");
+        assert!(
+            matches!(err, Err(BackendConfigError::WritableHomeFile { .. })),
+            "{target}"
+        );
+    }
+    for target in [".claude/.credentials.json", ".claude/.credentials.json/x"] {
+        let err = fixed(target).validate("c");
+        assert!(
+            matches!(err, Err(BackendConfigError::ReplacedFixedFile { .. })),
+            "{target}"
+        );
+    }
+    let mut twice = fixed(".claude/settings.json");
+    twice.home_fixed.push(twice.home_fixed[0].clone());
+    assert!(matches!(
+        twice.validate("c"),
+        Err(BackendConfigError::ReplacedFixedFile { .. })
+    ));
 }

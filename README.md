@@ -187,6 +187,8 @@ Each agent is a `[plugin.ruvi-harness.config.agents.<id>]` table. Ruvi downloads
 
 A key you write replaces the driver's default completely.
 
+A driver can also fix files in the agent's home, such as the settings that turn the agent's own tools off. They are the same for every agent. Neither the agent nor your config can change them ([decision 0028](./docs/decisions/0028-files-the-driver-fixes.md)).
+
 ```toml
 # With an API key: the agent sees only the placeholder.
 [plugin.ruvi-harness.config.agents.claude-api]
