@@ -22,7 +22,7 @@ use crate::team_map_cards::{
 };
 use crate::team_map_drafts::gone_card;
 use crate::team_places::{
-    Places, Slot, between, beyond, numbered, side_slots, slot, team_slots, unnumbered,
+    Places, Slot, between, beyond, numbered, side_slots, slot, team_slot, team_slots, unnumbered,
 };
 
 /// Most cards over all the maps: Ruvi refuses more (`:help plugin-api`).
@@ -204,18 +204,20 @@ impl<'a> Drawing<'a, '_> {
 
         let mut wanted: Vec<_> = areas
             .iter()
-            .map(|area| (team_id(area), vec![slot(area.place)]))
+            .map(|area| (team_id(area), vec![team_slot(area.place)]))
             .collect();
+        let mut shown: Vec<_> = areas.iter().map(|area| team_slot(area.place)).collect();
+        shown.push(MIDDLE);
         wanted.extend(here.iter().map(|goal| {
             let teams: Vec<_> = areas
                 .iter()
                 .filter(|area| uses(goal, &area.id))
-                .map(|area| slot(area.place))
+                .map(|area| team_slot(area.place))
                 .collect();
             let numbered = if teams.is_empty() {
                 goal.place.map(slot).into_iter().collect()
             } else {
-                between(&teams)
+                between(&teams, &shown)
             };
             (goal_id(map, goal), numbered)
         }));
@@ -314,7 +316,16 @@ impl<'a> Drawing<'a, '_> {
                 self.owed(task, goal),
                 keys,
             ),
-            None => goal_card(goal, area, false, keys),
+            None => {
+                let mut card = goal_card(goal, area, false, keys);
+                if area.is_none() && goal.areas.len() > 1 && Path::new("/tmp/proto").exists() {
+                    let names = self.scene.teams.areas.iter().filter(|a| uses(goal, &a.id));
+                    let names: Vec<_> = names.map(|a| a.name.as_str()).collect();
+                    card.lines.pop();
+                    card.lines.push(vec![crate::agents_map_cards::span(&names.join(" + "), MUTED)]);
+                }
+                card
+            }
         };
         self.put(id, map, at, opens.as_deref(), card);
         self.remember(id, goal, only);
@@ -496,3 +507,7 @@ mod end;
 #[cfg(test)]
 #[path = "team_map_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "team_map_fuzz.rs"]
+mod fuzz;

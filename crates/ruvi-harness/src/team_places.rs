@@ -39,17 +39,40 @@ pub fn slot(number: u32) -> Slot {
     (column, side * ring.min(RINGS))
 }
 
-/// The places for a goal of the teams at `teams`: between them first.
-pub fn between(teams: &[Slot]) -> Vec<Slot> {
+/// The place of team number `number`: beside the project, then further out.
+/// The corners stay free for the goals of two teams.
+pub fn team_slot(number: u32) -> Slot {
+    if !std::path::Path::new("/tmp/proto").exists() { return slot(number); }
+    match usize::try_from(number.saturating_sub(1)) {
+        Ok(at) if at < 4 => NEAR[at],
+        _ => slot(number + 4),
+    }
+}
+
+/// The places for a goal of the teams at `teams`, the best first: near them,
+/// and with nothing of `cards` between it and each of them.
+pub fn between(teams: &[Slot], cards: &[Slot]) -> Vec<Slot> {
     let far = |(c, r): Slot| -> i16 {
-        teams
-            .iter()
-            .map(|t| (t.0 - c).abs() + (t.1 - r).abs())
-            .sum()
+        let one = |t: &Slot| {
+            let (dc, dr) = ((t.0 - c).abs(), (t.1 - r).abs());
+            let inside = |a: i16, b: i16, x: i16| a.min(b) < x && x < a.max(b);
+            let blocked = |x: &Slot| {
+                (dc == 0 && x.0 == c && inside(r, t.1, x.1))
+                    || (dr == 0 && x.1 == r && inside(c, t.0, x.0))
+            };
+            let seen = (dc == 0 || dr == 0) && !cards.iter().any(blocked);
+            dc + dr + if seen { 0 } else { 3 }
+        };
+        teams.iter().map(one).sum()
     };
-    let mut near = NEAR.to_vec();
-    near.sort_by_key(|slot| far(*slot));
-    near
+    if !std::path::Path::new("/tmp/proto").exists() {
+        let mut near = NEAR.to_vec();
+        near.sort_by_key(|s| teams.iter().map(|t| (t.0 - s.0).abs() + (t.1 - s.1).abs()).sum::<i16>());
+        return near;
+    }
+    let mut all: Vec<Slot> = NEAR.into_iter().chain([(0, -2), (0, 2)]).chain(nearest().skip(NEAR.len()).take(28)).collect();
+    all.sort_by_key(|slot| far(*slot));
+    all
 }
 
 /// Every place, the nearest to the middle first.

@@ -5,7 +5,7 @@ use crate::agents_map_cards::NEW;
 
 const ROOT: &str = "/p/ruvi";
 
-fn task(id: &str, state: &str, area: Option<&str>, more: Value) -> Value {
+pub fn task(id: &str, state: &str, area: Option<&str>, more: Value) -> Value {
     let mut task = json!({ "id": id, "goal": format!("Do {id}"), "state": state,
         "owns": [format!("crates/ruvi/src/{id}.rs")], "area": area });
     if let Value::Object(more) = more {
@@ -14,7 +14,7 @@ fn task(id: &str, state: &str, area: Option<&str>, more: Value) -> Value {
     task
 }
 
-fn goal(id: &str, state: &str, areas: &[(&str, u32)], tasks: Vec<Value>) -> Value {
+pub fn goal(id: &str, state: &str, areas: &[(&str, u32)], tasks: Vec<Value>) -> Value {
     let tasks: Vec<Value> = tasks
         .into_iter()
         .enumerate()
@@ -84,7 +84,7 @@ fn teams() -> Teams {
     serde_json::from_value(json!({ "areas": areas, "goals": goals })).unwrap()
 }
 
-fn agents(ids: &[&str]) -> Vec<OnMap> {
+pub fn agents(ids: &[&str]) -> Vec<OnMap> {
     let agent = |id: &&str| {
         json!({ "id": id, "repoRoot": ROOT, "worktree": format!("/wt/{id}"),
             "state": "working", "task": "t", "now": "Bash: cargo test" })
@@ -94,7 +94,7 @@ fn agents(ids: &[&str]) -> Vec<OnMap> {
         .collect()
 }
 
-fn draw(teams: &Teams, agents: &[OnMap], places: &mut Places) -> Cards {
+pub fn draw(teams: &Teams, agents: &[OnMap], places: &mut Places) -> Cards {
     let scene = Scene {
         agents,
         teams,
