@@ -11,6 +11,8 @@ use ruvi_harnessd::agent_chat_read::TOOL_CHAT_READ;
 use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use serde_json::{Value, json};
 
+use std::path::Path;
+
 use super::accepted::{is_accepted_prompt, read_code};
 use super::chat::CHAT_PROMPT;
 use super::contracts::{is_shared_prompt, work_on_shared};
@@ -18,6 +20,7 @@ use super::draft::{PROPOSE_PROMPT, propose};
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::forms::{is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
+use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
@@ -50,6 +53,7 @@ pub fn run_fake_driver() {
         };
         match msg["method"].as_str().unwrap_or_default() {
             _ if must_fail(&msg) => fail(&mut out, id.as_ref()),
+            "driver/initialize" if sees_login_it_must_not() => fail(&mut out, id.as_ref()),
             "driver/initialize" => reply(&mut out, &id.unwrap(), capabilities()),
             "driver/session_open" => {
                 opened = msg["params"].clone();
@@ -310,4 +314,13 @@ fn mcp_tool_count(server: &Value) -> i64 {
         .ok()
         .and_then(|v| v["result"]["tools"].as_array().map(Vec::len))
         .map_or(-1, |n| i64::try_from(n).unwrap_or(-1))
+}
+
+/// Whether a driver that must run bare can read the user's login.
+fn sees_login_it_must_not() -> bool {
+    let Some(home) = std::env::var_os("HOME").filter(|_| std::env::var_os(BARE_ENV).is_some())
+    else {
+        return false;
+    };
+    Path::new(&home).join(LOGIN_TARGET).exists()
 }
