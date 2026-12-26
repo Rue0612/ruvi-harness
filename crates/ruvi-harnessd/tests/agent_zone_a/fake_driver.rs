@@ -17,6 +17,7 @@ use super::git::{GIT_PROMPT, look};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::stop::{DEAF_PROMPT, LONG_COMMAND, LONG_COMMAND_PROMPT, go_deaf};
+use super::team::{is_team_prompt, work};
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
 use super::{
     ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_ANSWER, EXPLAIN_PROMPT_START, FAIL_PROMPT,
@@ -137,6 +138,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(GIT_PROMPT) => look(),
         Some(TAMPER_PROMPT) => tamper(),
         Some(REMEMBER_PROMPT) => remember(opened),
+        Some(prompt) if is_team_prompt(prompt) => work(prompt),
         Some(LONG_COMMAND_PROMPT) => tool_answer(TOOL_SHELL, &json!({ "command": LONG_COMMAND })),
         _ => observations(&opened["mcp_servers"][0]),
     }

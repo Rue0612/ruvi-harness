@@ -55,19 +55,33 @@ impl Supervisor {
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         let lease_id = self.acquire_agent_lease(&req.backend)?;
-        let started = store
-            .create(&req.backend)
+        let started = self.start_new(&store, (&req.backend, &config), lease_id, |_| Ok(()));
+        self.answer(lease_id, started)
+    }
+
+    /// Starts an agent in a new worktree, after `prepare` changed it. Leaves
+    /// neither behind when it fails; the lease stays the caller's.
+    pub(crate) fn start_new(
+        &self,
+        store: &WorktreeStore,
+        (backend, config): (&str, &BackendConfig),
+        lease_id: u64,
+        prepare: impl FnOnce(&AgentWorktree) -> Result<(), RpcError>,
+    ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
+        store
+            .create(backend)
             .map_err(err_code(WORKTREE_ERROR))
             .and_then(|worktree| {
                 let key = ChatKey::new(store.repo_root(), &worktree.id);
                 let started = key
                     .and_then(|key| self.chats.hold(&key))
                     .map_err(err_code(CHAT_ERROR))
+                    .and_then(|hold| prepare(&worktree).map(|()| hold))
                     .and_then(|hold| {
                         self.start(Start {
-                            backend: &req.backend,
-                            config: &config,
-                            store: &store,
+                            backend,
+                            config,
+                            store,
                             worktree: &worktree,
                             lease_id,
                             hold,
@@ -80,8 +94,7 @@ impl Supervisor {
                         self.tidy_chat(&key);
                     }
                 })
-            });
-        self.answer(lease_id, started)
+            })
     }
 
     /// Goes on with a saved chat: the same agent, with its memory, in its
@@ -148,7 +161,7 @@ impl Supervisor {
         }
     }
 
-    fn agent_config(&self, backend: &str) -> Result<BackendConfig, RpcError> {
+    pub(crate) fn agent_config(&self, backend: &str) -> Result<BackendConfig, RpcError> {
         let entry = self
             .config
             .agents

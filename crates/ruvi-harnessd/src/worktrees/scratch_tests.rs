@@ -108,3 +108,27 @@ fn scratch_is_not_an_agent_worktree() {
         .unwrap();
     assert_eq!(store.list().unwrap(), Vec::new());
 }
+
+/// A file is written at a new path, over a directory, and in the place of a
+/// linked parent, never through the link.
+#[cfg(unix)]
+#[test]
+fn a_file_is_put_where_other_things_are() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::os::unix::fs::symlink(&outside, repo.join("linked")).unwrap();
+    let head = commit(&repo, &[("taken.rs/in.rs", Some("x"))]);
+    let store = WorktreeStore::open(&repo, &tmp.path().join("data")).unwrap();
+    let dir = tmp.path().join("scratch/tree");
+    store.prepare_scratch(&dir, &head, None).unwrap();
+    let staging = tmp.path().join("scratch/code");
+    for path in ["tests/new.rs", "taken.rs", "linked/new.rs"] {
+        store.write_scratch(&dir, path, "code", &staging).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(path)).unwrap(), "code");
+    }
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+}

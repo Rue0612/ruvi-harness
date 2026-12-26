@@ -190,7 +190,7 @@ impl Team {
         self.paused.as_deref()
     }
 
-    /// Opens no more agents. Those at work go on.
+    /// Opens no more agents. A turn that runs ends first.
     pub fn pause(&mut self, why: &str) {
         self.paused = Some(why.to_owned());
     }

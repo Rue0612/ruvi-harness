@@ -1,0 +1,226 @@
+//! `team/*` JSON-RPC handlers on [`Supervisor`]: the user starts a team on a
+//! plan and decides about its tasks (decision `0032`). Only a client of the
+//! daemon's socket can send them, and no sandbox has that socket: an agent
+//! can't approve a plan, accept work or ask for another agent.
+//!
+//! `supervisor_team_run` opens the agents and `supervisor_team_test` runs
+//! the tests that judge them.
+
+use std::path::PathBuf;
+
+use collective::plan::Plan;
+use collective::team::{Team, TeamError, Why};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::hidden_chars::show_hidden;
+use crate::supervisor::{
+    INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
+    parse_params,
+};
+use crate::team_goals::{Goal, NewGoal};
+use crate::worktrees::WorktreeStore;
+
+/// How every method here starts.
+pub(crate) const TEAM_METHODS: &str = "team/";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TeamStartParams {
+    repo_path: PathBuf,
+    /// The agent of the config that every task gets.
+    backend: String,
+    /// The whole text of the plan the user approved.
+    plan: String,
+    #[serde(default)]
+    max_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoalParams {
+    goal: String,
+    #[serde(default)]
+    max_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct ReadParams {
+    #[serde(default)]
+    goal: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TaskParams {
+    goal: String,
+    task: String,
+}
+
+#[derive(Deserialize)]
+struct AnswerParams {
+    goal: String,
+    task: String,
+    prompt: String,
+}
+
+impl Supervisor {
+    pub(crate) fn dispatch_team(&self, method: &str, params: Value) -> RpcResult {
+        match method {
+            "team/start" => self.handle_team_start(params),
+            "team/pause" => self.handle_team_pause(params),
+            "team/go_on" => self.handle_team_go_on(params),
+            "team/stop" => self.handle_team_stop(params),
+            "team/read" => self.handle_team_read(params),
+            "team/accept" => self.handle_team_accept(params),
+            "team/retry" => self.handle_team_retry(params),
+            "team/answer" => self.handle_team_answer(params),
+            _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
+        }
+    }
+
+    /// Checks the approved plan and starts its first tasks.
+    fn handle_team_start(&self, params: Value) -> RpcResult {
+        let req: TeamStartParams = parse_params(params)?;
+        let refuse = |why: String| (INVALID_PARAMS, why);
+        // The parser quotes the plan's own lines.
+        let plan = Plan::from_toml(&req.plan).map_err(|err| refuse(shown(&err.to_string())))?;
+        let team = Team::new(plan).map_err(|problems| {
+            let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            refuse(lines.join("\n"))
+        })?;
+        self.agent_config(&req.backend)?;
+        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        self.check_new_tests(&store, team.plan())?;
+        let goal = self.goals.add(NewGoal {
+            repo_root: store.repo_root().to_path_buf(),
+            backend: req.backend,
+            team,
+            max_tokens: req.max_tokens,
+        });
+        self.run_goal(&goal);
+        Ok(json!({ "goal": goal }))
+    }
+
+    fn change_goal<T>(
+        &self,
+        goal: &str,
+        change: impl FnOnce(&mut Goal) -> T,
+    ) -> Result<T, RpcError> {
+        let changed = self.goals.change(goal, |goal| {
+            if goal.is_over() {
+                None
+            } else {
+                Some(change(goal))
+            }
+        });
+        changed.flatten().ok_or_else(|| no_goal(goal))
+    }
+
+    fn handle_team_pause(&self, params: Value) -> RpcResult {
+        const BY_THE_USER: &str = "you paused it";
+        let req: GoalParams = parse_params(params)?;
+        self.change_goal(&req.goal, |goal| goal.team.pause(BY_THE_USER))?;
+        Ok(json!({}))
+    }
+
+    fn handle_team_go_on(&self, params: Value) -> RpcResult {
+        let req: GoalParams = parse_params(params)?;
+        self.change_goal(&req.goal, |goal| goal.go_on(req.max_tokens))?;
+        Ok(json!({}))
+    }
+
+    /// Ends the goal and its agents. Their work stays for the user.
+    fn handle_team_stop(&self, params: Value) -> RpcResult {
+        let req: GoalParams = parse_params(params)?;
+        let (root, agents) = self.change_goal(&req.goal, |goal| {
+            goal.stop();
+            let working: Vec<(String, String)> = goal
+                .team
+                .plan()
+                .tasks
+                .iter()
+                .filter_map(|task| {
+                    let agent = goal.team.work(&task.id)?.agent()?;
+                    Some((task.id.clone(), agent.to_owned()))
+                })
+                .collect();
+            for (task, agent) in &working {
+                // Each has its task, so this cannot be refused.
+                let _ = goal.team.close(task, agent, Why::Stopped);
+            }
+            (goal.repo_root.clone(), working)
+        })?;
+        for (_, agent) in agents {
+            self.close_agent(&root, &agent);
+        }
+        Ok(json!({}))
+    }
+
+    /// Takes a finished goal, or all of them, off the list.
+    fn handle_team_read(&self, params: Value) -> RpcResult {
+        let req: ReadParams = parse_params(params)?;
+        Ok(json!({ "read": self.goals.read(req.goal.as_deref()) }))
+    }
+
+    fn handle_team_accept(&self, params: Value) -> RpcResult {
+        let req: TaskParams = parse_params(params)?;
+        self.change_goal(&req.goal, |goal| goal.accept(&req.task))?
+            .map_err(refused)?;
+        Ok(json!({}))
+    }
+
+    fn handle_team_retry(&self, params: Value) -> RpcResult {
+        let req: TaskParams = parse_params(params)?;
+        self.change_goal(&req.goal, |goal| goal.team.retry(&req.task))?
+            .map_err(refused)?;
+        Ok(json!({}))
+    }
+
+    /// The user asks for changes in a task under review: its agent opens
+    /// again with its memory, and its test judges it again.
+    fn handle_team_answer(&self, params: Value) -> RpcResult {
+        let req: AnswerParams = parse_params(params)?;
+        let look = |goal: &Goal| {
+            let agent = goal.team.work(&req.task)?.in_review()?.to_owned();
+            Some((goal.repo_root.clone(), agent))
+        };
+        let (root, agent) = self
+            .goals
+            .look(&req.goal, look)
+            .ok_or_else(|| no_goal(&req.goal))?
+            .ok_or_else(|| refused(TeamError::NotInReview))?;
+        // The user may have its chat open.
+        if self.agents.get(&root, &agent).is_none() {
+            self.handle_chat_continue(json!({ "repoPath": root, "id": agent }))?;
+        }
+        let back = self.change_goal(&req.goal, |goal| {
+            goal.team.answer_review(&req.task).map(str::to_owned)
+        });
+        match back {
+            Ok(Ok(_)) => {
+                self.work_on(&req.goal, &req.task, &agent, req.prompt);
+                Ok(json!({ "agent": agent }))
+            }
+            Ok(Err(err)) => Err(refused(err)),
+            Err(err) => {
+                self.close_agent(&root, &agent);
+                Err(err)
+            }
+        }
+    }
+}
+
+fn shown(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(show_hidden).collect();
+    lines.join("\n")
+}
+
+fn no_goal(id: &str) -> RpcError {
+    let id = show_hidden(id);
+    (INVALID_PARAMS, format!("no goal `{id}` that still runs"))
+}
+
+fn refused(err: TeamError) -> RpcError {
+    (INVALID_PARAMS, err.to_string())
+}
