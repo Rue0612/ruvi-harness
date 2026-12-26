@@ -51,7 +51,7 @@ async fn run_permission_outcome(
                     f(&host, &call);
                 }
             }
-            Some(methods::CANCEL_REQUEST) => {
+            Some(ruvi_plugin_sdk::tokio::host::CANCEL_REQUEST) => {
                 assert!(call.get("id").is_none(), "cancel must be a notification");
                 cancelled = Some(call["params"]["id"].clone());
             }
@@ -160,7 +160,9 @@ async fn a_stopped_agents_team_question_goes() {
         let call = rx.recv().await.unwrap();
         match call["method"].as_str() {
             Some(methods::UI_CONFIRM) => asked = Some(call["id"].clone()),
-            Some(methods::CANCEL_REQUEST) => gone = Some(call["params"]["id"].clone()),
+            Some(ruvi_plugin_sdk::tokio::host::CANCEL_REQUEST) => {
+                gone = Some(call["params"]["id"].clone());
+            }
             _ => answer(&host, &call, &Value::Null),
         }
     }

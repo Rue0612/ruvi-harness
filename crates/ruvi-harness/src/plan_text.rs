@@ -10,13 +10,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::protocol::{Level, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agents_map_cards::count;
-use crate::protocol::{BUF_WRITE_POST as WRITTEN, Level, methods};
 
+/// The event of Ruvi when a file was written.
+pub(crate) const WRITTEN: &str = "BufWritePost";
 /// The folder of these files, in the plugin's data directory.
 pub const PLANS_DIR: &str = "plans";
 /// Only the user reads them: they have the tests that no agent may see.

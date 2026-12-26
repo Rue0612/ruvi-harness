@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 
 use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
 use ruvi_harnessd::backend::permission::{DEFAULT_PERMISSION_TIMEOUT, TOO_LONG_MESSAGE, cut_chars};
+use ruvi_plugin_sdk::protocol::{
+    ChatBlockRef, ConfirmChoice, UiConfirmParams, UiConfirmResult, methods,
+};
 use serde_json::Value;
 
-use crate::protocol::{ChatBlockRef, ConfirmChoice, ConfirmParams, ConfirmResult, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Choice id that lets the tool run once.
@@ -66,7 +68,7 @@ impl AskOutcome {
 /// The dialog for one `agent/confirm` ask; `None` when Ruvi's dialog cannot
 /// take all of it, which is a no.
 #[must_use]
-pub fn dialog(ask: &Value) -> Option<ConfirmParams> {
+pub fn dialog(ask: &Value) -> Option<UiConfirmParams> {
     let field = |name: &str| ask.get(name).and_then(Value::as_str).unwrap_or_default();
     let (id, tool) = (field("id"), field("tool"));
     let mut lines = Vec::new();
@@ -82,7 +84,7 @@ pub fn dialog(ask: &Value) -> Option<ConfirmParams> {
     if message.chars().count() > MESSAGE_LIMIT {
         return None;
     }
-    Some(ConfirmParams {
+    Some(UiConfirmParams {
         // The message names the whole tool, so the title may be cut.
         title: cut_chars(&format!("Agent {id}: allow {tool}?"), TITLE_LIMIT),
         message,
@@ -109,7 +111,7 @@ pub fn dialog(ask: &Value) -> Option<ConfirmParams> {
 /// The same ask in block `at` of the agent's chat, which already says whose
 /// it is; `None` when the dialog could not take it either.
 #[must_use]
-pub fn card(ask: &Value, at: ChatBlockRef) -> Option<ConfirmParams> {
+pub fn card(ask: &Value, at: ChatBlockRef) -> Option<UiConfirmParams> {
     let params = dialog(ask)?;
     let field = |name: &str| ask.get(name).and_then(Value::as_str).unwrap_or_default();
     let tool = field("tool");
@@ -125,7 +127,7 @@ pub fn card(ask: &Value, at: ChatBlockRef) -> Option<ConfirmParams> {
     if !field("input").is_empty() {
         lines.push(format!("Input: {}", field("input")));
     }
-    Some(ConfirmParams {
+    Some(UiConfirmParams {
         title,
         message: lines.join("\n"),
         chat: Some(at),
@@ -155,7 +157,7 @@ pub fn wait(ask: &Value) -> Duration {
 
 /// `true` only when the user picked Allow once.
 #[must_use]
-pub fn allowed(result: &ConfirmResult) -> bool {
+pub fn allowed(result: &UiConfirmResult) -> bool {
     result.choice.as_deref() == Some(ALLOW)
 }
 
@@ -183,9 +185,9 @@ pub(crate) fn ask_user(
 pub(crate) fn choose(
     runtime: &tokio::runtime::Handle,
     host: &Host,
-    question: &ConfirmParams,
+    question: &UiConfirmParams,
     wait: Duration,
-) -> Result<ConfirmResult, AskOutcome> {
+) -> Result<UiConfirmResult, AskOutcome> {
     choose_while(runtime, host, question, wait, || true)
 }
 
@@ -194,17 +196,17 @@ pub(crate) fn choose(
 pub(crate) fn choose_while(
     runtime: &tokio::runtime::Handle,
     host: &Host,
-    question: &ConfirmParams,
+    question: &UiConfirmParams,
     wait: Duration,
     mut waits: impl FnMut() -> bool,
-) -> Result<ConfirmResult, AskOutcome> {
+) -> Result<UiConfirmResult, AskOutcome> {
     let (id, rx) = host
         .start_request(methods::UI_CONFIRM, question)
         .map_err(|err| AskOutcome::RpcError(err.message))?;
     let (tx, done) = std::sync::mpsc::channel();
     runtime.spawn(async move {
         let answer = match rx.await {
-            Ok(Ok(val)) => serde_json::from_value::<ConfirmResult>(val)
+            Ok(Ok(val)) => serde_json::from_value::<UiConfirmResult>(val)
                 .map_err(|err| format!("bad answer to {}: {err}", methods::UI_CONFIRM)),
             Ok(Err(err)) => Err(err.message),
             Err(_) => Err("Ruvi is gone".to_owned()),

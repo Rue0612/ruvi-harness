@@ -11,12 +11,12 @@ use std::time::Duration;
 
 use ruvi_harnessd::chats::messages::Block;
 use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_plugin_sdk::protocol::{Level, MessageParams, methods};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::chat::{Target, locate};
-use crate::protocol::{Level, NotifyParams, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Most blocks sent in one call. A full one takes 128 KiB, and a call to
@@ -92,7 +92,7 @@ fn work(todo: &Receiver<Job>, host: &Host) {
                     Ok(_) | Err(ClientError::NotRunning(_)) => {}
                     Err(err) if !told => {
                         told = true;
-                        let params = NotifyParams {
+                        let params = MessageParams {
                             message: format!("chats are not saved: {err}"),
                             level: Level::Warn,
                         };

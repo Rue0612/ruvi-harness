@@ -102,6 +102,8 @@ pub struct KeysConfig {
     pub next_page: String,
     /// The pages of a plan: the one before.
     pub previous_page: String,
+    /// The map: changes the model of the agent of the card, in its menu.
+    pub map_model: String,
     /// The home's menu: the AI models.
     pub models: String,
     /// Changes the AI of a chat, while writing in it.
@@ -194,6 +196,7 @@ impl Default for KeysConfig {
             undo_plan: "u".to_owned(),
             next_page: "n".to_owned(),
             previous_page: "p".to_owned(),
+            map_model: "m".to_owned(),
             models: "a".to_owned(),
             change_model: "<C-a>".to_owned(),
             next_role: "<Tab>".to_owned(),

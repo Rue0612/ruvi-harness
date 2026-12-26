@@ -3,8 +3,8 @@
 
 use super::super::tests::initialize;
 use super::*;
-use crate::protocol_home::methods as home_methods;
 use crate::test_daemon::{Ruvi, fake};
+use ruvi_plugin_sdk::protocol::methods as home_methods;
 
 const VIEW: u64 = 5;
 const TAB: u64 = 7;

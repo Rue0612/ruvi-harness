@@ -1,8 +1,8 @@
 //! The list of saved chats against a real daemon.
 
 use super::*;
-use crate::protocol::methods as host_methods;
 use crate::test_daemon::{Daemon, Ruvi};
+use ruvi_plugin_sdk::protocol::methods as host_methods;
 
 const VIEW: u64 = 5;
 

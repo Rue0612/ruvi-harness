@@ -21,6 +21,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::protocol::{
+    ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
+    UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams,
+    methods,
+};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
@@ -33,11 +38,6 @@ use crate::mode::{Mode, SWITCH_MODE};
 use crate::models_rows::Choice;
 use crate::news::News;
 use crate::outcome::{Agent, Outcomes};
-use crate::protocol::{
-    ChatOpenParams, InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, Level,
-    METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, methods,
-};
-use crate::protocol_home::InputKeyParams;
 use crate::review::Reviews;
 
 /// Title prefix of a chat tab.
@@ -186,15 +186,10 @@ impl Chats {
     /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,
     /// after the turns this chat still waits for. Unknown inputs are ignored.
     pub fn submit(&self, host: &Host, params: Value) {
-        let Ok(InputSubmitParams {
-            input,
-            text,
-            marked,
-        }) = serde_json::from_value(params)
-        else {
+        let Ok(p) = serde_json::from_value::<UiInputSubmitParams>(params) else {
             return;
         };
-        self.send(host, input, &text, &marked);
+        self.send(host, p.input.0, &p.text, &p.marked);
     }
 
     /// Sends `text` from the box `input` to its agent, as a reply to the
@@ -258,32 +253,35 @@ impl Chats {
     /// Takes a `ui/input/key`: switches the mode of the chat's next message.
     /// The turn that runs keeps the one it started in.
     pub fn key(&self, host: &Host, params: Value) {
-        let Ok(InputKeyParams { input, action }) = serde_json::from_value(params) else {
+        let Ok(p) = serde_json::from_value::<UiInputKeyParams>(params) else {
             return;
         };
         let mut chats = self.lock();
-        let Some(chat) = chats.get_mut(&input).filter(|_| action == SWITCH_MODE) else {
+        let Some(chat) = chats
+            .get_mut(&p.input.0)
+            .filter(|_| p.action == SWITCH_MODE)
+        else {
             return;
         };
         chat.mode = chat.mode.switched();
-        ai::show_status(host, input, chat.mode, chat.ai.as_ref());
+        ai::show_status(host, p.input.0, chat.mode, chat.ai.as_ref());
     }
 
     /// Takes a `chat/open`: shows what the block stands for.
     pub fn opened(&self, host: &Host, params: Value) {
-        let Ok(ChatOpenParams { tab, block }) = serde_json::from_value(params) else {
+        let Ok(p) = serde_json::from_value::<ChatOpenParams>(params) else {
             return;
         };
         let chats = self.lock();
-        let Some(chat) = chats.values().find(|chat| chat.feed.tab() == tab) else {
+        let Some(chat) = chats.values().find(|chat| chat.feed.tab() == p.tab.0) else {
             return;
         };
-        let Some(opens) = chat.feed.opens(block) else {
+        let Some(opens) = chat.feed.opens(p.block) else {
             return;
         };
         let (host, worktree) = (host.clone(), chat.worktree.clone());
         match opens {
-            Opens::FailedTurn => chat.feed.settle(block),
+            Opens::FailedTurn => chat.feed.settle(p.block),
             Opens::Reasons => {
                 tokio::spawn(async move { tell(&host, REASONS_HINT).await });
             }
@@ -305,10 +303,10 @@ impl Chats {
     /// Takes a `ui/input/closed`: the tab is gone. A running turn is
     /// cancelled, since nobody can watch it any more.
     pub fn closed(&self, params: Value) {
-        let Ok(InputClosedParams { input }) = serde_json::from_value(params) else {
+        let Ok(p) = serde_json::from_value::<UiInputRefParams>(params) else {
             return;
         };
-        let Some(chat) = self.lock().remove(&input) else {
+        let Some(chat) = self.lock().remove(&p.input.0) else {
             return;
         };
         self.news.tell();
@@ -339,15 +337,12 @@ async fn tell(host: &Host, message: &str) {
 /// Opens the file a tool call names, in a tab. Most calls name none, and
 /// opening those does nothing.
 async fn open_file(host: &Host, worktree: &Path, words: &str) {
-    let Some(path) = named_file(worktree, words) else {
-        return;
-    };
-    let params = json!({ "path": path, "target": "tab" });
-    if let Err(err) = host
-        .request::<_, Value>(methods::EDITOR_OPEN, &params)
-        .await
-    {
-        tell(host, &format!("cannot open the file: {}", err.message)).await;
+    if let Some(path) = named_file(worktree, words) {
+        let params = json!({ "path": path, "target": "tab" });
+        let opened = host.request::<_, Value>(methods::EDITOR_OPEN, &params);
+        if let Err(err) = opened.await {
+            tell(host, &format!("cannot open the file: {}", err.message)).await;
+        }
     }
 }
 
@@ -384,27 +379,31 @@ pub async fn open(
     };
     // Only an agent that worked before can have work not yet reviewed.
     let earlier = start.goes_on || history.as_ref().is_ok_and(|blocks| !blocks.is_empty());
-    let TabOpenResult { tab } = host
-        .request(
-            methods::TAB_OPEN,
-            &TabOpenParams {
-                root: worktree.clone(),
-                title: format!("{TAB_TITLE_PREFIX} {}", target.id),
-                chat: true,
-            },
-        )
-        .await?;
-    let InputOpenResult { input } = host
-        .request(
-            methods::UI_INPUT_OPEN,
-            &InputOpenParams {
-                tab,
-                prompt: INPUT_PROMPT.to_owned(),
-                placeholder: INPUT_PLACEHOLDER.to_owned(),
-                keys: ai::box_keys(&start),
-            },
-        )
-        .await?;
+    let tab_params = TabOpenParams {
+        root: worktree.to_string_lossy().into_owned(),
+        title: Some(format!("{TAB_TITLE_PREFIX} {}", target.id)),
+        focus: true,
+        transcript: false,
+        chat: true,
+        home: false,
+        at_start: false,
+    };
+    let tab = host
+        .request::<_, TabOpenResult>(methods::TAB_OPEN, &tab_params)
+        .await?
+        .tab
+        .0;
+    let input_params = UiInputOpenParams {
+        tab: TabRef(tab),
+        prompt: Some(INPUT_PROMPT.to_owned()),
+        placeholder: Some(INPUT_PLACEHOLDER.to_owned()),
+        keys: ai::box_keys(&start),
+    };
+    let input = host
+        .request::<_, UiInputOpenResult>(methods::UI_INPUT_OPEN, &input_params)
+        .await?
+        .input
+        .0;
     // An older Ruvi ignores `chat: true` and opens a plain tab.
     let nothing = json!({ "tab": tab, "blocks": [] });
     host.request::<_, Value>(methods::CHAT_PENDING, &nothing)
@@ -429,9 +428,10 @@ pub async fn open(
         feed.show(notice);
     }
     // Asked only where the chat can change it.
-    let ai = match start.ai_key.as_str() {
-        "" => None,
-        _ => ai::running(&target).await,
+    let ai = if start.ai_key.is_empty() {
+        None
+    } else {
+        ai::running(&target).await
     };
     let shown = ai.clone();
     let chat = Chat {
@@ -454,6 +454,7 @@ pub async fn open(
 
 #[path = "chat_ai.rs"]
 mod ai;
+pub(crate) use ai::running as running_ai;
 #[path = "chat_asks.rs"]
 mod asks;
 #[path = "chat_locate.rs"]
