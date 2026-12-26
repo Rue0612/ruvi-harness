@@ -128,11 +128,12 @@ fn main() {
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&long);
     accepted::accepted_code_reaches_the_other_agent();
     accepted::a_file_that_does_not_fit_is_held();
+    accepted::an_agent_starts_from_the_saved_files();
     team::a_team_does_its_plan();
     team::a_team_keeps_its_limits();
     team::a_team_that_cannot_start_says_why();
     team::a_team_goes_on_after_the_daemon_started_again();
-    println!("agent_zone_a: all 29 checks passed");
+    println!("agent_zone_a: all 30 checks passed");
 }
 
 fn bwrap_works() -> bool {

@@ -1,6 +1,7 @@
-//! Where a review starts when the agent got accepted code on the way
+//! Where an agent starts, and where its review does when the agent got accepted code on the way
 //! (decision 0037): the commit it would start at, with that code in it.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::git_reader::ObjectId;
@@ -8,12 +9,25 @@ use crate::join::JoinOutcome;
 use crate::supervisor::{REVIEW_ERROR, RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_join::Joiner;
 use crate::worktrees::tree_draft::TreeDraft;
-use crate::worktrees::{AcceptedCommit, WorktreeStore};
+use crate::worktrees::{AcceptedCommit, WorktreeError, WorktreeStore};
 
 /// Start of the names of the indexes these trees are put together in.
-const INDEX_PREFIX: &str = "review-start-";
+const INDEX_PREFIX: &str = "start-";
 
 impl Supervisor {
+    /// The commit a new agent starts at: the user's saved files.
+    pub(crate) fn saved_start(&self, store: &WorktreeStore) -> Result<String, WorktreeError> {
+        store.saved_files(&self.free_index(store), &self.config.identity())
+    }
+
+    /// The name of an index that nothing else uses.
+    fn free_index(&self, store: &WorktreeStore) -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.agents_dir(store)
+            .join(format!("{INDEX_PREFIX}{number}"))
+    }
+
     /// `start` with the accepted code that came after it, up to `tip`: a
     /// commit of the branch when nothing else is in between, and otherwise
     /// one on no branch, right on top of `start`.
@@ -50,13 +64,8 @@ impl Supervisor {
         start: &str,
         accepted: &AcceptedCommit,
     ) -> Result<String, RpcError> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         let git = |err| err_code(WORKTREE_ERROR)(err);
-        let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let index = self
-            .agents_dir(store)
-            .join(format!("{INDEX_PREFIX}{number}"));
-        let draft = TreeDraft::new(store, index).map_err(git)?;
+        let draft = TreeDraft::new(store, self.free_index(store)).map_err(git)?;
         let contested = draft
             .join(&accepted.parent, start, &accepted.id)
             .map_err(git)?;

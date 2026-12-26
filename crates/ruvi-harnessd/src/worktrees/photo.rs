@@ -18,7 +18,7 @@ use super::changes::{exclude, nested_repositories};
 use super::scratch::scratch_git;
 use super::tree_draft::TreeDraft;
 use super::{DOT_GIT, Identity, WorktreeError, WorktreeStore};
-use crate::git::Git;
+use crate::git::{Git, GitError};
 use crate::git_reader::{ALTERNATES_FILE, alternates_line};
 
 /// The repository's directory, next to its worktrees.
@@ -166,17 +166,8 @@ impl<'a> Photo<'a> {
     /// every file, so that only changed ones are read.
     fn seed_index(&self, git: &Git, head: &str) -> Result<(), WorktreeError> {
         let index = self.store.common_dir().join(INDEX_FILE);
-        if fs::copy(self.project.common_dir.join(INDEX_FILE), &index).is_ok()
-            && git.run(&["ls-files", "--error-unmatch", "--", "."]).is_ok()
-        {
-            return Ok(());
-        }
-        // One that is no use alone, such as a split one: start without it.
-        if index.exists() {
-            fs::remove_file(&index)?;
-        }
-        git.run(&["read-tree", head])?;
-        Ok(())
+        self.project
+            .copy_index_to(&index, head, |args| git.run(args))
     }
 
     /// Commits `draft` on top of `parent`.
@@ -284,6 +275,27 @@ fn read_or_empty(path: &Path) -> std::io::Result<String> {
     }
 }
 
+impl WorktreeStore {
+    /// Copies the project's index to the file `index`, which `git` uses, or
+    /// starts it from the files of `head`.
+    pub(super) fn copy_index_to(
+        &self,
+        index: &Path,
+        head: &str,
+        git: impl Fn(&[&str]) -> Result<String, GitError>,
+    ) -> Result<(), WorktreeError> {
+        if fs::copy(self.common_dir.join(INDEX_FILE), index).is_ok()
+            && git(&["ls-files", "--error-unmatch", "--", "."]).is_ok()
+        {
+            return Ok(());
+        }
+        // One that is no use alone, such as a split one: start without it.
+        remove_file(index)?;
+        git(&["read-tree", head])?;
+        Ok(())
+    }
+}
+
 /// The ignore rules the user keeps for every project. The daemon's git reads
 /// no global config, so without them a file the user never commits would get
 /// into the copy.
@@ -291,22 +303,25 @@ fn read_or_empty(path: &Path) -> std::io::Result<String> {
 /// # Errors
 /// When the file is there and can't be read.
 pub fn global_ignore_rules() -> Result<String, WorktreeError> {
+    let file = global_ignore_file()?;
+    Ok(file.map_or(Ok(String::new()), |file| read_or_empty(&file))?)
+}
+
+/// The file with those rules, which may not exist.
+pub(super) fn global_ignore_file() -> Result<Option<PathBuf>, WorktreeError> {
     let named = Command::new("git")
         .args(["config", "--global", "--includes", "--type=path"])
         .args(["--get", "core.excludesFile"])
         .output()?;
     let named = String::from_utf8_lossy(&named.stdout).trim().to_owned();
     if !named.is_empty() {
-        return Ok(read_or_empty(Path::new(&named))?);
+        return Ok(Some(PathBuf::from(named)));
     }
     let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
     let config = var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|home| Path::new(&home).join(".config")));
-    let Some(config) = config else {
-        return Ok(String::new());
-    };
-    Ok(read_or_empty(&config.join(DEFAULT_IGNORE_FILE))?)
+    Ok(config.map(|config| config.join(DEFAULT_IGNORE_FILE)))
 }
 
 #[cfg(test)]

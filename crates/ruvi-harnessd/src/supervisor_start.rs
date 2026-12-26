@@ -60,7 +60,7 @@ impl Supervisor {
         self.answer(lease_id, started)
     }
 
-    /// Starts an agent in a new worktree, after `prepare` changed it. Leaves
+    /// Starts an agent on the user's saved files in a new worktree, after `prepare` changed it. Leaves
     /// neither behind when it fails; the lease stays the caller's.
     pub(crate) fn start_new(
         &self,
@@ -69,8 +69,8 @@ impl Supervisor {
         lease_id: u64,
         prepare: impl FnOnce(&AgentWorktree) -> Result<(), RpcError>,
     ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
-        store
-            .create(backend)
+        self.saved_start(store)
+            .and_then(|start| store.create_at(backend, &start))
             .map_err(err_code(WORKTREE_ERROR))
             .and_then(|worktree| {
                 let key = ChatKey::new(store.repo_root(), &worktree.id);
@@ -125,7 +125,7 @@ impl Supervisor {
         chat: &mut Chat,
     ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
         let (worktree, remade) = store
-            .get_or_remake(&chat.id)
+            .get_or_remake(&chat.id, || self.saved_start(store))
             .map_err(err_code(WORKTREE_ERROR))?;
         // Kept before the agent starts, and until it had a turn: it must be
         // told even if this start fails.

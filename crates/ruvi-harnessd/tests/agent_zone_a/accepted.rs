@@ -57,12 +57,19 @@ struct Two {
 
 impl Two {
     fn new() -> Self {
+        Self::with_saved(OLD_CODE)
+    }
+
+    /// The user has `saved` on disk when the agents start, and did not commit
+    /// it.
+    fn with_saved(saved: &str) -> Self {
         let fx = Fixture::new();
         std::fs::create_dir(fx.repo.join("src")).unwrap();
         std::fs::write(fx.repo.join(SHARED), OLD_CODE).unwrap();
         std::fs::write(fx.repo.join(ORDERS), OLD_ORDERS).unwrap();
         git(&fx.repo, &["add", "."]);
         git(&fx.repo, &["commit", "-q", "-m", "code"]);
+        std::fs::write(fx.repo.join(SHARED), saved).unwrap();
         let sup = fx.supervisor(&std::env::current_exe().unwrap());
         let (author, other) = (start_agent(&sup, &fx), start_agent(&sup, &fx));
         let got = call(
@@ -195,4 +202,16 @@ pub fn a_file_that_does_not_fit_is_held() {
     assert_eq!(review, [(SHARED.to_owned(), own)]);
     two.stop();
     println!("test a_file_that_does_not_fit_is_held ... ok");
+}
+
+pub fn an_agent_starts_from_the_saved_files() {
+    let two = Two::with_saved(NEW_CODE);
+    let read = two.turn();
+    assert!(read.contains(NEW_DECLARATION), "{read}");
+    assert_eq!(two.review(), [], "the user's own code is not its work");
+    std::fs::write(two.files.join(SHARED), format!("{NEW_CODE}{OWN_LINE}")).unwrap();
+    std::fs::write(two.files.join(OWN), OWN_LINE).unwrap();
+    two.check_review(NEW_CODE);
+    two.stop();
+    println!("test an_agent_starts_from_the_saved_files ... ok");
 }

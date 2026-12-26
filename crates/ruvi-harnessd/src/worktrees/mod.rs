@@ -40,6 +40,7 @@ mod porcelain;
 mod remake;
 pub mod retention;
 mod review_range;
+mod saved;
 pub mod scratch;
 pub mod tree_draft;
 
@@ -353,6 +354,11 @@ impl WorktreeStore {
     /// starts at the current `HEAD` of the main worktree, copying any matching
     /// `.worktreeinclude` files safely.
     pub fn create(&self, agent: &str) -> Result<AgentWorktree, WorktreeError> {
+        self.create_at(agent, "HEAD")
+    }
+
+    /// Like [`Self::create`], starting at the commit `start`.
+    pub fn create_at(&self, agent: &str, start: &str) -> Result<AgentWorktree, WorktreeError> {
         validate_agent_name(agent)?;
         let mut taken = self.agent_branches()?;
         // A leftover directory (e.g. a worktree removed by hand) also blocks a
@@ -368,7 +374,7 @@ impl WorktreeStore {
         create_private_dir(&self.base)?;
         let path_text = path.to_string_lossy();
         self.repo().run(&[
-            "worktree", "add", "--quiet", "-b", &branch, "--", &path_text, "HEAD",
+            "worktree", "add", "--quiet", "-b", &branch, "--", &path_text, start,
         ])?;
         include::copy_worktree_includes(&self.repo_root, &path, &self.repo())?;
         Ok(AgentWorktree {

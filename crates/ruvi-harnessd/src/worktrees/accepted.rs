@@ -12,10 +12,14 @@ use crate::git::Git;
 
 /// Message of the commits that bring accepted code to an agent.
 const MESSAGE: &str = "Add code accepted from elsewhere\n\nRuvi-Harness-Accepted: yes";
+/// Message of the commit an agent starts from when the user has files that are
+/// not committed. They are the user's too, so it has the same trailer.
+pub(super) const SAVED_MESSAGE: &str =
+    "Start from the user's saved files\n\nRuvi-Harness-Accepted: yes";
 /// Finds them by the trailer's line.
 const GREP_TRAILER: &str = "--grep=^Ruvi-Harness-Accepted: yes$";
 
-/// A commit with accepted code.
+/// A commit with code that is the user's already.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptedCommit {
     /// Its id.

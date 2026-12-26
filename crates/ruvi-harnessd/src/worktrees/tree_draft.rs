@@ -15,7 +15,7 @@ use crate::git_reader::ObjectId;
 /// Git's global option that turns off pathspec magic and globs.
 const LITERAL_PATHSPECS: &str = "--literal-pathspecs";
 /// Git's variable that names the index file.
-const INDEX_ENV: &str = "GIT_INDEX_FILE";
+pub(super) const INDEX_ENV: &str = "GIT_INDEX_FILE";
 /// What git adds to an index's name while it writes it.
 const LOCK_SUFFIX: &str = ".lock";
 /// Git's mode of a file that is not executable.
