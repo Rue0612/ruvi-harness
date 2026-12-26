@@ -69,6 +69,7 @@ pub fn decide<'p>(
         PermissionDecision::Allow => "allowed",
         PermissionDecision::Deny => "denied",
         PermissionDecision::TooLong => "denied, too long to show",
+        PermissionDecision::Later => "kept for the user",
     };
     eprintln!(
         "ruvi-harnessd: agent `{}` asked to run `{}`: {word}",
@@ -78,10 +79,18 @@ pub fn decide<'p>(
     decision
 }
 
+/// The field of an answer that allows the call.
+pub(crate) const ALLOW: &str = "allow";
+/// The field of an answer that comes in a later turn.
+pub(crate) const LATER: &str = "later";
+
 /// Only an explicit yes allows.
 fn answer(answer: Option<&Value>) -> PermissionDecision {
-    if answer.and_then(|a| a.get("allow")) == Some(&Value::Bool(true)) {
+    let says = |field| answer.and_then(|a| a.get(field)) == Some(&Value::Bool(true));
+    if says(ALLOW) {
         PermissionDecision::Allow
+    } else if says(LATER) {
+        PermissionDecision::Later
     } else {
         PermissionDecision::Deny
     }

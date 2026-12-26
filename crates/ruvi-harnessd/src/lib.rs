@@ -117,6 +117,9 @@ pub mod supervisor_surgical_map;
 #[cfg(unix)]
 mod supervisor_team;
 #[cfg(unix)]
+mod supervisor_team_ask;
+#[cfg(unix)]
+mod supervisor_team_clash;
 mod supervisor_team_contracts;
 #[cfg(unix)]
 mod supervisor_team_review;
@@ -132,6 +135,8 @@ mod supervisor_team_together;
 mod supervisor_worktree;
 #[cfg(unix)]
 mod team_areas;
+#[cfg(unix)]
+mod team_asks;
 #[cfg(unix)]
 mod team_files;
 #[cfg(unix)]

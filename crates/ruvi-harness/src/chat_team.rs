@@ -31,7 +31,7 @@ impl Chats {
 
 impl Chats {
     /// The open chat with `target`, by its box.
-    fn input_of(&self, target: &Target) -> Option<u64> {
+    pub(super) fn input_of(&self, target: &Target) -> Option<u64> {
         let real = |root: &Path| root.canonicalize().unwrap_or_else(|_| root.to_owned());
         let root = real(&target.project_root);
         let chats = self.lock();

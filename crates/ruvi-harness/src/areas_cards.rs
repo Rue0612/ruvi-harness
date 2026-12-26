@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 use crate::agents_map_cards::{DEFAULT, INFO, MAX_TEXT, MUTED, WARN, card_key, count, span};
 use crate::areas_draft::{Draft, Team};
+use crate::areas_state::Goals;
+use crate::team_map_cards::FOLDER;
 use crate::team_places::slot;
 
 /// The card of the project.
@@ -78,6 +80,8 @@ pub struct Shown<'a> {
     /// What just happened.
     pub note: Option<&'a str>,
     pub keys: &'a TeamKeys,
+    /// The goals of each team.
+    pub goals: Option<&'a Goals>,
 }
 
 /// The id of the card of team `card`.
@@ -144,14 +148,42 @@ impl Shown<'_> {
             return vec![span(&question, WARN)];
         }
         let teams = count(self.draft.teams.len(), "team");
-        let mut line = vec![span(&teams, DEFAULT)];
+        let mut line = if self.in_use().is_some() {
+            let path = format!("{} › ", self.project);
+            let all = span("all teams", DEFAULT);
+            vec![span(&path, MUTED), all, span(&format!("   {teams}"), MUTED)]
+        } else {
+            vec![span(&teams, DEFAULT)]
+        };
         if let Some(note) = self.note {
             line.push(span(&format!("   {note}"), INFO));
         }
         line
     }
 
-    fn project_card(&self) -> Value {
+    /// The goals of each team, when the teams on the screen are those that
+    /// count: the screen then lists them, and asks for no yes.
+    fn in_use(&self) -> Option<&Goals> {
+        let confirmed = !self.draft.is_changed() && self.draft.confirmed() > 0;
+        self.goals.filter(|_| confirmed)
+    }
+
+    fn goals_of(goals: &Goals, team: &Team) -> usize {
+        let id = team.id.as_ref();
+        id.and_then(|id| goals.get(id)).copied().unwrap_or(0)
+    }
+
+    /// What the card of the project says about its teams.
+    fn about(&self) -> Vec<Vec<Value>> {
+        if let Some(goals) = self.in_use() {
+            let teams = self.draft.teams.iter();
+            let busy = teams.filter(|team| Self::goals_of(goals, team) > 0).count();
+            let teams = count(self.draft.teams.len(), "team");
+            return vec![
+                vec![span(&teams, MUTED)],
+                vec![span(&format!("{busy} with work"), MUTED)],
+            ];
+        }
         let counting = match self.draft.confirmed() {
             0 => "no team counts yet".to_owned(),
             teams => format!("{} in use", count(teams, "team")),
@@ -165,6 +197,11 @@ impl Shown<'_> {
             let key = &self.keys.accept;
             lines.push(vec![span(&format!("Needs you: {key} to use these"), WARN)]);
         }
+        lines
+    }
+
+    fn project_card(&self) -> Value {
+        let lines = self.about();
         let actions = if self.picking.is_some() {
             vec![action(CANCEL, "cancel", &self.keys.cancel)]
         } else {
@@ -216,16 +253,21 @@ impl Shown<'_> {
             ("", MUTED)
         };
         let (column, row) = slot(team.place);
+        let second = match self.in_use().map(|goals| Self::goals_of(goals, team)) {
+            Some(0) => span("no goal", MUTED),
+            Some(goals) => span(&count(goals, "goal"), DEFAULT),
+            None => span(&has, MUTED),
+        };
         json!({
             "id": node_of(team.card),
             "title": cut_chars(&team.name, MAX_TEXT),
             "actions": self.of_team(team, from),
             "card": {
                 "label": "TEAM",
-                "border": "none",
+                "border": FOLDER,
                 "style": if from { WARN } else { DEFAULT },
                 "status": span(status, style),
-                "lines": [[span(&files, MUTED)], [span(&has, MUTED)]],
+                "lines": [[span(&files, MUTED)], [second]],
                 "place": { "column": column, "row": row },
             },
         })

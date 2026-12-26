@@ -130,6 +130,10 @@ fn read(target: &Target) -> Result<Vec<Block>, ClientError> {
     Ok(blocks)
 }
 
+/// Shown in a chat whose worktree was gone. The agent hears it too.
+pub const REMADE: &str =
+    "this chat's worktree was gone, so the agent goes on in a new one; files may differ";
+
 /// The agent of a saved chat, running again.
 pub struct GoesOn {
     /// Where it works.
