@@ -98,7 +98,7 @@ impl WorktreeStore {
         self.sync_agent_git(dir, SCRATCH_BRANCH, &scratch_git(dir))
     }
 
-    /// Replaces the file at `path` of the scratch worktree at `dir` with
+    /// Puts a file at `path` of the scratch worktree at `dir`, or replaces it, with
     /// `text`. Git writes it, from a copy the daemon puts at `staging`, so
     /// a link left in the worktree is replaced and never followed.
     ///
@@ -119,7 +119,7 @@ impl WorktreeStore {
         let source = staging.to_string_lossy();
         let blob = git.run(&["hash-object", "-w", "--no-filters", "--", &source])?;
         let entry = format!("{REGULAR_FILE_MODE},{blob},{path}");
-        git.run(&["update-index", "--cacheinfo", &entry])?;
+        git.run(&["update-index", "--add", "--replace", "--cacheinfo", &entry])?;
         git.run(&["checkout-index", "--force", "--", path])?;
         Ok(())
     }

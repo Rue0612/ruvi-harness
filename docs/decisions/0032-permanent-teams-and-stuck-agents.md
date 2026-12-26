@@ -11,10 +11,22 @@ Accepted, 2026-12-26. Replaces item 2 of [0013](./0013-collective.md), "Teams ar
 - **Three failures of the same kind close the agent,** also with others in between. The same kind means the same error; the line may move.
 - **A different error each time doesn't close it.** Its token or cost limit does.
 - **A task gets two agents,** each starting clean. Then you decide, and each yes gives it one more.
-- **What isn't the agent's fault doesn't count:** if the provider has no quota left or the test can't run, the team pauses. The agent waits with its work and goes on when you say so.
+- **What isn't the agent's fault doesn't count:** if the provider has no quota left or the test can't run, the team pauses. The agents wait with their work and go on when you say so.
+- **A paused team starts no turn.** One that already runs ends first. A goal over its own token limit pauses.
 - **Nobody takes over by itself** from an agent that you or a safety check stopped. You decide.
 - **A task starts when those in its `after` are accepted by you,** not when their tests pass.
 - **Changes you ask for in a review** go to the agent that did the work, which opens again with no tries.
+
+**How the daemon does it:**
+- **Eight messages:** `team/start` takes the whole text of the plan you approved. `team/pause`, `team/go_on` and `team/stop` are for the goal, and `team/accept`, `team/retry` and `team/answer` for a task. `team/read` takes a finished goal off the map. No sandbox reaches the daemon's socket, so no agent can send them.
+- **The test runs on a scratch copy** of the agent's work, in Zone C, with a build directory the agent never sees. The agent has an empty file in its place.
+- **`agent/list` also answers `goals`,** with their tasks. Goals live in memory for now.
+
+**Limits:**
+- Nobody watches these turns yet, so a tool that needs your yes is refused.
+- A task starts from your last commit. Accepted code that you did not commit is not in it yet (PR 12 of the design).
+- The review shows the test's file empty. The plan has its code.
+- An agent's code runs in the same process as its test, so a hostile one can fake a pass or read the test. Your review is the last gate.
 
 **Why:**
 - You learn one map of the project, and it stays the same between goals.
