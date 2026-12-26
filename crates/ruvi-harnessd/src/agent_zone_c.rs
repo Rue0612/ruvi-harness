@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use collective::compact::clean_line;
-use ruvi_harness_sandbox::{ResourceLimits, ZoneCSpec, ZoneLauncher};
+use ruvi_harness_sandbox::{ResourceLimits, RunStop, ZoneCSpec, ZoneLauncher};
 
 use crate::worktrees::AgentGit;
 
@@ -74,6 +74,9 @@ pub const EXIT_CODE_META: &str = "ruvi-harness/exitCode";
 /// from a refusal.
 pub const NOT_STARTED: &str = " could not start: ";
 
+/// Why no command starts for an agent that was stopped.
+const AGENT_STOPPED: &str = "the agent was stopped";
+
 /// The compact answer of a console tool and the full text it came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellAnswer {
@@ -107,6 +110,8 @@ pub struct ZoneCCommand {
     pub path_var: Option<OsString>,
     /// Numbers the temporary directories.
     pub seq: AtomicU64,
+    /// Ends the agent's commands when the agent is stopped.
+    pub stop: RunStop,
 }
 
 /// What differs between the programs a [`ZoneCCommand`] runs.
@@ -171,11 +176,15 @@ impl ZoneCCommand {
     /// # Errors
     /// A line for the agent when the run could not start.
     pub fn run_bytes(&self, setup: &CommandSetup<'_>, args: &[String]) -> Result<RawRun, String> {
-        self.run_with_input(setup, args, None)
+        if self.stop.is_stopped() {
+            return Err(format!("{}{NOT_STARTED}{AGENT_STOPPED}", setup.program));
+        }
+        self.run_until(setup, args, None, &self.stop)
     }
 
     /// Like [`Self::run_bytes`], with `input` as the program's standard
-    /// input when given.
+    /// input when given. For the short steps of a file edit: stopping the
+    /// agent does not end them, so an edit never leaves its temporary file.
     ///
     /// # Errors
     /// A line for the agent when the run could not start.
@@ -184,6 +193,16 @@ impl ZoneCCommand {
         setup: &CommandSetup<'_>,
         args: &[String],
         input: Option<&[u8]>,
+    ) -> Result<RawRun, String> {
+        self.run_until(setup, args, input, &RunStop::default())
+    }
+
+    fn run_until(
+        &self,
+        setup: &CommandSetup<'_>,
+        args: &[String],
+        input: Option<&[u8]>,
+        stop: &RunStop,
     ) -> Result<RawRun, String> {
         let program = setup.program;
         let lease_id = self
@@ -217,15 +236,10 @@ impl ZoneCCommand {
             extra_env: setup.env,
         };
         let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let outcome = match input {
-            Some(input) => {
-                self.launcher
-                    .run_zone_c_with_input(&spec, OsStr::new(program), &os_args, input)
-            }
-            None => self
-                .launcher
-                .run_zone_c(&spec, OsStr::new(program), &os_args),
-        };
+        let program_name = OsStr::new(program);
+        let outcome = self
+            .launcher
+            .run_zone_c_until(&spec, program_name, &os_args, input, stop);
         let _ = fs::remove_dir_all(&tmp_dir);
         let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         Ok(RawRun {

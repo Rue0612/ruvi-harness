@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use ruvi_harness_sandbox::{
     CanaryRegistry, DEFAULT_CONSOLE_FSIZE_BYTES, DEFAULT_CONSOLE_NOFILE, DEFAULT_PROXY_SOCKET_NAME,
-    EgressHost, EgressPolicy, EgressProxyServer, KillSwitchCallback, MCP_SOCKET_NAME,
-    ResourceLimits, ScanVerdict, ZoneASpec, ZoneLauncher, write_canary_env_file,
+    EgressHost, EgressPolicy, EgressProxyServer, MCP_SOCKET_NAME, ResourceLimits, RunStop,
+    ZoneASpec, ZoneLauncher, write_canary_env_file,
 };
 
 use crate::agent_activity::{Activity, Changes};
@@ -25,6 +25,7 @@ use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
+use crate::agent_stop::{cut_off, kill_switch};
 use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENT_LOG, AgentInfo, AgentSlot, ZoneResources};
 use crate::backend::acp::AcpBackend;
@@ -85,6 +86,8 @@ pub struct LaunchInputs<'a> {
     pub turn_mode: Arc<TurnMode>,
     /// Where those tools ask the user of the current turn.
     pub asks: Arc<TurnAsks>,
+    /// Ends the commands those tools run.
+    pub commands: RunStop,
     /// The current turn's editor diagnostics, shared with those tools.
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The messages the current turn replies to, shared with those tools.
@@ -232,8 +235,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let cancel = backend.cancel_handle(&session.session_id)?;
     *kill_target.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel.clone());
     if proxy.is_killed() {
-        let _ = cancel.send();
-        cancel.close_transport();
+        cut_off(&cancel, &input.commands);
     }
     let slot = AgentSlot {
         info: agent_info(input, session.session_id, log),
@@ -244,6 +246,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         permission_timeout: Duration::from_secs(config.permission_timeout_secs),
         turn_mode: Arc::clone(&input.turn_mode),
         asks: Arc::clone(&input.asks),
+        commands: input.commands.clone(),
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         marked: Arc::clone(&input.marked),
         stats: Arc::clone(&input.stats),
@@ -331,7 +334,11 @@ fn start_servers(
     let (policy, mut registry) = egress_policy(input.backend_id, input.config)?;
     let canary_env = prepare_canary_env(&input.worktree.path, agent_dir, &mut registry)?;
     let registry = Arc::new(registry);
-    let on_kill = build_kill_switch_callback(input.worktree.id.clone(), kill_target);
+    let on_kill = kill_switch(
+        input.worktree.id.clone(),
+        kill_target,
+        input.commands.clone(),
+    );
     let proxy = EgressProxyServer::start(
         dirs.proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),
         policy,
@@ -369,42 +376,6 @@ fn prepare_canary_env(
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(LaunchError::Io(err)),
-    }
-}
-
-/// Returns a synchronous proxy kill-switch callback that cancels and closes
-/// the agent backend transport when a canary or secret exfiltration trips.
-fn build_kill_switch_callback(
-    agent_id: String,
-    kill_target: Arc<Mutex<Option<CancelHandle>>>,
-) -> KillSwitchCallback {
-    Arc::new(move |verdict| {
-        eprintln!(
-            "ruvi-harnessd: security kill-switch triggered for agent `{agent_id}`: {}",
-            verdict_summary(verdict)
-        );
-        if let Some(cancel) = kill_target
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
-            let _ = cancel.send();
-            if matches!(
-                verdict,
-                ScanVerdict::CanaryTriggered { .. } | ScanVerdict::RegisteredSecret
-            ) {
-                cancel.close_transport();
-            }
-        }
-    })
-}
-
-fn verdict_summary(verdict: &ScanVerdict) -> &'static str {
-    match verdict {
-        ScanVerdict::Clean => "clean",
-        ScanVerdict::CanaryTriggered { .. } => "canary token exfiltration",
-        ScanVerdict::RegisteredSecret => "registered secret exfiltration",
-        ScanVerdict::SecretPattern { kind } => kind,
     }
 }
 

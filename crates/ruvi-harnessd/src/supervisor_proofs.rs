@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use collective::cartography::arch_diff::ArchDiff;
 use collective::cartography::graph::SymbolGraph;
-use ruvi_harness_sandbox::ZoneLauncher;
+use ruvi_harness_sandbox::{RunStop, ZoneLauncher};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -210,6 +210,7 @@ impl Supervisor {
                 canary_env_file: None,
                 path_var,
                 seq: AtomicU64::new(0),
+                stop: RunStop::default(),
             }),
             target_dir: dir.join(target),
             home,

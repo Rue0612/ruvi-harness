@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ruvi_harness_sandbox::RunStop;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -179,6 +180,7 @@ impl Supervisor {
         let git = AgentGit::new(agent_dir.join(GIT_DIR));
         let turn_mode = Arc::new(TurnMode::default());
         let asks = Arc::new(TurnAsks::default());
+        let commands = RunStop::default();
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let marked = Arc::new(MarkedMessages::default());
         let stats = Arc::new(AgentStats::open(data_dir, &worktree.id));
@@ -190,6 +192,7 @@ impl Supervisor {
                 .map_err(err_code(WORKTREE_ERROR))?,
             agent_dir: &agent_dir,
             trampoline: &trampoline,
+            commands: commands.clone(),
         };
         let tools = self
             .console_tools(place, &turn_mode, &asks)
@@ -210,6 +213,7 @@ impl Supervisor {
             mcp_service: Arc::new(tools),
             turn_mode,
             asks,
+            commands,
             editor_diagnostics: diagnostics,
             marked,
             stats,

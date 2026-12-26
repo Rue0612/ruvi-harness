@@ -17,6 +17,7 @@ use crate::bwrap_args::{LaunchInputs, build_bwrap_args};
 #[cfg(target_os = "linux")]
 use crate::bwrap_exec::{create_empty_guard_dir, wait_with_timeout};
 use crate::path_guard::PathEscapeError;
+use crate::run_stop::RunStop;
 
 pub use crate::bwrap_exec::MAX_ZONE_C_OUTPUT_BYTES;
 pub use crate::bwrap_specs::{StubGuard, ZoneASpec, ZoneCSpec, ZoneGit, is_mount_placeholder};
@@ -174,30 +175,21 @@ impl ZoneLauncher {
         program: &OsStr,
         args: &[OsString],
     ) -> Result<RunOutcome, SandboxError> {
-        self.run_zone_c_inner(spec, program, args, None)
+        self.run_zone_c_until(spec, program, args, None, &RunStop::default())
     }
 
-    /// Like [`Self::run_zone_c`], with `input` as the program's standard
-    /// input, for a program that writes a file: the write stays confined
-    /// to Zone C's writable paths, whatever links the path goes through.
+    /// Like [`Self::run_zone_c`], ended early by `stop`, and with `input` as
+    /// the program's standard input when given, for a program that writes a
+    /// file: the write stays confined to Zone C's writable paths, whatever
+    /// links the path goes through.
     #[cfg(target_os = "linux")]
-    pub fn run_zone_c_with_input(
-        &self,
-        spec: &ZoneCSpec<'_>,
-        program: &OsStr,
-        args: &[OsString],
-        input: &[u8],
-    ) -> Result<RunOutcome, SandboxError> {
-        self.run_zone_c_inner(spec, program, args, Some(input))
-    }
-
-    #[cfg(target_os = "linux")]
-    fn run_zone_c_inner(
+    pub fn run_zone_c_until(
         &self,
         spec: &ZoneCSpec<'_>,
         program: &OsStr,
         args: &[OsString],
         input: Option<&[u8]>,
+        stop: &RunStop,
     ) -> Result<RunOutcome, SandboxError> {
         let bubblewrap = self
             .bubblewrap
@@ -239,19 +231,20 @@ impl ZoneLauncher {
             .stdin(stdin)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
-        let outcome = wait_with_timeout(command, spec.timeout, input.map(<[u8]>::to_vec))?;
+        let outcome = wait_with_timeout(command, spec.timeout, input.map(<[u8]>::to_vec), stop)?;
         drop(guard);
         Ok(outcome)
     }
 
     /// Fail-closed on non-Linux hosts until platform parity exists (ADR 0006).
     #[cfg(not(target_os = "linux"))]
-    pub fn run_zone_c_with_input(
+    pub fn run_zone_c_until(
         &self,
         _spec: &ZoneCSpec<'_>,
         _program: &OsStr,
         _args: &[OsString],
-        _input: &[u8],
+        _input: Option<&[u8]>,
+        _stop: &RunStop,
     ) -> Result<RunOutcome, SandboxError> {
         Err(SandboxError::UnsupportedPlatform)
     }
