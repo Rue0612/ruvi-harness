@@ -1,4 +1,4 @@
-//! The AI models the user chose inside the harness (decision `0037`): one
+//! The AI models the user chose inside the harness (decision `0042`): one
 //! for everything, and one of its own for each kind of agent that should
 //! differ.
 //!

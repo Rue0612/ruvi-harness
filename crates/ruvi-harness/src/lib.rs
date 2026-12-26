@@ -37,6 +37,10 @@ mod home_mark;
 mod host;
 mod mode;
 #[cfg(unix)]
+mod models_rows;
+#[cfg(unix)]
+mod models_view;
+#[cfg(unix)]
 mod outcome;
 pub mod plugin;
 pub mod protocol;

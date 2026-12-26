@@ -1,4 +1,4 @@
-# 0037. Choosing the AI model inside the harness
+# 0042. Choosing the AI model inside the harness
 
 Accepted, 2026-12-26. Details [0003](./0003-agent-launch-and-login.md) and [0024](./0024-saved-chats.md).
 

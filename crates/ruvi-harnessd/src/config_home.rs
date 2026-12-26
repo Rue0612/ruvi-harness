@@ -74,6 +74,15 @@ pub struct KeysConfig {
     pub open_chats: String,
     /// Deletes the chat under the cursor, in the list of saved chats.
     pub delete_chat: String,
+    /// The home's menu: the AI models.
+    pub models: String,
+    /// Changes the AI of a chat, while writing in it.
+    pub change_model: String,
+    /// Goes to the next role, in a chat's window of AI models.
+    pub next_role: String,
+    /// In the home's window of AI models: goes back, or drops the choice of
+    /// a role.
+    pub back: String,
 }
 
 impl Default for KeysConfig {
@@ -88,6 +97,10 @@ impl Default for KeysConfig {
             chats: "c".to_owned(),
             open_chats: "<C-o>".to_owned(),
             delete_chat: "d".to_owned(),
+            models: "a".to_owned(),
+            change_model: "<C-a>".to_owned(),
+            next_role: "<Tab>".to_owned(),
+            back: "<BS>".to_owned(),
         }
     }
 }

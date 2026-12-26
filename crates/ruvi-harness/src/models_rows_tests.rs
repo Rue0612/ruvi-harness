@@ -1,0 +1,89 @@
+//! What the window of AI models lists.
+
+use super::*;
+
+fn choice(agent: &str, model: Option<&str>) -> Choice {
+    Choice {
+        agent: agent.to_owned(),
+        model: model.map(str::to_owned),
+    }
+}
+
+fn choices() -> Choices {
+    Choices {
+        default: Some(choice("claude", Some("sonnet"))),
+        team: Some(choice("claude", Some("opus"))),
+        agents: vec![
+            AgentModels {
+                id: "claude".to_owned(),
+                models: vec!["opus".to_owned(), "sonnet".to_owned()],
+            },
+            AgentModels {
+                id: "antigravity".to_owned(),
+                models: Vec::new(),
+            },
+        ],
+        ..Choices::default()
+    }
+}
+
+fn texts(screen: &Screen) -> Vec<String> {
+    let text = |line: &Vec<Span>| line.iter().map(|s| s.text.as_str()).collect::<String>();
+    screen.lines.iter().map(text).collect()
+}
+
+fn picks(screen: &Screen) -> Vec<Option<Choice>> {
+    let pick = |row: &Row| match row {
+        Row::Pick(choice) => Some(choice.clone()),
+        _ => None,
+    };
+    screen.rows.iter().filter_map(pick).collect()
+}
+
+#[test]
+fn every_role_shows_its_choice_or_the_default() {
+    let screen = roles(&choices());
+    let lines = texts(&screen);
+    assert!(lines[0].starts_with("Default") && lines[0].ends_with("claude · sonnet"));
+    assert!(lines[1].starts_with("Chats") && lines[1].ends_with("default"));
+    assert!(lines[3].starts_with("Team agents") && lines[3].ends_with("claude · opus"));
+    let rows: Vec<&Row> = screen.rows[..4].iter().collect();
+    assert_eq!(rows, HOME_ROLES.map(Row::Role).iter().collect::<Vec<_>>());
+    assert_eq!(screen.lines.len(), screen.rows.len());
+}
+
+/// An agent that told no model is offered as it is, and the model in use is
+/// marked.
+#[test]
+fn a_chat_picks_from_the_models_of_each_agent() {
+    let now = choice("claude", Some("sonnet"));
+    let screen = models(&choices(), Role::ThisChat, Some(&now), true);
+    assert_eq!(
+        picks(&screen),
+        [
+            Some(choice("claude", Some("opus"))),
+            Some(now),
+            Some(choice("antigravity", None)),
+        ]
+    );
+    let lines = texts(&screen);
+    assert!(lines[0].starts_with("[This chat]"), "{}", lines[0]);
+    assert!(lines.contains(&"  sonnet  now".to_owned()));
+    assert!(lines.iter().any(|l| l.contains("costs tokens")));
+    assert_eq!(screen.lines.len(), screen.rows.len());
+}
+
+/// A role can go back to the default, and an agent in use without a model
+/// stays on the list.
+#[test]
+fn a_role_can_use_the_default() {
+    let now = choice("claude", None);
+    let screen = models(&choices(), Role::Team, Some(&now), false);
+    assert_eq!(&picks(&screen)[..2], [None, Some(now)],);
+    assert!(texts(&screen).contains(&"Use the default  claude · sonnet".to_owned()));
+}
+
+#[test]
+fn control_characters_of_a_name_are_not_shown() {
+    assert_eq!(choice("claude", Some("a\u{1b}b")).name(), "claude · ab");
+}

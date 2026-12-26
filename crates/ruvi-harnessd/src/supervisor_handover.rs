@@ -1,4 +1,4 @@
-//! Another agent goes on with a chat that runs (decision `0037`): the same
+//! Another agent goes on with a chat that runs (decision `0042`): the same
 //! worktree and messages, but nothing of the memory of the agent before it,
 //! which may belong to another company.
 

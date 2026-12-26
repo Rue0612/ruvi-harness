@@ -1,5 +1,5 @@
 //! `model/*` and `agent/model` on [`Supervisor`]: the user chooses the AI
-//! models inside the harness (decision `0037`).
+//! models inside the harness (decision `0042`).
 
 use std::path::PathBuf;
 
