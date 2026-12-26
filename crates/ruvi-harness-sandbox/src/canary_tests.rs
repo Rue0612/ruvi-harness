@@ -78,7 +78,7 @@ fn canary_env_replaces_sensitive_keys_and_preserves_non_sensitive_ones() {
     fs::write(&src, &original).unwrap();
 
     let mut reg = CanaryRegistry::new();
-    write_canary_env_file(&src, &dst, &mut reg).unwrap();
+    write_canary_env_file(&src, &dst, &mut reg, 100).unwrap();
     let rewritten = fs::read_to_string(&dst).unwrap();
 
     assert!(rewritten.contains("# comment"));
@@ -204,4 +204,23 @@ fn malformed_json_escapes_and_unpaired_surrogates_do_not_panic_or_fail_open() {
             token: canary.to_owned()
         }
     );
+}
+
+/// Above the limit nothing is checked in part: the file is refused whole.
+#[test]
+fn an_env_file_with_too_many_sensitive_keys_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (src, dst) = (dir.path().join(".env"), dir.path().join("canary.env"));
+    std::fs::write(
+        &src,
+        "# A_KEY=x\nA_KEY=one\nexport B_TOKEN=two\nPORT=80\nC_SECRET=\n",
+    )
+    .unwrap();
+    let mut reg = CanaryRegistry::new();
+    let err = write_canary_env_file(&src, &dst, &mut reg, 1).unwrap_err();
+    assert!(err.to_string().contains("max_env_secrets"), "{err}");
+    assert!(err.to_string().contains("2 sensitive keys"), "{err}");
+    assert!(reg.tokens().is_empty() && !dst.exists());
+    write_canary_env_file(&src, &dst, &mut reg, 2).unwrap();
+    assert_eq!(reg.tokens().len(), 2);
 }

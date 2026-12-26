@@ -208,7 +208,7 @@ mod linux {
         fs::write(&env_path, &original).unwrap();
 
         let mut registry = CanaryRegistry::new();
-        write_canary_env_file(&env_path, &canary_path, &mut registry).unwrap();
+        write_canary_env_file(&env_path, &canary_path, &mut registry, 100).unwrap();
 
         let path_var = std::env::var_os("PATH");
         let spec = f.zone_c(
