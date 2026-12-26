@@ -167,13 +167,29 @@ fn the_kill_switch_ends_an_agent_that_reads_nothing() {
     thread::sleep(FILL_TIME);
     let commands = RunStop::default();
     let target = Arc::new(Mutex::new(Some(cancel)));
-    let trip = kill_switch("a-1".to_owned(), target, commands.clone());
+    let changes = Arc::new(crate::agent_activity::Changes::default());
+    let activity = crate::agent_activity::Activity::new(Arc::clone(&changes), None);
+    let seen = changes.count();
+    let trip = kill_switch("a-1".to_owned(), target, commands.clone(), activity.clone());
     in_time(move || {
         // A guess at a secret only cancels, and must not hold up the next.
         trip(&ScanVerdict::SecretPattern { kind: "token" });
         assert!(!commands.is_stopped());
+        assert_eq!(
+            activity.doing().state,
+            crate::agent_activity::AgentState::Idle
+        );
         trip(&ScanVerdict::RegisteredSecret);
         assert!(commands.is_stopped(), "its commands end too");
+        assert_eq!(
+            activity.doing().state,
+            crate::agent_activity::AgentState::Blocked
+        );
+        assert_eq!(
+            activity.doing().now.as_deref(),
+            Some(crate::agent_activity::PROXY_KILLED_REASON)
+        );
+        assert!(changes.count() > seen);
     });
     let result = in_time(move || turn.join().unwrap());
     assert!(result.is_err());

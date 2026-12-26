@@ -9,15 +9,18 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use ruvi_harnessd::backend::permission::cut_chars;
+use ruvi_harnessd::config::KeysConfig;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chat_output::{ChatOut, tool};
 use crate::outcome::Agent;
 
-/// What the cards send for `<CR>` on an agent, and for a new one.
+/// What the cards send for `<CR>` on an agent, and for lifecycle actions.
 pub const OPEN: &str = "open";
 pub const NEW: &str = "new";
+pub const CANCEL: &str = "cancel";
+pub const STOP: &str = "stop";
 /// Most cards in one map, and the longest text of one: Ruvi refuses more
 /// (`:help plugin-api`).
 const MAX_CARDS: usize = 64;
@@ -30,6 +33,7 @@ const DEFAULT: &str = "default";
 pub const MUTED: &str = "muted";
 const INFO: &str = "info";
 const WARN: &str = "warn";
+const RISK: &str = "risk";
 const OK: &str = "ok";
 
 /// What an agent does, as `agent/list` says it.
@@ -39,6 +43,7 @@ enum State {
     Idle,
     Working,
     Waiting,
+    Blocked,
 }
 
 impl State {
@@ -47,6 +52,7 @@ impl State {
             Self::Idle => "idle",
             Self::Working => "working",
             Self::Waiting => "waiting",
+            Self::Blocked => "blocked",
         }
     }
 
@@ -55,6 +61,7 @@ impl State {
             Self::Idle => OK,
             Self::Working => INFO,
             Self::Waiting => WARN,
+            Self::Blocked => RISK,
         }
     }
 }
@@ -83,10 +90,27 @@ pub struct Cards {
     pub nodes: Vec<Value>,
     pub edges: Vec<Value>,
     pub summary: Vec<Value>,
-    /// The card to start on: the first agent that waits for the user.
+    /// The card to start on: the first blocked or waiting agent.
     pub first: Option<String>,
-    /// The agent of each card.
+    /// The agent of each agent card.
     pub agents: HashMap<String, OnMap>,
+    /// The repository root of each project card.
+    pub projects: HashMap<String, PathBuf>,
+}
+
+/// Pre-built card action objects for the map's configurable keys.
+struct CardActions {
+    new: Value,
+    cancel: Value,
+    stop: Value,
+}
+
+fn card_key(raw: &str) -> Option<char> {
+    let mut chars = raw.chars();
+    chars
+        .next()
+        .filter(|_| chars.next().is_none())
+        .filter(char::is_ascii_alphanumeric)
 }
 
 fn span(text: &str, style: &str) -> Value {
@@ -113,6 +137,7 @@ struct Counts {
     all: usize,
     working: usize,
     waiting: usize,
+    blocked: usize,
     idle: usize,
 }
 
@@ -124,6 +149,7 @@ impl Counts {
             *match agent.state {
                 State::Working => &mut counts.working,
                 State::Waiting => &mut counts.waiting,
+                State::Blocked => &mut counts.blocked,
                 State::Idle => &mut counts.idle,
             } += 1;
         }
@@ -135,6 +161,7 @@ impl Counts {
         let states = [
             (self.working, "working", INFO),
             (self.waiting, "waiting for you", WARN),
+            (self.blocked, "blocked", RISK),
             (self.idle, "idle", OK),
         ];
         let some = states.into_iter().filter(|(number, ..)| *number > 0);
@@ -142,9 +169,11 @@ impl Counts {
             .collect()
     }
 
-    /// The last line of a project: who waits, or what they all do.
+    /// The last line of a project: who is blocked or waits, or what they all do.
     fn line(self) -> Value {
-        if self.waiting > 0 {
+        if self.blocked > 0 {
+            span(&format!("{} blocked", self.blocked), RISK)
+        } else if self.waiting > 0 {
             span(&format!("{} waiting for you", self.waiting), WARN)
         } else if self.idle > 0 {
             span(&format!("{} idle", self.idle), OK)
@@ -155,19 +184,20 @@ impl Counts {
 }
 
 /// The map of `running`. `needs` says what agents need from the user in this
-/// Ruvi, and `own` is its project, which shows even without agents. The key
-/// `new_key` starts an agent, when Ruvi can take it as a card's key.
+/// Ruvi, and `own` is its project, which shows even without agents. `keys`
+/// gives the single-character card keys for new, cancel, and stop.
 pub fn cards(
     running: &Running,
     needs: &HashMap<Agent, String>,
     own: Option<&Path>,
-    new_key: &str,
+    keys: &KeysConfig,
 ) -> Cards {
     let mut agents = running.agents.clone();
     for agent in &mut agents {
-        // Only the daemon knows about a question; only this Ruvi, the rest.
+        // Only the daemon knows about a question or block; only this Ruvi, the rest.
         let owed = needs.get(&(agent.repo_root.clone(), agent.id.clone()));
-        if let Some(owed) = owed.filter(|_| agent.state != State::Waiting) {
+        if let Some(owed) = owed.filter(|_| !matches!(agent.state, State::Waiting | State::Blocked))
+        {
             agent.state = State::Waiting;
             agent.now = Some(owed.clone());
         }
@@ -179,17 +209,21 @@ pub fn cards(
     if projects.is_empty() {
         projects.insert(own.unwrap_or(Path::new("")), Vec::new());
     }
-    let mut key = new_key.chars();
-    let key = key.next().filter(|_| key.next().is_none());
-    let key = key.filter(char::is_ascii_alphanumeric);
-    let new = json!({ "id": NEW, "label": "new agent", "key": key });
+    let actions = CardActions {
+        new: json!({ "id": NEW, "label": "new agent", "key": card_key(&keys.new_agent) }),
+        cancel: json!({ "id": CANCEL, "label": "cancel", "key": card_key(&keys.cancel_agent) }),
+        stop: json!({ "id": STOP, "label": "stop", "key": card_key(&keys.stop_agent) }),
+    };
     let mut map = Cards {
         nodes: Vec::new(),
         edges: Vec::new(),
         summary: summary(projects.len(), Counts::of(&agents)),
         first: None,
         agents: HashMap::new(),
+        projects: HashMap::new(),
     };
+    let mut first_blocked = None;
+    let mut first_waiting = None;
     let mut left_out = 0;
     // This Ruvi's own project first.
     let (mine, others): (Vec<_>, Vec<_>) = projects.iter().partition(|(p, _)| Some(**p) == own);
@@ -199,7 +233,11 @@ pub fn cards(
             continue;
         }
         let project = card_id("p", root);
-        map.nodes.push(project_card(&project, root, agents, &new));
+        map.nodes
+            .push(project_card(&project, root, agents, &actions.new));
+        if !root.as_os_str().is_empty() {
+            map.projects.insert(project.clone(), root.to_path_buf());
+        }
         for agent in agents {
             if map.nodes.len() == MAX_CARDS {
                 left_out += 1;
@@ -207,17 +245,20 @@ pub fn cards(
             }
             // A worktree belongs to one agent, whatever its id.
             let id = card_id("a", &agent.worktree);
-            map.nodes.push(agent_card(&id, agent, &new));
+            map.nodes.push(agent_card(&id, agent, &actions));
             // A Ruvi without this layout doesn't know this style and refuses
             // the map, instead of showing it as a review's.
             map.edges
                 .push(json!({ "from": project, "to": id, "style": MUTED }));
-            if agent.state == State::Waiting && map.first.is_none() {
-                map.first = Some(id.clone());
+            if agent.state == State::Blocked && first_blocked.is_none() {
+                first_blocked = Some(id.clone());
+            } else if agent.state == State::Waiting && first_waiting.is_none() {
+                first_waiting = Some(id.clone());
             }
             map.agents.insert(id, (*agent).clone());
         }
     }
+    map.first = first_blocked.or(first_waiting);
     if left_out > 0 {
         map.summary.push(span(SEPARATOR, MUTED));
         map.summary
@@ -264,7 +305,7 @@ fn project_card(id: &str, root: &Path, agents: &[&OnMap], new: &Value) -> Value 
     })
 }
 
-fn agent_card(id: &str, agent: &OnMap, new: &Value) -> Value {
+fn agent_card(id: &str, agent: &OnMap, actions: &CardActions) -> Value {
     let task = match &agent.task {
         Some(task) => vec![span("Task: ", MUTED), span(task, DEFAULT)],
         None => vec![span("No message yet", MUTED)],
@@ -275,17 +316,24 @@ fn agent_card(id: &str, agent: &OnMap, new: &Value) -> Value {
         ChatOut::Block(..) | ChatOut::Stream(_) => String::new(),
     });
     let now = match (agent.state, now) {
+        (State::Blocked, _) => span(agent.now.as_deref().unwrap_or("Blocked"), RISK),
         (State::Waiting, now) => span(&format!("Needs you: {}", now.unwrap_or_default()), WARN),
         (State::Working, Some(now)) => span(&format!("Now: {now}"), MUTED),
         (State::Working, None) => span("Turn started", MUTED),
         (State::Idle, _) if agent.task.is_some() => span("Turn ended", MUTED),
         (State::Idle, _) => span("", MUTED),
     };
+    let mut card_actions = vec![json!({ "id": OPEN, "label": "open" })];
+    if matches!(agent.state, State::Working | State::Waiting) {
+        card_actions.push(actions.cancel.clone());
+    }
+    card_actions.push(actions.stop.clone());
+    card_actions.push(actions.new.clone());
     let style = agent.state.style();
     json!({
         "id": id,
         "title": cut_chars(&agent.id, MAX_TEXT),
-        "actions": [{ "id": OPEN, "label": "open" }, new],
+        "actions": card_actions,
         "card": {
             "label": "AGENT",
             "border": "none",

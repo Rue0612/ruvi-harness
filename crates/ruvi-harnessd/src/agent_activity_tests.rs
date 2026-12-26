@@ -95,3 +95,26 @@ fn waiting_ends_with_a_change_and_only_with_one() {
     changes.wait(seen, Duration::from_millis(1));
     changes.wait(seen + 1, LONG);
 }
+
+#[test]
+fn blocked_state_survives_turn_drop_and_notifies_changes() {
+    let changes = Arc::new(Changes::default());
+    let activity = Activity::new(Arc::clone(&changes), None);
+    let turn = activity.turn("Run build");
+    let seen = changes.count();
+    let waiter = thread::spawn({
+        let changes = Arc::clone(&changes);
+        move || changes.wait(seen, LONG)
+    });
+    activity.block(PROXY_KILLED_REASON);
+    waiter.join().unwrap();
+    assert_eq!(
+        now(&activity),
+        (AgentState::Blocked, Some(PROXY_KILLED_REASON.to_owned()))
+    );
+    drop(turn);
+    assert_eq!(
+        now(&activity),
+        (AgentState::Blocked, Some(PROXY_KILLED_REASON.to_owned()))
+    );
+}

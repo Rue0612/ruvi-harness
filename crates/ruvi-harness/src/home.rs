@@ -5,6 +5,7 @@
 //! and what it shows is real: the agents in the config, the mode, and how
 //! many worktrees the project has. Ruvi itself counts what waits for you.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::host::{Host, HostError};
@@ -51,7 +52,7 @@ pub(crate) const NO_AGENT_ERROR: &str =
 /// Why nothing starts outside a project.
 const NO_PROJECT_ERROR: &str = "No project is open: start Ruvi inside a Git repository.";
 /// Why the home doesn't open in a Ruvi without it.
-const OLD_RUVI: &str = "this Ruvi has no home tab (Ruvi decision 0041); update it";
+const OLD_RUVI: &str = "this Ruvi version does not support the Home tab; update Ruvi";
 
 /// What the open home shows.
 pub(crate) struct State {
@@ -61,6 +62,10 @@ pub(crate) struct State {
     /// Goes to the task that sends every update, in order.
     updates: mpsc::UnboundedSender<HomeUpdateParams>,
     keys: KeysConfig,
+    /// The project root new agents launch in.
+    target_root: Option<PathBuf>,
+    /// The project root of the current Ruvi window.
+    window_root: Option<PathBuf>,
     /// The logo, as the animation left it.
     frame: Frame,
     /// `None` until the daemon answered.
@@ -87,6 +92,23 @@ impl State {
         self.starting = false;
     }
 
+    /// The target project's name when it differs from the current window's project.
+    fn other_project_name(&self) -> Option<String> {
+        let target = self.target_root.as_deref()?;
+        if self
+            .window_root
+            .as_deref()
+            .is_some_and(|window| same_path(target, window))
+        {
+            return None;
+        }
+        let name = target.file_name().map_or_else(
+            || target.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        (!name.is_empty()).then_some(name)
+    }
+
     fn status(&self) -> Vec<Span> {
         let mut status = vec![self.mode.span()];
         if self.agents.is_some() {
@@ -95,6 +117,10 @@ impl State {
                 || Span::new(NO_AGENT, Style::Warn),
                 |id| Span::new(id, Style::Muted),
             ));
+        }
+        if let Some(project) = self.other_project_name() {
+            status.push(Span::new(SEPARATOR, Style::Muted));
+            status.push(Span::new(project, Style::Info));
         }
         status
     }
@@ -184,15 +210,22 @@ impl Home {
         true
     }
 
-    /// Opens the home, or goes to the open one. `at_start` puts it in the
-    /// place of the empty tab, in answer to `home/show`.
+    /// Opens the home, or goes to the open one, optionally targeted at
+    /// `target` instead of `place.root`. `at_start` puts it in the place of
+    /// the empty tab, in answer to `home/show`.
     pub async fn open(
         &self,
         host: &Host,
         place: Place,
+        target: Option<PathBuf>,
         config: &HarnessConfig,
         at_start: bool,
     ) -> Result<(), HostError> {
+        let window_root = place.root.clone();
+        let mut place = place;
+        if let Some(root) = target {
+            place.root = Some(root);
+        }
         let params = HomeOpenParams {
             root: place.root.clone().unwrap_or_else(|| place.data_dir.clone()),
             title: TITLE.to_owned(),
@@ -202,12 +235,19 @@ impl Home {
         let TabOpenResult { tab } = host.request(methods::TAB_OPEN, &params).await?;
         if self.lock().as_ref().is_none_or(|s| s.tab != tab) {
             let frames = frames(&config.home);
-            let opened = self.fill(host, tab, config, &frames).await;
+            let opened = self
+                .fill(host, tab, config, &frames, place.root.clone(), window_root)
+                .await;
             if opened.is_err() {
                 self.lock().take_if(|s| s.tab == tab);
             }
             opened?;
             tokio::spawn(self.clone().animate(tab, frames));
+        } else {
+            self.change(tab, |state| {
+                state.target_root.clone_from(&place.root);
+                state.window_root = window_root;
+            });
         }
         let home = self.clone();
         tokio::spawn(async move { home.ask(tab, place).await });
@@ -236,6 +276,8 @@ impl Home {
         tab: u64,
         config: &HarnessConfig,
         frames: &[Frame],
+        target_root: Option<PathBuf>,
+        window_root: Option<PathBuf>,
     ) -> Result<(), HostError> {
         let (updates, rx) = mpsc::unbounded_channel();
         let state = State {
@@ -243,6 +285,8 @@ impl Home {
             input: None,
             updates,
             keys: config.keys.clone(),
+            target_root,
+            window_root,
             frame: frames.first().cloned().unwrap_or_default(),
             agents: None,
             agent: 0,
@@ -366,7 +410,8 @@ impl Home {
         };
         let mut ready = Err(None);
         self.change(tab, |state| {
-            ready = match (&place.root, state.chosen()) {
+            let root = state.target_root.as_ref().or(place.root.as_ref());
+            ready = match (root, state.chosen()) {
                 _ if state.starting => Err(None),
                 (None, _) => Err(Some(NO_PROJECT_ERROR)),
                 (_, None) if state.agents.is_some() => Err(Some(NO_AGENT_ERROR)),
@@ -385,7 +430,9 @@ impl Home {
                     mode_key: self.mode_key(),
                     ..Start::default()
                 };
-                tokio::spawn(launch.run(agent, root, place.clone(), start));
+                let mut target_place = place.clone();
+                target_place.root = Some(root.clone());
+                tokio::spawn(launch.run(agent, root, target_place, start));
             }
             // The one that starts already has a message.
             Err(None) => launch.give_back(),
@@ -402,6 +449,16 @@ impl Home {
         let open = self.lock();
         let keys = open.as_ref().map(|s| s.keys.clone()).unwrap_or_default();
         keys.switch_mode
+    }
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (left.canonicalize(), right.canonicalize()) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
     }
 }
 

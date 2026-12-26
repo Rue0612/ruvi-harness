@@ -17,7 +17,7 @@ use ruvi_harness_sandbox::{
     ZoneASpec, ZoneLauncher, write_canary_env_file,
 };
 
-use crate::agent_activity::{Activity, Changes};
+use crate::agent_activity::{Activity, Changes, PROXY_KILLED_REASON};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_home::{self, ensure_private_dir};
@@ -183,9 +183,18 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let dirs = prepare_agent_dirs(input, &agent_dir)?;
     let home = agent_home::prepare(config, &dirs.home, &input.memory)?;
 
+    let activity = Activity::new(
+        Arc::clone(&input.changes),
+        input.resume.and_then(|chat| chat.title.clone()),
+    );
     let kill_target: Arc<Mutex<Option<CancelHandle>>> = Arc::new(Mutex::new(None));
-    let (proxy, mcp, secrets, canary_env) =
-        start_servers(input, &agent_dir, &dirs, Arc::clone(&kill_target))?;
+    let (proxy, mcp, secrets, canary_env) = start_servers(
+        input,
+        &agent_dir,
+        &dirs,
+        Arc::clone(&kill_target),
+        activity.clone(),
+    )?;
 
     let path_var = std::env::var_os(PATH_ENV);
     let tools: Vec<PathBuf> = tool_paths(config);
@@ -235,43 +244,62 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let cancel = backend.cancel_handle(&session.session_id)?;
     *kill_target.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel.clone());
     if proxy.is_killed() {
+        activity.block(PROXY_KILLED_REASON);
         cut_off(&cancel, &input.commands);
     }
-    let slot = AgentSlot {
-        info: agent_info(input, session.session_id, log),
+    let info = agent_info(input, session.session_id, log);
+    let slot = build_slot(
+        input,
+        info,
+        backend,
+        cancel,
+        activity,
+        secrets,
+        ZoneResources {
+            proxy,
+            mcp,
+            _guard: guard,
+            agent_dir,
+            _hold: Arc::clone(&input.hold),
+        },
+    );
+    Ok((slot, caps))
+}
+
+fn build_slot(
+    input: &LaunchInputs<'_>,
+    info: AgentInfo,
+    backend: Box<dyn AgentBackend + Send>,
+    cancel: CancelHandle,
+    activity: Activity,
+    secrets: Arc<CanaryRegistry>,
+    resources: ZoneResources,
+) -> AgentSlot {
+    AgentSlot {
+        info,
         git: input.git.clone(),
         backend: Arc::new(Mutex::new(backend)),
         cancel,
         lease_id: input.lease_id,
-        permission_timeout: Duration::from_secs(config.permission_timeout_secs),
+        permission_timeout: Duration::from_secs(input.config.permission_timeout_secs),
         turn_mode: Arc::clone(&input.turn_mode),
         asks: Arc::clone(&input.asks),
         commands: input.commands.clone(),
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         marked: Arc::clone(&input.marked),
         stats: Arc::clone(&input.stats),
-        activity: Activity::new(
-            Arc::clone(&input.changes),
-            input.resume.and_then(|chat| chat.title.clone()),
-        ),
+        activity,
         chat: input.hold.key().clone(),
         secrets,
         stopped: AtomicBool::new(false),
         turns: AtomicU64::new(0),
         spend: Mutex::new(AgentSpend::new(
-            &worktree.id,
-            backend_id,
-            config.spend_cap(),
+            &input.worktree.id,
+            input.backend_id,
+            input.config.spend_cap(),
         )),
-        resources: Mutex::new(Some(ZoneResources {
-            proxy,
-            mcp,
-            _guard: guard,
-            agent_dir,
-            _hold: Arc::clone(&input.hold),
-        })),
-    };
-    Ok((slot, caps))
+        resources: Mutex::new(Some(resources)),
+    }
 }
 
 fn path_pairs(pairs: &[(PathBuf, PathBuf)]) -> Vec<(&Path, &Path)> {
@@ -322,6 +350,7 @@ fn start_servers(
     agent_dir: &Path,
     dirs: &AgentDirs,
     kill_target: Arc<Mutex<Option<CancelHandle>>>,
+    activity: Activity,
 ) -> Result<
     (
         EgressProxyServer,
@@ -338,6 +367,7 @@ fn start_servers(
         input.worktree.id.clone(),
         kill_target,
         input.commands.clone(),
+        activity,
     );
     let proxy = EgressProxyServer::start(
         dirs.proxy_dir.join(DEFAULT_PROXY_SOCKET_NAME),

@@ -44,9 +44,16 @@ impl Supervisor {
     }
 
     pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
-        self.lock_state()?
+        let mut state = self.lock_state()?;
+        let was_ok = state.quotas.check_session_budgets().is_ok();
+        let result = state
             .quotas
             .record_usage(tokens, cost_micros)
-            .map_err(map_quota_error)
+            .map_err(map_quota_error);
+        drop(state);
+        if was_ok && result.is_err() {
+            self.agents.changes().tell();
+        }
+        result
     }
 }

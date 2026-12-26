@@ -53,7 +53,7 @@ const REVIEW_OVER: &str = "this review is over";
 /// What the user owes an agent whose turn failed.
 const SEE_FAILURE: &str = "a turn failed";
 /// Why no chat opens in a Ruvi without the chat view.
-const OLD_RUVI: &str = "this Ruvi has no chat view (Ruvi decision 0032); update it";
+const OLD_RUVI: &str = "this Ruvi version does not support the chat view; update Ruvi";
 
 /// Where a chat's daemon calls go.
 #[derive(Clone, Debug, PartialEq, Eq)]

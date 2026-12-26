@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use ruvi_harnessd::client::DaemonClient;
 use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
@@ -14,6 +15,7 @@ use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
+use crate::home_facts::told;
 use crate::host::Host;
 use crate::protocol::{Level, PERMISSION_DENIED, methods};
 
@@ -36,12 +38,17 @@ impl Plugin {
     /// Opens the home tab. `at_start` answers `home/show`: Ruvi refuses it
     /// once the user started working, which is no problem to tell.
     pub(super) fn open_home(&self, at_start: bool) {
+        self.open_home_for(at_start, None);
+    }
+
+    /// Opens the home tab, optionally targeting a specific project `root`.
+    pub(super) fn open_home_for(&self, at_start: bool, target: Option<PathBuf>) {
         let Some(session) = self.session.clone().filter(|_| self.needs_ui("home")) else {
             return;
         };
         let (home, host) = (self.home.clone(), self.host.clone());
         tokio::spawn(async move {
-            let opened = home.open(&host, session.place(), &session.config, at_start);
+            let opened = home.open(&host, session.place(), target, &session.config, at_start);
             match opened.await {
                 Err(err) if !(at_start && err.code == PERMISSION_DENIED) => {
                     let message = format!("cannot open the home: {}", err.message);
@@ -88,10 +95,9 @@ impl Plugin {
             return;
         };
         let (map, host, chats) = (self.map.clone(), self.host.clone(), self.chats.clone());
-        let new_agent = session.config.keys.new_agent.clone();
+        let keys = session.config.keys.clone();
         tokio::spawn(async move {
-            if let Err((level, problem)) = map.open(&host, chats, session.place(), &new_agent).await
-            {
+            if let Err((level, problem)) = map.open(&host, chats, session.place(), keys).await {
                 show(&host, true, level, problem).await;
             }
         });
@@ -101,10 +107,46 @@ impl Plugin {
     pub(super) fn flow_action(&self, params: &Value) {
         match self.map.action(params) {
             None => self.chats.flow_action(&self.host, params),
-            Some(Chosen::New) => self.open_home(false),
+            Some(Chosen::New(root)) => self.open_home_for(false, root),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
+            Some(Chosen::Cancel(agent)) => {
+                self.control_agent(agent, "agent/cancel", "cancelled turn", "cannot cancel");
+            }
+            Some(Chosen::Stop(agent)) => {
+                self.control_agent(agent, "agent/stop", "stopped", "cannot stop");
+            }
             Some(Chosen::Nothing) => {}
         }
+    }
+
+    /// Calls `agent/cancel` or `agent/stop` off the message loop.
+    fn control_agent(
+        &self,
+        agent: OnMap,
+        method: &'static str,
+        done: &'static str,
+        failed: &'static str,
+    ) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let socket = session.socket();
+        let (host, ui) = (self.host.clone(), self.has_ui());
+        tokio::spawn(async move {
+            let id = agent.id.clone();
+            let params = json!({ "repoPath": agent.repo_root, "id": agent.id });
+            let result = tokio::task::spawn_blocking(move || {
+                DaemonClient::new(socket)
+                    .call(method, &params)
+                    .map_err(|err| told(&err))
+            })
+            .await
+            .unwrap_or_else(|err| Err(err.to_string()));
+            match result {
+                Ok(_) => show(&host, ui, Level::Info, format!("{id}: {done}")).await,
+                Err(err) => show(&host, ui, Level::Error, format!("{failed} {id}: {err}")).await,
+            }
+        });
     }
 
     /// Goes to the chat with an agent of the map, or opens one.

@@ -205,3 +205,73 @@ async fn both_keys_of_the_home_list_the_chats() {
         }
     }
 }
+
+#[tokio::test]
+async fn map_actions_cancel_stop_and_open_home_for_selected_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ruvi = Ruvi::new();
+    let agents = json!([
+        {
+            "id": "claude-1",
+            "repoRoot": "/other-proj",
+            "worktree": "/wt/claude-1",
+            "state": "working",
+            "task": "Run tests",
+            "now": null
+        }
+    ]);
+    let asked = fake(
+        dir.path(),
+        &[
+            ("agent/list", json!({ "agents": agents, "seen": 1 })),
+            ("agent/cancel", json!({ "cancelled": "claude-1" })),
+            ("agent/stop", json!({ "stopped": { "id": "claude-1" } })),
+            ("backend/list", json!({ "backends": [], "last": null })),
+            ("worktree/list", json!({ "worktrees": [] })),
+            ("chat/list", json!({ "chats": [] })),
+        ],
+    );
+    let mut plugin = Plugin::new(ruvi.host.clone());
+    initialize(&mut plugin, &["ui"], dir.path(), &json!("/current-proj"));
+    ruvi.skip().await;
+
+    plugin.open_map();
+    let open = ruvi
+        .take(methods::UI_FLOW_OPEN, &json!({ "flow": 11 }))
+        .await;
+    let project_node = open["nodes"][0]["id"].as_str().unwrap().to_owned();
+    let agent_node = open["nodes"][1]["id"].as_str().unwrap().to_owned();
+    // Wait for AgentsMap::open to record Open state.
+    tokio::task::yield_now().await;
+
+    plugin.flow_action(&json!({ "flow": 11, "node": agent_node, "action": "cancel" }));
+    loop {
+        let (method, params) = ruvi.next(&Value::Null).await;
+        if method == methods::UI_NOTIFY {
+            assert_eq!(params["message"], "claude-1: cancelled turn");
+            break;
+        }
+    }
+
+    plugin.flow_action(&json!({ "flow": 11, "node": agent_node, "action": "stop" }));
+    loop {
+        let (method, params) = ruvi.next(&Value::Null).await;
+        if method == methods::UI_NOTIFY {
+            assert_eq!(params["message"], "claude-1: stopped");
+            break;
+        }
+    }
+
+    plugin.flow_action(&json!({ "flow": 11, "node": project_node, "action": "new" }));
+    loop {
+        let (method, params) = ruvi.next(&json!({ "tab": TAB })).await;
+        if method == methods::TAB_OPEN {
+            assert_eq!(params["root"], "/other-proj");
+            break;
+        }
+    }
+
+    let called = asked.lock().unwrap().clone();
+    assert!(called.iter().any(|m| m == "agent/cancel"));
+    assert!(called.iter().any(|m| m == "agent/stop"));
+}

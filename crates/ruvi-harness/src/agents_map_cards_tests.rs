@@ -42,9 +42,30 @@ fn three() -> Running {
     ])
 }
 
+fn keys(new_agent: &str) -> KeysConfig {
+    KeysConfig {
+        new_agent: new_agent.to_owned(),
+        ..KeysConfig::default()
+    }
+}
+
+fn action_ids(node: &Value) -> Vec<&str> {
+    node["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect()
+}
+
 #[test]
 fn each_card_says_what_its_agent_does() {
-    let map = cards(&three(), &HashMap::new(), Some(Path::new("/p/words")), "n");
+    let map = cards(
+        &three(),
+        &HashMap::new(),
+        Some(Path::new("/p/words")),
+        &keys("n"),
+    );
     let shown: Vec<_> = map.nodes.iter().map(lines).collect();
     assert_eq!(shown[0], ["3 agents", "1 waiting for you"]);
     assert_eq!(shown[1], ["Task: Skip empty words", "Turn ended"]);
@@ -55,8 +76,12 @@ fn each_card_says_what_its_agent_does() {
     assert_eq!(map.first, Some(card_id("a", Path::new("/wt/c-3"))));
     assert_eq!(map.nodes[0]["title"], "words");
     assert_eq!(map.nodes[3]["card"]["style"], "warn");
-    assert_eq!(map.nodes[1]["actions"][0]["id"], OPEN);
-    assert_eq!(map.nodes[1]["actions"][1]["key"], "n");
+    assert_eq!(action_ids(&map.nodes[1]), [OPEN, STOP, NEW]);
+    assert_eq!(action_ids(&map.nodes[2]), [OPEN, CANCEL, STOP, NEW]);
+    assert_eq!(action_ids(&map.nodes[3]), [OPEN, CANCEL, STOP, NEW]);
+    assert_eq!(map.nodes[1]["actions"][1]["key"], "s");
+    assert_eq!(map.nodes[1]["actions"][2]["key"], "n");
+    assert_eq!(map.nodes[2]["actions"][1]["key"], "c");
 }
 
 /// A review open in this Ruvi waits for the user though the turn ended.
@@ -69,7 +94,7 @@ fn what_this_ruvi_waits_for_counts_too_and_a_question_goes_first() {
         )
     };
     let needs = HashMap::from([owed("c-1"), owed("c-3")]);
-    let map = cards(&three(), &needs, None, "n");
+    let map = cards(&three(), &needs, None, &keys("n"));
     assert_eq!(lines(&map.nodes[1])[1], "Needs you: review 1");
     assert_eq!(lines(&map.nodes[3])[1], "Needs you: Bash: cargo test");
     assert_eq!(lines(&map.nodes[0])[1], "2 waiting for you");
@@ -82,7 +107,12 @@ fn projects_come_with_their_agents_and_this_one_first() {
         agent("/p/a", "c-1", "working", None, None),
         agent("/p/b", "d-1", "idle", None, None),
     ]);
-    let map = cards(&list, &HashMap::new(), Some(Path::new("/p/b")), "<C-n>");
+    let map = cards(
+        &list,
+        &HashMap::new(),
+        Some(Path::new("/p/b")),
+        &keys("<C-n>"),
+    );
     let titles: Vec<_> = map
         .nodes
         .iter()
@@ -91,6 +121,14 @@ fn projects_come_with_their_agents_and_this_one_first() {
     assert_eq!(titles, ["b", "d-1", "a", "c-1"]);
     assert_eq!(map.edges[1]["from"], map.nodes[2]["id"]);
     assert_eq!(map.edges[1]["to"], map.nodes[3]["id"]);
+    assert_eq!(
+        map.projects.get(map.nodes[0]["id"].as_str().unwrap()),
+        Some(&PathBuf::from("/p/b"))
+    );
+    assert_eq!(
+        map.projects.get(map.nodes[2]["id"].as_str().unwrap()),
+        Some(&PathBuf::from("/p/a"))
+    );
     let summary = words(&json!(map.summary));
     assert_eq!(summary, "2 projects · 2 agents · 1 working · 1 idle");
     assert_eq!(lines(&map.nodes[1])[0], "No message yet");
@@ -105,7 +143,7 @@ fn without_agents_the_project_offers_a_new_one() {
         &running(&[]),
         &HashMap::new(),
         Some(Path::new("/p/words")),
-        "n",
+        &keys("n"),
     );
     assert_eq!(map.nodes.len(), 1);
     assert_eq!(lines(&map.nodes[0]), ["no agents yet"]);
@@ -119,7 +157,7 @@ fn a_long_task_or_many_agents_stay_within_the_limits_of_ruvi() {
     let list: Vec<Value> = (0..70)
         .map(|n| agent("/p", &format!("c-{n}"), "working", Some(&long), Some(&long)))
         .collect();
-    let map = cards(&running(&list), &HashMap::new(), None, "n");
+    let map = cards(&running(&list), &HashMap::new(), None, &keys("n"));
     assert_eq!(map.nodes.len(), MAX_CARDS);
     let id = card_id("a", Path::new(&long));
     assert!(id.len() < 32, "{id}");
@@ -129,4 +167,43 @@ fn a_long_task_or_many_agents_stay_within_the_limits_of_ruvi() {
             assert!(span["text"].as_str().unwrap().chars().count() <= MAX_TEXT);
         }
     }
+}
+
+#[test]
+fn blocked_agents_render_in_risk_style_and_take_priority() {
+    let list = running(&[
+        agent(
+            "/p/words",
+            "c-1",
+            "waiting",
+            Some("Ask"),
+            Some("Bash: test"),
+        ),
+        agent(
+            "/p/words",
+            "c-2",
+            "blocked",
+            Some("Fetch data"),
+            Some("Stopped by egress kill-switch"),
+        ),
+    ]);
+    let needs = HashMap::from([(
+        (PathBuf::from("/p/words"), "c-2".to_owned()),
+        "a turn failed".to_owned(),
+    )]);
+    let map = cards(&list, &needs, Some(Path::new("/p/words")), &keys("n"));
+    assert_eq!(lines(&map.nodes[0]), ["2 agents", "1 blocked"]);
+    assert_eq!(map.nodes[2]["card"]["style"], "risk");
+    assert_eq!(map.nodes[2]["card"]["status"]["text"], "blocked");
+    assert_eq!(map.nodes[2]["card"]["status"]["style"], "risk");
+    assert_eq!(
+        lines(&map.nodes[2]),
+        ["Task: Fetch data", "Stopped by egress kill-switch"]
+    );
+    assert_eq!(action_ids(&map.nodes[2]), [OPEN, STOP, NEW]);
+    assert_eq!(
+        words(&json!(map.summary)),
+        "2 agents · 1 waiting for you · 1 blocked"
+    );
+    assert_eq!(map.first, Some(card_id("a", Path::new("/wt/c-2"))));
 }

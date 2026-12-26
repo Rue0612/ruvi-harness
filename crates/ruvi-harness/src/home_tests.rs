@@ -94,7 +94,8 @@ impl Rig {
             },
         };
         let (home, host, place) = (rig.home.clone(), rig.host.clone(), rig.place.clone());
-        let opening = tokio::spawn(async move { home.open(&host, place, &config(), true).await });
+        let opening =
+            tokio::spawn(async move { home.open(&host, place, None, &config(), true).await });
         let tab = rig.take(methods::TAB_OPEN, &json!({ "tab": TAB })).await;
         assert_eq!(
             (&tab["home"], &tab["atStart"]),
@@ -304,4 +305,79 @@ async fn a_daemon_started_later_is_found() {
         .take(methods::TAB_OPEN, &json!({ "tab": CHAT_TAB }))
         .await;
     assert_eq!(chat["title"], "Chat codex-1");
+}
+
+#[tokio::test]
+async fn home_targeted_at_another_project_shows_its_name_and_launches_there() {
+    assert!(!OLD_RUVI.contains("decision"));
+    let dir = tempfile::tempdir().unwrap();
+    let other = dir.path().join("other-repo");
+    std::fs::create_dir(&other).unwrap();
+    let listener = DaemonSocket::bind(dir.path().join(DEFAULT_SOCKET_NAME)).unwrap();
+    let expected_repo = other.clone();
+    let worktree = dir.path().to_owned();
+    let saw_start = Arc::new(Mutex::new(None::<String>));
+    let seen_start = Arc::clone(&saw_start);
+    std::thread::spawn(move || {
+        let mut answers = known();
+        let started = json!({ "agent": { "id": "codex-2", "worktree": worktree } });
+        answers.push(("agent/start", Ok(started)));
+        while !answers.is_empty() {
+            let (mut stream, _) = listener.accept_verified().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            if request["method"] == "agent/start" {
+                *seen_start.lock().unwrap() =
+                    request["params"]["repoPath"].as_str().map(str::to_owned);
+            }
+            let at = answers.iter().position(|(m, _)| request["method"] == *m);
+            let (_, answer) = answers.remove(at.unwrap());
+            let reply = json!({ "id": request["id"], "result": answer.unwrap() });
+            writeln!(stream, "{reply}").unwrap();
+        }
+    });
+
+    let (tx, calls) = mpsc::unbounded_channel();
+    let mut rig = Rig {
+        home: Home::default(),
+        host: Host::new(tx),
+        chats: Chats::default(),
+        calls,
+        early: VecDeque::new(),
+        place: Place {
+            root: Some(dir.path().to_owned()),
+            data_dir: dir.path().to_owned(),
+            socket: dir.path().join(DEFAULT_SOCKET_NAME),
+        },
+    };
+    let (home, host, place) = (rig.home.clone(), rig.host.clone(), rig.place.clone());
+    let target = other.clone();
+    let opening = tokio::spawn(async move {
+        home.open(&host, place, Some(target), &config(), false)
+            .await
+    });
+    let tab = rig.take(methods::TAB_OPEN, &json!({ "tab": TAB })).await;
+    assert_eq!(tab["root"], json!(other));
+    let first = rig.take(home_methods::HOME_UPDATE, &Value::Null).await;
+    assert_eq!(first["status"][2]["text"], "other-repo");
+    rig.take(methods::UI_INPUT_OPEN, &json!({ "input": BOX }))
+        .await;
+    opening.await.unwrap().unwrap();
+
+    let update = rig.shows(|u| agent(u) == "codex").await;
+    assert_eq!(update["status"][4]["text"], "other-repo");
+    assert_eq!(update["status"][4]["style"], "info");
+
+    assert!(rig.submit("Check tests"));
+    let chat = rig
+        .take(methods::TAB_OPEN, &json!({ "tab": CHAT_TAB }))
+        .await;
+    assert_eq!(chat["title"], "Chat codex-2");
+    assert_eq!(
+        saw_start.lock().unwrap().as_deref(),
+        Some(expected_repo.to_string_lossy().as_ref())
+    );
 }

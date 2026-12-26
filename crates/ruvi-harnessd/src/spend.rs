@@ -131,6 +131,20 @@ impl AgentSpend {
         self.tokens
     }
 
+    /// Short reason for the map when this agent takes no more prompts.
+    #[must_use]
+    pub fn blocked_reason(&self) -> Option<&'static str> {
+        if self.unreported.is_some() {
+            return Some("Usage unreported; spend cap active");
+        }
+        let tokens_hit = self.cap.tokens.is_some_and(|cap| self.tokens >= cap);
+        let cost_hit = self
+            .cap
+            .cost_micros
+            .is_some_and(|cap| self.cost_micros >= cap);
+        (tokens_hit || cost_hit).then_some("Spend cap reached")
+    }
+
     /// Why the agent takes no more prompts, when it takes none.
     #[must_use]
     pub fn refusal(&self) -> Option<String> {

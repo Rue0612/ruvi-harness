@@ -191,6 +191,7 @@ async fn open_fails_without_the_chat_view() {
     let error = json!({ "code": METHOD_NOT_FOUND, "message": "unknown method" });
     host.complete(&json!({ "jsonrpc": "2.0", "id": probe["id"], "error": error }));
     assert_eq!(opening.await.unwrap().unwrap_err().message, OLD_RUVI);
+    assert!(!OLD_RUVI.contains("decision"));
     assert!(chats.lock().is_empty());
 }
 

@@ -71,7 +71,10 @@ impl Rig {
             data_dir: self.dir.path().to_owned(),
             socket: self.dir.path().join(DEFAULT_SOCKET_NAME),
         };
-        tokio::spawn(async move { map.open(&host, Chats::default(), place, "n").await })
+        tokio::spawn(async move {
+            map.open(&host, Chats::default(), place, KeysConfig::default())
+                .await
+        })
     }
 
     /// The parameters of the next call, a `method`, answered with `answer`.
@@ -112,11 +115,30 @@ async fn the_map_follows_the_daemon_until_it_closes() {
     assert_eq!(works["nodes"][1]["card"]["status"]["text"], "working");
     assert_eq!(works.get("active"), None, "the user's card stays selected");
 
-    let action = |action: &str, flow: u64| json!({ "flow": flow, "node": agent, "action": action });
-    let chosen = rig.map.action(&action(OPEN, FLOW));
+    let action = |action: &str, flow: u64, node: &Value| json!({ "flow": flow, "node": node, "action": action });
+    let chosen = rig.map.action(&action(OPEN, FLOW, agent));
     assert!(matches!(chosen, Some(Chosen::Agent(agent)) if agent.id == "c-1"));
-    assert_eq!(rig.map.action(&action(NEW, FLOW)), Some(Chosen::New));
-    assert_eq!(rig.map.action(&action(OPEN, 9)), None, "a review's map");
+    assert_eq!(
+        rig.map.action(&action(NEW, FLOW, agent)),
+        Some(Chosen::New(Some(PathBuf::from("/p"))))
+    );
+    assert_eq!(
+        rig.map.action(&action(NEW, FLOW, project)),
+        Some(Chosen::New(Some(PathBuf::from("/p"))))
+    );
+    assert!(matches!(
+        rig.map.action(&action(CANCEL, FLOW, agent)),
+        Some(Chosen::Cancel(agent)) if agent.id == "c-1"
+    ));
+    assert!(matches!(
+        rig.map.action(&action(STOP, FLOW, agent)),
+        Some(Chosen::Stop(agent)) if agent.id == "c-1"
+    ));
+    assert_eq!(
+        rig.map.action(&action(OPEN, 9, agent)),
+        None,
+        "a review's map"
+    );
 
     // Asking again goes to the open one.
     let again = rig.open();
@@ -125,9 +147,9 @@ async fn the_map_follows_the_daemon_until_it_closes() {
     again.await.unwrap().unwrap();
 
     rig.map.closed(&json!({ "flow": 9 }));
-    assert!(rig.map.action(&action(NEW, FLOW)).is_some());
+    assert!(rig.map.action(&action(NEW, FLOW, agent)).is_some());
     rig.map.closed(&json!({ "flow": FLOW }));
-    assert_eq!(rig.map.action(&action(NEW, FLOW)), None);
+    assert_eq!(rig.map.action(&action(NEW, FLOW, agent)), None);
 }
 
 #[tokio::test]
@@ -145,6 +167,7 @@ async fn an_older_daemon_or_ruvi_is_named() {
     let _ = rig.take(methods::UI_FLOW_OPEN, &refused).await;
     let err = opening.await.unwrap().unwrap_err();
     assert_eq!(err, (Level::Error, OLD_RUVI.to_owned()));
+    assert!(!OLD_RUVI.contains("decision"));
 }
 
 #[tokio::test]
@@ -157,6 +180,13 @@ async fn without_a_daemon_the_user_reads_why() {
         socket: dir.path().join(DEFAULT_SOCKET_NAME),
     };
     let map = AgentsMap::default();
-    let opened = map.open(&Host::new(tx), Chats::default(), place, "n").await;
+    let opened = map
+        .open(
+            &Host::new(tx),
+            Chats::default(),
+            place,
+            KeysConfig::default(),
+        )
+        .await;
     assert!(opened.unwrap_err().1.contains("not running"));
 }

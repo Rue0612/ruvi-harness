@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use ruvi_harness_sandbox::{KillSwitchCallback, RunStop, ScanVerdict};
 
+use crate::agent_activity::{Activity, PROXY_KILLED_REASON};
 use crate::backend::{AgentBackend, BackendError, CancelHandle};
 
 /// A backend shared by the turn that runs on it and whoever stops it.
@@ -74,21 +75,26 @@ pub fn kill_switch(
     agent_id: String,
     kill_target: Arc<Mutex<Option<CancelHandle>>>,
     commands: RunStop,
+    activity: Activity,
 ) -> KillSwitchCallback {
     Arc::new(move |verdict| {
         eprintln!(
             "ruvi-harnessd: security kill-switch triggered for agent `{agent_id}`: {}",
             verdict_summary(verdict)
         );
+        let fatal = matches!(
+            verdict,
+            ScanVerdict::CanaryTriggered { .. } | ScanVerdict::RegisteredSecret
+        );
+        if fatal {
+            activity.block(PROXY_KILLED_REASON);
+        }
         let target = kill_target
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let Some(cancel) = target else { return };
-        if matches!(
-            verdict,
-            ScanVerdict::CanaryTriggered { .. } | ScanVerdict::RegisteredSecret
-        ) {
+        if fatal {
             cut_off(&cancel, &commands);
         } else {
             thread::spawn(move || cancel.send());

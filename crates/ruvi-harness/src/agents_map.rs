@@ -6,16 +6,18 @@
 //! in the daemon for something to change, so an idle map costs nothing.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_harnessd::config::KeysConfig;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{Cards, MUTED, NEW, OPEN, Running, cards};
+use crate::agents_map_cards::{CANCEL, Cards, MUTED, NEW, OPEN, Running, STOP, cards};
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
 use crate::host::{Host, HostError};
@@ -28,7 +30,7 @@ const GROUPED: Duration = Duration::from_millis(200);
 /// How long the open map waits to look for a daemon that stopped.
 const RETRY: Duration = Duration::from_secs(5);
 /// Why no map opens in a Ruvi without its layout.
-const OLD_RUVI: &str = "this Ruvi has no map of agents (Ruvi decision 0042); update it";
+const OLD_RUVI: &str = "this Ruvi version does not support the Agent Map; update Ruvi";
 /// Why there is no map with a daemon that doesn't say what agents do.
 const OLD_DAEMON: &str =
     "this ruvi-harnessd doesn't say what agents do; update it and start it again";
@@ -36,17 +38,23 @@ const OLD_DAEMON: &str =
 /// The open map.
 struct Open {
     flow: u64,
-    /// The agent of each card.
+    /// The agent of each agent card.
     agents: HashMap<String, OnMap>,
+    /// The repository root of each project card.
+    projects: HashMap<String, PathBuf>,
 }
 
 /// What the user chose on the map.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Chosen {
-    /// Start an agent.
-    New,
+    /// Start an agent on the selected project (or current window's project if `None`).
+    New(Option<PathBuf>),
     /// Open this one's chat.
     Agent(OnMap),
+    /// Cancel this agent's running turn.
+    Cancel(OnMap),
+    /// Stop this agent.
+    Stop(OnMap),
     /// A card that is gone.
     Nothing,
 }
@@ -69,14 +77,14 @@ struct Source {
     host: Host,
     chats: Chats,
     place: Place,
-    new_key: String,
+    keys: KeysConfig,
 }
 
 impl Source {
     fn cards(&self, running: &Running) -> Cards {
         let root = self.place.root.as_ref();
         let own = root.map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()));
-        cards(running, &self.chats.needs(), own.as_deref(), &self.new_key)
+        cards(running, &self.chats.needs(), own.as_deref(), &self.keys)
     }
 
     /// Asks the daemon for the agents, or for the next change after `seen`.
@@ -102,14 +110,14 @@ impl AgentsMap {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Opens the map, or goes to the open one. `new_key` starts an agent
-    /// from it.
+    /// Opens the map, or goes to the open one. `keys` configures its card
+    /// action keys.
     pub async fn open(
         &self,
         host: &Host,
         chats: Chats,
         place: Place,
-        new_key: &str,
+        keys: KeysConfig,
     ) -> Result<(), (Level, String)> {
         let open = self.lock().as_ref().map(|open| open.flow);
         if let Some(flow) = open {
@@ -123,7 +131,7 @@ impl AgentsMap {
             host: host.clone(),
             chats,
             place,
-            new_key: new_key.to_owned(),
+            keys,
         };
         let running = source.ask(None).await.map_err(|err| (Level::Warn, err))?;
         let map = source.cards(&running);
@@ -143,7 +151,12 @@ impl AgentsMap {
             },
         )?;
         let agents = map.agents;
-        *self.lock() = Some(Open { flow, agents });
+        let projects = map.projects;
+        *self.lock() = Some(Open {
+            flow,
+            agents,
+            projects,
+        });
         tokio::spawn(self.clone().follow(source, flow, running));
         Ok(())
     }
@@ -207,6 +220,7 @@ impl AgentsMap {
                 return false;
             };
             open.agents = map.agents;
+            open.projects = map.projects;
         }
         if update == *shown {
             return true;
@@ -233,10 +247,15 @@ impl AgentsMap {
     pub fn action(&self, params: &Value) -> Option<Chosen> {
         let open = self.lock();
         let open = open.as_ref().filter(|open| params["flow"] == open.flow)?;
-        let agent = params["node"].as_str().and_then(|id| open.agents.get(id));
+        let node = params["node"].as_str();
+        let agent = node.and_then(|id| open.agents.get(id));
+        let project = node.and_then(|id| open.projects.get(id));
         Some(match (params["action"].as_str(), agent) {
-            (Some(NEW), _) => Chosen::New,
+            (Some(NEW), Some(agent)) => Chosen::New(Some(agent.repo_root.clone())),
+            (Some(NEW), None) => Chosen::New(project.cloned()),
             (Some(OPEN), Some(agent)) => Chosen::Agent(agent.clone()),
+            (Some(CANCEL), Some(agent)) => Chosen::Cancel(agent.clone()),
+            (Some(STOP), Some(agent)) => Chosen::Stop(agent.clone()),
             _ => Chosen::Nothing,
         })
     }

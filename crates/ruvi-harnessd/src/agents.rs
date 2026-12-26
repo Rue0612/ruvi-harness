@@ -11,7 +11,9 @@ use std::time::Duration;
 use ruvi_harness_sandbox::{CanaryRegistry, EgressProxyServer, RunStop, StubGuard};
 use serde::Serialize;
 
-use crate::agent_activity::{Activity, Changes, Doing};
+use crate::agent_activity::{
+    Activity, AgentState, Changes, Doing, PROXY_KILLED_REASON, SESSION_BUDGET_REASON,
+};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
@@ -130,6 +132,18 @@ impl AgentSlot {
             .is_some_and(|r| r.proxy.is_killed())
     }
 
+    /// Marks this agent's activity as blocked when the proxy kill-switch,
+    /// per-agent spend cap, or global session budget stops further turns.
+    pub fn sync_blocked(&self, session_budget_exceeded: bool) {
+        if self.proxy_killed() {
+            self.activity.block(PROXY_KILLED_REASON);
+        } else if let Some(reason) = self.spend().blocked_reason() {
+            self.activity.block(reason);
+        } else if session_budget_exceeded {
+            self.activity.block(SESSION_BUDGET_REASON);
+        }
+    }
+
     /// `true` once [`Self::stop`] was called.
     pub fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
@@ -215,9 +229,31 @@ impl AgentTable {
     /// Every running agent.
     #[must_use]
     pub fn list(&self) -> Vec<ListedAgent> {
-        let listed = |slot: &Arc<AgentSlot>| ListedAgent {
-            info: slot.info.clone(),
-            doing: slot.activity.doing(),
+        self.list_with_session_budget(false)
+    }
+
+    /// Every running agent, marking idle agents as blocked when
+    /// `session_budget_exceeded` is `true`.
+    #[must_use]
+    pub fn list_with_session_budget(&self, session_budget_exceeded: bool) -> Vec<ListedAgent> {
+        let listed = |slot: &Arc<AgentSlot>| {
+            let mut doing = slot.activity.doing();
+            if doing.state != AgentState::Blocked {
+                if slot.proxy_killed() {
+                    doing.state = AgentState::Blocked;
+                    doing.now = Some(PROXY_KILLED_REASON.to_owned());
+                } else if let Some(reason) = slot.spend().blocked_reason() {
+                    doing.state = AgentState::Blocked;
+                    doing.now = Some(reason.to_owned());
+                } else if session_budget_exceeded && doing.state == AgentState::Idle {
+                    doing.state = AgentState::Blocked;
+                    doing.now = Some(SESSION_BUDGET_REASON.to_owned());
+                }
+            }
+            ListedAgent {
+                info: slot.info.clone(),
+                doing,
+            }
         };
         self.lock().values().map(listed).collect()
     }

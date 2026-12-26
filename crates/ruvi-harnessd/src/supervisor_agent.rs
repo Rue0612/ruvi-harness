@@ -293,6 +293,7 @@ impl Supervisor {
             return Err(stopped_agent(&req.id));
         }
         if slot.proxy_killed() {
+            slot.sync_blocked(false);
             return Err(killed_agent(&req.id));
         }
         if req
@@ -304,8 +305,12 @@ impl Supervisor {
         }
         // Under the lock, so a queued prompt sees what the turns before it
         // spent.
-        self.check_session_budgets()?;
+        if let Err(err) = self.check_session_budgets() {
+            slot.sync_blocked(true);
+            return Err(err);
+        }
         if let Some(refusal) = slot.spend().refusal() {
+            slot.sync_blocked(false);
             return Err((QUOTA_EXHAUSTED, refusal));
         }
         self.sync_git(slot)?;
@@ -353,6 +358,8 @@ impl Supervisor {
         let agent_problem = slot
             .spend()
             .record(&recorded.hooks().usage(), ended_normally);
+        let global_problem = self.check_session_budgets().err().map(|(_, msg)| msg);
+        slot.sync_blocked(global_problem.is_some());
         let report = result.map_err(|err| {
             if slot.is_stopped() {
                 stopped_agent(&slot.info.id)
@@ -362,7 +369,6 @@ impl Supervisor {
                 (AGENT_ERROR, err.to_string())
             }
         })?;
-        let global_problem = self.check_session_budgets().err().map(|(_, msg)| msg);
         let problems: Vec<String> = agent_problem.into_iter().chain(global_problem).collect();
         let problem = (!problems.is_empty()).then(|| problems.join("; "));
         Ok((report, problem))
@@ -425,8 +431,9 @@ impl Supervisor {
         }
         // Counted first: a change while listing is told again.
         let seen = changes.count();
+        let session_blocked = self.check_session_budgets().is_err();
         json!({
-            "agents": self.agents.list(),
+            "agents": self.agents.list_with_session_budget(session_blocked),
             "goals": self.goals.list(),
             "areas": self.goals.list_areas(),
             "seen": seen,

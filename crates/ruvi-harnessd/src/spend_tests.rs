@@ -129,3 +129,40 @@ fn usage_is_charged_as_it_arrives() {
     assert_eq!(metered.hooks.0, 3);
     assert_eq!(charged, [(7, 0), (0, 9)]);
 }
+
+#[test]
+fn blocked_reason_reports_cap_and_unreported_usage() {
+    let mut capped = AgentSpend::new(
+        "c-1",
+        "claude",
+        SpendCap {
+            tokens: Some(100),
+            cost_micros: None,
+        },
+    );
+    assert_eq!(capped.blocked_reason(), None);
+    capped.record(
+        &TurnUsage {
+            tokens: 100,
+            cost_micros: 0,
+            has_tokens: true,
+            has_cost: false,
+        },
+        true,
+    );
+    assert_eq!(capped.blocked_reason(), Some("Spend cap reached"));
+
+    let mut unreported = AgentSpend::new(
+        "c-2",
+        "claude",
+        SpendCap {
+            tokens: None,
+            cost_micros: Some(50),
+        },
+    );
+    unreported.record(&TurnUsage::default(), true);
+    assert_eq!(
+        unreported.blocked_reason(),
+        Some("Usage unreported; spend cap active")
+    );
+}

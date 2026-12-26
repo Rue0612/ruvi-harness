@@ -23,8 +23,12 @@ const TASK_LIMIT: usize = 200;
 const TASK_READ: usize = 4 * TASK_LIMIT;
 /// The action while the agent answers in text.
 const WRITING: &str = "writing a reply";
+/// Short reason shown when the egress proxy's canary kill-switch trips.
+pub const PROXY_KILLED_REASON: &str = "Stopped by egress kill-switch";
+/// Short reason shown when the global session spend cap is reached.
+pub const SESSION_BUDGET_REASON: &str = "Session spend cap reached";
 
-/// Whether the agent works or waits.
+/// Whether the agent works, waits, or is blocked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
@@ -35,6 +39,8 @@ pub enum AgentState {
     Working,
     /// A turn runs and asks the user whether a tool may run.
     Waiting,
+    /// The agent cannot run more turns (egress kill-switch or spend cap).
+    Blocked,
 }
 
 /// What `agent/list` adds to each agent.
@@ -83,9 +89,9 @@ impl Changes {
 }
 
 /// What one agent does.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Activity {
-    doing: Mutex<Doing>,
+    doing: Arc<Mutex<Doing>>,
     changes: Arc<Changes>,
 }
 
@@ -102,6 +108,9 @@ impl Drop for Until<'_> {
     fn drop(&mut self) {
         let now = self.now.take();
         self.activity.change(|doing| {
+            if doing.state == AgentState::Blocked {
+                return;
+            }
             doing.state = self.state;
             doing.now = now;
         });
@@ -118,7 +127,7 @@ impl Activity {
             ..Doing::default()
         };
         Self {
-            doing: Mutex::new(doing),
+            doing: Arc::new(Mutex::new(doing)),
             changes,
         }
     }
@@ -176,6 +185,16 @@ impl Activity {
             state: AgentState::Working,
             now,
         }
+    }
+
+    /// Marks the agent as blocked with a short `reason`. Once blocked,
+    /// ending a turn or permission ask never resets it to idle or working.
+    pub fn block(&self, reason: &str) {
+        let reason = one_line(reason, SUMMARY_LIMIT);
+        self.change(|doing| {
+            doing.state = AgentState::Blocked;
+            doing.now = (!reason.is_empty()).then_some(reason);
+        });
     }
 
     /// Keeps what `event` says the agent does.

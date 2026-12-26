@@ -74,6 +74,10 @@ pub struct KeysConfig {
     pub open_chats: String,
     /// Deletes the chat under the cursor, in the list of saved chats.
     pub delete_chat: String,
+    /// Cancels the selected agent's running turn, on the map.
+    pub cancel_agent: String,
+    /// Stops the selected agent, on the map.
+    pub stop_agent: String,
 }
 
 impl Default for KeysConfig {
@@ -88,6 +92,8 @@ impl Default for KeysConfig {
             chats: "c".to_owned(),
             open_chats: "<C-o>".to_owned(),
             delete_chat: "d".to_owned(),
+            cancel_agent: "c".to_owned(),
+            stop_agent: "s".to_owned(),
         }
     }
 }
