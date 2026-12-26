@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::chats::DEFAULT_SAVED_CHATS_DAYS;
 use crate::config_agents::AgentConfig;
-pub use crate::config_home::{HomeConfig, KeysConfig};
+pub use crate::config_home::{HomeConfig, KeysConfig, TeamKeys};
 
 use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
