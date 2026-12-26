@@ -14,8 +14,7 @@ impl Goal {
             .plan()
             .tasks
             .iter()
-            .zip(1..)
-            .map(|(task, place)| self.task_json(task, place))
+            .map(|task| self.task_json(task))
             .collect();
         let count = |state| {
             let tasks = self.team.plan().tasks.iter();
@@ -64,21 +63,20 @@ impl Goal {
         plan.contracts.iter().map(contract).collect()
     }
 
-    /// `place` is that of the task among those of its goal: the order
-    /// of a plan never changes, so it is enough.
-    fn task_json(&self, task: &Task, place: u32) -> Value {
+    fn task_json(&self, task: &Task) -> Value {
         let work = self.team.work(&task.id);
         let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
         json!({
             "id": task.id,
             "goal": show_hidden(&task.goal),
             "state": self.team.state(&task.id).map(task_state),
+            "owns": task.owns,
             "after": task.after,
             "provides": task.provides,
             "needs": task.needs,
             "test": task.test.name,
             "area": self.task_areas.get(&task.id),
-            "place": place,
+            "place": self.task_places.get(&task.id),
             "agent": work.and_then(|work| work.its_agent()),
             "tries": work.map(collective::team::Work::tries),
             "tokens": work.map(collective::team::Work::tokens),

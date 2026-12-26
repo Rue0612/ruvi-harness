@@ -4,8 +4,10 @@
 //! The plan is untrusted text. The answer to the agent has only the plan's
 //! names, which the check keeps to plain ASCII. When one agent is enough the
 //! user chooses, on a card made of numbers the harness counted and the goal.
+//! A plan for a team becomes a draft on the user's map (decision `0038`).
 //! Nothing starts from here, so Plan turns have the tool too.
 
+use std::fmt;
 use std::sync::Arc;
 
 use collective::plan::{MAX_PLAN_BYTES, Plan, TeamSize};
@@ -16,7 +18,7 @@ use crate::agent_confirm::SUMMARY_LIMIT;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_turn_asks::TurnAsks;
 use crate::backend::permission::cut_chars;
-use crate::hidden_chars::show_hidden;
+use crate::hidden_chars::{show_hidden, show_hidden_lines};
 
 /// Tool name: propose a plan for a team.
 pub const TOOL_PROPOSE_TEAM: &str = "propose_team";
@@ -43,9 +45,10 @@ const ALONE_LATER: &str = "The user chose one agent: you. No team starts. This t
 /// Nobody chose.
 const NO_ANSWER: &str = "One agent is enough for this plan, and the user did not choose. Nothing \
      starts. End your turn.";
-/// A good plan, while a chat can't start a team.
-const NOT_YET: &str = "The plan passed every check, but a chat cannot start a team yet. Nothing \
-     starts. Tell the user, and end your turn.";
+/// How the answer to a plan that waits for the user goes on, after its id.
+const WAITS: &str = "is a draft on the user's map. Nothing starts until they say yes there. Tell \
+     them in one line, and end your turn. If they ask for changes, call propose_team with the whole \
+     new text and this id in `draft`.";
 
 /// What the user is asked when one agent is enough.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,23 +93,38 @@ impl TeamChoice {
     }
 }
 
+/// Where the plans of one agent wait for the user.
+pub trait PlanDrafts: Send + Sync + fmt::Debug {
+    /// Keeps the plan `text`, which passed every check, or the next text of
+    /// the draft `replaces`. Returns the draft's id.
+    ///
+    /// # Errors
+    /// Why it can't wait, for the agent to read.
+    fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<String, String>;
+}
+
 /// One agent's `propose_team` tool.
 #[derive(Debug)]
 pub struct TeamProposals {
     mode: Arc<TurnMode>,
     asks: Arc<TurnAsks>,
+    drafts: Box<dyn PlanDrafts>,
 }
 
 impl TeamProposals {
-    /// The tool that reads the turn's mode from `mode` and asks through
-    /// `asks`.
+    /// The tool that reads the turn's mode from `mode`, asks through `asks`
+    /// and leaves plans in `drafts`.
     #[must_use]
-    pub const fn new(mode: Arc<TurnMode>, asks: Arc<TurnAsks>) -> Self {
-        Self { mode, asks }
+    pub const fn new(
+        mode: Arc<TurnMode>,
+        asks: Arc<TurnAsks>,
+        drafts: Box<dyn PlanDrafts>,
+    ) -> Self {
+        Self { mode, asks, drafts }
     }
 
-    /// Checks the plan in `arguments` (`{ "plan": "..." }`), or explains the
-    /// format without one.
+    /// Checks the plan in `arguments` (`{ "plan": "...", "draft"?: id }`) and
+    /// leaves it for the user, or explains the format without one.
     ///
     /// # Errors
     /// What is wrong with the plan, one problem a line.
@@ -115,15 +133,24 @@ impl TeamProposals {
             None | Some(Value::Null) => return Ok(format!("{FORMAT}{}", Plan::EXAMPLE)),
             Some(plan) => plan.as_str().ok_or("`plan` must be a string")?,
         };
-        let plan = Plan::from_toml(text).map_err(|err| show_lines(&err.to_string()))?;
+        let replaces = match arguments.get("draft") {
+            None | Some(Value::Null) => None,
+            Some(id) => Some(id.as_str().ok_or("`draft` must be a string")?),
+        };
+        let plan = Plan::from_toml(text).map_err(|err| show_hidden_lines(&err.to_string()))?;
         let problems = plan.check();
         if !problems.is_empty() {
             let lines: Vec<String> = problems.iter().map(|p| format!("- {p}")).collect();
             return Err(format!("The plan has problems:\n{}", lines.join("\n")));
         }
         let shape = plan.shape();
-        if shape.fits != TeamSize::OneAgent {
-            return Ok(NOT_YET.to_owned());
+        let keep = || {
+            let id = self.drafts.keep(text, &plan, replaces)?;
+            Ok(format!("The plan `{id}` {WAITS}"))
+        };
+        // The user already chose a team for a draft they want changed.
+        if replaces.is_some() || shape.fits != TeamSize::OneAgent {
+            return keep();
         }
         let question = TeamQuestion {
             goal: cut_chars(&show_hidden(&plan.goal), SUMMARY_LIMIT),
@@ -133,19 +160,12 @@ impl TeamProposals {
         };
         let answer = match (self.asks.choose(question), self.mode.get()) {
             (None, _) => NO_ANSWER,
-            (Some(TeamChoice::Team), _) => NOT_YET,
+            (Some(TeamChoice::Team), _) => return keep(),
             (Some(TeamChoice::OneAgent), ExecutionMode::Build) => ALONE,
             (Some(TeamChoice::OneAgent), ExecutionMode::Plan) => ALONE_LATER,
         };
         Ok(answer.to_owned())
     }
-}
-
-/// `text` with the hidden characters of each line made visible: the TOML
-/// parser quotes the plan's own lines.
-fn show_lines(text: &str) -> String {
-    let lines: Vec<String> = text.lines().map(show_hidden).collect();
-    lines.join("\n")
 }
 
 /// The tool's `tools/list` entry. The format is not here, since every chat
@@ -161,7 +181,8 @@ pub fn definition() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "plan": { "type": "string", "maxLength": MAX_PLAN_BYTES }
+                "plan": { "type": "string", "maxLength": MAX_PLAN_BYTES },
+                "draft": { "type": "string", "description": "Id of your draft that `plan` replaces." }
             }
         }
     })

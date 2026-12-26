@@ -32,7 +32,6 @@ use crate::agent_stop::cancel_turn;
 use crate::agent_surgical::{SurgicalReads, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
-use crate::agent_team::TeamProposals;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
@@ -117,6 +116,10 @@ mod optional_mode {
 
 /// Where an agent's console tools work.
 pub(crate) struct ConsolePlace<'a> {
+    /// The project.
+    pub(crate) repo_root: &'a Path,
+    /// The agent of the config.
+    pub(crate) backend: &'a str,
     /// The agent's worktree.
     pub(crate) worktree: &'a AgentWorktree,
     /// The git directory its sandbox shows.
@@ -155,6 +158,8 @@ impl Supervisor {
         asks: &Arc<TurnAsks>,
     ) -> (AgentCapsuleTools, AcceptedCode) {
         let ConsolePlace {
+            repo_root,
+            backend,
             worktree,
             git,
             own_git,
@@ -231,10 +236,7 @@ impl Supervisor {
             indexer,
         };
         let verifier = Verifier::new(verify_tools, worktree.path.clone(), Arc::clone(turn_mode));
-        let teams = self
-            .config
-            .teams
-            .then(|| TeamProposals::new(Arc::clone(turn_mode), Arc::clone(asks)));
+        let teams = self.team_proposals((repo_root, backend, &worktree.id), turn_mode, asks);
         let tools = AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
             .with_teams(teams)
             .with_shell_cargo(cargo)

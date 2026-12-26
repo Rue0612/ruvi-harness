@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::accepted::{is_accepted_prompt, read_code};
 use super::chat::CHAT_PROMPT;
 use super::contracts::{is_shared_prompt, work_on_shared};
+use super::draft::{PROPOSE_PROMPT, propose};
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::forms::{is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
@@ -140,6 +141,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
     match msg["params"]["prompt"].as_str() {
         Some(GIT_PROMPT) => look(),
         Some(TAMPER_PROMPT) => tamper(),
+        Some(PROPOSE_PROMPT) => propose(),
         Some(REMEMBER_PROMPT) => remember(opened),
         Some(prompt) if is_form_prompt(prompt) => talk(prompt),
         Some(prompt) if is_shared_prompt(prompt) => work_on_shared(prompt),

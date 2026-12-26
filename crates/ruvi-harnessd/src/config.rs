@@ -112,7 +112,7 @@ pub struct HarnessConfig {
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
     pub saved_chats_days: u32,
-    /// Gives agents `propose_team` (harness decision `0031`). Off until a chat can start a team.
+    /// Gives agents `propose_team` (harness decision `0031`). Off until a screen shows its drafts (`0038`).
     pub teams: bool,
     /// Agents `agent/start` can launch, by id
     /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).

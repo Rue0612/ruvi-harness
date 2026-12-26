@@ -1,0 +1,127 @@
+//! `team/plan`, `team/approve` and `team/refuse` (decision `0038`), and how
+//! an agent leaves a plan for the user.
+//!
+//! Like every `team/*` method, only a client of the daemon's socket can send
+//! these, and no sandbox has that socket: an agent can write a plan, never
+//! approve one.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use collective::plan::Plan;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::agent_shell_cargo::TurnMode;
+use crate::agent_team::{PlanDrafts, TeamProposals};
+use crate::agent_turn_asks::TurnAsks;
+use crate::hidden_chars::show_hidden;
+use crate::supervisor::{
+    INVALID_PARAMS, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
+};
+use crate::team_goals::{DraftError, NewDraft};
+use crate::worktrees::WorktreeStore;
+
+#[derive(Deserialize)]
+struct PlanParams {
+    goal: String,
+}
+
+/// An answer to a draft. It is for the text of `hash` only.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DraftParams {
+    goal: String,
+    hash: String,
+    #[serde(default)]
+    max_tokens: Option<u64>,
+}
+
+/// The plans of one agent, for its `propose_team` tool.
+#[derive(Debug)]
+struct AgentDrafts {
+    supervisor: Supervisor,
+    repo_root: PathBuf,
+    backend: String,
+    agent: String,
+}
+
+impl PlanDrafts for AgentDrafts {
+    fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<String, String> {
+        let supervisor = &self.supervisor;
+        let store = WorktreeStore::open(&self.repo_root, supervisor.collective.data_dir())
+            .map_err(|err| err.to_string())?;
+        let new_tests = supervisor.check_new_tests(&store, plan);
+        new_tests.map_err(|(_, why)| why)?;
+        let stubs = supervisor.check_stubs(&store, plan);
+        stubs.map_err(|(_, why)| why)?;
+        let new = NewDraft {
+            repo_root: self.repo_root.clone(),
+            backend: self.backend.clone(),
+            by: self.agent.clone(),
+            text: text.to_owned(),
+        };
+        let kept = supervisor.goals.propose(&new, replaces);
+        kept.map_err(|err| err.to_string())
+    }
+}
+
+impl Supervisor {
+    /// The `propose_team` tool of `agent`, which runs as `backend` in the
+    /// project at `repo_root`. `None` unless the config turns teams on.
+    pub(crate) fn team_proposals(
+        &self,
+        (repo_root, backend, agent): (&Path, &str, &str),
+        mode: &Arc<TurnMode>,
+        asks: &Arc<TurnAsks>,
+    ) -> Option<TeamProposals> {
+        self.config.teams.then(|| {
+            let drafts = AgentDrafts {
+                supervisor: self.clone(),
+                repo_root: repo_root.to_path_buf(),
+                backend: backend.to_owned(),
+                agent: agent.to_owned(),
+            };
+            TeamProposals::new(Arc::clone(mode), Arc::clone(asks), Box::new(drafts))
+        })
+    }
+
+    /// The plan of a goal or of a draft, for its pages.
+    pub(crate) fn handle_team_plan(&self, params: Value) -> RpcResult {
+        let req: PlanParams = parse_params(params)?;
+        let plan = self.goals.plan(&req.goal);
+        plan.ok_or_else(|| refused(&DraftError::Unknown(show_hidden(&req.goal))))
+    }
+
+    /// The user said yes to a plan they read: its agents start.
+    pub(crate) fn handle_team_approve(&self, params: Value) -> RpcResult {
+        let req: DraftParams = parse_params(params)?;
+        let known = self.goals.look_at_draft(&req.goal, &req.hash, |goal| {
+            let plan = goal.team.plan().clone();
+            (goal.repo_root.clone(), goal.backend.clone(), plan)
+        });
+        let (root, backend, plan) = known.map_err(|err| refused(&err))?;
+        // Checked again: the config and the project may be others now.
+        self.agent_config(&backend)?;
+        let store = WorktreeStore::open(&root, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        self.check_new_tests(&store, &plan)?;
+        self.check_stubs(&store, &plan)?;
+        let approved = self.goals.approve(&req.goal, &req.hash, req.max_tokens);
+        approved.map_err(|err| refused(&err))?;
+        self.run_goal(&req.goal);
+        Ok(json!({ "goal": req.goal }))
+    }
+
+    /// The user said no to a plan: it goes.
+    pub(crate) fn handle_team_refuse(&self, params: Value) -> RpcResult {
+        let req: DraftParams = parse_params(params)?;
+        let gone = self.goals.refuse(&req.goal, &req.hash);
+        gone.map_err(|err| refused(&err))?;
+        Ok(json!({}))
+    }
+}
+
+fn refused(err: &DraftError) -> RpcError {
+    (INVALID_PARAMS, err.to_string())
+}

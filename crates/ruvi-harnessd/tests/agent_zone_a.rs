@@ -18,6 +18,8 @@ mod accepted;
 mod chat;
 #[path = "agent_zone_a/contracts.rs"]
 mod contracts;
+#[path = "agent_zone_a/draft.rs"]
+mod draft;
 #[path = "agent_zone_a/explain.rs"]
 mod explain;
 #[path = "agent_zone_a/fake_driver.rs"]
@@ -142,7 +144,8 @@ fn main() {
     contracts::a_broken_contract_fails_both_sides();
     forms::agents_change_a_contract_between_them();
     team_queue::two_goals_need_one_file_and_neither_is_lost();
-    println!("agent_zone_a: all 33 checks passed");
+    draft::a_proposed_plan_waits_for_the_user();
+    println!("agent_zone_a: all 34 checks passed");
 }
 
 fn bwrap_works() -> bool {

@@ -23,8 +23,13 @@ use crate::chats::now;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 
+#[path = "team_drafts.rs"]
+mod drafts;
 #[path = "team_goals_list.rs"]
 mod list;
+
+use self::drafts::Draft;
+pub use self::drafts::{DraftError, NewDraft};
 
 /// How a goal's id starts.
 const ID_PREFIX: &str = "goal-";
@@ -80,9 +85,30 @@ pub struct Goal {
     /// Ends the test of tasks together that runs.
     #[serde(skip)]
     tests: RunStop,
+    /// The place of each task among those of the goal.
+    #[serde(default)]
+    task_places: BTreeMap<String, u32>,
 }
 
 impl Goal {
+    /// A goal with no areas yet, and its tasks in the plan's order.
+    fn new(repo_root: PathBuf, backend: String, team: Team, max_tokens: Option<u64>) -> Self {
+        let ids = team.plan().tasks.iter().map(|task| task.id.clone());
+        Self {
+            repo_root,
+            backend,
+            task_places: ids.zip(1..).collect(),
+            team,
+            max_tokens,
+            done_at: None,
+            stopped: false,
+            areas: Vec::new(),
+            place: None,
+            task_areas: BTreeMap::new(),
+            tests: RunStop::default(),
+        }
+    }
+
     /// Whether nobody works on it any more, for good.
     #[must_use]
     pub const fn is_over(&self) -> bool {
@@ -155,24 +181,23 @@ impl Goal {
     }
 }
 
-/// The number in a goal's id: an older goal has a lower one.
-fn number(id: &str) -> Option<u64> {
-    id.strip_prefix(ID_PREFIX)?.parse().ok()
-}
-
 #[derive(Debug)]
 struct Kept {
     /// How many goals there were.
     count: u64,
     goals: BTreeMap<String, Goal>,
+    /// The plans that wait for the user, with ids of the same count.
+    drafts: BTreeMap<String, Draft>,
     areas: ProjectAreas,
 }
 
 impl Kept {
-    /// The goals on the maps of the project at `root`.
+    /// The goals on the maps of the project at `root`, drafts too.
     fn goals_of(&self, root: &Path) -> impl Iterator<Item = &Goal> {
         let root = root.to_path_buf();
-        self.goals.values().filter(move |g| g.repo_root == root)
+        let drafts = self.drafts.values().map(Draft::goal);
+        let goals = self.goals.values().chain(drafts);
+        goals.filter(move |g| g.repo_root == root)
     }
 
     /// Gives `goal` its areas and a free place on each map that shows it.
@@ -223,6 +248,7 @@ impl Goals {
         let kept = Kept {
             count: 0,
             goals: BTreeMap::new(),
+            drafts: BTreeMap::new(),
             areas,
         };
         Self {
@@ -247,11 +273,16 @@ impl Goals {
         let mut kept = self.lock();
         kept.areas.load()?;
         self.files.tidy()?;
-        for (id, goal) in self.files.load()? {
+        self.load_drafts(&mut kept)?;
+        for (id, goal) in self.files.load::<Goal>()? {
             let Some(number) = number(&id) else {
                 continue;
             };
             kept.count = kept.count.max(number);
+            // Approved just before the daemon ended.
+            if kept.drafts.remove(&id).is_some() {
+                self.delete_draft(&id);
+            }
             match goal {
                 Ok(mut goal) => {
                     if goal.is_moving() {
@@ -272,8 +303,11 @@ impl Goals {
     /// When a file can't be deleted.
     pub fn tidy(&self) -> io::Result<()> {
         let mut kept = self.lock();
-        let gone = self.files.tidy()?;
+        let mut gone = self.files.tidy()?;
         kept.goals.retain(|id, _| !gone.contains(id));
+        let drafts = self.files.drafts().tidy()?;
+        kept.drafts.retain(|id, _| !drafts.contains(id));
+        gone.extend(drafts);
         drop(kept);
         if !gone.is_empty() {
             self.changes.tell();
@@ -333,18 +367,7 @@ impl Goals {
     /// When the project has not the area it should go in.
     pub fn add(&self, new: NewGoal) -> Result<String, AreaError> {
         let mut kept = self.lock();
-        let mut goal = Goal {
-            repo_root: new.repo_root,
-            backend: new.backend,
-            team: new.team,
-            max_tokens: new.max_tokens,
-            done_at: None,
-            stopped: false,
-            areas: Vec::new(),
-            place: None,
-            task_areas: BTreeMap::new(),
-            tests: RunStop::default(),
-        };
+        let mut goal = Goal::new(new.repo_root, new.backend, new.team, new.max_tokens);
         kept.place(&mut goal, new.area.as_deref())?;
         kept.count += 1;
         let id = format!("{ID_PREFIX}{}", kept.count);
@@ -410,13 +433,16 @@ impl Goals {
     #[must_use]
     pub fn list(&self) -> Vec<Value> {
         let kept = self.lock();
-        kept.goals
-            .iter()
-            .map(|(id, goal)| goal.to_json(id))
-            .collect()
+        let goals = kept.goals.iter().map(|(id, goal)| goal.to_json(id));
+        let drafts = kept.drafts.iter().map(|(id, draft)| draft.to_json(id));
+        goals.chain(drafts).collect()
     }
 }
 
+/// The number in the id of a goal.
+fn number(id: &str) -> Option<u64> {
+    id.strip_prefix(ID_PREFIX)?.parse().ok()
+}
 #[path = "team_goals_queue.rs"]
 mod queue;
 
