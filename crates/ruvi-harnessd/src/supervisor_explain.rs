@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::agents::AgentSlot;
-use crate::chats::{ChatKey, WorksFor};
+use crate::chats::ChatKey;
 use crate::explain::{
     ExplanationStore, KeyParts, PendingExplain, Question, StoredExplanation, cache_key, lines_of,
     prompt, sanitize,
@@ -92,8 +92,8 @@ impl Supervisor {
         answer
     }
 
-    /// The running agent `id`, or a team's started again for one question,
-    /// which `true` tells.
+    /// The running agent `id`, or that of its saved chat started again for
+    /// the question, which `true` tells.
     fn slot_to_explain(
         &self,
         store: &WorktreeStore,
@@ -101,14 +101,14 @@ impl Supervisor {
         id: &str,
     ) -> Result<(Arc<AgentSlot>, bool), RpcError> {
         let running = self.agent_slot(repo_path, id);
-        let team = || {
+        let saved = || {
             ChatKey::new(store.repo_root(), id)
                 .and_then(|key| self.chats.load(&key))
-                .is_ok_and(|chat| chat.works_for == WorksFor::Team)
+                .is_ok()
         };
         match running {
             Ok(slot) => Ok((slot, false)),
-            Err(_) if team() => {
+            Err(_) if saved() => {
                 self.handle_chat_continue(json!({ "repoPath": repo_path, "id": id }))?;
                 Ok((self.agent_slot(repo_path, id)?, true))
             }

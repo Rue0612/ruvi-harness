@@ -13,20 +13,24 @@ use crate::review::{self, REVIEW_POLICY, Reviews};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Whether a review may open: the daemon reviews turns, and no turn of the
-/// agent runs, whose end opens one. Blocks on the daemon.
-fn is_idle(target: &Target, worktree: &Path) -> bool {
+/// agent runs, whose end opens one. A resting agent has none, and is not
+/// started for it. Blocks on the daemon.
+fn no_turn_runs(target: &Target, worktree: &Path) -> bool {
     let client = DaemonClient::new(&target.socket);
     let call = |method| client.call(method, &json!({})).unwrap_or(Value::Null);
     if call("daemon/status")["writePolicy"] != REVIEW_POLICY {
         return false;
     }
+    // Without the list, a turn may be running.
     let listed = call("agent/list");
-    let mut agents = listed["agents"].as_array().into_iter().flatten();
+    let Some(agents) = listed["agents"].as_array() else {
+        return false;
+    };
     // The same id in another repository is another agent.
-    agents.any(|agent| {
+    !agents.iter().any(|agent| {
         agent["id"] == *target.id
             && agent["worktree"].as_str().map(Path::new) == Some(worktree)
-            && agent["state"] == "idle"
+            && agent["state"] != "idle"
     })
 }
 
@@ -75,8 +79,8 @@ impl Chats {
             return;
         };
         let asked = target.clone();
-        let idle = tokio::task::spawn_blocking(move || is_idle(&asked, &worktree)).await;
-        if !idle.unwrap_or(false) {
+        let free = tokio::task::spawn_blocking(move || no_turn_runs(&asked, &worktree)).await;
+        if !free.unwrap_or(false) {
             return;
         }
         let opened = |review, note| {

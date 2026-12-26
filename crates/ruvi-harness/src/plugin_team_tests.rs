@@ -135,24 +135,29 @@ async fn a_task_is_done_without_a_review_only_after_a_yes() {
 
 /// A plugin whose team's agent `c-5` closed until the user answers a call.
 async fn waiting() -> Rig {
-    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
     let ask = json!({ "tool": "shell", "summary": "ls", "input": "{}", "hash": "h-1" });
     let task = json!({ "id": "go", "goal": "g", "state": "needs_yes", "agent": "c-5",
         "asks": [ask] });
+    closed_agent(task, &[]).await
+}
+
+/// A plugin whose team's agent `c-5` closed, with `task` in the pending list,
+/// on a daemon that also answers `more`.
+async fn closed_agent(task: Value, more: &[(&str, Value)]) -> Rig {
+    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
     let goal = json!({ "id": "goal-1", "name": "n", "repoRoot": "/p", "state": "running",
         "done": 0, "tasks": [task] });
     let worktree = json!({ "id": "c-5", "path": "/w/c-5", "branch": "b", "base": "x",
         "locked": null, "missing": false });
-    let asked = fake(
-        dir.path(),
-        &[
-            (
-                "agent/list",
-                json!({ "agents": [], "seen": 1, "goals": [goal] }),
-            ),
-            ("worktree/get", json!({ "worktree": worktree })),
-        ],
-    );
+    let mut answers = vec![
+        (
+            "agent/list",
+            json!({ "agents": [], "seen": 1, "goals": [goal] }),
+        ),
+        ("worktree/get", json!({ "worktree": worktree })),
+    ];
+    answers.extend_from_slice(more);
+    let asked = fake(dir.path(), &answers);
     let mut plugin = Plugin::new(ruvi.host.clone());
     initialize(&mut plugin, &["ui"], dir.path(), &json!("/p"));
     ruvi.skip().await;
@@ -170,7 +175,10 @@ async fn waiting() -> Rig {
 /// Answers Ruvi's calls up to one of `method`, and returns its parameters.
 async fn until(rig: &mut Rig, method: &str) -> Value {
     loop {
-        let call = rig.ruvi.call().await;
+        let call = tokio::time::timeout(Duration::from_secs(10), rig.ruvi.call());
+        let call = call
+            .await
+            .unwrap_or_else(|_| panic!("no {method}: {:?}", rig.asked));
         let ids = json!({ "tab": 1, "input": 3, "flow": 7 });
         if call["method"] != "ui/confirm" {
             rig.ruvi.answer(&call, &ids);
@@ -197,6 +205,33 @@ async fn the_list_goes_to_the_question_and_starts_no_agent() {
     rig.plugin.team_action(on, wish(OPEN));
     let focus = until(&mut rig, "tab/focus").await;
     assert_eq!(focus, json!({ "tab": 1, "block": 1 }));
+    let asked = rig.asked.lock().unwrap();
+    assert!(!asked.iter().any(|m| m == "chat/continue"), "{asked:?}");
+}
+
+#[tokio::test]
+async fn work_to_review_in_the_list_opens_its_review_and_starts_no_agent() {
+    let task = json!({ "id": "go", "goal": "g", "state": "needs_review", "agent": "c-5" });
+    let prepared = json!({
+        "base": "b".repeat(40),
+        "head": "c".repeat(40),
+        "plan": {
+            "changes": [{ "path": "new.rs", "base": null, "baseSha256": null, "text": "x\n" }],
+            "leftOut": [],
+            "skipped": { "symlinks": 0, "submodules": 0, "unsafePaths": 0, "other": 0 },
+        },
+        "walkthrough": null,
+    });
+    let more = [
+        ("chat/list", json!({ "chats": [{ "id": "c-5" }] })),
+        ("chat/read", json!({ "blocks": [], "next": null })),
+        ("chat/save", json!({ "saved": true })),
+        ("daemon/status", json!({ "writePolicy": "review" })),
+        ("review/prepare", prepared),
+    ];
+    let mut rig = closed_agent(task, &more).await;
+    rig.plugin.pending_open(json!({ "id": "goal-1/go" }));
+    until(&mut rig, "review/propose").await;
     let asked = rig.asked.lock().unwrap();
     assert!(!asked.iter().any(|m| m == "chat/continue"), "{asked:?}");
 }

@@ -158,14 +158,6 @@ pub fn find(target: &Target) -> Result<Option<PathBuf>, String> {
     }
 }
 
-/// Whether `target`'s agent does a task of a team: it starts only for a
-/// message of the user. Blocks on the daemon.
-pub fn of_a_team(target: &Target) -> Result<bool, String> {
-    let listed = call(target, "chat/list", json!({})).map_err(|err| err.to_string())?;
-    let mut chats = listed["chats"].as_array().into_iter().flatten();
-    Ok(chats.any(|chat| chat["id"] == *target.id && chat["team"] == true))
-}
-
 /// Starts the agent of `target`'s saved chat again. Blocks on the daemon.
 pub fn go_on(target: &Target) -> Result<GoesOn, String> {
     let started = call(target, "chat/continue", json!({})).map_err(|err| err.to_string())?;

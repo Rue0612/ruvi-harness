@@ -76,6 +76,7 @@ mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
 mod last_agent;
+mod model_probe;
 #[cfg(unix)]
 pub mod models;
 pub mod mutation;

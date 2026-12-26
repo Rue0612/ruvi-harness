@@ -12,6 +12,8 @@ use crate::mode::span;
 const SEPARATOR: &str = " · ";
 /// In the place of a model while the agent picks it.
 const BY_ITSELF: &str = "the one it uses by itself";
+/// Under an agent that has none to choose from.
+const NO_MODELS: &str = "It lists no models.";
 /// The line that drops a role's own choice.
 const USE_DEFAULT: &str = "Use the default";
 /// Columns of the parts of a role's line.
@@ -39,12 +41,15 @@ impl Choice {
     }
 }
 
-/// An agent of the config, and the models it told when it started last.
+/// An agent of the config, and the models it told when asked last.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct AgentModels {
     pub id: String,
     #[serde(default)]
     pub models: Vec<String>,
+    /// Why it could not say them.
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 /// The `model/list` answer.
@@ -282,6 +287,13 @@ pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, top: &Top<'_>
             let mut line = vec![span(format!("  {}", clean(model)), Style::Normal)];
             marked(&mut line, Some(&choice));
             screen.add(line, Row::Pick(Some(choice)));
+        }
+        if agent.models.is_empty() {
+            let why = agent.problem.as_deref().map_or_else(
+                || NO_MODELS.to_owned(),
+                |problem| format!("Its models can't be listed: {}", clean(problem)),
+            );
+            screen.text(&format!("    {why}"), Style::Muted);
         }
     }
     screen.text("", Style::Normal);

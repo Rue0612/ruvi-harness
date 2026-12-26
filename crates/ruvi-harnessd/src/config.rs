@@ -27,6 +27,9 @@ pub const DEFAULT_CHECKPOINT_MESSAGE: &str = "Checkpoint";
 /// Default most functions one mutation run breaks.
 pub const DEFAULT_MAX_MUTATED_FUNCTIONS: usize = 10;
 
+/// Default most sensitive keys of a worktree's `.env` an agent starts with.
+pub const DEFAULT_MAX_ENV_SECRETS: usize = 1000;
+
 /// Post-turn write application policy configured in trusted user config
 /// (`docs/decisions/0001-opt-in-write-policy.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +111,9 @@ pub struct HarnessConfig {
     pub max_finished_worktrees: usize,
     /// Most changed functions one mutation run breaks. Each costs a build.
     pub max_mutated_functions: usize,
+    /// Most sensitive keys a worktree's `.env` may have. Above it the agent
+    /// is not started, as the secret check's memory grows with each key.
+    pub max_env_secrets: usize,
     /// Days a chat is kept after its last use. `0` deletes it when its agent
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
@@ -139,6 +145,7 @@ impl Default for HarnessConfig {
             max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
+            max_env_secrets: DEFAULT_MAX_ENV_SECRETS,
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
             teams: false,
             agents: BTreeMap::new(),

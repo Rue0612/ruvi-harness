@@ -134,7 +134,6 @@ impl Supervisor {
                 "title": chat.title,
                 "lastUsed": chat.last_used,
                 "running": self.agents.get(&root, &chat.id).is_some(),
-                "team": chat.works_for == WorksFor::Team,
             })
         });
         Ok(json!({ "chats": listed.collect::<Vec<_>>() }))
