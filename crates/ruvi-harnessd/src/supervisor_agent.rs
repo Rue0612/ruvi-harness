@@ -27,6 +27,7 @@ use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
 use crate::agent_stats::Recorded;
+use crate::agent_stop::cancel_turn;
 use crate::agent_surgical::{SurgicalReads, SymbolSource, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
@@ -364,7 +365,7 @@ impl Supervisor {
     pub(crate) fn handle_agent_cancel(&self, params: Value) -> RpcResult {
         let req: AgentIdParams = parse_params(params)?;
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
-        slot.cancel.send().map_err(err_code(AGENT_ERROR))?;
+        cancel_turn(&slot.cancel).map_err(err_code(AGENT_ERROR))?;
         Ok(json!({ "cancelled": req.id }))
     }
 

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ruvi_harness_sandbox::{KillSwitchCallback, RunStop, ScanVerdict};
 
-use crate::backend::{AgentBackend, CancelHandle};
+use crate::backend::{AgentBackend, BackendError, CancelHandle};
 
 /// A backend shared by the turn that runs on it and whoever stops it.
 pub type SharedBackend = Arc<Mutex<Box<dyn AgentBackend + Send>>>;
@@ -36,6 +36,18 @@ pub fn end_backend(backend: &SharedBackend, cancel: &CancelHandle) {
     if ended.recv_timeout(STOP_GRACE).is_err() {
         cancel.kill();
     }
+}
+
+/// Asks the turn in flight to end, and waits at most [`STOP_GRACE`] for the
+/// request to be written. One that takes longer stays queued and counts as
+/// asked: only a stop kills the agent.
+pub fn cancel_turn(cancel: &CancelHandle) -> Result<(), BackendError> {
+    let (done, sent) = mpsc::channel();
+    let turn = cancel.clone();
+    thread::spawn(move || {
+        let _ = done.send(turn.send());
+    });
+    sent.recv_timeout(STOP_GRACE).unwrap_or(Ok(()))
 }
 
 /// Cancels the turn in flight and closes the backend's input, ends the

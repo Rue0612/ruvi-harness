@@ -135,6 +135,28 @@ fn an_open_question_does_not_hold_the_stop() {
     assert!(turn.join().unwrap().is_err());
 }
 
+/// A cancel answers in bounded time and leaves the process to a stop.
+#[test]
+fn a_cancel_is_bounded_and_does_not_kill() {
+    let (backend, cancel) = agent(DEAF);
+    let (user, _asked, _answer) = slow_user();
+    let turn = start_turn(&backend, "x".repeat(MORE_THAN_A_PIPE), user);
+    thread::sleep(FILL_TIME);
+    let asked = cancel.clone();
+    in_time(move || cancel_turn(&asked)).unwrap();
+    assert!(!turn.is_finished(), "a cancel does not kill the agent");
+    stop_in_time(&backend, &cancel);
+    assert!(turn.join().unwrap().is_err());
+}
+
+/// A cancel that cannot reach the agent says so.
+#[test]
+fn a_cancel_that_cannot_be_sent_is_reported() {
+    let (_backend, cancel) = agent(DEAF);
+    cancel.close_transport();
+    assert!(cancel_turn(&cancel).is_err());
+}
+
 /// The kill-switch neither waits for an agent that reads nothing nor leaves
 /// it running.
 #[test]
