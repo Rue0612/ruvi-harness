@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use aho_corasick::{AhoCorasick, MatchKind};
+use aho_corasick::{AhoCorasick, AhoCorasickKind, MatchKind};
 
 use crate::canary::ScanVerdict;
 use crate::canary_patterns::{FIXED_PATTERN_RULES, PatternRule};
@@ -74,7 +74,10 @@ impl CompiledMatcher {
             upsert_pattern(&mut patterns, &mut metas, &mut index, prefix).pattern_rule = Some(rule);
         }
 
+        // A contiguous NFA, never the DFA the crate picks for few patterns: the
+        // DFA of one 1 MB secret from a `.env` file takes about 1 GB.
         let ac = AhoCorasick::builder()
+            .kind(Some(AhoCorasickKind::ContiguousNFA))
             .match_kind(MatchKind::Standard)
             .build(&patterns)
             .expect("fixed and registered literal patterns always build an Aho-Corasick automaton");
@@ -87,7 +90,7 @@ impl CompiledMatcher {
     }
 
     /// Scans `text` in a single overlapping pass, preserving exact precedence:
-    /// `CanaryTriggered` (lexicographically smallest token) > `RegisteredSecret`
+    /// `CanaryTriggered` (the first one found) > `RegisteredSecret`
     /// > `SecretPattern` (in `detect_secret_pattern` order).
     pub(crate) fn scan_slice(&self, text: &str) -> ScanVerdict {
         let mut best_canary: Option<usize> = None;
@@ -98,22 +101,15 @@ impl CompiledMatcher {
 
         for m in self.ac.find_overlapping_iter(text) {
             let meta = self.metas[m.pattern().as_usize()];
-            if let Some(idx) = meta.canary_idx {
-                let updated = best_canary.map_or(idx, |cur| cur.min(idx));
-                best_canary = Some(updated);
-                if updated == 0 {
-                    // Index 0 is the lexicographically smallest canary; nothing
-                    // can outrank it.
-                    break;
-                }
+            // Nothing outranks a canary, so the first one ends the search.
+            if meta.canary_idx.is_some() {
+                best_canary = meta.canary_idx;
+                break;
             }
             if meta.is_secret {
                 found_secret = true;
             }
-            if best_canary.is_none()
-                && !found_secret
-                && let Some(rule) = meta.pattern_rule
-            {
+            if !found_secret && let Some(rule) = meta.pattern_rule {
                 match rule {
                     PatternRule::PemBegin => seen_pem_begin = true,
                     PatternRule::PemPrivateKeyEnd => seen_pem_end = true,

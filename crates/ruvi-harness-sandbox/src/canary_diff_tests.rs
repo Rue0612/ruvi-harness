@@ -188,7 +188,10 @@ fn differential_parity_across_encodings_and_mixed_priorities() {
     for payload in &payloads {
         let got = scanner.scan_str(payload);
         let expected = reference_scan_str(&reg, payload);
-        assert_eq!(got, expected, "parity mismatch for payload: {payload}");
+        assert!(
+            same_outcome(&got, &expected),
+            "parity mismatch for payload: {payload}: {got:?} != {expected:?}"
+        );
     }
 }
 
@@ -295,6 +298,27 @@ fn random_overlapping_payloads_match_the_plain_search() {
         assert!(
             same_outcome(&got, &expected),
             "{payload}: {got:?} != {expected:?}"
+        );
+    }
+}
+
+/// Matches that only an overlapping search finds, and percent escapes that a
+/// shared decoder could drop without the reference noticing.
+#[test]
+fn overlapping_secrets_and_late_percent_escapes_are_found() {
+    let mut reg = CanaryRegistry::new();
+    reg.register_secret("AKIA-private-value");
+    reg.register_secret("late-secret-778899");
+    let scanner = SecretScanner::new(&reg);
+    for payload in [
+        "key=AKIA-private-value",
+        "100% safe %6cate-secret-778899",
+        "late-secret-77889%39",
+    ] {
+        assert_eq!(
+            scanner.scan_str(payload),
+            ScanVerdict::RegisteredSecret,
+            "{payload}"
         );
     }
 }

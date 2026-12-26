@@ -217,15 +217,15 @@ pub(crate) fn base64_canary_variants(token: &str) -> Vec<String> {
     out
 }
 
-/// Decodes URL percent-encoded `%HH` sequences in `payload` when at least one
-/// valid `%HH` sequence is present, returning `None` with zero allocations
-/// otherwise.
+/// Decodes URL percent-encoded `%HH` sequences in `payload` when `%` is
+/// present, returning `None` on payloads without `%`.
 pub(crate) fn percent_decode_if_present(payload: &str) -> Option<String> {
     let bytes = payload.as_bytes();
-    let first = find_first_percent_escape(bytes)?;
+    if !bytes.contains(&b'%') {
+        return None;
+    }
     let mut decoded = Vec::with_capacity(bytes.len());
-    decoded.extend_from_slice(&bytes[..first]);
-    let mut i = first;
+    let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'%'
             && i + 2 < bytes.len()
@@ -241,40 +241,26 @@ pub(crate) fn percent_decode_if_present(payload: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&decoded).into_owned())
 }
 
-fn find_first_percent_escape(bytes: &[u8]) -> Option<usize> {
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let rel = bytes[i..].iter().position(|&b| b == b'%')?;
-        let pos = i + rel;
-        if pos + 2 < bytes.len()
-            && hex_nibble(bytes[pos + 1]).is_some()
-            && hex_nibble(bytes[pos + 2]).is_some()
-        {
-            return Some(pos);
-        }
-        i = pos + 1;
-    }
-    None
-}
-
 /// Decodes JSON string escape sequences (`\uXXXX` including UTF-16 surrogate
-/// pairs, `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`) when at least one
-/// valid escape sequence is present, returning `None` with zero allocations
-/// otherwise.
+/// pairs, `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`) when `\` is present,
+/// returning `None` on payloads without `\`.
 ///
 /// Malformed `\uXXXX` sequences and unknown escapes are preserved literally
 /// without panicking; unpaired UTF-16 surrogates decode to
 /// [`char::REPLACEMENT_CHARACTER`] so subsequent escapes still decode.
 pub(crate) fn json_unescape_if_present(payload: &str) -> Option<String> {
     let bytes = payload.as_bytes();
-    let mut out: Option<String> = None;
+    if !bytes.contains(&b'\\') {
+        return None;
+    }
+    let mut out = String::with_capacity(payload.len());
     let mut i = 0usize;
     let mut chunk_start = 0usize;
     while i < bytes.len() {
-        let Some(rel) = bytes[i..].iter().position(|&b| b == b'\\') else {
-            break;
-        };
-        i += rel;
+        if bytes[i] != b'\\' {
+            i += 1;
+            continue;
+        }
         if i + 1 >= bytes.len() {
             break;
         }
@@ -291,19 +277,16 @@ pub(crate) fn json_unescape_if_present(payload: &str) -> Option<String> {
             _ => None,
         };
         if let Some((ch, consumed)) = decoded {
-            let buf = out.get_or_insert_with(|| String::with_capacity(payload.len()));
-            buf.push_str(&payload[chunk_start..i]);
-            buf.push(ch);
+            out.push_str(&payload[chunk_start..i]);
+            out.push(ch);
             i += consumed;
             chunk_start = i;
         } else {
             i += 1;
         }
     }
-    out.map(|mut buf| {
-        buf.push_str(&payload[chunk_start..]);
-        buf
-    })
+    out.push_str(&payload[chunk_start..]);
+    Some(out)
 }
 
 fn parse_hex4(bytes: &[u8], start: usize) -> Option<u16> {
