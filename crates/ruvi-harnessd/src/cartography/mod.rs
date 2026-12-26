@@ -16,6 +16,7 @@ mod batch;
 mod build_code;
 mod cache;
 mod helper;
+mod lru;
 mod manifest;
 pub mod stubs;
 mod tree;
