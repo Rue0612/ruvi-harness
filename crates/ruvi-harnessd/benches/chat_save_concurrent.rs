@@ -26,7 +26,7 @@ mod unix {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use ruvi_harnessd::chats::{Chat, ChatKey, Chats, now};
+    use ruvi_harnessd::chats::{Chat, ChatKey, Chats, WorksFor, now};
     use ruvi_harnessd::config::HarnessConfig;
     use ruvi_harnessd::git::Git;
     use ruvi_harnessd::supervisor::Supervisor;
@@ -77,6 +77,7 @@ mod unix {
             model: None,
             unread: false,
             memory: 0,
+            works_for: WorksFor::default(),
         };
         let hold = chats.hold(&key).expect("hold chat");
         chats.store(&hold, &chat).expect("store chat");

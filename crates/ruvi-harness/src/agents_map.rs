@@ -6,7 +6,7 @@
 //! in the daemon for something to change, so an idle map costs nothing.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{Cards, MUTED, NEW, OPEN, Running, cards};
+use crate::agents_map_cards::{Cards, MODEL, MUTED, NEW, OPEN, Running, cards};
 use crate::agents_map_changes::changes;
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
@@ -59,10 +59,21 @@ pub enum Chosen {
     Teams,
     /// Open this one's chat.
     Agent(OnMap),
+    /// Change the model of an agent.
+    Model(OnModel),
     /// Do this with a goal or a task.
     Team(Box<OnTeam>, Wish),
     /// A card that is gone.
     Nothing,
+}
+
+/// The agent whose model a card asks to change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnModel {
+    pub root: PathBuf,
+    pub id: String,
+    /// It does a task of a team, so another agent can't take its place.
+    pub in_team: bool,
 }
 
 /// What to do with a goal or a task.
@@ -358,6 +369,22 @@ impl AgentsMap {
                 (NEW, ..) => Chosen::New,
                 (ALL_TEAMS, ..) => Chosen::Teams,
                 (OPEN, Some(agent), _) => Chosen::Agent(agent.clone()),
+                (MODEL, Some(agent), _) => Chosen::Model(OnModel {
+                    root: agent.repo_root.clone(),
+                    id: agent.id.clone(),
+                    in_team: false,
+                }),
+                (MODEL, None, Some(team)) => {
+                    let agent = team.task.as_ref().and_then(|task| task.agent.clone());
+                    match agent {
+                        Some(id) => Chosen::Model(OnModel {
+                            root: team.root.clone(),
+                            id,
+                            in_team: true,
+                        }),
+                        None => Chosen::Nothing,
+                    }
+                }
                 (_, _, Some(team)) => {
                     let wish = Wish {
                         action: action.to_owned(),

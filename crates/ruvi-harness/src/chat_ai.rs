@@ -5,24 +5,26 @@ use ruvi_plugin_sdk::protocol::{
     InputRef, Style, UiInputKeyParams, UiInputStatusParams, ViewKey, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use super::{Chats, Start, Target};
 use crate::chat_output;
 use crate::mode::{Mode, span, view_key};
 use crate::models_rows::Choice;
-use crate::models_view::{FromChat, ask};
+use crate::models_view::{For, Who, ask};
 
 /// What the box sends for the key that opens the window.
 pub(super) const CHANGE_AI: &str = "ai";
 
 /// What the agent of `target` runs, when the daemon says.
-pub(super) async fn running(target: &Target) -> Option<Choice> {
+pub(crate) async fn running(target: &Target) -> Option<Choice> {
     let list = ask(&target.socket, "agent/list", Value::Null).await.ok()?;
     let agents = list["agents"].as_array()?;
     let agent = agents.iter().find(|a| {
         a["id"].as_str() == Some(&target.id)
-            && a["repoRoot"].as_str().map(std::path::Path::new) == Some(&target.project_root)
+            && a["repoRoot"].as_str().map(Path::new) == Some(&target.project_root)
     })?;
     Some(Choice {
         agent: agent["backend"].as_str()?.to_owned(),
@@ -53,17 +55,27 @@ pub(super) fn show_status(host: &Host, input: u64, mode: Mode, ai: Option<&Choic
 impl Chats {
     /// The chat whose box asks for the window of AI models with a
     /// `ui/input/key`.
-    pub fn asks_ai(&self, params: &Value) -> Option<FromChat> {
+    pub fn asks_ai(&self, params: &Value) -> Option<For> {
         let UiInputKeyParams {
             input: InputRef(input),
             action,
         } = serde_json::from_value(params.clone()).ok()?;
         let chats = self.lock();
         let chat = chats.get(&input).filter(|_| action == CHANGE_AI)?;
-        Some(FromChat {
-            input,
+        Some(For {
+            who: Who::Chat(input),
             now: chat.ai.clone(),
         })
+    }
+
+    /// The box of the open chat with agent `id` of the project at `root`.
+    pub fn box_of(&self, root: &Path, id: &str) -> Option<u64> {
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let root = real(root);
+        let chats = self.lock();
+        let mut all = chats.iter();
+        let found = all.find(|(_, c)| c.target.id == id && real(&c.target.project_root) == root);
+        found.map(|(input, _)| *input)
     }
 
     /// Changes what the chat in box `input` runs, and says so in it.

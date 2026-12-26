@@ -14,8 +14,9 @@ use ruvi_plugin_sdk::protocol::{
     Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
 
+use crate::agents_map::OnModel;
 use crate::mode::view_key;
-use crate::models_rows::{CHAT_ROLES, Choice, Choices, Role, Row, Screen, models, roles};
+use crate::models_rows::{CHAT_ROLES, Choice, Choices, Role, Row, Screen, Top, models, roles};
 
 /// What the window sends for the key that takes a line.
 const CHOOSE: &str = "choose";
@@ -30,13 +31,21 @@ const WIDTH: u8 = 70;
 const HEIGHT: u8 = 70;
 const TITLE: &str = "AI models";
 
-/// The chat a window was opened from.
+/// The agent a window was opened for, from its chat or from its card.
 #[derive(Clone, Debug)]
-pub struct FromChat {
-    /// Its input box.
-    pub input: u64,
-    /// What its agent runs, when the daemon said.
+pub struct For {
+    pub who: Who,
+    /// What it runs, when the daemon said.
     pub now: Option<Choice>,
+}
+
+/// Whose model the window changes, besides those of the roles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Who {
+    /// The agent of the chat with this input box.
+    Chat(u64),
+    /// An agent of the map.
+    Card(OnModel),
 }
 
 /// What a key asks the plugin to do, once the window has taken it.
@@ -44,15 +53,15 @@ pub struct FromChat {
 pub enum Asked {
     /// Keep a choice for a role.
     Set(Role, Option<Choice>),
-    /// Change the agent or model of a chat.
-    Change { input: u64, to: Choice },
+    /// Change the agent or model of one agent.
+    Change { who: Who, to: Choice },
 }
 
 struct Open {
     view: u64,
     keys: KeysConfig,
     choices: Choices,
-    chat: Option<FromChat>,
+    one: Option<For>,
     /// The role whose models are listed; `None` for the list of roles.
     at: Option<Role>,
     rows: Vec<Row>,
@@ -63,11 +72,24 @@ impl Open {
         let Some(role) = self.at else {
             return roles(&self.choices);
         };
-        let now = match (&self.chat, role) {
-            (Some(chat), Role::ThisChat) => chat.now.as_ref(),
+        let now = match (&self.one, role) {
+            (Some(one), Role::ThisChat) => one.now.as_ref(),
             _ => self.choices.own(role),
         };
-        models(&self.choices, role, now, self.chat.is_some())
+        let top = match &self.one {
+            None => Top::Role,
+            Some(For {
+                who: Who::Chat(_), ..
+            }) => Top::Tabs,
+            Some(For {
+                who: Who::Card(card),
+                ..
+            }) => Top::Agent {
+                id: &card.id,
+                in_team: card.in_team,
+            },
+        };
+        models(&self.choices, role, now, &top)
     }
 
     /// The window as it is now, keeping what each line does.
@@ -76,15 +98,20 @@ impl Open {
         self.rows = rows;
         let keys = &self.keys;
         let mut view_keys = vec![view_key(CHOOSE_KEY, CHOOSE, "choose")];
-        if self.chat.is_some() {
-            view_keys.push(view_key(&keys.next_role, NEXT, "next role"));
-        } else {
-            let what = if self.at.is_some() {
-                "back"
-            } else {
-                "use default"
-            };
-            view_keys.push(view_key(&keys.back, BACK, what));
+        match self.one.as_ref().map(|one| &one.who) {
+            Some(Who::Chat(_)) => {
+                view_keys.push(view_key(&keys.next_role, NEXT, "next role"));
+            }
+            // One agent: nowhere to go.
+            Some(Who::Card(_)) => {}
+            None => {
+                let what = if self.at.is_some() {
+                    "back"
+                } else {
+                    "use default"
+                };
+                view_keys.push(view_key(&keys.back, BACK, what));
+            }
         }
         View {
             kind: ViewKind::Float,
@@ -127,14 +154,8 @@ impl ModelsView {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Opens the window: on the roles, or on `chat`'s own models.
-    pub async fn show(
-        &self,
-        host: &Host,
-        socket: PathBuf,
-        keys: KeysConfig,
-        chat: Option<FromChat>,
-    ) {
+    /// Opens the window: on the roles, or on `one` agent's own models.
+    pub async fn show(&self, host: &Host, socket: PathBuf, keys: KeysConfig, one: Option<For>) {
         let choices = ask(&socket, "model/list", Value::Null).await;
         let choices = match choices.and_then(parse) {
             Ok(choices) => choices,
@@ -142,10 +163,10 @@ impl ModelsView {
         };
         let mut open = Open {
             view: 0,
-            at: chat.as_ref().map(|_| Role::ThisChat),
+            at: one.as_ref().map(|_| Role::ThisChat),
             keys,
             choices,
-            chat,
+            one,
             rows: Vec::new(),
         };
         let list = open.list();
@@ -173,12 +194,12 @@ impl ModelsView {
             (CHOOSE, Some(Row::Role(role))) => shown.at = Some(role),
             (CHOOSE, Some(Row::Pick(choice))) => {
                 let role = shown.at?;
-                let Some(chat) = shown.chat.as_ref() else {
+                let Some(one) = shown.one.as_ref() else {
                     return Some(Asked::Set(role, choice));
                 };
                 let asked = match (role, choice) {
                     (Role::ThisChat, Some(to)) => Asked::Change {
-                        input: chat.input,
+                        who: one.who.clone(),
                         to,
                     },
                     (role, choice) => Asked::Set(role, choice),
@@ -188,7 +209,7 @@ impl ModelsView {
                 tokio::spawn(async move { close(&host, view).await });
                 return Some(asked);
             }
-            (BACK, row) => match (shown.at, row) {
+            (BACK, row) if shown.one.is_none() => match (shown.at, row) {
                 (Some(_), _) => shown.at = None,
                 (None, Some(Row::Role(role))) => return Some(Asked::Set(role, None)),
                 _ => return None,

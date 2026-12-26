@@ -7,7 +7,8 @@
 //! mode with every tool ask denied, its answer is checked before anyone sees
 //! it, and a plain explanation is cached on disk by what it depends on.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use collective::cartography::arch_diff::SymbolKey;
 use collective::cartography::graph::{EdgeKind, NodeId, SymbolGraph};
@@ -18,8 +19,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::agents::AgentSlot;
+use crate::chats::{ChatKey, WorksFor};
 use crate::explain::{
-    ExplanationStore, KeyParts, Question, StoredExplanation, cache_key, lines_of, prompt, sanitize,
+    ExplanationStore, KeyParts, PendingExplain, Question, StoredExplanation, cache_key, lines_of,
+    prompt, sanitize,
 };
 use crate::git_reader::{BlobRead, GitReader, ObjectId};
 use crate::registry::RepoIdentity;
@@ -81,7 +84,45 @@ impl Supervisor {
         if judged_by.is_some_and(|test| test.file.path() == req.path) {
             return Err((REVIEW_ERROR, HIDDEN_TEST.to_owned()));
         }
-        let slot = self.agent_slot(&req.repo_path, &req.id)?;
+        let (slot, woken) = self.slot_to_explain(&store, &req.repo_path, &req.id)?;
+        let answer = self.explain(&req, &store, &slot, pending);
+        if woken {
+            self.close_if_idle(&slot);
+        }
+        answer
+    }
+
+    /// The running agent `id`, or a team's started again for one question,
+    /// which `true` tells.
+    fn slot_to_explain(
+        &self,
+        store: &WorktreeStore,
+        repo_path: &Path,
+        id: &str,
+    ) -> Result<(Arc<AgentSlot>, bool), RpcError> {
+        let running = self.agent_slot(repo_path, id);
+        let team = || {
+            ChatKey::new(store.repo_root(), id)
+                .and_then(|key| self.chats.load(&key))
+                .is_ok_and(|chat| chat.works_for == WorksFor::Team)
+        };
+        match running {
+            Ok(slot) => Ok((slot, false)),
+            Err(_) if team() => {
+                self.handle_chat_continue(json!({ "repoPath": repo_path, "id": id }))?;
+                Ok((self.agent_slot(repo_path, id)?, true))
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn explain(
+        &self,
+        req: &ExplainParams,
+        store: &WorktreeStore,
+        slot: &AgentSlot,
+        pending: PendingExplain,
+    ) -> RpcResult {
         let parse = |id: &str| ObjectId::parse(id).map_err(|e| (INVALID_PARAMS, e.to_string()));
         let (base, head) = (parse(&req.base)?, parse(&req.head)?);
         let symbol = SymbolKey {
@@ -89,7 +130,7 @@ impl Supervisor {
             qualname: req.qualname.clone(),
             kind: req.kind,
         };
-        let mut reader = self.object_reader(&store)?;
+        let mut reader = self.object_reader(store)?;
         let trees = [
             reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?,
             reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?,
@@ -100,7 +141,7 @@ impl Supervisor {
         let before = side(&mut reader, trees[0], &old_graph, &symbol)?;
         let after = side(&mut reader, trees[1], &new_graph, &symbol)?;
         let neighbors = neighbor_hashes(&new_graph, &old_graph, &symbol);
-        let model = self.agent_fingerprint(&slot);
+        let model = self.agent_fingerprint(slot);
         let key = cache_key(&KeyParts {
             agent: &slot.info.backend,
             model: &model,
@@ -124,7 +165,7 @@ impl Supervisor {
             asked: req.question.as_deref(),
         });
         let turn = self.run_turn(
-            &slot,
+            slot,
             AgentPromptParams {
                 repo_path: req.repo_path.clone(),
                 id: req.id.clone(),
