@@ -103,6 +103,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 `<Tab>` completes subcommands, ids and agent names.
 
 - **Start screen:** `<leader>hn` opens it, and `home = "ruvi-harness"` in your `config.toml` makes it Ruvi's first screen. `<CR>` starts the agent, `<Tab>` switches Build and Plan, `<C-a>` the agent. `<Esc>` shows the menu and `i` goes back to the text.
+- **Spending limits:** `l` in the menu shows what was spent and changes the limit of all agents together and of each new agent. `<C-l>` in a chat, or `a` then `l` on a card of the map, also changes the limit of that agent. A change counts at once ([decision 0057](./docs/decisions/0057-spending-limits-are-changed-in-the-harness.md)).
 - **AI models:** `a` in the menu chooses one agent and model for everything, and another for chats, the orchestrator or the agents of a team. `<C-a>` in a chat changes that chat: another model of the same agent keeps its memory, and another agent reads the chat again, which costs tokens ([decision 0042](./docs/decisions/0042-choosing-the-ai-model.md)). Nothing starts an orchestrator yet. An agent that never ran is started to list its models, with no network and without your login. On the map, `a` on a card with an agent and `m` change that agent's model; an agent of a team stays the same agent.
 - **Saved chats:** `<leader>hc`, `<C-o>` on the start screen or `c` in its menu lists this project's chats. `<CR>` opens one, even if its agent ended or its worktree is gone; the agent starts again with your next message. `d` deletes it at once, for good. A chat not used for 30 days goes by itself ([decision 0024](./docs/decisions/0024-saved-chats.md)).
 - **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `q` goes back. Needs a Ruvi with decision 0042.
@@ -133,8 +134,8 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_global_agents` | `4` | Agents at once, in all projects |
 | `max_global_commands` | `4` | Agent commands at once, in all projects |
 | `max_disk_bytes` | `10737418240` | Disk limit before new work is refused (10 GiB) |
-| `max_session_tokens` | `2000000` | Tokens for all agents until the daemon restarts |
-| `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25) |
+| `max_session_tokens` | `2000000` | Tokens for all agents until the daemon restarts, until you choose another limit in the harness |
+| `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25), until you choose another limit in the harness |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository |
 | `saved_chats_days` | `30` | Days a chat is kept after its last message, and an idle team after its last change. `0` deletes a chat when its agent ends, and never writes a team to disk |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
@@ -165,9 +166,12 @@ pending = "p"
 worktrees = "w"
 chats = "c"
 models = "a"
+limits = "l"
 map_model = "m"         # in the menu of a card of the map
+map_limit = "l"         # in the same menu
 # The AI models.
 change_model = "<C-a>"  # in a chat, while you write
+change_limit = "<C-l>"  # the spending limits, in the same place
 next_role = "<Tab>"     # in a chat's window of models
 back = "<BS>"           # in the start screen's window: back, or use the default
 # The saved chats.
@@ -252,7 +256,7 @@ egress_hosts = ["api.example.com"]
 
 ### Spend caps
 
-- The turn that reaches a cap finishes, then the agent takes no more prompts. Start a new agent, or raise the cap and restart the daemon.
+- The turn that reaches a cap finishes, then the agent takes no more prompts. Start a new agent, or raise the limit in the harness.
 - A new agent gets a new budget, so only the global caps limit the total.
 - Prefer the cost cap: tokens include cache reads, which grow fast. Claude Code's cost is its own estimate and needs driver 0.1.2 or later.
 - If a capped agent stops reporting its spend, it takes no more prompts.

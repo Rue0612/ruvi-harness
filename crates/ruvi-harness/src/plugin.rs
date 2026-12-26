@@ -37,13 +37,13 @@ use crate::diagnostics;
 #[cfg(unix)]
 use crate::home::{Home, Place};
 #[cfg(unix)]
-use crate::models_view::ModelsView;
-#[cfg(unix)]
 use crate::plan_text::{PlanTexts, WRITTEN};
 #[cfg(unix)]
 use crate::team_waits::TeamWaits;
 #[cfg(unix)]
 use crate::worktrees_view::WorktreesView;
+#[cfg(unix)]
+use tabs::Windows;
 
 #[path = "plugin_start.rs"]
 mod start;
@@ -157,7 +157,7 @@ struct Plugin {
     #[cfg(unix)]
     saved: ChatsView,
     #[cfg(unix)]
-    models: ModelsView,
+    windows: Windows,
     /// The plans the user edits as text.
     #[cfg(unix)]
     texts: PlanTexts,
@@ -187,7 +187,7 @@ impl Plugin {
             #[cfg(unix)]
             saved: ChatsView::default(),
             #[cfg(unix)]
-            models: ModelsView::default(),
+            windows: Windows::default(),
             #[cfg(unix)]
             texts: PlanTexts::default(),
         }

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::limits::Figure;
 use crate::spend_format::{format_tokens, format_usd, reached_soft_warning};
 
 /// Default maximum concurrent agents across all projects and sessions.
@@ -95,7 +96,7 @@ pub enum QuotaError {
     },
     /// Aggregate token circuit-breaker has tripped.
     #[error(
-        "session token budget exceeded ({} of {} tokens); raise [plugin.ruvi-harness.config] max_session_tokens in config.toml and restart the daemon",
+        "session token budget exceeded ({} of {} tokens); raise the limit of all agents in the spending limits",
         format_tokens(*.used),
         format_tokens(*.limit)
     )]
@@ -107,7 +108,7 @@ pub enum QuotaError {
     },
     /// Aggregate cost circuit-breaker has tripped.
     #[error(
-        "session cost budget exceeded ({} of {}); raise [plugin.ruvi-harness.config] max_session_cost_micros in config.toml and restart the daemon",
+        "session cost budget exceeded ({} of {}); raise the limit of all agents in the spending limits",
         format_usd(*.used_micros),
         format_usd(*.limit_micros)
     )]
@@ -284,8 +285,7 @@ impl QuotaEnforcer {
         {
             self.token_warning_emitted = true;
             warnings.push(format!(
-                "All agents: {} of {} tokens used. At {} none takes more prompts. Raise \
-                 [plugin.ruvi-harness.config] max_session_tokens in config.toml and restart the daemon.",
+                "All agents: {} of {} tokens used. At {} none takes more prompts.",
                 format_tokens(self.tokens_used),
                 format_tokens(self.limits.max_session_tokens),
                 format_tokens(self.limits.max_session_tokens),
@@ -296,14 +296,28 @@ impl QuotaEnforcer {
         {
             self.cost_warning_emitted = true;
             warnings.push(format!(
-                "All agents: {} of {} used. At {} none takes more prompts. Raise \
-                 [plugin.ruvi-harness.config] max_session_cost_micros in config.toml and restart the daemon.",
+                "All agents: {} of {} used. At {} none takes more prompts.",
                 format_usd(self.cost_micros_used),
                 format_usd(self.limits.max_session_cost_micros),
                 format_usd(self.limits.max_session_cost_micros),
             ));
         }
         warnings
+    }
+
+    /// Changes one of the session's limits. It counts at once, and the
+    /// warning about it is given again.
+    pub fn set_session_limit(&mut self, figure: Figure, limit: u64) {
+        match figure {
+            Figure::Cost => {
+                self.limits.max_session_cost_micros = limit;
+                self.cost_warning_emitted = false;
+            }
+            Figure::Tokens => {
+                self.limits.max_session_tokens = limit;
+                self.token_warning_emitted = false;
+            }
+        }
     }
 
     fn count_kind(&self, kind: LeaseKind) -> usize {

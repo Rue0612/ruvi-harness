@@ -1,0 +1,204 @@
+//! The window of spending limits (harness decision `0057`): opened from the
+//! home, a chat or a card of the map. The daemon keeps the limits.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use ruvi_harnessd::config::KeysConfig;
+use ruvi_plugin_sdk::protocol::{
+    Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+};
+use ruvi_plugin_sdk::tokio::host::Host;
+use serde_json::{Value, json};
+
+use crate::limits_rows::{Figure, Limits, Row, Screen, Whose, limits, pick};
+use crate::mode::view_key;
+use crate::models_view::ask;
+
+/// What the window sends for the key that takes a line.
+const CHOOSE: &str = "choose";
+/// The key that does.
+const CHOOSE_KEY: &str = "<CR>";
+/// What it sends to go back.
+const BACK: &str = "back";
+/// Size of the window, in percent of the screen.
+const WIDTH: u8 = 70;
+const HEIGHT: u8 = 70;
+const TITLE: &str = "Spending limits";
+
+/// The agent the window was opened for, from its chat or its card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agent {
+    pub root: PathBuf,
+    pub id: String,
+}
+
+/// The new value of one limit.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Set {
+    pub whose: Whose,
+    pub figure: Figure,
+    pub cap: Option<u64>,
+}
+
+struct Open {
+    view: u64,
+    socket: PathBuf,
+    back: String,
+    agent: Option<Agent>,
+    limits: Limits,
+    /// Whose values are listed; `None` for the list of limits.
+    at: Option<Whose>,
+    rows: Vec<Row>,
+}
+
+impl Open {
+    /// The window as it is now, keeping what each line does.
+    fn list(&mut self) -> View {
+        let Screen { lines, rows } = match self.at {
+            Some(whose) => pick(&self.limits, whose),
+            None => limits(&self.limits),
+        };
+        self.rows = rows;
+        let mut keys = vec![view_key(CHOOSE_KEY, CHOOSE, "choose")];
+        if self.at.is_some() {
+            keys.push(view_key(&self.back, BACK, "back"));
+        }
+        View {
+            kind: ViewKind::Float,
+            title: Some(TITLE.to_owned()),
+            lines,
+            width: Some(WIDTH),
+            height: Some(HEIGHT),
+            list: true,
+            keys,
+        }
+    }
+}
+
+/// The window, when it is open.
+#[derive(Clone, Default)]
+pub struct LimitsView {
+    open: Arc<Mutex<Option<Open>>>,
+}
+
+fn parse(answer: Value) -> Result<Limits, String> {
+    serde_json::from_value(answer).map_err(|err| err.to_string())
+}
+
+/// The params that name `agent`, when the window is about one.
+fn about(agent: Option<&Agent>) -> Value {
+    agent.map_or_else(
+        || json!({}),
+        |agent| json!({ "repoPath": agent.root, "id": agent.id }),
+    )
+}
+
+impl LimitsView {
+    fn lock(&self) -> MutexGuard<'_, Option<Open>> {
+        // A panic while holding the lock leaves the state usable.
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Opens the window.
+    pub async fn show(&self, host: &Host, socket: PathBuf, keys: KeysConfig, agent: Option<Agent>) {
+        let limits = ask(&socket, "limit/list", about(agent.as_ref())).await;
+        let limits = match limits.and_then(parse) {
+            Ok(limits) => limits,
+            Err(problem) => return tell(host, Level::Warn, problem).await,
+        };
+        let mut open = Open {
+            view: 0,
+            socket,
+            back: keys.back,
+            agent,
+            limits,
+            at: None,
+            rows: Vec::new(),
+        };
+        let list = open.list();
+        match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
+            Ok(ViewRef { view: ViewId(view) }) => {
+                open.view = view;
+                *self.lock() = Some(open);
+            }
+            Err(err) => tell(host, Level::Error, err.message).await,
+        }
+    }
+
+    /// Takes a `ui/key` of this window. `None` when it isn't its own, or
+    /// when the window only moves.
+    pub fn key(&self, host: &Host, params: &Value) -> Option<Set> {
+        let UiKeyParams {
+            view: ViewId(view),
+            action,
+            line,
+        } = serde_json::from_value(params.clone()).ok()?;
+        let mut open = self.lock();
+        let shown = open.as_mut().filter(|o| o.view == view)?;
+        let row = line.and_then(|line| shown.rows.get(line)).copied();
+        match (action.as_str(), row) {
+            (CHOOSE, Some(Row::Open(whose))) => shown.at = Some(whose),
+            (CHOOSE, Some(Row::Pick(figure, cap))) => {
+                let whose = shown.at?;
+                return Some(Set { whose, figure, cap });
+            }
+            (BACK, _) if shown.at.is_some() => shown.at = None,
+            _ => return None,
+        }
+        let update = UiUpdateParams {
+            view: ViewId(view),
+            content: shown.list(),
+        };
+        let host = host.clone();
+        tokio::spawn(async move {
+            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
+        });
+        None
+    }
+
+    /// Has the daemon take the new limit, and shows the list again.
+    pub async fn set(&self, host: &Host, set: Set) {
+        let target = self.lock().as_ref().map(|open| {
+            let params = about(open.agent.as_ref());
+            (open.socket.clone(), params)
+        });
+        let Some((socket, mut params)) = target else {
+            return;
+        };
+        params["for"] = json!(set.whose);
+        params["figure"] = json!(set.figure);
+        params["cap"] = json!(set.cap);
+        let told = keep(&socket, params).await;
+        let limits = match told {
+            Ok(limits) => limits,
+            Err(problem) => return tell(host, Level::Warn, problem).await,
+        };
+        let update = self.lock().as_mut().map(|open| {
+            open.limits = limits;
+            open.at = None;
+            UiUpdateParams {
+                view: ViewId(open.view),
+                content: open.list(),
+            }
+        });
+        if let Some(update) = update {
+            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
+        }
+    }
+
+    /// Takes a `ui/closed`.
+    pub fn closed(&self, params: &Value) {
+        if let Ok(ViewRef { view: ViewId(view) }) = serde_json::from_value(params.clone()) {
+            self.lock().take_if(|o| o.view == view);
+        }
+    }
+}
+
+async fn keep(socket: &Path, params: Value) -> Result<Limits, String> {
+    ask(socket, "limit/set", params).await.and_then(parse)
+}
+
+async fn tell(host: &Host, level: Level, message: String) {
+    crate::plugin::show(host, true, level, message).await;
+}

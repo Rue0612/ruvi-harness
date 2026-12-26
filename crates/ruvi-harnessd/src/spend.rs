@@ -6,6 +6,7 @@
 
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{AgentEvent, TurnHooks};
+use crate::limits::Figure;
 use crate::spend_format::{TurnSpendSummary, format_tokens, format_usd, reached_soft_warning};
 
 /// The cap on one running agent, from its
@@ -122,7 +123,6 @@ enum Unreported {
 #[derive(Clone, Debug)]
 pub struct AgentSpend {
     agent: String,
-    table: String,
     cap: SpendCap,
     tokens: u64,
     cost_micros: u64,
@@ -132,13 +132,11 @@ pub struct AgentSpend {
 }
 
 impl AgentSpend {
-    /// Counters at zero for the running agent `agent`, started from the
-    /// config table `agents.<table>`.
+    /// Counters at zero for the running agent `agent`.
     #[must_use]
-    pub fn new(agent: &str, table: &str, cap: SpendCap) -> Self {
+    pub fn new(agent: &str, cap: SpendCap) -> Self {
         Self {
             agent: agent.to_owned(),
-            table: table.to_owned(),
             cap,
             tokens: 0,
             cost_micros: 0,
@@ -154,36 +152,65 @@ impl AgentSpend {
         self.tokens
     }
 
+    /// Cost counted so far, in USD microdollars.
+    #[must_use]
+    pub const fn cost_micros(&self) -> u64 {
+        self.cost_micros
+    }
+
+    #[must_use]
+    pub const fn cap(&self) -> SpendCap {
+        self.cap
+    }
+
+    /// Changes one cap; `None` is no limit. It counts at once, and the
+    /// warning about it is given again.
+    pub fn set_cap(&mut self, figure: Figure, cap: Option<u64>) {
+        match figure {
+            Figure::Cost => {
+                self.cap.cost_micros = cap;
+                self.cost_warning_emitted = false;
+                if cap.is_none() {
+                    self.unreported.take_if(|u| *u == Unreported::Cost);
+                }
+            }
+            Figure::Tokens => {
+                self.cap.tokens = cap;
+                self.token_warning_emitted = false;
+                if cap.is_none() {
+                    self.unreported.take_if(|u| *u == Unreported::Tokens);
+                }
+            }
+        }
+    }
+
     /// Why the agent takes no more prompts, when it takes none.
     #[must_use]
     pub fn refusal(&self) -> Option<String> {
-        let Self { agent, table, .. } = self;
+        let agent = &self.agent;
         if let Some(figure) = self.unreported {
             let (what, cap_kind) = match figure {
                 Unreported::Tokens => ("token count", "token"),
                 Unreported::Cost => ("cost", "cost"),
             };
             return Some(format!(
-                "agent `{agent}` reported no {what}, so its {cap_kind} cap cannot be enforced \
-                 and it takes no more prompts; remove the cap in \
-                 [plugin.ruvi-harness.config.agents.{table}] and restart the daemon to use it"
+                "agent `{agent}` reported no {what}, so its {cap_kind} limit cannot be enforced \
+                 and it takes no more prompts; set it to no limit in the spending limits to use it"
             ));
         }
         let reached = |used: u64, cap: Option<u64>| cap.filter(|cap| used >= *cap);
         if let Some(cap) = reached(self.tokens, self.cap.tokens) {
             return Some(format!(
-                "agent `{agent}` reached its token cap ({} of {} tokens); stop it and start a new one, \
-                 or raise [plugin.ruvi-harness.config.agents.{table}] max_session_tokens in config.toml and \
-                 restart the daemon",
+                "agent `{agent}` reached its token limit ({} of {} tokens); raise it in the \
+                 spending limits, or stop it and start a new one",
                 format_tokens(self.tokens),
                 format_tokens(cap),
             ));
         }
         let cap = reached(self.cost_micros, self.cap.cost_micros)?;
         Some(format!(
-            "agent `{agent}` reached its cost cap ({} of {}); stop it and start a new one, \
-             or raise [plugin.ruvi-harness.config.agents.{table}] max_session_cost_micros in config.toml and \
-             restart the daemon",
+            "agent `{agent}` reached its cost limit ({} of {}); raise it in the spending limits, \
+             or stop it and start a new one",
             format_usd(self.cost_micros),
             format_usd(cap),
         ))
@@ -202,13 +229,11 @@ impl AgentSpend {
         {
             self.token_warning_emitted = true;
             warnings.push(format!(
-                "{}: {} of {} tokens used. At {} it takes no more prompts. Raise \
-                 [plugin.ruvi-harness.config.agents.{}] max_session_tokens in config.toml and restart the daemon.",
+                "{}: {} of {} tokens used. At {} it takes no more prompts.",
                 self.agent,
                 format_tokens(self.tokens),
                 format_tokens(cap),
                 format_tokens(cap),
-                self.table,
             ));
         }
         if let Some(cap) = self.cap.cost_micros
@@ -217,13 +242,11 @@ impl AgentSpend {
         {
             self.cost_warning_emitted = true;
             warnings.push(format!(
-                "{}: {} of {} used. At {} it takes no more prompts. Raise \
-                 [plugin.ruvi-harness.config.agents.{}] max_session_cost_micros in config.toml and restart the daemon.",
+                "{}: {} of {} used. At {} it takes no more prompts.",
                 self.agent,
                 format_usd(self.cost_micros),
                 format_usd(cap),
                 format_usd(cap),
-                self.table,
             ));
         }
         warnings

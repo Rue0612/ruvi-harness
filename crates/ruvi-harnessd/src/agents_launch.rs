@@ -38,6 +38,7 @@ use crate::backend::{
 };
 use crate::chats::{Chat, Hold};
 use crate::config_backends::{BackendConfig, expand_home};
+use crate::limits::Saved;
 use crate::shim;
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
@@ -77,6 +78,8 @@ pub struct LaunchInputs<'a> {
     pub agent_dir: PathBuf,
     /// The `sandbox-exec` trampoline (`ruvi-harnessd` itself).
     pub trampoline: &'a Path,
+    /// The spending limits the user chose.
+    pub limits: Saved,
     /// Quota lease taken for this agent.
     pub lease_id: u64,
     /// MCP tools served to this agent on its own socket.
@@ -269,8 +272,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         turns: AtomicU64::new(0),
         spend: Mutex::new(AgentSpend::new(
             &worktree.id,
-            backend_id,
-            config.spend_cap(),
+            input.limits.cap(config.spend_cap()),
         )),
         resources: Mutex::new(Some(ZoneResources {
             proxy,

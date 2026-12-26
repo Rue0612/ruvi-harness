@@ -11,12 +11,15 @@ use serde_json::{Value, json};
 
 use super::{Chats, Start, Target};
 use crate::chat_output;
+use crate::limits_view::Agent;
 use crate::mode::{Mode, span, view_key};
 use crate::models_rows::Choice;
 use crate::models_view::{For, Who, ask};
 
 /// What the box sends for the key that opens the window.
 pub(super) const CHANGE_AI: &str = "ai";
+/// What it sends for the key that opens the spending limits.
+const CHANGE_LIMIT: &str = "limit";
 
 /// What the agent of `target` runs, or ran last if it ended, when the daemon
 /// says.
@@ -84,6 +87,21 @@ impl Chats {
         Some(For {
             who: Who::Chat(input),
             now: chat.ai.clone(),
+        })
+    }
+
+    /// The agent of the chat whose box asks for the spending limits with a
+    /// `ui/input/key`.
+    pub fn asks_limits(&self, params: &Value) -> Option<Agent> {
+        let UiInputKeyParams {
+            input: InputRef(input),
+            action,
+        } = serde_json::from_value(params.clone()).ok()?;
+        let chats = self.lock();
+        let chat = chats.get(&input).filter(|_| action == CHANGE_LIMIT)?;
+        Some(Agent {
+            root: chat.target.project_root.clone(),
+            id: chat.target.id.clone(),
         })
     }
 
@@ -156,6 +174,9 @@ pub(super) fn box_keys(start: &Start) -> Vec<ViewKey> {
     let mut keys = vec![Mode::key(&start.mode_key)];
     if !start.ai_key.is_empty() {
         keys.push(view_key(&start.ai_key, CHANGE_AI, "AI"));
+    }
+    if !start.limit_key.is_empty() {
+        keys.push(view_key(&start.limit_key, CHANGE_LIMIT, "limits"));
     }
     keys
 }

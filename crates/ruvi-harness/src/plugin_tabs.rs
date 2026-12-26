@@ -17,12 +17,20 @@ use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
+use crate::limits_view::{Agent, LimitsView};
 use crate::models_rows::Choice;
-use crate::models_view::{Asked, For, Who, ask};
+use crate::models_view::{Asked, For, ModelsView, Who, ask};
 use crate::team_waits::TeamWaits;
 
 /// Told, after the agent's id, when its chat goes on.
 const GOES_ON: &str = "goes on where it stopped";
+
+/// The windows that change what the harness remembers.
+#[derive(Default)]
+pub(super) struct Windows {
+    models: ModelsView,
+    limits: LimitsView,
+}
 
 impl Plugin {
     /// Takes a `ui/input/submit`, from the home's box or a chat's.
@@ -60,6 +68,7 @@ impl Plugin {
             Some(home::WORKTREES) => self.list_worktrees(),
             Some(home::CHATS) => self.list_chats(),
             Some(home::MODELS) => self.show_models(None),
+            Some(home::LIMITS) => self.show_limits(None),
             _ => {}
         }
     }
@@ -70,6 +79,8 @@ impl Plugin {
             self.list_chats();
         } else if let Some(chat) = self.chats.asks_ai(&params) {
             self.show_models(Some(chat));
+        } else if let Some(agent) = self.chats.asks_limits(&params) {
+            self.show_limits(Some(agent));
         } else if !self.home.key(&params) {
             self.chats.key(&self.host, params);
         }
@@ -79,7 +90,8 @@ impl Plugin {
     pub(super) fn view_closed(&self, params: Value) {
         self.map.plans.closed(&params);
         self.saved.closed(&params);
-        self.models.closed(&params);
+        self.windows.models.closed(&params);
+        self.windows.limits.closed(&params);
         self.teams.view_closed(&params);
         self.worktrees.closed(params);
     }
@@ -115,8 +127,18 @@ impl Plugin {
         if self.map.plans.key(&self.host, &self.chats, &params) {
             return;
         }
-        if let Some(asked) = self.models.key(&self.host, &params) {
+        if let Some(asked) = self.windows.models.key(&self.host, &params) {
             self.do_asked(asked);
+        } else if let Some(set) = self.windows.limits.key(&self.host, &params) {
+            let (view, host) = (self.windows.limits.clone(), self.host.clone());
+            let home = self.home.clone();
+            let place = self.session.as_ref().map(super::Session::place);
+            tokio::spawn(async move {
+                view.set(&host, set).await;
+                if let Some(place) = place {
+                    home.choice_changed(place).await;
+                }
+            });
         } else if let Some(id) = self.saved.key(&self.host, &params) {
             if let Some((root, session)) = self.project() {
                 self.chat(id, root, session.socket());
@@ -131,9 +153,19 @@ impl Plugin {
         let Some(session) = self.session.clone().filter(|_| self.needs_ui("models")) else {
             return;
         };
-        let (view, host) = (self.models.clone(), self.host.clone());
+        let (view, host) = (self.windows.models.clone(), self.host.clone());
         let (socket, keys) = (session.socket(), session.config.keys.clone());
         tokio::spawn(async move { view.show(&host, socket, keys, one).await });
+    }
+
+    /// Opens the window of spending limits, for `agent` too.
+    fn show_limits(&self, agent: Option<Agent>) {
+        let Some(session) = self.session.clone().filter(|_| self.needs_ui("limits")) else {
+            return;
+        };
+        let (view, host) = (self.windows.limits.clone(), self.host.clone());
+        let (socket, keys) = (session.socket(), session.config.keys.clone());
+        tokio::spawn(async move { view.show(&host, socket, keys, agent).await });
     }
 
     /// Opens the window of AI models for the agent of a card.
@@ -146,7 +178,7 @@ impl Plugin {
             project_root: card.root.clone(),
             socket: session.socket(),
         };
-        let (view, host) = (self.models.clone(), self.host.clone());
+        let (view, host) = (self.windows.models.clone(), self.host.clone());
         let keys = session.config.keys.clone();
         tokio::spawn(async move {
             let now = chat::running_ai(&target).await;
@@ -166,7 +198,7 @@ impl Plugin {
         let (host, socket, place) = (self.host.clone(), session.socket(), session.place());
         match asked {
             Asked::Set(role, choice) => {
-                let (view, home) = (self.models.clone(), self.home.clone());
+                let (view, home) = (self.windows.models.clone(), self.home.clone());
                 tokio::spawn(async move {
                     view.set(&host, &socket, role, choice).await;
                     home.choice_changed(place).await;
@@ -230,6 +262,7 @@ impl Plugin {
             Some(Chosen::Teams) => self.open_teams(true),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
             Some(Chosen::Model(card)) => self.show_card_models(card),
+            Some(Chosen::Limit(agent)) => self.show_limits(Some(agent)),
             Some(Chosen::Team(about, wish)) => self.team_action(*about, wish),
             Some(Chosen::Nothing) => {}
         }
@@ -284,6 +317,7 @@ impl Plugin {
         chat::Start {
             mode_key: keys.switch_mode,
             ai_key: keys.change_model,
+            limit_key: keys.change_limit,
             ..chat::Start::default()
         }
     }

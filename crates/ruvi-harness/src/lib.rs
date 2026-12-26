@@ -45,6 +45,10 @@ mod home_facts;
 mod home_launch;
 mod home_logo;
 mod home_mark;
+#[cfg(unix)]
+mod limits_rows;
+#[cfg(unix)]
+mod limits_view;
 mod mode;
 #[cfg(unix)]
 mod models_rows;
