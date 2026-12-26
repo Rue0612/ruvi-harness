@@ -3,7 +3,6 @@
 //! an empty directory, no network, no tools of the harness and none of the
 //! user's files.
 
-use std::ffi::OsString;
 use std::path::Path;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
@@ -11,10 +10,11 @@ use ruvi_harness_sandbox::{EgressPolicy, ZoneASpec, ZoneLauncher};
 
 use crate::agent_home;
 use crate::agents_launch::{
-    HOME_ENV, LaunchError, PATH_ENV, agent_limits, path_pairs, start_backend, tool_paths,
+    HOME_ENV, LaunchError, PATH_ENV, agent_limits, path_pairs, program_of, start_backend,
+    tool_paths,
 };
 use crate::bare_zone::BareZone;
-use crate::config_backends::{BackendConfig, expand_home};
+use crate::config_backends::BackendConfig;
 
 /// The probe's directory under the data directory, remade each time.
 const PROBE_DIR: &str = "model-probe";
@@ -52,6 +52,7 @@ pub(crate) fn models_of(
         tmp_dir: &zone.tmp,
         proxy_socket_dir: &zone.proxy_dir,
         mcp_socket_dir: None,
+        callback_dir: None,
         path_var: path_var.as_deref(),
         home: None,
         limits: agent_limits(),
@@ -64,8 +65,7 @@ pub(crate) fn models_of(
         canary_env_file: None,
     };
     let launcher = ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref());
-    let program = expand_home(&config.command[0]);
-    let args: Vec<OsString> = config.command[1..].iter().map(OsString::from).collect();
+    let (program, args) = program_of(config);
     let (command, _guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
 
     let mut backend = start_backend(backend_id, config, command, &dir.join(LOG));

@@ -25,7 +25,8 @@ pub const LANDLOCK_OFF: &str = "Landlock is not available, so the agent would no
 /// runs unconfined by surprise.
 ///
 /// Without the network, `connect_port` is the one TCP port the process may
-/// still connect to: the loopback relay of its egress proxy (Zone A).
+/// still connect to: the loopback relay of its egress proxy (Zone A). With a
+/// callback socket no port is refused, since the zone's loopback is its own.
 pub fn apply(policy: &SandboxPolicy, connect_port: Option<u16>) -> Result<u32, String> {
     apply_rlimits(&policy.limits)?;
     let all = AccessFs::from_all(TARGET_ABI);
@@ -39,13 +40,14 @@ pub fn apply(policy: &SandboxPolicy, connect_port: Option<u16>) -> Result<u32, S
         .map_err(|e| e.to_string())?
         .scope(Scope::from_all(TARGET_ABI))
         .map_err(|e| e.to_string())?;
-    if !policy.network {
+    let some_ports = !policy.network && policy.callback_socket.is_none();
+    if some_ports {
         ruleset = ruleset
             .handle_access(AccessNet::from_all(TARGET_ABI))
             .map_err(|e| e.to_string())?;
     }
     let mut created = ruleset.create().map_err(|e| e.to_string())?;
-    if let (false, Some(port)) = (policy.network, connect_port) {
+    if let (true, Some(port)) = (some_ports, connect_port) {
         created = created
             .add_rule(NetPort::new(port, AccessNet::ConnectTcp))
             .map_err(|e| format!("proxy port {port}: {e}"))?;

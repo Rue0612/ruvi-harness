@@ -37,6 +37,7 @@ fn spec<'a>(
         tmp_dir: root,
         proxy_socket_dir: root,
         mcp_socket_dir: mcp,
+        callback_dir: None,
         path_var: Some(path_var.as_os_str()),
         home: None,
         limits: ResourceLimits::console_defaults(),

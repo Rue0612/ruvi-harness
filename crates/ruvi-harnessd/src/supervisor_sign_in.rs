@@ -1,15 +1,23 @@
 //! `sign_in/*`: who the agents of the config are signed in as, and signing
-//! them out (harness ADR `0056`).
+//! them in and out (harness ADR `0056`).
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config_backends::BackendConfig;
+use crate::peer::PeerAsk;
 use crate::sign_in::SignIn;
-use crate::supervisor::{AGENT_ERROR, METHOD_NOT_FOUND, RpcResult, Supervisor, parse_params};
+use crate::sign_in_start::StartError;
+use crate::supervisor::{
+    AGENT_ERROR, CANCELLED, METHOD_NOT_FOUND, RpcResult, Supervisor, parse_params,
+};
 
 /// What every method of the sign-in starts with.
 pub(crate) const SIGN_IN_METHODS: &str = "sign_in/";
+
+/// The daemon's notification with the page where the user signs in, sent while
+/// `sign_in/start` runs.
+pub const SIGN_IN_OPEN: &str = "sign_in/open";
 
 #[derive(Deserialize)]
 struct SignInParams {
@@ -18,7 +26,12 @@ struct SignInParams {
 }
 
 impl Supervisor {
-    pub(crate) fn dispatch_sign_in(&self, method: &str, params: Value) -> RpcResult {
+    pub(crate) fn dispatch_sign_in(
+        &self,
+        method: &str,
+        params: Value,
+        peer: Option<&mut dyn PeerAsk>,
+    ) -> RpcResult {
         let req: SignInParams = parse_params(params)?;
         let config = self.agent_config(&req.agent)?;
         let fail = |problem: String| (AGENT_ERROR, problem);
@@ -30,6 +43,22 @@ impl Supervisor {
             Some("status") => {
                 let account = sign_in.account().map_err(fail)?;
                 Ok(json!({ "account": account }))
+            }
+            Some("start") => {
+                let peer = peer.ok_or_else(|| fail("no client to open the page".to_owned()))?;
+                let account = sign_in
+                    .start(&self.signing_in, &mut |page| {
+                        peer.notify(SIGN_IN_OPEN, &json!({ "url": page }));
+                    })
+                    .map_err(|err| match err {
+                        StartError::Cancelled => (CANCELLED, "cancelled".to_owned()),
+                        StartError::Failed(problem) => fail(problem),
+                    })?;
+                Ok(json!({ "account": account }))
+            }
+            Some("cancel") => {
+                self.signing_in.cancel();
+                Ok(json!({}))
             }
             Some("end") => {
                 sign_in.end().map_err(fail)?;

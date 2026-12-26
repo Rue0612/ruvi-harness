@@ -423,6 +423,7 @@ mod linux {
                 tmp_dir: &f.agent_tmp,
                 proxy_socket_dir: &proxy_dir,
                 mcp_socket_dir: None,
+                callback_dir: None,
                 path_var: Some(&path_var),
                 home: None,
                 limits: ResourceLimits::console_defaults(),

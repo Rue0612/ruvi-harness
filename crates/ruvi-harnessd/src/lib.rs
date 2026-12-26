@@ -90,6 +90,8 @@ pub mod review;
 pub mod shim;
 #[cfg(unix)]
 pub mod sign_in;
+mod sign_in_run;
+pub mod sign_in_start;
 #[cfg(unix)]
 pub mod socket;
 pub mod spend;

@@ -31,6 +31,12 @@ pub(crate) fn run(command: &SandboxedCommand, proxy_socket: &Path) -> Result<i32
     let relay_addr = listener
         .local_addr()
         .map_err(|e| format!("cannot read the proxy relay address: {e}"))?;
+    // An agent's policy forbids making a socket, so this one comes first.
+    let callback = command.policy.callback_socket.as_deref();
+    let callback = callback
+        .map(crate::unix_socket::bind)
+        .transpose()
+        .map_err(|e| format!("cannot bind the callback socket: {e}"))?;
     let abi = crate::landlock::apply(&command.policy, Some(relay_addr.port()))?;
     eprintln!("{REPORT_PREFIX} landlock abi {abi}, proxy relay {relay_addr}");
     // Never dropped: its drop wakes the accept loop by connecting to the relay
@@ -40,6 +46,9 @@ pub(crate) fn run(command: &SandboxedCommand, proxy_socket: &Path) -> Result<i32
         LoopbackNetBridge::from_listener(listener, proxy_socket)
             .map_err(|e| format!("cannot start the proxy relay: {e}"))?,
     );
+    if let Some(listener) = callback {
+        crate::callback::serve(listener);
+    }
 
     let proxy_url = format!("{PROXY_URL_SCHEME}{relay_addr}");
     let mut child = Command::new(&command.program);

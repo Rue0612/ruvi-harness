@@ -8,21 +8,23 @@
 use std::ffi::OsString;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
-use ruvi_harness_sandbox::{EgressPolicy, RunOutcome, ZoneASpec, ZoneLauncher};
+use ruvi_harness_sandbox::{EgressPolicy, RunStop, StubGuard, ZoneASpec, ZoneLauncher};
 use serde::{Deserialize, Serialize};
 
 use crate::agent_home::AgentHome;
-use crate::agents_launch::{HOME_ENV, LaunchError, PATH_ENV, agent_limits, tool_paths};
+use crate::agents_launch::{HOME_ENV, LaunchError, PATH_ENV, agent_limits, program_of, tool_paths};
 use crate::bare_zone::BareZone;
-use crate::config_backends::{BackendConfig, expand_home};
+use crate::config_backends::BackendConfig;
 use crate::config_sign_in::SignInConfig;
 use crate::hidden_chars::show_hidden;
+use crate::sign_in_run::{Ended, follow};
 
 /// Holds one directory for each agent of the config, under the data directory.
 const SIGN_IN_DIR: &str = "sign-in";
@@ -117,45 +119,73 @@ impl SignIn {
     }
 
     fn step(&self, step: &str) -> Result<Option<Account>, String> {
-        if let Some(host) = self.config.missing_sign_in_host() {
-            return Err(format!(
-                "agent `{0}` signs in at `{host}`; add it to `egress_hosts` of \
-                 [plugin.ruvi-harness.config.agents.{0}]",
-                self.agent
-            ));
-        }
-        let outcome = {
-            let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-            self.run(step).map_err(|err| err.to_string())?
+        self.check_hosts()?;
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let ended = self.run(step).map_err(|err| self.problem(&err.to_string()));
+        self.answer(ended?)
+    }
+
+    /// Fails with what to write in the config when a site is missing there.
+    pub(crate) fn check_hosts(&self) -> Result<(), String> {
+        let Some(host) = self.config.missing_sign_in_host() else {
+            return Ok(());
         };
-        let fail = |why: &str| {
-            // The driver wrote it, so it isn't trusted.
-            let why: String = show_hidden(why.trim()).chars().take(MAX_SHOWN).collect();
-            format!("sign-in of agent `{}`: {why}", self.agent)
+        Err(format!(
+            "agent `{0}` signs in at `{host}`; add it to `egress_hosts` of \
+             [plugin.ruvi-harness.config.agents.{0}]",
+            self.agent
+        ))
+    }
+
+    /// `why`, which may come from the driver and so isn't trusted, for the user.
+    pub(crate) fn problem(&self, why: &str) -> String {
+        let why: String = show_hidden(why.trim()).chars().take(MAX_SHOWN).collect();
+        format!("sign-in of agent `{}`: {why}", self.agent)
+    }
+
+    /// Who is signed in after a step that ended so.
+    pub(crate) fn answer(&self, ended: Ended) -> Result<Option<Account>, String> {
+        let last = match ended {
+            Ended::Well(last) => last,
+            Ended::Badly(why) => return Err(self.problem(&why)),
+            Ended::TimedOut => return Err(self.problem("the driver took too long")),
+            Ended::Cancelled => return Err(self.problem("cancelled")),
         };
-        if outcome.timed_out {
-            return Err(fail("the driver took too long"));
-        }
-        if outcome.exit_code != Some(0) {
-            return Err(fail(&String::from_utf8_lossy(&outcome.stderr)));
-        }
-        let text = String::from_utf8_lossy(&outcome.stdout);
-        let answer = text.lines().last().map(serde_json::from_str::<Answer>);
-        let Some(Ok(answer)) = answer else {
-            return Err(fail("the driver did not say who is signed in"));
-        };
+        let answer = serde_json::from_str::<Answer>(&last)
+            .map_err(|_| self.problem("the driver did not say who is signed in"))?;
         Ok(answer.account.map(Account::shown))
     }
 
-    /// Runs one of the driver's steps in a zone of its own. It can write only
-    /// the login's directory and its temporary one.
-    fn run(&self, step: &str) -> Result<RunOutcome, LaunchError> {
-        let kept = self.kept();
+    fn run(&self, step: &str) -> Result<Ended, LaunchError> {
+        let zone = self.zone(ZONE_DIR)?;
+        let (command, _guard) = self.command(step, &zone, None)?;
+        Ok(follow(
+            command,
+            STEP_TIMEOUT,
+            &RunStop::default(),
+            &mut |_| {},
+        )?)
+    }
+
+    /// An empty zone named `name`, which reaches the agent's sites.
+    pub(crate) fn zone(&self, name: &str) -> Result<BareZone, LaunchError> {
         ensure_private_dir(&self.dir)?;
-        ensure_private_dir(&kept)?;
+        ensure_private_dir(&self.kept())?;
         let hosts = self.config.parsed_hosts(&self.agent);
         let hosts = hosts.map_err(|err| LaunchError::SignIn(err.to_string()))?;
-        let zone = BareZone::new(&self.dir.join(ZONE_DIR), EgressPolicy::new(hosts))?;
+        BareZone::new(&self.dir.join(name), EgressPolicy::new(hosts))
+    }
+
+    /// The driver's `step` in `zone`. It can write only the login's directory
+    /// and its temporary one. `callback` is where the zone leaves the socket
+    /// that reaches its ports.
+    pub(crate) fn command(
+        &self,
+        step: &str,
+        zone: &BareZone,
+        callback: Option<&Path>,
+    ) -> Result<(Command, StubGuard), LaunchError> {
+        let kept = self.kept();
         let (home, dir) = (zone.home.to_string_lossy(), kept.to_string_lossy());
         let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, &home), (&self.place.dir_env, &dir)];
         let set = self.config.env.iter();
@@ -169,6 +199,7 @@ impl SignIn {
             tmp_dir: &zone.tmp,
             proxy_socket_dir: &zone.proxy_dir,
             mcp_socket_dir: None,
+            callback_dir: callback,
             path_var: path_var.as_deref(),
             home: None,
             limits: agent_limits(),
@@ -181,14 +212,13 @@ impl SignIn {
             canary_env_file: None,
         };
         let launcher = ZoneLauncher::new(self.trampoline.clone(), path_var.as_deref());
-        let program = expand_home(&self.config.command[0]);
-        let args: Vec<OsString> = self.config.command[1..]
-            .iter()
-            .map(String::as_str)
-            .chain([SIGN_IN_COMMAND, step])
-            .map(OsString::from)
-            .collect();
-        Ok(launcher.run_zone_a(&spec, program.as_os_str(), &args, STEP_TIMEOUT)?)
+        let (program, mut args) = program_of(&self.config);
+        args.extend([SIGN_IN_COMMAND, step].map(OsString::from));
+        Ok(launcher.zone_a_command(&spec, program.as_os_str(), &args)?)
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
     }
 
     fn kept(&self) -> PathBuf {

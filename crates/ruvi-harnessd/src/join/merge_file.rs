@@ -114,6 +114,7 @@ impl MergeFileSandbox {
             execute,
             network: false,
             proxy_socket: None,
+            callback_socket: None,
             limits: ResourceLimits {
                 cpu_secs: Some(MERGE_CPU_SECS),
                 nofile: Some(DEFAULT_CONSOLE_NOFILE),

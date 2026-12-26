@@ -181,6 +181,12 @@ pub(crate) fn start_backend(
     }
 }
 
+/// The program of an agent of the config, and its arguments.
+pub(crate) fn program_of(config: &BackendConfig) -> (PathBuf, Vec<OsString>) {
+    let args = config.command[1..].iter().map(OsString::from);
+    (expand_home(&config.command[0]), args.collect())
+}
+
 /// Starts the proxy, the MCP socket and the backend in Zone A, then opens a
 /// session in the worktree. Fails closed: without its proxy or its MCP socket
 /// the agent does not start.
@@ -215,6 +221,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         tmp_dir: &dirs.tmp_dir,
         proxy_socket_dir: &dirs.proxy_dir,
         mcp_socket_dir: Some(&dirs.mcp_dir),
+        callback_dir: None,
         path_var: path_var.as_deref(),
         home: None,
         limits: agent_limits(),
@@ -227,8 +234,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         canary_env_file: canary_env.as_deref(),
     };
     let launcher = ZoneLauncher::new(input.trampoline.to_path_buf(), path_var.as_deref());
-    let program = expand_home(&config.command[0]);
-    let args: Vec<OsString> = config.command[1..].iter().map(OsString::from).collect();
+    let (program, args) = program_of(config);
     let (command, guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
 
     let log = agent_dir.join(AGENT_LOG);

@@ -3,11 +3,15 @@
 #![cfg(target_os = "linux")]
 
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::thread;
 
 use ruvi_harnessd::config_backends::BackendConfig;
 use ruvi_harnessd::sign_in::{Account, SignIn};
+use ruvi_harnessd::sign_in_start::{SigningIn, StartError};
 use serde_json::json;
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
@@ -27,6 +31,26 @@ case "$2" in
     printf '{"account":{"name":"me%s","plan":"max","endsAt":null}}\n' "$seen" ;;
   end) rm login; echo '{"account":null}' ;;
 esac
+"#;
+
+/// A sign-in in the browser: the program listens on a port of its own, and the
+/// login is what the browser brings. It also tries a port of the computer.
+const BROWSER_DRIVER: &str = r#"#!/usr/bin/env python3
+import json, os, socket, sys, urllib.parse
+assert sys.argv[1:] == ["sign-in", "start"]
+outside = socket.socket()
+reached = outside.connect_ex(("127.0.0.1", int(os.environ["OUTSIDE_PORT"]))) == 0
+wait = socket.create_server(("127.0.0.1", 0))
+back = urllib.parse.quote(f"http://localhost:{wait.getsockname()[1]}/callback", safe="")
+print(json.dumps({"open": f"https://login.example.com/?redirect_uri={back}"}), flush=True)
+browser, _ = wait.accept()
+code = browser.recv(4096).decode().split()[1]
+browser.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nsigned in")
+browser.close()
+with open(os.path.join(os.environ["TOOL_DIR"], "login"), "w") as login:
+    login.write(code)
+name = "reached the computer" if reached else "me"
+print(json.dumps({"account": {"name": name, "plan": None, "endsAt": None}}))
 "#;
 
 fn bwrap_works() -> bool {
@@ -82,6 +106,53 @@ fn the_driver_renews_the_login_and_sees_nothing_else() {
     assert_eq!(sign_in.end(), Ok(()));
     assert!(!login.exists());
     assert_eq!(fs::read_to_string(&users).unwrap(), "mine");
+}
+
+/// The browser's answer comes in, and nothing else of the computer's network
+/// is shared.
+#[test]
+fn the_user_signs_in_with_the_browser() {
+    if !bwrap_works() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (bin, data) = (tmp.path().join("bin"), tmp.path().join("data"));
+    fs::create_dir(&bin).unwrap();
+    let driver = bin.join("driver");
+    fs::write(&driver, BROWSER_DRIVER).unwrap();
+    fs::set_permissions(&driver, fs::Permissions::from_mode(0o755)).unwrap();
+    let outside = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut config = config(&driver, tmp.path(), &[LOGIN_HOST]);
+    let port = outside.local_addr().unwrap().port();
+    config
+        .env
+        .insert("OUTSIDE_PORT".to_owned(), port.to_string());
+    let sign_in = SignIn::new(&data, "tool", &config, Path::new(DAEMON)).unwrap();
+
+    let signing_in = SigningIn::default();
+    let mut answered = None;
+    let account = sign_in.start(&signing_in, &mut |page| {
+        let port = page.split("%3A").last().unwrap();
+        let port: u16 = port.split("%2F").next().unwrap().parse().unwrap();
+        answered = Some(thread::spawn(move || {
+            let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            browser
+                .write_all(b"GET /callback?code=7 HTTP/1.1\r\n\r\n")
+                .unwrap();
+            let mut text = String::new();
+            browser.read_to_string(&mut text).unwrap();
+            text
+        }));
+    });
+    let account = account.unwrap();
+    assert_eq!(account.name.as_deref(), Some("me"));
+    let page = answered.unwrap().join().unwrap();
+    assert!(page.ends_with("signed in"), "{page}");
+    let login = data.join("sign-in/agent-tool/kept/login");
+    assert_eq!(fs::read_to_string(login).unwrap(), "/callback?code=7");
+
+    let cancelled = sign_in.start(&signing_in, &mut |_| signing_in.cancel());
+    assert_eq!(cancelled, Err(StartError::Cancelled));
 }
 
 /// The driver only declares the site: the user opens it.
