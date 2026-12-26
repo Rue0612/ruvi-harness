@@ -45,6 +45,9 @@ use crate::team_waits::TeamWaits;
 #[cfg(unix)]
 use crate::worktrees_view::WorktreesView;
 
+#[path = "plugin_start.rs"]
+mod start;
+
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
 /// as named in the plugin's `allow` list.
 pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
@@ -131,8 +134,10 @@ struct Plugin {
     host: Host,
     session: Option<Session>,
     granted: Vec<Capability>,
-    /// Problems found in `initialize`, shown once Ruvi may be called.
+    /// Problems found in `initialize`, not yet shown (see `plugin_start.rs`).
     problems: Vec<String>,
+    /// Ruvi said `initialized`: it may be called.
+    ready: bool,
     /// One git-changing `:Harness` at a time: two git commands on one
     /// repository can race. Prompts, cancel and stop do not take it.
     busy: Arc<AtomicBool>,
@@ -167,6 +172,7 @@ impl Plugin {
             session: None,
             granted: Vec::new(),
             problems: Vec::new(),
+            ready: false,
             busy: Arc::new(AtomicBool::new(false)),
             #[cfg(unix)]
             home: Home::default(),
@@ -224,6 +230,7 @@ impl Plugin {
             methods::SHUTDOWN => Ok(Value::Null),
             methods::COMMAND_RUN => {
                 let run: CommandRunParams = serde_json::from_value(params).map_err(invalid)?;
+                self.tell_problems();
                 self.command(&run);
                 Ok(Value::Null)
             }
@@ -243,7 +250,10 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_INPUT_KEY => self.input_key(params),
             #[cfg(unix)]
-            methods::HOME_SHOW => self.open_home(true),
+            methods::HOME_SHOW => {
+                self.tell_problems();
+                self.open_home(true);
+            }
             #[cfg(unix)]
             methods::HOME_ACTION => self.home_action(params),
             #[cfg(unix)]
@@ -266,13 +276,7 @@ impl Plugin {
             methods::UI_FLOW_ACTION => self.flow_action(&params),
             #[cfg(unix)]
             methods::UI_FLOW_CLOSED => self.flow_closed(&params),
-            methods::INITIALIZED => {
-                for problem in std::mem::take(&mut self.problems) {
-                    self.tell_user(Level::Warn, &problem);
-                }
-                #[cfg(unix)]
-                self.follow_teams();
-            }
+            methods::INITIALIZED => self.initialized(),
             methods::EXIT => return Flow::Exit,
             _ => {}
         }
