@@ -454,6 +454,7 @@ pub async fn open(
 
 #[path = "chat_ai.rs"]
 mod ai;
+pub(crate) use ai::running as running_ai;
 #[path = "chat_asks.rs"]
 mod asks;
 #[path = "chat_locate.rs"]

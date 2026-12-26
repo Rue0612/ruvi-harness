@@ -23,6 +23,8 @@ use crate::team_places::Places;
 /// What the cards send for `<CR>` on an agent, and for a new one.
 pub const OPEN: &str = "open";
 pub const NEW: &str = "new";
+/// What a card with an agent sends to change its model.
+pub const MODEL: &str = "model";
 /// Most cards in one map, and the longest text of one: Ruvi refuses more
 /// (`:help plugin-api`).
 const MAX_CARDS: usize = 64;
@@ -71,6 +73,12 @@ pub struct OnMap {
     pub id: String,
     pub repo_root: PathBuf,
     pub worktree: PathBuf,
+    /// The agent of the config it runs; empty from an older daemon.
+    #[serde(default)]
+    backend: String,
+    /// `None` for the one the agent uses by itself.
+    #[serde(default)]
+    model: Option<String>,
     state: State,
     task: Option<String>,
     now: Option<String>,
@@ -248,7 +256,7 @@ pub fn cards(
             }
             // A worktree belongs to one agent, whatever its id.
             let id = card_id("a", &agent.worktree);
-            map.nodes.push(agent_card(&id, agent, &new));
+            map.nodes.push(agent_card(&id, agent, &new, keys));
             // A Ruvi without this layout doesn't know this style and refuses
             // the map, instead of showing it as a review's.
             map.edges
@@ -326,17 +334,31 @@ pub fn doing(agent: &OnMap) -> Value {
     }
 }
 
-pub fn agent_card(id: &str, agent: &OnMap, new: &Value) -> Value {
+/// The line of a card's menu that changes the model of `agent`, naming the
+/// one it has. None for a daemon that doesn't say what it runs.
+pub fn model_action(agent: &OnMap, keys: &KeysConfig) -> Option<Value> {
+    if agent.backend.is_empty() {
+        return None;
+    }
+    let now = agent.model.as_ref().unwrap_or(&agent.backend);
+    let label = cut_chars(&format!("Change its model  {now}"), MAX_TEXT);
+    Some(team_map_cards::action(MODEL, &label, &keys.map_model))
+}
+
+pub fn agent_card(id: &str, agent: &OnMap, new: &Value, keys: &KeysConfig) -> Value {
     let task = match &agent.task {
         Some(task) => vec![span("Task: ", MUTED), span(task, DEFAULT)],
         None => vec![span("No message yet", MUTED)],
     };
     let now = doing(agent);
     let style = agent.state.style();
+    let mut actions = vec![json!({ "id": OPEN, "label": "open" })];
+    actions.push(new.clone());
+    actions.extend(model_action(agent, keys));
     json!({
         "id": id,
         "title": cut_chars(&agent.id, MAX_TEXT),
-        "actions": [{ "id": OPEN, "label": "open" }, new],
+        "actions": actions,
         "card": {
             "label": "AGENT",
             "border": "none",

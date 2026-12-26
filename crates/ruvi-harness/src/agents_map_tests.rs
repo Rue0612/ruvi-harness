@@ -117,6 +117,8 @@ async fn the_map_follows_the_daemon_until_it_closes() {
     let chosen = rig.map.action(&action(OPEN, FLOW));
     assert!(matches!(chosen, Some(Chosen::Agent(agent)) if agent.id == "c-1"));
     assert_eq!(rig.map.action(&action(NEW, FLOW)), Some(Chosen::New));
+    let asked = rig.map.action(&action(MODEL, FLOW));
+    assert!(matches!(asked, Some(Chosen::Model(card)) if card.id == "c-1" && !card.in_team));
     assert_eq!(rig.map.action(&action(OPEN, 9)), None, "a review's map");
 
     // Asking again goes to the open one.

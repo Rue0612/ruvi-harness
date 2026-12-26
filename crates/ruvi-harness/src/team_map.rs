@@ -374,7 +374,7 @@ impl<'a> Drawing<'a, '_> {
             self.left_out += 1;
             return;
         };
-        let mut node = agent_card(id, agent, self.scene.new);
+        let mut node = agent_card(id, agent, self.scene.new, self.scene.keys);
         node["card"]["map"] = json!(map);
         node["card"]["place"] = json!({ "column": column, "row": row });
         self.map.nodes.push(node);
