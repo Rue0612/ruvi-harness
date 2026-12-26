@@ -1,4 +1,4 @@
-//! From a chat to a team (decision `0036`): an agent proposes a plan, it
+//! From a chat to a team (decision `0038`): an agent proposes a plan, it
 //! waits as a draft, and only the user's yes to that text starts its agents.
 
 use ruvi_harnessd::agent_team::TOOL_PROPOSE_TEAM;

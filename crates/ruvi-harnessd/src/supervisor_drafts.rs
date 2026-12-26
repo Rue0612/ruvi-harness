@@ -1,4 +1,4 @@
-//! `team/plan`, `team/approve` and `team/refuse` (decision `0036`), and how
+//! `team/plan`, `team/approve` and `team/refuse` (decision `0038`), and how
 //! an agent leaves a plan for the user.
 //!
 //! Like every `team/*` method, only a client of the daemon's socket can send
