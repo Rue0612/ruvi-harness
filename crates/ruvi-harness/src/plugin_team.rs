@@ -72,6 +72,8 @@ fn story(task: &Task) -> String {
         "limit" => "it reached its token limit",
         "unsafe" => "its work could not be tested safely",
         "stopped" => "you stopped it",
+        "asked_for_help" => "it asked for help",
+        "refused_work" => "it can't build on work that you accepted",
         _ => "it ended before its work was done",
     };
     let mut text = format!("{}\n", task.goal);

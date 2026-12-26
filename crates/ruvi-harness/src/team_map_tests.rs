@@ -299,6 +299,7 @@ fn after_the_harness_starts_again_the_map_says_what_waits_for_you() {
         task("go", "working", None, json!({ "agent": "c-1" })),
         task("lua", "needs_review", None, json!({ "agent": "c-2" })),
         task("ruby", "working", None, json!({ "agent": "c-3" })),
+        task("zig", "joining", None, json!({ "agent": "c-4" })),
     ];
     let mut goal = goal("langs", "paused", &[], tasks);
     goal["paused"] = json!("the harness started again");
@@ -308,5 +309,7 @@ fn after_the_harness_starts_again_the_map_says_what_waits_for_you() {
     assert_eq!(project["GOAL langs"].1[1], "paused · 1 needs you");
     let langs = on(&map, Some(opens(&project, "GOAL langs")));
     assert_eq!(langs["AGENT c-1"].1, ["Task: go", "Goes on with the goal"]);
+    let zig = &langs["AGENT c-4"];
+    assert_eq!(zig.1, ["Task: zig", "Tested with the others next"]);
     assert_ne!(langs["AGENT c-3"].1[1], "Goes on with the goal");
 }

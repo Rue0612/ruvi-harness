@@ -289,6 +289,7 @@ const fn task_word(state: TaskState) -> (&'static str, &'static str) {
         TaskState::Next => ("next", MUTED),
         TaskState::Paused => ("paused", MUTED),
         TaskState::Working => ("working", INFO),
+        TaskState::Joining => ("testing", INFO),
         TaskState::NeedsReview => ("waiting", WARN),
         TaskState::Stuck => ("stuck", RISK),
         TaskState::Done => ("done", OK),
@@ -318,6 +319,7 @@ fn task_lines(
         TaskState::Working => {
             vec![vec![agent.map_or_else(|| span("Starting", MUTED), doing)]]
         }
+        TaskState::Joining => one("Tested with the others next", MUTED),
         TaskState::NeedsReview => {
             let owed = owed.unwrap_or("review its work");
             one(&format!("Needs you: {owed}"), WARN)
