@@ -94,6 +94,8 @@ pub struct Goal {
     /// Its number on the project's map, when that shows it.
     #[serde(default)]
     pub place: Option<u32>,
+    #[serde(default)]
+    pub chosen: bool,
     pub tasks: Vec<Task>,
     /// What only a draft has.
     #[serde(flatten)]

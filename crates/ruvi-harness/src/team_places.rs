@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use ruvi_harnessd::MAX_PLACE;
+
 /// Column and row, counted from the card in the middle.
 pub type Slot = (i16, i16);
 
@@ -27,8 +29,23 @@ const RING: [(i16, i16); 4] = [(1, -1), (1, 1), (-1, -1), (-1, 1)];
 /// The furthest ring Ruvi takes.
 const RINGS: i16 = 64;
 
+/// The numbers of the places straight above and below the near ones, which no
+/// ring has. They are the last two the daemon takes.
+const ABOVE: u32 = MAX_PLACE - 1;
+const BELOW: u32 = MAX_PLACE;
+
+/// The number that stands for `place`, for the daemon to keep.
+pub fn number_of(place: Slot) -> Option<u32> {
+    (1..=MAX_PLACE).find(|&number| slot(number) == place)
+}
+
 /// The place of card number `number`, which starts at 1.
 pub fn slot(number: u32) -> Slot {
+    match number {
+        ABOVE => return (0, -2),
+        BELOW => return (0, 2),
+        _ => {}
+    }
     let index = usize::try_from(number.saturating_sub(1)).unwrap_or(usize::MAX);
     if let Some(near) = NEAR.get(index) {
         return *near;
@@ -39,17 +56,49 @@ pub fn slot(number: u32) -> Slot {
     (column, side * ring.min(RINGS))
 }
 
-/// The places for a goal of the teams at `teams`: between them first.
-pub fn between(teams: &[Slot]) -> Vec<Slot> {
-    let far = |(c, r): Slot| -> i16 {
-        teams
-            .iter()
-            .map(|t| (t.0 - c).abs() + (t.1 - r).abs())
-            .sum()
+/// How many sides the card in the middle has: the first teams take them.
+const SIDES: usize = 4;
+/// How many places beyond the near ones a goal of several teams looks at.
+const FURTHER: usize = 28;
+/// What a place costs when its card is not in line with a team's, or another
+/// card stands between them: more than a step or two.
+const OUT_OF_SIGHT: i16 = 3;
+
+/// The place of team number `number` on the project's map: beside the project,
+/// then further out. The corners next to it stay free for goals.
+pub fn team_slot(number: u32) -> Slot {
+    let index = usize::try_from(number.saturating_sub(1)).unwrap_or(usize::MAX);
+    match NEAR.get(..SIDES).and_then(|sides| sides.get(index)) {
+        Some(side) => *side,
+        None => slot(number.saturating_add(u32::try_from(SIDES).unwrap_or(0))),
+    }
+}
+
+/// The places for a goal of the teams at `teams`, the best first: near them,
+/// and with none of `cards` between it and each of them.
+pub fn between(teams: &[Slot], cards: &[Slot]) -> Vec<Slot> {
+    let cost = |(column, row): Slot| -> i16 {
+        let to = |team: &Slot| {
+            let (across, down) = ((team.0 - column).abs(), (team.1 - row).abs());
+            let inside = |a: i16, b: i16, x: i16| a.min(b) < x && x < a.max(b);
+            let hides = |card: &Slot| {
+                (across == 0 && card.0 == column && inside(row, team.1, card.1))
+                    || (down == 0 && card.1 == row && inside(column, team.0, card.0))
+            };
+            let seen = (across == 0 || down == 0) && !cards.iter().any(hides);
+            across + down + if seen { 0 } else { OUT_OF_SIGHT }
+        };
+        teams.iter().map(to).sum()
     };
-    let mut near = NEAR.to_vec();
-    near.sort_by_key(|slot| far(*slot));
-    near
+    // Above and below the middle too: no line goes from there to it.
+    let further = nearest().skip(NEAR.len()).take(FURTHER);
+    let mut places: Vec<Slot> = NEAR
+        .into_iter()
+        .chain([(0, -2), (0, 2)])
+        .chain(further)
+        .collect();
+    places.sort_by_key(|place| cost(*place));
+    places
 }
 
 /// Every place, the nearest to the middle first.
@@ -136,6 +185,11 @@ impl Places {
         }
         self.0.extend(given.clone());
         given
+    }
+
+    /// Puts card `id` at `at`, where the daemon says it is.
+    pub fn put(&mut self, id: String, at: Slot) {
+        self.0.insert(id, at);
     }
 
     /// Whether card `id` has a place.

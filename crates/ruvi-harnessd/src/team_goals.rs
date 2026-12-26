@@ -86,6 +86,9 @@ pub struct Goal {
     /// has none.
     #[serde(default)]
     place: Option<u32>,
+    /// Whether that place was picked for it.
+    #[serde(default)]
+    chosen: bool,
     /// The area of each task that has one.
     #[serde(default)]
     task_areas: BTreeMap<String, String>,
@@ -111,6 +114,7 @@ impl Goal {
             stopped: false,
             areas: Vec::new(),
             place: None,
+            chosen: false,
             task_areas: BTreeMap::new(),
             tests: RunStop::default(),
         }
@@ -216,6 +220,7 @@ impl Kept {
         goal.areas.clear();
         goal.task_areas.clear();
         goal.place = None;
+        goal.chosen = false;
         let chosen = chosen.map(str::to_owned);
         let mut used: Vec<String> = chosen.clone().into_iter().collect();
         for task in &goal.team.plan().tasks {
@@ -484,9 +489,14 @@ impl Goals {
 fn number(id: &str) -> Option<u64> {
     id.strip_prefix(ID_PREFIX)?.parse().ok()
 }
+#[path = "team_goals_places.rs"]
+mod places;
 #[path = "team_goals_queue.rs"]
 mod queue;
 
+#[cfg(test)]
+#[path = "team_goals_places_tests.rs"]
+mod places_tests;
 #[cfg(test)]
 #[path = "team_goals_tests.rs"]
 mod tests;

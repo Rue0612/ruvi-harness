@@ -20,6 +20,8 @@ pub const MAX_NAME_CHARS: usize = 40;
 const ID_PREFIX: &str = "area-";
 /// The first place on a map.
 const FIRST_PLACE: u32 = 1;
+/// The last number a card can be put at: more than any map has cards.
+pub const MAX_PLACE: u32 = 256;
 
 /// An area of a project.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
