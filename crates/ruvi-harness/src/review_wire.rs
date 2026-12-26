@@ -134,6 +134,9 @@ pub(crate) enum Current {
 pub(crate) struct OpenBuffer {
     pub buffer: u64,
     pub path: PathBuf,
+    /// Its text is not on disk.
+    #[serde(default)]
+    pub modified: bool,
 }
 
 /// Whether `change` diverged from the user's `current` copy and should go

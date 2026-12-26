@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::chat::Target;
 use crate::protocol::methods;
 use crate::review::{Review, point_into};
+use crate::review_accepted::Accepted;
 
 /// Daemon method that runs the proofs.
 const REVIEW_PROOFS: &str = "review/proofs";
@@ -35,11 +36,13 @@ pub(crate) struct OpenedReview {
     pub review: Value,
     /// Which files the review proposed and which it held.
     pub files: Review,
+    /// The buffers whose accepted code is not saved.
+    pub accepted: Accepted,
 }
 
 /// Runs the proofs of `opened` and adds their nodes to its walkthrough.
 pub(crate) async fn add_proofs(host: Host, opened: OpenedReview) {
-    let (nodes, groups) = match run(&opened).await {
+    let (nodes, groups) = match run(&host, &opened).await {
         Ok(answer) => answer,
         Err(why) => (vec![problems_node(&[why])], Vec::new()),
     };
@@ -58,13 +61,19 @@ pub(crate) async fn add_proofs(host: Host, opened: OpenedReview) {
 
 /// The nodes `review/proofs` answered, plus one for its errors, if any, and
 /// the group counts it asks Ruvi for.
-async fn run(opened: &OpenedReview) -> Result<(Vec<Value>, Vec<Value>), String> {
+async fn run(host: &Host, opened: &OpenedReview) -> Result<(Vec<Value>, Vec<Value>), String> {
+    let open = opened
+        .accepted
+        .unsaved(host, &opened.target.project_root)
+        .await
+        .map_err(|err| format!("proofs did not run: {err}"))?;
     let socket = opened.target.socket.clone();
     let params = json!({
         "repoPath": opened.target.project_root,
         "id": opened.target.id,
         "base": opened.base,
         "head": opened.head,
+        "open": open,
     });
     let answer =
         tokio::task::spawn_blocking(move || DaemonClient::new(socket).call(REVIEW_PROOFS, &params))

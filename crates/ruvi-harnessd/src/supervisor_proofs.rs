@@ -4,8 +4,9 @@
 //!
 //! Tests run on a throwaway copy of the user's files (decision 0029), never
 //! the agent's, in two scratch worktrees under the daemon's data directory:
-//! `head` has the agent's work joined in, and `red` has only its test files. **Safest:** each has its own `CARGO_TARGET_DIR` the agent never
-//! mounts, so an agent cannot plant a test binary that cargo would reuse.
+//! `head` has the agent's work joined in, and `red` has only its test files.
+//! **Safest:** each has its own `CARGO_TARGET_DIR` the agent never mounts, so
+//! an agent cannot plant a test binary that cargo would reuse.
 
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};

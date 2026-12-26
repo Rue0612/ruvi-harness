@@ -43,6 +43,7 @@ fn opened(dir: &Path) -> OpenedReview {
         flow: json!(3),
         review: json!(5),
         files,
+        accepted: Accepted::default(),
     }
 }
 
@@ -79,6 +80,7 @@ async fn proof_nodes_are_added_to_the_open_walkthrough() {
     assert_eq!(params["id"], "a-1");
     assert_eq!(params["base"], "b".repeat(40));
     assert_eq!(params["head"], "h".repeat(40));
+    assert_eq!(params["open"], json!([]));
 }
 
 /// When the daemon refuses, the walkthrough still says why proofs are
