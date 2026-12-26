@@ -154,7 +154,8 @@ pub fn team_card(area: &Area, goals: &[&Goal], middle: bool) -> Card {
         title: area.name.clone(),
         label: "TEAM",
         border: FOLDER,
-        style: INFO,
+        // Ruvi gives a folder of no style the theme's colour for teams.
+        style: DEFAULT,
         status,
         lines,
         actions: Vec::new(),

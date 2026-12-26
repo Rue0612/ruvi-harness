@@ -265,7 +265,7 @@ impl Shown<'_> {
             "card": {
                 "label": "TEAM",
                 "border": FOLDER,
-                "style": if from { WARN } else { INFO },
+                "style": if from { WARN } else { DEFAULT },
                 "status": span(status, style),
                 "lines": [[span(&files, MUTED)], [second]],
                 "place": { "column": column, "row": row },
