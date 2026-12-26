@@ -1,7 +1,13 @@
 #!/bin/sh
 # Opt-in pre-commit hook for ruvi-harness (for human developers only).
-# Enable locally with: git config core.hooksPath .githooks
 # Per AGENTS.md rule 10, ruvi-harness never executes repository hooks inside agent worktrees.
+#
+# Install a copy, and again after a change you have read:
+#   install -m 755 .githooks/pre-commit "$(git rev-parse --git-path hooks)/pre-commit"
+# Never point `core.hooksPath` here: Git would run every hook that a branch
+# you check out brings, such as `post-checkout`, before you read it.
+# If you previously enabled `core.hooksPath`, unset it first:
+#   git config --unset core.hooksPath
 
 set -eu
 

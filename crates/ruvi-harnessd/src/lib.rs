@@ -107,6 +107,8 @@ mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
+#[cfg(unix)]
+mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
 #[cfg(unix)]

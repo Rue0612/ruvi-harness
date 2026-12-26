@@ -13,10 +13,10 @@ use serde_json::Value;
 use crate::chat_feed::Feed;
 use crate::chat_marks::Mark;
 use crate::chat_output::{TurnEnd, clean};
-use crate::host::Host;
 use crate::mode::Mode;
 use crate::protocol::ChatBlockKind;
 use crate::protocol_home::{InputRestoreParams, methods as home_methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Put in a waiting message's block once it is sent.
 const SENT: &str = "queued message, sent below";

@@ -27,7 +27,7 @@ use collective::private_fs::create_private_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::chats::CHATS_DIR;
+use crate::chats::{CHATS_DIR, DELETING_PREFIX};
 use crate::git::{Git, GitError};
 
 mod accepted;
@@ -362,12 +362,12 @@ impl WorktreeStore {
     pub fn create_at(&self, agent: &str, start: &str) -> Result<AgentWorktree, WorktreeError> {
         validate_agent_name(agent)?;
         let mut taken = self.agent_branches()?;
-        // A leftover directory (e.g. a worktree removed by hand) also blocks a
-        // name: never write into a directory the harness did not just create.
-        // So does a saved chat, which goes on under its own id.
+        // A leftover directory (a worktree removed by hand) or a saved chat blocks
+        // a name too: never write into a directory the harness did not just create.
         for dir in [&self.base, &self.chats].map(std::fs::read_dir) {
             let entries = dir.into_iter().flatten().flatten();
-            taken.extend(entries.map(|e| e.file_name().to_string_lossy().into_owned()));
+            let names = entries.map(|e| e.file_name().to_string_lossy().into_owned());
+            taken.extend(names.map(|name| id_of(&name)));
         }
         let id = next_id(agent, &taken);
         let path = self.base.join(&id);
@@ -398,7 +398,7 @@ impl WorktreeStore {
 
     /// The git directory whose `gitdir` file names the `.git` of the worktree
     /// at `path`.
-    pub(super) fn record_of(&self, path: &Path) -> Option<PathBuf> {
+    pub(crate) fn record_of(&self, path: &Path) -> Option<PathBuf> {
         let wanted = canonical(&path.join(DOT_GIT));
         let entries = std::fs::read_dir(self.common_dir.join(GIT_WORKTREES_DIR)).ok()?;
         entries.flatten().map(|e| e.path()).find(|entry| {
@@ -477,6 +477,15 @@ impl WorktreeStore {
             branch_kept,
         })
     }
+}
+
+/// The id a directory entry holds. A chat being deleted is renamed to
+/// `.deleting-<id>-<pid>-<n>` and still holds its id until it is gone.
+fn id_of(name: &str) -> String {
+    name.strip_prefix(DELETING_PREFIX)
+        .and_then(|rest| rest.rsplitn(3, '-').nth(2))
+        .unwrap_or(name)
+        .to_owned()
 }
 
 #[cfg(test)]

@@ -6,8 +6,8 @@ use ruvi_harnessd::agent_team::TeamChoice;
 use serde_json::Value;
 
 use crate::confirm::{AskOutcome, choose, wait};
-use crate::host::Host;
 use crate::protocol::{ChatBlockRef, ConfirmChoice, ConfirmParams};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// The card's title.
 const TITLE: &str = "One agent is enough";

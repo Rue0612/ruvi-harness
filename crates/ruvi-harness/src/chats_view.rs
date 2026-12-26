@@ -10,11 +10,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chat_output::clean;
-use crate::host::Host;
 use crate::protocol::Level;
 use crate::protocol_home::{
     ListView, Span, Style, ViewKey, ViewKeyParams, ViewRef, ViewUpdate, methods,
 };
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// What the window sends for the key that opens a chat.
 const OPEN: &str = "open";

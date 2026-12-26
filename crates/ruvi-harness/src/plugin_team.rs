@@ -10,6 +10,7 @@ use std::time::Duration;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::HarnessConfig;
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::tabs::{open_asking, open_chat};
@@ -18,7 +19,6 @@ use crate::agents_map::{AgentsMap, Wish};
 use crate::agents_map_cards::{MAX_TEXT, OPEN};
 use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
-use crate::host::Host;
 use crate::outcome::Agent;
 use crate::plan_text::{PLANS_DIR, PlanTexts};
 use crate::protocol::{ChatMapParams, ConfirmChoice, ConfirmParams, Level, PendingOpenParams};

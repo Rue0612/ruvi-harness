@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use super::{Chats, Target};
 use crate::chat_output::{self, TurnEnd};
-use crate::host::Host;
 use crate::review::{self, REVIEW_POLICY, Reviews};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Whether a review may open: the daemon reviews turns, and no turn of the
 /// agent runs, whose end opens one. Blocks on the daemon.

@@ -194,3 +194,112 @@ fn a_reviewed_commit_the_branch_lost_is_ignored() {
     let bad = fx.call("chat/reviewed", &json!({ "head": "HEAD~1" }));
     assert_eq!(bad, Err(INVALID_PARAMS));
 }
+
+#[test]
+fn chat_rpcs_hit_repo_root_cache_after_cold_start() {
+    let fx = fixture();
+    assert_eq!(fx.sup.repo_cache.open_count(), 0);
+    let blocks = json!([{ "writer": "a", "block": 1, "kind": "user", "text": "hi" }]);
+
+    assert_eq!(
+        fx.call("chat/save", &json!({ "blocks": blocks })),
+        Ok(json!({ "saved": true }))
+    );
+    assert_eq!(fx.sup.repo_cache.open_count(), 1);
+    assert_eq!(fx.sup.repo_cache.len(), 1);
+
+    for i in 2..=6 {
+        let next = json!([{ "writer": "a", "block": i, "kind": "agent", "text": "ok" }]);
+        assert_eq!(
+            fx.call("chat/save", &json!({ "blocks": next })),
+            Ok(json!({ "saved": true }))
+        );
+        assert!(fx.call("chat/list", &Value::Null).is_ok());
+        assert!(fx.call("chat/read", &Value::Null).is_ok());
+    }
+    assert_eq!(
+        fx.sup.repo_cache.open_count(),
+        1,
+        "steady-state chat RPCs must not re-open WorktreeStore"
+    );
+}
+
+#[test]
+fn chat_continue_prepopulates_repo_root_cache() {
+    let fx = fixture();
+    assert_eq!(fx.sup.repo_cache.open_count(), 0);
+    // `claude` is not configured in default HarnessConfig, so `chat/continue`
+    // fails after `WorktreeStore::open` succeeds and pre-populates the cache.
+    assert_eq!(fx.call("chat/continue", &Value::Null), Err(AGENT_ERROR));
+    let blocks = json!([{ "writer": "a", "block": 1, "kind": "user", "text": "hi" }]);
+    assert_eq!(
+        fx.call("chat/save", &json!({ "blocks": blocks })),
+        Ok(json!({ "saved": true }))
+    );
+    assert_eq!(
+        fx.sup.repo_cache.open_count(),
+        0,
+        "first chat/save after chat/continue must hit the pre-populated cache"
+    );
+}
+
+#[test]
+fn disallowed_git_config_invalidates_cache_and_returns_worktree_error() {
+    use std::io::Write as _;
+
+    let fx = fixture();
+    let blocks = json!([{ "writer": "a", "block": 1, "kind": "user", "text": "hi" }]);
+    assert_eq!(
+        fx.call("chat/save", &json!({ "blocks": blocks })),
+        Ok(json!({ "saved": true }))
+    );
+    assert_eq!(
+        fx.call("chat/save", &json!({ "blocks": blocks })),
+        Ok(json!({ "saved": true }))
+    );
+    assert_eq!(fx.sup.repo_cache.open_count(), 1);
+
+    let config_path = fx.repo.join(".git").join("config");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&config_path)
+        .unwrap();
+    writeln!(file, "\n[core]\n\tsshCommand = /bin/true").unwrap();
+    file.sync_all().unwrap();
+
+    assert_eq!(
+        fx.call("chat/save", &json!({ "blocks": blocks })),
+        Err(WORKTREE_ERROR)
+    );
+    assert_eq!(fx.sup.repo_cache.open_count(), 2);
+    assert_eq!(fx.sup.repo_cache.len(), 0);
+    assert_eq!(
+        fx.call("chat/save", &json!({ "blocks": blocks })),
+        Err(WORKTREE_ERROR)
+    );
+    assert_eq!(fx.sup.repo_cache.open_count(), 3);
+}
+
+#[test]
+fn tampering_with_worktree_dot_git_invalidates_cache() {
+    let fx = fixture();
+    let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
+    let (worktree, _) = store.get_or_remake(ID, || store.head()).unwrap();
+
+    assert!(
+        fx.call("chat/list", &json!({ "repoPath": worktree.path }))
+            .is_ok()
+    );
+    assert!(
+        fx.call("chat/list", &json!({ "repoPath": worktree.path }))
+            .is_ok()
+    );
+    assert_eq!(fx.sup.repo_cache.open_count(), 1);
+
+    std::fs::write(worktree.path.join(".git"), "gitdir: /nonexistent/path\n").unwrap();
+    assert_eq!(
+        fx.call("chat/list", &json!({ "repoPath": worktree.path })),
+        Err(WORKTREE_ERROR)
+    );
+    assert_eq!(fx.sup.repo_cache.open_count(), 2);
+}

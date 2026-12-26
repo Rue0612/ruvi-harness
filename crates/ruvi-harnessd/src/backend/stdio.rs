@@ -5,13 +5,14 @@
 //! arrays per ACP security guidance, and cleanly kills/reaps subprocesses on
 //! drop or timeout.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
 use serde_json::{Value, json};
 
 use super::BackendError;
@@ -40,12 +41,6 @@ enum ReaderOutcome {
     FrameTooLarge,
     Protocol(String),
     Io(io::Error),
-}
-
-enum LineFrame {
-    Line(String),
-    TooLarge,
-    Eof,
 }
 
 /// Write handle passed to incoming-message handlers during `call_with_handler`
@@ -349,12 +344,12 @@ fn read_stdout_loop<R: Read>(stdout: R, tx: &mpsc::SyncSender<Result<Value, Read
     let mut reader = BufReader::new(stdout);
     loop {
         match read_bounded_line(&mut reader, MAX_JSONRPC_LINE_BYTES) {
-            Ok(LineFrame::Eof) => break,
-            Ok(LineFrame::TooLarge) => {
+            Ok(BoundedLine::Eof) => break,
+            Ok(BoundedLine::TooLong) => {
                 let _ = tx.send(Err(ReaderOutcome::FrameTooLarge));
                 break;
             }
-            Ok(LineFrame::Line(line)) => {
+            Ok(BoundedLine::Line(line)) => {
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -388,22 +383,4 @@ fn read_stdout_loop<R: Read>(stdout: R, tx: &mpsc::SyncSender<Result<Value, Read
             }
         }
     }
-}
-
-fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<LineFrame> {
-    let mut raw = Vec::new();
-    let limit = u64::try_from(max_bytes.saturating_add(1)).unwrap_or(u64::MAX);
-    let read = reader.take(limit).read_until(b'\n', &mut raw)?;
-    if read == 0 {
-        return Ok(LineFrame::Eof);
-    }
-    if raw.len() > max_bytes && !raw.ends_with(b"\n") {
-        return Ok(LineFrame::TooLarge);
-    }
-    if raw.len() > max_bytes.saturating_add(1) {
-        return Ok(LineFrame::TooLarge);
-    }
-    let text =
-        String::from_utf8(raw).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-    Ok(LineFrame::Line(text))
 }
