@@ -18,7 +18,7 @@ const TOLD: &str = "-told";
 /// How the harness starts to tell each side that the two fail together.
 const WRITER_FAILED: &str = "Your own test passes.";
 const READER_FAILED: &str = "The test `reader_shows` passes with your work alone.";
-/// How the harness tells the writer that it changed what was agreed.
+/// How the harness tells the writer that it paths what was agreed.
 const NOT_KEPT: &str = "does not keep what was agreed";
 /// The code of the stub, where the contract is a new file.
 const STUB: &str = "pub fn count() -> u32 {\n    todo!()\n}\n";
@@ -178,9 +178,9 @@ pub fn a_broken_contract_fails_both_sides() {
     let ask = json!({ "repoPath": fx.repo, "id": agent(READER) });
     let review = call(&sup, "review/prepare", &ask).unwrap();
     let changes = review["plan"]["changes"].as_array().unwrap();
-    let changed: Vec<_> = changes.iter().map(|change| &change["path"]).collect();
-    assert!(changed.contains(&&json!("src/show.rs")), "{changed:?}");
-    assert!(!changed.contains(&&json!("src/count.rs")), "{changed:?}");
+    let paths: Vec<_> = changes.iter().map(|change| &change["path"]).collect();
+    assert!(paths.contains(&&json!("src/show.rs")), "{paths:?}");
+    assert!(!paths.contains(&&json!("src/count.rs")), "{paths:?}");
 
     let tests = fx.data.join("team-tests");
     assert!(tests.exists());
