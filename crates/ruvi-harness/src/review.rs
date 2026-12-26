@@ -1,36 +1,42 @@
-//! The review after a chat turn (`docs/walkthrough-design.md` §2).
+//! The review after a chat turn (`docs/walkthrough-design.md` §2,
+//! `docs/collective-design.md` §8).
 //!
 //! When the daemon's write policy is `review`, the end of a turn asks the
 //! daemon for `review/prepare`: the agent's work since its last review. A
-//! file goes into one `review/propose` only while the user's text is still
-//! the text the agent started from, so nothing the user wrote since is
-//! overwritten. Everything else is listed in the review's description, and
-//! in the chat, for `git merge` of the agent's branch.
+//! file whose user copy still matches the agent's base goes straight into
+//! `review/propose`. Diverged files go through the daemon's confined 3-way
+//! `review/join`; clean joins are proposed (with dual-edited Rust symbols
+//! marked in the description and walkthrough), and conflicts stay on the
+//! agent's branch for `git merge`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::host::{Host, HostError};
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_harnessd::join::MarkedSymbol;
+#[cfg(test)]
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::protocol::{Position, methods};
+use crate::host::{Host, HostError};
+#[cfg(test)]
+use crate::protocol::Position;
+use crate::protocol::methods;
 use crate::review_mutants::Mutations;
 use crate::review_proofs::{OpenedReview, add_proofs};
+#[cfg(test)]
+pub(crate) use crate::review_wire::{Change, LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of};
+pub(crate) use crate::review_wire::{
+    Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Prepared, Review, needs_join,
+};
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
 const REVIEW_POLICY: &str = "review";
-/// Serialized bytes of file changes one `review/propose` carries at most.
-/// Ruvi takes 8 MiB in one message; the rest is left for the envelope, the
-/// title and the description.
-const PROPOSE_BUDGET_BYTES: usize = 7 * 1024 * 1024;
 /// Title prefix of a turn's review tab.
 const REVIEW_TITLE_PREFIX: &str = "Review";
 
@@ -58,207 +64,6 @@ impl Reviews {
 
     fn reviewed(&self, target: &Target, head: String) {
         self.lock().insert(Self::key(target), head);
-    }
-}
-
-/// `review/prepare`'s answer.
-#[derive(Debug, Deserialize)]
-pub(crate) struct Prepared {
-    pub base: String,
-    pub head: String,
-    pub plan: Plan,
-    /// `ui/flow/open` parameters whose review targets lack the review id;
-    /// `None` when the daemon could not index the change.
-    #[serde(default)]
-    pub walkthrough: Option<Value>,
-}
-
-/// `review/propose`'s answer.
-#[derive(Debug, Deserialize)]
-struct Opened {
-    review: u64,
-}
-
-/// What the agent changed, as the daemon read it.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Plan {
-    #[serde(default)]
-    pub changes: Vec<Change>,
-    #[serde(default)]
-    pub left_out: Vec<LeftOut>,
-    #[serde(default)]
-    pub skipped: Skipped,
-}
-
-impl Plan {
-    fn is_empty(&self) -> bool {
-        self.changes.is_empty() && self.left_out.is_empty() && self.skipped.total() == 0
-    }
-}
-
-/// One changed text file.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Change {
-    pub path: String,
-    /// SHA-256 of the text the agent started from; `None` for a new file.
-    #[serde(default)]
-    pub base_sha256: Option<String>,
-    /// The text after the turn; `None` for a deletion.
-    #[serde(default)]
-    pub text: Option<String>,
-    #[serde(default)]
-    pub delete: bool,
-}
-
-/// A changed file the daemon left out, and why.
-#[derive(Debug, Deserialize)]
-pub(crate) struct LeftOut {
-    pub path: String,
-    pub reason: String,
-}
-
-/// Entries git's diff left out.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Skipped {
-    #[serde(default)]
-    pub symlinks: usize,
-    #[serde(default)]
-    pub submodules: usize,
-    #[serde(default)]
-    pub unsafe_paths: usize,
-    #[serde(default)]
-    pub other: usize,
-}
-
-impl Skipped {
-    fn total(&self) -> usize {
-        self.symlinks + self.submodules + self.unsafe_paths + self.other
-    }
-}
-
-/// The user's copy of a changed file.
-#[derive(Debug)]
-pub(crate) enum Current {
-    /// No file and no buffer.
-    Missing,
-    /// The text, from the open buffer (with its id and version) or the disk.
-    Text {
-        text: String,
-        buffer: Option<(u64, u64)>,
-    },
-    /// A file that is not UTF-8 text, or could not be read.
-    Unreadable,
-}
-
-/// What one turn's review holds, built file by file.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Review {
-    /// `review/propose` file changes.
-    pub proposed: Vec<Value>,
-    /// Their paths from the repository root.
-    pub proposed_paths: BTreeSet<String>,
-    /// Paths and why they stay on the agent's branch.
-    pub held: Vec<(String, String)>,
-    bytes: usize,
-}
-
-impl Review {
-    /// Adds `change`: proposed when the user's `current` text is still the
-    /// base text and the review has room, held otherwise.
-    pub fn add(&mut self, root: &Path, change: Change, current: Current) {
-        let Change {
-            path,
-            base_sha256,
-            text,
-            delete,
-        } = change;
-        let Some(text) = text.filter(|_| !delete) else {
-            self.hold(path, "deleted; Ruvi's review cannot delete files yet");
-            return;
-        };
-        let (old, buffer) = match (base_sha256, current) {
-            (None, Current::Missing) => (String::new(), None),
-            (Some(base), Current::Text { text, buffer }) if text_sha256(&text) == base => {
-                (text, buffer)
-            }
-            _ => {
-                self.hold(path, "changed on both sides");
-                return;
-            }
-        };
-        let proposal = proposal(root, &path, &old, buffer, &text);
-        let size = proposal.to_string().len();
-        if self.bytes + size > PROPOSE_BUDGET_BYTES {
-            self.hold(path, "the review is full");
-            return;
-        }
-        self.bytes += size;
-        self.proposed.push(proposal);
-        self.proposed_paths.insert(path);
-    }
-
-    /// Adds the files the daemon left out.
-    pub fn left_out(&mut self, left_out: Vec<LeftOut>) {
-        for LeftOut { path, reason } in left_out {
-            let why = match reason.as_str() {
-                "binary" => "binary",
-                "too_large" => "too large to review",
-                "review_full" => "the review is full",
-                _ => "left out",
-            };
-            self.hold(path, why);
-        }
-    }
-
-    fn hold(&mut self, path: String, why: &str) {
-        self.held.push((path, why.to_owned()));
-    }
-
-    /// The held files for `branch`, one line each, or `None` when every
-    /// change is proposed.
-    pub fn summary(&self, branch: &str, skipped: &Skipped) -> Option<String> {
-        if self.held.is_empty() && skipped.total() == 0 {
-            return None;
-        }
-        let mut text = format!("Left on {branch} for git merge:");
-        for (path, why) in &self.held {
-            let _ = write!(text, "\n- {path}: {why}");
-        }
-        if skipped.total() > 0 {
-            let _ = write!(
-                text,
-                "\n- {} entries git does not review here (symlinks, submodules, unsafe paths)",
-                skipped.total()
-            );
-        }
-        Some(text)
-    }
-}
-
-/// One `review/propose` change: the whole of `old` becomes `new`.
-fn proposal(root: &Path, path: &str, old: &str, buffer: Option<(u64, u64)>, new: &str) -> Value {
-    let end = end_of(old);
-    let edits = json!([{
-        "start": Position { line: 0, col: 0 },
-        "end": end,
-        "text": new,
-    }]);
-    match buffer {
-        Some((buffer, version)) => json!({ "buffer": buffer, "version": version, "edits": edits }),
-        None => json!({ "path": root.join(path), "edits": edits }),
-    }
-}
-
-/// The position just past the last character of `text`; `col` counts chars.
-pub(crate) fn end_of(text: &str) -> Position {
-    let line = text.matches('\n').count();
-    let last = text.rfind('\n').map_or(text, |at| &text[at + 1..]);
-    Position {
-        line,
-        col: last.chars().count(),
     }
 }
 
@@ -301,12 +106,7 @@ pub async fn after_turn(
         reviews.reviewed(target, head);
         return Ok(None);
     }
-    let buffers = open_buffers(host).await.map_err(|err| err.message)?;
-    let mut review = Review::default();
-    for change in plan.changes {
-        let current = current(host, &target.project_root, &buffers, &change.path).await;
-        review.add(&target.project_root, change, current);
-    }
+    let mut review = assemble_review(host, target, &base, &head, plan.changes).await?;
     review.left_out(plan.left_out);
     let branch = format!("{BRANCH_PREFIX}{}", target.id);
     let summary = review.summary(&branch, &plan.skipped);
@@ -358,8 +158,74 @@ pub async fn after_turn(
     }
 }
 
+/// Inspects open buffers/disk for each changed file, sends diverged files
+/// through `review/join`, and returns the populated [`Review`].
+async fn assemble_review(
+    host: &Host,
+    target: &Target,
+    base: &str,
+    head: &str,
+    changes: Vec<crate::review_wire::Change>,
+) -> Result<Review, String> {
+    let buffers = open_buffers(host).await.map_err(|err| err.message)?;
+    let mut review = Review::default();
+    let mut diverged = Vec::new();
+    for change in changes {
+        let current = current(host, &target.project_root, &buffers, &change.path).await;
+        if needs_join(&change, &current) {
+            diverged.push((change, current));
+        } else {
+            review.add(&target.project_root, change, current);
+        }
+    }
+    if diverged.is_empty() {
+        return Ok(review);
+    }
+    let join_files: Vec<Value> = diverged
+        .iter()
+        .map(|(change, current)| {
+            let text = match current {
+                Current::Text { text, .. } => Some(text.as_str()),
+                Current::Missing | Current::Unreadable => None,
+            };
+            json!({ "path": change.path, "current": text })
+        })
+        .collect();
+    let joined = {
+        let target = target.clone();
+        let base = base.to_owned();
+        let head = head.to_owned();
+        tokio::task::spawn_blocking(move || join_diverged(&target, &base, &head, &join_files))
+            .await
+            .map_err(|err| err.to_string())?
+    };
+    match joined {
+        Ok(results) => {
+            let mut by_path: HashMap<String, JoinFileResult> = results
+                .into_iter()
+                .map(|result| (result.path.clone(), result))
+                .collect();
+            for (change, current) in diverged {
+                if let Some(result) = by_path.remove(&change.path) {
+                    review.add_joined(&target.project_root, change.path, current, result);
+                } else {
+                    review.hold(change.path, "changed on both sides");
+                }
+            }
+        }
+        Err(err) => {
+            let why = format!("changed on both sides ({err})");
+            for (change, _) in diverged {
+                review.hold(change.path, &why);
+            }
+        }
+    }
+    Ok(review)
+}
+
 /// Points the walkthrough's review targets into review `id`. A node whose
-/// file is not in the review loses its target and says why.
+/// file is not in the review loses its target and says why. Dual-edited symbols
+/// (or file-level nodes for dual-edited files) are escalated to `risk`.
 pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
     let Some(nodes) = flow["nodes"].as_array_mut() else {
         return;
@@ -374,6 +240,9 @@ pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
             .to_owned();
         if review.proposed_paths.contains(&file) {
             node["target"]["review"] = id.clone();
+            if let Some(symbols) = review.both_sides.get(&file) {
+                mark_both_sides(node, &file, symbols);
+            }
             continue;
         }
         let why = review
@@ -389,6 +258,41 @@ pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
         node["body"] = json!(body);
         node["target"] = json!({ "kind": "none" });
     }
+}
+
+/// Escalates a walkthrough node to `risk` when it represents a dual-edited
+/// symbol (or a collapsed file node containing dual-edited symbols).
+fn mark_both_sides(node: &mut Value, file: &str, symbols: &[MarkedSymbol]) {
+    let node_id = node["id"].as_str().unwrap_or_default();
+    let detail = if node_id.starts_with("sym:") {
+        let matched = symbols
+            .iter()
+            .any(|sym| format!("sym:{file}:{}:{}", sym.qualname, sym.kind) == node_id);
+        if !matched {
+            return;
+        }
+        " Both sides changed this symbol.".to_owned()
+    } else {
+        let names = symbols
+            .iter()
+            .map(|sym| sym.qualname.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(" Both sides changed: {names}.")
+    };
+    node["kind"] = json!("risk");
+    let has_risk = node["tags"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == "risk"));
+    if !has_risk {
+        if let Some(tags) = node["tags"].as_array_mut() {
+            tags.push(json!("risk"));
+        } else {
+            node["tags"] = json!(["risk"]);
+        }
+    }
+    let body = node["body"].as_str().unwrap_or_default();
+    node["body"] = json!(clip(&format!("{body}{detail}"), MAX_NODE_BODY_CHARS));
 }
 
 /// Result of checking `daemon/status` and calling `review/prepare`.
@@ -420,11 +324,24 @@ fn prepare(target: &Target, since: Option<String>) -> Result<PrepareOutcome, Str
         .map_err(|err| err.to_string())
 }
 
-/// An open buffer that has a file.
-#[derive(Debug, Deserialize)]
-struct OpenBuffer {
-    buffer: u64,
-    path: PathBuf,
+/// Calls `review/join` on the daemon for the diverged files of `base..head`.
+fn join_diverged(
+    target: &Target,
+    base: &str,
+    head: &str,
+    files: &[Value],
+) -> Result<Vec<JoinFileResult>, String> {
+    let params = json!({
+        "repoPath": target.project_root,
+        "base": base,
+        "head": head,
+        "files": files,
+    });
+    let answer = DaemonClient::new(&target.socket)
+        .call("review/join", &params)
+        .map_err(|err| err.to_string())?;
+    let response: JoinResponse = serde_json::from_value(answer).map_err(|err| err.to_string())?;
+    Ok(response.results)
 }
 
 async fn open_buffers(host: &Host) -> Result<Vec<OpenBuffer>, HostError> {
@@ -472,6 +389,9 @@ async fn current(host: &Host, root: &Path, buffers: &[OpenBuffer], path: &str) -
     }
 }
 
+#[cfg(test)]
+#[path = "review_join_tests.rs"]
+mod join_tests;
 #[cfg(test)]
 #[path = "review_tests.rs"]
 mod tests;
