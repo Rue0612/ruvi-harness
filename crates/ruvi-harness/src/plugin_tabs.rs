@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use ruvi_plugin_sdk::protocol::{Level, PERMISSION_DENIED, methods};
 use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
@@ -15,7 +16,6 @@ use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
 use crate::host::Host;
-use crate::protocol::{Level, PERMISSION_DENIED, methods};
 
 /// Told, after the agent's id, when its chat goes on.
 const GOES_ON: &str = "goes on where it stopped";

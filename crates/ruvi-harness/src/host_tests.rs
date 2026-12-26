@@ -1,11 +1,11 @@
 //! Tests for the `ruvi-harness` cancellable request extension over
 //! `ruvi_plugin_sdk::tokio::host::Host`.
 
+use ruvi_plugin_sdk::protocol::methods;
 use serde_json::json;
 use tokio::sync::mpsc;
 
-use super::Host;
-use crate::protocol::methods;
+use super::{CANCEL_REQUEST, Host};
 
 #[tokio::test]
 async fn cancel_sends_cancel_notification_and_ignores_late_answer() {
@@ -18,7 +18,7 @@ async fn cancel_sends_cancel_notification_and_ignores_late_answer() {
 
     host.cancel(id);
     let cancel = rx.recv().await.unwrap();
-    assert_eq!(cancel["method"], methods::CANCEL_REQUEST);
+    assert_eq!(cancel["method"], CANCEL_REQUEST);
     assert_eq!(cancel["params"], json!({ "id": id }));
     assert!(cancel.get("id").is_none(), "cancel must be a notification");
 

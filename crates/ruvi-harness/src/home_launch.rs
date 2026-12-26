@@ -4,14 +4,13 @@
 use std::path::PathBuf;
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::protocol::{InputRef, Level, UiInputRestoreParams, methods};
 use serde_json::{Value, json};
 
 use crate::chat::{self, Chats, Start, Target};
 use crate::home::{Home, NO_AGENT_ERROR};
 use crate::home_facts::{Place, told};
 use crate::host::Host;
-use crate::protocol::Level;
-use crate::protocol_home::{InputRestoreParams, methods as home_methods};
 
 /// One text on its way to a new agent.
 pub(crate) struct Launch {
@@ -70,7 +69,7 @@ impl Launch {
                 let close = json!({ "tab": self.tab });
                 let _ = self
                     .host
-                    .request::<_, Value>(home_methods::HOME_CLOSE, &close)
+                    .request::<_, Value>(methods::HOME_CLOSE, &close)
                     .await;
             }
             Err(err) => self.fail(format!(
@@ -96,14 +95,14 @@ impl Launch {
     }
 
     pub(crate) fn give_back(self) {
-        let params = InputRestoreParams {
-            input: self.input,
+        let params = UiInputRestoreParams {
+            input: InputRef(self.input),
             text: self.text,
         };
         let host = self.host;
         tokio::spawn(async move {
             let _ = host
-                .request::<_, Value>(home_methods::UI_INPUT_RESTORE, &params)
+                .request::<_, Value>(methods::UI_INPUT_RESTORE, &params)
                 .await;
         });
     }

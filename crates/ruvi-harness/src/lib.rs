@@ -39,8 +39,6 @@ mod mode;
 #[cfg(unix)]
 mod outcome;
 pub mod plugin;
-pub mod protocol;
-pub mod protocol_home;
 #[cfg(unix)]
 mod review;
 mod review_accepted;

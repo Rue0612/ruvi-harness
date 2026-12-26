@@ -3,7 +3,7 @@ use tokio::sync::mpsc;
 
 use super::Accepted;
 use crate::host::Host;
-use crate::protocol::methods;
+use ruvi_plugin_sdk::protocol::methods;
 
 /// Only buffers with accepted lines that are still unsaved are sent, with the
 /// editor's text; a saved one is forgotten, and other unsaved edits stay out.

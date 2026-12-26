@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::chat_output::ChatOut;
-use crate::protocol::ChatBlockKind;
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 
 const ID: &str = "a-1";
 const TAB: u64 = 1;
@@ -135,7 +135,7 @@ fn start() -> Start {
 
 /// Takes the next call, which must show a mode, and returns its name.
 async fn mode_shown(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>) -> String {
-    let call = expect(rx, home_methods::UI_INPUT_STATUS).await;
+    let call = expect(rx, methods::UI_INPUT_STATUS).await;
     assert_eq!(call["params"]["input"], INPUT);
     answer(host, &call, &Value::Null);
     let name = &call["params"]["status"][0]["text"];
@@ -157,7 +157,7 @@ async fn open_chat(dir: &Path) -> (Host, mpsc::UnboundedReceiver<Value>, Chats) 
     let root = dir.join("wt");
     assert_eq!(
         tab["params"],
-        json!({ "root": root, "title": "Chat a-1", "chat": true })
+        json!({ "root": root, "title": "Chat a-1", "focus": true, "chat": true })
     );
     answer(&host, &tab, &json!({ "tab": TAB }));
     let input = expect(&mut rx, methods::UI_INPUT_OPEN).await;

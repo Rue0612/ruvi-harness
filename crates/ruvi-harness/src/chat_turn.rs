@@ -9,6 +9,7 @@ use crate::host::Host;
 use ruvi_harnessd::agent_team::{AGENT_TEAM, CHOICE, TeamChoice};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
+use ruvi_plugin_sdk::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND, TabRef};
 use serde_json::{Value, json};
 
 use crate::chat::Target;
@@ -18,7 +19,6 @@ use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
 use crate::confirm;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
-use crate::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND};
 use crate::review::{self, Reviews};
 use crate::team_card;
 
@@ -100,7 +100,7 @@ impl Turn {
                 let block = feed.wait(ChatBlockKind::Permission, &words, None);
                 // Ruvi must have the block before the question names it.
                 feed.wait_shown();
-                let tab = feed.tab();
+                let tab = TabRef(feed.tab());
                 let at = Some(ChatBlockRef { tab, block });
                 let outcome = crate::plugin::ask_user(&runtime, &host, ask, at);
                 feed.settle(block);
@@ -152,7 +152,7 @@ fn choose_team(
     let block = feed.wait(ChatBlockKind::Question, &team_card::words(ask, None), None);
     // Ruvi must have the block before the question names it.
     feed.wait_shown();
-    let tab = feed.tab();
+    let tab = TabRef(feed.tab());
     let choice = team_card::ask(runtime, host, ask, ChatBlockRef { tab, block });
     feed.settle(block);
     feed.update(block, &team_card::words(ask, Some(&choice)));

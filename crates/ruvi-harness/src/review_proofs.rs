@@ -12,9 +12,9 @@ use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::protocol::methods;
 use crate::review::{Review, point_into};
 use crate::review_accepted::Accepted;
+use ruvi_plugin_sdk::protocol::methods;
 
 /// Daemon method that runs the proofs.
 const REVIEW_PROOFS: &str = "review/proofs";

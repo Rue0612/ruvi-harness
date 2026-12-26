@@ -3,6 +3,7 @@
 //! RPC error.
 
 use super::*;
+use crate::host::CANCEL_REQUEST;
 
 type DialogResponder = Box<dyn FnOnce(&Host, &Value)>;
 
@@ -49,7 +50,7 @@ async fn run_permission_outcome(
                     f(&host, &call);
                 }
             }
-            Some(methods::CANCEL_REQUEST) => {
+            Some(CANCEL_REQUEST) => {
                 assert!(call.get("id").is_none(), "cancel must be a notification");
                 cancelled = Some(call["params"]["id"].clone());
             }

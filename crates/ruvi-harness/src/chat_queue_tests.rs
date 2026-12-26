@@ -83,7 +83,7 @@ async fn a_waiting_message_comes_back_when_the_turn_does_not_finish() {
     for _ in 0..3 {
         let message = rx.recv().await.unwrap();
         answer(&host, &message, &Value::Null);
-        if message["method"] == home_methods::UI_INPUT_RESTORE {
+        if message["method"] == methods::UI_INPUT_RESTORE {
             back = message["params"].clone();
         } else {
             updates.push(message["params"]["text"].clone());

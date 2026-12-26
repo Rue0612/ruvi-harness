@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::worktrees::{AgentWorktree, BRANCH_PREFIX, WorktreeError, WorktreeStore};
 
-use crate::protocol::{Level, METHOD_NOT_FOUND};
+use ruvi_plugin_sdk::protocol::{Level, METHOD_NOT_FOUND};
 
 /// Name of the command this plugin adds.
 pub const COMMAND_NAME: &str = "Harness";

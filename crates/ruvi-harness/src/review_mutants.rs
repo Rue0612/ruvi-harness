@@ -13,7 +13,7 @@ use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, MUTATE_ACTION_ID, MUTATE_N
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::protocol::methods;
+use ruvi_plugin_sdk::protocol::methods;
 
 /// Daemon method that runs the mutants.
 const REVIEW_MUTANTS: &str = "review/mutants";

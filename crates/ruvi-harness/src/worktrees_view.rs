@@ -6,19 +6,21 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::host::Host;
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::protocol::{
+    Level, Span, Style, UiKeyParams, View, ViewId, ViewKind, ViewRef, methods,
+};
 use serde_json::{Value, json};
 
 use crate::complete::{Item, running_items, worktree_items};
-use crate::protocol::Level;
-use crate::protocol_home::{ListView, Span, Style, ViewKey, ViewKeyParams, ViewRef, methods};
+use crate::mode::{span, view_key};
 
 /// What the window sends for the key that opens a worktree.
 const OPEN: &str = "open";
 /// The key that does.
 const OPEN_KEY: &str = "<CR>";
 /// Size of the window, in percent of the screen.
-const WIDTH: u16 = 60;
-const HEIGHT: u16 = 50;
+const WIDTH: u8 = 60;
+const HEIGHT: u8 = 50;
 /// Columns between an id and what follows it.
 const GAP: usize = 2;
 /// Told when there is nothing to list.
@@ -26,7 +28,7 @@ const NONE: &str = "no agent worktrees";
 
 /// The open window.
 struct Open {
-    view: u64,
+    view: ViewId,
     /// The worktree on each of its lines.
     ids: Vec<String>,
 }
@@ -44,11 +46,11 @@ fn lines(worktrees: &[Item], running: &[Item]) -> Vec<Vec<Span>> {
     let width = longest.unwrap_or(0) + GAP;
     let line = |worktree: &Item| {
         let mut line = vec![
-            Span::new(format!("{:width$}", worktree.name), Style::Normal),
-            Span::new(&*worktree.desc, Style::Muted),
+            span(format!("{:width$}", worktree.name), Style::Normal),
+            span(&*worktree.desc, Style::Muted),
         ];
         if let Some(agent) = running.iter().find(|r| r.name == worktree.name) {
-            line.push(Span::new(format!("  {}", agent.desc), Style::Info));
+            line.push(span(format!("  {}", agent.desc), Style::Info));
         }
         line
     };
@@ -82,14 +84,14 @@ impl WorktreesView {
             Ok(lists) => lists,
             Err(problem) => return crate::plugin::show(host, true, Level::Warn, problem).await,
         };
-        let view = ListView {
-            kind: "float",
-            title: "Worktrees".to_owned(),
-            width: WIDTH,
-            height: HEIGHT,
+        let view = View {
+            kind: ViewKind::Float,
+            title: Some("Worktrees".to_owned()),
+            width: Some(WIDTH),
+            height: Some(HEIGHT),
             list: true,
             lines: lines(&worktrees, &running),
-            keys: vec![ViewKey::new(OPEN_KEY, OPEN, "open")],
+            keys: vec![view_key(OPEN_KEY, OPEN, "open")],
         };
         match host.request::<_, ViewRef>(methods::UI_OPEN, &view).await {
             Ok(ViewRef { view }) => {
@@ -102,7 +104,7 @@ impl WorktreesView {
 
     /// Takes a `ui/key`: closes the window and returns the worktree to open.
     pub fn key(&self, host: &Host, params: Value) -> Option<String> {
-        let ViewKeyParams { view, action, line } = serde_json::from_value(params).ok()?;
+        let UiKeyParams { view, action, line } = serde_json::from_value(params).ok()?;
         let mut open = self.lock();
         let shown = open.as_ref().filter(|o| o.view == view && action == OPEN)?;
         let id = shown.ids.get(line?)?.clone();

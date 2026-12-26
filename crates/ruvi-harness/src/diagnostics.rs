@@ -8,9 +8,8 @@
 //! the tool says so.
 
 use crate::host::Host;
+use ruvi_plugin_sdk::protocol::{EditorDiagnosticsParams, methods};
 use serde_json::Value;
-
-use crate::protocol::{EditorDiagnosticsParams, methods};
 
 /// The key of the diagnostics in the `agent/prompt` params.
 pub const PROMPT_KEY: &str = "diagnostics";

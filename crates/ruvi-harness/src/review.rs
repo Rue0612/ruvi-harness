@@ -23,9 +23,6 @@ use serde_json::{Value, json};
 
 use crate::chat::Target;
 use crate::host::{Host, HostError};
-#[cfg(test)]
-use crate::protocol::Position;
-use crate::protocol::methods;
 pub use crate::review_heads::Reviews;
 use crate::review_proofs::{OpenedReview, add_proofs};
 #[cfg(test)]
@@ -33,6 +30,9 @@ pub(crate) use crate::review_wire::{Change, LeftOut, PROPOSE_BUDGET_BYTES, Skipp
 pub(crate) use crate::review_wire::{
     Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Prepared, Review, needs_join,
 };
+#[cfg(test)]
+use ruvi_plugin_sdk::protocol::Position;
+use ruvi_plugin_sdk::protocol::methods;
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
 pub(crate) const REVIEW_POLICY: &str = "review";

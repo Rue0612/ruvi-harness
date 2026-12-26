@@ -13,7 +13,16 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::protocol::{CancelRequestParams, methods};
+/// Method name for cancelling an in-flight request (`$/cancelRequest`).
+pub(crate) const CANCEL_REQUEST: &str = "$/cancelRequest";
+
+/// `$/cancelRequest` notification parameters: cancels an in-flight request by
+/// JSON-RPC id (e.g. an expired `ui/confirm` modal). Older Ruvi hosts ignore
+/// unknown notifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct CancelRequestParams {
+    id: u64,
+}
 
 /// Starting JSON-RPC id for cancellable requests, kept disjoint from the SDK's
 /// sequential ids (`1..`) so responses never collide.
@@ -74,7 +83,7 @@ impl Host {
     /// ignore unknown notifications cleanly.
     pub fn cancel(&self, id: u64) {
         self.lock_cancellable().remove(&id);
-        self.notify(methods::CANCEL_REQUEST, &CancelRequestParams { id });
+        self.notify(CANCEL_REQUEST, &CancelRequestParams { id });
     }
 
     /// Sends a request and waits for Ruvi's answer.

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::protocol::{INVALID_PARAMS, Level, methods};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
@@ -19,7 +20,6 @@ use crate::agents_map_cards::{Cards, MUTED, NEW, OPEN, Running, cards};
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
 use crate::host::{Host, HostError};
-use crate::protocol::{INVALID_PARAMS, Level, methods};
 
 /// The tab's title.
 const TITLE: &str = "Harness map";
