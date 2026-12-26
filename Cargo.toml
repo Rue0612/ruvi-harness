@@ -40,6 +40,8 @@ ruvi-harnessd = { version = "0.1.5", path = "crates/ruvi-harnessd" }
 ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "cd6722ddb8aecc4af66e2296fa43a5d7a7c90e67", features = ["tokio"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# Single-pass multi-pattern scanner for outbound secret/canary detection.
+aho-corasick = "1.1"
 toml = { version = "1.1", default-features = false, features = ["std", "parse", "serde", "display"] }
 agent-client-protocol-schema = { version = "1", default-features = false }
 sha2 = "0.11"

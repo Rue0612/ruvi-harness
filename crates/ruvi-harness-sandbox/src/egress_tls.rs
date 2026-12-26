@@ -74,13 +74,24 @@ pub(crate) fn route_request<'a>(
             body,
         } if policy.is_credential_host(host) => {
             if *port != DEFAULT_HTTP_PORT {
+                let verdict = scanner.scan_bytes(body);
+                if verdict != ScanVerdict::Clean {
+                    return Err(RouteError::SecretLeak(verdict));
+                }
                 return Err(RouteError::Denied(
                     "credential hosts take plain http:// on the default port",
                 ));
             }
             crate::egress_request_rules::check_request(method, path, headers, body, scanner)
                 .map_err(|err| match err {
-                    RequestRuleError::Refused(reason) => RouteError::Denied(reason),
+                    RequestRuleError::Refused(reason) => {
+                        let verdict = scanner.scan_bytes(body);
+                        if verdict == ScanVerdict::Clean {
+                            RouteError::Denied(reason)
+                        } else {
+                            RouteError::SecretLeak(verdict)
+                        }
+                    }
                     RequestRuleError::SecretLeak(verdict) => RouteError::SecretLeak(verdict),
                 })?;
             UpstreamRoute {
