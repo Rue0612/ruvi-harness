@@ -12,6 +12,7 @@ mod brief;
 pub mod contracts;
 pub mod names;
 mod saved;
+mod start_map;
 mod talk;
 mod talk_answers;
 mod talk_turns;
@@ -25,6 +26,8 @@ mod brief_tests;
 #[cfg(test)]
 mod saved_tests;
 #[cfg(test)]
+mod start_map_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod together_tests;
@@ -37,6 +40,7 @@ use crate::plan::{Plan, Problem, Task};
 
 pub use self::brief::{brief, keep_contracts, try_again};
 use self::saved::SavedTeam;
+pub use self::start_map::{START_MAP_BYTES, start_map};
 use self::talk::{Agreement, Mail, OPEN_LETTER};
 pub use self::talk::{Answer, TOOL_TEAM_FORM};
 pub use self::talk_answers::{FormError, HelpReason, Question};

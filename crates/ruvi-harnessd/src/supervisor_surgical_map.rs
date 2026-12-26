@@ -98,28 +98,7 @@ impl MapBackend for WorktreeMap {
     fn committed(&self, head: &str) -> Result<Arc<TreeSymbols>, String> {
         let objects_dir = self.objects_dir()?;
         let commit = ObjectId::parse(head).map_err(|err| err.to_string())?;
-        let tree_cache = self.supervisor.cartography.trees.for_repo(objects_dir);
-        if let Some(cached) = tree_cache.get_by_commit(&commit) {
-            return Ok(cached);
-        }
-        let mut reader = self.supervisor.shared_object_reader(objects_dir);
-        let tree = reader
-            .request(|reader| reader.tree_of(commit))
-            .map_err(|err| err.to_string())?;
-        if let Some(cached) = tree_cache.get(&tree) {
-            tree_cache.record_commit_tree(commit, tree);
-            return Ok(cached);
-        }
-        let sandbox = self.supervisor.indexer_sandbox()?;
-        let symbols = index_tree_symbols(
-            &mut reader,
-            &self.supervisor.cartography.blobs,
-            &|| sandbox.command(),
-            DEFAULT_BLOB_TIMEOUT,
-            tree,
-        )
-        .map_err(|err| err.to_string())?;
-        Ok(tree_cache.insert(Some(commit), symbols))
+        self.supervisor.symbols_at(objects_dir, commit)
     }
 
     fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
@@ -130,6 +109,53 @@ impl MapBackend for WorktreeMap {
         let sandbox = self.supervisor.indexer_sandbox()?;
         index_blobs(&|| sandbox.command(), blobs, DEFAULT_BLOB_TIMEOUT)
             .map_err(|err| err.to_string())
+    }
+}
+
+impl Supervisor {
+    /// The symbols of the Rust files `commit` has, from the shared cache
+    /// when it was asked before.
+    ///
+    /// # Errors
+    /// When git or the parser helper can't read them.
+    fn symbols_at(&self, objects_dir: &Path, commit: ObjectId) -> Result<Arc<TreeSymbols>, String> {
+        let tree_cache = self.cartography.trees.for_repo(objects_dir);
+        if let Some(cached) = tree_cache.get_by_commit(&commit) {
+            return Ok(cached);
+        }
+        let mut reader = self.shared_object_reader(objects_dir);
+        let tree = reader
+            .request(|reader| reader.tree_of(commit))
+            .map_err(|err| err.to_string())?;
+        if let Some(cached) = tree_cache.get(&tree) {
+            tree_cache.record_commit_tree(commit, tree);
+            return Ok(cached);
+        }
+        let sandbox = self.indexer_sandbox()?;
+        let symbols = index_tree_symbols(
+            &mut reader,
+            &self.cartography.blobs,
+            &|| sandbox.command(),
+            DEFAULT_BLOB_TIMEOUT,
+            tree,
+        )
+        .map_err(|err| err.to_string())?;
+        Ok(tree_cache.insert(Some(commit), symbols))
+    }
+
+    /// The symbols of the Rust files the agent `id` started from: the last
+    /// commit of its branch.
+    ///
+    /// # Errors
+    /// When the worktree is gone or its files can't be read.
+    pub(crate) fn agent_symbols(
+        &self,
+        store: &WorktreeStore,
+        id: &str,
+    ) -> Result<Arc<TreeSymbols>, String> {
+        let head = store.review_range(id).map_err(|err| err.to_string())?.tip;
+        let commit = ObjectId::parse(&head).map_err(|err| err.to_string())?;
+        self.symbols_at(&store.common_dir().join(OBJECTS_DIR), commit)
     }
 }
 
