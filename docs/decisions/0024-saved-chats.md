@@ -8,7 +8,8 @@ Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message
 - **Opening a chat only shows it.** Its agent starts with your next message, or a question you ask in its review, with the same id, memory and worktree, so reading takes no place. A team's agent closes again after that turn.
 - **A worktree that is gone is made again,** on the agent's branch if it is still there, else from your saved files ([0041](./0041-accepted-code-reaches-running-agents.md)). The agent is told that files may differ.
 - **`saved_chats_days`** (30) counts from the last message. `0` deletes a chat when its agent ends. The daemon looks every hour. It never deletes the chat of a running agent, a worktree or a branch.
-- **Deleting is at once and for good,** with one key and no question.
+- **Deleting is for good, and asks first** (2026-12-26). Cancel is picked when the question opens and Delete has no letter of its own, so typing `dd` out of habit deletes nothing. For a running agent the question is "Stop and delete": the agent ends, then the chat goes.
+- **A long chat's log is compacted,** and read by byte offset, so opening it costs no more than its size. A compaction that fails stops neither saving nor opening.
 - An id stays taken while its chat is saved, so no other agent gets the chat.
 - Six messages: `chat/save`, `chat/list`, `chat/read`, `chat/delete`, `chat/continue` and `chat/reviewed`, which keeps how far you finished the agent's reviews.
 

@@ -1,4 +1,4 @@
-//! Argument completion for `:Harness` (Ruvi's `command/complete`).
+//! Argument completion for `:harness` (Ruvi's `command/complete`).
 //!
 //! The subcommand names are static in the manifest. This module answers for
 //! the second word: agent and worktree ids, and backend names, which only the
@@ -33,7 +33,7 @@ pub enum Source {
 /// free text.
 const ID_ARGUMENT: usize = 1;
 
-/// The values a `:Harness` argument can take, given what is typed after the
+/// The values a `:harness` argument can take, given what is typed after the
 /// name, up to the cursor. `new` takes a free name, so it has none.
 #[must_use]
 pub fn source(args: &str) -> Option<Source> {
@@ -46,7 +46,7 @@ pub fn source(args: &str) -> Option<Source> {
     if typing != ID_ARGUMENT {
         return None;
     }
-    match *words.first()? {
+    match words.first()?.to_ascii_lowercase().as_str() {
         "open" | "checkpoint" | "remove" | "discard" => Some(Source::Worktrees),
         "prompt" | "cancel" | "stop" => Some(Source::Running),
         "start" => Some(Source::Backends),

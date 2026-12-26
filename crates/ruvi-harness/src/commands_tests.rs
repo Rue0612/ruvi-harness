@@ -1,4 +1,4 @@
-//! `:Harness` parsing, messages, and one run against a real repository.
+//! `:harness` parsing, messages, and one run against a real repository.
 
 use std::process::Command;
 
@@ -6,7 +6,7 @@ use super::*;
 
 #[test]
 fn parse_subcommands() {
-    assert_eq!(parse(""), Ok(Subcommand::Home), "bare :Harness is the home");
+    assert_eq!(parse(""), Ok(Subcommand::Home), "bare :harness is the home");
     assert_eq!(parse("map"), Ok(Subcommand::Map));
     assert_eq!(parse("teams"), Ok(Subcommand::Teams));
     assert_eq!(parse("list"), Ok(Subcommand::List));
@@ -224,10 +224,19 @@ fn new_open_checkpoint_and_discard_in_a_real_repository() {
     assert_eq!(run(Subcommand::List).message, "no agent worktrees");
 }
 
-/// Harness ADR `0007`: `:Harness start` with no name asks for an agent, the
+/// Harness ADR `0007`: `:harness start` with no name asks for an agent, the
 /// word the config uses.
 #[test]
 fn start_without_a_name_asks_for_an_agent() {
     let err = parse("start").unwrap_err();
     assert!(err.ends_with("an agent name"), "{err}");
+}
+
+#[test]
+fn a_subcommand_is_typed_in_any_case_and_keeps_its_argument() {
+    assert_eq!(parse("MAP"), Ok(Subcommand::Map));
+    assert_eq!(
+        parse("Open Claude-1"),
+        Ok(Subcommand::Open("Claude-1".to_owned()))
+    );
 }

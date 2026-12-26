@@ -1,11 +1,11 @@
-//! The text of [`BackendError`] reaches the user through `:Harness`.
+//! The text of [`BackendError`] reaches the user through `:harness`.
 
 use std::io;
 
 use super::BackendError;
 
 /// Harness ADR `0007`: runtime errors call the process an agent, the word the
-/// config and `:Harness` use.
+/// config and `:harness` use.
 #[test]
 fn runtime_errors_say_agent() {
     let errors = [

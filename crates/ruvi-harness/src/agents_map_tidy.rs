@@ -1,0 +1,109 @@
+//! The keys that tidy the project's map and put it back (decision `0056`).
+//! The daemon keeps the places, so the map redraws from what it says. What
+//! can be put back is kept only while this Ruvi runs.
+
+use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
+
+use ruvi_harnessd::client::DaemonClient;
+use ruvi_harnessd::config::KeysConfig;
+use ruvi_plugin_sdk::protocol::Level;
+use ruvi_plugin_sdk::tokio::host::Host;
+use serde_json::json;
+use tokio::sync::oneshot;
+
+use super::{AgentsMap, told};
+use crate::agents_map_cards::Cards;
+use crate::plugin::show;
+use crate::team_map::Born;
+use crate::team_map_cards::action;
+use crate::team_tidy::Tidy;
+
+pub const TIDY: &str = "tidy_map";
+pub const UNTIDY: &str = "untidy_map";
+
+/// Gives every card of this Ruvi's project map the keys to tidy it, and to
+/// put it back when there is something to put back.
+pub fn keys_on(map: &mut Cards, keys: &KeysConfig, can_undo: bool) {
+    if map.tidy.is_none() {
+        return;
+    }
+    let tidy = action(TIDY, "tidy up", &keys.tidy_map);
+    let untidy = can_undo.then(|| action(UNTIDY, "put back", &keys.untidy_map));
+    let of_project = map.nodes.iter_mut().filter(|n| n["card"]["map"].is_null());
+    for node in of_project {
+        if let Some(actions) = node["actions"].as_array_mut() {
+            actions.push(tidy.clone());
+            actions.extend(untidy.clone());
+        }
+    }
+}
+
+/// Has the daemon keep the places `born` says, all of them or none.
+pub fn set_places(socket: &Path, born: &Born) -> Result<(), String> {
+    let params = json!({ "repoPath": born.root, "teams": born.teams, "goals": born.goals });
+    let answer = DaemonClient::new(socket).call("team/set_places", &params);
+    answer.map(drop).map_err(|err| told(&err))
+}
+
+/// The same, on a thread of its own, so that the plugin never waits.
+async fn move_cards(socket: PathBuf, born: Born) -> Result<(), String> {
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(set_places(&socket, &born));
+    });
+    rx.await.unwrap_or_else(|err| Err(err.to_string()))
+}
+
+impl AgentsMap {
+    /// The project's map as drawn now, and the daemon's socket. Taken, so
+    /// that a second press waits for the map to be drawn again.
+    fn drawn(&self) -> Option<(Tidy, PathBuf)> {
+        let mut open = self.lock();
+        let open = open.as_mut()?;
+        Some((open.tidy.take()?, open.socket.clone()))
+    }
+
+    fn undo(&self) -> std::sync::MutexGuard<'_, Vec<Born>> {
+        self.undo.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Moves the few cards that make the map read best.
+    pub async fn tidy(&self, host: &Host) {
+        let Some((tidy, socket)) = self.drawn() else {
+            return;
+        };
+        let Some((moved, back)) = tidy.moves() else {
+            let message = "the map is tidy already".to_owned();
+            return show(host, true, Level::Info, message).await;
+        };
+        // Before the daemon answers: the map may be drawn before it does.
+        self.undo().push(back);
+        if let Err(err) = move_cards(socket, moved).await {
+            self.undo().pop();
+            let message = format!("the map was not tidied: {err}");
+            show(host, true, Level::Error, message).await;
+        }
+    }
+
+    /// Puts the cards of the last tidy-up back.
+    pub async fn untidy(&self, host: &Host) {
+        let Some((tidy, socket)) = self.drawn() else {
+            return;
+        };
+        let Some(mut back) = self.undo().pop() else {
+            return;
+        };
+        // A team or a goal that is gone since has no place to go back to.
+        back.teams.retain(|id, _| tidy.board.teams.contains_key(id));
+        back.goals.retain(|id, _| tidy.goals.contains(id));
+        if let Err(err) = move_cards(socket, back).await {
+            let message = format!("the map was not put back: {err}");
+            show(host, true, Level::Error, message).await;
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "agents_map_tidy_tests.rs"]
+mod tests;

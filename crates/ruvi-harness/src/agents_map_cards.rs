@@ -19,6 +19,7 @@ use crate::team_list::{OnTeam, Teams};
 use crate::team_map::{self, Born, Scene};
 use crate::team_map_cards;
 use crate::team_places::Places;
+use crate::team_tidy::Tidy;
 
 /// What the cards send for `<CR>` on an agent, and for a new one.
 pub const OPEN: &str = "open";
@@ -103,6 +104,7 @@ pub struct Running {
 }
 
 /// A map, ready to send.
+#[derive(Default)]
 pub struct Cards {
     pub nodes: Vec<Value>,
     pub edges: Vec<Value>,
@@ -117,6 +119,8 @@ pub struct Cards {
     pub placed: bool,
     /// Places picked for new cards, for the daemon to keep.
     pub born: Vec<Born>,
+    /// The project's map, to tidy it.
+    pub tidy: Option<Tidy>,
 }
 
 pub fn span(text: &str, style: &str) -> Value {
@@ -240,6 +244,7 @@ pub fn cards(
         teams: HashMap::new(),
         placed: false,
         born: Vec::new(),
+        tidy: None,
     };
     let mut left_out = 0;
     // This Ruvi's own project first.
