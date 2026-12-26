@@ -8,16 +8,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_plugin_sdk::protocol::{
+    ConfirmChoice, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams,
+    UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chat_output::clean;
-use crate::protocol::{
-    ConfirmChoice, ConfirmParams, ConfirmResult, Level, methods as host_methods,
-};
-use crate::protocol_home::{
-    ListView, Span, Style, ViewKey, ViewKeyParams, ViewRef, ViewUpdate, methods,
-};
+use crate::mode::{span, view_key};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// What the window sends for the key that opens a chat.
@@ -35,8 +34,8 @@ const STOP_AND_DELETE_CHOICE: &str = "stop_and_delete";
 /// Longest title Ruvi's `ui/confirm` dialog accepts, in characters.
 const DIALOG_TITLE_LIMIT: usize = 80;
 /// Size of the window, in percent of the screen.
-const WIDTH: u16 = 70;
-const HEIGHT: u16 = 50;
+const WIDTH: u8 = 70;
+const HEIGHT: u8 = 50;
 /// Columns between the parts of a line.
 const GAP: usize = 2;
 /// Told when there is nothing to list.
@@ -73,7 +72,7 @@ pub struct Source {
 
 /// The open window.
 struct Open {
-    view: u64,
+    view: ViewId,
     source: Source,
     /// The chat on each of its lines.
     chats: Vec<Saved>,
@@ -84,7 +83,7 @@ struct Open {
 /// Resets `Open.busy` when a delete confirmation or request finishes.
 struct BusyGuard {
     window: ChatsView,
-    view: u64,
+    view: ViewId,
 }
 
 impl Drop for BusyGuard {
@@ -142,35 +141,35 @@ fn lines(chats: &[Saved], now: u64) -> Vec<Vec<Span>> {
             Style::Muted
         };
         vec![
-            Span::new(format!("{:ids$}", chat.id), Style::Normal),
-            Span::new(format!("{:whens$}", when(chat)), style),
+            span(format!("{:ids$}", chat.id), Style::Normal),
+            span(format!("{:whens$}", when(chat)), style),
             match &chat.title {
-                Some(title) => Span::new(clean(title).replace('\n', " "), Style::Normal),
-                None => Span::new(NO_MESSAGE, Style::Muted),
+                Some(title) => span(clean(title).replace('\n', " "), Style::Normal),
+                None => span(NO_MESSAGE, Style::Muted),
             },
         ]
     };
     chats.iter().map(line).collect()
 }
 
-fn list(chats: &[Saved], source: &Source) -> ListView {
+fn list(chats: &[Saved], source: &Source) -> View {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    ListView {
-        kind: "float",
-        title: "Chats".to_owned(),
-        width: WIDTH,
-        height: HEIGHT,
+    View {
+        kind: ViewKind::Float,
+        title: Some("Chats".to_owned()),
+        width: Some(WIDTH),
+        height: Some(HEIGHT),
         list: true,
         lines: lines(chats, now.unwrap_or_default().as_secs()),
         keys: vec![
-            ViewKey::new(OPEN_KEY, OPEN, "continue"),
-            ViewKey::new(&source.delete_key, DELETE, "delete"),
+            view_key(OPEN_KEY, OPEN, "continue"),
+            view_key(&source.delete_key, DELETE, "delete"),
         ],
     }
 }
 
 /// Builds a fail-closed `ui/confirm` dialog for deleting `chat`.
-fn delete_dialog(chat: &Saved, running: bool) -> (ConfirmParams, &'static str) {
+fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str) {
     let (title_text, confirm_id, confirm_label, warning) = if running {
         (
             format!("Stop and delete chat {}?", chat.id),
@@ -195,7 +194,7 @@ fn delete_dialog(chat: &Saved, running: bool) -> (ConfirmParams, &'static str) {
         &format!("{header}{safe_title}{footer}"),
         DIALOG_MESSAGE_LIMIT,
     );
-    let params = ConfirmParams {
+    let params = UiConfirmParams {
         title: cut_chars(&title_text, DIALOG_TITLE_LIMIT),
         message,
         choices: vec![
@@ -267,12 +266,12 @@ async fn delete(source: &Source, id: &str, stop_if_running: bool) -> Result<(), 
 async fn confirm_delete(host: &Host, chat: &Saved, running: bool) -> bool {
     let (dialog, expected_choice) = delete_dialog(chat, running);
     let answer = host
-        .request::<_, ConfirmResult>(host_methods::UI_CONFIRM, &dialog)
+        .request::<_, UiConfirmResult>(methods::UI_CONFIRM, &dialog)
         .await;
     matches!(answer, Ok(result) if result.choice.as_deref() == Some(expected_choice))
 }
 
-async fn close(host: &Host, view: u64) {
+async fn close(host: &Host, view: ViewId) {
     let _ = host
         .request::<_, Value>(methods::UI_CLOSE, &ViewRef { view })
         .await;
@@ -314,7 +313,7 @@ impl ChatsView {
     /// Takes a `ui/key`: prompts to delete the chat, or closes the window and
     /// returns the chat to go on with.
     pub fn key(&self, host: &Host, params: &Value) -> Option<String> {
-        let ViewKeyParams { view, action, line } = serde_json::from_value(params.clone()).ok()?;
+        let UiKeyParams { view, action, line } = serde_json::from_value(params.clone()).ok()?;
         let mut open = self.lock();
         let shown = open.as_mut().filter(|o| o.view == view && !o.busy)?;
         let chat = shown.chats.get(line?)?.clone();
@@ -339,7 +338,7 @@ impl ChatsView {
 
     /// Confirms deletion of `chat`, deletes it (stopping a running agent when
     /// confirmed), and refreshes or closes the window.
-    async fn confirm_and_delete(&self, host: &Host, view: u64, source: &Source, chat: Saved) {
+    async fn confirm_and_delete(&self, host: &Host, view: ViewId, source: &Source, chat: Saved) {
         let _guard = BusyGuard {
             window: self.clone(),
             view,
@@ -369,7 +368,7 @@ impl ChatsView {
     async fn refresh_after_delete(
         &self,
         host: &Host,
-        view: u64,
+        view: ViewId,
         source: &Source,
         id: &str,
         deleted: Result<(), String>,
@@ -383,8 +382,8 @@ impl ChatsView {
                 }
             }
             Ok(chats) => {
-                let list = list(&chats, source);
-                let update = ViewUpdate { view, list };
+                let content = list(&chats, source);
+                let update = UiUpdateParams { view, content };
                 let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
                 if let Some(open) = self.lock().as_mut().filter(|o| o.view == view) {
                     open.chats = chats;

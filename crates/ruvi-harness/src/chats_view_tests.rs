@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 
 use super::*;
-use crate::protocol::methods as host_methods;
 use crate::test_daemon::{Daemon, Ruvi};
+use ruvi_plugin_sdk::protocol::methods as host_methods;
 
 const VIEW: u64 = 5;
 

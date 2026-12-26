@@ -213,6 +213,7 @@ impl Team {
             waits,
             counter: false,
         });
+        self.drop_names(contract);
         if alone {
             self.settle(contract);
             return Ok("No agent uses it yet, so it changed. Write it so.".to_owned());
@@ -264,6 +265,7 @@ impl Team {
                 change.waits.remove(&task);
                 change.by = task;
                 change.counter = true;
+                self.drop_names(contract);
                 self.ask_around(contract);
                 Ok("The others were asked. End your turn: you go on once they answered.")
             }
@@ -383,6 +385,7 @@ impl Team {
         };
         agreed.version += 1;
         let version = agreed.version;
+        self.drop_names(contract);
         let all = self.plan.contracts.iter_mut();
         for its in all.filter(|c| c.name == contract) {
             its.signature.clone_from(&change.signature);
@@ -413,6 +416,7 @@ impl Team {
         let Some(change) = agreed.and_then(|agreed| agreed.change.take()) else {
             return;
         };
+        self.drop_names(contract);
         for task in change
             .among
             .iter()

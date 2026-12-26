@@ -6,20 +6,22 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::config::KeysConfig;
+use ruvi_plugin_sdk::protocol::{
+    Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::chat::Chats;
+use crate::mode::view_key;
 use crate::plan_pages::Plan;
-use crate::protocol::Level;
-use crate::protocol_home::{ListView, ViewKey, ViewKeyParams, ViewRef, ViewUpdate, methods};
 use crate::team_list::Teams;
 
 const NEXT: &str = "next";
 const PREVIOUS: &str = "previous";
 /// Size of the window, in percent of the screen.
-const WHOLE: u16 = 100;
+const WHOLE: u8 = 100;
 
 /// The open window.
 struct Open {
@@ -45,21 +47,21 @@ pub struct PlanView {
 }
 
 impl Open {
-    fn list(&self) -> ListView {
+    fn list(&self) -> View {
         let mut keys = Vec::new();
         if self.page + 1 < self.plan.pages() {
-            keys.push(ViewKey::new(&self.keys.next_page, NEXT, "next"));
+            keys.push(view_key(&self.keys.next_page, NEXT, "next"));
         }
         if self.page > 0 {
-            keys.push(ViewKey::new(&self.keys.previous_page, PREVIOUS, "previous"));
+            keys.push(view_key(&self.keys.previous_page, PREVIOUS, "previous"));
         }
-        ListView {
-            kind: "float",
-            title: format!("{} › {}", self.name, self.plan.title(self.page)),
-            width: WHOLE,
-            height: WHOLE,
-            list: false,
+        View {
+            kind: ViewKind::Float,
+            title: Some(format!("{} › {}", self.name, self.plan.title(self.page))),
             lines: self.plan.lines(self.page),
+            width: Some(WHOLE),
+            height: Some(WHOLE),
+            list: false,
             keys,
         }
     }
@@ -95,7 +97,7 @@ impl PlanView {
         };
         let list = open.list();
         match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
-            Ok(ViewRef { view }) => {
+            Ok(ViewRef { view: ViewId(view) }) => {
                 open.view = view;
                 let mut state = self.lock();
                 state.read.extend(open.plan.hash_of(page).cloned());
@@ -110,7 +112,12 @@ impl PlanView {
     /// Takes a `ui/key`: turns the page. `false` when it is of another
     /// window.
     pub fn key(&self, host: &Host, chats: &Chats, params: &Value) -> bool {
-        let Ok(ViewKeyParams { view, action, .. }) = ViewKeyParams::deserialize(params) else {
+        let Ok(UiKeyParams {
+            view: ViewId(view),
+            action,
+            ..
+        }) = UiKeyParams::deserialize(params)
+        else {
             return false;
         };
         let mut state = self.lock();
@@ -129,7 +136,10 @@ impl PlanView {
         chats.news().tell();
         let host = host.clone();
         tokio::spawn(async move {
-            let update = ViewUpdate { view, list };
+            let update = UiUpdateParams {
+                view: ViewId(view),
+                content: list,
+            };
             let turned = host.request::<_, Value>(methods::UI_UPDATE, &update);
             if let Err(err) = turned.await {
                 eprintln!("ruvi-harness: cannot turn the page: {err}");
@@ -140,7 +150,7 @@ impl PlanView {
 
     /// Takes a `ui/closed`.
     pub fn closed(&self, params: &Value) {
-        if let Ok(ViewRef { view }) = ViewRef::deserialize(params) {
+        if let Ok(ViewRef { view: ViewId(view) }) = ViewRef::deserialize(params) {
             self.lock().open.take_if(|open| open.view == view);
         }
     }

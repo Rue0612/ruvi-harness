@@ -73,7 +73,11 @@ impl Team {
         if !work.mail.letters.is_empty() {
             return AfterTurn::GoOn(OPEN_LETTER.to_owned());
         }
-        let owed = self.open_changes().find(|(_, c)| c.waits.contains(task));
+        // One whose answer waits for the user's yes did not leave anyone
+        // waiting by itself.
+        let owed = self
+            .open_changes()
+            .find(|(name, c)| c.waits.contains(task) && !self.asks_name(task, name));
         if let Some(question) = owed.and_then(|(contract, _)| self.question(contract)) {
             let failure = Failure {
                 message: UNANSWERED.to_owned(),

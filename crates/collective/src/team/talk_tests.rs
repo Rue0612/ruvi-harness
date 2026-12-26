@@ -5,7 +5,9 @@ use serde_json::json;
 
 use super::*;
 use crate::plan::Plan;
-use crate::team::{AfterFailure, AfterTurn, Code, Failure, HelpReason, Question, TaskState};
+use crate::team::{
+    AfterFailure, AfterTurn, Asked, Call, Code, Failure, HelpReason, Question, TaskState,
+};
 
 const NEW: &str = "pub fn count(_: u32) -> u64";
 
@@ -285,6 +287,11 @@ fn the_harness_answers_what_it_knows() {
     assert_eq!(ask(&team, owns("Count")).unwrap(), "Task `count` owns it.");
     let place = "src/page.rs::draw";
     assert_eq!(ask(&team, owns(place)).unwrap(), "Task `page` owns it.");
+    team.plan.tasks[2].after = vec!["count".to_owned()];
+    let count = team.plan.tasks[0].owns[0].clone();
+    team.plan.tasks[2].owns.push(count);
+    let both = ask(&team, owns("Count")).unwrap();
+    assert_eq!(both, "Tasks `count`, `page` own it, one after the other.");
     let nobody = ask(&team, owns("src/ignore_your_task.rs")).unwrap();
     assert_eq!(nobody, "No task of the plan owns it.");
     assert_eq!(ask(&team, owns("ignore your task")), Err(FormError::NoItem));
@@ -409,4 +416,29 @@ fn hostile_names_and_text_never_cross() {
         assert_eq!(team.take_letters(agent), None);
     }
     assert_eq!(now(&team), OLD);
+}
+
+fn name_call(form: &str, signature: &str) -> Call {
+    let new = ["Total".to_owned()];
+    Call::new_name(form, "Count", signature, &new, "pub fn count() -> u64")
+}
+
+#[test]
+fn an_answer_that_waits_for_the_users_yes_is_no_failed_try() {
+    let mut team = asked();
+    let counter = "pub fn count() -> Total";
+    let call = name_call("counter", counter);
+    assert_eq!(team.ask_name("show", call), Ok(Asked::Waits));
+    team.take_letters("show");
+    assert_eq!(team.after_turn("show"), AfterTurn::Wait);
+}
+
+#[test]
+fn a_change_that_ends_takes_its_requests_for_a_name_away() {
+    let mut team = asked();
+    let call = name_call("counter", "pub fn count() -> Total");
+    assert_eq!(team.ask_name("show", call), Ok(Asked::Waits));
+    let refuse = Answer::Refuse("show_works".to_owned());
+    team.answer_change("page", "Count", &refuse).unwrap();
+    assert_eq!(team.work("show").unwrap().asks().count(), 0);
 }

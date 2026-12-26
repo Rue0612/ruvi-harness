@@ -5,8 +5,8 @@ use crate::news::News;
 use super::*;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_output::ChatOut;
-use crate::protocol::ChatBlockKind;
 use crate::test_daemon::{Daemon, Ruvi};
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 
 const ID: &str = "claude-1";
 

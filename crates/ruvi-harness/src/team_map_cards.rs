@@ -11,11 +11,12 @@ use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
 
 use crate::agents_map_cards::{
-    DEFAULT, INFO, MAX_TEXT, MUTED, OK, OPEN, OnMap, SEPARATOR, WARN, count, doing, span,
+    DEFAULT, INFO, MAX_TEXT, MUTED, OK, OPEN, OnMap, SEPARATOR, WARN, count, doing, model_action,
+    span,
 };
 use crate::team_asks::asked;
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
-use crate::team_map_clashes::clash_line;
+use crate::team_map_clashes::{clash_line, turn_line};
 use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines, draft_lines, draft_word};
 
 /// Styles of Ruvi's `ui/flow` that only this map uses.
@@ -376,7 +377,7 @@ fn task_lines(
                 .collect();
             vec![labelled("After: ", &left.join(", "), MUTED)]
         }
-        TaskState::Next => one("Next in line", MUTED),
+        TaskState::Next => vec![turn_line(task)],
         TaskState::Paused => one(WITH_THE_GOAL, MUTED),
         TaskState::Other => Vec::new(),
     };
@@ -405,6 +406,7 @@ pub fn task_card(
     let mut lines = vec![labelled("Task: ", &task.id, DEFAULT)];
     lines.extend(task_lines(goal, task, agent, owed));
     let mut actions = task_actions(task, keys);
+    actions.extend(agent.and_then(|agent| model_action(agent, keys)));
     let section = cut_chars(&format!("The goal: {}", goal.name), MAX_SECTION);
     actions.extend(goal_actions(goal, keys).into_iter().map(|mut action| {
         action["section"] = json!(section);

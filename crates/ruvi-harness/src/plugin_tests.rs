@@ -32,7 +32,12 @@ pub(super) fn initialize(
 async fn initialize_answers_protocol_1_and_subscribes_to_writes() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
-    initialize(&mut plugin, REQUIRED_GRANTS, data.path(), &json!("/p"));
+    let required: Vec<&str> = REQUIRED_GRANTS
+        .iter()
+        .copied()
+        .map(Capability::name)
+        .collect();
+    initialize(&mut plugin, &required, data.path(), &json!("/p"));
     let answer = rx.recv().await.unwrap();
     assert_eq!(answer["id"], 1);
     assert_eq!(
@@ -52,13 +57,39 @@ async fn unknown_requests_get_method_not_found() {
     assert_eq!(rx.recv().await.unwrap()["error"]["code"], METHOD_NOT_FOUND);
 }
 
+/// Ruvi starts the plugin in every window (decision 0053).
 #[tokio::test]
-async fn missing_grants_are_logged_once_initialized() {
+async fn with_teams_off_the_start_says_and_does_nothing() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
     initialize(&mut plugin, &["listen-local"], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "method": "initialized" }));
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn with_teams_on_problems_are_told_at_the_start() {
+    let (mut plugin, mut rx) = plugin();
+    plugin.handle(&json!({ "id": 1, "method": "initialize", "params": {
+        "protocolVersion": 1, "ruviVersion": "0.1.0", "name": "ruvi-harness",
+        "granted": ["listen-local"], "dataDir": "/d", "root": null,
+        "config": { "teams": true } } }));
+    let _ = rx.recv().await;
+    plugin.handle(&json!({ "method": "initialized" }));
+    assert_eq!(rx.recv().await.unwrap()["method"], "log");
+}
+
+#[tokio::test]
+async fn missing_grants_are_logged_on_the_first_use() {
+    let (mut plugin, mut rx) = plugin();
+    let data = tempfile::tempdir().unwrap();
+    initialize(&mut plugin, &["listen-local"], data.path(), &json!("/p"));
+    let _ = rx.recv().await;
+    plugin.handle(&json!({ "method": "initialized" }));
+    plugin.handle(&json!({ "id": 3, "method": "command/run",
+        "params": { "name": "Nope", "args": "" } }));
+    assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
     let logged = rx.recv().await.unwrap();
     assert_eq!(
         logged["method"], "log",
@@ -116,7 +147,10 @@ async fn the_command_and_ruvi_open_the_home() {
             }
         };
         assert_eq!(open["params"]["home"], true);
-        assert_eq!(open["params"]["atStart"].as_bool(), Some(at_start));
+        assert_eq!(
+            open["params"]["atStart"].as_bool().unwrap_or(false),
+            at_start
+        );
     }
 }
 

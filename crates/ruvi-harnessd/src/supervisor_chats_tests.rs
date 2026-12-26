@@ -21,7 +21,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AgentInfo, AgentSlot, ZoneResources};
 use crate::backend::AgentBackend;
 use crate::backend::driver::DriverBackend;
-use crate::chats::Chat;
+use crate::chats::{Chat, WorksFor};
 use crate::config::HarnessConfig;
 use crate::spend::{AgentSpend, SpendCap};
 use crate::supervisor::{AGENT_ERROR, INVALID_PARAMS};
@@ -83,6 +83,7 @@ fn fixture_with_config(config: HarnessConfig) -> Fixture {
         model: None,
         unread: false,
         memory: 0,
+        works_for: WorksFor::default(),
     };
     sup.chats
         .store(&sup.chats.hold(&key).unwrap(), &chat)

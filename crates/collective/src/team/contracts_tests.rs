@@ -27,6 +27,22 @@ fn says(state: CodeState) -> impl Fn(&ContractsAsk) -> Option<Vec<Finding>> {
 }
 
 #[test]
+fn a_task_keeps_each_contract_once() {
+    let mut plan = Plan::from_toml(Plan::EXAMPLE).unwrap();
+    let sides_of = |plan: &Plan, at: usize| -> Vec<Side> {
+        let sides = sides(plan, &plan.tasks[at]);
+        sides.into_iter().map(|(side, _)| side).collect()
+    };
+    assert_eq!(sides_of(&plan, 0), [Side::Owner]);
+    assert_eq!(sides_of(&plan, 1), [Side::User]);
+    // It uses the contract, and now also changes its code.
+    plan.tasks[1].after = vec!["save-tokens".to_owned()];
+    let code = plan.tasks[0].owns[0].clone();
+    plan.tasks[1].owns.push(code);
+    assert_eq!(sides_of(&plan, 1), [Side::Owner]);
+}
+
+#[test]
 fn a_new_file_gets_the_stubs_and_is_declared() {
     let one = contract(
         "a/src/chats/tokens.rs::Tokens",
