@@ -244,7 +244,19 @@ async fn map_actions_cancel_stop_and_open_home_for_selected_project() {
     // Wait for AgentsMap::open to record Open state.
     tokio::task::yield_now().await;
 
+    // Declining cancel does not call agent/cancel.
     plugin.flow_action(&json!({ "flow": 11, "node": agent_node, "action": "cancel" }));
+    let cancel_no = ruvi
+        .take(methods::UI_CONFIRM, &json!({ "choice": NOTHING }))
+        .await;
+    assert_eq!(cancel_no["cancelId"], NOTHING);
+    assert_eq!(cancel_no["choices"][0]["id"], NOTHING);
+    assert!(cancel_no["choices"][1]["shortcut"].is_null());
+
+    // Confirming cancel calls agent/cancel and notifies.
+    plugin.flow_action(&json!({ "flow": 11, "node": agent_node, "action": "cancel" }));
+    ruvi.take(methods::UI_CONFIRM, &json!({ "choice": CANCEL }))
+        .await;
     loop {
         let (method, params) = ruvi.next(&Value::Null).await;
         if method == methods::UI_NOTIFY {
@@ -253,7 +265,19 @@ async fn map_actions_cancel_stop_and_open_home_for_selected_project() {
         }
     }
 
+    // Declining stop does not call agent/stop.
     plugin.flow_action(&json!({ "flow": 11, "node": agent_node, "action": "stop" }));
+    let stop_no = ruvi
+        .take(methods::UI_CONFIRM, &json!({ "choice": NOTHING }))
+        .await;
+    assert_eq!(stop_no["cancelId"], NOTHING);
+    assert_eq!(stop_no["choices"][0]["id"], NOTHING);
+    assert!(stop_no["choices"][1]["shortcut"].is_null());
+
+    // Confirming stop calls agent/stop and notifies.
+    plugin.flow_action(&json!({ "flow": 11, "node": agent_node, "action": "stop" }));
+    ruvi.take(methods::UI_CONFIRM, &json!({ "choice": STOP }))
+        .await;
     loop {
         let (method, params) = ruvi.next(&Value::Null).await;
         if method == methods::UI_NOTIFY {
@@ -272,6 +296,6 @@ async fn map_actions_cancel_stop_and_open_home_for_selected_project() {
     }
 
     let called = asked.lock().unwrap().clone();
-    assert!(called.iter().any(|m| m == "agent/cancel"));
-    assert!(called.iter().any(|m| m == "agent/stop"));
+    assert_eq!(called.iter().filter(|m| *m == "agent/cancel").count(), 1);
+    assert_eq!(called.iter().filter(|m| *m == "agent/stop").count(), 1);
 }

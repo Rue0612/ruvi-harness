@@ -5,9 +5,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
-use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::HarnessConfig;
 use serde_json::{Value, json};
@@ -15,24 +13,17 @@ use serde_json::{Value, json};
 use super::tabs::{open_asking, open_chat};
 use super::{Plugin, show};
 use crate::agents_map::{AgentsMap, Wish};
-use crate::agents_map_cards::{MAX_TEXT, OPEN};
+use crate::agents_map_cards::OPEN;
 use crate::chat::{Chats, Start, Target};
-use crate::confirm::choose;
+use crate::confirm::{NOTHING, ask, prompt as question};
 use crate::host::Host;
 use crate::outcome::Agent;
 use crate::plan_text::{PLANS_DIR, PlanTexts};
-use crate::protocol::{ChatMapParams, ConfirmChoice, ConfirmParams, Level, PendingOpenParams};
+use crate::protocol::{ChatMapParams, ConfirmParams, Level, PendingOpenParams};
 use crate::team_list::{OnTeam, Task, TaskState, Teams};
 use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
 use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
 use crate::team_waits::TeamWaits;
-
-/// How long a question of the map waits for its answer.
-const WAIT: Duration = Duration::from_secs(60 * 60);
-/// What `Esc` answers to one.
-const NOTHING: &str = "nothing";
-/// Longest message of a question, in characters.
-const MESSAGE_LIMIT: usize = 2000;
 
 /// Told when the user chose something that is over.
 const NOT_WAITING: &str = "this doesn't wait for you any more";
@@ -50,23 +41,6 @@ struct Doing {
     /// Where the text of a plan is while the user edits it.
     texts_dir: PathBuf,
     config: Arc<HarnessConfig>,
-}
-
-/// A question whose first answer changes nothing.
-fn question(title: &str, message: &str, choices: &[(&str, &str)]) -> ConfirmParams {
-    let choices = choices.iter().map(|(id, label)| ConfirmChoice {
-        id: (*id).to_owned(),
-        label: (*label).to_owned(),
-        shortcut: None,
-    });
-    ConfirmParams {
-        title: cut_chars(title, MAX_TEXT),
-        message: cut_chars(message, MESSAGE_LIMIT),
-        choices: choices.collect(),
-        cancel_id: Some(NOTHING.to_owned()),
-        default_id: None,
-        chat: None,
-    }
 }
 
 /// Why each agent gave up on `task`, and which test judged them.
@@ -101,9 +75,7 @@ impl Doing {
 
     /// The user's answer to `question`, if any.
     async fn ask(&self, question: ConfirmParams) -> Option<String> {
-        let (runtime, host) = (tokio::runtime::Handle::current(), self.host.clone());
-        let asked = tokio::task::spawn_blocking(move || choose(&runtime, &host, &question, WAIT));
-        asked.await.ok()?.ok()?.choice
+        ask(&self.host, question).await
     }
 
     async fn open(self, agent: Option<String>) {

@@ -15,6 +15,10 @@ use crate::protocol::{ChatBlockRef, ConfirmChoice, ConfirmParams, ConfirmResult,
 pub const ALLOW: &str = "allow";
 /// Choice id that refuses the tool; also what closing the dialog picks.
 pub const DENY: &str = "deny";
+/// Choice id that changes nothing; also what `Esc` picks in map dialogs.
+pub(crate) const NOTHING: &str = "nothing";
+/// How long a user-triggered map confirmation dialog waits for its answer.
+const MAP_CONFIRM_WAIT: Duration = Duration::from_secs(60 * 60);
 /// Longest title Ruvi's dialog takes, in characters.
 pub(crate) const TITLE_LIMIT: usize = 80;
 /// Longest message Ruvi's dialog takes, in characters.
@@ -213,6 +217,31 @@ pub(crate) fn choose(
             Err(AskOutcome::RpcError("Ruvi is gone".to_owned()))
         }
     }
+}
+
+/// A map confirmation prompt whose first choice changes nothing.
+pub(crate) fn prompt(title: &str, message: &str, choices: &[(&str, &str)]) -> ConfirmParams {
+    let choices = choices.iter().map(|(id, label)| ConfirmChoice {
+        id: (*id).to_owned(),
+        label: (*label).to_owned(),
+        shortcut: None,
+    });
+    ConfirmParams {
+        title: cut_chars(title, TITLE_LIMIT),
+        message: cut_chars(message, MESSAGE_LIMIT),
+        choices: choices.collect(),
+        cancel_id: Some(NOTHING.to_owned()),
+        default_id: None,
+        chat: None,
+    }
+}
+
+/// Shows `prompt` in Ruvi's choice dialog and returns the selected choice id, if any.
+pub(crate) async fn ask(host: &Host, prompt: ConfirmParams) -> Option<String> {
+    let (runtime, host) = (tokio::runtime::Handle::current(), host.clone());
+    let asked =
+        tokio::task::spawn_blocking(move || choose(&runtime, &host, &prompt, MAP_CONFIRM_WAIT));
+    asked.await.ok()?.ok()?.choice
 }
 
 #[cfg(test)]

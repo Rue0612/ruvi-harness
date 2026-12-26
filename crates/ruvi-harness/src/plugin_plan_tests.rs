@@ -1,5 +1,7 @@
 //! Answers to a plan against a fake Ruvi and a fake daemon.
 
+use std::time::Duration;
+
 use serde_json::Value;
 
 use super::super::super::tests::initialize;

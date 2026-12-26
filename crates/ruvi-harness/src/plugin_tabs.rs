@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
 use crate::agents_map::{Chosen, OnMap};
+use crate::agents_map_cards::{CANCEL, STOP};
 use crate::areas_state;
 use crate::chat::{self, Chats, Target};
 use crate::chat_feed::Feed;
@@ -15,15 +16,61 @@ use crate::chat_history::{GoesOn, REMADE, find, go_on};
 use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
+use crate::confirm::{NOTHING, ask, prompt};
 use crate::home;
 use crate::home_facts::told;
 use crate::host::Host;
 use crate::models_view::{Asked, FromChat};
-use crate::protocol::{Level, PERMISSION_DENIED, methods};
+use crate::protocol::{ConfirmParams, Level, PERMISSION_DENIED, methods};
 use crate::team_waits::TeamWaits;
 
 /// Told, after the agent's id, when its chat goes on.
 const GOES_ON: &str = "goes on where it stopped";
+
+/// Map lifecycle control that requires user confirmation before calling the daemon.
+#[derive(Clone, Copy)]
+enum AgentControl {
+    Cancel,
+    Stop,
+}
+
+impl AgentControl {
+    fn details(
+        self,
+        id: &str,
+    ) -> (
+        ConfirmParams,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    ) {
+        match self {
+            Self::Cancel => (
+                prompt(
+                    &format!("Cancel {id}'s turn?"),
+                    "This stops the agent's current turn. The agent stays running.",
+                    &[(NOTHING, "Not now"), (CANCEL, "Cancel turn")],
+                ),
+                CANCEL,
+                "agent/cancel",
+                "cancelled turn",
+                "cannot cancel",
+            ),
+            Self::Stop => (
+                prompt(
+                    &format!("Stop {id}?"),
+                    "This agent ends. Its worktree and saved chat stay.",
+                    &[(NOTHING, "Not now"), (STOP, "Stop agent")],
+                ),
+                STOP,
+                "agent/stop",
+                "stopped",
+                "cannot stop",
+            ),
+        }
+    }
+}
 
 impl Plugin {
     /// Takes a `ui/input/submit`, from the home's box or a chat's.
@@ -202,31 +249,25 @@ impl Plugin {
             Some(Chosen::New(root)) => self.open_home_for(false, root),
             Some(Chosen::Teams) => self.open_teams(true),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
-            Some(Chosen::Cancel(agent)) => {
-                self.control_agent(agent, "agent/cancel", "cancelled turn", "cannot cancel");
-            }
-            Some(Chosen::Stop(agent)) => {
-                self.control_agent(agent, "agent/stop", "stopped", "cannot stop");
-            }
+            Some(Chosen::Cancel(agent)) => self.control_agent(agent, AgentControl::Cancel),
+            Some(Chosen::Stop(agent)) => self.control_agent(agent, AgentControl::Stop),
             Some(Chosen::Team(about, wish)) => self.team_action(*about, wish),
             Some(Chosen::Nothing) => {}
         }
     }
 
-    /// Calls `agent/cancel` or `agent/stop` off the message loop.
-    fn control_agent(
-        &self,
-        agent: OnMap,
-        method: &'static str,
-        done: &'static str,
-        failed: &'static str,
-    ) {
-        let Some(session) = self.session.as_ref() else {
+    /// Confirms and calls `agent/cancel` or `agent/stop` off the message loop.
+    fn control_agent(&self, agent: OnMap, control: AgentControl) {
+        let Some(session) = self.session.as_ref().filter(|_| self.has_ui()) else {
             return;
         };
         let socket = session.socket();
-        let (host, ui) = (self.host.clone(), self.has_ui());
+        let host = self.host.clone();
         tokio::spawn(async move {
+            let (prompt, confirm_id, method, done, failed) = control.details(&agent.id);
+            if ask(&host, prompt).await.as_deref() != Some(confirm_id) {
+                return;
+            }
             let id = agent.id.clone();
             let params = json!({ "repoPath": agent.repo_root, "id": agent.id });
             let result = tokio::task::spawn_blocking(move || {
@@ -237,8 +278,8 @@ impl Plugin {
             .await
             .unwrap_or_else(|err| Err(err.to_string()));
             match result {
-                Ok(_) => show(&host, ui, Level::Info, format!("{id}: {done}")).await,
-                Err(err) => show(&host, ui, Level::Error, format!("{failed} {id}: {err}")).await,
+                Ok(_) => show(&host, true, Level::Info, format!("{id}: {done}")).await,
+                Err(err) => show(&host, true, Level::Error, format!("{failed} {id}: {err}")).await,
             }
         });
     }

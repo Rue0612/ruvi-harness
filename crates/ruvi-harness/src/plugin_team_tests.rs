@@ -1,5 +1,7 @@
 //! Keys on the map of teams against a fake daemon.
 
+use std::time::Duration;
+
 use super::super::tests::initialize;
 use super::*;
 use crate::test_daemon::{Ruvi, fake};
