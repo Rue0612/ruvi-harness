@@ -85,7 +85,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 |---|---|
 | `:Harness` | Start screen: write what you want, and a new agent starts on it |
 | `:Harness map` | Map of the running agents, in every project, and of your teams with their goals |
-| `:Harness teams` | The project's teams: the harness suggests them from the code, and you change and confirm them |
+| `:Harness teams` | All the project's teams: the harness suggests them from the code, and you change and confirm them |
 | `:HarnessWorktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:Harness start {agent}` | Start an agent in a new worktree |
 | `:Harness chat` | List this project's chats. `<CR>` goes on with one, also after its agent ended |
@@ -106,7 +106,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 - **AI models:** `a` in the menu chooses one agent and model for everything, and another for chats, the orchestrator or the agents of a team. `<C-a>` in a chat changes that chat: another model of the same agent keeps its memory, and another agent reads the chat again, which costs tokens ([decision 0042](./docs/decisions/0042-choosing-the-ai-model.md)). Nothing starts an orchestrator yet.
 - **Saved chats:** `<leader>hc`, `<C-o>` on the start screen or `c` in its menu lists this project's chats. `<CR>` goes on with one, even if its agent ended or its worktree is gone. `d` deletes it at once, for good. A chat not used for 30 days goes by itself ([decision 0024](./docs/decisions/0024-saved-chats.md)).
 - **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `q` goes back. Needs a Ruvi with decision 0042.
-- **Teams:** a team is a name and the folders and files it looks after. `:Harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text.
+- **Teams:** a team is a name and the folders and files it looks after. `:Harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Once confirmed, each card says how many goals it has. The map of teams shows only teams with a goal; `t` on its project card opens this screen, and closing it goes back (`q`, or `-` with a Ruvi that has `back`). Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text and be a folder.
 - **Build and Plan:** in Plan the agent only reads. `<Tab>` switches them in a chat too, for your next message.
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. The `shell` tool always asks.
 - **Chat:** each one is a tab, and closing it stops the current turn. `<CR>` on a review opens it, and on a tool's line the file it names. Open reviews, questions, reject reasons not sent yet and failed turns wait in the pending list (`<leader>hp`). A review you did not finish before closing Ruvi opens again with its chat.
@@ -178,6 +178,7 @@ accept_task = "y"       # marks work under review as done: asks first
 retry_task = "t"        # a new agent for a stuck task
 read_goal = "r"         # takes a finished goal off the map
 read_all = "R"          # takes them all off
+all_teams = "t"         # on the project's card: every team, idle ones too
 start_plan = "y"        # a plan that waits: asks first
 refuse_plan = "d"       # asks first
 ask_plan = "i"          # asks its agent for changes

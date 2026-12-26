@@ -27,6 +27,7 @@ fn map(draft: &Draft, picking: Option<&Picking>) -> Value {
         picking,
         note: Some("renamed"),
         keys: &TeamKeys::default(),
+        goals: None,
     };
     shown.map()
 }
@@ -107,4 +108,33 @@ fn while_choosing_a_team_nothing_else_works() {
     };
     let summary = map(&draft, Some(&some))["summary"][0]["text"].clone();
     assert_eq!(summary, "Send 1 path of App to which team?");
+}
+
+/// Confirmed teams are a list: each with its files and goals, idle ones too.
+#[test]
+fn confirmed_teams_are_listed_with_their_goals() {
+    let told = json!([
+        { "id": "area-1", "name": "App", "paths": ["src/app"] },
+        { "id": "area-2", "name": "Host", "paths": ["src/host"] },
+    ]);
+    let draft = Draft::new(serde_json::from_value(told).unwrap());
+    let goals = Goals::from([("area-1".to_owned(), 7)]);
+    let shown = Shown {
+        project: "demo",
+        draft: &draft,
+        counts: None,
+        picking: None,
+        note: None,
+        keys: &TeamKeys::default(),
+        goals: Some(&goals),
+    };
+    let map = shown.map();
+    let text = |at: usize, line: usize| map["nodes"][at]["card"]["lines"][line][0]["text"].clone();
+    assert_eq!(text(0, 0), "2 teams");
+    assert_eq!(text(0, 1), "1 with work");
+    assert_eq!(text(1, 1), "7 goals");
+    assert_eq!(text(2, 1), "no goal");
+    let first = map["summary"].as_array().unwrap().iter();
+    let first: String = first.filter_map(|span| span["text"].as_str()).collect();
+    assert_eq!(first, "demo › all teams   2 teams");
 }

@@ -318,7 +318,7 @@ impl Plugin {
         match sub {
             Subcommand::Home => return self.open_home(false),
             Subcommand::Map => return self.open_map(),
-            Subcommand::Teams => return self.open_teams(),
+            Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
             _ => {}
         }
