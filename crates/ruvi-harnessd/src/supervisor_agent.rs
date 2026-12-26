@@ -306,7 +306,8 @@ impl Supervisor {
             slot.sync_blocked(true);
             return Err(err);
         }
-        if let Some(refusal) = slot.spend().refusal() {
+        let refusal = slot.spend().refusal();
+        if let Some(refusal) = refusal {
             slot.sync_blocked(false);
             return Err((QUOTA_EXHAUSTED, refusal));
         }
@@ -491,3 +492,7 @@ fn stopped_agent(id: &str) -> RpcError {
 fn unknown_agent(id: &str) -> RpcError {
     (INVALID_PARAMS, format!("no running agent `{id}`"))
 }
+
+#[cfg(test)]
+#[path = "supervisor_agent_tests.rs"]
+mod tests;

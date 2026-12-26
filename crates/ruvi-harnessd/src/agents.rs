@@ -148,12 +148,17 @@ impl AgentSlot {
     /// Marks this agent's activity as blocked when the proxy kill-switch,
     /// per-agent spend cap, or global session budget stops further turns.
     pub fn sync_blocked(&self, session_budget_exceeded: bool) {
-        if self.proxy_killed() {
-            self.activity.block(PROXY_KILLED_REASON);
+        let reason = if self.proxy_killed() {
+            Some(PROXY_KILLED_REASON)
         } else if let Some(reason) = self.spend().blocked_reason() {
-            self.activity.block(reason);
+            Some(reason)
         } else if session_budget_exceeded {
-            self.activity.block(SESSION_BUDGET_REASON);
+            Some(SESSION_BUDGET_REASON)
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.activity.block(reason);
         }
     }
 
