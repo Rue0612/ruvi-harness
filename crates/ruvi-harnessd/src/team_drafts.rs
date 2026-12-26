@@ -332,8 +332,9 @@ impl Goals {
         Ok(id)
     }
 
-    /// The plan of `id`, for its pages. A draft also has its text and the
-    /// hash that an answer to it must name.
+    /// The plan of `id`, for its pages. A draft also has its text, the hash
+    /// that an answer to it must name, and those of its pages, as `agent/list`
+    /// has them.
     #[must_use]
     pub fn plan(&self, id: &str) -> Option<Value> {
         let kept = self.lock();
@@ -341,6 +342,13 @@ impl Goals {
             let mut plan = plan_json(draft.now.plan());
             plan["text"] = json!(draft.now.text);
             plan["hash"] = json!(draft.now.hash());
+            let pages = draft.now.plan();
+            plan["pageHash"] = json!(goal_hash(pages));
+            if let Some(tasks) = plan["tasks"].as_array_mut() {
+                for (page, task) in tasks.iter_mut().zip(&pages.tasks) {
+                    page["hash"] = json!(task_hash(pages, task));
+                }
+            }
             return Some(plan);
         }
         kept.goals.get(id).map(|goal| plan_json(goal.team.plan()))

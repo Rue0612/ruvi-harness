@@ -21,6 +21,7 @@ use crate::agents_map_changes::changes;
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
 use crate::host::{Host, HostError};
+use crate::plan_view::PlanView;
 use crate::protocol::{INVALID_PARAMS, Level, methods};
 use crate::team_map::OnTeam;
 use crate::team_places::Places;
@@ -54,9 +55,17 @@ pub enum Chosen {
     /// Open this one's chat.
     Agent(OnMap),
     /// Do this with a goal or a task.
-    Team(Box<OnTeam>, String),
+    Team(Box<OnTeam>, Wish),
     /// A card that is gone.
     Nothing,
+}
+
+/// What to do with a goal or a task.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wish {
+    pub action: String,
+    /// What the user wrote, for an action that asks for it.
+    pub text: String,
 }
 
 /// The plugin's map: one at a time, or none.
@@ -67,6 +76,8 @@ pub struct AgentsMap {
     closing: Arc<Notify>,
     /// Where each card of the teams is. A closed map keeps it.
     places: Arc<Mutex<Places>>,
+    /// What the user read of each plan. The map marks it.
+    pub plans: PlanView,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +92,7 @@ struct Source {
     place: Place,
     keys: KeysConfig,
     places: Arc<Mutex<Places>>,
+    plans: PlanView,
 }
 
 /// What Ruvi shows.
@@ -102,7 +114,9 @@ impl Source {
         let own = root.map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()));
         let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
         let needs = self.chats.needs();
-        cards(running, &needs, own.as_deref(), &self.keys, &mut places)
+        let mut running = running.clone();
+        self.plans.mark(&mut running.teams);
+        cards(&running, &needs, own.as_deref(), &self.keys, &mut places)
     }
 
     /// Asks the daemon for the agents, or for the next change after `seen`.
@@ -128,6 +142,17 @@ impl AgentsMap {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Goes to the open map. `false` when there is none.
+    pub async fn focus(&self, host: &Host) -> bool {
+        let open = self.lock().as_ref().map(|open| open.flow);
+        let Some(flow) = open else {
+            return false;
+        };
+        let focus = json!({ "flow": flow });
+        let went = host.request::<_, Value>(methods::UI_FLOW_FOCUS, &focus);
+        went.await.is_ok()
+    }
+
     /// Opens the map, or goes to the open one. `keys` has those of
     /// its cards.
     pub async fn open(
@@ -137,13 +162,8 @@ impl AgentsMap {
         place: Place,
         keys: &KeysConfig,
     ) -> Result<(), (Level, String)> {
-        let open = self.lock().as_ref().map(|open| open.flow);
-        if let Some(flow) = open {
-            let focus = json!({ "flow": flow });
-            let went = host.request::<_, Value>(methods::UI_FLOW_FOCUS, &focus);
-            if went.await.is_ok() {
-                return Ok(());
-            }
+        if self.focus(host).await {
+            return Ok(());
         }
         let source = Source {
             host: host.clone(),
@@ -151,6 +171,7 @@ impl AgentsMap {
             place,
             keys: keys.clone(),
             places: Arc::clone(&self.places),
+            plans: self.plans.clone(),
         };
         let running = source.ask(None).await.map_err(|err| (Level::Warn, err))?;
         let map = source.cards(&running);
@@ -279,7 +300,13 @@ impl AgentsMap {
             match (action, open.agents.get(node), open.teams.get(node)) {
                 (NEW, ..) => Chosen::New,
                 (OPEN, Some(agent), _) => Chosen::Agent(agent.clone()),
-                (_, _, Some(team)) => Chosen::Team(Box::new(team.clone()), action.to_owned()),
+                (_, _, Some(team)) => {
+                    let wish = Wish {
+                        action: action.to_owned(),
+                        text: params["text"].as_str().unwrap_or_default().to_owned(),
+                    };
+                    Chosen::Team(Box::new(team.clone()), wish)
+                }
                 _ => Chosen::Nothing,
             },
         )

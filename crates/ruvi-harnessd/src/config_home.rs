@@ -86,6 +86,18 @@ pub struct KeysConfig {
     pub read_goal: String,
     /// The map: takes every finished goal off it.
     pub read_all: String,
+    /// The map: starts the plan of the card, after a question.
+    pub start_plan: String,
+    /// The map: drops the plan, after a question.
+    pub refuse_plan: String,
+    /// The map: asks the agent that wrote the plan for changes.
+    pub ask_plan: String,
+    /// The map: goes back to the plan before its last change.
+    pub undo_plan: String,
+    /// The pages of a plan: the next one.
+    pub next_page: String,
+    /// The pages of a plan: the one before.
+    pub previous_page: String,
     /// The home's menu: the AI models.
     pub models: String,
     /// Changes the AI of a chat, while writing in it.
@@ -170,6 +182,12 @@ impl Default for KeysConfig {
             retry_task: "t".to_owned(),
             read_goal: "r".to_owned(),
             read_all: "R".to_owned(),
+            start_plan: "y".to_owned(),
+            refuse_plan: "d".to_owned(),
+            ask_plan: "i".to_owned(),
+            undo_plan: "u".to_owned(),
+            next_page: "n".to_owned(),
+            previous_page: "p".to_owned(),
             models: "a".to_owned(),
             change_model: "<C-a>".to_owned(),
             next_role: "<Tab>".to_owned(),

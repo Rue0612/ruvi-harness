@@ -213,6 +213,9 @@ fn hidden_characters_show_on_the_pages_and_stay_in_the_text() {
     let odd = plan(&["x"]).replace("fn x() {}", "// a\u{202e}b\\nfn x() {}");
     let id = goals.propose(&text("a-1", &odd), None).unwrap();
     let page = goals.plan(&id).unwrap();
+    let listed = &goals.list()[0];
+    assert_eq!(page["pageHash"], listed["pageHash"]);
+    assert_eq!(page["tasks"][0]["hash"], listed["tasks"][0]["hash"]);
     assert_eq!(page["text"], json!(odd));
     assert_eq!(page["tasks"][0]["test"]["code"], "// a\\u202eb\nfn x() {}");
 }

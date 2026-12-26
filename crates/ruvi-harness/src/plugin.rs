@@ -231,12 +231,7 @@ impl Plugin {
             #[cfg(unix)]
             home_methods::UI_KEY => self.view_key(params),
             #[cfg(unix)]
-            home_methods::UI_CLOSED => {
-                self.saved.closed(&params);
-                self.models.closed(&params);
-                self.teams.view_closed(&params);
-                self.worktrees.closed(params);
-            }
+            home_methods::UI_CLOSED => self.view_closed(params),
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
