@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::chat::CHAT_PROMPT;
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::git::{GIT_PROMPT, look};
+use super::models::{REFUSED, capabilities};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::stop::{DEAF_PROMPT, LONG_COMMAND, LONG_COMMAND_PROMPT, go_deaf};
@@ -44,7 +45,8 @@ pub fn run_fake_driver() {
             out.flush().unwrap();
         };
         match msg["method"].as_str().unwrap_or_default() {
-            "driver/initialize" => reply(&mut out, &id.unwrap(), json!({ "protocolVersion": 1 })),
+            _ if must_fail(&msg) => fail(&mut out, id.as_ref()),
+            "driver/initialize" => reply(&mut out, &id.unwrap(), capabilities()),
             "driver/session_open" => {
                 opened = msg["params"].clone();
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
@@ -103,9 +105,6 @@ pub fn run_fake_driver() {
             }
             "driver/prompt" if msg["params"]["prompt"] == SILENT_PROMPT => {
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
-            }
-            "driver/prompt" if msg["params"]["prompt"] == FAIL_PROMPT => {
-                fail(&mut out, id.as_ref());
             }
             "driver/prompt" => {
                 emit(
@@ -167,6 +166,11 @@ fn stream_events() -> [Value; 4] {
         json!({ "type": "text_delta", "text": "two" }),
         json!({ "type": "quota_exhausted", "provider_id": BACKEND, "reason": "slow down" }),
     ]
+}
+
+/// Whether the driver answers `msg` with an error.
+fn must_fail(msg: &Value) -> bool {
+    msg["params"]["prompt"] == FAIL_PROMPT || msg["params"]["model"] == REFUSED
 }
 
 /// Reports usage, then fails the prompt `id`.

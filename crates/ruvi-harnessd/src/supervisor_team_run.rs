@@ -15,6 +15,7 @@ use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::json;
 
 use crate::agents::AgentSlot;
+use crate::models::ModelUse;
 use crate::supervisor::{QUOTA_EXHAUSTED, RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
 use crate::worktrees::WorktreeStore;
@@ -150,6 +151,9 @@ impl Supervisor {
         let Some((root, backend, file, prompt)) = known.flatten() else {
             return Ok(false);
         };
+        let (backend, model) = self
+            .chosen_model(ModelUse::Team)
+            .map_or((backend, None), |choice| (choice.agent, choice.model));
         let config = self.agent_config(&backend)?;
         let store = WorktreeStore::open(&root, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
@@ -157,7 +161,7 @@ impl Supervisor {
             return Ok(false);
         };
         let prepare = |worktree: &_| self.leave_empty_test(&store, worktree, &file);
-        let started = self.start_new(&store, (&backend, &config), lease_id, prepare);
+        let started = self.start_new(&store, (&backend, &config, model), lease_id, prepare);
         let (info, _) = started.inspect_err(|_| self.release_lease(lease_id))?;
         let map = self.map_around(&store, &info.id, goal, task);
         let given = self.goals.change(goal, |goal| {

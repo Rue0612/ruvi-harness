@@ -24,6 +24,8 @@ mod fixed_files;
 mod git;
 #[path = "agent_zone_a/home.rs"]
 mod home;
+#[path = "agent_zone_a/models.rs"]
+mod models;
 #[path = "agent_zone_a/saved_chats.rs"]
 mod saved_chats;
 #[path = "agent_zone_a/shell.rs"]
@@ -120,6 +122,8 @@ fn main() {
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
     saved_chats::a_running_agents_chat_stays(&fx);
+    models::an_agent_runs_the_model_chosen_for_it(&fx);
+    models::another_agent_takes_over(&fx);
     // No name of a project or a home may keep its agents from starting.
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
@@ -128,7 +132,7 @@ fn main() {
     team::a_team_keeps_its_limits();
     team::a_team_that_cannot_start_says_why();
     team::a_team_goes_on_after_the_daemon_started_again();
-    println!("agent_zone_a: all 27 checks passed");
+    println!("agent_zone_a: all 29 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -176,17 +180,7 @@ impl Fixture {
 
     /// With extra top-level keys and extra keys in the agent's table.
     fn supervisor_with(&self, command: &Path, top: &Value, agent: &Value) -> Supervisor {
-        let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref())
-            .unwrap()
-            .unwrap_or_default();
-        let mut entry = json!({
-            "kind": "driver",
-            "command": [command],
-            "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo,
-                git::SHARED_GIT_ENV: self.repo.join(".git"), GIT_HELPERS_ENV: helpers },
-            "home_files": [{ "source": self.login, "target": LOGIN_TARGET }],
-            "home_writable": [home::WRITABLE_DIR],
-        });
+        let mut entry = self.agent(command);
         extend(&mut entry, agent);
         let mut table = json!({ "agents": { BACKEND: entry } });
         extend(&mut table, top);
@@ -194,6 +188,21 @@ impl Fixture {
         assert_eq!(problem, None);
         Supervisor::with_config(&self.data, config)
             .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
+    }
+
+    /// The table of an agent that runs `command`.
+    fn agent(&self, command: &Path) -> Value {
+        let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref())
+            .unwrap()
+            .unwrap_or_default();
+        json!({
+            "kind": "driver",
+            "command": [command],
+            "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo,
+                git::SHARED_GIT_ENV: self.repo.join(".git"), GIT_HELPERS_ENV: helpers },
+            "home_files": [{ "source": self.login, "target": LOGIN_TARGET }],
+            "home_writable": [home::WRITABLE_DIR],
+        })
     }
 
     fn worktree_count(&self, sup: &Supervisor) -> usize {

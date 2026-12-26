@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::agents::AgentSlot;
 use crate::explain::{
     ExplanationStore, KeyParts, Question, StoredExplanation, cache_key, lines_of, prompt, sanitize,
 };
@@ -92,7 +93,7 @@ impl Supervisor {
         let before = side(&mut reader, trees[0], &old_graph, &symbol)?;
         let after = side(&mut reader, trees[1], &new_graph, &symbol)?;
         let neighbors = neighbor_hashes(&new_graph, &old_graph, &symbol);
-        let model = self.agent_fingerprint(&slot.info.backend);
+        let model = self.agent_fingerprint(&slot);
         let key = cache_key(&KeyParts {
             agent: &slot.info.backend,
             model: &model,
@@ -157,16 +158,17 @@ impl Supervisor {
         Ok(json!({ "cancelled": self.explains.cancel(&req.request) }))
     }
 
-    /// Hex SHA-256 of the agent's configuration: a changed command, model
-    /// flag or environment never serves answers given under the old one.
-    fn agent_fingerprint(&self, backend: &str) -> String {
+    /// Hex SHA-256 of the agent's configuration and model: a changed command,
+    /// model or environment never serves answers given under the old one.
+    fn agent_fingerprint(&self, slot: &AgentSlot) -> String {
         let config = self
             .config
             .agents
-            .get(backend)
+            .get(&slot.info.backend)
             .and_then(|config| serde_json::to_string(config).ok())
             .unwrap_or_default();
-        hex(&Sha256::digest(config.as_bytes()))
+        let model = slot.model().next.clone().unwrap_or_default();
+        hex(&Sha256::digest(format!("{config}\n{model}")))
     }
 }
 

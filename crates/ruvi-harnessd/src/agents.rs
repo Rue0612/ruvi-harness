@@ -19,10 +19,12 @@ use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_stop::{SharedBackend, end_backend};
 use crate::agent_turn_asks::TurnAsks;
+pub(crate) use crate::agents_launch::harness_mcp_servers;
 pub use crate::agents_launch::{LaunchError, LaunchInputs, launch};
 use crate::backend::CancelHandle;
 use crate::chats::{ChatKey, Hold};
 use crate::spend::AgentSpend;
+use crate::supervisor_models::RunningModel;
 use crate::worktrees::AgentGit;
 
 /// Directory under the daemon data dir holding one directory per agent.
@@ -56,6 +58,8 @@ pub struct ListedAgent {
     /// What the agent is.
     #[serde(flatten)]
     pub info: AgentInfo,
+    /// The model of its next turn, or `None` for the one it uses by itself.
+    pub model: Option<String>,
     /// What it does.
     #[serde(flatten)]
     pub doing: Doing,
@@ -107,6 +111,7 @@ pub struct AgentSlot {
     pub(crate) stopped: AtomicBool,
     pub(crate) turns: AtomicU64,
     pub(crate) spend: Mutex<AgentSpend>,
+    pub(crate) model: Mutex<RunningModel>,
     pub(crate) resources: Mutex<Option<ZoneResources>>,
 }
 
@@ -114,6 +119,11 @@ impl AgentSlot {
     /// What this agent has spent, against its own cap.
     pub fn spend(&self) -> std::sync::MutexGuard<'_, AgentSpend> {
         self.spend.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The model this agent runs, and the one it runs next.
+    pub(crate) fn model(&self) -> std::sync::MutexGuard<'_, RunningModel> {
+        self.model.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Numbers the agent's turns from 1.
@@ -217,6 +227,7 @@ impl AgentTable {
     pub fn list(&self) -> Vec<ListedAgent> {
         let listed = |slot: &Arc<AgentSlot>| ListedAgent {
             info: slot.info.clone(),
+            model: slot.model().next.clone(),
             doing: slot.activity.doing(),
         };
         self.lock().values().map(listed).collect()

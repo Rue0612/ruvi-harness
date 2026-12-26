@@ -427,6 +427,14 @@ impl Goals {
         self.lock().goals.get(id).map(look)
     }
 
+    /// Whether `agent` of `root` does a task of a goal.
+    #[must_use]
+    pub fn have_agent(&self, root: &Path, agent: &str) -> bool {
+        let kept = self.lock();
+        let mut goals = kept.goals_of(root);
+        goals.any(|goal| goal.working().iter().any(|(_, at_work)| at_work == agent))
+    }
+
     /// Changes goal `id`, when there is one, and tells it.
     pub fn change<T>(&self, id: &str, change: impl FnOnce(&mut Goal) -> T) -> Option<T> {
         // Saved under the lock, so an older state never comes last.

@@ -16,6 +16,7 @@ use crate::chats::Chats;
 use crate::config::HarnessConfig;
 use crate::config_agents::default_sidecars_dir;
 use crate::explain::PendingExplains;
+use crate::models::Models;
 use crate::peer::PeerAsk;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
@@ -83,6 +84,8 @@ pub struct Supervisor {
     pub(crate) chats: Chats,
     /// What teams of agents work on.
     pub(crate) goals: Goals,
+    /// The AI models the user chose.
+    pub(crate) models: Models,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +166,7 @@ impl Supervisor {
         Self {
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             chats: Chats::new(collective.data_dir()),
+            models: Models::new(collective.data_dir()),
             collective,
             config,
             initial_quotas,
@@ -282,6 +286,9 @@ impl Supervisor {
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
             "agent/list" => Ok(self.handle_agent_list(&params)),
+            "agent/model" => self.handle_agent_model(params),
+            "model/list" => Ok(self.handle_model_list()),
+            "model/set" => self.handle_model_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             "backend/list" => Ok(self.handle_backend_list()),

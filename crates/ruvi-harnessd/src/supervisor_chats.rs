@@ -106,6 +106,7 @@ impl Supervisor {
             json!({
                 "id": chat.id,
                 "backend": chat.backend,
+                "model": chat.model,
                 "title": chat.title,
                 "lastUsed": chat.last_used,
                 "running": self.agents.get(&root, &chat.id).is_some(),
@@ -142,7 +143,7 @@ impl Supervisor {
         let kept = self.chats.change(&slot.chat, |chat| {
             chat.title = chat.title.take().or(title);
             chat.last_used = now();
-            chat.remade = false;
+            (chat.remade, chat.unread) = (false, false);
         });
         if let Err(err) = kept {
             eprintln!("ruvi-harnessd: chat `{}`: {err}", slot.chat.id());

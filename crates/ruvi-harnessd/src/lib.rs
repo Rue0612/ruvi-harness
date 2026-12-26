@@ -70,6 +70,8 @@ mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
 mod last_agent;
+#[cfg(unix)]
+pub mod models;
 pub mod mutation;
 pub mod peer;
 pub mod proofs;
@@ -88,8 +90,12 @@ mod supervisor_capsule;
 mod supervisor_chats;
 #[cfg(unix)]
 mod supervisor_explain;
+#[cfg(unix)]
+mod supervisor_handover;
 mod supervisor_join;
 mod supervisor_joined;
+#[cfg(unix)]
+mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
 #[cfg(unix)]
