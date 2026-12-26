@@ -9,11 +9,11 @@ use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
     Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::chat::Chats;
-use crate::host::Host;
 use crate::mode::view_key;
 use crate::plan_pages::Plan;
 use crate::team_list::Teams;

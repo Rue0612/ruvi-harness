@@ -8,10 +8,10 @@ use ruvi_harnessd::client::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
     Level, Span, Style, UiKeyParams, View, ViewId, ViewKind, ViewRef, methods,
 };
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::complete::{Item, running_items, worktree_items};
-use crate::host::Host;
 use crate::mode::{span, view_key};
 
 /// What the window sends for the key that opens a worktree.

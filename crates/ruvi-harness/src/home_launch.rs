@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::chat::{self, Chats, Start, Target};
 use crate::home::{Home, NO_AGENT_ERROR};
 use crate::home_facts::{Place, told};
-use crate::host::Host;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// One text on its way to a new agent.
 pub(crate) struct Launch {

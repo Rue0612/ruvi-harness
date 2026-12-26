@@ -6,14 +6,14 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ruvi_harnessd::chats::{Chat, ChatKey, Chats, now};
+use ruvi_harnessd::chats::{Chat, ChatKey, Chats, WorksFor, now};
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::chat::Target;
-use crate::host::Host;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Answers every request to `socket` with `answer`, until the test ends.
 pub fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
@@ -83,6 +83,7 @@ impl Daemon {
             model: None,
             unread: false,
             memory: 0,
+            works_for: WorksFor::default(),
         };
         chats.store(&hold.unwrap(), &chat).unwrap();
         Target {

@@ -103,7 +103,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 `<Tab>` completes subcommands, ids and agent names.
 
 - **Start screen:** `<leader>hn` opens it, and `home = "ruvi-harness"` in your `config.toml` makes it Ruvi's first screen. `<CR>` starts the agent, `<Tab>` switches Build and Plan, `<C-a>` the agent. `<Esc>` shows the menu and `i` goes back to the text.
-- **AI models:** `a` in the menu chooses one agent and model for everything, and another for chats, the orchestrator or the agents of a team. `<C-a>` in a chat changes that chat: another model of the same agent keeps its memory, and another agent reads the chat again, which costs tokens ([decision 0042](./docs/decisions/0042-choosing-the-ai-model.md)). Nothing starts an orchestrator yet.
+- **AI models:** `a` in the menu chooses one agent and model for everything, and another for chats, the orchestrator or the agents of a team. `<C-a>` in a chat changes that chat: another model of the same agent keeps its memory, and another agent reads the chat again, which costs tokens ([decision 0042](./docs/decisions/0042-choosing-the-ai-model.md)). Nothing starts an orchestrator yet. On the map, `a` on a card with an agent and `m` change that agent's model; an agent of a team stays the same agent.
 - **Saved chats:** `<leader>hc`, `<C-o>` on the start screen or `c` in its menu lists this project's chats. `<CR>` goes on with one, even if its agent ended or its worktree is gone. `d` deletes it at once, for good. A chat not used for 30 days goes by itself ([decision 0024](./docs/decisions/0024-saved-chats.md)).
 - **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `q` goes back. Needs a Ruvi with decision 0042.
 - **Teams:** a team is a name and the folders and files it looks after. `:Harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Once confirmed, each card says how many goals it has. A task that waits because another goal works on the same code says `Waits for:` and that goal. When works of two goals pass alone and fail together, both cards say `Fails with:` and the other goal ([decision 0048](./docs/decisions/0048-works-of-two-goals-that-fail-together.md)). The map of teams shows only teams with a goal; `t` on its project card opens this screen, and closing it goes back (`q`, or `-` with a Ruvi that has `back`). Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text and be a folder.
@@ -137,7 +137,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25) |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository |
 | `saved_chats_days` | `30` | Days a chat is kept after its last message, and an idle team after its last change. `0` deletes a chat when its agent ends, and never writes a team to disk |
-| `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried |
+| `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
 
 ### Start screen
@@ -164,6 +164,7 @@ pending = "p"
 worktrees = "w"
 chats = "c"
 models = "a"
+map_model = "m"         # in the menu of a card of the map
 # The AI models.
 change_model = "<C-a>"  # in a chat, while you write
 next_role = "<Tab>"     # in a chat's window of models

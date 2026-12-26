@@ -1,10 +1,11 @@
 //! An open review joined again with the user's files, after they changed
 //! (`docs/collective-design.md` §8, Ruvi's decision 0050).
 
-use ruvi_plugin_sdk::protocol::{STALE_VERSION, methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::host::Host;
+use ruvi_plugin_sdk::protocol::{STALE_VERSION, methods};
+
 use crate::review::{assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
 

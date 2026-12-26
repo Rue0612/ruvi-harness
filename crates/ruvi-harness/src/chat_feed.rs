@@ -14,6 +14,7 @@ use ruvi_plugin_sdk::protocol::{
     ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatPlaceParams,
     ChatUpdateParams, ChatWriteParams, TabRef, methods,
 };
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -22,7 +23,6 @@ use crate::chat::Target;
 use crate::chat_history::{Saver, TOGETHER, writer};
 use crate::chat_marks::Mark;
 use crate::chat_output::{ChatOut, clean};
-use crate::host::Host;
 use crate::news::News;
 
 /// Blocks Ruvi keeps in a chat; the oldest go first (`:help plugin-api`).

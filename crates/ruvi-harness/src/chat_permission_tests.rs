@@ -2,8 +2,9 @@
 //! timeout (with `$/cancelRequest` sent to Ruvi), size-limit refusal, and host
 //! RPC error.
 
+use ruvi_harnessd::agent_team::{AGENT_TEAM, CHOICE};
+
 use super::*;
-use crate::host::CANCEL_REQUEST;
 
 type DialogResponder = Box<dyn FnOnce(&Host, &Value)>;
 
@@ -50,7 +51,7 @@ async fn run_permission_outcome(
                     f(&host, &call);
                 }
             }
-            Some(CANCEL_REQUEST) => {
+            Some(ruvi_plugin_sdk::tokio::host::CANCEL_REQUEST) => {
                 assert!(call.get("id").is_none(), "cancel must be a notification");
                 cancelled = Some(call["params"]["id"].clone());
             }
@@ -121,4 +122,58 @@ async fn permission_outcomes_render_distinct_status_and_cancel_on_timeout() {
     assert!(dialog_id.is_some());
     assert_eq!(rpc_err, "Allow shell?\nls\nfailed: ui unavailable");
     assert_eq!(cancel, None);
+}
+
+/// Stopping the agent takes its question about a team away.
+#[tokio::test]
+async fn a_stopped_agents_team_question_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = daemon(
+        dir.path(),
+        vec![
+            (
+                "agent/prompt",
+                Box::new(|request, writer| {
+                    let ask = json!({ "jsonrpc": "2.0", "id": 92, "method": AGENT_TEAM,
+                        "params": { "goal": "g", "tasks": 1, "timeoutSecs": 60 } });
+                    writeln!(writer, "{ask}").unwrap();
+                    let mut line = String::new();
+                    BufReader::new(writer.try_clone().unwrap())
+                        .read_line(&mut line)
+                        .unwrap();
+                    let said: Value = serde_json::from_str(&line).unwrap();
+                    assert_eq!(said["result"][CHOICE], Value::Null);
+                    reply(writer, request, &json!({ "text": "done" }));
+                }),
+            ),
+            (
+                "agent/list",
+                Box::new(|request, writer| reply(writer, request, &json!({ "agents": [] }))),
+            ),
+        ],
+    );
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(&host, json!({ "input": INPUT, "text": "go" }));
+    turn_start(&host, &mut rx, &json!([])).await;
+    let (mut asked, mut gone) = (None, None);
+    while gone.is_none() {
+        let call = rx.recv().await.unwrap();
+        match call["method"].as_str() {
+            Some(methods::UI_CONFIRM) => asked = Some(call["id"].clone()),
+            Some(ruvi_plugin_sdk::tokio::host::CANCEL_REQUEST) => {
+                gone = Some(call["params"]["id"].clone());
+            }
+            _ => answer(&host, &call, &Value::Null),
+        }
+    }
+    assert_eq!(gone, asked);
+    // What the chat still sends as the turn ends.
+    tokio::spawn(async move {
+        while let Some(call) = rx.recv().await {
+            answer(&host, &call, &Value::Null);
+        }
+    });
+    tokio::task::spawn_blocking(move || served.join().unwrap())
+        .await
+        .unwrap();
 }

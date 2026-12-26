@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::agents::AgentSlot;
 use crate::chats::messages::Block;
-use crate::chats::{ChatKey, now};
+use crate::chats::{ChatKey, WorksFor, now};
 use crate::git_reader::ObjectId;
 use crate::supervisor::{
     CHAT_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
@@ -134,6 +134,7 @@ impl Supervisor {
                 "title": chat.title,
                 "lastUsed": chat.last_used,
                 "running": self.agents.get(&root, &chat.id).is_some(),
+                "team": chat.works_for == WorksFor::Team,
             })
         });
         Ok(json!({ "chats": listed.collect::<Vec<_>>() }))
@@ -171,6 +172,30 @@ impl Supervisor {
         });
         if let Err(err) = kept {
             eprintln!("ruvi-harnessd: chat `{}`: {err}", slot.chat.id());
+        }
+    }
+
+    /// Notes that the agent of `key` does a task of a team.
+    pub(crate) fn mark_team(&self, key: &ChatKey) {
+        if let Err(err) = self
+            .chats
+            .change(key, |chat| chat.works_for = WorksFor::Team)
+        {
+            eprintln!("ruvi-harnessd: chat `{}`: {err}", key.id());
+        }
+    }
+
+    /// Ends the agent of `slot` when it is a team's and its team doesn't use
+    /// it, so talking to it or reviewing its work holds no place. Its chat
+    /// starts it again. One cut off by the egress kill-switch stays refused.
+    pub(crate) fn close_if_idle(&self, slot: &AgentSlot) {
+        let info = &slot.info;
+        let team = self
+            .chats
+            .load(&slot.chat)
+            .is_ok_and(|chat| chat.works_for == WorksFor::Team);
+        if team && !slot.proxy_killed() && !self.goals.at_work(&info.repo_root, &info.id) {
+            self.close_agent(&info.repo_root, &info.id);
         }
     }
 

@@ -13,6 +13,7 @@ use ruvi_plugin_sdk::protocol::{
     METHOD_NOT_FOUND, Span, Style, TabOpenParams, TabOpenResult, TabRef, UiInputKeyParams,
     UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams, methods,
 };
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -21,7 +22,6 @@ pub use crate::home_facts::Place;
 use crate::home_facts::{Facts, facts};
 use crate::home_launch::Launch;
 use crate::home_logo::{Frame, frames, logo};
-use crate::host::{Host, HostError};
 use crate::mode::{Mode, SWITCH_MODE, span, view_key};
 use crate::models_rows::Choice;
 

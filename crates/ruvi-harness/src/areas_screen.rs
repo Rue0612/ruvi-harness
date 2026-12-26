@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ruvi_plugin_sdk::protocol::{
     Level, UiConfirmResult, UiKeyParams, UiUpdateParams, ViewId, ViewRef, methods,
 };
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -23,7 +24,6 @@ use crate::areas_cards::{
 use crate::areas_draft::Draft;
 use crate::areas_state::{Areas, Problem, Source, State, USE, question, start, suggested};
 use crate::areas_window::{self as window, MARK, SEND, SPLIT, TAKE_OUT, Window};
-use crate::host::Host;
 use crate::plugin::show;
 
 /// The tab's title.

@@ -26,6 +26,7 @@ use ruvi_plugin_sdk::protocol::{
     UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams,
     methods,
 };
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
 use crate::chat_feed::{Feed, Opens, named_file};
@@ -33,7 +34,6 @@ use crate::chat_history::Saver;
 use crate::chat_output::{self, ChatOut, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
-use crate::host::{Host, HostError};
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::models_rows::Choice;
 use crate::news::News;
@@ -454,6 +454,7 @@ pub async fn open(
 
 #[path = "chat_ai.rs"]
 mod ai;
+pub(crate) use ai::running as running_ai;
 #[path = "chat_asks.rs"]
 mod asks;
 #[path = "chat_locate.rs"]
@@ -465,7 +466,7 @@ mod unfinished;
 
 use asks::InTeam;
 pub use asks::{one_line, team_place};
-pub use locate::{locate, worktree};
+pub use locate::{is_running, locate, worktree};
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]

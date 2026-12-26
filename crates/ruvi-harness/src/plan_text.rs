@@ -11,11 +11,11 @@ use std::time::Duration;
 
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_plugin_sdk::protocol::{Level, methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agents_map_cards::count;
-use crate::host::Host;
 
 /// The event of Ruvi when a file was written.
 pub(crate) const WRITTEN: &str = "BufWritePost";

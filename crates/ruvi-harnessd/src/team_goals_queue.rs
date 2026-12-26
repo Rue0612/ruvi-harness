@@ -1,6 +1,8 @@
 //! Goals of one project that want the same code take turns (decision
 //! `0040`).
 
+use std::path::Path;
+
 use collective::plan::Task;
 
 use serde_json::{Value, json};
@@ -58,6 +60,14 @@ impl Kept {
 }
 
 impl Goals {
+    /// Whether a task of a goal has `agent` of `root` at work now.
+    #[must_use]
+    pub fn at_work(&self, root: &Path, agent: &str) -> bool {
+        let kept = self.lock();
+        let mut goals = kept.goals_of(root);
+        goals.any(|goal| !goal.is_over() && goal.working().iter().any(|(_, its)| its == agent))
+    }
+
     /// The tasks of goal `id` that an agent may open for now, or `None` when
     /// the goal is over.
     #[must_use]

@@ -14,11 +14,11 @@ use super::{Chat, Chats, Target};
 use crate::agents_map_cards::project_name;
 use crate::chat_feed::Feed;
 use crate::confirm::allowed;
-use crate::host::Host;
 use crate::outcome::Agent;
 use crate::team_asks::{card, is_new_name, words};
 use crate::team_list::{Ask, Goal, Task, Teams};
 use crate::team_minimap::minimap;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Separates a team from its agent.
 const STEP: &str = " › ";

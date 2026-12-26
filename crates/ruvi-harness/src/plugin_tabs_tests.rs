@@ -117,6 +117,20 @@ async fn a_chat_whose_agent_ended_goes_on() {
     assert_eq!(told, [format!("claude-1: {GOES_ON}")]);
 }
 
+/// Reviewing a team's work takes no place: its agent starts with a message.
+#[tokio::test]
+async fn a_teams_chat_opens_without_its_agent() {
+    let chat = json!({ "id": "claude-1", "title": "Fix it", "lastUsed": 0, "running": false, "team": true });
+    let mut rig = Rig::new(&[], &[("chat/list", json!({ "chats": [chat] }))]).await;
+    rig.choose().await;
+    let tab = rig.take(methods::TAB_OPEN, &json!({ "tab": TAB })).await;
+    assert_eq!(tab["root"], "/wt");
+    rig.take(methods::UI_INPUT_OPEN, &json!({ "input": 8 }))
+        .await;
+    rig.take(methods::CHAT_PENDING, &Value::Null).await;
+    assert!(!rig.was_asked("chat/continue"));
+}
+
 /// `:Harness chat` and its key open the list of the home.
 #[tokio::test]
 async fn the_command_and_the_key_list_the_chats() {

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::chat::{Target, locate};
-use crate::host::Host;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Most blocks sent in one call. A full one takes 128 KiB, and a call to
 /// the daemon at most 4 MiB.
@@ -156,6 +156,14 @@ pub fn find(target: &Target) -> Result<Option<PathBuf>, String> {
     } else {
         Err(problem)
     }
+}
+
+/// Whether `target`'s agent does a task of a team: it starts only for a
+/// message of the user. Blocks on the daemon.
+pub fn of_a_team(target: &Target) -> Result<bool, String> {
+    let listed = call(target, "chat/list", json!({})).map_err(|err| err.to_string())?;
+    let mut chats = listed["chats"].as_array().into_iter().flatten();
+    Ok(chats.any(|chat| chat["id"] == *target.id && chat["team"] == true))
 }
 
 /// Starts the agent of `target`'s saved chat again. Blocks on the daemon.

@@ -158,7 +158,9 @@ async fn a_call_that_is_over_leaves_no_question() {
     rig.show(&["ls"]);
     let question = rig.until(methods::UI_CONFIRM).await;
     rig.show(&[]);
-    let cancel = rig.until(crate::host::CANCEL_REQUEST).await;
+    let cancel = rig
+        .until(ruvi_plugin_sdk::tokio::host::CANCEL_REQUEST)
+        .await;
     assert_eq!(cancel["params"]["id"], question["id"]);
     let update = rig.until(methods::CHAT_UPDATE).await;
     let text = format!("Allow shell? ls\nInput: {{}}\n{OVER}");

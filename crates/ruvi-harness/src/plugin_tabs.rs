@@ -1,23 +1,24 @@
 //! The tabs and windows the plugin opens: the home, chats and the lists of
 //! worktrees and saved chats.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ruvi_plugin_sdk::protocol::{Level, PERMISSION_DENIED, methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
-use crate::agents_map::{Chosen, OnMap};
+use crate::agents_map::{Chosen, OnMap, OnModel};
 use crate::areas_state;
 use crate::chat::{self, Chats, Target};
 use crate::chat_feed::Feed;
-use crate::chat_history::{GoesOn, REMADE, find, go_on};
+use crate::chat_history::{GoesOn, REMADE, find, go_on, of_a_team};
 use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
-use crate::host::Host;
-use crate::models_view::{Asked, FromChat};
+use crate::models_rows::Choice;
+use crate::models_view::{Asked, For, Who, ask};
 use crate::team_waits::TeamWaits;
 
 /// Told, after the agent's id, when its chat goes on.
@@ -126,13 +127,35 @@ impl Plugin {
     }
 
     /// Opens the window of AI models, from the home or from a chat.
-    fn show_models(&self, chat: Option<FromChat>) {
+    fn show_models(&self, one: Option<For>) {
         let Some(session) = self.session.clone().filter(|_| self.needs_ui("models")) else {
             return;
         };
         let (view, host) = (self.models.clone(), self.host.clone());
         let (socket, keys) = (session.socket(), session.config.keys.clone());
-        tokio::spawn(async move { view.show(&host, socket, keys, chat).await });
+        tokio::spawn(async move { view.show(&host, socket, keys, one).await });
+    }
+
+    /// Opens the window of AI models for the agent of a card.
+    fn show_card_models(&self, card: OnModel) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let target = Target {
+            id: card.id.clone(),
+            project_root: card.root.clone(),
+            socket: session.socket(),
+        };
+        let (view, host) = (self.models.clone(), self.host.clone());
+        let keys = session.config.keys.clone();
+        tokio::spawn(async move {
+            let now = chat::running_ai(&target).await;
+            let one = For {
+                who: Who::Card(card),
+                now,
+            };
+            view.show(&host, target.socket, keys, Some(one)).await;
+        });
     }
 
     /// Does what a key of the window of AI models asked.
@@ -149,9 +172,20 @@ impl Plugin {
                     home.choice_changed(place).await;
                 });
             }
-            Asked::Change { input, to } => {
+            Asked::Change { who, to } => {
                 let chats = self.chats.clone();
-                tokio::spawn(async move { chats.change_ai(&host, input, to).await });
+                // An open chat shows what changed, also when the map asked.
+                let input = match &who {
+                    Who::Chat(input) => Some(*input),
+                    Who::Card(card) => chats.box_of(&card.root, &card.id),
+                };
+                tokio::spawn(async move {
+                    match (input, who) {
+                        (Some(input), _) => chats.change_ai(&host, input, to).await,
+                        (None, Who::Card(card)) => change_card(&host, &socket, &card, &to).await,
+                        (None, Who::Chat(_)) => {}
+                    }
+                });
             }
         }
     }
@@ -195,6 +229,7 @@ impl Plugin {
             Some(Chosen::New) => self.open_home(false),
             Some(Chosen::Teams) => self.open_teams(true),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
+            Some(Chosen::Model(card)) => self.show_card_models(card),
             Some(Chosen::Team(about, wish)) => self.team_action(*about, wish),
             Some(Chosen::Nothing) => {}
         }
@@ -264,15 +299,22 @@ impl Plugin {
 }
 
 /// Goes to the chat with `target`, or opens it in a tab. An agent that ended
-/// starts again.
+/// starts again, but for a team's, which opens asleep.
 pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
     let id = target.id.clone();
     let running = match look(&target, find).await {
         Ok(running) => running,
         Err(problem) => return show(&host, true, Level::Warn, problem).await,
     };
-    let started = running.is_none();
-    let agent = if let Some(worktree) = running {
+    // An older daemon marks no chat as a team's.
+    start.asleep = look(&target, of_a_team).await.unwrap_or(false);
+    let resting = match &running {
+        // Without its worktree, only its agent can make a new one.
+        None if start.asleep => look(&target, chat::worktree).await.ok(),
+        _ => None,
+    };
+    let started = running.is_none() && resting.is_none();
+    let agent = if let Some(worktree) = running.or(resting) {
         let remade = false;
         Ok(GoesOn { worktree, remade })
     } else {
@@ -336,6 +378,23 @@ pub(super) async fn open_asking(
     let feed = chat.clone();
     let _ = tokio::task::spawn_blocking(move || feed.wait_shown()).await;
     go_to(&host, &chat, block).await;
+}
+
+/// Changes the model of an agent with no open chat, and says so.
+async fn change_card(host: &Host, socket: &Path, card: &OnModel, to: &Choice) {
+    let params = json!({
+        "repoPath": card.root,
+        "id": card.id,
+        "agent": to.agent,
+        "model": to.model,
+    });
+    match ask(socket, "agent/model", params).await {
+        Ok(_) => {
+            let message = format!("{}: {} from its next turn", card.id, to.name());
+            show(host, true, Level::Info, message).await;
+        }
+        Err(problem) => show(host, true, Level::Warn, problem).await,
+    }
 }
 
 /// Goes to the tab of `chat`, and to a block of it.
