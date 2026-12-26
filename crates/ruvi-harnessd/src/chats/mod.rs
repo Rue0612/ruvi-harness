@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::worktrees::{is_agent_id, project_key};
 
+mod handover;
 pub mod messages;
 
 /// Directory under the data directory that holds every project's chats.
@@ -79,6 +80,27 @@ pub struct Chat {
     /// review starts there.
     #[serde(default)]
     pub reviewed: Option<String>,
+    /// They also got to the test that judged the work.
+    #[serde(default)]
+    pub reviewed_test: bool,
+    /// The AI model the agent runs, or `None` for the one it uses by itself.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Another agent took over and was not told the conversation yet.
+    #[serde(default)]
+    pub unread: bool,
+    /// Which of its memories the agent has: one that takes over starts with
+    /// a new one.
+    #[serde(default)]
+    pub memory: u32,
+}
+
+impl Chat {
+    /// Whether the provider has a session to go on with: it had a turn.
+    #[must_use]
+    pub const fn has_session(&self) -> bool {
+        self.title.is_some() && !self.unread
+    }
 }
 
 /// Now, in seconds of Unix time.
@@ -169,10 +191,21 @@ impl Chats {
         self.root.join(&key.project).join(&key.id)
     }
 
-    /// Where the agent's memory is kept.
+    /// Where memory `number` of the chat's agents is kept.
     #[must_use]
-    pub fn memory_dir(&self, key: &ChatKey) -> PathBuf {
-        self.dir(key).join(MEMORY_DIR)
+    pub fn memory_dir(&self, key: &ChatKey, number: u32) -> PathBuf {
+        self.dir(key).join(memory_name(number))
+    }
+
+    /// Deletes every memory of the chat but `kept`, the one its agent has.
+    pub fn forget_other_memories(&self, key: &ChatKey, kept: u32) -> io::Result<()> {
+        let (dir, kept) = (self.dir(key), memory_name(kept));
+        for name in names(&dir)? {
+            if name.starts_with(MEMORY_DIR) && name != kept {
+                remove_tree(&dir.join(name))?;
+            }
+        }
+        Ok(())
     }
 
     /// Takes the chat, unless someone has it.
@@ -296,6 +329,14 @@ impl Chats {
             }
         }
         Ok(())
+    }
+}
+
+/// The first one has no number, as before an agent could take over.
+fn memory_name(number: u32) -> String {
+    match number {
+        0 => MEMORY_DIR.to_owned(),
+        _ => format!("{MEMORY_DIR}-{number}"),
     }
 }
 

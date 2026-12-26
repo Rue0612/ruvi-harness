@@ -1,0 +1,138 @@
+//! Two goals need `src/main.rs`, and the work of neither is lost (decision
+//! `0040`): the second waits until the user accepts the first, and then its
+//! work joins what the user has.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use ruvi_harnessd::supervisor::Supervisor;
+use serde_json::{Value, json};
+
+use super::git::git;
+use super::{BACKEND, Fixture, call};
+
+/// The file both goals own, and what it starts with.
+const BUSY: &str = "src/main.rs";
+const MAIN: &str = "fn main() {\n    start();\n    end();\n}\n\n\
+                    fn start() {\n    println!(\"start\");\n}\n\n\
+                    fn end() {\n    println!(\"end\");\n}\n";
+const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+/// The task of each goal, which is also the function it changes.
+const FIRST: &str = "start";
+const SECOND: &str = "end";
+/// Longest a task may take: a build.
+const LONGEST: Duration = Duration::from_secs(180);
+const LOOK_EVERY: Duration = Duration::from_millis(50);
+
+fn printed(task: &str) -> String {
+    format!("println!(\"{task}\");")
+}
+
+/// What `task` has to print instead.
+fn changed(task: &str) -> String {
+    format!("println!(\"{task} changed\");")
+}
+
+/// Does the task as told, when it is one of these. Runs in the agent.
+pub fn work(prompt: &str) -> Option<String> {
+    let mut tasks = [FIRST, SECOND].into_iter();
+    let task = tasks.find(|task| prompt.contains(&format!("Your task, `{task}`")))?;
+    let code = std::fs::read_to_string(BUSY).unwrap();
+    std::fs::write(BUSY, code.replace(&printed(task), &changed(task))).unwrap();
+    Some("done".to_owned())
+}
+
+fn plan(task: &str) -> String {
+    format!(
+        r#"
+goal = "Change {task}"
+[[task]]
+id = "{task}"
+goal = "Say that it changed"
+size = "small"
+owns = ["{BUSY}"]
+[task.test]
+file = "tests/{task}.rs"
+name = "{task}_changed"
+code = '''
+#[test]
+fn {task}_changed() {{
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_probe")).output().unwrap();
+    assert!(String::from_utf8(run.stdout).unwrap().contains("{task} changed"));
+}}
+'''
+"#
+    )
+}
+
+/// The only task of each goal, the older goal first.
+fn tasks(sup: &Supervisor) -> [Value; 2] {
+    let list = call(sup, "agent/list", &Value::Null).unwrap();
+    [0, 1].map(|at| {
+        let goal = &list["goals"][at];
+        assert_eq!(goal["paused"], Value::Null, "{goal}");
+        goal["tasks"][0].clone()
+    })
+}
+
+/// Waits until the task of the goal at `at` needs a review, and answers it.
+/// `each_time` sees both tasks meanwhile.
+fn wait_for_review(sup: &Supervisor, at: usize, each_time: impl Fn(&[Value; 2])) -> Value {
+    let start = Instant::now();
+    loop {
+        let now = tasks(sup);
+        each_time(&now);
+        if now[at]["state"] == "needs_review" {
+            return now[at].clone();
+        }
+        assert!(start.elapsed() < LONGEST, "no review: {now:?}");
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// `current` with the work of the agent of `task` joined in.
+fn joined(sup: &Supervisor, repo: &Path, task: &Value, current: &str) -> String {
+    let review = json!({ "repoPath": repo, "id": task["agent"] });
+    let review = call(sup, "review/prepare", &review).unwrap();
+    let files = json!([{ "path": BUSY, "current": current }]);
+    let join = json!({ "repoPath": repo, "base": review["base"], "head": review["head"],
+        "files": files });
+    let answer = call(sup, "review/join", &join).unwrap();
+    let file = &answer["results"][0];
+    assert_eq!(file["outcome"], "joined", "{answer}");
+    file["text"].as_str().unwrap().to_owned()
+}
+
+pub fn two_goals_need_one_file_and_neither_is_lost() {
+    let fx = Fixture::at("crate", "queue-data");
+    std::fs::create_dir(fx.repo.join("src")).unwrap();
+    std::fs::write(fx.repo.join("Cargo.toml"), MANIFEST).unwrap();
+    std::fs::write(fx.repo.join(BUSY), MAIN).unwrap();
+    git(&fx.repo, &["add", "."]);
+    git(&fx.repo, &["commit", "-q", "-m", "crate"]);
+
+    // There is place for both agents, so only the file makes one wait.
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    for task in [FIRST, SECOND] {
+        let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan(task) });
+        call(&sup, "team/start", &start).unwrap();
+    }
+    let first = wait_for_review(&sup, 0, |[_, second]| {
+        assert_eq!(second["state"], "next", "{second}");
+        assert_eq!(second["agent"], Value::Null, "{second}");
+    });
+
+    // The user accepts it and does not commit.
+    let mine = joined(&sup, &fx.repo, &first, MAIN);
+    std::fs::write(fx.repo.join(BUSY), &mine).unwrap();
+    let accept = json!({ "goal": "goal-1", "task": FIRST });
+    call(&sup, "team/accept", &accept).unwrap();
+
+    let second = wait_for_review(&sup, 1, |_| {});
+    let both = joined(&sup, &fx.repo, &second, &mine);
+    let wanted = MAIN
+        .replace(&printed(FIRST), &changed(FIRST))
+        .replace(&printed(SECOND), &changed(SECOND));
+    assert_eq!(both, wanted);
+    println!("test two_goals_need_one_file_and_neither_is_lost ... ok");
+}

@@ -29,11 +29,11 @@ pub use self::helper::{
 };
 #[cfg(test)]
 pub(crate) use self::tree::TreeReader;
-pub(crate) use self::tree::index_tree_symbols;
 pub use self::tree::{
     FileIndex, Indexer, MAX_BATCH_BYTES, RUST_SOURCE_SUFFIX, TreeIndex, TreeIndexError,
     TreeSymbols, index_tree,
 };
+pub(crate) use self::tree::{index_tree_symbols, index_tree_with};
 pub use self::tree_cache::{
     DEFAULT_TREE_CACHE_BYTES, RepoTreeSymbolCaches, SharedTreeSymbolCache, TreeSymbolCache,
 };

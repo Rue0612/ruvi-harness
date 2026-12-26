@@ -18,6 +18,7 @@ use ruvi_harness_sandbox::{
     ZoneASpec, ZoneLauncher, write_canary_env_file,
 };
 
+use crate::agent_accepted::AcceptedCode;
 use crate::agent_activity::{Activity, Changes};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
@@ -39,6 +40,7 @@ use crate::chats::{Chat, Hold};
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::shim;
 use crate::spend::AgentSpend;
+use crate::supervisor_models::RunningModel;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeError, WorktreeStore};
 
 /// Per-agent directory holding only its `proxy.sock`.
@@ -57,10 +59,6 @@ const WORKTREE_DOT_ENV: &str = ".env";
 const HOME_ENV: &str = "HOME";
 /// Environment variable naming the executable search path.
 const PATH_ENV: &str = "PATH";
-/// Told to an agent that goes on in a worktree made again.
-const FILES_CHANGED: &str = "This conversation goes on after its worktree was removed. The worktree \
-was made again from the project, so files may not be as you remember them, and changes that were \
-never committed are gone. Read a file again before you rely on what you knew about it.";
 
 /// Everything [`launch`] needs that the supervisor already resolved.
 pub struct LaunchInputs<'a> {
@@ -93,6 +91,8 @@ pub struct LaunchInputs<'a> {
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The messages the current turn replies to, shared with those tools.
     pub marked: Arc<MarkedMessages>,
+    /// The accepted code those tools deliver.
+    pub accepted: Arc<AcceptedCode>,
     /// The task's flight recorder.
     pub stats: Arc<AgentStats>,
     /// Counts what changes in the agents.
@@ -101,8 +101,12 @@ pub struct LaunchInputs<'a> {
     pub hold: Arc<Hold>,
     /// Where the agent's memory is kept.
     pub memory: PathBuf,
+    /// The model it runs, or `None` for the one it uses by itself.
+    pub model: Option<String>,
     /// The chat to go on with, for an agent that ran before.
     pub resume: Option<&'a Chat>,
+    /// What it hears before its first turn.
+    pub told_first: Option<String>,
 }
 
 /// Why an agent could not start.
@@ -225,12 +229,12 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let session = backend.open_session(&SessionOpenRequest {
         task_id: worktree.id.clone(),
         cwd: worktree.path.clone(),
-        model: None,
-        resume_session_id: input.resume.map(|chat| chat.session_id.clone()),
-        capsule_context: input
+        model: input.model.clone(),
+        resume_session_id: input
             .resume
-            .filter(|chat| chat.remade)
-            .map(|_| FILES_CHANGED.to_owned()),
+            .filter(|chat| chat.has_session())
+            .map(|chat| chat.session_id.clone()),
+        capsule_context: input.told_first.clone(),
         mcp_servers: harness_mcp_servers(input.trampoline),
     })?;
     let cancel = backend.cancel_handle(&session.session_id)?;
@@ -250,12 +254,14 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         commands: input.commands.clone(),
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         marked: Arc::clone(&input.marked),
+        accepted: Arc::clone(&input.accepted),
         stats: Arc::clone(&input.stats),
         activity: Activity::new(
             Arc::clone(&input.changes),
             input.resume.and_then(|chat| chat.title.clone()),
         ),
         chat: input.hold.key().clone(),
+        model: Mutex::new(RunningModel::new(input.model.clone())),
         secrets,
         stopped: AtomicBool::new(false),
         turns: AtomicU64::new(0),
@@ -383,7 +389,7 @@ fn prepare_canary_env(
 /// The daemon-generated MCP server list for an agent: the in-zone bridge to
 /// its own socket. Fails closed: without a usable bridge the agent starts
 /// with no MCP server at all, never with another one, and the log says why.
-fn harness_mcp_servers(trampoline: &Path) -> Vec<McpServerSpec> {
+pub(crate) fn harness_mcp_servers(trampoline: &Path) -> Vec<McpServerSpec> {
     McpServerSpec::harness_bridge(trampoline).map_or_else(
         || {
             eprintln!(

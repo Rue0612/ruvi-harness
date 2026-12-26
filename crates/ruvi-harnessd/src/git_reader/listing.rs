@@ -145,25 +145,54 @@ pub fn parse_diff_tree(output: &[u8]) -> Result<TreeDiff, MalformedOutput> {
     let mut diff = TreeDiff::default();
     let mut records = records(output);
     while let Some(header) = records.next() {
-        let header = header
-            .strip_prefix(&[RAW_DIFF_MARKER])
-            .ok_or(MalformedOutput("diff-tree header"))?;
-        let fields: Vec<&[u8]> = header.split(|&b| b == b' ').collect();
-        let [old_mode, new_mode, old_id, new_id, _status] = fields[..] else {
-            return Err(MalformedOutput("diff-tree fields"));
-        };
-        let path = records.next().ok_or(MalformedOutput("diff-tree path"))?;
-        let old = diff_side(old_mode, old_id, &mut diff.skipped)?;
-        let new = diff_side(new_mode, new_id, &mut diff.skipped)?;
-        if old.is_none() && new.is_none() {
-            continue;
-        }
-        match safe_path(path) {
-            Some(path) => diff.changes.push(TreeChange { path, old, new }),
-            None => diff.skipped.unsafe_paths += 1,
-        }
+        parse_change(header, &mut records, &mut diff)?;
     }
     Ok(diff)
+}
+
+/// Parses the same output with `--stdin`: a `<commit>\0` record before the
+/// changes of each commit.
+pub fn parse_history(output: &[u8]) -> Result<Vec<TreeDiff>, MalformedOutput> {
+    let mut commits: Vec<TreeDiff> = Vec::new();
+    let mut records = records(output);
+    while let Some(record) = records.next() {
+        if record.starts_with(&[RAW_DIFF_MARKER]) {
+            let diff = commits.last_mut();
+            let diff = diff.ok_or(MalformedOutput("diff-tree commit"))?;
+            parse_change(record, &mut records, diff)?;
+        } else {
+            ObjectId::from_bytes(record).map_err(|_| MalformedOutput("diff-tree commit"))?;
+            commits.push(TreeDiff::default());
+        }
+    }
+    Ok(commits)
+}
+
+/// Adds to `diff` the change that `header` starts, whose path is next in
+/// `records`.
+fn parse_change<'a>(
+    header: &[u8],
+    records: &mut impl Iterator<Item = &'a [u8]>,
+    diff: &mut TreeDiff,
+) -> Result<(), MalformedOutput> {
+    let header = header
+        .strip_prefix(&[RAW_DIFF_MARKER])
+        .ok_or(MalformedOutput("diff-tree header"))?;
+    let fields: Vec<&[u8]> = header.split(|&b| b == b' ').collect();
+    let [old_mode, new_mode, old_id, new_id, _status] = fields[..] else {
+        return Err(MalformedOutput("diff-tree fields"));
+    };
+    let path = records.next().ok_or(MalformedOutput("diff-tree path"))?;
+    let old = diff_side(old_mode, old_id, &mut diff.skipped)?;
+    let new = diff_side(new_mode, new_id, &mut diff.skipped)?;
+    if old.is_none() && new.is_none() {
+        return Ok(());
+    }
+    match safe_path(path) {
+        Some(path) => diff.changes.push(TreeChange { path, old, new }),
+        None => diff.skipped.unsafe_paths += 1,
+    }
+    Ok(())
 }
 
 fn diff_side(

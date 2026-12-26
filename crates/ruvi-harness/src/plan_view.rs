@@ -1,0 +1,151 @@
+//! The window with the pages of a plan (harness decision `0045`), and which
+//! pages the user read. A page is known by its hash, so one that changes has
+//! to be read again.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use ruvi_harnessd::config::KeysConfig;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::chat::Chats;
+use crate::host::Host;
+use crate::plan_pages::Plan;
+use crate::protocol::Level;
+use crate::protocol_home::{ListView, ViewKey, ViewKeyParams, ViewRef, ViewUpdate, methods};
+use crate::team_list::Teams;
+
+const NEXT: &str = "next";
+const PREVIOUS: &str = "previous";
+/// Size of the window, in percent of the screen.
+const WHOLE: u16 = 100;
+
+/// The open window.
+struct Open {
+    view: u64,
+    plan: Plan,
+    /// The goal's name.
+    name: String,
+    page: usize,
+    keys: KeysConfig,
+}
+
+#[derive(Default)]
+struct State {
+    open: Option<Open>,
+    /// The hashes of the pages that were on the screen.
+    read: HashSet<String>,
+}
+
+/// The window, when it is open, and what was read while this Ruvi runs.
+#[derive(Clone, Default)]
+pub struct PlanView {
+    state: Arc<Mutex<State>>,
+}
+
+impl Open {
+    fn list(&self) -> ListView {
+        let mut keys = Vec::new();
+        if self.page + 1 < self.plan.pages() {
+            keys.push(ViewKey::new(&self.keys.next_page, NEXT, "next"));
+        }
+        if self.page > 0 {
+            keys.push(ViewKey::new(&self.keys.previous_page, PREVIOUS, "previous"));
+        }
+        ListView {
+            kind: "float",
+            title: format!("{} › {}", self.name, self.plan.title(self.page)),
+            width: WHOLE,
+            height: WHOLE,
+            list: false,
+            lines: self.plan.lines(self.page),
+            keys,
+        }
+    }
+}
+
+impl PlanView {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // A panic while holding the lock leaves the state usable.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Marks in `teams` what the user read.
+    pub fn mark(&self, teams: &mut Teams) {
+        teams.mark(&self.lock().read);
+    }
+
+    /// Opens `plan`, of the goal `name`, on the page of `task`.
+    pub async fn show(
+        &self,
+        host: &Host,
+        chats: &Chats,
+        plan: Plan,
+        (name, task): (String, Option<&str>),
+        keys: KeysConfig,
+    ) {
+        let page = plan.page_of(task);
+        let mut open = Open {
+            view: 0,
+            plan,
+            name,
+            page,
+            keys,
+        };
+        let list = open.list();
+        match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
+            Ok(ViewRef { view }) => {
+                open.view = view;
+                let mut state = self.lock();
+                state.read.extend(open.plan.hash_of(page).cloned());
+                state.open = Some(open);
+                drop(state);
+                chats.news().notify_one();
+            }
+            Err(err) => crate::plugin::show(host, true, Level::Error, err.message).await,
+        }
+    }
+
+    /// Takes a `ui/key`: turns the page. `false` when it is of another
+    /// window.
+    pub fn key(&self, host: &Host, chats: &Chats, params: &Value) -> bool {
+        let Ok(ViewKeyParams { view, action, .. }) = ViewKeyParams::deserialize(params) else {
+            return false;
+        };
+        let mut state = self.lock();
+        let State { open, read } = &mut *state;
+        let Some(open) = open.as_mut().filter(|open| open.view == view) else {
+            return false;
+        };
+        open.page = match action.as_str() {
+            NEXT => (open.page + 1).min(open.plan.pages() - 1),
+            PREVIOUS => open.page.saturating_sub(1),
+            _ => return true,
+        };
+        let list = open.list();
+        read.extend(open.plan.hash_of(open.page).cloned());
+        drop(state);
+        chats.news().notify_one();
+        let host = host.clone();
+        tokio::spawn(async move {
+            let update = ViewUpdate { view, list };
+            let turned = host.request::<_, Value>(methods::UI_UPDATE, &update);
+            if let Err(err) = turned.await {
+                eprintln!("ruvi-harness: cannot turn the page: {err}");
+            }
+        });
+        true
+    }
+
+    /// Takes a `ui/closed`.
+    pub fn closed(&self, params: &Value) {
+        if let Ok(ViewRef { view }) = ViewRef::deserialize(params) {
+            self.lock().open.take_if(|open| open.view == view);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "plan_view_tests.rs"]
+mod tests;

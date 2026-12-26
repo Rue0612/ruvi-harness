@@ -1,0 +1,123 @@
+//! Writing a plan's file, against a fake Ruvi and a fake daemon.
+
+use std::os::unix::fs::PermissionsExt;
+
+use super::*;
+use crate::test_daemon::{Ruvi, fake_calls};
+
+const TEXT: &str = "goal = \"g\"\n\n[[task]]\nid = \"ask\"\n\n[[task]]\nid = \"keep\"\n";
+
+fn edit(dir: &Path) -> Edit {
+    Edit {
+        socket: dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME),
+        goal: "goal-5".to_owned(),
+        hash: "0123456789abcdef".to_owned(),
+        text: TEXT.to_owned(),
+    }
+}
+
+/// Opens the text on the task `keep`. Returns its file.
+async fn opened(texts: &PlanTexts, ruvi: &mut Ruvi, dir: &Path) -> PathBuf {
+    let (host, folder) = (ruvi.host.clone(), dir.join(PLANS_DIR));
+    let answer = json!({ "buffer": 1 });
+    let (done, open) = tokio::join!(
+        texts.open(&host, (&folder, 30), edit(dir), Some("keep")),
+        ruvi.take(methods::EDITOR_OPEN, &answer)
+    );
+    done.unwrap();
+    assert_eq!((&open["line"], &open["target"]), (&json!(6), &json!("tab")));
+    PathBuf::from(open["path"].as_str().unwrap())
+}
+
+fn written(path: &Path) -> Value {
+    json!({ "event": WRITTEN, "path": path })
+}
+
+#[tokio::test]
+async fn each_write_sends_the_text_and_names_the_last_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = fake_calls(
+        dir.path(),
+        &[("team/change", json!({ "hash": "second", "problems": [] }))],
+    );
+    let (texts, mut ruvi) = (PlanTexts::default(), Ruvi::new());
+    let path = opened(&texts, &mut ruvi, dir.path()).await;
+    let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode(&path), mode(path.parent().unwrap())), (0o600, 0o700));
+
+    let host = ruvi.host.clone();
+    texts.saved(&host, &written(Path::new("/p/src/lib.rs")));
+    for new in ["one", "two"] {
+        std::fs::write(&path, new).unwrap();
+        texts.saved(&host, &written(&path));
+        let told = ruvi.take("ui/notify", &json!(null)).await;
+        assert!(told["message"].as_str().unwrap().contains("has your text"));
+    }
+    let calls = calls.lock().unwrap();
+    let sent = calls.iter().map(|call| &call["params"]);
+    let sent: Vec<_> = sent.map(|sent| [&sent["hash"], &sent["text"]]).collect();
+    assert_eq!(sent, [["0123456789abcdef", "one"], ["second", "two"]]);
+    drop(calls);
+    texts.finish(30);
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn a_problem_goes_to_its_line_and_the_text_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let problems = json!([{ "line": 4, "message": "no such task" },
+        { "line": null, "message": "another" }]);
+    fake_calls(
+        dir.path(),
+        &[("team/change", json!({ "problems": problems }))],
+    );
+    let (texts, mut ruvi) = (PlanTexts::default(), Ruvi::new());
+    let path = opened(&texts, &mut ruvi, dir.path()).await;
+    std::fs::write(&path, "wrong").unwrap();
+    texts.saved(&ruvi.host.clone(), &written(&path));
+    let went = ruvi
+        .take(methods::EDITOR_OPEN, &json!({ "buffer": 1 }))
+        .await;
+    assert_eq!(
+        (&went["line"], &went["target"]),
+        (&json!(3), &json!("current"))
+    );
+    let told = ruvi.take("ui/notify", &json!(null)).await;
+    assert_eq!(
+        told["message"],
+        "the plan did not change: line 4: no such task (and 1 more problem)"
+    );
+    texts.finish(30);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "wrong");
+
+    // The next Ruvi opens it again, not the draft's text over it.
+    let again = opened(&PlanTexts::default(), &mut ruvi, dir.path()).await;
+    assert_eq!(
+        (std::fs::read_to_string(&again).unwrap(), again),
+        ("wrong".to_owned(), path)
+    );
+}
+
+/// The plan may be another one by now, or answered.
+#[tokio::test]
+async fn a_refusal_leaves_the_text() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_calls(dir.path(), &[]);
+    let (texts, mut ruvi) = (PlanTexts::default(), Ruvi::new());
+    let path = opened(&texts, &mut ruvi, dir.path()).await;
+    std::fs::write(&path, "mine").unwrap();
+    texts.saved(&ruvi.host.clone(), &written(&path));
+    let told = ruvi.take("ui/notify", &json!(null)).await;
+    assert!(told["message"].as_str().unwrap().contains("still here"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
+    // Nothing of the user's stays on disk when they keep no chats.
+    texts.finish(0);
+    assert!(!path.exists());
+}
+
+#[test]
+fn the_line_of_a_task_is_that_of_its_id() {
+    assert_eq!(line_of(TEXT, "ask"), Some(4));
+    assert_eq!(line_of("id='a'", "a"), Some(1));
+    assert_eq!(line_of("ident = \"a\"\n", "a"), None);
+}

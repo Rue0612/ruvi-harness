@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use collective::cartography::wire::STUBS_FLAG;
+use collective::cartography::wire::{CONTRACTS_FLAG, STUBS_FLAG};
 use ruvi_harness_sandbox::{
     Bubblewrap, HelperSpec, LOADER_DIRS, ResourceLimits, SandboxPolicy, helper_bwrap_args,
 };
@@ -70,6 +70,12 @@ impl IndexerSandbox {
     #[must_use]
     pub fn stubs_command(&self) -> Command {
         self.command_with(&[OsString::from(STUBS_FLAG)])
+    }
+
+    /// A confined helper process that checks contracts.
+    #[must_use]
+    pub fn contracts_command(&self) -> Command {
+        self.command_with(&[OsString::from(CONTRACTS_FLAG)])
     }
 
     fn command_with(&self, args: &[OsString]) -> Command {

@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::agents::AgentSlot;
 use crate::explain::{
     ExplanationStore, KeyParts, Question, StoredExplanation, cache_key, lines_of, prompt, sanitize,
 };
@@ -30,6 +31,9 @@ use crate::supervisor::{
 use crate::supervisor_agent::{AgentPromptParams, turn_text};
 use crate::walkthrough::node_of;
 use crate::worktrees::WorktreeStore;
+
+/// Why the agent can't explain the test that judged its work.
+const HIDDEN_TEST: &str = "this test judged the agent's work, and the agent must not see it";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +75,12 @@ impl Supervisor {
         // Registered before the slow preparation (Zone C reads, indexing), so
         // a cancel that arrives during it is not lost.
         let pending = self.explains.register(&req.request);
+        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let judged_by = self.goals.judged_by(store.repo_root(), &req.id);
+        if judged_by.is_some_and(|test| test.file.path() == req.path) {
+            return Err((REVIEW_ERROR, HIDDEN_TEST.to_owned()));
+        }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         let parse = |id: &str| ObjectId::parse(id).map_err(|e| (INVALID_PARAMS, e.to_string()));
         let (base, head) = (parse(&req.base)?, parse(&req.head)?);
@@ -79,8 +89,6 @@ impl Supervisor {
             qualname: req.qualname.clone(),
             kind: req.kind,
         };
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
         let mut reader = self.object_reader(&store)?;
         let trees = [
             reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?,
@@ -92,7 +100,7 @@ impl Supervisor {
         let before = side(&mut reader, trees[0], &old_graph, &symbol)?;
         let after = side(&mut reader, trees[1], &new_graph, &symbol)?;
         let neighbors = neighbor_hashes(&new_graph, &old_graph, &symbol);
-        let model = self.agent_fingerprint(&slot.info.backend);
+        let model = self.agent_fingerprint(&slot);
         let key = cache_key(&KeyParts {
             agent: &slot.info.backend,
             model: &model,
@@ -157,16 +165,17 @@ impl Supervisor {
         Ok(json!({ "cancelled": self.explains.cancel(&req.request) }))
     }
 
-    /// Hex SHA-256 of the agent's configuration: a changed command, model
-    /// flag or environment never serves answers given under the old one.
-    fn agent_fingerprint(&self, backend: &str) -> String {
+    /// Hex SHA-256 of the agent's configuration and model: a changed command,
+    /// model or environment never serves answers given under the old one.
+    fn agent_fingerprint(&self, slot: &AgentSlot) -> String {
         let config = self
             .config
             .agents
-            .get(backend)
+            .get(&slot.info.backend)
             .and_then(|config| serde_json::to_string(config).ok())
             .unwrap_or_default();
-        hex(&Sha256::digest(config.as_bytes()))
+        let model = slot.model().next.clone().unwrap_or_default();
+        hex(&Sha256::digest(format!("{config}\n{model}")))
     }
 }
 
