@@ -93,6 +93,8 @@ pub fn is_model_name(name: &str) -> bool {
 pub struct Models {
     dir: PathBuf,
     saved: Arc<Mutex<Saved>>,
+    /// Held while a driver is asked for its models: they share a directory.
+    probing: Arc<Mutex<()>>,
 }
 
 impl Models {
@@ -106,6 +108,7 @@ impl Models {
         Self {
             dir: data_dir.to_path_buf(),
             saved: Arc::new(Mutex::new(saved)),
+            probing: Arc::default(),
         }
     }
 
@@ -133,6 +136,17 @@ impl Models {
     #[must_use]
     pub fn seen(&self, agent: &str) -> Vec<String> {
         self.lock().seen.get(agent).cloned().unwrap_or_default()
+    }
+
+    /// Whether `agent` ever said which models it has, also none.
+    #[must_use]
+    pub fn has_seen(&self, agent: &str) -> bool {
+        self.lock().seen.contains_key(agent)
+    }
+
+    /// Held by who asks a driver for its models, one at a time.
+    pub(crate) fn probing(&self) -> MutexGuard<'_, ()> {
+        self.probing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Chooses for `for_what`; `None` goes back to the default.
