@@ -18,6 +18,8 @@ mod chat;
 mod explain;
 #[path = "agent_zone_a/fake_driver.rs"]
 mod fake_driver;
+#[path = "agent_zone_a/fixed_files.rs"]
+mod fixed_files;
 #[path = "agent_zone_a/git.rs"]
 mod git;
 #[path = "agent_zone_a/home.rs"]
@@ -111,6 +113,7 @@ fn main() {
     spend::a_capped_agent_that_reports_nothing_is_refused(&fx);
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
+    fixed_files::the_agent_cannot_change_a_fixed_file(&fx);
     git::the_agent_reads_only_its_own_git(&fx);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
@@ -119,7 +122,7 @@ fn main() {
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&long);
-    println!("agent_zone_a: all 22 checks passed");
+    println!("agent_zone_a: all 23 checks passed");
 }
 
 fn bwrap_works() -> bool {

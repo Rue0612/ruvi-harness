@@ -50,6 +50,10 @@ pub struct BackendConfig {
     /// Files mounted read-only in the agent's private home directory.
     #[serde(default)]
     pub home_files: Vec<HomeFile>,
+    /// Files the driver fixes in that home, read-only and the same for every
+    /// agent (harness ADR `0028`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub home_fixed: Vec<FixedFile>,
     /// Directories in that home the agent may write, relative and without
     /// `..`. The rest of the home is read-only (harness ADR `0016`).
     #[serde(default)]
@@ -85,6 +89,17 @@ pub struct HomeFile {
     /// (harness ADR `0016`).
     #[serde(default)]
     pub copy: bool,
+}
+
+/// A file the daemon writes in the agent's private home, with the text the
+/// driver gives in its `[driver]` table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixedFile {
+    /// Path inside the agent's home, relative and without `..`.
+    pub target: String,
+    /// The whole content.
+    pub text: String,
 }
 
 /// A header the egress proxy injects, so the agent never holds the value.
@@ -144,6 +159,14 @@ pub enum BackendConfigError {
     /// A home file asks for a copy the agent could change.
     #[error("agent `{id}`: home file `{target}` is read-only now; remove `copy`")]
     CopiedHomeFile {
+        /// Backend id.
+        id: String,
+        /// Offending target.
+        target: String,
+    },
+    /// A home file or another fixed file is where the driver fixes one.
+    #[error("agent `{id}`: home file `{target}` would replace one its driver fixes")]
+    ReplacedFixedFile {
         /// Backend id.
         id: String,
         /// Offending target.
@@ -223,8 +246,10 @@ impl BackendConfig {
     /// Checks that the home's paths stay in it and that the agent can change
     /// no home file.
     fn validate_home(&self, id: &str) -> Result<(), BackendConfigError> {
-        let targets = self.home_files.iter().map(|file| &file.target);
-        if let Some(target) = targets
+        let placed = || self.home_files.iter().map(|file| &file.target);
+        let fixed = || self.home_fixed.iter().map(|file| &file.target);
+        if let Some(target) = placed()
+            .chain(fixed())
             .chain(&self.home_writable)
             .find(|path| !is_plain_relative(path))
         {
@@ -233,23 +258,27 @@ impl BackendConfig {
                 target: target.clone(),
             });
         }
-        for file in &self.home_files {
-            if file.copy {
-                return Err(BackendConfigError::CopiedHomeFile {
-                    id: id.to_owned(),
-                    target: file.target.clone(),
-                });
-            }
-            let target = Path::new(&file.target);
-            if let Some(dir) = self
-                .home_writable
-                .iter()
-                .find(|dir| target.starts_with(dir) || Path::new(dir).starts_with(target))
-            {
+        if let Some(file) = self.home_files.iter().find(|file| file.copy) {
+            return Err(BackendConfigError::CopiedHomeFile {
+                id: id.to_owned(),
+                target: file.target.clone(),
+            });
+        }
+        for target in placed().chain(fixed()) {
+            if let Some(dir) = self.home_writable.iter().find(|dir| overlap(dir, target)) {
                 return Err(BackendConfigError::WritableHomeFile {
                     id: id.to_owned(),
                     dir: dir.clone(),
-                    target: file.target.clone(),
+                    target: target.clone(),
+                });
+            }
+        }
+        for (index, file) in fixed().enumerate() {
+            let mut others = placed().chain(fixed().skip(index + 1));
+            if let Some(target) = others.find(|other| overlap(other, file)) {
+                return Err(BackendConfigError::ReplacedFixedFile {
+                    id: id.to_owned(),
+                    target: target.clone(),
                 });
             }
         }
@@ -278,6 +307,12 @@ pub fn expand_home(raw: &str) -> PathBuf {
         (Some(rest), Some(home)) if !home.is_empty() => Path::new(&home).join(rest),
         _ => PathBuf::from(raw),
     }
+}
+
+/// Whether one of two paths in the home is the other, or inside it.
+fn overlap(one: &str, other: &str) -> bool {
+    let (one, other) = (Path::new(one), Path::new(other));
+    one.starts_with(other) || other.starts_with(one)
 }
 
 fn is_plain_relative(target: &str) -> bool {

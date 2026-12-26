@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::BackendKind;
 use crate::config_backends::{
-    BackendConfig, BackendConfigError, HomeFile, InjectHeader, default_permission_timeout_secs,
-    default_turn_timeout_secs,
+    BackendConfig, BackendConfigError, FixedFile, HomeFile, InjectHeader,
+    default_permission_timeout_secs, default_turn_timeout_secs,
 };
 use crate::trusted_config::HARNESS_PLUGIN_NAME;
 
@@ -32,6 +32,8 @@ const SOURCE_DIR: &str = "source";
 const SIDECAR_MANIFEST: &str = "ruvi-sidecar.toml";
 /// Largest `installed.toml` or `ruvi-sidecar.toml` read, in bytes.
 const MAX_MANIFEST_LEN: u64 = 64 * 1024;
+/// In the text of a driver's fixed file, stands for the driver's executable.
+const DRIVER_MARK: &str = "{driver}";
 /// What to run to install or fix a driver.
 const SYNC_HINT: &str = "run `ruvi --sync`";
 
@@ -105,6 +107,10 @@ struct DriverDefaults {
     home_files: Vec<HomeFile>,
     #[serde(default)]
     home_writable: Vec<String>,
+    /// Only the driver sets these: they are what keeps the agent to the
+    /// harness's tools (harness ADR `0028`).
+    #[serde(default)]
+    home_fixed: Vec<FixedFile>,
 }
 
 /// The part of `ruvi-sidecar.toml` the daemon reads; the rest is Ruvi's.
@@ -206,6 +212,7 @@ impl AgentConfig {
             env: self.env.clone().unwrap_or(defaults.env),
             tool_paths: self.tool_paths.clone().unwrap_or(defaults.tool_paths),
             home_files: self.home_files.clone().unwrap_or(defaults.home_files),
+            home_fixed: defaults.home_fixed,
             home_writable: self.home_writable.clone().unwrap_or(defaults.home_writable),
             inject: self.inject.clone(),
             turn_timeout_secs: self.turn_timeout_secs,
@@ -262,13 +269,22 @@ fn installed_driver(
     let manifest_path = dir.join(SOURCE_DIR).join(SIDECAR_MANIFEST);
     let manifest_text =
         read_small(&manifest_path, id)?.ok_or_else(|| bad(&manifest_path, "missing".into()))?;
-    let manifest: SidecarManifest =
+    let mut manifest: SidecarManifest =
         toml::from_str(&manifest_text).map_err(|e| bad(&manifest_path, e.to_string()))?;
     let program_path = dir.join(BIN_DIR).join(&installed.executable);
     let program = program_path
         .to_str()
         .ok_or_else(|| bad(&program_path, "the path is not UTF-8".into()))?
         .to_owned();
+    for file in &mut manifest.driver.home_fixed {
+        if file.text.contains(DRIVER_MARK) {
+            if !is_plain_text(&program) {
+                let reason = "a quote, `\\` or control character in the path".into();
+                return Err(bad(&program_path, reason));
+            }
+            file.text = file.text.replace(DRIVER_MARK, &program);
+        }
+    }
     let mut command = vec![program];
     command.extend(args.iter().cloned());
     Ok((command, manifest.driver))
@@ -294,6 +310,13 @@ fn read_small(path: &Path, id: &str) -> Result<Option<String>, AgentConfigError>
         return Err(bad(format!("larger than {MAX_MANIFEST_LEN} bytes")));
     }
     Ok(Some(text))
+}
+
+/// Whether `text` stays one quoted word in JSON, TOML and a shell.
+fn is_plain_text(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\'' | '"' | '\\'))
 }
 
 /// ASCII letters, digits, `_` and `-`, as Ruvi names sidecars; never a path.

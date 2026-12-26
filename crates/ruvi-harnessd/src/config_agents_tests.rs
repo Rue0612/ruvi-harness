@@ -204,3 +204,49 @@ fn a_driver_cannot_set_a_spend_cap() {
     let err = by_release().resolve("claude", tmp.path()).unwrap_err();
     assert!(matches!(err, AgentConfigError::BadInstall { .. }), "{err}");
 }
+
+/// `text` is a TOML literal, as a driver writes it.
+fn fixed(target: &str, text: &str) -> String {
+    format!("[driver]\nhome_fixed = [{{ target = \"{target}\", text = '''{text}''' }}]\n")
+}
+
+#[test]
+fn a_driver_fixes_files_in_the_home_and_can_name_itself_in_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let text = r#"{ "run": "'{driver}' hook" }"#;
+    install(tmp.path(), "claude", URL, &fixed(".agent/hooks.json", text));
+    let mut entry = by_release();
+    // What the user replaces does not touch them.
+    entry.home_files = Some(Vec::new());
+    entry.home_writable = Some(Vec::new());
+    let config = entry.resolve("claude", tmp.path()).unwrap();
+    assert_eq!(config.home_fixed.len(), 1);
+    assert_eq!(config.home_fixed[0].target, ".agent/hooks.json");
+    assert_eq!(
+        config.home_fixed[0].text,
+        format!(r#"{{ "run": "'{}' hook" }}"#, config.command[0])
+    );
+}
+
+/// They keep the agent's own tools off, so only the driver writes them.
+#[test]
+fn the_user_table_cannot_set_fixed_files() {
+    let table = json!({ "kind": "driver", "url": URL, "version": "0.1", "home_fixed": [] });
+    let err = serde_json::from_value::<AgentConfig>(table).unwrap_err();
+    assert!(err.to_string().contains("home_fixed"), "{err}");
+}
+
+/// Such a path could end the quotes around it and add to the file.
+#[test]
+fn a_driver_path_that_could_break_out_of_a_fixed_file_is_refused() {
+    for name in ["it's", "a\"b", "a\\b", "a\nb"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(name);
+        install(&root, "claude", URL, &fixed("hooks.json", "'{driver}'"));
+        let err = by_release().resolve("claude", &root).unwrap_err();
+        assert!(matches!(err, AgentConfigError::BadInstall { .. }), "{err}");
+        // A file that does not name the driver is not affected.
+        install(&root, "claude", URL, &fixed("hooks.json", "{}"));
+        assert!(by_release().resolve("claude", &root).is_ok());
+    }
+}
