@@ -33,6 +33,7 @@ use crate::git::{Git, GitError};
 mod accepted;
 mod agent_git;
 mod changes;
+mod ids;
 pub mod include;
 mod judging;
 pub mod locks;
@@ -47,6 +48,7 @@ pub mod tree_draft;
 
 pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;
+pub use self::ids::next_id;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{
     LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
@@ -238,20 +240,6 @@ pub fn project_key(repo_root: &Path) -> String {
     }
 }
 
-/// Picks the id of a new worktree for `agent`: `<agent>-<n>` with the smallest
-/// `n >= 1` not in `taken`.
-#[must_use]
-#[expect(
-    clippy::maybe_infinite_iter,
-    reason = "`taken` is finite, so a free id is found"
-)]
-pub fn next_id(agent: &str, taken: &[String]) -> String {
-    (1..)
-        .map(|n| format!("{agent}-{n}"))
-        .find(|id| !taken.iter().any(|t| t == id))
-        .unwrap_or_default()
-}
-
 /// `path` with links resolved when it exists, as given otherwise.
 fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
@@ -361,6 +349,7 @@ impl WorktreeStore {
     /// Like [`Self::create`], starting at the commit `start`.
     pub fn create_at(&self, agent: &str, start: &str) -> Result<AgentWorktree, WorktreeError> {
         validate_agent_name(agent)?;
+        let _claim = ids::claim();
         let mut taken = self.agent_branches()?;
         // A leftover directory (a worktree removed by hand) or a saved chat blocks
         // a name too: never write into a directory the harness did not just create.
