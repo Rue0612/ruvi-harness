@@ -39,6 +39,19 @@ pub fn slot(number: u32) -> Slot {
     (column, side * ring.min(RINGS))
 }
 
+/// The places for a goal of the teams at `teams`: between them first.
+pub fn between(teams: &[Slot]) -> Vec<Slot> {
+    let far = |(c, r): Slot| -> i16 {
+        teams
+            .iter()
+            .map(|t| (t.0 - c).abs() + (t.1 - r).abs())
+            .sum()
+    };
+    let mut near = NEAR.to_vec();
+    near.sort_by_key(|slot| far(*slot));
+    near
+}
+
 /// Every place, the nearest to the middle first.
 fn nearest() -> impl Iterator<Item = Slot> {
     let rings = usize::from(RINGS.unsigned_abs()) - 1;

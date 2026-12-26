@@ -22,7 +22,7 @@ use crate::team_map_cards::{
 };
 use crate::team_map_drafts::gone_card;
 use crate::team_places::{
-    Places, Slot, beyond, numbered, side_slots, slot, team_slots, unnumbered,
+    Places, Slot, between, beyond, numbered, side_slots, slot, team_slots, unnumbered,
 };
 
 /// Most cards over all the maps: Ruvi refuses more (`:help plugin-api`).
@@ -207,7 +207,16 @@ impl<'a> Drawing<'a, '_> {
             .map(|area| (team_id(area), vec![slot(area.place)]))
             .collect();
         wanted.extend(here.iter().map(|goal| {
-            let numbered = goal.place.map(slot).into_iter().collect();
+            let teams: Vec<_> = areas
+                .iter()
+                .filter(|area| uses(goal, &area.id))
+                .map(|area| slot(area.place))
+                .collect();
+            let numbered = if teams.is_empty() {
+                goal.place.map(slot).into_iter().collect()
+            } else {
+                between(&teams)
+            };
             (goal_id(map, goal), numbered)
         }));
         let rest = alone.iter().map(|agent| agent_id(agent));
@@ -226,12 +235,15 @@ impl<'a> Drawing<'a, '_> {
             }
             let card = team_card(area, &goals, On::Beside);
             self.put(&id, map, at(&id), Some(&team_map(area)), card);
-            self.join(&hub, &id, link(goals.iter().any(|goal| is_busy(goal))));
+            // Thick lines are only for a goal and its teams.
+            self.join(&hub, &id, MUTED);
         }
         for goal in here {
             let id = goal_id(map, goal);
             self.goal(&id, goal, map, None, at(&id));
-            self.join(&hub, &id, link(is_busy(goal)));
+            if goal.areas.is_empty() {
+                self.join(&hub, &id, link(is_busy(goal)));
+            }
             for area in areas.iter().filter(|a| uses(goal, &a.id)) {
                 self.join(&id, &team_id(area), link(is_busy(goal)));
             }

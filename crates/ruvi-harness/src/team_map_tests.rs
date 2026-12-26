@@ -158,7 +158,21 @@ fn the_project_shows_its_teams_and_what_they_share() {
     );
     assert_eq!(outer["TEAM Interface"].0, slot(1));
     assert_eq!(outer["TEAM Servers"].0, slot(2));
-    assert_eq!(outer["GOAL fast"].0, slot(3));
+    // Of two teams above and to the right: the diagonal between them.
+    assert_eq!(outer["GOAL fast"].0, (1, -1));
+    let ends: Vec<_> = map
+        .edges
+        .iter()
+        .map(|edge| (&edge["from"], &edge["to"]))
+        .collect();
+    let fast = &outer["GOAL fast"].2["id"];
+    let hub = &outer["PROJECT ruvi"].2["id"];
+    assert!(!ends.contains(&(hub, fast)), "it hangs from its teams only");
+    let lines = ends.iter().filter(|(from, _)| *from == fast).count();
+    assert_eq!(lines, 2);
+    for edge in map.edges.iter().filter(|edge| edge["from"] == *hub) {
+        assert_eq!(edge["style"], MUTED, "{edge}");
+    }
     assert_eq!(
         outer["PROJECT ruvi"].1,
         ["3 goals · 3 agents", "1 of 6 tasks done", "2 need you"]
