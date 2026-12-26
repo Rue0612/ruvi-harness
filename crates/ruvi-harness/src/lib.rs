@@ -94,6 +94,7 @@ mod team_together;
 mod team_waits;
 #[cfg(all(test, unix))]
 mod test_daemon;
+mod usage;
 #[cfg(unix)]
 mod worktrees_view;
 

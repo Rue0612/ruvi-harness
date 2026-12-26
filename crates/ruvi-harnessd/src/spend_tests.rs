@@ -32,26 +32,40 @@ fn agent(tokens: Option<u64>, cost_micros: Option<u64>) -> AgentSpend {
 }
 
 /// The turn that reaches a cap says so, and the agent takes no more prompts.
-/// The message names the agent, the figure, the cap and the key to change.
+/// The message uses plain language, formatted tokens/USD, and recovery steps.
 #[test]
 fn the_first_cap_reached_refuses_with_what_to_change() {
-    let spent = turn(&[usage(Some(60), Some(40), Some(5))]);
+    let spent = turn(&[usage(Some(60), Some(40), Some(50_000))]);
 
-    let mut by_tokens = agent(Some(150), Some(1_000));
+    let mut by_tokens = agent(Some(150), Some(1_000_000));
     assert_eq!(by_tokens.record(&spent, true), None);
     assert_eq!(by_tokens.refusal(), None);
     let message = by_tokens.record(&spent, true).expect("cap reached");
-    assert!(message.contains("agent `claude-1` reached its token cap (200/150 tokens"));
     assert!(
-        message.contains("`agents.claude.max_session_tokens`"),
+        message.contains("agent `claude-1` reached its token cap (200 of 150 tokens)"),
+        "{message}"
+    );
+    assert!(message.contains("start a new one"), "{message}");
+    assert!(message.contains("config.toml"), "{message}");
+    assert!(message.contains("restart the daemon"), "{message}");
+    assert!(
+        !message.contains("agents.claude.max_session_tokens"),
         "{message}"
     );
     assert_eq!(by_tokens.refusal(), Some(message));
 
-    let mut by_cost = agent(None, Some(5));
+    let mut by_cost = agent(None, Some(50_000));
     let message = by_cost.record(&spent, true).expect("cap reached");
-    assert!(message.contains("cost cap (5/5 micro-USD"), "{message}");
-    assert!(message.contains("`agents.claude.max_session_cost_micros`"));
+    assert!(
+        message.contains("agent `claude-1` reached its cost cap ($0.05 of $0.05)"),
+        "{message}"
+    );
+    assert!(!message.contains("micro-USD"), "{message}");
+    assert!(
+        !message.contains("agents.claude.max_session_cost_micros"),
+        "{message}"
+    );
+    assert!(message.contains("config.toml"), "{message}");
 }
 
 /// A cap the user wrote is never silently unenforced: a normal turn without
@@ -128,4 +142,51 @@ fn usage_is_charged_as_it_arrives() {
     );
     assert_eq!(metered.hooks.0, 3);
     assert_eq!(charged, [(7, 0), (0, 9)]);
+}
+
+#[test]
+fn per_agent_soft_warnings_emit_once_at_eighty_percent() {
+    let mut capped = agent(Some(10_000), Some(5_000_000)); // 10k tokens, $5.00
+
+    // 70% of both caps: no warnings.
+    let first = turn(&[usage(Some(4_000), Some(3_000), Some(3_500_000))]);
+    assert_eq!(capped.record(&first, true), None);
+    assert_eq!(capped.take_soft_warnings(), Vec::<String>::new());
+
+    // Crosses 80% of both caps (8.5k / 10k tokens, $4.25 / $5.00).
+    let second = turn(&[usage(Some(1_000), Some(500), Some(750_000))]);
+    assert_eq!(capped.record(&second, true), None);
+    let warnings = capped.take_soft_warnings();
+    assert_eq!(warnings.len(), 2);
+    assert!(
+        warnings[0].contains("8.5k of 10k tokens used"),
+        "{}",
+        warnings[0]
+    );
+    assert!(
+        warnings[1].contains("$4.25 of $5.00 used"),
+        "{}",
+        warnings[1]
+    );
+    assert!(!warnings[1].contains("micro-USD"), "{}", warnings[1]);
+
+    // Later turn still under 100% does not repeat either warning.
+    let third = turn(&[usage(Some(200), Some(200), Some(100_000))]);
+    assert_eq!(capped.record(&third, true), None);
+    assert_eq!(capped.take_soft_warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn turn_usage_summary_omits_unreported_figures() {
+    let empty = TurnUsage::default().summary();
+    assert_eq!(empty.tokens, None);
+    assert_eq!(empty.cost_micros, None);
+
+    let full = turn(&[usage(Some(2_000), Some(2_200), Some(80_000))]).summary();
+    assert_eq!(full.tokens, Some(4_200));
+    assert_eq!(full.cost_micros, Some(80_000));
+
+    let tokens_only = turn(&[usage(Some(1_000), Some(500), None)]).summary();
+    assert_eq!(tokens_only.tokens, Some(1_500));
+    assert_eq!(tokens_only.cost_micros, None);
 }

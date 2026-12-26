@@ -6,6 +6,7 @@
 
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{AgentEvent, TurnHooks};
+use crate::spend_format::{TurnSpendSummary, format_tokens, format_usd, reached_soft_warning};
 
 /// The cap on one running agent, from its
 /// `[plugin.ruvi-harness.config.agents.<id>]` table. Unset figures are not
@@ -52,6 +53,24 @@ impl TurnUsage {
         self.has_tokens |= input_tokens.is_some() && output_tokens.is_some();
         self.has_cost |= cost_micros.is_some();
         Some((tokens, cost))
+    }
+
+    /// Summary of reported turn usage for JSON-RPC responses, omitting
+    /// unreported figures.
+    #[must_use]
+    pub const fn summary(&self) -> TurnSpendSummary {
+        TurnSpendSummary {
+            tokens: if self.has_tokens {
+                Some(self.tokens)
+            } else {
+                None
+            },
+            cost_micros: if self.has_cost {
+                Some(self.cost_micros)
+            } else {
+                None
+            },
+        }
     }
 }
 
@@ -108,6 +127,8 @@ pub struct AgentSpend {
     tokens: u64,
     cost_micros: u64,
     unreported: Option<Unreported>,
+    token_warning_emitted: bool,
+    cost_warning_emitted: bool,
 }
 
 impl AgentSpend {
@@ -122,6 +143,8 @@ impl AgentSpend {
             tokens: 0,
             cost_micros: 0,
             unreported: None,
+            token_warning_emitted: false,
+            cost_warning_emitted: false,
         }
     }
 
@@ -136,30 +159,74 @@ impl AgentSpend {
     pub fn refusal(&self) -> Option<String> {
         let Self { agent, table, .. } = self;
         if let Some(figure) = self.unreported {
-            let (what, key) = match figure {
-                Unreported::Tokens => ("token count", "max_session_tokens"),
-                Unreported::Cost => ("cost", "max_session_cost_micros"),
+            let (what, cap_kind) = match figure {
+                Unreported::Tokens => ("token count", "token"),
+                Unreported::Cost => ("cost", "cost"),
             };
             return Some(format!(
-                "agent `{agent}` reported no {what}, so `agents.{table}.{key}` cannot be \
-                 enforced and it takes no more prompts; remove the cap and restart the daemon \
-                 to use this agent"
+                "agent `{agent}` reported no {what}, so its {cap_kind} cap cannot be enforced \
+                 and it takes no more prompts; remove the cap in \
+                 [plugin.ruvi-harness.config.agents.{table}] and restart the daemon to use it"
             ));
         }
         let reached = |used: u64, cap: Option<u64>| cap.filter(|cap| used >= *cap);
-        let (what, used, cap, unit, key) = if let Some(cap) = reached(self.tokens, self.cap.tokens)
-        {
-            ("token", self.tokens, cap, "tokens", "max_session_tokens")
-        } else {
-            let cap = reached(self.cost_micros, self.cap.cost_micros)?;
-            let used = self.cost_micros;
-            ("cost", used, cap, "micro-USD", "max_session_cost_micros")
-        };
+        if let Some(cap) = reached(self.tokens, self.cap.tokens) {
+            return Some(format!(
+                "agent `{agent}` reached its token cap ({} of {} tokens); stop it and start a new one, \
+                 or raise [plugin.ruvi-harness.config.agents.{table}] max_session_tokens in config.toml and \
+                 restart the daemon",
+                format_tokens(self.tokens),
+                format_tokens(cap),
+            ));
+        }
+        let cap = reached(self.cost_micros, self.cap.cost_micros)?;
         Some(format!(
-            "agent `{agent}` reached its {what} cap ({used}/{cap} {unit}, \
-             `agents.{table}.{key}`); stop it and start a new one, or raise the cap and \
-             restart the daemon"
+            "agent `{agent}` reached its cost cap ({} of {}); stop it and start a new one, \
+             or raise [plugin.ruvi-harness.config.agents.{table}] max_session_cost_micros in config.toml and \
+             restart the daemon",
+            format_usd(self.cost_micros),
+            format_usd(cap),
         ))
+    }
+
+    /// Emits one-time soft warnings when this agent's token or cost spend
+    /// reaches 80% of its configured cap without hitting a hard refusal.
+    pub fn take_soft_warnings(&mut self) -> Vec<String> {
+        if self.refusal().is_some() {
+            return Vec::new();
+        }
+        let mut warnings = Vec::new();
+        if let Some(cap) = self.cap.tokens
+            && !self.token_warning_emitted
+            && reached_soft_warning(self.tokens, cap)
+        {
+            self.token_warning_emitted = true;
+            warnings.push(format!(
+                "{}: {} of {} tokens used. At {} it takes no more prompts. Raise \
+                 [plugin.ruvi-harness.config.agents.{}] max_session_tokens in config.toml and restart the daemon.",
+                self.agent,
+                format_tokens(self.tokens),
+                format_tokens(cap),
+                format_tokens(cap),
+                self.table,
+            ));
+        }
+        if let Some(cap) = self.cap.cost_micros
+            && !self.cost_warning_emitted
+            && reached_soft_warning(self.cost_micros, cap)
+        {
+            self.cost_warning_emitted = true;
+            warnings.push(format!(
+                "{}: {} of {} used. At {} it takes no more prompts. Raise \
+                 [plugin.ruvi-harness.config.agents.{}] max_session_cost_micros in config.toml and restart the daemon.",
+                self.agent,
+                format_usd(self.cost_micros),
+                format_usd(cap),
+                format_usd(cap),
+                self.table,
+            ));
+        }
+        warnings
     }
 
     /// Counts a turn and returns what the user should be told about it.
