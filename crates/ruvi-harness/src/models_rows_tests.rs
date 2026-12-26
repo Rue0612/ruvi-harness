@@ -17,10 +17,12 @@ fn choices() -> Choices {
             AgentModels {
                 id: "claude".to_owned(),
                 models: vec!["opus".to_owned(), "sonnet".to_owned()],
+                problem: None,
             },
             AgentModels {
                 id: "antigravity".to_owned(),
                 models: Vec::new(),
+                problem: None,
             },
         ],
         ..Choices::default()
@@ -107,4 +109,19 @@ fn an_agent_of_a_team_keeps_its_agent() {
         [Some(choice("claude", Some("opus"))), Some(now.clone())]
     );
     assert_eq!(picks(&of(false)).len(), 3);
+}
+
+#[test]
+fn an_agent_without_models_says_why() {
+    let mut choices = choices();
+    choices.agents[1].models.clear();
+    let screen = models(&choices, Role::Default, None, &Top::Role);
+    assert!(texts(&screen).join("\n").contains("It lists no models."));
+    choices.agents[1].problem = Some("no sandbox".to_owned());
+    let screen = models(&choices, Role::Default, None, &Top::Role);
+    assert!(
+        texts(&screen)
+            .join("\n")
+            .contains("Its models can't be listed: no sandbox")
+    );
 }

@@ -136,6 +136,7 @@ fn main() {
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
     saved_chats::a_running_agents_chat_stays(&fx);
+    models::a_driver_is_asked_for_its_models(&fx);
     models::an_agent_runs_the_model_chosen_for_it(&fx);
     models::another_agent_takes_over(&fx);
     // No name of a project or a home may keep its agents from starting.
