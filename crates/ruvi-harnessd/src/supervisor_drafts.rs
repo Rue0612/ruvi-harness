@@ -73,6 +73,12 @@ impl PlanDrafts for AgentDrafts {
         let kept = supervisor.goals.propose(&new, replaces);
         kept.map_err(|err| err.to_string())
     }
+
+    fn text(&self, id: &str) -> Result<String, String> {
+        let own = (self.repo_root.as_path(), self.agent.as_str());
+        let text = self.supervisor.goals.text_for(own, id);
+        text.map_err(|err| err.to_string())
+    }
 }
 
 impl Supervisor {

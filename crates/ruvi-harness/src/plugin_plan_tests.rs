@@ -138,5 +138,5 @@ async fn without_the_chat_nothing_is_asked_nor_refused() {
 fn the_agent_hears_the_user() {
     let told = wants("goal-5", "put both in one task");
     assert!(told.starts_with("Change your draft plan goal-5: put both in one task\n"));
-    assert!(told.contains("`draft` set to `goal-5`"));
+    assert!(told.contains("only `draft` set to `goal-5`"));
 }

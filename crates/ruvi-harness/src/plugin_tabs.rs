@@ -85,6 +85,26 @@ impl Plugin {
         self.worktrees.closed(params);
     }
 
+    /// Takes a `ui/input/closed`.
+    pub(super) fn input_closed(&self, params: Value) {
+        self.home.closed(&params);
+        self.chats.closed(params);
+    }
+
+    /// Takes a `ui/flow/closed`, of whichever map it was.
+    pub(super) fn flow_closed(&self, params: &Value) {
+        self.map.closed(params);
+        self.teams.flow_closed(params);
+        self.chats.flow_closed(params);
+    }
+
+    /// Takes a `review/resolved`.
+    pub(super) fn review_resolved(&self, params: Value) {
+        if let Some(agent) = self.chats.review_resolved(&self.host, params) {
+            self.accepted(agent);
+        }
+    }
+
     /// Takes a `ui/key`, of one of the lists.
     pub(super) fn view_key(&self, params: Value) {
         if self.teams.key(&self.host, &params) {

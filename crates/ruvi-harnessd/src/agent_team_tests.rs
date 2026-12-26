@@ -22,6 +22,10 @@ impl PlanDrafts for Kept {
         self.0.lock().unwrap().push(text.to_owned());
         Ok(replaces.unwrap_or("goal-1").to_owned())
     }
+
+    fn text(&self, id: &str) -> Result<String, String> {
+        Ok(format!("the text of {id}"))
+    }
 }
 
 fn nowhere() -> Box<dyn PlanDrafts> {
@@ -65,6 +69,8 @@ fn a_call_without_a_plan_explains_the_format() {
         assert!(told.contains(Plan::EXAMPLE) && told.contains("`owns`"));
     }
     assert!(tool.propose(&json!({ "plan": 3 })).is_err());
+    let read = tool.propose(&json!({ "draft": "goal-2" }));
+    assert_eq!(read.as_deref(), Ok("the text of goal-2"));
 }
 
 #[test]

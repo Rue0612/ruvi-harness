@@ -92,6 +92,8 @@ pub struct KeysConfig {
     pub refuse_plan: String,
     /// The map: asks the agent that wrote the plan for changes.
     pub ask_plan: String,
+    /// The map: opens the plan as text.
+    pub edit_plan: String,
     /// The map: goes back to the plan before its last change.
     pub undo_plan: String,
     /// The pages of a plan: the next one.
@@ -185,6 +187,7 @@ impl Default for KeysConfig {
             start_plan: "y".to_owned(),
             refuse_plan: "d".to_owned(),
             ask_plan: "i".to_owned(),
+            edit_plan: "e".to_owned(),
             undo_plan: "u".to_owned(),
             next_page: "n".to_owned(),
             previous_page: "p".to_owned(),
