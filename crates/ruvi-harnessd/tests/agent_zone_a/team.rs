@@ -349,6 +349,13 @@ fn suggests_areas(sup: &Supervisor, fx: &Fixture, areas: &Value) {
         }
         Err(why) => assert_unavailable(&why),
     }
+    let mut draft = project.clone();
+    draft["areas"] = json!([{ "name": "Chat", "paths": ["chat", "chat/src/tab.rs"] }]);
+    let counts = call(sup, "team/count_files", &draft).unwrap();
+    assert_eq!(counts["areas"], json!([[2, 1]]));
+    draft["areas"][0]["name"] = json!("");
+    let refused = call(sup, "team/count_files", &draft).unwrap_err();
+    assert!(refused.contains("a team's name"), "{refused}");
     assert_eq!(&call(sup, "team/areas", &project).unwrap(), areas);
 }
 

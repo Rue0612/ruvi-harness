@@ -18,6 +18,8 @@ use tokio::sync::mpsc;
 #[cfg(unix)]
 use crate::agents_map::AgentsMap;
 #[cfg(unix)]
+use crate::areas_screen::AreasScreen;
+#[cfg(unix)]
 use crate::chat::Chats;
 #[cfg(unix)]
 use crate::chats_view::ChatsView;
@@ -130,6 +132,8 @@ struct Plugin {
     #[cfg(unix)]
     map: AgentsMap,
     #[cfg(unix)]
+    teams: AreasScreen,
+    #[cfg(unix)]
     worktrees: WorktreesView,
     #[cfg(unix)]
     saved: ChatsView,
@@ -151,6 +155,8 @@ impl Plugin {
             home: Home::default(),
             #[cfg(unix)]
             map: AgentsMap::default(),
+            #[cfg(unix)]
+            teams: AreasScreen::default(),
             #[cfg(unix)]
             worktrees: WorktreesView::default(),
             #[cfg(unix)]
@@ -228,6 +234,7 @@ impl Plugin {
             home_methods::UI_CLOSED => {
                 self.saved.closed(&params);
                 self.models.closed(&params);
+                self.teams.view_closed(&params);
                 self.worktrees.closed(params);
             }
             #[cfg(unix)]
@@ -245,6 +252,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_FLOW_CLOSED => {
                 self.map.closed(&params);
+                self.teams.flow_closed(&params);
                 self.chats.flow_closed(&params);
             }
             methods::INITIALIZED => {
@@ -312,6 +320,7 @@ impl Plugin {
         match sub {
             Subcommand::Home => return self.open_home(false),
             Subcommand::Map => return self.open_map(),
+            Subcommand::Teams => return self.open_teams(),
             Subcommand::Chat => return self.list_chats(),
             _ => {}
         }

@@ -16,7 +16,7 @@ use crate::chat::Target;
 use crate::host::Host;
 
 /// Answers every request to `socket` with `answer`, until the test ends.
-fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
+pub fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
     let listener = DaemonSocket::bind(socket).unwrap();
     let answer = Arc::new(answer);
     std::thread::spawn(move || {

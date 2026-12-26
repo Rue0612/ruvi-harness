@@ -125,6 +125,13 @@ pub fn count(number: usize, name: &str) -> String {
     format!("{number} {name}{plural}")
 }
 
+/// `key` as the key of a card, when Ruvi can take it: a letter or digit.
+pub fn card_key(key: &str) -> Option<char> {
+    let mut chars = key.chars();
+    let one = chars.next().filter(|_| chars.next().is_none());
+    one.filter(char::is_ascii_alphanumeric)
+}
+
 /// How many agents are in each state.
 #[derive(Clone, Copy, Default)]
 struct Counts {

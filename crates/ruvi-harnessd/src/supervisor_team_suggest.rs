@@ -2,6 +2,7 @@
 //! `0037`): the code of its last commit and the commits before it, both
 //! through the confined git reader and parser helper.
 
+use collective::team::areas::{AreaError, FileCounts, WantedArea, count_files};
 use collective::team::suggest::{Evidence, Suggestion, suggest, uses_of};
 
 use crate::cartography::{DEFAULT_BLOB_TIMEOUT, index_tree_with};
@@ -48,5 +49,30 @@ impl Supervisor {
             uses: uses_of(&graph),
             history: &history,
         }))
+    }
+    /// How many files of the last commit each path of `areas` has. The outer
+    /// error is about the repository, the inner one about `areas`.
+    pub(crate) fn count_area_files(
+        &self,
+        store: &WorktreeStore,
+        areas: &[WantedArea],
+    ) -> Result<Result<FileCounts, AreaError>, String> {
+        // Wrong areas are told also when there is no commit to read.
+        if let Err(wrong) = count_files(areas, []) {
+            return Ok(Err(wrong));
+        }
+        let head = store.head().map_err(|err| err.to_string())?;
+        let head = ObjectId::parse(&head).map_err(|err| err.to_string())?;
+        let objects_dir = store.common_dir().join(OBJECTS_DIR);
+        let reader = self.shared_object_reader(&objects_dir);
+        let files = reader.request(|reader| {
+            let tree = reader.tree_of(head)?;
+            reader.list_tree(tree)
+        });
+        let files = files.map_err(|err| err.to_string())?.files;
+        Ok(count_files(
+            areas,
+            files.iter().map(|file| file.path.as_str()),
+        ))
     }
 }
