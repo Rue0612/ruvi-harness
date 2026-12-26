@@ -20,7 +20,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::agent_home::AgentHome;
-use crate::agents_launch::{HOME_ENV, LaunchError, PATH_ENV, agent_limits, program_of, tool_paths};
+use crate::agents_launch::{HOME_ENV, LaunchError, agent_limits, program_of, tool_paths};
 use crate::bare_zone::BareZone;
 use crate::config_backends::BackendConfig;
 use crate::config_sign_in::SignInConfig;
@@ -209,7 +209,7 @@ impl SignIn {
         env.extend(set.map(|(key, value)| (key.as_str(), value.as_str())));
         let tools = tool_paths(&self.config);
         let tools: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
-        let path_var = std::env::var_os(PATH_ENV);
+        let path_var = self.config.search_path();
         let spec = ZoneASpec {
             worktree: &zone.work,
             git: zone.git(),

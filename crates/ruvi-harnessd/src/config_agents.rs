@@ -18,15 +18,16 @@ use crate::config_backends::{
     BackendConfig, BackendConfigError, FixedFile, HomeFile, InjectHeader,
     default_permission_timeout_secs, default_turn_timeout_secs,
 };
+use crate::config_program::installed_program;
 use crate::config_sign_in::SignInConfig;
 use crate::trusted_config::HARNESS_PLUGIN_NAME;
 
 /// Directory under Ruvi's data home holding every plugin's sidecars.
 pub const SIDECARS_DIR: &str = "plugin-sidecars";
 /// File Ruvi writes in an installed sidecar, naming its URL and executable.
-const INSTALLED_FILE: &str = "installed.toml";
+pub(crate) const INSTALLED_FILE: &str = "installed.toml";
 /// Directory of an installed sidecar holding its executable.
-const BIN_DIR: &str = "bin";
+pub(crate) const BIN_DIR: &str = "bin";
 /// Directory of an installed sidecar holding its source at the release.
 const SOURCE_DIR: &str = "source";
 /// Manifest at the root of a driver's repository.
@@ -68,6 +69,10 @@ pub struct AgentConfig {
     /// driver's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_paths: Option<Vec<String>>,
+    /// `false` leaves the provider's program to the user, instead of the one
+    /// that Ruvi installs (harness ADR `0059`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<bool>,
     /// Files placed in the agent's private home; replaces the driver's
     /// default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -209,7 +214,10 @@ impl AgentConfig {
             (Some(command), None) => (command.clone(), DriverDefaults::default()),
             (None, Some(url)) => installed_driver(id, url, &self.args, sidecars_dir)?,
         };
+        let downloads = self.url.is_some() && self.download != Some(false);
+        let program_dir = downloads.then(|| installed_program(id, sidecars_dir));
         let config = BackendConfig {
+            program_dir: program_dir.transpose()?.flatten(),
             kind: self.kind,
             command,
             egress_hosts: self.egress_hosts.clone().unwrap_or(defaults.egress_hosts),
@@ -297,7 +305,7 @@ fn installed_driver(
 }
 
 /// Reads a small text file; `None` when it does not exist.
-fn read_small(path: &Path, id: &str) -> Result<Option<String>, AgentConfigError> {
+pub(crate) fn read_small(path: &Path, id: &str) -> Result<Option<String>, AgentConfigError> {
     let bad = |reason: String| AgentConfigError::BadInstall {
         id: id.to_owned(),
         path: path.display().to_string(),
@@ -326,7 +334,7 @@ fn is_plain_text(text: &str) -> bool {
 }
 
 /// ASCII letters, digits, `_` and `-`, as Ruvi names sidecars; never a path.
-fn is_plain_name(name: &str) -> bool {
+pub(crate) fn is_plain_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
