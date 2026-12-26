@@ -70,6 +70,8 @@ mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
 mod last_agent;
+#[cfg(unix)]
+mod launch_log;
 pub mod mutation;
 pub mod peer;
 pub mod proofs;

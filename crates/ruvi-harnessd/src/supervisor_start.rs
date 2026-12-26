@@ -19,6 +19,7 @@ use crate::backend::BackendCapabilities;
 use crate::chats::{Chat, ChatKey, Hold, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
+use crate::launch_log;
 use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
@@ -186,10 +187,8 @@ impl Supervisor {
             (AGENT_ERROR, problem.to_owned())
         })?;
         let data_dir = self.collective.data_dir();
-        let agent_dir = data_dir
-            .join(AGENTS_DIR)
-            .join(project_key(store.repo_root()))
-            .join(&worktree.id);
+        let project = project_key(store.repo_root());
+        let agent_dir = data_dir.join(AGENTS_DIR).join(&project).join(&worktree.id);
         let git = AgentGit::new(agent_dir.join(GIT_DIR));
         let turn_mode = Arc::new(TurnMode::default());
         let asks = Arc::new(TurnAsks::default());
@@ -253,8 +252,11 @@ impl Supervisor {
                 }
             }
         });
-        let (slot, capabilities) = kept.inspect_err(|_| {
+        let (slot, capabilities) = kept.map_err(|err| {
+            let err =
+                launch_log::enrich_agent_error(data_dir, &project, &worktree.id, &agent_dir, err);
             let _ = fs::remove_dir_all(&agent_dir);
+            err
         })?;
         let slot = self.agents.insert(slot);
         // The home only offers another agent first without it.

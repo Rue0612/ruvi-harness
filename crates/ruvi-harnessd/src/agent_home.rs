@@ -119,6 +119,35 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     fs::set_permissions(dir, Permissions::from_mode(PRIVATE_DIR_MODE))
 }
 
+/// Formats [`LaunchError::HomeFile`] with actionable guidance instead of raw OS
+/// error text when a configured home file is missing.
+pub(crate) fn format_home_file_error(path: &Path, err: &io::Error) -> String {
+    match err.kind() {
+        io::ErrorKind::NotFound => {
+            if path.file_name().and_then(|name| name.to_str()) == Some(".credentials.json") {
+                format!(
+                    "required credentials file `{}` was not found; run `claude login` to sign in, \
+                     or set `home_files = []` and configure `inject` for API-key authentication",
+                    path.display()
+                )
+            } else {
+                format!(
+                    "required home file `{}` was not found; create the file or remove it from \
+                     `home_files` in your agent config",
+                    path.display()
+                )
+            }
+        }
+        io::ErrorKind::PermissionDenied => {
+            format!(
+                "cannot access home file `{}`: permission denied",
+                path.display()
+            )
+        }
+        _ => format!("cannot place home file `{}`: {err}", path.display()),
+    }
+}
+
 #[cfg(test)]
 #[path = "agent_home_tests.rs"]
 mod tests;

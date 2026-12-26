@@ -62,7 +62,24 @@ fn a_missing_home_file_stops_the_start() {
     let source = tmp.path().join("missing");
     let config = config(&json!([{ "source": source, "target": ".agent/login" }]));
     let err = prepare(&config, &tmp.path().join("home"), tmp.path()).unwrap_err();
-    assert!(matches!(err, LaunchError::HomeFile(path, _) if path == source));
+    assert!(matches!(err, LaunchError::HomeFile(ref path, _) if path == &source));
+    let message = err.to_string();
+    assert!(message.contains("was not found"), "{message}");
+    assert!(message.contains("home_files"), "{message}");
+    assert!(!message.contains("os error"), "{message}");
+}
+
+#[test]
+fn a_missing_credentials_file_explains_login_and_api_key_inject() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join(".claude/.credentials.json");
+    let config = config(&json!([{ "source": source, "target": ".claude/.credentials.json" }]));
+    let err = prepare(&config, &tmp.path().join("home"), tmp.path()).unwrap_err();
+    let message = err.to_string();
+    assert!(message.contains("claude login"), "{message}");
+    assert!(message.contains("home_files = []"), "{message}");
+    assert!(message.contains("inject"), "{message}");
+    assert!(!message.contains("os error"), "{message}");
 }
 
 #[test]

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 /// The kind of agent that never starts (harness decision `0017`).
 const ACP: &str = "acp";
 /// Why the home has no agents while the daemon is off.
-const DAEMON_OFF: &str = "ruvi-harnessd is not running. Start it in a terminal.";
+const DAEMON_OFF: &str = ruvi_harnessd::client::NOT_RUNNING_MESSAGE;
 
 /// Where the home's agents work and where the daemon listens.
 #[derive(Clone, Debug)]

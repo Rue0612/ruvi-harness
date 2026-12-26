@@ -118,7 +118,7 @@ pub enum LaunchError {
         reason: String,
     },
     /// A home file could not be placed.
-    #[error("cannot place home file `{0}`: {1}")]
+    #[error("{}", agent_home::format_home_file_error(.0, .1))]
     HomeFile(PathBuf, io::Error),
     /// The sandbox could not be built.
     #[error(transparent)]

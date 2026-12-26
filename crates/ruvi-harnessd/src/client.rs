@@ -19,11 +19,15 @@ const METHOD_NOT_FOUND: i64 = -32601;
 /// JSON-RPC "internal error", when the daemon's error has no code.
 const INTERNAL_ERROR: i64 = -32603;
 
+/// User-facing guidance when `ruvi-harnessd` is not reachable.
+pub const NOT_RUNNING_MESSAGE: &str =
+    "ruvi-harnessd is not running. Start it by running `ruvi-harnessd` in a terminal.";
+
 /// Failure communicating with `ruvi-harnessd` over `daemon.sock`.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     /// No daemon is listening at the expected socket path.
-    #[error("ruvi-harnessd is not running on `{0}` (start `ruvi-harnessd` first)")]
+    #[error("{NOT_RUNNING_MESSAGE}")]
     NotRunning(PathBuf),
     /// The daemon returned a structured JSON-RPC error response.
     #[error("{message}")]

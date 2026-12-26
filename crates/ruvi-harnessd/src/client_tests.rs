@@ -114,9 +114,11 @@ fn plain_calls_skip_notifications() {
 #[test]
 fn a_missing_daemon_says_so() {
     let dir = tempfile::tempdir().unwrap();
-    let client = DaemonClient::new(dir.path().join("none.sock"));
-    assert!(matches!(
-        client.call("daemon/ping", &json!({})),
-        Err(ClientError::NotRunning(_))
-    ));
+    let client = DaemonClient::new(dir.path().join("daemon.sock"));
+    let err = client.call("daemon/ping", &json!({})).unwrap_err();
+    assert!(matches!(err, ClientError::NotRunning(_)));
+    let message = err.to_string();
+    assert_eq!(message, super::NOT_RUNNING_MESSAGE);
+    assert!(message.contains("ruvi-harnessd"), "{message}");
+    assert!(!message.contains("daemon.sock"), "{message}");
 }
