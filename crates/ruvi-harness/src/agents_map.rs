@@ -134,6 +134,7 @@ impl Source {
             std::thread::spawn(move || {
                 let params = json!({
                     "repoPath": born.root,
+                    "teams": born.teams,
                     "goals": born.goals,
                 });
                 if let Err(err) = client.call("team/set_places", &params) {

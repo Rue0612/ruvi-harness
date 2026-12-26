@@ -56,22 +56,35 @@ pub fn slot(number: u32) -> Slot {
     (column, side * ring.min(RINGS))
 }
 
-/// How many sides the card in the middle has: the first teams take them.
-const SIDES: usize = 4;
 /// How many places beyond the near ones a goal of several teams looks at.
 const FURTHER: usize = 28;
 /// What a place costs when its card is not in line with a team's, or another
 /// card stands between them: more than a step or two.
 const OUT_OF_SIGHT: i16 = 3;
 
-/// The place of team number `number` on the project's map: beside the project,
-/// then further out. The corners next to it stay free for goals.
-pub fn team_slot(number: u32) -> Slot {
-    let index = usize::try_from(number.saturating_sub(1)).unwrap_or(usize::MAX);
-    match NEAR.get(..SIDES).and_then(|sides| sides.get(index)) {
-        Some(side) => *side,
-        None => slot(number.saturating_add(u32::try_from(SIDES).unwrap_or(0))),
-    }
+/// Where a team goes when it first shows on the project's map: near the teams
+/// it shares goals with, `mates`, which has one place for each shared goal.
+/// Never in a corner, which is for goals, nor up the middle column, where no
+/// line can go from it.
+pub fn team_near(mates: &[Slot], taken: &BTreeSet<Slot>) -> Option<Slot> {
+    let allowed = |&(column, row): &Slot| {
+        let corner = column != 0 && row.abs() == 1;
+        !corner && (column != 0 || row.abs() == 1) && !taken.contains(&(column, row))
+    };
+    let cost = |&(column, row): &Slot| {
+        let from_middle = 2 * (column.abs() + row.abs());
+        let to_mates: i16 = mates
+            .iter()
+            .map(|mate| {
+                let apart = (mate.0 - column).abs() + (mate.1 - row).abs();
+                let diagonal = mate.0 != column && mate.1 != row;
+                // A goal between two teams wants them on a diagonal, two apart.
+                2 * (apart - 2).abs() + if diagonal { 0 } else { 2 }
+            })
+            .sum();
+        (from_middle + to_mates, (column, row))
+    };
+    nearest().filter(allowed).min_by_key(cost)
 }
 
 /// The places for a goal of the teams at `teams`, the best first: near them,
@@ -190,6 +203,16 @@ impl Places {
     /// Puts card `id` at `at`, where the daemon says it is.
     pub fn put(&mut self, id: String, at: Slot) {
         self.0.insert(id, at);
+    }
+
+    /// Where card `id` is.
+    pub fn of(&self, id: &str) -> Option<Slot> {
+        self.0.get(id).copied()
+    }
+
+    /// Forgets where card `id` is.
+    pub fn forget(&mut self, id: &str) {
+        self.0.remove(id);
     }
 
     /// Whether card `id` has a place.
