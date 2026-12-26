@@ -206,7 +206,7 @@ impl Default for KeysConfig {
             models: "a".to_owned(),
             change_model: "<C-a>".to_owned(),
             limits: "l".to_owned(),
-            map_limit: "l".to_owned(),
+            map_limit: "L".to_owned(),
             change_limit: "<C-l>".to_owned(),
             next_role: "<Tab>".to_owned(),
             back: "<BS>".to_owned(),

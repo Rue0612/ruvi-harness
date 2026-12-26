@@ -230,3 +230,28 @@ fn turn_end_omits_unreported_spend_and_keeps_uncounted_notice() {
     );
     assert_eq!(end, TurnEnd::Cancelled);
 }
+
+#[test]
+fn a_warning_or_refusal_about_a_limit_names_the_key() {
+    let turn = || turn().naming("<C-l>");
+    let answer = Ok(json!({
+        "text": "",
+        "report": { "stop_reason": "end_turn" },
+        "quotaWarnings": ["$0.81 of $1.00 used."]
+    }));
+    let warning = "$0.81 of $1.00 used.\n<C-l> raises the limit.".to_owned();
+    assert_eq!(
+        turn().end(&answer).0,
+        [ChatOut::Block(ChatBlockKind::Warning, warning)]
+    );
+
+    let refused = Err("reached its cost limit; raise it in the spending limits".to_owned());
+    assert_eq!(
+        turn().end(&refused).0,
+        [ChatOut::Block(
+            ChatBlockKind::Warning,
+            "<C-l> raises the limit.".to_owned()
+        )]
+    );
+    assert_eq!(turn().end(&Err("unknown agent".to_owned())).0, []);
+}

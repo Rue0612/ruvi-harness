@@ -18,8 +18,8 @@ const STEPS: [u64; 3] = [1, 2, 5];
 const HIGHER: usize = 3;
 const NO_LIMIT: &str = "no limit";
 /// Columns of the parts of a line.
-const NAME_COLUMNS: usize = 22;
-const ABOUT_COLUMNS: usize = 28;
+const NAME_COLUMNS: usize = 21;
+const ABOUT_COLUMNS: usize = 20;
 
 /// A figure of one agent, or of all together.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
@@ -135,7 +135,7 @@ fn spent(figure: Figure, used: Used) -> (String, Style) {
             };
             format!("{used} of {}", figure.show(cap))
         }
-        None => format!("{} used, {NO_LIMIT}", figure.show(used.used)),
+        None => format!("{}, {NO_LIMIT}", figure.show(used.used)),
     };
     let near = used
         .cap
@@ -181,7 +181,7 @@ pub fn limits(of: &Limits) -> Screen {
     spender(
         &mut screen,
         "All agents together",
-        "since the harness started",
+        "since it started",
         Whose::All,
         of.all,
     );
@@ -216,23 +216,29 @@ fn offered(smallest: u64, used: u64, cap: Option<u64>) -> Vec<u64> {
     under.into_iter().chain(cap).chain(higher).collect()
 }
 
+/// What the window of values is called.
+#[must_use]
+pub const fn title(whose: Whose) -> &'static str {
+    match whose {
+        Whose::Agent => "Limit of this agent",
+        Whose::All => "Limit of all agents together",
+        Whose::Each => "Limit of each new agent",
+    }
+}
+
 /// The values to pick from for `whose`.
 #[must_use]
 pub fn pick(of: &Limits, whose: Whose) -> Screen {
     let mut screen = Screen::default();
-    let title = match whose {
-        Whose::Agent => "Limit of this agent",
-        Whose::All => "Limit of all agents together",
-        Whose::Each => "Limit of each new agent",
-    };
-    screen.text(title, Style::Accent);
     for figure in [Figure::Cost, Figure::Tokens] {
         let (used, cap) = figures(of, whose, figure);
         let (name, smallest) = match figure {
             Figure::Cost => ("money", SMALLEST_COST),
             Figure::Tokens => ("tokens", SMALLEST_TOKENS),
         };
-        screen.text("", Style::Normal);
+        if figure == Figure::Tokens {
+            screen.text("", Style::Normal);
+        }
         let name = match used {
             Some(used) => format!("{name}, {} used", figure.show(used)),
             None => name.to_owned(),

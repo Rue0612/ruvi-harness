@@ -12,7 +12,7 @@ restarting the daemon, which also reset what was counted.
 ## Decision
 
 - The user changes limits in a window: `l` on the start screen, `<C-l>` in a
-  chat, and `l` on a card of the map. It counts at once, also for an agent
+  chat, and `L` on a card of the map. It counts at once, also for an agent
   that stopped at its limit.
 - Three things can be changed: the limit of all agents together, the limit of
   each agent that starts, and the limit of one running agent.

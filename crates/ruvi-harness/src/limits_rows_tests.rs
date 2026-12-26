@@ -38,7 +38,7 @@ fn all_agents_always_have_a_limit() {
     };
     let top = limits(&of);
     assert!(text(&top).contains("$0.81 of $1.00"), "{}", text(&top));
-    assert!(text(&top).contains("3.2k tokens used, no limit"));
+    assert!(text(&top).contains("3.2k tokens, no limit"));
     assert_eq!(top.rows[0], Row::Open(Whose::Agent));
 
     let unlimited = Row::Pick(Figure::Cost, None);

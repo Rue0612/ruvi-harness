@@ -11,7 +11,7 @@ use ruvi_plugin_sdk::protocol::{
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::limits_rows::{Figure, Limits, Row, Screen, Whose, limits, pick};
+use crate::limits_rows::{Figure, Limits, Row, Screen, Whose, limits, pick, title};
 use crate::mode::view_key;
 use crate::models_view::ask;
 
@@ -66,7 +66,7 @@ impl Open {
         }
         View {
             kind: ViewKind::Float,
-            title: Some(TITLE.to_owned()),
+            title: Some(self.at.map_or(TITLE, title).to_owned()),
             lines,
             width: Some(WIDTH),
             height: Some(HEIGHT),

@@ -112,6 +112,18 @@ impl TurnOutput {
         self
     }
 
+    /// Names that key under the warning at `at`, or after the refusal there.
+    fn add_hint(&self, out: &mut Vec<ChatOut>, at: usize) {
+        match (self.raise_hint(), &mut out[at]) {
+            (Some(ChatOut::Block(_, hint)), ChatOut::Block(ChatBlockKind::Warning, text)) => {
+                text.push('\n');
+                text.push_str(&hint);
+            }
+            (Some(hint), _) => out.insert(at + 1, hint),
+            (None, _) => {}
+        }
+    }
+
     /// The line that names that key.
     fn raise_hint(&self) -> Option<ChatOut> {
         let key = &self.limit_key;
@@ -204,8 +216,8 @@ impl TurnOutput {
             ChatOut::Block(ChatBlockKind::Notice, text) => text.contains(LIMITS_NAME),
             _ => false,
         };
-        if out.iter().any(limited) {
-            out.extend(self.raise_hint());
+        if let Some(at) = out.iter().rposition(limited) {
+            self.add_hint(&mut out, at);
         }
         let reason = res["report"]["stop_reason"]
             .as_str()
