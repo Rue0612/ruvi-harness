@@ -6,7 +6,7 @@
 //! agents too: each is born where its draft was.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use crate::agents_map_cards::{
     Cards, DEFAULT, MUTED, OK, OnMap, agent_card, card_id, project_name,
 };
 use crate::outcome::Agent;
-use crate::team_list::{Area, Draft, Goal, Gone, Task, TaskState, Teams, in_area, uses};
+use crate::team_list::{Area, Goal, Gone, OnTeam, Task, TaskState, Teams, in_area, uses};
 use crate::team_map_cards::{
     ACCENT, ALL_TEAMS, Card, On, action, goal_card, project_card, small_goal_card, task_card,
     team_card, working_in,
@@ -29,23 +29,6 @@ use crate::team_places::{
 const MAX_CARDS: usize = 512;
 /// The middle of a map.
 const MIDDLE: Slot = (0, 0);
-
-/// What a card of a team is about.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OnTeam {
-    /// The project.
-    pub root: PathBuf,
-    /// The goal's id.
-    pub goal: String,
-    /// What the goal is called.
-    pub name: String,
-    /// The task, on the card of an agent.
-    pub task: Option<Task>,
-    /// What an answer to its plan names, while that waits for one.
-    pub draft: Option<Draft>,
-    /// How many pages of the plan the user did not read.
-    pub unread: usize,
-}
 
 /// What the map is drawn from.
 pub struct Scene<'a> {
@@ -321,15 +304,7 @@ impl<'a> Drawing<'a, '_> {
     }
 
     fn remember(&mut self, id: &str, goal: &Goal, task: Option<&Task>) {
-        let about = OnTeam {
-            root: goal.repo_root.clone(),
-            goal: goal.id.clone(),
-            name: goal.name.clone(),
-            task: task.cloned(),
-            draft: goal.draft.clone(),
-            unread: goal.unread(),
-        };
-        self.map.teams.insert(id.to_owned(), about);
+        self.map.teams.insert(id.to_owned(), OnTeam::of(goal, task));
     }
 
     /// The agent of `task`, when it runs.

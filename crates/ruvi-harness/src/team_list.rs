@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use crate::outcome::Agent;
+
 /// What an answer without teams, or from an older daemon, has.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -179,6 +181,14 @@ pub struct Task {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Ask {
     pub tool: String,
+    #[serde(default)]
+    pub summary: String,
+    /// All that the call has.
+    #[serde(default)]
+    pub input: String,
+    /// The user's answer names it.
+    #[serde(default)]
+    pub hash: String,
 }
 
 /// A work of another goal that passes alone, as this task's does, and fails
@@ -220,6 +230,25 @@ impl Task {
 }
 
 impl Teams {
+    /// The task that `agent` has, or gave up on.
+    pub fn task_of(&self, (root, id): &Agent) -> Option<(&Goal, &Task)> {
+        let has = |task: &&Task| {
+            task.agent.as_ref() == Some(id) || task.closed().iter().any(|c| c.agent == *id)
+        };
+        let mut goals = self.goals.iter().filter(|goal| goal.repo_root == *root);
+        goals.find_map(|goal| Some((goal, goal.tasks.iter().find(has)?)))
+    }
+
+    /// The name of the team that does `task` of `goal`, or all of `goal`.
+    pub fn team_of(&self, goal: &Goal, task: Option<&Task>) -> Option<&str> {
+        let its = task.and_then(|task| task.area.as_ref());
+        let only = goal.areas.first().filter(|_| goal.areas.len() == 1);
+        let id = its.or_else(|| only.map(|area| &area.id))?;
+        let mut areas = self.areas.iter();
+        let area = areas.find(|area| area.repo_root == goal.repo_root && area.id == *id);
+        area.map(|area| area.name.as_str())
+    }
+
     /// Marks the pages whose hash is in `read`.
     pub fn mark(&mut self, read: &HashSet<String>) {
         for goal in &mut self.goals {
@@ -259,6 +288,36 @@ impl Goal {
     pub fn working(&self) -> impl Iterator<Item = &Task> {
         let working = |t: &&Task| t.state == TaskState::Working;
         self.tasks.iter().filter(working)
+    }
+}
+
+/// What a card of a team is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnTeam {
+    /// The project.
+    pub root: PathBuf,
+    /// The goal's id.
+    pub goal: String,
+    /// What the goal is called.
+    pub name: String,
+    /// The task, on the card of an agent.
+    pub task: Option<Task>,
+    /// What an answer to its plan names, while that waits for one.
+    pub draft: Option<Draft>,
+    /// How many pages of the plan the user did not read.
+    pub unread: usize,
+}
+
+impl OnTeam {
+    pub fn of(goal: &Goal, task: Option<&Task>) -> Self {
+        Self {
+            root: goal.repo_root.clone(),
+            goal: goal.id.clone(),
+            name: goal.name.clone(),
+            task: task.cloned(),
+            draft: goal.draft.clone(),
+            unread: goal.unread(),
+        }
     }
 }
 

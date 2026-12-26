@@ -52,6 +52,8 @@ mod models_rows;
 #[cfg(unix)]
 mod models_view;
 #[cfg(unix)]
+mod news;
+#[cfg(unix)]
 mod outcome;
 #[cfg(unix)]
 mod plan_pages;
@@ -87,6 +89,8 @@ mod team_map_clashes;
 mod team_map_drafts;
 #[cfg(unix)]
 mod team_places;
+#[cfg(unix)]
+mod team_waits;
 #[cfg(all(test, unix))]
 mod test_daemon;
 #[cfg(unix)]

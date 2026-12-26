@@ -432,10 +432,10 @@ fn task_actions(task: &Task, keys: &KeysConfig) -> Vec<Value> {
         actions.push(action(RETRY, "Try with a new agent", &keys.retry_task));
     }
     if task.agent.is_some() {
-        let label = if task.state == TaskState::NeedsReview {
-            "Review its work"
-        } else {
-            "Open the chat"
+        let label = match task.state {
+            TaskState::NeedsReview => "Review its work",
+            TaskState::NeedsYes => "Answer in its chat",
+            _ => "Open the chat",
         };
         actions.push(action(OPEN, label, ""));
     }
