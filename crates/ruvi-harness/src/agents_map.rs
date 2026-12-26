@@ -19,10 +19,11 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{Cards, MODEL, MUTED, NEW, OPEN, Running, cards};
+use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, cards};
 use crate::agents_map_changes::changes;
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
+use crate::limits_view::Agent;
 use crate::plan_view::PlanView;
 use crate::team_list::OnTeam;
 use crate::team_map::Born;
@@ -69,6 +70,8 @@ pub enum Chosen {
     Agent(OnMap),
     /// Change the model of an agent.
     Model(OnModel),
+    /// Change the spending limits of an agent.
+    Limit(Agent),
     /// Do this with a goal or a task.
     Team(Box<OnTeam>, Wish),
     /// A card that is gone.
@@ -394,6 +397,19 @@ impl AgentsMap {
                         }),
                         None => Chosen::Nothing,
                     }
+                }
+                (LIMIT, Some(agent), _) => Chosen::Limit(Agent {
+                    root: agent.repo_root.clone(),
+                    id: agent.id.clone(),
+                }),
+                (LIMIT, None, Some(team)) => {
+                    let id = team.task.as_ref().and_then(|task| task.agent.clone());
+                    id.map_or(Chosen::Nothing, |id| {
+                        Chosen::Limit(Agent {
+                            root: team.root.clone(),
+                            id,
+                        })
+                    })
                 }
                 (_, _, Some(team)) => {
                     let wish = Wish {

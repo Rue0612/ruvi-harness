@@ -51,6 +51,8 @@ pub struct Turn {
     pub feedback: Option<Feedback>,
     /// Its agent may have closed, and then starts again first.
     pub wakes: bool,
+    /// The key that opens the spending limits.
+    pub(super) limit_key: String,
 }
 
 /// What the agent reads: what the harness says `ahead`, then the user's
@@ -75,7 +77,7 @@ impl Turn {
         let diagnostics = crate::diagnostics::fetch(&self.host).await;
         let runtime = tokio::runtime::Handle::current();
         let (host, target, feed) = (self.host.clone(), self.target.clone(), self.feed.clone());
-        let output = TurnOutput::new(&self.target.id, &self.worktree);
+        let output = TurnOutput::new(&self.target.id, &self.worktree).naming(&self.limit_key);
         let feedback = self.feedback.as_ref().map(|f| f.text.as_str());
         let (feedback, text) = (feedback.unwrap_or_default().to_owned(), self.text.clone());
         let (worktree, count) = (self.worktree.clone(), self.marked);

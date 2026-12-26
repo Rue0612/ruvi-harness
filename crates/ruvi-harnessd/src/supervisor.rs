@@ -16,6 +16,7 @@ use crate::chats::Chats;
 use crate::config::HarnessConfig;
 use crate::config_agents::default_sidecars_dir;
 use crate::explain::PendingExplains;
+use crate::limits::Limits;
 use crate::models::Models;
 use crate::peer::PeerAsk;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
@@ -87,6 +88,8 @@ pub struct Supervisor {
     pub(crate) repo_cache: RepoRootCache,
     /// What teams of agents work on.
     pub(crate) goals: Goals,
+    /// The spending limits the user chose.
+    pub(crate) limits: Limits,
     /// The AI models the user chose.
     pub(crate) models: Models,
 }
@@ -158,11 +161,12 @@ impl Supervisor {
     #[must_use]
     pub fn with_config(data_dir: impl Into<PathBuf>, config: HarnessConfig) -> Self {
         let initial_quotas = config.global_quotas();
+        let collective = CollectiveStore::new(data_dir);
+        let limits = Limits::new(collective.data_dir());
         let state = SupervisorState {
-            quotas: QuotaEnforcer::new(initial_quotas),
+            quotas: QuotaEnforcer::new(limits.saved().over(initial_quotas)),
             registry: TaskRepoRegistry::new(),
         };
-        let collective = CollectiveStore::new(data_dir);
         let agents = AgentTable::default();
         let areas = ProjectAreas::new(collective.data_dir());
         let team_files = TeamFiles::new(collective.data_dir(), config.saved_chats_days);
@@ -170,6 +174,7 @@ impl Supervisor {
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             chats: Chats::new(collective.data_dir()),
             models: Models::new(collective.data_dir()),
+            limits,
             repo_cache: RepoRootCache::default(),
             collective,
             config,
@@ -294,6 +299,8 @@ impl Supervisor {
             "agent/model" => self.handle_agent_model(params),
             "model/list" => Ok(self.handle_model_ask(&params)),
             "model/set" => self.handle_model_set(params),
+            "limit/list" => self.handle_limit_list(params),
+            "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
@@ -476,6 +483,8 @@ pub(crate) fn err_code<E: std::fmt::Display>(code: i64) -> impl FnOnce(E) -> Rpc
 
 #[path = "supervisor_leases.rs"]
 pub(crate) mod leases;
+#[path = "supervisor_limits.rs"]
+mod limits;
 
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]

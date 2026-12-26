@@ -270,6 +270,7 @@ impl Supervisor {
         let told_first = self.told_at_start(&start)?;
         let hold = Arc::new(start.hold);
         let launched = launch(&LaunchInputs {
+            limits: self.limits.saved(),
             backend_id: backend,
             config: start.config,
             worktree,

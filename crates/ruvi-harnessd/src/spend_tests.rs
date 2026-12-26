@@ -3,6 +3,7 @@
 use super::{AgentSpend, Metered, SpendCap, TurnUsage};
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{AgentEvent, TurnHooks};
+use crate::limits::Figure;
 
 fn usage(input: Option<u64>, output: Option<u64>, cost: Option<u64>) -> AgentEvent {
     AgentEvent::Usage {
@@ -23,7 +24,6 @@ fn turn(events: &[AgentEvent]) -> TurnUsage {
 fn agent(tokens: Option<u64>, cost_micros: Option<u64>) -> AgentSpend {
     AgentSpend::new(
         "claude-1",
-        "claude",
         SpendCap {
             tokens,
             cost_micros,
@@ -42,22 +42,18 @@ fn the_first_cap_reached_refuses_with_what_to_change() {
     assert_eq!(by_tokens.refusal(), None);
     let message = by_tokens.record(&spent, true).expect("cap reached");
     assert!(
-        message.contains("agent `claude-1` reached its token cap (200 of 150 tokens)"),
+        message.contains("agent `claude-1` reached its token limit (200 of 150 tokens)"),
         "{message}"
     );
     assert!(message.contains("start a new one"), "{message}");
-    assert!(message.contains("config.toml"), "{message}");
-    assert!(message.contains("restart the daemon"), "{message}");
-    assert!(
-        !message.contains("agents.claude.max_session_tokens"),
-        "{message}"
-    );
+    assert!(message.contains("spending limits"), "{message}");
+    assert!(!message.contains("config.toml"), "{message}");
     assert_eq!(by_tokens.refusal(), Some(message));
 
     let mut by_cost = agent(None, Some(50_000));
     let message = by_cost.record(&spent, true).expect("cap reached");
     assert!(
-        message.contains("agent `claude-1` reached its cost cap ($0.05 of $0.05)"),
+        message.contains("agent `claude-1` reached its cost limit ($0.05 of $0.05)"),
         "{message}"
     );
     assert!(!message.contains("micro-USD"), "{message}");
@@ -65,7 +61,7 @@ fn the_first_cap_reached_refuses_with_what_to_change() {
         !message.contains("agents.claude.max_session_cost_micros"),
         "{message}"
     );
-    assert!(message.contains("config.toml"), "{message}");
+    assert!(message.contains("spending limits"), "{message}");
 }
 
 /// A cap the user wrote is never silently unenforced: a normal turn without
@@ -189,4 +185,24 @@ fn turn_usage_summary_omits_unreported_figures() {
     let tokens_only = turn(&[usage(Some(1_000), Some(500), None)]).summary();
     assert_eq!(tokens_only.tokens, Some(1_500));
     assert_eq!(tokens_only.cost_micros, None);
+}
+
+/// A raised limit counts at once, and its warning is given again.
+#[test]
+fn a_new_limit_lets_the_agent_go_on() {
+    let mut spent = agent(None, Some(50_000));
+    let message = spent.record(&turn(&[usage(Some(1), Some(1), Some(50_000))]), true);
+    assert!(message.is_some());
+    spent.set_cap(Figure::Cost, Some(60_000));
+    assert_eq!(spent.refusal(), None);
+    assert_eq!(spent.take_soft_warnings().len(), 1);
+    spent.set_cap(Figure::Cost, None);
+    assert_eq!(spent.take_soft_warnings(), Vec::<String>::new());
+
+    // A figure the agent never reports stops refusing without its limit.
+    let mut silent = agent(None, Some(50_000));
+    silent.record(&turn(&[usage(Some(1), Some(1), None)]), true);
+    assert!(silent.refusal().is_some());
+    silent.set_cap(Figure::Cost, None);
+    assert_eq!(silent.refusal(), None);
 }
