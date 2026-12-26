@@ -29,7 +29,7 @@ pub(super) fn initialize(
 }
 
 #[tokio::test]
-async fn initialize_answers_protocol_1_and_subscribes_to_nothing() {
+async fn initialize_answers_protocol_1_and_subscribes_to_writes() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
     initialize(&mut plugin, REQUIRED_GRANTS, data.path(), &json!("/p"));
@@ -37,7 +37,7 @@ async fn initialize_answers_protocol_1_and_subscribes_to_nothing() {
     assert_eq!(answer["id"], 1);
     assert_eq!(
         answer["result"],
-        json!({ "protocolVersion": 1, "subscribe": [] })
+        json!({ "protocolVersion": 1, "subscribe": ["BufWritePost"] })
     );
     let session = plugin.session.as_ref().unwrap();
     assert_eq!(session.data_dir, data.path());
@@ -91,8 +91,8 @@ async fn bad_arguments_answer_at_once_and_explain() {
     let logged = rx.recv().await.unwrap();
     let message = logged["params"]["message"].as_str().unwrap();
     assert!(
-        message.starts_with(":Harness: unknown subcommand"),
-        "{message}"
+        message.starts_with("unknown subcommand"),
+        "expected unprefixed error message, got: {message}"
     );
 }
 

@@ -27,21 +27,25 @@ use collective::private_fs::create_private_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::chats::CHATS_DIR;
+use crate::chats::{CHATS_DIR, DELETING_PREFIX};
 use crate::git::{Git, GitError};
 
+mod accepted;
 mod agent_git;
 mod changes;
 pub mod include;
+mod judging;
 pub mod locks;
 pub mod photo;
 mod porcelain;
 mod remake;
 pub mod retention;
 mod review_range;
+mod saved;
 pub mod scratch;
 pub mod tree_draft;
 
+pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{
@@ -351,14 +355,19 @@ impl WorktreeStore {
     /// starts at the current `HEAD` of the main worktree, copying any matching
     /// `.worktreeinclude` files safely.
     pub fn create(&self, agent: &str) -> Result<AgentWorktree, WorktreeError> {
+        self.create_at(agent, "HEAD")
+    }
+
+    /// Like [`Self::create`], starting at the commit `start`.
+    pub fn create_at(&self, agent: &str, start: &str) -> Result<AgentWorktree, WorktreeError> {
         validate_agent_name(agent)?;
         let mut taken = self.agent_branches()?;
-        // A leftover directory (e.g. a worktree removed by hand) also blocks a
-        // name: never write into a directory the harness did not just create.
-        // So does a saved chat, which goes on under its own id.
+        // A leftover directory (a worktree removed by hand) or a saved chat blocks
+        // a name too: never write into a directory the harness did not just create.
         for dir in [&self.base, &self.chats].map(std::fs::read_dir) {
             let entries = dir.into_iter().flatten().flatten();
-            taken.extend(entries.map(|e| e.file_name().to_string_lossy().into_owned()));
+            let names = entries.map(|e| e.file_name().to_string_lossy().into_owned());
+            taken.extend(names.map(|name| id_of(&name)));
         }
         let id = next_id(agent, &taken);
         let path = self.base.join(&id);
@@ -366,7 +375,7 @@ impl WorktreeStore {
         create_private_dir(&self.base)?;
         let path_text = path.to_string_lossy();
         self.repo().run(&[
-            "worktree", "add", "--quiet", "-b", &branch, "--", &path_text, "HEAD",
+            "worktree", "add", "--quiet", "-b", &branch, "--", &path_text, start,
         ])?;
         include::copy_worktree_includes(&self.repo_root, &path, &self.repo())?;
         Ok(AgentWorktree {
@@ -389,7 +398,7 @@ impl WorktreeStore {
 
     /// The git directory whose `gitdir` file names the `.git` of the worktree
     /// at `path`.
-    pub(super) fn record_of(&self, path: &Path) -> Option<PathBuf> {
+    pub(crate) fn record_of(&self, path: &Path) -> Option<PathBuf> {
         let wanted = canonical(&path.join(DOT_GIT));
         let entries = std::fs::read_dir(self.common_dir.join(GIT_WORKTREES_DIR)).ok()?;
         entries.flatten().map(|e| e.path()).find(|entry| {
@@ -450,11 +459,7 @@ impl WorktreeStore {
             if self.is_dirty(&entry)? {
                 return Err(WorktreeError::Dirty(id.to_owned()));
             }
-            let merged = self
-                .repo()
-                .run(&["merge-base", "--is-ancestor", &entry.branch, "HEAD"])
-                .is_ok();
-            if !merged {
+            if !self.is_merged(&entry) {
                 return Err(WorktreeError::Unmerged(id.to_owned()));
             }
         }
@@ -472,6 +477,15 @@ impl WorktreeStore {
             branch_kept,
         })
     }
+}
+
+/// The id a directory entry holds. A chat being deleted is renamed to
+/// `.deleting-<id>-<pid>-<n>` and still holds its id until it is gone.
+fn id_of(name: &str) -> String {
+    name.strip_prefix(DELETING_PREFIX)
+        .and_then(|rest| rest.rsplitn(3, '-').nth(2))
+        .unwrap_or(name)
+        .to_owned()
 }
 
 #[cfg(test)]

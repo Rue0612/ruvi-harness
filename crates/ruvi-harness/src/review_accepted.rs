@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use ruvi_harnessd::review::MAX_REVIEW_FILES;
 use serde_json::{Value, json};
 
-use crate::host::Host;
 use crate::review::{Current, current, open_buffers};
 use crate::review_heads::lock;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// The buffers that hold accepted code since they were last saved.
 #[derive(Clone, Default)]
@@ -29,6 +29,13 @@ impl Accepted {
             .filter(|file| file["acceptedHunks"].as_u64().is_some_and(|n| n > 0))
             .filter_map(|file| file["buffer"].as_u64());
         lock(&self.0).extend(changed);
+    }
+
+    /// Takes a `review/undone`: also a file saved before counts as it is in
+    /// the editor from now on, since the user changed what they accepted.
+    pub(crate) fn undone(&self, params: &Value) {
+        let files = params["files"].as_array().into_iter().flatten();
+        lock(&self.0).extend(files.filter_map(|file| file["buffer"].as_u64()));
     }
 
     /// The files under `root` whose accepted code is not on disk yet, as

@@ -49,7 +49,8 @@ impl Chats {
     /// Adds `blocks` to the chat, or changes them. `false` when the chat is
     /// gone.
     pub fn save(&self, key: &ChatKey, blocks: &[Block]) -> Result<bool, ChatError> {
-        let _files = lock(&self.files);
+        let chat_lock = self.chat_lock(key);
+        let _files = lock(&chat_lock);
         match self.load(key) {
             Err(ChatError::NotFound(_)) => return Ok(false),
             chat => chat?,

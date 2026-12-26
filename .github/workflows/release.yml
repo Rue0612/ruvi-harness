@@ -31,7 +31,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A fixed name: ci.yml, called below, sees this workflow's name in
+  # `github.workflow`. With the same group, GitHub cancels its CI job as a
+  # deadlock and the release never builds.
+  group: release-assets-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -244,10 +247,8 @@ jobs:
         with:
           name: release-bundle
           path: dist
-      - name: Create release
-        id: create-release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify release bundle
+        id: verify-release
         run: |
           python3 scripts/release-binaries.py verify-dist --dir dist --platform linux --ignore SHA256SUMS
           raw_assets="$(python3 scripts/release-binaries.py assets --platform linux --prefix dist/)"
@@ -258,20 +259,31 @@ jobs:
           done <<< "$raw_assets"
           chmod 0755 "${asset_paths[@]}"
           (cd dist && sha256sum -c SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            --generate-notes \
-            "${asset_paths[@]}" dist/SHA256SUMS
           {
             echo "subject-path<<EOF"
             printf '%s\n' "${asset_paths[@]}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
+      # Before publishing, so a release never exists without its provenance.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ steps.create-release.outputs.subject-path }}
+          subject-path: ${{ steps.verify-release.outputs.subject-path }}
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          raw_assets="$(python3 scripts/release-binaries.py assets --platform linux --prefix dist/)"
+          test -n "$raw_assets"
+          asset_paths=()
+          while IFS= read -r asset_path; do
+            asset_paths+=("$asset_path")
+          done <<< "$raw_assets"
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --generate-notes \
+            "${asset_paths[@]}" dist/SHA256SUMS
 
   attach-macos:
     name: Attach macOS executables to the release
@@ -293,8 +305,8 @@ jobs:
         with:
           name: dist-aarch64-macos
           path: macos
-      - name: Upload macOS executables and refresh SHA256SUMS
-        id: upload-macos
+      - name: Stage macOS executables and refresh SHA256SUMS
+        id: stage-macos
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -326,16 +338,28 @@ jobs:
             LC_ALL=C sha256sum "${all_assets[@]}" > SHA256SUMS
             sha256sum -c SHA256SUMS
           )
-          gh release upload "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --clobber \
-            "${macos_asset_paths[@]}" dist/SHA256SUMS
           {
             echo "subject-path<<EOF"
             printf '%s\n' "${macos_asset_paths[@]}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
+      # Before publishing, so a release never exists without its provenance.
       - name: Attest macOS build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ steps.upload-macos.outputs.subject-path }}
+          subject-path: ${{ steps.stage-macos.outputs.subject-path }}
+      - name: Upload macOS executables and refreshed SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          raw_macos_assets="$(python3 scripts/release-binaries.py assets --target aarch64-macos --prefix dist/)"
+          test -n "$raw_macos_assets"
+          macos_asset_paths=()
+          while IFS= read -r asset_path; do
+            test -f "$asset_path"
+            macos_asset_paths+=("$asset_path")
+          done <<< "$raw_macos_assets"
+          gh release upload "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber \
+            "${macos_asset_paths[@]}" dist/SHA256SUMS

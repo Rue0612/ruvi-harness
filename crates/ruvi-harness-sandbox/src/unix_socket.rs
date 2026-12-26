@@ -7,13 +7,29 @@
 
 #![cfg(unix)]
 
+use std::fs;
 use std::io;
+use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::path::Path;
 
 /// Names the files this process has open, by number.
 #[cfg(target_os = "linux")]
 const OPEN_FILES_DIR: &str = "/proc/self/fd";
+
+/// Failure checking or removing an existing path before binding a Unix socket.
+#[derive(Debug, thiserror::Error)]
+pub enum StaleSocketError {
+    /// Existing path at the socket location is not a Unix socket.
+    #[error("refusing to replace non-socket path")]
+    NotASocket,
+    /// Another live listener is already accepting connections on the socket.
+    #[error("socket is already active")]
+    AlreadyInUse,
+    /// Underlying OS I/O error.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
 
 /// Binds a listener to `path`, whose directory must exist.
 pub fn bind(path: &Path) -> io::Result<UnixListener> {
@@ -23,6 +39,28 @@ pub fn bind(path: &Path) -> io::Result<UnixListener> {
 /// Connects to the socket at `path`.
 pub fn connect(path: &Path) -> io::Result<UnixStream> {
     with_path_that_fits(path, |path| UnixStream::connect(path))
+}
+
+/// Removes a stale Unix socket at `path` if one is present.
+///
+/// Returns `Ok(())` when `path` does not exist or when a dead socket is
+/// removed. Rejects non-sockets (including symlinks) with
+/// [`StaleSocketError::NotASocket`] and live listeners with
+/// [`StaleSocketError::AlreadyInUse`].
+pub fn cleanup_stale_socket(path: &Path) -> Result<(), StaleSocketError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(StaleSocketError::Io(err)),
+    };
+    if !meta.file_type().is_socket() {
+        return Err(StaleSocketError::NotASocket);
+    }
+    if connect(path).is_ok() {
+        return Err(StaleSocketError::AlreadyInUse);
+    }
+    fs::remove_file(path)?;
+    Ok(())
 }
 
 /// Fails when no socket can be reached at `path` on this system, so that

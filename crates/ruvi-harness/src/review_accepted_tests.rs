@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::Accepted;
-use crate::host::Host;
 use crate::protocol::methods;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Only buffers with accepted lines that are still unsaved are sent, with the
 /// editor's text; a saved one is forgotten, and other unsaved edits stay out.
@@ -45,4 +45,17 @@ async fn only_accepted_code_that_is_not_saved_is_sent() {
     let files: Vec<Value> = run.await.unwrap().unwrap();
     assert_eq!(files, [json!({ "path": "accepted.rs", "text": "new\n" })]);
     assert_eq!(super::lock(&accepted.0).len(), 1);
+}
+
+/// Undoing lines of a saved file changes only the editor's text, so that
+/// counts again. A closed file has no buffer to count.
+#[test]
+fn a_file_with_undone_code_counts_as_it_is_in_the_editor() {
+    let accepted = Accepted::default();
+    accepted.undone(&json!({ "review": 1, "files": [
+        { "path": "/saved.rs", "buffer": 2, "undone": true },
+        { "path": "/closed.rs", "undone": true },
+    ] }));
+    let buffers: Vec<u64> = super::lock(&accepted.0).iter().copied().collect();
+    assert_eq!(buffers, [2]);
 }
