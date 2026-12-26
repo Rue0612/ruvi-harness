@@ -14,11 +14,12 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::canary_matcher::CompiledMatcher;
 use crate::canary_patterns::{
-    base64_canary_variants, detect_secret_pattern, json_unescape_if_present,
-    percent_decode_if_present,
+    base64_canary_variants, json_unescape_if_present, percent_decode_if_present,
 };
 use crate::plain_value::is_plain_value;
 
@@ -65,6 +66,7 @@ pub struct CanaryRegistry {
     canaries: BTreeSet<String>,
     encoded_canaries: BTreeMap<String, Vec<String>>,
     secrets: BTreeSet<String>,
+    matcher: OnceLock<Arc<CompiledMatcher>>,
 }
 
 impl fmt::Debug for CanaryRegistry {
@@ -107,6 +109,7 @@ impl CanaryRegistry {
         let variants = base64_canary_variants(&token);
         self.encoded_canaries.insert(token.clone(), variants);
         self.canaries.insert(token);
+        self.matcher.take();
     }
 
     /// Registers a known real secret value for exfiltration detection.
@@ -114,6 +117,7 @@ impl CanaryRegistry {
         let secret = secret.into();
         if !secret.is_empty() {
             self.secrets.insert(secret);
+            self.matcher.take();
         }
     }
 
@@ -121,6 +125,16 @@ impl CanaryRegistry {
     #[must_use]
     pub fn tokens(&self) -> &BTreeSet<String> {
         &self.canaries
+    }
+
+    fn compiled_matcher(&self) -> &Arc<CompiledMatcher> {
+        self.matcher.get_or_init(|| {
+            Arc::new(CompiledMatcher::compile(
+                &self.canaries,
+                &self.encoded_canaries,
+                &self.secrets,
+            ))
+        })
     }
 }
 
@@ -164,37 +178,37 @@ impl<'a> SecretScanner<'a> {
     /// percent-encoded registered secrets and credential patterns.
     #[must_use]
     pub fn scan_str(&self, payload: &str) -> ScanVerdict {
-        let percent_decoded = percent_decode_if_present(payload);
-        let json_unescaped = json_unescape_if_present(payload);
-        let json_percent_decoded = json_unescaped
-            .as_deref()
-            .and_then(percent_decode_if_present);
-        let candidates = [
-            Some(payload),
-            percent_decoded.as_deref(),
-            json_unescaped.as_deref(),
-            json_percent_decoded.as_deref(),
-        ];
-        if let Some(token) = self.find_canary(&candidates) {
-            return ScanVerdict::CanaryTriggered { token };
+        let matcher = self.registry.compiled_matcher();
+        let mut best = matcher.scan_slice(payload);
+        if matches!(best, ScanVerdict::CanaryTriggered { .. }) {
+            return best;
         }
-        for secret in &self.registry.secrets {
-            if candidates
-                .iter()
-                .flatten()
-                .any(|text| text.contains(secret.as_str()))
-            {
-                return ScanVerdict::RegisteredSecret;
+
+        if let Some(percent_decoded) = percent_decode_if_present(payload) {
+            let verdict = matcher.scan_slice(&percent_decoded);
+            if matches!(verdict, ScanVerdict::CanaryTriggered { .. }) {
+                return verdict;
+            }
+            merge_verdict(&mut best, verdict);
+        }
+
+        if let Some(json_unescaped) = json_unescape_if_present(payload) {
+            let verdict = matcher.scan_slice(&json_unescaped);
+            if matches!(verdict, ScanVerdict::CanaryTriggered { .. }) {
+                return verdict;
+            }
+            merge_verdict(&mut best, verdict);
+
+            if let Some(json_percent_decoded) = percent_decode_if_present(&json_unescaped) {
+                let verdict = matcher.scan_slice(&json_percent_decoded);
+                if matches!(verdict, ScanVerdict::CanaryTriggered { .. }) {
+                    return verdict;
+                }
+                merge_verdict(&mut best, verdict);
             }
         }
-        if let Some(kind) = candidates
-            .iter()
-            .flatten()
-            .find_map(|text| detect_secret_pattern(text))
-        {
-            return ScanVerdict::SecretPattern { kind };
-        }
-        ScanVerdict::Clean
+
+        best
     }
 
     /// Scans arbitrary bytes by lossily decoding UTF-8 slices.
@@ -202,28 +216,17 @@ impl<'a> SecretScanner<'a> {
     pub fn scan_bytes(&self, payload: &[u8]) -> ScanVerdict {
         self.scan_str(&String::from_utf8_lossy(payload))
     }
+}
 
-    fn find_canary(&self, candidates: &[Option<&str>]) -> Option<String> {
-        for token in &self.registry.canaries {
-            if candidates
-                .iter()
-                .flatten()
-                .any(|text| text.contains(token.as_str()))
-            {
-                return Some(token.clone());
-            }
-            if let Some(variants) = self.registry.encoded_canaries.get(token)
-                && variants.iter().any(|encoded| {
-                    candidates
-                        .iter()
-                        .flatten()
-                        .any(|text| text.contains(encoded.as_str()))
-                })
-            {
-                return Some(token.clone());
-            }
+/// Merges a later candidate's non-canary verdict into `best`, preserving exact
+/// precedence (`RegisteredSecret` > earlier candidate's `SecretPattern` > `Clean`).
+fn merge_verdict(best: &mut ScanVerdict, candidate: ScanVerdict) {
+    match (&*best, candidate) {
+        (ScanVerdict::Clean, other) => *best = other,
+        (ScanVerdict::SecretPattern { .. }, ScanVerdict::RegisteredSecret) => {
+            *best = ScanVerdict::RegisteredSecret;
         }
-        None
+        _ => {}
     }
 }
 
@@ -422,3 +425,7 @@ fn random_bytes() -> [u8; CANARY_RANDOM_BYTES] {
 #[cfg(test)]
 #[path = "canary_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "canary_diff_tests.rs"]
+mod diff_tests;
