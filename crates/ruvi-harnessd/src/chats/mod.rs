@@ -41,7 +41,7 @@ const NEW_CHAT_FILE: &str = "chat.json.new";
 /// The agent's memory, inside the chat's directory.
 const MEMORY_DIR: &str = "memory";
 /// Prefix for a chat directory staged for deletion outside all locks.
-const DELETING_PREFIX: &str = ".deleting-";
+pub(crate) const DELETING_PREFIX: &str = ".deleting-";
 /// One day.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Monotonic counter so staged delete directory names never collide.
