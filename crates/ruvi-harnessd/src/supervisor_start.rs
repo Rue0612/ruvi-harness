@@ -14,6 +14,7 @@ use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
+use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENTS_DIR, AgentInfo, LaunchInputs, launch};
 use crate::backend::BackendCapabilities;
@@ -25,6 +26,7 @@ use crate::supervisor::{
     parse_params,
 };
 use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
+use crate::supervisor_team_talk::AgentTalk;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
 
 /// The agent's own git directory, inside its directory.
@@ -214,6 +216,13 @@ impl Supervisor {
             .with_stats(Arc::clone(&stats))
             .with_diagnostics(Arc::clone(&diagnostics))
             .with_marked(Arc::clone(&marked));
+        let tools = WithAcceptedCode::new(Arc::new(tools), Arc::clone(&accepted));
+        let talk = AgentTalk {
+            supervisor: self.clone(),
+            root: store.repo_root().to_path_buf(),
+            agent: worktree.id.clone(),
+        };
+        let tools = WithTeamForms::new(Arc::new(tools), Box::new(talk), Arc::clone(&stats));
         let memory = self.chats.memory_dir(start.hold.key());
         let hold = Arc::new(start.hold);
         let launched = launch(&LaunchInputs {
@@ -225,10 +234,7 @@ impl Supervisor {
             agent_dir: agent_dir.clone(),
             trampoline: &trampoline,
             lease_id: start.lease_id,
-            mcp_service: Arc::new(WithAcceptedCode::new(
-                Arc::new(tools),
-                Arc::clone(&accepted),
-            )),
+            mcp_service: Arc::new(tools),
             turn_mode,
             asks,
             commands,

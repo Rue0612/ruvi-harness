@@ -15,6 +15,7 @@ use super::accepted::{is_accepted_prompt, read_code};
 use super::chat::CHAT_PROMPT;
 use super::contracts::{is_shared_prompt, work_on_shared};
 use super::fixed_files::{TAMPER_PROMPT, tamper};
+use super::forms::{is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
@@ -140,6 +141,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(GIT_PROMPT) => look(),
         Some(TAMPER_PROMPT) => tamper(),
         Some(REMEMBER_PROMPT) => remember(opened),
+        Some(prompt) if is_form_prompt(prompt) => talk(prompt),
         Some(prompt) if is_shared_prompt(prompt) => work_on_shared(prompt),
         Some(prompt) if is_accepted_prompt(prompt) => read_code(prompt),
         Some(prompt) if is_team_prompt(prompt) => work(prompt),

@@ -1,6 +1,6 @@
 # The Collective
 
-Teams of agents on one map. Choices and reasons: [decision 0013](./decisions/0013-collective.md). Built so far: PRs 1 to 5 and 12 of section 10.
+Teams of agents on one map. Choices and reasons: [decision 0013](./decisions/0013-collective.md). Built so far: PRs 1 to 8, 12 and 14 of section 10.
 
 ## 1. Who does what
 
@@ -100,13 +100,13 @@ Cheapest first. Most conflicts should die in the first three.
 
 ## 6. Talking directly
 
-**Forms, never prose:** free chat lets a planted instruction travel. An agent fills in fields, and the harness writes the sentence the other one reads.
+**Forms, never prose** ([decision 0043](./decisions/0043-forms-between-agents.md); *settle* is not built yet)**:** free chat lets a planted instruction travel. An agent fills in fields, and the harness writes the sentence the other one reads.
 
 | Form | Fields | Answers |
 | :-- | :-- | :-- |
 | Settle | function, proposal: *you keep it*, *I go first*, *you go first*, *I adapt to yours*, *I move mine out* | accept, or one counter-proposal |
-| Change a contract | contract, new types | accept, refuse with a failing test's id, or counter |
-| Ask | contract or function; one of: *ready?*, *who owns it?*, *does this test fail for you?* | yes, no, or a proof's id |
+| Change a contract | contract, new types | accept, refuse with a failing test's id, or counter once; without a yes from all, it stays |
+| Ask | contract or function; one of: *ready?*, *who owns it?*, *does this test fail for you?* | from the harness, which knows: yes, no, or a task |
 | Hand over | piece, accepted version, ids of proofs and of failing tests | taken, or refused with a failing test's id |
 | Help | piece, reason from a list, failing test's id | the harness closes the agent and opens another on the piece |
 

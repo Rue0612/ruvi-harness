@@ -7,9 +7,6 @@ use serde_json::{Value, json};
 use super::Goal;
 use crate::hidden_chars::show_hidden;
 
-/// The version of every contract: a plan never changes while it runs.
-const CONTRACT_VERSION: u32 = 1;
-
 impl Goal {
     pub(super) fn to_json(&self, id: &str) -> Value {
         let tasks: Vec<Value> = self
@@ -59,7 +56,7 @@ impl Goal {
                 "name": name,
                 "item": contract.item.to_string(),
                 "signature": show_hidden(&contract.signature),
-                "version": CONTRACT_VERSION,
+                "version": self.team.version(name),
                 "owner": with(|t| &t.provides, name).first(),
                 "users": with(|t| &t.needs, name),
             })
@@ -67,8 +64,8 @@ impl Goal {
         plan.contracts.iter().map(contract).collect()
     }
 
-    /// `place` is that of the task among those of its goal: a plan never
-    /// changes, so its order is enough.
+    /// `place` is that of the task among those of its goal: the order
+    /// of a plan never changes, so it is enough.
     fn task_json(&self, task: &Task, place: u32) -> Value {
         let work = self.team.work(&task.id);
         let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
@@ -119,6 +116,8 @@ fn closed_json(closed: &Closed) -> Value {
         Why::Ended => ("ended", None),
         Why::Stopped => ("stopped", None),
         Why::Unsafe => ("unsafe", None),
+        Why::AskedForHelp(_) => ("asked_for_help", None),
+        Why::RefusedWork { .. } => ("refused_work", None),
     };
     json!({
         "agent": closed.agent,

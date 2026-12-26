@@ -11,7 +11,9 @@ use std::thread;
 use std::time::Duration;
 
 use collective::plan::Task;
-use collective::team::{AfterFailure, Failure, GoesBack, Why, brief, keep_contracts, try_again};
+use collective::team::{
+    AfterFailure, AfterTurn, Failure, GoesBack, Why, brief, keep_contracts, try_again,
+};
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::json;
 
@@ -61,6 +63,8 @@ enum Next {
     Prompt(String),
     /// The test passed.
     Passed,
+    /// It waits for the answers of other agents.
+    Wait,
     Close,
 }
 
@@ -161,7 +165,8 @@ impl Supervisor {
     fn open(&self, goal: &str, task: &str) -> Result<bool, RpcError> {
         let known = self.goals.look(goal, |goal| {
             let starting = Starting::of(&goal.team, task)?;
-            let prompt = brief(&starting.plan, task)?;
+            let mut prompt = brief(&starting.plan, task)?;
+            prompt.extend(goal.team.handed_over(task));
             let (root, backend) = (goal.repo_root.clone(), goal.backend.clone());
             Some((root, backend, starting, prompt))
         });
@@ -191,7 +196,9 @@ impl Supervisor {
         });
         reviewed.inspect_err(|_| forget())?;
         let given = self.goals.change(goal, |goal| {
-            if goal.is_over() || goal.team.start(task, &info.id).is_err() {
+            // A contract may have changed after its stubs were written.
+            let same = goal.team.plan().contracts == starting.plan.contracts;
+            if goal.is_over() || !same || goal.team.start(task, &info.id).is_err() {
                 return false;
             }
             code.is_none_or(|code| goal.team.started_from(task, &info.id, code).is_ok())
@@ -272,12 +279,14 @@ impl Supervisor {
             supervisor.remove_test_tree(&post.root, &post.agent);
             supervisor.close_agent(&post.root, &post.agent);
             // Told once it closed: the user may ask for it again at once.
-            if matches!(next, Next::Passed) {
-                supervisor.goals.change(&post.goal, |goal| {
+            supervisor.goals.change(&post.goal, |goal| match next {
+                Next::Passed => {
                     // Refused when the user stopped it meanwhile.
                     let _ = goal.team.passed(&post.task, &post.agent);
-                });
-            }
+                }
+                Next::Wait => goal.team.park(&post.task, &post.agent),
+                Next::Close | Next::Prompt(_) => {}
+            });
         });
     }
 
@@ -289,13 +298,40 @@ impl Supervisor {
         let Some(slot) = self.agents.get(&post.root, &post.agent) else {
             return self.give_up(post, Why::Stopped);
         };
+        let brought = self.bring_contracts(&post.goal, &post.task, &post.root, &post.agent);
+        if let Err(why) = brought {
+            self.pause(&post.goal, &why);
+            return Next::Prompt(prompt);
+        }
+        let letters = self
+            .goals
+            .change(&post.goal, |goal| goal.team.take_letters(&post.agent));
+        let prompt = match letters.flatten() {
+            Some(letters) => format!("{letters}\n\n{prompt}"),
+            None => prompt,
+        };
         match self.team_turn(post, &slot, prompt) {
             Turn::Over(why) => self.give_up(post, why),
             Turn::Cut(why) => {
                 self.pause(&post.goal, &why);
                 Next::Prompt(GO_ON.to_owned())
             }
-            Turn::Done => self.judge(post, &slot),
+            Turn::Done => self.after_turn(post, &slot),
+        }
+    }
+
+    /// What an agent does that says it is done: its test runs, unless
+    /// something between the agents comes first.
+    fn after_turn(&self, post: &Post, slot: &AgentSlot) -> Next {
+        let after = self
+            .goals
+            .look(&post.goal, |goal| goal.team.after_turn(&post.task));
+        match after.unwrap_or(AfterTurn::Judge) {
+            AfterTurn::Judge => self.judge(post, slot),
+            AfterTurn::GoOn(prompt) => Next::Prompt(prompt),
+            AfterTurn::Wait => Next::Wait,
+            AfterTurn::Leave(why) => self.give_up(post, why),
+            AfterTurn::Unanswered(failure, question) => self.failed(post, failure, |_, _| question),
         }
     }
 
@@ -350,6 +386,17 @@ impl Supervisor {
                 }
             }
         };
+        self.failed(post, failure, again)
+    }
+
+    /// Counts a try. The agent goes on with what `again` says, unless it was
+    /// the last one.
+    fn failed(
+        &self,
+        post: &Post,
+        failure: Failure,
+        again: impl FnOnce(&Task, &Failure) -> String,
+    ) -> Next {
         let after = self.goals.change(&post.goal, |goal| {
             let task = goal.team.plan().task(&post.task);
             let text = task.map(|task| again(task, &failure));

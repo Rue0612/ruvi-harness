@@ -241,8 +241,8 @@ impl Team {
         }
     }
 
-    /// The agents that have to go on, in the plan's order. None while the
-    /// team is paused.
+    /// The agents that have to go on, in the plan's order, but for those
+    /// that wait for the answers of others. None while the team is paused.
     #[must_use]
     pub fn going_back(&self) -> Vec<GoesBack> {
         if self.paused.is_some() {
@@ -252,6 +252,9 @@ impl Team {
             let Stage::Back { agent, prompt, .. } = &self.work.get(&task.id)?.stage else {
                 return None;
             };
+            if self.waits_for_answers(&task.id) {
+                return None;
+            }
             Some(GoesBack {
                 task: task.id.clone(),
                 agent: agent.clone(),
