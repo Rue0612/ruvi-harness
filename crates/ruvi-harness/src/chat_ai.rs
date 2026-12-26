@@ -1,4 +1,4 @@
-//! The agent and model of one chat (harness decision `0037`): shown under
+//! The agent and model of one chat (harness decision `0042`): shown under
 //! it, and changed from the window of AI models.
 
 use serde_json::{Value, json};
