@@ -41,23 +41,41 @@ impl Kept {
             let id = show_hidden(id);
             return Err(format!("the project's map has no goal `{id}`"));
         }
-        let picked_teams = areas.list().iter().filter(|area| area.chosen);
-        let picked_goals = shown.iter().filter_map(|(id, goal)| {
-            let kept = goal.place.filter(|_| goal.chosen);
-            goals.get(*id).copied().or(kept)
-        });
-        let mut taken = BTreeSet::new();
-        for n in picked_teams.map(|area| area.place).chain(picked_goals) {
-            if !taken.insert(n) {
-                return Err(format!("two cards would have the place {n}"));
-            }
-        }
+        unshared(&areas, &shown, goals)?;
         let changes = goals.iter().filter(|(id, n)| {
             let goal = shown.get(id);
             goal.is_some_and(|goal| !goal.chosen || goal.place != Some(**n))
         });
         Ok((areas, changes.map(|(id, n)| (id.clone(), *n)).collect()))
     }
+}
+
+/// No two goals have one number, and a picked team shares its number with no
+/// other team and no picked goal. A team never put anywhere only has a number.
+fn unshared(
+    areas: &Areas,
+    shown: &BTreeMap<&String, &Goal>,
+    wanted: &Numbers,
+) -> Result<(), String> {
+    let twice = |n: u32| format!("two cards would have the place {n}");
+    let mut teams = BTreeSet::new();
+    for area in areas.list().iter().filter(|area| area.chosen) {
+        if !teams.insert(area.place) {
+            return Err(twice(area.place));
+        }
+    }
+    let mut goals = BTreeSet::new();
+    for (id, goal) in shown {
+        let new = wanted.get(*id).copied();
+        let Some(n) = new.or(goal.place) else {
+            continue;
+        };
+        let picked = new.is_some() || goal.chosen;
+        if !goals.insert(n) || (picked && teams.contains(&n)) {
+            return Err(twice(n));
+        }
+    }
+    Ok(())
 }
 
 impl Goals {

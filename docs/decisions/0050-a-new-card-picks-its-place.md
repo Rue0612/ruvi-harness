@@ -7,7 +7,7 @@ Accepted, 2026-12-26. Changes [0034](./0034-areas-and-places-on-the-map.md) wher
 - **A goal of teams takes the free place nearest to them,** with no card in between where it can.
 - **Both are picked once and never move,** also while a team is idle. A line that would cross shows only with the cursor on it.
 - **The daemon keeps the number of that place,** and that it was picked. `team/set_places` gives teams and goals of one project's map their numbers, all of them or none. Only you can send it, through Ruvi: no sandbox has the daemon's socket.
-- **Two cards never have one picked number.** A number that was never picked stands for no place.
+- **Two goals never have one number, and no two cards one picked place.** A team never put anywhere only has a number, which stands for no place.
 
 **Why:**
 - A goal beside its teams, and teams beside those they work with, have short lines you can follow. In 360 random maps, placing teams this way gave about 15% fewer corners; some maps stayed equal or got a little worse.
