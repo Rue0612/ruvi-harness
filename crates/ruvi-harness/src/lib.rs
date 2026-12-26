@@ -45,6 +45,8 @@ pub mod protocol_home;
 mod review;
 mod review_accepted;
 mod review_heads;
+#[cfg(unix)]
+mod review_io;
 mod review_mutants;
 mod review_proofs;
 #[cfg(unix)]

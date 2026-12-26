@@ -130,28 +130,13 @@ pub(crate) enum Current {
 }
 
 /// An open buffer that has a file.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub(crate) struct OpenBuffer {
     pub buffer: u64,
     pub path: PathBuf,
     /// Its text is not on disk.
     #[serde(default)]
     pub modified: bool,
-}
-
-/// Whether `change` diverged from the user's `current` copy and should go
-/// through the daemon's confined 3-way `review/join`.
-pub(crate) fn needs_join(change: &Change, current: &Current) -> bool {
-    if change.delete || change.text.is_none() || matches!(current, Current::Unreadable) {
-        return false;
-    }
-    !matches!(
-        (change.base_sha256.as_deref(), current),
-        (None, Current::Missing)
-    ) && !matches!(
-        (change.base_sha256.as_deref(), current),
-        (Some(base), Current::Text { text, .. }) if text_sha256(text) == base
-    )
 }
 
 /// What one turn's review holds, built file by file.
@@ -171,6 +156,7 @@ pub(crate) struct Review {
 impl Review {
     /// Adds `change`: proposed when the user's `current` text is still the
     /// base text and the review has room, held otherwise.
+    #[cfg(test)]
     pub fn add(&mut self, root: &Path, change: Change, current: Current) {
         let Change {
             path,
@@ -193,6 +179,44 @@ impl Review {
             }
         };
         self.push_proposal(root, path, &old, buffer, &text, Vec::new());
+    }
+
+    /// Classifies `change` against `current` with a single SHA-256 hash:
+    /// adds clean changes directly to the review, holds deletions/unreadable
+    /// files, and returns diverged files for `review/join`.
+    pub(crate) fn classify_change(
+        &mut self,
+        root: &Path,
+        change: Change,
+        current: Current,
+    ) -> Option<(Change, Current)> {
+        if change.delete || change.text.is_none() {
+            self.hold(
+                change.path,
+                "deleted; Ruvi's review cannot delete files yet",
+            );
+            return None;
+        }
+        if matches!(current, Current::Unreadable) {
+            self.hold(change.path, "changed on both sides");
+            return None;
+        }
+        let unchanged = match (change.base_sha256.as_deref(), &current) {
+            (None, Current::Missing) => true,
+            (Some(base), Current::Text { text, .. }) => text_sha256(text) == base,
+            _ => false,
+        };
+        if !unchanged {
+            return Some((change, current));
+        }
+        let new_text = change.text?;
+        let (old, buffer) = match current {
+            Current::Missing => (String::new(), None),
+            Current::Text { text, buffer } => (text, buffer),
+            Current::Unreadable => return None,
+        };
+        self.push_proposal(root, change.path, &old, buffer, &new_text, Vec::new());
+        None
     }
 
     /// Adds the daemon's `review/join` result for one diverged file.
@@ -238,7 +262,7 @@ impl Review {
         both_sides: Vec<MarkedSymbol>,
     ) {
         let proposal = proposal(root, &path, old, buffer, new);
-        let size = proposal.to_string().len();
+        let size = json_byte_len(&proposal);
         if self.bytes + size > PROPOSE_BUDGET_BYTES {
             self.hold(path, "the review is full");
             return;
@@ -315,6 +339,31 @@ fn proposal(root: &Path, path: &str, old: &str, buffer: Option<(u64, u64)>, new:
         Some((buffer, version)) => json!({ "buffer": buffer, "version": version, "edits": edits }),
         None => json!({ "path": root.join(path), "edits": edits }),
     }
+}
+
+/// Counts serialized bytes written by `serde_json::to_writer` without
+/// allocating an intermediate JSON `String`.
+#[derive(Default)]
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Exact compact JSON byte length of `value` without allocating a `String`.
+pub(crate) fn json_byte_len(value: &Value) -> usize {
+    let mut counter = ByteCounter::default();
+    if serde_json::to_writer(&mut counter, value).is_err() {
+        return usize::MAX;
+    }
+    counter.0
 }
 
 /// The position just past the last character of `text`; `col` counts chars.

@@ -27,11 +27,14 @@ use crate::host::{Host, HostError};
 use crate::protocol::Position;
 use crate::protocol::methods;
 pub use crate::review_heads::Reviews;
+use crate::review_io;
 use crate::review_proofs::{OpenedReview, add_proofs};
 #[cfg(test)]
-pub(crate) use crate::review_wire::{Change, LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of};
 pub(crate) use crate::review_wire::{
-    Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Prepared, Review, needs_join,
+    Change, LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of, json_byte_len,
+};
+pub(crate) use crate::review_wire::{
+    Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Prepared, Review,
 };
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
@@ -143,19 +146,45 @@ async fn assemble_review(
     changes: Vec<crate::review_wire::Change>,
 ) -> Result<Review, String> {
     let buffers = open_buffers(host).await.map_err(|err| err.message)?;
-    let mut review = Review::default();
-    let mut diverged = Vec::new();
-    for change in changes {
-        let current = current(host, &target.project_root, &buffers, &change.path).await;
-        if needs_join(&change, &current) {
-            diverged.push((change, current));
-        } else {
-            review.add(&target.project_root, change, current);
+    let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
+    let currents =
+        review_io::resolve_current_files(host, target.project_root.clone(), buffers, paths).await?;
+    let root = target.project_root.clone();
+    let (mut review, diverged) = tokio::task::spawn_blocking(move || {
+        let mut review = Review::default();
+        let mut diverged = Vec::new();
+        for (change, current) in changes.into_iter().zip(currents) {
+            if let Some(item) = review.classify_change(&root, change, current) {
+                diverged.push(item);
+            }
         }
-    }
+        (review, diverged)
+    })
+    .await
+    .map_err(|err| err.to_string())?;
     if diverged.is_empty() {
         return Ok(review);
     }
+    let target = target.clone();
+    let base = base.to_owned();
+    let head = head.to_owned();
+    tokio::task::spawn_blocking(move || {
+        apply_joined(&target, &base, &head, &mut review, diverged);
+        review
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+/// Calls `review/join` on the daemon for `diverged` files and folds the results
+/// into `review` in `plan.changes` order.
+fn apply_joined(
+    target: &Target,
+    base: &str,
+    head: &str,
+    review: &mut Review,
+    diverged: Vec<(crate::review_wire::Change, Current)>,
+) {
     let join_files: Vec<Value> = diverged
         .iter()
         .map(|(change, current)| {
@@ -166,15 +195,7 @@ async fn assemble_review(
             json!({ "path": change.path, "current": text })
         })
         .collect();
-    let joined = {
-        let target = target.clone();
-        let base = base.to_owned();
-        let head = head.to_owned();
-        tokio::task::spawn_blocking(move || join_diverged(&target, &base, &head, &join_files))
-            .await
-            .map_err(|err| err.to_string())?
-    };
-    match joined {
+    match join_diverged(target, base, head, &join_files) {
         Ok(results) => {
             let mut by_path: HashMap<String, JoinFileResult> = results
                 .into_iter()
@@ -195,7 +216,6 @@ async fn assemble_review(
             }
         }
     }
-    Ok(review)
 }
 
 /// Points the walkthrough's review targets into review `id`. A node whose
@@ -342,42 +362,15 @@ pub(crate) async fn current(
     buffers: &[OpenBuffer],
     path: &str,
 ) -> Current {
-    let file = root.join(path);
-    let same = |open: &Path| {
-        open == file
-            || matches!(
-                (open.canonicalize(), file.canonicalize()),
-                (Ok(a), Ok(b)) if a == b
-            )
-    };
-    if let Some(open) = buffers.iter().find(|b| same(&b.path)) {
-        let read: Result<Value, HostError> = host
-            .request(methods::EDITOR_TEXT, &json!({ "buffer": open.buffer }))
-            .await;
-        return match read {
-            Ok(read) => match (read["text"].as_str(), read["version"].as_u64()) {
-                (Some(text), Some(version)) => Current::Text {
-                    text: text.to_owned(),
-                    buffer: Some((open.buffer, version)),
-                },
-                _ => Current::Unreadable,
-            },
-            Err(_) => Current::Unreadable,
-        };
-    }
-    match std::fs::read(&file) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Current::Missing,
-        Err(_) => Current::Unreadable,
-        Ok(bytes) => String::from_utf8(bytes).map_or(Current::Unreadable, |text| Current::Text {
-            text,
-            buffer: None,
-        }),
-    }
+    review_io::resolve_single(host, root.to_path_buf(), buffers.to_vec(), path.to_owned()).await
 }
 
 #[cfg(test)]
 #[path = "review_join_tests.rs"]
 mod join_tests;
+#[cfg(test)]
+#[path = "review_perf_tests.rs"]
+mod perf_tests;
 #[cfg(test)]
 #[path = "review_tests.rs"]
 mod tests;
