@@ -5,8 +5,7 @@ Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message
 **Decision:**
 - **The daemon saves each chat** in `chats/` of its data directory: what the tab showed, and the agent's own memory (the `home_writable` directories of [0016](./0016-read-only-agent-home.md)). Only your user can read it. No sandbox sees it, except the memory, in the agent it belongs to.
 - **`:Harness chat` lists the project's chats,** the last used first, without a search. `<leader>hc` and the start screen open the same list.
-- **Opening a chat goes on with it.** An agent that ended starts again with the same id, memory and worktree.
-- **A team's chat opens without its agent.** Its agent starts for each message you send, or question you ask in a review, and closes after it, so reviewing its work holds no place.
+- **Opening a chat only shows it.** Its agent starts with your next message, or a question you ask in its review, with the same id, memory and worktree, so reading takes no place. A team's agent closes again after that turn.
 - **A worktree that is gone is made again,** on the agent's branch if it is still there, else from your saved files ([0041](./0041-accepted-code-reaches-running-agents.md)). The agent is told that files may differ.
 - **`saved_chats_days`** (30) counts from the last message. `0` deletes a chat when its agent ends. The daemon looks every hour. It never deletes the chat of a running agent, a worktree or a branch.
 - **Deleting is at once and for good,** with one key and no question.
