@@ -44,6 +44,10 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
                 let request: Value = serde_json::from_str(&line).unwrap();
                 let head = request["params"]["head"].as_str().unwrap().to_owned();
                 if request["method"] == "review/join" {
+                    if request["params"]["files"][0]["current"] == UNJOINABLE {
+                        // Dies before it answers.
+                        return;
+                    }
                     // Both changed the file: `MOVED` with the agent's line.
                     assert_eq!(request["params"]["files"][0]["current"], MOVED);
                     let joined = json!({
@@ -77,6 +81,8 @@ const NEW: &str = "a\nB\n";
 /// The user's file once another review was accepted, and that with `NEW`.
 const MOVED: &str = "top\na\nb\n";
 const JOINED: &str = "top\na\nB\n";
+/// The user's file when the daemon can't answer a join.
+const UNJOINABLE: &str = "the daemon dies\n";
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -84,6 +90,8 @@ struct Fixture {
     ruvi: UnboundedReceiver<Value>,
     calls: UnboundedReceiver<Call>,
     reviews: Reviews,
+    /// What the agents change besides `a.rs`.
+    more: Vec<Value>,
 }
 
 impl Fixture {
@@ -113,6 +121,7 @@ impl Fixture {
             ruvi,
             calls,
             reviews: Reviews::default(),
+            more: Vec::new(),
         }
     }
 
@@ -124,9 +133,10 @@ impl Fixture {
             project_root: self.dir.path().to_path_buf(),
             socket: self.dir.path().join(DEFAULT_SOCKET_NAME),
         };
-        let plan = serde_json::from_value(json!({
-            "changes": [{ "path": "a.rs", "baseSha256": text_sha256(OLD), "text": NEW }],
-        }));
+        let mut changes =
+            vec![json!({ "path": "a.rs", "baseSha256": text_sha256(OLD), "text": NEW })];
+        changes.extend(self.more.clone());
+        let plan = serde_json::from_value(json!({ "changes": changes }));
         let work = Arc::new(Work {
             target: target.clone(),
             base: format!("base-{review}"),
@@ -353,6 +363,27 @@ async fn an_accepted_change_to_the_same_file_joins_the_open_review_again() {
     fx.updated(3).await;
     fx.end(3, 1);
     assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
+}
+
+/// Regression: a join that failed took the agent's changes out of the open
+/// review. It stays as it was, and Ruvi refuses to apply what is out of date.
+#[tokio::test]
+async fn a_failed_join_leaves_the_open_review_alone() {
+    let mut fx = Fixture::new();
+    // With another file in it, the review could still be updated.
+    fx.more = vec![json!({ "path": "new.rs", "text": "new\n" })];
+    for (agent, review) in [("a", 1), ("b", 2)] {
+        fx.open(agent, review).await;
+        fx.asked(review).await.answer.send(green()).unwrap();
+        fx.updated(review).await;
+    }
+    std::fs::write(fx.dir.path().join("a.rs"), UNJOINABLE).unwrap();
+    fx.end(1, 1);
+    // No `review/update` comes before the map's.
+    assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
+    fx.asked(2).await.answer.send(green()).unwrap();
+    fx.updated(2).await;
+    fx.quiet().await;
 }
 
 /// The daemon runs one proof of an agent at a time and refuses a second.

@@ -165,6 +165,8 @@ pub(crate) struct Review {
     pub both_sides: BTreeMap<String, Vec<MarkedSymbol>>,
     /// Paths and why they stay on the agent's branch.
     pub held: Vec<(String, String)>,
+    /// Why the daemon could not join the files that need it.
+    pub join_failed: Option<String>,
     bytes: usize,
 }
 

@@ -28,6 +28,10 @@ pub(crate) async fn rejoin(
     let mut tries = 1;
     loop {
         let files = assemble_review(host, &opened.work).await?;
+        if let Some(err) = files.join_failed {
+            // Without the join the agent's changes would vanish from the tab.
+            return Err(err);
+        }
         if files.proposed == opened.files.proposed {
             return Ok(None);
         }

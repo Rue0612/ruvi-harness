@@ -235,6 +235,7 @@ async fn add_diverged(
             for (change, _) in diverged {
                 review.hold(change.path, &why);
             }
+            review.join_failed = Some(err);
         }
     }
     Ok(())
