@@ -18,7 +18,7 @@ const TOLD: &str = "-told";
 /// How the harness starts to tell each side that the two fail together.
 const WRITER_FAILED: &str = "Your own test passes.";
 const READER_FAILED: &str = "The test `reader_shows` passes with your work alone.";
-/// How the harness tells the writer that it paths what was agreed.
+/// How the harness tells the writer that it changed what was agreed.
 const NOT_KEPT: &str = "does not keep what was agreed";
 /// The code of the stub, where the contract is a new file.
 const STUB: &str = "pub fn count() -> u32 {\n    todo!()\n}\n";
