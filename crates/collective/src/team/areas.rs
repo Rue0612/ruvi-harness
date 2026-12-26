@@ -20,6 +20,8 @@ pub const MAX_NAME_CHARS: usize = 40;
 const ID_PREFIX: &str = "area-";
 /// The first place on a map.
 const FIRST_PLACE: u32 = 1;
+/// The last number a card can be put at: more than any map has cards.
+pub const MAX_PLACE: u32 = 256;
 
 /// An area of a project.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +34,9 @@ pub struct Area {
     pub paths: Vec<Item>,
     /// Its place on the project's map, the same while it exists.
     pub place: u32,
+    /// Whether that place was picked for it, not just the lowest free one.
+    #[serde(default)]
+    pub chosen: bool,
 }
 
 /// An area as the user wants it.
@@ -134,21 +139,44 @@ impl Areas {
         let mut count = self.count;
         let list = wanted.into_iter().map(|area| {
             let old = area.id.as_deref().and_then(|id| self.get(id));
-            let (id, place) = if let Some(old) = old {
-                (old.id.clone(), old.place)
+            let (id, place, chosen) = if let Some(old) = old {
+                (old.id.clone(), old.place, old.chosen)
             } else {
                 count += 1;
-                (format!("{ID_PREFIX}{count}"), take_place(&mut taken))
+                let id = format!("{ID_PREFIX}{count}");
+                (id, take_place(&mut taken), false)
             };
             Area {
                 id,
                 name: area.name,
                 paths: area.paths,
                 place,
+                chosen,
             }
         });
         let list = list.collect();
         Ok(Self { count, list })
+    }
+}
+
+impl Areas {
+    /// These areas with those in `places` put there, which is then their
+    /// picked place.
+    ///
+    /// # Errors
+    ///
+    /// When there is no area of one of the ids.
+    pub fn moved(&self, places: &BTreeMap<String, u32>) -> Result<Self, AreaError> {
+        if places.keys().any(|id| self.get(id).is_none()) {
+            return Err(AreaError::Unknown);
+        }
+        let mut moved = self.clone();
+        for area in &mut moved.list {
+            if let Some(&place) = places.get(&area.id) {
+                (area.place, area.chosen) = (place, true);
+            }
+        }
+        Ok(moved)
     }
 }
 

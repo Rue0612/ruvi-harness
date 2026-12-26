@@ -25,6 +25,7 @@ use crate::home_facts::{Place, told};
 use crate::plan_view::PlanView;
 use crate::protocol::{INVALID_PARAMS, Level, methods};
 use crate::team_list::OnTeam;
+use crate::team_map::Born;
 use crate::team_map_cards::ALL_TEAMS;
 use crate::team_places::Places;
 
@@ -120,7 +121,30 @@ impl Source {
         let needs = self.chats.needs();
         let mut running = running.clone();
         self.plans.mark(&mut running.teams);
-        cards(&running, &needs, own.as_deref(), &self.keys, &mut places)
+        let map = cards(&running, &needs, own.as_deref(), &self.keys, &mut places);
+        self.keep(&map.born);
+        map
+    }
+
+    /// Has the daemon keep the places picked for new cards. A thread of its
+    /// own waits for the answer, so that the map never does.
+    fn keep(&self, born: &[Born]) {
+        for born in born.iter().cloned() {
+            let client = DaemonClient::new(&self.place.socket);
+            std::thread::spawn(move || {
+                let params = json!({
+                    "repoPath": born.root,
+                    "teams": born.teams,
+                    "goals": born.goals,
+                });
+                if let Err(err) = client.call("team/set_places", &params) {
+                    eprintln!(
+                        "ruvi-harness: the places of the map are not kept: {}",
+                        told(&err)
+                    );
+                }
+            });
+        }
     }
 
     async fn ask(&self, seen: Option<u64>) -> Result<Running, String> {
