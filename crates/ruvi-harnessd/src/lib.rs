@@ -41,6 +41,7 @@ pub mod agent_surgical;
 mod agent_surgical_batch;
 pub mod agent_surgical_edit;
 pub mod agent_surgical_map;
+pub mod agent_team;
 pub mod agent_turn_asks;
 pub mod agent_verify;
 mod agent_verify_steps;
@@ -105,6 +106,8 @@ mod supervisor_team_run;
 #[cfg(unix)]
 mod supervisor_team_test;
 mod supervisor_worktree;
+#[cfg(unix)]
+mod team_areas;
 #[cfg(unix)]
 mod team_files;
 #[cfg(unix)]

@@ -9,13 +9,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::agent_team::{TeamChoice, TeamQuestion};
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 
 /// One question and where its answer goes.
 #[derive(Debug)]
-struct Ask {
-    request: PermissionRequest,
-    answer: Sender<PermissionDecision>,
+enum Ask {
+    /// May this tool run?
+    Permission(PermissionRequest, Sender<PermissionDecision>),
+    /// One agent or a team?
+    Team(TeamQuestion, Sender<Option<TeamChoice>>),
 }
 
 /// Where one agent's tools ask the user of the current turn.
@@ -31,21 +34,30 @@ impl TurnAsks {
     /// the agent was stopped.
     #[must_use]
     pub fn ask(&self, request: PermissionRequest) -> PermissionDecision {
+        self.wait(|answer| Ask::Permission(request, answer))
+            .unwrap_or(PermissionDecision::Deny)
+    }
+
+    /// Asks the running turn whether one agent or a team does the work.
+    /// `None`, no choice, wherever [`Self::ask`] is a no.
+    #[must_use]
+    pub fn choose(&self, question: TeamQuestion) -> Option<TeamChoice> {
+        self.wait(|answer| Ask::Team(question, answer)).flatten()
+    }
+
+    /// Sends the question that `ask` makes and waits for its answer. `None`
+    /// when nobody answered in time.
+    fn wait<T>(&self, ask: impl FnOnce(Sender<T>) -> Ask) -> Option<T> {
         let (answer, wait) = mpsc::channel();
-        let sent = self
-            .turn
+        // The lock ends here: the turn must be able to end while this waits.
+        self.turn
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(|turn| turn.send(Ask { request, answer }).is_ok());
-        if !sent {
-            return PermissionDecision::Deny;
-        }
-        let decision = wait.recv().unwrap_or(PermissionDecision::Deny);
-        if self.stopped.load(Ordering::Acquire) {
-            return PermissionDecision::Deny;
-        }
-        decision
+            .as_ref()?
+            .send(ask(answer))
+            .ok()?;
+        let answer = wait.recv().ok()?;
+        (!self.stopped.load(Ordering::Acquire)).then_some(answer)
     }
 
     /// Makes every answer from now on a no, also to a question the user still
@@ -94,20 +106,33 @@ pub struct IncomingAsks {
 }
 
 impl IncomingAsks {
-    /// Answers each question with `decide`, one at a time, until the turn
-    /// ends. A yes given after that is a no.
-    pub fn answer_with(self, mut decide: impl FnMut(&PermissionRequest) -> PermissionDecision) {
+    /// Answers each question with `decide` or `choose`, one at a time, until
+    /// the turn ends. A yes or a choice given after that does not count.
+    pub fn answer_with(
+        self,
+        mut decide: impl FnMut(&PermissionRequest) -> PermissionDecision,
+        mut choose: impl FnMut(&TeamQuestion) -> Option<TeamChoice>,
+    ) {
         let ended = || self.ended.load(Ordering::Acquire);
         for ask in &self.receiver {
-            let mut decision = PermissionDecision::Deny;
-            if !ended() {
-                decision = decide(&ask.request);
+            // The tool's thread may be gone with its agent, so a failed send
+            // is fine.
+            match ask {
+                Ask::Permission(request, answer) => {
+                    let mut decision = PermissionDecision::Deny;
+                    if !ended() {
+                        decision = decide(&request);
+                    }
+                    if ended() {
+                        decision = PermissionDecision::Deny;
+                    }
+                    let _ = answer.send(decision);
+                }
+                Ask::Team(question, answer) => {
+                    let choice = (!ended()).then(|| choose(&question)).flatten();
+                    let _ = answer.send(choice.filter(|_| !ended()));
+                }
             }
-            if ended() {
-                decision = PermissionDecision::Deny;
-            }
-            // The tool's thread may be gone with its agent.
-            let _ = ask.answer.send(decision);
         }
     }
 }

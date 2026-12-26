@@ -54,7 +54,7 @@ One graph: goal, teams, agents, pieces, contracts, functions and proofs, joined 
 
 ## 3. From a goal to pieces
 
-1. **A strong model drafts the plan:** pieces, each with a goal, the code it owns, the contracts it provides and needs, and the test that will judge it. Plus one short list of conventions for all. Format: [decision 0030](./decisions/0030-team-plan-format.md), which calls a piece a *task*.
+1. **A strong model drafts the plan:** pieces, each with a goal, the code it owns, the contracts it provides and needs, and the test that will judge it. Plus one short list of conventions for all. Format: [decision 0030](./decisions/0030-team-plan-format.md), which calls a piece a *task*. An agent proposes it in Plan or Build, by itself or when you ask ([decision 0031](./decisions/0031-asking-for-a-team.md)).
 2. **The harness checks it:** no two pieces own the same function, no circular waits, a test for every piece. It counts what can run at once, weighed by the size of the pieces, and says which shape of section 1 fits.
 3. **If one agent is enough,** the harness draws a card that says so. You choose between one agent and the team. The buttons only call a function, with no model.
 4. **You approve the plan.** This is where text written by an agent reaches the others, so a person reads it first. Its length is capped, and invisible characters are shown. A new plan needs the same yes; only moving pieces around does not. With several teams, each orchestrator repairs its own part, and the owner of a contract proposes its new version.

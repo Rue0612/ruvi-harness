@@ -22,6 +22,7 @@ use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
+use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 use crate::team_goals::Goals;
 use crate::worktrees::WorktreeStore;
@@ -157,9 +158,10 @@ impl Supervisor {
         };
         let collective = CollectiveStore::new(data_dir);
         let agents = AgentTable::default();
+        let areas = ProjectAreas::new(collective.data_dir());
         let team_files = TeamFiles::new(collective.data_dir(), config.saved_chats_days);
         Self {
-            goals: Goals::new(Arc::clone(agents.changes()), team_files),
+            goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             chats: Chats::new(collective.data_dir()),
             collective,
             config,

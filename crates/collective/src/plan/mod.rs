@@ -117,6 +117,9 @@ pub enum PlanError {
 }
 
 impl Plan {
+    /// A small plan that passes every check, to show the format.
+    pub const EXAMPLE: &str = include_str!("example.toml");
+
     /// Reads a plan from TOML. It still has to pass [`Self::check`].
     ///
     /// # Errors
