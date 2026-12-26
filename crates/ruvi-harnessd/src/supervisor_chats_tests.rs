@@ -300,6 +300,27 @@ fn a_reviewed_commit_the_branch_lost_is_ignored() {
 }
 
 #[test]
+fn a_chat_saved_between_two_pages_is_read_to_its_end() {
+    let fx = fixture();
+    let payload = "m".repeat(32 * 1024);
+    let blocks: Vec<Value> = (1..=50)
+        .map(|n| json!({ "writer": "a", "block": n, "kind": "agent", "text": payload }))
+        .collect();
+    fx.call("chat/save", &json!({ "blocks": blocks })).unwrap();
+    let first = fx.call("chat/read", &json!({ "from": 0 })).unwrap();
+    let next = first["next"].as_u64().expect("expected multiple pages");
+    let revision = first["revision"].as_u64().expect("expected revision token");
+    assert!(next > 0);
+    let update = json!([{ "writer": "a", "block": 1, "kind": "agent", "text": "updated" }]);
+    fx.call("chat/save", &json!({ "blocks": update })).unwrap();
+    let second = fx
+        .call("chat/read", &json!({ "from": next, "revision": revision }))
+        .unwrap();
+    assert_eq!(second.get("reset"), None);
+    assert_ne!(second["blocks"], json!([]));
+}
+
+#[test]
 fn stop_if_running_stops_agent_releases_lease_and_deletes_chat() {
     let fx = fixture();
     let slot = fx.attach_running_agent();
