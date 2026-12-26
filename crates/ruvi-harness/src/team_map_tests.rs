@@ -152,7 +152,6 @@ fn the_project_shows_its_teams_and_what_they_share() {
             "AGENT chat",
             "GOAL fast",
             "PROJECT ruvi",
-            "TEAM Help",
             "TEAM Interface",
             "TEAM Servers"
         ]
@@ -164,17 +163,62 @@ fn the_project_shows_its_teams_and_what_they_share() {
         outer["PROJECT ruvi"].1,
         ["3 goals · 3 agents", "1 of 6 tasks done", "2 need you"]
     );
-    assert_eq!(
-        outer["TEAM Servers"].1,
-        ["2 goals", "0 agents", "2 need you"]
-    );
+    assert_eq!(outer["TEAM Servers"].1, ["2 goals", "2 need you", ""]);
+    let ui = &outer["TEAM Interface"];
+    assert_eq!(ui.1, ["2 goals", "1 needs you", ""]);
+    assert_eq!(ui.2["card"]["status"]["text"], "2 agents");
+    assert_eq!(ui.2["card"]["border"], "folder");
     assert_eq!(
         outer["GOAL fast"].1[..2],
         [" 0 of 2 · 2 teams", "1 needs you"]
     );
-    let idle = &outer["TEAM Help"];
-    assert!(idle.1.is_empty(), "a team with no goal is one line");
-    assert_eq!(idle.2["card"]["opens"], Value::Null);
+    let hub: Vec<_> = outer["PROJECT ruvi"].2["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|action| (action["id"].as_str().unwrap(), action["key"].as_str()))
+        .collect();
+    assert_eq!(hub, [(NEW, None), (ALL_TEAMS, Some("t"))], "`<CR>` stays");
+}
+
+/// A team with no goal leaves the map, and comes back to where it was.
+#[test]
+fn an_idle_team_is_off_the_map_and_keeps_its_place() {
+    let (mut places, mut teams) = (Places::default(), teams());
+    let busy = draw(&teams, &agents(&["chat"]), &mut places);
+    let was = on(&busy, None)["TEAM Servers"].0;
+    let goals = std::mem::take(&mut teams.goals);
+    let agents = agents(&["chat", "more", "yet"]);
+    let idle = draw(&teams, &agents, &mut places);
+    let outer = on(&idle, None);
+    assert!(!outer.keys().any(|name| name.starts_with("TEAM")));
+    for (place, ..) in outer.values() {
+        assert!(![slot(1), slot(2), slot(4)].contains(place), "{place:?}");
+    }
+    teams.goals = goals;
+    let again = draw(&teams, &agents, &mut places);
+    assert_eq!(on(&again, None)["TEAM Servers"].0, was);
+}
+
+/// Its card is narrow there: nothing shares the row of its name.
+#[test]
+fn a_goal_map_leaves_the_names_of_its_teams_whole() {
+    let map = draw(&teams(), &agents(&["c-3", "c-6"]), &mut Places::default());
+    let fast = on(&map, Some(opens(&on(&map, None), "GOAL fast")));
+    let ui = &fast["TEAM Interface"];
+    assert_eq!(ui.1, ["", "2 goals", "2 agents", "1 needs you"]);
+    assert_eq!(ui.2["card"]["status"], Value::Null);
+}
+
+#[test]
+fn another_project_has_no_list_of_teams() {
+    let mut other = agents(&["far"]);
+    other[0].repo_root = "/p/other".into();
+    let map = draw(&teams(), &other, &mut Places::default());
+    let outer = on(&map, None);
+    let beside = &outer["PROJECT other"];
+    let actions = beside.2["actions"].as_array().unwrap();
+    assert!(actions.iter().all(|action| action["id"] != ALL_TEAMS));
 }
 
 #[test]
@@ -189,6 +233,8 @@ fn a_team_shows_its_goals_and_the_other_team_beyond_the_shared_one() {
         "not the other team's"
     );
     assert_eq!(team["TEAM Servers"].0, beyond(slot(1)));
+    assert_eq!(team["TEAM Servers"].1, ["", "2 goals", "2 need you"]);
+    assert_eq!(team["TEAM Servers"].2["card"]["status"], Value::Null);
     // One task: the goal's card has its agent, and `<CR>` opens the chat.
     let small = &team["GOAL small"];
     assert_eq!(small.1, ["Agent: c-6", "Now: Bash: cargo test"]);
