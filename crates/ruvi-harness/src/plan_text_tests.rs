@@ -89,6 +89,13 @@ async fn a_problem_goes_to_its_line_and_the_text_stays() {
     );
     texts.finish(30);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "wrong");
+
+    // The next Ruvi opens it again, not the draft's text over it.
+    let again = opened(&PlanTexts::default(), &mut ruvi, dir.path()).await;
+    assert_eq!(
+        (std::fs::read_to_string(&again).unwrap(), again),
+        ("wrong".to_owned(), path)
+    );
 }
 
 /// The plan may be another one by now, or answered.

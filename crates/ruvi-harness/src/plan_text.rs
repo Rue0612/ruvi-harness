@@ -77,12 +77,16 @@ fn file(dir: &Path, edit: &Edit) -> PathBuf {
     dir.join(format!("{}-{hash}.toml", letters(&edit.goal)))
 }
 
+/// Makes `dir`. Ruvi names files in its events without links in the path, so
+/// this does too.
+fn place(dir: &Path) -> io::Result<PathBuf> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true).mode(DIR_MODE).create(dir)?;
+    dir.canonicalize()
+}
+
 /// Writes `text` to a new file at `path`. A link there is not followed.
 fn write(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true).mode(DIR_MODE).create(dir)?;
-    }
     match std::fs::remove_file(path) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
         _ => {}
@@ -158,12 +162,24 @@ impl PlanTexts {
             return go_to(host, &path, line, "tab").await;
         }
         self.clean(dir, days);
-        let path = file(dir, &edit);
-        write(&path, &edit.text).map_err(|err| err.to_string())?;
-        // Ruvi names the file in its events without links in the path.
-        let path = path.canonicalize().map_err(|err| err.to_string())?;
+        let path = place(dir)
+            .map(|dir| file(&dir, &edit))
+            .map_err(|err| err.to_string())?;
+        if !self.has_unsent(&path, &edit) {
+            write(&path, &edit.text).map_err(|err| err.to_string())?;
+        }
         self.lock().insert(path.clone(), edit);
         go_to(host, &path, line, "tab").await
+    }
+
+    /// Whether the file at `path` has a text of the user that the daemon did
+    /// not take, from before Ruvi closed or from now.
+    fn has_unsent(&self, path: &Path, edit: &Edit) -> bool {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return false;
+        };
+        let open = self.lock();
+        text != edit.text && open.get(path).is_none_or(|had| had.text != text)
     }
 
     /// Takes an `editor/event`: sends the plan whose file was written.
