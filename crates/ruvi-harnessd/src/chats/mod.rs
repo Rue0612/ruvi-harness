@@ -10,11 +10,12 @@
 //! continues or deletes the chat. So nothing is deleted under an agent, and
 //! no two agents share a memory.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Permissions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -152,6 +153,10 @@ pub struct Chats {
     held: Arc<Mutex<BTreeSet<ChatKey>>>,
     /// One change of the files at a time.
     files: Arc<Mutex<()>>,
+    /// Per-chat message log state for compaction and revision checks.
+    logs: Arc<Mutex<BTreeMap<ChatKey, messages::LogState>>>,
+    /// Total bytes read from `messages.jsonl` files across this `Chats` handle.
+    read_bytes: Arc<AtomicU64>,
 }
 
 impl Chats {
@@ -162,7 +167,15 @@ impl Chats {
             root: data_dir.join(CHATS_DIR),
             held: Arc::default(),
             files: Arc::default(),
+            logs: Arc::default(),
+            read_bytes: Arc::default(),
         }
+    }
+
+    /// Total bytes read from chat message logs through this handle.
+    #[must_use]
+    pub fn read_bytes(&self) -> u64 {
+        self.read_bytes.load(Ordering::Relaxed)
     }
 
     fn dir(&self, key: &ChatKey) -> PathBuf {
@@ -258,6 +271,7 @@ impl Chats {
             remove_tree(&dir.join(name))?;
         }
         remove_tree(&dir)?;
+        lock(&self.logs).remove(&hold.key);
         Ok(())
     }
 

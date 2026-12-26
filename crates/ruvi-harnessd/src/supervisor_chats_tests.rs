@@ -190,3 +190,46 @@ fn a_reviewed_commit_the_branch_lost_is_ignored() {
     let bad = fx.call("chat/reviewed", &json!({ "head": "HEAD~1" }));
     assert_eq!(bad, Err(INVALID_PARAMS));
 }
+
+#[test]
+fn multi_page_chat_read_carries_revision_and_resets_on_concurrent_save() {
+    let fx = fixture();
+    let payload = "m".repeat(32 * 1024);
+    let blocks: Vec<Value> = (1..=50)
+        .map(|n| json!({ "writer": "a", "block": n, "kind": "agent", "text": payload }))
+        .collect();
+    fx.call("chat/save", &json!({ "blocks": blocks })).unwrap();
+
+    let first = fx.call("chat/read", &json!({ "from": 0 })).unwrap();
+    let next = first["next"].as_u64().expect("expected multiple pages");
+    let revision = first["revision"].as_u64().expect("expected revision token");
+    assert!(next > 0);
+
+    let update = json!([{ "writer": "a", "block": 1, "kind": "agent", "text": "updated" }]);
+    fx.call("chat/save", &json!({ "blocks": update })).unwrap();
+
+    let stale = fx
+        .call("chat/read", &json!({ "from": next, "revision": revision }))
+        .unwrap();
+    assert_eq!(stale["reset"], json!(true));
+    assert_eq!(stale["blocks"], json!([]));
+
+    let (mut from, mut rev, mut count, mut first_text) = (Some(0u64), None, 0usize, String::new());
+    while let Some(start) = from {
+        let mut params = json!({ "from": start });
+        if let Some(r) = rev {
+            params["revision"] = json!(r);
+        }
+        let page = fx.call("chat/read", &params).unwrap();
+        assert_ne!(page.get("reset"), Some(&json!(true)));
+        let list = page["blocks"].as_array().unwrap();
+        if count == 0 {
+            first_text = list[0]["text"].as_str().unwrap().to_owned();
+        }
+        count += list.len();
+        rev = page.get("revision").and_then(Value::as_u64).or(rev);
+        from = page["next"].as_u64();
+    }
+    assert_eq!(count, 50);
+    assert_eq!(first_text, "updated");
+}

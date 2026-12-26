@@ -44,9 +44,12 @@ struct ChatReviewedParams {
 struct ChatReadParams {
     #[serde(flatten)]
     chat: AgentIdParams,
-    /// Where the page starts: the `next` of the one before.
+    /// Byte offset where the page starts: the `next` of the one before.
     #[serde(default)]
     from: usize,
+    /// File revision token returned by the previous page.
+    #[serde(default)]
+    revision: Option<u64>,
 }
 
 impl Supervisor {
@@ -119,7 +122,7 @@ impl Supervisor {
         let key = self.chat_key(&req.chat)?;
         let page = self
             .chats
-            .read(&key, req.from)
+            .read_page(&key, req.from, req.revision)
             .map_err(err_code(CHAT_ERROR))?;
         Ok(json!(page))
     }
