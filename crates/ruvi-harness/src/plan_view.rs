@@ -6,11 +6,11 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::config::KeysConfig;
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::chat::Chats;
-use crate::host::Host;
 use crate::plan_pages::Plan;
 use crate::protocol::Level;
 use crate::protocol_home::{ListView, ViewKey, ViewKeyParams, ViewRef, ViewUpdate, methods};

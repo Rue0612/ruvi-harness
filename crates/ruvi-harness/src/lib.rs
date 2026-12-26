@@ -45,7 +45,6 @@ mod home_facts;
 mod home_launch;
 mod home_logo;
 mod home_mark;
-mod host;
 mod mode;
 #[cfg(unix)]
 mod models_rows;
