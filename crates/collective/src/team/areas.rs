@@ -20,7 +20,7 @@ pub const MAX_NAME_CHARS: usize = 40;
 const ID_PREFIX: &str = "area-";
 /// The first place on a map.
 const FIRST_PLACE: u32 = 1;
-/// The last one a card can be moved to: more than any map has cards.
+/// The last number a card can be put at: more than any map has cards.
 pub const MAX_PLACE: u32 = 256;
 
 /// An area of a project.
@@ -34,9 +34,6 @@ pub struct Area {
     pub paths: Vec<Item>,
     /// Its place on the project's map, the same while it exists.
     pub place: u32,
-    /// Whether that place was picked for it, not just the lowest free one.
-    #[serde(default)]
-    pub chosen: bool,
 }
 
 /// An area as the user wants it.
@@ -139,57 +136,21 @@ impl Areas {
         let mut count = self.count;
         let list = wanted.into_iter().map(|area| {
             let old = area.id.as_deref().and_then(|id| self.get(id));
-            let (id, place, chosen) = if let Some(old) = old {
-                (old.id.clone(), old.place, old.chosen)
+            let (id, place) = if let Some(old) = old {
+                (old.id.clone(), old.place)
             } else {
                 count += 1;
-                let id = format!("{ID_PREFIX}{count}");
-                (id, take_place(&mut taken), false)
+                (format!("{ID_PREFIX}{count}"), take_place(&mut taken))
             };
             Area {
                 id,
                 name: area.name,
                 paths: area.paths,
                 place,
-                chosen,
             }
         });
         let list = list.collect();
         Ok(Self { count, list })
-    }
-}
-
-impl Areas {
-    /// These areas with those in `places` put there, which is then their
-    /// chosen place. A team whose place was never chosen leaves a number in
-    /// `others` for the lowest free one. Whether two cards still have one
-    /// place is for who knows every card of the map.
-    ///
-    /// # Errors
-    ///
-    /// When there is no area of one of the ids.
-    pub fn moved(
-        &self,
-        places: &BTreeMap<String, u32>,
-        others: &BTreeSet<u32>,
-    ) -> Result<Self, AreaError> {
-        if places.keys().any(|id| self.get(id).is_none()) {
-            return Err(AreaError::Unknown);
-        }
-        let mut moved = self.clone();
-        let mut taken: BTreeSet<u32> = others.clone();
-        taken.extend(places.values());
-        taken.extend(self.list.iter().map(|area| area.place));
-        let claimed: BTreeSet<u32> = places.values().chain(others).copied().collect();
-        for area in &mut moved.list {
-            if let Some(&place) = places.get(&area.id) {
-                area.place = place;
-                area.chosen = true;
-            } else if !area.chosen && claimed.contains(&area.place) {
-                area.place = take_place(&mut taken);
-            }
-        }
-        Ok(moved)
     }
 }
 

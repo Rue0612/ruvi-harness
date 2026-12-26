@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 
 use crate::chat_output::{ChatOut, tool};
 use crate::outcome::Agent;
-use crate::team_birth::Born;
 use crate::team_list::Teams;
+use crate::team_map::Born;
 use crate::team_map::{self, OnTeam, Scene};
 use crate::team_map_cards;
 use crate::team_places::Places;

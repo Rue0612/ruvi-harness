@@ -23,7 +23,7 @@ use crate::home_facts::{Place, told};
 use crate::host::{Host, HostError};
 use crate::plan_view::PlanView;
 use crate::protocol::{INVALID_PARAMS, Level, methods};
-use crate::team_birth::Born;
+use crate::team_map::Born;
 use crate::team_map::OnTeam;
 use crate::team_map_cards::ALL_TEAMS;
 use crate::team_places::Places;
@@ -133,7 +133,6 @@ impl Source {
             std::thread::spawn(move || {
                 let params = json!({
                     "repoPath": born.root,
-                    "teams": born.teams,
                     "goals": born.goals,
                 });
                 if let Err(err) = client.call("team/set_places", &params) {

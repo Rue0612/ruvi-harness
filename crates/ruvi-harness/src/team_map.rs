@@ -5,7 +5,7 @@
 //! A card's id and place are the same for as long as it exists, a draft's
 //! agents too: each is born where its draft was.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use ruvi_harnessd::config::KeysConfig;
@@ -15,17 +15,25 @@ use crate::agents_map_cards::{
     Cards, DEFAULT, MUTED, OnMap, agent_card, card_id, project_name, span,
 };
 use crate::outcome::Agent;
-use crate::team_birth::born;
 use crate::team_list::{Area, Draft, Goal, Task, Teams, in_area, uses};
 use crate::team_map_cards::{
     ACCENT, ALL_TEAMS, Card, On, action, goal_card, project_card, small_goal_card, team_card,
 };
-use crate::team_places::{Places, Slot, slot, unnumbered};
+use crate::team_places::{Places, Slot, between, number_of, slot, team_slot, unnumbered};
 
 /// Most cards over all the maps: Ruvi refuses more (`:help plugin-api`).
 const MAX_CARDS: usize = 512;
 /// The middle of a map.
 const MIDDLE: Slot = (0, 0);
+
+/// The numbers of the places that the goals of a project's map took, for the
+/// daemon to keep: each is picked once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Born {
+    pub root: PathBuf,
+    /// By the goal's id.
+    pub goals: BTreeMap<String, u32>,
+}
 
 /// What a card of a team is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,50 +208,54 @@ impl<'a> Drawing<'a, '_> {
         let agent_id = |agent: &OnMap| card_id("a", &agent.worktree);
         let other_id = |root: &Path| card_id("o", root);
 
-        let new = born(
-            root.to_path_buf(),
-            &areas,
-            &goals,
-            |area| self.places.of(&team_id(area)),
-            |goal| self.places.of(&goal_id(map, goal)),
-        );
-        let mut wanted = Vec::new();
-        for area in &areas {
-            let id = team_id(area);
-            let number = if area.chosen {
-                Some(area.place)
-            } else {
-                new.teams.get(&area.id).copied()
-            };
-            match number {
-                Some(number) => {
-                    self.places.put(id.clone(), slot(number));
-                    wanted.push((id, vec![slot(number)]));
-                }
-                // Idle, and it was never put anywhere.
-                None => self.places.forget(&id),
-            }
-        }
-        for goal in &here {
+        let mut wanted: Vec<_> = areas
+            .iter()
+            .map(|area| (team_id(area), vec![team_slot(area.place)]))
+            .collect();
+        let teams_at = areas.iter().map(|area| team_slot(area.place));
+        let fixed: Vec<_> = teams_at.chain([MIDDLE]).collect();
+        // In the daemon's order, so that after Ruvi starts again the goals
+        // take their places in the same turn.
+        let mut in_order = here.clone();
+        in_order.sort_by_key(|goal| goal.place);
+        wanted.extend(in_order.iter().map(|goal| {
             let id = goal_id(map, goal);
-            let number = if goal.chosen {
-                goal.place
-            } else {
-                new.goals.get(&goal.id).copied()
-            };
-            if let Some(number) = number {
-                self.places.put(id.clone(), slot(number));
+            if let Some(at) = goal.place.filter(|_| goal.chosen).map(slot) {
+                // The daemon's place wins over the one this Ruvi had.
+                self.places.put(id.clone(), at);
+                return (id, vec![at]);
             }
-            wanted.push((id, number.map(slot).into_iter().collect()));
-        }
-        if !(new.teams.is_empty() && new.goals.is_empty()) {
-            self.map.born.push(new);
-        }
+            let teams: Vec<_> = areas
+                .iter()
+                .filter(|area| uses(goal, &area.id))
+                .map(|area| team_slot(area.place))
+                .collect();
+            let numbered = if teams.is_empty() {
+                goal.place.map(slot).into_iter().collect()
+            } else {
+                between(&teams, &fixed)
+            };
+            (id, numbered)
+        }));
         let rest = alone.iter().map(|agent| agent_id(agent));
         let rest = rest.chain(others.iter().map(|root| other_id(root)));
         wanted.extend(rest.map(|id| (id, unnumbered().collect())));
         let places = self.places.give(&wanted);
         let at = |id: &str| places.get(id).copied();
+        let goals_born: BTreeMap<_, _> = here
+            .iter()
+            .filter(|goal| !goal.chosen)
+            .filter_map(|goal| {
+                let number = number_of(at(&goal_id(map, goal))?)?;
+                Some((goal.id.clone(), number))
+            })
+            .collect();
+        if !goals_born.is_empty() {
+            self.map.born.push(Born {
+                root: root.to_path_buf(),
+                goals: goals_born,
+            });
+        }
 
         self.hub(&hub, root, map);
         for area in &areas {

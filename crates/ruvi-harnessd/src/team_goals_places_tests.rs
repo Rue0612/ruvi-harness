@@ -59,75 +59,78 @@ fn wanted(places: &[(&str, u32)]) -> BTreeMap<String, u32> {
         .collect()
 }
 
-fn set(goals: &Goals, teams: &[(&str, u32)], them: &[(&str, u32)]) -> Result<(), String> {
-    goals.set_places(Path::new(ROOT), &wanted(teams), &wanted(them))
+fn set(goals: &Goals, them: &[(&str, u32)]) -> Result<(), String> {
+    goals.set_places(Path::new(ROOT), &wanted(them))
 }
 
-/// The places of the teams, and then of the goals, as `agent/list` has them.
-fn places(goals: &Goals) -> Vec<Value> {
-    let areas = goals.list_areas().into_iter().map(|a| a["place"].clone());
-    areas
-        .chain(goals.list().iter().map(|goal| goal["place"].clone()))
+/// The places of the goals, and whether each was picked.
+fn places(goals: &Goals) -> Vec<(Value, Value)> {
+    let goals = goals.list().into_iter();
+    goals
+        .map(|goal| (goal["place"].clone(), goal["chosen"].clone()))
         .collect()
 }
 
-#[test]
-fn cards_change_places_and_stay_there_after_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
-    let goals = teams(dir.path(), &Arc::default());
-    let goal = add(&goals, ROOT);
-    assert_eq!(places(&goals), [json!(1), json!(2), json!(3)]);
-
-    set(&goals, &[("area-1", 3), ("area-2", 1)], &[(&goal, 2)]).unwrap();
-    assert_eq!(places(&goals), [json!(3), json!(1), json!(2)]);
-    let again = teams(dir.path(), &Arc::default());
-    assert_eq!(places(&again), [json!(3), json!(1), json!(2)]);
+fn at(numbers: &[(u32, bool)]) -> Vec<(Value, Value)> {
+    let each = numbers.iter();
+    each.map(|&(n, chosen)| (json!(n), json!(chosen))).collect()
 }
 
 #[test]
-fn two_cards_never_take_one_place_and_nothing_moves_then() {
+fn a_goal_keeps_the_place_it_was_put_at_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let goals = teams(dir.path(), &Arc::default());
     let goal = add(&goals, ROOT);
-    set(&goals, &[("area-1", 1), ("area-2", 2)], &[(&goal, 3)]).unwrap();
+    assert_eq!(places(&goals), at(&[(3, false)]));
 
-    // Onto a team that stays, onto the goal, and two on one place.
-    set(&goals, &[("area-1", 2)], &[]).unwrap_err();
-    set(&goals, &[("area-1", 3)], &[]).unwrap_err();
-    set(&goals, &[("area-1", 7)], &[(&goal, 7)]).unwrap_err();
-    assert_eq!(places(&goals), [json!(1), json!(2), json!(3)]);
+    set(&goals, &[(&goal, 7)]).unwrap();
+    assert_eq!(places(&goals), at(&[(7, true)]));
+    assert_eq!(
+        places(&teams(dir.path(), &Arc::default())),
+        at(&[(7, true)])
+    );
 }
 
 #[test]
-fn only_cards_of_the_projects_map_move() {
+fn two_goals_never_take_one_place_and_nothing_changes_then() {
+    let dir = tempfile::tempdir().unwrap();
+    let goals = teams(dir.path(), &Arc::default());
+    let (first, second) = (add(&goals, ROOT), add(&goals, ROOT));
+
+    set(&goals, &[(&second, 3)]).unwrap_err();
+    set(&goals, &[(&first, 8), (&second, 8)]).unwrap_err();
+    assert_eq!(places(&goals), at(&[(3, false), (4, false)]));
+    set(&goals, &[(&first, 4), (&second, 3)]).unwrap();
+    // A team's number stands for another place.
+    set(&goals, &[(&first, 1)]).unwrap();
+}
+
+#[test]
+fn only_goals_of_the_projects_map_are_put_somewhere() {
     let dir = tempfile::tempdir().unwrap();
     let goals = teams(dir.path(), &Arc::default());
     let goal = add(&goals, ROOT);
     let other = add(&goals, "/q");
+    let text = EXAMPLE.replace("crates/ruvi-harness/", "crates/ruvi-harnessd/");
     let one_team = NewGoal {
         repo_root: PathBuf::from(ROOT),
         backend: "claude".to_owned(),
-        team: Team::new(
-            Plan::from_toml(&EXAMPLE.replace("crates/ruvi-harness/", "crates/ruvi-harnessd/"))
-                .unwrap(),
-        )
-        .unwrap(),
+        team: Team::new(Plan::from_toml(&text).unwrap()).unwrap(),
         max_tokens: None,
         area: None,
     };
     let one_team = goals.add(one_team).unwrap();
 
-    set(&goals, &[("area-9", 5)], &[]).unwrap_err();
-    set(&goals, &[], &[("goal-9", 5)]).unwrap_err();
-    set(&goals, &[], &[(&other, 5)]).unwrap_err();
-    set(&goals, &[], &[(&one_team, 5)]).unwrap_err();
-    set(&goals, &[], &[(&goal, 0)]).unwrap_err();
-    set(&goals, &[], &[(&goal, MAX_PLACE + 1)]).unwrap_err();
-    set(&goals, &[], &[(&goal, MAX_PLACE)]).unwrap();
+    set(&goals, &[("goal-9", 5)]).unwrap_err();
+    set(&goals, &[(&other, 5)]).unwrap_err();
+    set(&goals, &[(&one_team, 5)]).unwrap_err();
+    set(&goals, &[(&goal, 0)]).unwrap_err();
+    set(&goals, &[(&goal, MAX_PLACE + 1)]).unwrap_err();
+    set(&goals, &[(&goal, MAX_PLACE)]).unwrap();
 }
 
 #[test]
-fn a_draft_keeps_the_place_it_was_moved_to() {
+fn a_draft_keeps_the_place_it_was_put_at() {
     let dir = tempfile::tempdir().unwrap();
     let goals = teams(dir.path(), &Arc::default());
     let new = NewDraft {
@@ -137,58 +140,28 @@ fn a_draft_keeps_the_place_it_was_moved_to() {
         text: EXAMPLE.to_owned(),
     };
     let draft = goals.propose(&new, None).unwrap();
-    set(&goals, &[], &[(&draft, 8)]).unwrap();
-    assert_eq!(places(&teams(dir.path(), &Arc::default()))[2], 8);
+    set(&goals, &[(&draft, 8)]).unwrap();
+    assert_eq!(
+        places(&teams(dir.path(), &Arc::default())),
+        at(&[(8, true)])
+    );
 
     let hash = goals.list()[0]["hash"].as_str().unwrap().to_owned();
     goals.approve(&draft, &hash, None).unwrap();
-    assert_eq!(places(&goals)[2], 8);
+    assert_eq!(places(&goals), at(&[(8, true)]));
 }
 
 #[test]
-fn only_a_move_is_told() {
+fn only_a_change_of_place_is_told() {
     let dir = tempfile::tempdir().unwrap();
     let changes = Arc::new(Changes::default());
     let goals = teams(dir.path(), &changes);
     let goal = add(&goals, ROOT);
-    set(&goals, &[("area-1", 1)], &[(&goal, 3)]).unwrap();
+    set(&goals, &[(&goal, 3)]).unwrap();
     let seen = changes.count();
 
-    set(&goals, &[("area-1", 1)], &[(&goal, 3)]).unwrap();
-    assert_eq!(changes.count(), seen, "they are there already");
-    set(&goals, &[], &[(&goal, 4)]).unwrap();
+    set(&goals, &[(&goal, 3)]).unwrap();
+    assert_eq!(changes.count(), seen, "it is there already");
+    set(&goals, &[(&goal, 4)]).unwrap();
     assert_eq!(changes.count(), seen + 1);
-}
-
-/// Which cards were put somewhere: the teams, and then the goals.
-fn chosen(goals: &Goals) -> Vec<Value> {
-    let areas = goals.list_areas().into_iter().map(|a| a["chosen"].clone());
-    areas
-        .chain(goals.list().iter().map(|goal| goal["chosen"].clone()))
-        .collect()
-}
-
-#[test]
-fn a_card_that_was_put_somewhere_says_so_also_after_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
-    let goals = teams(dir.path(), &Arc::default());
-    let goal = add(&goals, ROOT);
-    assert_eq!(chosen(&goals), [false, false, false].map(Value::from));
-
-    // Also one that stays on its number.
-    set(&goals, &[("area-1", 1)], &[(&goal, 4)]).unwrap();
-    let expected = [true, false, true].map(Value::from);
-    assert_eq!(chosen(&goals), expected);
-    assert_eq!(chosen(&teams(dir.path(), &Arc::default())), expected);
-}
-
-#[test]
-fn a_team_that_was_never_put_anywhere_makes_room() {
-    let dir = tempfile::tempdir().unwrap();
-    let goals = teams(dir.path(), &Arc::default());
-    let goal = add(&goals, ROOT);
-
-    // The second team holds the number 2, and was never on the map.
-    set(&goals, &[("area-1", 1)], &[(&goal, 2)]).unwrap();
-    assert_eq!(places(&goals), [json!(1), json!(3), json!(2)]);
 }
