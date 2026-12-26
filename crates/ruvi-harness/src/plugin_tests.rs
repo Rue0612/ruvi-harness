@@ -1,4 +1,4 @@
-//! The plugin's answers to Ruvi's messages, and `:Harness` routed over
+//! The plugin's answers to Ruvi's messages, and `:harness` routed over
 //! `daemon.sock` to `ruvi-harnessd`.
 
 #[cfg(unix)]
@@ -232,7 +232,7 @@ async fn agent_new_creates_a_worktree_via_daemon_socket() {
     );
 }
 
-/// Runs `:Harness prompt` against a fake daemon that asks about one tool, and
+/// Runs `:harness prompt` against a fake daemon that asks about one tool, and
 /// answers Ruvi's dialog with `choice`. Returns the shown message.
 #[cfg(unix)]
 async fn prompt_with_dialog_answer(choice: &str) -> String {
@@ -422,7 +422,7 @@ async fn chat_needs_the_ui_grant() {
     let logged = rx.recv().await.unwrap();
     assert_eq!(logged["params"]["level"], "warn");
     let message = logged["params"]["message"].as_str().unwrap();
-    assert_eq!(message, ":Harness chat needs the ui grant");
+    assert_eq!(message, ":harness chat needs the ui grant");
 }
 
 /// With `ui` but no daemon, `chat` warns that the daemon is down and opens

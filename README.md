@@ -71,7 +71,7 @@ On macOS, agents don't start yet, because there's no sandbox for them. The plugi
 
 Agents don't work in Git LFS projects yet, or where the project's own `.git/config` names a program, like `core.sshCommand` or `gpg.program`. Move those settings to `~/.gitconfig` ([why](./docs/decisions/0012-git-config-that-names-programs.md)).
 
-Start the daemon, then use `:Harness` in Ruvi:
+Start the daemon, then use `:harness` in Ruvi:
 
 ```sh
 ruvi-harnessd
@@ -83,30 +83,30 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 
 | Command | What it does |
 |---|---|
-| `:Harness` | Start screen: write what you want, and a new agent starts on it |
-| `:Harness map` | Map of the running agents, in every project, and of your teams with their goals |
-| `:Harness teams` | All the project's teams: the harness suggests them from the code, and you change and confirm them |
-| `:HarnessWorktrees` | Worktrees in a window. `<CR>` opens one in a tab |
-| `:Harness start {agent}` | Start an agent in a new worktree |
-| `:Harness chat` | List this project's chats. `<CR>` opens one, also after its agent ended |
-| `:Harness prompt {id} {text}` | Send one message and show the answer |
-| `:Harness cancel {id}` | Stop the current turn |
-| `:Harness stop {id}` | End the agent and its commands, even in the middle of a turn. Its worktree and chat stay |
-| `:Harness running` | List running agents |
-| `:Harness new {name}` | New worktree on `ruvi/agent/{name}-{n}`, from `HEAD`. Names use `a-z`, `0-9` and `-`, up to 32 characters |
-| `:Harness list` | List worktrees in a message |
-| `:Harness open {id}` | Open the worktree in a tab |
-| `:Harness checkpoint {id} [message]` | Commit everything in the worktree |
-| `:Harness remove {id}` | Remove the worktree and branch, unless work would be lost |
-| `:Harness discard {id}` | Remove them anyway |
+| `:harness` | Start screen: write what you want, and a new agent starts on it |
+| `:harness map` | Map of the running agents, in every project, and of your teams with their goals |
+| `:harness teams` | All the project's teams: the harness suggests them from the code, and you change and confirm them |
+| `:harnessworktrees` | Worktrees in a window. `<CR>` opens one in a tab |
+| `:harness start {agent}` | Start an agent in a new worktree |
+| `:harness chat` | List this project's chats. `<CR>` opens one, also after its agent ended |
+| `:harness prompt {id} {text}` | Send one message and show the answer |
+| `:harness cancel {id}` | Stop the current turn |
+| `:harness stop {id}` | End the agent and its commands, even in the middle of a turn. Its worktree and chat stay |
+| `:harness running` | List running agents |
+| `:harness new {name}` | New worktree on `ruvi/agent/{name}-{n}`, from `HEAD`. Names use `a-z`, `0-9` and `-`, up to 32 characters |
+| `:harness list` | List worktrees in a message |
+| `:harness open {id}` | Open the worktree in a tab |
+| `:harness checkpoint {id} [message]` | Commit everything in the worktree |
+| `:harness remove {id}` | Remove the worktree and branch, unless work would be lost |
+| `:harness discard {id}` | Remove them anyway |
 
 `<Tab>` completes subcommands, ids and agent names.
 
 - **Start screen:** `<leader>hn` opens it, and `home = "ruvi-harness"` in your `config.toml` makes it Ruvi's first screen. `<CR>` starts the agent, `<Tab>` switches Build and Plan, `<C-a>` the agent. `<Esc>` shows the menu and `i` goes back to the text.
 - **AI models:** `a` in the menu chooses one agent and model for everything, and another for chats, the orchestrator or the agents of a team. `<C-a>` in a chat changes that chat: another model of the same agent keeps its memory, and another agent reads the chat again, which costs tokens ([decision 0042](./docs/decisions/0042-choosing-the-ai-model.md)). Nothing starts an orchestrator yet. An agent that never ran is started to list its models, with no network and without your login. On the map, `a` on a card with an agent and `m` change that agent's model; an agent of a team stays the same agent.
-- **Saved chats:** `<leader>hc`, `<C-o>` on the start screen or `c` in its menu lists this project's chats. `<CR>` opens one, even if its agent ended or its worktree is gone; the agent starts again with your next message. `d` deletes it at once, for good. A chat not used for 30 days goes by itself ([decision 0024](./docs/decisions/0024-saved-chats.md)).
+- **Saved chats:** `<leader>hc`, `<C-o>` on the start screen or `c` in its menu lists this project's chats. `<CR>` opens one, even if its agent ended or its worktree is gone; the agent starts again with your next message. `d` deletes it for good after a question that starts on Cancel, and stops its agent first if it runs. A chat not used for 30 days goes by itself ([decision 0024](./docs/decisions/0024-saved-chats.md)).
 - **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `q` goes back. Needs a Ruvi with decision 0042.
-- **Teams:** a team is a name and the folders and files it looks after. `:Harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Once confirmed, each card says how many goals it has. A task that waits because another goal works on the same code says `Waits for:` and that goal. When works of two goals pass alone and fail together, both cards say `Fails with:` and the other goal ([decision 0048](./docs/decisions/0048-works-of-two-goals-that-fail-together.md)). The map of teams shows only teams with a goal; `t` on its project card opens this screen, and closing it goes back (`q`, or `-` with a Ruvi that has `back`). Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text and be a folder.
+- **Teams:** a team is a name and the folders and files it looks after. `:harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Once confirmed, each card says how many goals it has. A task that waits because another goal works on the same code says `Waits for:` and that goal. When works of two goals pass alone and fail together, both cards say `Fails with:` and the other goal ([decision 0048](./docs/decisions/0048-works-of-two-goals-that-fail-together.md)). The map of teams shows only teams with a goal; `t` on its project card opens this screen, and closing it goes back (`q`, or `-` with a Ruvi that has `back`). Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text and be a folder.
 - **Build and Plan:** in Plan the agent only reads. `<Tab>` switches them in a chat too, for your next message.
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. The `shell` tool always asks.
 - **Chat:** each one is a tab, and closing it stops the current turn. `<CR>` on a review opens it, and on a tool's line the file it names. Open reviews, questions, reject reasons not sent yet and failed turns wait in the pending list (`<leader>hp`). A review you did not finish before closing Ruvi opens again with its chat.
@@ -181,6 +181,8 @@ retry_task = "t"        # a new agent for a stuck task
 read_goal = "r"         # takes a finished goal off the map
 read_all = "R"          # takes them all off
 all_teams = "t"         # on the project's card: every team, idle ones too
+tidy_map = "T"          # on the project's map: move the few cards that make it read best
+untidy_map = "U"        # put them back
 start_plan = "y"        # a plan that waits: asks first
 refuse_plan = "d"       # asks first
 ask_plan = "i"          # asks its agent for changes
@@ -189,7 +191,7 @@ undo_plan = "u"         # goes back to the plan before
 next_page = "n"         # in the pages of a plan, any key
 previous_page = "p"
 
-# `:Harness teams`. The keys of the cards are a letter or digit that
+# `:harness teams`. The keys of the cards are a letter or digit that
 # Ruvi's `[keymaps.map]` doesn't use.
 [plugin.ruvi-harness.config.keys.teams]
 accept = "y"
