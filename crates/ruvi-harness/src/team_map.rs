@@ -17,7 +17,7 @@ use crate::agents_map_cards::{
 use crate::outcome::Agent;
 use crate::team_list::{Area, Draft, Goal, Gone, Task, TaskState, Teams, in_area, uses};
 use crate::team_map_cards::{
-    ACCENT, ALL_TEAMS, Card, action, goal_card, project_card, small_goal_card, task_card,
+    ACCENT, ALL_TEAMS, Card, On, action, goal_card, project_card, small_goal_card, task_card,
     team_card, working_in,
 };
 use crate::team_map_drafts::gone_card;
@@ -224,7 +224,7 @@ impl<'a> Drawing<'a, '_> {
             if goals.is_empty() {
                 continue;
             }
-            let card = team_card(area, &goals, false);
+            let card = team_card(area, &goals, On::Beside);
             self.put(&id, map, at(&id), Some(&team_map(area)), card);
             self.join(&hub, &id, link(goals.iter().any(|goal| is_busy(goal))));
         }
@@ -368,7 +368,13 @@ impl<'a> Drawing<'a, '_> {
         let places = self.places.give(&wanted);
         let at = |id: &str| places.get(id).copied();
 
-        self.put(&map, on, Some(MIDDLE), None, team_card(area, &goals, true));
+        self.put(
+            &map,
+            on,
+            Some(MIDDLE),
+            None,
+            team_card(area, &goals, On::Own),
+        );
         for goal in &goals {
             let id = goal_id(on, goal);
             self.goal(&id, goal, on, Some(&area.id), at(&id));
@@ -377,7 +383,9 @@ impl<'a> Drawing<'a, '_> {
         for (id, (other, with)) in &shared {
             let all = in_area(&self.goals_of(&other.repo_root), &other.id);
             let opens = team_map(other);
-            let card = team_card(other, &all, false);
+            let mut card = team_card(other, &all, On::Narrow);
+            // A long name goes on in this line.
+            card.lines.insert(0, Vec::new());
             self.put(id, on, at(id), Some(&opens), card);
             for goal in with {
                 let busy = working_in(goal, Some(&other.id)) > 0;
@@ -451,7 +459,7 @@ impl<'a> Drawing<'a, '_> {
         for area in &teams {
             let id = team_id(area);
             let all = in_area(&self.goals_of(&area.repo_root), &area.id);
-            let mut card = team_card(area, &all, false);
+            let mut card = team_card(area, &all, On::Narrow);
             if teams.len() > 1 {
                 // Its card is narrow: a long name goes on in this line.
                 card.lines.insert(0, Vec::new());

@@ -200,6 +200,16 @@ fn an_idle_team_is_off_the_map_and_keeps_its_place() {
     assert_eq!(on(&again, None)["TEAM Servers"].0, was);
 }
 
+/// Its card is narrow there: nothing shares the row of its name.
+#[test]
+fn a_goal_map_leaves_the_names_of_its_teams_whole() {
+    let map = draw(&teams(), &agents(&["c-3", "c-6"]), &mut Places::default());
+    let fast = on(&map, Some(opens(&on(&map, None), "GOAL fast")));
+    let ui = &fast["TEAM Interface"];
+    assert_eq!(ui.1, ["", "2 goals", "2 agents", "1 needs you"]);
+    assert_eq!(ui.2["card"]["status"], Value::Null);
+}
+
 #[test]
 fn another_project_has_no_list_of_teams() {
     let mut other = agents(&["far"]);
@@ -223,6 +233,8 @@ fn a_team_shows_its_goals_and_the_other_team_beyond_the_shared_one() {
         "not the other team's"
     );
     assert_eq!(team["TEAM Servers"].0, beyond(slot(1)));
+    assert_eq!(team["TEAM Servers"].1, ["", "2 goals", "2 need you"]);
+    assert_eq!(team["TEAM Servers"].2["card"]["status"], Value::Null);
     // One task: the goal's card has its agent, and `<CR>` opens the chat.
     let small = &team["GOAL small"];
     assert_eq!(small.1, ["Agent: c-6", "Now: Bash: cargo test"]);

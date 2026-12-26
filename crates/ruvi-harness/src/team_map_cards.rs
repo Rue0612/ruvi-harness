@@ -121,15 +121,26 @@ pub fn working_in(goal: &Goal, area: Option<&str>) -> usize {
     goal.working().filter(here).count()
 }
 
-/// A team with a goal: a folder. `middle` is its own map's, which says all
-/// in lines; elsewhere its agents are at the right end of its name.
-pub fn team_card(area: &Area, goals: &[&Goal], middle: bool) -> Card {
+/// Which map a team's card is on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum On {
+    /// Its own, in the middle.
+    Own,
+    /// The project's or another team's: its agents are at the right end of
+    /// its name.
+    Beside,
+    /// Where the card is narrow, as beyond a goal: its name has its row.
+    Narrow,
+}
+
+/// A team with a goal: a folder.
+pub fn team_card(area: &Area, goals: &[&Goal], on: On) -> Card {
     let agents: usize = goals.iter().map(|g| working_in(g, Some(&area.id))).sum();
     let needs: usize = goals.iter().map(|goal| goal.needs()).sum();
     let number = count(goals.len(), "goal");
     let mut lines = Vec::new();
     let mut status = None;
-    if middle {
+    if on == On::Own {
         let agents = count(agents, "agent");
         lines.push(vec![span(&format!("{number}{SEPARATOR}{agents}"), MUTED)]);
         if let Some(path) = area.paths.first() {
@@ -141,13 +152,19 @@ pub fn team_card(area: &Area, goals: &[&Goal], middle: bool) -> Card {
         }
     } else {
         lines.push(vec![span(&number, MUTED)]);
-        status = (agents > 0).then(|| span(&count(agents, "agent"), MUTED));
+        let agents = (agents > 0).then(|| span(&count(agents, "agent"), MUTED));
+        if on == On::Narrow {
+            lines.extend(agents.map(|agents| vec![agents]));
+        } else {
+            status = agents;
+        }
     }
     if needs > 0 {
         lines.push(vec![span(&need_you(needs), WARN)]);
     }
     // The room below the last line, as the folder has when it is not full.
-    if lines.len() < MAX_LINES {
+    // A narrow card has its blank row above, for a long name.
+    if on != On::Narrow && lines.len() < MAX_LINES {
         lines.push(Vec::new());
     }
     Card {
