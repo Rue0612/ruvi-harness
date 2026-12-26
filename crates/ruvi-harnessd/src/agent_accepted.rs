@@ -1,5 +1,5 @@
 //! Code the user accepted from one agent, on its way to another that runs
-//! (`docs/collective-design.md` §8, decision 0037).
+//! (`docs/collective-design.md` §8, decision 0041).
 //!
 //! It waits here, in memory, until the agent is between two steps: before a
 //! turn, or before one of the harness's tools runs. The agent hears about it

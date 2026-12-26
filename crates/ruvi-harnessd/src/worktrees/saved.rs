@@ -1,5 +1,5 @@
 //! Where a new agent starts: the user's files as they are saved, committed or
-//! not (decision 0037).
+//! not (decision 0041).
 
 use std::path::Path;
 

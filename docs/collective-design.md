@@ -141,7 +141,7 @@ Agents share nothing they can write, not even a build cache, which would work as
 
 In the 377 merge commits of Ruvi and this repository, both sides changed a common file in 100. Git's line merge solves 69, function-level merging adds 6, and 25 needed someone. Sections 3 to 6 exist to avoid those.
 
-- **The accepted line** is your last commit plus what you accepted in reviews. Accepting writes to your files, so they hold it and no second record is kept ([decision 0029](./decisions/0029-proofs-on-your-files.md)). Only accepted code moves from one agent to another. It reaches running agents as soon as you accept it, between their steps ([decision 0037](./decisions/0037-accepted-code-reaches-running-agents.md)).
+- **The accepted line** is your last commit plus what you accepted in reviews. Accepting writes to your files, so they hold it and no second record is kept ([decision 0029](./decisions/0029-proofs-on-your-files.md)). Only accepted code moves from one agent to another. It reaches running agents as soon as you accept it, between their steps ([decision 0041](./decisions/0041-accepted-code-reaches-running-agents.md)).
 - **Your unsaved edits never reach an agent.** Changes to `AGENTS.md`, `CLAUDE.md` and other instruction files wait for the agent's next start.
 - **A spike** stays on the version it started from, and nothing leaves it until it becomes normal work.
 - **Join:** a 3-way `git merge-file` per file, confined and outside any repository. Then a symbol check: each item must have the hash of the one side that changed it, or the file is held. Comments follow Git alone.

@@ -1,5 +1,5 @@
 //! `agent/accepted`: brings the code the user just accepted from one agent
-//! to the others that run (`docs/collective-design.md` §8, decision 0037).
+//! to the others that run (`docs/collective-design.md` §8, decision 0041).
 //!
 //! Only the change travels, joined into each agent's own files: the rest of
 //! the user's text, such as edits of their own around it, never does.

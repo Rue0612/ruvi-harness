@@ -1,4 +1,4 @@
-//! Accepted code on an agent's branch (decision 0037).
+//! Accepted code on an agent's branch (decision 0041).
 //!
 //! It gets there in commits of its own, made only by the daemon and marked
 //! with a trailer, so a review can tell the agent's work from it. An agent

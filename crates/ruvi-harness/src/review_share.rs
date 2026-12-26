@@ -1,4 +1,4 @@
-//! Sends accepted code to the agents that run (harness decision 0037).
+//! Sends accepted code to the agents that run (harness decision 0041).
 //!
 //! The daemon gets each file as it was before the user finished a review and
 //! as it was right after. Undone code is sent the other way round. The texts

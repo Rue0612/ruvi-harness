@@ -1,5 +1,5 @@
 //! Where an agent starts, and where its review does when the agent got accepted code on the way
-//! (decision 0037): the commit it would start at, with that code in it.
+//! (decision 0041): the commit it would start at, with that code in it.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
