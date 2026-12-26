@@ -52,6 +52,8 @@ pub enum TaskState {
     Next,
     Paused,
     Working,
+    /// It passed alone, and is tested with the tasks it depends on.
+    Joining,
     NeedsReview,
     Stuck,
     Done,

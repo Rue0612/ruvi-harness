@@ -43,16 +43,27 @@ fn answers(worktree: &Path, state: &str) -> Vec<(&'static str, Value)> {
 /// Opens the chat on a daemon whose agent is `state`, and returns what Ruvi
 /// was asked and the methods the daemon was asked.
 async fn reopened(state: &str) -> (Vec<(String, Value)>, Vec<String>) {
+    reopened_with(state, |_| {}, Start::default()).await
+}
+
+/// The same, with other answers and another start.
+async fn reopened_with(
+    state: &str,
+    change: impl FnOnce(&mut Vec<(&'static str, Value)>),
+    start: Start,
+) -> (Vec<(String, Value)>, Vec<String>) {
     let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
     let worktree = dir.path().join("worktree");
-    let asked = fake(dir.path(), &answers(&worktree, state));
+    let mut answers = answers(&worktree, state);
+    change(&mut answers);
+    let asked = fake(dir.path(), &answers);
     let target = Target {
         id: ID.to_owned(),
         project_root: dir.path().join("project"),
         socket: dir.path().join("daemon.sock"),
     };
     let (host, chats) = (ruvi.host.clone(), Chats::new(ruvi.host.clone()));
-    tokio::spawn(async move { open(&host, &chats, target, worktree, Start::default()).await });
+    tokio::spawn(async move { open(&host, &chats, target, worktree, start).await });
     let mut calls = Vec::new();
     let quiet = Duration::from_millis(500);
     loop {
@@ -86,6 +97,23 @@ async fn the_unfinished_review_opens_with_the_chat() {
         method == methods::CHAT_UPDATE && params["text"] == "Review 7 · 1 file"
     });
     assert!(updated, "{calls:?}");
+}
+
+/// The agent of a team worked in no chat, so it left no lines.
+#[tokio::test]
+async fn the_work_of_a_team_opens_for_review_in_a_chat_with_no_lines() {
+    let start = Start {
+        goes_on: true,
+        ..Start::default()
+    };
+    let no_lines = |answers: &mut Vec<_>| {
+        answers[0] = ("chat/read", json!({ "blocks": [], "next": null }));
+    };
+    let (calls, _) = reopened_with("idle", no_lines, start).await;
+    let proposed = calls
+        .iter()
+        .any(|(method, _)| method == methods::REVIEW_PROPOSE);
+    assert!(proposed, "{calls:?}");
 }
 
 /// The turn that runs ends in its own review.

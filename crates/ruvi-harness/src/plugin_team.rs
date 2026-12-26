@@ -72,6 +72,8 @@ fn story(task: &Task) -> String {
         "limit" => "it reached its token limit",
         "unsafe" => "its work could not be tested safely",
         "stopped" => "you stopped it",
+        "asked_for_help" => "it asked for help",
+        "refused_work" => "it can't build on work that you accepted",
         _ => "it ended before its work was done",
     };
     let mut text = format!("{}\n", task.goal);
@@ -123,6 +125,10 @@ impl Doing {
                 Some(task) => return self.decide(task, on_task).await,
                 None => return,
             },
+            ACCEPT => match task {
+                Some(task) => return self.mark_done(task, on_task).await,
+                None => return,
+            },
             PLAN => return self.read_plan().await,
             START => return self.start_plan().await,
             REFUSE => return self.refuse_plan().await,
@@ -139,7 +145,6 @@ impl Doing {
             GO_ON => self.call("team/go_on", goal).await,
             READ => self.call("team/read", goal).await,
             READ_ALL => self.call("team/read", json!({})).await,
-            ACCEPT => self.call("team/accept", on_task).await,
             RETRY => self.call("team/retry", on_task).await,
             _ => return,
         };
@@ -162,6 +167,29 @@ impl Doing {
             &[(NOTHING, "Not now"), (STOP, "Stop the goal")],
         );
         self.ask(question).await.as_deref() == Some(STOP)
+    }
+
+    /// Asks before a task counts as done with no review: its code stays out
+    /// of the user's files, and the tasks after it start.
+    async fn mark_done(self, task: Task, on_task: Value) {
+        let question = question(
+            &format!("Mark {} as done?", task.id),
+            "Only what you accept in its review enters your files, so this adds no code. The \
+             tasks after it can start.",
+            &[
+                (NOTHING, "Not now"),
+                (OPEN, "Review its work"),
+                (ACCEPT, "Mark it as done"),
+            ],
+        );
+        match self.ask(question).await.as_deref() {
+            Some(OPEN) => self.open(task.agent).await,
+            Some(ACCEPT) => {
+                let called = self.call("team/accept", on_task).await;
+                self.tell(called).await;
+            }
+            _ => {}
+        }
     }
 
     /// Asks what to do with a task that its agents gave up on.

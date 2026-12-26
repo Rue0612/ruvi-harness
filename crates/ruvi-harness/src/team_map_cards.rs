@@ -36,6 +36,8 @@ const MAX_SECTION: usize = 48;
 const NAMES: usize = 2;
 /// The name of a card whose agent does not exist yet.
 const NONE_YET: &str = "none yet";
+/// What a task of a paused goal waits for.
+const WITH_THE_GOAL: &str = "Goes on with the goal";
 
 /// A card before it has a place.
 pub struct Card {
@@ -157,6 +159,10 @@ fn goal_words(goal: &Goal, area: Option<&str>) -> Value {
         GoalState::Draft => span("plan needs you", WARN),
         GoalState::Done => span("● done, not read", OK),
         GoalState::Stopped => span("stopped, not read", MUTED),
+        // Said first: nothing goes on until the user says so.
+        GoalState::Paused if needs > 0 => {
+            span(&format!("paused{SEPARATOR}{}", need_you(needs)), WARN)
+        }
         _ if needs > 0 => span(&need_you(needs), WARN),
         GoalState::Paused => {
             let why = goal.paused.as_deref().unwrap_or("paused");
@@ -283,12 +289,19 @@ const fn task_word(state: TaskState) -> (&'static str, &'static str) {
         TaskState::Next => ("next", MUTED),
         TaskState::Paused => ("paused", MUTED),
         TaskState::Working => ("working", INFO),
+        TaskState::Joining => ("testing", INFO),
         TaskState::NeedsReview => ("waiting", WARN),
         TaskState::Stuck => ("stuck", RISK),
         TaskState::Done => ("done", OK),
         // A state of a newer daemon is no reason to show nothing.
         TaskState::Other => ("busy", MUTED),
     }
+}
+
+/// Whether the agent of `task` was at work and is closed until its paused goal
+/// goes on, as after the harness started again.
+fn is_held(goal: &Goal, task: &Task, agent: Option<&OnMap>) -> bool {
+    task.state == TaskState::Working && goal.state == GoalState::Paused && agent.is_none()
 }
 
 /// What a task does or waits for. `agent` is its agent, when that runs, and
@@ -302,9 +315,11 @@ fn task_lines(
     let one = |text: &str, style| vec![vec![span(text, style)]];
     let mut lines = match task.state {
         TaskState::Draft => draft_lines(task),
+        TaskState::Working if is_held(goal, task, agent) => one(WITH_THE_GOAL, MUTED),
         TaskState::Working => {
             vec![vec![agent.map_or_else(|| span("Starting", MUTED), doing)]]
         }
+        TaskState::Joining => one("Tested with the others next", MUTED),
         TaskState::NeedsReview => {
             let owed = owed.unwrap_or("review its work");
             one(&format!("Needs you: {owed}"), WARN)
@@ -331,7 +346,7 @@ fn task_lines(
             vec![labelled("After: ", &left.join(", "), MUTED)]
         }
         TaskState::Next => one("Next in line", MUTED),
-        TaskState::Paused => one("Starts when the goal goes on", MUTED),
+        TaskState::Paused => one(WITH_THE_GOAL, MUTED),
         TaskState::Other => Vec::new(),
     };
     if let Some(spent) = task.tokens.filter(|spent| *spent > 0) {
@@ -350,6 +365,7 @@ pub fn task_card(
 ) -> Card {
     let (word, style) = match task.state {
         TaskState::Draft => draft_word(task),
+        _ if is_held(goal, task, agent) => task_word(TaskState::Paused),
         state => task_word(state),
     };
     let last = task.closed().last().map(|closed| closed.agent.as_str());
@@ -384,10 +400,15 @@ fn task_actions(task: &Task, keys: &KeysConfig) -> Vec<Value> {
         actions.push(action(RETRY, "Try with a new agent", &keys.retry_task));
     }
     if task.agent.is_some() {
-        actions.push(action(OPEN, "Open the chat", ""));
+        let label = if task.state == TaskState::NeedsReview {
+            "Review its work"
+        } else {
+            "Open the chat"
+        };
+        actions.push(action(OPEN, label, ""));
     }
     if task.state == TaskState::NeedsReview {
-        actions.push(action(ACCEPT, "Accept its work", &keys.accept_task));
+        actions.push(action(ACCEPT, "Mark it as done", &keys.accept_task));
     }
     actions.push(action(PLAN, "Read its page of the plan", ""));
     actions

@@ -77,7 +77,7 @@ impl Goal {
             "test": task.test.name,
             "area": self.task_areas.get(&task.id),
             "place": self.task_places.get(&task.id),
-            "agent": work.and_then(|work| work.its_agent()),
+            "agent": work.and_then(|work| work.its_agent().or_else(|| work.done_by())),
             "tries": work.map(collective::team::Work::tries),
             "tokens": work.map(collective::team::Work::tokens),
             "closed": closed,

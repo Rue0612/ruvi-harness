@@ -400,6 +400,8 @@ pub struct Start {
     pub ai_key: String,
     /// What the chat says first, after what it showed before.
     pub notice: Option<ChatOut>,
+    /// Whether its agent worked before. A team's agent did, in no chat.
+    pub goes_on: bool,
 }
 
 /// Opens the chat tab on `worktree`, with what the chat showed before and
@@ -416,8 +418,8 @@ pub async fn open(
         Some(saver) => saver.read(&target).await,
         None => Ok(Vec::new()),
     };
-    // Only a chat that went before can have work not yet reviewed.
-    let earlier = history.as_ref().is_ok_and(|blocks| !blocks.is_empty());
+    // Only an agent that worked before can have work not yet reviewed.
+    let earlier = start.goes_on || history.as_ref().is_ok_and(|blocks| !blocks.is_empty());
     let TabOpenResult { tab } = host
         .request(
             methods::TAB_OPEN,

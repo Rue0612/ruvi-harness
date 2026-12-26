@@ -183,6 +183,7 @@ fn only_a_task_that_passed_can_be_accepted() {
     assert_eq!(team.state("store"), Some(TaskState::NeedsReview));
     team.accept("store").unwrap();
     assert_eq!(team.state("store"), Some(TaskState::Done));
+    assert_eq!(team.work("store").unwrap().done_by(), Some("claude-1"));
 }
 
 #[test]
