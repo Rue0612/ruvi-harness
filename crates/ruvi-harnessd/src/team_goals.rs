@@ -35,7 +35,6 @@ use self::clash::Clash;
 pub use self::clash::{ClashWhy, Reviewed, Side};
 use self::drafts::Draft;
 pub use self::drafts::{DraftError, NewDraft};
-use self::list::Others;
 
 /// How a goal's id starts.
 const ID_PREFIX: &str = "goal-";
@@ -474,12 +473,8 @@ impl Goals {
     #[must_use]
     pub fn list(&self) -> Vec<Value> {
         let kept = self.lock();
-        let goals = kept.goals.iter().map(|(id, goal)| {
-            goal.to_json(id, |task| Others {
-                clashes: kept.clashes_json(id, task),
-                waits_for: kept.waits_for_json(id, task),
-            })
-        });
+        let goals = kept.goals.iter();
+        let goals = goals.map(|(id, goal)| goal.to_json(id, |task| kept.others(id, task)));
         let drafts = kept.drafts.iter().map(|(id, draft)| draft.to_json(id));
         goals.chain(drafts).collect()
     }

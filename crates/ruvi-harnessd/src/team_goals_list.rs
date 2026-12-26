@@ -4,7 +4,7 @@ use collective::plan::{Contract, Task};
 use collective::team::{Closed, GoalState, TaskState, Why};
 use serde_json::{Value, json};
 
-use super::Goal;
+use super::{Goal, Kept};
 use crate::hidden_chars::show_hidden;
 use crate::team_asks::call_json;
 
@@ -15,6 +15,16 @@ pub(super) struct Others {
     pub clashes: Vec<Value>,
     /// Those that go before it.
     pub waits_for: Vec<Value>,
+}
+
+impl Kept {
+    /// What the card of `task` in goal `id` says about other goals.
+    pub(super) fn others(&self, id: &str, task: &str) -> Others {
+        Others {
+            clashes: self.clashes_json(id, task),
+            waits_for: self.waits_for_json(id, task),
+        }
+    }
 }
 
 impl Goal {
