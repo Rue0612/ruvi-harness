@@ -315,7 +315,8 @@ impl Plugin {
                 _ => None,
             };
             let outcome = tokio::task::spawn_blocking(move || {
-                let mut ask = |params: &Value| ask_user(&runtime, &asker, params).is_allowed();
+                let mut ask =
+                    |params: &Value| ask_user(&runtime, &asker, params, None).is_allowed();
                 // Without the ui grant there is no dialog, so tools are denied.
                 let confirm: Option<&mut ConfirmAsk<'_>> = ui.then_some(&mut ask);
                 commands::run_via_daemon(&sub, &root, &socket_path, confirm, diagnostics)

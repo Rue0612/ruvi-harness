@@ -1,5 +1,6 @@
 //! The choice dialog for an agent's tool-permission ask (`agent/confirm`,
-//! harness ADR `0004`): Deny or Allow once, never "always".
+//! harness ADR `0004`): Deny or Allow once, never "always". A chat asks in
+//! its own block instead (harness ADR `0026`).
 
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use ruvi_harnessd::backend::permission::{DEFAULT_PERMISSION_TIMEOUT, TOO_LONG_ME
 use serde_json::Value;
 
 use crate::host::Host;
-use crate::protocol::{ConfirmChoice, ConfirmParams, ConfirmResult, methods};
+use crate::protocol::{ChatBlockRef, ConfirmChoice, ConfirmParams, ConfirmResult, methods};
 
 /// Choice id that lets the tool run once.
 pub const ALLOW: &str = "allow";
@@ -97,6 +98,34 @@ pub fn dialog(ask: &Value) -> Option<ConfirmParams> {
             },
         ],
         cancel_id: Some(DENY.to_owned()),
+        chat: None,
+    })
+}
+
+/// The same ask in block `at` of the agent's chat, which already says whose
+/// it is; `None` when the dialog could not take it either.
+#[must_use]
+pub fn card(ask: &Value, at: ChatBlockRef) -> Option<ConfirmParams> {
+    let params = dialog(ask)?;
+    let field = |name: &str| ask.get(name).and_then(Value::as_str).unwrap_or_default();
+    let tool = field("tool");
+    let whole = format!("Allow {tool}?");
+    let title = cut_chars(&whole, TITLE_LIMIT);
+    let mut lines = Vec::new();
+    if title != whole {
+        lines.push(format!("Tool: {tool}"));
+    }
+    if !field("summary").is_empty() && field("summary") != tool {
+        lines.push(field("summary").to_owned());
+    }
+    if !field("input").is_empty() {
+        lines.push(format!("Input: {}", field("input")));
+    }
+    Some(ConfirmParams {
+        title,
+        message: lines.join("\n"),
+        chat: Some(at),
+        ..params
     })
 }
 
@@ -126,10 +155,16 @@ pub fn allowed(result: &ConfirmResult) -> bool {
     result.choice.as_deref() == Some(ALLOW)
 }
 
-/// Asks you in Ruvi's choice dialog whether an agent may run a tool. Runs on
-/// a blocking thread; cancels the dialog if no answer arrives in time.
-pub(crate) fn ask_user(runtime: &tokio::runtime::Handle, host: &Host, ask: &Value) -> AskOutcome {
-    let Some(dialog) = dialog(ask) else {
+/// Asks you whether an agent may run a tool: in block `chat` of its chat, or
+/// in Ruvi's choice dialog. Runs on a blocking thread; cancels the question
+/// if no answer arrives in time.
+pub(crate) fn ask_user(
+    runtime: &tokio::runtime::Handle,
+    host: &Host,
+    ask: &Value,
+    chat: Option<ChatBlockRef>,
+) -> AskOutcome {
+    let Some(dialog) = chat.map_or_else(|| dialog(ask), |at| card(ask, at)) else {
         eprintln!("ruvi-harness: a tool's question is too long for the dialog");
         return AskOutcome::TooLong;
     };

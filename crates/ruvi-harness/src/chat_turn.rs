@@ -15,7 +15,7 @@ use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
 use crate::confirm;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
-use crate::protocol::{ChatBlockKind, METHOD_NOT_FOUND};
+use crate::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND};
 use crate::review::{self, Reviews};
 
 /// Follows the number of marked messages the agent does not get.
@@ -80,7 +80,11 @@ impl Turn {
             run_turn(&target, &params, output, &feed, &mut |ask| {
                 let words = confirm::question(ask);
                 let block = feed.wait(ChatBlockKind::Permission, &words, None);
-                let outcome = crate::plugin::ask_user(&runtime, &host, ask);
+                // Ruvi must have the block before the question names it.
+                feed.wait_shown();
+                let tab = feed.tab();
+                let at = Some(ChatBlockRef { tab, block });
+                let outcome = crate::plugin::ask_user(&runtime, &host, ask, at);
                 feed.settle(block);
                 feed.update(block, &format!("{words}\n{}", outcome.status_text()));
                 outcome.is_allowed()

@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::{ALLOW, DENY, allowed, dialog, wait};
-use crate::protocol::ConfirmResult;
+use super::{ALLOW, DENY, allowed, card, dialog, wait};
+use crate::protocol::{ChatBlockRef, ConfirmResult};
 
 #[test]
 fn the_dialog_names_the_agent_tool_and_input() {
@@ -32,6 +32,25 @@ fn the_dialog_names_the_agent_tool_and_input() {
     assert_eq!(wire["cancelId"], DENY);
     assert_eq!(wire["choices"][0]["shortcut"], "d");
     assert!(wire["choices"][1].get("shortcut").is_none());
+}
+
+#[test]
+fn the_card_asks_in_the_chat_with_the_whole_call() {
+    let at = ChatBlockRef { tab: 3, block: 7 };
+    let input = "{\"command\":\"wc -w README.md\"}";
+    let ask = |tool: &str| json!({ "id": "wt-1", "tool": tool, "summary": "wc -w README.md", "input": input });
+    let params = card(&ask("shell"), at).unwrap();
+    assert_eq!(params.title, "Allow shell?");
+    assert_eq!(params.message, format!("wc -w README.md\nInput: {input}"));
+    let wire = serde_json::to_value(&params).unwrap();
+    assert_eq!(wire["chat"], json!({ "tab": 3, "block": 7 }));
+    assert_eq!(wire["cancelId"], DENY);
+
+    let long = "x".repeat(200);
+    let params = card(&ask(&long), at).unwrap();
+    assert!(params.message.contains(&long), "a cut title hides no name");
+    let huge = json!({ "tool": "shell", "input": "y".repeat(3000) });
+    assert!(card(&huge, at).is_none());
 }
 
 #[test]
