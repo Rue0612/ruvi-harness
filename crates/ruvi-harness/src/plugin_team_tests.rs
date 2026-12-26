@@ -155,6 +155,8 @@ async fn closed_agent(task: Value, more: &[(&str, Value)]) -> Rig {
             json!({ "agents": [], "seen": 1, "goals": [goal] }),
         ),
         ("worktree/get", json!({ "worktree": worktree })),
+        // A chat that opens saves its lines, sooner or later than the test.
+        ("chat/save", json!({ "saved": true })),
     ];
     answers.extend_from_slice(more);
     let asked = fake(dir.path(), &answers);
