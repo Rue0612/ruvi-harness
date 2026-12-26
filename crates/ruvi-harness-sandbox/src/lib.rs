@@ -194,9 +194,6 @@ pub const HOME_TOOLCHAIN_DIRS: &[&str] =
 /// DNS resolver configuration; with the network, its target is readable too
 /// (it is often a link into `/run`).
 pub const RESOLV_CONF: &str = "/etc/resolv.conf";
-/// Directory under the data directory with one private temporary directory per
-/// agent (`TMPDIR` points there).
-pub const AGENT_TMP_DIR: &str = "agent-tmp";
 
 #[cfg(test)]
 #[path = "policy_tests.rs"]
