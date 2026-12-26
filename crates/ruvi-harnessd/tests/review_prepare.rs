@@ -225,6 +225,7 @@ fn without_since_the_review_starts_at_the_head_the_chat_kept() {
         last_used: 0,
         remade: false,
         reviewed: None,
+        reviewed_test: false,
         model: None,
         unread: false,
         memory: 0,

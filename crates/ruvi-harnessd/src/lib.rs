@@ -118,6 +118,7 @@ mod supervisor_team;
 mod supervisor_team_clash;
 mod supervisor_team_contracts;
 #[cfg(unix)]
+mod supervisor_team_review;
 mod supervisor_team_run;
 mod supervisor_team_suggest;
 #[cfg(unix)]

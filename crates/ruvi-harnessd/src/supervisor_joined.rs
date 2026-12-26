@@ -95,6 +95,7 @@ impl Supervisor {
             return Ok(base.to_owned());
         }
         let done = self.with_accepted(store, done.as_str(), base)?;
+        let done = self.done_with_test(store, id, done)?;
         Ok(done.as_str().to_owned())
     }
 }

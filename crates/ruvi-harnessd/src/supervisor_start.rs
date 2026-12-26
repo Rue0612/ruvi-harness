@@ -292,16 +292,9 @@ impl Supervisor {
         });
         let kept = launched.map_err(err_code(AGENT_ERROR)).and_then(|started| {
             let chat = Chat {
-                id: worktree.id.clone(),
-                backend: backend.to_owned(),
-                session_id: started.0.info.session_id.clone(),
-                title: start.resume.and_then(|chat| chat.title.clone()),
-                last_used: now(),
-                remade: start.resume.is_some_and(|chat| chat.remade),
-                reviewed: start.resume.and_then(|chat| chat.reviewed.clone()),
                 model: start.model.clone(),
-                unread: start.resume.is_some_and(|chat| chat.unread),
                 memory: number,
+                ..chat_of(&started.0.info, start.resume)
             };
             match self.chats.store(&hold, &chat) {
                 Ok(()) => Ok(started),
@@ -321,5 +314,22 @@ impl Supervisor {
         let models = capabilities.models.iter().map(|model| model.id.as_str());
         let _ = self.models.learn(backend, models);
         Ok((slot.info.clone(), capabilities))
+    }
+}
+
+/// The chat of the agent `info`, which goes on with `resume` if there is one.
+fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
+    Chat {
+        id: info.id.clone(),
+        backend: info.backend.clone(),
+        session_id: info.session_id.clone(),
+        title: resume.and_then(|chat| chat.title.clone()),
+        last_used: now(),
+        remade: resume.is_some_and(|chat| chat.remade),
+        reviewed: resume.and_then(|chat| chat.reviewed.clone()),
+        reviewed_test: resume.is_some_and(|chat| chat.reviewed_test),
+        model: None,
+        unread: resume.is_some_and(|chat| chat.unread),
+        memory: 0,
     }
 }

@@ -18,6 +18,7 @@ use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
 };
+use crate::supervisor_team_review::ReviewEnds;
 use crate::walkthrough::{ChangedFile, SYMBOLS_FIELD, Status, WalkthroughInput, build_flow};
 use crate::worktrees::photo::Photo;
 use crate::worktrees::{ReviewRange, WorktreeStore};
@@ -25,6 +26,8 @@ use collective::cartography::graph::SymbolGraph;
 
 /// Directory under the data dir that holds the git reader's shims.
 const GIT_SHIMS_DIR: &str = "git-shims";
+/// In the answer's plan, the path of the test that judged the work.
+const JUDGING_TEST_FIELD: &str = "judgingTest";
 /// Objects directory inside a repository's common git directory.
 const OBJECTS_DIR: &str = "objects";
 
@@ -43,7 +46,9 @@ impl Supervisor {
     /// Commits what the agent left uncommitted, then answers
     /// `{ base, head, plan }` for the agent's work from `since` (or the fork
     /// point) to its branch tip. `base` has the accepted code the agent got
-    /// on the way, so the review holds only its own work.
+    /// on the way, so the review holds only its own work. When the work is a
+    /// task's that waits for the user, `head` also has the test that judged
+    /// it, and the plan names it.
     pub(crate) fn handle_review_prepare(&self, params: serde_json::Value) -> RpcResult {
         let req: ReviewPrepareParams = parse_params(params)?;
         let since = req
@@ -64,12 +69,11 @@ impl Supervisor {
         let range = store
             .review_range(&req.id)
             .map_err(err_code(WORKTREE_ERROR))?;
-        let head = ObjectId::parse(&range.tip).map_err(err_code(REVIEW_ERROR))?;
-        let base = match since {
-            Some(since) => since,
-            None => self.review_base(&store, &req.id, &range)?,
-        };
-        let base = self.with_accepted(&store, base.as_str(), head.as_str())?;
+        let ReviewEnds {
+            base,
+            head,
+            judged_by,
+        } = self.review_ends(&store, &req.id, &range, since)?;
         let mut reader = self.object_reader(&store)?;
         let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
         let head_tree = reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?;
@@ -88,6 +92,9 @@ impl Supervisor {
             "plan": plan.to_json(),
             "walkthrough": null,
         });
+        if let Some(test) = judged_by {
+            answer["plan"][JUDGING_TEST_FIELD] = json!(test.file.path());
+        }
         if !plan.is_empty() {
             match self.walkthrough(&mut reader, (base_tree, head_tree), files, &plan) {
                 Ok(flow) => answer["walkthrough"] = flow,
