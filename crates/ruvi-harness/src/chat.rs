@@ -408,6 +408,8 @@ pub async fn open(
         Some(saver) => saver.read(&target).await,
         None => Ok(Vec::new()),
     };
+    // Only a chat that went before can have work not yet reviewed.
+    let earlier = history.as_ref().is_ok_and(|blocks| !blocks.is_empty());
     let TabOpenResult { tab } = host
         .request(
             methods::TAB_OPEN,
@@ -461,8 +463,14 @@ pub async fn open(
     };
     chats.lock().insert(input, chat);
     show_mode(host, input, start.mode);
+    if earlier {
+        chats.review_unfinished(host, input);
+    }
     Ok(input)
 }
+
+#[path = "chat_unfinished.rs"]
+mod unfinished;
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]
