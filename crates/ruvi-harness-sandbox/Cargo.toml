@@ -8,12 +8,16 @@ repository.workspace = true
 description = "Zero-trust OS sandbox, strict egress host validation, and console policy primitives for ruvi-harness"
 publish = false
 
+[features]
+default = []
+tls = ["dep:rustls", "dep:webpki-roots"]
+
 [dependencies]
-rustls.workspace = true
+rustls = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-webpki-roots.workspace = true
+webpki-roots = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock.workspace = true
