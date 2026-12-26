@@ -32,7 +32,12 @@ pub(super) fn initialize(
 async fn initialize_answers_protocol_1_and_subscribes_to_writes() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
-    initialize(&mut plugin, REQUIRED_GRANTS, data.path(), &json!("/p"));
+    let required: Vec<&str> = REQUIRED_GRANTS
+        .iter()
+        .copied()
+        .map(Capability::name)
+        .collect();
+    initialize(&mut plugin, &required, data.path(), &json!("/p"));
     let answer = rx.recv().await.unwrap();
     assert_eq!(answer["id"], 1);
     assert_eq!(
@@ -142,7 +147,10 @@ async fn the_command_and_ruvi_open_the_home() {
             }
         };
         assert_eq!(open["params"]["home"], true);
-        assert_eq!(open["params"]["atStart"].as_bool(), Some(at_start));
+        assert_eq!(
+            open["params"]["atStart"].as_bool().unwrap_or(false),
+            at_start
+        );
     }
 }
 

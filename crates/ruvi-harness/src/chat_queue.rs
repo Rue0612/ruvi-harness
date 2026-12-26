@@ -8,14 +8,13 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use ruvi_plugin_sdk::protocol::{ChatBlockKind, InputRef, UiInputRestoreParams, methods};
 use serde_json::Value;
 
 use crate::chat_feed::Feed;
 use crate::chat_marks::Mark;
 use crate::chat_output::{TurnEnd, clean};
 use crate::mode::Mode;
-use crate::protocol::ChatBlockKind;
-use crate::protocol_home::{InputRestoreParams, methods as home_methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Put in a waiting message's block once it is sent.
@@ -118,9 +117,12 @@ impl Outbox {
 
 /// Puts `text` back in the box, unless the user writes another by now.
 fn give_back(host: Host, input: u64, text: String) {
-    let params = InputRestoreParams { input, text };
+    let params = UiInputRestoreParams {
+        input: InputRef(input),
+        text,
+    };
     tokio::spawn(async move {
-        let restored = host.request::<_, Value>(home_methods::UI_INPUT_RESTORE, &params);
+        let restored = host.request::<_, Value>(methods::UI_INPUT_RESTORE, &params);
         if let Err(err) = restored.await {
             eprintln!("ruvi-harness: cannot give a message back: {}", err.message);
         }

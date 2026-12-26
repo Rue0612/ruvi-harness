@@ -10,6 +10,9 @@ use std::time::Duration;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::HarnessConfig;
+use ruvi_plugin_sdk::protocol::{
+    ChatMapParams, ConfirmChoice, Level, UiConfirmParams, UiPendingOpenParams,
+};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
@@ -21,7 +24,6 @@ use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
 use crate::outcome::Agent;
 use crate::plan_text::{PLANS_DIR, PlanTexts};
-use crate::protocol::{ChatMapParams, ConfirmChoice, ConfirmParams, Level, PendingOpenParams};
 use crate::team_list::{OnTeam, Task, TaskState, Teams};
 use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
 use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
@@ -53,13 +55,13 @@ struct Doing {
 }
 
 /// A question whose first answer changes nothing.
-fn question(title: &str, message: &str, choices: &[(&str, &str)]) -> ConfirmParams {
+fn question(title: &str, message: &str, choices: &[(&str, &str)]) -> UiConfirmParams {
     let choices = choices.iter().map(|(id, label)| ConfirmChoice {
         id: (*id).to_owned(),
         label: (*label).to_owned(),
         shortcut: None,
     });
-    ConfirmParams {
+    UiConfirmParams {
         title: cut_chars(title, MAX_TEXT),
         message: cut_chars(message, MESSAGE_LIMIT),
         choices: choices.collect(),
@@ -100,7 +102,7 @@ impl Doing {
     }
 
     /// The user's answer to `question`, if any.
-    async fn ask(&self, question: ConfirmParams) -> Option<String> {
+    async fn ask(&self, question: UiConfirmParams) -> Option<String> {
         let (runtime, host) = (tokio::runtime::Handle::current(), self.host.clone());
         let asked = tokio::task::spawn_blocking(move || choose(&runtime, &host, &question, WAIT));
         asked.await.ok()?.ok()?.choice
@@ -260,7 +262,7 @@ impl Plugin {
     /// Takes a `ui/pending/open`: opens what the user answers there, or its
     /// card on the map.
     pub(super) fn pending_open(&self, params: Value) {
-        let Ok(PendingOpenParams { id, map }) = serde_json::from_value(params) else {
+        let Ok(UiPendingOpenParams { id, map }) = serde_json::from_value(params) else {
             return;
         };
         let Some(waits) = self.waits.find(&id) else {
@@ -292,7 +294,7 @@ impl Plugin {
         let Ok(ChatMapParams { tab }) = serde_json::from_value(params) else {
             return;
         };
-        let agent = self.chats.in_tab(tab);
+        let agent = self.chats.in_tab(tab.0);
         if let Some(about) = agent.and_then(|agent| self.waits.about(&agent)) {
             self.show_card(about);
         }

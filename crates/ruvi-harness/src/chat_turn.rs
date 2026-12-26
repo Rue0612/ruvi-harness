@@ -1,17 +1,18 @@
 //! One turn of a chat: a message to the agent, the output it streams back,
 //! and the review of its work (harness decision `0005`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ruvi_harnessd::agent_team::{AGENT_TEAM, CHOICE, TeamChoice};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
+use ruvi_plugin_sdk::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND, TabRef};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::chat::Target;
+use crate::chat::{Target, is_running};
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::{REMADE, find, go_on};
 use crate::chat_marks::{Mark, Marked};
@@ -19,7 +20,6 @@ use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
 use crate::confirm;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
-use crate::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND};
 use crate::review::{self, Reviews};
 use crate::team_card;
 
@@ -100,7 +100,8 @@ impl Turn {
             crate::diagnostics::attach(&mut params, diagnostics);
             marked.attach(&mut params);
             let mut team = |ask: &Value| {
-                let choice = choose_team(&runtime, &host, &feed, ask);
+                let waits = || is_at_work(&target, &worktree);
+                let choice = choose_team(&runtime, &host, &feed, ask, waits);
                 chosen.store(choice == Some(TeamChoice::OneAgent), Ordering::Release);
                 choice
             };
@@ -109,7 +110,7 @@ impl Turn {
                 let block = feed.wait(ChatBlockKind::Permission, &words, None);
                 // Ruvi must have the block before the question names it.
                 feed.wait_shown();
-                let tab = feed.tab();
+                let tab = TabRef(feed.tab());
                 let at = Some(ChatBlockRef { tab, block });
                 let outcome = crate::plugin::ask_user(&runtime, &host, ask, at);
                 feed.settle(block);
@@ -174,18 +175,26 @@ impl Turn {
     }
 }
 
+/// Whether the agent of `target` still runs. A daemon that doesn't answer
+/// says nothing about it.
+fn is_at_work(target: &Target, worktree: &Path) -> bool {
+    let listed = DaemonClient::new(&target.socket).call("agent/list", &Value::Null);
+    listed.map_or(true, |list| is_running(&list, &target.id, worktree))
+}
+
 /// Shows the card that says one agent is enough, and returns the choice.
 fn choose_team(
     runtime: &tokio::runtime::Handle,
     host: &Host,
     feed: &Feed,
     ask: &Value,
+    waits: impl FnMut() -> bool,
 ) -> Option<TeamChoice> {
     let block = feed.wait(ChatBlockKind::Question, &team_card::words(ask, None), None);
     // Ruvi must have the block before the question names it.
     feed.wait_shown();
-    let tab = feed.tab();
-    let choice = team_card::ask(runtime, host, ask, ChatBlockRef { tab, block });
+    let tab = TabRef(feed.tab());
+    let choice = team_card::ask(runtime, host, ask, ChatBlockRef { tab, block }, waits);
     feed.settle(block);
     feed.update(block, &team_card::words(ask, Some(&choice)));
     choice.ok()

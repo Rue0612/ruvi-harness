@@ -1,9 +1,28 @@
 //! Build or Plan: whether an agent may write in its worktree. The daemon
 //! enforces it (`ARCHITECTURE.md` §3).
 
+use ruvi_plugin_sdk::protocol::{Span, Style, ViewKey};
 use serde::Serialize;
 
-use crate::protocol_home::{Span, Style, ViewKey};
+/// Builds a styled [`Span`] with no background override.
+#[must_use]
+pub(crate) fn span(text: impl Into<String>, style: Style) -> Span {
+    Span {
+        text: text.into(),
+        style,
+        bg: None,
+    }
+}
+
+/// Builds a [`ViewKey`] binding `key` to `action` with description `desc`.
+#[must_use]
+pub(crate) fn view_key(key: impl Into<String>, action: &str, desc: &str) -> ViewKey {
+    ViewKey {
+        key: key.into(),
+        action: action.to_owned(),
+        desc: desc.to_owned(),
+    }
+}
 
 /// What the box sends for the key that switches the mode.
 pub const SWITCH_MODE: &str = "mode";
@@ -45,12 +64,12 @@ impl Mode {
             Self::Build => "Build",
             Self::Plan => "Plan",
         };
-        Span::new(name, self.style())
+        span(name, self.style())
     }
 
     /// `key` as the box's key that switches the mode.
     #[must_use]
     pub fn key(key: &str) -> ViewKey {
-        ViewKey::new(key, SWITCH_MODE, "build/plan")
+        view_key(key, SWITCH_MODE, "build/plan")
     }
 }
