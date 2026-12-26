@@ -95,7 +95,7 @@ Cheapest first. Most conflicts should die in the first three.
 3. **Contracts have an owner, a version and a list of users.** Adding is free. Breaking one makes a new version, and the pieces that use it are marked out of date at once. The team that uses a contract writes its test.
 4. **The join order is in the plan:** who provides goes first.
 5. **Old readings are flagged.** The harness knows which functions it showed each agent, and at which version. When accepted code changes one, the agent gets the old and new signature. What an agent reads with its own tools is not seen.
-6. **All teams are joined in the background,** in the harness's own copy, after each finished piece. Each agent learns only which of its tests failed.
+6. **All teams are joined in the background,** in the harness's own copy, after each finished piece. Works of two goals that pass alone and fail together are told on their cards, and you decide ([decision 0048](./decisions/0048-works-of-two-goals-that-fail-together.md)).
 7. **Only the two agents involved talk** (section 6). If the owner's form of a contract doesn't work for the other team, it answers with a failing test's id.
 
 ## 6. Talking directly

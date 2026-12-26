@@ -97,6 +97,7 @@ impl Supervisor {
             "team/read" => self.handle_team_read(params),
             "team/accept" => self.handle_team_accept(params),
             "team/retry" => self.handle_team_retry(params),
+            "team/allow" => self.handle_team_allow(params),
             "team/answer" => self.handle_team_answer(params),
             "team/areas" => self.handle_team_areas(params),
             "team/suggest_areas" => self.handle_team_suggest_areas(params),
@@ -190,7 +191,7 @@ impl Supervisor {
         }
     }
 
-    fn change_goal<T>(
+    pub(crate) fn change_goal<T>(
         &self,
         goal: &str,
         change: impl FnOnce(&mut Goal) -> T,
@@ -295,6 +296,6 @@ fn no_goal(id: &str) -> RpcError {
     (INVALID_PARAMS, format!("no goal `{id}` that still runs"))
 }
 
-fn refused(err: TeamError) -> RpcError {
+pub(crate) fn refused(err: TeamError) -> RpcError {
     (INVALID_PARAMS, err.to_string())
 }

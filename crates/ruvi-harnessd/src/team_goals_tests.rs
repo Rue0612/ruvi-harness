@@ -15,11 +15,11 @@ use crate::team_files::TeamFiles;
 const EXAMPLE: &str = include_str!("../../collective/src/plan/example.toml");
 
 /// With no days, nothing is written.
-fn no_files() -> TeamFiles {
+pub(super) fn no_files() -> TeamFiles {
     TeamFiles::new(Path::new("/nonexistent"), 0)
 }
 
-fn no_areas() -> ProjectAreas {
+pub(super) fn no_areas() -> ProjectAreas {
     ProjectAreas::new(Path::new("/nonexistent"))
 }
 

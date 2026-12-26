@@ -8,6 +8,7 @@ use serde_json::json;
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::news::News;
 
 const REVIEW: u64 = 5;
 
@@ -36,7 +37,7 @@ impl Tab {
     fn open() -> (Self, Feed) {
         let (tx, rx) = mpsc::unbounded_channel();
         let host = Host::new(tx);
-        let feed = Feed::new(host.clone(), 1, Arc::default());
+        let feed = Feed::new(host.clone(), 1, News::default());
         let shown = Shown::default();
         (Self { host, rx, shown }, feed)
     }

@@ -13,7 +13,9 @@ use serde_json::{Value, json};
 use crate::agents_map_cards::{
     DEFAULT, INFO, MAX_TEXT, MUTED, OK, OPEN, OnMap, SEPARATOR, WARN, count, doing, span,
 };
+use crate::team_asks::asked;
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
+use crate::team_map_clashes::clash_line;
 use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines, draft_lines, draft_word};
 
 /// Styles of Ruvi's `ui/flow` that only this map uses.
@@ -29,6 +31,7 @@ pub const RETRY: &str = "retry";
 pub const DECIDE: &str = "decide";
 pub const READ: &str = "read";
 pub const READ_ALL: &str = "read_all";
+pub const ALL_TEAMS: &str = "all_teams";
 
 /// Longest heading in the list of actions, in characters.
 const MAX_SECTION: usize = 48;
@@ -36,6 +39,10 @@ const MAX_SECTION: usize = 48;
 const NAMES: usize = 2;
 /// The name of a card whose agent does not exist yet.
 const NONE_YET: &str = "none yet";
+/// The shape of a team's card: a folder, with its label on the tab.
+pub const FOLDER: &str = "folder";
+/// The most lines Ruvi takes in a card.
+pub const MAX_LINES: usize = 4;
 /// What a task of a paused goal waits for.
 const WITH_THE_GOAL: &str = "Goes on with the goal";
 
@@ -116,37 +123,59 @@ pub fn working_in(goal: &Goal, area: Option<&str>) -> usize {
     goal.working().filter(here).count()
 }
 
-/// A team. One with no goal is a single dim line. `middle` is its own map's.
-pub fn team_card(area: &Area, goals: &[&Goal], middle: bool) -> Card {
+/// Which map a team's card is on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum On {
+    /// Its own, in the middle.
+    Own,
+    /// The project's or another team's: its agents are at the right end of
+    /// its name.
+    Beside,
+    /// Where the card is narrow, as beyond a goal: its name has its row.
+    Narrow,
+}
+
+/// A team with a goal: a folder.
+pub fn team_card(area: &Area, goals: &[&Goal], on: On) -> Card {
     let agents: usize = goals.iter().map(|g| working_in(g, Some(&area.id))).sum();
     let needs: usize = goals.iter().map(|goal| goal.needs()).sum();
+    let number = count(goals.len(), "goal");
     let mut lines = Vec::new();
-    if !goals.is_empty() {
-        let (goals, agents) = (count(goals.len(), "goal"), count(agents, "agent"));
-        if middle {
-            lines.push(vec![span(&format!("{goals}{SEPARATOR}{agents}"), MUTED)]);
-        } else {
-            lines.push(vec![span(&goals, MUTED)]);
-            lines.push(vec![span(&agents, MUTED)]);
+    let mut status = None;
+    if on == On::Own {
+        let agents = count(agents, "agent");
+        lines.push(vec![span(&format!("{number}{SEPARATOR}{agents}"), MUTED)]);
+        if let Some(path) = area.paths.first() {
+            let more = match area.paths.len() {
+                1 => String::new(),
+                all => format!(" +{}", all - 1),
+            };
+            lines.push(labelled("Area: ", &format!("{path}{more}"), DEFAULT));
         }
-    }
-    if middle && let Some(path) = area.paths.first() {
-        let more = match area.paths.len() {
-            1 => String::new(),
-            all => format!(" +{}", all - 1),
-        };
-        lines.push(labelled("Area: ", &format!("{path}{more}"), DEFAULT));
+    } else {
+        lines.push(vec![span(&number, MUTED)]);
+        let agents = (agents > 0).then(|| span(&count(agents, "agent"), MUTED));
+        if on == On::Narrow {
+            lines.extend(agents.map(|agents| vec![agents]));
+        } else {
+            status = agents;
+        }
     }
     if needs > 0 {
         lines.push(vec![span(&need_you(needs), WARN)]);
     }
-    let idle = goals.is_empty() && !middle;
+    // The room below the last line, as the folder has when it is not full.
+    // A narrow card has its blank row above, for a long name.
+    if on != On::Narrow && lines.len() < MAX_LINES {
+        lines.push(Vec::new());
+    }
     Card {
         title: area.name.clone(),
         label: "TEAM",
-        border: if idle { "none" } else { "rounded" },
-        style: if idle { MUTED } else { OK },
-        status: None,
+        border: FOLDER,
+        // Ruvi gives a folder of no style the theme's colour for teams.
+        style: DEFAULT,
+        status,
         lines,
         actions: Vec::new(),
     }
@@ -183,7 +212,7 @@ fn goal_words(goal: &Goal, area: Option<&str>) -> Value {
 fn names(goal: &Goal, area: Option<&str>) -> Vec<Value> {
     let style = |task: &Task| match task.state {
         TaskState::Working => Some(INFO),
-        TaskState::NeedsReview => Some(WARN),
+        TaskState::NeedsYes | TaskState::NeedsReview => Some(WARN),
         _ => None,
     };
     let named: Vec<_> = goal
@@ -225,6 +254,7 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
     } else {
         lines.push(vec![goal_words(goal, area)]);
     }
+    lines.extend(clash_line(&goal.tasks));
     if draft {
         // Nobody works on it.
     } else if middle && goal.tokens > 0 {
@@ -290,7 +320,7 @@ const fn task_word(state: TaskState) -> (&'static str, &'static str) {
         TaskState::Paused => ("paused", MUTED),
         TaskState::Working => ("working", INFO),
         TaskState::Joining => ("testing", INFO),
-        TaskState::NeedsReview => ("waiting", WARN),
+        TaskState::NeedsYes | TaskState::NeedsReview => ("waiting", WARN),
         TaskState::Stuck => ("stuck", RISK),
         TaskState::Done => ("done", OK),
         // A state of a newer daemon is no reason to show nothing.
@@ -320,6 +350,7 @@ fn task_lines(
             vec![vec![agent.map_or_else(|| span("Starting", MUTED), doing)]]
         }
         TaskState::Joining => one("Tested with the others next", MUTED),
+        TaskState::NeedsYes => one(&format!("Needs you: {}", asked(task.asks())), WARN),
         TaskState::NeedsReview => {
             let owed = owed.unwrap_or("review its work");
             one(&format!("Needs you: {owed}"), WARN)
@@ -349,6 +380,7 @@ fn task_lines(
         TaskState::Paused => one(WITH_THE_GOAL, MUTED),
         TaskState::Other => Vec::new(),
     };
+    lines.extend(clash_line([task]));
     if let Some(spent) = task.tokens.filter(|spent| *spent > 0) {
         lines.push(vec![span(&format!("{} tokens", tokens(spent)), MUTED)]);
     }
@@ -400,10 +432,10 @@ fn task_actions(task: &Task, keys: &KeysConfig) -> Vec<Value> {
         actions.push(action(RETRY, "Try with a new agent", &keys.retry_task));
     }
     if task.agent.is_some() {
-        let label = if task.state == TaskState::NeedsReview {
-            "Review its work"
-        } else {
-            "Open the chat"
+        let label = match task.state {
+            TaskState::NeedsReview => "Review its work",
+            TaskState::NeedsYes => "Answer in its chat",
+            _ => "Open the chat",
         };
         actions.push(action(OPEN, label, ""));
     }

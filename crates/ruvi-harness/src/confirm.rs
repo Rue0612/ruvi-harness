@@ -16,7 +16,7 @@ pub const ALLOW: &str = "allow";
 /// Choice id that refuses the tool; also what closing the dialog picks.
 pub const DENY: &str = "deny";
 /// Longest title Ruvi's dialog takes, in characters.
-const TITLE_LIMIT: usize = 80;
+pub(crate) const TITLE_LIMIT: usize = 80;
 /// Longest message Ruvi's dialog takes, in characters.
 const MESSAGE_LIMIT: usize = DIALOG_MESSAGE_LIMIT;
 
