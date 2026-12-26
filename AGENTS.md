@@ -55,4 +55,5 @@ Individual CI gates:
 - `cargo test -p collective --locked`
 - `RUSTUP_TOOLCHAIN=1.89 cargo check --workspace --locked` (MSRV from `Cargo.toml`)
 - `cargo deny --locked check licenses bans sources` and `cargo deny --locked check advisories`
-- `cargo build --workspace --release --locked` and `--version`/`--help` smoke tests for `ruvi-harness`, `ruvi-harnessd`, `collective`, and `ruvi-harness-indexer`
+- Release binary parity check: `python3 scripts/release-binaries.py check-parity` and `python3 -B -m unittest scripts/test_release_binaries.py` (verifies `Cargo.toml` workspace binary targets, `ruvi-plugin.toml`, and `.github/workflows/release.yml` stay in sync without overlapping `ruvi-harness-*` globs)
+- `cargo build --workspace --release --locked` and `--version`/`--help` smoke tests for every workspace binary resolved by `python3 scripts/release-binaries.py`

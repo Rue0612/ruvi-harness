@@ -4,7 +4,7 @@
 #
 # Usage:
 #   ./scripts/check.sh                       Run full CI parity checks (strict mode)
-#   ./scripts/check.sh --fast                Run fast checks (fmt, file-size, clippy)
+#   ./scripts/check.sh --fast                Run fast checks (fmt, file-size, release-binary-parity, clippy)
 #   ./scripts/check.sh --full                Run full CI parity checks (default)
 #   ./scripts/check.sh --strict              Exit non-zero if optional tools are missing (default)
 #   ./scripts/check.sh --allow-missing-tools Warn instead of failing when optional tools are missing
@@ -23,7 +23,7 @@ usage() {
 Usage: ./scripts/check.sh [OPTIONS]
 
 Options:
-  --fast                 Run fast checks only (fmt, 500-line file-size, clippy)
+  --fast                 Run fast checks only (fmt, 500-line file-size, release-binary-parity, clippy)
   --full                 Run all local-capable CI checks (default)
   --strict               Fail if optional tools (Rust MSRV, cargo-deny) are missing (default)
   --allow-missing-tools  Warn and continue when optional tools are missing
@@ -95,6 +95,10 @@ cargo fmt --all --check
 step "File size limits (<= 500 lines, AGENTS.md rule 9)"
 check_file_sizes
 
+step "Release binary parity"
+python3 scripts/release-binaries.py check-parity
+python3 -B -m unittest scripts/test_release_binaries.py
+
 step "Clippy"
 cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -145,14 +149,15 @@ fi
 
 step "Release build and smoke tests"
 cargo build --workspace --release --locked
-./target/release/ruvi-harness --version
-./target/release/ruvi-harness --help
-./target/release/ruvi-harnessd --version
-./target/release/ruvi-harnessd --help
-./target/release/collective --version
-./target/release/collective --help
-./target/release/ruvi-harness-indexer --version
-./target/release/ruvi-harness-indexer --help
+binaries="$(python3 scripts/release-binaries.py)"
+if [ -z "$binaries" ]; then
+  printf 'error: scripts/release-binaries.py returned no binaries\n' >&2
+  exit 1
+fi
+for bin in $binaries; do
+  "./target/release/$bin" --version
+  "./target/release/$bin" --help
+done
 
 if [ -n "$missing_tools" ]; then
   if [ "$strict" -eq 1 ]; then
