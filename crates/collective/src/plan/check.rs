@@ -27,6 +27,38 @@ const TESTS_DIR: &str = "tests";
 /// Files that have only tests, besides those in [`TESTS_DIR`].
 const TESTS_SUFFIX: &str = "tests.rs";
 
+/// What a plan has many of, in [`Problem::TooMany`].
+pub(super) const TASKS: &str = "tasks";
+pub(super) const CONTRACTS: &str = "contracts";
+pub(super) const CONVENTIONS: &str = "conventions";
+
+/// A part of a plan, by its place in it, from 1: its name may be what is
+/// wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Part {
+    /// What the whole plan is for.
+    #[error("plan's goal")]
+    Goal,
+    /// A rule for every agent.
+    #[error("convention {0}")]
+    Convention(usize),
+    /// A contract.
+    #[error("contract {0}")]
+    Contract(usize),
+    /// What a contract promises.
+    #[error("signature of contract {0}")]
+    Signature(usize),
+    /// A task.
+    #[error("task {0}")]
+    Task(usize),
+    /// What a task has to do.
+    #[error("goal of task {0}")]
+    TaskGoal(usize),
+    /// The test that judges a task.
+    #[error("the test of task {0}")]
+    Test(usize),
+}
+
 /// One thing wrong with a plan. Names are safe to show; free text is never
 /// quoted.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -48,15 +80,15 @@ pub enum Problem {
     #[error("the {what} must have 1 to {limit} characters")]
     Length {
         /// Which text.
-        what: String,
+        what: Part,
         /// The most it can have.
         limit: usize,
     },
     /// A name with other characters than ASCII letters, digits, `_` and `-`.
     #[error("the name of {what} must have 1 to {MAX_NAME_CHARS} ASCII letters, digits, `_` or `-`")]
     Name {
-        /// Whose name, by its place in the plan.
-        what: String,
+        /// Whose name.
+        what: Part,
     },
     /// Two tasks or two contracts with one name.
     #[error("two {what} are called `{name}`")]
@@ -152,9 +184,9 @@ impl Plan {
         if !problems.is_empty() {
             return problems;
         }
-        problems.extend(same_names("tasks", self.tasks.iter().map(|p| &p.id)));
+        problems.extend(same_names(TASKS, self.tasks.iter().map(|p| &p.id)));
         let names = self.contracts.iter().map(|c| &c.name);
-        problems.extend(same_names("contracts", names));
+        problems.extend(same_names(CONTRACTS, names));
         problems.extend(self.check_names());
         problems.extend(self.check_owners());
         problems.extend(self.check_contracts());
@@ -173,30 +205,28 @@ impl Plan {
         }
         let owned = self.tasks.iter().map(|p| p.owns.len()).max();
         for (what, count, limit) in [
-            ("tasks", self.tasks.len(), MAX_TASKS),
-            ("contracts", self.contracts.len(), MAX_CONTRACTS),
-            ("conventions", self.conventions.len(), MAX_CONVENTIONS),
+            (TASKS, self.tasks.len(), MAX_TASKS),
+            (CONTRACTS, self.contracts.len(), MAX_CONTRACTS),
+            (CONVENTIONS, self.conventions.len(), MAX_CONVENTIONS),
             ("places in one task", owned.unwrap_or(0), MAX_OWNED),
         ] {
             if count > limit {
                 problems.push(Problem::TooMany { what, count, limit });
             }
         }
-        problems.extend(length("plan's goal", &self.goal, MAX_TEXT_CHARS));
+        problems.extend(length(Part::Goal, &self.goal, MAX_TEXT_CHARS));
         for (convention, at) in self.conventions.iter().zip(1..) {
-            let what = format!("convention {at}");
-            problems.extend(length(&what, convention, MAX_TEXT_CHARS));
+            problems.extend(length(Part::Convention(at), convention, MAX_TEXT_CHARS));
         }
         for (contract, at) in self.contracts.iter().zip(1..) {
-            problems.extend(name(&format!("contract {at}"), &contract.name));
-            let what = format!("signature of contract {at}");
-            problems.extend(length(&what, &contract.signature, MAX_SIGNATURE_CHARS));
+            problems.extend(name(Part::Contract(at), &contract.name));
+            let what = Part::Signature(at);
+            problems.extend(length(what, &contract.signature, MAX_SIGNATURE_CHARS));
         }
         for (task, at) in self.tasks.iter().zip(1..) {
-            problems.extend(name(&format!("task {at}"), &task.id));
-            problems.extend(name(&format!("the test of task {at}"), &task.test.name));
-            let what = format!("goal of task {at}");
-            problems.extend(length(&what, &task.goal, MAX_TEXT_CHARS));
+            problems.extend(name(Part::Task(at), &task.id));
+            problems.extend(name(Part::Test(at), &task.test.name));
+            problems.extend(length(Part::TaskGoal(at), &task.goal, MAX_TEXT_CHARS));
         }
         problems
     }
@@ -351,20 +381,15 @@ fn same_names<'a>(
     })
 }
 
-fn length(what: &str, text: &str, limit: usize) -> Option<Problem> {
+fn length(what: Part, text: &str, limit: usize) -> Option<Problem> {
     let fits = !text.trim().is_empty() && text.chars().count() <= limit;
-    (!fits).then(|| Problem::Length {
-        what: what.to_owned(),
-        limit,
-    })
+    (!fits).then_some(Problem::Length { what, limit })
 }
 
-fn name(what: &str, name: &str) -> Option<Problem> {
+fn name(what: Part, name: &str) -> Option<Problem> {
     let known = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
     let fits = (1..=MAX_NAME_CHARS).contains(&name.len()) && name.chars().all(known);
-    (!fits).then(|| Problem::Name {
-        what: what.to_owned(),
-    })
+    (!fits).then_some(Problem::Name { what })
 }
 
 /// The code that both tasks own, by its narrowest name.

@@ -8,7 +8,7 @@ use crate::cartography::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolRecord
 const PATH: &str = "src/store.rs";
 const TEXT: &str = "use std::fs;\n\nstruct Store;\n\nimpl Store {\n    fn save(&self) {}\n}\n";
 
-pub(super) fn record(qualname: &str, kind: SymbolKind, start: u32, end: u32) -> SymbolRecord {
+pub(crate) fn record(qualname: &str, kind: SymbolKind, start: u32, end: u32) -> SymbolRecord {
     let mut hasher = Ast1Hasher::new();
     hasher.ident(qualname).unwrap();
     SymbolRecord {

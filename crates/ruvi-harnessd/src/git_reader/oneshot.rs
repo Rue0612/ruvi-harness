@@ -1,7 +1,7 @@
 //! One confined git command whose output is read whole, with a size cap and
 //! a wall-clock deadline.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -15,13 +15,29 @@ pub const MAX_STDERR_BYTES: usize = 1024;
 /// when it prints more than `max_stdout` bytes, exits unsuccessfully or runs
 /// past `timeout`.
 pub fn run(
-    mut command: Command,
+    command: Command,
     name: &'static str,
     max_stdout: usize,
     timeout: Duration,
 ) -> Result<Vec<u8>, GitReadError> {
+    run_with_input(command, name, Vec::new(), max_stdout, timeout)
+}
+
+/// Like [`run`], with `input` as its stdin.
+pub fn run_with_input(
+    mut command: Command,
+    name: &'static str,
+    input: Vec<u8>,
+    max_stdout: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>, GitReadError> {
+    let stdin = if input.is_empty() {
+        Stdio::null()
+    } else {
+        Stdio::piped()
+    };
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -32,6 +48,11 @@ pub fn run(
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(failed(name, "no output pipes".to_owned()));
     };
+    if let Some(mut stdin) = child.stdin.take() {
+        // On its own thread, since git answers before it has read all. When
+        // git ends early the write fails, and its status says why.
+        std::thread::spawn(move || stdin.write_all(&input));
+    }
     let watchdog = Watchdog::spawn(child);
     watchdog.arm(timeout);
     let stderr_reader = std::thread::spawn(move || read_capped(stderr, MAX_STDERR_BYTES));

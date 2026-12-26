@@ -14,7 +14,7 @@ use collective::team::{Team, TeamError, Why};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::hidden_chars::show_hidden;
+use crate::hidden_chars::{show_hidden, show_hidden_lines};
 use crate::supervisor::{
     INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
@@ -86,6 +86,11 @@ impl Supervisor {
     pub(crate) fn dispatch_team(&self, method: &str, params: Value) -> RpcResult {
         match method {
             "team/start" => self.handle_team_start(params),
+            "team/plan" => self.handle_team_plan(params),
+            "team/change" => self.handle_team_change(params),
+            "team/undo" => self.handle_team_undo(params),
+            "team/approve" => self.handle_team_approve(params),
+            "team/refuse" => self.handle_team_refuse(params),
             "team/pause" => self.handle_team_pause(params),
             "team/go_on" => self.handle_team_go_on(params),
             "team/stop" => self.handle_team_stop(params),
@@ -94,6 +99,8 @@ impl Supervisor {
             "team/retry" => self.handle_team_retry(params),
             "team/answer" => self.handle_team_answer(params),
             "team/areas" => self.handle_team_areas(params),
+            "team/suggest_areas" => self.handle_team_suggest_areas(params),
+            "team/count_files" => self.handle_team_count_files(params),
             "team/set_areas" => self.handle_team_set_areas(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
@@ -104,7 +111,8 @@ impl Supervisor {
         let req: TeamStartParams = parse_params(params)?;
         let refuse = |why: String| (INVALID_PARAMS, why);
         // The parser quotes the plan's own lines.
-        let plan = Plan::from_toml(&req.plan).map_err(|err| refuse(shown(&err.to_string())))?;
+        let plan = Plan::from_toml(&req.plan)
+            .map_err(|err| refuse(show_hidden_lines(&err.to_string())))?;
         let team = Team::new(plan).map_err(|problems| {
             let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
             refuse(lines.join("\n"))
@@ -113,6 +121,7 @@ impl Supervisor {
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         self.check_new_tests(&store, team.plan())?;
+        self.check_stubs(&store, team.plan())?;
         let goal = self.goals.add(NewGoal {
             repo_root: store.repo_root().to_path_buf(),
             backend: req.backend,
@@ -132,12 +141,36 @@ impl Supervisor {
         Ok(json!({ "areas": areas_json(&root, &self.goals.areas(&root)) }))
     }
 
+    /// The areas its code suggests. Nothing changes: the user has to send
+    /// those they want.
+    fn handle_team_suggest_areas(&self, params: Value) -> RpcResult {
+        let req: AreasParams = parse_params(params)?;
+        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let suggestion = self.suggest_areas(&store);
+        let suggestion = suggestion.map_err(|why| (WORKTREE_ERROR, show_hidden_lines(&why)))?;
+        Ok(json!(suggestion))
+    }
+
+    /// Checks areas the user is still changing, and counts their files.
+    /// Nothing changes.
+    fn handle_team_count_files(&self, params: Value) -> RpcResult {
+        let req: SetAreasParams = parse_params(params)?;
+        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let counts = self.count_area_files(&store, &req.areas);
+        let counts = counts.map_err(|why| (WORKTREE_ERROR, show_hidden_lines(&why)))?;
+        let counts =
+            counts.map_err(|wrong| (INVALID_PARAMS, show_hidden_lines(&wrong.to_string())))?;
+        Ok(json!(counts))
+    }
+
     /// The user writes the areas of a project, or accepts suggested ones.
     fn handle_team_set_areas(&self, params: Value) -> RpcResult {
         let req: SetAreasParams = parse_params(params)?;
         let root = self.repo_root_of(&req.repo_path)?;
         let areas = self.goals.set_areas(&root, req.areas);
-        let areas = areas.map_err(|why| (INVALID_PARAMS, shown(&why)))?;
+        let areas = areas.map_err(|why| (INVALID_PARAMS, show_hidden_lines(&why)))?;
         Ok(json!({ "areas": areas_json(&root, &areas) }))
     }
 
@@ -255,11 +288,6 @@ impl Supervisor {
             }
         }
     }
-}
-
-fn shown(text: &str) -> String {
-    let lines: Vec<String> = text.lines().map(show_hidden).collect();
-    lines.join("\n")
 }
 
 fn no_goal(id: &str) -> RpcError {

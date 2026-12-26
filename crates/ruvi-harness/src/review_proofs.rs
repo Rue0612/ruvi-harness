@@ -5,16 +5,18 @@
 //! The first run builds the workspace from nothing and can take minutes, so
 //! it runs in the background and never holds the editor or the chat.
 
+use std::sync::Arc;
+
 use crate::host::Host;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::proofs::PROOFS_TAG;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use serde_json::{Value, json};
 
-use crate::chat::Target;
-use crate::protocol::methods;
-use crate::review::{Review, point_into};
+use crate::outcome::Outcomes;
+use crate::review::{Review, Work, point_into};
 use crate::review_accepted::Accepted;
+use crate::review_mutants::Mutations;
 
 /// Daemon method that runs the proofs.
 const REVIEW_PROOFS: &str = "review/proofs";
@@ -23,56 +25,55 @@ pub(crate) const PROOF_PROBLEMS_NODE_ID: &str = "proof-problems";
 /// Title of that node.
 const PROOF_PROBLEMS_TITLE: &str = "Proofs: problems";
 
-/// What the plugin needs to add proofs to one opened review.
+/// What the plugin needs to test an open review and to update it.
+#[derive(Clone)]
 pub(crate) struct OpenedReview {
-    /// The agent and its daemon.
-    pub target: Target,
-    /// `base` and `head` of `review/prepare`.
-    pub base: String,
-    pub head: String,
-    /// The walkthrough flow id that `ui/flow/open` answered.
-    pub flow: Value,
+    pub work: Arc<Work>,
     /// The review id that `review/propose` answered.
-    pub review: Value,
-    /// Which files the review proposed and which it held.
+    pub review: u64,
+    /// What it proposes and what it held.
     pub files: Review,
+    /// The nodes of its walkthrough as the daemon sent them, which point to
+    /// no review.
+    pub raw_nodes: Vec<Value>,
+    /// The same, pointed at this review.
+    pub nodes: Vec<Value>,
     /// The buffers whose accepted code is not saved.
     pub accepted: Accepted,
+    /// Its block in the chat.
+    pub outcomes: Outcomes,
+    /// The maps that can test their tests.
+    pub mutations: Mutations,
 }
 
-/// Runs the proofs of `opened` and adds their nodes to its walkthrough.
-pub(crate) async fn add_proofs(host: Host, opened: OpenedReview) {
-    let (nodes, groups) = match run(&host, &opened).await {
+/// Runs the proofs of `opened`: the nodes to add to its walkthrough, and the
+/// counts of their groups.
+pub(crate) async fn prove(host: &Host, opened: &OpenedReview) -> (Vec<Value>, Vec<Value>) {
+    let (nodes, groups) = match run(host, opened).await {
         Ok(answer) => answer,
         Err(why) => (vec![problems_node(&[why])], Vec::new()),
     };
     let mut flow = json!({ "nodes": nodes });
-    point_into(&mut flow, &opened.review, &opened.files);
-    let mut update = json!({ "flow": opened.flow, "upsertNodes": flow["nodes"] });
-    if !groups.is_empty() {
-        // Ruvi counts and colors the tests group from its nodes.
-        update["groups"] = json!(groups);
-    }
-    // The walkthrough may be closed by now; nothing else to tell.
-    let _ = host
-        .request::<_, Value>(methods::UI_FLOW_UPDATE, &update)
-        .await;
+    point_into(&mut flow, &json!(opened.review), &opened.files);
+    let nodes = flow["nodes"].as_array_mut().map(std::mem::take);
+    (nodes.unwrap_or_default(), groups)
 }
 
 /// The nodes `review/proofs` answered, plus one for its errors, if any, and
 /// the group counts it asks Ruvi for.
 async fn run(host: &Host, opened: &OpenedReview) -> Result<(Vec<Value>, Vec<Value>), String> {
+    let work = &opened.work;
     let open = opened
         .accepted
-        .unsaved(host, &opened.target.project_root)
+        .unsaved(host, &work.target.project_root)
         .await
         .map_err(|err| format!("proofs did not run: {err}"))?;
-    let socket = opened.target.socket.clone();
+    let socket = work.target.socket.clone();
     let params = json!({
-        "repoPath": opened.target.project_root,
-        "id": opened.target.id,
-        "base": opened.base,
-        "head": opened.head,
+        "repoPath": work.target.project_root,
+        "id": work.target.id,
+        "base": work.base,
+        "head": work.head,
         "open": open,
     });
     let answer =
