@@ -74,6 +74,18 @@ pub struct KeysConfig {
     pub open_chats: String,
     /// Deletes the chat under the cursor, in the list of saved chats.
     pub delete_chat: String,
+    /// The map: pauses the goal of the card, or goes on with it.
+    pub pause_goal: String,
+    /// The map: stops the goal of the card, after a question.
+    pub stop_goal: String,
+    /// The map: accepts the work of the task under the cursor.
+    pub accept_task: String,
+    /// The map: gives a stuck task to a new agent.
+    pub retry_task: String,
+    /// The map: takes a finished goal off it.
+    pub read_goal: String,
+    /// The map: takes every finished goal off it.
+    pub read_all: String,
 }
 
 impl Default for KeysConfig {
@@ -88,6 +100,12 @@ impl Default for KeysConfig {
             chats: "c".to_owned(),
             open_chats: "<C-o>".to_owned(),
             delete_chat: "d".to_owned(),
+            pause_goal: "P".to_owned(),
+            stop_goal: "X".to_owned(),
+            accept_task: "y".to_owned(),
+            retry_task: "t".to_owned(),
+            read_goal: "r".to_owned(),
+            read_all: "R".to_owned(),
         }
     }
 }

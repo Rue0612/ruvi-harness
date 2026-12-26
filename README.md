@@ -84,7 +84,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | Command | What it does |
 |---|---|
 | `:Harness` | Start screen: write what you want, and a new agent starts on it |
-| `:Harness map` | Map of the running agents, in every project |
+| `:Harness map` | Map of the running agents, in every project, and of your teams with their goals |
 | `:HarnessWorktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:Harness start {agent}` | Start an agent in a new worktree |
 | `:Harness chat` | List this project's chats. `<CR>` goes on with one, also after its agent ended |
@@ -163,6 +163,13 @@ chats = "c"
 # The saved chats.
 open_chats = "<C-o>"    # while you write
 delete_chat = "d"       # in the list
+# The map of teams: letters or digits. `a` on a card lists what it can do.
+pause_goal = "P"        # or go on with it
+stop_goal = "X"         # asks first
+accept_task = "y"       # work that waits for your review
+retry_task = "t"        # a new agent for a stuck task
+read_goal = "r"         # takes a finished goal off the map
+read_all = "R"          # takes them all off
 ```
 
 ### Agents

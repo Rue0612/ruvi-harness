@@ -76,7 +76,8 @@ pub struct Goal {
     /// The areas it uses, the one the user chose first.
     #[serde(default)]
     areas: Vec<UsedArea>,
-    /// Its place on the project's map, which shows it when it links areas.
+    /// Its place on the project's map, which shows it when it links areas or
+    /// has none.
     #[serde(default)]
     place: Option<u32>,
     /// The area of each task that has one.
@@ -225,7 +226,8 @@ impl Kept {
             let place = take_place(&mut taken);
             goal.areas.push(UsedArea { id, place });
         }
-        if goal.areas.len() > 1 {
+        // One area alone shows it on its own map.
+        if goal.areas.len() != 1 {
             let mut taken: BTreeSet<u32> = areas.list().iter().map(|a| a.place).collect();
             taken.extend(self.goals_of(&goal.repo_root).filter_map(|g| g.place));
             goal.place = Some(take_place(&mut taken));
