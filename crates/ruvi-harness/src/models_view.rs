@@ -156,7 +156,7 @@ impl ModelsView {
 
     /// Opens the window: on the roles, or on `one` agent's own models.
     pub async fn show(&self, host: &Host, socket: PathBuf, keys: KeysConfig, one: Option<For>) {
-        let choices = ask(&socket, "model/list", Value::Null).await;
+        let choices = ask(&socket, "model/list", json!({ "ask": true })).await;
         let choices = match choices.and_then(parse) {
             Ok(choices) => choices,
             Err(problem) => return tell(host, Level::Warn, problem).await,

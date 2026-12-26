@@ -12,6 +12,29 @@ const LARGE: &str = "large";
 /// One the fake driver lists but doesn't open.
 pub const REFUSED: &str = "refused";
 
+/// Set for a driver that must be asked without the user's files.
+pub const BARE_ENV: &str = "RUVI_AGENT_TEST_BARE";
+
+/// A driver that never ran says its models when asked, confined and without
+/// the user's login.
+pub fn a_driver_is_asked_for_its_models(fx: &Fixture) {
+    const NEVER_RAN: &str = "never-ran";
+    let exe = std::env::current_exe().unwrap();
+    let mut agent = fx.agent(&exe);
+    agent["env"][BARE_ENV] = json!("1");
+    let agents = json!({ "agents": { NEVER_RAN: agent } });
+    let sup = fx.supervisor_with(&exe, &agents, &json!({}));
+    let list = call(&sup, "model/list", &json!({ "ask": true })).unwrap();
+    let listed = list["agents"].as_array().unwrap();
+    let asked = listed
+        .iter()
+        .find(|agent| agent["id"] == NEVER_RAN)
+        .unwrap();
+    let expected = json!({ "id": NEVER_RAN, "models": [SMALL, LARGE, REFUSED] });
+    assert_eq!(asked, &expected);
+    println!("test a_driver_is_asked_for_its_models ... ok");
+}
+
 /// What the fake driver says it can do.
 pub fn capabilities() -> Value {
     let models = [SMALL, LARGE, REFUSED].map(|id| json!({ "id": id, "label": id }));
