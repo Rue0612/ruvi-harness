@@ -18,6 +18,7 @@ mod chat_history;
 mod chat_marks;
 #[cfg(unix)]
 mod chat_output;
+mod chat_queue;
 #[cfg(unix)]
 mod chat_turn;
 #[cfg(unix)]

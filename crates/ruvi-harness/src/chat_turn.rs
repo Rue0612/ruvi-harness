@@ -51,7 +51,7 @@ fn prompt(ahead: &str, text: &str) -> String {
 impl Turn {
     /// Sends the message and shows the turn. `reviews` opens the review of
     /// its work.
-    pub async fn run(mut self, reviews: Option<&Reviews>, outcomes: &Outcomes) {
+    pub async fn run(mut self, reviews: Option<&Reviews>, outcomes: &Outcomes) -> TurnEnd {
         let diagnostics = crate::diagnostics::fetch(&self.host).await;
         let runtime = tokio::runtime::Handle::current();
         let (host, target, feed) = (self.host.clone(), self.target.clone(), self.feed.clone());
@@ -91,18 +91,22 @@ impl Turn {
             })
         })
         .await;
-        match ended {
-            Ok(TurnEnd::Finished) => {
+        let end = ended.unwrap_or_else(|err| {
+            eprintln!("ruvi-harness: a chat turn failed: {err}");
+            TurnEnd::Failed
+        });
+        match end {
+            TurnEnd::Finished => {
                 if let Some(feedback) = &self.feedback {
                     outcomes.delivered(feedback);
                 }
             }
-            Ok(TurnEnd::Cancelled | TurnEnd::Failed) => {}
-            Err(err) => eprintln!("ruvi-harness: a chat turn failed: {err}"),
+            TurnEnd::Cancelled | TurnEnd::Failed => {}
         }
         if let Some(reviews) = reviews {
             self.review(reviews, outcomes).await;
         }
+        end
     }
 
     /// Opens the review of the turn's work, which waits in the chat.

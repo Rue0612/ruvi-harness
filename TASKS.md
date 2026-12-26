@@ -15,6 +15,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents
 - [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it
 - [ ] E. Teams across two projects: both new versions tested together, provider merges first
+- [ ] After the Collective: send a message to an agent in the middle of its turn. Until then it waits for the turn to finish ([decision 0027](./docs/decisions/0027-messages-wait-for-the-turn.md))
 
 **1.0 Agent chat tab:** done.
 

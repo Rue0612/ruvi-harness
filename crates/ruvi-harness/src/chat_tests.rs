@@ -245,51 +245,6 @@ async fn blank_or_unknown_submits_are_ignored() {
     assert!(rx.try_recv().is_err());
 }
 
-/// One turn at a time per chat: a second line while the agent works is
-/// refused in the chat. Closing the tab mid-turn cancels the turn, so
-/// the agent does not keep working unseen.
-#[tokio::test]
-async fn busy_chats_refuse_and_closing_mid_turn_cancels() {
-    let dir = tempfile::tempdir().unwrap();
-    let (cancelled_tx, cancelled_rx) = std::sync::mpsc::channel::<()>();
-    let served = daemon(
-        dir.path(),
-        vec![
-            (
-                "agent/prompt",
-                Box::new(move |prompt, writer| {
-                    assert_eq!(prompt["method"], "agent/prompt");
-                    // The turn ends only once the cancel came in.
-                    cancelled_rx.recv().unwrap();
-                    reply(
-                        writer,
-                        prompt,
-                        &json!({ "report": { "stop_reason": "cancelled" } }),
-                    );
-                }),
-            ),
-            (
-                "agent/cancel",
-                Box::new(move |cancel, writer| {
-                    assert_eq!(cancel["method"], "agent/cancel");
-                    assert_eq!(cancel["params"], json!({ "repoPath": "/p", "id": ID }));
-                    reply(writer, cancel, &json!({ "cancelled": ID }));
-                    cancelled_tx.send(()).unwrap();
-                }),
-            ),
-        ],
-    );
-    let (host, mut rx, chats) = open_chat(dir.path()).await;
-    chats.submit(&host, json!({ "input": INPUT, "text": "first" }));
-    assert_eq!(turn_start(&host, &mut rx, &json!([])).await, "first");
-    chats.submit(&host, json!({ "input": INPUT, "text": "second" }));
-    let busy = block(&host, &mut rx, "notice").await;
-    assert!(busy.starts_with("busy: "), "{busy}");
-    chats.closed(json!({ "input": INPUT }));
-    assert!(chats.lock().is_empty());
-    served.join().unwrap();
-}
-
 /// Answers `agent/prompt` with an error.
 fn fail(request: &Value, writer: &mut UnixStream) {
     let error = json!({ "jsonrpc": "2.0", "id": request["id"],
@@ -315,7 +270,7 @@ async fn a_failed_turn_waits_until_seen_or_retried() {
     let error = block(&host, &mut rx, "notice").await;
     assert!(error.starts_with("error: "), "{error}");
     assert_eq!(waiting(&host, &mut rx).await, json!([2]));
-    while chats.lock()[&INPUT].busy.load(Ordering::Acquire) {
+    while chats.lock()[&INPUT].outbox.is_running() {
         tokio::task::yield_now().await;
     }
 
@@ -441,3 +396,5 @@ mod locating;
 mod marking;
 #[path = "chat_permission_tests.rs"]
 mod permissions;
+#[path = "chat_queue_tests.rs"]
+mod queueing;
