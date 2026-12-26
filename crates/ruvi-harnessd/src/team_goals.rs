@@ -6,12 +6,13 @@
 //! they are data: hidden characters are made visible. The code of the
 //! judging tests is never listed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use collective::plan::Task;
+use collective::team::areas::{AreaError, Areas, WantedArea, take_place};
 use collective::team::{Closed, GoalState, TaskState, Team, TeamError, Why};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,6 +20,7 @@ use serde_json::{Value, json};
 use crate::agent_activity::Changes;
 use crate::chats::now;
 use crate::hidden_chars::show_hidden;
+use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 
 /// How a goal's id starts.
@@ -39,6 +41,15 @@ pub struct NewGoal {
     pub team: Team,
     /// Most tokens all its agents may spend.
     pub max_tokens: Option<u64>,
+    /// The area the user put it in.
+    pub area: Option<String>,
+}
+
+/// An area that a goal uses, and the goal's place on that area's map.
+#[derive(Debug, Serialize, Deserialize)]
+struct UsedArea {
+    id: String,
+    place: u32,
 }
 
 /// A goal with its team, as its file keeps it.
@@ -54,6 +65,15 @@ pub struct Goal {
     max_tokens: Option<u64>,
     done_at: Option<u64>,
     stopped: bool,
+    /// The areas it uses, the one the user chose first.
+    #[serde(default)]
+    areas: Vec<UsedArea>,
+    /// Its place on the project's map, which shows it when it links areas.
+    #[serde(default)]
+    place: Option<u32>,
+    /// The area of each task that has one.
+    #[serde(default)]
+    task_areas: BTreeMap<String, String>,
 }
 
 impl Goal {
@@ -122,7 +142,8 @@ impl Goal {
             .plan()
             .tasks
             .iter()
-            .map(|task| self.task_json(task))
+            .zip(1..)
+            .map(|(task, place)| self.task_json(task, place))
             .collect();
         let count = |state| {
             let tasks = self.team.plan().tasks.iter();
@@ -142,11 +163,15 @@ impl Goal {
             "tokens": self.team.tokens(),
             "maxTokens": self.max_tokens,
             "doneAt": self.done_at,
+            "areas": self.areas,
+            "place": self.place,
             "tasks": tasks,
         })
     }
 
-    fn task_json(&self, task: &Task) -> Value {
+    /// `place` is that of the task among those of its goal: a plan never
+    /// changes, so its order is enough.
+    fn task_json(&self, task: &Task, place: u32) -> Value {
         let work = self.team.work(&task.id);
         let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
         json!({
@@ -157,6 +182,8 @@ impl Goal {
             "provides": task.provides,
             "needs": task.needs,
             "test": task.test.name,
+            "area": self.task_areas.get(&task.id),
+            "place": place,
             "agent": work.and_then(|work| work.agent().or_else(|| work.in_review())),
             "tries": work.map(collective::team::Work::tries),
             "tokens": work.map(collective::team::Work::tokens),
@@ -201,11 +228,52 @@ fn closed_json(closed: &Closed) -> Value {
     })
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Kept {
     /// How many goals there were.
     count: u64,
     goals: BTreeMap<String, Goal>,
+    areas: ProjectAreas,
+}
+
+impl Kept {
+    /// The goals on the maps of the project at `root`.
+    fn goals_of(&self, root: &Path) -> impl Iterator<Item = &Goal> {
+        let root = root.to_path_buf();
+        self.goals.values().filter(move |g| g.repo_root == root)
+    }
+
+    /// Gives `goal` its areas and a free place on each map that shows it.
+    fn place(&self, goal: &mut Goal, chosen: Option<&str>) -> Result<(), AreaError> {
+        let areas = self.areas.of(&goal.repo_root);
+        if chosen.is_some_and(|id| areas.get(id).is_none()) {
+            return Err(AreaError::Unknown);
+        }
+        let chosen = chosen.map(str::to_owned);
+        let mut used: Vec<String> = chosen.clone().into_iter().collect();
+        for task in &goal.team.plan().tasks {
+            let by_files = task.owns.iter().find_map(|item| areas.of(item.path()));
+            let Some(area) = by_files.map(|a| a.id.clone()).or_else(|| chosen.clone()) else {
+                continue;
+            };
+            if !used.contains(&area) {
+                used.push(area.clone());
+            }
+            goal.task_areas.insert(task.id.clone(), area);
+        }
+        for id in used {
+            let others = self.goals_of(&goal.repo_root).flat_map(|g| &g.areas);
+            let mut taken = others.filter(|a| a.id == id).map(|a| a.place).collect();
+            let place = take_place(&mut taken);
+            goal.areas.push(UsedArea { id, place });
+        }
+        if goal.areas.len() > 1 {
+            let mut taken: BTreeSet<u32> = areas.list().iter().map(|a| a.place).collect();
+            taken.extend(self.goals_of(&goal.repo_root).filter_map(|g| g.place));
+            goal.place = Some(take_place(&mut taken));
+        }
+        Ok(())
+    }
 }
 
 /// Every goal that the user has not read as finished yet.
@@ -219,9 +287,14 @@ pub struct Goals {
 impl Goals {
     /// No goals. What changes is told to `changes` and kept in `files`.
     #[must_use]
-    pub fn new(changes: Arc<Changes>, files: TeamFiles) -> Self {
+    pub fn new(changes: Arc<Changes>, files: TeamFiles, areas: ProjectAreas) -> Self {
+        let kept = Kept {
+            count: 0,
+            goals: BTreeMap::new(),
+            areas,
+        };
         Self {
-            kept: Arc::default(),
+            kept: Arc::new(Mutex::new(kept)),
             files,
             changes,
         }
@@ -231,7 +304,7 @@ impl Goals {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes the goals back from their files, once, before any is added.
+    /// Takes the areas and the goals back from their files, once, before any is added.
     /// Those that would go on by themselves are paused: the user may not be
     /// there, and agents cost tokens. Returns their ids.
     ///
@@ -239,8 +312,9 @@ impl Goals {
     ///
     /// When the files can't be read. One that is damaged only stays out.
     pub fn load(&self) -> io::Result<Vec<String>> {
-        self.files.tidy()?;
         let mut kept = self.lock();
+        kept.areas.load()?;
+        self.files.tidy()?;
         for (id, goal) in self.files.load()? {
             let Some(number) = id.strip_prefix(ID_PREFIX).and_then(|n| n.parse().ok()) else {
                 continue;
@@ -288,24 +362,64 @@ impl Goals {
         }
     }
 
-    /// Keeps a goal, and returns its id.
-    pub fn add(&self, new: NewGoal) -> String {
+    /// The areas of the project at `root`.
+    #[must_use]
+    pub fn areas(&self, root: &Path) -> Areas {
+        self.lock().areas.of(root)
+    }
+
+    /// Every area, for `agent/list`.
+    #[must_use]
+    pub fn list_areas(&self) -> Vec<Value> {
+        self.lock().areas.list()
+    }
+
+    /// Makes the areas of the project at `root` like `wanted`. Goals keep
+    /// the areas they started with, so one that has a goal can't go.
+    ///
+    /// # Errors
+    ///
+    /// Why they can't be like that, or can't be written.
+    pub fn set_areas(&self, root: &Path, wanted: Vec<WantedArea>) -> Result<Areas, String> {
         let mut kept = self.lock();
-        kept.count += 1;
-        let id = format!("{ID_PREFIX}{}", kept.count);
-        let goal = Goal {
+        let used = kept.goals_of(root).flat_map(|g| &g.areas);
+        let in_use: BTreeSet<String> = used.map(|area| area.id.clone()).collect();
+        let taken = kept.goals_of(root).filter_map(|g| g.place).collect();
+        let areas = kept.areas.of(root).changed(wanted, &in_use, taken);
+        let areas = areas.map_err(|err| err.to_string())?;
+        let set = kept.areas.set(root, areas.clone());
+        set.map_err(|err| err.to_string())?;
+        drop(kept);
+        self.changes.tell();
+        Ok(areas)
+    }
+
+    /// Keeps a goal, and returns its id.
+    ///
+    /// # Errors
+    ///
+    /// When the project has not the area it should go in.
+    pub fn add(&self, new: NewGoal) -> Result<String, AreaError> {
+        let mut kept = self.lock();
+        let mut goal = Goal {
             repo_root: new.repo_root,
             backend: new.backend,
             team: new.team,
             max_tokens: new.max_tokens,
             done_at: None,
             stopped: false,
+            areas: Vec::new(),
+            place: None,
+            task_areas: BTreeMap::new(),
         };
+        kept.place(&mut goal, new.area.as_deref())?;
+        kept.count += 1;
+        let id = format!("{ID_PREFIX}{}", kept.count);
         self.save(&id, &goal);
         kept.goals.insert(id.clone(), goal);
         drop(kept);
         self.changes.tell();
-        id
+        Ok(id)
     }
 
     /// What `look` says of goal `id`, when there is one.
