@@ -274,7 +274,7 @@ fn saving_an_unrelated_chat_does_not_wait_for_staged_delete() {
     let fx = fixture();
     let chat_a = fx.chat("claude-1", 0);
     let chat_b = fx.chat("claude-2", 0);
-    let mem_a = fx.chats.memory_dir(&chat_a).join("nested/deep");
+    let mem_a = fx.chats.memory_dir(&chat_a, 0).join("nested/deep");
     fs::create_dir_all(&mem_a).unwrap();
     for i in 0..32 {
         fs::write(mem_a.join(format!("item-{i}.txt")), "data").unwrap();
@@ -344,6 +344,10 @@ fn leftover_staged_delete_is_hidden_and_swept_without_following_symlinks() {
         last_used: now(),
         remade: false,
         reviewed: None,
+        reviewed_test: false,
+        model: None,
+        unread: false,
+        memory: 0,
     };
     fs::write(
         leftover.join(CHAT_FILE),

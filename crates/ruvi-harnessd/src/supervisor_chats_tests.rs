@@ -284,7 +284,7 @@ fn disallowed_git_config_invalidates_cache_and_returns_worktree_error() {
 fn tampering_with_worktree_dot_git_invalidates_cache() {
     let fx = fixture();
     let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
-    let (worktree, _) = store.get_or_remake(ID).unwrap();
+    let (worktree, _) = store.get_or_remake(ID, || store.head()).unwrap();
 
     assert!(
         fx.call("chat/list", &json!({ "repoPath": worktree.path }))
