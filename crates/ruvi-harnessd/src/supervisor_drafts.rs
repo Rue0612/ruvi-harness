@@ -1,4 +1,5 @@
-//! `team/plan`, `team/approve` and `team/refuse` (decision `0038`), and how
+//! What the user does with a plan that waits: `team/plan`, `team/change`,
+//! `team/undo`, `team/approve` and `team/refuse` (decision `0038`), and how
 //! an agent leaves a plan for the user.
 //!
 //! Like every `team/*` method, only a client of the daemon's socket can send
@@ -15,7 +16,7 @@ use serde_json::{Value, json};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_team::{PlanDrafts, TeamProposals};
 use crate::agent_turn_asks::TurnAsks;
-use crate::hidden_chars::show_hidden;
+use crate::hidden_chars::{show_hidden, show_hidden_lines};
 use crate::supervisor::{
     INVALID_PARAMS, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
 };
@@ -35,6 +36,14 @@ struct DraftParams {
     hash: String,
     #[serde(default)]
     max_tokens: Option<u64>,
+}
+
+/// The next text of a draft, in the place of the one of `hash`.
+#[derive(Deserialize)]
+struct ChangeParams {
+    goal: String,
+    hash: String,
+    text: String,
 }
 
 /// The plans of one agent, for its `propose_team` tool.
@@ -111,6 +120,32 @@ impl Supervisor {
         approved.map_err(|err| refused(&err))?;
         self.run_goal(&req.goal);
         Ok(json!({ "goal": req.goal }))
+    }
+
+    /// The user's own text for a draft. What is wrong with it is an answer
+    /// and no error: the editor shows each problem on its line.
+    pub(crate) fn handle_team_change(&self, params: Value) -> RpcResult {
+        let req: ChangeParams = parse_params(params)?;
+        match self.goals.rewrite(&req.goal, &req.hash, &req.text) {
+            Ok(hash) => Ok(json!({ "hash": hash, "problems": [] })),
+            Err(DraftError::Invalid(problems)) => {
+                let problems = problems.iter().map(|problem| {
+                    json!({
+                        "line": problem.line,
+                        "message": show_hidden_lines(&problem.message),
+                    })
+                });
+                Ok(json!({ "problems": problems.collect::<Vec<_>>() }))
+            }
+            Err(err) => Err(refused(&err)),
+        }
+    }
+
+    /// Back to the text before the last change.
+    pub(crate) fn handle_team_undo(&self, params: Value) -> RpcResult {
+        let req: DraftParams = parse_params(params)?;
+        let hash = self.goals.undo(&req.goal, &req.hash);
+        Ok(json!({ "hash": hash.map_err(|err| refused(&err))? }))
     }
 
     /// The user said no to a plan: it goes.
