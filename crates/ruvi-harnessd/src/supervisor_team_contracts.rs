@@ -45,7 +45,7 @@ impl Starting {
 
 impl Supervisor {
     /// Asks the confined parser helper.
-    fn contract_asker(
+    pub(crate) fn contract_asker(
         &self,
     ) -> Result<impl Fn(&ContractsAsk) -> Option<Vec<Finding>> + use<>, String> {
         let sandbox = self.indexer_sandbox()?;
@@ -166,7 +166,7 @@ impl Supervisor {
     }
 
     /// The files of `commit` that `contracts` are about.
-    fn contract_files(
+    pub(crate) fn contract_files(
         &self,
         store: &WorktreeStore,
         commit: &str,

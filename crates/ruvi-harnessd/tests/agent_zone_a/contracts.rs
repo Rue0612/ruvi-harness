@@ -105,9 +105,9 @@ fn {test}() {{
     .concat()
 }
 
-/// A crate where the file of the contract does not exist yet.
-fn project() -> Fixture {
-    let fx = Fixture::at("shared", "shared-data");
+/// A crate called `name` where the file of the contract does not exist yet.
+pub fn project(name: &str) -> Fixture {
+    let fx = Fixture::at(name, &format!("{name}-data"));
     std::fs::create_dir(fx.repo.join("src")).unwrap();
     for (path, text) in [
         ("Cargo.toml", MANIFEST),
@@ -122,7 +122,7 @@ fn project() -> Fixture {
 }
 
 pub fn a_broken_contract_fails_both_sides() {
-    let fx = project();
+    let fx = project("shared");
     let sup = fx.supervisor(&std::env::current_exe().unwrap());
     let start = |plan: &str| json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan });
     let bad = plan().replace("-> u32\"", "-> impl Copy\"");

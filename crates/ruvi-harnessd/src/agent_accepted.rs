@@ -92,6 +92,13 @@ impl AcceptedCode {
         self.take_news()
     }
 
+    /// Delivers `files` at once, before what waits. For code that no accept
+    /// brought, so the caller tells the agent. Waits for a tool that runs.
+    pub fn deliver_now(&self, files: &[AcceptedFile]) -> Delivered {
+        let _alone = self.steps.write().unwrap_or_else(PoisonError::into_inner);
+        self.deliver.deliver(files)
+    }
+
     /// Delivers what waits, unless a tool runs now: the next step does then.
     fn deliver_waiting(&self) {
         let _alone = match self.steps.try_write() {

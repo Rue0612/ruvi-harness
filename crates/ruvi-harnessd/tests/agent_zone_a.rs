@@ -24,6 +24,8 @@ mod explain;
 mod fake_driver;
 #[path = "agent_zone_a/fixed_files.rs"]
 mod fixed_files;
+#[path = "agent_zone_a/forms.rs"]
+mod forms;
 #[path = "agent_zone_a/git.rs"]
 mod git;
 #[path = "agent_zone_a/home.rs"]
@@ -136,7 +138,8 @@ fn main() {
     team::a_team_that_cannot_start_says_why();
     team::a_team_goes_on_after_the_daemon_started_again();
     contracts::a_broken_contract_fails_both_sides();
-    println!("agent_zone_a: all 31 checks passed");
+    forms::agents_change_a_contract_between_them();
+    println!("agent_zone_a: all 32 checks passed");
 }
 
 fn bwrap_works() -> bool {

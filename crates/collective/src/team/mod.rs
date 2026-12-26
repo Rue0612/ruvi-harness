@@ -10,7 +10,11 @@
 pub mod areas;
 mod brief;
 pub mod contracts;
+pub mod names;
 mod saved;
+mod talk;
+mod talk_answers;
+mod talk_turns;
 mod together;
 mod work;
 
@@ -33,6 +37,10 @@ use crate::plan::{Plan, Problem, Task};
 
 pub use self::brief::{brief, keep_contracts, try_again};
 use self::saved::SavedTeam;
+use self::talk::{Agreement, Mail, OPEN_LETTER};
+pub use self::talk::{Answer, TOOL_TEAM_FORM};
+pub use self::talk_answers::{FormError, HelpReason, Question};
+pub use self::talk_turns::AfterTurn;
 pub use self::together::{Code, GoesBack, Together};
 pub use self::work::{Closed, Failure, Why, Work};
 use self::work::{MAX_SAME_FAILURES, Stage};
@@ -110,6 +118,8 @@ pub struct Team {
     plan: Plan,
     work: BTreeMap<String, Work>,
     paused: Option<String>,
+    /// What the agents agreed on the contracts since the plan.
+    agreements: BTreeMap<String, Agreement>,
 }
 
 impl Team {
@@ -128,6 +138,7 @@ impl Team {
             work: ids.map(|id| (id, Work::default())).collect(),
             plan,
             paused: None,
+            agreements: BTreeMap::new(),
         })
     }
 
@@ -242,6 +253,8 @@ impl Team {
         let work = self.work_mut(task)?;
         work.give(agent);
         work.code = None;
+        work.mail = Mail::default();
+        self.join_talks(task);
         Ok(())
     }
 
@@ -263,7 +276,7 @@ impl Team {
         if same < MAX_SAME_FAILURES {
             return Ok(AfterFailure::TryAgain);
         }
-        work.close(agent, Why::SameFailure(failure))
+        self.close(task, agent, Why::SameFailure(failure))
     }
 
     /// `agent` closes without finishing `task`.
@@ -272,7 +285,9 @@ impl Team {
     ///
     /// When the task is not with that agent.
     pub fn close(&mut self, task: &str, agent: &str, why: Why) -> Result<AfterFailure, TeamError> {
-        self.work_mut(task)?.close(agent, why)
+        let after = self.work_mut(task)?.close(agent, why)?;
+        self.leave_talks(task);
+        Ok(after)
     }
 
     /// `agent` is gone with its memory, and it is not its fault: the task
@@ -285,6 +300,7 @@ impl Team {
         let work = self.work_mut(task)?;
         work.failures_of(agent)?;
         work.stage = Stage::Open;
+        self.leave_talks(task);
         Ok(())
     }
 
@@ -304,6 +320,10 @@ impl Team {
         } else {
             Stage::Joining { agent, failures }
         };
+        if self.has_news(task) {
+            // It came while the test ran.
+            self.call_back(task, OPEN_LETTER);
+        }
         Ok(())
     }
 

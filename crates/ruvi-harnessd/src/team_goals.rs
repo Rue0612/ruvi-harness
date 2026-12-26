@@ -355,6 +355,17 @@ impl Goals {
         self.lock().goals.get(id).map(look)
     }
 
+    /// The goal in which `agent`, of the project at `root`, has a task now.
+    #[must_use]
+    pub fn of_agent(&self, root: &Path, agent: &str) -> Option<String> {
+        let kept = self.lock();
+        let its = |goal: &Goal| {
+            !goal.is_over() && goal.repo_root == root && goal.team.task_of(agent).is_some()
+        };
+        let mut goals = kept.goals.iter();
+        goals.find(|(_, goal)| its(goal)).map(|(id, _)| id.clone())
+    }
+
     /// Changes goal `id`, when there is one, and tells it.
     pub fn change<T>(&self, id: &str, change: impl FnOnce(&mut Goal) -> T) -> Option<T> {
         // Saved under the lock, so an older state never comes last.

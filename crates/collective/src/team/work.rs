@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::talk::Mail;
+use super::talk_answers::HelpReason;
 use super::{AfterFailure, Code, TeamError};
 
 /// Failures of one kind that close an agent.
@@ -42,6 +44,15 @@ pub enum Why {
     Stopped,
     /// A safety check stopped it.
     Unsafe,
+    /// It asked for help.
+    AskedForHelp(HelpReason),
+    /// It can't build on work the user accepted.
+    RefusedWork {
+        /// The task that did that work.
+        task: String,
+        /// The test that fails.
+        test: String,
+    },
 }
 
 /// An agent that closed without finishing. Its work stays for the user.
@@ -92,6 +103,9 @@ pub struct Work {
     /// The commits of its last agent.
     #[serde(default)]
     pub(super) code: Option<Code>,
+    /// What other agents and the harness have for its agent.
+    #[serde(default)]
+    pub(super) mail: Mail,
 }
 
 impl Default for Work {
@@ -102,6 +116,7 @@ impl Default for Work {
             tokens: 0,
             closed: Vec::new(),
             code: None,
+            mail: Mail::default(),
         }
     }
 }
@@ -191,9 +206,9 @@ impl Work {
 
     pub(super) fn close(&mut self, agent: &str, why: Why) -> Result<AfterFailure, TeamError> {
         self.failures_of(agent)?;
-        // The user stopped it, or has to look at what it did, so nobody takes
-        // over by itself.
-        let decided = matches!(why, Why::Stopped | Why::Unsafe);
+        // The user stopped it, or has to look at what it did or got, so nobody
+        // takes over by itself.
+        let decided = matches!(why, Why::Stopped | Why::Unsafe | Why::RefusedWork { .. });
         self.closed.push(Closed {
             agent: agent.to_owned(),
             why,

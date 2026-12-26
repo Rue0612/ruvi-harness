@@ -11,8 +11,9 @@ use crate::plan::{Contract, Plan, Task};
 const HOW_TO_FINISH: &str = "\
 You cannot read that test: its file is empty for you, so leave it as it is. If it is not in a \
 `tests/` directory, declare it as a `#[cfg(test)]` module where it belongs. When the task is done, \
-end your turn. The harness then runs the test and tells you if it fails. Nobody can answer \
-questions, so decide by yourself and stay inside your task.";
+end your turn. The harness then runs the test and tells you if it fails. The user \
+cannot answer questions, so decide by yourself and stay inside your task. If it does not fit with \
+that of other agents, use the tool `team_form`.";
 
 /// The first message to the agent of `task`, or `None` when the plan does
 /// not have it. It has no test's code.

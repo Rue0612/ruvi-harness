@@ -11,7 +11,7 @@ Accepted, 2026-12-26. Details sections 3 and 5 of [the Collective's design](../c
 - **When a provider changes again,** in a review or after a failure, those that use its work are tested again.
 - **What each side hears** is the name of the test, one of a few fixed sentences, compiler error codes, and a file that the plan or your commit already has. Never a comment, code, a line of output or a line number: an agent's own code can print any of those.
 - **Each task has its own copy and build,** which no agent sees. They go when the goal is over.
-- **`team/start` refuses a plan whose stubs can't be written,** and `agent/list` answers the `contracts` of each goal, with owner, users and version. The version is 1 until agents can change a contract (PR 14 of the design).
+- **`team/start` refuses a plan whose stubs can't be written,** and `agent/list` answers the `contracts` of each goal, with owner, users and version. The version is 1 until agents change the contract ([0043](./0043-forms-between-agents.md)).
 
 **Why:**
 - Two tasks can each pass alone and still not fit. Finding it before your review saves you a review of both.
