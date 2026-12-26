@@ -3,17 +3,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Contract, Item, Piece, Plan};
+use super::{Contract, Item, Plan, Task};
 
-/// Most pieces of a plan.
-pub const MAX_PIECES: usize = 24;
+/// Most tasks of a plan.
+pub const MAX_TASKS: usize = 24;
 /// Most contracts of a plan.
 pub const MAX_CONTRACTS: usize = 24;
 /// Most conventions of a plan.
 pub const MAX_CONVENTIONS: usize = 10;
-/// Most places one piece owns.
+/// Most places one task owns.
 pub const MAX_OWNED: usize = 40;
-/// Longest name of a piece, a contract or a test, in characters.
+/// Longest name of a task, a contract or a test, in characters.
 pub const MAX_NAME_CHARS: usize = 60;
 /// Longest goal or convention, in characters.
 pub const MAX_TEXT_CHARS: usize = 400;
@@ -31,8 +31,8 @@ const TESTS_SUFFIX: &str = "tests.rs";
 /// quoted.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Problem {
-    /// No pieces.
-    #[error("the plan has no pieces")]
+    /// No tasks.
+    #[error("the plan has no tasks")]
     Empty,
     /// More of something than a person can review.
     #[error("too many {what}: {count}, and the limit is {limit}")]
@@ -58,21 +58,21 @@ pub enum Problem {
         /// Whose name, by its place in the plan.
         what: String,
     },
-    /// Two pieces or two contracts with one name.
+    /// Two tasks or two contracts with one name.
     #[error("two {what} are called `{name}`")]
     SameName {
-        /// Pieces or contracts.
+        /// Tasks or contracts.
         what: &'static str,
         /// The name.
         name: String,
     },
-    /// A piece that owns nothing.
-    #[error("piece `{0}` owns no code")]
+    /// A task that owns nothing.
+    #[error("task `{0}` owns no code")]
     OwnsNothing(String),
-    /// Two pieces that own the same code.
-    #[error("pieces `{first}` and `{second}` both own `{item}`")]
+    /// Two tasks that own the same code.
+    #[error("tasks `{first}` and `{second}` both own `{item}`")]
     Overlap {
-        /// The first piece.
+        /// The first task.
         first: String,
         /// The other one.
         second: String,
@@ -80,31 +80,31 @@ pub enum Problem {
         item: Item,
     },
     /// A name that nothing in the plan has.
-    #[error("piece `{piece}` names {what} `{name}`, which is not in the plan")]
+    #[error("task `{task}` names {what} `{name}`, which is not in the plan")]
     Unknown {
-        /// The piece that names it.
-        piece: String,
-        /// A piece or a contract.
+        /// The task that names it.
+        task: String,
+        /// A task or a contract.
         what: &'static str,
         /// The name.
         name: String,
     },
-    /// A contract that no piece, or more than one, provides.
-    #[error("contract `{name}` must be provided by one piece, not {count}")]
+    /// A contract that no task, or more than one, provides.
+    #[error("contract `{name}` must be provided by one task, not {count}")]
     Providers {
         /// The contract.
         name: String,
         /// How many provide it.
         count: usize,
     },
-    /// A contract that no other piece needs.
-    #[error("no other piece needs contract `{0}`")]
+    /// A contract that no other task needs.
+    #[error("no other task needs contract `{0}`")]
     Unused(String),
-    /// A contract outside the code of the piece that provides it.
-    #[error("piece `{piece}` provides contract `{name}` but does not own `{item}`")]
+    /// A contract outside the code of the task that provides it.
+    #[error("task `{task}` provides contract `{name}` but does not own `{item}`")]
     ContractNotOwned {
-        /// The piece.
-        piece: String,
+        /// The task.
+        task: String,
         /// The contract.
         name: String,
         /// Where the contract is.
@@ -116,27 +116,27 @@ pub enum Problem {
     /// A signature with more than names and types.
     #[error("the signature of contract `{0}` has a comment, an attribute or a text value")]
     Signature(String),
-    /// Pieces that wait for each other.
-    #[error("these pieces wait for each other: {}", .0.join(" > "))]
+    /// Tasks that wait for each other.
+    #[error("these tasks wait for each other: {}", .0.join(" > "))]
     Circle(Vec<String>),
     /// A judging test outside a test file.
-    #[error("the test of piece `{0}` must be in a new file in `tests/`, or ending in `tests.rs`")]
+    #[error("the test of task `{0}` must be in a new file in `tests/`, or ending in `tests.rs`")]
     TestPlace(String),
-    /// A judging test in code that a piece owns, or in another test's file.
-    #[error("the test of piece `{piece}` is in `{item}`, which `{other}` has too")]
+    /// A judging test in code that a task owns, or in another test's file.
+    #[error("the test of task `{task}` is in `{item}`, which `{other}` has too")]
     TestShared {
-        /// The piece the test judges.
-        piece: String,
+        /// The task the test judges.
+        task: String,
         /// Where the test is.
         item: Item,
-        /// The other piece.
+        /// The other task.
         other: String,
     },
     /// A judging test whose code does not have it.
-    #[error("the test code of piece `{piece}` has no `fn {name}`")]
+    #[error("the test code of task `{task}` has no `fn {name}`")]
     TestMissing {
-        /// The piece.
-        piece: String,
+        /// The task.
+        task: String,
         /// The test's name.
         name: String,
     },
@@ -147,12 +147,12 @@ impl Plan {
     #[must_use]
     pub fn check(&self) -> Vec<Problem> {
         let mut problems = self.check_sizes();
-        // The other checks compare pieces with each other, so only a plan of
+        // The other checks compare tasks with each other, so only a plan of
         // a normal size gets there.
         if !problems.is_empty() {
             return problems;
         }
-        problems.extend(same_names("pieces", self.pieces.iter().map(|p| &p.id)));
+        problems.extend(same_names("tasks", self.tasks.iter().map(|p| &p.id)));
         let names = self.contracts.iter().map(|c| &c.name);
         problems.extend(same_names("contracts", names));
         problems.extend(self.check_names());
@@ -168,15 +168,15 @@ impl Plan {
 
     fn check_sizes(&self) -> Vec<Problem> {
         let mut problems = Vec::new();
-        if self.pieces.is_empty() {
+        if self.tasks.is_empty() {
             problems.push(Problem::Empty);
         }
-        let owned = self.pieces.iter().map(|p| p.owns.len()).max();
+        let owned = self.tasks.iter().map(|p| p.owns.len()).max();
         for (what, count, limit) in [
-            ("pieces", self.pieces.len(), MAX_PIECES),
+            ("tasks", self.tasks.len(), MAX_TASKS),
             ("contracts", self.contracts.len(), MAX_CONTRACTS),
             ("conventions", self.conventions.len(), MAX_CONVENTIONS),
-            ("places in one piece", owned.unwrap_or(0), MAX_OWNED),
+            ("places in one task", owned.unwrap_or(0), MAX_OWNED),
         ] {
             if count > limit {
                 problems.push(Problem::TooMany { what, count, limit });
@@ -192,28 +192,28 @@ impl Plan {
             let what = format!("signature of contract {at}");
             problems.extend(length(&what, &contract.signature, MAX_SIGNATURE_CHARS));
         }
-        for (piece, at) in self.pieces.iter().zip(1..) {
-            problems.extend(name(&format!("piece {at}"), &piece.id));
-            problems.extend(name(&format!("the test of piece {at}"), &piece.test.name));
-            let what = format!("goal of piece {at}");
-            problems.extend(length(&what, &piece.goal, MAX_TEXT_CHARS));
+        for (task, at) in self.tasks.iter().zip(1..) {
+            problems.extend(name(&format!("task {at}"), &task.id));
+            problems.extend(name(&format!("the test of task {at}"), &task.test.name));
+            let what = format!("goal of task {at}");
+            problems.extend(length(&what, &task.goal, MAX_TEXT_CHARS));
         }
         problems
     }
 
-    /// Names a piece gives that are not in the plan.
+    /// Names a task gives that are not in the plan.
     fn check_names(&self) -> Vec<Problem> {
-        let pieces: BTreeSet<&String> = self.pieces.iter().map(|p| &p.id).collect();
+        let tasks: BTreeSet<&String> = self.tasks.iter().map(|p| &p.id).collect();
         let contracts: BTreeSet<&String> = self.contracts.iter().map(|c| &c.name).collect();
         let mut problems = Vec::new();
-        for piece in &self.pieces {
-            let used = piece.provides.iter().chain(&piece.needs);
+        for task in &self.tasks {
+            let used = task.provides.iter().chain(&task.needs);
             let used = used.map(|name| ("contract", name, &contracts));
-            let after = piece.after.iter().map(|name| ("piece", name, &pieces));
+            let after = task.after.iter().map(|name| ("task", name, &tasks));
             for (what, name, known) in used.chain(after) {
                 if !known.contains(name) {
                     problems.push(Problem::Unknown {
-                        piece: piece.id.clone(),
+                        task: task.id.clone(),
                         what,
                         name: name.escape_default().to_string(),
                     });
@@ -225,13 +225,13 @@ impl Plan {
 
     fn check_owners(&self) -> Vec<Problem> {
         let mut problems = Vec::new();
-        for (at, piece) in self.pieces.iter().enumerate() {
-            if piece.owns.is_empty() {
-                problems.push(Problem::OwnsNothing(piece.id.clone()));
+        for (at, task) in self.tasks.iter().enumerate() {
+            if task.owns.is_empty() {
+                problems.push(Problem::OwnsNothing(task.id.clone()));
             }
-            for other in &self.pieces[at + 1..] {
-                problems.extend(shared(piece, other).map(|item| Problem::Overlap {
-                    first: piece.id.clone(),
+            for other in &self.tasks[at + 1..] {
+                problems.extend(shared(task, other).map(|item| Problem::Overlap {
+                    first: task.id.clone(),
                     second: other.id.clone(),
                     item: item.clone(),
                 }));
@@ -251,7 +251,7 @@ impl Plan {
             if NOT_IN_SIGNATURES.iter().any(|bad| signature.contains(bad)) {
                 problems.push(Problem::Signature(name.clone()));
             }
-            let providers: Vec<&Piece> = self.providers(name).collect();
+            let providers: Vec<&Task> = self.providers(name).collect();
             let [provider] = providers.as_slice() else {
                 problems.push(Problem::Providers {
                     name: name.clone(),
@@ -260,8 +260,8 @@ impl Plan {
                 continue;
             };
             problems.extend(not_owned(provider, contract));
-            let needs = |p: &Piece| p.id != provider.id && p.needs.contains(name);
-            if !self.pieces.iter().any(needs) {
+            let needs = |p: &Task| p.id != provider.id && p.needs.contains(name);
+            if !self.tasks.iter().any(needs) {
                 problems.push(Problem::Unused(name.clone()));
             }
         }
@@ -270,23 +270,23 @@ impl Plan {
 
     fn check_tests(&self) -> Vec<Problem> {
         let mut problems = Vec::new();
-        for (at, piece) in self.pieces.iter().enumerate() {
-            let test = &piece.test;
+        for (at, task) in self.tasks.iter().enumerate() {
+            let test = &task.test;
             if !is_test_file(&test.file) {
-                problems.push(Problem::TestPlace(piece.id.clone()));
+                problems.push(Problem::TestPlace(task.id.clone()));
             }
             if !has_fn(&test.code, &test.name) {
                 problems.push(Problem::TestMissing {
-                    piece: piece.id.clone(),
+                    task: task.id.clone(),
                     name: test.name.clone(),
                 });
             }
-            let owns = |p: &&Piece| p.owns.iter().any(|item| item.overlaps(&test.file));
-            let same = |p: &&Piece| p.test.file.overlaps(&test.file);
-            let other = self.pieces.iter().find(owns);
-            if let Some(other) = other.or_else(|| self.pieces[..at].iter().find(same)) {
+            let owns = |p: &&Task| p.owns.iter().any(|item| item.overlaps(&test.file));
+            let same = |p: &&Task| p.test.file.overlaps(&test.file);
+            let other = self.tasks.iter().find(owns);
+            if let Some(other) = other.or_else(|| self.tasks[..at].iter().find(same)) {
                 problems.push(Problem::TestShared {
-                    piece: piece.id.clone(),
+                    task: task.id.clone(),
                     item: test.file.clone(),
                     other: other.id.clone(),
                 });
@@ -295,28 +295,28 @@ impl Plan {
         problems
     }
 
-    /// The pieces that write contract `name`.
-    fn providers<'a>(&'a self, name: &'a String) -> impl Iterator<Item = &'a Piece> {
-        self.pieces
+    /// The tasks that write contract `name`.
+    fn providers<'a>(&'a self, name: &'a String) -> impl Iterator<Item = &'a Task> {
+        self.tasks
             .iter()
-            .filter(move |piece| piece.provides.contains(name))
+            .filter(move |task| task.provides.contains(name))
     }
 
-    /// Pieces that wait for each other, the first one again at the end. A
-    /// piece's work joins after the pieces it names in `after` and those that
+    /// Tasks that wait for each other, the first one again at the end. A
+    /// task's work joins after the tasks it names in `after` and those that
     /// provide what it needs.
     fn circle(&self) -> Option<Vec<String>> {
         let waits: BTreeMap<&String, BTreeSet<&String>> = self
-            .pieces
+            .tasks
             .iter()
-            .map(|piece| {
-                let provide = piece.needs.iter().flat_map(|name| self.providers(name));
-                let first = piece.after.iter().chain(provide.map(|p| &p.id));
-                (&piece.id, first.collect())
+            .map(|task| {
+                let provide = task.needs.iter().flat_map(|name| self.providers(name));
+                let first = task.after.iter().chain(provide.map(|p| &p.id));
+                (&task.id, first.collect())
             })
             .collect();
         let mut left = waits.clone();
-        // Takes away the pieces that wait for none of those left.
+        // Takes away the tasks that wait for none of those left.
         while let Some(ready) = left
             .iter()
             .find(|(_, first)| !first.iter().any(|id| left.contains_key(*id)))
@@ -324,7 +324,7 @@ impl Plan {
         {
             left.remove(ready);
         }
-        // Each piece left waits for another one left, so this walk comes back.
+        // Each task left waits for another one left, so this walk comes back.
         let mut at = *left.keys().next()?;
         let mut walk: Vec<&String> = Vec::new();
         while !walk.contains(&at) {
@@ -367,18 +367,18 @@ fn name(what: &str, name: &str) -> Option<Problem> {
     })
 }
 
-/// The code that both pieces own, by its narrowest name.
-fn shared<'a>(piece: &'a Piece, other: &'a Piece) -> impl Iterator<Item = &'a Item> {
-    piece.owns.iter().flat_map(move |mine| {
+/// The code that both tasks own, by its narrowest name.
+fn shared<'a>(task: &'a Task, other: &'a Task) -> impl Iterator<Item = &'a Item> {
+    task.owns.iter().flat_map(move |mine| {
         let both = other.owns.iter().filter(move |item| mine.overlaps(item));
         both.map(move |item| if mine.contains(item) { item } else { mine })
     })
 }
 
-fn not_owned(provider: &Piece, contract: &Contract) -> Option<Problem> {
+fn not_owned(provider: &Task, contract: &Contract) -> Option<Problem> {
     let owned = provider.owns.iter().any(|o| o.contains(&contract.item));
     (!owned).then(|| Problem::ContractNotOwned {
-        piece: provider.id.clone(),
+        task: provider.id.clone(),
         name: contract.name.clone(),
         item: contract.item.clone(),
     })

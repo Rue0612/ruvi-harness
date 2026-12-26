@@ -3,13 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use super::{Piece, Plan, Size};
+use super::{Plan, Size, Task};
 
 /// A team has to be this much faster than one agent, in percent of the work
 /// that one agent would do in the same time. A first guess, to adjust after
 /// the benchmark (§9).
 pub const MIN_SPEEDUP_PERCENT: u32 = 150;
-/// Most pieces at the same time for one team.
+/// Most tasks at the same time for one team.
 pub const MAX_ONE_TEAM: usize = 4;
 
 /// What fits a plan.
@@ -19,16 +19,16 @@ pub enum TeamSize {
     OneAgent,
     /// One team.
     OneTeam,
-    /// More pieces at once than one team handles.
+    /// More tasks at once than one team handles.
     SeveralTeams,
 }
 
 /// What can run at the same time in a plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
-    /// Most pieces that run at the same time, with no limit of agents.
+    /// Most tasks that run at the same time, with no limit of agents.
     pub at_once: usize,
-    /// How much faster than one agent the pieces go, at best, in percent.
+    /// How much faster than one agent the tasks go, at best, in percent.
     pub speedup_percent: u32,
     /// What fits it.
     pub fits: TeamSize,
@@ -51,7 +51,7 @@ impl Plan {
     #[must_use]
     pub fn shape(&self) -> Shape {
         let spans = self.spans();
-        let all: u32 = self.pieces.iter().map(|piece| piece.size.work()).sum();
+        let all: u32 = self.tasks.iter().map(|task| task.size.work()).sum();
         let longest = spans.iter().map(|(_, end)| *end).max().unwrap_or(0);
         let running = |at: u32| spans.iter().filter(|(s, e)| (*s..*e).contains(&at)).count();
         let at_once = spans.iter().map(|(start, _)| running(*start)).max();
@@ -71,16 +71,16 @@ impl Plan {
         }
     }
 
-    /// When each piece starts and ends if each starts as soon as it can. A
-    /// piece waits only for those in `after`: it starts from the signatures
+    /// When each task starts and ends if each starts as soon as it can. A
+    /// task waits only for those in `after`: it starts from the signatures
     /// of what it needs.
     fn spans(&self) -> Vec<(u32, u32)> {
         let mut ends: BTreeMap<&str, (u32, u32)> = BTreeMap::new();
-        // Each round places at least one piece, unless they go in a circle.
-        for _ in &self.pieces {
-            for piece in &self.pieces {
-                if let Some(start) = start(piece, &ends) {
-                    ends.insert(&piece.id, (start, start + piece.size.work()));
+        // Each round places at least one task, unless they go in a circle.
+        for _ in &self.tasks {
+            for task in &self.tasks {
+                if let Some(start) = start(task, &ends) {
+                    ends.insert(&task.id, (start, start + task.size.work()));
                 }
             }
         }
@@ -88,9 +88,9 @@ impl Plan {
     }
 }
 
-/// When the last piece that `piece` waits for ends, once all are placed.
-fn start(piece: &Piece, ends: &BTreeMap<&str, (u32, u32)>) -> Option<u32> {
-    piece.after.iter().try_fold(0, |start, id| {
+/// When the last task that `task` waits for ends, once all are placed.
+fn start(task: &Task, ends: &BTreeMap<&str, (u32, u32)>) -> Option<u32> {
+    task.after.iter().try_fold(0, |start, id| {
         let (_, end) = ends.get(id.as_str())?;
         Some(start.max(*end))
     })

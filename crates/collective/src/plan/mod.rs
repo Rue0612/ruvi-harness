@@ -37,15 +37,15 @@ pub struct Plan {
     /// Rules every agent follows.
     #[serde(default)]
     pub conventions: Vec<String>,
-    /// What crosses from one piece to another.
+    /// What crosses from one task to another.
     #[serde(default, rename = "contract")]
     pub contracts: Vec<Contract>,
     /// The work, one agent for each.
-    #[serde(rename = "piece")]
-    pub pieces: Vec<Piece>,
+    #[serde(rename = "task")]
+    pub tasks: Vec<Task>,
 }
 
-/// A function or type that one piece writes and others use.
+/// A function or type that one task writes and others use.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Contract {
@@ -57,17 +57,17 @@ pub struct Contract {
     pub signature: String,
 }
 
-/// The work of one agent.
+/// The work of one agent: a piece, in the design.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Piece {
+pub struct Task {
     /// Its name in the plan.
     pub id: String,
     /// What it has to do.
     pub goal: String,
     /// How much work it is, next to the others.
     pub size: Size,
-    /// The code that only this piece changes.
+    /// The code that only this task changes.
     pub owns: Vec<Item>,
     /// The contracts it writes.
     #[serde(default)]
@@ -76,14 +76,14 @@ pub struct Piece {
     /// their signatures.
     #[serde(default)]
     pub needs: Vec<String>,
-    /// The pieces that have to be done before it starts.
+    /// The tasks that have to be done before it starts.
     #[serde(default)]
     pub after: Vec<String>,
     /// The test that judges it.
     pub test: JudgingTest,
 }
 
-/// How much work a piece is, next to the others.
+/// How much work a task is, next to the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Size {
@@ -92,11 +92,11 @@ pub enum Size {
     Large,
 }
 
-/// The test that says whether a piece is done. Its agent does not see it.
+/// The test that says whether a task is done. Its agent does not see it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JudgingTest {
-    /// The new file it goes in, which no piece owns.
+    /// The new file it goes in, which no task owns.
     pub file: Item,
     /// The name of its function.
     pub name: String,

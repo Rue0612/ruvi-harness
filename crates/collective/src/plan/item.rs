@@ -48,7 +48,7 @@ pub enum ItemError {
 
 impl Item {
     /// Reads `path` or `path::symbol`. Each place has one spelling, so two
-    /// pieces cannot own the same code under two names.
+    /// tasks cannot own the same code under two names.
     ///
     /// # Errors
     ///

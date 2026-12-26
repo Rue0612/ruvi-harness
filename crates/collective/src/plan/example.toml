@@ -9,7 +9,7 @@ name = "ChatTokens"
 item = "crates/ruvi-harnessd/src/chats/mod.rs::ChatTokens"
 signature = "pub struct ChatTokens { pub input: u64, pub output: u64 }"
 
-[[piece]]
+[[task]]
 id = "save-tokens"
 goal = "Add up the tokens of each turn, save them with the chat and send them in chat/list"
 size = "medium"
@@ -20,7 +20,7 @@ owns = [
 ]
 provides = ["ChatTokens"]
 
-[piece.test]
+[task.test]
 file = "crates/ruvi-harnessd/tests/chat_tokens.rs"
 name = "a_chat_adds_up_the_tokens_of_its_turns"
 code = '''
@@ -35,14 +35,14 @@ fn a_chat_adds_up_the_tokens_of_its_turns() {
 }
 '''
 
-[[piece]]
+[[task]]
 id = "show-tokens"
 goal = "Show the tokens on each line of the list, between the age and the first message"
 size = "small"
 owns = ["crates/ruvi-harness/src/chats_view.rs"]
 needs = ["ChatTokens"]
 
-[piece.test]
+[task.test]
 file = "crates/ruvi-harness/src/chats_view_tokens_tests.rs"
 name = "each_line_shows_the_tokens_of_its_chat"
 code = '''
