@@ -4,6 +4,8 @@
 //! Every word and number comes from the daemon or from what waits for the
 //! user in this Ruvi; nothing is guessed.
 
+use std::iter;
+
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
@@ -12,6 +14,7 @@ use crate::agents_map_cards::{
     DEFAULT, INFO, MAX_TEXT, MUTED, OK, OPEN, OnMap, SEPARATOR, WARN, count, doing, span,
 };
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
+use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines, draft_lines, draft_word};
 
 /// Styles of Ruvi's `ui/flow` that only this map uses.
 pub const ACCENT: &str = "accent";
@@ -60,7 +63,7 @@ pub fn need_you(number: usize) -> String {
 }
 
 /// `812`, `31k`, `1.2M`: how many tokens, short.
-fn tokens(number: u64) -> String {
+pub fn tokens(number: u64) -> String {
     const THOUSAND: u64 = 1000;
     const MILLION: u64 = THOUSAND * THOUSAND;
     match number {
@@ -74,7 +77,7 @@ fn tokens(number: u64) -> String {
 }
 
 /// `label` in the dim style, then `text`.
-fn labelled(label: &str, text: &str, style: &str) -> Vec<Value> {
+pub fn labelled(label: &str, text: &str, style: &str) -> Vec<Value> {
     vec![span(label, MUTED), span(text, style)]
 }
 
@@ -209,8 +212,16 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
         first.push(span(SEPARATOR, MUTED));
         first.push(span(&format!("{} teams", goal.areas.len()), MUTED));
     }
-    let mut lines = vec![first, vec![goal_words(goal, area)]];
-    if middle && goal.tokens > 0 {
+    let draft = goal.state == GoalState::Draft;
+    let mut lines = vec![first];
+    if middle && draft {
+        lines.extend(draft_goal_lines(goal));
+    } else {
+        lines.push(vec![goal_words(goal, area)]);
+    }
+    if draft {
+        // Nobody works on it.
+    } else if middle && goal.tokens > 0 {
         let limit = goal.max_tokens.map(|max| format!(" of {}", tokens(max)));
         let spent = tokens(goal.tokens) + &limit.unwrap_or_default() + " tokens";
         lines.push(vec![span(&spent, MUTED)]);
@@ -228,7 +239,9 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
         style: goal_style(goal),
         status: None,
         lines,
-        actions: goal_actions(goal, keys),
+        actions: iter::once(action(PLAN, "Read the plan", ""))
+            .chain(goal_actions(goal, keys))
+            .collect(),
     }
 }
 
@@ -243,7 +256,10 @@ fn goal_style(goal: &Goal) -> &'static str {
 
 fn goal_actions(goal: &Goal, keys: &KeysConfig) -> Vec<Value> {
     match goal.state {
-        GoalState::Draft => Vec::new(),
+        GoalState::Draft => goal
+            .draft
+            .as_ref()
+            .map_or_else(Vec::new, |draft| draft_actions(draft, keys)),
         GoalState::Done | GoalState::Stopped => vec![
             action(READ, "Mark as read", &keys.read_goal),
             action(READ_ALL, "Mark every finished goal as read", &keys.read_all),
@@ -273,35 +289,6 @@ const fn task_word(state: TaskState) -> (&'static str, &'static str) {
         // A state of a newer daemon is no reason to show nothing.
         TaskState::Other => ("busy", MUTED),
     }
-}
-
-/// The end of `item`, a path or a symbol in one: enough to tell the file.
-fn short(item: &str) -> &str {
-    const PARTS: usize = 2;
-    let cut = item.rmatch_indices('/').nth(PARTS - 1);
-    cut.map_or(item, |(at, _)| &item[at + 1..])
-}
-
-/// What a task of a plan changes, and what it gives or waits for.
-fn draft_lines(task: &Task) -> Vec<Vec<Value>> {
-    let mut lines = Vec::new();
-    if let Some(first) = task.owns.first() {
-        let mut line = labelled("Changes: ", short(first), DEFAULT);
-        if task.owns.len() > 1 {
-            line.push(span(&format!(" +{}", task.owns.len() - 1), MUTED));
-        }
-        lines.push(line);
-    }
-    let contracts = [
-        ("Gives: ", &task.provides, OK),
-        ("Uses: ", &task.needs, OK),
-        ("After: ", &task.after, MUTED),
-    ];
-    let link = contracts
-        .into_iter()
-        .find(|(_, names, _)| !names.is_empty());
-    lines.extend(link.map(|(label, names, style)| labelled(label, &names.join(", "), style)));
-    lines
 }
 
 /// What a task does or waits for. `agent` is its agent, when that runs, and
@@ -361,7 +348,10 @@ pub fn task_card(
     owed: Option<&str>,
     keys: &KeysConfig,
 ) -> Card {
-    let (word, style) = task_word(task.state);
+    let (word, style) = match task.state {
+        TaskState::Draft => draft_word(task),
+        state => task_word(state),
+    };
     let last = task.closed().last().map(|closed| closed.agent.as_str());
     let name = task.agent.as_deref().or(last).unwrap_or(NONE_YET);
     let mut lines = vec![labelled("Task: ", &task.id, DEFAULT)];
@@ -376,7 +366,7 @@ pub fn task_card(
         title: name.to_owned(),
         label: "AGENT",
         border: "none",
-        style: if task.state == TaskState::Draft {
+        style: if task.state == TaskState::Draft && !task.read && !task.changed {
             MUTED
         } else {
             style
@@ -399,6 +389,7 @@ fn task_actions(task: &Task, keys: &KeysConfig) -> Vec<Value> {
     if task.state == TaskState::NeedsReview {
         actions.push(action(ACCEPT, "Accept its work", &keys.accept_task));
     }
+    actions.push(action(PLAN, "Read its page of the plan", ""));
     actions
 }
 

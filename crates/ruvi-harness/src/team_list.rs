@@ -1,6 +1,7 @@
 //! The teams and their goals, as the daemon's `agent/list` tells them
 //! (harness decisions `0034` and `0038`).
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -88,6 +89,39 @@ pub struct Goal {
     #[serde(default)]
     pub place: Option<u32>,
     pub tasks: Vec<Task>,
+    /// What only a draft has.
+    #[serde(flatten)]
+    pub draft: Option<Draft>,
+    /// Whether the user read the page of the whole plan.
+    #[serde(skip)]
+    pub read: bool,
+}
+
+/// What `agent/list` tells of a plan that waits for the user.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Draft {
+    /// The agent that wrote it.
+    pub by: String,
+    /// Of its text: an answer to it names this.
+    pub hash: String,
+    /// Of the page of the whole plan.
+    pub page_hash: String,
+    #[serde(default)]
+    pub can_undo: bool,
+    /// The tasks that its last change took away.
+    #[serde(default)]
+    pub gone: Vec<Gone>,
+}
+
+/// A task that is not in the plan any more.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Gone {
+    pub id: String,
+    /// The number it had on the goal's map.
+    pub place: Option<u32>,
+    /// The task that has its code now.
+    pub into: Option<String>,
 }
 
 /// One task of a goal, which one agent does.
@@ -120,6 +154,15 @@ pub struct Task {
     /// The agents that gave up on it.
     #[serde(default)]
     pub closed: Option<Vec<Closed>>,
+    /// Of its page, in a draft.
+    #[serde(default)]
+    pub hash: Option<String>,
+    /// In a draft: not as it was before the last change.
+    #[serde(default)]
+    pub changed: bool,
+    /// Whether the user read its page.
+    #[serde(skip)]
+    pub read: bool,
 }
 
 /// An agent that a task had.
@@ -141,7 +184,28 @@ impl Task {
     }
 }
 
+impl Teams {
+    /// Marks the pages whose hash is in `read`.
+    pub fn mark(&mut self, read: &HashSet<String>) {
+        for goal in &mut self.goals {
+            let Some(draft) = &goal.draft else {
+                continue;
+            };
+            goal.read = read.contains(&draft.page_hash);
+            for task in &mut goal.tasks {
+                task.read = task.hash.as_ref().is_some_and(|hash| read.contains(hash));
+            }
+        }
+    }
+}
+
 impl Goal {
+    /// How many pages of its plan the user did not read.
+    pub fn unread(&self) -> usize {
+        let tasks = self.tasks.iter().filter(|task| !task.read).count();
+        tasks + usize::from(!self.read)
+    }
+
     /// The number of things in it that wait for the user. A draft waits for
     /// one yes.
     pub fn needs(&self) -> usize {

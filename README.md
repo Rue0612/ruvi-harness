@@ -137,7 +137,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25) |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository |
 | `saved_chats_days` | `30` | Days a chat is kept after its last message, and an idle team after its last change. `0` deletes a chat when its agent ends, and never writes a team to disk |
-| `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off while no screen shows the drafts |
+| `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
 
 ### Start screen
@@ -178,6 +178,12 @@ accept_task = "y"       # work that waits for your review
 retry_task = "t"        # a new agent for a stuck task
 read_goal = "r"         # takes a finished goal off the map
 read_all = "R"          # takes them all off
+start_plan = "y"        # a plan that waits: asks first
+refuse_plan = "d"       # asks first
+ask_plan = "i"          # asks its agent for changes
+undo_plan = "u"         # goes back to the plan before
+next_page = "n"         # in the pages of a plan, any key
+previous_page = "p"
 
 # `:Harness teams`. The keys of the cards are a letter or digit that
 # Ruvi's `[keymaps.map]` doesn't use.
