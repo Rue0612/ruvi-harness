@@ -36,6 +36,8 @@ mod stop;
 mod stream;
 #[path = "agent_zone_a/team.rs"]
 mod team;
+#[path = "agent_zone_a/team_queue.rs"]
+mod team_queue;
 #[path = "agent_zone_a/turn_mode.rs"]
 mod turn_mode;
 use fake_driver::run_fake_driver;
@@ -128,7 +130,8 @@ fn main() {
     team::a_team_keeps_its_limits();
     team::a_team_that_cannot_start_says_why();
     team::a_team_goes_on_after_the_daemon_started_again();
-    println!("agent_zone_a: all 27 checks passed");
+    team_queue::two_goals_need_one_file_and_neither_is_lost();
+    println!("agent_zone_a: all 28 checks passed");
 }
 
 fn bwrap_works() -> bool {

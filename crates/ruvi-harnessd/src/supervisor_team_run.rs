@@ -62,11 +62,7 @@ impl Supervisor {
             loop {
                 // Counted first: a change while opening is seen again.
                 let seen = supervisor.agents.changes().count();
-                let ready = supervisor.goals.look(&goal, |goal| {
-                    let ready = goal.team.ready().into_iter().map(str::to_owned);
-                    (!goal.is_over()).then(|| ready.collect::<Vec<_>>())
-                });
-                let Some(ready) = ready.flatten() else {
+                let Some(ready) = supervisor.goals.ready(&goal) else {
                     return;
                 };
                 for task in ready {
@@ -159,11 +155,9 @@ impl Supervisor {
         let prepare = |worktree: &_| self.leave_empty_test(&store, worktree, &file);
         let started = self.start_new(&store, (&backend, &config), lease_id, prepare);
         let (info, _) = started.inspect_err(|_| self.release_lease(lease_id))?;
-        let given = self.goals.change(goal, |goal| {
-            !goal.is_over() && goal.team.start(task, &info.id).is_ok()
-        });
-        if given != Some(true) {
-            // Paused or stopped meanwhile: it did nothing yet.
+        if !self.goals.start(goal, task, &info.id) {
+            // Paused or stopped meanwhile, or another goal took its turn: it
+            // did nothing yet.
             self.close_agent(&root, &info.id);
             let _ = store.remove(&info.id, true);
             return Ok(false);

@@ -228,6 +228,11 @@ fn closed_json(closed: &Closed) -> Value {
     })
 }
 
+/// The number in a goal's id: an older goal has a lower one.
+fn number(id: &str) -> Option<u64> {
+    id.strip_prefix(ID_PREFIX)?.parse().ok()
+}
+
 #[derive(Debug)]
 struct Kept {
     /// How many goals there were.
@@ -316,7 +321,7 @@ impl Goals {
         kept.areas.load()?;
         self.files.tidy()?;
         for (id, goal) in self.files.load()? {
-            let Some(number) = id.strip_prefix(ID_PREFIX).and_then(|n| n.parse().ok()) else {
+            let Some(number) = number(&id) else {
                 continue;
             };
             kept.count = kept.count.max(number);
@@ -472,6 +477,9 @@ impl Goals {
             .collect()
     }
 }
+
+#[path = "team_goals_queue.rs"]
+mod queue;
 
 #[cfg(test)]
 #[path = "team_goals_tests.rs"]

@@ -9,6 +9,7 @@
 
 pub mod areas;
 mod brief;
+mod queue;
 mod saved;
 mod work;
 
@@ -16,6 +17,8 @@ mod work;
 mod areas_tests;
 #[cfg(test)]
 mod brief_tests;
+#[cfg(test)]
+mod queue_tests;
 #[cfg(test)]
 mod saved_tests;
 #[cfg(test)]

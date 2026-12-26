@@ -43,6 +43,9 @@ pub fn is_team_prompt(prompt: &str) -> bool {
 
 /// Does the task as told. Runs in the agent.
 pub fn work(prompt: &str) -> String {
+    if let Some(done) = super::team_queue::work(prompt) {
+        return done;
+    }
     if prompt.starts_with(TEAM_PROMPT_START) {
         let task = [FIRST, AFTER, NEVER]
             .into_iter()
