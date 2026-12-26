@@ -89,6 +89,7 @@ fn two_cards_never_take_one_place_and_nothing_moves_then() {
     let dir = tempfile::tempdir().unwrap();
     let goals = teams(dir.path(), &Arc::default());
     let goal = add(&goals, ROOT);
+    set(&goals, &[("area-1", 1), ("area-2", 2)], &[(&goal, 3)]).unwrap();
 
     // Onto a team that stays, onto the goal, and two on one place.
     set(&goals, &[("area-1", 2)], &[]).unwrap_err();
@@ -150,10 +151,44 @@ fn only_a_move_is_told() {
     let changes = Arc::new(Changes::default());
     let goals = teams(dir.path(), &changes);
     let goal = add(&goals, ROOT);
+    set(&goals, &[("area-1", 1)], &[(&goal, 3)]).unwrap();
     let seen = changes.count();
 
     set(&goals, &[("area-1", 1)], &[(&goal, 3)]).unwrap();
     assert_eq!(changes.count(), seen, "they are there already");
     set(&goals, &[], &[(&goal, 4)]).unwrap();
     assert_eq!(changes.count(), seen + 1);
+}
+
+/// Which cards were put somewhere: the teams, and then the goals.
+fn chosen(goals: &Goals) -> Vec<Value> {
+    let areas = goals.list_areas().into_iter().map(|a| a["chosen"].clone());
+    areas
+        .chain(goals.list().iter().map(|goal| goal["chosen"].clone()))
+        .collect()
+}
+
+#[test]
+fn a_card_that_was_put_somewhere_says_so_also_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let goals = teams(dir.path(), &Arc::default());
+    let goal = add(&goals, ROOT);
+    assert_eq!(chosen(&goals), [false, false, false].map(Value::from));
+
+    // Also one that stays on its number.
+    set(&goals, &[("area-1", 1)], &[(&goal, 4)]).unwrap();
+    let expected = [true, false, true].map(Value::from);
+    assert_eq!(chosen(&goals), expected);
+    assert_eq!(chosen(&teams(dir.path(), &Arc::default())), expected);
+}
+
+#[test]
+fn a_team_that_was_never_put_anywhere_makes_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let goals = teams(dir.path(), &Arc::default());
+    let goal = add(&goals, ROOT);
+
+    // The second team holds the number 2, and was never on the map.
+    set(&goals, &[("area-1", 1)], &[(&goal, 2)]).unwrap();
+    assert_eq!(places(&goals), [json!(1), json!(3), json!(2)]);
 }

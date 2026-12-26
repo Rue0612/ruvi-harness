@@ -118,6 +118,7 @@ pub fn areas_json(root: &Path, areas: &Areas) -> Vec<Value> {
             "name": show_hidden(&area.name),
             "paths": area.paths,
             "place": area.place,
+            "chosen": area.chosen,
         })
     });
     list.collect()

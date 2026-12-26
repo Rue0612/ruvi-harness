@@ -36,6 +36,7 @@ impl Goal {
             "doneAt": self.done_at,
             "areas": self.areas,
             "place": self.place,
+            "chosen": self.chosen,
             "contracts": self.contracts_json(),
             "tasks": tasks,
         })

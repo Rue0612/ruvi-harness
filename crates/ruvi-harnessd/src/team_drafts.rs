@@ -101,6 +101,7 @@ impl Version {
         }
         if goal.place.is_some() && old.place.is_some() {
             goal.place = old.place;
+            goal.chosen = old.chosen;
         }
         let kept: BTreeMap<String, u32> = goal
             .task_places
