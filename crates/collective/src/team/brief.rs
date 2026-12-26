@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 use super::Failure;
+use super::contracts::Side;
 use crate::plan::{Contract, Plan, Task};
 
 /// How the agent finishes, after the name and the file of its test.
@@ -31,7 +32,8 @@ pub fn brief(plan: &Plan, task: &str) -> Option<String> {
     );
     list(
         &mut text,
-        "Other agents write these now. Use them as they are here, and don't write them:",
+        "Other agents write these now. Use them as they are here, and don't write them. A function may be \
+         empty in your code, with only a `todo!()`:",
         contracts(plan, &task.needs),
     );
     let conventions = plan.conventions.iter().cloned();
@@ -56,6 +58,57 @@ pub fn try_again(task: &Task, failure: &Failure) -> String {
          again.",
         task.test.name, failure.message
     )
+}
+
+/// The message to the agent of `task` after its test passed, but its code
+/// does not keep the contracts of the plan.
+#[must_use]
+pub fn keep_contracts(task: &Task, failure: &Failure) -> String {
+    format!(
+        "The test `{}` passes, but your code does not keep what was agreed with other agents:\n{}\n\n\
+         Fix it, then end your turn, and the harness looks again.",
+        task.test.name, failure.message
+    )
+}
+
+/// The message to the agent of `task` after the test of `tested`, one of the
+/// two, failed on the work of both. `side` is that of `task`. A test crosses
+/// only as its name, how it failed and where.
+pub(super) fn failed_together(
+    plan: &Plan,
+    task: &str,
+    tested: &str,
+    side: Side,
+    failure: &Failure,
+) -> String {
+    let find = |id: &str| plan.tasks.iter().find(|t| t.id == id);
+    let test = find(tested).map_or("", |t| t.test.name.as_str());
+    let needs = find(tested).map(|t| t.needs.as_slice()).unwrap_or_default();
+    let mine = |name: &&String| {
+        let writes = find(task).is_some_and(|t| t.provides.contains(name));
+        side == Side::User || writes
+    };
+    let names: Vec<String> = needs
+        .iter()
+        .filter(mine)
+        .map(|n| format!("`{n}`"))
+        .collect();
+    let (names, message) = (names.join(", "), &failure.message);
+    let at = failure.at.as_ref();
+    let at = at.map(|at| format!(" in `{at}`")).unwrap_or_default();
+    match side {
+        Side::User => format!(
+            "The test `{test}` passes with your work alone. With the work of the agents that write \
+             {names}, it fails{at}: {message}. You cannot see their work or more of the error, and \
+             they hear this too. Check how you use {names}, fix what is wrong, then end your turn."
+        ),
+        Side::Owner => format!(
+            "Your own test passes. With your work, the test `{test}` of task `{tested}`, which uses \
+             {names}, fails{at}: {message}. You cannot see that work or more of the error, and its \
+             agent hears this too. Check that {names} does all it should. Fix it, or change nothing \
+             if it is right, then end your turn."
+        ),
+    }
 }
 
 /// The contracts called `names`, one line each.

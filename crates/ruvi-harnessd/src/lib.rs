@@ -102,9 +102,13 @@ pub mod supervisor_surgical_map;
 #[cfg(unix)]
 mod supervisor_team;
 #[cfg(unix)]
+mod supervisor_team_contracts;
+#[cfg(unix)]
 mod supervisor_team_run;
 #[cfg(unix)]
 mod supervisor_team_test;
+#[cfg(unix)]
+mod supervisor_team_together;
 mod supervisor_worktree;
 #[cfg(unix)]
 mod team_areas;

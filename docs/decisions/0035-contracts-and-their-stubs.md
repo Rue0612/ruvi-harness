@@ -23,5 +23,4 @@ Accepted, 2026-12-26. Details sections 3 and 5 of [the Collective's design](../c
 
 **Limits:**
 - Two types with one name look the same here. The build of the tasks together tells them apart.
-- Whether the stubs build in the project is not checked before the agents start.
-- The daemon does not use this yet.
+- Whether the stubs build in the project is not checked before the agents start. When they are tested: [0036](./0036-tasks-tested-together.md).

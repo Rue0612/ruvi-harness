@@ -12,6 +12,7 @@ use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use serde_json::{Value, json};
 
 use super::chat::CHAT_PROMPT;
+use super::contracts::{is_shared_prompt, work_on_shared};
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::git::{GIT_PROMPT, look};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
@@ -138,6 +139,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(GIT_PROMPT) => look(),
         Some(TAMPER_PROMPT) => tamper(),
         Some(REMEMBER_PROMPT) => remember(opened),
+        Some(prompt) if is_shared_prompt(prompt) => work_on_shared(prompt),
         Some(prompt) if is_team_prompt(prompt) => work(prompt),
         Some(LONG_COMMAND_PROMPT) => tool_answer(TOOL_SHELL, &json!({ "command": LONG_COMMAND })),
         _ => observations(&opened["mcp_servers"][0]),

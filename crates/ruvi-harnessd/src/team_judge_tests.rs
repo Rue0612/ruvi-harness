@@ -1,6 +1,6 @@
 use collective::team::Failure;
 
-use super::{Judged, failure};
+use super::{Judged, failure, failure_together, stops_at_stub};
 use crate::agent_zone_c::ConsoleRun;
 
 const PATH: &str = "tests::counts";
@@ -108,4 +108,53 @@ fn hidden_characters_and_long_messages_are_kept_short_and_seen() {
     ));
     assert!(told.message.starts_with("a\\u200bb"), "{told:?}");
     assert!(told.message.len() < 3_000);
+}
+
+/// How the test fails for each of the agents it is about.
+fn together(run: &ConsoleRun) -> Failure {
+    failure_together(
+        run,
+        PATH,
+        ["src/lib.rs", "crates/a/src/tests.rs"].into_iter(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn what_both_sides_hear_has_no_word_of_the_output() {
+    let stdout = |place: &str| {
+        format!(
+            "running 1 test\ntest {PATH} ... FAILED\n\nfailures:\n\n---- {PATH} stdout ----\n\nthread \
+             'tests::counts' panicked at {place}:\nsecret words\n\nfailures:\n    {PATH}\n"
+        )
+    };
+    let told = together(&run(101, &stdout("src/tests.rs:6:5"), ""));
+    assert_eq!(told.message, "it fails when it runs");
+    assert_eq!(told.at.as_deref(), Some("crates/a/src/tests.rs"));
+    let elsewhere = together(&run(101, &stdout("secret words:6:5"), ""));
+    assert_eq!(elsewhere.at, None);
+    let part = together(&run(101, &stdout("ests.rs:6:5"), ""));
+    assert_eq!(part.at, None, "only a whole name counts");
+
+    let stderr = "error[E0308]: secret words\n --> src/lib.rs:1:5\nerror[E0308]: more\n\
+                  error[Esecret]: x\nerror: secret\nerror[E0061]: y\n";
+    let told = together(&run(101, "", stderr));
+    assert_eq!(told.message, "it does not build (E0308, E0061)");
+    assert_eq!(told.at.as_deref(), Some("src/lib.rs"));
+    let ok = run(0, &format!("test {PATH} ... ok\n"), "");
+    assert_eq!(failure_together(&ok, PATH, [].into_iter()), None);
+}
+
+#[test]
+fn only_the_stub_of_another_agent_leaves_a_test_open() {
+    let at = |place: &str, message: &str| {
+        let stdout = format!(
+            "test {PATH} ... FAILED\n\nfailures:\n\n---- {PATH} stdout ----\n\nthread 'tests::counts' \
+             panicked at {place}:\n{message}\nnote: run with\n\nfailures:\n    {PATH}\n"
+        );
+        stops_at_stub(&run(101, &stdout, ""), PATH, &["src/count.rs"])
+    };
+    assert!(at("src/count.rs:2:5", "not yet implemented"));
+    assert!(!at("src/show.rs:2:5", "not yet implemented"));
+    assert!(!at("src/count.rs:2:5", "left: 1"));
 }
