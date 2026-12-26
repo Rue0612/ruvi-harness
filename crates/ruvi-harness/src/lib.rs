@@ -76,6 +76,7 @@ mod review_wire;
 mod team_asks;
 mod team_card;
 #[cfg(unix)]
+mod team_lines;
 mod team_list;
 #[cfg(unix)]
 mod team_map;
@@ -87,6 +88,7 @@ mod team_map_drafts;
 #[cfg(unix)]
 mod team_minimap;
 mod team_places;
+mod team_together;
 #[cfg(unix)]
 mod team_waits;
 #[cfg(all(test, unix))]

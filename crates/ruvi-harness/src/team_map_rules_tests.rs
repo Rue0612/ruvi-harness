@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::team_list::Teams;
-use crate::team_places::{between, number_of, team_near};
+use crate::team_places::{between, near_teams, number_of};
 
 /// Teams `0..count` in the places the daemon gives, and `goals` of them.
 fn teams_of(count: usize, goals: &[(usize, Vec<usize>)]) -> Teams {
@@ -111,8 +111,8 @@ fn a_team_is_born_near_the_teams_it_shares_goals_with() {
         map = Some(drawn);
     }
     let now = titled(&map.unwrap());
-    let teams = [(-1, 0), (0, -1), (1, 0), (0, 1), (-1, 2), (-1, -2)];
-    let goals = [(-1, -1), (1, -1), (-1, 1), (1, 1), (0, 2), (0, -2)];
+    let teams = [(0, -1), (-1, 0), (0, 1), (1, 0), (1, -2), (-1, -2)];
+    let goals = [(-1, -1), (-1, 1), (1, -1), (1, 1), (1, -3), (-1, -3)];
     for (n, place) in teams.iter().enumerate() {
         assert_eq!(now[&format!("T{n}")], *place, "team {n}: {now:?}");
     }
@@ -171,10 +171,9 @@ fn a_new_team_takes_no_place_of_an_agent_without_a_team() {
 /// Corners stay free for goals, and no line runs along the middle column.
 #[test]
 fn no_team_is_born_in_a_corner_or_far_up_the_middle() {
-    let taken = BTreeSet::new();
-    let mut taken = taken;
+    let mut taken = BTreeSet::new();
     for _ in 0..30 {
-        let at = team_near(&[], &taken).unwrap();
+        let at = near_teams(&[], &taken)[0];
         assert!(!(at.0.abs() == 1 && at.1.abs() == 1), "{at:?}");
         assert!(at.0 != 0 || at.1.abs() == 1, "{at:?}");
         assert!(taken.insert(at), "{at:?}");

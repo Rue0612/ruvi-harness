@@ -160,8 +160,8 @@ fn the_project_shows_its_teams_and_what_they_share() {
         ]
     );
     // Born on two sides next to each other, since they share a goal.
-    assert_eq!(outer["TEAM Interface"].0, (-1, 0));
-    assert_eq!(outer["TEAM Servers"].0, (0, -1));
+    assert_eq!(outer["TEAM Interface"].0, (0, -1));
+    assert_eq!(outer["TEAM Servers"].0, (-1, 0));
     // The diagonal between them.
     assert_eq!(outer["GOAL fast"].0, (-1, -1));
     let ends: Vec<_> = map
@@ -205,14 +205,27 @@ fn the_project_shows_its_teams_and_what_they_share() {
 fn an_idle_team_is_off_the_map_and_keeps_its_place() {
     let (mut places, mut teams) = (Places::default(), teams());
     let busy = draw(&teams, &agents(&["chat"]), &mut places);
-    let was = on(&busy, None)["TEAM Servers"].0;
+    let cards = on(&busy, None);
+    let teams_at = |name: &&String| name.starts_with("TEAM");
+    let held: Vec<_> = cards
+        .keys()
+        .filter(teams_at)
+        .map(|name| cards[name].0)
+        .collect();
+    let was = cards["TEAM Servers"].0;
+    // The daemon keeps the places of the teams.
+    for area in &mut teams.areas {
+        if let Some(&number) = busy.born.iter().find_map(|born| born.teams.get(&area.id)) {
+            (area.place, area.chosen) = (number, true);
+        }
+    }
     let goals = std::mem::take(&mut teams.goals);
     let agents = agents(&["chat", "more", "yet"]);
     let idle = draw(&teams, &agents, &mut places);
     let outer = on(&idle, None);
     assert!(!outer.keys().any(|name| name.starts_with("TEAM")));
     for (place, ..) in outer.values() {
-        assert!(![slot(1), slot(2), slot(4)].contains(place), "{place:?}");
+        assert!(!held.contains(place), "{place:?}");
     }
     teams.goals = goals;
     let again = draw(&teams, &agents, &mut places);
