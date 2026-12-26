@@ -88,6 +88,7 @@ mod team_map_drafts;
 #[cfg(unix)]
 mod team_minimap;
 mod team_places;
+mod team_tidy;
 mod team_together;
 #[cfg(unix)]
 mod team_waits;

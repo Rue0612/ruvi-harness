@@ -88,6 +88,10 @@ pub struct KeysConfig {
     pub read_all: String,
     /// The map: lists all the teams, on the card of the project.
     pub all_teams: String,
+    /// The map: moves the few cards that make it read best.
+    pub tidy_map: String,
+    /// The map: puts back the cards of the last tidy-up.
+    pub untidy_map: String,
     /// The map: starts the plan of the card, after a question.
     pub start_plan: String,
     /// The map: drops the plan, after a question.
@@ -189,6 +193,8 @@ impl Default for KeysConfig {
             read_goal: "r".to_owned(),
             read_all: "R".to_owned(),
             all_teams: "t".to_owned(),
+            tidy_map: "T".to_owned(),
+            untidy_map: "U".to_owned(),
             start_plan: "y".to_owned(),
             refuse_plan: "d".to_owned(),
             ask_plan: "i".to_owned(),

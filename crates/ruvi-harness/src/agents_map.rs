@@ -28,6 +28,7 @@ use crate::team_list::OnTeam;
 use crate::team_map::Born;
 use crate::team_map_cards::ALL_TEAMS;
 use crate::team_places::Places;
+use crate::team_tidy::Tidy;
 
 /// The tab's title.
 const TITLE: &str = "Harness map";
@@ -48,6 +49,9 @@ struct Open {
     agents: HashMap<String, OnMap>,
     /// The goal or the task of each card of a team.
     teams: HashMap<String, OnTeam>,
+    /// The project's map, to tidy it, and the daemon that keeps its places.
+    tidy: Option<Tidy>,
+    socket: PathBuf,
 }
 
 /// What the user chose on the map.
@@ -57,6 +61,10 @@ pub enum Chosen {
     New,
     /// List all the teams of the project.
     Teams,
+    /// Move the cards that make the map read best.
+    Tidy,
+    /// Put them back.
+    Untidy,
     /// Open this one's chat.
     Agent(OnMap),
     /// Change the model of an agent.
@@ -94,6 +102,8 @@ pub struct AgentsMap {
     places: Arc<Mutex<Places>>,
     /// What the user read of each plan. The map marks it.
     pub plans: PlanView,
+    /// The places before each tidy-up, to put them back.
+    undo: Arc<Mutex<Vec<Born>>>,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +119,7 @@ struct Source {
     keys: KeysConfig,
     places: Arc<Mutex<Places>>,
     plans: PlanView,
+    undo: Arc<Mutex<Vec<Born>>>,
 }
 
 /// What Ruvi shows.
@@ -132,27 +143,21 @@ impl Source {
         let needs = self.chats.needs();
         let mut running = running.clone();
         self.plans.mark(&mut running.teams);
-        let map = cards(&running, &needs, own.as_deref(), &self.keys, &mut places);
+        let mut map = cards(&running, &needs, own.as_deref(), &self.keys, &mut places);
         self.keep(&map.born);
+        let undo = self.undo.lock().unwrap_or_else(PoisonError::into_inner);
+        keys_on(&mut map, &self.keys, !undo.is_empty());
         map
     }
 
     /// Has the daemon keep the places picked for new cards. A thread of its
     /// own waits for the answer, so that the map never does.
     fn keep(&self, born: &[Born]) {
-        for born in born.iter().cloned() {
-            let client = DaemonClient::new(&self.place.socket);
+        for born in born {
+            let (socket, born) = (self.place.socket.clone(), born.clone());
             std::thread::spawn(move || {
-                let params = json!({
-                    "repoPath": born.root,
-                    "teams": born.teams,
-                    "goals": born.goals,
-                });
-                if let Err(err) = client.call("team/set_places", &params) {
-                    eprintln!(
-                        "ruvi-harness: the places of the map are not kept: {}",
-                        told(&err)
-                    );
+                if let Err(err) = set_places(&socket, &born) {
+                    eprintln!("ruvi-harness: the places of the map are not kept: {err}");
                 }
             });
         }
@@ -239,6 +244,7 @@ impl AgentsMap {
             keys: keys.clone(),
             places: Arc::clone(&self.places),
             plans: self.plans.clone(),
+            undo: Arc::clone(&self.undo),
         };
         let running = source.ask(None).await.map_err(|err| (Level::Warn, err))?;
         let map = source.cards(&running);
@@ -265,6 +271,8 @@ impl AgentsMap {
             flow,
             agents: map.agents,
             teams: map.teams,
+            tidy: map.tidy,
+            socket: source.place.socket.clone(),
         });
         tokio::spawn(self.clone().follow(source, flow, running, shown));
         Ok(())
@@ -323,7 +331,7 @@ impl AgentsMap {
             let Some(open) = open.as_mut().filter(|open| open.flow == flow) else {
                 return false;
             };
-            (open.agents, open.teams) = (map.agents, map.teams);
+            (open.agents, open.teams, open.tidy) = (map.agents, map.teams, map.tidy);
         }
         if update == shown.update {
             return true;
@@ -368,6 +376,8 @@ impl AgentsMap {
             match (action, open.agents.get(node), open.teams.get(node)) {
                 (NEW, ..) => Chosen::New,
                 (ALL_TEAMS, ..) => Chosen::Teams,
+                (TIDY, ..) => Chosen::Tidy,
+                (UNTIDY, ..) => Chosen::Untidy,
                 (OPEN, Some(agent), _) => Chosen::Agent(agent.clone()),
                 (MODEL, Some(agent), _) => Chosen::Model(OnModel {
                     root: agent.repo_root.clone(),
@@ -397,6 +407,10 @@ impl AgentsMap {
         )
     }
 }
+
+#[path = "agents_map_tidy.rs"]
+mod tidy;
+use tidy::{TIDY, UNTIDY, keys_on, set_places};
 
 #[cfg(test)]
 #[path = "agents_map_tests.rs"]
