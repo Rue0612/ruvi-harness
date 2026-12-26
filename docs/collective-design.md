@@ -60,7 +60,7 @@ One graph: goal, teams, agents, pieces, contracts, functions and proofs, joined 
 4. **You approve the plan.** This is where text written by an agent reaches the others, so a person reads it first. Its length is capped, and invisible characters are shown. A new plan needs the same yes; only moving pieces around does not. With several teams, each orchestrator repairs its own part, and the owner of a contract proposes its new version.
 5. **The harness opens a fresh agent for each ready piece,** up to the agent limit. When the piece is done, the agent closes. Its state stays on disk, so it can come back to answer a review. A stuck agent is closed, and another is opened on the same piece. When it counts as stuck: [decision 0032](./decisions/0032-permanent-teams-and-stuck-agents.md).
 
-**Contracts let agents work at the same time.** A contract is the signature of a function or type that crosses two pieces. The harness writes it as an empty stub in both worktrees. A stub has names and types only, with no comments, attributes or text values.
+**Contracts let agents work at the same time.** A contract is the signature of a function or type that crosses two pieces. The harness writes it as an empty stub in both worktrees. A stub has names and types only, with no comments, attributes or text values ([decision 0035](./decisions/0035-contracts-and-their-stubs.md)).
 
 | Role | Does | Cannot | When |
 | :-- | :-- | :-- | :-- |

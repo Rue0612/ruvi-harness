@@ -8,6 +8,7 @@
 //! longer has the task is refused.
 
 mod brief;
+pub mod contracts;
 mod saved;
 mod work;
 
