@@ -10,16 +10,16 @@ A flow has up to 64 nodes, 128 edges, 12 filters and 8 tags. Texts: 512 characte
 
 1. **Trees:** from the agent's last review, or from `merge-base` the first time, to its new checkpoint.
    The daemon keeps in the chat how far you finished or cancelled its reviews, so this also holds after you close Ruvi. A review still open then is proposed again.
-2. **Proposed files:** only if your text is still the one the agent started from, by SHA-256. A file you also changed is listed for `git merge`, never merged silently.
+2. **Proposed files:** as they are if your text is still the one the agent started from, by SHA-256. A file you also changed is joined with yours first ([Collective, §8](./collective-design.md)). The review names each function both sides changed, and marks it as a risk on the map. A file that can't be joined is listed for `git merge` with the reason.
 3. **Edits:** the whole new text. Ruvi finds the changes itself.
 4. **Never proposed,** only listed with the reason: deleted, binary or too large files, symlinks and submodules.
-5. The daemon prepares it. The plugin checks step 2, calls `review/propose`, then opens the map.
+5. The daemon prepares it. The plugin checks step 2, asks the daemon to join (`review/join`), calls `review/propose`, then opens the map.
 6. It runs after a chat turn when `write_policy` is `"review"`.
 
 Good to know:
 - A review has up to 200 files and 6 MiB of text (Ruvi's messages stop at 8 MiB). The rest is listed as "the review is full".
-- A file with CRLF counts as changed by you, because Ruvi uses `\n`.
-- If you reject part of a file, its next changes are listed for `git merge`.
+- An open file with CRLF is listed for `git merge`: Ruvi uses `\n`, so every line counts as changed by you.
+- If you reject part of a file, its next changes are still reviewed, without the rejected part. Changes to the same lines are listed for `git merge`.
 - Deletions wait for Ruvi decision 0029.
 
 **Rejected:**

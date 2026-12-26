@@ -262,6 +262,7 @@ impl Supervisor {
             "worktree/unlock_stale" => self.handle_unlock_stale(params),
             "worktree/prune_finished" => self.handle_prune_finished(params),
             "review/prepare" => self.handle_review_prepare(params),
+            "review/join" => self.handle_review_join(params),
             "review/proofs" => self.handle_review_proofs(params),
             "review/mutants" => self.handle_review_mutants(params),
             "review/explain" => self.handle_review_explain(params),

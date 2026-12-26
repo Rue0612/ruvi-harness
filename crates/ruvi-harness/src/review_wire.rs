@@ -1,0 +1,325 @@
+//! Wire types and review-assembly model split out of [`crate::review`] so both
+//! files stay well under the 500-line limit (`AGENTS.md` rule 9).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use ruvi_harnessd::join::MarkedSymbol;
+use ruvi_harnessd::review::text_sha256;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::protocol::Position;
+
+/// Serialized bytes of file changes one `review/propose` carries at most.
+/// Ruvi takes 8 MiB in one message; the rest is left for the envelope, the
+/// title and the description.
+pub(crate) const PROPOSE_BUDGET_BYTES: usize = 7 * 1024 * 1024;
+
+/// `review/prepare`'s answer.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Prepared {
+    pub base: String,
+    pub head: String,
+    pub plan: Plan,
+    /// `ui/flow/open` parameters whose review targets lack the review id;
+    /// `None` when the daemon could not index the change.
+    #[serde(default)]
+    pub walkthrough: Option<Value>,
+}
+
+/// `review/propose`'s answer.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Opened {
+    pub review: u64,
+}
+
+/// `review/join`'s answer.
+#[derive(Debug, Deserialize)]
+pub(crate) struct JoinResponse {
+    pub results: Vec<JoinFileResult>,
+}
+
+/// One file's outcome from `review/join`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct JoinFileResult {
+    pub path: String,
+    pub outcome: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub both_sides: Vec<MarkedSymbol>,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+/// What the agent changed, as the daemon read it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Plan {
+    #[serde(default)]
+    pub changes: Vec<Change>,
+    #[serde(default)]
+    pub left_out: Vec<LeftOut>,
+    #[serde(default)]
+    pub skipped: Skipped,
+}
+
+impl Plan {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.changes.is_empty() && self.left_out.is_empty() && self.skipped.total() == 0
+    }
+}
+
+/// One changed text file.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Change {
+    pub path: String,
+    /// SHA-256 of the text the agent started from; `None` for a new file.
+    #[serde(default)]
+    pub base_sha256: Option<String>,
+    /// The text after the turn; `None` for a deletion.
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub delete: bool,
+}
+
+/// A changed file the daemon left out, and why.
+#[derive(Debug, Deserialize)]
+pub(crate) struct LeftOut {
+    pub path: String,
+    pub reason: String,
+}
+
+/// Entries git's diff left out.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Skipped {
+    #[serde(default)]
+    pub symlinks: usize,
+    #[serde(default)]
+    pub submodules: usize,
+    #[serde(default)]
+    pub unsafe_paths: usize,
+    #[serde(default)]
+    pub other: usize,
+}
+
+impl Skipped {
+    pub(crate) fn total(&self) -> usize {
+        self.symlinks + self.submodules + self.unsafe_paths + self.other
+    }
+}
+
+/// The user's copy of a changed file.
+#[derive(Debug)]
+pub(crate) enum Current {
+    /// No file and no buffer.
+    Missing,
+    /// The text, from the open buffer (with its id and version) or the disk.
+    Text {
+        text: String,
+        buffer: Option<(u64, u64)>,
+    },
+    /// A file that is not UTF-8 text, or could not be read.
+    Unreadable,
+}
+
+/// An open buffer that has a file.
+#[derive(Debug, Deserialize)]
+pub(crate) struct OpenBuffer {
+    pub buffer: u64,
+    pub path: PathBuf,
+}
+
+/// Whether `change` diverged from the user's `current` copy and should go
+/// through the daemon's confined 3-way `review/join`.
+pub(crate) fn needs_join(change: &Change, current: &Current) -> bool {
+    if change.delete || change.text.is_none() || matches!(current, Current::Unreadable) {
+        return false;
+    }
+    !matches!(
+        (change.base_sha256.as_deref(), current),
+        (None, Current::Missing)
+    ) && !matches!(
+        (change.base_sha256.as_deref(), current),
+        (Some(base), Current::Text { text, .. }) if text_sha256(text) == base
+    )
+}
+
+/// What one turn's review holds, built file by file.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Review {
+    /// `review/propose` file changes.
+    pub proposed: Vec<Value>,
+    /// Their paths from the repository root.
+    pub proposed_paths: BTreeSet<String>,
+    /// Dual-edited Rust symbols per proposed path.
+    pub both_sides: BTreeMap<String, Vec<MarkedSymbol>>,
+    /// Paths and why they stay on the agent's branch.
+    pub held: Vec<(String, String)>,
+    bytes: usize,
+}
+
+impl Review {
+    /// Adds `change`: proposed when the user's `current` text is still the
+    /// base text and the review has room, held otherwise.
+    pub fn add(&mut self, root: &Path, change: Change, current: Current) {
+        let Change {
+            path,
+            base_sha256,
+            text,
+            delete,
+        } = change;
+        let Some(text) = text.filter(|_| !delete) else {
+            self.hold(path, "deleted; Ruvi's review cannot delete files yet");
+            return;
+        };
+        let (old, buffer) = match (base_sha256, current) {
+            (None, Current::Missing) => (String::new(), None),
+            (Some(base), Current::Text { text, buffer }) if text_sha256(&text) == base => {
+                (text, buffer)
+            }
+            _ => {
+                self.hold(path, "changed on both sides");
+                return;
+            }
+        };
+        self.push_proposal(root, path, &old, buffer, &text, Vec::new());
+    }
+
+    /// Adds the daemon's `review/join` result for one diverged file.
+    pub fn add_joined(
+        &mut self,
+        root: &Path,
+        path: String,
+        current: Current,
+        result: JoinFileResult,
+    ) {
+        match result.outcome.as_str() {
+            "joined" => {
+                let Some(text) = result.text else {
+                    self.hold(path, "changed on both sides");
+                    return;
+                };
+                let (old, buffer) = match current {
+                    Current::Text { text: old, buffer } => (old, buffer),
+                    Current::Missing => (String::new(), None),
+                    Current::Unreadable => {
+                        self.hold(path, "changed on both sides");
+                        return;
+                    }
+                };
+                self.push_proposal(root, path, &old, buffer, &text, result.both_sides);
+            }
+            "deleted" => self.hold(path, "deleted; Ruvi's review cannot delete files yet"),
+            "held" => {
+                let why = result.detail.as_deref().unwrap_or("changed on both sides");
+                self.hold(path, why);
+            }
+            _ => self.hold(path, "changed on both sides"),
+        }
+    }
+
+    fn push_proposal(
+        &mut self,
+        root: &Path,
+        path: String,
+        old: &str,
+        buffer: Option<(u64, u64)>,
+        new: &str,
+        both_sides: Vec<MarkedSymbol>,
+    ) {
+        let proposal = proposal(root, &path, old, buffer, new);
+        let size = proposal.to_string().len();
+        if self.bytes + size > PROPOSE_BUDGET_BYTES {
+            self.hold(path, "the review is full");
+            return;
+        }
+        self.bytes += size;
+        self.proposed.push(proposal);
+        self.proposed_paths.insert(path.clone());
+        if !both_sides.is_empty() {
+            self.both_sides.insert(path, both_sides);
+        }
+    }
+
+    /// Adds the files the daemon left out.
+    pub fn left_out(&mut self, left_out: Vec<LeftOut>) {
+        for LeftOut { path, reason } in left_out {
+            let why = match reason.as_str() {
+                "binary" => "binary",
+                "too_large" => "too large to review",
+                "review_full" => "the review is full",
+                _ => "left out",
+            };
+            self.hold(path, why);
+        }
+    }
+
+    pub(crate) fn hold(&mut self, path: String, why: &str) {
+        self.held.push((path, why.to_owned()));
+    }
+
+    /// The held files for `branch` and any dual-edited symbols, or `None` when
+    /// every change is cleanly proposed.
+    pub fn summary(&self, branch: &str, skipped: &Skipped) -> Option<String> {
+        let mut sections = Vec::new();
+        if !self.held.is_empty() || skipped.total() > 0 {
+            let mut text = format!("Left on {branch} for git merge:");
+            for (path, why) in &self.held {
+                let _ = write!(text, "\n- {path}: {why}");
+            }
+            if skipped.total() > 0 {
+                let _ = write!(
+                    text,
+                    "\n- {} entries git does not review here (symlinks, submodules, unsafe paths)",
+                    skipped.total()
+                );
+            }
+            sections.push(text);
+        }
+        if !self.both_sides.is_empty() {
+            let mut text = "Edited on both sides (review carefully):".to_owned();
+            for (path, symbols) in &self.both_sides {
+                for sym in symbols {
+                    let _ = write!(text, "\n- {path}: {} {}", sym.kind, sym.qualname);
+                }
+            }
+            sections.push(text);
+        }
+        if sections.is_empty() {
+            None
+        } else {
+            Some(sections.join("\n\n"))
+        }
+    }
+}
+
+/// One `review/propose` change: the whole of `old` becomes `new`.
+fn proposal(root: &Path, path: &str, old: &str, buffer: Option<(u64, u64)>, new: &str) -> Value {
+    let end = end_of(old);
+    let edits = json!([{
+        "start": Position { line: 0, col: 0 },
+        "end": end,
+        "text": new,
+    }]);
+    match buffer {
+        Some((buffer, version)) => json!({ "buffer": buffer, "version": version, "edits": edits }),
+        None => json!({ "path": root.join(path), "edits": edits }),
+    }
+}
+
+/// The position just past the last character of `text`; `col` counts chars.
+pub(crate) fn end_of(text: &str) -> Position {
+    let line = text.matches('\n').count();
+    let last = text.rfind('\n').map_or(text, |at| &text[at + 1..]);
+    Position {
+        line,
+        col: last.chars().count(),
+    }
+}
