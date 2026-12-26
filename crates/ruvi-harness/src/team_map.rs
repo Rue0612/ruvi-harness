@@ -202,7 +202,14 @@ impl<'a> Drawing<'a, '_> {
         let agent_id = |agent: &OnMap| card_id("a", &agent.worktree);
         let other_id = |root: &Path| card_id("o", root);
 
-        let teams = self.team_places(&areas, &goals, &here, map);
+        // The cards without a number stay where they are too.
+        let rest: Vec<String> = alone
+            .iter()
+            .map(|agent| agent_id(agent))
+            .chain(others.iter().map(|root| other_id(root)))
+            .collect();
+        let held = rest.iter().filter_map(|id| self.places.of(id)).collect();
+        let teams = self.team_places(&areas, &goals, &here, map, held);
         let mut wanted: Vec<_> = areas
             .iter()
             .filter_map(|area| Some((team_id(area), vec![*teams.get(area.id.as_str())?])))
@@ -231,9 +238,7 @@ impl<'a> Drawing<'a, '_> {
             };
             (id, numbered)
         }));
-        let rest = alone.iter().map(|agent| agent_id(agent));
-        let rest = rest.chain(others.iter().map(|root| other_id(root)));
-        wanted.extend(rest.map(|id| (id, unnumbered().collect())));
+        wanted.extend(rest.into_iter().map(|id| (id, unnumbered().collect())));
         let places = self.places.give(&wanted);
         let at = |id: &str| places.get(id).copied();
         let teams_born = areas.iter().filter(|area| !area.chosen).filter_map(|area| {
@@ -303,6 +308,7 @@ impl<'a> Drawing<'a, '_> {
         goals: &[&Goal],
         here: &[&Goal],
         map: Option<&str>,
+        mut taken: BTreeSet<Slot>,
     ) -> BTreeMap<&'b str, Slot> {
         let mut teams = BTreeMap::new();
         for &area in areas.iter().filter(|area| area.chosen) {
@@ -313,7 +319,7 @@ impl<'a> Drawing<'a, '_> {
             let chosen = goal.place.filter(|_| goal.chosen).map(slot);
             chosen.or_else(|| self.places.of(&goal_id(map, goal)))
         };
-        let mut taken: BTreeSet<Slot> = here.iter().filter_map(goal_at).collect();
+        taken.extend(here.iter().filter_map(goal_at));
         taken.extend(teams.values());
         let busy = |area: &Area| goals.iter().any(|goal| uses(goal, &area.id));
         let mut new: Vec<&Area> = areas.iter().copied().filter(|a| !a.chosen).collect();
