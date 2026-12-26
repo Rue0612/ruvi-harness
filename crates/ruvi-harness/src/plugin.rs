@@ -223,7 +223,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
-            methods::REVIEW_RESOLVED => self.chats.review_resolved(params),
+            methods::REVIEW_RESOLVED => self.chats.review_resolved(&self.host, params),
             #[cfg(unix)]
             methods::UI_FLOW_ACTION => self.flow_action(&params),
             #[cfg(unix)]

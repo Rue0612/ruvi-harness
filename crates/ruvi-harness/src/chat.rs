@@ -124,6 +124,7 @@ impl Chats {
     pub fn flow_closed(&self, params: &Value) {
         if let Some(reviews) = &self.reviews {
             reviews.mutations.closed(params);
+            reviews.tests.closed(params);
         }
     }
 
@@ -161,9 +162,9 @@ impl Chats {
     }
 
     /// Takes a `review/resolved`.
-    pub fn review_resolved(&self, params: Value) {
+    pub fn review_resolved(&self, host: &Host, params: Value) {
         if let Some(reviews) = &self.reviews {
-            reviews.resolved(&params);
+            reviews.resolved(host, &params);
         }
         self.outcomes.resolved(params);
     }

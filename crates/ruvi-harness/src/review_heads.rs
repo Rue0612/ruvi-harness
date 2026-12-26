@@ -13,11 +13,13 @@ use ruvi_harnessd::client::DaemonClient;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
+use crate::host::Host;
 use crate::review_accepted::Accepted;
+use crate::review_again::Tests;
 use crate::review_mutants::Mutations;
 
 /// An agent: its project and id.
-type Agent = (PathBuf, String);
+pub(crate) type Agent = (PathBuf, String);
 
 /// One agent's reviews.
 struct Progress {
@@ -46,6 +48,8 @@ pub struct Reviews {
     pub(crate) mutations: Mutations,
     /// The buffers with accepted code that is not saved.
     pub(crate) accepted: Accepted,
+    /// The open reviews, tested again when the accepted line moves.
+    pub(crate) tests: Tests,
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -89,8 +93,9 @@ impl Reviews {
         progress.open.extend(open);
     }
 
-    /// Takes a `review/resolved`: the user is done with that review.
-    pub(crate) fn resolved(&self, params: &Value) {
+    /// Takes a `review/resolved`: the user is done with that review, and the
+    /// others it touches are tested again.
+    pub(crate) fn resolved(&self, host: &Host, params: &Value) {
         self.accepted.resolved(params);
         let Some(review) = params["review"].as_u64() else {
             return;
@@ -98,9 +103,20 @@ impl Reviews {
         let agent = lock(&self.agents)
             .iter_mut()
             .find_map(|(agent, p)| p.open.remove(&review).map(|_| agent.clone()));
-        if let Some(agent) = agent {
-            drop(self.save_in_background(agent));
+        let Some(agent) = agent else {
+            return;
+        };
+        let saved = self.save_in_background(agent.clone());
+        let touched = self.tests.ended(agent, review, params);
+        if touched.is_empty() {
+            return;
         }
+        let (tests, host) = (self.tests.clone(), host.clone());
+        tokio::spawn(async move {
+            // The daemon joins from how far the user is done.
+            let _ = saved.await;
+            tests.again(&host, &touched);
+        });
     }
 
     async fn save_now(&self, agent: Agent) {

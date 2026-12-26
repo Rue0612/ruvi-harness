@@ -27,7 +27,7 @@ use crate::host::{Host, HostError};
 use crate::protocol::Position;
 use crate::protocol::methods;
 pub use crate::review_heads::Reviews;
-use crate::review_proofs::{OpenedReview, add_proofs};
+use crate::review_proofs::OpenedReview;
 #[cfg(test)]
 pub(crate) use crate::review_wire::{Change, LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of};
 pub(crate) use crate::review_wire::{
@@ -122,11 +122,12 @@ pub async fn after_turn(
                 base,
                 head,
                 flow: shown["flow"].clone(),
+                nodes: flow["nodes"].as_array().cloned().unwrap_or_default(),
                 review: review_id,
                 files: review,
                 accepted: reviews.accepted.clone(),
             };
-            tokio::spawn(add_proofs(host.clone(), opened));
+            reviews.tests.start(host, opened);
             Ok(None)
         }
         Err(err) => Ok(Some(format!("no walkthrough: {}", err.message))),

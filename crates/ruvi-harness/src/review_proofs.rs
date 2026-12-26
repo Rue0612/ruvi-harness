@@ -12,7 +12,6 @@ use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::protocol::methods;
 use crate::review::{Review, point_into};
 use crate::review_accepted::Accepted;
 
@@ -32,6 +31,8 @@ pub(crate) struct OpenedReview {
     pub head: String,
     /// The walkthrough flow id that `ui/flow/open` answered.
     pub flow: Value,
+    /// The nodes it opened with.
+    pub nodes: Vec<Value>,
     /// The review id that `review/propose` answered.
     pub review: Value,
     /// Which files the review proposed and which it held.
@@ -40,23 +41,17 @@ pub(crate) struct OpenedReview {
     pub accepted: Accepted,
 }
 
-/// Runs the proofs of `opened` and adds their nodes to its walkthrough.
-pub(crate) async fn add_proofs(host: Host, opened: OpenedReview) {
-    let (nodes, groups) = match run(&host, &opened).await {
+/// Runs the proofs of `opened`: the nodes to add to its walkthrough, and the
+/// counts of their groups.
+pub(crate) async fn prove(host: &Host, opened: &OpenedReview) -> (Vec<Value>, Vec<Value>) {
+    let (nodes, groups) = match run(host, opened).await {
         Ok(answer) => answer,
         Err(why) => (vec![problems_node(&[why])], Vec::new()),
     };
     let mut flow = json!({ "nodes": nodes });
     point_into(&mut flow, &opened.review, &opened.files);
-    let mut update = json!({ "flow": opened.flow, "upsertNodes": flow["nodes"] });
-    if !groups.is_empty() {
-        // Ruvi counts and colors the tests group from its nodes.
-        update["groups"] = json!(groups);
-    }
-    // The walkthrough may be closed by now; nothing else to tell.
-    let _ = host
-        .request::<_, Value>(methods::UI_FLOW_UPDATE, &update)
-        .await;
+    let nodes = flow["nodes"].as_array_mut().map(std::mem::take);
+    (nodes.unwrap_or_default(), groups)
 }
 
 /// The nodes `review/proofs` answered, plus one for its errors, if any, and
