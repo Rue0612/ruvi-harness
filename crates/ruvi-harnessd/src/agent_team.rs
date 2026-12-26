@@ -29,7 +29,7 @@ pub const CHOICE: &str = "choice";
 /// How the format is explained, before an example.
 const FORMAT: &str = "A plan is TOML, as in the example. Rules:
 - Split the work so that tasks run at the same time. Each task gets a fresh agent.
-- `owns`: whole files (`src/a.rs`) or symbols (`src/a.rs::Store::save`), existing or new. No two tasks own the same code.
+- `owns`: whole files (`src/a.rs`) or symbols (`src/a.rs::Store::save`), existing or new. Two tasks may own the same code only when one comes after the other in `after`.
 - `contract`: a function or type that one task provides and others need. Its signature has names and types only. Needing one does not make a task wait.
 - `after`: ids of tasks that must be done first. Use it only when a contract is not enough.
 - `size`: small, medium or large.

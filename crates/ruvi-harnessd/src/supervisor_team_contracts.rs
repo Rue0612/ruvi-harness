@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use collective::cartography::contracts::{ContractsAsk, Finding};
 use collective::plan::{Contract, Plan, Task};
-use collective::team::contracts::{Files, Side, StubError, broken, files_to_read, with_stubs};
+use collective::team::contracts::{Files, StubError, broken, files_to_read, sides, with_stubs};
 use collective::team::{Code, Failure, Team};
 
 use crate::cartography::stubs::contract_findings;
@@ -150,13 +150,7 @@ impl Supervisor {
         plan: &Plan,
         task: &Task,
     ) -> Result<Option<Failure>, String> {
-        let owned = plan.contracts_called(&task.provides);
-        let used = plan.contracts_called(&task.needs);
-        let sides: Vec<(Side, &Contract)> = owned
-            .into_iter()
-            .map(|contract| (Side::Owner, contract))
-            .chain(used.into_iter().map(|contract| (Side::User, contract)))
-            .collect();
+        let sides = sides(plan, task);
         if sides.is_empty() {
             return Ok(None);
         }

@@ -72,11 +72,31 @@ fn models() -> Value {
     })
 }
 
+/// What all agents spent, of their limit.
+fn limits() -> Value {
+    let none = json!({ "cap": null, "fromConfig": false });
+    json!({
+        "all": {
+            "cost": { "used": 3_100_000, "cap": 25_000_000 },
+            "tokens": { "used": 0, "cap": 2_000_000 },
+        },
+        "each": { "cost": none, "tokens": none },
+        "agent": null,
+    })
+}
+
 /// The new agent, as `agent/list` has it once its chat opens.
 fn listed(root: &Path) -> Value {
     json!({ "agents": [
         { "id": "codex-1", "repoRoot": root, "backend": "codex", "model": "o3" },
     ] })
+}
+
+fn sign_ins() -> Value {
+    json!({ "signIns": [{
+        "agent": "claude", "name": "Claude", "program": "Claude Code",
+        "account": { "name": "me", "plan": null, "endsAt": null }, "keptIn": "/kept",
+    }] })
 }
 
 fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
@@ -89,9 +109,11 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
     vec![
         ("backend/list", Ok(backends)),
         ("model/list", Ok(models())),
+        ("limit/list", Ok(limits())),
         ("worktree/list", Ok(worktrees)),
         ("chat/list", Ok(json!({ "chats": [{}, {}, {}, {}] }))),
         ("agent/list", Ok(json!({ "agents": [{}, {}, {}] }))),
+        ("sign_in/list", Ok(sign_ins())),
     ]
 }
 
@@ -117,7 +139,7 @@ impl Rig {
             (&tab["home"], &tab["atStart"]),
             (&json!(true), &json!(true))
         );
-        let first = rig.take(home_methods::HOME_UPDATE, &Value::Null).await;
+        let first = rig.take(methods::HOME_UPDATE, &Value::Null).await;
         assert_eq!(first["status"][0]["text"], "Build");
         let input = rig
             .take(methods::UI_INPUT_OPEN, &json!({ "input": BOX }))
@@ -153,7 +175,7 @@ impl Rig {
     /// The first update that `matches`.
     async fn shows(&mut self, matches: impl Fn(&Value) -> bool) -> Value {
         loop {
-            let update = self.take(home_methods::HOME_UPDATE, &Value::Null).await;
+            let update = self.take(methods::HOME_UPDATE, &Value::Null).await;
             if matches(&update) {
                 return update;
             }
@@ -181,12 +203,22 @@ async fn it_offers_the_last_agent_and_real_counts() {
     let update = rig.shows(|u| agent(u) == "codex · o3").await;
     let menu = &update["menu"];
     let keys = menu.as_array().unwrap().iter().map(|line| &line["key"]);
-    assert_eq!(keys.collect::<Vec<_>>(), ["n", "m", "p", "w", "c", "a"]);
+    assert_eq!(
+        keys.collect::<Vec<_>>(),
+        ["n", "m", "p", "w", "c", "a", "l"]
+    );
     assert_eq!(
         (&menu[1]["note"], &menu[3]["note"], &menu[4]["note"]),
         (&json!("3 open"), &json!("2"), &json!("4"))
     );
     assert_eq!(menu[5]["note"], "claude · sonnet");
+    assert_eq!(menu[6]["note"], "$3.10 of $25.00");
+    let update = rig.shows(|u| !u["menu"][7].is_null()).await;
+    let line = &update["menu"][7];
+    assert_eq!(
+        (&line["key"], &line["note"]),
+        (&json!("s"), &json!("claude · me"))
+    );
     let chosen = |tab: u64| rig.home.action(json!({ "tab": tab, "action": MAP }));
     assert_eq!(
         (chosen(TAB).as_deref(), chosen(CHAT_TAB)),
@@ -235,11 +267,11 @@ async fn a_text_becomes_the_first_message_of_a_new_chat() {
             .complete(&json!({ "id": call["id"], "result": null }));
         let method = call["method"].as_str().unwrap().to_owned();
         match method.as_str() {
-            home_methods::UI_INPUT_STATUS => {
+            methods::UI_INPUT_STATUS => {
                 assert_eq!(call["params"]["status"][0]["text"], "Plan");
                 assert_eq!(call["params"]["status"][1]["text"], " · codex · o3");
             }
-            home_methods::HOME_CLOSE => assert_eq!(call["params"]["tab"], TAB),
+            methods::HOME_CLOSE => assert_eq!(call["params"]["tab"], TAB),
             methods::CHAT_APPEND => {
                 assert_eq!(call["params"]["blocks"][0]["text"], "Count words");
             }
@@ -265,7 +297,7 @@ async fn a_failed_start_gives_the_text_back() {
         update["message"]["text"],
         "codex did not start: claude is not installed"
     );
-    let back = rig.take(home_methods::UI_INPUT_RESTORE, &Value::Null).await;
+    let back = rig.take(methods::UI_INPUT_RESTORE, &Value::Null).await;
     assert_eq!(back, json!({ "input": BOX, "text": "Count words" }));
 }
 
@@ -282,7 +314,7 @@ async fn without_the_daemon_it_says_so() {
         "{message}"
     );
     assert!(rig.submit("Count words"));
-    rig.take(home_methods::UI_INPUT_RESTORE, &Value::Null).await;
+    rig.take(methods::UI_INPUT_RESTORE, &Value::Null).await;
 }
 
 #[tokio::test]
@@ -310,7 +342,7 @@ async fn a_daemon_started_later_is_found() {
     };
     rig.shows(off).await;
     assert!(rig.submit("Count words"));
-    let back = rig.take(home_methods::UI_INPUT_RESTORE, &Value::Null).await;
+    let back = rig.take(methods::UI_INPUT_RESTORE, &Value::Null).await;
     assert_eq!(back["text"], "Count words");
     rig.shows(|u| off(u) && u["message"]["style"] == "error")
         .await;

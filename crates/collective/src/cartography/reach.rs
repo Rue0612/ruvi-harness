@@ -4,9 +4,9 @@
 //! Only calls count. A test that names a type runs none of its methods, so
 //! `references_type` and `implements` edges are not followed.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
-use super::graph::{Edge, EdgeKind, NodeId, SymbolGraph};
+use super::graph::{EdgeKind, NodeId, SymbolGraph};
 
 impl SymbolGraph {
     /// Every symbol `roots` may call, directly or not, and whether some
@@ -14,16 +14,15 @@ impl SymbolGraph {
     /// the answer, as certain.
     #[must_use]
     pub fn called_from(&self, roots: &[NodeId]) -> BTreeMap<NodeId, bool> {
-        let mut outgoing: HashMap<NodeId, Vec<&Edge>> = HashMap::new();
-        for edge in self.edges().iter().filter(|e| e.kind == EdgeKind::Calls) {
-            outgoing.entry(edge.from).or_default().push(edge);
-        }
         let mut reached: BTreeMap<NodeId, bool> = roots.iter().map(|node| (*node, true)).collect();
         // Certain chains first, so a later ambiguous one never hides them.
         for certain in [true, false] {
             let mut queue: VecDeque<NodeId> = reached.keys().copied().collect();
             while let Some(node) = queue.pop_front() {
-                for edge in outgoing.get(&node).into_iter().flatten() {
+                for edge in self
+                    .outgoing(node)
+                    .filter(|edge| edge.kind == EdgeKind::Calls)
+                {
                     if (certain && edge.ambiguous) || reached.contains_key(&edge.to) {
                         continue;
                     }

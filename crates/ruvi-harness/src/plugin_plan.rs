@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 
+use ruvi_plugin_sdk::protocol::Level;
 use serde_json::json;
 
 use super::{Doing, NOTHING, question};
@@ -14,7 +15,6 @@ use crate::plan_pages::Plan;
 use crate::plan_text::Edit;
 use crate::plugin::show;
 use crate::plugin::tabs::open_chat;
-use crate::protocol::Level;
 use crate::team_list::Draft;
 use crate::team_map_cards::tokens;
 use crate::team_map_drafts::{REFUSE, START};

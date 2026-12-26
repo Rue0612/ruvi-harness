@@ -4,6 +4,8 @@
 //! One thread does both, in order: a chat opened again shows all that the
 //! tab before it did.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::hash::{BuildHasher as _, RandomState};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -11,13 +13,13 @@ use std::time::Duration;
 
 use ruvi_harnessd::chats::messages::Block;
 use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_plugin_sdk::protocol::{Level, MessageParams, methods};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::chat::{Target, locate};
-use crate::host::Host;
-use crate::protocol::{Level, NotifyParams, methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Most blocks sent in one call. A full one takes 128 KiB, and a call to
 /// the daemon at most 4 MiB.
@@ -25,6 +27,10 @@ pub const TOGETHER: usize = 16;
 /// How long a plugin that ends waits for the last blocks. Ruvi stops it
 /// after two seconds.
 const LAST_WAIT: Duration = Duration::from_secs(1);
+
+/// Maximum restarts when a concurrent save or compaction invalidates a
+/// multi-page read cursor.
+const MAX_READ_RETRIES: usize = 5;
 
 enum Job {
     Save(Target, Block),
@@ -43,6 +49,10 @@ pub struct Saver {
 struct Page {
     blocks: Vec<Block>,
     next: Option<usize>,
+    #[serde(default)]
+    revision: Option<u64>,
+    #[serde(default)]
+    reset: bool,
 }
 
 impl Saver {
@@ -92,7 +102,7 @@ fn work(todo: &Receiver<Job>, host: &Host) {
                     Ok(_) | Err(ClientError::NotRunning(_)) => {}
                     Err(err) if !told => {
                         told = true;
-                        let params = NotifyParams {
+                        let params = MessageParams {
                             message: format!("chats are not saved: {err}"),
                             level: Level::Warn,
                         };
@@ -119,15 +129,54 @@ fn call(target: &Target, method: &str, mut params: Value) -> Result<Value, Clien
 }
 
 fn read(target: &Target) -> Result<Vec<Block>, ClientError> {
-    let (mut blocks, mut from) = (Vec::new(), Some(0));
-    while let Some(start) = from {
-        let page: Page =
-            serde_json::from_value(call(target, "chat/read", json!({ "from": start }))?)?;
-        blocks.extend(page.blocks);
-        // Never back: a daemon that errs must not keep this going.
-        from = page.next.filter(|next| *next > start);
+    let mut retries = 0;
+    loop {
+        let (mut blocks, mut from, mut revision) = (Vec::new(), Some(0), None);
+        let mut restarted = false;
+        while let Some(start) = from {
+            let mut params = json!({ "from": start });
+            if let Some(rev) = revision {
+                params["revision"] = json!(rev);
+            }
+            let page: Page = serde_json::from_value(call(target, "chat/read", params)?)?;
+            if page.reset {
+                restarted = true;
+                break;
+            }
+            blocks.extend(page.blocks);
+            if page.revision.is_some() {
+                revision = page.revision;
+            }
+            // Never back: a daemon that errs must not keep this going.
+            from = page.next.filter(|next| *next > start);
+        }
+        if !restarted {
+            return Ok(latest(blocks));
+        }
+        retries += 1;
+        if retries > MAX_READ_RETRIES {
+            return Err(ClientError::Io(std::io::Error::other(
+                "chat history changed repeatedly while reading",
+            )));
+        }
     }
-    Ok(blocks)
+}
+
+/// Each block once, in its first place with its latest text: one that
+/// changed while the pages were read comes again in a later page.
+fn latest(blocks: Vec<Block>) -> Vec<Block> {
+    let mut places = HashMap::new();
+    let mut shown: Vec<Block> = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        match places.entry((block.writer.clone(), block.block)) {
+            Entry::Occupied(at) => shown[*at.get()] = block,
+            Entry::Vacant(at) => {
+                at.insert(shown.len());
+                shown.push(block);
+            }
+        }
+    }
+    shown
 }
 
 /// Shown in a chat whose worktree was gone. The agent hears it too.
@@ -160,7 +209,12 @@ pub fn find(target: &Target) -> Result<Option<PathBuf>, String> {
 
 /// Starts the agent of `target`'s saved chat again. Blocks on the daemon.
 pub fn go_on(target: &Target) -> Result<GoesOn, String> {
-    let started = call(target, "chat/continue", json!({})).map_err(|err| err.to_string())?;
+    start_again(target).map_err(|err| err.to_string())
+}
+
+/// Like [`go_on`], with the daemon's own error.
+pub fn start_again(target: &Target) -> Result<GoesOn, ClientError> {
+    let started = call(target, "chat/continue", json!({}))?;
     Ok(GoesOn {
         worktree: PathBuf::from(started["agent"]["worktree"].as_str().unwrap_or_default()),
         remade: started["remade"] == true,

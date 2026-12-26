@@ -1,4 +1,4 @@
-//! End-to-end thin-plugin `:Harness` IPC over `0700` `daemon.sock` (`SO_PEERCRED`),
+//! End-to-end thin-plugin `:harness` IPC over `0700` `daemon.sock` (`SO_PEERCRED`),
 //! configured from trusted TOML, plus a real Linux Landlock narrowed-grant
 //! connectivity test (`sandbox-exec` with no `--network`).
 
@@ -12,11 +12,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ruvi_harness::commands::{Subcommand, run_via_daemon};
 use ruvi_harness::git::NO_GLOBAL_CONFIG;
-use ruvi_harness::protocol::Level;
 use ruvi_harness_sandbox::unix_socket;
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use ruvi_harnessd::supervisor::Supervisor;
 use ruvi_harnessd::trusted_config::load_trusted_config;
+use ruvi_plugin_sdk::protocol::Level;
 use serde_json::Value;
 
 #[cfg(target_os = "linux")]
@@ -158,6 +158,16 @@ write_policy = "review"
     let discarded = run(Subcommand::Discard("claude-1".into()));
     assert_eq!(discarded.message, "claude-1: removed");
     assert_eq!(run(Subcommand::List).message, "no agent worktrees");
+
+    let usage = run(Subcommand::Usage);
+    assert_eq!(usage.level, Level::Info, "{}", usage.message);
+    assert!(
+        usage.message.contains(
+            "session usage: 0 / 2M tok (2M left) · $0.00 / $25.00 ($25.00 left) · agents 0/4"
+        ),
+        "{}",
+        usage.message
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -206,6 +216,7 @@ fn confined_plugin_talks_to_the_daemon(plugin_data: &str) {
         execute: LOADER_DIRS.iter().map(Into::into).collect(),
         network: false,
         proxy_socket: None,
+        callback_socket: None,
         limits: ruvi_harness::sandbox::ResourceLimits::default(),
     };
     policy.read.push(exe_dir.clone());

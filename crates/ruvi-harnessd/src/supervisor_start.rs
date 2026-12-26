@@ -17,14 +17,15 @@ use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENTS_DIR, AgentInfo, LaunchInputs, launch};
+use crate::agents_launch::LaunchError;
 use crate::backend::BackendCapabilities;
-use crate::chats::{Chat, ChatKey, Hold, now};
+use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
 use crate::supervisor::{
-    AGENT_ERROR, CHAT_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
-    parse_params,
+    AGENT_ERROR, CHAT_ERROR, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
+    err_code, parse_params,
 };
 use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
 use crate::supervisor_models::check_name;
@@ -66,6 +67,7 @@ impl Supervisor {
         let model = req.model.clone().or_else(chosen);
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
+        self.repo_cache.insert(&req.repo_path, &store);
         let lease_id = self.acquire_agent_lease(&req.backend)?;
         let started = self.start_new(&store, (&req.backend, &config, model), lease_id, |_| Ok(()));
         self.answer(lease_id, started)
@@ -116,6 +118,7 @@ impl Supervisor {
         let req: AgentIdParams = parse_params(params)?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
+        self.repo_cache.insert(&req.repo_path, &store);
         let key = ChatKey::new(store.repo_root(), &req.id).map_err(err_code(CHAT_ERROR))?;
         let hold = self.chats.hold(&key).map_err(err_code(CHAT_ERROR))?;
         let mut chat = self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
@@ -267,7 +270,9 @@ impl Supervisor {
         let memory = self.chats.memory_dir(start.hold.key(), number);
         let told_first = self.told_at_start(&start)?;
         let hold = Arc::new(start.hold);
+        let sign_in = self.sign_in_of(backend, start.config);
         let launched = launch(&LaunchInputs {
+            limits: self.limits.saved(),
             backend_id: backend,
             config: start.config,
             worktree,
@@ -290,21 +295,25 @@ impl Supervisor {
             model: start.model.clone(),
             resume: start.resume,
             told_first,
+            sign_in: sign_in.as_ref(),
+            max_env_secrets: self.config.max_env_secrets,
         });
-        let kept = launched.map_err(err_code(AGENT_ERROR)).and_then(|started| {
-            let chat = Chat {
-                model: start.model.clone(),
-                memory: number,
-                ..chat_of(&started.0.info, start.resume)
-            };
-            match self.chats.store(&hold, &chat) {
-                Ok(()) => Ok(started),
-                Err(err) => {
-                    started.0.stop();
-                    Err((CHAT_ERROR, err.to_string()))
+        let kept = launched
+            .map_err(|err| launch_error(&err))
+            .and_then(|started| {
+                let chat = Chat {
+                    model: start.model.clone(),
+                    memory: number,
+                    ..chat_of(&started.0.info, start.resume)
+                };
+                match self.chats.store(&hold, &chat) {
+                    Ok(()) => Ok(started),
+                    Err(err) => {
+                        started.0.stop();
+                        Err((CHAT_ERROR, err.to_string()))
+                    }
                 }
-            }
-        });
+            });
         let (slot, capabilities) = kept.inspect_err(|_| {
             let _ = fs::remove_dir_all(&agent_dir);
         })?;
@@ -332,5 +341,14 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         model: None,
         unread: resume.is_some_and(|chat| chat.unread),
         memory: 0,
+        works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
     }
+}
+
+fn launch_error(err: &LaunchError) -> RpcError {
+    let code = match err {
+        LaunchError::NotSignedIn(_) => NOT_SIGNED_IN,
+        _ => AGENT_ERROR,
+    };
+    (code, err.to_string())
 }

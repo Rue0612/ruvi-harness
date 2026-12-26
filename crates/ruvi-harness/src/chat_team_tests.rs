@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use super::super::{Start, Target, open};
 use super::*;
-use crate::protocol_home::methods as home_methods;
 use crate::test_daemon::Ruvi;
+use ruvi_plugin_sdk::protocol::methods as home_methods;
 
 const INPUT: u64 = 3;
 const TIMEOUT_SECS: u64 = 60;

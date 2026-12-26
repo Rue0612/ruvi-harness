@@ -7,7 +7,8 @@
 
 use std::sync::Arc;
 
-use collective::team::{HelpReason, TOOL_TEAM_FORM};
+use collective::team::HelpReason;
+pub use collective::team::TOOL_TEAM_FORM;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -137,7 +138,8 @@ pub fn definition() -> Value {
             `src/a.rs::Store::save`) and `ask_test` (test) are answered at once; \
             `refuse_work` (task, test that fails) when you can't build on accepted work you got; \
             `help` (reason) when you can't go on, which closes you. \
-            A signature has only names that exist; call a new parameter `_`.",
+            A new name in a signature waits for the user's yes, so use names that exist when \
+            you can, and call a parameter `_`.",
         "inputSchema": {
             "type": "object",
             "properties": {

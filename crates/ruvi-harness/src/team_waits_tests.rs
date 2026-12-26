@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use super::*;
 use crate::agents_map_cards::Running;
 use crate::test_daemon::{Ruvi, fake};
@@ -47,7 +49,7 @@ fn everything_the_teams_want_is_in_the_list() {
     let all = list(&now.teams, Path::new("/p"), &Chats::default());
     let shown: Vec<_> = all
         .iter()
-        .map(|w| (w.item.kind, &*w.item.text, &*w.item.place))
+        .map(|w| (&*w.item.kind, &*w.item.text, &*w.item.place))
         .collect();
     let agent = "Servers › c-5";
     assert_eq!(

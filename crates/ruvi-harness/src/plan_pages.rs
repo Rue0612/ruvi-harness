@@ -4,9 +4,10 @@
 //! All of the text shows. Ruvi cuts a line at the window's edge, so a longer
 //! one goes on in the next: a plan can't hide what it asks for.
 
+use ruvi_plugin_sdk::protocol::{Span, Style};
 use serde::Deserialize;
 
-use crate::protocol_home::{Span, Style};
+use crate::mode::span;
 
 /// Longest line of a page, in columns: what fits in a terminal of 80.
 const COLUMNS: usize = 76;
@@ -160,8 +161,8 @@ impl Plan {
             crate::agents_map_cards::count(self.at_once, "agent")
         );
         vec![
-            Span::new("WHO RUNS WHEN", Style::Muted),
-            Span::new(at_once, Style::Muted),
+            span("WHO RUNS WHEN", Style::Muted),
+            span(at_once, Style::Muted),
         ]
     }
 
@@ -184,15 +185,15 @@ impl Plan {
                 Style::Muted
             };
             let bar = vec![
-                Span::new(" ".repeat(NAMES + from), Style::Normal),
-                Span::new(bar, style),
+                span(" ".repeat(NAMES + from), Style::Normal),
+                span(bar, style),
             ];
             let Some(name) = lines.last_mut().filter(|_| width(&task.id) < NAMES) else {
                 lines.push(bar);
                 continue;
             };
             let gap = NAMES - width(&task.id) + from;
-            name.push(Span::new(" ".repeat(gap), Style::Normal));
+            name.push(span(" ".repeat(gap), Style::Normal));
             name.extend(bar.into_iter().skip(1));
         }
         lines
@@ -202,7 +203,7 @@ impl Plan {
     /// is not.
     fn one(&self, task: &PlanTask) -> Vec<Line> {
         let mut lines = wrapped("", &task.id, Style::Accent);
-        lines.push(vec![Span::new(&*task.size, Style::Muted)]);
+        lines.push(vec![span(&*task.size, Style::Muted)]);
         lines.extend(wrapped("", &task.goal, Style::Normal));
         lines.push(Vec::new());
         let from = |name: &String| {
@@ -212,7 +213,7 @@ impl Plan {
         };
         let uses: Vec<String> = task.needs.iter().map(from).collect();
         for (name, values, style) in [
-            ("Only it changes", &task.owns, Style::Normal),
+            ("Changes only", &task.owns, Style::Normal),
             ("Gives", &task.provides, Style::Ok),
             ("Uses", &uses, Style::Ok),
             ("Waits for", &task.after, Style::Normal),
@@ -227,8 +228,8 @@ impl Plan {
         }
         lines.push(Vec::new());
         lines.push(vec![
-            Span::new("THE TEST THAT JUDGES IT", Style::Muted),
-            Span::new("   its agent never sees it", Style::Warn),
+            span("THE TEST THAT JUDGES IT", Style::Muted),
+            span("   its agent never sees it", Style::Warn),
         ]);
         let test = format!("{} in {}", task.test.name, task.test.file);
         lines.extend(wrapped("", &test, Style::Muted));
@@ -242,7 +243,7 @@ impl Plan {
 }
 
 fn heading(text: &str) -> Line {
-    vec![Span::new(text, Style::Muted)]
+    vec![span(text, Style::Muted)]
 }
 
 fn listed(names: &[&str]) -> String {
@@ -285,9 +286,9 @@ fn wrapped(before: &str, text: &str, style: Style) -> Vec<Line> {
         } else {
             " ".repeat(width(before))
         };
-        let mut line = vec![Span::new(now, style)];
+        let mut line = vec![span(now, style)];
         if !start.is_empty() {
-            line.insert(0, Span::new(start, Style::Muted));
+            line.insert(0, span(start, Style::Muted));
         }
         lines.push(line);
         rest = later;

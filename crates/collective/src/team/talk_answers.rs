@@ -115,9 +115,12 @@ impl Team {
                     Err(_) => Item::parse(what).map_err(|_| FormError::NoItem)?,
                 };
                 let owns = |t: &&Task| t.owns.iter().any(|its| its.contains(&item));
-                Ok(match self.plan.tasks.iter().find(owns) {
-                    Some(task) => format!("Task `{}` owns it.", task.id),
-                    None => "No task of the plan owns it.".to_owned(),
+                let owners = self.plan.tasks.iter().filter(owns);
+                let owners: Vec<String> = owners.map(|t| format!("`{}`", t.id)).collect();
+                Ok(match owners.as_slice() {
+                    [] => "No task of the plan owns it.".to_owned(),
+                    [one] => format!("Task {one} owns it."),
+                    all => format!("Tasks {} own it, one after the other.", all.join(", ")),
                 })
             }
             Question::TestFails(test) => {

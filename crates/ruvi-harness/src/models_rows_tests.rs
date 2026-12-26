@@ -17,10 +17,12 @@ fn choices() -> Choices {
             AgentModels {
                 id: "claude".to_owned(),
                 models: vec!["opus".to_owned(), "sonnet".to_owned()],
+                problem: None,
             },
             AgentModels {
                 id: "antigravity".to_owned(),
                 models: Vec::new(),
+                problem: None,
             },
         ],
         ..Choices::default()
@@ -57,7 +59,7 @@ fn every_role_shows_its_choice_or_the_default() {
 #[test]
 fn a_chat_picks_from_the_models_of_each_agent() {
     let now = choice("claude", Some("sonnet"));
-    let screen = models(&choices(), Role::ThisChat, Some(&now), true);
+    let screen = models(&choices(), Role::ThisChat, Some(&now), &Top::Tabs);
     assert_eq!(
         picks(&screen),
         [
@@ -78,7 +80,7 @@ fn a_chat_picks_from_the_models_of_each_agent() {
 #[test]
 fn a_role_can_use_the_default() {
     let now = choice("claude", None);
-    let screen = models(&choices(), Role::Team, Some(&now), false);
+    let screen = models(&choices(), Role::Team, Some(&now), &Top::Role);
     assert_eq!(&picks(&screen)[..2], [None, Some(now)],);
     assert!(texts(&screen).contains(&"Use the default  claude · sonnet".to_owned()));
 }
@@ -86,4 +88,40 @@ fn a_role_can_use_the_default() {
 #[test]
 fn control_characters_of_a_name_are_not_shown() {
     assert_eq!(choice("claude", Some("a\u{1b}b")).name(), "claude · ab");
+}
+
+/// An agent of a team only changes its model; one of no team may also be
+/// another agent.
+#[test]
+fn an_agent_of_a_team_keeps_its_agent() {
+    let now = choice("claude", Some("sonnet"));
+    let of = |in_team| {
+        let top = Top::Agent {
+            id: "claude-6",
+            in_team,
+        };
+        models(&choices(), Role::ThisChat, Some(&now), &top)
+    };
+    let team = of(true);
+    assert_eq!(texts(&team)[0], "Model of: claude-6");
+    assert_eq!(
+        picks(&team),
+        [Some(choice("claude", Some("opus"))), Some(now.clone())]
+    );
+    assert_eq!(picks(&of(false)).len(), 3);
+}
+
+#[test]
+fn an_agent_without_models_says_why() {
+    let mut choices = choices();
+    choices.agents[1].models.clear();
+    let screen = models(&choices, Role::Default, None, &Top::Role);
+    assert!(texts(&screen).join("\n").contains("It lists no models."));
+    choices.agents[1].problem = Some("no sandbox".to_owned());
+    let screen = models(&choices, Role::Default, None, &Top::Role);
+    assert!(
+        texts(&screen)
+            .join("\n")
+            .contains("Its models can't be listed: no sandbox")
+    );
 }

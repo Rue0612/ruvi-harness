@@ -1,32 +1,56 @@
 //! The agent and model of one chat (harness decision `0042`): shown under
 //! it, and changed from the window of AI models.
 
+use ruvi_plugin_sdk::protocol::{
+    InputRef, Style, UiInputKeyParams, UiInputStatusParams, ViewKey, methods,
+};
+use ruvi_plugin_sdk::tokio::host::Host;
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use super::{Chats, Start, Target};
 use crate::chat_output;
-use crate::host::Host;
-use crate::mode::Mode;
+use crate::limits_view::Agent;
+use crate::mode::{Mode, span, view_key};
 use crate::models_rows::Choice;
-use crate::models_view::{FromChat, ask};
-use crate::protocol_home::{
-    InputKeyParams, InputStatusParams, Span, Style, ViewKey, methods as home_methods,
-};
+use crate::models_view::{For, Who, ask};
 
 /// What the box sends for the key that opens the window.
 pub(super) const CHANGE_AI: &str = "ai";
+/// What it sends for the key that opens the spending limits.
+const CHANGE_LIMIT: &str = "limit";
 
-/// What the agent of `target` runs, when the daemon says.
-pub(super) async fn running(target: &Target) -> Option<Choice> {
+/// What the agent of `target` runs, or ran last if it ended, when the daemon
+/// says.
+pub(crate) async fn runs(target: &Target) -> Option<Choice> {
+    if let Some(agent) = listed(target).await {
+        return choice(&agent, "backend");
+    }
+    let params = json!({ "repoPath": target.project_root });
+    let list = ask(&target.socket, "chat/list", params).await.ok()?;
+    let mut chats = list["chats"].as_array()?.iter();
+    choice(
+        chats.find(|c| c["id"].as_str() == Some(&target.id))?,
+        "backend",
+    )
+}
+
+/// The agent of `target` in `agent/list`, while it runs.
+async fn listed(target: &Target) -> Option<Value> {
     let list = ask(&target.socket, "agent/list", Value::Null).await.ok()?;
-    let agents = list["agents"].as_array()?;
-    let agent = agents.iter().find(|a| {
+    let mut agents = list["agents"].as_array()?.iter();
+    let found = agents.find(|a| {
         a["id"].as_str() == Some(&target.id)
-            && a["repoRoot"].as_str().map(std::path::Path::new) == Some(&target.project_root)
-    })?;
+            && a["repoRoot"].as_str().map(Path::new) == Some(&target.project_root)
+    });
+    found.cloned()
+}
+
+fn choice(of: &Value, agent: &str) -> Option<Choice> {
     Some(Choice {
-        agent: agent["backend"].as_str()?.to_owned(),
-        model: agent["model"].as_str().map(str::to_owned),
+        agent: of[agent].as_str()?.to_owned(),
+        model: of["model"].as_str().map(str::to_owned),
     })
 }
 
@@ -35,12 +59,15 @@ pub(super) async fn running(target: &Target) -> Option<Choice> {
 pub(super) fn show_status(host: &Host, input: u64, mode: Mode, ai: Option<&Choice>) {
     let mut status = vec![mode.span()];
     if let Some(ai) = ai {
-        status.push(Span::new(format!(" · {}", ai.name()), Style::Muted));
+        status.push(span(format!(" · {}", ai.name()), Style::Muted));
     }
     let host = host.clone();
     tokio::spawn(async move {
-        let params = InputStatusParams { input, status };
-        let shown = host.request::<_, Value>(home_methods::UI_INPUT_STATUS, &params);
+        let params = UiInputStatusParams {
+            input: InputRef(input),
+            status,
+        };
+        let shown = host.request::<_, Value>(methods::UI_INPUT_STATUS, &params);
         if let Err(err) = shown.await {
             eprintln!("ruvi-harness: cannot show the mode: {err}");
         }
@@ -50,14 +77,42 @@ pub(super) fn show_status(host: &Host, input: u64, mode: Mode, ai: Option<&Choic
 impl Chats {
     /// The chat whose box asks for the window of AI models with a
     /// `ui/input/key`.
-    pub fn asks_ai(&self, params: &Value) -> Option<FromChat> {
-        let InputKeyParams { input, action } = serde_json::from_value(params.clone()).ok()?;
+    pub fn asks_ai(&self, params: &Value) -> Option<For> {
+        let UiInputKeyParams {
+            input: InputRef(input),
+            action,
+        } = serde_json::from_value(params.clone()).ok()?;
         let chats = self.lock();
         let chat = chats.get(&input).filter(|_| action == CHANGE_AI)?;
-        Some(FromChat {
-            input,
+        Some(For {
+            who: Who::Chat(input),
             now: chat.ai.clone(),
         })
+    }
+
+    /// The agent of the chat whose box asks for the spending limits with a
+    /// `ui/input/key`.
+    pub fn asks_limits(&self, params: &Value) -> Option<Agent> {
+        let UiInputKeyParams {
+            input: InputRef(input),
+            action,
+        } = serde_json::from_value(params.clone()).ok()?;
+        let chats = self.lock();
+        let chat = chats.get(&input).filter(|_| action == CHANGE_LIMIT)?;
+        Some(Agent {
+            root: chat.target.project_root.clone(),
+            id: chat.target.id.clone(),
+        })
+    }
+
+    /// The box of the open chat with agent `id` of the project at `root`.
+    pub fn box_of(&self, root: &Path, id: &str) -> Option<u64> {
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let root = real(root);
+        let chats = self.lock();
+        let mut all = chats.iter();
+        let found = all.find(|(_, c)| c.target.id == id && real(&c.target.project_root) == root);
+        found.map(|(input, _)| *input)
     }
 
     /// Changes what the chat in box `input` runs, and says so in it.
@@ -78,6 +133,14 @@ impl Chats {
                 "ai",
                 &format!("{} is starting…", to.agent),
             ));
+        }
+        // Another agent takes the place of a running one.
+        if other && listed(&target).await.is_none() {
+            let its = json!({ "repoPath": target.project_root, "id": target.id });
+            if let Err(problem) = ask(&target.socket, "chat/continue", its).await {
+                feed.show(chat_output::note("error", &problem));
+                return;
+            }
         }
         let params = json!({
             "repoPath": target.project_root,
@@ -110,7 +173,10 @@ impl Chats {
 pub(super) fn box_keys(start: &Start) -> Vec<ViewKey> {
     let mut keys = vec![Mode::key(&start.mode_key)];
     if !start.ai_key.is_empty() {
-        keys.push(ViewKey::new(&start.ai_key, CHANGE_AI, "AI"));
+        keys.push(view_key(&start.ai_key, CHANGE_AI, "AI"));
+    }
+    if !start.limit_key.is_empty() {
+        keys.push(view_key(&start.limit_key, CHANGE_LIMIT, "limits"));
     }
     keys
 }

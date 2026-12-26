@@ -14,6 +14,8 @@ const NOTES: &str = "src/notes.rs";
 
 #[path = "hidden_tests.rs"]
 mod hidden;
+#[path = "layout_tests.rs"]
+mod layout_tests;
 #[path = "runs_tests.rs"]
 mod runs;
 

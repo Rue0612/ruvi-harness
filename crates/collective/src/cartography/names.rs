@@ -140,21 +140,6 @@ pub fn qualname_segments(qualname: &str) -> impl Iterator<Item = &str> {
     segments.into_iter()
 }
 
-/// The segments a reference path must match: `crate` becomes the crate's
-/// name (or is dropped when it has none) and scope keywords are dropped.
-#[must_use]
-pub fn path_key(path: &[String], own_crate: Option<&str>) -> Vec<String> {
-    let mut key = Vec::with_capacity(path.len());
-    for (index, segment) in path.iter().enumerate() {
-        if index == 0 && segment == CRATE_KEYWORD {
-            key.extend(own_crate.map(str::to_owned));
-        } else if !SCOPE_KEYWORDS.contains(&segment.as_str()) {
-            key.push(segment.clone());
-        }
-    }
-    key
-}
-
 /// Writes the normalized segments of `path` into `out` without cloning strings.
 pub(crate) fn path_key_into<'a>(
     path: &'a [String],

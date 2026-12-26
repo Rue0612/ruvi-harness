@@ -63,6 +63,41 @@ impl Plan {
         let wanted = |contract: &&Contract| names.contains(&contract.name);
         self.contracts.iter().filter(wanted).collect()
     }
+
+    /// Whether `task` starts only once the one called `first` is done,
+    /// directly or through others.
+    #[must_use]
+    pub fn comes_after(&self, task: &Task, first: &str) -> bool {
+        let mut seen: Vec<&str> = Vec::new();
+        let mut left: Vec<&Task> = vec![task];
+        while let Some(at) = left.pop() {
+            for id in &at.after {
+                if id == first {
+                    return true;
+                }
+                // A plan that was not checked yet may go in a circle.
+                if !seen.contains(&id.as_str()) {
+                    seen.push(id);
+                    left.extend(self.task(id));
+                }
+            }
+        }
+        false
+    }
+
+    /// The contracts that the work of `task` has to keep: those it writes,
+    /// and those that a task before it wrote in code that both own.
+    #[must_use]
+    pub fn contracts_kept_by(&self, task: &Task) -> Vec<&Contract> {
+        let wrote = |by: &Task, contract: &Contract| by.provides.contains(&contract.name);
+        let kept = |contract: &&Contract| {
+            let mut writers = self.tasks.iter().filter(|by| wrote(by, contract));
+            wrote(task, contract)
+                || task.owns.iter().any(|own| own.contains(&contract.item))
+                    && writers.any(|by| self.comes_after(task, &by.id))
+        };
+        self.contracts.iter().filter(kept).collect()
+    }
 }
 
 /// A function or type that one task writes and others use.
@@ -87,7 +122,8 @@ pub struct Task {
     pub goal: String,
     /// How much work it is, next to the others.
     pub size: Size,
-    /// The code that only this task changes.
+    /// The code it changes. No other task that may run at the same time
+    /// owns it.
     pub owns: Vec<Item>,
     /// The contracts it writes.
     #[serde(default)]

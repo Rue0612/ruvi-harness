@@ -1,25 +1,26 @@
 //! One turn of a chat: a message to the agent, the output it streams back,
 //! and the review of its work (harness decision `0005`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::host::Host;
 use ruvi_harnessd::agent_team::{AGENT_TEAM, CHOICE, TeamChoice};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
+use ruvi_plugin_sdk::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND, TabRef};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::chat::Target;
+use crate::chat::{Target, is_running};
 use crate::chat_feed::{Feed, Opens};
-use crate::chat_history::{REMADE, find, go_on};
+use crate::chat_history::{REMADE, find, start_again};
 use crate::chat_marks::{Mark, Marked};
 use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
 use crate::confirm;
+use crate::home_launch::signed_out;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
-use crate::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND};
 use crate::review::{self, Reviews};
 use crate::team_card;
 
@@ -34,6 +35,17 @@ pub struct Ended {
     pub end: TurnEnd,
     /// The user chose one agent for the plan of a turn that only read.
     pub alone: bool,
+    /// It failed because the agent's sign-in ended.
+    pub signed_out: Option<SignedOut>,
+}
+
+/// How far a turn came before the agent's sign-in ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignedOut {
+    /// The agent did nothing with the message.
+    Before,
+    /// It had started to work.
+    Midway,
 }
 
 /// One message to the agent and what comes of it.
@@ -51,6 +63,8 @@ pub struct Turn {
     pub feedback: Option<Feedback>,
     /// Its agent may have closed, and then starts again first.
     pub wakes: bool,
+    /// The key that opens the spending limits.
+    pub(super) limit_key: String,
 }
 
 /// What the agent reads: what the harness says `ahead`, then the user's
@@ -66,16 +80,19 @@ impl Turn {
     /// Sends the message and shows the turn. `reviews` opens the review of
     /// its work.
     pub async fn run(mut self, reviews: Option<&Reviews>, outcomes: &Outcomes) -> Ended {
-        if self.wakes && !self.wake().await {
+        if self.wakes
+            && let Err(signed_out) = self.wake().await
+        {
             return Ended {
                 end: TurnEnd::Failed,
                 alone: false,
+                signed_out,
             };
         }
         let diagnostics = crate::diagnostics::fetch(&self.host).await;
         let runtime = tokio::runtime::Handle::current();
         let (host, target, feed) = (self.host.clone(), self.target.clone(), self.feed.clone());
-        let output = TurnOutput::new(&self.target.id, &self.worktree);
+        let output = TurnOutput::new(&self.target.id, &self.worktree).naming(&self.limit_key);
         let feedback = self.feedback.as_ref().map(|f| f.text.as_str());
         let (feedback, text) = (feedback.unwrap_or_default().to_owned(), self.text.clone());
         let (worktree, count) = (self.worktree.clone(), self.marked);
@@ -100,7 +117,8 @@ impl Turn {
             crate::diagnostics::attach(&mut params, diagnostics);
             marked.attach(&mut params);
             let mut team = |ask: &Value| {
-                let choice = choose_team(&runtime, &host, &feed, ask);
+                let waits = || is_at_work(&target, &worktree);
+                let choice = choose_team(&runtime, &host, &feed, ask, waits);
                 chosen.store(choice == Some(TeamChoice::OneAgent), Ordering::Release);
                 choice
             };
@@ -109,7 +127,7 @@ impl Turn {
                 let block = feed.wait(ChatBlockKind::Permission, &words, None);
                 // Ruvi must have the block before the question names it.
                 feed.wait_shown();
-                let tab = feed.tab();
+                let tab = TabRef(feed.tab());
                 let at = Some(ChatBlockRef { tab, block });
                 let outcome = crate::plugin::ask_user(&runtime, &host, ask, at);
                 feed.settle(block);
@@ -119,9 +137,9 @@ impl Turn {
             run_turn(&target, &params, output, &feed, &mut allow, &mut team)
         })
         .await;
-        let end = ended.unwrap_or_else(|err| {
+        let (end, signed_out) = ended.unwrap_or_else(|err| {
             eprintln!("ruvi-harness: a chat turn failed: {err}");
-            TurnEnd::Failed
+            (TurnEnd::Failed, None)
         });
         match end {
             TurnEnd::Finished => {
@@ -135,28 +153,41 @@ impl Turn {
             self.review(reviews, outcomes).await;
         }
         let alone = self.mode == Mode::Plan && alone.load(Ordering::Acquire);
-        Ended { end, alone }
+        Ended {
+            end,
+            alone,
+            signed_out,
+        }
     }
 
-    /// Starts the agent again if it closed. `false` when it can't.
-    async fn wake(&self) -> bool {
+    /// Starts the agent again if it closed. When it can't, says whether only
+    /// a sign-in is missing.
+    async fn wake(&self) -> Result<(), Option<SignedOut>> {
         let target = self.target.clone();
-        let woken = tokio::task::spawn_blocking(move || match find(&target)? {
-            Some(_) => Ok(false),
-            None => go_on(&target).map(|agent| agent.remade),
+        let woken = tokio::task::spawn_blocking(move || {
+            match find(&target).map_err(|problem| (problem, false))? {
+                Some(_) => Ok(false),
+                None => start_again(&target)
+                    .map(|agent| agent.remade)
+                    .map_err(|err| (err.to_string(), signed_out(&err))),
+            }
         });
-        match woken.await.unwrap_or_else(|err| Err(err.to_string())) {
+        match woken
+            .await
+            .unwrap_or_else(|err| Err((err.to_string(), false)))
+        {
             Ok(remade) => {
                 if remade {
                     self.feed.show(chat_output::note("worktree", REMADE));
                 }
-                true
+                Ok(())
             }
-            Err(problem) => {
+            Err((_, true)) => Err(Some(SignedOut::Before)),
+            Err((problem, false)) => {
                 let text = format!("{} did not start: {problem}", self.target.id);
                 let opens = Some(Opens::FailedTurn);
                 self.feed.wait(ChatBlockKind::Notice, &text, opens);
-                false
+                Err(None)
             }
         }
     }
@@ -174,26 +205,34 @@ impl Turn {
     }
 }
 
+/// Whether the agent of `target` still runs. A daemon that doesn't answer
+/// says nothing about it.
+fn is_at_work(target: &Target, worktree: &Path) -> bool {
+    let listed = DaemonClient::new(&target.socket).call("agent/list", &Value::Null);
+    listed.map_or(true, |list| is_running(&list, &target.id, worktree))
+}
+
 /// Shows the card that says one agent is enough, and returns the choice.
 fn choose_team(
     runtime: &tokio::runtime::Handle,
     host: &Host,
     feed: &Feed,
     ask: &Value,
+    waits: impl FnMut() -> bool,
 ) -> Option<TeamChoice> {
     let block = feed.wait(ChatBlockKind::Question, &team_card::words(ask, None), None);
     // Ruvi must have the block before the question names it.
     feed.wait_shown();
-    let tab = feed.tab();
-    let choice = team_card::ask(runtime, host, ask, ChatBlockRef { tab, block });
+    let tab = TabRef(feed.tab());
+    let choice = team_card::ask(runtime, host, ask, ChatBlockRef { tab, block }, waits);
     feed.settle(block);
     feed.update(block, &team_card::words(ask, Some(&choice)));
     choice.ok()
 }
 
 /// Runs one turn: `agent/prompt` with `params`, its output shown in `feed`.
-/// Tool asks go to `confirm`, and one agent or a team to `team`. Blocks on
-/// the daemon.
+/// Tool asks go to `confirm`, and one agent or a team to `team`. A sign-in that
+/// ended is left for the caller to show. Blocks on the daemon.
 fn run_turn(
     target: &Target,
     params: &Value,
@@ -201,26 +240,32 @@ fn run_turn(
     feed: &Feed,
     confirm: &mut dyn FnMut(&Value) -> bool,
     team: &mut dyn FnMut(&Value) -> Option<TeamChoice>,
-) -> TurnEnd {
-    let answer = DaemonClient::new(&target.socket)
-        .call_streaming(
-            "agent/prompt",
-            params,
-            &mut |method, ask| match method {
-                AGENT_CONFIRM => Ok(json!({ "allow": confirm(ask) })),
-                AGENT_TEAM => Ok(json!({ CHOICE: team(ask).map(TeamChoice::id) })),
-                _ => Err((METHOD_NOT_FOUND, format!("unknown ask `{method}`"))),
-            },
-            &mut |method, note| {
-                if method == AGENT_OUTPUT {
-                    for shown in output.accept(note) {
-                        feed.show(shown);
-                    }
+) -> (TurnEnd, Option<SignedOut>) {
+    let answer = DaemonClient::new(&target.socket).call_streaming(
+        "agent/prompt",
+        params,
+        &mut |method, ask| match method {
+            AGENT_CONFIRM => Ok(json!({ "allow": confirm(ask) })),
+            AGENT_TEAM => Ok(json!({ CHOICE: team(ask).map(TeamChoice::id) })),
+            _ => Err((METHOD_NOT_FOUND, format!("unknown ask `{method}`"))),
+        },
+        &mut |method, note| {
+            if method == AGENT_OUTPUT {
+                for shown in output.accept(note) {
+                    feed.show(shown);
                 }
-            },
-        )
-        .map_err(|err| err.to_string());
-    let (shown, last, end) = output.end(&answer);
+            }
+        },
+    );
+    if answer.as_ref().is_err_and(signed_out) {
+        let when = if output.wrote_any() {
+            SignedOut::Midway
+        } else {
+            SignedOut::Before
+        };
+        return (TurnEnd::Failed, Some(when));
+    }
+    let (shown, last, end) = output.end(&answer.map_err(|err| err.to_string()));
     for out in shown {
         feed.show(out);
     }
@@ -230,5 +275,5 @@ fn run_turn(
         }
         (_, (kind, text)) => feed.show(ChatOut::Block(kind, text)),
     }
-    end
+    (end, None)
 }

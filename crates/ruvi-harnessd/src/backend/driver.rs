@@ -26,6 +26,10 @@ use super::{
 /// Wire protocol version spoken with external `ruvi-harness-driver` binaries.
 pub const DRIVER_PROTOCOL_VERSION: u32 = 1;
 
+/// Error code of a `driver/prompt` whose provider takes no login the agent
+/// has: the user must sign in (harness ADR `0060`).
+pub const NOT_SIGNED_IN: i64 = -32002;
+
 /// JSON-RPC method names defined by the `ruvi-harness-driver` v1 protocol.
 pub mod methods {
     /// Initialize driver and return capabilities/model catalog.

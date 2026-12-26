@@ -67,18 +67,17 @@ fn full_names_join_crate_module_and_qualname() {
 
 #[test]
 fn path_keys_drop_keywords_and_name_the_crate() {
-    // Verifies `crate` becomes the crate name (or disappears without one)
-    // and scope keywords are dropped.
+    // Verifies `crate` becomes the crate name (or disappears without one),
+    // scope keywords are dropped, and the output buffer is cleared on reuse.
     let path = strings(&["crate", "store", "Disk"]);
-    assert_eq!(
-        path_key(&path, Some("app")),
-        strings(&["app", "store", "Disk"])
-    );
-    assert_eq!(path_key(&path, None), strings(&["store", "Disk"]));
-    assert_eq!(
-        path_key(&strings(&["super", "Self", "new"]), Some("app")),
-        strings(&["new"])
-    );
+    let mut key = Vec::new();
+    path_key_into(&path, Some("app"), &mut key);
+    assert_eq!(key, ["app", "store", "Disk"]);
+    path_key_into(&path, None, &mut key);
+    assert_eq!(key, ["store", "Disk"]);
+    let scoped = strings(&["super", "Self", "new"]);
+    path_key_into(&scoped, Some("app"), &mut key);
+    assert_eq!(key, ["new"]);
 }
 
 #[test]

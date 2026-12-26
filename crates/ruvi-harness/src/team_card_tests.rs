@@ -37,7 +37,13 @@ fn the_card_says_what_several_agents_would_gain() {
 
 #[test]
 fn one_agent_comes_first_and_closing_the_card_picks_nothing() {
-    let card = card(&ask(3, 2, 129), ChatBlockRef { tab: 1, block: 2 });
+    let card = card(
+        &ask(3, 2, 129),
+        ChatBlockRef {
+            tab: ruvi_plugin_sdk::protocol::TabRef(1),
+            block: 2,
+        },
+    );
     let ids: Vec<&str> = card.choices.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, ["one_agent", "team"]);
     assert_eq!(card.default_id.as_deref(), Some("one_agent"));

@@ -6,24 +6,20 @@
 //! pin, so agent worktrees of one repository share almost every entry, and a
 //! new tree re-parses only the blobs it changed.
 
-use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::mem::size_of;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use collective::cartography::ast1::{AST1_PARSER_PIN, AST1_SCHEME};
 use collective::cartography::refs::{Import, SymbolRef};
-use collective::cartography::symbol::SymbolRecord;
 
 use super::batch::BlobIndex;
+use super::lru::{BoundedLru, ENTRY_OVERHEAD_BYTES, lock_or_recover, symbol_record_cost};
 use crate::git_reader::ObjectId;
 
 /// Default byte budget of one cache. A 100 kLOC repository indexes to a few
 /// MiB of records, so this holds many trees' worth of distinct blobs.
 pub const DEFAULT_CACHE_BYTES: usize = 64 * 1024 * 1024;
-/// Bytes counted for every entry on top of its records (key, map slots,
-/// the shared pointer).
-const ENTRY_OVERHEAD_BYTES: usize = 128;
 
 /// What a cached answer depends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -48,20 +44,10 @@ impl BlobKey {
     }
 }
 
-struct Entry {
-    index: Arc<BlobIndex>,
-    bytes: usize,
-    last_use: u64,
-}
-
 /// A least-recently-used map from blobs to their [`BlobIndex`], bounded by
 /// an estimate of the bytes it holds.
 pub struct BlobCache {
-    capacity: usize,
-    used: usize,
-    clock: u64,
-    entries: HashMap<BlobKey, Entry>,
-    by_use: BTreeMap<u64, BlobKey>,
+    entries: BoundedLru<BlobKey, Arc<BlobIndex>>,
 }
 
 impl BlobCache {
@@ -69,22 +55,13 @@ impl BlobCache {
     #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
-            capacity,
-            used: 0,
-            clock: 0,
-            entries: HashMap::new(),
-            by_use: BTreeMap::new(),
+            entries: BoundedLru::new(capacity),
         }
     }
 
     /// The cached answer for `key`, now the most recently used.
     pub fn get(&mut self, key: &BlobKey) -> Option<Arc<BlobIndex>> {
-        let now = self.tick();
-        let entry = self.entries.get_mut(key)?;
-        self.by_use.remove(&entry.last_use);
-        entry.last_use = now;
-        self.by_use.insert(now, *key);
-        Some(Arc::clone(&entry.index))
+        self.entries.get(key).map(Arc::clone)
     }
 
     /// Stores `index` for `key` (replacing any earlier answer) and evicts
@@ -93,29 +70,7 @@ impl BlobCache {
     pub fn insert(&mut self, key: BlobKey, index: BlobIndex) -> Arc<BlobIndex> {
         let index = Arc::new(index);
         let bytes = cost(&index);
-        self.remove(&key);
-        if bytes > self.capacity {
-            return index;
-        }
-        let now = self.tick();
-        self.entries.insert(
-            key,
-            Entry {
-                index: Arc::clone(&index),
-                bytes,
-                last_use: now,
-            },
-        );
-        self.by_use.insert(now, key);
-        self.used += bytes;
-        while self.used > self.capacity {
-            let Some((_, oldest)) = self.by_use.pop_first() else {
-                break;
-            };
-            if let Some(entry) = self.entries.remove(&oldest) {
-                self.used -= entry.bytes;
-            }
-        }
+        self.entries.insert(key, Arc::clone(&index), bytes);
         index
     }
 
@@ -134,19 +89,7 @@ impl BlobCache {
     /// Estimated bytes held.
     #[must_use]
     pub const fn used_bytes(&self) -> usize {
-        self.used
-    }
-
-    fn remove(&mut self, key: &BlobKey) {
-        if let Some(entry) = self.entries.remove(key) {
-            self.by_use.remove(&entry.last_use);
-            self.used -= entry.bytes;
-        }
-    }
-
-    fn tick(&mut self) -> u64 {
-        self.clock += 1;
-        self.clock
+        self.entries.used()
     }
 }
 
@@ -155,10 +98,7 @@ impl BlobCache {
 fn cost(index: &BlobIndex) -> usize {
     let records = match index {
         BlobIndex::Symbols { symbols, refs } => {
-            let symbols: usize = symbols
-                .iter()
-                .map(|s| size_of::<SymbolRecord>() + s.qualname.len() + s.hash.as_str().len())
-                .sum();
+            let symbols: usize = symbols.iter().map(symbol_record_cost).sum();
             let references: usize = refs
                 .refs
                 .iter()
@@ -257,7 +197,7 @@ impl SharedBlobCache {
     fn lock(&self) -> MutexGuard<'_, BlobCache> {
         // A panic while indexing leaves the cache usable: entries are
         // inserted whole.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock_or_recover(&self.0)
     }
 }
 

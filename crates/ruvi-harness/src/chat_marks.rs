@@ -11,7 +11,7 @@ use ruvi_harnessd::agent_chat_read::{MarkedMessage, TOOL_CHAT_READ};
 use serde_json::{Value, json};
 
 use crate::chat_feed::named_file;
-use crate::protocol::ChatBlockKind;
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 
 /// The key of the marked messages in the `agent/prompt` params.
 const PROMPT_KEY: &str = "marked";
@@ -57,6 +57,7 @@ impl Mark {
             ChatBlockKind::Question => "a question you asked",
             ChatBlockKind::Permission => "a question about a tool you asked to run",
             ChatBlockKind::Notice => "a note from the harness",
+            ChatBlockKind::Warning => "a warning from the harness",
         };
         name.to_owned()
     }

@@ -9,6 +9,8 @@
 //! - [`bwrap`]: top-level `bwrap --unshare-all` + Landlock launcher for Zones A
 //!   and C with read-only config/hook overlays, canary `.env` mounting, and
 //!   hard timeout process-tree kill.
+//! - [`bounded_line`]: platform-independent bounded newline-delimited frame
+//!   reader shared across IPC and stdio boundaries.
 //! - [`mcp_bridge`]: `mcp-bridge`, the bounded stdio ↔ MCP-socket bridge an
 //!   agent in Zone A starts as its MCP server.
 //! - [`canary`]: canary token generation, `.env` honeypot substitution, and
@@ -31,12 +33,16 @@
 //!   Tier 0/1/2 console policy, and single-parse strict ASCII [`zones::EgressHost`]
 //!   validation (closing SOCKS5/proxy null-byte allowlist bypasses).
 
+pub mod bounded_line;
 mod bubblewrap;
 pub mod bwrap;
 mod bwrap_args;
 mod bwrap_exec;
 mod bwrap_specs;
+#[cfg(unix)]
+mod callback;
 pub mod canary;
+mod canary_matcher;
 mod canary_patterns;
 pub mod cargo_shim;
 pub mod console;
@@ -64,6 +70,8 @@ pub mod mcp_bridge;
 pub mod path_guard;
 mod plain_value;
 mod policy;
+#[cfg(unix)]
+pub mod private_fs;
 mod run_stop;
 #[cfg(target_os = "linux")]
 mod seccomp;
@@ -132,6 +140,14 @@ pub const PROXY_SOCKET_FLAG: &str = "--proxy-socket";
 /// Fixed path inside Zone A where the directory of the agent's egress proxy is
 /// mounted read-only. It holds only [`DEFAULT_PROXY_SOCKET_NAME`].
 pub const ZONE_A_PROXY_DIR: &str = "/run/ruvi-harness/proxy";
+/// Trampoline option: where to leave the socket that reaches the program's own
+/// loopback ports (a sign-in in Zone A). Only valid in a network namespace of
+/// its own: the program may then use every port of its loopback.
+pub const CALLBACK_SOCKET_FLAG: &str = "--callback-socket";
+/// Fixed path inside Zone A of the directory for [`CALLBACK_SOCKET_NAME`].
+pub const ZONE_A_CALLBACK_DIR: &str = "/run/ruvi-harness/callback";
+/// File name of the socket that reaches the zone's loopback ports.
+pub const CALLBACK_SOCKET_NAME: &str = "callback.sock";
 /// Fixed path inside Zone A where the agent's private MCP directory is
 /// mounted read-only. The directory holds only [`MCP_SOCKET_NAME`], served by
 /// the daemon for that one agent, so the socket itself names the caller.
@@ -194,9 +210,6 @@ pub const HOME_TOOLCHAIN_DIRS: &[&str] =
 /// DNS resolver configuration; with the network, its target is readable too
 /// (it is often a link into `/run`).
 pub const RESOLV_CONF: &str = "/etc/resolv.conf";
-/// Directory under the data directory with one private temporary directory per
-/// agent (`TMPDIR` points there).
-pub const AGENT_TMP_DIR: &str = "agent-tmp";
 
 #[cfg(test)]
 #[path = "policy_tests.rs"]

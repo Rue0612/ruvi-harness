@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use collective::plan::{Contract, Plan};
 use collective::team::contracts::with_stubs;
 use collective::team::names::{Signature, drop_declared, plan_names};
-use collective::team::{Answer, FormError, Question, Team};
+use collective::team::{Answer, Asked, Call, FormError, Question, Team};
 
 use crate::agent_accepted::AcceptedFile;
 use crate::agent_team_forms::{Form, TeamTalk};
@@ -25,6 +25,20 @@ const INDEX_SUFFIX: &str = ".contract-index";
 /// Message of the commits here. No one sees them.
 const MESSAGE: &str = "contracts";
 const GONE: &str = "the goal is gone";
+
+/// What the agent hears while the user has not said yes to a new name.
+const NAME_ASKED: &str = "A new name needs the user's yes, and they were asked. It waits as long \
+    as it takes, and nothing changed yet. Do what does not depend on it, then end your turn: you \
+    are told the answer. After a yes, send the same form again.";
+const TOO_MANY_ASKS: &str = "too many of your calls wait for the user already. Use names that \
+    exist, and call a parameter `_`";
+
+/// A signature an agent wrote, when it can be used now.
+enum Written {
+    Known(Signature),
+    /// The user has to say yes to a name in it first. What the agent hears.
+    Waits(&'static str),
+}
 
 /// The forms of one agent.
 pub(crate) struct AgentTalk {
@@ -44,9 +58,9 @@ impl AgentTalk {
         seen.ok_or(GONE)?.map_err(|err| err.to_string())
     }
 
-    fn change<T>(
+    fn change<T, E: std::fmt::Display>(
         &self,
-        change: impl FnOnce(&mut Team) -> Result<T, FormError>,
+        change: impl FnOnce(&mut Team) -> Result<T, E>,
     ) -> Result<T, String> {
         let goal = self.goal().ok_or_else(|| FormError::NoTask.to_string())?;
         let changed = self
@@ -56,9 +70,9 @@ impl AgentTalk {
         changed.ok_or(GONE)?.map_err(|err| err.to_string())
     }
 
-    /// A signature the agent wrote for `contract`, once nothing in it is new
-    /// and it can be one.
-    fn signature(&self, contract: &str, text: &str) -> Result<Signature, String> {
+    /// A signature the agent wrote for `contract` in the form `form`, once
+    /// it can be one and the user knows each name in it.
+    fn signature(&self, form: &str, contract: &str, text: &str) -> Result<Written, String> {
         let signature = Signature::read(text).map_err(|err| err.to_string())?;
         let (plan, head) = self.look(|team| {
             let task = team.task_of(&self.agent).ok_or(FormError::NoTask)?;
@@ -67,11 +81,25 @@ impl AgentTalk {
             Ok((team.plan().clone(), head.ok_or(FormError::NoContract)?))
         })?;
         let store = open(&self.supervisor, &self.root)?;
-        self.supervisor
-            .check_names(&store, &head, &plan, &signature)?;
+        // First, so the user is never asked about one that can't be used.
         self.supervisor
             .check_new_signature(&store, &head, &plan, (contract, &signature))?;
-        Ok(signature)
+        let new = self
+            .supervisor
+            .new_names(&store, &head, &plan, &signature)?;
+        if new.is_empty() {
+            return Ok(Written::Known(signature));
+        }
+        let its = plan.contracts.iter().find(|c| c.name == contract);
+        let now = &its
+            .ok_or_else(|| FormError::NoContract.to_string())?
+            .signature;
+        let call = Call::new_name(form, contract, signature.as_str(), &new, &show_hidden(now));
+        match self.change(|team| team.ask_name(&self.agent, call))? {
+            Asked::Allowed => Ok(Written::Known(signature)),
+            Asked::Waits => Ok(Written::Waits(NAME_ASKED)),
+            Asked::TooMany => Err(TOO_MANY_ASKS.to_owned()),
+        }
     }
 
     fn answer(&self, contract: &str, answer: &Answer) -> Result<String, String> {
@@ -97,8 +125,12 @@ impl TeamTalk for AgentTalk {
                     team.count_form(agent)?;
                     team.may_change(agent, &contract)
                 })?;
-                let signature = self.signature(&contract, &signature)?;
-                self.change(|team| team.change_contract(agent, &contract, &signature))
+                match self.signature("change_contract", &contract, &signature)? {
+                    Written::Known(signature) => {
+                        self.change(|team| team.change_contract(agent, &contract, &signature))
+                    }
+                    Written::Waits(said) => Ok(said.to_owned()),
+                }
             }
             Form::Counter {
                 contract,
@@ -108,8 +140,12 @@ impl TeamTalk for AgentTalk {
                     team.count_form(agent)?;
                     team.may_answer(agent, &contract, true)
                 })?;
-                let signature = self.signature(&contract, &signature)?;
-                self.answer(&contract, &Answer::Counter(signature))
+                match self.signature("counter", &contract, &signature)? {
+                    Written::Known(signature) => {
+                        self.answer(&contract, &Answer::Counter(signature))
+                    }
+                    Written::Waits(said) => Ok(said.to_owned()),
+                }
             }
             Form::Accept { contract } => self.answer(&contract, &Answer::Accept),
             Form::Refuse { contract, test } => self.answer(&contract, &Answer::Refuse(test)),
@@ -136,32 +172,23 @@ impl TeamTalk for AgentTalk {
 }
 
 impl Supervisor {
-    /// Refuses a signature with a name that is neither in the plan nor in the
-    /// code of the user at `head`: a new name can carry an order, so it needs
-    /// the user's yes. The code of agents never counts.
-    fn check_names(
+    /// The names in `signature` that are neither in the plan nor in the code
+    /// of the user at `head`: a new name can carry an order, so it needs the
+    /// user's yes. The code of agents never counts.
+    fn new_names(
         &self,
         store: &WorktreeStore,
         head: &str,
         plan: &Plan,
         signature: &Signature,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<String>, String> {
         let mut new = signature.new_names(&plan_names(plan));
-        if new.is_empty() {
-            return Ok(());
+        if !new.is_empty() {
+            let mut reader = self.object_reader(store).map_err(|(_, err)| err)?;
+            let listing = files_of(&mut reader, head)?;
+            drop_known(&mut new, &mut reader, &listing)?;
         }
-        let mut reader = self.object_reader(store).map_err(|(_, err)| err)?;
-        let listing = files_of(&mut reader, head)?;
-        drop_known(&mut new, &mut reader, &listing)?;
-        if new.is_empty() {
-            return Ok(());
-        }
-        let names: Vec<String> = new.iter().map(|name| format!("`{name}`")).collect();
-        Err(format!(
-            "nothing in the plan or the project is called {}. A new name needs the user's yes, and \
-             an agent can't ask for it yet. Use names that exist, and call a parameter `_`",
-            names.join(", ")
-        ))
+        Ok(new.into_iter().collect())
     }
 
     /// Refuses a signature that can't be that of `contract`, or that is the

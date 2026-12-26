@@ -169,14 +169,14 @@ async fn marked_paths_make_a_new_team() {
     let _ = rig.open().await;
     rig.press("team-1", OPEN, "");
     let view = json!({ "view": VIEW });
-    let window = rig.ruvi.take(view_methods::UI_OPEN, &view).await;
+    let window = rig.ruvi.take(methods::UI_OPEN, &view).await;
     assert_eq!(window["lines"][0][1]["text"], "src/config  ");
     drop(rig.screen.turn.lock().await);
     rig.key(MARK, 0);
-    let window = rig.ruvi.take(view_methods::UI_UPDATE, &Value::Null).await;
+    let window = rig.ruvi.take(methods::UI_UPDATE, &Value::Null).await;
     assert_eq!(window["lines"][0][0]["text"], "● ");
     rig.key(SPLIT, 1);
-    let _ = rig.ruvi.take(view_methods::UI_CLOSE, &Value::Null).await;
+    let _ = rig.ruvi.take(methods::UI_CLOSE, &Value::Null).await;
     let map = rig.update().await;
     assert_eq!(titles(&map), ["demo", "App", "Host", "Team 1"]);
     assert_eq!(rig.goes_to().await, "team-3");
@@ -199,7 +199,8 @@ async fn what_the_daemon_refuses_never_shows() {
         let counted = method == "team/count_files";
         if counted && refuse.fetch_or(true, std::sync::atomic::Ordering::Relaxed) {
             let why = "two teams have the name `Host`";
-            let error = json!({ "code": crate::protocol::INVALID_PARAMS, "message": why });
+            let error =
+                json!({ "code": ruvi_plugin_sdk::protocol::INVALID_PARAMS, "message": why });
             return Some(json!({ "id": request["id"], "error": error }));
         }
         Some(json!({ "id": request["id"], "result": answers[method] }))

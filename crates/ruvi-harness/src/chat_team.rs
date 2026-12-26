@@ -6,8 +6,8 @@ use std::path::Path;
 use super::ai::show_status;
 use super::{Chats, Target};
 use crate::chat_queue::Message;
-use crate::host::Host;
 use crate::mode::Mode;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// What the agent is told, in the user's name: they picked it on the card.
 const DO_IT_ALONE: &str = "One agent. Do the work of your plan yourself.";

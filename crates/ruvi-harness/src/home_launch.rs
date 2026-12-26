@@ -3,15 +3,15 @@
 
 use std::path::PathBuf;
 
-use ruvi_harnessd::client::DaemonClient;
+use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::supervisor::NOT_SIGNED_IN;
+use ruvi_plugin_sdk::protocol::{InputRef, Level, UiInputRestoreParams, methods};
 use serde_json::{Value, json};
 
 use crate::chat::{self, Chats, Start, Target};
 use crate::home::{Home, NO_AGENT_ERROR};
 use crate::home_facts::{Place, told};
-use crate::host::Host;
-use crate::protocol::Level;
-use crate::protocol_home::{InputRestoreParams, methods as home_methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// One text on its way to a new agent.
 pub(crate) struct Launch {
@@ -49,13 +49,20 @@ impl Launch {
         let started = tokio::task::spawn_blocking(move || {
             DaemonClient::new(daemon)
                 .call("agent/start", &ask)
-                .map_err(|err| told(&err))
+                .map_err(|err| (told(&err), signed_out(&err)))
         })
         .await
-        .unwrap_or_else(|err| Err(err.to_string()));
+        .unwrap_or_else(|err| Err((err.to_string(), false)));
         let info = match started {
             Ok(mut answer) => answer["agent"].take(),
-            Err(problem) => return self.fail(format!("{agent} did not start: {problem}")),
+            Err((problem, signed_out)) => {
+                let (window, host) = (self.home.sign_ins.clone(), self.host.clone());
+                self.fail(format!("{agent} did not start: {problem}"));
+                if signed_out {
+                    window.show(&host, socket, Some(&agent)).await;
+                }
+                return;
+            }
         };
         let id = info["id"].as_str().unwrap_or_default().to_owned();
         let worktree = PathBuf::from(info["worktree"].as_str().unwrap_or_default());
@@ -70,11 +77,11 @@ impl Launch {
                 let close = json!({ "tab": self.tab });
                 let _ = self
                     .host
-                    .request::<_, Value>(home_methods::HOME_CLOSE, &close)
+                    .request::<_, Value>(methods::HOME_CLOSE, &close)
                     .await;
             }
             Err(err) => self.fail(format!(
-                "{id} started, but its chat did not open: {}. Try :Harness chat",
+                "{id} started, but its chat did not open: {}. Try :harness chat",
                 err.message
             )),
         }
@@ -96,15 +103,20 @@ impl Launch {
     }
 
     pub(crate) fn give_back(self) {
-        let params = InputRestoreParams {
-            input: self.input,
+        let params = UiInputRestoreParams {
+            input: InputRef(self.input),
             text: self.text,
         };
         let host = self.host;
         tokio::spawn(async move {
             let _ = host
-                .request::<_, Value>(home_methods::UI_INPUT_RESTORE, &params)
+                .request::<_, Value>(methods::UI_INPUT_RESTORE, &params)
                 .await;
         });
     }
+}
+
+/// Whether an agent only needs the user to sign in.
+pub(crate) const fn signed_out(err: &ClientError) -> bool {
+    matches!(err, ClientError::DaemonError { code, .. } if *code == NOT_SIGNED_IN)
 }

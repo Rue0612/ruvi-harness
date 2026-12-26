@@ -27,6 +27,120 @@ const GITHUB_EXTRA_PREFIXES: &[&str] = &["gho_", "ghs_", "ghu_", "ghr_"];
 /// Slack token prefixes.
 const SLACK_PREFIXES: &[&str] = &["xoxb-", "xoxp-", "xoxa-"];
 
+/// Fixed credential prefix rules indexed in the single-pass Aho-Corasick
+/// automaton, ordered by [`detect_secret_pattern`] precedence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PatternRule {
+    /// `sk-ant-` prefix (`anthropic_key`).
+    AnthropicKey,
+    /// `sk-proj-` prefix (`openai_key`).
+    OpenAiKey,
+    /// `ghp_` prefix (`github_pat`).
+    GithubPatClassic,
+    /// `github_pat_` prefix (`github_pat`).
+    GithubPatFineGrained,
+    /// `gho_` / `ghs_` / `ghu_` / `ghr_` prefix (`github_token`).
+    GithubToken,
+    /// `xoxb-` / `xoxp-` / `xoxa-` prefix (`slack_token`).
+    SlackToken,
+    /// `AIza` prefix (`google_api_key`).
+    GoogleApiKey,
+    /// `AKIA` prefix (`aws_access_key`).
+    AwsAccessKey,
+    /// `ASIA` prefix (`aws_sts_key`).
+    AwsStsKey,
+    /// `-----BEGIN ` marker for PEM private keys.
+    PemBegin,
+    /// `PRIVATE KEY-----` marker for PEM private keys.
+    PemPrivateKeyEnd,
+}
+
+impl PatternRule {
+    /// Precedence rank matching [`detect_secret_pattern`] (lower wins).
+    pub(crate) const fn rank(self) -> u8 {
+        match self {
+            Self::AnthropicKey => 0,
+            Self::OpenAiKey => 1,
+            Self::GithubPatClassic | Self::GithubPatFineGrained => 2,
+            Self::GithubToken => 3,
+            Self::SlackToken => 4,
+            Self::GoogleApiKey => 5,
+            Self::AwsAccessKey => 6,
+            Self::AwsStsKey => 7,
+            Self::PemBegin | Self::PemPrivateKeyEnd => 8,
+        }
+    }
+
+    /// Static secret class name returned in `ScanVerdict::SecretPattern`.
+    pub(crate) const fn kind(self) -> &'static str {
+        match self {
+            Self::AnthropicKey => "anthropic_key",
+            Self::OpenAiKey => "openai_key",
+            Self::GithubPatClassic | Self::GithubPatFineGrained => "github_pat",
+            Self::GithubToken => "github_token",
+            Self::SlackToken => "slack_token",
+            Self::GoogleApiKey => "google_api_key",
+            Self::AwsAccessKey => "aws_access_key",
+            Self::AwsStsKey => "aws_sts_key",
+            Self::PemBegin | Self::PemPrivateKeyEnd => "pem_private_key",
+        }
+    }
+
+    /// Validates the credential suffix immediately following a prefix match at
+    /// `suffix_start` in O(1) bounded time (without rescanning `payload`).
+    pub(crate) fn matches_suffix_at(self, payload: &str, suffix_start: usize) -> bool {
+        match self {
+            Self::AnthropicKey | Self::OpenAiKey => {
+                has_valid_suffix_at(payload, suffix_start, MIN_LLM_KEY_SUFFIX_LEN, is_key_char)
+            }
+            Self::GithubPatClassic | Self::GithubToken => {
+                has_valid_suffix_at(payload, suffix_start, MIN_GITHUB_TOKEN_SUFFIX_LEN, is_alnum)
+            }
+            Self::GithubPatFineGrained => has_valid_suffix_at(
+                payload,
+                suffix_start,
+                MIN_GITHUB_TOKEN_SUFFIX_LEN,
+                is_alnum_or_underscore,
+            ),
+            Self::SlackToken => has_valid_suffix_at(
+                payload,
+                suffix_start,
+                MIN_SLACK_TOKEN_SUFFIX_LEN,
+                is_key_char,
+            ),
+            Self::GoogleApiKey => has_valid_suffix_at(
+                payload,
+                suffix_start,
+                GOOGLE_API_KEY_SUFFIX_LEN,
+                is_key_char,
+            ),
+            Self::AwsAccessKey | Self::AwsStsKey => has_aws_suffix_at(payload, suffix_start),
+            Self::PemBegin | Self::PemPrivateKeyEnd => false,
+        }
+    }
+}
+
+/// All 15 fixed credential prefixes plus the `PRIVATE KEY-----` PEM marker
+/// indexed in the single-pass Aho-Corasick automaton.
+pub(crate) const FIXED_PATTERN_RULES: &[(&str, PatternRule)] = &[
+    ("sk-ant-", PatternRule::AnthropicKey),
+    ("sk-proj-", PatternRule::OpenAiKey),
+    ("ghp_", PatternRule::GithubPatClassic),
+    ("github_pat_", PatternRule::GithubPatFineGrained),
+    ("gho_", PatternRule::GithubToken),
+    ("ghs_", PatternRule::GithubToken),
+    ("ghu_", PatternRule::GithubToken),
+    ("ghr_", PatternRule::GithubToken),
+    ("xoxb-", PatternRule::SlackToken),
+    ("xoxp-", PatternRule::SlackToken),
+    ("xoxa-", PatternRule::SlackToken),
+    ("AIza", PatternRule::GoogleApiKey),
+    ("AKIA", PatternRule::AwsAccessKey),
+    ("ASIA", PatternRule::AwsStsKey),
+    ("-----BEGIN ", PatternRule::PemBegin),
+    ("PRIVATE KEY-----", PatternRule::PemPrivateKeyEnd),
+];
+
 /// Detects high-confidence provider credentials and private keys in `payload`.
 pub(crate) fn detect_secret_pattern(payload: &str) -> Option<&'static str> {
     if has_prefixed_token(payload, "sk-ant-", MIN_LLM_KEY_SUFFIX_LEN, is_key_char) {
@@ -238,8 +352,35 @@ const fn is_alnum(byte: u8) -> bool {
     byte.is_ascii_alphanumeric()
 }
 
+const fn is_alnum_or_underscore(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
 const fn is_key_char(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+}
+
+fn has_valid_suffix_at(
+    payload: &str,
+    suffix_start: usize,
+    min_suffix_len: usize,
+    valid_char: fn(u8) -> bool,
+) -> bool {
+    payload.as_bytes()[suffix_start..]
+        .iter()
+        .take(min_suffix_len)
+        .take_while(|&&b| valid_char(b))
+        .count()
+        == min_suffix_len
+}
+
+fn has_aws_suffix_at(payload: &str, suffix_start: usize) -> bool {
+    payload.as_bytes()[suffix_start..]
+        .iter()
+        .take(AWS_KEY_SUFFIX_LEN + 1)
+        .take_while(|&&b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        .count()
+        == AWS_KEY_SUFFIX_LEN
 }
 
 fn has_prefixed_token(
@@ -251,11 +392,7 @@ fn has_prefixed_token(
     let mut offset = 0usize;
     while let Some(pos) = payload[offset..].find(prefix) {
         let start = offset + pos + prefix.len();
-        let suffix_len = payload.as_bytes()[start..]
-            .iter()
-            .take_while(|&&b| valid_char(b))
-            .count();
-        if suffix_len >= min_suffix_len {
+        if has_valid_suffix_at(payload, start, min_suffix_len, valid_char) {
             return true;
         }
         offset = start;
@@ -267,12 +404,7 @@ fn has_aws_key(payload: &str, prefix: &str) -> bool {
     let mut offset = 0usize;
     while let Some(pos) = payload[offset..].find(prefix) {
         let start = offset + pos + prefix.len();
-        let bytes = &payload.as_bytes()[start..];
-        let run_len = bytes
-            .iter()
-            .take_while(|&&b| b.is_ascii_uppercase() || b.is_ascii_digit())
-            .count();
-        if run_len == AWS_KEY_SUFFIX_LEN {
+        if has_aws_suffix_at(payload, start) {
             return true;
         }
         offset = start;

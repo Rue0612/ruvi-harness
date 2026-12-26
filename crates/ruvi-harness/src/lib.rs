@@ -2,7 +2,7 @@
 //! ecosystem (Ruvi ADRs 0008, 0013, and 0015).
 //!
 //! Speaks Ruvi's Plugin API v1 over `Content-Length`-framed JSON-RPC on
-//! stdin/stdout, bridges `:Harness` worktree commands to `ruvi-harnessd`, and
+//! stdin/stdout, bridges `:harness` worktree commands to `ruvi-harnessd`, and
 //! exposes the `sandbox-exec` trampoline from `ruvi-harness-sandbox`.
 
 #[cfg(unix)]
@@ -45,7 +45,11 @@ mod home_facts;
 mod home_launch;
 mod home_logo;
 mod home_mark;
-mod host;
+#[cfg(unix)]
+mod home_sign_ins;
+mod limits_rows;
+#[cfg(unix)]
+mod limits_view;
 mod mode;
 #[cfg(unix)]
 mod models_rows;
@@ -62,8 +66,6 @@ mod plan_text;
 #[cfg(unix)]
 mod plan_view;
 pub mod plugin;
-pub mod protocol;
-pub mod protocol_home;
 #[cfg(unix)]
 mod review;
 mod review_accepted;
@@ -76,9 +78,14 @@ mod review_share;
 #[cfg(unix)]
 mod review_wire;
 #[cfg(unix)]
+mod sign_in_rows;
+#[cfg(unix)]
+mod sign_in_view;
+#[cfg(unix)]
 mod team_asks;
 mod team_card;
 #[cfg(unix)]
+mod team_lines;
 mod team_list;
 #[cfg(unix)]
 mod team_map;
@@ -90,10 +97,13 @@ mod team_map_drafts;
 #[cfg(unix)]
 mod team_minimap;
 mod team_places;
+mod team_tidy;
+mod team_together;
 #[cfg(unix)]
 mod team_waits;
 #[cfg(all(test, unix))]
 mod test_daemon;
+mod usage;
 #[cfg(unix)]
 mod worktrees_view;
 

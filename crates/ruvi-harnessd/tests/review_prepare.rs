@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ruvi_harnessd::chats::{Chat, ChatKey, Chats};
+use ruvi_harnessd::chats::{Chat, ChatKey, Chats, WorksFor};
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::supervisor::{GlobalQuotas, INVALID_PARAMS, REVIEW_ERROR, Supervisor};
 use serde_json::{Value, json};
@@ -229,6 +229,7 @@ fn without_since_the_review_starts_at_the_head_the_chat_kept() {
         model: None,
         unread: false,
         memory: 0,
+        works_for: WorksFor::default(),
     };
     let hold = chats.hold(&key).expect("hold");
     chats.store(&hold, &chat).expect("chat");

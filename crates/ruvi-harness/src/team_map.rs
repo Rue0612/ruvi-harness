@@ -5,8 +5,8 @@
 //! A card's id and place are the same for as long as it exists, a draft's
 //! agents too: each is born where its draft was.
 
-use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 use ruvi_harnessd::config::KeysConfig;
 use serde_json::{Value, json};
@@ -20,12 +20,23 @@ use crate::team_map_cards::{
     ACCENT, ALL_TEAMS, Card, MAX_LINES, On, action, goal_card, project_card, small_goal_card,
     team_card,
 };
-use crate::team_places::{Places, Slot, between, slot, unnumbered};
+use crate::team_places::{Places, Slot, number_of, slot, unnumbered};
 
 /// Most cards over all the maps: Ruvi refuses more (`:help plugin-api`).
 const MAX_CARDS: usize = 512;
 /// The middle of a map.
 const MIDDLE: Slot = (0, 0);
+
+/// The numbers of the places that the cards of a project's map took, for the
+/// daemon to keep: each is picked once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Born {
+    pub root: PathBuf,
+    /// By the team's id.
+    pub teams: BTreeMap<String, u32>,
+    /// By the goal's id.
+    pub goals: BTreeMap<String, u32>,
+}
 
 /// What the map is drawn from.
 pub struct Scene<'a> {
@@ -61,6 +72,8 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
             agents: HashMap::new(),
             teams: HashMap::new(),
             placed: true,
+            born: Vec::new(),
+            tidy: None,
         },
     };
     let others: Vec<_> = roots.into_iter().collect();
@@ -88,6 +101,11 @@ fn goal_id(map: Option<&str>, goal: &Goal) -> String {
 /// opens its agent's chat instead.
 fn goal_map(goal: &Goal) -> Option<String> {
     (goal.tasks.len() > 1).then(|| card_id("G", Path::new(&goal.id)))
+}
+
+/// The id of a team's card on the project's map.
+fn team_id(area: &Area) -> String {
+    card_id("t", &area.repo_root.join(&area.id))
 }
 
 /// The name of a team's own map.
@@ -177,37 +195,60 @@ impl<'a> Drawing<'a, '_> {
         let areas = self.areas_of(root);
         let goals = self.goals_of(root);
         let alone = self.alone_in(root);
-        let here: Vec<_> = goals.iter().filter(|g| g.areas.len() != 1).collect();
-        let team_id = |area: &Area| card_id("t", &area.repo_root.join(&area.id));
+        let here: Vec<&Goal> = goals
+            .iter()
+            .copied()
+            .filter(|g| g.areas.len() != 1)
+            .collect();
         let agent_id = |agent: &OnMap| card_id("a", &agent.worktree);
         let other_id = |root: &Path| card_id("o", root);
 
+        // The cards without a number stay where they are too.
+        let rest: Vec<String> = alone
+            .iter()
+            .map(|agent| agent_id(agent))
+            .chain(others.iter().map(|root| other_id(root)))
+            .collect();
+        let held = rest.iter().filter_map(|id| self.places.of(id)).collect();
+        let kept = self.place_teams(&areas, &goals, &here, map, held);
+        let teams = kept.teams;
         let mut wanted: Vec<_> = areas
             .iter()
-            .map(|area| (team_id(area), vec![slot(area.place)]))
+            .filter_map(|area| Some((team_id(area), vec![*teams.get(area.id.as_str())?])))
             .collect();
-        // In the daemon's order, so that after Ruvi starts again the goals
-        // take their places in the same turn.
-        let mut in_order = here.clone();
-        in_order.sort_by_key(|goal| goal.place);
-        wanted.extend(in_order.iter().map(|goal| {
-            let teams: Vec<_> = areas
-                .iter()
-                .filter(|area| uses(goal, &area.id))
-                .map(|area| slot(area.place))
-                .collect();
-            let numbered = if teams.is_empty() {
-                goal.place.map(slot).into_iter().collect()
-            } else {
-                between(&teams)
-            };
-            (goal_id(map, goal), numbered)
+        wanted.extend(here.iter().map(|goal| {
+            let at = kept.goals.get(goal.id.as_str()).copied();
+            let id = goal_id(map, goal);
+            if let Some(at) = at {
+                // The daemon's place wins over the one this Ruvi had.
+                self.places.put(id.clone(), at);
+            }
+            // A goal of no team keeps the place of its number.
+            let numbered = at.or_else(|| goal.place.map(slot));
+            (id, numbered.into_iter().collect())
         }));
-        let rest = alone.iter().map(|agent| agent_id(agent));
-        let rest = rest.chain(others.iter().map(|root| other_id(root)));
-        wanted.extend(rest.map(|id| (id, unnumbered().collect())));
+        wanted.extend(rest.into_iter().map(|id| (id, unnumbered().collect())));
         let places = self.places.give(&wanted);
         let at = |id: &str| places.get(id).copied();
+        let teams_born = areas.iter().filter(|area| !area.chosen).filter_map(|area| {
+            let number = number_of(at(&team_id(area))?)?;
+            Some((area.id.clone(), number))
+        });
+        let goals_born = here.iter().filter(|goal| !goal.chosen).filter_map(|goal| {
+            let number = number_of(at(&goal_id(map, goal))?)?;
+            Some((goal.id.clone(), number))
+        });
+        if map.is_none() && self.scene.own == Some(root) {
+            self.map.tidy = Some(snapshot(root, &areas, &goals, &here, &places));
+        }
+        let born = Born {
+            root: root.to_path_buf(),
+            teams: teams_born.collect(),
+            goals: goals_born.collect(),
+        };
+        if !(born.teams.is_empty() && born.goals.is_empty()) {
+            self.map.born.push(born);
+        }
 
         self.hub(&hub, root, map);
         for area in &areas {
@@ -251,7 +292,7 @@ impl<'a> Drawing<'a, '_> {
     }
 
     /// The card in the middle of a project's map. Only this Ruvi's project
-    /// can list all its teams, which `:Harness teams` does.
+    /// can list all its teams, which `:harness teams` does.
     fn hub(&mut self, id: &str, root: &Path, map: Option<&str>) {
         let shown = self.map.nodes.len();
         self.put(id, map, Some(MIDDLE), None, self.about(root));
@@ -272,7 +313,7 @@ impl<'a> Drawing<'a, '_> {
             self.left_out += 1;
             return;
         };
-        let mut node = agent_card(id, agent, self.scene.new);
+        let mut node = agent_card(id, agent, self.scene.new, self.scene.keys);
         node["card"]["map"] = json!(map);
         node["card"]["place"] = json!({ "column": column, "row": row });
         self.map.nodes.push(node);
@@ -338,6 +379,10 @@ mod inside;
 
 #[path = "team_map_end.rs"]
 mod end;
+
+#[path = "team_map_places.rs"]
+mod places;
+use places::snapshot;
 
 #[cfg(test)]
 #[path = "team_map_tests.rs"]

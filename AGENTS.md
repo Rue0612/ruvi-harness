@@ -34,15 +34,10 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
 
 ## Checks
 
-Human developers can opt in to local pre-commit checks (formatting, 500-line file-size limit, and strict Clippy) with:
-
-```sh
-git config core.hooksPath .githooks
-```
+- `./scripts/check.sh --fast`: formatting, 500-line file-size limit, and strict Clippy. `.githooks/pre-commit` runs the same; its header says how to install a copy. If you previously enabled `core.hooksPath`, clear it first with `git config --unset core.hooksPath`.
+- `./scripts/check.sh`: full CI parity (use `--allow-missing-tools` if Rust 1.89 or `cargo-deny` is not installed locally).
 
 Hooks remain strictly opt-in for human developers; per rule 10, `ruvi-harness` never enables or executes repository hooks inside agent worktrees.
-
-Run `./scripts/check.sh --fast` for routine checks, or `./scripts/check.sh` for full CI parity (use `--allow-missing-tools` if Rust 1.89 or `cargo-deny` is not installed locally).
 
 Individual CI gates:
 

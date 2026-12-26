@@ -15,6 +15,7 @@ use collective::plan::{LineProblem, Plan, Task};
 use collective::team::Team;
 use collective::team::areas::take_place;
 
+use super::list::Others;
 use super::{Goal, Goals, ID_PREFIX, Kept, number};
 use crate::hidden_chars::show_hidden;
 
@@ -101,6 +102,7 @@ impl Version {
         }
         if goal.place.is_some() && old.place.is_some() {
             goal.place = old.place;
+            goal.chosen = old.chosen;
         }
         let kept: BTreeMap<String, u32> = goal
             .task_places
@@ -123,6 +125,11 @@ impl Draft {
         &self.now.goal
     }
 
+    /// The same, to move its card.
+    pub(super) const fn goal_mut(&mut self) -> &mut Goal {
+        &mut self.now.goal
+    }
+
     /// Whether its text still says the goal it has: it is so unless its file
     /// was changed.
     pub(super) fn is_whole(&self) -> bool {
@@ -135,7 +142,7 @@ impl Draft {
     /// How `agent/list` tells it: a goal like the others, with a hash for
     /// each page the user reads.
     pub(super) fn to_json(&self, id: &str) -> Value {
-        let mut goal = self.now.goal.to_json(id, |_| Vec::new());
+        let mut goal = self.now.goal.to_json(id, |_| Others::default());
         let plan = self.now.plan();
         let before = self.before.as_ref().map(Version::plan);
         goal["state"] = json!(DRAFT);
@@ -424,7 +431,7 @@ impl Goals {
         Ok(())
     }
 
-    fn save_draft(&self, id: &str, draft: &Draft) {
+    pub(super) fn save_draft(&self, id: &str, draft: &Draft) {
         if let Err(err) = self.files.drafts().save(id, draft) {
             eprintln!("ruvi-harnessd: the plan `{id}` is not saved: {err}");
         }

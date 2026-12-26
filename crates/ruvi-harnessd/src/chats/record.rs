@@ -1,0 +1,61 @@
+//! What `chat.json` says about a chat.
+
+use serde::{Deserialize, Serialize};
+
+/// A chat, as `chat.json` keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chat {
+    /// The agent's id, which is also the chat's.
+    pub id: String,
+    /// The agent's name in the config.
+    pub backend: String,
+    /// The provider's session, to go on with.
+    pub session_id: String,
+    /// The first message, on one line. A chat without one has nothing to
+    /// keep.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// When it was used last, in seconds of Unix time.
+    pub last_used: u64,
+    /// Its worktree was made again and the agent was not told yet.
+    #[serde(default)]
+    pub remade: bool,
+    /// The commit the user's reviews of the agent's work got to: the next
+    /// review starts there.
+    #[serde(default)]
+    pub reviewed: Option<String>,
+    /// They also got to the test that judged the work.
+    #[serde(default)]
+    pub reviewed_test: bool,
+    /// The AI model the agent runs, or `None` for the one it uses by itself.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Another agent took over and was not told the conversation yet.
+    #[serde(default)]
+    pub unread: bool,
+    /// Which of its memories the agent has: one that takes over starts with
+    /// a new one.
+    #[serde(default)]
+    pub memory: u32,
+    /// Who the agent works for.
+    #[serde(default)]
+    pub works_for: WorksFor,
+}
+
+impl Chat {
+    /// Whether the provider has a session to go on with: it had a turn.
+    #[must_use]
+    pub const fn has_session(&self) -> bool {
+        self.title.is_some() && !self.unread
+    }
+}
+
+/// A team's agent runs only while it is used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorksFor {
+    #[default]
+    User,
+    Team,
+}

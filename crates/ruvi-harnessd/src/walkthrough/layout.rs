@@ -254,8 +254,8 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
 
 /// Edges between shown symbols, prerequisite first, without duplicates.
 fn edges(input: &WalkthroughInput<'_>, items: &[Item]) -> Vec<FlowEdge> {
-    let mut head: HashMap<NodeId, usize> = HashMap::new();
-    let mut base: HashMap<NodeId, usize> = HashMap::new();
+    let mut head: BTreeMap<NodeId, usize> = BTreeMap::new();
+    let mut base: BTreeMap<NodeId, usize> = BTreeMap::new();
     for (i, item) in items.iter().enumerate() {
         match (item.status, item.node) {
             (Status::Removed, Some(node)) => {
@@ -273,22 +273,28 @@ fn edges(input: &WalkthroughInput<'_>, items: &[Item]) -> Vec<FlowEdge> {
     let removed = |i: usize| items[i].status == Status::Removed;
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    let mut take = |graph: &SymbolGraph, map: &HashMap<NodeId, usize>, need_removed: bool| {
-        for edge in graph.edges() {
-            let (Some(&dependent), Some(&prerequisite)) = (map.get(&edge.from), map.get(&edge.to))
-            else {
-                continue;
-            };
-            if dependent == prerequisite || edge.kind == EdgeKind::Contains {
-                continue;
+    let mut take = |graph: &SymbolGraph, map: &BTreeMap<NodeId, usize>, need_removed: bool| {
+        let mut matched: Vec<(usize, usize, usize, EdgeKind)> = Vec::new();
+        for (&from, &dependent) in map {
+            for (edge_index, edge) in graph.outgoing_indexed(from) {
+                let Some(&prerequisite) = map.get(&edge.to) else {
+                    continue;
+                };
+                if dependent == prerequisite || edge.kind == EdgeKind::Contains {
+                    continue;
+                }
+                if need_removed && !removed(dependent) && !removed(prerequisite) {
+                    continue;
+                }
+                matched.push((edge_index, prerequisite, dependent, edge.kind));
             }
-            if need_removed && !removed(dependent) && !removed(prerequisite) {
-                continue;
-            }
+        }
+        matched.sort_unstable_by_key(|&(edge_index, ..)| edge_index);
+        for (_, prerequisite, dependent, kind) in matched {
             if !seen.insert((prerequisite, dependent)) {
                 continue;
             }
-            let label = match edge.kind {
+            let label = match kind {
                 EdgeKind::Implements => "implemented by",
                 _ if items[dependent].cohort == Cohort::TestsDocs => "verified by",
                 _ => "used by",

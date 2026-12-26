@@ -104,3 +104,32 @@ fn the_tenth_goal_waits_for_the_ninth() {
     assert!(is_ready(&goals, &ninth));
     assert!(!is_ready(&goals, &tenth));
 }
+
+/// The goals that the card of the only task of goal `id` says it waits for.
+fn waits_for(goals: &Goals, id: &str) -> Vec<String> {
+    let list = goals.list();
+    let goal = list.iter().find(|goal| goal["id"] == id).unwrap();
+    let others = goal["tasks"][0]["waitsFor"].as_array().unwrap();
+    let ids = others.iter().map(|other| {
+        assert_eq!(other["name"], "Change it");
+        other["goal"].as_str().unwrap().to_owned()
+    });
+    ids.collect()
+}
+
+#[test]
+fn a_task_says_which_goals_it_waits_for() {
+    let goals = goals();
+    let ids: Vec<_> = (0..11)
+        .map(|_| add(&goals, PROJECT, "src/main.rs"))
+        .collect();
+    assert_eq!(waits_for(&goals, &ids[0]), [""; 0], "it is the first");
+    assert_eq!(waits_for(&goals, &ids[10]), ids[..10], "in their order");
+
+    assert!(start(&goals, &ids[0]));
+    goals.change(&ids[0], |goal| goal.team.passed(TASK, AGENT).unwrap());
+    assert_eq!(waits_for(&goals, &ids[1]), ids[..1]);
+    goals.change(&ids[0], |goal| goal.accept(TASK).unwrap());
+    assert!(start(&goals, &ids[1]));
+    assert_eq!(waits_for(&goals, &ids[1]), [""; 0], "it works");
+}

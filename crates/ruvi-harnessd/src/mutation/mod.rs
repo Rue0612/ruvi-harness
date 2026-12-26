@@ -71,8 +71,8 @@ fn tests_reaching(
     let mut seen = BTreeSet::from([node]);
     let mut queue = vec![node];
     while let Some(to) = queue.pop() {
-        for edge in graph.edges() {
-            if edge.to == to && edge.kind == EdgeKind::Calls && seen.insert(edge.from) {
+        for edge in graph.incoming(to) {
+            if edge.kind == EdgeKind::Calls && seen.insert(edge.from) {
                 queue.push(edge.from);
             }
         }

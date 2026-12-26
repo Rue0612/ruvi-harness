@@ -15,6 +15,9 @@
 //! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
 
+/// The last number a card of the map can be put at.
+pub use collective::team::areas::MAX_PLACE;
+
 #[cfg(unix)]
 pub mod agent_accepted;
 pub mod agent_activity;
@@ -54,6 +57,7 @@ pub mod agents;
 #[cfg(unix)]
 mod agents_launch;
 pub mod backend;
+mod bare_zone;
 pub mod cartography;
 #[cfg(unix)]
 pub mod chats;
@@ -63,6 +67,8 @@ pub mod config;
 pub mod config_agents;
 pub mod config_backends;
 mod config_home;
+mod config_program;
+pub mod config_sign_in;
 #[cfg(unix)]
 pub mod connection;
 pub mod explain;
@@ -73,6 +79,8 @@ mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
 mod last_agent;
+pub mod limits;
+mod model_probe;
 #[cfg(unix)]
 pub mod models;
 pub mod mutation;
@@ -83,8 +91,13 @@ pub mod registry;
 pub mod review;
 pub mod shim;
 #[cfg(unix)]
+pub mod sign_in;
+mod sign_in_run;
+pub mod sign_in_start;
+#[cfg(unix)]
 pub mod socket;
 pub mod spend;
+pub mod spend_format;
 pub mod supervisor;
 #[cfg(unix)]
 mod supervisor_accepted;
@@ -107,8 +120,12 @@ mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
+#[cfg(unix)]
+mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
+#[cfg(unix)]
+pub mod supervisor_sign_in;
 #[cfg(unix)]
 mod supervisor_start;
 pub mod supervisor_surgical_map;

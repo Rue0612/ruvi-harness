@@ -20,13 +20,10 @@ use ruvi_harnessd::join::MarkedSymbol;
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::host::{Host, HostError};
-#[cfg(test)]
-use crate::protocol::Position;
-use crate::protocol::methods;
 pub use crate::review_heads::Reviews;
 use crate::review_proofs::OpenedReview;
 pub(crate) use crate::review_wire::{
@@ -35,6 +32,9 @@ pub(crate) use crate::review_wire::{
 };
 #[cfg(test)]
 pub(crate) use crate::review_wire::{LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of};
+#[cfg(test)]
+use ruvi_plugin_sdk::protocol::Position;
+use ruvi_plugin_sdk::protocol::methods;
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
 pub(crate) const REVIEW_POLICY: &str = "review";

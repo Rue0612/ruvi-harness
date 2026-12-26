@@ -10,10 +10,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::host::Host;
 use crate::outcome::Outcomes;
 use crate::review_accepted::Accepted;
 use crate::review_again::Tests;

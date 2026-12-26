@@ -5,10 +5,11 @@ use std::io::{self, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
+use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
 use ruvi_harness_sandbox::unix_socket;
 use serde_json::{Value, json};
 
-use crate::connection::{BoundedLine, MAX_DAEMON_LINE_BYTES, read_bounded_line};
+use crate::connection::MAX_DAEMON_LINE_BYTES;
 
 /// JSON-RPC version string sent to `ruvi-harnessd`.
 const JSONRPC_VERSION: &str = "2.0";

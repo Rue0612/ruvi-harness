@@ -8,15 +8,14 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use ruvi_plugin_sdk::protocol::{ChatBlockKind, InputRef, UiInputRestoreParams, methods};
 use serde_json::Value;
 
 use crate::chat_feed::Feed;
 use crate::chat_marks::Mark;
 use crate::chat_output::{TurnEnd, clean};
-use crate::host::Host;
 use crate::mode::Mode;
-use crate::protocol::ChatBlockKind;
-use crate::protocol_home::{InputRestoreParams, methods as home_methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Put in a waiting message's block once it is sent.
 const SENT: &str = "queued message, sent below";
@@ -26,6 +25,7 @@ const FAILED: &str = "the turn failed";
 const CLOSED: &str = "the chat was closed";
 
 /// A message as the user sent it.
+#[derive(Clone)]
 pub struct Message {
     pub text: String,
     /// The mode the box showed when it was sent.
@@ -39,8 +39,8 @@ pub struct Message {
 struct State {
     running: bool,
     closed: bool,
-    /// Each with the block that shows it waits.
-    waiting: VecDeque<(u64, Message)>,
+    /// Each with the block that shows it waits, if one does.
+    waiting: VecDeque<(Option<u64>, Message)>,
 }
 
 /// One chat's messages on their way to its agent.
@@ -75,8 +75,14 @@ impl Outbox {
         }
         let words = format!("waiting: {}", clean(&message.text));
         let block = feed.put(ChatBlockKind::Notice, &words);
-        state.waiting.push_back((block, message));
+        state.waiting.push_back((Some(block), message));
         None
+    }
+
+    /// `message` did not reach the agent: it goes back to the box with those
+    /// that wait, once [`Self::next`] says that its turn failed.
+    pub fn take_back(&self, message: Message) {
+        self.lock().waiting.push_front((None, message));
     }
 
     /// The tab is gone. Says whether a turn runs.
@@ -98,7 +104,9 @@ impl Outbox {
                 let next = state.waiting.pop_front();
                 state.running = next.is_some();
                 return next.map(|(block, message)| {
-                    feed.update(block, SENT);
+                    if let Some(block) = block {
+                        feed.update(block, SENT);
+                    }
                     message
                 });
             }
@@ -106,7 +114,9 @@ impl Outbox {
         state.running = false;
         let mut back = Vec::new();
         for (block, message) in state.waiting.drain(..) {
-            feed.update(block, &format!("not sent, {why}: {}", clean(&message.text)));
+            if let Some(block) = block {
+                feed.update(block, &format!("not sent, {why}: {}", clean(&message.text)));
+            }
             back.push(message.text);
         }
         if !state.closed && !back.is_empty() {
@@ -118,9 +128,12 @@ impl Outbox {
 
 /// Puts `text` back in the box, unless the user writes another by now.
 fn give_back(host: Host, input: u64, text: String) {
-    let params = InputRestoreParams { input, text };
+    let params = UiInputRestoreParams {
+        input: InputRef(input),
+        text,
+    };
     tokio::spawn(async move {
-        let restored = host.request::<_, Value>(home_methods::UI_INPUT_RESTORE, &params);
+        let restored = host.request::<_, Value>(methods::UI_INPUT_RESTORE, &params);
         if let Err(err) = restored.await {
             eprintln!("ruvi-harness: cannot give a message back: {}", err.message);
         }

@@ -39,8 +39,6 @@ const KILLED_DRAIN_BUF_BYTES: usize = 4096;
 #[cfg(unix)]
 const MAX_ERROR_DRAIN_BYTES: usize = 64 * 1024;
 #[cfg(unix)]
-const SOCKET_DIR_MODE: u32 = 0o700;
-#[cfg(unix)]
 const SOCKET_FILE_MODE: u32 = 0o600;
 
 /// Callback invoked synchronously when the egress scanner triggers on a leak.
@@ -113,8 +111,18 @@ impl EgressProxyServer {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "socket has no parent")
         })?;
         crate::unix_socket::check_path(&socket_path)?;
-        ensure_private_dir(parent)?;
-        cleanup_stale_socket(&socket_path)?;
+        crate::private_fs::ensure_private_dir(parent)?;
+        crate::unix_socket::cleanup_stale_socket(&socket_path).map_err(|err| match err {
+            crate::unix_socket::StaleSocketError::NotASocket => std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "refusing to replace non-socket path",
+            ),
+            crate::unix_socket::StaleSocketError::AlreadyInUse => std::io::Error::new(
+                std::io::ErrorKind::AddrInUse,
+                "proxy socket is already active",
+            ),
+            crate::unix_socket::StaleSocketError::Io(io_err) => io_err,
+        })?;
         let listener = crate::unix_socket::bind(&socket_path)?;
         std::fs::set_permissions(
             &socket_path,
@@ -430,59 +438,6 @@ pub(crate) fn reply_error_and_close(
     let _ = stream.write_all(response.as_bytes());
     let _ = stream.flush();
     let _ = stream.shutdown(std::net::Shutdown::Write);
-}
-
-#[cfg(unix)]
-fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-
-    match std::fs::symlink_metadata(dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "refusing symlink or non-directory for proxy socket dir",
-                ));
-            }
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            let mut builder = std::fs::DirBuilder::new();
-            builder.recursive(true).mode(SOCKET_DIR_MODE);
-            builder.create(dir)?;
-            let meta = std::fs::symlink_metadata(dir)?;
-            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "refusing symlink or non-directory for proxy socket dir",
-                ));
-            }
-        }
-        Err(err) => return Err(err),
-    }
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(SOCKET_DIR_MODE))
-}
-
-#[cfg(unix)]
-fn cleanup_stale_socket(path: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::fs::FileTypeExt;
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err),
-    };
-    if !meta.file_type().is_socket() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "refusing to replace non-socket path",
-        ));
-    }
-    if crate::unix_socket::connect(path).is_ok() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AddrInUse,
-            "proxy socket is already active",
-        ));
-    }
-    std::fs::remove_file(path)
 }
 
 #[cfg(all(test, unix))]

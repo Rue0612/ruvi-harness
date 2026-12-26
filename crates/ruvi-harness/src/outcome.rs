@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::chat::Target;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_output::clean;
-use crate::protocol::ChatBlockKind;
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 
 /// Opens the rejection reasons sent ahead of the user's next message.
 const FEEDBACK_HEADER: &str = "In the review of your last change, the user rejected these parts:";

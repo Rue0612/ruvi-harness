@@ -1,5 +1,8 @@
 //! Tests for an agent's private home.
 
+use std::os::unix::fs::PermissionsExt;
+
+use ruvi_harness_sandbox::private_fs::PRIVATE_DIR_MODE;
 use serde_json::json;
 
 use super::*;

@@ -5,8 +5,8 @@ use crate::news::News;
 use super::*;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_output::ChatOut;
-use crate::protocol::ChatBlockKind;
 use crate::test_daemon::{Daemon, Ruvi};
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 
 const ID: &str = "claude-1";
 
@@ -131,4 +131,85 @@ async fn a_chat_that_cannot_be_saved_says_so_once() {
     }
     assert_eq!(told, ["chats are not saved: no chat/save here"]);
     assert!(ruvi.is_quiet());
+}
+
+/// When a concurrent write or compaction invalidates a mid-pagination cursor,
+/// `read` discards the partial pages and restarts cleanly from offset zero.
+#[test]
+fn concurrent_compaction_reset_restarts_read_cleanly() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+
+    let server = std::thread::spawn(move || {
+        let mut step = 0usize;
+        while step < 4 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let req: Value = serde_json::from_str(&line).unwrap();
+            let params = &req["params"];
+            let result = match step {
+                0 => {
+                    assert_eq!(params["from"], json!(0));
+                    json!({
+                        "blocks": [{ "writer": "a", "block": 1, "kind": "user", "text": "old-1" }],
+                        "next": 128,
+                        "revision": 11
+                    })
+                }
+                1 => {
+                    assert_eq!(params["from"], json!(128));
+                    assert_eq!(params["revision"], json!(11));
+                    json!({ "blocks": [], "next": null, "reset": true })
+                }
+                2 => {
+                    assert_eq!(params["from"], json!(0));
+                    assert_eq!(params.get("revision"), None);
+                    json!({
+                        "blocks": [{ "writer": "a", "block": 1, "kind": "user", "text": "new-1" }],
+                        "next": 128,
+                        "revision": 22
+                    })
+                }
+                _ => {
+                    assert_eq!(params["from"], json!(128));
+                    assert_eq!(params["revision"], json!(22));
+                    json!({
+                        "blocks": [{ "writer": "a", "block": 2, "kind": "agent", "text": "new-2" }],
+                        "next": null
+                    })
+                }
+            };
+            let reply = json!({ "jsonrpc": "2.0", "id": req["id"], "result": result });
+            writeln!(stream, "{reply}").unwrap();
+            step += 1;
+        }
+    });
+
+    let target = Target {
+        id: ID.to_owned(),
+        project_root: "/p".into(),
+        socket,
+    };
+    let blocks = read(&target).unwrap();
+    server.join().unwrap();
+    let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(texts, ["new-1", "new-2"]);
+}
+
+#[test]
+fn a_block_that_changed_between_two_pages_shows_once() {
+    let block = |number: u64, text: &str| Block {
+        writer: "a".to_owned(),
+        block: number,
+        kind: "agent".to_owned(),
+        text: text.to_owned(),
+        names: None,
+    };
+    let pages = vec![block(1, "wor"), block(2, "next"), block(1, "work done")];
+    assert_eq!(latest(pages), [block(1, "work done"), block(2, "next")]);
 }

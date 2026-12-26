@@ -13,7 +13,7 @@ use crate::cartography::contracts::{
     AskedContract, BadSignature, CodeState, ContractsAsk, Finding,
 };
 use crate::cartography::symbol::QUALNAME_SEPARATOR;
-use crate::plan::Contract;
+use crate::plan::{Contract, Plan, Task};
 
 /// The body of a function nobody wrote yet. Running it fails the test.
 const STUB_BODY: &str = "{\n    todo!()\n}";
@@ -51,6 +51,19 @@ pub enum Side {
     Owner,
     /// The task uses it.
     User,
+}
+
+/// The contracts that the work of `task` has to keep, each once. Code that
+/// it owns counts as written by it, also when a task before it wrote it.
+#[must_use]
+pub fn sides<'a>(plan: &'a Plan, task: &Task) -> Vec<(Side, &'a Contract)> {
+    let owned = plan.contracts_kept_by(task);
+    let mut used = plan.contracts_called(&task.needs);
+    used.retain(|contract| !owned.contains(contract));
+    let owned = owned.into_iter().map(|contract| (Side::Owner, contract));
+    owned
+        .chain(used.into_iter().map(|contract| (Side::User, contract)))
+        .collect()
 }
 
 /// The files to read before the other functions here: those `contracts` are

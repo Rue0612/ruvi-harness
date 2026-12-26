@@ -7,8 +7,13 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::host::{Host, HostError};
 use ruvi_harnessd::config::{HarnessConfig, KeysConfig};
+use ruvi_plugin_sdk::protocol::{
+    HomeActionParams, HomeContent, HomeItem, HomeItemKind, HomeUpdateParams, InputRef,
+    METHOD_NOT_FOUND, Span, Style, TabOpenParams, TabOpenResult, TabRef, UiInputKeyParams,
+    UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams, methods,
+};
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -17,16 +22,10 @@ pub use crate::home_facts::Place;
 use crate::home_facts::{Facts, facts};
 use crate::home_launch::Launch;
 use crate::home_logo::{Frame, frames, logo};
-use crate::mode::{Mode, SWITCH_MODE};
+use crate::home_sign_ins::line;
+use crate::mode::{Mode, SWITCH_MODE, span, view_key};
 use crate::models_rows::Choice;
-use crate::protocol::{
-    InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, METHOD_NOT_FOUND,
-    TabOpenResult, methods,
-};
-use crate::protocol_home::{
-    HomeActionParams, HomeItem, HomeItemKind, HomeOpenParams, HomeUpdateParams, InputKeyParams,
-    Span, Style, ViewKey, methods as home_methods,
-};
+use crate::sign_in_view::SignInView;
 
 /// The tab's title.
 const TITLE: &str = "Harness";
@@ -40,6 +39,8 @@ pub const WORKTREES: &str = "worktrees";
 pub const MAP: &str = "map";
 /// What the menu sends for its line of AI models.
 pub const MODELS: &str = "models";
+/// What the menu sends for the spending limits.
+pub const LIMITS: &str = "limits";
 /// What the menu and the box send for the saved chats.
 pub const CHATS: &str = "chats";
 /// Between the mode and the agent.
@@ -65,7 +66,7 @@ pub(crate) struct State {
     updates: mpsc::UnboundedSender<HomeUpdateParams>,
     keys: KeysConfig,
     /// The logo, as the animation left it.
-    frame: Frame,
+    pub(crate) frame: Frame,
     /// `None` until the daemon answered.
     agents: Option<Vec<String>>,
     /// Index of the chosen agent.
@@ -75,7 +76,11 @@ pub(crate) struct State {
     chats: Option<usize>,
     running: Option<usize>,
     default_ai: Option<Choice>,
+    /// What all agents spent, of their limit.
+    spent: Option<String>,
     chats_ai: Option<Choice>,
+    /// Who the agents are signed in as, when the harness keeps a login.
+    pub(crate) sign_ins: Option<Span>,
     message: Option<Span>,
     /// An agent is starting: one at a time.
     starting: bool,
@@ -88,7 +93,7 @@ impl State {
 
     /// Says why no agent started; another may now.
     pub(crate) fn did_not_start(&mut self, problem: &str) {
-        self.message = Some(Span::new(problem, Style::Error));
+        self.message = Some(span(problem, Style::Error));
         self.starting = false;
     }
 
@@ -101,10 +106,10 @@ impl State {
     fn status(&self) -> Vec<Span> {
         let mut status = vec![self.mode.span()];
         if self.agents.is_some() {
-            status.push(Span::new(SEPARATOR, Style::Muted));
+            status.push(span(SEPARATOR, Style::Muted));
             status.push(self.chosen().map_or_else(
-                || Span::new(NO_AGENT, Style::Warn),
-                |id| Span::new(self.ai_of(id), Style::Muted),
+                || span(NO_AGENT, Style::Warn),
+                |id| span(self.ai_of(id), Style::Muted),
             ));
         }
         status
@@ -121,7 +126,7 @@ impl State {
         };
         let open = self.running.map(|n| format!("{n} open"));
         let count = |n: Option<usize>| n.map(|n| n.to_string()).unwrap_or_default();
-        vec![
+        let mut menu = vec![
             item(&self.keys.new_agent, "New agent", HomeItemKind::Write),
             HomeItem {
                 action: MAP.to_owned(),
@@ -149,17 +154,27 @@ impl State {
                     .unwrap_or_default(),
                 ..item(&self.keys.models, "AI models", HomeItemKind::Action)
             },
-        ]
+            HomeItem {
+                action: LIMITS.to_owned(),
+                note: self.spent.clone().unwrap_or_default(),
+                ..item(&self.keys.limits, "Spending limits", HomeItemKind::Action)
+            },
+        ];
+        let who = self.sign_ins.as_ref();
+        menu.extend(who.map(|who| line(&self.keys.sign_ins, who)));
+        menu
     }
 
     fn shown(&self) -> HomeUpdateParams {
         HomeUpdateParams {
-            tab: self.tab,
-            logo: logo(&self.frame),
-            status: self.status(),
-            accent: self.mode.style(),
-            message: self.message.clone(),
-            menu: self.menu(),
+            tab: TabRef(self.tab),
+            content: HomeContent {
+                logo: logo(&self.frame),
+                status: self.status(),
+                accent: self.mode.style(),
+                message: self.message.clone(),
+                menu: self.menu(),
+            },
         }
     }
 
@@ -175,10 +190,11 @@ impl State {
                 self.chats = facts.chats;
                 self.running = facts.running;
                 self.default_ai = facts.default_ai;
+                self.spent = facts.spent;
                 self.chats_ai = facts.chats_ai;
                 self.message.take_if(|m| m.style == Style::Warn);
             }
-            Err(problem) => self.message = Some(Span::new(problem, Style::Warn)),
+            Err(problem) => self.message = Some(span(problem, Style::Warn)),
         }
     }
 }
@@ -187,6 +203,8 @@ impl State {
 #[derive(Clone, Default)]
 pub struct Home {
     state: Arc<Mutex<Option<State>>>,
+    /// The window of sign-ins, which also opens when an agent needs one.
+    pub(crate) sign_ins: SignInView,
 }
 
 impl Home {
@@ -215,13 +233,23 @@ impl Home {
         config: &HarnessConfig,
         at_start: bool,
     ) -> Result<(), HostError> {
-        let params = HomeOpenParams {
-            root: place.root.clone().unwrap_or_else(|| place.data_dir.clone()),
-            title: TITLE.to_owned(),
+        let params = TabOpenParams {
+            root: place
+                .root
+                .clone()
+                .unwrap_or_else(|| place.data_dir.clone())
+                .to_string_lossy()
+                .into_owned(),
+            title: Some(TITLE.to_owned()),
+            focus: true,
+            transcript: false,
+            chat: false,
             home: true,
             at_start,
         };
-        let TabOpenResult { tab } = host.request(methods::TAB_OPEN, &params).await?;
+        let TabOpenResult {
+            tab: TabRef(tab), ..
+        } = host.request(methods::TAB_OPEN, &params).await?;
         if self.lock().as_ref().is_none_or(|s| s.tab != tab) {
             let frames = frames(&config.home);
             let opened = self.fill(host, tab, config, &frames).await;
@@ -232,7 +260,12 @@ impl Home {
             tokio::spawn(self.clone().animate(tab, frames));
         }
         let home = self.clone();
-        tokio::spawn(async move { home.ask(tab, place).await });
+        tokio::spawn(async move {
+            let socket = place.socket.clone();
+            let _ = home.ask(tab, place).await;
+            // Last, because the provider's program takes a moment to answer.
+            home.ask_sign_ins(&socket).await;
+        });
         Ok(())
     }
 
@@ -250,11 +283,14 @@ impl Home {
         problem.map_or(Ok(chosen), Err)
     }
 
+    pub(crate) fn tab(&self) -> Option<u64> {
+        self.lock().as_ref().map(|s| s.tab)
+    }
+
     /// Shows the open home what a new choice of AI changed: its agent is
     /// the one chosen for chats now.
     pub(crate) async fn choice_changed(&self, place: Place) {
-        let tab = self.lock().as_ref().map(|s| s.tab);
-        let Some(tab) = tab else {
+        let Some(tab) = self.tab() else {
             return;
         };
         // No agent has this index, so the daemon's answer picks one.
@@ -286,13 +322,15 @@ impl Home {
             chats: None,
             running: None,
             default_ai: None,
+            spent: None,
             chats_ai: None,
+            sign_ins: None,
             message: None,
             starting: false,
         };
         let first = state.shown();
         *self.lock() = Some(state);
-        host.request::<_, Value>(home_methods::HOME_UPDATE, &first)
+        host.request::<_, Value>(methods::HOME_UPDATE, &first)
             .await
             .map_err(|err| match err.code {
                 METHOD_NOT_FOUND => HostError {
@@ -301,34 +339,24 @@ impl Home {
                 },
                 _ => err,
             })?;
-        let params = InputOpenParams {
-            tab,
-            prompt: String::new(),
-            placeholder: PLACEHOLDER.to_owned(),
+        let params = UiInputOpenParams {
+            tab: TabRef(tab),
+            prompt: Some(String::new()),
+            placeholder: Some(PLACEHOLDER.to_owned()),
             keys: vec![
                 Mode::key(&config.keys.switch_mode),
-                ViewKey::new(&config.keys.switch_agent, SWITCH_AGENT, "agent"),
-                ViewKey::new(&config.keys.open_chats, CHATS, "chats"),
+                view_key(&config.keys.switch_agent, SWITCH_AGENT, "agent"),
+                view_key(&config.keys.open_chats, CHATS, "chats"),
             ],
         };
-        let InputOpenResult { input } = host.request(methods::UI_INPUT_OPEN, &params).await?;
+        let UiInputOpenResult {
+            input: InputRef(input),
+        } = host.request(methods::UI_INPUT_OPEN, &params).await?;
         if let Some(state) = self.lock().as_mut().filter(|s| s.tab == tab) {
             state.input = Some(input);
         }
         tokio::spawn(send_updates(host.clone(), rx));
         Ok(())
-    }
-
-    /// Plays the logo's animation and stops: after the last frame nothing
-    /// is sent.
-    async fn animate(self, tab: u64, frames: Vec<Frame>) {
-        for frame in frames {
-            let lasts = frame.lasts;
-            if !self.change(tab, |state| state.frame = frame) {
-                return;
-            }
-            tokio::time::sleep(lasts).await;
-        }
     }
 
     /// Takes a `ui/input/key`. Returns whether the box was the home's.
@@ -354,20 +382,29 @@ impl Home {
 
     /// The home's tab and what the key in its box does.
     fn key_of(&self, params: &Value) -> Option<(u64, String)> {
-        let InputKeyParams { input, action } = serde_json::from_value(params.clone()).ok()?;
+        let UiInputKeyParams {
+            input: InputRef(input),
+            action,
+        } = serde_json::from_value(params.clone()).ok()?;
         Some((self.tab_of(input)?, action))
     }
 
     /// The menu line a `home/action` of the open home asks for.
     pub fn action(&self, params: Value) -> Option<String> {
-        let HomeActionParams { tab, action } = serde_json::from_value(params).ok()?;
+        let HomeActionParams {
+            tab: TabRef(tab),
+            action,
+        } = serde_json::from_value(params).ok()?;
         let open = self.lock();
         open.as_ref().filter(|s| s.tab == tab).map(|_| action)
     }
 
     /// Takes a `ui/input/closed`: the home's tab is gone.
     pub fn closed(&self, params: &Value) {
-        if let Ok(InputClosedParams { input }) = serde_json::from_value(params.clone()) {
+        if let Ok(UiInputRefParams {
+            input: InputRef(input),
+        }) = serde_json::from_value(params.clone())
+        {
             self.lock().take_if(|s| s.input == Some(input));
         }
     }
@@ -383,7 +420,11 @@ impl Home {
     /// the first message of its chat. Returns whether the box was the
     /// home's.
     pub fn submit(&self, host: &Host, chats: &Chats, place: &Place, params: &Value) -> bool {
-        let Ok(InputSubmitParams { input, text, .. }) = serde_json::from_value(params.clone())
+        let Ok(UiInputSubmitParams {
+            input: InputRef(input),
+            text,
+            ..
+        }) = serde_json::from_value(params.clone())
         else {
             return false;
         };
@@ -411,7 +452,7 @@ impl Home {
             };
             if let Ok((_, agent)) = &ready {
                 let agent = agent.as_deref().unwrap_or(ANY_AGENT);
-                state.message = Some(Span::new(format!("Starting {agent}…"), Style::Muted));
+                state.message = Some(span(format!("Starting {agent}…"), Style::Muted));
                 state.starting = true;
             }
         });
@@ -421,6 +462,7 @@ impl Home {
                     mode: self.mode(),
                     mode_key: self.keys().switch_mode,
                     ai_key: self.keys().change_model,
+                    limit_key: self.keys().change_limit,
                     ..Start::default()
                 };
                 tokio::spawn(launch.run(agent, root, place.clone(), start));
@@ -447,7 +489,7 @@ async fn send_updates(host: Host, mut updates: mpsc::UnboundedReceiver<HomeUpdat
     while let Some(update) = updates.recv().await {
         // Refused once the tab is gone: nothing is left to show it on.
         let _ = host
-            .request::<_, Value>(home_methods::HOME_UPDATE, &update)
+            .request::<_, Value>(methods::HOME_UPDATE, &update)
             .await;
     }
 }

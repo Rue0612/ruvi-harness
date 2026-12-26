@@ -12,7 +12,7 @@ mod store;
 
 use std::fmt::Write as _;
 
-pub use self::pending::PendingExplains;
+pub use self::pending::{PendingExplain, PendingExplains};
 pub use self::store::{ExplanationStore, MAX_CACHED_EXPLANATIONS, StoredExplanation};
 
 use collective::cartography::arch_diff::SymbolKey;

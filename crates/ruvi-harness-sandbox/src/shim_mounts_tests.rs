@@ -1,11 +1,11 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use super::shim_mounts;
 use crate::bubblewrap::Bubblewrap;
-use crate::bwrap::{SandboxError, ZoneASpec, ZoneGit};
+use crate::bwrap::{SandboxError, ZoneASpec, ZoneGit, ZoneLauncher};
 use crate::policy::ResourceLimits;
 
 /// Mode of a file anyone may run.
@@ -37,6 +37,7 @@ fn spec<'a>(
         tmp_dir: root,
         proxy_socket_dir: root,
         mcp_socket_dir: mcp,
+        callback_dir: None,
         path_var: Some(path_var.as_os_str()),
         home: None,
         limits: ResourceLimits::console_defaults(),
@@ -208,4 +209,28 @@ fn shims_refuse_a_mounted_toolchain_home() {
     };
     let err = shim_mounts(&spec, &[]).unwrap_err();
     assert!(matches!(err, SandboxError::ShimWithToolchainHome), "{err}");
+}
+
+/// A sign-in's callback directory: only the trampoline writes there, and the
+/// zone still shares no network.
+#[test]
+fn the_callback_directory_is_not_the_programs_to_write() {
+    let root = tempfile::tempdir().unwrap();
+    let path_var = OsString::from("/usr/bin");
+    let callback = root.path().join("callback");
+    let mut spec = spec(root.path(), &path_var, &[], &[], None);
+    spec.callback_dir = Some(&callback);
+    let launcher = ZoneLauncher {
+        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: None,
+    };
+    let (args, _guard) = launcher
+        .build_zone_a_args(&spec, root.path(), OsStr::new("agent"), &[])
+        .unwrap();
+    let inside = Path::new(crate::ZONE_A_CALLBACK_DIR);
+    let bind = |w: &[OsString]| w[0] == "--bind" && w[1] == callback && w[2] == inside;
+    assert!(args.windows(3).any(bind), "{args:?}");
+    assert!(args.iter().any(|arg| arg == "--unshare-all"), "{args:?}");
+    let policy = spec.policy();
+    assert!(!policy.network && !policy.write.iter().any(|path| path == inside));
 }

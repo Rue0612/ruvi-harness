@@ -2,7 +2,22 @@
 //! [`Supervisor`].
 
 use super::{RpcError, Supervisor, map_quota_error};
+#[cfg(unix)]
+use crate::agents::AgentSlot;
+#[cfg(unix)]
+use crate::backend::TurnReport;
 use crate::quotas::{LeaseKind, QuotaError};
+#[cfg(unix)]
+use crate::spend::TurnUsage;
+use crate::spend_format::BudgetRemaining;
+
+/// Result of one executed agent turn.
+#[cfg(unix)]
+pub(crate) struct TurnOutcome {
+    pub(crate) report: TurnReport,
+    pub(crate) usage: TurnUsage,
+    pub(crate) quota_problem: Option<String>,
+}
 
 impl Supervisor {
     pub(crate) fn acquire_agent_lease(&self, task_id: &str) -> Result<u64, RpcError> {
@@ -48,5 +63,37 @@ impl Supervisor {
             .quotas
             .record_usage(tokens, cost_micros)
             .map_err(map_quota_error)
+    }
+
+    pub(crate) fn budget_remaining(&self) -> Option<BudgetRemaining> {
+        self.quota_snapshot().map(|snap| BudgetRemaining {
+            tokens: snap
+                .limits
+                .max_session_tokens
+                .saturating_sub(snap.usage.tokens_used),
+            cost_micros: snap
+                .limits
+                .max_session_cost_micros
+                .saturating_sub(snap.usage.cost_micros_used),
+        })
+    }
+
+    /// The hard quota problems to report after a turn.
+    #[cfg(unix)]
+    pub(crate) fn turn_quota_problem(&self, agent_problem: Option<String>) -> Option<String> {
+        let global_problem = self.check_session_budgets().err().map(|(_, msg)| msg);
+        let problems: Vec<String> = agent_problem.into_iter().chain(global_problem).collect();
+        (!problems.is_empty()).then(|| problems.join("; "))
+    }
+
+    /// The 80% warnings not told yet. Each is given once, so only a caller that
+    /// shows it may take it: review and team turns leave it for the next prompt.
+    #[cfg(unix)]
+    pub(crate) fn take_soft_warnings(&self, slot: &AgentSlot) -> Vec<String> {
+        let mut warnings = slot.spend().take_soft_warnings();
+        if let Ok(mut state) = self.lock_state() {
+            warnings.extend(state.quotas.take_soft_warnings());
+        }
+        warnings
     }
 }

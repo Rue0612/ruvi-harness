@@ -10,7 +10,7 @@ use ruvi_harnessd::review::text_sha256;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::protocol::Position;
+use ruvi_plugin_sdk::protocol::Position;
 
 /// Serialized bytes of file changes one `review/propose` carries at most.
 /// Ruvi takes 8 MiB in one message; the rest is left for the envelope, the

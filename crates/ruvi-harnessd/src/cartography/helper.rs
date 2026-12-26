@@ -52,6 +52,7 @@ impl IndexerSandbox {
             execute: runnable,
             network: false,
             proxy_socket: None,
+            callback_socket: None,
             limits: ResourceLimits {
                 cpu_secs: Some(INDEXER_CPU_SECS),
                 nofile: Some(INDEXER_NOFILE),

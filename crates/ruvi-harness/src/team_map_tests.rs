@@ -159,10 +159,11 @@ fn the_project_shows_its_teams_and_what_they_share() {
             "TEAM Servers"
         ]
     );
-    assert_eq!(outer["TEAM Interface"].0, slot(1));
-    assert_eq!(outer["TEAM Servers"].0, slot(2));
-    // Of two teams above and to the right: the diagonal between them.
-    assert_eq!(outer["GOAL fast"].0, (1, -1));
+    // Born on two sides next to each other, since they share a goal.
+    assert_eq!(outer["TEAM Interface"].0, (0, -1));
+    assert_eq!(outer["TEAM Servers"].0, (-1, 0));
+    // The diagonal between them.
+    assert_eq!(outer["GOAL fast"].0, (-1, -1));
     let ends: Vec<_> = map
         .edges
         .iter()
@@ -204,14 +205,27 @@ fn the_project_shows_its_teams_and_what_they_share() {
 fn an_idle_team_is_off_the_map_and_keeps_its_place() {
     let (mut places, mut teams) = (Places::default(), teams());
     let busy = draw(&teams, &agents(&["chat"]), &mut places);
-    let was = on(&busy, None)["TEAM Servers"].0;
+    let cards = on(&busy, None);
+    let teams_at = |name: &&String| name.starts_with("TEAM");
+    let held: Vec<_> = cards
+        .keys()
+        .filter(teams_at)
+        .map(|name| cards[name].0)
+        .collect();
+    let was = cards["TEAM Servers"].0;
+    // The daemon keeps the places of the teams.
+    for area in &mut teams.areas {
+        if let Some(&number) = busy.born.iter().find_map(|born| born.teams.get(&area.id)) {
+            (area.place, area.chosen) = (number, true);
+        }
+    }
     let goals = std::mem::take(&mut teams.goals);
     let agents = agents(&["chat", "more", "yet"]);
     let idle = draw(&teams, &agents, &mut places);
     let outer = on(&idle, None);
     assert!(!outer.keys().any(|name| name.starts_with("TEAM")));
     for (place, ..) in outer.values() {
-        assert!(![slot(1), slot(2), slot(4)].contains(place), "{place:?}");
+        assert!(!held.contains(place), "{place:?}");
     }
     teams.goals = goals;
     let again = draw(&teams, &agents, &mut places);
@@ -436,4 +450,37 @@ fn a_goal_of_two_teams_that_fails_with_another_has_no_more_than_four_lines() {
         fast[1..],
         ["1 needs you", "Fails with: langs", "Interface + Servers"]
     );
+}
+
+#[test]
+fn a_task_that_waits_for_its_turn_says_for_whom() {
+    let other = |name: &str| json!({ "goal": name, "name": name });
+    let next = |id: &str, others: Value| task(id, "next", None, json!({ "waitsFor": others }));
+    let long = "A very long name of a goal, ".repeat(4);
+    let tasks = vec![
+        next("go", json!([other("small")])),
+        next(
+            "lua",
+            json!([other("small"), other("fast"), other("langs")]),
+        ),
+        next("zig", json!([])),
+        next("c", json!([other(&long)])),
+    ];
+    let goals = json!([goal("new", "waiting", &[], tasks)]);
+    let teams = serde_json::from_value(json!({ "goals": goals, "areas": [] })).unwrap();
+    let map = draw(&teams, &agents(&[]), &mut Places::default());
+    let new = opens(&on(&map, None), "GOAL new").to_owned();
+    let nodes = map.nodes.iter().filter(|n| n["card"]["map"] == json!(new));
+    let said: Vec<String> = nodes
+        .filter(|node| node["card"]["label"] == "AGENT")
+        .map(|node| {
+            let spans = node["card"]["lines"][1].as_array().unwrap().iter();
+            spans.map(|s| s["text"].as_str().unwrap()).collect()
+        })
+        .collect();
+    assert_eq!(
+        said[..3],
+        ["Waits for: small", "Waits for: small +2", "Next in line"]
+    );
+    assert!(said[3].starts_with("Waits for: A very long name"));
 }

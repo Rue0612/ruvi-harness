@@ -11,6 +11,10 @@ use ruvi_harnessd::agent_chat_read::TOOL_CHAT_READ;
 use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use serde_json::{Value, json};
 
+use std::path::Path;
+
+use ruvi_harnessd::backend::driver::NOT_SIGNED_IN;
+
 use super::accepted::{is_accepted_prompt, read_code};
 use super::chat::CHAT_PROMPT;
 use super::contracts::{is_shared_prompt, work_on_shared};
@@ -18,9 +22,11 @@ use super::draft::{PROPOSE_PROMPT, propose};
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::forms::{is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
+use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
+use super::sign_in::ENDED_PROMPT;
 use super::stop::{DEAF_PROMPT, LONG_COMMAND, LONG_COMMAND_PROMPT, go_deaf};
 use super::team::{is_team_prompt, work};
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
@@ -49,7 +55,8 @@ pub fn run_fake_driver() {
             out.flush().unwrap();
         };
         match msg["method"].as_str().unwrap_or_default() {
-            _ if must_fail(&msg) => fail(&mut out, id.as_ref()),
+            _ if must_fail(&msg) => fail(&mut out, &msg),
+            "driver/initialize" if sees_login_it_must_not() => fail(&mut out, &msg),
             "driver/initialize" => reply(&mut out, &id.unwrap(), capabilities()),
             "driver/session_open" => {
                 opened = msg["params"].clone();
@@ -178,16 +185,30 @@ fn stream_events() -> [Value; 4] {
     ]
 }
 
+/// Error code of a turn that failed for no reason the harness knows.
+const FAILED: i64 = -32000;
+
 /// Whether the driver answers `msg` with an error.
 fn must_fail(msg: &Value) -> bool {
-    msg["params"]["prompt"] == FAIL_PROMPT || msg["params"]["model"] == REFUSED
+    msg["params"]["prompt"] == FAIL_PROMPT
+        || msg["params"]["prompt"] == ENDED_PROMPT
+        || msg["params"]["model"] == REFUSED
 }
 
-/// Reports usage, then fails the prompt `id`.
-fn fail(out: &mut std::io::Stdout, id: Option<&Value>) {
+/// The error code of that answer.
+fn failure(msg: &Value) -> i64 {
+    if msg["params"]["prompt"] == ENDED_PROMPT {
+        NOT_SIGNED_IN
+    } else {
+        FAILED
+    }
+}
+
+/// Reports usage, then fails the prompt `msg`.
+fn fail(out: &mut std::io::Stdout, msg: &Value) {
     emit(out, &usage());
-    let error = json!({ "code": -32000, "message": "the model call failed" });
-    let resp = json!({ "jsonrpc": "2.0", "id": id, "error": error });
+    let error = json!({ "code": failure(msg), "message": "the model call failed" });
+    let resp = json!({ "jsonrpc": "2.0", "id": msg["id"], "error": error });
     writeln!(out, "{resp}").unwrap();
     out.flush().unwrap();
 }
@@ -310,4 +331,13 @@ fn mcp_tool_count(server: &Value) -> i64 {
         .ok()
         .and_then(|v| v["result"]["tools"].as_array().map(Vec::len))
         .map_or(-1, |n| i64::try_from(n).unwrap_or(-1))
+}
+
+/// Whether a driver that must run bare can read the user's login.
+fn sees_login_it_must_not() -> bool {
+    let Some(home) = std::env::var_os("HOME").filter(|_| std::env::var_os(BARE_ENV).is_some())
+    else {
+        return false;
+    };
+    Path::new(&home).join(LOGIN_TARGET).exists()
 }

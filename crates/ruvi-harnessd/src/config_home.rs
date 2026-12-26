@@ -88,6 +88,10 @@ pub struct KeysConfig {
     pub read_all: String,
     /// The map: lists all the teams, on the card of the project.
     pub all_teams: String,
+    /// The map: moves the few cards that make it read best.
+    pub tidy_map: String,
+    /// The map: puts back the cards of the last tidy-up.
+    pub untidy_map: String,
     /// The map: starts the plan of the card, after a question.
     pub start_plan: String,
     /// The map: drops the plan, after a question.
@@ -102,10 +106,20 @@ pub struct KeysConfig {
     pub next_page: String,
     /// The pages of a plan: the one before.
     pub previous_page: String,
+    /// The map: changes the model of the agent of the card, in its menu.
+    pub map_model: String,
     /// The home's menu: the AI models.
     pub models: String,
+    /// The home's menu: who the agents are signed in as.
+    pub sign_ins: String,
     /// Changes the AI of a chat, while writing in it.
     pub change_model: String,
+    /// The home's menu: the spending limits.
+    pub limits: String,
+    /// The map: changes the limit of the agent of the card, in its menu.
+    pub map_limit: String,
+    /// Changes the spending limits from a chat, while writing in it.
+    pub change_limit: String,
     /// Goes to the next role, in a chat's window of AI models.
     pub next_role: String,
     /// In the home's window of AI models: goes back, or drops the choice of
@@ -187,6 +201,8 @@ impl Default for KeysConfig {
             read_goal: "r".to_owned(),
             read_all: "R".to_owned(),
             all_teams: "t".to_owned(),
+            tidy_map: "T".to_owned(),
+            untidy_map: "U".to_owned(),
             start_plan: "y".to_owned(),
             refuse_plan: "d".to_owned(),
             ask_plan: "i".to_owned(),
@@ -194,8 +210,13 @@ impl Default for KeysConfig {
             undo_plan: "u".to_owned(),
             next_page: "n".to_owned(),
             previous_page: "p".to_owned(),
+            map_model: "m".to_owned(),
             models: "a".to_owned(),
+            sign_ins: "s".to_owned(),
             change_model: "<C-a>".to_owned(),
+            limits: "l".to_owned(),
+            map_limit: "L".to_owned(),
+            change_limit: "<C-l>".to_owned(),
             next_role: "<Tab>".to_owned(),
             back: "<BS>".to_owned(),
             teams: TeamKeys::default(),

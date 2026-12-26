@@ -125,6 +125,13 @@ impl ZoneLauncher {
             policy.read.push(self.trampoline.clone());
             policy.execute.push(self.trampoline.clone());
         }
+        // Mounted writable for the trampoline, which binds the socket before it
+        // applies the policy; the policy lets the program write nothing there.
+        let mut writable = spec.writable_dirs.to_vec();
+        writable.extend(
+            spec.callback_dir
+                .map(|dir| (dir, Path::new(crate::ZONE_A_CALLBACK_DIR))),
+        );
         let inputs = LaunchInputs {
             policy: &policy,
             worktree: spec.worktree,
@@ -135,7 +142,7 @@ impl ZoneLauncher {
             path_var: spec.path_var,
             extra_env: spec.extra_env,
             read_only_files: &read_only,
-            writable_dirs: spec.writable_dirs,
+            writable_dirs: &writable,
             empty_ro_dir,
         };
         build_bwrap_args(&self.trampoline, &inputs, program, args)

@@ -1,8 +1,9 @@
 //! Tests for the saved chats.
 
-use std::os::unix::fs::symlink;
+use std::fs::Permissions;
+use std::os::unix::fs::{PermissionsExt, symlink};
 
-use collective::private_fs::PRIVATE_FILE_MODE;
+use collective::private_fs::{PRIVATE_DIR_MODE, PRIVATE_FILE_MODE};
 
 use super::messages::{Block, Page};
 use super::*;
@@ -43,6 +44,7 @@ impl Fixture {
             model: None,
             unread: false,
             memory: 0,
+            works_for: WorksFor::default(),
         };
         let hold = self.chats.hold(&key).unwrap();
         self.chats.store(&hold, &chat).unwrap();
@@ -264,4 +266,204 @@ fn a_damaged_chat_goes_in_time() {
     assert!(fx.chats.dir(&key).exists());
     fx.chats.tidy_all(0).unwrap();
     assert!(!fx.chats.dir(&key).exists());
+}
+
+/// Paginates `chats` from offset zero using `read_page`, returning all blocks,
+/// page count, and total bytes read from disk.
+fn paginate_all(chats: &Chats, key: &ChatKey) -> (Vec<Block>, usize, u64) {
+    let before = chats.read_bytes();
+    let (mut from, mut revision, mut out, mut pages) = (Some(0usize), None, Vec::new(), 0usize);
+    while let Some(start) = from {
+        let res = chats.read_page(key, start, revision).unwrap();
+        assert!(!res.reset, "unexpected reset without concurrent writes");
+        let wire_bytes = serde_json::to_vec(&res).unwrap().len();
+        assert!(wire_bytes < crate::connection::MAX_DAEMON_LINE_BYTES / 2);
+        if let Some(next) = res.page.next {
+            assert!(next > start, "cursor must advance monotonically");
+            assert!(
+                res.revision.is_some(),
+                "multi-page read must carry revision"
+            );
+        }
+        revision = res.revision.or(revision);
+        out.extend(res.page.blocks);
+        from = res.page.next;
+        pages += 1;
+    }
+    let bytes_read = chats.read_bytes() - before;
+    (out, pages, bytes_read)
+}
+
+/// Paginating a compacted multi-page log reads `O(file_size)` total bytes
+/// (including after a daemon restart), and repeated block updates compact
+/// `messages.jsonl` while preserving order, `MAX_BLOCKS`, and `PAGE_BYTES`.
+#[test]
+fn compacted_log_paginates_in_linear_bytes_and_survives_restart() {
+    const TOTAL_BLOCKS: u64 = 2005;
+    const UPDATED_BLOCKS: u64 = 600;
+    let fx = fixture();
+    let key = fx.chat("claude-1", 0);
+    let payload = "a".repeat(4 * 1024);
+
+    // Save 2005 distinct blocks, then repeatedly update existing keys to force
+    // compaction during `save`.
+    let initial: Vec<Block> = (1..=TOTAL_BLOCKS)
+        .map(|n| block("w", n, &payload))
+        .collect();
+    fx.chats.save(&key, &initial).unwrap();
+    let updates: Vec<Block> = (6..6 + UPDATED_BLOCKS)
+        .map(|n| block("w", n, &format!("updated-{n}-{payload}")))
+        .collect();
+    fx.chats.save(&key, &updates).unwrap();
+
+    let dir = fx.chats.dir(&key);
+    let log_path = dir.join("messages.jsonl");
+    assert_eq!(mode(&log_path), PRIVATE_FILE_MODE);
+    assert_eq!(mode(&dir.join("messages.compact")), PRIVATE_FILE_MODE);
+
+    let line_count = fs::read_to_string(&log_path).unwrap().matches('\n').count();
+    assert_eq!(
+        line_count, 2000,
+        "compaction must bound messages.jsonl to MAX_BLOCKS"
+    );
+
+    let file_size = fs::metadata(&log_path).unwrap().len();
+    let (blocks, pages, bytes_read) = paginate_all(&fx.chats, &key);
+    assert!(pages >= 5, "expected multiple pages, got {pages}");
+    assert_eq!(blocks.len(), 2000);
+    let ids: Vec<u64> = blocks.iter().map(|b| b.block).collect();
+    assert_eq!(ids, (6..=TOTAL_BLOCKS).collect::<Vec<_>>());
+    assert!(blocks[0].text.starts_with("updated-6-"));
+    assert_eq!(
+        blocks[usize::try_from(UPDATED_BLOCKS).unwrap()].text,
+        payload
+    );
+
+    // O(file_size): each page reads only its own 1 MiB slice plus a small
+    // buffer overshoot. Full-file re-reads would read `pages * file_size`.
+    let max_expected = file_size + (pages as u64) * 64 * 1024;
+    assert!(
+        bytes_read <= max_expected && bytes_read < file_size * 2,
+        "expected O(file_size) reads: bytes_read={bytes_read}, file_size={file_size}, pages={pages}"
+    );
+
+    // Simulated daemon restart: a brand-new `Chats` instance must recognize
+    // the already-compacted file and paginate in O(file_size) without
+    // re-compacting.
+    let restarted = Chats::new(fx.dir.path());
+    let (again, again_pages, again_bytes) = paginate_all(&restarted, &key);
+    assert_eq!(again, blocks);
+    assert_eq!(again_pages, pages);
+    assert!(
+        again_bytes <= max_expected && again_bytes < file_size * 2,
+        "restarted daemon re-read too many bytes: {again_bytes} vs file_size={file_size}"
+    );
+}
+
+#[test]
+fn saving_an_unrelated_chat_does_not_wait_for_staged_delete() {
+    use std::sync::mpsc;
+    use std::thread;
+
+    let fx = fixture();
+    let chat_a = fx.chat("claude-1", 0);
+    let chat_b = fx.chat("claude-2", 0);
+    let mem_a = fx.chats.memory_dir(&chat_a, 0).join("nested/deep");
+    fs::create_dir_all(&mem_a).unwrap();
+    for i in 0..32 {
+        fs::write(mem_a.join(format!("item-{i}.txt")), "data").unwrap();
+    }
+
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    fx.chats.set_before_remove(Some(Arc::new(move |staged| {
+        entered_tx.send(staged.to_path_buf()).unwrap();
+        release_rx.lock().unwrap().recv().unwrap();
+    })));
+
+    let chats_for_delete = fx.chats.clone();
+    let hold_a = fx.chats.hold(&chat_a).unwrap();
+    let deleter = thread::spawn(move || chats_for_delete.delete(&hold_a));
+
+    // Wait until chat A has renamed its directory and is blocked outside all locks.
+    let staged = entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(staged.exists());
+    assert!(!fx.chats.dir(&chat_a).exists());
+    assert_eq!(fx.ids(), ["claude-2"]);
+
+    // Chat B must save and update metadata immediately without waiting for chat A.
+    assert!(
+        fx.chats
+            .save(&chat_b, &[block("a", 1, "unblocked")])
+            .unwrap()
+    );
+    fx.chats
+        .change(&chat_b, |chat| {
+            chat.title = Some("still responsive".to_owned());
+        })
+        .unwrap();
+
+    // Release chat A's remove_tree and verify cleanup completes cleanly.
+    release_tx.send(()).unwrap();
+    deleter.join().unwrap().unwrap();
+    fx.chats.set_before_remove(None);
+    assert!(!staged.exists());
+    let read = fx.chats.read(&chat_b, 0).unwrap();
+    assert_eq!(read.blocks.len(), 1);
+    assert_eq!(read.blocks[0].text, "unblocked");
+}
+
+#[test]
+fn leftover_staged_delete_is_hidden_and_swept_without_following_symlinks() {
+    const NO_RIGHTS: u32 = 0o000;
+    let fx = fixture();
+    let live = fx.chat("claude-1", 0);
+    let outside = fx.dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("file"), "mine").unwrap();
+
+    let project_dir = fx.chats.root.join(project_key(Path::new(REPO)));
+    let leftover = project_dir.join(".deleting-claude-9-99999-0");
+    let closed = leftover.join("memory/closed");
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("secret"), "x").unwrap();
+    symlink(&outside, leftover.join("memory/link")).unwrap();
+    // Even a valid chat.json inside .deleting-* must never be listed.
+    let stale_chat = Chat {
+        id: "claude-9".to_owned(),
+        backend: "claude".to_owned(),
+        session_id: "s-9".to_owned(),
+        title: Some("stale".to_owned()),
+        last_used: now(),
+        remade: false,
+        reviewed: None,
+        reviewed_test: false,
+        model: None,
+        unread: false,
+        memory: 0,
+        works_for: WorksFor::default(),
+    };
+    fs::write(
+        leftover.join(CHAT_FILE),
+        serde_json::to_vec(&stale_chat).unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(&closed, Permissions::from_mode(NO_RIGHTS)).unwrap();
+
+    assert_eq!(fx.ids(), ["claude-1"]);
+    fx.chats.tidy_all(LONG).unwrap();
+    assert!(!leftover.exists());
+    assert!(fx.chats.dir(&live).exists());
+    assert_eq!(fs::read_to_string(outside.join("file")).unwrap(), "mine");
+}
+
+#[test]
+fn dropped_per_chat_locks_are_pruned() {
+    let fx = fixture();
+    for i in 1..=16 {
+        let key = fx.chat(&format!("claude-{i}"), 0);
+        assert!(fx.chats.save(&key, &[block("a", 1, "hi")]).unwrap());
+    }
+    assert!(lock(&fx.chats.locks).len() <= 1);
 }

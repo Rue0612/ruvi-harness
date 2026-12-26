@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
+use ruvi_plugin_sdk::protocol::{ChatBlockRef, TabRef, UiConfirmResult};
 use serde_json::json;
 
 use super::{ALLOW, DENY, allowed, card, dialog, wait};
-use crate::protocol::{ChatBlockRef, ConfirmResult};
 
 #[test]
 fn the_dialog_names_the_agent_tool_and_input() {
@@ -36,7 +36,10 @@ fn the_dialog_names_the_agent_tool_and_input() {
 
 #[test]
 fn the_card_asks_in_the_chat_with_the_whole_call() {
-    let at = ChatBlockRef { tab: 3, block: 7 };
+    let at = ChatBlockRef {
+        tab: TabRef(3),
+        block: 7,
+    };
     let input = "{\"command\":\"wc -w README.md\"}";
     let ask = |tool: &str| json!({ "id": "wt-1", "tool": tool, "summary": "wc -w README.md", "input": input });
     let params = card(&ask("shell"), at).unwrap();
@@ -71,7 +74,7 @@ fn a_long_title_is_cut_but_the_message_never_is() {
 
 #[test]
 fn only_allow_once_allows() {
-    let pick = |choice: Option<&str>| ConfirmResult {
+    let pick = |choice: Option<&str>| UiConfirmResult {
         choice: choice.map(str::to_owned),
     };
     assert!(allowed(&pick(Some(ALLOW))));

@@ -9,9 +9,10 @@
 use std::path::Path;
 
 use ruvi_harnessd::agent_output::{CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES};
+use ruvi_harnessd::spend_format::format_turn_spend;
 use serde_json::Value;
 
-use crate::protocol::ChatBlockKind;
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 
 /// Shown once a turn reaches [`TURN_OUTPUT_LIMIT_BYTES`].
 const LIMIT_NOTICE: &str = "live output limit reached; the rest of this turn is not shown";
@@ -39,6 +40,8 @@ pub fn tool(line: &str, worktree: &str) -> ChatOut {
         },
     }
 }
+/// How the daemon names the limits in a message that one can raise.
+const LIMITS_NAME: &str = "spending limits";
 
 /// How a turn ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +87,8 @@ pub struct TurnOutput {
     turn: Option<u64>,
     written: usize,
     limited: bool,
+    /// The key that opens the spending limits; empty when there is none.
+    limit_key: String,
 }
 
 impl TurnOutput {
@@ -96,7 +101,34 @@ impl TurnOutput {
             turn: None,
             written: 0,
             limited: false,
+            limit_key: String::new(),
         }
+    }
+
+    /// Has a warning or refusal about a limit name the key that raises it.
+    #[must_use]
+    pub fn naming(mut self, limit_key: &str) -> Self {
+        limit_key.clone_into(&mut self.limit_key);
+        self
+    }
+
+    /// Names that key under the warning at `at`, or after the refusal there.
+    fn add_hint(&self, out: &mut Vec<ChatOut>, at: usize) {
+        match (self.raise_hint(), &mut out[at]) {
+            (Some(ChatOut::Block(_, hint)), ChatOut::Block(ChatBlockKind::Warning, text)) => {
+                text.push('\n');
+                text.push_str(&hint);
+            }
+            (Some(hint), _) => out.insert(at + 1, hint),
+            (None, _) => {}
+        }
+    }
+
+    /// The line that names that key.
+    fn raise_hint(&self) -> Option<ChatOut> {
+        let key = &self.limit_key;
+        let text = format!("{key} raises the limit.");
+        (!key.is_empty()).then_some(ChatOut::Block(ChatBlockKind::Warning, text))
     }
 
     /// Whether any output was written.
@@ -152,7 +184,8 @@ impl TurnOutput {
             Ok(res) => res,
             Err(err) => {
                 let last = (ChatBlockKind::Notice, format!("error: {}", clean(err)));
-                return (Vec::new(), last, TurnEnd::Failed);
+                let hint = self.raise_hint().filter(|_| err.contains(LIMITS_NAME));
+                return (hint.into_iter().collect(), last, TurnEnd::Failed);
             }
         };
         let mut out = Vec::new();
@@ -173,14 +206,35 @@ impl TurnOutput {
         if let Some(problem) = res["quotaProblem"].as_str() {
             out.push(note("quota", problem));
         }
+        if let Some(warnings) = res["quotaWarnings"].as_array() {
+            for warning in warnings.iter().filter_map(Value::as_str) {
+                out.push(ChatOut::Block(ChatBlockKind::Warning, clean(warning)));
+            }
+        }
+        let limited = |out: &ChatOut| match out {
+            ChatOut::Block(ChatBlockKind::Warning, _) => true,
+            ChatOut::Block(ChatBlockKind::Notice, text) => text.contains(LIMITS_NAME),
+            _ => false,
+        };
+        if let Some(at) = out.iter().rposition(limited) {
+            self.add_hint(&mut out, at);
+        }
         let reason = res["report"]["stop_reason"]
             .as_str()
             .unwrap_or(NORMAL_STOPS[0]);
         let normal = NORMAL_STOPS.contains(&reason);
-        let text = if normal {
+        let spend = format_turn_spend(
+            res["turnUsage"]["tokens"].as_u64(),
+            res["turnUsage"]["costMicros"].as_u64(),
+        );
+        let base = if normal {
             format!("{} · turn ended", self.id)
         } else {
             format!("{} · turn ended: {}", self.id, clean(reason))
+        };
+        let text = match spend {
+            Some(spend) => format!("{base} · {spend}"),
+            None => base,
         };
         let end = match reason {
             CANCELLED_STOP => TurnEnd::Cancelled,

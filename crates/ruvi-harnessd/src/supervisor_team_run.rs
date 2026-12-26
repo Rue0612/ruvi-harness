@@ -18,8 +18,11 @@ use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::json;
 
 use crate::agents::AgentSlot;
+use crate::chats::ChatKey;
 use crate::models::ModelUse;
-use crate::supervisor::{QUOTA_EXHAUSTED, RpcError, Supervisor, WORKTREE_ERROR, err_code};
+use crate::supervisor::{
+    NOT_SIGNED_IN, QUOTA_EXHAUSTED, RpcError, Supervisor, WORKTREE_ERROR, err_code,
+};
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
 use crate::supervisor_team_ask::KeptForUser;
 use crate::supervisor_team_contracts::Starting;
@@ -189,6 +192,9 @@ impl Supervisor {
         };
         let started = self.start_new(&store, (&backend, &config, model), lease_id, prepare);
         let (info, _) = started.inspect_err(|_| self.release_lease(lease_id))?;
+        if let Ok(key) = ChatKey::new(store.repo_root(), &info.id) {
+            self.mark_team(&key);
+        }
         // It did nothing yet.
         let forget = || {
             self.close_agent(&root, &info.id);
@@ -390,12 +396,14 @@ impl Supervisor {
             return Turn::Over(Why::Stopped);
         }
         match ended {
-            Ok((report, _)) if report.quota_exhausted.is_some() => Turn::Cut(NO_QUOTA.to_owned()),
-            Ok((report, _)) if report.stop_reason.as_deref() == Some(STOP_CANCELLED) => {
+            Ok(out) if out.report.quota_exhausted.is_some() => Turn::Cut(NO_QUOTA.to_owned()),
+            Ok(out) if out.report.stop_reason.as_deref() == Some(STOP_CANCELLED) => {
                 Turn::Cut(CANCELLED_TURN.to_owned())
             }
             Ok(_) => Turn::Done,
             Err(_) if slot.spend().refusal().is_some() => Turn::Over(Why::Limit),
+            // The team goes on once the user signed in.
+            Err((NOT_SIGNED_IN, why)) => Turn::Cut(why),
             Err((_, why)) if self.check_session_budgets().is_err() => Turn::Cut(why),
             Err(_) => Turn::Over(Why::Ended),
         }
