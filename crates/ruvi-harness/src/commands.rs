@@ -29,7 +29,7 @@ pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, teams, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running";
+const SUBCOMMANDS: &str = "map, teams, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -84,6 +84,8 @@ pub enum Subcommand {
     Stop(String),
     /// Show the running agents.
     Running,
+    /// Show session token and cost usage against configured limits.
+    Usage,
 }
 
 impl Subcommand {
@@ -102,6 +104,7 @@ impl Subcommand {
                 | Self::Cancel(_)
                 | Self::Stop(_)
                 | Self::Running
+                | Self::Usage
         )
     }
 }
@@ -179,6 +182,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         "cancel" => one("an agent id").map(Subcommand::Cancel),
         "stop" => one("an agent id").map(Subcommand::Stop),
         "running" if rest.is_empty() => Ok(Subcommand::Running),
+        "usage" if rest.is_empty() => Ok(Subcommand::Usage),
         _ => Err(format!("unknown subcommand `{args}` ({SUBCOMMANDS})")),
     }
 }
@@ -336,7 +340,11 @@ fn run_via_client(
         }
         Subcommand::Running => {
             let res = call("agent/list", &Value::Null)?;
-            Outcome::info(running_text(&res))
+            Outcome::info(crate::usage::running_text(&res))
+        }
+        Subcommand::Usage => {
+            let res = call("daemon/status", &Value::Null)?;
+            Outcome::info(crate::usage::format_status(&res)?)
         }
     })
 }
@@ -398,30 +406,12 @@ fn prompt_outcome(id: &str, res: &serde_json::Value) -> Outcome {
     if let Some(problem) = res["quotaProblem"].as_str() {
         outcome = Outcome::warn(format!("{}; {problem}", outcome.message));
     }
-    outcome
-}
-
-/// One-line summary of `agent/list`.
-#[cfg(unix)]
-fn running_text(res: &serde_json::Value) -> String {
-    let items: Vec<String> = res["agents"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .map(|a| {
-            format!(
-                "{} ({})",
-                a["id"].as_str().unwrap_or_default(),
-                a["backend"].as_str().unwrap_or_default()
-            )
-        })
-        .collect();
-    if items.is_empty() {
-        "no running agents".to_owned()
-    } else {
-        items.join(", ")
+    if let Some(warnings) = res["quotaWarnings"].as_array() {
+        for warning in warnings.iter().filter_map(serde_json::Value::as_str) {
+            outcome = Outcome::warn(format!("{}; {warning}", outcome.message));
+        }
     }
+    outcome
 }
 
 /// Runs `sub` directly against the repository of `project_root`, with
@@ -487,7 +477,8 @@ fn run_in(
         | Subcommand::Prompt(..)
         | Subcommand::Cancel(_)
         | Subcommand::Stop(_)
-        | Subcommand::Running => Outcome::warn(AGENTS_NEED_DAEMON.to_owned()),
+        | Subcommand::Running
+        | Subcommand::Usage => Outcome::warn(AGENTS_NEED_DAEMON.to_owned()),
     })
 }
 

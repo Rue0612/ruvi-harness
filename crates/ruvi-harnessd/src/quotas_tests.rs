@@ -125,3 +125,104 @@ fn disk_token_and_cost_circuit_breakers_fail_closed() {
         Err(QuotaError::CostBudgetExceeded { .. })
     ));
 }
+
+#[test]
+fn formats_usd_and_tokens_readably() {
+    use crate::spend_format::{format_tokens, format_turn_spend, format_usd};
+
+    assert_eq!(format_usd(0), "$0.00");
+    assert_eq!(format_usd(5), "<$0.01");
+    assert_eq!(format_usd(9_999), "<$0.01");
+    assert_eq!(format_usd(10_000), "$0.01");
+    assert_eq!(format_usd(80_000), "$0.08");
+    assert_eq!(format_usd(25_000_000), "$25.00");
+    assert_eq!(format_usd(1_235_000), "$1.24");
+
+    assert_eq!(format_tokens(0), "0");
+    assert_eq!(format_tokens(420), "420");
+    assert_eq!(format_tokens(1_000), "1k");
+    assert_eq!(format_tokens(4_200), "4.2k");
+    assert_eq!(format_tokens(2_000_000), "2M");
+    assert_eq!(format_tokens(2_500_000), "2.5M");
+
+    assert_eq!(
+        format_turn_spend(Some(4_200), Some(80_000)).as_deref(),
+        Some("4.2k tok · $0.08")
+    );
+    assert_eq!(
+        format_turn_spend(Some(4_200), None).as_deref(),
+        Some("4.2k tok")
+    );
+    assert_eq!(
+        format_turn_spend(None, Some(80_000)).as_deref(),
+        Some("$0.08")
+    );
+    assert_eq!(format_turn_spend(None, None), None);
+}
+
+#[test]
+fn lockout_errors_use_plain_language_usd_and_recovery_steps() {
+    let cost_err = QuotaError::CostBudgetExceeded {
+        used_micros: 25_000_000,
+        limit_micros: 25_000_000,
+    }
+    .to_string();
+    assert!(cost_err.contains("$25.00 of $25.00"), "{cost_err}");
+    assert!(!cost_err.contains("micro-USD"), "{cost_err}");
+    assert!(cost_err.contains("max_session_cost_micros"), "{cost_err}");
+    assert!(cost_err.contains("config.toml"), "{cost_err}");
+    assert!(cost_err.contains("restart the daemon"), "{cost_err}");
+
+    let token_err = QuotaError::TokenBudgetExceeded {
+        used: 2_000_000,
+        limit: 2_000_000,
+    }
+    .to_string();
+    assert!(token_err.contains("2M of 2M tokens"), "{token_err}");
+    assert!(token_err.contains("max_session_tokens"), "{token_err}");
+    assert!(token_err.contains("config.toml"), "{token_err}");
+    assert!(token_err.contains("restart the daemon"), "{token_err}");
+}
+
+#[test]
+fn soft_warnings_fire_once_at_eighty_percent_without_repeats() {
+    let mut enforcer = QuotaEnforcer::new(GlobalQuotas {
+        max_session_tokens: 10_000,
+        max_session_cost_micros: 10_000_000, // $10.00
+        ..GlobalQuotas::default()
+    });
+
+    // Below 80%: no warnings.
+    enforcer.record_usage(7_999, 7_990_000).unwrap();
+    assert_eq!(enforcer.take_soft_warnings(), Vec::<String>::new());
+
+    // Crosses 80% for tokens only.
+    enforcer.record_usage(1, 0).unwrap();
+    let warnings = enforcer.take_soft_warnings();
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0].contains("8k of 10k tokens used"),
+        "{}",
+        warnings[0]
+    );
+    assert!(warnings[0].contains("config.toml"), "{}", warnings[0]);
+
+    // Subsequent turns above 80% do not repeat the token warning.
+    enforcer.record_usage(500, 0).unwrap();
+    assert_eq!(enforcer.take_soft_warnings(), Vec::<String>::new());
+
+    // Crosses 80% for cost ($8.50 of $10.00).
+    enforcer.record_usage(0, 510_000).unwrap();
+    let warnings = enforcer.take_soft_warnings();
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0].contains("$8.50 of $10.00 used"),
+        "{}",
+        warnings[0]
+    );
+    assert!(!warnings[0].contains("micro-USD"), "{}", warnings[0]);
+
+    // Cost warning does not repeat either.
+    enforcer.record_usage(0, 100_000).unwrap();
+    assert_eq!(enforcer.take_soft_warnings(), Vec::<String>::new());
+}

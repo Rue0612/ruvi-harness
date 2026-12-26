@@ -57,6 +57,7 @@ impl Mark {
             ChatBlockKind::Question => "a question you asked",
             ChatBlockKind::Permission => "a question about a tool you asked to run",
             ChatBlockKind::Notice => "a note from the harness",
+            ChatBlockKind::Warning => "a warning from the harness",
         };
         name.to_owned()
     }
