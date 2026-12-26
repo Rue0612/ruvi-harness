@@ -157,7 +157,7 @@ fn main() {
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
-    println!("agent_zone_a: all 39 checks passed");
+    println!("agent_zone_a: all 40 checks passed");
 }
 
 fn bwrap_works() -> bool {
