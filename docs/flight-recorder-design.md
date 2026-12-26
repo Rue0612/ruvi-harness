@@ -1,6 +1,6 @@
 # Flight recorder design
 
-Accepted. Recording is built, the `:HarnessStats` screen isn't. Code cites the section numbers.
+Accepted. Recording is built, the `:harnessstats` screen isn't. Code cites the section numbers.
 
 ## 1. What the daemon sees
 

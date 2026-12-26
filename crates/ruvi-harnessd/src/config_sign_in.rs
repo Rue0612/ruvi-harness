@@ -1,5 +1,5 @@
 //! What a driver says about the agents' own sign-in, in the `[driver.sign_in]`
-//! table of its `ruvi-sidecar.toml` (harness ADR `0057`).
+//! table of its `ruvi-sidecar.toml` (harness ADR `0058`).
 
 use std::path::{Component, Path};
 

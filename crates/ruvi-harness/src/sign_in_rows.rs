@@ -1,4 +1,4 @@
-//! What the window of sign-ins shows (harness ADR `0057`). Only lines;
+//! What the window of sign-ins shows (harness ADR `0058`). Only lines;
 //! `sign_in_view` asks the daemon and takes the keys.
 
 use std::path::{Path, PathBuf};

@@ -39,6 +39,8 @@ pub const WORKTREES: &str = "worktrees";
 pub const MAP: &str = "map";
 /// What the menu sends for its line of AI models.
 pub const MODELS: &str = "models";
+/// What the menu sends for the spending limits.
+pub const LIMITS: &str = "limits";
 /// What the menu and the box send for the saved chats.
 pub const CHATS: &str = "chats";
 /// Between the mode and the agent.
@@ -64,7 +66,7 @@ pub(crate) struct State {
     updates: mpsc::UnboundedSender<HomeUpdateParams>,
     keys: KeysConfig,
     /// The logo, as the animation left it.
-    frame: Frame,
+    pub(crate) frame: Frame,
     /// `None` until the daemon answered.
     agents: Option<Vec<String>>,
     /// Index of the chosen agent.
@@ -74,6 +76,8 @@ pub(crate) struct State {
     chats: Option<usize>,
     running: Option<usize>,
     default_ai: Option<Choice>,
+    /// What all agents spent, of their limit.
+    spent: Option<String>,
     chats_ai: Option<Choice>,
     /// Who the agents are signed in as, when the harness keeps a login.
     pub(crate) sign_ins: Option<Span>,
@@ -150,6 +154,11 @@ impl State {
                     .unwrap_or_default(),
                 ..item(&self.keys.models, "AI models", HomeItemKind::Action)
             },
+            HomeItem {
+                action: LIMITS.to_owned(),
+                note: self.spent.clone().unwrap_or_default(),
+                ..item(&self.keys.limits, "Spending limits", HomeItemKind::Action)
+            },
         ];
         let who = self.sign_ins.as_ref();
         menu.extend(who.map(|who| line(&self.keys.sign_ins, who)));
@@ -181,6 +190,7 @@ impl State {
                 self.chats = facts.chats;
                 self.running = facts.running;
                 self.default_ai = facts.default_ai;
+                self.spent = facts.spent;
                 self.chats_ai = facts.chats_ai;
                 self.message.take_if(|m| m.style == Style::Warn);
             }
@@ -312,6 +322,7 @@ impl Home {
             chats: None,
             running: None,
             default_ai: None,
+            spent: None,
             chats_ai: None,
             sign_ins: None,
             message: None,
@@ -346,18 +357,6 @@ impl Home {
         }
         tokio::spawn(send_updates(host.clone(), rx));
         Ok(())
-    }
-
-    /// Plays the logo's animation and stops: after the last frame nothing
-    /// is sent.
-    async fn animate(self, tab: u64, frames: Vec<Frame>) {
-        for frame in frames {
-            let lasts = frame.lasts;
-            if !self.change(tab, |state| state.frame = frame) {
-                return;
-            }
-            tokio::time::sleep(lasts).await;
-        }
     }
 
     /// Takes a `ui/input/key`. Returns whether the box was the home's.
@@ -463,6 +462,7 @@ impl Home {
                     mode: self.mode(),
                     mode_key: self.keys().switch_mode,
                     ai_key: self.keys().change_model,
+                    limit_key: self.keys().change_limit,
                     ..Start::default()
                 };
                 tokio::spawn(launch.run(agent, root, place.clone(), start));

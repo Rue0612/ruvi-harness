@@ -78,6 +78,7 @@ mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
 mod last_agent;
+pub mod limits;
 mod model_probe;
 #[cfg(unix)]
 pub mod models;
@@ -95,6 +96,7 @@ pub mod sign_in_start;
 #[cfg(unix)]
 pub mod socket;
 pub mod spend;
+pub mod spend_format;
 pub mod supervisor;
 #[cfg(unix)]
 mod supervisor_accepted;

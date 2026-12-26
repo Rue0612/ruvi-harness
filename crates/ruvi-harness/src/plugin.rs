@@ -1,5 +1,5 @@
 //! Plugin mode: Ruvi starts `ruvi-harness` and talks to it over
-//! stdin/stdout. `:Harness` forwards requests over `daemon.sock` to
+//! stdin/stdout. `:harness` forwards requests over `daemon.sock` to
 //! `ruvi-harnessd` off the message loop, returning results via `ui/notify`
 //! (`ui/tab/open`).
 
@@ -37,13 +37,13 @@ use crate::diagnostics;
 #[cfg(unix)]
 use crate::home::{Home, Place};
 #[cfg(unix)]
-use crate::models_view::ModelsView;
-#[cfg(unix)]
 use crate::plan_text::{PlanTexts, WRITTEN};
 #[cfg(unix)]
 use crate::team_waits::TeamWaits;
 #[cfg(unix)]
 use crate::worktrees_view::WorktreesView;
+#[cfg(unix)]
+use tabs::Windows;
 
 #[path = "plugin_start.rs"]
 mod start;
@@ -138,7 +138,7 @@ struct Plugin {
     problems: Vec<String>,
     /// Ruvi said `initialized`: it may be called.
     ready: bool,
-    /// One git-changing `:Harness` at a time: two git commands on one
+    /// One git-changing `:harness` at a time: two git commands on one
     /// repository can race. Prompts, cancel and stop do not take it.
     busy: Arc<AtomicBool>,
     /// The open chat tabs.
@@ -157,7 +157,7 @@ struct Plugin {
     #[cfg(unix)]
     saved: ChatsView,
     #[cfg(unix)]
-    models: ModelsView,
+    windows: Windows,
     /// The plans the user edits as text.
     #[cfg(unix)]
     texts: PlanTexts,
@@ -187,7 +187,7 @@ impl Plugin {
             #[cfg(unix)]
             saved: ChatsView::default(),
             #[cfg(unix)]
-            models: ModelsView::default(),
+            windows: Windows::default(),
             #[cfg(unix)]
             texts: PlanTexts::default(),
         }
@@ -331,7 +331,7 @@ impl Plugin {
         }
     }
 
-    /// Runs `:Harness` off the message loop. Ruvi gets its answer at once; the
+    /// Runs `:harness` off the message loop. Ruvi gets its answer at once; the
     /// result comes as a message.
     fn run_command(&self, sub: Subcommand) {
         #[cfg(unix)]
@@ -394,10 +394,7 @@ impl Plugin {
         if !self.has_ui() {
             self.tell_user(
                 Level::Warn,
-                &format!(
-                    ":{COMMAND_NAME} {what} needs the {} grant",
-                    Capability::Ui.name()
-                ),
+                &format!(":harness {what} needs the {} grant", Capability::Ui.name()),
             );
         }
         self.has_ui()

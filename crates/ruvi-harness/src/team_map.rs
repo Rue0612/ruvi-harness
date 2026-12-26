@@ -292,7 +292,7 @@ impl<'a> Drawing<'a, '_> {
     }
 
     /// The card in the middle of a project's map. Only this Ruvi's project
-    /// can list all its teams, which `:Harness teams` does.
+    /// can list all its teams, which `:harness teams` does.
     fn hub(&mut self, id: &str, root: &Path, map: Option<&str>) {
         let shown = self.map.nodes.len();
         self.put(id, map, Some(MIDDLE), None, self.about(root));

@@ -114,6 +114,12 @@ pub struct KeysConfig {
     pub sign_ins: String,
     /// Changes the AI of a chat, while writing in it.
     pub change_model: String,
+    /// The home's menu: the spending limits.
+    pub limits: String,
+    /// The map: changes the limit of the agent of the card, in its menu.
+    pub map_limit: String,
+    /// Changes the spending limits from a chat, while writing in it.
+    pub change_limit: String,
     /// Goes to the next role, in a chat's window of AI models.
     pub next_role: String,
     /// In the home's window of AI models: goes back, or drops the choice of
@@ -208,6 +214,9 @@ impl Default for KeysConfig {
             models: "a".to_owned(),
             sign_ins: "s".to_owned(),
             change_model: "<C-a>".to_owned(),
+            limits: "l".to_owned(),
+            map_limit: "L".to_owned(),
+            change_limit: "<C-l>".to_owned(),
             next_role: "<Tab>".to_owned(),
             back: "<BS>".to_owned(),
             teams: TeamKeys::default(),

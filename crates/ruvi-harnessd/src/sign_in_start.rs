@@ -1,4 +1,4 @@
-//! Signing in with the user's browser (harness ADR `0057`).
+//! Signing in with the user's browser (harness ADR `0058`).
 //!
 //! The provider's program runs in the sign-in's zone and gives the page to
 //! open. After it, the browser answers at a port of this computer, where that

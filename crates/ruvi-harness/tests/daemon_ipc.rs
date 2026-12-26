@@ -1,4 +1,4 @@
-//! End-to-end thin-plugin `:Harness` IPC over `0700` `daemon.sock` (`SO_PEERCRED`),
+//! End-to-end thin-plugin `:harness` IPC over `0700` `daemon.sock` (`SO_PEERCRED`),
 //! configured from trusted TOML, plus a real Linux Landlock narrowed-grant
 //! connectivity test (`sandbox-exec` with no `--network`).
 
@@ -158,6 +158,16 @@ write_policy = "review"
     let discarded = run(Subcommand::Discard("claude-1".into()));
     assert_eq!(discarded.message, "claude-1: removed");
     assert_eq!(run(Subcommand::List).message, "no agent worktrees");
+
+    let usage = run(Subcommand::Usage);
+    assert_eq!(usage.level, Level::Info, "{}", usage.message);
+    assert!(
+        usage.message.contains(
+            "session usage: 0 / 2M tok (2M left) · $0.00 / $25.00 ($25.00 left) · agents 0/4"
+        ),
+        "{}",
+        usage.message
+    );
 }
 
 #[cfg(target_os = "linux")]

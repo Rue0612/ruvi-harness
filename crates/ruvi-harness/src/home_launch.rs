@@ -81,7 +81,7 @@ impl Launch {
                     .await;
             }
             Err(err) => self.fail(format!(
-                "{id} started, but its chat did not open: {}. Try :Harness chat",
+                "{id} started, but its chat did not open: {}. Try :harness chat",
                 err.message
             )),
         }

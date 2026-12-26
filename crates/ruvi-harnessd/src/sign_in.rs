@@ -1,4 +1,4 @@
-//! The agents' own sign-in (harness ADR `0057`): the driver's `sign-in` steps
+//! The agents' own sign-in (harness ADR `0058`): the driver's `sign-in` steps
 //! keep it in a private directory of the harness, with the provider's own
 //! program. The harness never reads the login, and the user's stays out.
 //!

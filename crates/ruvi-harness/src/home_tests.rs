@@ -72,6 +72,19 @@ fn models() -> Value {
     })
 }
 
+/// What all agents spent, of their limit.
+fn limits() -> Value {
+    let none = json!({ "cap": null, "fromConfig": false });
+    json!({
+        "all": {
+            "cost": { "used": 3_100_000, "cap": 25_000_000 },
+            "tokens": { "used": 0, "cap": 2_000_000 },
+        },
+        "each": { "cost": none, "tokens": none },
+        "agent": null,
+    })
+}
+
 /// The new agent, as `agent/list` has it once its chat opens.
 fn listed(root: &Path) -> Value {
     json!({ "agents": [
@@ -96,6 +109,7 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
     vec![
         ("backend/list", Ok(backends)),
         ("model/list", Ok(models())),
+        ("limit/list", Ok(limits())),
         ("worktree/list", Ok(worktrees)),
         ("chat/list", Ok(json!({ "chats": [{}, {}, {}, {}] }))),
         ("agent/list", Ok(json!({ "agents": [{}, {}, {}] }))),
@@ -189,14 +203,18 @@ async fn it_offers_the_last_agent_and_real_counts() {
     let update = rig.shows(|u| agent(u) == "codex · o3").await;
     let menu = &update["menu"];
     let keys = menu.as_array().unwrap().iter().map(|line| &line["key"]);
-    assert_eq!(keys.collect::<Vec<_>>(), ["n", "m", "p", "w", "c", "a"]);
+    assert_eq!(
+        keys.collect::<Vec<_>>(),
+        ["n", "m", "p", "w", "c", "a", "l"]
+    );
     assert_eq!(
         (&menu[1]["note"], &menu[3]["note"], &menu[4]["note"]),
         (&json!("3 open"), &json!("2"), &json!("4"))
     );
     assert_eq!(menu[5]["note"], "claude · sonnet");
-    let update = rig.shows(|u| !u["menu"][6].is_null()).await;
-    let line = &update["menu"][6];
+    assert_eq!(menu[6]["note"], "$3.10 of $25.00");
+    let update = rig.shows(|u| !u["menu"][7].is_null()).await;
+    let line = &update["menu"][7];
     assert_eq!(
         (&line["key"], &line["note"]),
         (&json!("s"), &json!("claude · me"))

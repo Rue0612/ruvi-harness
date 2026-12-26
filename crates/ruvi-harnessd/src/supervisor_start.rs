@@ -272,6 +272,7 @@ impl Supervisor {
         let hold = Arc::new(start.hold);
         let sign_in = self.sign_in_of(backend, start.config);
         let launched = launch(&LaunchInputs {
+            limits: self.limits.saved(),
             backend_id: backend,
             config: start.config,
             worktree,

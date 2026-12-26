@@ -1,4 +1,4 @@
-//! `:Harness` parsing, messages, and one run against a real repository.
+//! `:harness` parsing, messages, and one run against a real repository.
 
 use std::process::Command;
 
@@ -6,7 +6,7 @@ use super::*;
 
 #[test]
 fn parse_subcommands() {
-    assert_eq!(parse(""), Ok(Subcommand::Home), "bare :Harness is the home");
+    assert_eq!(parse(""), Ok(Subcommand::Home), "bare :harness is the home");
     assert_eq!(parse("map"), Ok(Subcommand::Map));
     assert_eq!(parse("teams"), Ok(Subcommand::Teams));
     assert_eq!(parse("list"), Ok(Subcommand::List));
@@ -30,6 +30,7 @@ fn parse_subcommands() {
     assert_eq!(parse("cancel a-1"), Ok(Subcommand::Cancel("a-1".into())));
     assert_eq!(parse("stop a-1"), Ok(Subcommand::Stop("a-1".into())));
     assert_eq!(parse("running"), Ok(Subcommand::Running));
+    assert_eq!(parse("usage"), Ok(Subcommand::Usage));
     assert_eq!(
         parse("checkpoint a-1"),
         Ok(Subcommand::Checkpoint("a-1".into(), None))
@@ -57,6 +58,7 @@ fn parse_subcommands() {
         "cancel",
         "stop",
         "running x",
+        "usage x",
     ] {
         assert!(parse(bad).is_err(), "{bad}");
     }
@@ -72,6 +74,7 @@ fn only_git_commands_take_the_busy_flag() {
         Subcommand::Cancel("a".into()),
         Subcommand::Stop("a".into()),
         Subcommand::Running,
+        Subcommand::Usage,
     ] {
         assert!(!sub.uses_git(), "{sub:?}");
     }
@@ -103,10 +106,21 @@ fn prompt_answers_become_messages() {
         "{}",
         killed.message
     );
-    assert_eq!(running_text(&json!({ "agents": [] })), "no running agents");
     assert_eq!(
-        running_text(&json!({ "agents": [{ "id": "c-1", "backend": "claude" }] })),
+        crate::usage::running_text(&json!({ "agents": [] })),
+        "no running agents"
+    );
+    assert_eq!(
+        crate::usage::running_text(&json!({ "agents": [{ "id": "c-1", "backend": "claude" }] })),
         "c-1 (claude)"
+    );
+    let warned = prompt_outcome(
+        "a-1",
+        &json!({ "text": "ok", "quotaWarnings": ["approaching session cost budget"] }),
+    );
+    assert_eq!(
+        warned,
+        Outcome::warn("a-1: ok; approaching session cost budget".into())
     );
 }
 
@@ -210,10 +224,19 @@ fn new_open_checkpoint_and_discard_in_a_real_repository() {
     assert_eq!(run(Subcommand::List).message, "no agent worktrees");
 }
 
-/// Harness ADR `0007`: `:Harness start` with no name asks for an agent, the
+/// Harness ADR `0007`: `:harness start` with no name asks for an agent, the
 /// word the config uses.
 #[test]
 fn start_without_a_name_asks_for_an_agent() {
     let err = parse("start").unwrap_err();
     assert!(err.ends_with("an agent name"), "{err}");
+}
+
+#[test]
+fn a_subcommand_is_typed_in_any_case_and_keeps_its_argument() {
+    assert_eq!(parse("MAP"), Ok(Subcommand::Map));
+    assert_eq!(
+        parse("Open Claude-1"),
+        Ok(Subcommand::Open("Claude-1".to_owned()))
+    );
 }

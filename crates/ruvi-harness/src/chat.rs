@@ -13,7 +13,7 @@
 //!
 //! Closing the tab while a turn runs **cancels** the turn (`agent/cancel`):
 //! an agent must not keep working where nobody can see it. The agent itself
-//! keeps running; `:Harness chat` lists the chats, and opening one starts its
+//! keeps running; `:harness chat` lists the chats, and opening one starts its
 //! agent again if it ended (harness decision `0024`).
 
 use std::collections::HashMap;
@@ -78,6 +78,8 @@ struct Chat {
     mode: Mode,
     /// The agent and model it talks to, when the daemon said.
     ai: Option<Choice>,
+    /// The key that raises a spending limit, for the warning to name.
+    limit_key: String,
     /// What it shows of the team its agent is in.
     team: InTeam,
 }
@@ -219,6 +221,7 @@ impl Chats {
         let (host, chats, outbox) = (host.clone(), self.clone(), chat.outbox.clone());
         let (target, worktree) = (chat.target.clone(), chat.worktree.clone());
         let (feed, wakes) = (chat.feed.clone(), chat.team.asleep);
+        let limit_key = chat.limit_key.clone();
         // Shown here, so it comes before anything else the chat is sent.
         show_sent(&feed, &message.text);
         tokio::spawn(async move {
@@ -235,6 +238,7 @@ impl Chats {
                     marked: message.marked,
                     marks: message.marks,
                     wakes,
+                    limit_key: limit_key.clone(),
                 };
                 let ended = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
                 let alone = ended.alone && matches!(ended.end, TurnEnd::Finished);
@@ -355,6 +359,8 @@ pub struct Start {
     pub mode_key: String,
     /// The key that changes its agent or model; empty for none.
     pub ai_key: String,
+    /// The key that opens the spending limits; empty for none.
+    pub limit_key: String,
     /// What the chat says first, after what it showed before.
     pub notice: Option<ChatOut>,
     /// Whether its agent worked before. A team's agent did, in no chat.
@@ -441,6 +447,7 @@ pub async fn open(
         outbox: Outbox::default(),
         mode: start.mode,
         ai,
+        limit_key: start.limit_key,
         team: InTeam::new(start.asleep),
     };
     chats.lock().insert(input, chat);

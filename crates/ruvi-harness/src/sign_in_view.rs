@@ -1,4 +1,4 @@
-//! The window of sign-ins (harness ADR `0057`): who the agents are signed in
+//! The window of sign-ins (harness ADR `0058`): who the agents are signed in
 //! as, and signing them in and out. The daemon runs the provider's program,
 //! and Ruvi opens the browser after asking.
 

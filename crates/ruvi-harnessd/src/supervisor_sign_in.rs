@@ -1,5 +1,5 @@
 //! `sign_in/*`: who the agents of the config are signed in as, and signing
-//! them in and out (harness ADR `0057`).
+//! them in and out (harness ADR `0058`).
 
 use serde::Deserialize;
 use serde_json::{Value, json};

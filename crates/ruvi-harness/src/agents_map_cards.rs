@@ -26,6 +26,8 @@ pub const OPEN: &str = "open";
 pub const NEW: &str = "new";
 /// What a card with an agent sends to change its model.
 pub const MODEL: &str = "model";
+/// The action of a card that changes the spending limits of its agent.
+pub const LIMIT: &str = "limit";
 /// Most cards in one map, and the longest text of one: Ruvi refuses more
 /// (`:help plugin-api`).
 const MAX_CARDS: usize = 64;
@@ -350,6 +352,13 @@ pub fn model_action(agent: &OnMap, keys: &KeysConfig) -> Option<Value> {
     Some(team_map_cards::action(MODEL, &label, &keys.map_model))
 }
 
+/// The lines of a card's menu that change `agent`: its model and its
+/// spending limits.
+pub fn agent_actions(agent: &OnMap, keys: &KeysConfig) -> impl Iterator<Item = Value> {
+    let limit = team_map_cards::action(LIMIT, "Change its limit", &keys.map_limit);
+    model_action(agent, keys).into_iter().chain([limit])
+}
+
 pub fn agent_card(id: &str, agent: &OnMap, new: &Value, keys: &KeysConfig) -> Value {
     let task = match &agent.task {
         Some(task) => vec![span("Task: ", MUTED), span(task, DEFAULT)],
@@ -359,7 +368,7 @@ pub fn agent_card(id: &str, agent: &OnMap, new: &Value, keys: &KeysConfig) -> Va
     let style = agent.state.style();
     let mut actions = vec![json!({ "id": OPEN, "label": "open" })];
     actions.push(new.clone());
-    actions.extend(model_action(agent, keys));
+    actions.extend(agent_actions(agent, keys));
     json!({
         "id": id,
         "title": cut_chars(&agent.id, MAX_TEXT),

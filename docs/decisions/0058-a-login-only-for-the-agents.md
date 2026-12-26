@@ -1,4 +1,4 @@
-# 0057. The agents have a login of their own
+# 0058. The agents have a login of their own
 
 Accepted, 2026-12-26. Changes [0003](./0003-agent-launch-and-login.md).
 

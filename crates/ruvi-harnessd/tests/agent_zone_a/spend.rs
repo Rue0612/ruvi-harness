@@ -61,10 +61,9 @@ pub fn each_agent_has_its_own_cap(fx: &Fixture) {
 
     let turn = prompt(&sup, fx, &first, "check").unwrap();
     let problem = turn["quotaProblem"].as_str().unwrap_or_default();
-    assert!(
-        problem.contains("`agents.fake.max_session_cost_micros`"),
-        "{turn}"
-    );
+    assert!(problem.contains("reached its cost limit"), "{turn}");
+    assert!(problem.contains("spending limits"), "{turn}");
+    assert!(!problem.contains("micro-USD"), "{turn}");
     let err = prompt(&sup, fx, &first, "check").expect_err("past its cap");
     assert!(err.contains(&format!("agent `{first}` reached")), "{err}");
     prompt(&sup, fx, &second, "check").expect("the other agent has its own budget");
@@ -86,7 +85,7 @@ pub fn a_failed_turn_still_counts(fx: &Fixture) {
         "{status}"
     );
     let err = prompt(&sup, fx, &id, "check").expect_err("the failed turn counted");
-    assert!(err.contains("reached its token cap"), "{err}");
+    assert!(err.contains("reached its token limit"), "{err}");
 
     stop(&sup, fx, &id);
     println!("test a_failed_turn_still_counts ... ok");
@@ -105,4 +104,47 @@ pub fn a_capped_agent_that_reports_nothing_is_refused(fx: &Fixture) {
 
     stop(&sup, fx, &id);
     println!("test a_capped_agent_that_reports_nothing_is_refused ... ok");
+}
+
+/// Crossing 80% of a cap is told in the turn that crosses it, and only there.
+pub fn a_soft_warning_is_told_once(fx: &Fixture) {
+    let cap = USAGE_TOKENS * 100 / 85;
+    let sup = capped(fx, &json!({ "max_session_tokens": cap * 2 }));
+    let id = start_agent(&sup, fx);
+    let first = prompt(&sup, fx, &id, "check").unwrap();
+    assert_eq!(first["quotaWarnings"], json!([]), "{first}");
+    stop(&sup, fx, &id);
+
+    let sup = capped(fx, &json!({ "max_session_tokens": cap }));
+    let id = start_agent(&sup, fx);
+    let turn = prompt(&sup, fx, &id, "check").unwrap();
+    let warning = turn["quotaWarnings"][0].as_str().unwrap_or_default();
+    assert!(warning.contains("takes no more prompts"), "{turn}");
+    let again = prompt(&sup, fx, &id, SILENT_PROMPT).unwrap();
+    assert_eq!(again["quotaWarnings"], json!([]), "{again}");
+    stop(&sup, fx, &id);
+    println!("test a_soft_warning_is_told_once ... ok");
+}
+
+/// The user raises the limit of an agent that stopped at it, and it goes on
+/// at once, without a restart.
+pub fn a_raised_limit_counts_at_once(fx: &Fixture) {
+    let sup = capped(fx, &json!({ "max_session_cost_micros": COST_MICROS }));
+    let id = start_agent(&sup, fx);
+    prompt(&sup, fx, &id, "check").unwrap();
+    prompt(&sup, fx, &id, "check").expect_err("past its limit");
+
+    let params = json!({
+        "for": "agent",
+        "repoPath": fx.repo,
+        "id": id,
+        "figure": "cost",
+        "cap": COST_MICROS * 10,
+    });
+    let told = call(&sup, "limit/set", &params).unwrap();
+    assert_eq!(told["agent"]["cost"]["cap"], COST_MICROS * 10, "{told}");
+    prompt(&sup, fx, &id, "check").expect("the limit was raised");
+
+    stop(&sup, fx, &id);
+    println!("test a_raised_limit_counts_at_once ... ok");
 }
