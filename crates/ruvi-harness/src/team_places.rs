@@ -56,21 +56,33 @@ pub fn slot(number: u32) -> Slot {
     (column, side * ring.min(RINGS))
 }
 
+/// The rows from the middle in which new teams are placed: enough for every
+/// team of a project's map.
+const TEAM_ROWS: i16 = 16;
 /// How many places beyond the near ones a goal of several teams looks at.
 const FURTHER: usize = 28;
 /// What a place costs when its card is not in line with a team's, or another
 /// card stands between them: more than a step or two.
 const OUT_OF_SIGHT: i16 = 3;
 
-/// Where a team goes when it first shows on the project's map: near the teams
-/// it shares goals with, `mates`, which has one place for each shared goal.
-/// Never in a corner, which is for goals, nor up the middle column, where no
-/// line can go from it.
-pub fn team_near(mates: &[Slot], taken: &BTreeSet<Slot>) -> Option<Slot> {
-    let allowed = |&(column, row): &Slot| {
-        let corner = column != 0 && row.abs() == 1;
-        !corner && (column != 0 || row.abs() == 1) && !taken.contains(&(column, row))
-    };
+/// Every place next to or near the middle that a team may take, the nearest
+/// first. Never in a corner, which is for goals, nor up the middle column,
+/// where no line can go from it.
+pub fn team_candidates() -> impl Iterator<Item = Slot> {
+    let mut all: Vec<Slot> = (-TEAM_ROWS..=TEAM_ROWS)
+        .flat_map(|row| [-1, 0, 1].map(|column| (column, row)))
+        .filter(|&(column, row)| {
+            let corner = column != 0 && row.abs() == 1;
+            !corner && (column != 0 || row.abs() == 1)
+        })
+        .collect();
+    all.sort_by_key(|(column, row)| column.abs() + row.abs());
+    all.into_iter()
+}
+
+/// The places for a team that shares goals with the teams at `mates`, which
+/// has one for each shared goal, the best first.
+pub fn near_teams(mates: &[Slot], taken: &BTreeSet<Slot>) -> Vec<Slot> {
     let cost = |&(column, row): &Slot| {
         let from_middle = 2 * (column.abs() + row.abs());
         let to_mates: i16 = mates
@@ -84,7 +96,9 @@ pub fn team_near(mates: &[Slot], taken: &BTreeSet<Slot>) -> Option<Slot> {
             .sum();
         (from_middle + to_mates, (column, row))
     };
-    nearest().filter(allowed).min_by_key(cost)
+    let mut free: Vec<Slot> = team_candidates().filter(|at| !taken.contains(at)).collect();
+    free.sort_by_key(cost);
+    free
 }
 
 /// The places for a goal of the teams at `teams`, the best first: near them,
