@@ -39,6 +39,8 @@ pub mod bwrap;
 mod bwrap_args;
 mod bwrap_exec;
 mod bwrap_specs;
+#[cfg(unix)]
+mod callback;
 pub mod canary;
 mod canary_matcher;
 mod canary_patterns;
@@ -138,6 +140,14 @@ pub const PROXY_SOCKET_FLAG: &str = "--proxy-socket";
 /// Fixed path inside Zone A where the directory of the agent's egress proxy is
 /// mounted read-only. It holds only [`DEFAULT_PROXY_SOCKET_NAME`].
 pub const ZONE_A_PROXY_DIR: &str = "/run/ruvi-harness/proxy";
+/// Trampoline option: where to leave the socket that reaches the program's own
+/// loopback ports (a sign-in in Zone A). Only valid in a network namespace of
+/// its own: the program may then use every port of its loopback.
+pub const CALLBACK_SOCKET_FLAG: &str = "--callback-socket";
+/// Fixed path inside Zone A of the directory for [`CALLBACK_SOCKET_NAME`].
+pub const ZONE_A_CALLBACK_DIR: &str = "/run/ruvi-harness/callback";
+/// File name of the socket that reaches the zone's loopback ports.
+pub const CALLBACK_SOCKET_NAME: &str = "callback.sock";
 /// Fixed path inside Zone A where the agent's private MCP directory is
 /// mounted read-only. The directory holds only [`MCP_SOCKET_NAME`], served by
 /// the daemon for that one agent, so the socket itself names the caller.

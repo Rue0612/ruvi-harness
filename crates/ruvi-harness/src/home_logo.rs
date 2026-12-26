@@ -10,6 +10,7 @@ use std::time::Duration;
 use ruvi_harnessd::config::HomeConfig;
 use ruvi_plugin_sdk::protocol::{Span, Style};
 
+use crate::home::Home;
 use crate::home_mark::{self, Big, Mark};
 use crate::mode::span;
 
@@ -194,6 +195,20 @@ pub fn logo(frame: &Frame) -> Vec<Vec<Span>> {
     lines.push(Vec::new());
     lines.push(line);
     lines
+}
+
+impl Home {
+    /// Plays the logo's animation and stops: after the last frame nothing
+    /// is sent.
+    pub(crate) async fn animate(self, tab: u64, frames: Vec<Frame>) {
+        for frame in frames {
+            let lasts = frame.lasts;
+            if !self.change(tab, |state| state.frame = frame) {
+                return;
+            }
+            tokio::time::sleep(lasts).await;
+        }
+    }
 }
 
 #[cfg(test)]

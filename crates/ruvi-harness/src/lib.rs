@@ -46,6 +46,7 @@ mod home_launch;
 mod home_logo;
 mod home_mark;
 #[cfg(unix)]
+mod home_sign_ins;
 mod limits_rows;
 #[cfg(unix)]
 mod limits_view;
@@ -76,6 +77,10 @@ mod review_rejoin;
 mod review_share;
 #[cfg(unix)]
 mod review_wire;
+#[cfg(unix)]
+mod sign_in_rows;
+#[cfg(unix)]
+mod sign_in_view;
 #[cfg(unix)]
 mod team_asks;
 mod team_card;

@@ -92,6 +92,13 @@ fn listed(root: &Path) -> Value {
     ] })
 }
 
+fn sign_ins() -> Value {
+    json!({ "signIns": [{
+        "agent": "claude", "name": "Claude", "program": "Claude Code",
+        "account": { "name": "me", "plan": null, "endsAt": null }, "keptIn": "/kept",
+    }] })
+}
+
 fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
     let backends = json!({ "last": "codex", "backends": [
         { "id": "claude", "kind": "driver" },
@@ -106,6 +113,7 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
         ("worktree/list", Ok(worktrees)),
         ("chat/list", Ok(json!({ "chats": [{}, {}, {}, {}] }))),
         ("agent/list", Ok(json!({ "agents": [{}, {}, {}] }))),
+        ("sign_in/list", Ok(sign_ins())),
     ]
 }
 
@@ -205,6 +213,12 @@ async fn it_offers_the_last_agent_and_real_counts() {
     );
     assert_eq!(menu[5]["note"], "claude · sonnet");
     assert_eq!(menu[6]["note"], "$3.10 of $25.00");
+    let update = rig.shows(|u| !u["menu"][7].is_null()).await;
+    let line = &update["menu"][7];
+    assert_eq!(
+        (&line["key"], &line["note"]),
+        (&json!("s"), &json!("claude · me"))
+    );
     let chosen = |tab: u64| rig.home.action(json!({ "tab": tab, "action": MAP }));
     assert_eq!(
         (chosen(TAB).as_deref(), chosen(CHAT_TAB)),

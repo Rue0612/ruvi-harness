@@ -24,6 +24,7 @@ pub(crate) use crate::agents_launch::harness_mcp_servers;
 pub use crate::agents_launch::{LaunchError, LaunchInputs, launch};
 use crate::backend::CancelHandle;
 use crate::chats::{ChatKey, Hold};
+use crate::sign_in::Renewal;
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
 use crate::worktrees::AgentGit;
@@ -72,6 +73,8 @@ pub(crate) struct ZoneResources {
     pub(crate) mcp: AgentMcpServer,
     pub(crate) _guard: StubGuard,
     pub(crate) agent_dir: PathBuf,
+    /// Renews the login while the agent runs.
+    pub(crate) _renewal: Option<Renewal>,
     /// Dropped last, once nothing uses the agent's memory.
     pub(crate) _hold: Arc<Hold>,
 }

@@ -38,6 +38,8 @@ mod models;
 mod saved_chats;
 #[path = "agent_zone_a/shell.rs"]
 mod shell;
+#[path = "agent_zone_a/sign_in.rs"]
+mod sign_in;
 #[path = "agent_zone_a/spend.rs"]
 mod spend;
 #[path = "agent_zone_a/stop.rs"]
@@ -101,7 +103,9 @@ const GIT_HELPERS_ENV: &str = "RUVI_AGENT_TEST_GIT_HELPERS";
 
 fn main() {
     if std::env::var(ROLE_ENV).as_deref() == Ok(DRIVER_ROLE) {
-        run_fake_driver();
+        if !sign_in::answered() {
+            run_fake_driver();
+        }
         return;
     }
     let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
@@ -134,6 +138,7 @@ fn main() {
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
     fixed_files::the_agent_cannot_change_a_fixed_file(&fx);
+    sign_in::agents_use_the_login_the_harness_keeps(&fx);
     git::the_agent_reads_only_its_own_git(&fx);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
@@ -160,7 +165,7 @@ fn main() {
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
-    println!("agent_zone_a: all 40 checks passed");
+    println!("agent_zone_a: all 41 checks passed");
 }
 
 fn bwrap_works() -> bool {

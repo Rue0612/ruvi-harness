@@ -22,7 +22,7 @@ use crate::agent_accepted::AcceptedCode;
 use crate::agent_activity::{Activity, Changes};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
-use crate::agent_home;
+use crate::agent_home::{self, AgentHome};
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
 use crate::agent_shell_cargo::TurnMode;
@@ -40,6 +40,7 @@ use crate::chats::{Chat, Hold};
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::limits::Saved;
 use crate::shim;
+use crate::sign_in::{Renewal, SignIn};
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeError, WorktreeStore};
@@ -110,6 +111,8 @@ pub struct LaunchInputs<'a> {
     pub resume: Option<&'a Chat>,
     /// What it hears before its first turn.
     pub told_first: Option<String>,
+    /// The login it uses, if the harness keeps one for it.
+    pub sign_in: Option<&'a SignIn>,
     /// Most sensitive keys the worktree's `.env` may have.
     pub max_env_secrets: usize,
 }
@@ -142,6 +145,12 @@ pub enum LaunchError {
     /// The agent's git directory could not be written.
     #[error(transparent)]
     Git(#[from] WorktreeError),
+    /// The agents' own login can't be used.
+    #[error("{0}")]
+    SignIn(String),
+    /// Nobody is signed in with the agents' own login.
+    #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
+    NotSignedIn(String),
     /// Filesystem or proxy failure.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -178,6 +187,12 @@ pub(crate) fn start_backend(
     }
 }
 
+/// The program of an agent of the config, and its arguments.
+pub(crate) fn program_of(config: &BackendConfig) -> (PathBuf, Vec<OsString>) {
+    let args = config.command[1..].iter().map(OsString::from);
+    (expand_home(&config.command[0]), args.collect())
+}
+
 /// Starts the proxy, the MCP socket and the backend in Zone A, then opens a
 /// session in the worktree. Fails closed: without its proxy or its MCP socket
 /// the agent does not start.
@@ -191,7 +206,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let agent_dir = input.agent_dir.clone();
     let _ = fs::remove_dir_all(&agent_dir);
     let dirs = prepare_agent_dirs(input, &agent_dir)?;
-    let home = agent_home::prepare(config, &dirs.home, &input.memory)?;
+    let (home, renewal) = prepare_home(input, &dirs)?;
 
     let kill_target: Arc<Mutex<Option<CancelHandle>>> = Arc::new(Mutex::new(None));
     let (proxy, mcp, secrets, canary_env) =
@@ -212,6 +227,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         tmp_dir: &dirs.tmp_dir,
         proxy_socket_dir: &dirs.proxy_dir,
         mcp_socket_dir: Some(&dirs.mcp_dir),
+        callback_dir: None,
         path_var: path_var.as_deref(),
         home: None,
         limits: agent_limits(),
@@ -224,8 +240,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         canary_env_file: canary_env.as_deref(),
     };
     let launcher = ZoneLauncher::new(input.trampoline.to_path_buf(), path_var.as_deref());
-    let program = expand_home(&config.command[0]);
-    let args: Vec<OsString> = config.command[1..].iter().map(OsString::from).collect();
+    let (program, args) = program_of(config);
     let (command, guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
 
     let log = agent_dir.join(AGENT_LOG);
@@ -279,6 +294,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
             mcp,
             _guard: guard,
             agent_dir,
+            _renewal: renewal,
             _hold: Arc::clone(&input.hold),
         })),
     };
@@ -323,6 +339,19 @@ fn prepare_agent_dirs(
         tmp_dir,
         home,
     })
+}
+
+/// Fills the agent's home, with the login the harness keeps for it.
+fn prepare_home(
+    input: &LaunchInputs<'_>,
+    dirs: &AgentDirs,
+) -> Result<(AgentHome, Option<Renewal>), LaunchError> {
+    let mut home = agent_home::prepare(input.config, &dirs.home, &input.memory)?;
+    let renewal = input
+        .sign_in
+        .map(|sign_in| sign_in.lend(&dirs.home, &mut home))
+        .transpose()?;
+    Ok((home, renewal))
 }
 
 /// Starts the agent's egress proxy in `proxy_dir` and its MCP socket in
@@ -439,7 +468,7 @@ fn egress_policy(
     config: &BackendConfig,
 ) -> Result<(EgressPolicy, CanaryRegistry), LaunchError> {
     let hosts = config
-        .parsed_hosts(backend_id)
+        .agent_hosts(backend_id)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
     let mut policy = EgressPolicy::new(hosts);
     let mut registry = CanaryRegistry::new();
