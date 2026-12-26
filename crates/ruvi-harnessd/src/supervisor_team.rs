@@ -6,6 +6,7 @@
 //! `supervisor_team_run` opens the agents and `supervisor_team_test` runs
 //! the tests that judge them.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use collective::plan::Plan;
@@ -57,6 +58,18 @@ struct SetAreasParams {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SetPlacesParams {
+    repo_path: PathBuf,
+    /// The new place of each team that moves, by its id.
+    #[serde(default)]
+    teams: BTreeMap<String, u32>,
+    /// The same for goals.
+    #[serde(default)]
+    goals: BTreeMap<String, u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GoalParams {
     goal: String,
     #[serde(default)]
@@ -102,6 +115,7 @@ impl Supervisor {
             "team/suggest_areas" => self.handle_team_suggest_areas(params),
             "team/count_files" => self.handle_team_count_files(params),
             "team/set_areas" => self.handle_team_set_areas(params),
+            "team/set_places" => self.handle_team_set_places(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
     }
@@ -139,6 +153,15 @@ impl Supervisor {
         let req: AreasParams = parse_params(params)?;
         let root = self.repo_root_of(&req.repo_path)?;
         Ok(json!({ "areas": areas_json(&root, &self.goals.areas(&root)) }))
+    }
+
+    /// Cards of the project's map change places: Ruvi chose better ones.
+    fn handle_team_set_places(&self, params: Value) -> RpcResult {
+        let req: SetPlacesParams = parse_params(params)?;
+        let root = self.repo_root_of(&req.repo_path)?;
+        let set = self.goals.set_places(&root, &req.teams, &req.goals);
+        set.map_err(|why| (INVALID_PARAMS, why))?;
+        Ok(json!({}))
     }
 
     /// The areas its code suggests. Nothing changes: the user has to send

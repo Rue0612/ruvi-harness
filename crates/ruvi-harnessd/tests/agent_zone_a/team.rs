@@ -345,6 +345,10 @@ pub fn a_team_that_cannot_start_says_why() {
     let set = call(&sup, "team/set_areas", &areas).unwrap();
     let now = call(&sup, "team/areas", &json!({ "repoPath": fx.repo })).unwrap();
     assert_eq!(set, now);
+    let moved = json!({ "repoPath": fx.repo, "teams": { "area-1": 4 } });
+    call(&sup, "team/set_places", &moved).unwrap();
+    let now = call(&sup, "team/areas", &json!({ "repoPath": fx.repo })).unwrap();
+    assert_eq!(now["areas"][0]["place"], 4);
     let unknown = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan(), "area": "x" });
     let err = call(&sup, "team/start", &unknown).unwrap_err();
     assert!(err.contains("no such team"), "{err}");

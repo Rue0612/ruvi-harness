@@ -123,6 +123,11 @@ impl Draft {
         &self.now.goal
     }
 
+    /// The same, to move its card.
+    pub(super) const fn goal_mut(&mut self) -> &mut Goal {
+        &mut self.now.goal
+    }
+
     /// Whether its text still says the goal it has: it is so unless its file
     /// was changed.
     pub(super) fn is_whole(&self) -> bool {
@@ -424,7 +429,7 @@ impl Goals {
         Ok(())
     }
 
-    fn save_draft(&self, id: &str, draft: &Draft) {
+    pub(super) fn save_draft(&self, id: &str, draft: &Draft) {
         if let Err(err) = self.files.drafts().save(id, draft) {
             eprintln!("ruvi-harnessd: the plan `{id}` is not saved: {err}");
         }

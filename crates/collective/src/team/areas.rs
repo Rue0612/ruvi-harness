@@ -20,6 +20,8 @@ pub const MAX_NAME_CHARS: usize = 40;
 const ID_PREFIX: &str = "area-";
 /// The first place on a map.
 const FIRST_PLACE: u32 = 1;
+/// The last one a card can be moved to: more than any map has cards.
+pub const MAX_PLACE: u32 = 256;
 
 /// An area of a project.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +151,25 @@ impl Areas {
         });
         let list = list.collect();
         Ok(Self { count, list })
+    }
+}
+
+impl Areas {
+    /// These areas with those in `places` moved. Whether two cards then have
+    /// one place is for who knows every card of the map.
+    ///
+    /// # Errors
+    ///
+    /// When there is no area of one of the ids.
+    pub fn moved(&self, places: &BTreeMap<String, u32>) -> Result<Self, AreaError> {
+        if places.keys().any(|id| self.get(id).is_none()) {
+            return Err(AreaError::Unknown);
+        }
+        let mut moved = self.clone();
+        for area in &mut moved.list {
+            area.place = places.get(&area.id).copied().unwrap_or(area.place);
+        }
+        Ok(moved)
     }
 }
 
