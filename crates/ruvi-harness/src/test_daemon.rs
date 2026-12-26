@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::chat::Target;
-use crate::host::Host;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Answers every request to `socket` with `answer`, until the test ends.
 pub fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
@@ -154,6 +154,17 @@ impl Ruvi {
             .complete(&json!({ "id": call["id"], "result": result }));
         let method = call["method"].as_str().unwrap().to_owned();
         (method, call["params"].take())
+    }
+
+    /// The next call, not answered yet.
+    pub async fn call(&mut self) -> Value {
+        self.calls.recv().await.unwrap()
+    }
+
+    /// Answers `call`.
+    pub fn answer(&self, call: &Value, result: &Value) {
+        self.host
+            .complete(&json!({ "id": call["id"], "result": result }));
     }
 
     /// Skips an answer to one of Ruvi's own requests.

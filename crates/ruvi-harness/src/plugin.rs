@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::host::{Host, HostError};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::tokio::framing::{read_message, write_message};
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
@@ -43,6 +43,8 @@ use crate::protocol::{
 };
 #[cfg(unix)]
 use crate::protocol_home::methods as home_methods;
+#[cfg(unix)]
+use crate::team_waits::TeamWaits;
 #[cfg(unix)]
 use crate::worktrees_view::WorktreesView;
 
@@ -139,6 +141,8 @@ struct Plugin {
     #[cfg(unix)]
     map: AgentsMap,
     #[cfg(unix)]
+    waits: TeamWaits,
+    #[cfg(unix)]
     teams: AreasScreen,
     #[cfg(unix)]
     worktrees: WorktreesView,
@@ -165,6 +169,8 @@ impl Plugin {
             home: Home::default(),
             #[cfg(unix)]
             map: AgentsMap::default(),
+            #[cfg(unix)]
+            waits: TeamWaits::default(),
             #[cfg(unix)]
             teams: AreasScreen::default(),
             #[cfg(unix)]
@@ -246,6 +252,10 @@ impl Plugin {
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
+            methods::CHAT_MAP => self.chat_map(params),
+            #[cfg(unix)]
+            methods::UI_PENDING_OPEN => self.pending_open(params),
+            #[cfg(unix)]
             methods::REVIEW_RESOLVED => self.review_resolved(params),
             #[cfg(unix)]
             methods::REVIEW_UNDONE => self.chats.review_undone(&self.host, &params),
@@ -257,6 +267,8 @@ impl Plugin {
                 for problem in std::mem::take(&mut self.problems) {
                     self.tell_user(Level::Warn, &problem);
                 }
+                #[cfg(unix)]
+                self.follow_teams();
             }
             methods::EXIT => return Flow::Exit,
             _ => {}
@@ -307,7 +319,7 @@ impl Plugin {
         }
         match commands::parse(&run.args) {
             Ok(sub) => self.run_command(sub),
-            Err(err) => self.tell_user(Level::Error, &format!(":{COMMAND_NAME}: {err}")),
+            Err(err) => self.tell_user(Level::Error, &err),
         }
     }
 
@@ -318,7 +330,7 @@ impl Plugin {
         match sub {
             Subcommand::Home => return self.open_home(false),
             Subcommand::Map => return self.open_map(),
-            Subcommand::Teams => return self.open_teams(),
+            Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
             _ => {}
         }
@@ -328,7 +340,7 @@ impl Plugin {
         let socket_path = session.socket();
         let uses_git = sub.uses_git();
         if uses_git && self.busy.swap(true, Ordering::AcqRel) {
-            return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: still busy"));
+            return self.tell_user(Level::Warn, "still busy");
         }
         let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
         let (asker, runtime) = (self.host.clone(), tokio::runtime::Handle::current());
@@ -364,7 +376,7 @@ impl Plugin {
             .clone()
             .and_then(|s| Some((s.root.clone()?, s)));
         if open.is_none() {
-            self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: no project is open"));
+            self.tell_user(Level::Warn, "no project is open");
         }
         open
     }
@@ -420,7 +432,7 @@ impl Plugin {
                         data_dir,
                         ..
                     }),
-                ) => tokio::task::spawn_blocking(move || complete_items(source, &root, &data_dir))
+                ) => tokio::task::spawn_blocking(move || complete::items(source, &root, &data_dir))
                     .await
                     .unwrap_or_default(),
                 _ => Vec::new(),
@@ -438,27 +450,6 @@ impl Plugin {
         let (host, ui, message) = (self.host.clone(), self.has_ui(), message.to_owned());
         tokio::spawn(async move { show(&host, ui, level, message).await });
     }
-}
-
-/// The values of `source` from the daemon; none when it does not answer.
-#[cfg(unix)]
-fn complete_items(
-    source: complete::Source,
-    root: &std::path::Path,
-    data_dir: &std::path::Path,
-) -> Vec<complete::Item> {
-    let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
-    let client = ruvi_harnessd::client::DaemonClient::new(socket_path);
-    complete::fetch(&client, source, root).unwrap_or_default()
-}
-
-#[cfg(not(unix))]
-fn complete_items(
-    _source: complete::Source,
-    _root: &std::path::Path,
-    _data_dir: &std::path::Path,
-) -> Vec<complete::Item> {
-    Vec::new()
 }
 
 /// Opens the tab an outcome asks for, then shows its message.

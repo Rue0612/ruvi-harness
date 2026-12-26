@@ -102,6 +102,8 @@ pub struct SymbolGraph {
     files: Vec<GraphFile>,
     edges: Vec<Edge>,
     incoming: HashMap<NodeId, Vec<usize>>,
+    outgoing: HashMap<NodeId, Vec<usize>>,
+    by_path: HashMap<String, HashMap<String, Vec<NodeId>>>,
     ambient: HashMap<NodeId, BTreeSet<Ambient>>,
     coverage: Coverage,
 }
@@ -139,7 +141,7 @@ impl SymbolGraph {
         let mut graph = Self::default();
         for (index, (file, refs)) in files.iter().enumerate() {
             let file_id = node_part(index);
-            graph.add_contains(file_id, file);
+            graph.index_and_add_contains(file_id, file);
             let expanded_imports =
                 ExpandedImports::new(&refs.imports, file.place.crate_name.as_deref());
             let mut import_scopes = ImportScopes::new(&refs.imports);
@@ -212,19 +214,11 @@ impl SymbolGraph {
     /// an `impl` beside its type).
     #[must_use]
     pub fn find(&self, path: &str, qualname: &str) -> Vec<NodeId> {
-        let Some(file) = self.files.iter().position(|file| file.path == path) else {
-            return Vec::new();
-        };
-        self.files[file]
-            .symbols
-            .iter()
-            .enumerate()
-            .filter(|(_, symbol)| symbol.qualname == qualname)
-            .map(|(symbol, _)| NodeId {
-                file: node_part(file),
-                symbol: node_part(symbol),
-            })
-            .collect()
+        self.by_path
+            .get(path)
+            .and_then(|by_qualname| by_qualname.get(qualname))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// The edges that point at `node`.
@@ -236,40 +230,58 @@ impl SymbolGraph {
             .map(|&edge| &self.edges[edge])
     }
 
+    /// The edges that start at `node`.
+    pub fn outgoing(&self, node: NodeId) -> impl Iterator<Item = &Edge> {
+        self.outgoing_indexed(node).map(|(_, edge)| edge)
+    }
+
+    /// The edges that start at `node`, with their index in [`Self::edges`].
+    pub fn outgoing_indexed(&self, node: NodeId) -> impl Iterator<Item = (usize, &Edge)> {
+        self.outgoing
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .map(|&edge| (edge, &self.edges[edge]))
+    }
+
     fn push(&mut self, edge: Edge) {
-        self.incoming
-            .entry(edge.to)
-            .or_default()
-            .push(self.edges.len());
+        let index = self.edges.len();
+        self.incoming.entry(edge.to).or_default().push(index);
+        self.outgoing.entry(edge.from).or_default().push(index);
         self.edges.push(edge);
     }
 
-    fn add_contains(&mut self, file: u32, graph_file: &GraphFile) {
-        let mut by_qualname: HashMap<&str, Vec<u32>> = HashMap::new();
+    fn index_and_add_contains(&mut self, file: u32, graph_file: &GraphFile) {
+        let mut by_qualname: HashMap<String, Vec<NodeId>> = HashMap::new();
         for (index, symbol) in graph_file.symbols.iter().enumerate() {
+            let node = NodeId {
+                file,
+                symbol: node_part(index),
+            };
             by_qualname
-                .entry(symbol.qualname.as_str())
+                .entry(symbol.qualname.clone())
                 .or_default()
-                .push(node_part(index));
+                .push(node);
         }
         for (index, symbol) in graph_file.symbols.iter().enumerate() {
             let Some(parent) = parent_qualname(&symbol.qualname) else {
                 continue;
             };
-            for &container in by_qualname.get(parent).into_iter().flatten() {
+            let to = NodeId {
+                file,
+                symbol: node_part(index),
+            };
+            for &from in by_qualname.get(parent).into_iter().flatten() {
                 self.push(Edge {
-                    from: NodeId {
-                        file,
-                        symbol: container,
-                    },
-                    to: NodeId {
-                        file,
-                        symbol: node_part(index),
-                    },
+                    from,
+                    to,
                     kind: EdgeKind::Contains,
                     ambiguous: false,
                 });
             }
+        }
+        if !self.by_path.contains_key(&graph_file.path) {
+            self.by_path.insert(graph_file.path.clone(), by_qualname);
         }
     }
 

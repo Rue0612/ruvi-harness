@@ -91,8 +91,8 @@ async fn bad_arguments_answer_at_once_and_explain() {
     let logged = rx.recv().await.unwrap();
     let message = logged["params"]["message"].as_str().unwrap();
     assert!(
-        message.starts_with(":Harness: unknown subcommand"),
-        "{message}"
+        message.starts_with("unknown subcommand"),
+        "expected unprefixed error message, got: {message}"
     );
 }
 

@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -20,7 +21,6 @@ use crate::areas_cards::{
 use crate::areas_draft::Draft;
 use crate::areas_state::{Areas, Problem, Source, State, USE, question, start, suggested};
 use crate::areas_window::{self as window, MARK, SEND, SPLIT, TAKE_OUT, Window};
-use crate::host::Host;
 use crate::plugin::show;
 use crate::protocol::{ConfirmResult, Level, methods};
 use crate::protocol_home::{ViewKeyParams, ViewRef, ViewUpdate, methods as view_methods};
@@ -66,15 +66,26 @@ impl AreasScreen {
     }
 
     /// Opens the screen, or goes to the open one.
-    pub async fn open(&self, host: &Host, source: Source) {
+    pub async fn open(&self, host: &Host, source: Source, from_map: bool) {
         let _turn = self.turn.lock().await;
         if let Some(flow) = self.with(|state| state.flow).flatten() {
             let focus = json!({ "flow": flow });
             let went = host.request::<_, Value>(methods::UI_FLOW_FOCUS, &focus);
             if went.await.is_ok() {
+                let goals = source.goals().await;
+                let news = self.with(|state| {
+                    state.from_map = from_map;
+                    let news = state.goals != goals;
+                    state.goals = goals;
+                    news
+                });
+                if news == Some(true) {
+                    self.draw(host, None).await;
+                }
                 return;
             }
         }
+        let daemon = source.clone();
         // What the user changed before closing it is still there.
         let kept = |state: &mut State| state.source.root == source.root && state.draft.is_changed();
         if !self.with(kept).unwrap_or(false) {
@@ -83,11 +94,17 @@ impl AreasScreen {
                 Err(problem) => return show(host, true, Level::Warn, problem.text()).await,
             }
         }
+        let goals = daemon.goals().await;
         let map = self.with(|state| {
+            state.goals = goals;
+            state.from_map = from_map;
             let mut map = state.map();
             map["title"] = json!(TITLE);
             map["layout"] = json!("around");
             map["mode"] = json!("map");
+            // With the map behind it, `-` closes the screen too. An older
+            // Ruvi ignores this, and `q` still closes.
+            map["back"] = json!(from_map);
             map["active"] = json!(state.draft.teams.first().map(|team| node_of(team.card)));
             map
         });
@@ -151,14 +168,17 @@ impl AreasScreen {
         });
     }
 
-    /// Takes a `ui/flow/closed`.
-    pub fn flow_closed(&self, params: &Value) {
-        self.with(|state| {
-            if params["flow"].as_u64() == state.flow {
+    /// Takes a `ui/flow/closed`. Returns whether to go back to the map.
+    pub fn flow_closed(&self, params: &Value) -> bool {
+        let closed = self.with(|state| {
+            let ours = state.flow.is_some() && params["flow"].as_u64() == state.flow;
+            if ours {
                 state.flow = None;
                 state.picking = None;
             }
+            ours && state.from_map
         });
+        closed.unwrap_or(false)
     }
 
     /// Takes a `ui/closed`.

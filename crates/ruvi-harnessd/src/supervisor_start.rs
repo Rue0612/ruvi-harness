@@ -67,6 +67,7 @@ impl Supervisor {
         let model = req.model.clone().or_else(chosen);
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
+        self.repo_cache.insert(&req.repo_path, &store);
         let lease_id = self.acquire_agent_lease(&req.backend)?;
         let started = self.start_new(&store, (&req.backend, &config, model), lease_id, |_| Ok(()));
         self.answer(lease_id, started)
@@ -117,6 +118,7 @@ impl Supervisor {
         let req: AgentIdParams = parse_params(params)?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
+        self.repo_cache.insert(&req.repo_path, &store);
         let key = ChatKey::new(store.repo_root(), &req.id).map_err(err_code(CHAT_ERROR))?;
         let hold = self.chats.hold(&key).map_err(err_code(CHAT_ERROR))?;
         let mut chat = self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
@@ -126,6 +128,7 @@ impl Supervisor {
         // What was made stays: nothing here says that nobody else uses it.
         let mut answer = self.answer(lease_id, started)?;
         answer["remade"] = json!(chat.remade);
+        self.bring_clashing(&store, &req.id);
         Ok(answer)
     }
 

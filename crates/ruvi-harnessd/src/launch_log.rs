@@ -6,7 +6,9 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use crate::agent_home::{PRIVATE_FILE_MODE, ensure_private_dir};
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
+
+use crate::agent_home::PRIVATE_FILE_MODE;
 use crate::agents::AGENT_LOG;
 use crate::supervisor::{AGENT_ERROR, RpcError};
 
@@ -201,8 +203,9 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use ruvi_harness_sandbox::private_fs::PRIVATE_DIR_MODE;
+
     use super::*;
-    use crate::agent_home::PRIVATE_DIR_MODE;
     use crate::supervisor::CHAT_ERROR;
 
     fn mode(path: &Path) -> u32 {

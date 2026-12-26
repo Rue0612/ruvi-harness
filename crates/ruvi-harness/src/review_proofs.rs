@@ -7,10 +7,10 @@
 
 use std::sync::Arc;
 
-use crate::host::Host;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::proofs::PROOFS_TAG;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::outcome::Outcomes;
