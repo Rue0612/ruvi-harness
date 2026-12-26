@@ -291,8 +291,10 @@ impl AgentBackend for DriverBackend {
     }
 
     fn cancel_handle(&mut self, session_id: &str) -> Result<CancelHandle, BackendError> {
+        let transport = self.ensure_transport()?;
         Ok(CancelHandle {
-            writer: self.ensure_transport()?.writer(),
+            writer: transport.writer(),
+            process: transport.process(),
             method: methods::CANCEL,
             params: json!({ "sessionId": session_id }),
         })

@@ -8,7 +8,7 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -111,9 +111,31 @@ impl RpcWriter {
     }
 }
 
+/// The child process. Clones share it, so another thread can kill it while a
+/// call is waiting for its response.
+#[derive(Clone)]
+pub struct AgentProcess(Arc<Mutex<Child>>);
+
+impl AgentProcess {
+    fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+        self.lock().try_wait()
+    }
+
+    /// Kills and reaps the child, unless it was reaped already.
+    pub fn kill(&self) {
+        let mut child = self.lock();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Child> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// Hardened stdio JSON-RPC 2.0 session wrapping a child subprocess.
 pub struct StdioJsonRpc {
-    child: Option<Child>,
+    process: AgentProcess,
     writer: RpcWriter,
     rx: Option<Receiver<Result<Value, ReaderOutcome>>>,
     reader: Option<JoinHandle<()>>,
@@ -147,7 +169,7 @@ impl StdioJsonRpc {
         let reader = thread::spawn(move || read_stdout_loop(stdout, &tx));
 
         Ok(Self {
-            child: Some(child),
+            process: AgentProcess(Arc::new(Mutex::new(child))),
             writer: RpcWriter {
                 stdin: Arc::new(Mutex::new(Some(stdin))),
             },
@@ -168,6 +190,13 @@ impl StdioJsonRpc {
     #[must_use]
     pub fn writer(&self) -> RpcWriter {
         self.writer.clone()
+    }
+
+    /// The child process, which another thread can kill while a call is in
+    /// flight.
+    #[must_use]
+    pub fn process(&self) -> AgentProcess {
+        self.process.clone()
     }
 
     /// Sends a JSON-RPC request and processes any intermediate incoming
@@ -268,7 +297,7 @@ impl StdioJsonRpc {
         if !lost_child {
             return err;
         }
-        let Some(status) = self.child.as_mut().and_then(wait_for_exit) else {
+        let Some(status) = wait_for_exit(&self.process) else {
             return err;
         };
         let status = status.to_string();
@@ -283,20 +312,8 @@ impl StdioJsonRpc {
         // Drop the receiver before joining so a reader thread blocked on a full
         // bounded channel wakes up immediately instead of deadlocking shutdown.
         drop(self.rx.take());
-        if let Some(mut child) = self.child.take() {
-            let wait_until = Instant::now() + SHUTDOWN_GRACE;
-            let mut exited = false;
-            while Instant::now() < wait_until {
-                if child.try_wait()?.is_some() {
-                    exited = true;
-                    break;
-                }
-                thread::sleep(SHUTDOWN_POLL);
-            }
-            if !exited {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+        if wait_for_exit(&self.process).is_none() {
+            self.process.kill();
         }
         if let Some(handle) = self.reader.take() {
             let _ = handle.join();
@@ -313,7 +330,7 @@ impl Drop for StdioJsonRpc {
 
 /// The child's exit status, waiting up to [`SHUTDOWN_GRACE`] for a child that
 /// closed its pipes to finish exiting; `None` while it is still running.
-fn wait_for_exit(child: &mut Child) -> Option<ExitStatus> {
+fn wait_for_exit(child: &AgentProcess) -> Option<ExitStatus> {
     let wait_until = Instant::now() + SHUTDOWN_GRACE;
     loop {
         match child.try_wait() {

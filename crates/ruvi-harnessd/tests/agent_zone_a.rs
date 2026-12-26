@@ -28,6 +28,8 @@ mod saved_chats;
 mod shell;
 #[path = "agent_zone_a/spend.rs"]
 mod spend;
+#[path = "agent_zone_a/stop.rs"]
+mod stop;
 #[path = "agent_zone_a/stream.rs"]
 mod stream;
 #[path = "agent_zone_a/turn_mode.rs"]
@@ -101,6 +103,7 @@ fn main() {
     chat::an_agent_reads_only_its_own_marks(&fx);
     stream::output_streams_before_the_response(&fx);
     stream::a_closed_client_does_not_stall_the_agent(&fx);
+    stop::a_stop_does_not_wait_for_the_turn(&fx);
     spend::a_tripped_spend_cap_refuses_the_next_prompt(&fx);
     spend::each_agent_has_its_own_cap(&fx);
     spend::a_failed_turn_still_counts(&fx);
@@ -115,7 +118,7 @@ fn main() {
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&long);
-    println!("agent_zone_a: all 20 checks passed");
+    println!("agent_zone_a: all 21 checks passed");
 }
 
 fn bwrap_works() -> bool {

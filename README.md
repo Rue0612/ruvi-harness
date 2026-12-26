@@ -90,7 +90,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | `:Harness chat` | List this project's chats. `<CR>` goes on with one, also after its agent ended |
 | `:Harness prompt {id} {text}` | Send one message and show the answer |
 | `:Harness cancel {id}` | Stop the current turn |
-| `:Harness stop {id}` | End the agent. Its worktree and chat stay |
+| `:Harness stop {id}` | End the agent, even in the middle of a turn. Its worktree and chat stay |
 | `:Harness running` | List running agents |
 | `:Harness new {name}` | New worktree on `ruvi/agent/{name}-{n}`, from `HEAD`. Names use `a-z`, `0-9` and `-`, up to 32 characters |
 | `:Harness list` | List worktrees in a message |
