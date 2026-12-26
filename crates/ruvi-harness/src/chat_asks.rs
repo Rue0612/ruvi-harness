@@ -15,7 +15,7 @@ use crate::chat_feed::Feed;
 use crate::confirm::allowed;
 use crate::outcome::Agent;
 use crate::protocol::{ChatBlockRef, ChatPlaceParams, ConfirmResult, methods};
-use crate::team_asks::{card, words};
+use crate::team_asks::{card, is_new_name, words};
 use crate::team_list::{Ask, Goal, Task, Teams};
 use crate::team_minimap::minimap;
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -25,6 +25,8 @@ const STEP: &str = " › ";
 
 const ALLOWED: &str = "You allowed it once.";
 const DENIED: &str = "You denied it.";
+const YES: &str = "You said yes.";
+const NO: &str = "You said no.";
 /// The goal was stopped, or another Ruvi answered.
 const OVER: &str = "It doesn't wait for you any more.";
 const NO_ANSWER: &str = "Not answered. Open this chat again to answer.";
@@ -120,7 +122,12 @@ impl Question {
         });
         let told = tokio::task::spawn_blocking(move || client.call("team/allow", &params)).await;
         match told {
-            Ok(Ok(_)) => self.end(if allow { ALLOWED } else { DENIED }),
+            Ok(Ok(_)) => self.end(match (is_new_name(&self.ask), allow) {
+                (true, true) => YES,
+                (true, false) => NO,
+                (false, true) => ALLOWED,
+                (false, false) => DENIED,
+            }),
             Ok(Err(problem)) => {
                 self.end(&format!("Your answer did not arrive: {problem}"));
                 // It is asked again if it still waits.

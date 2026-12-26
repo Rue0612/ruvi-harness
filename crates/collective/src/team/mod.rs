@@ -126,6 +126,11 @@ pub enum TeamError {
     /// The agent of the task did not ask for that, or not any more.
     #[error("the task does not wait for that answer")]
     NotAsked,
+    /// A second new name while the first one waits.
+    #[error(
+        "you asked the user for a new name in this contract already: wait for that answer first"
+    )]
+    NameAsked,
 }
 
 /// A plan that runs. Reading a saved one checks it again.
