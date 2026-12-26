@@ -1,5 +1,5 @@
 //! `sign_in/*`: who the agents of the config are signed in as, and signing
-//! them in and out (harness ADR `0056`).
+//! them in and out (harness ADR `0057`).
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,6 +15,8 @@ use crate::supervisor::{
 /// What every method of the sign-in starts with.
 pub(crate) const SIGN_IN_METHODS: &str = "sign_in/";
 
+/// Everything that the harness keeps a login for, and who is signed in.
+const LIST: &str = "sign_in/list";
 /// The daemon's notification with the page where the user signs in, sent while
 /// `sign_in/start` runs.
 pub const SIGN_IN_OPEN: &str = "sign_in/open";
@@ -32,6 +34,9 @@ impl Supervisor {
         params: Value,
         peer: Option<&mut dyn PeerAsk>,
     ) -> RpcResult {
+        if method == LIST {
+            return Ok(json!({ "signIns": self.sign_ins() }));
+        }
         let req: SignInParams = parse_params(params)?;
         let config = self.agent_config(&req.agent)?;
         let fail = |problem: String| (AGENT_ERROR, problem);
@@ -66,6 +71,31 @@ impl Supervisor {
             }
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
+    }
+
+    /// The agents of the config with a login that the harness keeps. A driver
+    /// that isn't installed yet can't say it has one.
+    fn sign_ins(&self) -> Vec<Value> {
+        let of = |id: &String| {
+            let config = self.agent_config(id).ok()?;
+            let place = config.sign_in.as_ref()?;
+            let sign_in = self.sign_in_of(id, &config)?;
+            let missing = config.sign_in_hosts_to_list();
+            let account = match missing {
+                Some(_) => Ok(None),
+                None => sign_in.account(),
+            };
+            Some(json!({
+                "agent": id,
+                "name": place.name,
+                "program": place.program,
+                "account": account.as_ref().ok(),
+                "problem": account.as_ref().err(),
+                "missing": missing,
+                "keptIn": sign_in.kept(),
+            }))
+        };
+        self.config.agents.keys().filter_map(of).collect()
     }
 
     /// The login that the harness keeps for `agent`, if it keeps one.

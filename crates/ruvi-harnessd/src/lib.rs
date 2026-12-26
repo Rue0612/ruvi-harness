@@ -122,7 +122,7 @@ mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
 #[cfg(unix)]
-mod supervisor_sign_in;
+pub mod supervisor_sign_in;
 #[cfg(unix)]
 mod supervisor_start;
 pub mod supervisor_surgical_map;

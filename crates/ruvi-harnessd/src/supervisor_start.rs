@@ -17,14 +17,15 @@ use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENTS_DIR, AgentInfo, LaunchInputs, launch};
+use crate::agents_launch::LaunchError;
 use crate::backend::BackendCapabilities;
 use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
 use crate::supervisor::{
-    AGENT_ERROR, CHAT_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
-    parse_params,
+    AGENT_ERROR, CHAT_ERROR, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
+    err_code, parse_params,
 };
 use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
 use crate::supervisor_models::check_name;
@@ -296,20 +297,22 @@ impl Supervisor {
             sign_in: sign_in.as_ref(),
             max_env_secrets: self.config.max_env_secrets,
         });
-        let kept = launched.map_err(err_code(AGENT_ERROR)).and_then(|started| {
-            let chat = Chat {
-                model: start.model.clone(),
-                memory: number,
-                ..chat_of(&started.0.info, start.resume)
-            };
-            match self.chats.store(&hold, &chat) {
-                Ok(()) => Ok(started),
-                Err(err) => {
-                    started.0.stop();
-                    Err((CHAT_ERROR, err.to_string()))
+        let kept = launched
+            .map_err(|err| launch_error(&err))
+            .and_then(|started| {
+                let chat = Chat {
+                    model: start.model.clone(),
+                    memory: number,
+                    ..chat_of(&started.0.info, start.resume)
+                };
+                match self.chats.store(&hold, &chat) {
+                    Ok(()) => Ok(started),
+                    Err(err) => {
+                        started.0.stop();
+                        Err((CHAT_ERROR, err.to_string()))
+                    }
                 }
-            }
-        });
+            });
         let (slot, capabilities) = kept.inspect_err(|_| {
             let _ = fs::remove_dir_all(&agent_dir);
         })?;
@@ -339,4 +342,12 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         memory: 0,
         works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
     }
+}
+
+fn launch_error(err: &LaunchError) -> RpcError {
+    let code = match err {
+        LaunchError::NotSignedIn(_) => NOT_SIGNED_IN,
+        _ => AGENT_ERROR,
+    };
+    (code, err.to_string())
 }

@@ -112,7 +112,7 @@ struct DriverDefaults {
     /// harness's tools (harness ADR `0028`).
     #[serde(default)]
     home_fixed: Vec<FixedFile>,
-    /// Only the driver knows how its program signs in (harness ADR `0056`).
+    /// Only the driver knows how its program signs in (harness ADR `0057`).
     #[serde(default)]
     sign_in: Option<SignInConfig>,
 }

@@ -58,6 +58,8 @@ pub const REVIEW_ERROR: i64 = -32005;
 pub const CHAT_ERROR: i64 = -32007;
 /// JSON-RPC error code: a queued request was cancelled before it ran.
 pub const CANCELLED: i64 = -32006;
+/// Nobody is signed in to the agent's provider.
+pub const NOT_SIGNED_IN: i64 = -32008;
 
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;

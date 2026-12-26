@@ -17,6 +17,7 @@ use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
+use crate::home_sign_ins::SIGN_INS;
 use crate::models_rows::Choice;
 use crate::models_view::{Asked, For, Who, ask};
 use crate::team_waits::TeamWaits;
@@ -60,6 +61,7 @@ impl Plugin {
             Some(home::WORKTREES) => self.list_worktrees(),
             Some(home::CHATS) => self.list_chats(),
             Some(home::MODELS) => self.show_models(None),
+            Some(SIGN_INS) => self.show_sign_ins(),
             _ => {}
         }
     }
@@ -80,6 +82,7 @@ impl Plugin {
         self.map.plans.closed(&params);
         self.saved.closed(&params);
         self.models.closed(&params);
+        self.home.sign_ins.closed(&params);
         self.teams.view_closed(&params);
         self.worktrees.closed(params);
     }
@@ -117,6 +120,11 @@ impl Plugin {
         }
         if let Some(asked) = self.models.key(&self.host, &params) {
             self.do_asked(asked);
+        } else if let Some(row) = self.home.sign_ins.key(&params) {
+            if let Some(session) = self.session.as_ref() {
+                let (home, host, socket) = (self.home.clone(), self.host.clone(), session.socket());
+                tokio::spawn(async move { home.take_sign_in(&host, &socket, row).await });
+            }
         } else if let Some(id) = self.saved.key(&self.host, &params) {
             if let Some((root, session)) = self.project() {
                 self.chat(id, root, session.socket());
@@ -124,6 +132,16 @@ impl Plugin {
         } else if let Some(id) = self.worktrees.key(&self.host, params) {
             self.run_command(Subcommand::Open(id));
         }
+    }
+
+    /// Opens the window of sign-ins.
+    fn show_sign_ins(&self) {
+        let Some(session) = self.session.as_ref().filter(|_| self.needs_ui("sign-ins")) else {
+            return;
+        };
+        let (view, host) = (self.home.sign_ins.clone(), self.host.clone());
+        let socket = session.socket();
+        tokio::spawn(async move { view.show(&host, socket, None).await });
     }
 
     /// Opens the window of AI models, from the home or from a chat.

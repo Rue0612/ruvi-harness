@@ -1,5 +1,5 @@
 //! What a driver says about the agents' own sign-in, in the `[driver.sign_in]`
-//! table of its `ruvi-sidecar.toml` (harness ADR `0056`).
+//! table of its `ruvi-sidecar.toml` (harness ADR `0057`).
 
 use std::path::{Component, Path};
 
@@ -12,6 +12,10 @@ use crate::config_backends::{BackendConfig, BackendConfigError};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignInConfig {
+    /// Whose account it is, for the user, such as `Claude`.
+    pub name: String,
+    /// The program that signs in and keeps the login, such as `Claude Code`.
+    pub program: String,
     /// Variable that tells the program the directory of its login.
     pub dir_env: String,
     /// File of that directory an agent needs, by name.
@@ -58,6 +62,15 @@ impl BackendConfig {
             hosts.retain(|host| !kept.contains(host));
         }
         Ok(hosts)
+    }
+
+    /// The value of `egress_hosts` that lets the user sign in, when the one in
+    /// the config doesn't.
+    pub(crate) fn sign_in_hosts_to_list(&self) -> Option<Vec<&String>> {
+        self.missing_sign_in_host()?;
+        let needed = &self.sign_in.as_ref()?.hosts;
+        let missing = needed.iter().filter(|h| !self.egress_hosts.contains(h));
+        Some(self.egress_hosts.iter().chain(missing).collect())
     }
 
     /// A host the sign-in needs and the user didn't list.

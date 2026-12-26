@@ -47,7 +47,7 @@ pub fn agents_use_the_login_the_harness_keeps(fx: &Fixture) {
         &format!(
             "[driver]\nenv = {{ {ROLE_ENV} = \"{DRIVER_ROLE}\" }}\n\
              home_writable = [\"{WRITABLE_DIR}\"]\n\
-             [driver.sign_in]\ndir_env = \"{DIR_ENV}\"\nfile = \"{LOGIN_FILE}\"\n\
+             [driver.sign_in]\nname = \"Tool\"\nprogram = \"Tool CLI\"\ndir_env = \"{DIR_ENV}\"\nfile = \"{LOGIN_FILE}\"\n\
              target = \"{LOGIN_TARGET}\"\n"
         ),
     );

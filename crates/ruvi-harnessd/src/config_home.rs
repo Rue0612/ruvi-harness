@@ -110,6 +110,8 @@ pub struct KeysConfig {
     pub map_model: String,
     /// The home's menu: the AI models.
     pub models: String,
+    /// The home's menu: who the agents are signed in as.
+    pub sign_ins: String,
     /// Changes the AI of a chat, while writing in it.
     pub change_model: String,
     /// Goes to the next role, in a chat's window of AI models.
@@ -204,6 +206,7 @@ impl Default for KeysConfig {
             previous_page: "p".to_owned(),
             map_model: "m".to_owned(),
             models: "a".to_owned(),
+            sign_ins: "s".to_owned(),
             change_model: "<C-a>".to_owned(),
             next_role: "<Tab>".to_owned(),
             back: "<BS>".to_owned(),

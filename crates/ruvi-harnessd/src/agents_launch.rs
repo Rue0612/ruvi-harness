@@ -145,6 +145,9 @@ pub enum LaunchError {
     /// The agents' own login can't be used.
     #[error("{0}")]
     SignIn(String),
+    /// Nobody is signed in with the agents' own login.
+    #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
+    NotSignedIn(String),
     /// Filesystem or proxy failure.
     #[error(transparent)]
     Io(#[from] io::Error),

@@ -1,0 +1,299 @@
+//! What the window of sign-ins shows (harness ADR `0057`). Only lines;
+//! `sign_in_view` asks the daemon and takes the keys.
+
+use std::path::{Path, PathBuf};
+
+use ruvi_plugin_sdk::protocol::{Span, Style};
+use serde::Deserialize;
+
+use crate::chat_output::clean;
+use crate::mode::span;
+
+/// Columns of the names of an account's facts, and of an agent's.
+const NAME_COLUMNS: usize = 15;
+/// Most columns of a line of an address, which the window doesn't wrap.
+const ADDRESS_COLUMNS: usize = 60;
+
+/// An agent of the config with a login that the harness keeps, as
+/// `sign_in/list` says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignIn {
+    pub agent: String,
+    /// Whose account it is, such as `Claude`.
+    pub name: String,
+    /// The program that signs in, such as `Claude Code`.
+    pub program: String,
+    #[serde(default)]
+    pub account: Option<Account>,
+    /// Why the program could not say who is signed in.
+    #[serde(default)]
+    pub problem: Option<String>,
+    /// What `egress_hosts` must say first, when it doesn't.
+    #[serde(default)]
+    pub missing: Option<Vec<String>>,
+    pub kept_in: PathBuf,
+}
+
+/// Who is signed in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub name: Option<String>,
+    pub plan: Option<String>,
+    pub ends_at: Option<String>,
+}
+
+impl SignIn {
+    /// The account in few words, for the home and for the list of agents.
+    #[must_use]
+    pub fn who(&self) -> Span {
+        match &self.account {
+            Some(account) => span(account.shown(), Style::Muted),
+            None => span("not signed in", Style::Warn),
+        }
+    }
+}
+
+impl Account {
+    fn shown(&self) -> String {
+        clean(self.name.as_deref().unwrap_or("signed in"))
+    }
+}
+
+/// How the page to sign in got to the browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Browser {
+    /// The program has no page yet.
+    NoPage,
+    /// Ruvi asks the user.
+    Asking,
+    Opened,
+    /// The user said no.
+    Refused,
+    /// It can't open: why, and the address to open by hand.
+    Failed(String, String),
+}
+
+/// What the window shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Page {
+    /// Every agent, to choose one.
+    Agents,
+    /// One of them, by its place in the list.
+    Agent(usize),
+    /// Waiting for the user to sign in with that one.
+    Waiting(usize, Browser),
+}
+
+/// What `<CR>` on a line does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    /// Nothing.
+    Text,
+    Show(usize),
+    Start(usize),
+    OpenAgain,
+    /// Closes the window, which also cancels.
+    Close,
+    SignOut(usize),
+}
+
+/// The window: its title, its lines and what each one does.
+#[derive(Debug, Default)]
+pub struct Screen {
+    pub title: String,
+    pub lines: Vec<Vec<Span>>,
+    pub rows: Vec<Row>,
+}
+
+impl Screen {
+    fn new(title: String) -> Self {
+        let mut screen = Self {
+            title,
+            ..Self::default()
+        };
+        screen.blank();
+        screen
+    }
+
+    fn add(&mut self, line: Vec<Span>, row: Row) {
+        self.lines.push(line);
+        self.rows.push(row);
+    }
+
+    fn text(&mut self, text: impl Into<String>, style: Style) {
+        self.add(vec![span(text, style)], Row::Text);
+    }
+
+    fn blank(&mut self) {
+        self.text("", Style::Normal);
+    }
+
+    fn choice(&mut self, text: impl Into<String>, row: Row) {
+        self.add(vec![span(text, Style::Accent)], row);
+    }
+
+    fn fact(&mut self, name: &str, value: impl Into<String>) {
+        let name = span(format!("{name:NAME_COLUMNS$}"), Style::Muted);
+        self.add(vec![name, span(value, Style::Normal)], Row::Text);
+    }
+
+    fn problem(&mut self, problem: &str) {
+        for line in clean(problem).lines() {
+            self.text(line, Style::Error);
+        }
+        self.blank();
+    }
+}
+
+/// The lines of `page`. `problem` is what went wrong last.
+#[must_use]
+pub fn screen(agents: &[SignIn], page: &Page, problem: Option<&str>) -> Screen {
+    let one = |at: usize| agents.get(at);
+    match page {
+        Page::Agent(at) if let Some(one) = one(*at) => agent(one, *at, problem),
+        Page::Waiting(at, browser) if let Some(one) = one(*at) => waiting(one, browser),
+        _ => list(agents),
+    }
+}
+
+fn list(agents: &[SignIn]) -> Screen {
+    let mut screen = Screen::new("Sign-ins".to_owned());
+    for (at, one) in agents.iter().enumerate() {
+        let name = format!("{:NAME_COLUMNS$}", clean(&one.agent));
+        screen.add(vec![span(name, Style::Normal), one.who()], Row::Show(at));
+    }
+    if agents.is_empty() {
+        screen.text("No agent keeps a sign-in in the harness.", Style::Muted);
+    }
+    screen
+}
+
+fn agent(one: &SignIn, at: usize, problem: Option<&str>) -> Screen {
+    let name = clean(&one.name);
+    let problem = problem.or(one.problem.as_deref());
+    if let Some(account) = &one.account {
+        return signed_in(one, account, at, problem);
+    }
+    let mut screen = Screen::new(format!("Set up {name} for the agents"));
+    if let Some(problem) = problem {
+        screen.problem(problem);
+    }
+    screen.text("The agents get a sign-in of their own.", Style::Normal);
+    let untouched = format!("The {name} you already use on this computer is not touched.");
+    screen.text(untouched, Style::Normal);
+    screen.blank();
+    if let Some(sites) = &one.missing {
+        missing(&mut screen, one, sites);
+        screen.choice("Close", Row::Close);
+        return screen;
+    }
+    never_sees(&mut screen, one);
+    screen.choice(format!("Sign in with your {name} plan"), Row::Start(at));
+    screen.choice("Not now", Row::Close);
+    screen
+}
+
+/// The user opens every site by hand, so this only says what to write.
+fn missing(screen: &mut Screen, one: &SignIn, sites: &[String]) {
+    let program = clean(&one.program);
+    let why = format!("{program} signs in at a site that config.toml doesn't open yet.");
+    screen.text(why, Style::Warn);
+    screen.text(
+        "Write this there, and start ruvi-harnessd again:",
+        Style::Normal,
+    );
+    screen.blank();
+    let table = clean(&one.agent);
+    let table = format!("[plugin.ruvi-harness.config.agents.{table}]");
+    screen.text(table, Style::Accent);
+    let sites: Vec<String> = sites.iter().map(|s| format!("\"{}\"", clean(s))).collect();
+    let line = format!("egress_hosts = [{}]", sites.join(", "));
+    screen.text(line, Style::Accent);
+    screen.blank();
+}
+
+fn never_sees(screen: &mut Screen, one: &SignIn) {
+    let program = clean(&one.program);
+    let note = format!("Ruvi never sees your password. {program} keeps the sign-in.");
+    screen.text(note, Style::Muted);
+    screen.blank();
+}
+
+fn waiting(one: &SignIn, browser: &Browser) -> Screen {
+    let (name, program) = (clean(&one.name), clean(&one.program));
+    let mut screen = Screen::new(format!("Sign in to {name}"));
+    let says = match browser {
+        Browser::NoPage => format!("{program} is getting its page ready."),
+        Browser::Asking => format!("Ruvi asks if it may open the page of {program}."),
+        Browser::Opened => {
+            format!("The page of {program} is open in your browser. Sign in there.")
+        }
+        Browser::Refused => "The browser was not opened.".to_owned(),
+        Browser::Failed(why, _) => format!("The browser did not open: {}", clean(why)),
+    };
+    screen.text(says, Style::Normal);
+    screen.blank();
+    if let Browser::Failed(_, address) = browser {
+        screen.text("Open this address yourself, as one line:", Style::Normal);
+        let address: Vec<char> = clean(address).chars().collect();
+        for part in address.chunks(ADDRESS_COLUMNS) {
+            screen.text(part.iter().collect::<String>(), Style::Accent);
+        }
+        screen.blank();
+    }
+    if *browser == Browser::Refused {
+        screen.text("Nobody is signed in yet.", Style::Warn);
+    } else {
+        screen.text("Waiting for you to finish…", Style::Warn);
+    }
+    screen.blank();
+    never_sees(&mut screen, one);
+    if *browser != Browser::NoPage {
+        screen.choice("Open the browser again", Row::OpenAgain);
+    }
+    screen.choice("Cancel", Row::Close);
+    screen
+}
+
+fn signed_in(one: &SignIn, account: &Account, at: usize, problem: Option<&str>) -> Screen {
+    let (name, program) = (clean(&one.name), clean(&one.program));
+    let mut screen = Screen::new(format!("{name} sign-in"));
+    if let Some(problem) = problem {
+        screen.problem(problem);
+    }
+    screen.fact("Account", account.shown());
+    if let Some(plan) = &account.plan {
+        screen.fact("Plan", format!("{name} {}", capitalized(&clean(plan))));
+    }
+    if let Some(ends) = &account.ends_at {
+        screen.fact("Sign-in ends", clean(ends));
+    }
+    screen.fact("Used by", "the agents of Ruvi only");
+    screen.fact("Kept by", program);
+    screen.fact("Kept in", clean(&short(&one.kept_in)));
+    screen.blank();
+    screen.choice("Sign in with another account", Row::Start(at));
+    screen.choice("Sign out", Row::SignOut(at));
+    screen
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + chars.as_str()
+}
+
+/// `path` with `~` for the home directory.
+fn short(path: &Path) -> String {
+    let inside = std::env::home_dir().and_then(|home| Some(path.strip_prefix(home).ok()?.into()));
+    inside.map_or_else(
+        || path.display().to_string(),
+        |rest: PathBuf| format!("~/{}", rest.display()),
+    )
+}
+
+#[cfg(test)]
+#[path = "sign_in_rows_tests.rs"]
+mod tests;

@@ -15,6 +15,8 @@ fn config(sign_in: &serde_json::Value) -> BackendConfig {
 
 fn table() -> serde_json::Value {
     json!({
+        "name": "Tool",
+        "program": "Tool CLI",
         "dir_env": "TOOL_CONFIG_DIR",
         "file": "login.json",
         "target": ".tool/login.json",
@@ -34,8 +36,11 @@ fn an_agent_never_reaches_the_hosts_of_the_sign_in() {
 fn a_host_of_the_sign_in_opens_nothing_by_itself() {
     let mut config = config(&table());
     assert_eq!(config.missing_sign_in_host(), None);
+    assert_eq!(config.sign_in_hosts_to_list(), None);
     config.egress_hosts.pop();
     assert_eq!(config.missing_sign_in_host(), Some("login.example.com"));
+    let all = config.sign_in_hosts_to_list().unwrap();
+    assert_eq!(all, ["api.example.com", "login.example.com"]);
 }
 
 #[test]

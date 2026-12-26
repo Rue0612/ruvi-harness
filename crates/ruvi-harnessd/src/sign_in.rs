@@ -1,4 +1,4 @@
-//! The agents' own sign-in (harness ADR `0056`): the driver's `sign-in` steps
+//! The agents' own sign-in (harness ADR `0057`): the driver's `sign-in` steps
 //! keep it in a private directory of the harness, with the provider's own
 //! program. The harness never reads the login, and the user's stays out.
 //!
@@ -16,7 +16,8 @@ use std::time::Duration;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{EgressPolicy, RunStop, StubGuard, ZoneASpec, ZoneLauncher};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::agent_home::AgentHome;
 use crate::agents_launch::{HOME_ENV, LaunchError, PATH_ENV, agent_limits, program_of, tool_paths};
@@ -56,8 +57,18 @@ pub struct Account {
     pub name: Option<String>,
     /// Its plan.
     pub plan: Option<String>,
-    /// When the user must sign in again.
+    /// When the user must sign in again, if the driver says it in words.
+    #[serde(default, deserialize_with = "words")]
     pub ends_at: Option<String>,
+}
+
+/// A text, or nothing for any other value: how a program writes a date may
+/// change, and that must not undo a sign-in.
+fn words<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(from)? {
+        Value::String(text) => Some(text),
+        _ => None,
+    })
 }
 
 /// The last line of a step.
@@ -105,6 +116,12 @@ impl SignIn {
     /// The driver can't run, or fails.
     pub fn account(&self) -> Result<Option<Account>, String> {
         self.step(STATUS)
+    }
+
+    /// The directory where the program keeps the login.
+    #[must_use]
+    pub fn kept(&self) -> PathBuf {
+        self.dir.join(KEPT_DIR)
     }
 
     /// Signs out.
@@ -221,17 +238,12 @@ impl SignIn {
         &self.dir
     }
 
-    fn kept(&self) -> PathBuf {
-        self.dir.join(KEPT_DIR)
-    }
-
     /// Gives an agent the login, read-only, and renews it while the agent
     /// runs. `home` is the agent's, still to be mounted.
     pub(crate) fn lend(&self, home: &Path, mounts: &mut AgentHome) -> Result<Renewal, LaunchError> {
         let account = self.account().map_err(LaunchError::SignIn)?;
         if account.is_none() {
-            let problem = format!("agent `{}` is not signed in", self.agent);
-            return Err(LaunchError::SignIn(problem));
+            return Err(LaunchError::NotSignedIn(self.agent.clone()));
         }
         // The whole directory: a renewal replaces the file, and a mount of
         // the file alone would keep showing the old one.
@@ -283,6 +295,15 @@ mod tests {
     use std::path::Component;
 
     use super::*;
+
+    #[test]
+    fn an_account_is_read_whatever_its_date_looks_like() {
+        for (date, ends_at) in [(r#""2027-01-01""#, Some("2027-01-01")), ("17", None)] {
+            let line = format!(r#"{{"account":{{"name":"me","endsAt":{date}}}}}"#);
+            let account = serde_json::from_str::<Answer>(&line).unwrap().account;
+            assert_eq!(account.unwrap().ends_at.as_deref(), ends_at);
+        }
+    }
 
     #[test]
     fn no_agent_name_leaves_the_directory() {

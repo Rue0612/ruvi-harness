@@ -17,6 +17,13 @@ fn no_link(dir: &Path) -> ZoneGit<'_> {
     }
 }
 
+fn launcher() -> ZoneLauncher {
+    ZoneLauncher {
+        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
+    }
+}
+
 /// Both zones mount the link they are given over the worktree's `.git`,
 /// read-only: that file names the directory every worktree shares.
 #[test]
@@ -49,10 +56,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
     fs::write(wt.join(".env"), "SECRET=real\n").unwrap();
     fs::write(&canary_env, "SECRET=RUVI_CANARY_deadbeef\n").unwrap();
 
-    let launcher = ZoneLauncher {
-        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
-    };
+    let launcher = launcher();
 
     let zone_a = ZoneASpec {
         worktree: &wt,
@@ -252,10 +256,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
     let tool = tmp.path().join("tools");
     let login = tmp.path().join("login.json");
     let placed = agent_tmp.join("home/login.json");
-    let launcher = ZoneLauncher {
-        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
-    };
+    let launcher = launcher();
     let spec = ZoneASpec {
         worktree: &wt,
         git: no_link(tmp.path()),
@@ -309,10 +310,7 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
     }
     let (login, placed) = (tmp.path().join("login"), home.join(".agent/login"));
     let kept = tmp.path().join("kept");
-    let launcher = ZoneLauncher {
-        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
-    };
+    let launcher = launcher();
     let spec = ZoneASpec {
         worktree: &wt,
         git: no_link(tmp.path()),
@@ -367,10 +365,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
     for d in [&wt, &agent_tmp, &proxy_dir, &mcp_dir, &empty_ro] {
         fs::create_dir_all(d).unwrap();
     }
-    let launcher = ZoneLauncher {
-        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
-    };
+    let launcher = launcher();
     let mut spec = ZoneASpec {
         worktree: &wt,
         git: no_link(tmp.path()),
@@ -436,10 +431,7 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
     }
     fs::write(&canary_env, "SECRET=RUVI_CANARY_deadbeef\n").unwrap();
 
-    let launcher = ZoneLauncher {
-        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
-    };
+    let launcher = launcher();
     let spec = ZoneCSpec {
         worktree: &wt,
         git: no_link(&git_dir),

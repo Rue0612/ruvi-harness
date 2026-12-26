@@ -56,7 +56,7 @@ pub struct BackendConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub home_fixed: Vec<FixedFile>,
     /// How the agents' own login is made and kept, from the driver (harness
-    /// ADR `0056`).
+    /// ADR `0057`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignInConfig>,
     /// Directories in that home the agent may write, relative and without

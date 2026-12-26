@@ -70,6 +70,7 @@ fn config(driver: &Path, users: &Path, hosts: &[&str]) -> BackendConfig {
         "egress_hosts": hosts,
         "env": { "USERS_FILE": users },
         "sign_in": {
+            "name": "Tool", "program": "Tool CLI",
             "dir_env": "TOOL_DIR", "file": "login", "target": ".tool/login",
             "hosts": [LOGIN_HOST],
         },
