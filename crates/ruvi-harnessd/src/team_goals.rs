@@ -473,10 +473,8 @@ impl Goals {
     #[must_use]
     pub fn list(&self) -> Vec<Value> {
         let kept = self.lock();
-        let goals = kept.goals.iter().map(|(id, goal)| {
-            let clashes = |task: &str| kept.clashes_json(id, task);
-            goal.to_json(id, clashes)
-        });
+        let goals = kept.goals.iter();
+        let goals = goals.map(|(id, goal)| goal.to_json(id, |task| kept.others(id, task)));
         let drafts = kept.drafts.iter().map(|(id, draft)| draft.to_json(id));
         goals.chain(drafts).collect()
     }

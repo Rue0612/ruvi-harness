@@ -15,6 +15,7 @@ use collective::plan::{LineProblem, Plan, Task};
 use collective::team::Team;
 use collective::team::areas::take_place;
 
+use super::list::Others;
 use super::{Goal, Goals, ID_PREFIX, Kept, number};
 use crate::hidden_chars::show_hidden;
 
@@ -141,7 +142,7 @@ impl Draft {
     /// How `agent/list` tells it: a goal like the others, with a hash for
     /// each page the user reads.
     pub(super) fn to_json(&self, id: &str) -> Value {
-        let mut goal = self.now.goal.to_json(id, |_| Vec::new());
+        let mut goal = self.now.goal.to_json(id, |_| Others::default());
         let plan = self.now.plan();
         let before = self.before.as_ref().map(Version::plan);
         goal["state"] = json!(DRAFT);

@@ -4,19 +4,38 @@ use collective::plan::{Contract, Task};
 use collective::team::{Closed, GoalState, TaskState, Why};
 use serde_json::{Value, json};
 
-use super::Goal;
+use super::{Goal, Kept};
 use crate::hidden_chars::show_hidden;
 use crate::team_asks::call_json;
 
+/// What the card of a task says about other goals.
+#[derive(Default)]
+pub(super) struct Others {
+    /// Works that fail with its own.
+    pub clashes: Vec<Value>,
+    /// Those that go before it.
+    pub waits_for: Vec<Value>,
+}
+
+impl Kept {
+    /// What the card of `task` in goal `id` says about other goals.
+    pub(super) fn others(&self, id: &str, task: &str) -> Others {
+        Others {
+            clashes: self.clashes_json(id, task),
+            waits_for: self.waits_for_json(id, task),
+        }
+    }
+}
+
 impl Goal {
-    /// `clashes` tells what the card of a task says about other goals.
-    pub(super) fn to_json(&self, id: &str, clashes: impl Fn(&str) -> Vec<Value>) -> Value {
+    /// `others` tells what the card of a task says about other goals.
+    pub(super) fn to_json(&self, id: &str, others: impl Fn(&str) -> Others) -> Value {
         let tasks: Vec<Value> = self
             .team
             .plan()
             .tasks
             .iter()
-            .map(|task| self.task_json(task, &clashes(&task.id)))
+            .map(|task| self.task_json(task, &others(&task.id)))
             .collect();
         let count = |state| {
             let tasks = self.team.plan().tasks.iter();
@@ -66,7 +85,7 @@ impl Goal {
         plan.contracts.iter().map(contract).collect()
     }
 
-    fn task_json(&self, task: &Task, clashes: &[Value]) -> Value {
+    fn task_json(&self, task: &Task, others: &Others) -> Value {
         let work = self.team.work(&task.id);
         let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
         json!({
@@ -85,7 +104,8 @@ impl Goal {
             "tokens": work.map(collective::team::Work::tokens),
             "closed": closed,
             "asks": work.map(|work| work.asks().map(call_json).collect::<Vec<_>>()),
-            "clashes": clashes,
+            "clashes": others.clashes,
+            "waitsFor": others.waits_for,
         })
     }
 }
