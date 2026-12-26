@@ -13,6 +13,7 @@ pub mod compact;
 pub mod diagnostics;
 pub mod mcp;
 pub mod memory;
+pub mod plan;
 pub mod private_fs;
 pub mod stats;
 pub mod store;

@@ -1,0 +1,64 @@
+goal = "The list of saved chats shows how many tokens each chat used"
+conventions = [
+    "Numbers on the screen have a dot for thousands: 12.480",
+    "A chat saved before this change shows nothing, not zero",
+]
+
+[[contract]]
+name = "ChatTokens"
+item = "crates/ruvi-harnessd/src/chats/mod.rs::ChatTokens"
+signature = "pub struct ChatTokens { pub input: u64, pub output: u64 }"
+
+[[piece]]
+id = "save-tokens"
+goal = "Add up the tokens of each turn, save them with the chat and send them in chat/list"
+size = "medium"
+owns = [
+    "crates/ruvi-harnessd/src/chats/mod.rs::ChatTokens",
+    "crates/ruvi-harnessd/src/chats/mod.rs::Chat",
+    "crates/ruvi-harnessd/src/supervisor_chats.rs",
+]
+provides = ["ChatTokens"]
+
+[piece.test]
+file = "crates/ruvi-harnessd/tests/chat_tokens.rs"
+name = "a_chat_adds_up_the_tokens_of_its_turns"
+code = '''
+use ruvi_harnessd::chats::ChatTokens;
+
+#[test]
+fn a_chat_adds_up_the_tokens_of_its_turns() {
+    let mut tokens = ChatTokens::default();
+    tokens.add(1_000, 200);
+    tokens.add(500, 30);
+    assert_eq!((tokens.input, tokens.output), (1_500, 230));
+}
+'''
+
+[[piece]]
+id = "show-tokens"
+goal = "Show the tokens on each line of the list, between the age and the first message"
+size = "small"
+owns = ["crates/ruvi-harness/src/chats_view.rs"]
+needs = ["ChatTokens"]
+
+[piece.test]
+file = "crates/ruvi-harness/src/chats_view_tokens_tests.rs"
+name = "each_line_shows_the_tokens_of_its_chat"
+code = '''
+use super::{Saved, lines};
+use ruvi_harnessd::chats::ChatTokens;
+
+#[test]
+fn each_line_shows_the_tokens_of_its_chat() {
+    let chat = Saved {
+        id: "fix-parser".to_owned(),
+        title: Some("fix the parser".to_owned()),
+        last_used: 0,
+        running: true,
+        tokens: Some(ChatTokens { input: 12_000, output: 480 }),
+    };
+    let line: String = lines(&[chat], 0)[0].iter().map(|s| s.text.as_str()).collect();
+    assert!(line.contains("12.480 tokens"));
+}
+'''
