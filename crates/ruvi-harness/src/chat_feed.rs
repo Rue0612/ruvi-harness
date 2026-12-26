@@ -54,11 +54,19 @@ struct Keep {
     writer: String,
 }
 
+/// What the feed's task does next.
+enum Call {
+    /// Calls Ruvi, and waits for its answer.
+    Host(&'static str, Value),
+    /// Says that every call before it was answered.
+    Reached(std::sync::mpsc::Sender<()>),
+}
+
 /// A handle on one chat tab's blocks.
 #[derive(Clone)]
 pub struct Feed {
     tab: u64,
-    calls: mpsc::UnboundedSender<(&'static str, Value)>,
+    calls: mpsc::UnboundedSender<Call>,
     /// Told when what waits for the user changes.
     news: Arc<Notify>,
     keep: Option<Arc<Keep>>,
@@ -82,10 +90,17 @@ impl Feed {
     /// A feed for the chat in `tab`, which tells `news` when what waits for
     /// the user changes.
     pub fn new(host: Host, tab: u64, news: Arc<Notify>) -> Self {
-        let (calls, mut rx) = mpsc::unbounded_channel::<(&'static str, Value)>();
+        let (calls, mut rx) = mpsc::unbounded_channel::<Call>();
         tokio::spawn(async move {
-            while let Some((method, params)) = rx.recv().await {
-                let _ = host.request::<_, Value>(method, &params).await;
+            while let Some(call) = rx.recv().await {
+                match call {
+                    Call::Host(method, params) => {
+                        let _ = host.request::<_, Value>(method, &params).await;
+                    }
+                    Call::Reached(told) => {
+                        let _ = told.send(());
+                    }
+                }
             }
         });
         Self {
@@ -201,7 +216,7 @@ impl Feed {
     }
 
     fn call(&self, method: &'static str, params: &impl Serialize) {
-        let _ = self.calls.send((method, json!(params)));
+        let _ = self.calls.send(Call::Host(method, json!(params)));
     }
 
     /// Shows what the turn wrote. A tool's block opens the file it names.
@@ -220,6 +235,15 @@ impl Feed {
     /// Adds a block that waits for the user and returns its id.
     pub fn wait(&self, kind: ChatBlockKind, text: &str, opens: Option<Opens>) -> u64 {
         self.block(kind, text, opens, true)
+    }
+
+    /// Blocks until Ruvi has every block shown so far, so a question can
+    /// name one.
+    pub fn wait_shown(&self) {
+        let (told, reached) = std::sync::mpsc::channel();
+        if self.calls.send(Call::Reached(told)).is_ok() {
+            let _ = reached.recv();
+        }
     }
 
     /// Replaces a block's text.

@@ -202,6 +202,17 @@ pub struct ConfirmParams {
     pub message: String,
     pub choices: Vec<ConfirmChoice>,
     pub cancel_id: Option<String>,
+    /// The block of the plugin's chat that asks, instead of a dialog. Older
+    /// Ruvi hosts ignore it and open the dialog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatBlockRef>,
+}
+
+/// One block of a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatBlockRef {
+    pub tab: u64,
+    pub block: u64,
 }
 
 /// `ui/confirm` result.
