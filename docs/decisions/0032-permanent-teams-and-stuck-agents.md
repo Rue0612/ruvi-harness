@@ -11,7 +11,8 @@ Accepted, 2026-12-26. Replaces item 2 of [0013](./0013-collective.md), "Teams ar
 - **Three failures of the same kind close the agent,** also with others in between. The same kind means the same error; the line may move.
 - **A different error each time doesn't close it.** Its token or cost limit does.
 - **A task gets two agents,** each starting clean. Then you decide, and each yes gives it one more.
-- **What isn't the agent's fault doesn't count:** if the provider has no quota left or the test can't run, the team pauses.
+- **What isn't the agent's fault doesn't count:** if the provider has no quota left or the test can't run, the team pauses. The agent waits with its work and goes on when you say so.
+- **Nobody takes over by itself** from an agent that you or a safety check stopped. You decide.
 - **A task starts when those in its `after` are accepted by you,** not when their tests pass.
 - **Changes you ask for in a review** go to the agent that did the work, which opens again with no tries.
 

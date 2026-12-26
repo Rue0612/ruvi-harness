@@ -213,11 +213,12 @@ fn a_paused_team_opens_nobody_and_goes_on_later() {
 }
 
 #[test]
-fn an_agent_that_was_put_aside_does_not_count_against_its_task() {
-    let mut team = working();
-    team.put_aside("store", "claude-1").unwrap();
-    assert_eq!(team.state("store"), Some(TaskState::Next));
-    assert_eq!(team.work("store").unwrap().closed(), []);
+fn nobody_takes_over_from_an_agent_that_was_stopped() {
+    for why in [Why::Stopped, Why::Unsafe] {
+        let mut team = working();
+        let after = team.close("store", "claude-1", why);
+        assert_eq!(after, Ok(AfterFailure::Stuck), "the user decides");
+    }
 }
 
 #[test]

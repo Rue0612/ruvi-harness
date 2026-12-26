@@ -241,26 +241,13 @@ impl Team {
         work.close(agent, Why::SameFailure(failure))
     }
 
-    /// `agent` closes without finishing `task`, for a reason that is its own.
+    /// `agent` closes without finishing `task`.
     ///
     /// # Errors
     ///
     /// When the task is not with that agent.
     pub fn close(&mut self, task: &str, agent: &str, why: Why) -> Result<AfterFailure, TeamError> {
         self.work_mut(task)?.close(agent, why)
-    }
-
-    /// `agent` closes without finishing `task`, for a reason that is not its
-    /// own: a new one takes the task, and this one does not count.
-    ///
-    /// # Errors
-    ///
-    /// When the task is not with that agent.
-    pub fn put_aside(&mut self, task: &str, agent: &str) -> Result<(), TeamError> {
-        let work = self.work_mut(task)?;
-        work.failures_of(agent)?;
-        work.stage = Stage::Open;
-        Ok(())
     }
 
     /// The test of `task` passes: the user reviews what `agent` did.

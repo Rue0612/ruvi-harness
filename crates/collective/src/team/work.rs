@@ -37,6 +37,8 @@ pub enum Why {
     Ended,
     /// The user stopped it.
     Stopped,
+    /// A safety check stopped it.
+    Unsafe,
 }
 
 /// An agent that closed without finishing. Its work stays for the user.
@@ -148,12 +150,15 @@ impl Work {
 
     pub(super) fn close(&mut self, agent: &str, why: Why) -> Result<AfterFailure, TeamError> {
         self.failures_of(agent)?;
+        // The user stopped it, or has to look at what it did, so nobody takes
+        // over by itself.
+        let decided = matches!(why, Why::Stopped | Why::Unsafe);
         self.closed.push(Closed {
             agent: agent.to_owned(),
             why,
         });
         self.agents_left = self.agents_left.saturating_sub(1);
-        if self.agents_left == 0 {
+        if decided || self.agents_left == 0 {
             self.stage = Stage::Stuck;
             return Ok(AfterFailure::Stuck);
         }
