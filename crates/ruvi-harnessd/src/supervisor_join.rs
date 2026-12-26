@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::git_reader::{BlobRead, GitReader, ObjectId};
 use crate::join::{
     ConfinedMergeFile, FileSides, HoldReason, IndexerSymbolParser, JoinOutcome, SymbolHoldReason,
-    join_file_default,
+    describe_hold_reason, join_file_default,
 };
 use crate::review::MAX_REVIEW_FILES;
 use crate::supervisor::{
@@ -48,8 +48,8 @@ struct JoinFileRequest {
     current: Option<String>,
 }
 
-/// One side of a file read from the confined git object reader.
-enum BlobSide {
+/// One side of a file.
+pub(crate) enum BlobSide {
     Absent,
     Bytes(Vec<u8>),
     TooLarge,
@@ -80,18 +80,16 @@ impl Supervisor {
                 ));
             }
         }
-        let trampoline = self
-            .trampoline
-            .clone()
-            .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
-        let staging_root = self.collective.data_dir().join(MERGE_STAGING_DIR);
-        let merger = ConfinedMergeFile::new(trampoline.clone(), staging_root)
-            .map_err(err_code(REVIEW_ERROR))?;
-        let parser = IndexerSymbolParser::new(trampoline).map_err(err_code(REVIEW_ERROR))?;
+        let mut joiner = self.joiner(reader)?;
         let mut results = Vec::with_capacity(req.files.len());
         for file in req.files {
             let &(base_oid, other_oid) = &diff_map[&file.path];
-            let outcome = join_one(&mut reader, &merger, &parser, &file, base_oid, other_oid)?;
+            let outcome = {
+                let current = file
+                    .current
+                    .map_or(BlobSide::Absent, |text| BlobSide::Bytes(text.into_bytes()));
+                joiner.join(&file.path, base_oid, current, other_oid)?
+            };
             results.push(outcome_json(&file.path, outcome));
         }
         Ok(json!({ "results": results }))
@@ -142,36 +140,63 @@ fn load_diff_map(
         .collect())
 }
 
-/// Reads `base_oid` and `other_oid` and runs [`join_file_default`].
-fn join_one(
-    reader: &mut GitReader,
-    merger: &ConfinedMergeFile,
-    parser: &IndexerSymbolParser,
-    file: &JoinFileRequest,
-    base_oid: Option<ObjectId>,
-    other_oid: Option<ObjectId>,
-) -> Result<JoinOutcome, RpcError> {
-    let base_side = read_blob_bytes(reader, base_oid)?;
-    let other_side = read_blob_bytes(reader, other_oid)?;
-    if matches!(base_side, BlobSide::TooLarge) || matches!(other_side, BlobSide::TooLarge) {
-        return Ok(JoinOutcome::Held(HoldReason::TooLarge));
-    }
-    let sides = FileSides {
-        path: &file.path,
-        base: blob_bytes(&base_side),
-        current: file.current.as_deref().map(str::as_bytes),
-        other: blob_bytes(&other_side),
-    };
-    join_file_default(sides, merger, parser).map_err(err_code(REVIEW_ERROR))
+/// Joins files between versions kept in one repository and texts.
+pub(crate) struct Joiner {
+    pub reader: GitReader,
+    merger: ConfinedMergeFile,
+    parser: IndexerSymbolParser,
 }
 
-fn read_blob_bytes(reader: &mut GitReader, oid: Option<ObjectId>) -> Result<BlobSide, RpcError> {
-    let Some(oid) = oid else {
-        return Ok(BlobSide::Absent);
-    };
-    match reader.read_blob(oid).map_err(err_code(REVIEW_ERROR))? {
-        BlobRead::Bytes(bytes) => Ok(BlobSide::Bytes(bytes)),
-        BlobRead::TooLarge { .. } => Ok(BlobSide::TooLarge),
+impl Supervisor {
+    /// A joiner over the objects `reader` reads.
+    pub(crate) fn joiner(&self, reader: GitReader) -> Result<Joiner, RpcError> {
+        let trampoline = self
+            .trampoline
+            .clone()
+            .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
+        let staging_root = self.collective.data_dir().join(MERGE_STAGING_DIR);
+        Ok(Joiner {
+            reader,
+            merger: ConfinedMergeFile::new(trampoline.clone(), staging_root)
+                .map_err(err_code(REVIEW_ERROR))?,
+            parser: IndexerSymbolParser::new(trampoline).map_err(err_code(REVIEW_ERROR))?,
+        })
+    }
+}
+
+impl Joiner {
+    /// One side of a file, from its blob.
+    pub(crate) fn read(&mut self, oid: Option<ObjectId>) -> Result<BlobSide, RpcError> {
+        let Some(oid) = oid else {
+            return Ok(BlobSide::Absent);
+        };
+        let read = self.reader.read_blob(oid).map_err(err_code(REVIEW_ERROR))?;
+        Ok(match read {
+            BlobRead::Bytes(bytes) => BlobSide::Bytes(bytes),
+            BlobRead::TooLarge { .. } => BlobSide::TooLarge,
+        })
+    }
+
+    /// Joins the change of `path` from `base` to `other` into `current`.
+    pub(crate) fn join(
+        &mut self,
+        path: &str,
+        base: Option<ObjectId>,
+        current: BlobSide,
+        other: Option<ObjectId>,
+    ) -> Result<JoinOutcome, RpcError> {
+        let sides = [self.read(base)?, current, self.read(other)?];
+        if sides.iter().any(|side| matches!(side, BlobSide::TooLarge)) {
+            return Ok(JoinOutcome::Held(HoldReason::TooLarge));
+        }
+        let [base, current, other] = sides.each_ref().map(blob_bytes);
+        let sides = FileSides {
+            path,
+            base,
+            current,
+            other,
+        };
+        join_file_default(sides, &self.merger, &self.parser).map_err(err_code(REVIEW_ERROR))
     }
 }
 
@@ -215,34 +240,6 @@ fn hold_reason_code(reason: &HoldReason) -> &'static str {
         HoldReason::SymbolCheck(SymbolHoldReason::HashMismatch { .. }) => "symbol_hash_mismatch",
         HoldReason::SymbolCheck(SymbolHoldReason::DeleteModifyConflict { .. }) => {
             "symbol_delete_modify_conflict"
-        }
-    }
-}
-
-fn describe_hold_reason(reason: &HoldReason) -> String {
-    match reason {
-        HoldReason::BothAdded => "added on both sides".to_owned(),
-        HoldReason::DeleteModifyConflict => {
-            "deleted on one side and changed on the other".to_owned()
-        }
-        HoldReason::Binary => "binary".to_owned(),
-        HoldReason::TooLarge => "too large to join".to_owned(),
-        HoldReason::LineConflict => "line conflict on both sides".to_owned(),
-        HoldReason::SymbolCheck(SymbolHoldReason::ParseFailed { side }) => {
-            format!("symbol check could not parse {side}")
-        }
-        HoldReason::SymbolCheck(SymbolHoldReason::AmbiguousSymbol {
-            side,
-            qualname,
-            kind,
-        }) => {
-            format!("ambiguous symbol {kind} {qualname} in {side}")
-        }
-        HoldReason::SymbolCheck(SymbolHoldReason::HashMismatch { qualname, kind }) => {
-            format!("symbol check mismatch on {kind} {qualname}")
-        }
-        HoldReason::SymbolCheck(SymbolHoldReason::DeleteModifyConflict { qualname, kind }) => {
-            format!("symbol {kind} {qualname} deleted on one side and changed on the other")
         }
     }
 }

@@ -13,6 +13,22 @@ pub struct ReviewRange {
 }
 
 impl WorktreeStore {
+    /// The commit the main worktree is at.
+    ///
+    /// # Errors
+    /// When git fails.
+    pub fn head(&self) -> Result<String, WorktreeError> {
+        let head = ["rev-parse", "--verify", "HEAD^{commit}"];
+        Ok(self.repo().run(&head)?)
+    }
+
+    /// Whether `older` is `newer` or one of the commits behind it.
+    #[must_use]
+    pub fn is_ancestor(&self, older: &str, newer: &str) -> bool {
+        let ask = ["merge-base", "--is-ancestor", older, newer];
+        self.repo().run(&ask).is_ok()
+    }
+
     /// The fork point and tip of the branch of agent `id`, read from the
     /// repository's refs (never from the agent's worktree).
     pub fn review_range(&self, id: &str) -> Result<ReviewRange, WorktreeError> {
@@ -28,10 +44,6 @@ impl WorktreeStore {
     /// `range`, both included.
     #[must_use]
     pub fn is_in_range(&self, commit: &str, range: &ReviewRange) -> bool {
-        let holds = |older: &str, newer: &str| {
-            let ask = ["merge-base", "--is-ancestor", older, newer];
-            self.repo().run(&ask).is_ok()
-        };
-        holds(&range.fork, commit) && holds(commit, &range.tip)
+        self.is_ancestor(&range.fork, commit) && self.is_ancestor(commit, &range.tip)
     }
 }

@@ -20,7 +20,7 @@ impl ProofConsole for FakeConsole {
     fn cargo(&self, side: Side, args: &[String]) -> Result<ConsoleRun, String> {
         self.calls.borrow_mut().push((side, args.to_vec()));
         Ok(match side {
-            Side::Red => self.red.clone(),
+            Side::Red | Side::Before => self.red.clone(),
             Side::Head => self.head.clone(),
         })
     }
@@ -158,6 +158,37 @@ fn a_run_that_cannot_start_is_unfinished() {
             .all(|(_, r)| *r == GateResult::Unfinished)
     );
     assert_eq!(report.errors.len(), 2 + GATES.len());
+}
+
+/// A gate that fails is run again without the change, and only that one: the
+/// report tells a failure the change brought from one that was there.
+#[test]
+fn a_failing_gate_is_run_without_the_change() {
+    struct Mine {
+        before: i32,
+        calls: RefCell<Vec<Side>>,
+    }
+    impl ProofConsole for Mine {
+        fn cargo(&self, side: Side, args: &[String]) -> Result<ConsoleRun, String> {
+            self.calls.borrow_mut().push(side);
+            Ok(match side {
+                _ if args[0] == "fmt" => run("", 0),
+                Side::Before => run("", self.before),
+                _ => run("", 101),
+            })
+        }
+    }
+    for (before, expected) in [(0, GateResult::Failed), (1, GateResult::AlreadyFailing)] {
+        let console = Mine {
+            before,
+            calls: RefCell::default(),
+        };
+        let report = run_proofs(&plan_for(&[]), &lib_crate(), &console, true);
+        let results: Vec<GateResult> = report.gates.iter().map(|(_, r)| *r).collect();
+        assert_eq!(results, [GateResult::Passed, expected, expected]);
+        let calls = console.calls.borrow();
+        assert_eq!(calls.iter().filter(|s| **s == Side::Before).count(), 2);
+    }
 }
 
 /// Only plain cargo names are taken from a manifest, so the repository can

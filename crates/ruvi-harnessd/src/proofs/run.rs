@@ -22,6 +22,8 @@ pub enum Side {
     Red,
     /// The head of the turn.
     Head,
+    /// Everything but the turn's change.
+    Before,
 }
 
 /// Runs `cargo` with exactly the given arguments in one side's Zone C.
@@ -121,10 +123,24 @@ pub fn run_proofs(
             let result = run.map_or(GateResult::Unfinished, |r| {
                 GateResult::from_exit(exit_of(&r))
             });
+            let result = if result == GateResult::Failed {
+                blame(console, &args, &mut report.errors)
+            } else {
+                result
+            };
             report.gates.push((gate, result));
         }
     }
     report
+}
+
+/// Whether a gate that failed on the head fails without the change too.
+fn blame(console: &dyn ProofConsole, args: &[String], errors: &mut Vec<String>) -> GateResult {
+    let before = run_policy(console, Side::Before, args, errors);
+    match before.map(|run| GateResult::from_exit(exit_of(&run))) {
+        Some(GateResult::Failed) => GateResult::AlreadyFailing,
+        _ => GateResult::Failed,
+    }
 }
 
 /// `cargo test` arguments for `tests` of one target, or `None` when the

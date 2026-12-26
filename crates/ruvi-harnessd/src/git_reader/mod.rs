@@ -41,6 +41,7 @@ pub use self::listing::{
 };
 pub use self::object_id::{InvalidObjectId, OBJECT_ID_HEX_LEN, ObjectId};
 pub use self::shim::ShimError;
+pub(crate) use self::shim::{ALTERNATES_FILE, alternates_line};
 pub use self::version::{GitRelease, PATCHED_RELEASES, is_patched, parse_git_version};
 // Shared with the indexer runner (`crate::cartography`), which confines and
 // watches its helper process the same way.
@@ -77,6 +78,8 @@ pub struct GitReaderSpec {
     pub shim_root: PathBuf,
     /// The repository's real objects directory (`<common git dir>/objects`).
     pub objects_dir: PathBuf,
+    /// The objects directory it borrows from, when the daemon made it.
+    pub lender: Option<PathBuf>,
     /// Wall-clock deadline of each git request.
     pub timeout: Duration,
 }
@@ -99,6 +102,7 @@ impl GitReaderSpec {
             git,
             shim_root,
             objects_dir,
+            lender: None,
             timeout: DEFAULT_REQUEST_TIMEOUT,
         })
     }
@@ -127,7 +131,8 @@ impl GitReader {
     /// Prepares the shim and checks git against the version floor. The batch
     /// process starts on the first read.
     pub fn open(spec: GitReaderSpec) -> Result<Self, GitReadError> {
-        let (shim, objects) = shim::prepare(&spec.shim_root, &spec.objects_dir)?;
+        let (shim, objects) =
+            shim::prepare(&spec.shim_root, &spec.objects_dir, spec.lender.as_deref())?;
         let sandbox = ReaderSandbox {
             bubblewrap: spec.bubblewrap,
             trampoline: spec.trampoline,

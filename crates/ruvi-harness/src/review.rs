@@ -124,6 +124,7 @@ pub async fn after_turn(
                 flow: shown["flow"].clone(),
                 review: review_id,
                 files: review,
+                accepted: reviews.accepted.clone(),
             };
             tokio::spawn(add_proofs(host.clone(), opened));
             Ok(None)
@@ -318,7 +319,7 @@ fn join_diverged(
     Ok(response.results)
 }
 
-async fn open_buffers(host: &Host) -> Result<Vec<OpenBuffer>, HostError> {
+pub(crate) async fn open_buffers(host: &Host) -> Result<Vec<OpenBuffer>, HostError> {
     let state: Value = host.request(methods::EDITOR_STATE, &json!({})).await?;
     // `ruvi src/lib.rs` reports the path as typed, relative to Ruvi's folder.
     let cwd = Path::new(state["cwd"].as_str().unwrap_or_default());
@@ -335,7 +336,12 @@ async fn open_buffers(host: &Host) -> Result<Vec<OpenBuffer>, HostError> {
 }
 
 /// The user's copy of `path`: its open buffer, else the file on disk.
-async fn current(host: &Host, root: &Path, buffers: &[OpenBuffer], path: &str) -> Current {
+pub(crate) async fn current(
+    host: &Host,
+    root: &Path,
+    buffers: &[OpenBuffer],
+    path: &str,
+) -> Current {
     let file = root.join(path);
     let same = |open: &Path| {
         open == file

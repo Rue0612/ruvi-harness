@@ -20,7 +20,9 @@ Every new or changed `fn` with `tests` in its name path, or in a file under `tes
 
 ## 4. How it's proven
 
-`red tree = old code + the new version of each changed file that has only tests`
+`new code = a copy of your files as they are now, with the agent's work joined in` ([decision 0029](./decisions/0029-proofs-on-your-files.md))
+
+`red tree = the same copy without that work + the new version of each changed file that has only tests`
 
 | On the red tree | On the new code | Badge |
 |---|---|---|
@@ -32,7 +34,8 @@ Every new or changed `fn` with `tests` in its name path, or in a file under `tes
 | Stopped by the time limit | | **Unfinished** |
 
 - It runs in its own worktrees and build directories, never the agent's. An agent could plant a test binary there.
-- The next review uses the same copies, so builds are incremental. They're deleted with the agent's worktree.
+- The copy of your files is erased when the run ends. The next review builds in the same directories, so builds are incremental. They're deleted with the agent's worktree.
+- If a file can't be joined with yours, nothing runs, and one risk node lists the files and why.
 - Tests run in Zone C: offline, no secrets, with a time limit. Their output is untrusted.
 
 **Rejected:**
@@ -44,6 +47,8 @@ Every new or changed `fn` with `tests` in its name path, or in a file under `tes
 - `cargo fmt --all --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace`
+
+A gate that fails runs again without the agent's work. If it fails there too, it says "failed, and it also fails without this change".
 
 They are fixed. **They never come from the repository,** which could run anything. A list in `config.toml` can come with a second language.
 

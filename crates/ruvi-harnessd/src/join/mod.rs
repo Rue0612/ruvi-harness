@@ -11,6 +11,7 @@
 //! joined and explicitly marked, and any parse failure, ambiguity, or mismatch
 //! fails closed by holding the file for manual merge.
 
+mod describe;
 #[cfg(test)]
 mod edge_tests;
 mod indexer;
@@ -25,6 +26,7 @@ pub use collective::cartography::join_check::{
 use collective::cartography::symbol::FileSymbols;
 use serde::{Deserialize, Serialize};
 
+pub(crate) use self::describe::describe_hold_reason;
 pub use self::indexer::IndexerSymbolParser;
 pub use self::merge_file::{
     ConfinedMergeFile, DEFAULT_MERGE_TIMEOUT, MERGE_CPU_SECS, MergeFileSandbox,

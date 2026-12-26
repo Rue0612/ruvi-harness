@@ -52,16 +52,30 @@ pub enum ShimError {
 }
 
 /// Creates or refreshes the shim for `objects_dir` under `shim_root`; returns
-/// the shim's directory and the canonical objects directory it names.
-pub fn prepare(shim_root: &Path, objects_dir: &Path) -> Result<(PathBuf, PathBuf), ShimError> {
-    let objects = fs::canonicalize(objects_dir)
-        .ok()
-        .filter(|path| path.is_dir())
-        .ok_or_else(|| ShimError::NotADirectory(objects_dir.to_path_buf()))?;
-    if fs::symlink_metadata(objects.join(ALTERNATES_FILE)).is_ok() {
-        return Err(ShimError::NestedAlternates(objects));
+/// the shim's directory and the canonical objects directories it names.
+///
+/// `lender` is the directory that `objects_dir` borrows from, when it belongs
+/// to a repository the daemon made. Any other one that borrows is refused.
+pub fn prepare(
+    shim_root: &Path,
+    objects_dir: &Path,
+    lender: Option<&Path>,
+) -> Result<(PathBuf, Vec<PathBuf>), ShimError> {
+    let objects = canonical_dir(objects_dir)?;
+    let mut named = vec![objects.clone()];
+    if let Some(lender) = lender {
+        named.push(canonical_dir(lender)?);
     }
-    let line = alternates_line(&objects)?;
+    // The last one borrows from none.
+    if let Some(last) = named.last()
+        && fs::symlink_metadata(last.join(ALTERNATES_FILE)).is_ok()
+    {
+        return Err(ShimError::NestedAlternates(last.clone()));
+    }
+    let mut lines = Vec::new();
+    for dir in &named {
+        lines.extend(alternates_line(dir)?);
+    }
     let shim = shim_root.join(shim_name(&objects));
     create_private_dir(shim_root)?;
     create_private_dir(&shim)?;
@@ -70,8 +84,16 @@ pub fn prepare(shim_root: &Path, objects_dir: &Path) -> Result<(PathBuf, PathBuf
     }
     write_atomically(&shim.join(HEAD_FILE), SHIM_HEAD.as_bytes())?;
     write_atomically(&shim.join(CONFIG_FILE), SHIM_CONFIG.as_bytes())?;
-    write_atomically(&shim.join(SHIM_ALTERNATES), &line)?;
-    Ok((shim, objects))
+    write_atomically(&shim.join(SHIM_ALTERNATES), &lines)?;
+    Ok((shim, named))
+}
+
+/// `dir` with its links followed, when it is a directory.
+fn canonical_dir(dir: &Path) -> Result<PathBuf, ShimError> {
+    fs::canonicalize(dir)
+        .ok()
+        .filter(|path| path.is_dir())
+        .ok_or_else(|| ShimError::NotADirectory(dir.to_path_buf()))
 }
 
 /// One shim per objects directory, named by a digest of its path.
@@ -88,7 +110,7 @@ fn shim_name(objects: &Path) -> String {
 /// The alternates line for `objects`. Git splits the file on newlines and
 /// unquotes a line that starts with `"`; an absolute path never starts with
 /// one, so only control characters are refused.
-fn alternates_line(objects: &Path) -> Result<Vec<u8>, ShimError> {
+pub(crate) fn alternates_line(objects: &Path) -> Result<Vec<u8>, ShimError> {
     let bytes = objects.as_os_str().as_encoded_bytes();
     if !objects.is_absolute() || bytes.iter().any(u8::is_ascii_control) {
         return Err(ShimError::UnsupportedPath(objects.to_path_buf()));

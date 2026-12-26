@@ -21,9 +21,9 @@ const LINK_FILE: &str = "link";
 /// Git's file naming the commits whose parents are absent.
 const SHALLOW_FILE: &str = "shallow";
 /// Git's index, inside a git directory.
-const INDEX_FILE: &str = "index";
+pub(super) const INDEX_FILE: &str = "index";
 /// Git's configuration, inside a git directory.
-const CONFIG_FILE: &str = "config";
+pub(super) const CONFIG_FILE: &str = "config";
 /// Packs, inside a git directory.
 const PACK_DIR: &str = "objects/pack";
 /// Start of a pack's file names.
@@ -163,12 +163,7 @@ impl WorktreeStore {
         self.repo()
             .run(&["init", "--quiet", "--template=", &format, "--", &root])?;
         let mut config = fs::read_to_string(git.dir.join(CONFIG_FILE))?;
-        config.push_str(&file_settings(&real.run_raw_bytes(&[
-            "config",
-            "--list",
-            "--no-includes",
-            "-z",
-        ])?));
+        config.push_str(&settings_of(real)?);
         fs::write(git.dir.join(CONFIG_FILE), config)?;
         git.git()
             .run(&["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")])?;
@@ -176,6 +171,13 @@ impl WorktreeStore {
         fs::write(&git.link, format!("gitdir: {}\n", git.dir.display()))?;
         Ok(())
     }
+}
+
+/// The [`FILE_SETTINGS`] of the repository `git` runs in, as a configuration
+/// section.
+pub(super) fn settings_of(git: &Git) -> Result<String, GitError> {
+    let list = ["config", "--list", "--no-includes", "-z"];
+    Ok(file_settings(&git.run_raw_bytes(&list)?))
 }
 
 /// The [`FILE_SETTINGS`] in the output of `git config --list -z`, as a

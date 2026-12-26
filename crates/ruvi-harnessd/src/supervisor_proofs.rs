@@ -2,11 +2,13 @@
 //! reviewed work (`docs/test-proofs-design.md`), as review map nodes the
 //! plugin adds to the walkthrough with `ui/flow/update`.
 //!
-//! Tests run on two scratch worktrees under the daemon's data directory,
-//! never the agent's: `red` (base code with the head's test files) and
-//! `head`. **Safest:** each has its own `CARGO_TARGET_DIR` the agent never
-//! mounts, so an agent cannot plant a test binary that cargo would reuse.
+//! Tests run on a throwaway copy of the user's files (decision 0029), never
+//! the agent's, in two scratch worktrees under the daemon's data directory:
+//! `head` has the agent's work joined in, and `red` has only its test files.
+//! **Safest:** each has its own `CARGO_TARGET_DIR` the agent never mounts, so
+//! an agent cannot plant a test binary that cargo would reuse.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
@@ -24,13 +26,18 @@ use crate::agent_zone_c::{CommandConsole, ConsoleRun, ZoneCCommand};
 use crate::agents::AGENTS_DIR;
 use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeListing};
 use crate::proofs::run::{CrateInfo, ProofConsole, ProofReport, Side, package_name, run_proofs};
-use crate::proofs::{TestNode, gate_node, plan_proofs, proof_node, proof_record, test_groups};
+use crate::proofs::{
+    TestNode, gate_node, plan_proofs, proof_node, proof_record, test_groups, untested_node,
+};
+use crate::review::MAX_REVIEW_FILES;
 use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
 };
+use crate::supervisor_joined::{Held, Work};
 use crate::supervisor_proofs_cleanup::remove_proofs;
 use crate::walkthrough::Status;
+use crate::worktrees::photo::{OpenText, Photo};
 use crate::worktrees::scratch::{Overlay, scratch_git};
 use crate::worktrees::{WorktreeStore, project_key};
 
@@ -39,6 +46,7 @@ pub(crate) const PROOFS_DIR: &str = "proofs";
 /// Scratch worktree names and their target directories.
 pub(crate) const RED_DIR: &str = "red";
 pub(crate) const HEAD_DIR: &str = "head";
+const SCRATCH_DIRS: &[&str] = &[RED_DIR, HEAD_DIR];
 const RED_TARGET_DIR: &str = "target-red";
 const HEAD_TARGET_DIR: &str = "target-head";
 /// Parent of the per-command temporary directories of proof runs.
@@ -57,16 +65,18 @@ const BIN_DIR: &str = "src/bin/";
 const PATH_ENV: &str = "PATH";
 const HOME_ENV: &str = "HOME";
 
-/// Agents whose proofs are running, so two runs never share a scratch tree.
-static RUNNING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The directories where proofs or mutants run, so two runs never share a
+/// scratch tree. Agents of two projects can have the same id, not the same
+/// directory.
+static RUNNING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-/// Takes an agent's place in [`RUNNING`] and gives it back on drop.
-pub(crate) struct RunSlot(String);
+/// Takes a directory's place in [`RUNNING`] and gives it back on drop.
+pub(crate) struct RunSlot(PathBuf);
 
 impl RunSlot {
-    pub(crate) fn take(id: &str) -> Option<Self> {
+    pub(crate) fn take(dir: &Path) -> Option<Self> {
         let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-        running.insert(id.to_owned()).then(|| Self(id.to_owned()))
+        running.insert(dir.to_owned()).then(|| Self(dir.to_owned()))
     }
 }
 
@@ -87,19 +97,33 @@ pub(crate) struct ReviewProofsParams {
     /// `base` and `head` of the `review/prepare` answer.
     pub base: String,
     pub head: String,
+    /// Files whose text in the editor counts instead of the one on disk: they
+    /// hold accepted code that the user has not saved.
+    #[serde(default)]
+    pub open: Vec<OpenText>,
 }
+
+/// Whether a scratch worktree is ready, or why not.
+type Prepared = Result<(), String>;
 
 /// The two scratch worktrees' consoles.
-struct ScratchConsole {
+struct ScratchConsole<'a> {
     red: ZoneCCargo,
     head: ZoneCCargo,
+    /// Takes the test files out of `red`, once: what is left is the code
+    /// without the agent's change.
+    before: LazyCell<Prepared, Box<dyn FnOnce() -> Prepared + 'a>>,
 }
 
-impl ProofConsole for ScratchConsole {
+impl ProofConsole for ScratchConsole<'_> {
     fn cargo(&self, side: Side, args: &[String]) -> Result<ConsoleRun, String> {
         match side {
             Side::Red => self.red.run(args),
             Side::Head => self.head.run(args),
+            Side::Before => {
+                LazyCell::force(&self.before).clone()?;
+                self.red.run(args)
+            }
         }
     }
 }
@@ -117,13 +141,45 @@ impl Supervisor {
             .map_err(err_code(WORKTREE_ERROR))?;
         // Also checks that `id` names an agent, so it is safe in a path.
         let agent = store.get(&req.id).map_err(err_code(WORKTREE_ERROR))?;
-        let _slot = RunSlot::take(&agent.id).ok_or_else(|| {
+        let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
+        let _slot = RunSlot::take(&dir).ok_or_else(|| {
             (
                 REVIEW_ERROR,
                 format!("proofs of `{}` are already running", agent.id),
             )
         })?;
-        let mut reader = self.object_reader(&store)?;
+        if req.open.len() > MAX_REVIEW_FILES {
+            return Err((INVALID_PARAMS, "too many open files".to_owned()));
+        }
+        let done = self.done_before(&store, &agent.id, base.as_str())?;
+        let answer = {
+            let photo = Photo::new(&store, &dir, SCRATCH_DIRS, head.as_str())
+                .map_err(err_code(WORKTREE_ERROR))?;
+            let work = Work {
+                done: &done,
+                base: base.as_str(),
+                head: head.as_str(),
+            };
+            self.prove(&agent.id, &photo, &req.open, &work)
+        };
+        if store.get(&agent.id).is_err() {
+            // The worktree was removed while the proofs ran, and its sweep
+            // left these copies to this run: remove them now.
+            let _ = remove_proofs(&store, &dir);
+        }
+        answer
+    }
+
+    /// Runs the proofs and gates of `work` on the user's files in `photo`.
+    fn prove(&self, id: &str, photo: &Photo<'_>, open: &[OpenText], work: &Work<'_>) -> RpcResult {
+        let mut joiner = self.joiner(self.photo_reader(photo)?)?;
+        let sides = match self.join_with_files(photo, &mut joiner, open, work)? {
+            Ok(sides) => sides,
+            Err(held) => return Ok(untested(&held)),
+        };
+        let commit = |id: &str| ObjectId::parse(id).map_err(err_code(REVIEW_ERROR));
+        let (base, head) = (commit(&sides.before)?, commit(&sides.after)?);
+        let mut reader = joiner.reader;
         let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
         let head_tree = reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?;
         let diff = reader
@@ -145,24 +201,19 @@ impl Supervisor {
             .iter()
             .cloned()
             .partition(|p| in_head.contains(p.as_str()));
-        let dir = self.agents_dir(&store).join(&agent.id).join(PROOFS_DIR);
         let overlay = Overlay {
             from: head.as_str(),
             take: &take,
             remove: &remove,
         };
+        let (store, dir) = (photo.store(), photo.dir());
         store
             .prepare_scratch(&dir.join(RED_DIR), base.as_str(), Some(&overlay))
             .and_then(|()| store.prepare_scratch(&dir.join(HEAD_DIR), head.as_str(), None))
             .map_err(err_code(WORKTREE_ERROR))?;
-        let console = self.scratch_console(&agent.id, &dir)?;
+        let console = self.scratch_console(id, photo, &sides.before)?;
         let gates = crates.contains_key("");
         let report = run_proofs(&plan, &crates, &console, gates);
-        if store.get(&agent.id).is_err() {
-            // The worktree was removed while the proofs ran, and its sweep
-            // left these copies to this run: remove them now.
-            let _ = remove_proofs(&store, &dir);
-        }
         Ok(answer(&report, &arch, &head_graph, &changed))
     }
 
@@ -175,12 +226,23 @@ impl Supervisor {
             .join(project_key(store.repo_root()))
     }
 
-    /// Zone C consoles of the red and head scratch worktrees under `dir`.
-    fn scratch_console(&self, id: &str, dir: &Path) -> Result<ScratchConsole, RpcError> {
-        let side = |names| self.zone_cargo(id, dir, names, PROOF_RUN_TIMEOUT);
+    /// Zone C consoles of the red and head scratch worktrees of `photo`.
+    /// `before` is the commit without the agent's change.
+    fn scratch_console<'a>(
+        &self,
+        id: &str,
+        photo: &'a Photo<'_>,
+        before: &'a str,
+    ) -> Result<ScratchConsole<'a>, RpcError> {
+        let side = |names| self.zone_cargo(id, photo.dir(), names, PROOF_RUN_TIMEOUT);
         Ok(ScratchConsole {
             red: side((RED_DIR, RED_TARGET_DIR))?,
             head: side((HEAD_DIR, HEAD_TARGET_DIR))?,
+            before: LazyCell::new(Box::new(move || {
+                let red = photo.dir().join(RED_DIR);
+                let prepared = photo.store().prepare_scratch(&red, before, None);
+                prepared.map_err(|err| err.to_string())
+            })),
         })
     }
 
@@ -263,6 +325,17 @@ fn answer(
         "proofs": records,
         "summary": summary,
         "errors": report.errors,
+    })
+}
+
+/// The answer when `held` files could not be joined with the user's.
+fn untested(held: &[Held]) -> Value {
+    json!({
+        "nodes": [untested_node(held)],
+        "groups": [],
+        "proofs": [],
+        "summary": {},
+        "errors": [],
     })
 }
 

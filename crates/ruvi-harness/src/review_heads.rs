@@ -13,6 +13,7 @@ use ruvi_harnessd::client::DaemonClient;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
+use crate::review_accepted::Accepted;
 use crate::review_mutants::Mutations;
 
 /// An agent: its project and id.
@@ -43,9 +44,11 @@ pub struct Reviews {
     saving: Arc<Mutex<()>>,
     /// The open walkthroughs that can test their tests.
     pub(crate) mutations: Mutations,
+    /// The buffers with accepted code that is not saved.
+    pub(crate) accepted: Accepted,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic while holding the lock leaves the state usable.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -88,6 +91,7 @@ impl Reviews {
 
     /// Takes a `review/resolved`: the user is done with that review.
     pub(crate) fn resolved(&self, params: &Value) {
+        self.accepted.resolved(params);
         let Some(review) = params["review"].as_u64() else {
             return;
         };

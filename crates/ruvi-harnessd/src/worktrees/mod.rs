@@ -34,11 +34,13 @@ mod agent_git;
 mod changes;
 pub mod include;
 pub mod locks;
+pub mod photo;
 mod porcelain;
 mod remake;
 pub mod retention;
 mod review_range;
 pub mod scratch;
+pub mod tree_draft;
 
 pub use self::agent_git::AgentGit;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
@@ -161,6 +163,18 @@ pub struct Identity {
     pub name: String,
     /// Author and committer email.
     pub email: String,
+}
+
+impl Identity {
+    /// The environment that makes git commit as this identity.
+    fn env(&self) -> [(&str, &str); 4] {
+        [
+            ("GIT_AUTHOR_NAME", &self.name),
+            ("GIT_AUTHOR_EMAIL", &self.email),
+            ("GIT_COMMITTER_NAME", &self.name),
+            ("GIT_COMMITTER_EMAIL", &self.email),
+        ]
+    }
 }
 
 /// The agent worktrees of one repository.
@@ -413,13 +427,10 @@ impl WorktreeStore {
         let mut add = vec!["add", "--all", "--", "."];
         add.extend(changes.excludes.iter().map(String::as_str));
         git.run(&add)?;
-        let env = [
-            ("GIT_AUTHOR_NAME", identity.name.as_str()),
-            ("GIT_AUTHOR_EMAIL", identity.email.as_str()),
-            ("GIT_COMMITTER_NAME", identity.name.as_str()),
-            ("GIT_COMMITTER_EMAIL", identity.email.as_str()),
-        ];
-        git.run_with_env(&["commit", "--quiet", "--no-verify", "-m", message], &env)?;
+        git.run_with_env(
+            &["commit", "--quiet", "--no-verify", "-m", message],
+            &identity.env(),
+        )?;
         Ok(Some(git.run(&["rev-parse", "--short", "HEAD"])?))
     }
 

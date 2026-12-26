@@ -6,7 +6,7 @@ use collective::cartography::symbol::LineSpan;
 use serde_json::{Value, json};
 
 use super::{Gate, GateResult, Proof, Unprovable};
-use crate::walkthrough::{symbol_node_id, symbol_title};
+use crate::walkthrough::{MAX_NODE_BODY_CHARS, clip, symbol_node_id, symbol_title};
 
 /// Filter tag every proof and gate node carries.
 pub const PROOFS_TAG: &str = "proofs";
@@ -25,6 +25,12 @@ pub const BUILD_ONLY_GROUP: &str = "Tests (build only)";
 pub const TESTS_COUNT_LABEL: &str = "Red→Green";
 /// Title of the gates node.
 const GATES_TITLE: &str = "Checks";
+/// What the gates node says of a gate that fails with and without the change.
+const ALREADY_FAILING: &str = "failed, and it also fails without this change";
+/// Title of the node in its place when nothing was tested.
+const UNTESTED_TITLE: &str = "Not tested";
+/// Start of that node's body.
+const UNTESTED_BODY: &str = "This change could not be joined with your files, so no test ran.";
 
 /// Badge and body sentence of a proof.
 const fn wording(proof: Proof) -> (&'static str, &'static str) {
@@ -143,6 +149,24 @@ pub fn proof_record(test: &TestNode<'_>, proof: Proof) -> Value {
     })
 }
 
+/// The node that says nothing was tested, because `held` could not be joined
+/// with the user's files. It takes the place of the gates.
+#[must_use]
+pub fn untested_node(held: &[(String, String)]) -> Value {
+    let files: Vec<String> = held
+        .iter()
+        .map(|(path, why)| format!("{path}: {why}."))
+        .collect();
+    json!({
+        "id": GATES_NODE_ID,
+        "title": UNTESTED_TITLE,
+        "body": clip(&format!("{UNTESTED_BODY} {}", files.join(" ")), MAX_NODE_BODY_CHARS),
+        "kind": "risk",
+        "target": { "kind": "none" },
+        "tags": [PROOFS_TAG, RISK_TAG],
+    })
+}
+
 /// The node with one badge per gate, in [`super::GATES`] order.
 #[must_use]
 pub fn gate_node(results: &[(Gate, GateResult)]) -> Value {
@@ -153,6 +177,7 @@ pub fn gate_node(results: &[(Gate, GateResult)]) -> Value {
             let word = match result {
                 GateResult::Passed => "passed",
                 GateResult::Failed => "failed",
+                GateResult::AlreadyFailing => ALREADY_FAILING,
                 GateResult::Unfinished => "hit its time limit",
             };
             format!("{}: {word}.", gate.name)

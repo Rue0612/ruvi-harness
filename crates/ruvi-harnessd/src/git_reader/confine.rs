@@ -58,8 +58,8 @@ pub struct ReaderSandbox {
     pub git: PathBuf,
     /// The shim repository.
     pub shim: PathBuf,
-    /// The real objects directory the shim borrows from.
-    pub objects: PathBuf,
+    /// The real objects directories the shim borrows from.
+    pub objects: Vec<PathBuf>,
 }
 
 impl ReaderSandbox {
@@ -69,7 +69,8 @@ impl ReaderSandbox {
         let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
         let mut read = paths(SYSTEM_READ_DIRS);
         read.extend(paths(DEVICE_READ_PATHS));
-        read.extend([self.shim.clone(), self.objects.clone()]);
+        read.push(self.shim.clone());
+        read.extend(self.objects.iter().cloned());
         let mut execute = paths(LOADER_DIRS);
         execute.push(self.git.clone());
         SandboxPolicy {
