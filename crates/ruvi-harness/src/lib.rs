@@ -81,6 +81,7 @@ mod team_list;
 mod team_map;
 #[cfg(unix)]
 mod team_map_cards;
+mod team_map_clashes;
 #[cfg(unix)]
 mod team_map_drafts;
 #[cfg(unix)]

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::explain::assert_unavailable;
 use super::git::git;
+use super::team_clash::FIX_PROMPT;
 use super::{BACKEND, Fixture, call};
 
 /// How the first message of a team's agent starts.
@@ -40,11 +41,13 @@ pub fn is_team_prompt(prompt: &str) -> bool {
         || prompt.starts_with(FAILED_PROMPT_START)
         || prompt.starts_with(CUT_PROMPT_START)
         || prompt == REVIEW_PROMPT
+        || prompt.contains(FIX_PROMPT)
 }
 
 /// Does the task as told. Runs in the agent.
 pub fn work(prompt: &str) -> String {
-    if let Some(done) = super::team_queue::work(prompt) {
+    if let Some(done) = super::team_queue::work(prompt).or_else(|| super::team_clash::work(prompt))
+    {
         return done;
     }
     if prompt.starts_with(TEAM_PROMPT_START) {

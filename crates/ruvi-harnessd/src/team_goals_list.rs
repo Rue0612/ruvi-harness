@@ -8,13 +8,14 @@ use super::Goal;
 use crate::hidden_chars::show_hidden;
 
 impl Goal {
-    pub(super) fn to_json(&self, id: &str) -> Value {
+    /// `clashes` tells what the card of a task says about other goals.
+    pub(super) fn to_json(&self, id: &str, clashes: impl Fn(&str) -> Vec<Value>) -> Value {
         let tasks: Vec<Value> = self
             .team
             .plan()
             .tasks
             .iter()
-            .map(|task| self.task_json(task))
+            .map(|task| self.task_json(task, &clashes(&task.id)))
             .collect();
         let count = |state| {
             let tasks = self.team.plan().tasks.iter();
@@ -63,7 +64,7 @@ impl Goal {
         plan.contracts.iter().map(contract).collect()
     }
 
-    fn task_json(&self, task: &Task) -> Value {
+    fn task_json(&self, task: &Task, clashes: &[Value]) -> Value {
         let work = self.team.work(&task.id);
         let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
         json!({
@@ -81,6 +82,7 @@ impl Goal {
             "tries": work.map(collective::team::Work::tries),
             "tokens": work.map(collective::team::Work::tokens),
             "closed": closed,
+            "clashes": clashes,
         })
     }
 }

@@ -17,7 +17,8 @@ use crate::agents_map_cards::{
 use crate::outcome::Agent;
 use crate::team_list::{Area, Draft, Goal, Task, Teams, in_area, uses};
 use crate::team_map_cards::{
-    ACCENT, ALL_TEAMS, Card, On, action, goal_card, project_card, small_goal_card, team_card,
+    ACCENT, ALL_TEAMS, Card, MAX_LINES, On, action, goal_card, project_card, small_goal_card,
+    team_card,
 };
 use crate::team_places::{Places, Slot, between, slot, unnumbered};
 
@@ -326,6 +327,8 @@ impl<'a> Drawing<'a, '_> {
         let theirs = areas.iter().filter(|area| uses(goal, &area.id));
         let names: Vec<_> = theirs.map(|area| area.name.as_str()).collect();
         card.lines.pop_if(|line| line.is_empty());
+        // The last one says the least.
+        card.lines.truncate(MAX_LINES - 1);
         card.lines.push(vec![span(&names.join(" + "), MUTED)]);
     }
 

@@ -14,6 +14,7 @@ use crate::agents_map_cards::{
     DEFAULT, INFO, MAX_TEXT, MUTED, OK, OPEN, OnMap, SEPARATOR, WARN, count, doing, span,
 };
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
+use crate::team_map_clashes::clash_line;
 use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines, draft_lines, draft_word};
 
 /// Styles of Ruvi's `ui/flow` that only this map uses.
@@ -40,7 +41,7 @@ const NONE_YET: &str = "none yet";
 /// The shape of a team's card: a folder, with its label on the tab.
 pub const FOLDER: &str = "folder";
 /// The most lines Ruvi takes in a card.
-const MAX_LINES: usize = 4;
+pub const MAX_LINES: usize = 4;
 /// What a task of a paused goal waits for.
 const WITH_THE_GOAL: &str = "Goes on with the goal";
 
@@ -252,6 +253,7 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
     } else {
         lines.push(vec![goal_words(goal, area)]);
     }
+    lines.extend(clash_line(&goal.tasks));
     if draft {
         // Nobody works on it.
     } else if middle && goal.tokens > 0 {
@@ -376,6 +378,7 @@ fn task_lines(
         TaskState::Paused => one(WITH_THE_GOAL, MUTED),
         TaskState::Other => Vec::new(),
     };
+    lines.extend(clash_line([task]));
     if let Some(spent) = task.tokens.filter(|spent| *spent > 0) {
         lines.push(vec![span(&format!("{} tokens", tokens(spent)), MUTED)]);
     }
