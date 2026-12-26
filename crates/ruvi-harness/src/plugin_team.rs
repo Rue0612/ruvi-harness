@@ -67,6 +67,7 @@ fn question(title: &str, message: &str, choices: &[(&str, &str)]) -> UiConfirmPa
         choices: choices.collect(),
         cancel_id: Some(NOTHING.to_owned()),
         default_id: None,
+        approve_id: None,
         chat: None,
     }
 }

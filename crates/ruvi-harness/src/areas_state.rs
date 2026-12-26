@@ -209,6 +209,7 @@ pub fn question(state: &State) -> UiConfirmParams {
         choices: vec![choice(NOT_YET, "Not yet"), choice(USE, "Use them")],
         cancel_id: Some(NOT_YET.to_owned()),
         default_id: None,
+        approve_id: Some(USE.to_owned()),
         chat: None,
     }
 }
