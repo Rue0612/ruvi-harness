@@ -6,12 +6,23 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use ruvi_plugin_sdk::protocol::Capability;
 pub use ruvi_plugin_sdk::tokio::host::HostError;
 use ruvi_plugin_sdk::tokio::host::{Host as SdkHost, INTERNAL_ERROR, JSONRPC};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
+
+/// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
+/// as named in the plugin's `allow` list.
+pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
+    Capability::Ui,
+    Capability::Review,
+    Capability::EditorRead,
+    Capability::ProjectRead,
+    Capability::ListenLocal,
+];
 
 /// Method name for cancelling an in-flight request (`$/cancelRequest`).
 pub(crate) const CANCEL_REQUEST: &str = "$/cancelRequest";

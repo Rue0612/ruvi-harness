@@ -63,6 +63,14 @@ impl Mutations {
         }
     }
 
+    /// The walkthrough `flow` shows `nodes` now.
+    pub fn changed(&self, flow: &Value, nodes: &[Value]) {
+        if let Some(open) = self.lock().get_mut(&flow.to_string()) {
+            let by_id = |node: &Value| Some((node["id"].as_str()?.to_owned(), node.clone()));
+            open.nodes.extend(nodes.iter().filter_map(by_id));
+        }
+    }
+
     /// `ui/flow/closed`.
     pub fn closed(&self, params: &Value) {
         self.lock().remove(&params["flow"].to_string());

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::host::{Host, HostError};
+use crate::host::{Host, HostError, REQUIRED_GRANTS};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::protocol::{
     Capability, CommandCompleteParams, CommandRunParams, INVALID_PARAMS, InitializeParams, Level,
@@ -21,6 +21,8 @@ use tokio::sync::mpsc;
 
 #[cfg(unix)]
 use crate::agents_map::AgentsMap;
+#[cfg(unix)]
+use crate::areas_screen::AreasScreen;
 #[cfg(unix)]
 use crate::chat::Chats;
 #[cfg(unix)]
@@ -35,21 +37,18 @@ use crate::diagnostics;
 #[cfg(unix)]
 use crate::home::{Home, Place};
 #[cfg(unix)]
+use crate::models_view::ModelsView;
+#[cfg(unix)]
+use crate::plan_text::{PlanTexts, WRITTEN};
+#[cfg(unix)]
 use crate::worktrees_view::WorktreesView;
 
 #[cfg(unix)]
 #[path = "plugin_tabs.rs"]
 mod tabs;
-
-/// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
-/// as named in the plugin's `allow` list.
-const REQUIRED_GRANTS: &[Capability] = &[
-    Capability::Ui,
-    Capability::Review,
-    Capability::EditorRead,
-    Capability::ProjectRead,
-    Capability::ListenLocal,
-];
+#[cfg(unix)]
+#[path = "plugin_team.rs"]
+mod team;
 
 /// Runs the plugin until Ruvi sends `exit` or closes stdin.
 pub async fn run() -> io::Result<()> {
@@ -77,6 +76,10 @@ pub async fn run() -> io::Result<()> {
     }
     #[cfg(unix)]
     plugin.chats.finish().await;
+    #[cfg(unix)]
+    if let Some(session) = &plugin.session {
+        plugin.texts.finish(session.config.saved_chats_days);
+    }
     host.close();
     let _ = writer.await;
     Ok(())
@@ -129,9 +132,16 @@ struct Plugin {
     #[cfg(unix)]
     map: AgentsMap,
     #[cfg(unix)]
+    teams: AreasScreen,
+    #[cfg(unix)]
     worktrees: WorktreesView,
     #[cfg(unix)]
     saved: ChatsView,
+    #[cfg(unix)]
+    models: ModelsView,
+    /// The plans the user edits as text.
+    #[cfg(unix)]
+    texts: PlanTexts,
 }
 
 impl Plugin {
@@ -149,9 +159,15 @@ impl Plugin {
             #[cfg(unix)]
             map: AgentsMap::default(),
             #[cfg(unix)]
+            teams: AreasScreen::default(),
+            #[cfg(unix)]
             worktrees: WorktreesView::default(),
             #[cfg(unix)]
             saved: ChatsView::default(),
+            #[cfg(unix)]
+            models: ModelsView::default(),
+            #[cfg(unix)]
+            texts: PlanTexts::default(),
         }
     }
 
@@ -187,7 +203,7 @@ impl Plugin {
         match method {
             methods::INITIALIZE => {
                 self.initialize(serde_json::from_value(params).map_err(invalid)?);
-                Ok(json!({ "protocolVersion": PROTOCOL_VERSION, "subscribe": [] }))
+                Ok(json!({ "protocolVersion": PROTOCOL_VERSION, "subscribe": [WRITTEN] }))
             }
             methods::SHUTDOWN => Ok(Value::Null),
             methods::COMMAND_RUN => {
@@ -207,10 +223,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_INPUT_SUBMIT => self.submit(params),
             #[cfg(unix)]
-            methods::UI_INPUT_CLOSED => {
-                self.home.closed(&params);
-                self.chats.closed(params);
-            }
+            methods::UI_INPUT_CLOSED => self.input_closed(params),
             #[cfg(unix)]
             methods::UI_INPUT_KEY => self.input_key(params),
             #[cfg(unix)]
@@ -218,23 +231,21 @@ impl Plugin {
             #[cfg(unix)]
             methods::HOME_ACTION => self.home_action(params),
             #[cfg(unix)]
+            methods::EDITOR_EVENT => self.texts.saved(&self.host, &params),
+            #[cfg(unix)]
             methods::UI_KEY => self.view_key(params),
             #[cfg(unix)]
-            methods::UI_CLOSED => {
-                self.saved.closed(&params);
-                self.worktrees.closed(params);
-            }
+            methods::UI_CLOSED => self.view_closed(params),
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
-            methods::REVIEW_RESOLVED => self.chats.review_resolved(params),
+            methods::REVIEW_RESOLVED => self.review_resolved(params),
+            #[cfg(unix)]
+            methods::REVIEW_UNDONE => self.chats.review_undone(&self.host, &params),
             #[cfg(unix)]
             methods::UI_FLOW_ACTION => self.flow_action(&params),
             #[cfg(unix)]
-            methods::UI_FLOW_CLOSED => {
-                self.map.closed(&params);
-                self.chats.flow_closed(&params);
-            }
+            methods::UI_FLOW_CLOSED => self.flow_closed(&params),
             methods::INITIALIZED => {
                 for problem in std::mem::take(&mut self.problems) {
                     self.tell_user(Level::Warn, &problem);
@@ -301,6 +312,7 @@ impl Plugin {
         match sub {
             Subcommand::Home => return self.open_home(false),
             Subcommand::Map => return self.open_map(),
+            Subcommand::Teams => return self.open_teams(),
             Subcommand::Chat => return self.list_chats(),
             _ => {}
         }
@@ -448,12 +460,8 @@ fn complete_items(
 
 /// Opens the tab an outcome asks for, then shows its message.
 async fn report(host: &Host, ui: bool, outcome: Outcome) {
-    let Outcome {
-        mut message,
-        mut level,
-        open_tab,
-    } = outcome;
-    if let Some((root, title)) = open_tab.filter(|_| ui) {
+    let (mut message, mut level) = (outcome.message, outcome.level);
+    if let Some((root, title)) = outcome.open_tab.filter(|_| ui) {
         let params = TabOpenParams {
             root: root.to_string_lossy().into_owned(),
             title: Some(title),

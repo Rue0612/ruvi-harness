@@ -31,6 +31,13 @@ impl Accepted {
         lock(&self.0).extend(changed);
     }
 
+    /// Takes a `review/undone`: also a file saved before counts as it is in
+    /// the editor from now on, since the user changed what they accepted.
+    pub(crate) fn undone(&self, params: &Value) {
+        let files = params["files"].as_array().into_iter().flatten();
+        lock(&self.0).extend(files.filter_map(|file| file["buffer"].as_u64()));
+    }
+
     /// The files under `root` whose accepted code is not on disk yet, as
     /// `review/proofs` takes them in `open`.
     pub(crate) async fn unsaved(&self, host: &Host, root: &Path) -> Result<Vec<Value>, String> {

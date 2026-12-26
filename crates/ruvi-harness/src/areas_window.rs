@@ -1,0 +1,98 @@
+//! The window with the folders and files of one team (harness decision
+//! `0044`), over the map of the teams.
+
+use std::collections::BTreeSet;
+
+use ruvi_harnessd::config::TeamKeys;
+use ruvi_plugin_sdk::protocol::{Style, View, ViewKind};
+
+use crate::agents_map_cards::count;
+use crate::areas_cards::Counts;
+use crate::areas_draft::Draft;
+use crate::mode::{span, view_key};
+
+/// What the window sends.
+pub const MARK: &str = "mark";
+pub const SPLIT: &str = "split";
+pub const SEND: &str = "send";
+pub const TAKE_OUT: &str = "take-out";
+/// Size of the window, in percent of the screen.
+const WIDTH: u8 = 80;
+const HEIGHT: u8 = 70;
+/// Before a marked path, and before any other.
+const MARKED: &str = "● ";
+const NOT_MARKED: &str = "  ";
+/// Columns between a path and its files.
+const GAP: usize = 2;
+
+/// The open window.
+pub struct Window {
+    pub view: u64,
+    /// The team it shows.
+    pub team: u64,
+    pub marked: BTreeSet<String>,
+    /// The path on each of its lines.
+    pub lines: Vec<String>,
+}
+
+impl Window {
+    /// Marks the path on `line`, or takes its mark.
+    pub fn mark(&mut self, line: usize) {
+        if let Some(path) = self.lines.get(line)
+            && !self.marked.remove(path)
+        {
+            self.marked.insert(path.clone());
+        }
+    }
+
+    /// The paths a key is for: the marked ones, or else the one on `line`.
+    pub fn chosen(&self, line: usize) -> BTreeSet<String> {
+        if self.marked.is_empty() {
+            self.lines.get(line).cloned().into_iter().collect()
+        } else {
+            self.marked.clone()
+        }
+    }
+}
+
+/// The window of team `team`, and the path on each line. `None` when the team
+/// is gone.
+pub fn list(
+    draft: &Draft,
+    counts: Option<&Counts>,
+    team: u64,
+    marked: &BTreeSet<String>,
+    keys: &TeamKeys,
+) -> Option<(View, Vec<String>)> {
+    let at = draft.teams.iter().position(|one| one.card == team)?;
+    let none = Counts::default();
+    let paths = counts.unwrap_or(&none).paths(draft, at);
+    let long = paths.iter().map(|(path, _)| path.chars().count()).max();
+    let width = long.unwrap_or(0) + GAP;
+    let line = |(path, files): &(&str, Option<usize>)| {
+        let mark = marked.contains(*path);
+        let files = files.map(|files| count(files, "file"));
+        let style = if mark { Style::Accent } else { Style::Normal };
+        vec![
+            span(if mark { MARKED } else { NOT_MARKED }, Style::Warn),
+            span(format!("{path:width$}"), style),
+            span(files.unwrap_or_default(), Style::Muted),
+        ]
+    };
+    let view = View {
+        kind: ViewKind::Float,
+        title: Some(format!("Team {}", draft.teams[at].name)),
+        lines: paths.iter().map(line).collect(),
+        width: Some(WIDTH),
+        height: Some(HEIGHT),
+        list: true,
+        keys: vec![
+            view_key(&keys.mark, MARK, "mark"),
+            view_key(&keys.split, SPLIT, "split"),
+            view_key(&keys.send, SEND, "send to a team"),
+            view_key(&keys.take_out, TAKE_OUT, "take out"),
+        ],
+    };
+    let lines = paths.iter().map(|(path, _)| (*path).to_owned()).collect();
+    Some((view, lines))
+}

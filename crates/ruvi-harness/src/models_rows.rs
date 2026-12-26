@@ -1,0 +1,259 @@
+//! What the window of AI models shows (harness decision `0042`): the roles,
+//! and the models to pick from for one of them. Only lines; `models_view`
+//! asks the daemon and takes the keys.
+
+use ruvi_plugin_sdk::protocol::{Span, Style};
+use serde::{Deserialize, Serialize};
+
+use crate::chat_output::clean;
+use crate::mode::span;
+
+/// Between an agent's name and its model.
+const SEPARATOR: &str = " · ";
+/// In the place of a model while the agent picks it.
+const BY_ITSELF: &str = "the one it uses by itself";
+/// The line that drops a role's own choice.
+const USE_DEFAULT: &str = "Use the default";
+/// Columns of the parts of a role's line.
+const NAME_COLUMNS: usize = 14;
+const ABOUT_COLUMNS: usize = 34;
+
+/// An agent, and the model it runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub agent: String,
+    /// `None` for the one the agent uses by itself.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+impl Choice {
+    /// `claude · sonnet`, or only the agent.
+    #[must_use]
+    pub fn name(&self) -> String {
+        let name = match &self.model {
+            Some(model) => format!("{}{SEPARATOR}{model}", self.agent),
+            None => self.agent.clone(),
+        };
+        clean(&name)
+    }
+}
+
+/// An agent of the config, and the models it told when it started last.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct AgentModels {
+    pub id: String,
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+/// The `model/list` answer.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Choices {
+    pub default: Option<Choice>,
+    pub chats: Option<Choice>,
+    pub orchestrator: Option<Choice>,
+    pub team: Option<Choice>,
+    pub agents: Vec<AgentModels>,
+}
+
+impl Choices {
+    /// The choice of `role` itself.
+    #[must_use]
+    pub const fn own(&self, role: Role) -> Option<&Choice> {
+        match role {
+            Role::ThisChat => None,
+            Role::Default => self.default.as_ref(),
+            Role::Chats => self.chats.as_ref(),
+            Role::Orchestrator => self.orchestrator.as_ref(),
+            Role::Team => self.team.as_ref(),
+        }
+    }
+}
+
+/// What a model is chosen for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// The chat the window was opened from.
+    ThisChat,
+    Default,
+    Chats,
+    Orchestrator,
+    Team,
+}
+
+/// The roles of the home's list.
+pub const HOME_ROLES: [Role; 4] = [Role::Default, Role::Chats, Role::Orchestrator, Role::Team];
+/// The roles on top of a chat's window.
+pub const CHAT_ROLES: [Role; 4] = [
+    Role::ThisChat,
+    Role::Orchestrator,
+    Role::Team,
+    Role::Default,
+];
+
+impl Role {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ThisChat => "This chat",
+            Self::Default => "Default",
+            Self::Chats => "Chats",
+            Self::Orchestrator => "Orchestrator",
+            Self::Team => "Team agents",
+        }
+    }
+
+    const fn about(self) -> &'static str {
+        match self {
+            Self::ThisChat => "the agent you are talking to",
+            Self::Default => "used by all the others",
+            Self::Chats => "the agents you talk to",
+            Self::Orchestrator => "splits the work into tasks",
+            Self::Team => "each does one task of a plan",
+        }
+    }
+
+    /// What the window says under the models.
+    const fn notes(self) -> &'static [&'static str] {
+        match self {
+            Self::ThisChat => &[
+                "Same agent: it remembers everything, from your next message.",
+                "Another agent reads this chat again, which costs tokens,",
+                "and the chat goes to that company too.",
+            ],
+            Self::Default => &[
+                "For the roles without a choice of their own.",
+                "Agents that already work keep their model.",
+            ],
+            Self::Chats | Self::Team => &["Agents that start from now on use it."],
+            Self::Orchestrator => &[
+                "Nothing starts an orchestrator yet.",
+                "Your choice is kept for it.",
+            ],
+        }
+    }
+}
+
+/// What `<CR>` on a line does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row {
+    /// Nothing.
+    Text,
+    /// Shows the models for the role.
+    Role(Role),
+    /// Takes the choice; `None` goes back to the default.
+    Pick(Option<Choice>),
+}
+
+/// The lines of the window, and what each one does.
+#[derive(Debug, Default)]
+pub struct Screen {
+    pub lines: Vec<Vec<Span>>,
+    pub rows: Vec<Row>,
+}
+
+impl Screen {
+    fn add(&mut self, line: Vec<Span>, row: Row) {
+        self.lines.push(line);
+        self.rows.push(row);
+    }
+
+    fn text(&mut self, text: &str, style: Style) {
+        self.add(vec![span(text, style)], Row::Text);
+    }
+}
+
+/// Every role, and what is chosen for it.
+#[must_use]
+pub fn roles(choices: &Choices) -> Screen {
+    let mut screen = Screen::default();
+    for role in HOME_ROLES {
+        let value = match choices.own(role) {
+            Some(choice) => span(choice.name(), Style::Ok),
+            None if role == Role::Default => span("not chosen", Style::Muted),
+            None => span("default", Style::Muted),
+        };
+        let line = vec![
+            span(format!("{:NAME_COLUMNS$}", role.name()), Style::Normal),
+            span(format!("{:ABOUT_COLUMNS$}", role.about()), Style::Muted),
+            value,
+        ];
+        screen.add(line, Row::Role(role));
+    }
+    screen.text("", Style::Normal);
+    screen.text("Agents that already work keep their model.", Style::Muted);
+    screen.text(
+        "Nothing starts an orchestrator yet: its choice is kept.",
+        Style::Muted,
+    );
+    screen
+}
+
+/// The models to pick from for `role`. `now` marks the one it has. `tabs`
+/// puts the roles of a chat's window on top.
+#[must_use]
+pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, tabs: bool) -> Screen {
+    let mut screen = Screen::default();
+    if tabs {
+        let mut line = Vec::new();
+        for tab in CHAT_ROLES {
+            let (text, style) = if tab == role {
+                (format!("[{}]", tab.name()), Style::Accent)
+            } else {
+                (format!(" {} ", tab.name()), Style::Muted)
+            };
+            line.push(span(text, style));
+            line.push(span(" ", Style::Normal));
+        }
+        screen.add(line, Row::Text);
+    } else {
+        screen.text(&format!("Model of: {}", role.name()), Style::Accent);
+    }
+    screen.text("", Style::Normal);
+    let marked = |line: &mut Vec<Span>, choice: Option<&Choice>| {
+        if choice == now {
+            line.push(span("  now", Style::Ok));
+        }
+    };
+    if !matches!(role, Role::ThisChat | Role::Default) {
+        let default = choices.default.as_ref();
+        let default = default.map_or_else(|| "not chosen".to_owned(), Choice::name);
+        let mut line = vec![
+            span(USE_DEFAULT, Style::Normal),
+            span(format!("  {default}"), Style::Muted),
+        ];
+        marked(&mut line, None);
+        screen.add(line, Row::Pick(None));
+    }
+    for agent in &choices.agents {
+        screen.text(&clean(&agent.id), Style::Muted);
+        let choice = |model: Option<&String>| Choice {
+            agent: agent.id.clone(),
+            model: model.cloned(),
+        };
+        let mut offered: Vec<Choice> = agent.models.iter().map(|m| choice(Some(m))).collect();
+        // Listed alone when the agent told no model, and when it is the one
+        // in use.
+        if offered.is_empty() || now == Some(&choice(None)) {
+            offered.insert(0, choice(None));
+        }
+        for choice in offered {
+            let model = choice.model.as_deref().unwrap_or(BY_ITSELF);
+            let mut line = vec![span(format!("  {}", clean(model)), Style::Normal)];
+            marked(&mut line, Some(&choice));
+            screen.add(line, Row::Pick(Some(choice)));
+        }
+    }
+    screen.text("", Style::Normal);
+    for note in role.notes() {
+        screen.text(note, Style::Muted);
+    }
+    screen
+}
+
+#[cfg(test)]
+#[path = "models_rows_tests.rs"]
+mod tests;

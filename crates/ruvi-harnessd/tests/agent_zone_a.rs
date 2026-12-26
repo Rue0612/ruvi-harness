@@ -12,18 +12,28 @@ use ruvi_harnessd::peer::{AGENT_CONFIRM, PeerAsk};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
+#[path = "agent_zone_a/accepted.rs"]
+mod accepted;
 #[path = "agent_zone_a/chat.rs"]
 mod chat;
+#[path = "agent_zone_a/contracts.rs"]
+mod contracts;
+#[path = "agent_zone_a/draft.rs"]
+mod draft;
 #[path = "agent_zone_a/explain.rs"]
 mod explain;
 #[path = "agent_zone_a/fake_driver.rs"]
 mod fake_driver;
 #[path = "agent_zone_a/fixed_files.rs"]
 mod fixed_files;
+#[path = "agent_zone_a/forms.rs"]
+mod forms;
 #[path = "agent_zone_a/git.rs"]
 mod git;
 #[path = "agent_zone_a/home.rs"]
 mod home;
+#[path = "agent_zone_a/models.rs"]
+mod models;
 #[path = "agent_zone_a/saved_chats.rs"]
 mod saved_chats;
 #[path = "agent_zone_a/shell.rs"]
@@ -36,6 +46,8 @@ mod stop;
 mod stream;
 #[path = "agent_zone_a/team.rs"]
 mod team;
+#[path = "agent_zone_a/team_queue.rs"]
+mod team_queue;
 #[path = "agent_zone_a/turn_mode.rs"]
 mod turn_mode;
 use fake_driver::run_fake_driver;
@@ -120,15 +132,24 @@ fn main() {
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
     saved_chats::a_running_agents_chat_stays(&fx);
+    models::an_agent_runs_the_model_chosen_for_it(&fx);
+    models::another_agent_takes_over(&fx);
     // No name of a project or a home may keep its agents from starting.
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&long);
+    accepted::accepted_code_reaches_the_other_agent();
+    accepted::a_file_that_does_not_fit_is_held();
+    accepted::an_agent_starts_from_the_saved_files();
     team::a_team_does_its_plan();
     team::a_team_keeps_its_limits();
     team::a_team_that_cannot_start_says_why();
     team::a_team_goes_on_after_the_daemon_started_again();
-    println!("agent_zone_a: all 27 checks passed");
+    contracts::a_broken_contract_fails_both_sides();
+    forms::agents_change_a_contract_between_them();
+    team_queue::two_goals_need_one_file_and_neither_is_lost();
+    draft::a_proposed_plan_waits_for_the_user();
+    println!("agent_zone_a: all 36 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -176,17 +197,7 @@ impl Fixture {
 
     /// With extra top-level keys and extra keys in the agent's table.
     fn supervisor_with(&self, command: &Path, top: &Value, agent: &Value) -> Supervisor {
-        let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref())
-            .unwrap()
-            .unwrap_or_default();
-        let mut entry = json!({
-            "kind": "driver",
-            "command": [command],
-            "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo,
-                git::SHARED_GIT_ENV: self.repo.join(".git"), GIT_HELPERS_ENV: helpers },
-            "home_files": [{ "source": self.login, "target": LOGIN_TARGET }],
-            "home_writable": [home::WRITABLE_DIR],
-        });
+        let mut entry = self.agent(command);
         extend(&mut entry, agent);
         let mut table = json!({ "agents": { BACKEND: entry } });
         extend(&mut table, top);
@@ -194,6 +205,21 @@ impl Fixture {
         assert_eq!(problem, None);
         Supervisor::with_config(&self.data, config)
             .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
+    }
+
+    /// The table of an agent that runs `command`.
+    fn agent(&self, command: &Path) -> Value {
+        let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref())
+            .unwrap()
+            .unwrap_or_default();
+        json!({
+            "kind": "driver",
+            "command": [command],
+            "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo,
+                git::SHARED_GIT_ENV: self.repo.join(".git"), GIT_HELPERS_ENV: helpers },
+            "home_files": [{ "source": self.login, "target": LOGIN_TARGET }],
+            "home_writable": [home::WRITABLE_DIR],
+        })
     }
 
     fn worktree_count(&self, sup: &Supervisor) -> usize {

@@ -15,7 +15,7 @@ use super::{Fixture, call, start_agent};
 pub const REMEMBER_PROMPT: &str = "what do you remember";
 /// The file of that memory, and what each turn adds.
 const NOTES: &str = "notes";
-const NOTE: &str = "+";
+pub const NOTE: &str = "+";
 /// In the worktree, tells the agent where every chat is kept.
 const CHATS_PATH_FILE: &str = "chats-path";
 
@@ -27,6 +27,7 @@ pub fn remember(opened: &Value) -> String {
     std::fs::write(&notes, format!("{before}{NOTE}")).unwrap();
     let chats = std::fs::read_to_string(CHATS_PATH_FILE).unwrap_or_default();
     json!({
+        "model": opened["model"],
         "resumed": opened["resumeSessionId"],
         "told": opened["capsuleContext"].is_string(),
         "memory": before,
@@ -35,13 +36,13 @@ pub fn remember(opened: &Value) -> String {
     .to_string()
 }
 
-fn ask(sup: &Supervisor, fx: &Fixture, id: &str) -> Value {
+pub fn ask(sup: &Supervisor, fx: &Fixture, id: &str) -> Value {
     let params = json!({ "repoPath": fx.repo, "id": id, "prompt": REMEMBER_PROMPT });
     let turn = call(sup, "agent/prompt", &params).unwrap();
     serde_json::from_str(turn["text"].as_str().unwrap()).unwrap()
 }
 
-fn on(sup: &Supervisor, fx: &Fixture, method: &str, id: &str) -> Result<Value, String> {
+pub fn on(sup: &Supervisor, fx: &Fixture, method: &str, id: &str) -> Result<Value, String> {
     call(sup, method, &json!({ "repoPath": fx.repo, "id": id }))
 }
 
@@ -72,7 +73,8 @@ pub fn a_stopped_agent_goes_on_with_its_memory(fx: &Fixture) {
         fx.data.join(CHATS_DIR).as_os_str().as_encoded_bytes(),
     )
     .unwrap();
-    let new = json!({ "resumed": null, "told": false, "memory": "", "sees_chats": false });
+    let new =
+        json!({ "model": null, "resumed": null, "told": false, "memory": "", "sees_chats": false });
     assert_eq!(ask(&sup, fx, &id), new);
     assert_eq!(listed(&sup, fx, &id).unwrap()["running"], true);
     on(&sup, fx, "agent/stop", &id).unwrap();
@@ -95,7 +97,7 @@ pub fn a_stopped_agent_goes_on_with_its_memory(fx: &Fixture) {
         running["task"], REMEMBER_PROMPT,
         "it keeps its first message"
     );
-    let again = json!({ "resumed": "s-1", "told": false, "memory": NOTE, "sees_chats": false });
+    let again = json!({ "model": null, "resumed": "s-1", "told": false, "memory": NOTE, "sees_chats": false });
     assert_eq!(ask(&sup, fx, &id), again);
     assert_eq!(ask(&sup, fx, &other), new, "a memory of its own");
 

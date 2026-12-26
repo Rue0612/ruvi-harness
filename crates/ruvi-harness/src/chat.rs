@@ -24,9 +24,9 @@ use crate::host::{Host, HostError};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::worktrees::{AgentWorktree, WorktreeError};
 use ruvi_plugin_sdk::protocol::{
-    ChatOpenParams, InputRef, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
-    UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputStatusParams,
-    UiInputSubmitParams, methods,
+    ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
+    UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams,
+    methods,
 };
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -37,6 +37,7 @@ use crate::chat_output::{self, ChatOut, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::mode::{Mode, SWITCH_MODE};
+use crate::models_rows::Choice;
 use crate::outcome::{Agent, Outcomes};
 use crate::review::Reviews;
 
@@ -76,6 +77,8 @@ struct Chat {
     outbox: Outbox,
     /// What the next message is sent in.
     mode: Mode,
+    /// The agent and model it talks to, when the daemon said.
+    ai: Option<Choice>,
 }
 
 /// The open chats, by input box.
@@ -96,8 +99,10 @@ impl Chats {
     /// Chats that are saved, and whose turns end in a review when the
     /// daemon's write policy is `review`.
     pub fn new(host: Host) -> Self {
+        let outcomes = Outcomes::default();
         Self {
-            reviews: Some(Reviews::default()),
+            reviews: Some(Reviews::new(outcomes.clone())),
+            outcomes,
             saver: Some(Saver::new(host)),
             ..Self::default()
         }
@@ -124,6 +129,7 @@ impl Chats {
     pub fn flow_closed(&self, params: &Value) {
         if let Some(reviews) = &self.reviews {
             reviews.mutations.closed(params);
+            reviews.tests.closed(params);
         }
     }
 
@@ -160,12 +166,20 @@ impl Chats {
         Some(chat.feed.clone())
     }
 
-    /// Takes a `review/resolved`.
-    pub fn review_resolved(&self, params: Value) {
+    /// Takes a `review/resolved`. Returns the agent whose work the user
+    /// accepted whole.
+    pub fn review_resolved(&self, host: &Host, params: Value) -> Option<Agent> {
         if let Some(reviews) = &self.reviews {
-            reviews.resolved(&params);
+            reviews.resolved(host, &params);
         }
-        self.outcomes.resolved(params);
+        self.outcomes.resolved(params)
+    }
+
+    /// Takes a `review/undone`.
+    pub fn review_undone(&self, host: &Host, params: &Value) {
+        if let Some(reviews) = &self.reviews {
+            reviews.undone(host, params);
+        }
     }
 
     /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,
@@ -248,7 +262,7 @@ impl Chats {
             return;
         };
         chat.mode = chat.mode.switched();
-        show_mode(host, p.input.0, chat.mode);
+        ai::show_status(host, p.input.0, chat.mode, chat.ai.as_ref());
     }
 
     /// Takes a `chat/open`: shows what the block stands for.
@@ -361,31 +375,13 @@ async fn tell(host: &Host, message: &str) {
 /// Opens the file a tool call names, in a tab. Most calls name none, and
 /// opening those does nothing.
 async fn open_file(host: &Host, worktree: &Path, words: &str) {
-    let Some(path) = named_file(worktree, words) else {
-        return;
-    };
-    let params = json!({ "path": path, "target": "tab" });
-    if let Err(err) = host
-        .request::<_, Value>(methods::EDITOR_OPEN, &params)
-        .await
-    {
-        tell(host, &format!("cannot open the file: {}", err.message)).await;
-    }
-}
-
-/// Shows `mode` in the statusline. An older Ruvi has no place for it.
-fn show_mode(host: &Host, input: u64, mode: Mode) {
-    let (host, status) = (host.clone(), vec![mode.span()]);
-    tokio::spawn(async move {
-        let params = UiInputStatusParams {
-            input: InputRef(input),
-            status,
-        };
-        let shown = host.request::<_, Value>(methods::UI_INPUT_STATUS, &params);
-        if let Err(err) = shown.await {
-            eprintln!("ruvi-harness: cannot show the mode: {err}");
+    if let Some(path) = named_file(worktree, words) {
+        let params = json!({ "path": path, "target": "tab" });
+        let opened = host.request::<_, Value>(methods::EDITOR_OPEN, &params);
+        if let Err(err) = opened.await {
+            tell(host, &format!("cannot open the file: {}", err.message)).await;
         }
-    });
+    }
 }
 
 /// How a chat starts.
@@ -395,8 +391,12 @@ pub struct Start {
     pub mode: Mode,
     /// The key that switches it.
     pub mode_key: String,
+    /// The key that changes its agent or model; empty for none.
+    pub ai_key: String,
     /// What the chat says first, after what it showed before.
     pub notice: Option<ChatOut>,
+    /// Whether its agent worked before. A team's agent did, in no chat.
+    pub goes_on: bool,
 }
 
 /// Opens the chat tab on `worktree`, with what the chat showed before and
@@ -413,37 +413,33 @@ pub async fn open(
         Some(saver) => saver.read(&target).await,
         None => Ok(Vec::new()),
     };
-    // Only a chat that went before can have work not yet reviewed.
-    let earlier = history.as_ref().is_ok_and(|blocks| !blocks.is_empty());
-    let TabOpenResult {
-        tab: TabRef(tab), ..
-    } = host
-        .request(
-            methods::TAB_OPEN,
-            &TabOpenParams {
-                root: worktree.to_string_lossy().into_owned(),
-                title: Some(format!("{TAB_TITLE_PREFIX} {}", target.id)),
-                focus: true,
-                transcript: false,
-                chat: true,
-                home: false,
-                at_start: false,
-            },
-        )
-        .await?;
-    let UiInputOpenResult {
-        input: InputRef(input),
-    } = host
-        .request(
-            methods::UI_INPUT_OPEN,
-            &UiInputOpenParams {
-                tab: TabRef(tab),
-                prompt: Some(INPUT_PROMPT.to_owned()),
-                placeholder: Some(INPUT_PLACEHOLDER.to_owned()),
-                keys: vec![Mode::key(&start.mode_key)],
-            },
-        )
-        .await?;
+    // Only an agent that worked before can have work not yet reviewed.
+    let earlier = start.goes_on || history.as_ref().is_ok_and(|blocks| !blocks.is_empty());
+    let tab_params = TabOpenParams {
+        root: worktree.to_string_lossy().into_owned(),
+        title: Some(format!("{TAB_TITLE_PREFIX} {}", target.id)),
+        focus: true,
+        transcript: false,
+        chat: true,
+        home: false,
+        at_start: false,
+    };
+    let tab = host
+        .request::<_, TabOpenResult>(methods::TAB_OPEN, &tab_params)
+        .await?
+        .tab
+        .0;
+    let input_params = UiInputOpenParams {
+        tab: TabRef(tab),
+        prompt: Some(INPUT_PROMPT.to_owned()),
+        placeholder: Some(INPUT_PLACEHOLDER.to_owned()),
+        keys: ai::box_keys(&start),
+    };
+    let input = host
+        .request::<_, UiInputOpenResult>(methods::UI_INPUT_OPEN, &input_params)
+        .await?
+        .input
+        .0;
     // An older Ruvi ignores `chat: true` and opens a plain tab.
     let nothing = json!({ "tab": tab, "blocks": [] });
     host.request::<_, Value>(methods::CHAT_PENDING, &nothing)
@@ -467,21 +463,31 @@ pub async fn open(
     if let Some(notice) = start.notice {
         feed.show(notice);
     }
+    // Asked only where the chat can change it.
+    let ai = if start.ai_key.is_empty() {
+        None
+    } else {
+        ai::running(&target).await
+    };
+    let shown = ai.clone();
     let chat = Chat {
         target,
         worktree,
         feed,
         outbox: Outbox::default(),
         mode: start.mode,
+        ai,
     };
     chats.lock().insert(input, chat);
-    show_mode(host, input, start.mode);
+    ai::show_status(host, input, start.mode, shown.as_ref());
     if earlier {
         chats.review_unfinished(host, input);
     }
     Ok(input)
 }
 
+#[path = "chat_ai.rs"]
+mod ai;
 #[path = "chat_team.rs"]
 mod team;
 #[path = "chat_unfinished.rs"]

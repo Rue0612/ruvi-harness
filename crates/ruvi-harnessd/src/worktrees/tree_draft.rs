@@ -15,7 +15,7 @@ use crate::git_reader::ObjectId;
 /// Git's global option that turns off pathspec magic and globs.
 const LITERAL_PATHSPECS: &str = "--literal-pathspecs";
 /// Git's variable that names the index file.
-const INDEX_ENV: &str = "GIT_INDEX_FILE";
+pub(super) const INDEX_ENV: &str = "GIT_INDEX_FILE";
 /// What git adds to an index's name while it writes it.
 const LOCK_SUFFIX: &str = ".lock";
 /// Git's mode of a file that is not executable.
@@ -34,7 +34,8 @@ pub struct TreeEntry {
 
 impl TreeEntry {
     /// Whether it is a file, not a link or a submodule.
-    fn is_plain(&self) -> bool {
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
         [REGULAR_FILE_MODE, EXECUTABLE_FILE_MODE].contains(&self.mode.as_str())
     }
 }
@@ -187,9 +188,24 @@ impl<'a> TreeDraft<'a> {
     /// # Errors
     /// When git fails, or refuses the path.
     pub fn put(&self, path: &str, mode: Option<&str>, text: &str) -> Result<(), WorktreeError> {
-        let store = ["hash-object", "-w", "--stdin"];
-        let blob = self.store.repo().run_with_input(&store, text)?;
+        let blob = self.store_text(text)?;
         self.set(path, mode.unwrap_or(REGULAR_FILE_MODE), &blob)
+    }
+
+    /// Puts `text` at `path` as [`Self::put`] does, in place of anything there:
+    /// also a directory, or a file where the path has one.
+    ///
+    /// # Errors
+    /// When git fails.
+    pub fn replace(&self, path: &str, text: &str) -> Result<(), WorktreeError> {
+        let entry = format!("{REGULAR_FILE_MODE},{},{path}", self.store_text(text)?);
+        self.git(&["update-index", "--add", "--replace", "--cacheinfo", &entry])?;
+        Ok(())
+    }
+
+    fn store_text(&self, text: &str) -> Result<String, GitError> {
+        let store = ["hash-object", "-w", "--stdin"];
+        self.store.repo().run_with_input(&store, text)
     }
 
     /// Leaves `path` out.
@@ -199,6 +215,17 @@ impl<'a> TreeDraft<'a> {
     pub fn remove(&self, path: &str) -> Result<(), WorktreeError> {
         self.git(&["update-index", "--force-remove", "--", path])?;
         Ok(())
+    }
+
+    /// Settles `file` with the version of its current side.
+    ///
+    /// # Errors
+    /// When git fails.
+    pub fn keep_current(&self, file: &Contested) -> Result<(), WorktreeError> {
+        match &file.current {
+            Some(entry) => self.set(&file.path, &entry.mode, entry.blob.as_str()),
+            None => self.remove(&file.path),
+        }
     }
 
     fn set(&self, path: &str, mode: &str, blob: &str) -> Result<(), WorktreeError> {

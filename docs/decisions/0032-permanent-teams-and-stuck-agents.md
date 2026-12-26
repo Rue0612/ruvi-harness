@@ -25,7 +25,7 @@ Accepted, 2026-12-26. Replaces item 2 of [0013](./0013-collective.md), "Teams ar
 **Limits:**
 - Nobody watches these turns yet, so a tool that needs your yes is refused.
 - A task starts from your last commit. Accepted code that you did not commit is not in it yet (PR 12 of the design).
-- The review shows the test's file empty. The plan has its code.
+- The review showed the test's file empty. Since [0047](./0047-the-test-that-judged-a-task-is-in-its-review.md) it has the test.
 - An agent's code runs in the same process as its test, so a hostile one can fake a pass or read the test. Your review is the last gate.
 
 **Why:**

@@ -9,7 +9,16 @@
 
 pub mod areas;
 mod brief;
+pub mod contracts;
+pub mod names;
+mod queue;
 mod saved;
+mod start_map;
+pub mod suggest;
+mod talk;
+mod talk_answers;
+mod talk_turns;
+mod together;
 mod work;
 
 #[cfg(test)]
@@ -17,9 +26,15 @@ mod areas_tests;
 #[cfg(test)]
 mod brief_tests;
 #[cfg(test)]
+mod queue_tests;
+#[cfg(test)]
 mod saved_tests;
 #[cfg(test)]
+mod start_map_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod together_tests;
 
 use std::collections::BTreeMap;
 
@@ -27,8 +42,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::plan::{Plan, Problem, Task};
 
-pub use self::brief::{brief, try_again};
+pub use self::brief::{brief, keep_contracts, try_again};
 use self::saved::SavedTeam;
+pub use self::start_map::{START_MAP_BYTES, start_map};
+use self::talk::{Agreement, Mail, OPEN_LETTER};
+pub use self::talk::{Answer, TOOL_TEAM_FORM};
+pub use self::talk_answers::{FormError, HelpReason, Question};
+pub use self::talk_turns::AfterTurn;
+pub use self::together::{Code, GoesBack, Together};
 pub use self::work::{Closed, Failure, Why, Work};
 use self::work::{MAX_SAME_FAILURES, Stage};
 
@@ -43,6 +64,9 @@ pub enum TaskState {
     Paused,
     /// Its agent works on it.
     Working,
+    /// Its test passes with its work alone. It waits to be tested with the
+    /// work of the tasks whose contracts it uses.
+    Joining,
     /// Its test passes, and the user has not accepted it yet.
     NeedsReview,
     /// Its agents gave up, and the user decides.
@@ -56,7 +80,7 @@ pub enum TaskState {
 pub enum GoalState {
     /// No agent works: it waits for the user or for a free agent.
     Waiting,
-    /// Some agent works.
+    /// Some agent works, or tasks are tested together.
     Running,
     /// No new agent opens until the user goes on.
     Paused,
@@ -102,6 +126,8 @@ pub struct Team {
     plan: Plan,
     work: BTreeMap<String, Work>,
     paused: Option<String>,
+    /// What the agents agreed on the contracts since the plan.
+    agreements: BTreeMap<String, Agreement>,
 }
 
 impl Team {
@@ -120,6 +146,7 @@ impl Team {
             work: ids.map(|id| (id, Work::default())).collect(),
             plan,
             paused: None,
+            agreements: BTreeMap::new(),
         })
     }
 
@@ -141,8 +168,9 @@ impl Team {
         let work = self.work.get(task)?;
         Some(match work.stage {
             Stage::Open if !self.may_start(task) => TaskState::Waiting,
-            Stage::Open if self.paused.is_some() => TaskState::Paused,
-            Stage::Open => TaskState::Next,
+            Stage::Open | Stage::Back { .. } if self.paused.is_some() => TaskState::Paused,
+            Stage::Open | Stage::Back { .. } => TaskState::Next,
+            Stage::Joining { .. } => TaskState::Joining,
             Stage::Working { .. } => TaskState::Working,
             Stage::Review { .. } => TaskState::NeedsReview,
             Stage::Stuck => TaskState::Stuck,
@@ -157,11 +185,15 @@ impl Team {
         find(task).is_some_and(|task| task.after.iter().all(done))
     }
 
-    /// The tasks an agent may open for now, in the plan's order.
+    /// The tasks a new agent may open for now, in the plan's order.
     #[must_use]
     pub fn ready(&self) -> Vec<&str> {
         let ids = self.plan.tasks.iter().map(|task: &Task| task.id.as_str());
-        ids.filter(|id| self.state(id) == Some(TaskState::Next))
+        let open = |id: &&str| {
+            let work = self.work.get(*id);
+            work.is_some_and(|work| matches!(work.stage, Stage::Open))
+        };
+        ids.filter(|id| self.state(id) == Some(TaskState::Next) && open(id))
             .collect()
     }
 
@@ -173,7 +205,7 @@ impl Team {
             GoalState::Done
         } else if self.paused.is_some() {
             GoalState::Paused
-        } else if works.any(|work| work.agent().is_some()) {
+        } else if works.any(|work| work.agent().is_some()) || self.to_test_together().is_some() {
             GoalState::Running
         } else {
             GoalState::Waiting
@@ -220,14 +252,18 @@ impl Team {
     ///
     /// When the task is not [`ready`](Self::ready).
     pub fn start(&mut self, task: &str, agent: &str) -> Result<(), TeamError> {
-        match self.state(task) {
-            None => Err(TeamError::Unknown),
-            Some(TaskState::Next) => {
-                self.work_mut(task)?.give(agent);
-                Ok(())
-            }
-            Some(_) => Err(TeamError::NotReady),
+        if !self.work.contains_key(task) {
+            return Err(TeamError::Unknown);
         }
+        if !self.ready().contains(&task) {
+            return Err(TeamError::NotReady);
+        }
+        let work = self.work_mut(task)?;
+        work.give(agent);
+        work.code = None;
+        work.mail = Mail::default();
+        self.join_talks(task);
+        Ok(())
     }
 
     /// The test of `task` failed after `agent` said it was done.
@@ -248,7 +284,7 @@ impl Team {
         if same < MAX_SAME_FAILURES {
             return Ok(AfterFailure::TryAgain);
         }
-        work.close(agent, Why::SameFailure(failure))
+        self.close(task, agent, Why::SameFailure(failure))
     }
 
     /// `agent` closes without finishing `task`.
@@ -257,7 +293,9 @@ impl Team {
     ///
     /// When the task is not with that agent.
     pub fn close(&mut self, task: &str, agent: &str, why: Why) -> Result<AfterFailure, TeamError> {
-        self.work_mut(task)?.close(agent, why)
+        let after = self.work_mut(task)?.close(agent, why)?;
+        self.leave_talks(task);
+        Ok(after)
     }
 
     /// `agent` is gone with its memory, and it is not its fault: the task
@@ -270,20 +308,30 @@ impl Team {
         let work = self.work_mut(task)?;
         work.failures_of(agent)?;
         work.stage = Stage::Open;
+        self.leave_talks(task);
         Ok(())
     }
 
-    /// The test of `task` passes: the user reviews what `agent` did.
+    /// The test of `task` passes with the work of `agent` alone. The user
+    /// reviews it, unless it has to be tested with the work of others first.
     ///
     /// # Errors
     ///
     /// When the task is not with that agent.
     pub fn passed(&mut self, task: &str, agent: &str) -> Result<(), TeamError> {
         let work = self.work_mut(task)?;
-        work.failures_of(agent)?;
-        work.stage = Stage::Review {
-            agent: agent.to_owned(),
+        let failures = std::mem::take(work.failures_of(agent)?);
+        let agent = agent.to_owned();
+        let alone = work.code.as_ref().is_none_or(|code| code.with.is_empty());
+        work.stage = if alone {
+            Stage::Review { agent }
+        } else {
+            Stage::Joining { agent, failures }
         };
+        if self.has_news(task) {
+            // It came while the test ran.
+            self.call_back(task, OPEN_LETTER);
+        }
         Ok(())
     }
 
@@ -294,9 +342,10 @@ impl Team {
     /// When it does not wait for a review.
     pub fn accept(&mut self, task: &str) -> Result<(), TeamError> {
         let work = self.work_mut(task)?;
-        let Stage::Review { .. } = work.stage else {
+        let Stage::Review { agent } = &work.stage else {
             return Err(TeamError::NotInReview);
         };
+        work.done_by = Some(agent.clone());
         work.stage = Stage::Done;
         Ok(())
     }
@@ -314,7 +363,9 @@ impl Team {
         };
         let agent = agent.clone();
         work.give(&agent);
-        work.agent().ok_or(TeamError::NotItsAgent)
+        self.doubt_users(task);
+        let work = self.work(task).and_then(Work::agent);
+        work.ok_or(TeamError::NotItsAgent)
     }
 
     /// The user wants one more agent on `task`.

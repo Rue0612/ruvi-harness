@@ -1,0 +1,278 @@
+//! The text of a plan in an editor tab (harness decision `0046`). The plugin
+//! keeps it in a file of its own, and sends it to the daemon each time the
+//! user writes that file.
+
+use std::collections::HashMap;
+use std::io::{self, Write as _};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::protocol::{Level, methods};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::agents_map_cards::count;
+use crate::host::Host;
+
+/// The event of Ruvi when a file was written.
+pub(crate) const WRITTEN: &str = "BufWritePost";
+/// The folder of these files, in the plugin's data directory.
+pub const PLANS_DIR: &str = "plans";
+/// Only the user reads them: they have the tests that no agent may see.
+const DIR_MODE: u32 = 0o700;
+const FILE_MODE: u32 = 0o600;
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// Characters of the hash in a file's name.
+const SHORT: usize = 12;
+
+/// A plan whose text is open.
+#[derive(Clone, Debug)]
+pub struct Edit {
+    /// `daemon.sock`.
+    pub socket: PathBuf,
+    /// The draft's id.
+    pub goal: String,
+    /// Of the text the daemon has.
+    pub hash: String,
+    pub text: String,
+}
+
+/// What `team/change` answers.
+#[derive(Debug, Deserialize)]
+struct Answer {
+    hash: Option<String>,
+    #[serde(default)]
+    problems: Vec<Problem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Problem {
+    line: Option<u32>,
+    message: String,
+}
+
+#[derive(Deserialize)]
+struct Event {
+    event: String,
+    path: Option<PathBuf>,
+}
+
+/// The plans whose text is open, by file.
+#[derive(Clone, Default)]
+pub struct PlanTexts {
+    open: Arc<Mutex<HashMap<PathBuf, Edit>>>,
+    /// One text at a time, so that each names the hash after the last.
+    sending: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// The file of `edit` in `dir`. Another text of the same plan has another
+/// file, so what the user has not sent is never written over.
+fn file(dir: &Path, edit: &Edit) -> PathBuf {
+    let letters = |text: &str| -> String {
+        let safe = |c: &char| c.is_ascii_alphanumeric() || *c == '-';
+        text.chars().filter(safe).collect()
+    };
+    let hash: String = letters(&edit.hash).chars().take(SHORT).collect();
+    dir.join(format!("{}-{hash}.toml", letters(&edit.goal)))
+}
+
+/// Makes `dir`. Ruvi names files in its events without links in the path, so
+/// this does too.
+fn place(dir: &Path) -> io::Result<PathBuf> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true).mode(DIR_MODE).create(dir)?;
+    dir.canonicalize()
+}
+
+/// Writes `text` to a new file at `path`. A link there is not followed.
+fn write(path: &Path, text: &str) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    let mut file = options
+        .write(true)
+        .create_new(true)
+        .mode(FILE_MODE)
+        .open(path)?;
+    file.write_all(text.as_bytes())
+}
+
+/// The line where the task `id` starts, from 1.
+fn line_of(text: &str, id: &str) -> Option<usize> {
+    let is_its = |line: &str| {
+        let value = line.trim().strip_prefix("id")?.trim_start();
+        let value = value.strip_prefix('=')?.trim();
+        Some(value.trim_matches(['"', '\'']) == id)
+    };
+    let at = text.lines().position(|line| is_its(line) == Some(true))?;
+    Some(at + 1)
+}
+
+/// What the user is told of `problems`: the first, and how many more.
+fn told(problems: &[Problem]) -> Option<String> {
+    let first = problems.first()?;
+    let mut text = first
+        .line
+        .map_or_else(String::new, |at| format!("line {at}: "));
+    text += &first.message;
+    if problems.len() > 1 {
+        text += &format_more(problems.len() - 1);
+    }
+    Some(format!("the plan did not change: {text}"))
+}
+
+fn format_more(more: usize) -> String {
+    format!(" (and {})", count(more, "more problem"))
+}
+
+/// Opens `path` on `line`, which counts from 1 here and from 0 in Ruvi.
+async fn go_to(host: &Host, path: &Path, line: usize, target: &str) -> Result<(), String> {
+    let params = json!({ "path": path, "line": line.saturating_sub(1), "target": target });
+    let opened = host.request::<_, Value>(methods::EDITOR_OPEN, &params);
+    opened.await.map(|_| ()).map_err(|err| err.message)
+}
+
+impl PlanTexts {
+    fn lock(&self) -> MutexGuard<'_, HashMap<PathBuf, Edit>> {
+        // A panic while holding the lock leaves the state usable.
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Opens the text of `edit` in a tab, on the line of `task`. Its file is
+    /// in `dir`, where an old one stays for `days`.
+    pub async fn open(
+        &self,
+        host: &Host,
+        (dir, days): (&Path, u32),
+        edit: Edit,
+        task: Option<&str>,
+    ) -> Result<(), String> {
+        let line = task.and_then(|id| line_of(&edit.text, id)).unwrap_or(1);
+        // Open already: the user goes on where they were.
+        let known = {
+            let open = self.lock();
+            let mut open = open.iter();
+            open.find(|(_, had)| had.goal == edit.goal && had.hash == edit.hash)
+                .map(|(path, _)| path.clone())
+        };
+        if let Some(path) = known {
+            return go_to(host, &path, line, "tab").await;
+        }
+        self.clean(dir, days);
+        let path = place(dir)
+            .map(|dir| file(&dir, &edit))
+            .map_err(|err| err.to_string())?;
+        if !self.has_unsent(&path, &edit) {
+            write(&path, &edit.text).map_err(|err| err.to_string())?;
+        }
+        self.lock().insert(path.clone(), edit);
+        go_to(host, &path, line, "tab").await
+    }
+
+    /// Whether the file at `path` has a text of the user that the daemon did
+    /// not take, from before Ruvi closed or from now.
+    fn has_unsent(&self, path: &Path, edit: &Edit) -> bool {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return false;
+        };
+        let open = self.lock();
+        text != edit.text && open.get(path).is_none_or(|had| had.text != text)
+    }
+
+    /// Takes an `editor/event`: sends the plan whose file was written.
+    pub fn saved(&self, host: &Host, params: &Value) {
+        let Ok(Event { event, path }) = Event::deserialize(params) else {
+            return;
+        };
+        let Some(path) = path.filter(|_| event == WRITTEN) else {
+            return;
+        };
+        if self.lock().contains_key(&path) {
+            let (texts, host) = (self.clone(), host.clone());
+            tokio::spawn(async move { texts.send(&host, &path).await });
+        }
+    }
+
+    async fn send(&self, host: &Host, path: &Path) {
+        let _one = self.sending.lock().await;
+        let Some(edit) = self.lock().get(path).cloned() else {
+            return;
+        };
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) if text == edit.text => return,
+            Ok(text) => text,
+            Err(err) => return tell(host, Level::Error, err.to_string()).await,
+        };
+        let params = json!({ "goal": edit.goal, "hash": edit.hash, "text": text });
+        let client = DaemonClient::new(&edit.socket);
+        let called = tokio::task::spawn_blocking(move || {
+            let answer = client.call("team/change", &params);
+            let answer = answer.map_err(|err| err.to_string())?;
+            serde_json::from_value::<Answer>(answer).map_err(|err| err.to_string())
+        });
+        let answer = called.await.unwrap_or_else(|err| Err(err.to_string()));
+        match answer {
+            Err(problem) => {
+                let message =
+                    format!("the plan did not change, and your text is still here: {problem}");
+                tell(host, Level::Warn, message).await;
+            }
+            Ok(Answer { problems, hash }) => {
+                if let Some(problem) = told(&problems) {
+                    if let Some(line) = problems[0].line {
+                        // Only a help: the message has the line too.
+                        let _ = go_to(host, path, line as usize, "current").await;
+                    }
+                    return tell(host, Level::Warn, problem).await;
+                }
+                if let Some(hash) = hash
+                    && let Some(open) = self.lock().get_mut(path)
+                {
+                    (open.hash, open.text) = (hash, text);
+                }
+                let message = "the plan on the map has your text; nothing started";
+                tell(host, Level::Info, message.to_owned()).await;
+            }
+        }
+    }
+
+    /// Deletes the files before the plugin ends: the daemon has each plan. A
+    /// text that it did not take stays for `days`.
+    pub fn finish(&self, days: u32) {
+        for (path, edit) in self.lock().drain() {
+            let is_kept = std::fs::read_to_string(&path).is_ok_and(|text| text == edit.text);
+            if is_kept || days == 0 {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    /// Deletes the texts in `dir` that nobody wrote for `days`.
+    fn clean(&self, dir: &Path, days: u32) {
+        let kept = DAY * days;
+        let Ok(files) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for file in files.flatten() {
+            let written = file.metadata().and_then(|about| about.modified());
+            let age = written.ok().and_then(|at| at.elapsed().ok());
+            let path = file.path();
+            if age.is_some_and(|age| age > kept) && !self.lock().contains_key(&path) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
+async fn tell(host: &Host, level: Level, message: String) {
+    crate::plugin::show(host, true, level, message).await;
+}
+
+#[cfg(test)]
+#[path = "plan_text_tests.rs"]
+mod tests;

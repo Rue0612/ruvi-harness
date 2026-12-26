@@ -29,7 +29,7 @@ pub(super) fn initialize(
 }
 
 #[tokio::test]
-async fn initialize_answers_protocol_1_and_subscribes_to_nothing() {
+async fn initialize_answers_protocol_1_and_subscribes_to_writes() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
     let required: Vec<&str> = REQUIRED_GRANTS
@@ -42,7 +42,7 @@ async fn initialize_answers_protocol_1_and_subscribes_to_nothing() {
     assert_eq!(answer["id"], 1);
     assert_eq!(
         answer["result"],
-        json!({ "protocolVersion": 1, "subscribe": [] })
+        json!({ "protocolVersion": 1, "subscribe": ["BufWritePost"] })
     );
     let session = plugin.session.as_ref().unwrap();
     assert_eq!(session.data_dir, data.path());
