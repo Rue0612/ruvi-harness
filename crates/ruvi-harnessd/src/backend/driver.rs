@@ -7,23 +7,24 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::permission::{PermissionAsk, PermissionDecision, PermissionRequest, TOO_LONG_MESSAGE};
-use super::stdio::{DEFAULT_RPC_TIMEOUT, RpcWriter, StdioJsonRpc};
+use super::permission::{
+    LATER_MESSAGE, PermissionAsk, PermissionDecision, PermissionRequest, TOO_LONG_MESSAGE,
+};
+use super::transport::{BackendTransport, RPC_METHOD_NOT_FOUND, reject_unexpected_incoming};
 use super::{
     AgentBackend, AgentEvent, BackendCapabilities, BackendError, BackendKind, CancelHandle,
-    DEFAULT_TURN_TIMEOUT, ModelDescriptor, PromptRequest, QuotaExhaustedEvent, SessionHandle,
-    SessionOpenRequest, TurnHooks, TurnReport,
+    ModelDescriptor, PromptRequest, QuotaExhaustedEvent, SessionHandle, SessionOpenRequest,
+    TurnHooks, TurnReport,
 };
 
 /// Wire protocol version spoken with external `ruvi-harness-driver` binaries.
 pub const DRIVER_PROTOCOL_VERSION: u32 = 1;
-const RPC_METHOD_NOT_FOUND: i64 = -32601;
 
 /// JSON-RPC method names defined by the `ruvi-harness-driver` v1 protocol.
 pub mod methods {
@@ -94,14 +95,9 @@ struct DriverPromptParams<'a> {
     mode: ruvi_harness_sandbox::ExecutionMode,
 }
 
-/// Client adapter speaking `ruvi-harness-driver` v1 over [`StdioJsonRpc`].
+/// Client adapter speaking `ruvi-harness-driver` v1 over [`super::stdio::StdioJsonRpc`].
 pub struct DriverBackend {
-    provider_id: String,
-    command: Command,
-    timeout: Duration,
-    turn_timeout: Duration,
-    stderr_log: Option<PathBuf>,
-    transport: Option<StdioJsonRpc>,
+    transport: BackendTransport,
 }
 
 impl DriverBackend {
@@ -112,9 +108,9 @@ impl DriverBackend {
         program: impl AsRef<Path>,
         args: Vec<OsString>,
     ) -> Self {
-        let mut command = Command::new(program.as_ref());
-        command.args(args);
-        Self::from_command(provider_id, command)
+        Self {
+            transport: BackendTransport::new(provider_id, program, args),
+        }
     }
 
     /// Configures a backend launched by a ready `command`, such as the Zone A
@@ -122,40 +118,35 @@ impl DriverBackend {
     #[must_use]
     pub fn from_command(provider_id: impl Into<String>, command: Command) -> Self {
         Self {
-            provider_id: provider_id.into(),
-            command,
-            timeout: DEFAULT_RPC_TIMEOUT,
-            turn_timeout: DEFAULT_TURN_TIMEOUT,
-            stderr_log: None,
-            transport: None,
+            transport: BackendTransport::from_command(provider_id, command),
         }
     }
 
     /// Appends environment variables passed to the driver subprocess.
     #[must_use]
     pub fn with_env(mut self, envs: Vec<(OsString, OsString)>) -> Self {
-        self.command.envs(envs);
+        self.transport = self.transport.with_env(envs);
         self
     }
 
     /// Overrides the per-RPC wall-clock timeout.
     #[must_use]
     pub const fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+        self.transport.timeout = timeout;
         self
     }
 
     /// Appends the backend's stderr to `path` instead of discarding it.
     #[must_use]
     pub fn with_stderr_log(mut self, path: PathBuf) -> Self {
-        self.stderr_log = Some(path);
+        self.transport = self.transport.with_stderr_log(path);
         self
     }
 
     /// Overrides the wall-clock limit of one prompt turn.
     #[must_use]
     pub const fn with_turn_timeout(mut self, timeout: Duration) -> Self {
-        self.turn_timeout = timeout;
+        self.transport.turn_timeout = timeout;
         self
     }
 
@@ -170,45 +161,30 @@ impl DriverBackend {
             "sessionId": session_id,
             "label": label,
         });
-        let raw = self.ensure_transport()?.call_with_handler(
+        let raw = self.transport.ensure_transport()?.call_with_handler(
             methods::FORK,
             &params,
-            reject_unexpected_incoming,
+            |writer, msg| reject_unexpected_incoming(writer, msg, "method not handled"),
         )?;
         let res: DriverSessionResult = serde_json::from_value(raw)?;
         Ok(SessionHandle {
-            provider_id: self.provider_id.clone(),
+            provider_id: self.provider_id().to_owned(),
             session_id: res.session_id,
         })
-    }
-
-    fn ensure_transport(&mut self) -> Result<&mut StdioJsonRpc, BackendError> {
-        if self.transport.is_none() {
-            let stderr = match &self.stderr_log {
-                Some(path) => Stdio::from(super::open_private_log(path)?),
-                None => Stdio::null(),
-            };
-            self.transport = Some(StdioJsonRpc::spawn_with_stderr(
-                &mut self.command,
-                self.timeout,
-                stderr,
-            )?);
-        }
-        self.transport.as_mut().ok_or(BackendError::TransportClosed)
     }
 }
 
 impl AgentBackend for DriverBackend {
     fn provider_id(&self) -> &str {
-        &self.provider_id
+        self.transport.provider_id()
     }
 
     fn initialize(&mut self) -> Result<BackendCapabilities, BackendError> {
         let params = json!({ "protocolVersion": DRIVER_PROTOCOL_VERSION });
-        let raw = self.ensure_transport()?.call_with_handler(
+        let raw = self.transport.ensure_transport()?.call_with_handler(
             methods::INITIALIZE,
             &params,
-            reject_unexpected_incoming,
+            |writer, msg| reject_unexpected_incoming(writer, msg, "method not handled"),
         )?;
         let parsed: DriverInitResult = serde_json::from_value(raw)?;
         if parsed.protocol_version != DRIVER_PROTOCOL_VERSION {
@@ -218,7 +194,7 @@ impl AgentBackend for DriverBackend {
             )));
         }
         Ok(BackendCapabilities {
-            provider_id: self.provider_id.clone(),
+            provider_id: self.provider_id().to_owned(),
             kind: BackendKind::Driver,
             models: parsed.models,
             supports_fork: parsed.supports_fork,
@@ -229,14 +205,14 @@ impl AgentBackend for DriverBackend {
 
     fn open_session(&mut self, req: &SessionOpenRequest) -> Result<SessionHandle, BackendError> {
         let params = serde_json::to_value(req)?;
-        let raw = self.ensure_transport()?.call_with_handler(
+        let raw = self.transport.ensure_transport()?.call_with_handler(
             methods::SESSION_OPEN,
             &params,
-            reject_unexpected_incoming,
+            |writer, msg| reject_unexpected_incoming(writer, msg, "method not handled"),
         )?;
         let res: DriverSessionResult = serde_json::from_value(raw)?;
         Ok(SessionHandle {
-            provider_id: self.provider_id.clone(),
+            provider_id: self.provider_id().to_owned(),
             session_id: res.session_id,
         })
     }
@@ -253,8 +229,8 @@ impl AgentBackend for DriverBackend {
         })?;
         let mut events = Vec::new();
         let mut quota_exhausted: Option<QuotaExhaustedEvent> = None;
-        let turn_timeout = self.turn_timeout;
-        let raw = self.ensure_transport()?.call_with_timeout(
+        let turn_timeout = self.transport.turn_timeout();
+        let raw = self.transport.ensure_transport()?.call_with_timeout(
             methods::PROMPT,
             &params,
             turn_timeout,
@@ -291,7 +267,7 @@ impl AgentBackend for DriverBackend {
     }
 
     fn cancel_handle(&mut self, session_id: &str) -> Result<CancelHandle, BackendError> {
-        let transport = self.ensure_transport()?;
+        let transport = self.transport.ensure_transport()?;
         Ok(CancelHandle {
             writer: transport.writer(),
             process: transport.process(),
@@ -301,19 +277,12 @@ impl AgentBackend for DriverBackend {
     }
 
     fn shutdown(&mut self) -> Result<(), BackendError> {
-        if let Some(mut transport) = self.transport.take() {
+        if let Some(mut transport) = self.transport.take_transport() {
             let _ = transport.send_notification(methods::SHUTDOWN, &Value::Null);
             transport.shutdown()?;
         }
         Ok(())
     }
-}
-
-fn reject_unexpected_incoming(writer: &mut RpcWriter, msg: &Value) -> Result<(), BackendError> {
-    if let (Some(id), Some(_method)) = (msg.get("id"), msg.get("method")) {
-        writer.send_error(id, RPC_METHOD_NOT_FOUND, "method not handled")?;
-    }
-    Ok(())
 }
 
 /// Answers `driver/request_permission`; a request that does not parse is
@@ -327,6 +296,9 @@ fn permission_answer(msg: &Value, ask: &mut PermissionAsk<'_>) -> Value {
         Some(PermissionDecision::Allow) => json!({ "decision": DECISION_ALLOW }),
         Some(PermissionDecision::TooLong) => {
             json!({ "decision": DECISION_DENY, "message": TOO_LONG_MESSAGE })
+        }
+        Some(PermissionDecision::Later) => {
+            json!({ "decision": DECISION_DENY, "message": LATER_MESSAGE })
         }
         Some(PermissionDecision::Deny) | None => {
             json!({ "decision": DECISION_DENY, "message": DENY_MESSAGE })

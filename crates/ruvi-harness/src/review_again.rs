@@ -9,11 +9,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::sync::Mutex as Turn;
 
-use crate::host::Host;
-use crate::protocol::methods;
+use ruvi_plugin_sdk::protocol::methods;
+
 use crate::review_heads::{Agent, lock};
 use crate::review_proofs::{OpenedReview, prove};
 use crate::review_rejoin::{changed_nodes, rejoin};

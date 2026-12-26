@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use super::explain::assert_unavailable;
 use super::git::git;
+use super::team_asks::is_answer;
+use super::team_clash::FIX_PROMPT;
 use super::{BACKEND, Fixture, call};
 
 /// How the first message of a team's agent starts.
@@ -40,11 +42,14 @@ pub fn is_team_prompt(prompt: &str) -> bool {
         || prompt.starts_with(FAILED_PROMPT_START)
         || prompt.starts_with(CUT_PROMPT_START)
         || prompt == REVIEW_PROMPT
+        || prompt.contains(FIX_PROMPT)
+        || is_answer(prompt)
 }
 
 /// Does the task as told. Runs in the agent.
 pub fn work(prompt: &str) -> String {
-    if let Some(done) = super::team_queue::work(prompt) {
+    let done = super::team_queue::work(prompt).or_else(|| super::team_clash::work(prompt));
+    if let Some(done) = done.or_else(|| super::team_asks::work(prompt)) {
         return done;
     }
     if prompt.starts_with(TEAM_PROMPT_START) {
@@ -262,7 +267,22 @@ pub fn a_team_does_its_plan() {
     assert_eq!(status["quotaSnapshot"]["usage"]["active_agents"], 0);
     let gone = call(&sup, "team/read", &json!({})).unwrap();
     assert_eq!(gone["read"], json!(["goal-1"]));
+    a_message_holds_no_place(&sup, &fx, &agent);
     println!("test a_team_does_its_plan ... ok");
+}
+
+/// Talking to a team's agent after its task starts it for that turn alone.
+fn a_message_holds_no_place(sup: &Supervisor, fx: &Fixture, agent: &Value) {
+    let listed = call(sup, "chat/list", &json!({ "repoPath": fx.repo })).unwrap();
+    let chats = listed["chats"].as_array().unwrap();
+    let chat = chats.iter().find(|chat| chat["id"] == *agent).unwrap();
+    assert_eq!(chat["team"], true, "{chat}");
+    let its = json!({ "repoPath": fx.repo, "id": agent });
+    call(sup, "chat/continue", &its).unwrap();
+    let turn = json!({ "repoPath": fx.repo, "id": agent, "prompt": REVIEW_PROMPT });
+    call(sup, "agent/prompt", &turn).unwrap();
+    let status = call(sup, "daemon/status", &Value::Null).unwrap();
+    assert_eq!(status["quotaSnapshot"]["usage"]["active_agents"], 0);
 }
 
 pub fn wait_for_no_agent(sup: &Supervisor) {
@@ -272,6 +292,22 @@ pub fn wait_for_no_agent(sup: &Supervisor) {
     {
         assert!(start.elapsed() < LONGEST, "an agent still runs");
         std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// The supervisor of a daemon that started again with the goal `saved` in
+/// `file`. The threads of the one before are still in this process, and may
+/// delete the file of their stopped goal once more: then it starts again.
+pub fn started_again(file: &Path, saved: &[u8], start: impl Fn() -> Supervisor) -> Supervisor {
+    let begin = Instant::now();
+    loop {
+        std::fs::write(file, saved).unwrap();
+        let sup = start();
+        sup.bring_teams_back();
+        if goal_now(&sup) != Value::Null {
+            return sup;
+        }
+        assert!(begin.elapsed() < LONGEST, "the goal is not back");
     }
 }
 
@@ -345,6 +381,9 @@ pub fn a_team_that_cannot_start_says_why() {
     let set = call(&sup, "team/set_areas", &areas).unwrap();
     let now = call(&sup, "team/areas", &json!({ "repoPath": fx.repo })).unwrap();
     assert_eq!(set, now);
+    let unknown = json!({ "repoPath": fx.repo, "goals": { "goal-9": 4 } });
+    let err = call(&sup, "team/set_places", &unknown).unwrap_err();
+    assert!(err.contains("no goal"), "{err}");
     let unknown = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan(), "area": "x" });
     let err = call(&sup, "team/start", &unknown).unwrap_err();
     assert!(err.contains("no such team"), "{err}");
@@ -418,10 +457,8 @@ pub fn a_team_goes_on_after_the_daemon_started_again() {
     on(&sup, "team/stop", &json!({})).unwrap();
     assert!(!file.exists(), "a stopped goal leaves the disk");
     wait_for_no_agent(&sup);
-    std::fs::write(&file, saved).unwrap();
 
-    let sup = fx.supervisor_with(&exe, &one, &json!({}));
-    sup.bring_teams_back();
+    let sup = started_again(&file, &saved, || fx.supervisor_with(&exe, &one, &json!({})));
     let goal = goal_now(&sup);
     assert_eq!(goal["state"], "paused");
     let list = call(&sup, "agent/list", &Value::Null).unwrap();

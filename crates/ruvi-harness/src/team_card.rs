@@ -3,11 +3,11 @@
 //! the numbers on it, and its answers only call a function: no model runs.
 
 use ruvi_harnessd::agent_team::TeamChoice;
+use ruvi_plugin_sdk::protocol::{ChatBlockRef, ConfirmChoice, UiConfirmParams};
 use serde_json::Value;
 
-use crate::confirm::{AskOutcome, choose, wait};
-use crate::host::Host;
-use crate::protocol::{ChatBlockRef, ConfirmChoice, ConfirmParams};
+use crate::confirm::{AskOutcome, choose_while, wait};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// The card's title.
 const TITLE: &str = "One agent is enough";
@@ -48,13 +48,13 @@ fn message(ask: &Value) -> String {
 
 /// The card in block `at` of the agent's chat.
 #[must_use]
-pub fn card(ask: &Value, at: ChatBlockRef) -> ConfirmParams {
+pub fn card(ask: &Value, at: ChatBlockRef) -> UiConfirmParams {
     let choice = |choice: TeamChoice| ConfirmChoice {
         id: choice.id().to_owned(),
         label: label(choice).to_owned(),
         shortcut: None,
     };
-    ConfirmParams {
+    UiConfirmParams {
         title: TITLE.to_owned(),
         message: message(ask),
         choices: TeamChoice::ALL.map(choice).to_vec(),
@@ -76,14 +76,16 @@ pub fn words(ask: &Value, ended: Option<&Result<TeamChoice, AskOutcome>>) -> Str
     }
 }
 
-/// Asks the user in block `at`. Only an explicit choice is one.
+/// Asks the user in block `at`, for as long as `waits` says that the agent
+/// does. Only an explicit choice is one.
 pub(crate) fn ask(
     runtime: &tokio::runtime::Handle,
     host: &Host,
     ask: &Value,
     at: ChatBlockRef,
+    waits: impl FnMut() -> bool,
 ) -> Result<TeamChoice, AskOutcome> {
-    let picked = choose(runtime, host, &card(ask, at), wait(ask))?;
+    let picked = choose_while(runtime, host, &card(ask, at), wait(ask), waits)?;
     let mut all = TeamChoice::ALL.into_iter();
     all.find(|choice| picked.choice.as_deref() == Some(choice.id()))
         .ok_or(AskOutcome::Denied)

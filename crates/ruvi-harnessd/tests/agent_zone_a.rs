@@ -46,6 +46,10 @@ mod stop;
 mod stream;
 #[path = "agent_zone_a/team.rs"]
 mod team;
+#[path = "agent_zone_a/team_asks.rs"]
+mod team_asks;
+#[path = "agent_zone_a/team_clash.rs"]
+mod team_clash;
 #[path = "agent_zone_a/team_queue.rs"]
 mod team_queue;
 #[path = "agent_zone_a/turn_mode.rs"]
@@ -147,9 +151,13 @@ fn main() {
     team::a_team_goes_on_after_the_daemon_started_again();
     contracts::a_broken_contract_fails_both_sides();
     forms::agents_change_a_contract_between_them();
+    forms::a_new_name_waits_for_the_user();
+    team_asks::a_call_waits_for_the_user();
     team_queue::two_goals_need_one_file_and_neither_is_lost();
+    team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
+    team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
-    println!("agent_zone_a: all 36 checks passed");
+    println!("agent_zone_a: all 40 checks passed");
 }
 
 fn bwrap_works() -> bool {

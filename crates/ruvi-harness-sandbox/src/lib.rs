@@ -9,6 +9,8 @@
 //! - [`bwrap`]: top-level `bwrap --unshare-all` + Landlock launcher for Zones A
 //!   and C with read-only config/hook overlays, canary `.env` mounting, and
 //!   hard timeout process-tree kill.
+//! - [`bounded_line`]: platform-independent bounded newline-delimited frame
+//!   reader shared across IPC and stdio boundaries.
 //! - [`mcp_bridge`]: `mcp-bridge`, the bounded stdio ↔ MCP-socket bridge an
 //!   agent in Zone A starts as its MCP server.
 //! - [`canary`]: canary token generation, `.env` honeypot substitution, and
@@ -31,6 +33,7 @@
 //!   Tier 0/1/2 console policy, and single-parse strict ASCII [`zones::EgressHost`]
 //!   validation (closing SOCKS5/proxy null-byte allowlist bypasses).
 
+pub mod bounded_line;
 mod bubblewrap;
 pub mod bwrap;
 mod bwrap_args;
@@ -64,6 +67,8 @@ pub mod mcp_bridge;
 pub mod path_guard;
 mod plain_value;
 mod policy;
+#[cfg(unix)]
+pub mod private_fs;
 mod run_stop;
 #[cfg(target_os = "linux")]
 mod seccomp;
@@ -194,9 +199,6 @@ pub const HOME_TOOLCHAIN_DIRS: &[&str] =
 /// DNS resolver configuration; with the network, its target is readable too
 /// (it is often a link into `/run`).
 pub const RESOLV_CONF: &str = "/etc/resolv.conf";
-/// Directory under the data directory with one private temporary directory per
-/// agent (`TMPDIR` points there).
-pub const AGENT_TMP_DIR: &str = "agent-tmp";
 
 #[cfg(test)]
 #[path = "policy_tests.rs"]

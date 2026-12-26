@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::chat::{Start, open};
-use crate::protocol::methods;
 use crate::test_daemon::{Ruvi, fake};
+use ruvi_plugin_sdk::protocol::methods;
 
 const ID: &str = "claude-1";
 

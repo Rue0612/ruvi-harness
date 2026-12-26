@@ -7,12 +7,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::host::Host;
-use crate::models_rows::{CHAT_ROLES, Choice, Choices, Role, Row, Screen, models, roles};
-use crate::protocol::Level;
-use crate::protocol_home::{ListView, ViewKey, ViewKeyParams, ViewRef, ViewUpdate, methods};
+use ruvi_plugin_sdk::protocol::{
+    Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+};
+
+use crate::agents_map::OnModel;
+use crate::mode::view_key;
+use crate::models_rows::{CHAT_ROLES, Choice, Choices, Role, Row, Screen, Top, models, roles};
 
 /// What the window sends for the key that takes a line.
 const CHOOSE: &str = "choose";
@@ -23,17 +27,25 @@ const BACK: &str = "back";
 /// What it sends to go to the next role of a chat's window.
 const NEXT: &str = "next";
 /// Size of the window, in percent of the screen.
-const WIDTH: u16 = 70;
-const HEIGHT: u16 = 70;
+const WIDTH: u8 = 70;
+const HEIGHT: u8 = 70;
 const TITLE: &str = "AI models";
 
-/// The chat a window was opened from.
+/// The agent a window was opened for, from its chat or from its card.
 #[derive(Clone, Debug)]
-pub struct FromChat {
-    /// Its input box.
-    pub input: u64,
-    /// What its agent runs, when the daemon said.
+pub struct For {
+    pub who: Who,
+    /// What it runs, when the daemon said.
     pub now: Option<Choice>,
+}
+
+/// Whose model the window changes, besides those of the roles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Who {
+    /// The agent of the chat with this input box.
+    Chat(u64),
+    /// An agent of the map.
+    Card(OnModel),
 }
 
 /// What a key asks the plugin to do, once the window has taken it.
@@ -41,15 +53,15 @@ pub struct FromChat {
 pub enum Asked {
     /// Keep a choice for a role.
     Set(Role, Option<Choice>),
-    /// Change the agent or model of a chat.
-    Change { input: u64, to: Choice },
+    /// Change the agent or model of one agent.
+    Change { who: Who, to: Choice },
 }
 
 struct Open {
     view: u64,
     keys: KeysConfig,
     choices: Choices,
-    chat: Option<FromChat>,
+    one: Option<For>,
     /// The role whose models are listed; `None` for the list of roles.
     at: Option<Role>,
     rows: Vec<Row>,
@@ -60,36 +72,54 @@ impl Open {
         let Some(role) = self.at else {
             return roles(&self.choices);
         };
-        let now = match (&self.chat, role) {
-            (Some(chat), Role::ThisChat) => chat.now.as_ref(),
+        let now = match (&self.one, role) {
+            (Some(one), Role::ThisChat) => one.now.as_ref(),
             _ => self.choices.own(role),
         };
-        models(&self.choices, role, now, self.chat.is_some())
+        let top = match &self.one {
+            None => Top::Role,
+            Some(For {
+                who: Who::Chat(_), ..
+            }) => Top::Tabs,
+            Some(For {
+                who: Who::Card(card),
+                ..
+            }) => Top::Agent {
+                id: &card.id,
+                in_team: card.in_team,
+            },
+        };
+        models(&self.choices, role, now, &top)
     }
 
     /// The window as it is now, keeping what each line does.
-    fn list(&mut self) -> ListView {
+    fn list(&mut self) -> View {
         let Screen { lines, rows } = self.screen();
         self.rows = rows;
         let keys = &self.keys;
-        let mut view_keys = vec![ViewKey::new(CHOOSE_KEY, CHOOSE, "choose")];
-        if self.chat.is_some() {
-            view_keys.push(ViewKey::new(&keys.next_role, NEXT, "next role"));
-        } else {
-            let what = if self.at.is_some() {
-                "back"
-            } else {
-                "use default"
-            };
-            view_keys.push(ViewKey::new(&keys.back, BACK, what));
+        let mut view_keys = vec![view_key(CHOOSE_KEY, CHOOSE, "choose")];
+        match self.one.as_ref().map(|one| &one.who) {
+            Some(Who::Chat(_)) => {
+                view_keys.push(view_key(&keys.next_role, NEXT, "next role"));
+            }
+            // One agent: nowhere to go.
+            Some(Who::Card(_)) => {}
+            None => {
+                let what = if self.at.is_some() {
+                    "back"
+                } else {
+                    "use default"
+                };
+                view_keys.push(view_key(&keys.back, BACK, what));
+            }
         }
-        ListView {
-            kind: "float",
-            title: TITLE.to_owned(),
-            width: WIDTH,
-            height: HEIGHT,
-            list: true,
+        View {
+            kind: ViewKind::Float,
+            title: Some(TITLE.to_owned()),
             lines,
+            width: Some(WIDTH),
+            height: Some(HEIGHT),
+            list: true,
             keys: view_keys,
         }
     }
@@ -124,14 +154,8 @@ impl ModelsView {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Opens the window: on the roles, or on `chat`'s own models.
-    pub async fn show(
-        &self,
-        host: &Host,
-        socket: PathBuf,
-        keys: KeysConfig,
-        chat: Option<FromChat>,
-    ) {
+    /// Opens the window: on the roles, or on `one` agent's own models.
+    pub async fn show(&self, host: &Host, socket: PathBuf, keys: KeysConfig, one: Option<For>) {
         let choices = ask(&socket, "model/list", Value::Null).await;
         let choices = match choices.and_then(parse) {
             Ok(choices) => choices,
@@ -139,15 +163,15 @@ impl ModelsView {
         };
         let mut open = Open {
             view: 0,
-            at: chat.as_ref().map(|_| Role::ThisChat),
+            at: one.as_ref().map(|_| Role::ThisChat),
             keys,
             choices,
-            chat,
+            one,
             rows: Vec::new(),
         };
         let list = open.list();
         match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
-            Ok(ViewRef { view }) => {
+            Ok(ViewRef { view: ViewId(view) }) => {
                 open.view = view;
                 *self.lock() = Some(open);
             }
@@ -158,7 +182,11 @@ impl ModelsView {
     /// Takes a `ui/key` of this window. `None` when it isn't its own, or
     /// when the window only moves.
     pub fn key(&self, host: &Host, params: &Value) -> Option<Asked> {
-        let ViewKeyParams { view, action, line } = serde_json::from_value(params.clone()).ok()?;
+        let UiKeyParams {
+            view: ViewId(view),
+            action,
+            line,
+        } = serde_json::from_value(params.clone()).ok()?;
         let mut open = self.lock();
         let shown = open.as_mut().filter(|o| o.view == view)?;
         let row = line.and_then(|line| shown.rows.get(line)).cloned();
@@ -166,12 +194,12 @@ impl ModelsView {
             (CHOOSE, Some(Row::Role(role))) => shown.at = Some(role),
             (CHOOSE, Some(Row::Pick(choice))) => {
                 let role = shown.at?;
-                let Some(chat) = shown.chat.as_ref() else {
+                let Some(one) = shown.one.as_ref() else {
                     return Some(Asked::Set(role, choice));
                 };
                 let asked = match (role, choice) {
                     (Role::ThisChat, Some(to)) => Asked::Change {
-                        input: chat.input,
+                        who: one.who.clone(),
                         to,
                     },
                     (role, choice) => Asked::Set(role, choice),
@@ -181,7 +209,7 @@ impl ModelsView {
                 tokio::spawn(async move { close(&host, view).await });
                 return Some(asked);
             }
-            (BACK, row) => match (shown.at, row) {
+            (BACK, row) if shown.one.is_none() => match (shown.at, row) {
                 (Some(_), _) => shown.at = None,
                 (None, Some(Row::Role(role))) => return Some(Asked::Set(role, None)),
                 _ => return None,
@@ -192,9 +220,9 @@ impl ModelsView {
             }
             _ => return None,
         }
-        let update = ViewUpdate {
-            view,
-            list: shown.list(),
+        let update = UiUpdateParams {
+            view: ViewId(view),
+            content: shown.list(),
         };
         let host = host.clone();
         tokio::spawn(async move {
@@ -218,9 +246,9 @@ impl ModelsView {
         let update = self.lock().as_mut().map(|open| {
             open.choices = choices;
             open.at = None;
-            ViewUpdate {
-                view: open.view,
-                list: open.list(),
+            UiUpdateParams {
+                view: ViewId(open.view),
+                content: open.list(),
             }
         });
         match update {
@@ -233,7 +261,7 @@ impl ModelsView {
 
     /// Takes a `ui/closed`.
     pub fn closed(&self, params: &Value) {
-        if let Ok(ViewRef { view }) = serde_json::from_value(params.clone()) {
+        if let Ok(ViewRef { view: ViewId(view) }) = serde_json::from_value(params.clone()) {
             self.lock().take_if(|o| o.view == view);
         }
     }
@@ -241,7 +269,7 @@ impl ModelsView {
 
 async fn close(host: &Host, view: u64) {
     let _ = host
-        .request::<_, Value>(methods::UI_CLOSE, &ViewRef { view })
+        .request::<_, Value>(methods::UI_CLOSE, &ViewRef { view: ViewId(view) })
         .await;
 }
 

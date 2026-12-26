@@ -10,22 +10,24 @@ use std::time::Duration;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::HarnessConfig;
+use ruvi_plugin_sdk::protocol::{
+    ChatMapParams, ConfirmChoice, Level, UiConfirmParams, UiPendingOpenParams,
+};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use super::tabs::open_chat;
+use super::tabs::{open_asking, open_chat};
 use super::{Plugin, show};
 use crate::agents_map::{AgentsMap, Wish};
 use crate::agents_map_cards::{MAX_TEXT, OPEN};
 use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
-use crate::host::Host;
 use crate::outcome::Agent;
 use crate::plan_text::{PLANS_DIR, PlanTexts};
-use crate::protocol::{ConfirmChoice, ConfirmParams, Level};
-use crate::team_list::{Task, TaskState, Teams};
-use crate::team_map::OnTeam;
+use crate::team_list::{OnTeam, Task, TaskState, Teams};
 use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
 use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
+use crate::team_waits::TeamWaits;
 
 /// How long a question of the map waits for its answer.
 const WAIT: Duration = Duration::from_secs(60 * 60);
@@ -33,6 +35,9 @@ const WAIT: Duration = Duration::from_secs(60 * 60);
 const NOTHING: &str = "nothing";
 /// Longest message of a question, in characters.
 const MESSAGE_LIMIT: usize = 2000;
+
+/// Told when the user chose something that is over.
+const NOT_WAITING: &str = "this doesn't wait for you any more";
 
 /// What a task needs to open the chats of its agents.
 struct Doing {
@@ -42,6 +47,7 @@ struct Doing {
     socket: PathBuf,
     start: Start,
     map: AgentsMap,
+    waits: TeamWaits,
     texts: PlanTexts,
     /// Where the text of a plan is while the user edits it.
     texts_dir: PathBuf,
@@ -49,13 +55,13 @@ struct Doing {
 }
 
 /// A question whose first answer changes nothing.
-fn question(title: &str, message: &str, choices: &[(&str, &str)]) -> ConfirmParams {
+fn question(title: &str, message: &str, choices: &[(&str, &str)]) -> UiConfirmParams {
     let choices = choices.iter().map(|(id, label)| ConfirmChoice {
         id: (*id).to_owned(),
         label: (*label).to_owned(),
         shortcut: None,
     });
-    ConfirmParams {
+    UiConfirmParams {
         title: cut_chars(title, MAX_TEXT),
         message: cut_chars(message, MESSAGE_LIMIT),
         choices: choices.collect(),
@@ -96,7 +102,7 @@ impl Doing {
     }
 
     /// The user's answer to `question`, if any.
-    async fn ask(&self, question: ConfirmParams) -> Option<String> {
+    async fn ask(&self, question: UiConfirmParams) -> Option<String> {
         let (runtime, host) = (tokio::runtime::Handle::current(), self.host.clone());
         let asked = tokio::task::spawn_blocking(move || choose(&runtime, &host, &question, WAIT));
         asked.await.ok()?.ok()?.choice
@@ -114,13 +120,36 @@ impl Doing {
         open_chat(self.host, self.chats, target, self.start).await;
     }
 
+    /// Opens the chat of the agent on its question about the call with
+    /// `hash`.
+    async fn open_asking(self, hash: &str) {
+        let Some(id) = self.about.task.and_then(|task| task.agent) else {
+            return;
+        };
+        let target = Target {
+            id,
+            project_root: self.about.root,
+            socket: self.socket,
+        };
+        let in_chats = (self.chats, self.waits);
+        open_asking(self.host, in_chats, target, self.start, hash).await;
+    }
+
     async fn run(self, Wish { action, text }: Wish) {
         let goal = json!({ "goal": self.about.goal });
         let task = self.about.task.clone();
         let task_id = task.as_ref().map(|task| task.id.clone());
         let on_task = json!({ "goal": self.about.goal, "task": task_id });
         let called = match action.as_str() {
-            OPEN => return self.open(task.and_then(|task| task.agent)).await,
+            OPEN => {
+                let Some(task) = task else {
+                    return;
+                };
+                return match (task.state, task.asks().first()) {
+                    (TaskState::NeedsYes, Some(ask)) => self.open_asking(&ask.hash).await,
+                    _ => self.open(task.agent).await,
+                };
+            }
             DECIDE => match task {
                 Some(task) => return self.decide(task, on_task).await,
                 None => return,
@@ -214,23 +243,98 @@ impl Doing {
 }
 
 impl Plugin {
-    /// Does what the user chose on a card of a team.
-    pub(super) fn team_action(&self, about: OnTeam, wish: Wish) {
-        let Some(session) = self.session.as_ref() else {
+    /// Follows what the teams want from the user, where there may be teams.
+    pub(super) fn follow_teams(&self) {
+        let Some(session) = self.session.as_ref().filter(|_| self.has_ui()) else {
             return;
         };
-        let doing = Doing {
+        let Some(root) = session.root.clone().filter(|_| session.config.teams) else {
+            return;
+        };
+        let (host, chats) = (self.host.clone(), self.chats.clone());
+        tokio::spawn(
+            self.waits
+                .clone()
+                .follow(host, chats, root, session.socket()),
+        );
+    }
+
+    /// Takes a `ui/pending/open`: opens what the user answers there, or its
+    /// card on the map.
+    pub(super) fn pending_open(&self, params: Value) {
+        let Ok(UiPendingOpenParams { id, map }) = serde_json::from_value(params) else {
+            return;
+        };
+        let Some(waits) = self.waits.find(&id) else {
+            return self.tell_user(Level::Info, NOT_WAITING);
+        };
+        if map {
+            return self.show_card(waits.about);
+        }
+        let Some(doing) = self.doing(waits.about) else {
+            return;
+        };
+        if let Some(hash) = waits.hash {
+            tokio::spawn(async move { doing.open_asking(&hash).await });
+            return;
+        }
+        let action = match doing.about.task.as_ref().map(|task| task.state) {
+            None => PLAN,
+            Some(TaskState::Stuck) => DECIDE,
+            Some(_) => OPEN,
+        };
+        tokio::spawn(doing.run(Wish {
+            action: action.to_owned(),
+            text: String::new(),
+        }));
+    }
+
+    /// Takes a `chat/map`: shows the card of the chat's agent.
+    pub(super) fn chat_map(&self, params: Value) {
+        let Ok(ChatMapParams { tab }) = serde_json::from_value(params) else {
+            return;
+        };
+        let agent = self.chats.in_tab(tab.0);
+        if let Some(about) = agent.and_then(|agent| self.waits.about(&agent)) {
+            self.show_card(about);
+        }
+    }
+
+    fn show_card(&self, about: OnTeam) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let (map, host, chats) = (self.map.clone(), self.host.clone(), self.chats.clone());
+        let keys = session.config.keys.clone();
+        tokio::spawn(async move {
+            match map.open(&host, chats, session.place(), &keys).await {
+                Ok(()) => map.go_to(&host, &about).await,
+                Err((level, problem)) => show(&host, true, level, problem).await,
+            }
+        });
+    }
+
+    /// Does what the user chose on a card of a team.
+    pub(super) fn team_action(&self, about: OnTeam, wish: Wish) {
+        if let Some(doing) = self.doing(about) {
+            tokio::spawn(doing.run(wish));
+        }
+    }
+
+    fn doing(&self, about: OnTeam) -> Option<Doing> {
+        let session = self.session.as_ref()?;
+        Some(Doing {
             host: self.host.clone(),
             chats: self.chats.clone(),
             socket: session.socket(),
             start: self.chat_start(),
             map: self.map.clone(),
+            waits: self.waits.clone(),
             texts: self.texts.clone(),
             texts_dir: session.data_dir.join(PLANS_DIR),
             config: Arc::clone(&session.config),
             about,
-        };
-        tokio::spawn(doing.run(wish));
+        })
     }
 
     /// The user accepted all that `agent` did. When it did a task that waits

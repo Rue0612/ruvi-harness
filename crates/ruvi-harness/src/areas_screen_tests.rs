@@ -61,7 +61,7 @@ impl Rig {
     fn start(&self) -> tokio::task::JoinHandle<()> {
         let (screen, host) = (self.screen.clone(), self.ruvi.host.clone());
         let source = source(self.dir.path());
-        tokio::spawn(async move { screen.open(&host, source).await })
+        tokio::spawn(async move { screen.open(&host, source, false).await })
     }
 
     /// Opens the screen on what the code suggests.
@@ -169,14 +169,14 @@ async fn marked_paths_make_a_new_team() {
     let _ = rig.open().await;
     rig.press("team-1", OPEN, "");
     let view = json!({ "view": VIEW });
-    let window = rig.ruvi.take(view_methods::UI_OPEN, &view).await;
+    let window = rig.ruvi.take(methods::UI_OPEN, &view).await;
     assert_eq!(window["lines"][0][1]["text"], "src/config  ");
     drop(rig.screen.turn.lock().await);
     rig.key(MARK, 0);
-    let window = rig.ruvi.take(view_methods::UI_UPDATE, &Value::Null).await;
+    let window = rig.ruvi.take(methods::UI_UPDATE, &Value::Null).await;
     assert_eq!(window["lines"][0][0]["text"], "● ");
     rig.key(SPLIT, 1);
-    let _ = rig.ruvi.take(view_methods::UI_CLOSE, &Value::Null).await;
+    let _ = rig.ruvi.take(methods::UI_CLOSE, &Value::Null).await;
     let map = rig.update().await;
     assert_eq!(titles(&map), ["demo", "App", "Host", "Team 1"]);
     assert_eq!(rig.goes_to().await, "team-3");
@@ -199,7 +199,8 @@ async fn what_the_daemon_refuses_never_shows() {
         let counted = method == "team/count_files";
         if counted && refuse.fetch_or(true, std::sync::atomic::Ordering::Relaxed) {
             let why = "two teams have the name `Host`";
-            let error = json!({ "code": crate::protocol::INVALID_PARAMS, "message": why });
+            let error =
+                json!({ "code": ruvi_plugin_sdk::protocol::INVALID_PARAMS, "message": why });
             return Some(json!({ "id": request["id"], "error": error }));
         }
         Some(json!({ "id": request["id"], "result": answers[method] }))
@@ -242,4 +243,24 @@ async fn without_a_daemon_the_user_reads_why() {
     assert!(why["message"].as_str().unwrap().contains("not running"));
     opening.await.unwrap();
     assert!(rig.ruvi.is_quiet());
+}
+
+#[tokio::test]
+async fn closing_goes_back_to_the_map_only_when_it_came_from_there() {
+    for from_map in [false, true] {
+        let mut rig = Rig::new();
+        let _asked = fake(rig.dir.path(), &answers());
+        let (screen, host) = (rig.screen.clone(), rig.ruvi.host.clone());
+        let source = source(rig.dir.path());
+        let opening = tokio::spawn(async move { screen.open(&host, source, from_map).await });
+        let _ = rig.ruvi.take(methods::UI_NOTIFY, &Value::Null).await;
+        let _ = rig.ruvi.take(methods::UI_NOTIFY, &Value::Null).await;
+        let flow = json!({ "flow": FLOW });
+        let map = rig.ruvi.take(methods::UI_FLOW_OPEN, &flow).await;
+        opening.await.unwrap();
+        // `-` closes it too, only when the map is behind it.
+        assert_eq!(map["back"], json!(from_map));
+        assert!(!rig.screen.flow_closed(&json!({ "flow": FLOW + 1 })));
+        assert_eq!(rig.screen.flow_closed(&flow), from_map);
+    }
 }

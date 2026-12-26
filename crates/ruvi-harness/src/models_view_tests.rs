@@ -1,8 +1,8 @@
 //! The window of AI models against a fake daemon.
 
 use super::*;
-use crate::protocol_home::methods as host_methods;
 use crate::test_daemon::{Ruvi, fake};
+use ruvi_plugin_sdk::protocol::methods as host_methods;
 
 const VIEW: u64 = 5;
 
@@ -22,12 +22,12 @@ fn text(view: &Value, line: usize) -> String {
     spans.map(|s| s["text"].as_str().unwrap()).collect()
 }
 
-async fn open(dir: &Path, ruvi: &mut Ruvi, chat: Option<FromChat>) -> (ModelsView, Value) {
+async fn open(dir: &Path, ruvi: &mut Ruvi, one: Option<For>) -> (ModelsView, Value) {
     let view = ModelsView::default();
     let (shown, host) = (view.clone(), ruvi.host.clone());
     let socket = dir.join("daemon.sock");
     let opening =
-        tokio::spawn(async move { shown.show(&host, socket, KeysConfig::default(), chat).await });
+        tokio::spawn(async move { shown.show(&host, socket, KeysConfig::default(), one).await });
     let opened = ruvi
         .take(host_methods::UI_OPEN, &json!({ "view": VIEW }))
         .await;
@@ -78,8 +78,8 @@ async fn the_chat_window_changes_the_chat_or_a_role() {
     let dir = tempfile::tempdir().unwrap();
     fake(dir.path(), &[("model/list", list())]);
     let mut ruvi = Ruvi::new();
-    let chat = FromChat {
-        input: 3,
+    let chat = For {
+        who: Who::Chat(3),
         now: Some(Choice {
             agent: "claude".to_owned(),
             model: Some("sonnet".to_owned()),
@@ -102,7 +102,13 @@ async fn the_chat_window_changes_the_chat_or_a_role() {
         agent: "claude".to_owned(),
         model: Some("opus".to_owned()),
     };
-    assert_eq!(asks, Some(Asked::Change { input: 3, to }));
+    assert_eq!(
+        asks,
+        Some(Asked::Change {
+            who: Who::Chat(3),
+            to
+        })
+    );
     ruvi.take(host_methods::UI_CLOSE, &Value::Null).await;
     assert_eq!(view.key(&ruvi.host, &press(CHOOSE, 3)), None);
 }

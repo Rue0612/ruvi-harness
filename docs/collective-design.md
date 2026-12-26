@@ -55,7 +55,7 @@ One graph: goal, teams, agents, pieces, contracts, functions and proofs, joined 
 ## 3. From a goal to pieces
 
 1. **A strong model drafts the plan:** pieces, each with a goal, the code it owns, the contracts it provides and needs, and the test that will judge it. Plus one short list of conventions for all. Format: [decision 0030](./decisions/0030-team-plan-format.md), which calls a piece a *task*. An agent proposes it in Plan or Build, by itself or when you ask ([decision 0031](./decisions/0031-asking-for-a-team.md)).
-2. **The harness checks it:** no two pieces own the same function, no circular waits, a test for every piece. It counts what can run at once, weighed by the size of the pieces, and says which shape of section 1 fits.
+2. **The harness checks it:** no two pieces that may run at once own the same function, no circular waits, a test for every piece. It counts what can run at once, weighed by the size of the pieces, and says which shape of section 1 fits.
 3. **If one agent is enough,** the harness draws a card that says so. You choose between one agent and the team. The buttons only call a function, with no model.
 4. **You approve the plan.** This is where text written by an agent reaches the others, so a person reads it first. Its length is capped, and invisible characters are shown. A new plan needs the same yes; only moving pieces around does not. With several teams, each orchestrator repairs its own part, and the owner of a contract proposes its new version.
 5. **The harness opens a fresh agent for each ready piece,** up to the agent limit. When the piece is done, the agent closes. Its state stays on disk, so it can come back to answer a review. A stuck agent is closed, and another is opened on the same piece. When it counts as stuck: [decision 0032](./decisions/0032-permanent-teams-and-stuck-agents.md).
@@ -91,11 +91,11 @@ Teams are permanent areas of a project and cost nothing while idle ([decision 00
 Cheapest first. Most conflicts should die in the first three.
 
 1. **Cut where the code is loosely tied.** The harness suggests areas from which files use each other and which change together in the history ([decision 0037](./decisions/0037-areas-suggested-from-the-code.md)).
-2. **Busy files belong to nobody.** `main.rs` was in 63 of 159 Ruvi PRs. Such files have a queue: one agent at a time, for a short edit. Built so far: two goals that own the same code take turns ([decision 0040](./decisions/0040-goals-take-turns.md)).
+2. **Busy files belong to nobody.** `main.rs` was in 63 of 159 Ruvi PRs. Such files have a queue: one agent at a time, for a short edit. Built so far: two goals that own the same code take turns ([decision 0040](./decisions/0040-goals-take-turns.md)), and two pieces of one plan own the same code when one comes after the other ([decision 0052](./decisions/0052-one-file-after-the-other.md)).
 3. **Contracts have an owner, a version and a list of users.** Adding is free. Breaking one makes a new version, and the pieces that use it are marked out of date at once. The team that uses a contract writes its test.
 4. **The join order is in the plan:** who provides goes first.
 5. **Old readings are flagged.** The harness knows which functions it showed each agent, and at which version. When accepted code changes one, the agent gets the old and new signature. What an agent reads with its own tools is not seen.
-6. **All teams are joined in the background,** in the harness's own copy, after each finished piece. Each agent learns only which of its tests failed.
+6. **All teams are joined in the background,** in the harness's own copy, after each finished piece. Works of two goals that pass alone and fail together are told on their cards, and you decide ([decision 0048](./decisions/0048-works-of-two-goals-that-fail-together.md)).
 7. **Only the two agents involved talk** (section 6). If the owner's form of a contract doesn't work for the other team, it answers with a failing test's id.
 
 ## 6. Talking directly

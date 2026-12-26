@@ -121,6 +121,24 @@ impl Team {
         })
     }
 
+    /// The works that wait for the user's review, in the plan's order, each
+    /// with those it has to be with. One that waits for a change in those is
+    /// left out.
+    #[must_use]
+    pub fn reviewed(&self) -> Vec<Together> {
+        let reviewed = self.plan.tasks.iter().filter_map(|task| {
+            let agent = self.work.get(&task.id)?.in_review()?;
+            let mut works = Vec::new();
+            self.collect(&task.id, true, &mut BTreeSet::new(), &mut works)?;
+            Some(Together {
+                task: task.id.clone(),
+                agent: agent.to_owned(),
+                works,
+            })
+        });
+        reviewed.collect()
+    }
+
     /// Adds the work of `task` after that of the tasks it has to be with.
     /// `None` when one of them did not pass.
     fn collect(
@@ -242,7 +260,7 @@ impl Team {
     }
 
     /// The agents that have to go on, in the plan's order, but for those
-    /// that wait for the answers of others. None while the team is paused.
+    /// that wait for an answer. None while the team is paused.
     #[must_use]
     pub fn going_back(&self) -> Vec<GoesBack> {
         if self.paused.is_some() {
@@ -252,7 +270,7 @@ impl Team {
             let Stage::Back { agent, prompt, .. } = &self.work.get(&task.id)?.stage else {
                 return None;
             };
-            if self.waits_for_answers(&task.id) {
+            if self.waits_for_user(&task.id) || self.waits_for_answers(&task.id) {
                 return None;
             }
             Some(GoesBack {

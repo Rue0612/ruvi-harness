@@ -20,11 +20,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::host::{Host, HostError};
 use ruvi_harnessd::client::DaemonClient;
-use ruvi_harnessd::worktrees::{AgentWorktree, WorktreeError};
+use ruvi_plugin_sdk::protocol::{
+    ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
+    UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams,
+    methods,
+};
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
-use tokio::sync::Notify;
 
 use crate::chat_feed::{Feed, Opens, named_file};
 use crate::chat_history::Saver;
@@ -33,12 +36,8 @@ use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::models_rows::Choice;
+use crate::news::News;
 use crate::outcome::{Agent, Outcomes};
-use crate::protocol::{
-    ChatOpenParams, InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, Level,
-    METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, methods,
-};
-use crate::protocol_home::InputKeyParams;
 use crate::review::Reviews;
 
 /// Title prefix of a chat tab.
@@ -79,6 +78,8 @@ struct Chat {
     mode: Mode,
     /// The agent and model it talks to, when the daemon said.
     ai: Option<Choice>,
+    /// What it shows of the team its agent is in.
+    team: InTeam,
 }
 
 /// The open chats, by input box.
@@ -90,7 +91,7 @@ pub struct Chats {
     /// The reviews that wait for the user, and the reasons owed to agents.
     outcomes: Outcomes,
     /// Told when what waits for the user changes.
-    news: Arc<Notify>,
+    news: News,
     /// Set when the chats are saved.
     saver: Option<Saver>,
 }
@@ -139,7 +140,7 @@ impl Chats {
     }
 
     /// Told when [`Self::needs`] may have changed.
-    pub fn news(&self) -> &Notify {
+    pub const fn news(&self) -> &News {
         &self.news
     }
 
@@ -185,15 +186,10 @@ impl Chats {
     /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,
     /// after the turns this chat still waits for. Unknown inputs are ignored.
     pub fn submit(&self, host: &Host, params: Value) {
-        let Ok(InputSubmitParams {
-            input,
-            text,
-            marked,
-        }) = serde_json::from_value(params)
-        else {
+        let Ok(p) = serde_json::from_value::<UiInputSubmitParams>(params) else {
             return;
         };
-        self.send(host, input, &text, &marked);
+        self.send(host, p.input.0, &p.text, &p.marked);
     }
 
     /// Sends `text` from the box `input` to its agent, as a reply to the
@@ -222,7 +218,7 @@ impl Chats {
     fn run(&self, host: &Host, input: u64, chat: &Chat, message: Message) {
         let (host, chats, outbox) = (host.clone(), self.clone(), chat.outbox.clone());
         let (target, worktree) = (chat.target.clone(), chat.worktree.clone());
-        let feed = chat.feed.clone();
+        let (feed, wakes) = (chat.feed.clone(), chat.team.asleep);
         // Shown here, so it comes before anything else the chat is sent.
         show_sent(&feed, &message.text);
         tokio::spawn(async move {
@@ -238,6 +234,7 @@ impl Chats {
                     mode: message.mode,
                     marked: message.marked,
                     marks: message.marks,
+                    wakes,
                 };
                 let ended = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
                 let alone = ended.alone && matches!(ended.end, TurnEnd::Finished);
@@ -256,32 +253,35 @@ impl Chats {
     /// Takes a `ui/input/key`: switches the mode of the chat's next message.
     /// The turn that runs keeps the one it started in.
     pub fn key(&self, host: &Host, params: Value) {
-        let Ok(InputKeyParams { input, action }) = serde_json::from_value(params) else {
+        let Ok(p) = serde_json::from_value::<UiInputKeyParams>(params) else {
             return;
         };
         let mut chats = self.lock();
-        let Some(chat) = chats.get_mut(&input).filter(|_| action == SWITCH_MODE) else {
+        let Some(chat) = chats
+            .get_mut(&p.input.0)
+            .filter(|_| p.action == SWITCH_MODE)
+        else {
             return;
         };
         chat.mode = chat.mode.switched();
-        ai::show_status(host, input, chat.mode, chat.ai.as_ref());
+        ai::show_status(host, p.input.0, chat.mode, chat.ai.as_ref());
     }
 
     /// Takes a `chat/open`: shows what the block stands for.
     pub fn opened(&self, host: &Host, params: Value) {
-        let Ok(ChatOpenParams { tab, block }) = serde_json::from_value(params) else {
+        let Ok(p) = serde_json::from_value::<ChatOpenParams>(params) else {
             return;
         };
         let chats = self.lock();
-        let Some(chat) = chats.values().find(|chat| chat.feed.tab() == tab) else {
+        let Some(chat) = chats.values().find(|chat| chat.feed.tab() == p.tab.0) else {
             return;
         };
-        let Some(opens) = chat.feed.opens(block) else {
+        let Some(opens) = chat.feed.opens(p.block) else {
             return;
         };
         let (host, worktree) = (host.clone(), chat.worktree.clone());
         match opens {
-            Opens::FailedTurn => chat.feed.settle(block),
+            Opens::FailedTurn => chat.feed.settle(p.block),
             Opens::Reasons => {
                 tokio::spawn(async move { tell(&host, REASONS_HINT).await });
             }
@@ -303,13 +303,13 @@ impl Chats {
     /// Takes a `ui/input/closed`: the tab is gone. A running turn is
     /// cancelled, since nobody can watch it any more.
     pub fn closed(&self, params: Value) {
-        let Ok(InputClosedParams { input }) = serde_json::from_value(params) else {
+        let Ok(p) = serde_json::from_value::<UiInputRefParams>(params) else {
             return;
         };
-        let Some(chat) = self.lock().remove(&input) else {
+        let Some(chat) = self.lock().remove(&p.input.0) else {
             return;
         };
-        self.news.notify_one();
+        self.news.tell();
         if chat.outbox.close() {
             let target = chat.target;
             tokio::task::spawn_blocking(move || {
@@ -322,46 +322,6 @@ impl Chats {
             });
         }
     }
-}
-
-/// The worktree of running agent `id`, or why there is no chat with it.
-/// Blocks on the daemon.
-pub fn locate(target: &Target) -> Result<PathBuf, String> {
-    let client = DaemonClient::new(&target.socket);
-    let call = |method: &str, params: &Value| {
-        client
-            .call(method, params)
-            .map_err(|err| format!("{}: {err}", target.id))
-    };
-    let res = call(
-        "worktree/get",
-        &json!({ "repoPath": target.project_root, "id": target.id }),
-    )?;
-    let w: AgentWorktree =
-        serde_json::from_value(res["worktree"].clone()).map_err(|err| err.to_string())?;
-    if w.missing {
-        return Err(WorktreeError::Gone(w.id).to_string());
-    }
-    let running = call("agent/list", &Value::Null)?;
-    if is_running(&running, &target.id, &w.path) {
-        Ok(w.path)
-    } else {
-        Err(format!(
-            "{}: not running; start an agent with :Harness start",
-            target.id
-        ))
-    }
-}
-
-/// Whether `agent/list` shows agent `id` working in `worktree`: the same id
-/// in another repository is another agent.
-#[must_use]
-pub fn is_running(list: &Value, id: &str, worktree: &Path) -> bool {
-    list["agents"].as_array().is_some_and(|agents| {
-        agents.iter().any(|a| {
-            a["id"].as_str() == Some(id) && a["worktree"].as_str().map(Path::new) == Some(worktree)
-        })
-    })
 }
 
 /// Shows a message as its turn starts.
@@ -377,15 +337,12 @@ async fn tell(host: &Host, message: &str) {
 /// Opens the file a tool call names, in a tab. Most calls name none, and
 /// opening those does nothing.
 async fn open_file(host: &Host, worktree: &Path, words: &str) {
-    let Some(path) = named_file(worktree, words) else {
-        return;
-    };
-    let params = json!({ "path": path, "target": "tab" });
-    if let Err(err) = host
-        .request::<_, Value>(methods::EDITOR_OPEN, &params)
-        .await
-    {
-        tell(host, &format!("cannot open the file: {}", err.message)).await;
+    if let Some(path) = named_file(worktree, words) {
+        let params = json!({ "path": path, "target": "tab" });
+        let opened = host.request::<_, Value>(methods::EDITOR_OPEN, &params);
+        if let Err(err) = opened.await {
+            tell(host, &format!("cannot open the file: {}", err.message)).await;
+        }
     }
 }
 
@@ -402,6 +359,8 @@ pub struct Start {
     pub notice: Option<ChatOut>,
     /// Whether its agent worked before. A team's agent did, in no chat.
     pub goes_on: bool,
+    /// Its agent closed, and starts again only with the first message.
+    pub asleep: bool,
 }
 
 /// Opens the chat tab on `worktree`, with what the chat showed before and
@@ -420,27 +379,31 @@ pub async fn open(
     };
     // Only an agent that worked before can have work not yet reviewed.
     let earlier = start.goes_on || history.as_ref().is_ok_and(|blocks| !blocks.is_empty());
-    let TabOpenResult { tab } = host
-        .request(
-            methods::TAB_OPEN,
-            &TabOpenParams {
-                root: worktree.clone(),
-                title: format!("{TAB_TITLE_PREFIX} {}", target.id),
-                chat: true,
-            },
-        )
-        .await?;
-    let InputOpenResult { input } = host
-        .request(
-            methods::UI_INPUT_OPEN,
-            &InputOpenParams {
-                tab,
-                prompt: INPUT_PROMPT.to_owned(),
-                placeholder: INPUT_PLACEHOLDER.to_owned(),
-                keys: ai::box_keys(&start),
-            },
-        )
-        .await?;
+    let tab_params = TabOpenParams {
+        root: worktree.to_string_lossy().into_owned(),
+        title: Some(format!("{TAB_TITLE_PREFIX} {}", target.id)),
+        focus: true,
+        transcript: false,
+        chat: true,
+        home: false,
+        at_start: false,
+    };
+    let tab = host
+        .request::<_, TabOpenResult>(methods::TAB_OPEN, &tab_params)
+        .await?
+        .tab
+        .0;
+    let input_params = UiInputOpenParams {
+        tab: TabRef(tab),
+        prompt: Some(INPUT_PROMPT.to_owned()),
+        placeholder: Some(INPUT_PLACEHOLDER.to_owned()),
+        keys: ai::box_keys(&start),
+    };
+    let input = host
+        .request::<_, UiInputOpenResult>(methods::UI_INPUT_OPEN, &input_params)
+        .await?
+        .input
+        .0;
     // An older Ruvi ignores `chat: true` and opens a plain tab.
     let nothing = json!({ "tab": tab, "blocks": [] });
     host.request::<_, Value>(methods::CHAT_PENDING, &nothing)
@@ -452,7 +415,7 @@ pub async fn open(
             },
             _ => err,
         })?;
-    let mut feed = Feed::new(host.clone(), tab, Arc::clone(&chats.news));
+    let mut feed = Feed::new(host.clone(), tab, chats.news.clone());
     if let Err(err) = &history {
         let problem = format!("{}: cannot show the earlier messages: {err}", target.id);
         crate::plugin::show(host, true, Level::Warn, problem).await;
@@ -465,9 +428,10 @@ pub async fn open(
         feed.show(notice);
     }
     // Asked only where the chat can change it.
-    let ai = match start.ai_key.as_str() {
-        "" => None,
-        _ => ai::running(&target).await,
+    let ai = if start.ai_key.is_empty() {
+        None
+    } else {
+        ai::running(&target).await
     };
     let shown = ai.clone();
     let chat = Chat {
@@ -477,8 +441,10 @@ pub async fn open(
         outbox: Outbox::default(),
         mode: start.mode,
         ai,
+        team: InTeam::new(start.asleep),
     };
     chats.lock().insert(input, chat);
+    chats.news.tell();
     ai::show_status(host, input, start.mode, shown.as_ref());
     if earlier {
         chats.review_unfinished(host, input);
@@ -488,10 +454,19 @@ pub async fn open(
 
 #[path = "chat_ai.rs"]
 mod ai;
+pub(crate) use ai::running as running_ai;
+#[path = "chat_asks.rs"]
+mod asks;
+#[path = "chat_locate.rs"]
+mod locate;
 #[path = "chat_team.rs"]
 mod team;
 #[path = "chat_unfinished.rs"]
 mod unfinished;
+
+use asks::InTeam;
+pub use asks::{one_line, team_place};
+pub use locate::{is_running, locate, worktree};
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]

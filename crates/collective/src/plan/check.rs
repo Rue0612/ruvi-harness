@@ -101,8 +101,10 @@ pub enum Problem {
     /// A task that owns nothing.
     #[error("task `{0}` owns no code")]
     OwnsNothing(String),
-    /// Two tasks that own the same code.
-    #[error("tasks `{first}` and `{second}` both own `{item}`")]
+    /// Two tasks that own the same code, and may run at the same time.
+    #[error(
+        "tasks `{first}` and `{second}` both own `{item}`, and neither has the other in `after`"
+    )]
     Overlap {
         /// The first task.
         first: String,
@@ -260,6 +262,9 @@ impl Plan {
                 problems.push(Problem::OwnsNothing(task.id.clone()));
             }
             for other in &self.tasks[at + 1..] {
+                if self.comes_after(task, &other.id) || self.comes_after(other, &task.id) {
+                    continue;
+                }
                 problems.extend(shared(task, other).map(|item| Problem::Overlap {
                     first: task.id.clone(),
                     second: other.id.clone(),

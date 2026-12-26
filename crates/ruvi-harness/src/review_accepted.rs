@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use ruvi_harnessd::review::MAX_REVIEW_FILES;
 use serde_json::{Value, json};
 
-use crate::host::Host;
 use crate::review::{Current, current, open_buffers};
 use crate::review_heads::lock;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// The buffers that hold accepted code since they were last saved.
 #[derive(Clone, Default)]

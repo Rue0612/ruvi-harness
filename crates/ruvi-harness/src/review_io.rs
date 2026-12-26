@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ruvi_plugin_sdk::protocol::methods;
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::host::{Host, HostError};
-use crate::protocol::methods;
 use crate::review_wire::{Current, OpenBuffer};
 
 /// Maximum concurrent `editor/text` RPCs in flight during review assembly.

@@ -49,16 +49,16 @@ pub(super) struct Fixture {
 
 pub(super) fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path().join("project");
-    let data = tmp.path().join("data");
+    // Canonical paths, so they compare equal to what git reports (the
+    // temporary folder of macOS is behind a symlink).
+    let root = tmp.path().canonicalize().unwrap();
+    let repo = root.join("project");
+    let data = root.join("data");
     std::fs::create_dir_all(&repo).unwrap();
     run_git(&repo, &["init", "--quiet", "--initial-branch=main"]);
     std::fs::write(repo.join("a.txt"), "one\n").unwrap();
     run_git(&repo, &["add", "a.txt"]);
     run_git(&repo, &["commit", "--quiet", "-m", "init"]);
-    // Canonical path, so it compares equal to what git reports (macOS /tmp
-    // is a symlink).
-    let repo = repo.canonicalize().unwrap();
     Fixture {
         _tmp: tmp,
         repo,
@@ -466,4 +466,18 @@ fn a_broken_file_is_written_by_git_and_never_through_a_link() {
     store.prepare_scratch(&dir, &head, None).unwrap();
 
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+}
+
+/// Two goals start their first agents at once.
+#[test]
+fn agents_made_at_the_same_time_get_their_own_ids() {
+    let fx = fixture();
+    let store = WorktreeStore::open(&fx.repo, &fx.data).unwrap();
+    let ids: std::collections::BTreeSet<String> = std::thread::scope(|scope| {
+        let made: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| store.create("claude").unwrap().id))
+            .collect();
+        made.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    assert_eq!(ids.len(), 8);
 }
