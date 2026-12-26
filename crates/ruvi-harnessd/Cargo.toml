@@ -57,3 +57,7 @@ harness = false
 [[bench]]
 name = "repo_map"
 harness = false
+
+[[bench]]
+name = "symbol_graph"
+harness = false
