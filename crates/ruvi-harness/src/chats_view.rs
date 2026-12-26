@@ -213,6 +213,8 @@ fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str)
         ],
         cancel_id: Some(CANCEL_CHOICE.to_owned()),
         default_id: Some(CANCEL_CHOICE.to_owned()),
+        // No key says yes to a delete: it takes `j` and `<CR>`.
+        approve_id: None,
         chat: None,
     };
     (params, confirm_id)
