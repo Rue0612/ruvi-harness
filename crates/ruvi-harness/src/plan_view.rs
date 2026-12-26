@@ -101,7 +101,7 @@ impl PlanView {
                 state.read.extend(open.plan.hash_of(page).cloned());
                 state.open = Some(open);
                 drop(state);
-                chats.news().notify_one();
+                chats.news().tell();
             }
             Err(err) => crate::plugin::show(host, true, Level::Error, err.message).await,
         }
@@ -126,7 +126,7 @@ impl PlanView {
         let list = open.list();
         read.extend(open.plan.hash_of(open.page).cloned());
         drop(state);
-        chats.news().notify_one();
+        chats.news().tell();
         let host = host.clone();
         tokio::spawn(async move {
             let update = ViewUpdate { view, list };

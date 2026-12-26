@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::agents_map_cards::{
     DEFAULT, INFO, MAX_TEXT, MUTED, OK, OPEN, OnMap, SEPARATOR, WARN, count, doing, span,
 };
+use crate::team_asks::asked;
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
 use crate::team_map_clashes::clash_line;
 use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines, draft_lines, draft_word};
@@ -211,7 +212,7 @@ fn goal_words(goal: &Goal, area: Option<&str>) -> Value {
 fn names(goal: &Goal, area: Option<&str>) -> Vec<Value> {
     let style = |task: &Task| match task.state {
         TaskState::Working => Some(INFO),
-        TaskState::NeedsReview => Some(WARN),
+        TaskState::NeedsYes | TaskState::NeedsReview => Some(WARN),
         _ => None,
     };
     let named: Vec<_> = goal
@@ -319,7 +320,7 @@ const fn task_word(state: TaskState) -> (&'static str, &'static str) {
         TaskState::Paused => ("paused", MUTED),
         TaskState::Working => ("working", INFO),
         TaskState::Joining => ("testing", INFO),
-        TaskState::NeedsReview => ("waiting", WARN),
+        TaskState::NeedsYes | TaskState::NeedsReview => ("waiting", WARN),
         TaskState::Stuck => ("stuck", RISK),
         TaskState::Done => ("done", OK),
         // A state of a newer daemon is no reason to show nothing.
@@ -349,6 +350,7 @@ fn task_lines(
             vec![vec![agent.map_or_else(|| span("Starting", MUTED), doing)]]
         }
         TaskState::Joining => one("Tested with the others next", MUTED),
+        TaskState::NeedsYes => one(&format!("Needs you: {}", asked(task.asks())), WARN),
         TaskState::NeedsReview => {
             let owed = owed.unwrap_or("review its work");
             one(&format!("Needs you: {owed}"), WARN)
@@ -430,10 +432,10 @@ fn task_actions(task: &Task, keys: &KeysConfig) -> Vec<Value> {
         actions.push(action(RETRY, "Try with a new agent", &keys.retry_task));
     }
     if task.agent.is_some() {
-        let label = if task.state == TaskState::NeedsReview {
-            "Review its work"
-        } else {
-            "Open the chat"
+        let label = match task.state {
+            TaskState::NeedsReview => "Review its work",
+            TaskState::NeedsYes => "Answer in its chat",
+            _ => "Open the chat",
         };
         actions.push(action(OPEN, label, ""));
     }

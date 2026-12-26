@@ -6,6 +6,7 @@
 //! in the daemon for something to change, so an idle map costs nothing.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -23,16 +24,16 @@ use crate::home_facts::{Place, told};
 use crate::host::{Host, HostError};
 use crate::plan_view::PlanView;
 use crate::protocol::{INVALID_PARAMS, Level, methods};
-use crate::team_map::OnTeam;
+use crate::team_list::OnTeam;
 use crate::team_map_cards::ALL_TEAMS;
 use crate::team_places::Places;
 
 /// The tab's title.
 const TITLE: &str = "Harness map";
 /// Changes this close together show at once.
-const GROUPED: Duration = Duration::from_millis(200);
+pub const GROUPED: Duration = Duration::from_millis(200);
 /// How long the open map waits to look for a daemon that stopped.
-const RETRY: Duration = Duration::from_secs(5);
+pub const RETRY: Duration = Duration::from_secs(5);
 /// Why no map opens in a Ruvi without its layout.
 const OLD_RUVI: &str = "this Ruvi has no map of agents (Ruvi decision 0042); update it";
 /// Why there is no map with a daemon that doesn't say what agents do.
@@ -122,21 +123,25 @@ impl Source {
         cards(&running, &needs, own.as_deref(), &self.keys, &mut places)
     }
 
-    /// Asks the daemon for the agents, or for the next change after `seen`.
-    /// A thread of its own waits, so that it never keeps the plugin running.
     async fn ask(&self, seen: Option<u64>) -> Result<Running, String> {
-        let client = DaemonClient::new(&self.place.socket);
-        let (tx, rx) = oneshot::channel();
-        std::thread::spawn(move || {
-            let params = seen.map_or(Value::Null, |seen| json!({ "seen": seen }));
-            let answer = client.call("agent/list", &params);
-            let running = answer.map_err(|err| told(&err)).and_then(|answer| {
-                serde_json::from_value(answer).map_err(|_| OLD_DAEMON.to_owned())
-            });
-            let _ = tx.send(running);
-        });
-        rx.await.unwrap_or_else(|err| Err(err.to_string()))
+        running(&self.place.socket, seen).await
     }
+}
+
+/// Asks the daemon for the agents, or for the next change after `seen`.
+/// A thread of its own waits, so that it never keeps the plugin running.
+pub async fn running(socket: &Path, seen: Option<u64>) -> Result<Running, String> {
+    let client = DaemonClient::new(socket);
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        let params = seen.map_or(Value::Null, |seen| json!({ "seen": seen }));
+        let answer = client.call("agent/list", &params);
+        let running = answer
+            .map_err(|err| told(&err))
+            .and_then(|answer| serde_json::from_value(answer).map_err(|_| OLD_DAEMON.to_owned()));
+        let _ = tx.send(running);
+    });
+    rx.await.unwrap_or_else(|err| Err(err.to_string()))
 }
 
 impl AgentsMap {
@@ -154,6 +159,30 @@ impl AgentsMap {
         let focus = json!({ "flow": flow });
         let went = host.request::<_, Value>(methods::UI_FLOW_FOCUS, &focus);
         went.await.is_ok()
+    }
+
+    /// Goes to the card of `about` on the open map, or to that of its goal.
+    pub async fn go_to(&self, host: &Host, about: &OnTeam) {
+        let params = {
+            let open = self.lock();
+            let Some(open) = open.as_ref() else {
+                return;
+            };
+            let id = |on: &OnTeam| on.task.as_ref().map(|task| task.id.clone());
+            let cards = open.teams.iter().filter(|(_, on)| on.goal == about.goal);
+            // The same card may be on two maps: always go to the same one.
+            let card = cards.min_by_key(|(card, on)| (id(on) != id(about), (*card).clone()));
+            let Some((card, _)) = card else {
+                return;
+            };
+            json!({ "flow": open.flow, "node": card })
+        };
+        if let Err(err) = host
+            .request::<_, Value>(methods::UI_FLOW_FOCUS, &params)
+            .await
+        {
+            eprintln!("ruvi-harness: cannot go to the card: {}", err.message);
+        }
     }
 
     /// Opens the map, or goes to the open one. `keys` has those of
@@ -209,6 +238,7 @@ impl AgentsMap {
     /// Shows every change until map `flow` closes.
     async fn follow(self, source: Source, flow: u64, mut running: Running, mut shown: Shown) {
         let mut problem = None;
+        let mut heard = source.chats.news().listen();
         loop {
             {
                 let next = source.ask(problem.is_none().then_some(running.seen));
@@ -223,7 +253,7 @@ impl AgentsMap {
                     }
                     let answer = tokio::select! {
                         answer = &mut next => answer,
-                        () = source.chats.news().notified() => continue,
+                        _ = heard.changed() => continue,
                         () = self.closing.notified() => continue,
                     };
                     match answer {

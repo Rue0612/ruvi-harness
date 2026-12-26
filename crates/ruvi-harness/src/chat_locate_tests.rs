@@ -1,5 +1,6 @@
 //! Which agents a chat may open on.
 
+use super::locate::is_running;
 use super::*;
 
 /// Only a running agent of this project, in this worktree, can chat.

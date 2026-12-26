@@ -1,0 +1,258 @@
+//! What a chat shows of its agent's team: where the agent is on the map, and
+//! the calls that wait for the user's yes (harness decision `0049`). Each is
+//! a question in its own block, for as long as the call waits.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use ruvi_harnessd::client::DaemonClient;
+use serde_json::json;
+use tokio::sync::oneshot;
+
+use super::{Chat, Chats, Target};
+use crate::agents_map_cards::project_name;
+use crate::chat_feed::Feed;
+use crate::confirm::allowed;
+use crate::host::Host;
+use crate::outcome::Agent;
+use crate::protocol::{ChatBlockRef, ChatPlaceParams, ConfirmResult, methods};
+use crate::team_asks::{card, words};
+use crate::team_list::{Ask, Goal, Task, Teams};
+
+/// Separates a team from its agent.
+const STEP: &str = " › ";
+
+const ALLOWED: &str = "You allowed it once.";
+const DENIED: &str = "You denied it.";
+/// The goal was stopped, or another Ruvi answered.
+const OVER: &str = "It doesn't wait for you any more.";
+const NO_ANSWER: &str = "Not answered. Open this chat again to answer.";
+const TOO_LONG: &str = "It is too long to show whole, so it can't be allowed.";
+
+/// What a chat shows of its agent's team.
+#[derive(Default)]
+pub(super) struct InTeam {
+    /// Its agent closed, and starts again only with a message of the user.
+    pub(super) asleep: bool,
+    place: Option<ChatPlaceParams>,
+    /// By the hash of the call.
+    asks: HashMap<String, Asked>,
+}
+
+struct Asked {
+    block: u64,
+    /// Ends the question once the call doesn't wait. Dropped with the chat.
+    over: oneshot::Sender<()>,
+}
+
+impl InTeam {
+    pub(super) fn new(asleep: bool) -> Self {
+        Self {
+            asleep,
+            ..Self::default()
+        }
+    }
+}
+
+/// `Team › agent`, or the agent alone.
+pub fn team_place(team: Option<&str>, agent: &str) -> String {
+    team.map_or_else(|| agent.to_owned(), |team| format!("{team}{STEP}{agent}"))
+}
+
+/// One call that waits, in a chat.
+struct Question {
+    chats: Chats,
+    host: Host,
+    target: Target,
+    feed: Feed,
+    goal: String,
+    task: String,
+    ask: Ask,
+    block: u64,
+}
+
+impl Question {
+    /// Asks, and tells the daemon the answer. `gone` says when the call is
+    /// over, or that the chat is.
+    async fn run(self, gone: oneshot::Receiver<()>) {
+        let tab = self.feed.tab();
+        let block = self.block;
+        let Some(card) = card(&self.ask, ChatBlockRef { tab, block }) else {
+            return self.end(TOO_LONG);
+        };
+        // Ruvi must have the block before the question names it.
+        let feed = self.feed.clone();
+        let _ = tokio::task::spawn_blocking(move || feed.wait_shown()).await;
+        let Ok((id, answer)) = self.host.start_request(methods::UI_CONFIRM, &card) else {
+            return;
+        };
+        let answer = tokio::select! {
+            answer = answer => answer,
+            gone = gone => {
+                self.host.cancel(id);
+                // A chat that closed leaves its block as it is.
+                if gone.is_ok() {
+                    self.end(OVER);
+                }
+                return;
+            }
+        };
+        let result = match answer {
+            Ok(Ok(result)) => serde_json::from_value::<ConfirmResult>(result).unwrap_or_default(),
+            Ok(Err(problem)) => return self.end(&format!("Not asked: {}", problem.message)),
+            Err(_) => return,
+        };
+        if result.choice.is_none() {
+            // Its chat closed, unless the block is still there.
+            return self.end(NO_ANSWER);
+        }
+        self.answer(allowed(&result)).await;
+    }
+
+    async fn answer(self, allow: bool) {
+        let client = DaemonClient::new(&self.target.socket);
+        let params = json!({
+            "goal": self.goal,
+            "task": self.task,
+            "hash": self.ask.hash,
+            "allow": allow,
+        });
+        let told = tokio::task::spawn_blocking(move || client.call("team/allow", &params)).await;
+        match told {
+            Ok(Ok(_)) => self.end(if allow { ALLOWED } else { DENIED }),
+            Ok(Err(problem)) => {
+                self.end(&format!("Your answer did not arrive: {problem}"));
+                // It is asked again if it still waits.
+                self.chats.forget(&self.feed, &self.ask.hash);
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// The question ended: its block says how.
+    fn end(&self, how: &str) {
+        if self.chats.is_open(&self.feed) {
+            let text = format!("{}\n{how}", words(&self.ask));
+            self.feed.update(self.block, &text);
+            self.feed.settle(self.block);
+        }
+    }
+}
+
+impl Chats {
+    fn is_open(&self, feed: &Feed) -> bool {
+        let chats = self.lock();
+        chats.values().any(|chat| chat.feed.tab() == feed.tab())
+    }
+
+    fn forget(&self, feed: &Feed, hash: &str) {
+        let its = |chat: &&mut Chat| chat.feed.tab() == feed.tab();
+        if let Some(chat) = self.lock().values_mut().find(its) {
+            chat.team.asks.remove(hash);
+        }
+        self.news.tell();
+    }
+
+    /// The agents whose chats are open.
+    pub fn agents(&self) -> Vec<Agent> {
+        let chats = self.lock();
+        chats.values().map(|chat| agent_of(&chat.target)).collect()
+    }
+
+    /// Who the chat in `tab` is with.
+    pub fn in_tab(&self, tab: u64) -> Option<Agent> {
+        let chats = self.lock();
+        let chat = chats.values().find(|chat| chat.feed.tab() == tab)?;
+        Some(agent_of(&chat.target))
+    }
+
+    /// The open chat with `target`, and its block that asks about the call
+    /// with `hash`.
+    pub fn asking(&self, target: &Target, hash: &str) -> Option<(Feed, Option<u64>)> {
+        let input = self.input_of(target)?;
+        let chats = self.lock();
+        let chat = chats.get(&input)?;
+        let block = chat.team.asks.get(hash).map(|asked| asked.block);
+        Some((chat.feed.clone(), block))
+    }
+
+    /// Opens the review of what the agent of an open chat did in its team,
+    /// if the user has not seen one.
+    pub fn review_again(&self, host: &Host, target: &Target) {
+        if let Some(input) = self.input_of(target) {
+            self.review_unfinished(host, input);
+        }
+    }
+
+    /// Shows in every open chat what `teams` says of its agent.
+    pub fn show_team(&self, host: &Host, teams: &Teams) {
+        for chat in self.lock().values_mut() {
+            let agent = agent_of(&chat.target);
+            let Some((goal, task)) = teams.task_of(&agent) else {
+                continue;
+            };
+            let place = place(chat.feed.tab(), teams, goal, task, &agent);
+            if chat.team.place.as_ref() != Some(&place) {
+                chat.feed.place(&place);
+                chat.team.place = Some(place);
+            }
+            let waits = |hash: &String| task.asks().iter().any(|ask| ask.hash == *hash);
+            let over = chat.team.asks.extract_if(|hash, _| !waits(hash));
+            for (_, asked) in over {
+                // One that was answered doesn't listen any more.
+                let _ = asked.over.send(());
+            }
+            for ask in task.asks() {
+                if chat.team.asks.contains_key(&ask.hash) {
+                    continue;
+                }
+                let block = chat.feed.ask(&words(ask));
+                let (over, gone) = oneshot::channel();
+                chat.team
+                    .asks
+                    .insert(ask.hash.clone(), Asked { block, over });
+                let question = Question {
+                    chats: self.clone(),
+                    host: host.clone(),
+                    target: chat.target.clone(),
+                    feed: chat.feed.clone(),
+                    goal: goal.id.clone(),
+                    task: task.id.clone(),
+                    ask: ask.clone(),
+                    block,
+                };
+                tokio::spawn(question.run(gone));
+            }
+        }
+    }
+}
+
+/// The agent of `target`, as the daemon names its project.
+fn agent_of(target: &Target) -> Agent {
+    let root = &target.project_root;
+    let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+    (root, target.id.clone())
+}
+
+fn place(tab: u64, teams: &Teams, goal: &Goal, task: &Task, agent: &Agent) -> ChatPlaceParams {
+    let team = teams.team_of(goal, Some(task));
+    let project = project_name(Path::new(&agent.0));
+    let steps = [Some(&*project), team, Some(&goal.name), Some(&task.id)];
+    ChatPlaceParams {
+        tab,
+        trail: steps.into_iter().flatten().map(one_line).collect(),
+        name: one_line(&team_place(team, &agent.1)),
+    }
+}
+
+/// `text` as Ruvi takes it in a list: one line, and not too long.
+pub fn one_line(text: &str) -> String {
+    /// Most characters Ruvi takes.
+    const LINE: usize = 256;
+    let text = text.replace(char::is_control, " ");
+    ruvi_harnessd::backend::permission::cut_chars(&text, LINE)
+}
+
+#[cfg(test)]
+#[path = "chat_asks_tests.rs"]
+mod tests;

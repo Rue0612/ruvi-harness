@@ -10,7 +10,7 @@ use crate::agents_map::{Chosen, OnMap};
 use crate::areas_state;
 use crate::chat::{self, Chats, Target};
 use crate::chat_feed::Feed;
-use crate::chat_history::{GoesOn, find, go_on};
+use crate::chat_history::{GoesOn, REMADE, find, go_on};
 use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
@@ -18,12 +18,10 @@ use crate::home;
 use crate::host::Host;
 use crate::models_view::{Asked, FromChat};
 use crate::protocol::{Level, PERMISSION_DENIED, methods};
+use crate::team_waits::TeamWaits;
 
 /// Told, after the agent's id, when its chat goes on.
 const GOES_ON: &str = "goes on where it stopped";
-/// Shown in a chat whose worktree was gone. The agent hears it too.
-const REMADE: &str =
-    "this chat's worktree was gone, so the agent goes on in a new one; files may differ";
 
 impl Plugin {
     /// Takes a `ui/input/submit`, from the home's box or a chat's.
@@ -212,7 +210,7 @@ impl Plugin {
             return self.chat(agent.id, agent.repo_root, socket);
         };
         let host = self.host.clone();
-        tokio::spawn(async move { go_to(&host, &chat).await });
+        tokio::spawn(async move { go_to(&host, &chat, None).await });
     }
 
     /// Lists the project's saved chats in a window.
@@ -293,7 +291,8 @@ pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut star
         if let Some(notice) = notice {
             chat.show(notice);
         }
-        go_to(&host, &chat).await;
+        chats.review_again(&host, &target);
+        go_to(&host, &chat, None).await;
     } else {
         start.notice = notice;
         start.goes_on = true;
@@ -308,9 +307,43 @@ pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut star
     }
 }
 
-/// Goes to the tab of `chat`.
-async fn go_to(host: &Host, chat: &Feed) {
-    let focus = json!({ "tab": chat.tab() });
+/// Opens the chat with `target` as it is, or goes to it: its agent closed,
+/// and only a message of the user starts it again. Selects the question
+/// about the call with `hash`.
+pub(super) async fn open_asking(
+    host: Host,
+    (chats, waits): (Chats, TeamWaits),
+    target: Target,
+    mut start: chat::Start,
+    hash: &str,
+) {
+    if chats.asking(&target, hash).is_none() {
+        let Ok(worktree) = look(&target, chat::worktree).await else {
+            // A new worktree needs its agent.
+            return open_chat(host, chats, target, start).await;
+        };
+        start.asleep = true;
+        let opened = chat::open(&host, &chats, target.clone(), worktree, start);
+        if let Err(err) = opened.await {
+            let message = format!("cannot open the chat: {}", err.message);
+            return show(&host, true, Level::Error, message).await;
+        }
+    }
+    waits.refresh(&host, &chats, &target.socket).await;
+    let Some((chat, block)) = chats.asking(&target, hash) else {
+        return;
+    };
+    let feed = chat.clone();
+    let _ = tokio::task::spawn_blocking(move || feed.wait_shown()).await;
+    go_to(&host, &chat, block).await;
+}
+
+/// Goes to the tab of `chat`, and to a block of it.
+async fn go_to(host: &Host, chat: &Feed, block: Option<u64>) {
+    let mut focus = json!({ "tab": chat.tab() });
+    if let Some(block) = block {
+        focus["block"] = json!(block);
+    }
     let went = host.request::<_, Value>(methods::TAB_FOCUS, &focus);
     if let Err(err) = went.await {
         let message = format!("cannot go to the chat: {}", err.message);
