@@ -57,6 +57,7 @@ pub mod agents;
 #[cfg(unix)]
 mod agents_launch;
 pub mod backend;
+mod bare_zone;
 pub mod cartography;
 #[cfg(unix)]
 pub mod chats;
@@ -86,6 +87,8 @@ pub mod quotas;
 pub mod registry;
 pub mod review;
 pub mod shim;
+#[cfg(unix)]
+pub mod sign_in;
 #[cfg(unix)]
 pub mod socket;
 pub mod spend;

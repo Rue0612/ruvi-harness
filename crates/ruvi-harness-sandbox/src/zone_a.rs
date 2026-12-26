@@ -6,8 +6,9 @@
 
 use std::ffi::{OsStr, OsString};
 use std::process::Command;
+use std::time::Duration;
 
-use crate::bwrap::{SandboxError, StubGuard, ZoneASpec, ZoneLauncher};
+use crate::bwrap::{RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneLauncher};
 
 impl ZoneLauncher {
     /// Builds the `bwrap --unshare-all` command for `program` in Zone A. The
@@ -48,6 +49,40 @@ impl ZoneLauncher {
         _program: &OsStr,
         _args: &[OsString],
     ) -> Result<(Command, StubGuard), SandboxError> {
+        Err(SandboxError::UnsupportedPlatform)
+    }
+
+    /// Runs `program` in Zone A until it ends or `timeout` passes, for a step
+    /// that isn't a conversation, such as a check of the agent's login.
+    #[cfg(target_os = "linux")]
+    pub fn run_zone_a(
+        &self,
+        spec: &ZoneASpec<'_>,
+        program: &OsStr,
+        args: &[OsString],
+        timeout: Duration,
+    ) -> Result<RunOutcome, SandboxError> {
+        use std::process::Stdio;
+        let (mut command, guard) = self.zone_a_command(spec, program, args)?;
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let stop = crate::RunStop::default();
+        let outcome = crate::bwrap_exec::wait_with_timeout(command, timeout, None, &stop)?;
+        drop(guard);
+        Ok(outcome)
+    }
+
+    /// Fail-closed on non-Linux hosts until platform parity exists (ADR 0006).
+    #[cfg(not(target_os = "linux"))]
+    pub fn run_zone_a(
+        &self,
+        _spec: &ZoneASpec<'_>,
+        _program: &OsStr,
+        _args: &[OsString],
+        _timeout: Duration,
+    ) -> Result<RunOutcome, SandboxError> {
         Err(SandboxError::UnsupportedPlatform)
     }
 }
