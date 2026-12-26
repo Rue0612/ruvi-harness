@@ -1,5 +1,5 @@
 //! Which goal's task has its turn on code that several goals want
-//! (`docs/collective-design.md` §5, decision `0037`). Tasks of one plan never
+//! (`docs/collective-design.md` §5, decision `0040`). Tasks of one plan never
 //! own the same code, so this is only between plans.
 
 use super::{TaskState, Team};

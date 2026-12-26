@@ -1,5 +1,5 @@
 //! Two goals need `src/main.rs`, and the work of neither is lost (decision
-//! `0037`): the second waits until the user accepts the first, and then its
+//! `0040`): the second waits until the user accepts the first, and then its
 //! work joins what the user has.
 
 use std::path::Path;

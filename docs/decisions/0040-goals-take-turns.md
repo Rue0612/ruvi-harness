@@ -1,4 +1,4 @@
-# 0037. Goals that need the same code take turns
+# 0040. Goals that need the same code take turns
 
 Accepted, 2026-12-26. Details section 5, item 2, of [the Collective's design](../collective-design.md).
 

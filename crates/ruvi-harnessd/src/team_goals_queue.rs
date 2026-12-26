@@ -1,5 +1,5 @@
 //! Goals of one project that want the same code take turns (decision
-//! `0037`).
+//! `0040`).
 
 use collective::plan::Task;
 
