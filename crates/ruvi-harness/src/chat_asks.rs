@@ -18,6 +18,7 @@ use crate::outcome::Agent;
 use crate::protocol::{ChatBlockRef, ChatPlaceParams, ConfirmResult, methods};
 use crate::team_asks::{card, words};
 use crate::team_list::{Ask, Goal, Task, Teams};
+use crate::team_minimap::minimap;
 
 /// Separates a team from its agent.
 const STEP: &str = " › ";
@@ -242,6 +243,7 @@ fn place(tab: u64, teams: &Teams, goal: &Goal, task: &Task, agent: &Agent) -> Ch
         tab,
         trail: steps.into_iter().flatten().map(one_line).collect(),
         name: one_line(&team_place(team, &agent.1)),
+        map: minimap(teams, goal, task),
     }
 }
 

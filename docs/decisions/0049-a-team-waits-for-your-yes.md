@@ -7,6 +7,7 @@ Accepted, 2026-12-26. Changes [0004](./0004-tool-permission-asks.md) for teams o
 - **The call waits as long as it takes,** also after a restart. In a chat with an agent of your own, 0004 stays as it is.
 - **Its card turns yellow and says so:** `Needs you: run a command`. Nothing opens by itself.
 - **You answer in the agent's chat.** Ruvi's pending list has each call, plan, review and stuck task of the project's teams. `<CR>` on a call opens the chat on that question, and `<C-t>` shows its card on the map (Ruvi decision 0052).
+- **The chat shows Ruvi's minimap** with the project's open goals and their agents, this one selected. A project with more than 64 of them shows only the goal.
 - **Opening the chat starts no agent.** The question waits there until you answer: a chat that closes is no answer. A message of yours starts the agent again.
 - **The answer is `team/allow`,** which names the goal, the task and the hash of the whole call you read. The agent opens again and hears the answer.
 - **A yes is for that call, once.** Another input, or the same call a second time, asks again. A yes that the agent didn't use in the turn it heard of it is over.

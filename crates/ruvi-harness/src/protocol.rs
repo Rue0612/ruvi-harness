@@ -198,6 +198,9 @@ pub struct ChatPlaceParams {
     pub trail: Vec<String>,
     /// What the pending list calls the chat.
     pub name: String,
+    /// The map of its minimap, as `ui/flow/open` takes one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map: Option<Value>,
 }
 
 /// One thing of `ui/pending` that waits for the user outside the open chats.

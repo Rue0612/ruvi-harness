@@ -110,6 +110,12 @@ async fn a_chat_says_where_its_agent_is_and_asks_each_call_once() {
     let trail = json!([project, "Language server", "More languages", "add-go"]);
     assert_eq!(place["params"]["trail"], trail);
     assert_eq!(place["params"]["name"], "Language server › c-5");
+    let map = &place["params"]["map"];
+    assert_eq!(map["title"], project);
+    assert_eq!(
+        map["active"], "g/goal-1",
+        "its one agent is the goal's card"
+    );
 
     let first = rig.until(methods::UI_CONFIRM).await;
     let second = rig.until(methods::UI_CONFIRM).await;
