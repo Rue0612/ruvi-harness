@@ -1,7 +1,10 @@
 //! What a chat does after the user chose one agent for the plan of a Plan
 //! turn (harness decision `0031`).
 
-use super::{Chats, show_mode};
+use std::path::Path;
+
+use super::ai::show_status;
+use super::{Chats, Target};
 use crate::chat_queue::Message;
 use crate::host::Host;
 use crate::mode::Mode;
@@ -16,13 +19,58 @@ impl Chats {
         let mut chats = self.lock();
         let chat = chats.get_mut(&input)?;
         chat.mode = Mode::Build;
-        show_mode(host, input, chat.mode);
+        show_status(host, input, chat.mode, chat.ai.as_ref());
         Some(Message {
             text: DO_IT_ALONE.to_owned(),
             mode: chat.mode,
             marked: 0,
             marks: Vec::new(),
         })
+    }
+}
+
+impl Chats {
+    /// The open chat with `target`, by its box.
+    fn input_of(&self, target: &Target) -> Option<u64> {
+        let real = |root: &Path| root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        let root = real(&target.project_root);
+        let chats = self.lock();
+        let mut chats = chats.iter();
+        let is_its = |chat: &Target| chat.id == target.id && real(&chat.project_root) == root;
+        chats
+            .find(|(_, chat)| is_its(&chat.target))
+            .map(|(input, _)| *input)
+    }
+
+    /// Whether the chat with `target` is open.
+    pub fn has(&self, target: &Target) -> bool {
+        self.input_of(target).is_some()
+    }
+
+    /// Sends `text` to `target` in its open chat, as if the user wrote it
+    /// there. `mode` changes the chat's. `false` when the chat is not open.
+    pub fn say(&self, host: &Host, target: &Target, text: String, mode: Option<Mode>) -> bool {
+        let Some(input) = self.input_of(target) else {
+            return false;
+        };
+        let mut chats = self.lock();
+        let Some(chat) = chats.get_mut(&input) else {
+            return false;
+        };
+        if let Some(mode) = mode {
+            chat.mode = mode;
+            show_status(host, input, mode, chat.ai.as_ref());
+        }
+        let message = Message {
+            text,
+            mode: chat.mode,
+            marked: 0,
+            marks: Vec::new(),
+        };
+        if let Some(message) = chat.outbox.take(message, &chat.feed) {
+            self.run(host, input, chat, message);
+        }
+        true
     }
 }
 

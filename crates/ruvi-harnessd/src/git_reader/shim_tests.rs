@@ -85,3 +85,29 @@ fn a_lender_is_named_and_borrows_from_none() {
     let err = prepare(&shims, &own, Some(&lender)).expect_err("nested alternates");
     assert!(matches!(err, ShimError::NestedAlternates(_)), "{err}");
 }
+
+/// Agents that start together prepare the same shim at the same time, and
+/// none takes the file another is still writing.
+#[test]
+fn many_can_prepare_the_same_shim_at_once() {
+    const WRITERS: usize = 8;
+    const TIMES: usize = 20;
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = tempfile::tempdir().expect("temp dir");
+    let objects = repo.path().join("objects");
+    fs::create_dir(&objects).expect("objects dir");
+    let shims = root.path().join("shims");
+
+    std::thread::scope(|scope| {
+        for _ in 0..WRITERS {
+            scope.spawn(|| {
+                for _ in 0..TIMES {
+                    prepare(&shims, &objects, None).expect("shim");
+                }
+            });
+        }
+    });
+    let (shim, _) = prepare(&shims, &objects, None).expect("shim");
+    let left = fs::read_dir(&shim).expect("shim dir").count();
+    assert_eq!(left, 4, "HEAD, config, objects and refs, and no `.tmp`");
+}

@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use std::thread;
 
 use super::*;
@@ -11,6 +12,26 @@ fn in_a_row() -> String {
     )
 }
 
+/// Drafts that take the id they replace, or are `goal-1`.
+#[derive(Debug)]
+struct Kept(Arc<Mutex<Vec<String>>>);
+
+impl PlanDrafts for Kept {
+    fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<String, String> {
+        assert_eq!(Ok(plan), Plan::from_toml(text).as_ref().map_err(|_| ()));
+        self.0.lock().unwrap().push(text.to_owned());
+        Ok(replaces.unwrap_or("goal-1").to_owned())
+    }
+
+    fn text(&self, id: &str) -> Result<String, String> {
+        Ok(format!("the text of {id}"))
+    }
+}
+
+fn nowhere() -> Box<dyn PlanDrafts> {
+    Box::new(Kept(Arc::default()))
+}
+
 /// Proposes `plan` in a turn of `mode` whose user picks `choice`. Returns
 /// the tool's answer and what the user was asked.
 fn propose(
@@ -20,7 +41,7 @@ fn propose(
 ) -> (Result<String, String>, Vec<TeamQuestion>) {
     let (turn_mode, asks) = (Arc::new(TurnMode::default()), Arc::new(TurnAsks::default()));
     let _mode = turn_mode.for_turn(mode);
-    let tool = TeamProposals::new(Arc::clone(&turn_mode), Arc::clone(&asks));
+    let tool = TeamProposals::new(Arc::clone(&turn_mode), Arc::clone(&asks), nowhere());
     let (open, incoming) = asks.open();
     thread::scope(|scope| {
         let user = scope.spawn(|| {
@@ -42,12 +63,14 @@ fn propose(
 
 #[test]
 fn a_call_without_a_plan_explains_the_format() {
-    let tool = TeamProposals::new(Arc::default(), Arc::default());
+    let tool = TeamProposals::new(Arc::default(), Arc::default(), nowhere());
     for arguments in [json!({}), json!({ "plan": null }), Value::Null] {
         let told = tool.propose(&arguments).unwrap();
         assert!(told.contains(Plan::EXAMPLE) && told.contains("`owns`"));
     }
     assert!(tool.propose(&json!({ "plan": 3 })).is_err());
+    let read = tool.propose(&json!({ "draft": "goal-2" }));
+    assert_eq!(read.as_deref(), Ok("the text of goal-2"));
 }
 
 #[test]
@@ -56,7 +79,7 @@ fn a_plan_for_one_agent_asks_the_user() {
     for (mode, choice, expected) in [
         (Build, Some(TeamChoice::OneAgent), ALONE),
         (Plan, Some(TeamChoice::OneAgent), ALONE_LATER),
-        (Build, Some(TeamChoice::Team), NOT_YET),
+        (Build, Some(TeamChoice::Team), &waits("goal-1")),
         (Build, None, NO_ANSWER),
     ] {
         let (answer, asked) = propose(&in_a_row(), mode, choice);
@@ -74,7 +97,27 @@ fn a_plan_for_one_agent_asks_the_user() {
 #[test]
 fn a_plan_for_a_team_asks_nothing() {
     let (answer, asked) = propose(Plan::EXAMPLE, ExecutionMode::Build, None);
-    assert_eq!((answer.as_deref(), asked), (Ok(NOT_YET), Vec::new()));
+    assert_eq!((answer, asked), (Ok(waits("goal-1")), Vec::new()));
+}
+
+fn waits(id: &str) -> String {
+    format!("The plan `{id}` {WAITS}")
+}
+
+#[test]
+fn only_a_plan_that_passed_waits_for_the_user() {
+    let kept = Arc::<Mutex<Vec<String>>>::default();
+    let drafts = Box::new(Kept(Arc::clone(&kept)));
+    let tool = TeamProposals::new(Arc::default(), Arc::default(), drafts);
+    let bad = Plan::EXAMPLE.replace("small", "tiny");
+    tool.propose(&json!({ "plan": bad })).unwrap_err();
+    assert!(kept.lock().unwrap().is_empty());
+    // The next text of a draft asks nothing, even when one agent is enough.
+    let next = json!({ "plan": in_a_row(), "draft": "goal-3" });
+    assert_eq!(tool.propose(&next), Ok(waits("goal-3")));
+    assert_eq!(*kept.lock().unwrap(), [in_a_row()]);
+    let odd = json!({ "plan": in_a_row(), "draft": 3 });
+    tool.propose(&odd).unwrap_err();
 }
 
 #[test]

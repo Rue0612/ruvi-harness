@@ -10,17 +10,23 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use collective::team::{AfterFailure, Failure, Why, brief, try_again};
+use collective::plan::Task;
+use collective::team::{
+    AfterFailure, AfterTurn, Failure, GoesBack, Why, brief, keep_contracts, start_map, try_again,
+};
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::json;
 
 use crate::agents::AgentSlot;
+use crate::models::ModelUse;
 use crate::supervisor::{QUOTA_EXHAUSTED, RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
+use crate::supervisor_team_contracts::Starting;
+use crate::supervisor_team_test::Verdict;
 use crate::worktrees::WorktreeStore;
 
 /// Longest a thread here sleeps when nothing is told to change.
-const LONGEST_WAIT: Duration = Duration::from_secs(30);
+pub(crate) const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// What an agent hears when its team goes on after a pause that cut its turn.
 const GO_ON: &str = "Your last turn was cut short. Go on with your task from where you stopped.";
 const NO_QUOTA: &str = "the provider has no quota left";
@@ -45,32 +51,45 @@ enum Turn {
     Over(Why),
 }
 
+/// An agent to open.
+enum Opens {
+    /// One that closed and has to go on.
+    Again(GoesBack),
+    /// A new one, for this task.
+    New(String),
+}
+
 /// What comes after a turn.
 enum Next {
     Prompt(String),
     /// The test passed.
     Passed,
+    /// It waits for the answers of other agents.
+    Wait,
     Close,
 }
 
 impl Supervisor {
     /// Opens the agents of `goal` until it is over.
     pub(crate) fn run_goal(&self, goal: &str) {
+        self.test_goal_together(goal);
         let (supervisor, goal) = (self.clone(), goal.to_owned());
         thread::spawn(move || {
             supervisor.bring_back(&goal);
             loop {
                 // Counted first: a change while opening is seen again.
                 let seen = supervisor.agents.changes().count();
-                let ready = supervisor.goals.look(&goal, |goal| {
-                    let ready = goal.team.ready().into_iter().map(str::to_owned);
-                    (!goal.is_over()).then(|| ready.collect::<Vec<_>>())
-                });
-                let Some(ready) = ready.flatten() else {
+                let Some(ready) = supervisor.goals.ready(&goal) else {
                     return;
                 };
-                for task in ready {
-                    match supervisor.open(&goal, &task) {
+                let back = supervisor.goals.look(&goal, |goal| goal.team.going_back());
+                let back = back.unwrap_or_default().into_iter().map(Opens::Again);
+                for opens in back.chain(ready.into_iter().map(Opens::New)) {
+                    let opened = match opens {
+                        Opens::Again(back) => supervisor.open_again(&goal, &back),
+                        Opens::New(task) => supervisor.open(&goal, &task),
+                    };
+                    match opened {
                         Ok(true) => {}
                         Ok(false) => break,
                         Err((_, why)) => {
@@ -142,34 +161,118 @@ impl Supervisor {
     /// Opens an agent for `task`. `false` when there is no place for one now.
     fn open(&self, goal: &str, task: &str) -> Result<bool, RpcError> {
         let known = self.goals.look(goal, |goal| {
-            let plan = goal.team.plan();
-            let file = plan.tasks.iter().find(|t| t.id == task)?.test.file.clone();
-            let prompt = brief(plan, task)?;
-            Some((goal.repo_root.clone(), goal.backend.clone(), file, prompt))
+            let starting = Starting::of(&goal.team, task)?;
+            let mut prompt = brief(&starting.plan, task)?;
+            prompt.extend(goal.team.handed_over(task));
+            let (root, backend) = (goal.repo_root.clone(), goal.backend.clone());
+            Some((root, backend, starting, prompt))
         });
-        let Some((root, backend, file, prompt)) = known.flatten() else {
+        let Some((root, backend, starting, prompt)) = known.flatten() else {
             return Ok(false);
         };
+        let (backend, model) = self
+            .chosen_model(ModelUse::Team)
+            .map_or((backend, None), |choice| (choice.agent, choice.model));
         let config = self.agent_config(&backend)?;
         let store = WorktreeStore::open(&root, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         let Some(lease_id) = self.free_agent_lease(&backend)? else {
             return Ok(false);
         };
-        let prepare = |worktree: &_| self.leave_empty_test(&store, worktree, &file);
-        let started = self.start_new(&store, (&backend, &config), lease_id, prepare);
+        let mut code = None;
+        let prepare = |worktree: &_| {
+            code = Some(self.write_stubs(&store, worktree, &starting)?);
+            self.leave_empty_test(&store, worktree, &starting.task.test.file)
+        };
+        let started = self.start_new(&store, (&backend, &config, model), lease_id, prepare);
         let (info, _) = started.inspect_err(|_| self.release_lease(lease_id))?;
-        let given = self.goals.change(goal, |goal| {
-            !goal.is_over() && goal.team.start(task, &info.id).is_ok()
-        });
-        if given != Some(true) {
-            // Paused or stopped meanwhile: it did nothing yet.
+        // It did nothing yet.
+        let forget = || {
             self.close_agent(&root, &info.id);
             let _ = store.remove(&info.id, true);
+        };
+        let reviewed = code.as_ref().map_or(Ok(()), |code| {
+            self.review_after_stubs(&store, &info.id, code)
+        });
+        reviewed.inspect_err(|_| forget())?;
+        let map = self.map_around(&store, &info.id, goal, task);
+        let given = self.goals.start(goal, task, |goal| {
+            // A contract may have changed after its stubs were written.
+            let same = goal.team.plan().contracts == starting.plan.contracts;
+            if !same || goal.team.start(task, &info.id).is_err() {
+                return false;
+            }
+            code.is_none_or(|code| goal.team.started_from(task, &info.id, code).is_ok())
+        });
+        if !given {
+            // Paused or stopped meanwhile, or another goal took its turn.
+            forget();
             return Ok(false);
         }
-        self.work_on(goal, task, &info.id, prompt);
+        self.work_on(goal, task, &info.id, prompt + &map);
         Ok(true)
+    }
+
+    /// Opens an agent again that has to go on after its work failed with that
+    /// of others. `false` when there is no place for it now.
+    fn open_again(&self, goal: &str, back: &GoesBack) -> Result<bool, RpcError> {
+        let GoesBack {
+            task,
+            agent,
+            prompt,
+        } = back;
+        let known = self.goals.look(goal, |goal| goal.repo_root.clone());
+        let Some(root) = known else {
+            return Ok(false);
+        };
+        // The user may have its chat open.
+        let was_open = self.agents.get(&root, agent).is_some();
+        if !was_open {
+            match self.handle_chat_continue(json!({ "repoPath": root, "id": agent })) {
+                Ok(_) => {}
+                Err((QUOTA_EXHAUSTED, _)) => {
+                    return self.check_session_budgets().map(|()| false);
+                }
+                Err((_, why)) => {
+                    eprintln!("ruvi-harnessd: agent `{agent}` does not come back: {why}");
+                    self.goals.change(goal, |goal| {
+                        // Refused when the goal changed meanwhile.
+                        let _ = goal.team.went_back(task, agent);
+                        let _ = goal.team.lost(task, agent);
+                    });
+                    return Ok(true);
+                }
+            }
+        }
+        let given = self.goals.change(goal, |goal| {
+            !goal.is_over()
+                && goal.team.paused().is_none()
+                && goal.team.went_back(task, agent).is_ok()
+        });
+        if given == Some(true) {
+            self.work_on(goal, task, agent, prompt.clone());
+            return Ok(true);
+        }
+        if !was_open {
+            self.close_agent(&root, agent);
+        }
+        Ok(false)
+    }
+
+    /// What the new `agent` is told about the code around `task`. Nothing
+    /// when it can't be read: the agent still has its tools.
+    fn map_around(&self, store: &WorktreeStore, agent: &str, goal: &str, task: &str) -> String {
+        let symbols = match self.agent_symbols(store, agent) {
+            Ok(symbols) => symbols,
+            Err(why) => {
+                eprintln!("ruvi-harnessd: agent `{agent}` starts without the map: {why}");
+                return String::new();
+            }
+        };
+        let map = self.goals.look(goal, |goal| {
+            start_map(goal.team.plan(), task, symbols.files.values())
+        });
+        map.flatten().unwrap_or_default()
     }
 
     /// Has `agent`, which has `task`, do what `prompt` says until the test of
@@ -193,12 +296,14 @@ impl Supervisor {
             supervisor.remove_test_tree(&post.root, &post.agent);
             supervisor.close_agent(&post.root, &post.agent);
             // Told once it closed: the user may ask for it again at once.
-            if matches!(next, Next::Passed) {
-                supervisor.goals.change(&post.goal, |goal| {
+            supervisor.goals.change(&post.goal, |goal| match next {
+                Next::Passed => {
                     // Refused when the user stopped it meanwhile.
                     let _ = goal.team.passed(&post.task, &post.agent);
-                });
-            }
+                }
+                Next::Wait => goal.team.park(&post.task, &post.agent),
+                Next::Close | Next::Prompt(_) => {}
+            });
         });
     }
 
@@ -210,13 +315,40 @@ impl Supervisor {
         let Some(slot) = self.agents.get(&post.root, &post.agent) else {
             return self.give_up(post, Why::Stopped);
         };
+        let brought = self.bring_contracts(&post.goal, &post.task, &post.root, &post.agent);
+        if let Err(why) = brought {
+            self.pause(&post.goal, &why);
+            return Next::Prompt(prompt);
+        }
+        let letters = self
+            .goals
+            .change(&post.goal, |goal| goal.team.take_letters(&post.agent));
+        let prompt = match letters.flatten() {
+            Some(letters) => format!("{letters}\n\n{prompt}"),
+            None => prompt,
+        };
         match self.team_turn(post, &slot, prompt) {
             Turn::Over(why) => self.give_up(post, why),
             Turn::Cut(why) => {
                 self.pause(&post.goal, &why);
                 Next::Prompt(GO_ON.to_owned())
             }
-            Turn::Done => self.judge(post, &slot),
+            Turn::Done => self.after_turn(post, &slot),
+        }
+    }
+
+    /// What an agent does that says it is done: its test runs, unless
+    /// something between the agents comes first.
+    fn after_turn(&self, post: &Post, slot: &AgentSlot) -> Next {
+        let after = self
+            .goals
+            .look(&post.goal, |goal| goal.team.after_turn(&post.task));
+        match after.unwrap_or(AfterTurn::Judge) {
+            AfterTurn::Judge => self.judge(post, slot),
+            AfterTurn::GoOn(prompt) => Next::Prompt(prompt),
+            AfterTurn::Wait => Next::Wait,
+            AfterTurn::Leave(why) => self.give_up(post, why),
+            AfterTurn::Unanswered(failure, question) => self.failed(post, failure, |_, _| question),
         }
     }
 
@@ -257,10 +389,11 @@ impl Supervisor {
 
     /// Runs the test of the task, and tells the team how it went.
     fn judge(&self, post: &Post, slot: &AgentSlot) -> Next {
-        let failure = loop {
+        let (failure, again): (_, fn(&Task, &Failure) -> String) = loop {
             match self.run_task_test(&post.goal, &post.task, slot) {
-                Ok(None) => return Next::Passed,
-                Ok(Some(failure)) => break failure,
+                Ok(Verdict::Passed) => return Next::Passed,
+                Ok(Verdict::Failed(failure)) => break (failure, try_again),
+                Ok(Verdict::Broken(failure)) => break (failure, keep_contracts),
                 Err(_) if slot.is_stopped() => return self.give_up(post, Why::Stopped),
                 Err(why) => {
                     self.pause(&post.goal, &why);
@@ -270,8 +403,20 @@ impl Supervisor {
                 }
             }
         };
+        self.failed(post, failure, again)
+    }
+
+    /// Counts a try. The agent goes on with what `again` says, unless it was
+    /// the last one.
+    fn failed(
+        &self,
+        post: &Post,
+        failure: Failure,
+        again: impl FnOnce(&Task, &Failure) -> String,
+    ) -> Next {
         let after = self.goals.change(&post.goal, |goal| {
-            let text = again(goal.team.plan(), &post.task, &failure);
+            let task = goal.team.plan().task(&post.task);
+            let text = task.map(|task| again(task, &failure));
             let after = goal.team.failed(&post.task, &post.agent, failure);
             (after == Ok(AfterFailure::TryAgain)).then_some(text)
         });
@@ -313,9 +458,4 @@ impl Supervisor {
             }
         }
     }
-}
-
-fn again(plan: &collective::plan::Plan, task: &str, failure: &Failure) -> Option<String> {
-    let task = plan.tasks.iter().find(|t| t.id == task)?;
-    Some(try_again(task, failure))
 }

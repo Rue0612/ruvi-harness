@@ -29,7 +29,7 @@ pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage";
+const SUBCOMMANDS: &str = "map, teams, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -56,6 +56,8 @@ pub enum Subcommand {
     Home,
     /// Open the map of the running agents (harness decision `0023`).
     Map,
+    /// Open the project's teams (harness decision `0044`).
+    Teams,
     /// Create a worktree for this agent name.
     New(String),
     /// Show every agent worktree.
@@ -96,6 +98,7 @@ impl Subcommand {
             self,
             Self::Home
                 | Self::Map
+                | Self::Teams
                 | Self::Prompt(..)
                 | Self::Chat
                 | Self::Cancel(_)
@@ -148,6 +151,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
     match sub {
         "" => Ok(Subcommand::Home),
         "map" if rest.is_empty() => Ok(Subcommand::Map),
+        "teams" if rest.is_empty() => Ok(Subcommand::Teams),
         "new" => one("an agent name").map(Subcommand::New),
         "list" if rest.is_empty() => Ok(Subcommand::List),
         "open" => one("an agent id").map(Subcommand::Open),
@@ -320,7 +324,7 @@ fn run_via_client(
             };
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
-        Subcommand::Home | Subcommand::Map | Subcommand::Chat => {
+        Subcommand::Home | Subcommand::Map | Subcommand::Teams | Subcommand::Chat => {
             Outcome::warn(TABS_NEED_RUVI.to_owned())
         }
         Subcommand::Cancel(id) => {
@@ -466,7 +470,7 @@ fn run_in(
                 )),
             }
         }
-        Subcommand::Home | Subcommand::Map | Subcommand::Chat => {
+        Subcommand::Home | Subcommand::Map | Subcommand::Teams | Subcommand::Chat => {
             Outcome::warn(TABS_NEED_RUVI.to_owned())
         }
         Subcommand::Start(_)
