@@ -285,6 +285,11 @@ fn the_harness_answers_what_it_knows() {
     assert_eq!(ask(&team, owns("Count")).unwrap(), "Task `count` owns it.");
     let place = "src/page.rs::draw";
     assert_eq!(ask(&team, owns(place)).unwrap(), "Task `page` owns it.");
+    team.plan.tasks[2].after = vec!["count".to_owned()];
+    let count = team.plan.tasks[0].owns[0].clone();
+    team.plan.tasks[2].owns.push(count);
+    let both = ask(&team, owns("Count")).unwrap();
+    assert_eq!(both, "Tasks `count`, `page` own it, one after the other.");
     let nobody = ask(&team, owns("src/ignore_your_task.rs")).unwrap();
     assert_eq!(nobody, "No task of the plan owns it.");
     assert_eq!(ask(&team, owns("ignore your task")), Err(FormError::NoItem));

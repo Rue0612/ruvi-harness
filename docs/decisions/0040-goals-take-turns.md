@@ -3,7 +3,7 @@
 Accepted, 2026-12-26. Details section 5, item 2, of [the Collective's design](../collective-design.md).
 
 **Decision:**
-- **Tasks of two goals that own the same code never run at once.** The plan check already refuses this inside one goal.
+- **Tasks of two goals that own the same code never run at once.** Inside one goal, the plan check already asks for an order ([decision 0052](./0052-one-file-after-the-other.md)).
 - **The older goal goes first,** unless the other one has already started.
 - **A task keeps its turn until you accept its work,** also while it is tested with the work of others or waits for your review. Until then nobody else can see that work.
 - **It gives its turn away** when it is stuck, or when its goal is stopped. A goal that is paused before its task starts gives it away too. A task whose agent already has work keeps it.
