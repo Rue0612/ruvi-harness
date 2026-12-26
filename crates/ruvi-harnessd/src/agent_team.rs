@@ -47,8 +47,9 @@ const NO_ANSWER: &str = "One agent is enough for this plan, and the user did not
      starts. End your turn.";
 /// How the answer to a plan that waits for the user goes on, after its id.
 const WAITS: &str = "is a draft on the user's map. Nothing starts until they say yes there. Tell \
-     them in one line, and end your turn. If they ask for changes, call propose_team with the whole \
-     new text and this id in `draft`.";
+     them in one line, and end your turn. If they ask for changes, call propose_team with only this \
+     id in `draft` to read the text again, since they can edit it, and then with the whole new \
+     text in `plan` too.";
 
 /// What the user is asked when one agent is enough.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +102,12 @@ pub trait PlanDrafts: Send + Sync + fmt::Debug {
     /// # Errors
     /// Why it can't wait, for the agent to read.
     fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<String, String>;
+
+    /// The text of the agent's draft `id` now.
+    ///
+    /// # Errors
+    /// Why there is none, for the agent to read.
+    fn text(&self, id: &str) -> Result<String, String>;
 }
 
 /// One agent's `propose_team` tool.
@@ -124,18 +131,20 @@ impl TeamProposals {
     }
 
     /// Checks the plan in `arguments` (`{ "plan": "...", "draft"?: id }`) and
-    /// leaves it for the user, or explains the format without one.
+    /// leaves it for the user. Without a plan, it gives the text of the
+    /// draft, or explains the format.
     ///
     /// # Errors
     /// What is wrong with the plan, one problem a line.
     pub fn propose(&self, arguments: &Value) -> Result<String, String> {
-        let text = match arguments.get("plan") {
-            None | Some(Value::Null) => return Ok(format!("{FORMAT}{}", Plan::EXAMPLE)),
-            Some(plan) => plan.as_str().ok_or("`plan` must be a string")?,
-        };
         let replaces = match arguments.get("draft") {
             None | Some(Value::Null) => None,
             Some(id) => Some(id.as_str().ok_or("`draft` must be a string")?),
+        };
+        let text = match (arguments.get("plan"), replaces) {
+            (None | Some(Value::Null), Some(id)) => return self.drafts.text(id),
+            (None | Some(Value::Null), None) => return Ok(format!("{FORMAT}{}", Plan::EXAMPLE)),
+            (Some(plan), _) => plan.as_str().ok_or("`plan` must be a string")?,
         };
         let plan = Plan::from_toml(text).map_err(|err| show_hidden_lines(&err.to_string()))?;
         let problems = plan.check();
@@ -182,7 +191,7 @@ pub fn definition() -> Value {
             "type": "object",
             "properties": {
                 "plan": { "type": "string", "maxLength": MAX_PLAN_BYTES },
-                "draft": { "type": "string", "description": "Id of your draft that `plan` replaces." }
+                "draft": { "type": "string", "description": "Id of your draft that `plan` replaces, or alone to read it." }
             }
         }
     })

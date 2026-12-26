@@ -135,6 +135,12 @@ fn an_agent_changes_only_its_own_drafts_and_has_few() {
     let mut elsewhere = new("a-1");
     elsewhere.repo_root = PathBuf::from("/q");
     goals.propose(&elsewhere, Some(&id)).unwrap_err();
+    let its = |root: &str, by| goals.text_for((Path::new(root), by), &id);
+    let root = new("a-1").repo_root;
+    let root = root.to_str().unwrap();
+    assert_eq!(its(root, "a-1"), Ok(plan(&["x"])));
+    its(root, "a-2").unwrap_err();
+    its("/q", "a-1").unwrap_err();
     assert_eq!(goals.list(), was);
 
     for _ in 1..MAX_WAITING {

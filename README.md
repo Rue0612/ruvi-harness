@@ -173,6 +173,7 @@ read_all = "R"          # takes them all off
 start_plan = "y"        # a plan that waits: asks first
 refuse_plan = "d"       # asks first
 ask_plan = "i"          # asks its agent for changes
+edit_plan = "e"         # as text; each :w sends it
 undo_plan = "u"         # goes back to the plan before
 next_page = "n"         # in the pages of a plan, any key
 previous_page = "p"

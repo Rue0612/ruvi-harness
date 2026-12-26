@@ -20,11 +20,12 @@ use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
 use crate::host::Host;
 use crate::outcome::Agent;
+use crate::plan_text::{PLANS_DIR, PlanTexts};
 use crate::protocol::{ConfirmChoice, ConfirmParams, Level};
 use crate::team_list::{Task, TaskState, Teams};
 use crate::team_map::OnTeam;
 use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
-use crate::team_map_drafts::{ASK, PLAN, REFUSE, START, UNDO};
+use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
 
 /// How long a question of the map waits for its answer.
 const WAIT: Duration = Duration::from_secs(60 * 60);
@@ -41,6 +42,9 @@ struct Doing {
     socket: PathBuf,
     start: Start,
     map: AgentsMap,
+    texts: PlanTexts,
+    /// Where the text of a plan is while the user edits it.
+    texts_dir: PathBuf,
     config: Arc<HarnessConfig>,
 }
 
@@ -122,6 +126,7 @@ impl Doing {
             PLAN => return self.read_plan().await,
             START => return self.start_plan().await,
             REFUSE => return self.refuse_plan().await,
+            EDIT => return self.edit_plan().await,
             ASK => return self.ask_for_changes(&text).await,
             UNDO => return self.undo_plan().await,
             STOP => {
@@ -192,6 +197,8 @@ impl Plugin {
             socket: session.socket(),
             start: self.chat_start(),
             map: self.map.clone(),
+            texts: self.texts.clone(),
+            texts_dir: session.data_dir.join(PLANS_DIR),
             config: Arc::clone(&session.config),
             about,
         };

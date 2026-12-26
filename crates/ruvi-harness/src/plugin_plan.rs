@@ -11,6 +11,7 @@ use crate::agents_map_cards::count;
 use crate::chat::Target;
 use crate::mode::Mode;
 use crate::plan_pages::Plan;
+use crate::plan_text::Edit;
 use crate::plugin::show;
 use crate::plugin::tabs::open_chat;
 use crate::protocol::Level;
@@ -30,7 +31,8 @@ const CHANGED: &str = "the plan changed meanwhile; read it again";
 fn wants(id: &str, words: &str) -> String {
     format!(
         "Change your draft plan {id}: {words}\n\n\
-         Then send the whole new plan with `propose_team`, with `draft` set to `{id}`."
+         Read it first, since I may have edited it: `propose_team` with only `draft` set to \
+         `{id}`. Then send the whole new text in `plan`, with the same `draft`."
     )
 }
 
@@ -55,6 +57,36 @@ impl Doing {
         let keys = self.config.keys.clone();
         let pages = &self.map.plans;
         pages.show(&self.host, &self.chats, plan, about, keys).await;
+    }
+
+    /// Opens the text of the plan in a tab, on the line of the card's task.
+    /// Each `:w` there sends it.
+    pub(super) async fn edit_plan(self) {
+        let Some(draft) = &self.about.draft else {
+            return;
+        };
+        let plan = match self.plan().await {
+            Ok(plan) => plan,
+            Err(problem) => return self.warn(problem).await,
+        };
+        let (Some(hash), Some(text)) = (plan.hash, plan.text) else {
+            return;
+        };
+        if hash != draft.hash {
+            return self.warn(CHANGED.to_owned()).await;
+        }
+        let edit = Edit {
+            socket: self.socket.clone(),
+            goal: self.about.goal.clone(),
+            hash,
+            text,
+        };
+        let task = self.about.task.as_ref().map(|task| task.id.as_str());
+        let place = (self.texts_dir.as_path(), self.config.saved_chats_days);
+        let opened = self.texts.open(&self.host, place, edit, task);
+        if let Err(problem) = opened.await {
+            self.warn(format!("cannot open the plan: {problem}")).await;
+        }
     }
 
     /// Asks, and only then starts the agents.

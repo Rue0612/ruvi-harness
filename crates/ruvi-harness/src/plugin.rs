@@ -30,9 +30,12 @@ pub(crate) use crate::confirm::ask_user;
 use crate::diagnostics;
 #[cfg(unix)]
 use crate::home::{Home, Place};
+#[cfg(unix)]
+use crate::plan_text::PlanTexts;
 use crate::protocol::{
-    CommandCompleteParams, CommandRunParams, INVALID_PARAMS, InitializeParams, Level,
-    METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS, TabOpenParams, methods,
+    BUF_WRITE_POST as WRITTEN, CommandCompleteParams, CommandRunParams, INVALID_PARAMS,
+    InitializeParams, Level, METHOD_NOT_FOUND, NotifyParams, PROTOCOL_VERSION, REQUIRED_GRANTS,
+    TabOpenParams, methods,
 };
 #[cfg(unix)]
 use crate::protocol_home::methods as home_methods;
@@ -76,6 +79,10 @@ pub async fn run() -> io::Result<()> {
     }
     #[cfg(unix)]
     plugin.chats.finish().await;
+    #[cfg(unix)]
+    if let Some(session) = &plugin.session {
+        plugin.texts.finish(session.config.saved_chats_days);
+    }
     host.close();
     let _ = writer.await;
     Ok(())
@@ -131,6 +138,9 @@ struct Plugin {
     worktrees: WorktreesView,
     #[cfg(unix)]
     saved: ChatsView,
+    /// The plans the user edits as text.
+    #[cfg(unix)]
+    texts: PlanTexts,
 }
 
 impl Plugin {
@@ -151,6 +161,8 @@ impl Plugin {
             worktrees: WorktreesView::default(),
             #[cfg(unix)]
             saved: ChatsView::default(),
+            #[cfg(unix)]
+            texts: PlanTexts::default(),
         }
     }
 
@@ -186,7 +198,7 @@ impl Plugin {
         match method {
             methods::INITIALIZE => {
                 self.initialize(serde_json::from_value(params).map_err(invalid)?);
-                Ok(json!({ "protocolVersion": PROTOCOL_VERSION, "subscribe": [] }))
+                Ok(json!({ "protocolVersion": PROTOCOL_VERSION, "subscribe": [WRITTEN] }))
             }
             methods::SHUTDOWN => Ok(Value::Null),
             methods::COMMAND_RUN => {
@@ -216,6 +228,8 @@ impl Plugin {
             home_methods::HOME_SHOW => self.open_home(true),
             #[cfg(unix)]
             home_methods::HOME_ACTION => self.home_action(params),
+            #[cfg(unix)]
+            methods::EDITOR_EVENT => self.texts.saved(&self.host, &params),
             #[cfg(unix)]
             home_methods::UI_KEY => self.view_key(params),
             #[cfg(unix)]
