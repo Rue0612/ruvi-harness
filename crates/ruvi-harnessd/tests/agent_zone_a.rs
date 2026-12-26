@@ -129,6 +129,7 @@ fn main() {
     spend::each_agent_has_its_own_cap(&fx);
     spend::a_failed_turn_still_counts(&fx);
     spend::a_capped_agent_that_reports_nothing_is_refused(&fx);
+    spend::a_soft_warning_is_told_once(&fx);
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
     fixed_files::the_agent_cannot_change_a_fixed_file(&fx);

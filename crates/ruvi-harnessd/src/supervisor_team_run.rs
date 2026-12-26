@@ -394,8 +394,8 @@ impl Supervisor {
             return Turn::Over(Why::Stopped);
         }
         match ended {
-            Ok((report, _)) if report.quota_exhausted.is_some() => Turn::Cut(NO_QUOTA.to_owned()),
-            Ok((report, _)) if report.stop_reason.as_deref() == Some(STOP_CANCELLED) => {
+            Ok(out) if out.report.quota_exhausted.is_some() => Turn::Cut(NO_QUOTA.to_owned()),
+            Ok(out) if out.report.stop_reason.as_deref() == Some(STOP_CANCELLED) => {
                 Turn::Cut(CANCELLED_TURN.to_owned())
             }
             Ok(_) => Turn::Done,

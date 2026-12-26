@@ -61,10 +61,9 @@ pub fn each_agent_has_its_own_cap(fx: &Fixture) {
 
     let turn = prompt(&sup, fx, &first, "check").unwrap();
     let problem = turn["quotaProblem"].as_str().unwrap_or_default();
-    assert!(
-        problem.contains("`agents.fake.max_session_cost_micros`"),
-        "{turn}"
-    );
+    assert!(problem.contains("reached its cost cap"), "{turn}");
+    assert!(problem.contains("config.toml"), "{turn}");
+    assert!(!problem.contains("micro-USD"), "{turn}");
     let err = prompt(&sup, fx, &first, "check").expect_err("past its cap");
     assert!(err.contains(&format!("agent `{first}` reached")), "{err}");
     prompt(&sup, fx, &second, "check").expect("the other agent has its own budget");
@@ -105,4 +104,24 @@ pub fn a_capped_agent_that_reports_nothing_is_refused(fx: &Fixture) {
 
     stop(&sup, fx, &id);
     println!("test a_capped_agent_that_reports_nothing_is_refused ... ok");
+}
+
+/// Crossing 80% of a cap is told in the turn that crosses it, and only there.
+pub fn a_soft_warning_is_told_once(fx: &Fixture) {
+    let cap = USAGE_TOKENS * 100 / 85;
+    let sup = capped(fx, &json!({ "max_session_tokens": cap * 2 }));
+    let id = start_agent(&sup, fx);
+    let first = prompt(&sup, fx, &id, "check").unwrap();
+    assert_eq!(first["quotaWarnings"], json!([]), "{first}");
+    stop(&sup, fx, &id);
+
+    let sup = capped(fx, &json!({ "max_session_tokens": cap }));
+    let id = start_agent(&sup, fx);
+    let turn = prompt(&sup, fx, &id, "check").unwrap();
+    let warning = turn["quotaWarnings"][0].as_str().unwrap_or_default();
+    assert!(warning.contains("approaching its token cap"), "{turn}");
+    let again = prompt(&sup, fx, &id, SILENT_PROMPT).unwrap();
+    assert_eq!(again["quotaWarnings"], json!([]), "{again}");
+    stop(&sup, fx, &id);
+    println!("test a_soft_warning_is_told_once ... ok");
 }

@@ -475,7 +475,7 @@ pub(crate) fn err_code<E: std::fmt::Display>(code: i64) -> impl FnOnce(E) -> Rpc
 }
 
 #[path = "supervisor_leases.rs"]
-mod leases;
+pub(crate) mod leases;
 
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]
