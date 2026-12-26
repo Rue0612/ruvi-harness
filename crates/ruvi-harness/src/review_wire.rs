@@ -56,7 +56,7 @@ pub(crate) struct JoinFileResult {
 }
 
 /// What the agent changed, as the daemon read it.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Plan {
     #[serde(default)]
@@ -74,7 +74,7 @@ impl Plan {
 }
 
 /// One changed text file.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Change {
     pub path: String,
@@ -89,14 +89,14 @@ pub(crate) struct Change {
 }
 
 /// A changed file the daemon left out, and why.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub(crate) struct LeftOut {
     pub path: String,
     pub reason: String,
 }
 
 /// Entries git's diff left out.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Skipped {
     #[serde(default)]

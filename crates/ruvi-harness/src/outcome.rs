@@ -133,6 +133,14 @@ impl Outcomes {
         state.open.insert(review, shown);
     }
 
+    /// Review `review` changed while it waits: its block says `text`.
+    pub fn updated(&self, review: u64, text: String) {
+        if let Some(shown) = self.lock().open.get_mut(&review) {
+            shown.feed.update(shown.block, &text);
+            shown.text = text;
+        }
+    }
+
     /// What each agent needs from the user, a review last.
     pub fn needs(&self) -> Vec<(Agent, String)> {
         let state = self.lock();

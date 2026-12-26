@@ -96,8 +96,10 @@ impl Chats {
     /// Chats that are saved, and whose turns end in a review when the
     /// daemon's write policy is `review`.
     pub fn new(host: Host) -> Self {
+        let outcomes = Outcomes::default();
         Self {
-            reviews: Some(Reviews::default()),
+            reviews: Some(Reviews::new(outcomes.clone())),
+            outcomes,
             saver: Some(Saver::new(host)),
             ..Self::default()
         }

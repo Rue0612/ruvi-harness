@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::chat::Target;
+use crate::review_wire::Plan;
 
 /// A daemon that answers one `review/proofs` with `answer` (or an error
 /// when it is `null`) and returns the params it saw.
@@ -33,18 +35,23 @@ fn opened(dir: &Path) -> OpenedReview {
     let mut files = Review::default();
     files.proposed_paths.insert("src/a_tests.rs".to_owned());
     OpenedReview {
-        target: Target {
-            id: "a-1".to_owned(),
-            project_root: dir.to_path_buf(),
-            socket: dir.join(DEFAULT_SOCKET_NAME),
-        },
-        base: "b".repeat(40),
-        head: "h".repeat(40),
-        flow: json!(3),
-        nodes: Vec::new(),
-        review: json!(5),
+        work: Arc::new(Work {
+            target: Target {
+                id: "a-1".to_owned(),
+                project_root: dir.to_path_buf(),
+                socket: dir.join(DEFAULT_SOCKET_NAME),
+            },
+            base: "b".repeat(40),
+            head: "h".repeat(40),
+            plan: Plan::default(),
+        }),
+        review: 5,
         files,
+        raw_nodes: Vec::new(),
+        nodes: Vec::new(),
         accepted: Accepted::default(),
+        outcomes: Outcomes::default(),
+        mutations: Mutations::default(),
     }
 }
 

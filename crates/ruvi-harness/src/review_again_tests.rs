@@ -5,12 +5,13 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::*;
 use crate::chat::Target;
-use crate::review::Review;
+use crate::review::{Work, assemble_review};
 use crate::review_accepted::Accepted;
 use crate::review_heads::Reviews;
 
@@ -42,6 +43,18 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
                 BufReader::new(stream).read_line(&mut line).unwrap();
                 let request: Value = serde_json::from_str(&line).unwrap();
                 let head = request["params"]["head"].as_str().unwrap().to_owned();
+                if request["method"] == "review/join" {
+                    // Both changed the file: `MOVED` with the agent's line.
+                    assert_eq!(request["params"]["files"][0]["current"], MOVED);
+                    let joined = json!({
+                        "path": "a.rs", "outcome": "joined", "text": JOINED,
+                        "bothSides": [{ "qualname": "b", "kind": "fn" }],
+                    });
+                    let result = json!({ "results": [joined] });
+                    let reply = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result });
+                    let _ = writeln!(writer, "{reply}");
+                    return;
+                }
                 let result = if request["method"] == "review/proofs" {
                     let (answer, wait) = std::sync::mpsc::channel();
                     let _ = tx.send(Call::Proofs(Asked { head, answer }));
@@ -58,6 +71,13 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
     rx
 }
 
+/// What the user's file holds, and what the agents make of it.
+const OLD: &str = "a\nb\n";
+const NEW: &str = "a\nB\n";
+/// The user's file once another review was accepted, and that with `NEW`.
+const MOVED: &str = "top\na\nb\n";
+const JOINED: &str = "top\na\nB\n";
+
 struct Fixture {
     dir: tempfile::TempDir,
     host: Host,
@@ -69,11 +89,27 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), OLD).unwrap();
         let calls = daemon(dir.path());
-        let (tx, ruvi) = unbounded_channel();
+        let (tx, mut sent) = unbounded_channel::<Value>();
+        let (forward, ruvi) = unbounded_channel();
+        let host = Host::new(tx);
+        // Ruvi has no open file; what else it is asked is up to the test.
+        let answers = host.clone();
+        tokio::spawn(async move {
+            while let Some(message) = sent.recv().await {
+                if message["method"] == methods::EDITOR_STATE {
+                    answers.complete(&json!({
+                        "jsonrpc": "2.0", "id": message["id"], "result": { "buffers": [] },
+                    }));
+                } else if forward.send(message).is_err() {
+                    return;
+                }
+            }
+        });
         Self {
             dir,
-            host: Host::new(tx),
+            host,
             ruvi,
             calls,
             reviews: Reviews::default(),
@@ -81,29 +117,56 @@ impl Fixture {
     }
 
     /// Opens review `review` of `agent`, whose map is the flow of the same
-    /// number and has the box of one test.
+    /// number and has the box of one test and one of the changed file.
     async fn open(&mut self, agent: &str, review: u64) {
         let target = Target {
             id: agent.to_owned(),
             project_root: self.dir.path().to_path_buf(),
             socket: self.dir.path().join(DEFAULT_SOCKET_NAME),
         };
-        let (base, head) = (format!("base-{review}"), format!("head-{review}"));
+        let plan = serde_json::from_value(json!({
+            "changes": [{ "path": "a.rs", "baseSha256": text_sha256(OLD), "text": NEW }],
+        }));
+        let work = Arc::new(Work {
+            target: target.clone(),
+            base: format!("base-{review}"),
+            head: format!("head-{review}"),
+            plan: plan.unwrap(),
+        });
+        let files = assemble_review(&self.host, &work).await.unwrap();
+        self.reviews.tests.opened(OpenedReview {
+            work: Arc::clone(&work),
+            review,
+            files,
+            raw_nodes: Vec::new(),
+            nodes: Vec::new(),
+            accepted: Accepted::default(),
+            outcomes: self.reviews.outcomes.clone(),
+            mutations: self.reviews.mutations.clone(),
+        });
         self.reviews
-            .proposed(&target, review, &base, head.clone())
+            .proposed(&target, review, &work.base, work.head.clone())
             .await;
         assert!(matches!(self.calls.recv().await, Some(Call::Saved)));
-        let opened = OpenedReview {
-            target,
-            base,
-            head,
-            flow: json!(review),
-            nodes: vec![json!({ "id": "sym:t", "title": "t" })],
-            review: json!(review),
-            files: Review::default(),
-            accepted: Accepted::default(),
-        };
-        self.reviews.tests.start(&self.host, opened);
+        let test = json!({ "id": "sym:t", "title": "t", "target": { "kind": "none" } });
+        let file = json!({
+            "id": "file:a.rs", "title": "a.rs", "body": "Changed.",
+            "target": { "kind": "review", "file": "a.rs" },
+        });
+        let mut shown = file.clone();
+        shown["target"]["review"] = json!(review);
+        let nodes = (vec![test.clone(), file], vec![test, shown]);
+        self.reviews
+            .tests
+            .mapped(&self.host, review, &json!(review), nodes);
+    }
+
+    /// The next `review/update`, which must be of `review`.
+    async fn joined(&mut self, review: u64) -> Value {
+        let update = self.ruvi.recv().await.unwrap();
+        assert_eq!(update["method"], methods::REVIEW_UPDATE, "{update}");
+        assert_eq!(update["params"]["review"], review);
+        update
     }
 
     /// The next run, which must be of `review`.
@@ -244,6 +307,52 @@ async fn an_out_of_date_run_is_not_shown() {
     let shown = fx.updated(1).await;
     assert_eq!(shown["upsertNodes"].as_array().unwrap().len(), 3);
     fx.quiet().await;
+}
+
+/// What the user accepted changed the file of the open review: Ruvi gets it
+/// joined with the new text before it is tested again, and its map says that
+/// both sides changed it.
+#[tokio::test]
+async fn an_accepted_change_to_the_same_file_joins_the_open_review_again() {
+    let mut fx = Fixture::new();
+    for (agent, review) in [("a", 1), ("b", 2)] {
+        fx.open(agent, review).await;
+        fx.asked(review).await.answer.send(green()).unwrap();
+        fx.updated(review).await;
+    }
+    std::fs::write(fx.dir.path().join("a.rs"), MOVED).unwrap();
+    fx.end(1, 1);
+    // The user typed meanwhile: it is joined again.
+    let typed = fx.joined(2).await;
+    let error = json!({ "code": -32011, "message": "stale" });
+    fx.host
+        .complete(&json!({ "jsonrpc": "2.0", "id": typed["id"], "error": error }));
+    let update = fx.joined(2).await;
+    let edit = &update["params"]["changes"][0]["edits"][0];
+    assert_eq!(edit["text"], JOINED);
+    assert_eq!(edit["end"]["line"], 3);
+    let description = update["params"]["description"].as_str().unwrap();
+    assert!(
+        description.contains("Edited on both sides"),
+        "{description}"
+    );
+    fx.host
+        .complete(&json!({ "jsonrpc": "2.0", "id": update["id"], "result": null }));
+
+    let map = fx.updated(2).await;
+    let nodes = map["upsertNodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["kind"], "risk");
+    assert_eq!(nodes[0]["target"]["review"], 2);
+    assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
+    fx.asked(2).await.answer.send(green()).unwrap();
+    fx.updated(2).await;
+    // Accepted again with nothing changed: tested, not joined.
+    fx.open("c", 3).await;
+    fx.asked(3).await.answer.send(green()).unwrap();
+    fx.updated(3).await;
+    fx.end(3, 1);
+    assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
 }
 
 /// The daemon runs one proof of an agent at a time and refuses a second.

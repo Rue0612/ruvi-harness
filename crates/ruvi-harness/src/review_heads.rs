@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::chat::Target;
 use crate::host::Host;
+use crate::outcome::Outcomes;
 use crate::review_accepted::Accepted;
 use crate::review_again::Tests;
 use crate::review_mutants::Mutations;
@@ -48,7 +49,9 @@ pub struct Reviews {
     pub(crate) mutations: Mutations,
     /// The buffers with accepted code that is not saved.
     pub(crate) accepted: Accepted,
-    /// The open reviews, tested again when the accepted line moves.
+    /// Where the chats show their reviews.
+    pub(crate) outcomes: Outcomes,
+    /// The open reviews, joined and tested again when the accepted line moves.
     pub(crate) tests: Tests,
 }
 
@@ -62,6 +65,14 @@ fn agent_of(target: &Target) -> Agent {
 }
 
 impl Reviews {
+    /// The reviews of the chats that show them in `outcomes`.
+    pub(crate) fn new(outcomes: Outcomes) -> Self {
+        Self {
+            outcomes,
+            ..Self::default()
+        }
+    }
+
     /// The head of `target`'s last review in this Ruvi. Without one the
     /// daemon says where the next review starts.
     pub(crate) fn since(&self, target: &Target) -> Option<String> {
@@ -94,7 +105,7 @@ impl Reviews {
     }
 
     /// Takes a `review/resolved`: the user is done with that review, and the
-    /// others it touches are tested again.
+    /// others it touches are joined and tested again.
     pub(crate) fn resolved(&self, host: &Host, params: &Value) {
         self.accepted.resolved(params);
         let Some(review) = params["review"].as_u64() else {
