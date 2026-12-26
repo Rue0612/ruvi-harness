@@ -16,6 +16,8 @@ use collective::team::{GoalState, Team, TeamError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use ruvi_harness_sandbox::RunStop;
+
 use crate::agent_activity::Changes;
 use crate::chats::now;
 use crate::team_areas::ProjectAreas;
@@ -23,8 +25,8 @@ use crate::team_files::TeamFiles;
 
 #[path = "team_drafts.rs"]
 mod drafts;
-#[path = "team_goals_json.rs"]
-mod listed;
+#[path = "team_goals_list.rs"]
+mod list;
 
 use self::drafts::Draft;
 pub use self::drafts::{DraftError, NewDraft};
@@ -81,6 +83,9 @@ pub struct Goal {
     /// The area of each task that has one.
     #[serde(default)]
     task_areas: BTreeMap<String, String>,
+    /// Ends the test of tasks together that runs.
+    #[serde(skip)]
+    tests: RunStop,
     /// The place of each task among those of the goal.
     #[serde(default)]
     task_places: BTreeMap<String, u32>,
@@ -101,6 +106,7 @@ impl Goal {
             areas: Vec::new(),
             place: None,
             task_areas: BTreeMap::new(),
+            tests: RunStop::default(),
         }
     }
 
@@ -113,6 +119,13 @@ impl Goal {
     /// Ends it. Its agents are closed by whoever calls this.
     pub fn stop(&mut self) {
         self.stopped = true;
+        self.tests.stop();
+    }
+
+    /// Tells the tests of its tasks together when it is stopped.
+    #[must_use]
+    pub fn tests(&self) -> RunStop {
+        self.tests.clone()
     }
 
     /// The tasks that agents have, each with its agent.
@@ -128,7 +141,12 @@ impl Goal {
 
     /// Whether agents work or may open by themselves.
     fn is_moving(&self) -> bool {
-        self.team.paused().is_none() && !(self.team.ready().is_empty() && self.working().is_empty())
+        let team = &self.team;
+        team.paused().is_none()
+            && !(team.ready().is_empty()
+                && self.working().is_empty()
+                && team.going_back().is_empty()
+                && team.to_test_together().is_none())
     }
 
     /// Counts tokens spent on `task`, and pauses when they are too many.
@@ -371,6 +389,26 @@ impl Goals {
         self.lock().goals.get(id).map(look)
     }
 
+    /// The goal in which `agent`, of the project at `root`, has a task now.
+    #[must_use]
+    pub fn of_agent(&self, root: &Path, agent: &str) -> Option<String> {
+        let kept = self.lock();
+        let its = |goal: &Goal| {
+            !goal.is_over() && goal.repo_root == root && goal.team.task_of(agent).is_some()
+        };
+        let mut goals = kept.goals.iter();
+        goals.find(|(_, goal)| its(goal)).map(|(id, _)| id.clone())
+    }
+
+    /// Whether `agent` of `root` has a task of a goal, also while it waits
+    /// for others or for the review.
+    #[must_use]
+    pub fn have_agent(&self, root: &Path, agent: &str) -> bool {
+        let kept = self.lock();
+        let mut goals = kept.goals_of(root);
+        goals.any(|goal| !goal.is_over() && goal.team.has_agent(agent))
+    }
+
     /// Changes goal `id`, when there is one, and tells it.
     pub fn change<T>(&self, id: &str, change: impl FnOnce(&mut Goal) -> T) -> Option<T> {
         // Saved under the lock, so an older state never comes last.
@@ -420,6 +458,8 @@ impl Goals {
 fn number(id: &str) -> Option<u64> {
     id.strip_prefix(ID_PREFIX)?.parse().ok()
 }
+#[path = "team_goals_queue.rs"]
+mod queue;
 
 #[cfg(test)]
 #[path = "team_goals_tests.rs"]

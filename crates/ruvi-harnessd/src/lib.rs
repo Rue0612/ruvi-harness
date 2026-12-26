@@ -16,6 +16,7 @@
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
 
 #[cfg(unix)]
+pub mod agent_accepted;
 pub mod agent_activity;
 #[cfg(unix)]
 pub mod agent_chat_read;
@@ -33,15 +34,17 @@ pub mod agent_shell;
 pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
 pub mod agent_shell_git;
+#[cfg(unix)]
+pub mod agent_shown;
 pub mod agent_stats;
 pub mod agent_stats_calls;
-#[cfg(unix)]
 mod agent_stop;
 pub mod agent_surgical;
 mod agent_surgical_batch;
 pub mod agent_surgical_edit;
 pub mod agent_surgical_map;
 pub mod agent_team;
+pub mod agent_team_forms;
 pub mod agent_turn_asks;
 pub mod agent_verify;
 mod agent_verify_steps;
@@ -70,6 +73,8 @@ mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
 mod last_agent;
+#[cfg(unix)]
+pub mod models;
 pub mod mutation;
 pub mod peer;
 pub mod proofs;
@@ -82,6 +87,7 @@ pub mod socket;
 pub mod spend;
 pub mod supervisor;
 #[cfg(unix)]
+mod supervisor_accepted;
 mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
@@ -90,23 +96,35 @@ mod supervisor_chats;
 mod supervisor_drafts;
 #[cfg(unix)]
 mod supervisor_explain;
+#[cfg(unix)]
+mod supervisor_handover;
 mod supervisor_join;
 mod supervisor_joined;
+#[cfg(unix)]
+mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 mod supervisor_review;
+mod supervisor_review_start;
 #[cfg(unix)]
 mod supervisor_start;
 pub mod supervisor_surgical_map;
 #[cfg(unix)]
 mod supervisor_team;
 #[cfg(unix)]
+mod supervisor_team_contracts;
+#[cfg(unix)]
 mod supervisor_team_run;
+mod supervisor_team_suggest;
+#[cfg(unix)]
+mod supervisor_team_talk;
 #[cfg(unix)]
 mod supervisor_team_test;
+#[cfg(unix)]
+mod supervisor_team_together;
 mod supervisor_worktree;
 #[cfg(unix)]
 mod team_areas;

@@ -3,7 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{AfterFailure, TeamError};
+use super::talk::Mail;
+use super::talk_answers::HelpReason;
+use super::{AfterFailure, Code, TeamError};
 
 /// Failures of one kind that close an agent.
 pub(super) const MAX_SAME_FAILURES: usize = 3;
@@ -42,6 +44,15 @@ pub enum Why {
     Stopped,
     /// A safety check stopped it.
     Unsafe,
+    /// It asked for help.
+    AskedForHelp(HelpReason),
+    /// It can't build on work the user accepted.
+    RefusedWork {
+        /// The task that did that work.
+        task: String,
+        /// The test that fails.
+        test: String,
+    },
 }
 
 /// An agent that closed without finishing. Its work stays for the user.
@@ -62,6 +73,18 @@ pub(super) enum Stage {
         agent: String,
         failures: Vec<Failure>,
     },
+    /// Its test passes with its work alone, and it waits to be tested with
+    /// the work of others.
+    Joining {
+        agent: String,
+        failures: Vec<Failure>,
+    },
+    /// Its agent has to open again and hear `prompt`.
+    Back {
+        agent: String,
+        failures: Vec<Failure>,
+        prompt: String,
+    },
     Review {
         agent: String,
     },
@@ -80,6 +103,12 @@ pub struct Work {
     /// The agent whose work the user accepted.
     #[serde(default)]
     pub(super) done_by: Option<String>,
+    /// The commits of its last agent.
+    #[serde(default)]
+    pub(super) code: Option<Code>,
+    /// What other agents and the harness have for its agent.
+    #[serde(default)]
+    pub(super) mail: Mail,
 }
 
 impl Default for Work {
@@ -90,6 +119,8 @@ impl Default for Work {
             tokens: 0,
             closed: Vec::new(),
             done_by: None,
+            code: None,
+            mail: Mail::default(),
         }
     }
 }
@@ -102,6 +133,25 @@ impl Work {
             Stage::Working { agent, .. } => Some(agent),
             _ => None,
         }
+    }
+
+    /// The agent that has it, also while it is closed: it waits for others,
+    /// for a place or for the user's review.
+    #[must_use]
+    pub fn its_agent(&self) -> Option<&str> {
+        match &self.stage {
+            Stage::Working { agent, .. }
+            | Stage::Joining { agent, .. }
+            | Stage::Back { agent, .. }
+            | Stage::Review { agent } => Some(agent),
+            Stage::Open | Stage::Stuck | Stage::Done => None,
+        }
+    }
+
+    /// The commits of its last agent.
+    #[must_use]
+    pub const fn code(&self) -> Option<&Code> {
+        self.code.as_ref()
     }
 
     /// The agent whose work waits for the user's review.
@@ -123,7 +173,9 @@ impl Work {
     #[must_use]
     pub const fn tries(&self) -> usize {
         match &self.stage {
-            Stage::Working { failures, .. } => failures.len(),
+            Stage::Working { failures, .. }
+            | Stage::Joining { failures, .. }
+            | Stage::Back { failures, .. } => failures.len(),
             _ => 0,
         }
     }
@@ -164,9 +216,9 @@ impl Work {
 
     pub(super) fn close(&mut self, agent: &str, why: Why) -> Result<AfterFailure, TeamError> {
         self.failures_of(agent)?;
-        // The user stopped it, or has to look at what it did, so nobody takes
-        // over by itself.
-        let decided = matches!(why, Why::Stopped | Why::Unsafe);
+        // The user stopped it, or has to look at what it did or got, so nobody
+        // takes over by itself.
+        let decided = matches!(why, Why::Stopped | Why::Unsafe | Why::RefusedWork { .. });
         self.closed.push(Closed {
             agent: agent.to_owned(),
             why,

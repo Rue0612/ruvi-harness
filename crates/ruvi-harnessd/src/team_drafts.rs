@@ -220,7 +220,7 @@ impl Kept {
             let mut tasks = goal.team.plan().tasks.iter();
             tasks.any(|task| {
                 let work = goal.team.work(&task.id);
-                work.is_some_and(|w| w.agent().or_else(|| w.in_review()) == Some(agent))
+                work.is_some_and(|w| w.its_agent() == Some(agent))
             })
         })
     }

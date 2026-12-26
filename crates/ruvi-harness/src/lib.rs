@@ -11,6 +11,15 @@ mod agents_map;
 mod agents_map_cards;
 #[cfg(unix)]
 mod agents_map_changes;
+mod areas_cards;
+#[cfg(unix)]
+mod areas_draft;
+#[cfg(unix)]
+mod areas_screen;
+#[cfg(unix)]
+mod areas_state;
+#[cfg(unix)]
+mod areas_window;
 #[cfg(unix)]
 mod chat;
 #[cfg(unix)]
@@ -39,6 +48,10 @@ mod home_mark;
 mod host;
 mod mode;
 #[cfg(unix)]
+mod models_rows;
+#[cfg(unix)]
+mod models_view;
+#[cfg(unix)]
 mod outcome;
 #[cfg(unix)]
 mod plan_pages;
@@ -52,9 +65,12 @@ pub mod protocol_home;
 #[cfg(unix)]
 mod review;
 mod review_accepted;
+mod review_again;
 mod review_heads;
 mod review_mutants;
 mod review_proofs;
+mod review_rejoin;
+mod review_share;
 #[cfg(unix)]
 mod review_wire;
 #[cfg(unix)]

@@ -2,7 +2,9 @@
 //! parsers keep only regular files at ordinary paths and reject malformed
 //! output instead of guessing.
 
-use super::{MAX_PATH_BYTES, Skipped, TreeChange, TreeListing, parse_diff_tree, parse_ls_tree};
+use super::{
+    MAX_PATH_BYTES, Skipped, TreeChange, TreeListing, parse_diff_tree, parse_history, parse_ls_tree,
+};
 use crate::git_reader::object_id::ObjectId;
 
 const ID_A: &str = "1111111111111111111111111111111111111111";
@@ -145,4 +147,29 @@ fn diff_tree_rejects_malformed_output() {
         parse_diff_tree(&diff_record("100644", "100644", ID_A, ID_B, 'M', "../x")).expect("diff");
     assert_eq!(diff.changes, []);
     assert_eq!(diff.skipped.unsafe_paths, 1);
+}
+
+#[test]
+fn history_keeps_the_changes_of_each_commit_apart() {
+    let mut output = format!("{ID_A}\0").into_bytes();
+    output.extend(diff_record("100644", "100644", ID_A, ID_B, 'M', "a.rs"));
+    output.extend(diff_record("000000", "100644", ZERO, ID_B, 'A', "b.rs"));
+    output.extend(format!("{ID_B}\0").into_bytes());
+    output.extend(diff_record("100644", "000000", ID_A, ZERO, 'D', "a.rs"));
+    let history = parse_history(&output).expect("history");
+    let paths = |at: usize| -> Vec<&str> {
+        let changes = history[at].changes.iter();
+        changes.map(|change| change.path.as_str()).collect()
+    };
+    assert_eq!(history.len(), 2);
+    assert_eq!((paths(0), paths(1)), (vec!["a.rs", "b.rs"], vec!["a.rs"]));
+    assert_eq!(parse_history(b"").expect("no commits"), []);
+}
+
+#[test]
+fn history_rejects_malformed_output() {
+    let change = diff_record("100644", "100644", ID_A, ID_B, 'M', "a.rs");
+    assert!(parse_history(&change).is_err(), "a change of no commit");
+    assert!(parse_history(b"HEAD\0").is_err());
+    assert!(parse_history(format!("{ID_A}\0:100644\0").as_bytes()).is_err());
 }

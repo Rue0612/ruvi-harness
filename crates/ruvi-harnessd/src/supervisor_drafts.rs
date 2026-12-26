@@ -62,6 +62,8 @@ impl PlanDrafts for AgentDrafts {
             .map_err(|err| err.to_string())?;
         let new_tests = supervisor.check_new_tests(&store, plan);
         new_tests.map_err(|(_, why)| why)?;
+        let stubs = supervisor.check_stubs(&store, plan);
+        stubs.map_err(|(_, why)| why)?;
         let new = NewDraft {
             repo_root: self.repo_root.clone(),
             backend: self.backend.clone(),
@@ -119,6 +121,7 @@ impl Supervisor {
         let store = WorktreeStore::open(&root, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         self.check_new_tests(&store, &plan)?;
+        self.check_stubs(&store, &plan)?;
         let approved = self.goals.approve(&req.goal, &req.hash, req.max_tokens);
         approved.map_err(|err| refused(&err))?;
         self.run_goal(&req.goal);

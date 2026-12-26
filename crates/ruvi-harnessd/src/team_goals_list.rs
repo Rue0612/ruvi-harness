@@ -1,6 +1,6 @@
-//! How `agent/list` tells a goal and its tasks.
+//! How `agent/list` tells a goal to the map.
 
-use collective::plan::Task;
+use collective::plan::{Contract, Task};
 use collective::team::{Closed, GoalState, TaskState, Why};
 use serde_json::{Value, json};
 
@@ -36,8 +36,31 @@ impl Goal {
             "doneAt": self.done_at,
             "areas": self.areas,
             "place": self.place,
+            "contracts": self.contracts_json(),
             "tasks": tasks,
         })
+    }
+
+    /// What crosses between its tasks: who writes each contract and who uses
+    /// it.
+    fn contracts_json(&self) -> Vec<Value> {
+        let plan = self.team.plan();
+        let with = |names: fn(&Task) -> &[String], name: &String| {
+            let tasks = plan.tasks.iter().filter(|t| names(t).contains(name));
+            tasks.map(|t| t.id.as_str()).collect::<Vec<_>>()
+        };
+        let contract = |contract: &Contract| {
+            let name = &contract.name;
+            json!({
+                "name": name,
+                "item": contract.item.to_string(),
+                "signature": show_hidden(&contract.signature),
+                "version": self.team.version(name),
+                "owner": with(|t| &t.provides, name).first(),
+                "users": with(|t| &t.needs, name),
+            })
+        };
+        plan.contracts.iter().map(contract).collect()
     }
 
     fn task_json(&self, task: &Task) -> Value {
@@ -54,10 +77,7 @@ impl Goal {
             "test": task.test.name,
             "area": self.task_areas.get(&task.id),
             "place": self.task_places.get(&task.id),
-            "agent": work.and_then(|work| {
-                let had = work.in_review().or_else(|| work.done_by());
-                work.agent().or(had)
-            }),
+            "agent": work.and_then(|work| work.its_agent().or_else(|| work.done_by())),
             "tries": work.map(collective::team::Work::tries),
             "tokens": work.map(collective::team::Work::tokens),
             "closed": closed,
@@ -80,6 +100,7 @@ const fn task_state(state: TaskState) -> &'static str {
         TaskState::Next => "next",
         TaskState::Paused => "paused",
         TaskState::Working => "working",
+        TaskState::Joining => "joining",
         TaskState::NeedsReview => "needs_review",
         TaskState::Stuck => "stuck",
         TaskState::Done => "done",
@@ -93,6 +114,8 @@ fn closed_json(closed: &Closed) -> Value {
         Why::Ended => ("ended", None),
         Why::Stopped => ("stopped", None),
         Why::Unsafe => ("unsafe", None),
+        Why::AskedForHelp(_) => ("asked_for_help", None),
+        Why::RefusedWork { .. } => ("refused_work", None),
     };
     json!({
         "agent": closed.agent,

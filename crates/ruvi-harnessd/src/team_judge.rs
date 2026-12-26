@@ -33,6 +33,13 @@ const NOTE: &str = "note: ";
 const ERROR: &str = "error";
 /// Errors that only sum up the others.
 const SUMMARIES: &[&str] = &["error: could not compile", "error: aborting"];
+/// Digits of an error's code, after its `E`.
+const CODE_DIGITS: usize = 4;
+/// What a stub's `todo!()` says.
+const STUB_PANIC: &str = "not yet implemented";
+/// How a test of several agents' work failed.
+const FAILS_TOGETHER: &str = "it panics";
+const NO_BUILD_TOGETHER: &str = "it does not build";
 /// How the compiler names the place of an error.
 const ARROW: &str = "--> ";
 
@@ -69,6 +76,79 @@ pub fn failure(run: &ConsoleRun, test: &Judged<'_>) -> Option<Failure> {
         message: tell(&message, test.code),
         at: at.map(|at| show_hidden(&at)),
     })
+}
+
+/// Whether the test at `path` failed because it got to a stub in one of
+/// `files`, which another agent still writes.
+#[must_use]
+pub fn stops_at_stub(run: &ConsoleRun, path: &str, files: &[&str]) -> bool {
+    let exit_code = if run.timed_out { None } else { run.exit_code };
+    if parse_test_run(&run.stdout, path, exit_code) != TestRun::Failed {
+        return false;
+    }
+    let (message, at) = panic_of(&run.stdout, path);
+    message == STUB_PANIC && at.is_some_and(|at| known_file(&at, files.iter().copied()).is_some())
+}
+
+/// How the test failed in `run` on the work of several agents, or `None`
+/// when it passed. Each of them hears it, so it has fixed words, error codes
+/// of the compiler and one of the `known` paths, never a word of the output.
+#[must_use]
+pub fn failure_together<'a>(
+    run: &ConsoleRun,
+    path: &str,
+    known: impl Iterator<Item = &'a str>,
+) -> Option<Failure> {
+    let exit_code = if run.timed_out { None } else { run.exit_code };
+    let (message, at) = match parse_test_run(&run.stdout, path, exit_code) {
+        TestRun::Passed if exit_code == Some(0) => return None,
+        TestRun::Failed => (FAILS_TOGETHER.to_owned(), panic_of(&run.stdout, path).1),
+        TestRun::Passed | TestRun::BuildFailed => {
+            let codes = error_codes(&run.stderr).join(", ");
+            let message = if codes.is_empty() {
+                NO_BUILD_TOGETHER.to_owned()
+            } else {
+                format!("{NO_BUILD_TOGETHER} ({codes})")
+            };
+            (message, build_errors(&run.stderr).1)
+        }
+        TestRun::Unfinished => ("it does not end in time".to_owned(), None),
+        TestRun::NotFound => ("it is not built".to_owned(), None),
+    };
+    let at = at.and_then(|at| known_file(&at, known)).map(str::to_owned);
+    Some(Failure { message, at })
+}
+
+/// The path among `known` that `place`, a `path:line:column`, is in. Cargo
+/// may name it from the root of a workspace inside the project.
+fn known_file<'a>(place: &str, mut known: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let file = place.split(':').next().filter(|file| !file.is_empty())?;
+    known.find(|path| {
+        let before = path.strip_suffix(file);
+        before.is_some_and(|before| before.is_empty() || before.ends_with('/'))
+    })
+}
+
+/// The codes of the compiler's first errors, each once.
+fn error_codes(stderr: &str) -> Vec<&str> {
+    let mut codes = Vec::new();
+    for line in stderr.lines() {
+        let code = line
+            .strip_prefix(ERROR)
+            .and_then(|rest| rest.strip_prefix('['))
+            .and_then(|rest| rest.split(']').next());
+        let real = |code: &&str| {
+            let digits = code.strip_prefix('E').unwrap_or_default();
+            digits.len() == CODE_DIGITS && digits.bytes().all(|b| b.is_ascii_digit())
+        };
+        if let Some(code) = code.filter(real)
+            && !codes.contains(&code)
+        {
+            codes.push(code);
+        }
+    }
+    codes.truncate(MAX_ERRORS);
+    codes
 }
 
 /// The panic of the test at `path`, and its place.

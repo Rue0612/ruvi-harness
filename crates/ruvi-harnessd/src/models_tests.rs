@@ -1,0 +1,67 @@
+use super::*;
+
+fn choice(agent: &str, model: &str) -> ModelChoice {
+    ModelChoice {
+        agent: agent.to_owned(),
+        model: Some(model.to_owned()),
+    }
+}
+
+#[test]
+fn what_has_no_choice_of_its_own_runs_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let models = Models::new(dir.path());
+    let chosen = |for_what| models.chosen(for_what, |_| true);
+    assert_eq!(chosen(ModelUse::Team), None);
+
+    let sonnet = choice("claude", "sonnet");
+    models
+        .choose(ModelUse::Default, Some(sonnet.clone()))
+        .unwrap();
+    let opus = choice("claude", "opus");
+    models.choose(ModelUse::Team, Some(opus.clone())).unwrap();
+    assert_eq!(chosen(ModelUse::Chats), Some(sonnet.clone()));
+    assert_eq!(chosen(ModelUse::Team), Some(opus));
+
+    models.choose(ModelUse::Team, None).unwrap();
+    assert_eq!(chosen(ModelUse::Team), Some(sonnet));
+}
+
+#[test]
+fn an_agent_that_left_the_config_is_not_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let models = Models::new(dir.path());
+    let (gone, kept) = (choice("gone", "a"), choice("claude", "opus"));
+    models.choose(ModelUse::Chats, Some(gone)).unwrap();
+    models
+        .choose(ModelUse::Default, Some(kept.clone()))
+        .unwrap();
+    let chosen = models.chosen(ModelUse::Chats, |agent| agent == "claude");
+    assert_eq!(chosen, Some(kept));
+}
+
+#[test]
+fn the_choices_outlive_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let models = Models::new(dir.path());
+    let opus = choice("claude", "opus");
+    models.choose(ModelUse::Chats, Some(opus.clone())).unwrap();
+    models.learn("claude", ["opus", "sonnet"]).unwrap();
+
+    let again = Models::new(dir.path());
+    assert_eq!(again.own(ModelUse::Chats), Some(opus));
+    assert_eq!(again.seen("claude"), ["opus", "sonnet"]);
+
+    fs::write(dir.path().join(MODELS_FILE), "{").unwrap();
+    assert_eq!(Models::new(dir.path()).own(ModelUse::Chats), None);
+}
+
+#[test]
+fn a_name_that_could_be_an_option_is_not_a_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let models = Models::new(dir.path());
+    let long = "a".repeat(MAX_MODEL_BYTES + 1);
+    let told = ["--help", "", "a b", "a\u{1b}[31m", &long, "org/model:1.5"];
+    models.learn("claude", told).unwrap();
+    assert_eq!(models.seen("claude"), ["org/model:1.5"]);
+}

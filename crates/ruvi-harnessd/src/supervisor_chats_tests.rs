@@ -40,6 +40,9 @@ fn fixture() -> Fixture {
         last_used: now(),
         remade: false,
         reviewed: None,
+        model: None,
+        unread: false,
+        memory: 0,
     };
     sup.chats
         .store(&sup.chats.hold(&key).unwrap(), &chat)
@@ -105,7 +108,7 @@ fn a_chat_in_use_is_neither_deleted_nor_continued() {
 fn the_worktree_and_its_branch_outlive_the_chat() {
     let fx = fixture();
     let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
-    let (worktree, _) = store.get_or_remake(ID).unwrap();
+    let (worktree, _) = store.get_or_remake(ID, || store.head()).unwrap();
     fx.call("chat/delete", &Value::Null).unwrap();
     fx.sup.tidy_chats();
     assert!(worktree.path.exists());
@@ -154,7 +157,7 @@ fn commit(dir: &Path, message: &str) -> String {
 fn a_review_starts_where_the_last_one_the_user_ended_did() {
     let fx = fixture();
     let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
-    let (worktree, _) = store.get_or_remake(ID).unwrap();
+    let (worktree, _) = store.get_or_remake(ID, || store.head()).unwrap();
     let fork = git(&fx.repo, &["rev-parse", "HEAD"]);
     let first = commit(&worktree.path, "one");
     commit(&worktree.path, "two");
@@ -181,7 +184,7 @@ fn a_review_starts_where_the_last_one_the_user_ended_did() {
 fn a_reviewed_commit_the_branch_lost_is_ignored() {
     let fx = fixture();
     let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
-    store.get_or_remake(ID).unwrap();
+    store.get_or_remake(ID, || store.head()).unwrap();
     let fork = git(&fx.repo, &["rev-parse", "HEAD"]);
     for head in ["f".repeat(40), commit(&fx.repo, "elsewhere")] {
         fx.call("chat/reviewed", &json!({ "head": head })).unwrap();

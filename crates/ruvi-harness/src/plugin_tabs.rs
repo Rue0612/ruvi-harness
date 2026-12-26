@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
 use crate::agents_map::{Chosen, OnMap};
+use crate::areas_state;
 use crate::chat::{self, Chats, Target};
 use crate::chat_feed::Feed;
 use crate::chat_history::{GoesOn, find, go_on};
@@ -15,6 +16,7 @@ use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
 use crate::host::Host;
+use crate::models_view::{Asked, FromChat};
 use crate::protocol::{Level, PERMISSION_DENIED, methods};
 
 /// Told, after the agent's id, when its chat goes on.
@@ -58,6 +60,7 @@ impl Plugin {
             Some(home::MAP) => self.open_map(),
             Some(home::WORKTREES) => self.list_worktrees(),
             Some(home::CHATS) => self.list_chats(),
+            Some(home::MODELS) => self.show_models(None),
             _ => {}
         }
     }
@@ -66,22 +69,89 @@ impl Plugin {
     pub(super) fn input_key(&self, params: Value) {
         if self.home.asks_chats(&params) {
             self.list_chats();
+        } else if let Some(chat) = self.chats.asks_ai(&params) {
+            self.show_models(Some(chat));
         } else if !self.home.key(&params) {
             self.chats.key(&self.host, params);
         }
     }
 
+    /// Takes a `ui/closed`, of whichever list or window it was.
+    pub(super) fn view_closed(&self, params: Value) {
+        self.map.plans.closed(&params);
+        self.saved.closed(&params);
+        self.models.closed(&params);
+        self.teams.view_closed(&params);
+        self.worktrees.closed(params);
+    }
+
+    /// Takes a `ui/input/closed`.
+    pub(super) fn input_closed(&self, params: Value) {
+        self.home.closed(&params);
+        self.chats.closed(params);
+    }
+
+    /// Takes a `ui/flow/closed`, of whichever map it was.
+    pub(super) fn flow_closed(&self, params: &Value) {
+        self.map.closed(params);
+        self.teams.flow_closed(params);
+        self.chats.flow_closed(params);
+    }
+
+    /// Takes a `review/resolved`.
+    pub(super) fn review_resolved(&self, params: Value) {
+        if let Some(agent) = self.chats.review_resolved(&self.host, params) {
+            self.accepted(agent);
+        }
+    }
+
     /// Takes a `ui/key`, of one of the lists.
     pub(super) fn view_key(&self, params: Value) {
+        if self.teams.key(&self.host, &params) {
+            return;
+        }
         if self.map.plans.key(&self.host, &self.chats, &params) {
             return;
         }
-        if let Some(id) = self.saved.key(&self.host, &params) {
+        if let Some(asked) = self.models.key(&self.host, &params) {
+            self.do_asked(asked);
+        } else if let Some(id) = self.saved.key(&self.host, &params) {
             if let Some((root, session)) = self.project() {
                 self.chat(id, root, session.socket());
             }
         } else if let Some(id) = self.worktrees.key(&self.host, params) {
             self.run_command(Subcommand::Open(id));
+        }
+    }
+
+    /// Opens the window of AI models, from the home or from a chat.
+    fn show_models(&self, chat: Option<FromChat>) {
+        let Some(session) = self.session.clone().filter(|_| self.needs_ui("models")) else {
+            return;
+        };
+        let (view, host) = (self.models.clone(), self.host.clone());
+        let (socket, keys) = (session.socket(), session.config.keys.clone());
+        tokio::spawn(async move { view.show(&host, socket, keys, chat).await });
+    }
+
+    /// Does what a key of the window of AI models asked.
+    fn do_asked(&self, asked: Asked) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let (host, socket, place) = (self.host.clone(), session.socket(), session.place());
+        match asked {
+            Asked::Set(role, choice) => {
+                let (view, home) = (self.models.clone(), self.home.clone());
+                tokio::spawn(async move {
+                    view.set(&host, &socket, role, choice).await;
+                    home.choice_changed(place).await;
+                });
+            }
+            Asked::Change { input, to } => {
+                let chats = self.chats.clone();
+                tokio::spawn(async move { chats.change_ai(&host, input, to).await });
+            }
         }
     }
 
@@ -99,8 +169,25 @@ impl Plugin {
         });
     }
 
-    /// Takes a `ui/flow/action`, of the map of agents or of a review's.
+    /// Opens the teams of the project, to change and confirm them.
+    pub(super) fn open_teams(&self) {
+        let Some((root, session)) = self.project().filter(|_| self.needs_ui("teams")) else {
+            return;
+        };
+        let source = areas_state::Source {
+            root,
+            socket: session.socket(),
+            keys: session.config.keys.teams.clone(),
+        };
+        let (screen, host) = (self.teams.clone(), self.host.clone());
+        tokio::spawn(async move { screen.open(&host, source).await });
+    }
+
+    /// Takes a `ui/flow/action`, of a map or of a review's.
     pub(super) fn flow_action(&self, params: &Value) {
+        if self.teams.action(&self.host, params) {
+            return;
+        }
         match self.map.action(params) {
             None => self.chats.flow_action(&self.host, params),
             Some(Chosen::New) => self.open_home(false),
@@ -155,8 +242,10 @@ impl Plugin {
     /// How a chat starts, but for what the home chose.
     pub(super) fn chat_start(&self) -> chat::Start {
         let keys = self.session.as_ref().map(|s| s.config.keys.clone());
+        let keys = keys.unwrap_or_default();
         chat::Start {
-            mode_key: keys.unwrap_or_default().switch_mode,
+            mode_key: keys.switch_mode,
+            ai_key: keys.change_model,
             ..chat::Start::default()
         }
     }

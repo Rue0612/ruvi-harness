@@ -42,7 +42,8 @@ struct ReviewPrepareParams {
 impl Supervisor {
     /// Commits what the agent left uncommitted, then answers
     /// `{ base, head, plan }` for the agent's work from `since` (or the fork
-    /// point) to its branch tip.
+    /// point) to its branch tip. `base` has the accepted code the agent got
+    /// on the way, so the review holds only its own work.
     pub(crate) fn handle_review_prepare(&self, params: serde_json::Value) -> RpcResult {
         let req: ReviewPrepareParams = parse_params(params)?;
         let since = req
@@ -68,6 +69,7 @@ impl Supervisor {
             Some(since) => since,
             None => self.review_base(&store, &req.id, &range)?,
         };
+        let base = self.with_accepted(&store, base.as_str(), head.as_str())?;
         let mut reader = self.object_reader(&store)?;
         let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
         let head_tree = reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?;

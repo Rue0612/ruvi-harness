@@ -25,7 +25,7 @@ mod shape_tests;
 
 use serde::{Deserialize, Serialize};
 
-pub use self::check::{Part, Problem};
+pub use self::check::{MAX_SIGNATURE_CHARS, Part, Problem};
 pub use self::item::{Item, ItemError, MAX_ITEM_BYTES};
 pub use self::lines::LineProblem;
 pub use self::shape::{Shape, TeamSize};
@@ -48,6 +48,21 @@ pub struct Plan {
     /// The work, one agent for each.
     #[serde(rename = "task")]
     pub tasks: Vec<Task>,
+}
+
+impl Plan {
+    /// The task called `id`.
+    #[must_use]
+    pub fn task(&self, id: &str) -> Option<&Task> {
+        self.tasks.iter().find(|task| task.id == id)
+    }
+
+    /// The contracts with one of `names`.
+    #[must_use]
+    pub fn contracts_called(&self, names: &[String]) -> Vec<&Contract> {
+        let wanted = |contract: &&Contract| names.contains(&contract.name);
+        self.contracts.iter().filter(wanted).collect()
+    }
 }
 
 /// A function or type that one task writes and others use.

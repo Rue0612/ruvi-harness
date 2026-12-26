@@ -6,7 +6,7 @@ use crate::join::{JoinOutcome, describe_hold_reason};
 use crate::supervisor::{RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_join::Joiner;
 use crate::worktrees::photo::{OpenText, Photo, global_ignore_rules};
-use crate::worktrees::tree_draft::Contested;
+use crate::worktrees::tree_draft::{Contested, TreeDraft};
 use crate::worktrees::{WorktreeError, WorktreeStore};
 
 /// Why a link or a submodule that both sides changed isn't joined.
@@ -71,14 +71,7 @@ impl Supervisor {
     ) -> Result<Result<String, Vec<Held>>, RpcError> {
         let git = |err: WorktreeError| err_code(WORKTREE_ERROR)(err);
         let draft = photo.draft().map_err(git)?;
-        let mut held = Vec::new();
-        for file in draft.join(base, current, other).map_err(git)? {
-            match join_file(joiner, &file)? {
-                Ok(Some(text)) => draft.put(&file.path, file.mode(), &text).map_err(git)?,
-                Ok(None) => draft.remove(&file.path).map_err(git)?,
-                Err(why) => held.push((file.path, why)),
-            }
-        }
+        let held = join_into(&draft, joiner, current, (base, other))?;
         if !held.is_empty() {
             return Ok(Err(held));
         }
@@ -88,7 +81,8 @@ impl Supervisor {
     }
 
     /// How far the user is done with the work of agent `id`, when that is
-    /// still behind `base`; `base` itself otherwise.
+    /// still behind `base`; `base` itself otherwise. It has the accepted code
+    /// that `base` has.
     pub(crate) fn done_before(
         &self,
         store: &WorktreeStore,
@@ -97,9 +91,32 @@ impl Supervisor {
     ) -> Result<String, RpcError> {
         let range = store.review_range(id).map_err(err_code(WORKTREE_ERROR))?;
         let done = self.review_base(store, id, &range)?;
-        let behind = store.is_ancestor(done.as_str(), base);
-        Ok(if behind { done.as_str() } else { base }.to_owned())
+        if !store.is_ancestor(done.as_str(), base) {
+            return Ok(base.to_owned());
+        }
+        let done = self.with_accepted(store, done.as_str(), base)?;
+        Ok(done.as_str().to_owned())
     }
+}
+
+/// Joins the commits from `base` to `other` to `current` in `draft`, and
+/// answers the files that could not be joined.
+pub(crate) fn join_into(
+    draft: &TreeDraft<'_>,
+    joiner: &mut Joiner,
+    current: &str,
+    (base, other): (&str, &str),
+) -> Result<Vec<Held>, RpcError> {
+    let git = |err: WorktreeError| err_code(WORKTREE_ERROR)(err);
+    let mut held = Vec::new();
+    for file in draft.join(base, current, other).map_err(git)? {
+        match join_file(joiner, &file)? {
+            Ok(Some(text)) => draft.put(&file.path, file.mode(), &text).map_err(git)?,
+            Ok(None) => draft.remove(&file.path).map_err(git)?,
+            Err(why) => held.push((file.path, why)),
+        }
+    }
+    Ok(held)
 }
 
 /// The joined text of `file`, none when it goes away, or why it is held.

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
+use super::explain::assert_unavailable;
 use super::git::git;
 use super::{BACKEND, Fixture, call};
 
@@ -28,7 +29,7 @@ const NEVER: &str = "never";
 const TASK_FILE: &str = "task-name";
 /// A token only the tests' code has.
 const SECRET: &str = "secret_of_the_test";
-const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+pub const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 /// Longest any step of the team may take: some builds.
 const LONGEST: Duration = Duration::from_secs(180);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
@@ -43,6 +44,9 @@ pub fn is_team_prompt(prompt: &str) -> bool {
 
 /// Does the task as told. Runs in the agent.
 pub fn work(prompt: &str) -> String {
+    if let Some(done) = super::team_queue::work(prompt) {
+        return done;
+    }
     if prompt.starts_with(TEAM_PROMPT_START) {
         let task = [FIRST, AFTER, NEVER]
             .into_iter()
@@ -53,6 +57,7 @@ pub fn work(prompt: &str) -> String {
         write_answer(task, u32::from(task == AFTER));
         let test = std::fs::read_to_string(format!("tests/{task}.rs")).unwrap();
         std::fs::write("seen", format!("{}{test}", prompt.contains(SECRET))).unwrap();
+        std::fs::write("brief", prompt).unwrap();
         return "done".to_owned();
     }
     let task = std::fs::read_to_string(TASK_FILE).unwrap();
@@ -122,7 +127,7 @@ pub fn goal_now(sup: &Supervisor) -> Value {
     call(sup, "agent/list", &Value::Null).unwrap()["goals"][0].clone()
 }
 
-fn task_now(goal: &Value, id: &str) -> Value {
+pub fn task_now(goal: &Value, id: &str) -> Value {
     let tasks = goal["tasks"].as_array().unwrap();
     tasks.iter().find(|task| task["id"] == id).unwrap().clone()
 }
@@ -145,7 +150,7 @@ fn wait_for(sup: &Supervisor, task: &str, state: &str) -> Value {
     }
 }
 
-fn read(sup: &Supervisor, fx: &Fixture, agent: &Value, path: &str) -> String {
+pub fn read(sup: &Supervisor, fx: &Fixture, agent: &Value, path: &str) -> String {
     let params = json!({ "repoPath": fx.repo, "id": agent });
     let got = call(sup, "worktree/get", &params).unwrap();
     let worktree = Path::new(got["worktree"]["path"].as_str().unwrap()).join(path);
@@ -171,6 +176,9 @@ pub fn a_team_does_its_plan() {
     let agent = first["agent"].clone();
     assert_eq!(first["closed"], json!([]));
     assert_eq!(read(&sup, &fx, &agent, "seen"), "false", "no test's code");
+    let brief = read(&sup, &fx, &agent, "brief");
+    let map = brief.split_once("MAP ").expect("the project map").1;
+    assert!(map.contains("src/first.rs"), "{map}");
     let told = read(&sup, &fx, &agent, "told");
     assert!(told.contains("first_answers"), "{told}");
     assert!(told.contains("left: 0"), "{told}");
@@ -316,7 +324,39 @@ pub fn a_team_that_cannot_start_says_why() {
     git(&fx.repo, &["commit", "-q", "-m", "test"]);
     let err = start(&plan()).unwrap_err();
     assert!(err.contains("must be a new file"), "{err}");
+    suggests_areas(&sup, &fx, &now);
     println!("test a_team_that_cannot_start_says_why ... ok");
+}
+
+/// The committed code suggests an area, and those of the user, `areas`, stay.
+fn suggests_areas(sup: &Supervisor, fx: &Fixture, areas: &Value) {
+    std::fs::create_dir_all(fx.repo.join("chat/src")).unwrap();
+    for name in ["input", "list", "tab"] {
+        let code = format!("pub fn {name}() {{}}\n");
+        std::fs::write(fx.repo.join(format!("chat/src/{name}.rs")), code).unwrap();
+    }
+    git(&fx.repo, &["add", "."]);
+    git(&fx.repo, &["commit", "-q", "-m", "chat"]);
+    let project = json!({ "repoPath": fx.repo });
+    match call(sup, "team/suggest_areas", &project) {
+        Ok(suggested) => {
+            // The modules of the tasks have no word in common.
+            let expected = json!([
+                { "name": "Team 1", "paths": ["src"] },
+                { "name": "Chat", "paths": ["chat"] },
+            ]);
+            assert_eq!(suggested, json!({ "areas": expected, "busy": [] }));
+        }
+        Err(why) => assert_unavailable(&why),
+    }
+    let mut draft = project.clone();
+    draft["areas"] = json!([{ "name": "Chat", "paths": ["chat", "chat/src/tab.rs"] }]);
+    let counts = call(sup, "team/count_files", &draft).unwrap();
+    assert_eq!(counts["areas"], json!([[2, 1]]));
+    draft["areas"][0]["name"] = json!("");
+    let refused = call(sup, "team/count_files", &draft).unwrap_err();
+    assert!(refused.contains("a team's name"), "{refused}");
+    assert_eq!(&call(sup, "team/areas", &project).unwrap(), areas);
 }
 
 /// After the daemon started again the team waits for the user, and then the

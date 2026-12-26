@@ -11,10 +11,14 @@ use ruvi_harnessd::agent_chat_read::TOOL_CHAT_READ;
 use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use serde_json::{Value, json};
 
+use super::accepted::{is_accepted_prompt, read_code};
 use super::chat::CHAT_PROMPT;
+use super::contracts::{is_shared_prompt, work_on_shared};
 use super::draft::{PROPOSE_PROMPT, propose};
 use super::fixed_files::{TAMPER_PROMPT, tamper};
+use super::forms::{is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
+use super::models::{REFUSED, capabilities};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::stop::{DEAF_PROMPT, LONG_COMMAND, LONG_COMMAND_PROMPT, go_deaf};
@@ -45,7 +49,8 @@ pub fn run_fake_driver() {
             out.flush().unwrap();
         };
         match msg["method"].as_str().unwrap_or_default() {
-            "driver/initialize" => reply(&mut out, &id.unwrap(), json!({ "protocolVersion": 1 })),
+            _ if must_fail(&msg) => fail(&mut out, id.as_ref()),
+            "driver/initialize" => reply(&mut out, &id.unwrap(), capabilities()),
             "driver/session_open" => {
                 opened = msg["params"].clone();
                 reply(&mut out, &id.unwrap(), json!({ "sessionId": "s-1" }));
@@ -105,9 +110,6 @@ pub fn run_fake_driver() {
             "driver/prompt" if msg["params"]["prompt"] == SILENT_PROMPT => {
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
-            "driver/prompt" if msg["params"]["prompt"] == FAIL_PROMPT => {
-                fail(&mut out, id.as_ref());
-            }
             "driver/prompt" => {
                 emit(
                     &mut out,
@@ -140,6 +142,9 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(TAMPER_PROMPT) => tamper(),
         Some(PROPOSE_PROMPT) => propose(),
         Some(REMEMBER_PROMPT) => remember(opened),
+        Some(prompt) if is_form_prompt(prompt) => talk(prompt),
+        Some(prompt) if is_shared_prompt(prompt) => work_on_shared(prompt),
+        Some(prompt) if is_accepted_prompt(prompt) => read_code(prompt),
         Some(prompt) if is_team_prompt(prompt) => work(prompt),
         Some(LONG_COMMAND_PROMPT) => tool_answer(TOOL_SHELL, &json!({ "command": LONG_COMMAND })),
         _ => observations(&opened["mcp_servers"][0]),
@@ -156,9 +161,11 @@ pub fn tool_answer(tool: &str, arguments: &Value) -> String {
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
     let answer: Value = serde_json::from_str(&line).unwrap();
-    answer["result"]["content"][0]["text"]
-        .as_str()
-        .map_or(line, str::to_owned)
+    let Some(content) = answer["result"]["content"].as_array() else {
+        return line;
+    };
+    let texts = content.iter().filter_map(|part| part["text"].as_str());
+    texts.collect::<Vec<_>>().join("\n")
 }
 
 /// One of each kind of output.
@@ -169,6 +176,11 @@ fn stream_events() -> [Value; 4] {
         json!({ "type": "text_delta", "text": "two" }),
         json!({ "type": "quota_exhausted", "provider_id": BACKEND, "reason": "slow down" }),
     ]
+}
+
+/// Whether the driver answers `msg` with an error.
+fn must_fail(msg: &Value) -> bool {
+    msg["params"]["prompt"] == FAIL_PROMPT || msg["params"]["model"] == REFUSED
 }
 
 /// Reports usage, then fails the prompt `id`.

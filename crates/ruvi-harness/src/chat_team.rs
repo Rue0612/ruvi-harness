@@ -3,7 +3,8 @@
 
 use std::path::Path;
 
-use super::{Chats, Target, show_mode};
+use super::ai::show_status;
+use super::{Chats, Target};
 use crate::chat_queue::Message;
 use crate::host::Host;
 use crate::mode::Mode;
@@ -18,7 +19,7 @@ impl Chats {
         let mut chats = self.lock();
         let chat = chats.get_mut(&input)?;
         chat.mode = Mode::Build;
-        show_mode(host, input, chat.mode);
+        show_status(host, input, chat.mode, chat.ai.as_ref());
         Some(Message {
             text: DO_IT_ALONE.to_owned(),
             mode: chat.mode,
@@ -58,7 +59,7 @@ impl Chats {
         };
         if let Some(mode) = mode {
             chat.mode = mode;
-            show_mode(host, input, mode);
+            show_status(host, input, mode, chat.ai.as_ref());
         }
         let message = Message {
             text,
