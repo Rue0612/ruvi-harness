@@ -110,7 +110,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 - **Writing while it works:** a message sent during a turn waits in the chat and goes when the turn finishes. If the turn is cancelled or fails, or its agent is stopped, it isn't sent: the chat says so and the text goes back to the box.
 - **Marked messages:** press `v` on messages in the chat, then `i` to reply to them. The agent is told which ones they are, and reads their text with its `chat_read` tool. It can't read the rest of the chat.
 - **Reject reasons:** what you write when you reject a change goes to the agent with your next message.
-- **Review:** each chat turn ends in a Ruvi review with a map of the change. Files you also changed, deletions, and binary or large files are listed for `git merge`.
+- **Review:** each chat turn ends in a Ruvi review with a map of the change. A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. Conflicts, deletions, and binary or large files are listed for `git merge`.
 - **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
 - **History:** an agent's `git log` starts at the version it started from ([why](./docs/decisions/0018-git-directory-per-agent.md)).
 - **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out.

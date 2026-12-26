@@ -1,6 +1,6 @@
 # The Collective
 
-Teams of agents on one map. Choices and reasons: [decision 0013](./decisions/0013-collective.md). Nothing here is built yet.
+Teams of agents on one map. Choices and reasons: [decision 0013](./decisions/0013-collective.md). Built so far: PRs 1 to 3 of section 10.
 
 ## 1. Who does what
 

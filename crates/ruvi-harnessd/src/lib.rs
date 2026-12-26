@@ -87,6 +87,7 @@ mod supervisor_capsule;
 mod supervisor_chats;
 #[cfg(unix)]
 mod supervisor_explain;
+mod supervisor_join;
 #[cfg(unix)]
 mod supervisor_mutants;
 #[cfg(unix)]
