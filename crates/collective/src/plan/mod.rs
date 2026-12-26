@@ -11,6 +11,7 @@
 
 mod check;
 mod item;
+mod lines;
 mod shape;
 
 #[cfg(test)]
@@ -18,12 +19,15 @@ mod check_tests;
 #[cfg(test)]
 mod item_tests;
 #[cfg(test)]
+mod lines_tests;
+#[cfg(test)]
 mod shape_tests;
 
 use serde::{Deserialize, Serialize};
 
-pub use self::check::{MAX_SIGNATURE_CHARS, Problem};
+pub use self::check::{MAX_SIGNATURE_CHARS, Part, Problem};
 pub use self::item::{Item, ItemError, MAX_ITEM_BYTES};
+pub use self::lines::LineProblem;
 pub use self::shape::{Shape, TeamSize};
 
 /// Largest plan, in bytes. A person reads all of it.

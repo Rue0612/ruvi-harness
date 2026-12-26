@@ -4,7 +4,8 @@ Accepted, 2026-12-26. Follows [0031](./0031-asking-for-a-team.md) and [0032](./0
 
 **Decision:**
 - **A plan that an agent proposes becomes a draft on the map.** `agent/list` tells it as one more goal, in the state `draft`, with the same places it keeps once it runs.
-- **`team/plan` reads it, `team/approve` starts it and `team/refuse` drops it.** Both answers name the hash of the text you read. If the plan changed meanwhile, nothing happens and you read it again.
+- **`team/plan` reads it, `team/approve` starts it and `team/refuse` drops it.** The answers name the hash of the text you read. If the plan changed meanwhile, nothing happens and you read it again.
+- **`team/change` puts your own text in its place, and `team/undo` goes back to the one before,** once. They name the hash too. A text with problems changes nothing, and the answer says the line of each one.
 - **Only you can answer.** These go through the daemon's socket, which no sandbox has.
 - **Drafts are kept apart from the goals that run,** so the code that opens agents never sees one.
 - **An agent can send the next text of its own draft** (`draft` in `propose_team`). Tasks that stay keep their place, those with another content are marked `changed`, and those that went say which task has their code now.

@@ -216,3 +216,59 @@ fn hidden_characters_show_on_the_pages_and_stay_in_the_text() {
     assert_eq!(page["text"], json!(odd));
     assert_eq!(page["tasks"][0]["test"]["code"], "// a\\u202eb\nfn x() {}");
 }
+
+#[test]
+fn the_user_edits_a_draft_and_goes_back_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let goals = goals_in(dir.path());
+    let first = plan(&["x", "y"]);
+    let id = goals.propose(&text("a-1", &first), None).unwrap();
+    let was = hash(&goals, &id);
+    assert_eq!(goals.undo(&id, &was), Err(DraftError::NoOther));
+
+    let both = first.replace("src/y.rs", "src/x.rs");
+    let Err(DraftError::Invalid(problems)) = goals.rewrite(&id, &was, &both) else {
+        panic!("two tasks own one file");
+    };
+    let line = both
+        .lines()
+        .position(|line| line.starts_with("id = \"y\""))
+        .unwrap()
+        + 1;
+    assert_eq!((problems.len(), problems[0].line), (1, line + 3));
+    assert_eq!(hash(&goals, &id), was, "a bad text changes nothing");
+
+    let now = goals.rewrite(&id, &was, &plan(&["y"])).unwrap();
+    assert_eq!(goals.rewrite(&id, &was, &first), Err(DraftError::Changed));
+    assert_eq!(tasks(&goals.list()[0], "changed"), [json!(["y", 2, false])]);
+    let again = goals_in(dir.path());
+    again.load().unwrap();
+    assert_eq!(again.undo(&id, &now).unwrap(), was);
+    let listed = again.list()[0].clone();
+    assert_eq!(listed["canUndo"], false);
+    assert_eq!(
+        tasks(&listed, "changed"),
+        [json!(["x", 1, false]), json!(["y", 2, false])]
+    );
+}
+
+#[test]
+fn going_back_never_takes_the_place_of_another_goal() {
+    let dir = tempfile::tempdir().unwrap();
+    let goals = goals_in(dir.path());
+    let areas =
+        json!([{ "name": "X", "paths": ["src/x.rs"] }, { "name": "Y", "paths": ["src/y.rs"] }]);
+    let areas = serde_json::from_value(areas).unwrap();
+    goals.set_areas(Path::new("/p"), areas).unwrap();
+    let mine = goals
+        .propose(&text("a-1", &plan(&["x", "y"])), None)
+        .unwrap();
+    let was = hash(&goals, &mine);
+    let now = goals.rewrite(&mine, &was, &plan(&["y"])).unwrap();
+    goals.propose(&text("a-2", &plan(&["x"])), None).unwrap();
+    goals.undo(&mine, &now).unwrap();
+    let listed = goals.list();
+    let places: Vec<&Value> = listed.iter().map(|goal| &goal["areas"][0]).collect();
+    assert_eq!(places[0]["id"], places[1]["id"]);
+    assert_ne!(places[0]["place"], places[1]["place"]);
+}
