@@ -20,10 +20,10 @@ use ruvi_harnessd::join::MarkedSymbol;
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::host::{Host, HostError};
 #[cfg(test)]
 use crate::protocol::Position;
 use crate::protocol::methods;

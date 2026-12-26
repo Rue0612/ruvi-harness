@@ -1,11 +1,11 @@
 //! The agent and model of one chat (harness decision `0042`): shown under
 //! it, and changed from the window of AI models.
 
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::{Chats, Start, Target};
 use crate::chat_output;
-use crate::host::Host;
 use crate::mode::Mode;
 use crate::models_rows::Choice;
 use crate::models_view::{FromChat, ask};

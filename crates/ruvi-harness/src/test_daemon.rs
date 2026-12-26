@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::chat::Target;
-use crate::host::Host;
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Answers every request to `socket` with `answer`, until the test ends.
 pub fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
