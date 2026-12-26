@@ -232,6 +232,11 @@ impl Feed {
         }
     }
 
+    /// Adds a block and returns its id.
+    pub fn put(&self, kind: ChatBlockKind, text: &str) -> u64 {
+        self.block(kind, text, None, false)
+    }
+
     /// Adds a block that waits for the user and returns its id.
     pub fn wait(&self, kind: ChatBlockKind, text: &str, opens: Option<Opens>) -> u64 {
         self.block(kind, text, opens, true)

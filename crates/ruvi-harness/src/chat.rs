@@ -18,7 +18,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::host::{Host, HostError};
@@ -30,6 +29,7 @@ use tokio::sync::Notify;
 use crate::chat_feed::{Feed, Opens, named_file};
 use crate::chat_history::Saver;
 use crate::chat_output::{self, ChatOut};
+use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::outcome::{Agent, Outcomes};
@@ -72,8 +72,8 @@ struct Chat {
     /// Where the agent works, and the tab's root.
     worktree: PathBuf,
     feed: Feed,
-    /// A turn is running: one at a time per chat.
-    busy: Arc<AtomicBool>,
+    /// One turn at a time per chat; the rest wait here.
+    outbox: Outbox,
     /// What the next message is sent in.
     mode: Mode,
 }
@@ -169,7 +169,7 @@ impl Chats {
     }
 
     /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,
-    /// unless a turn of this chat still runs. Unknown inputs are ignored.
+    /// after the turns this chat still waits for. Unknown inputs are ignored.
     pub fn submit(&self, host: &Host, params: Value) {
         let Ok(InputSubmitParams {
             input,
@@ -193,34 +193,45 @@ impl Chats {
         if text.is_empty() {
             return;
         }
-        if chat.busy.swap(true, Ordering::AcqRel) {
-            chat.feed.show(chat_output::note(
-                "busy",
-                &format!(
-                    "the agent is still on a turn; wait, or :Harness cancel {}",
-                    chat.target.id
-                ),
-            ));
-            return;
-        }
-        chat.feed.settle_failed_turns();
-        let marks = chat.feed.marked(marked);
-        chat.feed.show(chat_output::user_text(text));
-        let turn = Turn {
-            host: host.clone(),
-            target: chat.target.clone(),
-            worktree: chat.worktree.clone(),
-            feed: chat.feed.clone(),
+        let message = Message {
             text: text.to_owned(),
             mode: chat.mode,
             marked: marked.len(),
-            marks,
-            feedback: self.outcomes.feedback(&chat.target),
+            marks: chat.feed.marked(marked),
         };
-        let (busy, chats) = (chat.busy.clone(), self.clone());
+        if let Some(message) = chat.outbox.take(message, &chat.feed) {
+            self.run(host, input, chat, message);
+        }
+    }
+
+    /// Runs `message`'s turn, and then those of the messages sent meanwhile.
+    fn run(&self, host: &Host, input: u64, chat: &Chat, message: Message) {
+        let (host, chats, outbox) = (host.clone(), self.clone(), chat.outbox.clone());
+        let (target, worktree) = (chat.target.clone(), chat.worktree.clone());
+        let feed = chat.feed.clone();
+        // Shown here, so it comes before anything else the chat is sent.
+        show_sent(&feed, &message.text);
         tokio::spawn(async move {
-            turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
-            busy.store(false, Ordering::Release);
+            let mut message = message;
+            loop {
+                let turn = Turn {
+                    host: host.clone(),
+                    target: target.clone(),
+                    worktree: worktree.clone(),
+                    feed: feed.clone(),
+                    feedback: chats.outcomes.feedback(&target),
+                    text: message.text,
+                    mode: message.mode,
+                    marked: message.marked,
+                    marks: message.marks,
+                };
+                let end = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
+                let Some(next) = outbox.next(end, &host, input, &feed) else {
+                    break;
+                };
+                show_sent(&feed, &next.text);
+                message = next;
+            }
         });
     }
 
@@ -281,7 +292,7 @@ impl Chats {
             return;
         };
         self.news.notify_one();
-        if chat.busy.load(Ordering::Acquire) {
+        if chat.outbox.close() {
             let target = chat.target;
             tokio::task::spawn_blocking(move || {
                 if let Err(err) = DaemonClient::new(&target.socket).call(
@@ -333,6 +344,12 @@ pub fn is_running(list: &Value, id: &str, worktree: &Path) -> bool {
             a["id"].as_str() == Some(id) && a["worktree"].as_str().map(Path::new) == Some(worktree)
         })
     })
+}
+
+/// Shows a message as its turn starts.
+fn show_sent(feed: &Feed, text: &str) {
+    feed.settle_failed_turns();
+    feed.show(chat_output::user_text(text));
 }
 
 async fn tell(host: &Host, message: &str) {
@@ -439,7 +456,7 @@ pub async fn open(
         target,
         worktree,
         feed,
-        busy: Arc::default(),
+        outbox: Outbox::default(),
         mode: start.mode,
     };
     chats.lock().insert(input, chat);

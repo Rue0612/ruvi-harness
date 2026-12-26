@@ -1,0 +1,123 @@
+//! The messages of a chat, one turn at a time: what is sent while a turn
+//! runs waits in the chat, and goes when that turn finishes.
+//!
+//! A turn that was cancelled or failed, as when its agent is stopped, takes
+//! no message after it, and neither does a closed tab. What waited then says
+//! so in the chat and goes back to the box.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use serde_json::Value;
+
+use crate::chat_feed::Feed;
+use crate::chat_marks::Mark;
+use crate::chat_output::{TurnEnd, clean};
+use crate::host::Host;
+use crate::mode::Mode;
+use crate::protocol::ChatBlockKind;
+use crate::protocol_home::{InputRestoreParams, methods as home_methods};
+
+/// Put in a waiting message's block once it is sent.
+const SENT: &str = "queued message, sent below";
+/// Why a message stays unsent.
+const CANCELLED: &str = "the turn was cancelled";
+const FAILED: &str = "the turn failed";
+const CLOSED: &str = "the chat was closed";
+
+/// A message as the user sent it.
+pub struct Message {
+    pub text: String,
+    /// The mode the box showed when it was sent.
+    pub mode: Mode,
+    /// How many blocks the user marked, and those the chat still had.
+    pub marked: usize,
+    pub marks: Vec<Mark>,
+}
+
+#[derive(Default)]
+struct State {
+    running: bool,
+    closed: bool,
+    /// Each with the block that shows it waits.
+    waiting: VecDeque<(u64, Message)>,
+}
+
+/// One chat's messages on their way to its agent.
+#[derive(Clone, Default)]
+pub struct Outbox {
+    state: Arc<Mutex<State>>,
+}
+
+impl Outbox {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // A panic while holding the lock leaves the queue usable.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(test)]
+    pub fn is_running(&self) -> bool {
+        self.lock().running
+    }
+
+    /// Takes `message`: returns it when its turn can start now. Otherwise it
+    /// waits, and `feed` shows it.
+    pub fn take(&self, message: Message, feed: &Feed) -> Option<Message> {
+        let mut state = self.lock();
+        if !state.running {
+            state.running = true;
+            return Some(message);
+        }
+        let words = format!("waiting: {}", clean(&message.text));
+        let block = feed.put(ChatBlockKind::Notice, &words);
+        state.waiting.push_back((block, message));
+        None
+    }
+
+    /// The tab is gone. Says whether a turn runs.
+    pub fn close(&self) -> bool {
+        let mut state = self.lock();
+        state.closed = true;
+        state.running
+    }
+
+    /// The turn ended as `end`: returns the message to send next. When none
+    /// may follow, those that wait go back to the box `input`.
+    pub fn next(&self, end: TurnEnd, host: &Host, input: u64, feed: &Feed) -> Option<Message> {
+        let mut state = self.lock();
+        let why = match end {
+            _ if state.closed => CLOSED,
+            TurnEnd::Cancelled => CANCELLED,
+            TurnEnd::Failed => FAILED,
+            TurnEnd::Finished => {
+                let next = state.waiting.pop_front();
+                state.running = next.is_some();
+                return next.map(|(block, message)| {
+                    feed.update(block, SENT);
+                    message
+                });
+            }
+        };
+        state.running = false;
+        let mut back = Vec::new();
+        for (block, message) in state.waiting.drain(..) {
+            feed.update(block, &format!("not sent, {why}: {}", clean(&message.text)));
+            back.push(message.text);
+        }
+        if !state.closed && !back.is_empty() {
+            give_back(host.clone(), input, back.join("\n"));
+        }
+        None
+    }
+}
+
+/// Puts `text` back in the box, unless the user writes another by now.
+fn give_back(host: Host, input: u64, text: String) {
+    let params = InputRestoreParams { input, text };
+    tokio::spawn(async move {
+        let restored = host.request::<_, Value>(home_methods::UI_INPUT_RESTORE, &params);
+        if let Err(err) = restored.await {
+            eprintln!("ruvi-harness: cannot give a message back: {}", err.message);
+        }
+    });
+}
