@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use collective::team::{AfterFailure, Failure, Why, brief, try_again};
+use collective::team::{AfterFailure, Failure, Why, brief, start_map, try_again};
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::json;
 
@@ -159,6 +159,7 @@ impl Supervisor {
         let prepare = |worktree: &_| self.leave_empty_test(&store, worktree, &file);
         let started = self.start_new(&store, (&backend, &config), lease_id, prepare);
         let (info, _) = started.inspect_err(|_| self.release_lease(lease_id))?;
+        let map = self.map_around(&store, &info.id, goal, task);
         let given = self.goals.change(goal, |goal| {
             !goal.is_over() && goal.team.start(task, &info.id).is_ok()
         });
@@ -168,8 +169,24 @@ impl Supervisor {
             let _ = store.remove(&info.id, true);
             return Ok(false);
         }
-        self.work_on(goal, task, &info.id, prompt);
+        self.work_on(goal, task, &info.id, prompt + &map);
         Ok(true)
+    }
+
+    /// What the new `agent` is told about the code around `task`. Nothing
+    /// when it can't be read: the agent still has its tools.
+    fn map_around(&self, store: &WorktreeStore, agent: &str, goal: &str, task: &str) -> String {
+        let symbols = match self.agent_symbols(store, agent) {
+            Ok(symbols) => symbols,
+            Err(why) => {
+                eprintln!("ruvi-harnessd: agent `{agent}` starts without the map: {why}");
+                return String::new();
+            }
+        };
+        let map = self.goals.look(goal, |goal| {
+            start_map(goal.team.plan(), task, symbols.files.values())
+        });
+        map.flatten().unwrap_or_default()
     }
 
     /// Has `agent`, which has `task`, do what `prompt` says until the test of

@@ -45,4 +45,4 @@ mod edit_tests;
 mod map_tests;
 #[cfg(test)]
 #[path = "read_tests.rs"]
-mod read_tests;
+pub(crate) mod read_tests;

@@ -9,12 +9,15 @@
 
 mod brief;
 mod saved;
+mod start_map;
 mod work;
 
 #[cfg(test)]
 mod brief_tests;
 #[cfg(test)]
 mod saved_tests;
+#[cfg(test)]
+mod start_map_tests;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +29,7 @@ use crate::plan::{Plan, Problem, Task};
 
 pub use self::brief::{brief, try_again};
 use self::saved::SavedTeam;
+pub use self::start_map::{START_MAP_BYTES, start_map};
 pub use self::work::{Closed, Failure, Why, Work};
 use self::work::{MAX_SAME_FAILURES, Stage};
 

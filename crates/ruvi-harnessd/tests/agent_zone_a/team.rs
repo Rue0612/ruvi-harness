@@ -53,6 +53,7 @@ pub fn work(prompt: &str) -> String {
         write_answer(task, u32::from(task == AFTER));
         let test = std::fs::read_to_string(format!("tests/{task}.rs")).unwrap();
         std::fs::write("seen", format!("{}{test}", prompt.contains(SECRET))).unwrap();
+        std::fs::write("brief", prompt).unwrap();
         return "done".to_owned();
     }
     let task = std::fs::read_to_string(TASK_FILE).unwrap();
@@ -171,6 +172,9 @@ pub fn a_team_does_its_plan() {
     let agent = first["agent"].clone();
     assert_eq!(first["closed"], json!([]));
     assert_eq!(read(&sup, &fx, &agent, "seen"), "false", "no test's code");
+    let brief = read(&sup, &fx, &agent, "brief");
+    let map = brief.split_once("MAP ").expect("the project map").1;
+    assert!(map.contains("src/first.rs"), "{map}");
     let told = read(&sup, &fx, &agent, "told");
     assert!(told.contains("first_answers"), "{told}");
     assert!(told.contains("left: 0"), "{told}");

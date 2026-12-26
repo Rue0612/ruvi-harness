@@ -65,7 +65,7 @@ One graph: goal, teams, agents, pieces, contracts, functions and proofs, joined 
 | Role | Does | Cannot | When |
 | :-- | :-- | :-- | :-- |
 | Orchestrator | drafts and repairs the plan | assign, approve, join | several teams |
-| Builder | writes a piece, starting from the project map (`repo_map`) | write the test that judges it | first |
+| Builder | writes a piece, starting from the project map (`repo_map`): its first message has the outline of the files nearest to its piece, up to 8 KiB, and the tool shows the rest | write the test that judges it | first |
 | Tester | writes that test from the contract, before the code; the builder reads it only after you accept it | see the builder's code | later |
 | Explorer | reads code, returns paths and lines; a cheap model | edit | only if it beats the map alone |
 | Reviewer | looks for problems ([decision 0010](./decisions/0010-reviewer-proves-findings.md)); its word is a hint, never a pass | edit or approve | after the Collective |
