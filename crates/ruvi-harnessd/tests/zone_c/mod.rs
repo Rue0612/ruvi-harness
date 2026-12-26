@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
-use ruvi_harness_sandbox::ZoneLauncher;
+use ruvi_harness_sandbox::{RunStop, ZoneLauncher};
 use ruvi_harnessd::agent_zone_c::{CommandLeases, ZoneCCommand};
 use ruvi_harnessd::worktrees::AgentGit;
 
@@ -68,5 +68,6 @@ pub fn zone(
         canary_env_file: None,
         path_var,
         seq: AtomicU64::new(0),
+        stop: RunStop::default(),
     })
 }

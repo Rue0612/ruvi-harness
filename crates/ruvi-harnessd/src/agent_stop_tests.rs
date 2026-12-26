@@ -3,7 +3,7 @@
 use std::process::Command;
 use std::time::Instant;
 
-use ruvi_harness_sandbox::ExecutionMode;
+use ruvi_harness_sandbox::{ExecutionMode, RunStop, ScanVerdict};
 
 use super::*;
 use crate::backend::driver::DriverBackend;
@@ -14,6 +14,10 @@ use crate::backend::{BackendError, PromptRequest, TurnHooks};
 const STOP_LIMIT: Duration = Duration::from_secs(10);
 /// An agent that takes prompts and cancels but never answers.
 const DEAF: &str = "exec sleep 600";
+/// A prompt that fills the pipe of an agent that reads nothing.
+const MORE_THAN_A_PIPE: usize = 2 * 1024 * 1024;
+/// Time that prompt has to fill the pipe and block its turn.
+const FILL_TIME: Duration = Duration::from_millis(300);
 /// An agent that never answers, whose turn asks to run a tool.
 const ASKING: &str = r#"read -r _
 echo '{"jsonrpc":"2.0","id":"a","method":"driver/request_permission","params":{"tool":"Bash","summary":"ls","input":{}}}'
@@ -81,15 +85,19 @@ fn slow_user() -> (
 /// Stops the agent and fails if that waits for the turn.
 fn stop_in_time(backend: &SharedBackend, cancel: &CancelHandle) {
     let (backend, cancel) = (Arc::clone(backend), cancel.clone());
+    in_time(move || end_backend(&backend, &cancel));
+}
+
+/// Runs `stop` and fails if that takes longer than [`STOP_LIMIT`].
+fn in_time<T: Send + 'static>(stop: impl FnOnce() -> T + Send + 'static) -> T {
     let (done, ended) = mpsc::channel();
     let started = Instant::now();
     thread::spawn(move || {
-        end_backend(&backend, &cancel);
-        done.send(()).unwrap();
+        let _ = done.send(stop());
     });
     ended
         .recv_timeout(STOP_LIMIT)
-        .unwrap_or_else(|_| panic!("still stopping after {:?}", started.elapsed()));
+        .unwrap_or_else(|_| panic!("still stopping after {:?}", started.elapsed()))
 }
 
 /// An agent that ignores the cancel is killed, which ends its turn.
@@ -107,7 +115,6 @@ fn a_turn_that_ignores_the_cancel_is_killed() {
 /// on an agent that reads nothing.
 #[test]
 fn an_agent_that_reads_nothing_is_killed() {
-    const MORE_THAN_A_PIPE: usize = 2 * 1024 * 1024;
     let (backend, cancel) = agent(DEAF);
     let (user, _asked, _answer) = slow_user();
     let turn = start_turn(&backend, "x".repeat(MORE_THAN_A_PIPE), user);
@@ -126,4 +133,26 @@ fn an_open_question_does_not_hold_the_stop() {
     stop_in_time(&backend, &cancel);
     answer.send(PermissionDecision::Allow).unwrap();
     assert!(turn.join().unwrap().is_err());
+}
+
+/// The kill-switch neither waits for an agent that reads nothing nor leaves
+/// it running.
+#[test]
+fn the_kill_switch_ends_an_agent_that_reads_nothing() {
+    let (backend, cancel) = agent(DEAF);
+    let (user, _asked, _answer) = slow_user();
+    let turn = start_turn(&backend, "x".repeat(MORE_THAN_A_PIPE), user);
+    thread::sleep(FILL_TIME);
+    let commands = RunStop::default();
+    let target = Arc::new(Mutex::new(Some(cancel)));
+    let trip = kill_switch("a-1".to_owned(), target, commands.clone());
+    in_time(move || {
+        // A guess at a secret only cancels, and must not hold up the next.
+        trip(&ScanVerdict::SecretPattern { kind: "token" });
+        assert!(!commands.is_stopped());
+        trip(&ScanVerdict::RegisteredSecret);
+        assert!(commands.is_stopped(), "its commands end too");
+    });
+    let result = in_time(move || turn.join().unwrap());
+    assert!(result.is_err());
 }

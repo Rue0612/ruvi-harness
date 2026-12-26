@@ -1,14 +1,36 @@
 //! Stopping an agent in the middle of a turn.
 
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{CANCEL_DELAY, Fixture, STALL_LIMIT, STREAM_PROMPT, call, start_agent};
+use super::{
+    BACKEND, CANCEL_DELAY, FakeClient, Fixture, STALL_LIMIT, STREAM_PROMPT, call, start_agent,
+};
 
 /// Prompt that makes the fake driver read nothing more and never answer.
 pub const DEAF_PROMPT: &str = "ignore the cancel";
+
+/// Prompt that makes the fake driver run [`LONG_COMMAND`].
+pub const LONG_COMMAND_PROMPT: &str = "run a long command";
+/// Says that it runs, then takes longer than any command may.
+pub const LONG_COMMAND: &str = "touch running.txt; sleep 600";
+/// The file it makes in the worktree.
+const RUNNING_FILE: &str = "running.txt";
+/// Time between two looks at something that is about to happen.
+const POLL: Duration = Duration::from_millis(20);
+
+/// Waits until `done`, and fails with `what` when that takes too long.
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < STALL_LIMIT, "{what}");
+        thread::sleep(POLL);
+    }
+}
 
 /// Reads nothing more and never answers.
 pub fn go_deaf() -> ! {
@@ -47,4 +69,36 @@ pub fn a_stop_does_not_wait_for_the_turn(fx: &Fixture) {
     let list = call(&sup, "agent/list", &Value::Null).unwrap();
     assert_eq!(list["agents"], json!([]));
     println!("test a_stop_does_not_wait_for_the_turn ... ok");
+}
+
+/// A command that still runs for the agent ends with it, long before its own
+/// time limit.
+pub fn a_stop_ends_the_running_command(fx: &Fixture) {
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let start = json!({ "repoPath": fx.repo, "backend": BACKEND });
+    let agent = call(&sup, "agent/start", &start).unwrap()["agent"].take();
+    let running = PathBuf::from(agent["worktree"].as_str().unwrap()).join(RUNNING_FILE);
+    let turn = {
+        let sup = sup.clone();
+        let msg = json!({ "jsonrpc": "2.0", "id": 4, "method": "agent/prompt", "params": {
+            "repoPath": fx.repo, "id": agent["id"], "prompt": LONG_COMMAND_PROMPT,
+            "confirm": true } });
+        thread::spawn(move || {
+            let mut client = FakeClient {
+                allow: true,
+                asked: Vec::new(),
+            };
+            sup.handle_request_with(&msg, Some(&mut client))
+        })
+    };
+    wait_until("the command never ran", || running.exists());
+
+    let stop = json!({ "repoPath": fx.repo, "id": agent["id"] });
+    call(&sup, "agent/stop", &stop).unwrap();
+    wait_until("the command still runs", || {
+        let status = call(&sup, "daemon/status", &Value::Null).unwrap();
+        status["quotaSnapshot"]["usage"]["active_commands"] == 0
+    });
+    turn.join().unwrap();
+    println!("test a_stop_ends_the_running_command ... ok");
 }

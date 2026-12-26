@@ -10,7 +10,9 @@ use std::thread;
 use std::time::Duration;
 
 use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::{Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, ZoneLauncher};
+use ruvi_harness_sandbox::{
+    Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, RunStop, ZoneLauncher,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -121,6 +123,8 @@ pub(crate) struct ConsolePlace<'a> {
     pub(crate) agent_dir: &'a Path,
     /// The daemon's executable.
     pub(crate) trampoline: &'a Path,
+    /// Ends the commands when the agent is stopped.
+    pub(crate) commands: RunStop,
 }
 
 impl CommandLeases for Supervisor {
@@ -151,6 +155,7 @@ impl Supervisor {
             own_git,
             agent_dir,
             trampoline,
+            commands,
         } = place;
         let path_var = std::env::var_os(PATH_ENV);
         let indexer = indexer_sandbox(trampoline, path_var.as_deref());
@@ -164,6 +169,7 @@ impl Supervisor {
             canary_env_file: Some(agent_dir.join(crate::agents_launch::CANARY_ENV_FILE)),
             path_var,
             seq: AtomicU64::new(0),
+            stop: commands,
         });
         let cargo = ZoneCCargo {
             zone: Arc::clone(&zone),
@@ -280,10 +286,7 @@ impl Supervisor {
             return Err(stopped_agent(&req.id));
         }
         if slot.proxy_killed() {
-            return Err((
-                AGENT_ERROR,
-                format!("agent `{}` was stopped by the egress kill-switch", req.id),
-            ));
+            return Err(killed_agent(&req.id));
         }
         if req
             .cancelled
@@ -338,6 +341,8 @@ impl Supervisor {
         let report = result.map_err(|err| {
             if slot.is_stopped() {
                 stopped_agent(&slot.info.id)
+            } else if slot.proxy_killed() {
+                killed_agent(&slot.info.id)
             } else {
                 (AGENT_ERROR, err.to_string())
             }
@@ -444,6 +449,13 @@ fn indexer_sandbox(trampoline: &Path, path_var: Option<&OsStr>) -> Option<Indexe
         trampoline: trampoline.to_path_buf(),
         helper: find_indexer(trampoline)?,
     })
+}
+
+fn killed_agent(id: &str) -> RpcError {
+    (
+        AGENT_ERROR,
+        format!("agent `{id}` was stopped by the egress kill-switch"),
+    )
 }
 
 fn stopped_agent(id: &str) -> RpcError {
