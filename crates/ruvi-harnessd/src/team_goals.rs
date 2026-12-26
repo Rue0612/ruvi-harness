@@ -11,17 +11,20 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use collective::plan::Task;
 use collective::team::areas::{AreaError, Areas, WantedArea, take_place};
-use collective::team::{Closed, GoalState, TaskState, Team, TeamError, Why};
+use collective::team::{GoalState, Team, TeamError};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
+
+use ruvi_harness_sandbox::RunStop;
 
 use crate::agent_activity::Changes;
 use crate::chats::now;
-use crate::hidden_chars::show_hidden;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
+
+#[path = "team_goals_list.rs"]
+mod list;
 
 /// How a goal's id starts.
 const ID_PREFIX: &str = "goal-";
@@ -74,6 +77,9 @@ pub struct Goal {
     /// The area of each task that has one.
     #[serde(default)]
     task_areas: BTreeMap<String, String>,
+    /// Ends the test of tasks together that runs.
+    #[serde(skip)]
+    tests: RunStop,
 }
 
 impl Goal {
@@ -86,6 +92,13 @@ impl Goal {
     /// Ends it. Its agents are closed by whoever calls this.
     pub fn stop(&mut self) {
         self.stopped = true;
+        self.tests.stop();
+    }
+
+    /// Tells the tests of its tasks together when it is stopped.
+    #[must_use]
+    pub fn tests(&self) -> RunStop {
+        self.tests.clone()
     }
 
     /// The tasks that agents have, each with its agent.
@@ -101,7 +114,12 @@ impl Goal {
 
     /// Whether agents work or may open by themselves.
     fn is_moving(&self) -> bool {
-        self.team.paused().is_none() && !(self.team.ready().is_empty() && self.working().is_empty())
+        let team = &self.team;
+        team.paused().is_none()
+            && !(team.ready().is_empty()
+                && self.working().is_empty()
+                && team.going_back().is_empty()
+                && team.to_test_together().is_none())
     }
 
     /// Counts tokens spent on `task`, and pauses when they are too many.
@@ -135,97 +153,6 @@ impl Goal {
         }
         Ok(())
     }
-
-    fn to_json(&self, id: &str) -> Value {
-        let tasks: Vec<Value> = self
-            .team
-            .plan()
-            .tasks
-            .iter()
-            .zip(1..)
-            .map(|(task, place)| self.task_json(task, place))
-            .collect();
-        let count = |state| {
-            let tasks = self.team.plan().tasks.iter();
-            tasks
-                .filter(|t| self.team.state(&t.id) == Some(state))
-                .count()
-        };
-        json!({
-            "id": id,
-            "name": show_hidden(&self.team.plan().goal),
-            "repoRoot": self.repo_root,
-            "state": if self.stopped { "stopped" } else { goal_state(self.team.goal_state()) },
-            "paused": self.team.paused(),
-            "done": count(TaskState::Done),
-            "total": tasks.len(),
-            "running": count(TaskState::Working),
-            "tokens": self.team.tokens(),
-            "maxTokens": self.max_tokens,
-            "doneAt": self.done_at,
-            "areas": self.areas,
-            "place": self.place,
-            "tasks": tasks,
-        })
-    }
-
-    /// `place` is that of the task among those of its goal: a plan never
-    /// changes, so its order is enough.
-    fn task_json(&self, task: &Task, place: u32) -> Value {
-        let work = self.team.work(&task.id);
-        let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
-        json!({
-            "id": task.id,
-            "goal": show_hidden(&task.goal),
-            "state": self.team.state(&task.id).map(task_state),
-            "after": task.after,
-            "provides": task.provides,
-            "needs": task.needs,
-            "test": task.test.name,
-            "area": self.task_areas.get(&task.id),
-            "place": place,
-            "agent": work.and_then(|work| work.agent().or_else(|| work.in_review())),
-            "tries": work.map(collective::team::Work::tries),
-            "tokens": work.map(collective::team::Work::tokens),
-            "closed": closed,
-        })
-    }
-}
-
-const fn goal_state(state: GoalState) -> &'static str {
-    match state {
-        GoalState::Waiting => "waiting",
-        GoalState::Running => "running",
-        GoalState::Paused => "paused",
-        GoalState::Done => "done",
-    }
-}
-
-const fn task_state(state: TaskState) -> &'static str {
-    match state {
-        TaskState::Waiting => "waiting",
-        TaskState::Next => "next",
-        TaskState::Paused => "paused",
-        TaskState::Working => "working",
-        TaskState::NeedsReview => "needs_review",
-        TaskState::Stuck => "stuck",
-        TaskState::Done => "done",
-    }
-}
-
-fn closed_json(closed: &Closed) -> Value {
-    let (why, failure) = match &closed.why {
-        Why::SameFailure(failure) => ("same_failure", Some(failure)),
-        Why::Limit => ("limit", None),
-        Why::Ended => ("ended", None),
-        Why::Stopped => ("stopped", None),
-        Why::Unsafe => ("unsafe", None),
-    };
-    json!({
-        "agent": closed.agent,
-        "why": why,
-        "failure": failure.map(|f| json!({ "message": f.message, "at": f.at })),
-    })
 }
 
 #[derive(Debug)]
@@ -411,6 +338,7 @@ impl Goals {
             areas: Vec::new(),
             place: None,
             task_areas: BTreeMap::new(),
+            tests: RunStop::default(),
         };
         kept.place(&mut goal, new.area.as_deref())?;
         kept.count += 1;

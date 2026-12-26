@@ -1,0 +1,128 @@
+//! How `agent/list` tells a goal to the map.
+
+use collective::plan::{Contract, Task};
+use collective::team::{Closed, GoalState, TaskState, Why};
+use serde_json::{Value, json};
+
+use super::Goal;
+use crate::hidden_chars::show_hidden;
+
+/// The version of every contract: a plan never changes while it runs.
+const CONTRACT_VERSION: u32 = 1;
+
+impl Goal {
+    pub(super) fn to_json(&self, id: &str) -> Value {
+        let tasks: Vec<Value> = self
+            .team
+            .plan()
+            .tasks
+            .iter()
+            .zip(1..)
+            .map(|(task, place)| self.task_json(task, place))
+            .collect();
+        let count = |state| {
+            let tasks = self.team.plan().tasks.iter();
+            tasks
+                .filter(|t| self.team.state(&t.id) == Some(state))
+                .count()
+        };
+        json!({
+            "id": id,
+            "name": show_hidden(&self.team.plan().goal),
+            "repoRoot": self.repo_root,
+            "state": if self.stopped { "stopped" } else { goal_state(self.team.goal_state()) },
+            "paused": self.team.paused(),
+            "done": count(TaskState::Done),
+            "total": tasks.len(),
+            "running": count(TaskState::Working),
+            "tokens": self.team.tokens(),
+            "maxTokens": self.max_tokens,
+            "doneAt": self.done_at,
+            "areas": self.areas,
+            "place": self.place,
+            "contracts": self.contracts_json(),
+            "tasks": tasks,
+        })
+    }
+
+    /// What crosses between its tasks: who writes each contract and who uses
+    /// it.
+    fn contracts_json(&self) -> Vec<Value> {
+        let plan = self.team.plan();
+        let with = |names: fn(&Task) -> &[String], name: &String| {
+            let tasks = plan.tasks.iter().filter(|t| names(t).contains(name));
+            tasks.map(|t| t.id.as_str()).collect::<Vec<_>>()
+        };
+        let contract = |contract: &Contract| {
+            let name = &contract.name;
+            json!({
+                "name": name,
+                "item": contract.item.to_string(),
+                "signature": show_hidden(&contract.signature),
+                "version": CONTRACT_VERSION,
+                "owner": with(|t| &t.provides, name).first(),
+                "users": with(|t| &t.needs, name),
+            })
+        };
+        plan.contracts.iter().map(contract).collect()
+    }
+
+    /// `place` is that of the task among those of its goal: a plan never
+    /// changes, so its order is enough.
+    fn task_json(&self, task: &Task, place: u32) -> Value {
+        let work = self.team.work(&task.id);
+        let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
+        json!({
+            "id": task.id,
+            "goal": show_hidden(&task.goal),
+            "state": self.team.state(&task.id).map(task_state),
+            "after": task.after,
+            "provides": task.provides,
+            "needs": task.needs,
+            "test": task.test.name,
+            "area": self.task_areas.get(&task.id),
+            "place": place,
+            "agent": work.and_then(|work| work.its_agent()),
+            "tries": work.map(collective::team::Work::tries),
+            "tokens": work.map(collective::team::Work::tokens),
+            "closed": closed,
+        })
+    }
+}
+
+const fn goal_state(state: GoalState) -> &'static str {
+    match state {
+        GoalState::Waiting => "waiting",
+        GoalState::Running => "running",
+        GoalState::Paused => "paused",
+        GoalState::Done => "done",
+    }
+}
+
+const fn task_state(state: TaskState) -> &'static str {
+    match state {
+        TaskState::Waiting => "waiting",
+        TaskState::Next => "next",
+        TaskState::Paused => "paused",
+        TaskState::Working => "working",
+        TaskState::Joining => "joining",
+        TaskState::NeedsReview => "needs_review",
+        TaskState::Stuck => "stuck",
+        TaskState::Done => "done",
+    }
+}
+
+fn closed_json(closed: &Closed) -> Value {
+    let (why, failure) = match &closed.why {
+        Why::SameFailure(failure) => ("same_failure", Some(failure)),
+        Why::Limit => ("limit", None),
+        Why::Ended => ("ended", None),
+        Why::Stopped => ("stopped", None),
+        Why::Unsafe => ("unsafe", None),
+    };
+    json!({
+        "agent": closed.agent,
+        "why": why,
+        "failure": failure.map(|f| json!({ "message": f.message, "at": f.at })),
+    })
+}

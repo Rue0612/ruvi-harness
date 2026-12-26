@@ -28,7 +28,7 @@ const NEVER: &str = "never";
 const TASK_FILE: &str = "task-name";
 /// A token only the tests' code has.
 const SECRET: &str = "secret_of_the_test";
-const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+pub const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 /// Longest any step of the team may take: some builds.
 const LONGEST: Duration = Duration::from_secs(180);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
@@ -122,7 +122,7 @@ fn goal_now(sup: &Supervisor) -> Value {
     call(sup, "agent/list", &Value::Null).unwrap()["goals"][0].clone()
 }
 
-fn task_now(goal: &Value, id: &str) -> Value {
+pub fn task_now(goal: &Value, id: &str) -> Value {
     let tasks = goal["tasks"].as_array().unwrap();
     tasks.iter().find(|task| task["id"] == id).unwrap().clone()
 }
@@ -145,14 +145,14 @@ fn wait_for(sup: &Supervisor, task: &str, state: &str) -> Value {
     }
 }
 
-fn read(sup: &Supervisor, fx: &Fixture, agent: &Value, path: &str) -> String {
+pub fn read(sup: &Supervisor, fx: &Fixture, agent: &Value, path: &str) -> String {
     let params = json!({ "repoPath": fx.repo, "id": agent });
     let got = call(sup, "worktree/get", &params).unwrap();
     let worktree = Path::new(got["worktree"]["path"].as_str().unwrap()).join(path);
     std::fs::read_to_string(worktree).unwrap()
 }
 
-fn on(sup: &Supervisor, method: &str, extra: &Value) -> Result<Value, String> {
+pub fn on(sup: &Supervisor, method: &str, extra: &Value) -> Result<Value, String> {
     let mut params = json!({ "goal": "goal-1" });
     super::extend(&mut params, extra);
     call(sup, method, &params)
@@ -229,7 +229,7 @@ fn wait_for_no_agent(sup: &Supervisor) {
 }
 
 /// Waits until `goal` looks right.
-fn wait_until(sup: &Supervisor, right: impl Fn(&Value) -> bool) -> Value {
+pub fn wait_until(sup: &Supervisor, right: impl Fn(&Value) -> bool) -> Value {
     let start = Instant::now();
     loop {
         let goal = goal_now(sup);

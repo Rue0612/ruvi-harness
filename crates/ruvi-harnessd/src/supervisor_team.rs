@@ -113,6 +113,7 @@ impl Supervisor {
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         self.check_new_tests(&store, team.plan())?;
+        self.check_stubs(&store, team.plan())?;
         let goal = self.goals.add(NewGoal {
             repo_root: store.repo_root().to_path_buf(),
             backend: req.backend,
