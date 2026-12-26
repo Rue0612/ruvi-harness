@@ -9,6 +9,7 @@
 
 pub mod areas;
 mod brief;
+pub mod contracts;
 mod saved;
 mod work;
 

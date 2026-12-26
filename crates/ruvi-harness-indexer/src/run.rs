@@ -18,14 +18,13 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::thread;
 
-use collective::cartography::stubs::StubsResult;
-use collective::cartography::wire::{
-    self, BlobResult, Hello, MAX_BLOB_BYTES, SkipReason, WireError,
-};
-
+use crate::contracts::contracts_of;
 use crate::index::{index_blob, index_whole};
 use crate::pool::{self, WorkerPool};
 use crate::stubs::stubs_of;
+use collective::cartography::wire::{
+    self, BlobResult, Hello, MAX_BLOB_BYTES, SkipReason, WireError,
+};
 
 /// What the helper answers for each blob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +33,8 @@ pub enum Mode {
     Index,
     /// Its broken bodies.
     Stubs,
+    /// Whether it keeps contracts.
+    Contracts,
 }
 
 /// Stack of the parsing thread. Bracket depth is capped by
@@ -87,21 +88,29 @@ pub fn serve<R: Read, W: Write>(
 ) -> Result<(), WireError> {
     send(output, &wire::encode_json(&Hello::current())?)?;
     match mode {
-        Mode::Stubs => serve_stubs(input, output),
+        Mode::Stubs => serve_each(input, output, |blob| wire::encode_json(&stubs_of(blob))),
+        Mode::Contracts => serve_each(input, output, |blob| wire::encode_json(&contracts_of(blob))),
         Mode::Index => serve_index(input, output),
     }
 }
 
-/// Serial loop for [`Mode::Stubs`].
-fn serve_stubs<R: Read, W: Write>(input: &mut R, output: &mut W) -> Result<(), WireError> {
+/// Serial loop of the modes that index nothing. A blob or an answer that is
+/// too long gets the answer of an empty blob.
+fn serve_each<R: Read, W: Write>(
+    input: &mut R,
+    output: &mut W,
+    answer: fn(&[u8]) -> Result<Vec<u8>, WireError>,
+) -> Result<(), WireError> {
     while let Some(len) = wire::read_frame_len(input)? {
-        let result = if len > MAX_BLOB_BYTES {
+        let blob = if len > MAX_BLOB_BYTES {
             wire::skip_payload(input, len)?;
-            StubsResult::default()
+            Vec::new()
         } else {
-            stubs_of(&wire::read_payload(input, len)?)
+            wire::read_payload(input, len)?
         };
-        send(output, &encode_stubs(&result)?)?;
+        let encoded = answer(&blob)?;
+        let fits = u32::try_from(encoded.len()).is_ok_and(|len| len <= wire::MAX_RESULT_BYTES);
+        send(output, &if fits { encoded } else { answer(&[])? })?;
     }
     Ok(())
 }
@@ -288,16 +297,6 @@ fn too_large_result() -> BlobResult {
     BlobResult::Skipped {
         reason: SkipReason::TooLarge,
         at: None,
-    }
-}
-
-/// An answer past the frame cap becomes an empty one.
-fn encode_stubs(result: &StubsResult) -> Result<Vec<u8>, WireError> {
-    let encoded = wire::encode_json(result)?;
-    if encoded.len() <= usize::try_from(wire::MAX_RESULT_BYTES).unwrap_or(usize::MAX) {
-        Ok(encoded)
-    } else {
-        wire::encode_json(&StubsResult::default())
     }
 }
 
