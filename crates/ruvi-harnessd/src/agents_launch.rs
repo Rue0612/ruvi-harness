@@ -56,9 +56,9 @@ pub(crate) const CANARY_ENV_FILE: &str = "canary.env";
 /// Worktree `.env` file checked for honeypot substitution before launch.
 const WORKTREE_DOT_ENV: &str = ".env";
 /// Environment variable naming the agent's home.
-const HOME_ENV: &str = "HOME";
+pub(crate) const HOME_ENV: &str = "HOME";
 /// Environment variable naming the executable search path.
-const PATH_ENV: &str = "PATH";
+pub(crate) const PATH_ENV: &str = "PATH";
 
 /// Everything [`launch`] needs that the supervisor already resolved.
 pub struct LaunchInputs<'a> {
@@ -152,7 +152,7 @@ struct AgentDirs {
 
 /// The backend object that speaks `config.kind`'s protocol over `command`,
 /// logging its stderr to `log`.
-fn start_backend(
+pub(crate) fn start_backend(
     backend_id: &str,
     config: &BackendConfig,
     command: Command,
@@ -281,7 +281,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     Ok((slot, caps))
 }
 
-fn path_pairs(pairs: &[(PathBuf, PathBuf)]) -> Vec<(&Path, &Path)> {
+pub(crate) fn path_pairs(pairs: &[(PathBuf, PathBuf)]) -> Vec<(&Path, &Path)> {
     let paths = pairs.iter();
     paths.map(|(s, d)| (s.as_path(), d.as_path())).collect()
 }
@@ -403,7 +403,7 @@ pub(crate) fn harness_mcp_servers(trampoline: &Path) -> Vec<McpServerSpec> {
 }
 
 /// Agents run for a long time, so there is no CPU-time cap.
-const fn agent_limits() -> ResourceLimits {
+pub(crate) const fn agent_limits() -> ResourceLimits {
     ResourceLimits {
         cpu_secs: None,
         fsize_bytes: Some(DEFAULT_CONSOLE_FSIZE_BYTES),
@@ -413,7 +413,7 @@ const fn agent_limits() -> ResourceLimits {
 }
 
 /// Configured tool paths plus the directory of the program itself.
-fn tool_paths(config: &BackendConfig) -> Vec<PathBuf> {
+pub(crate) fn tool_paths(config: &BackendConfig) -> Vec<PathBuf> {
     let mut tools: Vec<PathBuf> = config.tool_paths.iter().map(|p| expand_home(p)).collect();
     let program = expand_home(&config.command[0]);
     if let Some(dir) = program.parent().filter(|_| program.is_absolute()) {
