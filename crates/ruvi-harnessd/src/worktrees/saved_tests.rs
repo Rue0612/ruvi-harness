@@ -121,3 +121,11 @@ fn a_file_saved_with_the_index_counts() {
     let agent = store(&fx).create_at("claude", &saved(&fx)).unwrap();
     assert_eq!(fs::read_to_string(agent.path.join("a.txt")).unwrap(), new);
 }
+
+#[test]
+fn a_chat_still_being_deleted_keeps_its_id() {
+    let fx = fixture();
+    let store = store(&fx);
+    fs::create_dir_all(store.chats.join(".deleting-claude-1-4242-0")).unwrap();
+    assert_eq!(store.create("claude").unwrap().id, "claude-2");
+}

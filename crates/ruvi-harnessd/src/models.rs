@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use collective::private_fs::private_options;
 use serde::{Deserialize, Serialize};
 
-use crate::agent_home::ensure_private_dir;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 /// The file, under the data directory.
 const MODELS_FILE: &str = "models.json";

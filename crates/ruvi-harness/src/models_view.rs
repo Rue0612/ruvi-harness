@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::host::Host;
 use crate::models_rows::{CHAT_ROLES, Choice, Choices, Role, Row, Screen, models, roles};
 use crate::protocol::Level;
 use crate::protocol_home::{ListView, ViewKey, ViewKeyParams, ViewRef, ViewUpdate, methods};

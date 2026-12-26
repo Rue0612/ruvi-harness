@@ -6,11 +6,12 @@
 
 use std::fs::{self, Permissions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
-use ruvi_harness_sandbox::unix_socket;
+use ruvi_harness_sandbox::private_fs;
+use ruvi_harness_sandbox::unix_socket::{self, StaleSocketError};
 
 /// Default socket filename inside the daemon's private directory.
 pub const DEFAULT_SOCKET_NAME: &str = "daemon.sock";
@@ -75,8 +76,12 @@ impl DaemonSocket {
             .filter(|p| !p.as_os_str().is_empty())
             .ok_or_else(|| SocketError::InvalidPath(path.clone()))?;
         unix_socket::check_path(&path)?;
-        ensure_private_dir(parent)?;
-        cleanup_stale_socket(&path)?;
+        private_fs::ensure_private_dir(parent)?;
+        unix_socket::cleanup_stale_socket(&path).map_err(|err| match err {
+            StaleSocketError::NotASocket => SocketError::NotASocket(path.clone()),
+            StaleSocketError::AlreadyInUse => SocketError::AlreadyInUse(path.clone()),
+            StaleSocketError::Io(io_err) => SocketError::Io(io_err),
+        })?;
         let listener = unix_socket::bind(&path)?;
         fs::set_permissions(&path, Permissions::from_mode(SOCKET_FILE_MODE))?;
         Ok(Self { path, listener })
@@ -134,50 +139,6 @@ pub fn verify_peer(stream: &UnixStream) -> Result<PeerCredentials, SocketError> 
             gid: None,
         })
     }
-}
-
-fn ensure_private_dir(dir: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing symlink or non-directory for daemon socket dir",
-                ));
-            }
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            let mut builder = fs::DirBuilder::new();
-            builder.recursive(true).mode(SOCKET_DIR_MODE);
-            builder.create(dir)?;
-            let meta = fs::symlink_metadata(dir)?;
-            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing symlink or non-directory for daemon socket dir",
-                ));
-            }
-        }
-        Err(err) => return Err(err),
-    }
-    fs::set_permissions(dir, Permissions::from_mode(SOCKET_DIR_MODE))
-}
-
-fn cleanup_stale_socket(path: &Path) -> Result<(), SocketError> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(SocketError::Io(err)),
-    };
-    if !meta.file_type().is_socket() {
-        return Err(SocketError::NotASocket(path.to_path_buf()));
-    }
-    // If another live daemon responds on this socket, never unlink it.
-    if unix_socket::connect(path).is_ok() {
-        return Err(SocketError::AlreadyInUse(path.to_path_buf()));
-    }
-    fs::remove_file(path)?;
-    Ok(())
 }
 
 #[cfg(test)]
