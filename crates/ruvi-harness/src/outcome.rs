@@ -133,6 +133,14 @@ impl Outcomes {
         state.open.insert(review, shown);
     }
 
+    /// Review `review` changed while it waits: its block says `text`.
+    pub fn updated(&self, review: u64, text: String) {
+        if let Some(shown) = self.lock().open.get_mut(&review) {
+            shown.feed.update(shown.block, &text);
+            shown.text = text;
+        }
+    }
+
     /// Shows review `review` of work from before on `block`, the line the
     /// earlier chat had for it, or else on a new one.
     pub fn opened_again(&self, review: u64, target: &Target, feed: &Feed, text: String) {

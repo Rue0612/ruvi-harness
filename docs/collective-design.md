@@ -1,6 +1,6 @@
 # The Collective
 
-Teams of agents on one map. Choices and reasons: [decision 0013](./decisions/0013-collective.md). Built so far: PRs 1 to 4 of section 10.
+Teams of agents on one map. Choices and reasons: [decision 0013](./decisions/0013-collective.md). Built so far: PRs 1 to 5 and 12 of section 10.
 
 ## 1. Who does what
 
@@ -141,13 +141,13 @@ Agents share nothing they can write, not even a build cache, which would work as
 
 In the 377 merge commits of Ruvi and this repository, both sides changed a common file in 100. Git's line merge solves 69, function-level merging adds 6, and 25 needed someone. Sections 3 to 6 exist to avoid those.
 
-- **The accepted line** is your last commit plus what you accepted in reviews. Accepting writes to your files, so they hold it and no second record is kept ([decision 0029](./decisions/0029-proofs-on-your-files.md)). Only accepted code moves from one agent to another. It reaches running agents as soon as you accept it, between their steps.
+- **The accepted line** is your last commit plus what you accepted in reviews. Accepting writes to your files, so they hold it and no second record is kept ([decision 0029](./decisions/0029-proofs-on-your-files.md)). Only accepted code moves from one agent to another. It reaches running agents as soon as you accept it, between their steps ([decision 0041](./decisions/0041-accepted-code-reaches-running-agents.md)).
 - **Your unsaved edits never reach an agent.** Changes to `AGENTS.md`, `CLAUDE.md` and other instruction files wait for the agent's next start.
 - **A spike** stays on the version it started from, and nothing leaves it until it becomes normal work.
 - **Join:** a 3-way `git merge-file` per file, confined and outside any repository. Then a symbol check: each item must have the hash of the one side that changed it, or the file is held. Comments follow Git alone.
 - **The same function on both sides** is joined but marked, even on different lines.
 - **Held for you:** two new files with one path, deleted against changed, binary, too large. Files that are not Rust get no symbol check.
-- **Proof:** format, `clippy`, all tests and Red→Green run on a throwaway copy of your files with this agent's work joined in. If a file is held, nothing is tested. A check that fails runs again without the agent's work, to tell whether it already failed. When the line moves, waiting reviews are joined and tested again. A shared rule that no test covers is not caught.
+- **Proof:** format, `clippy`, all tests and Red→Green run on a throwaway copy of your files with this agent's work joined in. If a file is held, nothing is tested. A check that fails runs again without the agent's work, to tell whether it already failed. When the line moves, waiting reviews are joined and tested again: Ruvi updates them in place, with your answers and edits kept, and their old results are marked until the new ones are in. A shared rule that no test covers is not caught.
 - **No new crate:** syntax-aware tools can miss conflicts that a line merge reports ([arXiv:2608.11345](https://arxiv.org/abs/2608.11345)).
 
 | Problem | What happens |

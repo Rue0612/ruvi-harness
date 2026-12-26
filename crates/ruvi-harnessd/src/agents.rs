@@ -11,6 +11,7 @@ use std::time::Duration;
 use ruvi_harness_sandbox::{CanaryRegistry, EgressProxyServer, RunStop, StubGuard};
 use serde::Serialize;
 
+use crate::agent_accepted::AcceptedCode;
 use crate::agent_activity::{Activity, Changes, Doing};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
@@ -95,6 +96,8 @@ pub struct AgentSlot {
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The messages the current turn replies to, read by `chat_read`.
     pub marked: Arc<MarkedMessages>,
+    /// The code the user accepted that waits for the agent's next step.
+    pub accepted: Arc<AcceptedCode>,
     /// The task's flight recorder.
     pub stats: Arc<AgentStats>,
     /// What the agent does now.
@@ -194,6 +197,16 @@ impl AgentTable {
         self.lock()
             .get(&(repo_root.to_path_buf(), id.to_owned()))
             .cloned()
+    }
+
+    /// The other agents on `repo_root` than `id`.
+    #[must_use]
+    pub fn others(&self, repo_root: &Path, id: &str) -> Vec<Arc<AgentSlot>> {
+        let agents = self.lock();
+        let others = agents
+            .iter()
+            .filter(|((root, other), _)| root == repo_root && other != id);
+        others.map(|(_, slot)| Arc::clone(slot)).collect()
     }
 
     /// Takes the agent `id` on `repo_root` out of the table.

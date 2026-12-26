@@ -96,8 +96,10 @@ impl Chats {
     /// Chats that are saved, and whose turns end in a review when the
     /// daemon's write policy is `review`.
     pub fn new(host: Host) -> Self {
+        let outcomes = Outcomes::default();
         Self {
-            reviews: Some(Reviews::default()),
+            reviews: Some(Reviews::new(outcomes.clone())),
+            outcomes,
             saver: Some(Saver::new(host)),
             ..Self::default()
         }
@@ -124,6 +126,7 @@ impl Chats {
     pub fn flow_closed(&self, params: &Value) {
         if let Some(reviews) = &self.reviews {
             reviews.mutations.closed(params);
+            reviews.tests.closed(params);
         }
     }
 
@@ -161,11 +164,18 @@ impl Chats {
     }
 
     /// Takes a `review/resolved`.
-    pub fn review_resolved(&self, params: Value) {
+    pub fn review_resolved(&self, host: &Host, params: Value) {
         if let Some(reviews) = &self.reviews {
-            reviews.resolved(&params);
+            reviews.resolved(host, &params);
         }
         self.outcomes.resolved(params);
+    }
+
+    /// Takes a `review/undone`.
+    pub fn review_undone(&self, host: &Host, params: &Value) {
+        if let Some(reviews) = &self.reviews {
+            reviews.undone(host, params);
+        }
     }
 
     /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,

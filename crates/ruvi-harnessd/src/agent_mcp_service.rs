@@ -31,7 +31,7 @@ const JSONRPC_VERSION: &str = "2.0";
 /// The MCP method listing tools.
 const TOOLS_LIST: &str = "tools/list";
 /// The MCP method calling a tool.
-const TOOLS_CALL: &str = "tools/call";
+pub(crate) const TOOLS_CALL: &str = "tools/call";
 /// Tools an agent may see and call: an allowlist, so a tool added to
 /// [`McpHandler`] stays hidden from agents until it is reviewed for them.
 pub const AGENT_TOOLS: &[&str] = &[

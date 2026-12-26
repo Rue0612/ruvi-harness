@@ -17,6 +17,7 @@ use ruvi_harness_sandbox::{
     ZoneASpec, ZoneLauncher, write_canary_env_file,
 };
 
+use crate::agent_accepted::AcceptedCode;
 use crate::agent_activity::{Activity, Changes};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
@@ -92,6 +93,8 @@ pub struct LaunchInputs<'a> {
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The messages the current turn replies to, shared with those tools.
     pub marked: Arc<MarkedMessages>,
+    /// The accepted code those tools deliver.
+    pub accepted: Arc<AcceptedCode>,
     /// The task's flight recorder.
     pub stats: Arc<AgentStats>,
     /// Counts what changes in the agents.
@@ -249,6 +252,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         commands: input.commands.clone(),
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         marked: Arc::clone(&input.marked),
+        accepted: Arc::clone(&input.accepted),
         stats: Arc::clone(&input.stats),
         activity: Activity::new(
             Arc::clone(&input.changes),

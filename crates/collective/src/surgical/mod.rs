@@ -10,6 +10,7 @@
 //!
 //! - [`map`]: `repo_map`, one line per symbol under a byte budget.
 //! - [`read`]: `read_symbol` and `read_slice`, exact text plus its hash.
+//! - [`news`]: what changed in the symbols an agent read.
 //! - [`edit`]: anchored edits that refuse to touch text the agent has not
 //!   seen in its current form.
 //!
@@ -19,6 +20,7 @@
 
 pub mod edit;
 pub mod map;
+pub mod news;
 pub mod read;
 
 use sha2::{Digest, Sha256};

@@ -112,7 +112,15 @@ impl Supervisor {
         let head = store.head().map_err(err_code(WORKTREE_ERROR))?;
         let mut reader = self.object_reader(store)?;
         let listing = files_of(&mut reader, &head).map_err(|err| (REVIEW_ERROR, err))?;
-        let taken = |item: &Item| listing.files.iter().any(|file| file.path == item.path());
+        // One that is saved and not committed is the user's too.
+        let taken = |item: &Item| {
+            listing.files.iter().any(|file| file.path == item.path())
+                || store
+                    .repo_root()
+                    .join(item.path())
+                    .symlink_metadata()
+                    .is_ok()
+        };
         match plan.tasks.iter().find(|task| taken(&task.test.file)) {
             None => Ok(()),
             Some(task) => Err((
