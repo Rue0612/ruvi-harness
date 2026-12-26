@@ -281,6 +281,7 @@ impl Supervisor {
             "agent/prompt" => self.handle_agent_prompt(params, peer),
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
+            "agent/accepted" => self.handle_agent_accepted(params),
             "agent/list" => Ok(self.handle_agent_list(&params)),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),

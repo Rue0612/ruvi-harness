@@ -16,6 +16,7 @@ use ruvi_harness_sandbox::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent_accepted::AcceptedCode;
 use crate::agent_chat_read::MarkedMessage;
 use crate::agent_confirm::ConfirmContext;
 use crate::agent_file_create::FileCreates;
@@ -28,7 +29,7 @@ use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
 use crate::agent_stats::Recorded;
 use crate::agent_stop::cancel_turn;
-use crate::agent_surgical::{SurgicalReads, SymbolSource, ZoneCReader};
+use crate::agent_surgical::{SurgicalReads, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
 use crate::agent_team::TeamProposals;
@@ -46,6 +47,7 @@ use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
 };
+use crate::supervisor_accepted::Delivery;
 use crate::supervisor_surgical_map::WorktreeMap;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
@@ -144,13 +146,14 @@ impl Supervisor {
     /// surgical reads) of the agent
     /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
     /// with the agent's own target dir; `verify` hashes and reads changed
-    /// files with read-only programs in the same Zone C.
+    /// files with read-only programs in the same Zone C. With them comes what
+    /// brings accepted code to the same files.
     pub(crate) fn console_tools(
         &self,
         place: ConsolePlace<'_>,
         turn_mode: &Arc<TurnMode>,
         asks: &Arc<TurnAsks>,
-    ) -> AgentCapsuleTools {
+    ) -> (AgentCapsuleTools, AcceptedCode) {
         let ConsolePlace {
             worktree,
             git,
@@ -192,16 +195,7 @@ impl Supervisor {
         let reader = Box::new(ZoneCReader {
             zone: Arc::clone(&zone),
         });
-        let reads = SurgicalReads::new(
-            Box::new(ZoneCReader {
-                zone: Arc::clone(&zone),
-            }),
-            worktree.path.clone(),
-            indexer
-                .clone()
-                .map(|sandbox| -> Box<dyn SymbolSource> { Box::new(sandbox) }),
-        );
-        let reads = Arc::new(reads);
+        let reads = Arc::new(SurgicalReads::in_zone(&zone, indexer.clone()));
         let edits = SurgicalEdits::new(
             Arc::clone(&reads),
             Box::new(ZoneCWriter {
@@ -210,6 +204,7 @@ impl Supervisor {
             Arc::clone(turn_mode),
         );
         let search = FileSearch::in_zone(&zone);
+        let delivery = Delivery::new(self.clone(), worktree.clone(), git.clone(), &zone, &reads);
         let creates = FileCreates::in_zone(&zone, &reads, own_git, turn_mode);
         let git = ZoneCGit { zone };
         let cargo = Arc::new(ShellCargo::new(
@@ -240,7 +235,7 @@ impl Supervisor {
             .config
             .teams
             .then(|| TeamProposals::new(Arc::clone(turn_mode), Arc::clone(asks)));
-        AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
+        let tools = AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
             .with_teams(teams)
             .with_shell_cargo(cargo)
             .with_shell_git(git)
@@ -250,7 +245,8 @@ impl Supervisor {
             .with_surgical_reads(reads)
             .with_surgical_edits(Arc::new(edits))
             .with_file_search(search)
-            .with_file_creates(creates)
+            .with_file_creates(creates);
+        (tools, AcceptedCode::new(Box::new(delivery)))
     }
 
     pub(crate) fn handle_agent_prompt(
@@ -308,6 +304,7 @@ impl Supervisor {
         if let Some(refusal) = slot.spend().refusal() {
             return Err((QUOTA_EXHAUSTED, refusal));
         }
+        let news = slot.accepted.before_turn();
         self.sync_git(slot)?;
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
@@ -330,7 +327,10 @@ impl Supervisor {
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
             session_id: slot.info.session_id.clone(),
-            prompt: req.prompt,
+            prompt: match news {
+                Some(news) => format!("{news}\n{}", req.prompt),
+                None => req.prompt,
+            },
             mode,
         };
         // The agent's tools ask from their own threads while the turn runs.

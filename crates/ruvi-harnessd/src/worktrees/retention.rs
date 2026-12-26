@@ -62,13 +62,11 @@ impl WorktreeStore {
         Ok(nested || super::changes::changes(&git, &worktree.path)?.dirty)
     }
 
-    /// Returns `true` when `worktree.branch` is an ancestor of `HEAD` in the
-    /// main repository (all commits already integrated).
+    /// Returns `true` when `HEAD` in the main repository has all the work of
+    /// `worktree.branch`. Accepted code brought there does not count.
     #[must_use]
     pub fn is_merged(&self, worktree: &AgentWorktree) -> bool {
-        self.repo()
-            .run(&["merge-base", "--is-ancestor", &worktree.branch, "HEAD"])
-            .is_ok()
+        self.has_own_work(&worktree.branch).is_ok_and(|own| !own)
     }
 
     /// Removes the oldest finished (unlocked, clean, and merged into `HEAD`)

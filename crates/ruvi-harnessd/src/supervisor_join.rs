@@ -177,6 +177,22 @@ impl Joiner {
         })
     }
 
+    /// Joins the change of `path` from `base` to `other` into `current`, all
+    /// texts.
+    pub(crate) fn join_texts(
+        &self,
+        path: &str,
+        [base, current, other]: [Option<&str>; 3],
+    ) -> Result<JoinOutcome, RpcError> {
+        let sides = FileSides {
+            path,
+            base: base.map(str::as_bytes),
+            current: current.map(str::as_bytes),
+            other: other.map(str::as_bytes),
+        };
+        join_file_default(sides, &self.merger, &self.parser).map_err(err_code(REVIEW_ERROR))
+    }
+
     /// Joins the change of `path` from `base` to `other` into `current`.
     pub(crate) fn join(
         &mut self,

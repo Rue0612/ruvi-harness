@@ -20,8 +20,12 @@ pub fn is_agent_id(id: &str) -> bool {
 impl WorktreeStore {
     /// The worktree `id`, and whether it had to be made again. A branch that
     /// is still there has the agent's work, so the new worktree is on it;
-    /// without one it starts at the current `HEAD` of the main worktree.
-    pub fn get_or_remake(&self, id: &str) -> Result<(AgentWorktree, bool), WorktreeError> {
+    /// without one it starts at the commit `start` answers.
+    pub fn get_or_remake(
+        &self,
+        id: &str,
+        start: impl FnOnce() -> Result<String, WorktreeError>,
+    ) -> Result<(AgentWorktree, bool), WorktreeError> {
         if !is_agent_id(id) {
             return Err(WorktreeError::NotFound(id.to_owned()));
         }
@@ -29,10 +33,14 @@ impl WorktreeStore {
         let branch = format!("{BRANCH_PREFIX}{id}");
         let path_text = path.to_string_lossy();
         let add = ["worktree", "add", "--quiet"];
+        let commit;
         let rest: &[&str] = match self.get(id) {
             Ok(found) if !found.missing => return Ok((found, false)),
             Ok(_) => &["--", &path_text, &branch],
-            Err(WorktreeError::NotFound(_)) => &["-b", &branch, "--", &path_text, "HEAD"],
+            Err(WorktreeError::NotFound(_)) => {
+                commit = start()?;
+                &["-b", &branch, "--", &path_text, &commit]
+            }
             Err(err) => return Err(err),
         };
         create_private_dir(&self.base)?;
