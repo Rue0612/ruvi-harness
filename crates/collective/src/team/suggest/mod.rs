@@ -1,4 +1,4 @@
-//! Suggests the areas of a project from its code (decision `0036`), with no
+//! Suggests the areas of a project from its code (decision `0040`), with no
 //! model: which files use each other, which changed together in the history,
 //! and which share a directory or the start of a name.
 //!

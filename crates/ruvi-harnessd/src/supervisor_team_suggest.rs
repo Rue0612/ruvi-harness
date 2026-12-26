@@ -1,5 +1,5 @@
 //! Reads what the suggestion of a project's areas comes from (decision
-//! `0036`): the code of its last commit and the commits before it, both
+//! `0040`): the code of its last commit and the commits before it, both
 //! through the confined git reader and parser helper.
 
 use collective::team::suggest::{Evidence, Suggestion, suggest, uses_of};
