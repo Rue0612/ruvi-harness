@@ -75,3 +75,4 @@ No version yet.
 - [ ] A/B Duel: two models on the same task
 - [ ] `:HarnessTeach`: skip what you already know
 - [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first
+- [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
