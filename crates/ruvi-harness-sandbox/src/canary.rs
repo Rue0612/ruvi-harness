@@ -247,26 +247,11 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
 pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> String {
     let mut out = String::with_capacity(original.len());
     for line in original.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            out.push_str(line);
-            out.push('\n');
-            continue;
-        }
-        let (prefix, rest) = if let Some(after_export) = trimmed.strip_prefix("export ") {
-            let indent_len = line.len() - trimmed.len();
-            (&line[..indent_len + "export ".len()], after_export)
-        } else {
-            let indent_len = line.len() - trimmed.len();
-            (&line[..indent_len], trimmed)
-        };
-        let Some((raw_key, raw_val)) = rest.split_once('=') else {
+        let Some((prefix, key, unquoted)) = parse_env_line(line) else {
             out.push_str(line);
             out.push('\n');
             continue;
         };
-        let key = raw_key.trim();
-        let unquoted = unquote_env_value(raw_val.trim());
         if is_sensitive_env_key(key) && !unquoted.is_empty() {
             if unquoted.len() >= MIN_AUTO_REGISTER_SECRET_LEN
                 && !unquoted.starts_with(CANARY_PREFIX)
@@ -284,15 +269,55 @@ pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> String
     out
 }
 
+/// The `export ` prefix or indent, the key and the unquoted value of an
+/// assignment; `None` for a comment or any other line.
+fn parse_env_line(line: &str) -> Option<(&str, &str, &str)> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with('#') {
+        return None;
+    }
+    let indent_len = line.len() - trimmed.len();
+    let (prefix, rest) = match trimmed.strip_prefix("export ") {
+        Some(after_export) => (&line[..indent_len + "export ".len()], after_export),
+        None => (&line[..indent_len], trimmed),
+    };
+    let (key, value) = rest.split_once('=')?;
+    Some((prefix, key.trim(), unquote_env_value(value.trim())))
+}
+
+fn check_secret_limit(original: &str, max_secrets: usize) -> io::Result<()> {
+    let found = original
+        .lines()
+        .filter_map(parse_env_line)
+        .filter(|(_, key, value)| is_sensitive_env_key(key) && !value.is_empty())
+        .count();
+    if found <= max_secrets {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "the agent was not started: the worktree's .env has {found} sensitive keys and the \
+             secret check takes {max_secrets}. Remove keys from .env, or raise \
+             [plugin.ruvi-harness.config] max_env_secrets in config.toml and restart the daemon."
+        ),
+    ))
+}
+
 /// Reads `source_env` (verifying it is a regular non-symlink file within
 /// [`MAX_ENV_FILE_BYTES`]), replaces sensitive values with canary tokens via
 /// [`build_canary_env`], and atomically writes `dest_file` (`0400` on Unix).
+///
+/// Fails, registering nothing, when there are more than `max_secrets`
+/// sensitive keys: the secret check's memory grows with each one.
 pub fn write_canary_env_file(
     source_env: &Path,
     dest_file: &Path,
     registry: &mut CanaryRegistry,
+    max_secrets: usize,
 ) -> io::Result<()> {
     let original = read_regular_env_file(source_env)?;
+    check_secret_limit(&original, max_secrets)?;
     let sanitized = build_canary_env(&original, registry);
     let parent = dest_file.parent().unwrap_or_else(|| Path::new("."));
     let file_name = dest_file.file_name().map_or_else(
