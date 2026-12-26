@@ -6,7 +6,7 @@ use ruvi_harnessd::agent_team::TeamChoice;
 use ruvi_plugin_sdk::protocol::{ChatBlockRef, ConfirmChoice, UiConfirmParams};
 use serde_json::Value;
 
-use crate::confirm::{AskOutcome, choose, wait};
+use crate::confirm::{AskOutcome, choose_while, wait};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// The card's title.
@@ -76,14 +76,16 @@ pub fn words(ask: &Value, ended: Option<&Result<TeamChoice, AskOutcome>>) -> Str
     }
 }
 
-/// Asks the user in block `at`. Only an explicit choice is one.
+/// Asks the user in block `at`, for as long as `waits` says that the agent
+/// does. Only an explicit choice is one.
 pub(crate) fn ask(
     runtime: &tokio::runtime::Handle,
     host: &Host,
     ask: &Value,
     at: ChatBlockRef,
+    waits: impl FnMut() -> bool,
 ) -> Result<TeamChoice, AskOutcome> {
-    let picked = choose(runtime, host, &card(ask, at), wait(ask))?;
+    let picked = choose_while(runtime, host, &card(ask, at), wait(ask), waits)?;
     let mut all = TeamChoice::ALL.into_iter();
     all.find(|choice| picked.choice.as_deref() == Some(choice.id()))
         .ok_or(AskOutcome::Denied)

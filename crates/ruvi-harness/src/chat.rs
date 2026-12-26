@@ -466,7 +466,7 @@ mod unfinished;
 
 use asks::InTeam;
 pub use asks::{one_line, team_place};
-pub use locate::{locate, worktree};
+pub use locate::{is_running, locate, worktree};
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]
