@@ -283,7 +283,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
     assert_eq!(reviews.since(&target), Some("h".repeat(40)));
     // Closing Ruvi now would lose the review, so its work is not done yet.
     assert_eq!(heads.recv().unwrap(), "b".repeat(40));
-    reviews.resolved(&json!({ "review": 5, "decision": "accepted" }));
+    reviews.resolved(&host, &json!({ "review": 5, "decision": "accepted" }));
     let done = tokio::task::spawn_blocking(move || heads.recv().unwrap());
     assert_eq!(done.await.unwrap(), "h".repeat(40));
     let seen = served.join().unwrap().unwrap();
