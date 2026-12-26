@@ -34,7 +34,8 @@ pub struct TreeEntry {
 
 impl TreeEntry {
     /// Whether it is a file, not a link or a submodule.
-    fn is_plain(&self) -> bool {
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
         [REGULAR_FILE_MODE, EXECUTABLE_FILE_MODE].contains(&self.mode.as_str())
     }
 }
@@ -199,6 +200,17 @@ impl<'a> TreeDraft<'a> {
     pub fn remove(&self, path: &str) -> Result<(), WorktreeError> {
         self.git(&["update-index", "--force-remove", "--", path])?;
         Ok(())
+    }
+
+    /// Settles `file` with the version of its current side.
+    ///
+    /// # Errors
+    /// When git fails.
+    pub fn keep_current(&self, file: &Contested) -> Result<(), WorktreeError> {
+        match &file.current {
+            Some(entry) => self.set(&file.path, &entry.mode, entry.blob.as_str()),
+            None => self.remove(&file.path),
+        }
     }
 
     fn set(&self, path: &str, mode: &str, blob: &str) -> Result<(), WorktreeError> {

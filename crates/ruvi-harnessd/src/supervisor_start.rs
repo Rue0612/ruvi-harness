@@ -9,6 +9,7 @@ use ruvi_harness_sandbox::RunStop;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent_accepted::WithAcceptedCode;
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_shell_cargo::TurnMode;
@@ -207,8 +208,9 @@ impl Supervisor {
             trampoline: &trampoline,
             commands: commands.clone(),
         };
-        let tools = self
-            .console_tools(place, &turn_mode, &asks)
+        let (tools, accepted) = self.console_tools(place, &turn_mode, &asks);
+        let accepted = Arc::new(accepted);
+        let tools = tools
             .with_stats(Arc::clone(&stats))
             .with_diagnostics(Arc::clone(&diagnostics))
             .with_marked(Arc::clone(&marked));
@@ -223,12 +225,16 @@ impl Supervisor {
             agent_dir: agent_dir.clone(),
             trampoline: &trampoline,
             lease_id: start.lease_id,
-            mcp_service: Arc::new(tools),
+            mcp_service: Arc::new(WithAcceptedCode::new(
+                Arc::new(tools),
+                Arc::clone(&accepted),
+            )),
             turn_mode,
             asks,
             commands,
             editor_diagnostics: diagnostics,
             marked,
+            accepted,
             stats,
             changes: Arc::clone(self.agents.changes()),
             hold: Arc::clone(&hold),

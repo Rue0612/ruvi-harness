@@ -30,6 +30,7 @@ use sha2::{Digest, Sha256};
 use crate::chats::CHATS_DIR;
 use crate::git::{Git, GitError};
 
+mod accepted;
 mod agent_git;
 mod changes;
 pub mod include;
@@ -42,6 +43,7 @@ mod review_range;
 pub mod scratch;
 pub mod tree_draft;
 
+pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{
@@ -450,11 +452,7 @@ impl WorktreeStore {
             if self.is_dirty(&entry)? {
                 return Err(WorktreeError::Dirty(id.to_owned()));
             }
-            let merged = self
-                .repo()
-                .run(&["merge-base", "--is-ancestor", &entry.branch, "HEAD"])
-                .is_ok();
-            if !merged {
+            if !self.is_merged(&entry) {
                 return Err(WorktreeError::Unmerged(id.to_owned()));
             }
         }

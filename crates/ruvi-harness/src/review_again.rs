@@ -107,6 +107,12 @@ impl Tests {
         touched.map(|(id, _)| *id).collect()
     }
 
+    /// Review `review`, while it waits for the user.
+    pub(crate) fn waiting(&self, review: u64) -> Option<Arc<OpenedReview>> {
+        let state = lock(&self.0);
+        state.open.get(&review).map(|w| Arc::clone(&w.opened))
+    }
+
     /// The open reviews that count on the code accepted in `review`: all of
     /// its project.
     pub(crate) fn count_on(&self, review: u64) -> Vec<u64> {

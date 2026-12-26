@@ -12,6 +12,8 @@ use ruvi_harnessd::peer::{AGENT_CONFIRM, PeerAsk};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
+#[path = "agent_zone_a/accepted.rs"]
+mod accepted;
 #[path = "agent_zone_a/chat.rs"]
 mod chat;
 #[path = "agent_zone_a/explain.rs"]
@@ -124,11 +126,13 @@ fn main() {
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&long);
+    accepted::accepted_code_reaches_the_other_agent();
+    accepted::a_file_that_does_not_fit_is_held();
     team::a_team_does_its_plan();
     team::a_team_keeps_its_limits();
     team::a_team_that_cannot_start_says_why();
     team::a_team_goes_on_after_the_daemon_started_again();
-    println!("agent_zone_a: all 27 checks passed");
+    println!("agent_zone_a: all 29 checks passed");
 }
 
 fn bwrap_works() -> bool {

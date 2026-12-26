@@ -88,7 +88,8 @@ impl Supervisor {
     }
 
     /// How far the user is done with the work of agent `id`, when that is
-    /// still behind `base`; `base` itself otherwise.
+    /// still behind `base`; `base` itself otherwise. It has the accepted code
+    /// that `base` has.
     pub(crate) fn done_before(
         &self,
         store: &WorktreeStore,
@@ -97,8 +98,11 @@ impl Supervisor {
     ) -> Result<String, RpcError> {
         let range = store.review_range(id).map_err(err_code(WORKTREE_ERROR))?;
         let done = self.review_base(store, id, &range)?;
-        let behind = store.is_ancestor(done.as_str(), base);
-        Ok(if behind { done.as_str() } else { base }.to_owned())
+        if !store.is_ancestor(done.as_str(), base) {
+            return Ok(base.to_owned());
+        }
+        let done = self.with_accepted(store, done.as_str(), base)?;
+        Ok(done.as_str().to_owned())
     }
 }
 

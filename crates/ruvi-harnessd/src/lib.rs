@@ -16,6 +16,7 @@
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
 
 #[cfg(unix)]
+pub mod agent_accepted;
 pub mod agent_activity;
 #[cfg(unix)]
 pub mod agent_chat_read;
@@ -33,9 +34,10 @@ pub mod agent_shell;
 pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
 pub mod agent_shell_git;
+#[cfg(unix)]
+pub mod agent_shown;
 pub mod agent_stats;
 pub mod agent_stats_calls;
-#[cfg(unix)]
 mod agent_stop;
 pub mod agent_surgical;
 mod agent_surgical_batch;
@@ -82,6 +84,7 @@ pub mod socket;
 pub mod spend;
 pub mod supervisor;
 #[cfg(unix)]
+mod supervisor_accepted;
 mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
@@ -96,6 +99,7 @@ mod supervisor_mutants;
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 mod supervisor_review;
+mod supervisor_review_start;
 #[cfg(unix)]
 mod supervisor_start;
 pub mod supervisor_surgical_map;

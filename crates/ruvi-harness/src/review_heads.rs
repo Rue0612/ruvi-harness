@@ -18,6 +18,7 @@ use crate::outcome::Outcomes;
 use crate::review_accepted::Accepted;
 use crate::review_again::Tests;
 use crate::review_mutants::Mutations;
+use crate::review_share::Shared;
 
 /// An agent: its project and id.
 pub(crate) type Agent = (PathBuf, String);
@@ -53,6 +54,8 @@ pub struct Reviews {
     pub(crate) outcomes: Outcomes,
     /// The open reviews, joined and tested again when the accepted line moves.
     pub(crate) tests: Tests,
+    /// The accepted code the running agents got.
+    shared: Shared,
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -118,6 +121,9 @@ impl Reviews {
             return;
         };
         let saved = self.save_in_background(agent.clone());
+        if let Some(opened) = self.tests.waiting(review) {
+            self.shared.accepted(host, opened, params);
+        }
         let touched = self.tests.ended(agent, review, params);
         if touched.is_empty() {
             return;
@@ -135,6 +141,7 @@ impl Reviews {
     /// again without it or with it.
     pub(crate) fn undone(&self, host: &Host, params: &Value) {
         self.accepted.undone(params);
+        self.shared.undone(params);
         if let Some(review) = params["review"].as_u64() {
             self.tests.again(host, &self.tests.count_on(review));
         }
