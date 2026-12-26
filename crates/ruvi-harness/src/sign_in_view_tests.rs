@@ -49,7 +49,7 @@ fn text(view: &Value) -> String {
     lines.map(line).collect::<Vec<_>>().join("\n")
 }
 
-async fn open(dir: &Path, ruvi: &mut Ruvi) -> SignInView {
+async fn open(dir: &Path, ruvi: &mut Ruvi) -> (SignInView, usize) {
     let view = SignInView::default();
     let (shown, host, socket) = (view.clone(), ruvi.host.clone(), dir.join("daemon.sock"));
     let opening = tokio::spawn(async move { shown.show(&host, socket, None).await });
@@ -58,7 +58,8 @@ async fn open(dir: &Path, ruvi: &mut Ruvi) -> SignInView {
         .await;
     assert_eq!(opened["title"], "Set up Claude for the agents");
     opening.await.unwrap();
-    view
+    let start = opened["cursor"].as_u64().unwrap();
+    (view, usize::try_from(start).unwrap())
 }
 
 /// `<CR>` starts it, Ruvi is asked to open the page, and the account shows.
@@ -67,10 +68,10 @@ async fn signing_in_opens_the_page_and_then_shows_the_account() {
     let dir = tempfile::tempdir().unwrap();
     daemon(dir.path());
     let mut ruvi = Ruvi::new();
-    let view = open(dir.path(), &mut ruvi).await;
+    let (view, start) = open(dir.path(), &mut ruvi).await;
 
-    // The first line is only text.
-    let row = view.key(&press(0)).unwrap();
+    // The cursor starts on the first choice.
+    let row = view.key(&press(start)).unwrap();
     assert_eq!(row, Row::Start(0));
     let (taking, host) = (view.clone(), ruvi.host.clone());
     let taken = tokio::spawn(async move { taking.take(&host, row).await });
@@ -105,7 +106,7 @@ async fn closing_the_window_cancels_a_sign_in_that_waits() {
     let dir = tempfile::tempdir().unwrap();
     let asked = daemon(dir.path());
     let mut ruvi = Ruvi::new();
-    let view = open(dir.path(), &mut ruvi).await;
+    let (view, _) = open(dir.path(), &mut ruvi).await;
     view.lock().as_mut().unwrap().page = Page::Waiting(0, Browser::Opened);
     view.closed(&json!({ "view": VIEW }));
     let cancelled = || asked.lock().unwrap().iter().any(|m| m == "sign_in/cancel");
@@ -121,7 +122,7 @@ async fn a_page_that_can_not_open_is_shown_with_why() {
     let dir = tempfile::tempdir().unwrap();
     daemon(dir.path());
     let mut ruvi = Ruvi::new();
-    let view = open(dir.path(), &mut ruvi).await;
+    let (view, _) = open(dir.path(), &mut ruvi).await;
     {
         let mut open = view.lock();
         let open = open.as_mut().unwrap();

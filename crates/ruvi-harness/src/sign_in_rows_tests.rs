@@ -79,3 +79,10 @@ fn several_agents_are_listed() {
     assert_eq!(&shown.rows[1..], [Row::Show(0), Row::Show(1)]);
     assert!(text(&shown).contains("not signed in"));
 }
+
+#[test]
+fn a_long_path_loses_its_middle() {
+    let path = Path::new("/data/share/ruvi/plugin-data/ruvi-harness/sign-in/agent-claude/kept");
+    assert_eq!(short(path), "/data/share/ruvi/…/agent-claude/kept");
+    assert_eq!(short(Path::new("/data/kept")), "/data/kept");
+}

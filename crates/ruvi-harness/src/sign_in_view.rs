@@ -51,6 +51,7 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
+            cursor: self.rows.iter().position(|row| *row != Row::Text),
             keys: vec![view_key(CHOOSE_KEY, CHOOSE, "choose")],
         }
     }
@@ -114,15 +115,7 @@ impl SignInView {
         let open = self.lock();
         let open = open.as_ref().filter(|o| o.view == view)?;
         let row = line.and_then(|line| open.rows.get(line)).copied();
-        let row = row.filter(|_| action == CHOOSE).unwrap_or(Row::Text);
-        // `<CR>` on the text of a page that only offers to sign in does it.
-        let first = open.rows.iter().find(|row| **row != Row::Text);
-        Some(match (row, first) {
-            (Row::Text, Some(Row::Start(at))) if open.agents[*at].account.is_none() => {
-                Row::Start(*at)
-            }
-            _ => row,
-        })
+        Some(row.filter(|_| action == CHOOSE).unwrap_or(Row::Text))
     }
 
     /// Does what `row` says. Returns whether who is signed in may have

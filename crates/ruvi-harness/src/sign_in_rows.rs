@@ -13,6 +13,10 @@ use crate::mode::span;
 const NAME_COLUMNS: usize = 15;
 /// Most columns of a line of an address, which the window doesn't wrap.
 const ADDRESS_COLUMNS: usize = 60;
+/// Most columns of a path, and the parts of a longer one that stay.
+const PATH_COLUMNS: usize = 50;
+const PATH_START: usize = 4;
+const PATH_END: usize = 2;
 
 /// An agent of the config with a login that the harness keeps, as
 /// `sign_in/list` says.
@@ -131,7 +135,7 @@ impl Screen {
     }
 
     fn choice(&mut self, text: impl Into<String>, row: Row) {
-        self.add(vec![span(text, Style::Accent)], row);
+        self.add(vec![span(text, Style::Normal)], row);
     }
 
     fn fact(&mut self, name: &str, value: impl Into<String>) {
@@ -151,11 +155,12 @@ impl Screen {
 #[must_use]
 pub fn screen(agents: &[SignIn], page: &Page, problem: Option<&str>) -> Screen {
     let one = |at: usize| agents.get(at);
-    match page {
-        Page::Agent(at) if let Some(one) = one(*at) => agent(one, *at, problem),
-        Page::Waiting(at, browser) if let Some(one) = one(*at) => waiting(one, browser),
-        _ => list(agents),
-    }
+    let shown = match page {
+        Page::Agents => None,
+        Page::Agent(at) => one(*at).map(|one| agent(one, *at, problem)),
+        Page::Waiting(at, browser) => one(*at).map(|one| waiting(one, browser)),
+    };
+    shown.unwrap_or_else(|| list(agents))
 }
 
 fn list(agents: &[SignIn]) -> Screen {
@@ -285,13 +290,20 @@ fn capitalized(text: &str) -> String {
     first.unwrap_or_default() + chars.as_str()
 }
 
-/// `path` with `~` for the home directory.
+/// `path` with `~` for the home directory, and without its middle when it
+/// doesn't fit in a line.
 fn short(path: &Path) -> String {
-    let inside = std::env::home_dir().and_then(|home| Some(path.strip_prefix(home).ok()?.into()));
-    inside.map_or_else(
+    let inside = std::env::home_dir().and_then(|home| path.strip_prefix(home).ok());
+    let whole = inside.map_or_else(
         || path.display().to_string(),
-        |rest: PathBuf| format!("~/{}", rest.display()),
-    )
+        |rest| format!("~/{}", rest.display()),
+    );
+    let parts: Vec<&str> = whole.split('/').collect();
+    if whole.chars().count() <= PATH_COLUMNS || parts.len() <= PATH_START + PATH_END {
+        return whole;
+    }
+    let (start, end) = (&parts[..PATH_START], &parts[parts.len() - PATH_END..]);
+    format!("{}/…/{}", start.join("/"), end.join("/"))
 }
 
 #[cfg(test)]
