@@ -188,9 +188,24 @@ impl<'a> TreeDraft<'a> {
     /// # Errors
     /// When git fails, or refuses the path.
     pub fn put(&self, path: &str, mode: Option<&str>, text: &str) -> Result<(), WorktreeError> {
-        let store = ["hash-object", "-w", "--stdin"];
-        let blob = self.store.repo().run_with_input(&store, text)?;
+        let blob = self.store_text(text)?;
         self.set(path, mode.unwrap_or(REGULAR_FILE_MODE), &blob)
+    }
+
+    /// Puts `text` at `path` as [`Self::put`] does, in place of anything there:
+    /// also a directory, or a file where the path has one.
+    ///
+    /// # Errors
+    /// When git fails.
+    pub fn replace(&self, path: &str, text: &str) -> Result<(), WorktreeError> {
+        let entry = format!("{REGULAR_FILE_MODE},{},{path}", self.store_text(text)?);
+        self.git(&["update-index", "--add", "--replace", "--cacheinfo", &entry])?;
+        Ok(())
+    }
+
+    fn store_text(&self, text: &str) -> Result<String, GitError> {
+        let store = ["hash-object", "-w", "--stdin"];
+        self.store.repo().run_with_input(&store, text)
     }
 
     /// Leaves `path` out.

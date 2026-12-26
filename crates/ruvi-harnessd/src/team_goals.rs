@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use collective::plan::JudgingTest;
 use collective::team::areas::{AreaError, Areas, WantedArea, take_place};
 use collective::team::{GoalState, Team, TeamError};
 use serde::{Deserialize, Serialize};
@@ -407,6 +408,18 @@ impl Goals {
         let kept = self.lock();
         let mut goals = kept.goals_of(root);
         goals.any(|goal| !goal.is_over() && goal.team.has_agent(agent))
+    }
+
+    /// The test that judged the work of `agent` of `root`, while that work
+    /// waits for the user's review.
+    #[must_use]
+    pub fn judged_by(&self, root: &Path, agent: &str) -> Option<JudgingTest> {
+        let kept = self.lock();
+        let mut goals = kept.goals.values();
+        goals.find_map(|goal| {
+            let its = !goal.is_over() && goal.repo_root == root;
+            its.then(|| goal.team.judged_by(agent)).flatten().cloned()
+        })
     }
 
     /// Changes goal `id`, when there is one, and tells it.

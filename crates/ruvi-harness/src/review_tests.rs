@@ -127,6 +127,24 @@ fn a_review_without_held_files_has_no_summary() {
 }
 
 #[test]
+fn the_review_says_which_file_is_the_test_that_judged_the_work() {
+    let mut review = Review::default();
+    let work = Work {
+        target: target(Path::new("/s"), Path::new(ROOT)),
+        base: "b".repeat(40),
+        head: "h".repeat(40),
+        plan: serde_json::from_value(json!({ "judgingTest": "tests/a.rs" })).unwrap(),
+    };
+    assert_eq!(work.summary(&review), None, "you have it already");
+    let test = write("tests/a.rs", None, NEW);
+    review.add(Path::new(ROOT), test, Current::Missing);
+    assert_eq!(
+        work.summary(&review).unwrap(),
+        "tests/a.rs is the test of the plan that judged this work. The agent did not write it."
+    );
+}
+
+#[test]
 fn files_past_the_budget_are_held() {
     let mut review = Review::default();
     let big = "x".repeat(PROPOSE_BUDGET_BYTES / 2);

@@ -32,6 +32,9 @@ use crate::supervisor_agent::{AgentPromptParams, turn_text};
 use crate::walkthrough::node_of;
 use crate::worktrees::WorktreeStore;
 
+/// Why the agent can't explain the test that judged its work.
+const HIDDEN_TEST: &str = "this test judged the agent's work, and the agent must not see it";
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ExplainParams {
@@ -72,6 +75,12 @@ impl Supervisor {
         // Registered before the slow preparation (Zone C reads, indexing), so
         // a cancel that arrives during it is not lost.
         let pending = self.explains.register(&req.request);
+        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let judged_by = self.goals.judged_by(store.repo_root(), &req.id);
+        if judged_by.is_some_and(|test| test.file.path() == req.path) {
+            return Err((REVIEW_ERROR, HIDDEN_TEST.to_owned()));
+        }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         let parse = |id: &str| ObjectId::parse(id).map_err(|e| (INVALID_PARAMS, e.to_string()));
         let (base, head) = (parse(&req.base)?, parse(&req.head)?);
@@ -80,8 +89,6 @@ impl Supervisor {
             qualname: req.qualname.clone(),
             kind: req.kind,
         };
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
         let mut reader = self.object_reader(&store)?;
         let trees = [
             reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?,

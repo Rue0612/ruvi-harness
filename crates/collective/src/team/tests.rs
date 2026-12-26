@@ -244,3 +244,19 @@ fn tokens_of_closed_agents_still_count() {
     assert_eq!(team.work("store").unwrap().tokens(), 120);
     assert_eq!(team.tokens(), 123);
 }
+
+#[test]
+fn a_judging_test_is_told_only_while_its_work_waits_for_the_user() {
+    let mut team = team();
+    team.start("store", "a-1").unwrap();
+    assert_eq!(team.judged_by("a-1"), None);
+    team.passed("store", "a-1").unwrap();
+    let test = team.judged_by("a-1").unwrap();
+    assert_eq!(test, &team.plan().task("store").unwrap().test);
+    assert_eq!(team.judged_by("a-2"), None);
+    team.answer_review("store").unwrap();
+    assert_eq!(team.judged_by("a-1"), None);
+    team.passed("store", "a-1").unwrap();
+    team.accept("store").unwrap();
+    assert_eq!(team.judged_by("a-1"), None);
+}

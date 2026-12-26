@@ -79,6 +79,7 @@ impl Daemon {
             last_used: now() - ago,
             remade: false,
             reviewed: None,
+            reviewed_test: false,
             model: None,
             unread: false,
             memory: 0,

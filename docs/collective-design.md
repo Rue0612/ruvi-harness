@@ -70,7 +70,7 @@ One graph: goal, teams, agents, pieces, contracts, functions and proofs, joined 
 | Explorer | reads code, returns paths and lines; a cheap model | edit | only if it beats the map alone |
 | Reviewer | looks for problems ([decision 0010](./decisions/0010-reviewer-proves-findings.md)); its word is a hint, never a pass | edit or approve | after the Collective |
 
-**Until the tester exists, the planner writes the judging test.** It comes in the plan, and you approve it with the plan. The builder learns only whether it passes.
+**Until the tester exists, the planner writes the judging test.** It comes in the plan, and you approve it with the plan. The builder learns only whether it passes. The test enters your project with the work, in the same review ([decision 0047](./decisions/0047-the-test-that-judged-a-task-is-in-its-review.md)).
 
 ## 4. Teams
 

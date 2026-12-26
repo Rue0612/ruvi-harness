@@ -34,6 +34,7 @@ mod accepted;
 mod agent_git;
 mod changes;
 pub mod include;
+mod judging;
 pub mod locks;
 pub mod photo;
 mod porcelain;
