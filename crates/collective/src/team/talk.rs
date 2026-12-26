@@ -93,6 +93,13 @@ impl Team {
         self.work.iter().find(its).map(|(id, _)| id.as_str())
     }
 
+    /// Whether `agent` has a task, also while it is closed.
+    #[must_use]
+    pub fn has_agent(&self, agent: &str) -> bool {
+        let mut works = self.work.values();
+        works.any(|work| work.its_agent() == Some(agent))
+    }
+
     /// The version of a contract: 1, and one more for each change.
     #[must_use]
     pub fn version(&self, contract: &str) -> u32 {

@@ -1,7 +1,8 @@
 //! What a chat does after the user chose one agent for the plan of a Plan
 //! turn (harness decision `0031`).
 
-use super::{Chats, show_mode};
+use super::Chats;
+use super::ai::show_status;
 use crate::chat_queue::Message;
 use crate::host::Host;
 use crate::mode::Mode;
@@ -16,7 +17,7 @@ impl Chats {
         let mut chats = self.lock();
         let chat = chats.get_mut(&input)?;
         chat.mode = Mode::Build;
-        show_mode(host, input, chat.mode);
+        show_status(host, input, chat.mode, chat.ai.as_ref());
         Some(Message {
             text: DO_IT_ALONE.to_owned(),
             mode: chat.mode,

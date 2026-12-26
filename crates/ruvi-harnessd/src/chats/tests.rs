@@ -39,6 +39,9 @@ impl Fixture {
             last_used: now() - days * DAY.as_secs(),
             remade: false,
             reviewed: None,
+            model: None,
+            unread: false,
+            memory: 0,
         };
         let hold = self.chats.hold(&key).unwrap();
         self.chats.store(&hold, &chat).unwrap();
@@ -176,12 +179,28 @@ fn a_deleted_chat_leaves_no_file_and_takes_no_more_blocks() {
     let fx = fixture();
     let key = fx.chat("claude-1", 0);
     fx.chats.save(&key, &[block("a", 1, "hi")]).unwrap();
-    fs::create_dir_all(fx.chats.memory_dir(&key).join("sessions")).unwrap();
+    fs::create_dir_all(fx.chats.memory_dir(&key, 0).join("sessions")).unwrap();
     fx.chats.delete(&fx.chats.hold(&key).unwrap()).unwrap();
     assert!(!fx.chats.dir(&key).exists());
     assert!(!fx.chats.save(&key, &[block("a", 2, "late")]).unwrap());
     assert!(!fx.chats.dir(&key).exists());
     assert_eq!(fx.ids(), [] as [&str; 0]);
+}
+
+/// What one agent remembers never reaches the one that takes over.
+#[test]
+fn only_the_memory_in_use_stays() {
+    let fx = fixture();
+    let key = fx.chat("claude-1", 0);
+    fx.chats.save(&key, &[block("a", 1, "hi")]).unwrap();
+    for number in 0..3 {
+        let sessions = fx.chats.memory_dir(&key, number).join("sessions");
+        fs::create_dir_all(sessions).unwrap();
+    }
+    fx.chats.forget_other_memories(&key, 1).unwrap();
+    let left = [0, 1, 2].map(|number| fx.chats.memory_dir(&key, number).exists());
+    assert_eq!(left, [false, true, false]);
+    assert_eq!(fx.chats.read(&key, 0).unwrap().blocks.len(), 1);
 }
 
 /// An agent can close its directories and leave links in its memory.
@@ -193,10 +212,10 @@ fn an_agent_cannot_keep_its_memory_from_being_deleted() {
     let outside = fx.dir.path().join("outside");
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("file"), "mine").unwrap();
-    let closed = fx.chats.memory_dir(&key).join("sessions/closed");
+    let closed = fx.chats.memory_dir(&key, 0).join("sessions/closed");
     fs::create_dir_all(&closed).unwrap();
     fs::write(closed.join("file"), "x").unwrap();
-    symlink(&outside, fx.chats.memory_dir(&key).join("sessions/link")).unwrap();
+    symlink(&outside, fx.chats.memory_dir(&key, 0).join("sessions/link")).unwrap();
     fs::set_permissions(&closed, Permissions::from_mode(NO_RIGHTS)).unwrap();
     fx.chats.delete(&fx.chats.hold(&key).unwrap()).unwrap();
     assert!(!fx.chats.dir(&key).exists());
@@ -224,7 +243,7 @@ fn nothing_is_kept_without_days_or_without_a_message() {
     let fx = fixture();
     let (new, empty) = (fx.chat("claude-1", 0), fx.chat("claude-2", 0));
     fx.chats.change(&empty, |chat| chat.title = None).unwrap();
-    fs::create_dir_all(fx.chats.memory_dir(&key("claude-3"))).unwrap();
+    fs::create_dir_all(fx.chats.memory_dir(&key("claude-3"), 0)).unwrap();
     fx.chats.tidy_all(LONG).unwrap();
     assert!(fx.chats.dir(&new).exists());
     assert!(!fx.chats.dir(&empty).exists());

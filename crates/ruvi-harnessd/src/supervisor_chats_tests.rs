@@ -40,6 +40,9 @@ fn fixture() -> Fixture {
         last_used: now(),
         remade: false,
         reviewed: None,
+        model: None,
+        unread: false,
+        memory: 0,
     };
     sup.chats
         .store(&sup.chats.hold(&key).unwrap(), &chat)
