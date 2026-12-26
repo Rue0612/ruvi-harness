@@ -27,6 +27,9 @@ const REASONS_WAIT: &str = "Your reasons go to the agent with your next message"
 /// Ends it instead in a saved chat, when the Ruvi that had them is gone.
 const REASONS_LOST: &str = "Your reasons were not sent";
 
+/// The `decision` of a review whose hunks were all accepted.
+const ACCEPTED: &str = "accepted";
+
 /// What the user owes an agent whose reasons were not sent yet.
 const SEND_REASONS: &str = "send your reasons";
 
@@ -164,17 +167,13 @@ impl Outcomes {
 
     /// Takes a `review/resolved`: shows how the review ended in its chat and
     /// keeps the rejection reasons for the agent. Other reviews are ignored.
-    pub fn resolved(&self, params: Value) {
-        let Ok(resolved) = serde_json::from_value::<Resolved>(params) else {
-            return;
-        };
+    /// Returns the agent when the user accepted all of it.
+    pub fn resolved(&self, params: Value) -> Option<Agent> {
+        let resolved = serde_json::from_value::<Resolved>(params).ok()?;
         let mut state = self.lock();
-        let Some(Shown {
+        let Shown {
             agent, feed, block, ..
-        }) = state.open.remove(&resolved.review)
-        else {
-            return;
-        };
+        } = state.open.remove(&resolved.review)?;
         feed.settle(block);
         let (summary, reasons) = (
             summary(&resolved, &agent.0),
@@ -183,7 +182,7 @@ impl Outcomes {
         let kind = ChatBlockKind::ReviewEnded;
         if reasons.is_empty() {
             feed.show(crate::chat_output::ChatOut::Block(kind, summary));
-            return;
+            return (resolved.decision == ACCEPTED).then_some(agent);
         }
         let summary = format!("{summary}\n{REASONS_WAIT}");
         let reasons = Reasons {
@@ -191,6 +190,7 @@ impl Outcomes {
             text: reasons,
         };
         state.unsent.insert(resolved.review, reasons);
+        None
     }
 
     /// Shows in `feed`, a chat just opened with `target`, what still waits

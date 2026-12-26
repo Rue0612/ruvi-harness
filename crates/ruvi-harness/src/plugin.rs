@@ -42,6 +42,9 @@ use crate::worktrees_view::WorktreesView;
 #[cfg(unix)]
 #[path = "plugin_tabs.rs"]
 mod tabs;
+#[cfg(unix)]
+#[path = "plugin_team.rs"]
+mod team;
 
 /// The grant `ui/notify` and `tab/open` need; without it, messages go to
 /// Ruvi's log.
@@ -223,7 +226,11 @@ impl Plugin {
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
-            methods::REVIEW_RESOLVED => self.chats.review_resolved(params),
+            methods::REVIEW_RESOLVED => {
+                if let Some(agent) = self.chats.review_resolved(params) {
+                    self.accepted(agent);
+                }
+            }
             #[cfg(unix)]
             methods::UI_FLOW_ACTION => self.flow_action(&params),
             #[cfg(unix)]

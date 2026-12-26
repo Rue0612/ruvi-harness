@@ -160,12 +160,13 @@ impl Chats {
         Some(chat.feed.clone())
     }
 
-    /// Takes a `review/resolved`.
-    pub fn review_resolved(&self, params: Value) {
+    /// Takes a `review/resolved`. Returns the agent whose work the user
+    /// accepted whole.
+    pub fn review_resolved(&self, params: Value) -> Option<Agent> {
         if let Some(reviews) = &self.reviews {
             reviews.resolved(&params);
         }
-        self.outcomes.resolved(params);
+        self.outcomes.resolved(params)
     }
 
     /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,
