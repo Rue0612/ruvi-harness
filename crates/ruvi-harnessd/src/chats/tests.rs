@@ -245,3 +245,106 @@ fn a_damaged_chat_goes_in_time() {
     fx.chats.tidy_all(0).unwrap();
     assert!(!fx.chats.dir(&key).exists());
 }
+
+#[test]
+fn saving_an_unrelated_chat_does_not_wait_for_staged_delete() {
+    use std::sync::mpsc;
+    use std::thread;
+
+    let fx = fixture();
+    let chat_a = fx.chat("claude-1", 0);
+    let chat_b = fx.chat("claude-2", 0);
+    let mem_a = fx.chats.memory_dir(&chat_a).join("nested/deep");
+    fs::create_dir_all(&mem_a).unwrap();
+    for i in 0..32 {
+        fs::write(mem_a.join(format!("item-{i}.txt")), "data").unwrap();
+    }
+
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    fx.chats.set_before_remove(Some(Arc::new(move |staged| {
+        entered_tx.send(staged.to_path_buf()).unwrap();
+        release_rx.lock().unwrap().recv().unwrap();
+    })));
+
+    let chats_for_delete = fx.chats.clone();
+    let hold_a = fx.chats.hold(&chat_a).unwrap();
+    let deleter = thread::spawn(move || chats_for_delete.delete(&hold_a));
+
+    // Wait until chat A has renamed its directory and is blocked outside all locks.
+    let staged = entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(staged.exists());
+    assert!(!fx.chats.dir(&chat_a).exists());
+    assert_eq!(fx.ids(), ["claude-2"]);
+
+    // Chat B must save and update metadata immediately without waiting for chat A.
+    assert!(
+        fx.chats
+            .save(&chat_b, &[block("a", 1, "unblocked")])
+            .unwrap()
+    );
+    fx.chats
+        .change(&chat_b, |chat| {
+            chat.title = Some("still responsive".to_owned());
+        })
+        .unwrap();
+
+    // Release chat A's remove_tree and verify cleanup completes cleanly.
+    release_tx.send(()).unwrap();
+    deleter.join().unwrap().unwrap();
+    fx.chats.set_before_remove(None);
+    assert!(!staged.exists());
+    let read = fx.chats.read(&chat_b, 0).unwrap();
+    assert_eq!(read.blocks.len(), 1);
+    assert_eq!(read.blocks[0].text, "unblocked");
+}
+
+#[test]
+fn leftover_staged_delete_is_hidden_and_swept_without_following_symlinks() {
+    const NO_RIGHTS: u32 = 0o000;
+    let fx = fixture();
+    let live = fx.chat("claude-1", 0);
+    let outside = fx.dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("file"), "mine").unwrap();
+
+    let project_dir = fx.chats.root.join(project_key(Path::new(REPO)));
+    let leftover = project_dir.join(".deleting-claude-9-99999-0");
+    let closed = leftover.join("memory/closed");
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("secret"), "x").unwrap();
+    symlink(&outside, leftover.join("memory/link")).unwrap();
+    // Even a valid chat.json inside .deleting-* must never be listed.
+    let stale_chat = Chat {
+        id: "claude-9".to_owned(),
+        backend: "claude".to_owned(),
+        session_id: "s-9".to_owned(),
+        title: Some("stale".to_owned()),
+        last_used: now(),
+        remade: false,
+        reviewed: None,
+    };
+    fs::write(
+        leftover.join(CHAT_FILE),
+        serde_json::to_vec(&stale_chat).unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(&closed, Permissions::from_mode(NO_RIGHTS)).unwrap();
+
+    assert_eq!(fx.ids(), ["claude-1"]);
+    fx.chats.tidy_all(LONG).unwrap();
+    assert!(!leftover.exists());
+    assert!(fx.chats.dir(&live).exists());
+    assert_eq!(fs::read_to_string(outside.join("file")).unwrap(), "mine");
+}
+
+#[test]
+fn dropped_per_chat_locks_are_pruned() {
+    let fx = fixture();
+    for i in 1..=16 {
+        let key = fx.chat(&format!("claude-{i}"), 0);
+        assert!(fx.chats.save(&key, &[block("a", 1, "hi")]).unwrap());
+    }
+    assert!(lock(&fx.chats.locks).len() <= 1);
+}
