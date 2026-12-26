@@ -54,11 +54,11 @@ One graph: goal, teams, agents, pieces, contracts, functions and proofs, joined 
 
 ## 3. From a goal to pieces
 
-1. **A strong model drafts the plan:** pieces, each with a goal, the code it owns, the contracts it provides and needs, and the test that will judge it. Plus one short list of conventions for all.
+1. **A strong model drafts the plan:** pieces, each with a goal, the code it owns, the contracts it provides and needs, and the test that will judge it. Plus one short list of conventions for all. Format: [decision 0030](./decisions/0030-team-plan-format.md), which calls a piece a *task*.
 2. **The harness checks it:** no two pieces own the same function, no circular waits, a test for every piece. It counts what can run at once, weighed by the size of the pieces, and says which shape of section 1 fits.
 3. **If one agent is enough,** the harness draws a card that says so. You choose between one agent and the team. The buttons only call a function, with no model.
 4. **You approve the plan.** This is where text written by an agent reaches the others, so a person reads it first. Its length is capped, and invisible characters are shown. A new plan needs the same yes; only moving pieces around does not. With several teams, each orchestrator repairs its own part, and the owner of a contract proposes its new version.
-5. **The harness opens a fresh agent for each ready piece,** up to the agent limit. When the piece is done, the agent closes. Its state stays on disk, so it can come back to answer a review. A stuck agent is closed, and another is opened on the same piece.
+5. **The harness opens a fresh agent for each ready piece,** up to the agent limit. When the piece is done, the agent closes. Its state stays on disk, so it can come back to answer a review. A stuck agent is closed, and another is opened on the same piece. When it counts as stuck: [decision 0032](./decisions/0032-permanent-teams-and-stuck-agents.md).
 
 **Contracts let agents work at the same time.** A contract is the signature of a function or type that crosses two pieces. The harness writes it as an empty stub in both worktrees. A stub has names and types only, with no comments, attributes or text values.
 
@@ -74,9 +74,9 @@ One graph: goal, teams, agents, pieces, contracts, functions and proofs, joined 
 
 ## 4. Teams
 
-A team is a few agents, an area of the code, a budget, and contracts with the other teams. Messages stay inside; other teams see only the contracts.
+A team is an area of the code, the agents that work in it now, a budget, and contracts with the other teams. Messages stay inside; other teams see only the contracts.
 
-Teams are formed for each goal. A specialty lives in the role and the instructions, not in the team's borders.
+Teams are permanent areas of a project and cost nothing while idle ([decision 0032](./decisions/0032-permanent-teams-and-stuck-agents.md)). Agents are born for each goal, and a goal links to every team it needs. A specialty lives in the role and the instructions, not in the team's borders.
 
 **A team can span two projects,** such as a plugin and the editor it runs in:
 
@@ -131,7 +131,7 @@ Cheapest first. Most conflicts should die in the first three.
 | Agents checking each other by chat | the harness checks, for no tokens |
 | An orchestrator always awake | on call only |
 | Work on something out of date | contract versions; pieces stop at once |
-| Doomed runs: the same failure or calls again, nothing changing | the agent is closed, and another is opened on the piece |
+| Doomed runs: the same failure three times | the agent is closed, and another is opened on the piece |
 
 Each piece and team has a limit inside the global one, and the map shows the spending. Models predict their own spending badly, so these are limits, not estimates.
 

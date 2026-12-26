@@ -125,6 +125,12 @@ impl AgentSpend {
         }
     }
 
+    /// Tokens counted so far.
+    #[must_use]
+    pub const fn tokens(&self) -> u64 {
+        self.tokens
+    }
+
     /// Why the agent takes no more prompts, when it takes none.
     #[must_use]
     pub fn refusal(&self) -> Option<String> {

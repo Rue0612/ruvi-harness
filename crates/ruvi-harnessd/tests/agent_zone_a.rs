@@ -34,6 +34,8 @@ mod spend;
 mod stop;
 #[path = "agent_zone_a/stream.rs"]
 mod stream;
+#[path = "agent_zone_a/team.rs"]
+mod team;
 #[path = "agent_zone_a/turn_mode.rs"]
 mod turn_mode;
 use fake_driver::run_fake_driver;
@@ -122,7 +124,10 @@ fn main() {
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&long);
-    println!("agent_zone_a: all 23 checks passed");
+    team::a_team_does_its_plan();
+    team::a_team_keeps_its_limits();
+    team::a_team_that_cannot_start_says_why();
+    println!("agent_zone_a: all 26 checks passed");
 }
 
 fn bwrap_works() -> bool {
