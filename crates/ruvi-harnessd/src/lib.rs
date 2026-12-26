@@ -103,6 +103,7 @@ pub mod supervisor_surgical_map;
 mod supervisor_team;
 #[cfg(unix)]
 mod supervisor_team_run;
+mod supervisor_team_suggest;
 #[cfg(unix)]
 mod supervisor_team_test;
 mod supervisor_worktree;

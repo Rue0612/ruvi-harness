@@ -94,6 +94,7 @@ impl Supervisor {
             "team/retry" => self.handle_team_retry(params),
             "team/answer" => self.handle_team_answer(params),
             "team/areas" => self.handle_team_areas(params),
+            "team/suggest_areas" => self.handle_team_suggest_areas(params),
             "team/set_areas" => self.handle_team_set_areas(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
@@ -130,6 +131,17 @@ impl Supervisor {
         let req: AreasParams = parse_params(params)?;
         let root = self.repo_root_of(&req.repo_path)?;
         Ok(json!({ "areas": areas_json(&root, &self.goals.areas(&root)) }))
+    }
+
+    /// The areas its code suggests. Nothing changes: the user has to send
+    /// those they want.
+    fn handle_team_suggest_areas(&self, params: Value) -> RpcResult {
+        let req: AreasParams = parse_params(params)?;
+        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let suggestion = self.suggest_areas(&store);
+        let suggestion = suggestion.map_err(|why| (WORKTREE_ERROR, shown(&why)))?;
+        Ok(json!(suggestion))
     }
 
     /// The user writes the areas of a project, or accepts suggested ones.

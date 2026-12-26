@@ -10,6 +10,7 @@
 pub mod areas;
 mod brief;
 mod saved;
+pub mod suggest;
 mod work;
 
 #[cfg(test)]
