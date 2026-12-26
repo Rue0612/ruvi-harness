@@ -11,6 +11,7 @@
 //!   token stream (design §4).
 //! - [`blast`]: blast radius, reverse reachability bounded by depth.
 //! - [`graph`]: the symbol graph of a tree, references resolved by name.
+//! - [`join_check`]: pure `sha256-ast1` symbol verification for 3-way joins.
 //! - [`names`]: qualname segments, the crate and module a path implies, and
 //!   reference paths reduced to matchable keys.
 //! - [`reach`]: what a set of symbols may call, forward reachability.
@@ -28,6 +29,7 @@ pub mod ast1;
 pub mod blast;
 pub mod graph;
 mod index;
+pub mod join_check;
 pub mod names;
 pub mod reach;
 pub mod refs;
@@ -45,6 +47,8 @@ mod ast1_tests;
 mod graph_tests;
 #[cfg(test)]
 mod index_tests;
+#[cfg(test)]
+mod join_check_tests;
 #[cfg(test)]
 mod names_tests;
 #[cfg(test)]
