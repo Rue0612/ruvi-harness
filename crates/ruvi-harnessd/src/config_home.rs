@@ -74,6 +74,61 @@ pub struct KeysConfig {
     pub open_chats: String,
     /// Deletes the chat under the cursor, in the list of saved chats.
     pub delete_chat: String,
+    /// The screen of a project's teams.
+    pub teams: TeamKeys,
+}
+
+/// Keys of the screen of a project's teams (decision `0044`). Those of the
+/// cards are a letter or digit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TeamKeys {
+    /// Uses the teams on the screen.
+    pub accept: String,
+    /// Renames a team.
+    pub rename: String,
+    /// Joins a team with another.
+    pub join: String,
+    /// Adds a folder or file to a team.
+    pub add: String,
+    /// Removes a team.
+    pub remove: String,
+    /// Makes an empty team.
+    pub new: String,
+    /// Undoes the last change.
+    pub undo: String,
+    /// Suggests the teams again.
+    pub suggest: String,
+    /// Stops choosing a team.
+    pub cancel: String,
+    /// In a team: marks a folder or file.
+    pub mark: String,
+    /// In a team: makes a new one of what is marked.
+    pub split: String,
+    /// In a team: sends what is marked to another.
+    pub send: String,
+    /// In a team: takes out what is marked.
+    pub take_out: String,
+}
+
+impl Default for TeamKeys {
+    fn default() -> Self {
+        Self {
+            accept: "y".to_owned(),
+            rename: "r".to_owned(),
+            join: "J".to_owned(),
+            add: "p".to_owned(),
+            remove: "x".to_owned(),
+            new: "n".to_owned(),
+            undo: "u".to_owned(),
+            suggest: "S".to_owned(),
+            cancel: "c".to_owned(),
+            mark: "<Space>".to_owned(),
+            split: "s".to_owned(),
+            send: "m".to_owned(),
+            take_out: "x".to_owned(),
+        }
+    }
 }
 
 impl Default for KeysConfig {
@@ -88,6 +143,7 @@ impl Default for KeysConfig {
             chats: "c".to_owned(),
             open_chats: "<C-o>".to_owned(),
             delete_chat: "d".to_owned(),
+            teams: TeamKeys::default(),
         }
     }
 }

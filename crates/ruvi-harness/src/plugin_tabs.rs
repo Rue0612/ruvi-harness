@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
 use crate::agents_map::{Chosen, OnMap};
+use crate::areas_state;
 use crate::chat::{self, Target};
 use crate::chat_feed::Feed;
 use crate::chat_history::{GoesOn, find, go_on};
@@ -73,6 +74,9 @@ impl Plugin {
 
     /// Takes a `ui/key`, of one of the lists.
     pub(super) fn view_key(&self, params: Value) {
+        if self.teams.key(&self.host, &params) {
+            return;
+        }
         if let Some(id) = self.saved.key(&self.host, &params) {
             if let Some((root, session)) = self.project() {
                 self.chat(id, root, session.socket());
@@ -97,8 +101,25 @@ impl Plugin {
         });
     }
 
-    /// Takes a `ui/flow/action`, of the map of agents or of a review's.
+    /// Opens the teams of the project, to change and confirm them.
+    pub(super) fn open_teams(&self) {
+        let Some((root, session)) = self.project().filter(|_| self.needs_ui("teams")) else {
+            return;
+        };
+        let source = areas_state::Source {
+            root,
+            socket: session.socket(),
+            keys: session.config.keys.teams.clone(),
+        };
+        let (screen, host) = (self.teams.clone(), self.host.clone());
+        tokio::spawn(async move { screen.open(&host, source).await });
+    }
+
+    /// Takes a `ui/flow/action`, of a map or of a review's.
     pub(super) fn flow_action(&self, params: &Value) {
+        if self.teams.action(&self.host, params) {
+            return;
+        }
         match self.map.action(params) {
             None => self.chats.flow_action(&self.host, params),
             Some(Chosen::New) => self.open_home(false),

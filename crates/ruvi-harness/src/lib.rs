@@ -10,6 +10,16 @@ mod agents_map;
 #[cfg(unix)]
 mod agents_map_cards;
 #[cfg(unix)]
+mod areas_cards;
+#[cfg(unix)]
+mod areas_draft;
+#[cfg(unix)]
+mod areas_screen;
+#[cfg(unix)]
+mod areas_state;
+#[cfg(unix)]
+mod areas_window;
+#[cfg(unix)]
 mod chat;
 #[cfg(unix)]
 mod chat_feed;
@@ -51,6 +61,8 @@ mod review_proofs;
 mod review_wire;
 #[cfg(unix)]
 mod team_card;
+#[cfg(unix)]
+mod team_places;
 #[cfg(all(test, unix))]
 mod test_daemon;
 #[cfg(unix)]

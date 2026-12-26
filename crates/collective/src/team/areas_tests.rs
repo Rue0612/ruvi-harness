@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::areas::{AreaError, Areas, WantedArea, take_place};
+use super::areas::{AreaError, Areas, WantedArea, count_files, take_place};
 
 fn wanted(areas: Value) -> Vec<WantedArea> {
     serde_json::from_value(areas).unwrap()
@@ -98,4 +98,28 @@ fn wrong_areas_are_refused() {
     assert_eq!(error(json!(many)), AreaError::TooMany);
     let outside = json!([{ "name": "A", "paths": ["../x"] }]);
     serde_json::from_value::<Vec<WantedArea>>(outside).unwrap_err();
+}
+
+#[test]
+fn each_file_counts_once_in_the_closest_path() {
+    let areas = wanted(json!([
+        { "name": "Interface", "paths": ["crates/tui", "src/main.rs"] },
+        { "name": "Language server", "paths": ["crates/lsp", "crates/tui/src/hover.rs"] },
+        { "name": "Empty" },
+    ]));
+    let files = [
+        "README.md",
+        "crates/tui/Cargo.toml",
+        "crates/tui/src/hover.rs",
+        "crates/tui/src/tabs.rs",
+        "crates/tui2/src/lib.rs",
+        "src/main.rs",
+    ];
+    let counts = count_files(&areas, files).unwrap();
+    assert_eq!(counts.areas, [vec![2, 1], vec![0, 1], vec![]]);
+    assert_eq!(counts.none, 2);
+
+    let same = wanted(json!([{ "name": "A" }, { "name": "a" }]));
+    let err = count_files(&same, []).unwrap_err();
+    assert_eq!(err, AreaError::SameName("a".to_owned()));
 }

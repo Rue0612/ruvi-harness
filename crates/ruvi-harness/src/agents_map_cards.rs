@@ -21,15 +21,15 @@ pub const NEW: &str = "new";
 /// Most cards in one map, and the longest text of one: Ruvi refuses more
 /// (`:help plugin-api`).
 const MAX_CARDS: usize = 64;
-const MAX_TEXT: usize = 80;
+pub const MAX_TEXT: usize = 80;
 /// Between the counts of the first line.
 const SEPARATOR: &str = " · ";
 
 /// Styles of Ruvi's `ui/flow`.
-const DEFAULT: &str = "default";
+pub const DEFAULT: &str = "default";
 pub const MUTED: &str = "muted";
-const INFO: &str = "info";
-const WARN: &str = "warn";
+pub const INFO: &str = "info";
+pub const WARN: &str = "warn";
 const OK: &str = "ok";
 
 /// What an agent does, as `agent/list` says it.
@@ -89,7 +89,7 @@ pub struct Cards {
     pub agents: HashMap<String, OnMap>,
 }
 
-fn span(text: &str, style: &str) -> Value {
+pub fn span(text: &str, style: &str) -> Value {
     json!({ "text": cut_chars(text, MAX_TEXT), "style": style })
 }
 
@@ -102,9 +102,16 @@ fn card_id(kind: &str, path: &Path) -> String {
 }
 
 /// `1 agent`, `2 agents`.
-fn count(number: usize, name: &str) -> String {
+pub fn count(number: usize, name: &str) -> String {
     let plural = if number == 1 { "" } else { "s" };
     format!("{number} {name}{plural}")
+}
+
+/// `key` as the key of a card, when Ruvi can take it: a letter or digit.
+pub fn card_key(key: &str) -> Option<char> {
+    let mut chars = key.chars();
+    let one = chars.next().filter(|_| chars.next().is_none());
+    one.filter(char::is_ascii_alphanumeric)
 }
 
 /// How many agents are in each state.
@@ -179,10 +186,7 @@ pub fn cards(
     if projects.is_empty() {
         projects.insert(own.unwrap_or(Path::new("")), Vec::new());
     }
-    let mut key = new_key.chars();
-    let key = key.next().filter(|_| key.next().is_none());
-    let key = key.filter(char::is_ascii_alphanumeric);
-    let new = json!({ "id": NEW, "label": "new agent", "key": key });
+    let new = json!({ "id": NEW, "label": "new agent", "key": card_key(new_key) });
     let mut map = Cards {
         nodes: Vec::new(),
         edges: Vec::new(),

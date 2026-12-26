@@ -4,7 +4,7 @@
 //! Only the user sets them, but names and paths may come from a model's
 //! suggestion, so they are checked all the same. Pure data and functions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -150,6 +150,46 @@ impl Areas {
         let list = list.collect();
         Ok(Self { count, list })
     }
+}
+
+/// How many files areas look after.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct FileCounts {
+    /// For each area, how many each of its paths has, in the same order.
+    pub areas: Vec<Vec<usize>>,
+    /// Files that no area has.
+    pub none: usize,
+}
+
+/// Counts `files` in `areas`, each in the closest path that holds it, as in
+/// [`Areas::of`].
+///
+/// # Errors
+///
+/// What is wrong with `areas`, as in [`Areas::changed`].
+pub fn count_files<'a>(
+    areas: &[WantedArea],
+    files: impl IntoIterator<Item = &'a str>,
+) -> Result<FileCounts, AreaError> {
+    check(areas)?;
+    let mut counts = FileCounts {
+        areas: areas.iter().map(|area| vec![0; area.paths.len()]).collect(),
+        none: 0,
+    };
+    let mut owners = BTreeMap::new();
+    for (at, area) in areas.iter().enumerate() {
+        for (path, item) in area.paths.iter().enumerate() {
+            owners.insert(item.path(), (at, path));
+        }
+    }
+    for file in files {
+        let mut parents = std::iter::successors(Some(file), |path| Some(path.rsplit_once('/')?.0));
+        match parents.find_map(|path| owners.get(path)) {
+            Some(&(area, path)) => counts.areas[area][path] += 1,
+            None => counts.none += 1,
+        }
+    }
+    Ok(counts)
 }
 
 /// Takes the lowest place that is free on a map.
