@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
 use crate::agents_map::{Chosen, OnMap};
-use crate::chat::{self, Target};
+use crate::chat::{self, Chats, Target};
 use crate::chat_feed::Feed;
 use crate::chat_history::{GoesOn, find, go_on};
 use crate::chat_output;
@@ -88,10 +88,9 @@ impl Plugin {
             return;
         };
         let (map, host, chats) = (self.map.clone(), self.host.clone(), self.chats.clone());
-        let new_agent = session.config.keys.new_agent.clone();
+        let keys = session.config.keys.clone();
         tokio::spawn(async move {
-            if let Err((level, problem)) = map.open(&host, chats, session.place(), &new_agent).await
-            {
+            if let Err((level, problem)) = map.open(&host, chats, session.place(), &keys).await {
                 show(&host, true, level, problem).await;
             }
         });
@@ -103,6 +102,7 @@ impl Plugin {
             None => self.chats.flow_action(&self.host, params),
             Some(Chosen::New) => self.open_home(false),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
+            Some(Chosen::Team(about, action)) => self.team_action(*about, action),
             Some(Chosen::Nothing) => {}
         }
     }
@@ -145,51 +145,12 @@ impl Plugin {
             project_root,
             socket,
         };
-        let mut start = self.chat_start();
         let (host, chats) = (self.host.clone(), self.chats.clone());
-        tokio::spawn(async move {
-            let id = target.id.clone();
-            let running = match look(&target, find).await {
-                Ok(running) => running,
-                Err(problem) => return show(&host, true, Level::Warn, problem).await,
-            };
-            let started = running.is_none();
-            let agent = if let Some(worktree) = running {
-                let remade = false;
-                Ok(GoesOn { worktree, remade })
-            } else {
-                show(&host, true, Level::Info, format!("{id}: starting again…")).await;
-                look(&target, go_on).await
-            };
-            let agent = match agent {
-                Ok(agent) => agent,
-                Err(problem) => {
-                    let message = format!("{id} did not start: {problem}");
-                    return show(&host, true, Level::Error, message).await;
-                }
-            };
-            let notice = agent.remade.then(|| chat_output::note("worktree", REMADE));
-            if let Some(chat) = chats.with(&agent.worktree) {
-                if let Some(notice) = notice {
-                    chat.show(notice);
-                }
-                go_to(&host, &chat).await;
-            } else {
-                start.notice = notice;
-                let opened = chat::open(&host, &chats, target, agent.worktree, start);
-                if let Err(err) = opened.await {
-                    let message = format!("cannot open the chat: {}", err.message);
-                    return show(&host, true, Level::Error, message).await;
-                }
-            }
-            if started {
-                show(&host, true, Level::Info, format!("{id}: {GOES_ON}")).await;
-            }
-        });
+        tokio::spawn(open_chat(host, chats, target, self.chat_start()));
     }
 
     /// How a chat starts, but for what the home chose.
-    fn chat_start(&self) -> chat::Start {
+    pub(super) fn chat_start(&self) -> chat::Start {
         let keys = self.session.as_ref().map(|s| s.config.keys.clone());
         chat::Start {
             mode_key: keys.unwrap_or_default().switch_mode,
@@ -204,6 +165,48 @@ impl Plugin {
         };
         let (view, host) = (self.worktrees.clone(), self.host.clone());
         tokio::spawn(async move { view.show(&host, root, session.socket()).await });
+    }
+}
+
+/// Goes to the chat with `target`, or opens it in a tab. An agent that ended
+/// starts again.
+pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
+    let id = target.id.clone();
+    let running = match look(&target, find).await {
+        Ok(running) => running,
+        Err(problem) => return show(&host, true, Level::Warn, problem).await,
+    };
+    let started = running.is_none();
+    let agent = if let Some(worktree) = running {
+        let remade = false;
+        Ok(GoesOn { worktree, remade })
+    } else {
+        show(&host, true, Level::Info, format!("{id}: starting again…")).await;
+        look(&target, go_on).await
+    };
+    let agent = match agent {
+        Ok(agent) => agent,
+        Err(problem) => {
+            let message = format!("{id} did not start: {problem}");
+            return show(&host, true, Level::Error, message).await;
+        }
+    };
+    let notice = agent.remade.then(|| chat_output::note("worktree", REMADE));
+    if let Some(chat) = chats.with(&agent.worktree) {
+        if let Some(notice) = notice {
+            chat.show(notice);
+        }
+        go_to(&host, &chat).await;
+    } else {
+        start.notice = notice;
+        let opened = chat::open(&host, &chats, target, agent.worktree, start);
+        if let Err(err) = opened.await {
+            let message = format!("cannot open the chat: {}", err.message);
+            return show(&host, true, Level::Error, message).await;
+        }
+    }
+    if started {
+        show(&host, true, Level::Info, format!("{id}: {GOES_ON}")).await;
     }
 }
 
