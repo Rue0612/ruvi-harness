@@ -15,11 +15,12 @@ use crate::agents_map_cards::{
     Cards, DEFAULT, MUTED, OnMap, agent_card, card_id, project_name, span,
 };
 use crate::outcome::Agent;
+use crate::team_birth::born;
 use crate::team_list::{Area, Draft, Goal, Task, Teams, in_area, uses};
 use crate::team_map_cards::{
     ACCENT, ALL_TEAMS, Card, On, action, goal_card, project_card, small_goal_card, team_card,
 };
-use crate::team_places::{Places, Slot, between, slot, unnumbered};
+use crate::team_places::{Places, Slot, slot, unnumbered};
 
 /// Most cards over all the maps: Ruvi refuses more (`:help plugin-api`).
 const MAX_CARDS: usize = 512;
@@ -77,6 +78,7 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
             agents: HashMap::new(),
             teams: HashMap::new(),
             placed: true,
+            born: Vec::new(),
         },
     };
     let others: Vec<_> = roots.into_iter().collect();
@@ -198,27 +200,45 @@ impl<'a> Drawing<'a, '_> {
         let agent_id = |agent: &OnMap| card_id("a", &agent.worktree);
         let other_id = |root: &Path| card_id("o", root);
 
-        let mut wanted: Vec<_> = areas
-            .iter()
-            .map(|area| (team_id(area), vec![slot(area.place)]))
-            .collect();
-        // In the daemon's order, so that after Ruvi starts again the goals
-        // take their places in the same turn.
-        let mut in_order = here.clone();
-        in_order.sort_by_key(|goal| goal.place);
-        wanted.extend(in_order.iter().map(|goal| {
-            let teams: Vec<_> = areas
-                .iter()
-                .filter(|area| uses(goal, &area.id))
-                .map(|area| slot(area.place))
-                .collect();
-            let numbered = if teams.is_empty() {
-                goal.place.map(slot).into_iter().collect()
+        let new = born(
+            root.to_path_buf(),
+            &areas,
+            &goals,
+            |area| self.places.of(&team_id(area)),
+            |goal| self.places.of(&goal_id(map, goal)),
+        );
+        let mut wanted = Vec::new();
+        for area in &areas {
+            let id = team_id(area);
+            let number = if area.chosen {
+                Some(area.place)
             } else {
-                between(&teams)
+                new.teams.get(&area.id).copied()
             };
-            (goal_id(map, goal), numbered)
-        }));
+            match number {
+                Some(number) => {
+                    self.places.put(id.clone(), slot(number));
+                    wanted.push((id, vec![slot(number)]));
+                }
+                // Idle, and it was never put anywhere.
+                None => self.places.forget(&id),
+            }
+        }
+        for goal in &here {
+            let id = goal_id(map, goal);
+            let number = if goal.chosen {
+                goal.place
+            } else {
+                new.goals.get(&goal.id).copied()
+            };
+            if let Some(number) = number {
+                self.places.put(id.clone(), slot(number));
+            }
+            wanted.push((id, number.map(slot).into_iter().collect()));
+        }
+        if !(new.teams.is_empty() && new.goals.is_empty()) {
+            self.map.born.push(new);
+        }
         let rest = alone.iter().map(|agent| agent_id(agent));
         let rest = rest.chain(others.iter().map(|root| other_id(root)));
         wanted.extend(rest.map(|id| (id, unnumbered().collect())));

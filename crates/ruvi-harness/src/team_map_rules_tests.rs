@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::team_birth::Born;
 use crate::team_list::Teams;
 
 /// Teams `0..count` in the places the daemon gives, and `goals` of them.
@@ -108,4 +109,78 @@ fn no_card_moves_over_a_history_of_goals() {
             before = now;
         }
     }
+}
+
+/// The teams and goals of `teams_of`, as after the daemon kept `born`.
+fn kept(mut teams: Teams, born: &[Born]) -> Teams {
+    for born in born {
+        for area in &mut teams.areas {
+            if let Some(&n) = born.teams.get(&area.id) {
+                (area.place, area.chosen) = (n, true);
+            }
+        }
+        for goal in &mut teams.goals {
+            if let Some(&n) = born.goals.get(&goal.id) {
+                (goal.place, goal.chosen) = (Some(n), true);
+            }
+        }
+    }
+    teams
+}
+
+/// The places of the project's map only.
+fn project(map: &Cards) -> BTreeMap<String, (i64, i64)> {
+    let all = places_of(map).into_iter();
+    all.filter_map(|((map, id), at)| map.is_empty().then_some((id, at)))
+        .collect()
+}
+
+#[test]
+fn a_new_card_is_born_in_a_place_that_is_sent_to_be_kept() {
+    let goals = vec![(0, vec![0, 1]), (1, vec![2, 3])];
+    let map = draw(&teams_of(4, &goals), &mut Places::default());
+
+    let [born] = map.born.as_slice() else {
+        panic!("one project: {:?}", map.born);
+    };
+    assert_eq!(born.root, Path::new("/p/ruvi"));
+    assert_eq!(born.teams.len(), 4);
+    assert_eq!(born.goals.len(), 2);
+
+    // After Ruvi starts again, every card is where it was, and no other
+    // place is asked for.
+    let again = draw(
+        &kept(teams_of(4, &goals), &map.born),
+        &mut Places::default(),
+    );
+    assert_eq!(project(&again), project(&map));
+    assert!(again.born.is_empty(), "{:?}", again.born);
+}
+
+#[test]
+fn a_chosen_place_wins_over_what_this_ruvi_had() {
+    let goals = vec![(0, vec![0, 1])];
+    let mut places = Places::default();
+    let map = draw(&teams_of(2, &goals), &mut places);
+    let mut other = map.born.clone();
+    // Another Ruvi's choice came first.
+    other[0].goals.insert("g0".to_owned(), 8);
+    let now = draw(&kept(teams_of(2, &goals), &other), &mut places);
+    let goal = card_id("g", &Path::new("").join("g0"));
+    assert_eq!(project(&now)[&goal], (-1, 1));
+}
+
+#[test]
+fn a_team_with_nothing_to_do_holds_no_place_until_it_has_one_chosen() {
+    let map = draw(&teams_of(6, &[(0, vec![4, 5])]), &mut Places::default());
+    let born = &map.born[0];
+    assert_eq!(
+        born.teams.keys().collect::<Vec<_>>(),
+        ["t4", "t5"],
+        "only those with a goal"
+    );
+    // They take the nearest places, not the corners their numbers stood for.
+    let mut near: Vec<_> = born.teams.values().copied().collect();
+    near.sort_unstable();
+    assert_eq!(near, [1, 2]);
 }

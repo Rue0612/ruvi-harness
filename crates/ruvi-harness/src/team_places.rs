@@ -39,19 +39,6 @@ pub fn slot(number: u32) -> Slot {
     (column, side * ring.min(RINGS))
 }
 
-/// The places for a goal of the teams at `teams`: between them first.
-pub fn between(teams: &[Slot]) -> Vec<Slot> {
-    let far = |(c, r): Slot| -> i16 {
-        teams
-            .iter()
-            .map(|t| (t.0 - c).abs() + (t.1 - r).abs())
-            .sum()
-    };
-    let mut near = NEAR.to_vec();
-    near.sort_by_key(|slot| far(*slot));
-    near
-}
-
 /// Every place, the nearest to the middle first.
 fn nearest() -> impl Iterator<Item = Slot> {
     let rings = usize::from(RINGS.unsigned_abs()) - 1;
@@ -136,6 +123,21 @@ impl Places {
         }
         self.0.extend(given.clone());
         given
+    }
+
+    /// Puts card `id` at `at`, where it was chosen to be.
+    pub fn put(&mut self, id: String, at: Slot) {
+        self.0.insert(id, at);
+    }
+
+    /// Where card `id` is.
+    pub fn of(&self, id: &str) -> Option<Slot> {
+        self.0.get(id).copied()
+    }
+
+    /// Forgets where card `id` is.
+    pub fn forget(&mut self, id: &str) {
+        self.0.remove(id);
     }
 
     /// Whether card `id` has a place.

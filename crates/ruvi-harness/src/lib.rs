@@ -74,6 +74,8 @@ mod review_share;
 #[cfg(unix)]
 mod review_wire;
 #[cfg(unix)]
+mod team_birth;
+#[cfg(unix)]
 mod team_card;
 #[cfg(unix)]
 mod team_list;
@@ -83,7 +85,6 @@ mod team_map;
 mod team_map_cards;
 #[cfg(unix)]
 mod team_map_drafts;
-#[cfg(unix)]
 mod team_places;
 #[cfg(all(test, unix))]
 mod test_daemon;
