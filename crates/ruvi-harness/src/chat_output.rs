@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use ruvi_harnessd::agent_output::{CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES};
+use ruvi_harnessd::spend_format::format_turn_spend;
 use serde_json::Value;
 
 use ruvi_plugin_sdk::protocol::ChatBlockKind;
@@ -173,14 +174,27 @@ impl TurnOutput {
         if let Some(problem) = res["quotaProblem"].as_str() {
             out.push(note("quota", problem));
         }
+        if let Some(warnings) = res["quotaWarnings"].as_array() {
+            for warning in warnings.iter().filter_map(Value::as_str) {
+                out.push(note("quota", warning));
+            }
+        }
         let reason = res["report"]["stop_reason"]
             .as_str()
             .unwrap_or(NORMAL_STOPS[0]);
         let normal = NORMAL_STOPS.contains(&reason);
-        let text = if normal {
+        let spend = format_turn_spend(
+            res["turnUsage"]["tokens"].as_u64(),
+            res["turnUsage"]["costMicros"].as_u64(),
+        );
+        let base = if normal {
             format!("{} · turn ended", self.id)
         } else {
             format!("{} · turn ended: {}", self.id, clean(reason))
+        };
+        let text = match spend {
+            Some(spend) => format!("{base} · {spend}"),
+            None => base,
         };
         let end = match reason {
             CANCELLED_STOP => TurnEnd::Cancelled,

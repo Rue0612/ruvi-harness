@@ -30,6 +30,7 @@ fn parse_subcommands() {
     assert_eq!(parse("cancel a-1"), Ok(Subcommand::Cancel("a-1".into())));
     assert_eq!(parse("stop a-1"), Ok(Subcommand::Stop("a-1".into())));
     assert_eq!(parse("running"), Ok(Subcommand::Running));
+    assert_eq!(parse("usage"), Ok(Subcommand::Usage));
     assert_eq!(
         parse("checkpoint a-1"),
         Ok(Subcommand::Checkpoint("a-1".into(), None))
@@ -57,6 +58,7 @@ fn parse_subcommands() {
         "cancel",
         "stop",
         "running x",
+        "usage x",
     ] {
         assert!(parse(bad).is_err(), "{bad}");
     }
@@ -72,6 +74,7 @@ fn only_git_commands_take_the_busy_flag() {
         Subcommand::Cancel("a".into()),
         Subcommand::Stop("a".into()),
         Subcommand::Running,
+        Subcommand::Usage,
     ] {
         assert!(!sub.uses_git(), "{sub:?}");
     }
@@ -103,10 +106,21 @@ fn prompt_answers_become_messages() {
         "{}",
         killed.message
     );
-    assert_eq!(running_text(&json!({ "agents": [] })), "no running agents");
     assert_eq!(
-        running_text(&json!({ "agents": [{ "id": "c-1", "backend": "claude" }] })),
+        crate::usage::running_text(&json!({ "agents": [] })),
+        "no running agents"
+    );
+    assert_eq!(
+        crate::usage::running_text(&json!({ "agents": [{ "id": "c-1", "backend": "claude" }] })),
         "c-1 (claude)"
+    );
+    let warned = prompt_outcome(
+        "a-1",
+        &json!({ "text": "ok", "quotaWarnings": ["approaching session cost budget"] }),
+    );
+    assert_eq!(
+        warned,
+        Outcome::warn("a-1: ok; approaching session cost budget".into())
     );
 }
 

@@ -164,3 +164,69 @@ fn turn_end_tells_failures_from_cancels() {
     );
     assert_eq!(end, TurnEnd::Failed);
 }
+
+#[test]
+fn turn_end_formats_turn_spend_and_renders_soft_quota_warnings() {
+    let answer = Ok(json!({
+        "text": "Done.",
+        "report": { "stop_reason": "end_turn" },
+        "turnUsage": { "tokens": 4_200, "costMicros": 80_000 },
+        "quotaWarnings": [
+            "approaching session cost budget ($20.00 of $25.00 used, $5.00 remaining); checkpoint work, stop idle agents, or raise the cap in config.toml"
+        ]
+    }));
+    let (shown, last, end) = turn().end(&answer);
+    assert_eq!(
+        shown[1],
+        note(
+            "quota",
+            "approaching session cost budget ($20.00 of $25.00 used, $5.00 remaining); checkpoint work, stop idle agents, or raise the cap in config.toml"
+        )
+    );
+    assert_eq!(
+        last,
+        (
+            ChatBlockKind::TurnMeta,
+            "a-1 · turn ended · 4.2k tok · $0.08".to_owned()
+        )
+    );
+    assert_eq!(end, TurnEnd::Finished, "soft warnings stay non-blocking");
+}
+
+#[test]
+fn turn_end_omits_unreported_spend_and_keeps_uncounted_notice() {
+    let unreported = Ok(json!({
+        "text": "Done.",
+        "report": { "stop_reason": "end_turn" },
+        "turnUsage": {},
+        "quotaProblem": "agent `a-1` reported no usage, so the global spend cap does not count this turn"
+    }));
+    let (shown, last, end) = turn().end(&unreported);
+    assert_eq!(
+        shown[1],
+        note(
+            "quota",
+            "agent `a-1` reported no usage, so the global spend cap does not count this turn"
+        )
+    );
+    assert_eq!(
+        last,
+        (ChatBlockKind::TurnMeta, "a-1 · turn ended".to_owned())
+    );
+    assert_eq!(end, TurnEnd::Finished);
+
+    let tokens_only = Ok(json!({
+        "text": "",
+        "report": { "stop_reason": "cancelled" },
+        "turnUsage": { "tokens": 1_500 }
+    }));
+    let (_, last, end) = turn().end(&tokens_only);
+    assert_eq!(
+        last,
+        (
+            ChatBlockKind::TurnMeta,
+            "a-1 · turn ended: cancelled · 1.5k tok".to_owned()
+        )
+    );
+    assert_eq!(end, TurnEnd::Cancelled);
+}

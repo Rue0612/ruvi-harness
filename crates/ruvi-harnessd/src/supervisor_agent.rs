@@ -41,6 +41,8 @@ use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
+use crate::spend_format::TurnSpendSummary;
+use crate::supervisor::leases::TurnOutcome;
 use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
@@ -259,23 +261,27 @@ impl Supervisor {
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         let turn = self.run_turn(&slot, req, peer);
         self.close_if_idle(&slot);
-        let (report, problem) = turn?;
+        let out = turn?;
+        let turn_usage: TurnSpendSummary = out.usage.summary();
         Ok(json!({
-            "report": report,
-            "text": turn_text(&report),
+            "report": out.report,
+            "text": turn_text(&out.report),
             "proxyKilled": slot.proxy_killed(),
-            "quotaProblem": problem,
+            "quotaProblem": out.quota_problem,
+            "quotaWarnings": out.quota_warnings,
+            "turnUsage": turn_usage,
+            "budgetRemaining": self.budget_remaining(),
         }))
     }
 
-    /// Runs one turn, unless a spend cap refuses it, and returns its report
-    /// with what the user should be told about spend.
+    /// Runs one turn, unless a spend cap refuses it, and returns its report,
+    /// spend summary, and any quota problems or soft warnings.
     pub(crate) fn run_turn(
         &self,
         slot: &AgentSlot,
         req: AgentPromptParams,
         peer: Option<&mut dyn PeerAsk>,
-    ) -> Result<(TurnReport, Option<String>), RpcError> {
+    ) -> Result<TurnOutcome, RpcError> {
         let mode = req.mode.unwrap_or(ExecutionMode::Build);
         let ctx = ConfirmContext {
             info: &slot.info,
@@ -352,10 +358,9 @@ impl Supervisor {
         });
         // Recorded whatever happened, so a failed turn still counts.
         slot.stats.record(recorded.records());
+        let usage = recorded.hooks().usage();
         let ended_normally = result.as_ref().is_ok_and(ended_normally);
-        let agent_problem = slot
-            .spend()
-            .record(&recorded.hooks().usage(), ended_normally);
+        let agent_problem = slot.spend().record(&usage, ended_normally);
         let report = result.map_err(|err| {
             if slot.is_stopped() {
                 stopped_agent(&slot.info.id)
@@ -365,10 +370,13 @@ impl Supervisor {
                 (AGENT_ERROR, err.to_string())
             }
         })?;
-        let global_problem = self.check_session_budgets().err().map(|(_, msg)| msg);
-        let problems: Vec<String> = agent_problem.into_iter().chain(global_problem).collect();
-        let problem = (!problems.is_empty()).then(|| problems.join("; "));
-        Ok((report, problem))
+        let (quota_problem, quota_warnings) = self.finish_turn_spend(slot, agent_problem);
+        Ok(TurnOutcome {
+            report,
+            usage,
+            quota_problem,
+            quota_warnings,
+        })
     }
 
     /// Gives the agent the model chosen for it, and shows it the checkpoints
