@@ -136,6 +136,35 @@ impl Role {
     }
 }
 
+/// What stands on top of the models.
+#[derive(Clone, Copy, Debug)]
+pub enum Top<'a> {
+    /// The role they are for.
+    Role,
+    /// The roles of a chat's window.
+    Tabs,
+    /// One agent of the map.
+    Agent { id: &'a str, in_team: bool },
+}
+
+impl Top<'_> {
+    /// What the window says under the models.
+    const fn notes(self, role: Role) -> &'static [&'static str] {
+        match self {
+            Self::Agent { in_team: true, .. } => &[
+                "It does a task of a team, so it stays the same agent.",
+                "It remembers everything, from its next turn.",
+            ],
+            Self::Agent { .. } => &[
+                "Same agent: it remembers everything, from its next turn.",
+                "Another agent reads its chat again, which costs tokens,",
+                "and the chat goes to that company too.",
+            ],
+            Self::Role | Self::Tabs => role.notes(),
+        }
+    }
+}
+
 /// What `<CR>` on a line does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
@@ -191,25 +220,27 @@ pub fn roles(choices: &Choices) -> Screen {
     screen
 }
 
-/// The models to pick from for `role`. `now` marks the one it has. `tabs`
-/// puts the roles of a chat's window on top.
+/// The models to pick from for `role`, under `top`. `now` marks the one it
+/// has.
 #[must_use]
-pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, tabs: bool) -> Screen {
+pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, top: &Top<'_>) -> Screen {
     let mut screen = Screen::default();
-    if tabs {
-        let mut line = Vec::new();
-        for tab in CHAT_ROLES {
-            let (text, style) = if tab == role {
-                (format!("[{}]", tab.name()), Style::Accent)
-            } else {
-                (format!(" {} ", tab.name()), Style::Muted)
-            };
-            line.push(Span::new(text, style));
-            line.push(Span::new(" ", Style::Normal));
+    match *top {
+        Top::Role => screen.text(&format!("Model of: {}", role.name()), Style::Accent),
+        Top::Agent { id, .. } => screen.text(&format!("Model of: {}", clean(id)), Style::Accent),
+        Top::Tabs => {
+            let mut line = Vec::new();
+            for tab in CHAT_ROLES {
+                let (text, style) = if tab == role {
+                    (format!("[{}]", tab.name()), Style::Accent)
+                } else {
+                    (format!(" {} ", tab.name()), Style::Muted)
+                };
+                line.push(Span::new(text, style));
+                line.push(Span::new(" ", Style::Normal));
+            }
+            screen.add(line, Row::Text);
         }
-        screen.add(line, Row::Text);
-    } else {
-        screen.text(&format!("Model of: {}", role.name()), Style::Accent);
     }
     screen.text("", Style::Normal);
     let marked = |line: &mut Vec<Span>, choice: Option<&Choice>| {
@@ -227,7 +258,13 @@ pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, tabs: bool) -
         marked(&mut line, None);
         screen.add(line, Row::Pick(None));
     }
-    for agent in &choices.agents {
+    // An agent of a team only changes its model.
+    let only = match (top, now) {
+        (Top::Agent { in_team: true, .. }, Some(now)) => Some(now.agent.as_str()),
+        _ => None,
+    };
+    let agents = choices.agents.iter();
+    for agent in agents.filter(|a| only.is_none_or(|only| a.id == only)) {
         screen.text(&clean(&agent.id), Style::Muted);
         let choice = |model: Option<&String>| Choice {
             agent: agent.id.clone(),
@@ -247,7 +284,7 @@ pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, tabs: bool) -
         }
     }
     screen.text("", Style::Normal);
-    for note in role.notes() {
+    for note in top.notes(role) {
         screen.text(note, Style::Muted);
     }
     screen
