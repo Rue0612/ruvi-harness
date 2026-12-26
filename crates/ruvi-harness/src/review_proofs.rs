@@ -5,10 +5,10 @@
 //! The first run builds the workspace from nothing and can take minutes, so
 //! it runs in the background and never holds the editor or the chat.
 
-use crate::host::Host;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::proofs::PROOFS_TAG;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::chat::Target;

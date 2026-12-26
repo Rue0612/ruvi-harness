@@ -18,8 +18,8 @@ pub use crate::agents_map_cards::OnMap;
 use crate::agents_map_cards::{Cards, MUTED, NEW, OPEN, Running, cards};
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
-use crate::host::{Host, HostError};
 use crate::protocol::{INVALID_PARAMS, Level, methods};
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 
 /// The tab's title.
 const TITLE: &str = "Harness map";

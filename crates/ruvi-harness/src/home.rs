@@ -7,8 +7,8 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::host::{Host, HostError};
 use ruvi_harnessd::config::{HarnessConfig, KeysConfig};
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::Value;
 use tokio::sync::mpsc;
 

@@ -22,7 +22,6 @@ use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::host::{Host, HostError};
 #[cfg(test)]
 use crate::protocol::Position;
 use crate::protocol::methods;
@@ -33,6 +32,7 @@ pub(crate) use crate::review_wire::{Change, LeftOut, PROPOSE_BUDGET_BYTES, Skipp
 pub(crate) use crate::review_wire::{
     Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Prepared, Review, needs_join,
 };
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
 pub(crate) const REVIEW_POLICY: &str = "review";

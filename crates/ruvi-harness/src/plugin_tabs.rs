@@ -14,8 +14,8 @@ use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
-use crate::host::Host;
 use crate::protocol::{Level, PERMISSION_DENIED, methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Told, after the agent's id, when its chat goes on.
 const GOES_ON: &str = "goes on where it stopped";

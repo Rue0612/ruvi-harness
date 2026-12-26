@@ -7,9 +7,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::host::Host;
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, MUTATE_ACTION_ID, MUTATE_NODE_ID, clip};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
