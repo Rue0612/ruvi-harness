@@ -161,7 +161,7 @@ impl Fixture {
             secrets,
             stopped: AtomicBool::new(false),
             turns: AtomicU64::new(0),
-            spend: Mutex::new(AgentSpend::new(ID, "claude", SpendCap::default())),
+            spend: Mutex::new(AgentSpend::new(ID, SpendCap::default())),
             model: Mutex::new(RunningModel::new(None)),
             resources: Mutex::new(Some(ZoneResources {
                 proxy,
