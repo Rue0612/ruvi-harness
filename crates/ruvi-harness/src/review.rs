@@ -264,7 +264,7 @@ pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
 /// symbol (or a collapsed file node containing dual-edited symbols).
 fn mark_both_sides(node: &mut Value, file: &str, symbols: &[MarkedSymbol]) {
     let node_id = node["id"].as_str().unwrap_or_default();
-    let note = if node_id.starts_with("sym:") {
+    let detail = if node_id.starts_with("sym:") {
         let matched = symbols
             .iter()
             .any(|sym| format!("sym:{file}:{}:{}", sym.qualname, sym.kind) == node_id);
@@ -292,7 +292,7 @@ fn mark_both_sides(node: &mut Value, file: &str, symbols: &[MarkedSymbol]) {
         }
     }
     let body = node["body"].as_str().unwrap_or_default();
-    node["body"] = json!(clip(&format!("{body}{note}"), MAX_NODE_BODY_CHARS));
+    node["body"] = json!(clip(&format!("{body}{detail}"), MAX_NODE_BODY_CHARS));
 }
 
 /// Result of checking `daemon/status` and calling `review/prepare`.

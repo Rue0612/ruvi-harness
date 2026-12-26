@@ -121,12 +121,15 @@ fn validate_join_requests(files: &[JoinFileRequest]) -> Result<(), RpcError> {
     Ok(())
 }
 
+/// Maps each changed path to its `(base_blob, head_blob)` object ids.
+type DiffMap = BTreeMap<String, (Option<ObjectId>, Option<ObjectId>)>;
+
 /// Maps every changed path between `base` and `head` to `(base_blob, head_blob)`.
 fn load_diff_map(
     reader: &mut GitReader,
     base: ObjectId,
     head: ObjectId,
-) -> Result<BTreeMap<String, (Option<ObjectId>, Option<ObjectId>)>, RpcError> {
+) -> Result<DiffMap, RpcError> {
     let base_tree = reader.tree_of(base).map_err(err_code(REVIEW_ERROR))?;
     let head_tree = reader.tree_of(head).map_err(err_code(REVIEW_ERROR))?;
     let diff = reader
