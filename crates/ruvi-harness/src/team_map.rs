@@ -412,7 +412,11 @@ impl<'a> Drawing<'a, '_> {
         for area in &teams {
             let id = team_id(area);
             let all = in_area(&self.goals_of(&area.repo_root), &area.id);
-            let card = team_card(area, &all, false);
+            let mut card = team_card(area, &all, false);
+            if teams.len() > 1 {
+                // Its card is narrow: a long name goes on in this line.
+                card.lines.insert(0, Vec::new());
+            }
             self.put(&id, on, at(&id), Some(&team_map(area)), card);
             let theirs = |task: &&Task| task.area.as_ref() == Some(&area.id);
             let mut theirs = goal.tasks.iter().filter(theirs).peekable();

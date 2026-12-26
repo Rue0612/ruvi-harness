@@ -170,7 +170,7 @@ fn the_project_shows_its_teams_and_what_they_share() {
     );
     assert_eq!(
         outer["GOAL fast"].1[..2],
-        ["0 of 2 done · 2 teams", "1 needs you"]
+        [" 0 of 2 · 2 teams", "1 needs you"]
     );
     let idle = &outer["TEAM Help"];
     assert!(idle.1.is_empty(), "a team with no goal is one line");

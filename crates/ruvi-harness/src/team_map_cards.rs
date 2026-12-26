@@ -27,6 +27,8 @@ pub const DECIDE: &str = "decide";
 pub const READ: &str = "read";
 pub const READ_ALL: &str = "read_all";
 
+/// Longest heading in the list of actions, in characters.
+const MAX_SECTION: usize = 48;
 /// Most agents that a goal's card names.
 const NAMES: usize = 2;
 /// The name of a card whose agent does not exist yet.
@@ -195,12 +197,14 @@ fn names(goal: &Goal, area: Option<&str>) -> Vec<Value> {
 /// A goal on the map of `area` or of the project, or in the `middle` of its
 /// own.
 pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfig) -> Card {
-    let done = if goal.state == GoalState::Draft {
-        count(goal.tasks.len(), "task")
+    let all = goal.tasks.len();
+    let mut first = if goal.state == GoalState::Draft {
+        vec![span(&count(all, "task"), MUTED)]
     } else {
-        format!("{} of {} done", goal.done, goal.tasks.len())
+        let mut bar = span(&format!(" {} of {all}", goal.done), MUTED);
+        bar["progress"] = json!({ "done": goal.done, "total": all });
+        vec![bar]
     };
-    let mut first = vec![span(&done, MUTED)];
     if goal.areas.len() > 1 && !middle {
         first.push(span(SEPARATOR, MUTED));
         first.push(span(&format!("{} teams", goal.areas.len()), MUTED));
@@ -219,7 +223,7 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
         border: if goal.state == GoalState::Draft {
             "dashed"
         } else {
-            "rounded"
+            "square"
         },
         style: goal_style(goal),
         status: None,
@@ -363,7 +367,11 @@ pub fn task_card(
     let mut lines = vec![labelled("Task: ", &task.id, DEFAULT)];
     lines.extend(task_lines(goal, task, agent, owed));
     let mut actions = task_actions(task, keys);
-    actions.extend(goal_actions(goal, keys));
+    let section = cut_chars(&format!("The goal: {}", goal.name), MAX_SECTION);
+    actions.extend(goal_actions(goal, keys).into_iter().map(|mut action| {
+        action["section"] = json!(section);
+        action
+    }));
     Card {
         title: name.to_owned(),
         label: "AGENT",
