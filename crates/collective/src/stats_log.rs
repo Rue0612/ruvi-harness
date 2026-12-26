@@ -336,6 +336,15 @@ impl StatsLog {
     }
 }
 
+impl Drop for StatsLog {
+    /// Closing the file is not enough: a program being started holds a copy of
+    /// it for a moment, and the lock would last as long as that copy.
+    fn drop(&mut self) {
+        // On failure the lock still ends with the last copy of the file.
+        let _ = self.file.unlock();
+    }
+}
+
 fn encode(record: &StatsRecord) -> io::Result<Vec<u8>> {
     let line = Line {
         v: STATS_FORMAT_VERSION,

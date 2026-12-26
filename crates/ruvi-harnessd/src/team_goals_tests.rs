@@ -9,6 +9,7 @@ use serde_json::json;
 
 use super::{Goals, NewGoal};
 use crate::agent_activity::Changes;
+use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 
 const EXAMPLE: &str = include_str!("../../collective/src/plan/example.toml");
@@ -18,18 +19,25 @@ fn no_files() -> TeamFiles {
     TeamFiles::new(Path::new("/nonexistent"), 0)
 }
 
+fn no_areas() -> ProjectAreas {
+    ProjectAreas::new(Path::new("/nonexistent"))
+}
+
 fn goals() -> (Goals, String) {
     goals_in(no_files())
 }
 
 fn goals_in(files: TeamFiles) -> (Goals, String) {
-    let goals = Goals::new(Arc::new(Changes::default()), files);
-    let id = goals.add(NewGoal {
-        repo_root: PathBuf::from("/p"),
-        backend: "claude".to_owned(),
-        team: Team::new(Plan::from_toml(EXAMPLE).unwrap()).unwrap(),
-        max_tokens: Some(100),
-    });
+    let goals = Goals::new(Arc::new(Changes::default()), files, no_areas());
+    let id = goals
+        .add(NewGoal {
+            repo_root: PathBuf::from("/p"),
+            backend: "claude".to_owned(),
+            team: Team::new(Plan::from_toml(EXAMPLE).unwrap()).unwrap(),
+            max_tokens: Some(100),
+            area: None,
+        })
+        .unwrap();
     (goals, id)
 }
 
@@ -93,13 +101,16 @@ fn the_code_of_the_tests_is_not_listed() {
 #[test]
 fn hidden_characters_of_the_plan_are_seen_in_the_list() {
     let text = EXAMPLE.replace("The list of saved", "The\u{200b} list of saved");
-    let goals = Goals::new(Arc::new(Changes::default()), no_files());
-    goals.add(NewGoal {
-        repo_root: PathBuf::from("/p"),
-        backend: "claude".to_owned(),
-        team: Team::new(Plan::from_toml(&text).unwrap()).unwrap(),
-        max_tokens: None,
-    });
+    let goals = Goals::new(Arc::new(Changes::default()), no_files(), no_areas());
+    goals
+        .add(NewGoal {
+            repo_root: PathBuf::from("/p"),
+            backend: "claude".to_owned(),
+            team: Team::new(Plan::from_toml(&text).unwrap()).unwrap(),
+            max_tokens: None,
+            area: None,
+        })
+        .unwrap();
     let name = goals.list()[0]["name"].as_str().unwrap().to_owned();
     assert!(name.starts_with("The\\u200b list"), "{name}");
 }
@@ -122,12 +133,15 @@ fn a_number_is_not_given_twice() {
     let (goals, id) = goals();
     finish(&goals, &id);
     goals.read(None);
-    let again = goals.add(NewGoal {
-        repo_root: PathBuf::from("/p"),
-        backend: "claude".to_owned(),
-        team: Team::new(Plan::from_toml(EXAMPLE).unwrap()).unwrap(),
-        max_tokens: None,
-    });
+    let again = goals
+        .add(NewGoal {
+            repo_root: PathBuf::from("/p"),
+            backend: "claude".to_owned(),
+            team: Team::new(Plan::from_toml(EXAMPLE).unwrap()).unwrap(),
+            max_tokens: None,
+            area: None,
+        })
+        .unwrap();
     assert_eq!(again, "goal-2");
 }
 
@@ -148,7 +162,7 @@ fn a_goal_over_its_tokens_pauses_until_it_gets_more() {
 #[test]
 fn only_a_change_is_told() {
     let changes = Arc::new(Changes::default());
-    let goals = Goals::new(Arc::clone(&changes), no_files());
+    let goals = Goals::new(Arc::clone(&changes), no_files(), no_areas());
     assert_eq!(goals.list().len(), 0);
     goals.look("goal-1", |_| ());
     goals.change("goal-1", |_| ());
@@ -157,7 +171,11 @@ fn only_a_change_is_told() {
 
 /// The goals after the daemon started again.
 fn again(dir: &Path, days: u32) -> Goals {
-    let goals = Goals::new(Arc::new(Changes::default()), TeamFiles::new(dir, days));
+    let goals = Goals::new(
+        Arc::new(Changes::default()),
+        TeamFiles::new(dir, days),
+        ProjectAreas::new(dir),
+    );
     goals.load().unwrap();
     goals
 }
@@ -284,6 +302,7 @@ fn a_damaged_file_stays_out_and_its_number_is_not_given_again() {
         backend: "claude".to_owned(),
         team: Team::new(Plan::from_toml(EXAMPLE).unwrap()).unwrap(),
         max_tokens: None,
+        area: None,
     };
-    assert_eq!(goals.add(new), "goal-2");
+    assert_eq!(goals.add(new).unwrap(), "goal-2");
 }

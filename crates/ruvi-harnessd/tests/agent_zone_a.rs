@@ -278,7 +278,8 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     assert!(text.contains("login_write=denied home=ok"), "{text}");
     assert!(text.contains("proxy=http://127.0.0.1:"), "{text}");
     assert!(text.contains("host_file=denied"), "{text}");
-    let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS.len();
+    // `propose_team` is off by default.
+    let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS.len() - 1;
     assert!(
         text.contains(&format!("mcp_tools={tools}")),
         "the agent reaches its MCP socket through the daemon-named bridge: {text}"

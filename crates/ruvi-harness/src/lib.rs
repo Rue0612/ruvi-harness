@@ -51,6 +51,8 @@ mod review_proofs;
 mod review_rejoin;
 #[cfg(unix)]
 mod review_wire;
+#[cfg(unix)]
+mod team_card;
 #[cfg(all(test, unix))]
 mod test_daemon;
 #[cfg(unix)]

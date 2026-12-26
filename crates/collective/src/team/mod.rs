@@ -7,10 +7,13 @@
 //! threads and may be late, so it names its agent: news of one that no
 //! longer has the task is refused.
 
+pub mod areas;
 mod brief;
 mod saved;
 mod work;
 
+#[cfg(test)]
+mod areas_tests;
 #[cfg(test)]
 mod brief_tests;
 #[cfg(test)]

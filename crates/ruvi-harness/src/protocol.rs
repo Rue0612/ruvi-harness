@@ -205,6 +205,9 @@ pub struct ConfirmParams {
     pub message: String,
     pub choices: Vec<ConfirmChoice>,
     pub cancel_id: Option<String>,
+    /// The choice selected at first; without it, the cancel choice or the last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_id: Option<String>,
     /// The block of the plugin's chat that asks, instead of a dialog. Older
     /// Ruvi hosts ignore it and open the dialog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
