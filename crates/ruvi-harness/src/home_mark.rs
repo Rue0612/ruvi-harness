@@ -3,7 +3,9 @@
 //! typed. Then it builds itself from the bottom up, with the dots flying into
 //! it, and again after each blink.
 
-use crate::protocol_home::{Span, Style};
+use ruvi_plugin_sdk::protocol::{Span, Style};
+
+use crate::mode::span;
 
 /// The finished mark, line by line: the r, then the cursor and its dots.
 const MARK: &[(&str, &str)] = &[
@@ -76,18 +78,18 @@ impl Mark {
 
     /// The mark's lines, all [`WIDTH`] columns wide.
     pub(crate) fn lines(self) -> Vec<Vec<Span>> {
-        let margin = Span::new(" ".repeat(DOTS_WIDTH), Style::Normal);
+        let margin = span(" ".repeat(DOTS_WIDTH), Style::Normal);
         let cursor = self.cursor.rows();
         let lines = MARK.iter().zip(cursor);
         lines
             .map(|((letter, _), cursor)| {
-                let cursor = Span::new(cursor, Style::Brand);
+                let cursor = span(cursor, Style::Brand);
                 if self.letter {
-                    let letter = Span::new(*letter, Style::Normal);
+                    let letter = span(*letter, Style::Normal);
                     vec![margin.clone(), letter, cursor]
                 } else {
                     let rest = " ".repeat(letter.chars().count());
-                    vec![margin.clone(), cursor, Span::new(rest, Style::Normal)]
+                    vec![margin.clone(), cursor, span(rest, Style::Normal)]
                 }
             })
             .collect()

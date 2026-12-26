@@ -2,10 +2,11 @@
 //! and the models to pick from for one of them. Only lines; `models_view`
 //! asks the daemon and takes the keys.
 
+use ruvi_plugin_sdk::protocol::{Span, Style};
 use serde::{Deserialize, Serialize};
 
 use crate::chat_output::clean;
-use crate::protocol_home::{Span, Style};
+use crate::mode::span;
 
 /// Between an agent's name and its model.
 const SEPARATOR: &str = " · ";
@@ -161,7 +162,7 @@ impl Screen {
     }
 
     fn text(&mut self, text: &str, style: Style) {
-        self.add(vec![Span::new(text, style)], Row::Text);
+        self.add(vec![span(text, style)], Row::Text);
     }
 }
 
@@ -171,13 +172,13 @@ pub fn roles(choices: &Choices) -> Screen {
     let mut screen = Screen::default();
     for role in HOME_ROLES {
         let value = match choices.own(role) {
-            Some(choice) => Span::new(choice.name(), Style::Ok),
-            None if role == Role::Default => Span::new("not chosen", Style::Muted),
-            None => Span::new("default", Style::Muted),
+            Some(choice) => span(choice.name(), Style::Ok),
+            None if role == Role::Default => span("not chosen", Style::Muted),
+            None => span("default", Style::Muted),
         };
         let line = vec![
-            Span::new(format!("{:NAME_COLUMNS$}", role.name()), Style::Normal),
-            Span::new(format!("{:ABOUT_COLUMNS$}", role.about()), Style::Muted),
+            span(format!("{:NAME_COLUMNS$}", role.name()), Style::Normal),
+            span(format!("{:ABOUT_COLUMNS$}", role.about()), Style::Muted),
             value,
         ];
         screen.add(line, Row::Role(role));
@@ -204,8 +205,8 @@ pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, tabs: bool) -
             } else {
                 (format!(" {} ", tab.name()), Style::Muted)
             };
-            line.push(Span::new(text, style));
-            line.push(Span::new(" ", Style::Normal));
+            line.push(span(text, style));
+            line.push(span(" ", Style::Normal));
         }
         screen.add(line, Row::Text);
     } else {
@@ -214,15 +215,15 @@ pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, tabs: bool) -
     screen.text("", Style::Normal);
     let marked = |line: &mut Vec<Span>, choice: Option<&Choice>| {
         if choice == now {
-            line.push(Span::new("  now", Style::Ok));
+            line.push(span("  now", Style::Ok));
         }
     };
     if !matches!(role, Role::ThisChat | Role::Default) {
         let default = choices.default.as_ref();
         let default = default.map_or_else(|| "not chosen".to_owned(), Choice::name);
         let mut line = vec![
-            Span::new(USE_DEFAULT, Style::Normal),
-            Span::new(format!("  {default}"), Style::Muted),
+            span(USE_DEFAULT, Style::Normal),
+            span(format!("  {default}"), Style::Muted),
         ];
         marked(&mut line, None);
         screen.add(line, Row::Pick(None));
@@ -241,7 +242,7 @@ pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, tabs: bool) -
         }
         for choice in offered {
             let model = choice.model.as_deref().unwrap_or(BY_ITSELF);
-            let mut line = vec![Span::new(format!("  {}", clean(model)), Style::Normal)];
+            let mut line = vec![span(format!("  {}", clean(model)), Style::Normal)];
             marked(&mut line, Some(&choice));
             screen.add(line, Row::Pick(Some(choice)));
         }

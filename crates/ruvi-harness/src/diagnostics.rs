@@ -7,10 +7,9 @@
 //! `lsp_diagnostics` tool. Without an answer the prompt carries none, and
 //! the tool says so.
 
+use ruvi_plugin_sdk::protocol::{EditorDiagnosticsParams, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::Value;
-
-use crate::protocol::{EditorDiagnosticsParams, methods};
 
 /// The key of the diagnostics in the `agent/prompt` params.
 pub const PROMPT_KEY: &str = "diagnostics";

@@ -10,6 +10,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::chats::messages::Block;
+use ruvi_plugin_sdk::protocol::{
+    ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatPlaceParams,
+    ChatUpdateParams, ChatWriteParams, TabRef, methods,
+};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -20,10 +24,6 @@ use crate::chat_history::{Saver, TOGETHER, writer};
 use crate::chat_marks::Mark;
 use crate::chat_output::{ChatOut, clean};
 use crate::news::News;
-use crate::protocol::{
-    ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatPlaceParams,
-    ChatUpdateParams, ChatWriteParams, methods,
-};
 
 /// Blocks Ruvi keeps in a chat; the oldest go first (`:help plugin-api`).
 const KEPT_BLOCKS: u64 = 2000;
@@ -140,7 +140,7 @@ impl Feed {
             shown.push(ChatBlock { id, kind, text });
         }
         drop(state);
-        let tab = self.tab;
+        let tab = TabRef(self.tab);
         for blocks in shown.chunks(TOGETHER) {
             let blocks = blocks.to_vec();
             self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
@@ -292,7 +292,7 @@ impl Feed {
             shown.clone_from(&text);
         }
         self.keep(&state, block);
-        let tab = self.tab;
+        let tab = TabRef(self.tab);
         self.call(methods::CHAT_UPDATE, &ChatUpdateParams { tab, block, text });
     }
 
@@ -354,7 +354,7 @@ impl Feed {
 
     fn send_waiting(&self, state: &State) {
         let blocks = state.waiting.iter().copied().collect();
-        let tab = self.tab;
+        let tab = TabRef(self.tab);
         self.call(methods::CHAT_PENDING, &ChatPendingParams { tab, blocks });
         self.news.tell();
     }
@@ -392,7 +392,7 @@ impl Feed {
         state.origins = state.origins.split_off(&oldest);
         state.shown.insert(id, (kind, text.clone()));
         let blocks = vec![ChatBlock { id, kind, text }];
-        let tab = self.tab;
+        let tab = TabRef(self.tab);
         self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
         id
     }
@@ -414,7 +414,7 @@ impl Feed {
                 if let Some((_, shown)) = state.shown.get_mut(&block) {
                     shown.push_str(&text);
                 }
-                let tab = self.tab;
+                let tab = TabRef(self.tab);
                 self.call(methods::CHAT_WRITE, &ChatWriteParams { tab, block, text });
                 (block, chars + added)
             } else {

@@ -1,3 +1,5 @@
+use ruvi_plugin_sdk::protocol::TabRef;
+
 use super::*;
 
 fn ask(tool: &str, summary: &str, input: &str) -> Ask {
@@ -9,7 +11,10 @@ fn ask(tool: &str, summary: &str, input: &str) -> Ask {
     }
 }
 
-const AT: ChatBlockRef = ChatBlockRef { tab: 1, block: 2 };
+const AT: ChatBlockRef = ChatBlockRef {
+    tab: TabRef(1),
+    block: 2,
+};
 
 #[test]
 fn a_card_says_what_its_agent_wants_to_do() {

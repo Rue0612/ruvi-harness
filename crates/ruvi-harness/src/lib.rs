@@ -61,8 +61,6 @@ mod plan_text;
 #[cfg(unix)]
 mod plan_view;
 pub mod plugin;
-pub mod protocol;
-pub mod protocol_home;
 #[cfg(unix)]
 mod review;
 mod review_accepted;

@@ -1,10 +1,10 @@
 //! What an agent of a team asks the user for (harness decision `0049`).
 
 use ruvi_harnessd::agent_shell::TOOL_SHELL;
+use ruvi_plugin_sdk::protocol::{ChatBlockRef, UiConfirmParams};
 use serde_json::json;
 
 use crate::confirm::{self, DENY, TITLE_LIMIT};
-use crate::protocol::{ChatBlockRef, ConfirmParams};
 use crate::team_list::Ask;
 
 /// `run a command`, `use 2 tools`: what the calls of `asks` would do.
@@ -33,7 +33,7 @@ fn one_line(ask: &Ask) -> Option<String> {
 ///
 /// It has no choice for a chat that closes: that is no answer, and the call
 /// goes on waiting.
-pub fn card(ask: &Ask, at: ChatBlockRef) -> Option<ConfirmParams> {
+pub fn card(ask: &Ask, at: ChatBlockRef) -> Option<UiConfirmParams> {
     let Ask {
         tool,
         summary,
@@ -41,7 +41,7 @@ pub fn card(ask: &Ask, at: ChatBlockRef) -> Option<ConfirmParams> {
         ..
     } = ask;
     let whole = json!({ "tool": tool, "summary": summary, "input": input });
-    let mut params = ConfirmParams {
+    let mut params = UiConfirmParams {
         cancel_id: None,
         default_id: Some(DENY.to_owned()),
         ..confirm::card(&whole, at)?

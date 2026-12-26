@@ -8,9 +8,10 @@
 use std::time::Duration;
 
 use ruvi_harnessd::config::HomeConfig;
+use ruvi_plugin_sdk::protocol::{Span, Style};
 
 use crate::home_mark::{self, Big, Mark};
-use crate::protocol_home::{Span, Style};
+use crate::mode::span;
 
 /// The first word of the name, which is typed.
 const TYPED: &str = "ruvi";
@@ -58,10 +59,10 @@ fn cursor(state: Cursor, letter: &str) -> Span {
     match state {
         Cursor::Lit => Span {
             bg: Some(Style::Brand),
-            ..Span::new(letter, Style::Background)
+            ..span(letter, Style::Background)
         },
-        Cursor::Dark => Span::new(letter, Style::Normal),
-        Cursor::Dots(dots) => Span::new(dots, Style::Brand),
+        Cursor::Dark => span(letter, Style::Normal),
+        Cursor::Dots(dots) => span(dots, Style::Brand),
     }
 }
 
@@ -69,22 +70,19 @@ fn cursor(state: Cursor, letter: &str) -> Span {
 fn name(mut spans: Vec<Span>) -> Vec<Span> {
     let used: usize = spans.iter().map(|s| s.text.chars().count()).sum();
     let width = TYPED.len() + 1 + FORMED.len();
-    spans.push(Span::new(
-        " ".repeat(width.saturating_sub(used)),
-        Style::Normal,
-    ));
+    spans.push(span(" ".repeat(width.saturating_sub(used)), Style::Normal));
     spans
 }
 
 /// The letters of `harness` after the h.
 fn rest_of_formed() -> Span {
-    Span::new(&FORMED[1..], Style::Normal)
+    span(&FORMED[1..], Style::Normal)
 }
 
 /// The whole name with the cursor on the h.
 fn finished(state: Cursor) -> (Mark, Vec<Span>) {
     let line = name(vec![
-        Span::new(format!("{TYPED} "), Style::Normal),
+        span(format!("{TYPED} "), Style::Normal),
         cursor(state, &FORMED[..1]),
         rest_of_formed(),
     ]);
@@ -96,7 +94,7 @@ fn forming(index: usize, frame: usize) -> Option<Span> {
     let age = (frame * FIFTHS).checked_sub(index * LETTER_DELAY)?;
     if age >= FORMS {
         let letter = FORMED.chars().nth(index + 1)?;
-        return Some(Span::new(letter, Style::Normal));
+        return Some(span(letter, Style::Normal));
     }
     // 1.6 steps a frame.
     let step = (age * 8 / 25).min(SETTLING.len() - 1);
@@ -105,7 +103,7 @@ fn forming(index: usize, frame: usize) -> Option<Span> {
     } else {
         Style::Normal
     };
-    Some(Span::new(SETTLING[step], style))
+    Some(span(SETTLING[step], style))
 }
 
 /// Every frame of the animation, in order. With it off, only the last one.
@@ -126,7 +124,7 @@ pub fn frames(config: &HomeConfig) -> Vec<Frame> {
         frames.push(Frame { mark, name, lasts });
     };
     let typed = |text: &str, state| {
-        let line = name(vec![Span::new(text, Style::Normal), cursor(state, " ")]);
+        let line = name(vec![span(text, Style::Normal), cursor(state, " ")]);
         let big = match state {
             Cursor::Lit => Big::Block,
             // It comes apart, and builds itself in the next frames.
@@ -151,7 +149,7 @@ pub fn frames(config: &HomeConfig) -> Vec<Frame> {
     );
     for frame in 0..BUILD_FRAMES {
         let spinner = Cursor::Dots(SPINNER[frame % SPINNER.len()]);
-        let mut spans = vec![Span::new(&*after, Style::Normal), cursor(spinner, " ")];
+        let mut spans = vec![span(&*after, Style::Normal), cursor(spinner, " ")];
         spans.extend((0..FORMED.len() - 1).map_while(|index| forming(index, frame)));
         add(
             (
@@ -191,7 +189,7 @@ pub fn logo(frame: &Frame) -> Vec<Vec<Span>> {
     let mut lines = frame.mark.lines();
     let width: usize = frame.name.iter().map(|s| s.text.chars().count()).sum();
     let left = home_mark::WIDTH.saturating_sub(width) / 2;
-    let mut line = vec![Span::new(" ".repeat(left), Style::Normal)];
+    let mut line = vec![span(" ".repeat(left), Style::Normal)];
     line.extend_from_slice(&frame.name);
     lines.push(Vec::new());
     lines.push(line);

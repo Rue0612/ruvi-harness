@@ -1,17 +1,17 @@
 //! The agent and model of one chat (harness decision `0042`): shown under
 //! it, and changed from the window of AI models.
 
+use ruvi_plugin_sdk::protocol::{
+    InputRef, Style, UiInputKeyParams, UiInputStatusParams, ViewKey, methods,
+};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::{Chats, Start, Target};
 use crate::chat_output;
-use crate::mode::Mode;
+use crate::mode::{Mode, span, view_key};
 use crate::models_rows::Choice;
 use crate::models_view::{FromChat, ask};
-use crate::protocol_home::{
-    InputKeyParams, InputStatusParams, Span, Style, ViewKey, methods as home_methods,
-};
 
 /// What the box sends for the key that opens the window.
 pub(super) const CHANGE_AI: &str = "ai";
@@ -35,12 +35,15 @@ pub(super) async fn running(target: &Target) -> Option<Choice> {
 pub(super) fn show_status(host: &Host, input: u64, mode: Mode, ai: Option<&Choice>) {
     let mut status = vec![mode.span()];
     if let Some(ai) = ai {
-        status.push(Span::new(format!(" · {}", ai.name()), Style::Muted));
+        status.push(span(format!(" · {}", ai.name()), Style::Muted));
     }
     let host = host.clone();
     tokio::spawn(async move {
-        let params = InputStatusParams { input, status };
-        let shown = host.request::<_, Value>(home_methods::UI_INPUT_STATUS, &params);
+        let params = UiInputStatusParams {
+            input: InputRef(input),
+            status,
+        };
+        let shown = host.request::<_, Value>(methods::UI_INPUT_STATUS, &params);
         if let Err(err) = shown.await {
             eprintln!("ruvi-harness: cannot show the mode: {err}");
         }
@@ -51,7 +54,10 @@ impl Chats {
     /// The chat whose box asks for the window of AI models with a
     /// `ui/input/key`.
     pub fn asks_ai(&self, params: &Value) -> Option<FromChat> {
-        let InputKeyParams { input, action } = serde_json::from_value(params.clone()).ok()?;
+        let UiInputKeyParams {
+            input: InputRef(input),
+            action,
+        } = serde_json::from_value(params.clone()).ok()?;
         let chats = self.lock();
         let chat = chats.get(&input).filter(|_| action == CHANGE_AI)?;
         Some(FromChat {
@@ -110,7 +116,7 @@ impl Chats {
 pub(super) fn box_keys(start: &Start) -> Vec<ViewKey> {
     let mut keys = vec![Mode::key(&start.mode_key)];
     if !start.ai_key.is_empty() {
-        keys.push(ViewKey::new(&start.ai_key, CHANGE_AI, "AI"));
+        keys.push(view_key(&start.ai_key, CHANGE_AI, "AI"));
     }
     keys
 }
