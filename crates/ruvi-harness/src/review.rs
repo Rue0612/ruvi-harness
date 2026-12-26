@@ -40,6 +40,9 @@ pub(crate) use crate::review_wire::{LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_
 pub(crate) const REVIEW_POLICY: &str = "review";
 /// Title prefix of a turn's review tab.
 const REVIEW_TITLE_PREFIX: &str = "Review";
+/// Said of the file of a judging test.
+const JUDGED_THIS_WORK: &str = "is the test of the plan that judged this work. \
+    The agent did not write it.";
 
 /// Runs the review of `target`'s last turn. `opened` gets the review's id
 /// and note as soon as Ruvi opened it, before its map: the user may end it
@@ -147,11 +150,16 @@ pub(crate) struct Work {
 }
 
 impl Work {
-    /// What of `review` stays on the agent's branch, and what both sides
-    /// changed, if anything.
+    /// Which file is the test that judged the work, what of `review` stays on
+    /// the agent's branch, and what both sides changed, if anything.
     pub(crate) fn summary(&self, review: &Review) -> Option<String> {
         let branch = format!("{BRANCH_PREFIX}{}", self.target.id);
-        review.summary(&branch, &self.plan.skipped)
+        let test = self.plan.judging_test.as_ref();
+        let test = test.filter(|path| review.proposed_paths.contains(*path));
+        let test = test.map(|path| format!("{path} {JUDGED_THIS_WORK}"));
+        let rest = review.summary(&branch, &self.plan.skipped);
+        let parts: Vec<String> = test.into_iter().chain(rest).collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
     /// What the chat says of review `id`.

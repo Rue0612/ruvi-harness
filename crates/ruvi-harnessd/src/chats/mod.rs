@@ -80,6 +80,9 @@ pub struct Chat {
     /// review starts there.
     #[serde(default)]
     pub reviewed: Option<String>,
+    /// They also got to the test that judged the work.
+    #[serde(default)]
+    pub reviewed_test: bool,
     /// The AI model the agent runs, or `None` for the one it uses by itself.
     #[serde(default)]
     pub model: Option<String>,
