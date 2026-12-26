@@ -129,7 +129,7 @@ fn what_both_sides_hear_has_no_word_of_the_output() {
         )
     };
     let told = together(&run(101, &stdout("src/tests.rs:6:5"), ""));
-    assert_eq!(told.message, "it fails when it runs");
+    assert_eq!(told.message, "it panics");
     assert_eq!(told.at.as_deref(), Some("crates/a/src/tests.rs"));
     let elsewhere = together(&run(101, &stdout("secret words:6:5"), ""));
     assert_eq!(elsewhere.at, None);

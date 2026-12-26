@@ -176,9 +176,11 @@ pub fn a_broken_contract_fails_both_sides() {
 
     // The stub is no work of the reader.
     let ask = json!({ "repoPath": fx.repo, "id": agent(READER) });
-    let review = call(&sup, "review/prepare", &ask).unwrap()["plan"].to_string();
-    assert!(review.contains("src/show.rs"), "{review}");
-    assert!(!review.contains("src/count.rs"), "{review}");
+    let review = call(&sup, "review/prepare", &ask).unwrap();
+    let changes = review["plan"]["changes"].as_array().unwrap();
+    let changed: Vec<_> = changes.iter().map(|change| &change["path"]).collect();
+    assert!(changed.contains(&&json!("src/show.rs")), "{changed:?}");
+    assert!(!changed.contains(&&json!("src/count.rs")), "{changed:?}");
 
     let tests = fx.data.join("team-tests");
     assert!(tests.exists());

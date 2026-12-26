@@ -38,7 +38,7 @@ const CODE_DIGITS: usize = 4;
 /// What a stub's `todo!()` says.
 const STUB_PANIC: &str = "not yet implemented";
 /// How a test of several agents' work failed.
-const FAILS_TOGETHER: &str = "it fails when it runs";
+const FAILS_TOGETHER: &str = "it panics";
 const NO_BUILD_TOGETHER: &str = "it does not build";
 /// How the compiler names the place of an error.
 const ARROW: &str = "--> ";
