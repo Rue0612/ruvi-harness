@@ -19,8 +19,8 @@ use std::time::Duration;
 use collective::private_fs::{create_private_dir, private_options};
 use ruvi_harness_sandbox::{
     Bubblewrap, DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, HelperSpec,
-    LOADER_DIRS, NO_GLOBAL_CONFIG, REPORT_PREFIX, ResourceLimits, SANDBOX_FAILURE_EXIT,
-    SYSTEM_READ_DIRS, SandboxPolicy, helper_bwrap_args,
+    LOADER_DIRS, NO_GLOBAL_CONFIG, REPORT_PREFIX, ResourceLimits, SYSTEM_READ_DIRS, SandboxPolicy,
+    helper_bwrap_args,
 };
 
 use super::{DEFAULT_MAX_JOIN_BYTES, JoinError, LineMergeOutcome, LineMerger};
@@ -34,6 +34,8 @@ pub const DEFAULT_MERGE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_STDERR_BYTES: usize = 1024;
 /// Maximum conflict exit code defined by `git merge-file` (clamped at 127).
 const MAX_CONFLICT_EXIT: i32 = 127;
+/// Opening conflict marker line written by `git merge-file -p -q -- current base other`.
+const CONFLICT_MARKER_LINE: &[u8] = b"<<<<<<< current";
 /// Working directory of the `bwrap` launcher itself.
 const LAUNCHER_WORKING_DIR: &str = "/";
 /// Fixed staging filenames inside the private `0700` staging directory.
@@ -46,7 +48,8 @@ const STAGING_PREFIX: &str = "merge-";
 const MAX_STAGING_ATTEMPTS: usize = 64;
 
 /// Git switches before `merge-file`: disable hooks, attributes, fsmonitor,
-/// locks, and replace refs even if anything ever pointed at a repository.
+/// locks, replace refs, and custom conflict styles even if anything ever
+/// pointed at a repository.
 const SAFETY_ARGS: &[&str] = &[
     "--no-replace-objects",
     "--no-optional-locks",
@@ -56,6 +59,8 @@ const SAFETY_ARGS: &[&str] = &[
     "core.hooksPath=/dev/null",
     "-c",
     "core.attributesFile=/dev/null",
+    "-c",
+    "merge.conflictStyle=merge",
 ];
 
 /// Fixed `merge-file` invocation in exact `git merge-file <current> <base> <other>` order.
@@ -69,7 +74,7 @@ const MERGE_FILE_ARGS: &[&str] = &[
     OTHER_FILE,
 ];
 
-/// The sole environment variables passed to confined `git merge-file`.
+/// The base environment variables passed to confined `git merge-file`.
 const MERGE_ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG),
@@ -126,11 +131,19 @@ impl MergeFileSandbox {
             .chain(MERGE_FILE_ARGS)
             .map(OsString::from)
             .collect();
+        let mut env: Vec<(&str, &str)> = MERGE_ENV.to_vec();
+        if let Some(ceiling) = staging_dir
+            .parent()
+            .and_then(Path::to_str)
+            .filter(|path| !path.is_empty())
+        {
+            env.push(("GIT_CEILING_DIRECTORIES", ceiling));
+        }
         let policy = self.policy(staging_dir);
         let spec = HelperSpec {
             policy: &policy,
             working_dir: staging_dir,
-            env: MERGE_ENV,
+            env: &env,
         };
         let mut command = self.bubblewrap.command();
         command
@@ -245,12 +258,13 @@ fn run_merge_command(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(JoinError::MergeSpawn)?;
-    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+    let pipes = (child.stdout.take(), child.stderr.take());
+    let watchdog = Watchdog::spawn(child);
+    let (Some(stdout), Some(stderr)) = pipes else {
         return Err(JoinError::MergeFailed {
             detail: "no output pipes".to_owned(),
         });
     };
-    let watchdog = Watchdog::spawn(child);
     watchdog.arm(timeout);
     let stderr_reader = std::thread::spawn(move || read_capped(stderr, MAX_STDERR_BYTES));
     let mut output = Vec::new();
@@ -280,8 +294,10 @@ fn run_merge_command(
 /// Maps `git merge-file -p -q` exit status, stdout, and stderr into a
 /// fail-closed [`LineMergeOutcome`].
 ///
-/// Sandbox trampoline errors (`ruvi-harness sandbox: error:`) and `bwrap`
-/// failures (which exit non-zero with empty stdout) are always reported as
+/// `git merge-file` encodes conflict counts in exit codes `1..=127` (including
+/// `125`). Sandbox trampoline errors (`ruvi-harness sandbox: error:`), `bwrap`
+/// failures (empty stdout), and any non-conflict output lacking a
+/// `<<<<<<< current` marker line are always reported as
 /// [`JoinError::MergeFailed`] rather than misclassified as benign line
 /// conflicts.
 pub(crate) fn classify_exit_code(
@@ -297,11 +313,7 @@ pub(crate) fn classify_exit_code(
     }
     match code {
         Some(0) => Ok(LineMergeOutcome::Clean(stdout)),
-        Some(c)
-            if (1..=MAX_CONFLICT_EXIT).contains(&c)
-                && c != SANDBOX_FAILURE_EXIT
-                && !stdout.is_empty() =>
-        {
+        Some(c) if (1..=MAX_CONFLICT_EXIT).contains(&c) && has_conflict_marker(&stdout) => {
             Ok(LineMergeOutcome::Conflict)
         }
         other => {
@@ -317,6 +329,14 @@ pub(crate) fn classify_exit_code(
             Err(JoinError::MergeFailed { detail })
         }
     }
+}
+
+/// Returns `true` when `stdout` contains a `git merge-file` opening conflict
+/// marker line (`<<<<<<< current`), tolerating optional `\r` line endings.
+fn has_conflict_marker(stdout: &[u8]) -> bool {
+    stdout
+        .split(|&byte| byte == b'\n')
+        .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == CONFLICT_MARKER_LINE)
 }
 
 /// Allocates a fresh owner-only (`0700`) staging directory under `root`.

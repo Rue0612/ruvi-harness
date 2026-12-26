@@ -42,6 +42,7 @@ fn confined_merge_file_sandbox_enforces_ro_staging_env_and_arg_order() {
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG),
         ("GIT_ATTR_NOSYSTEM", "1"),
+        ("GIT_CEILING_DIRECTORIES", "/var/tmp"),
         ("LC_ALL", "C"),
     ] {
         let found = args
@@ -49,6 +50,12 @@ fn confined_merge_file_sandbox_enforces_ro_staging_env_and_arg_order() {
             .any(|w| w[0] == "--setenv" && w[1] == key && w[2] == val);
         assert!(found, "missing --setenv {key} {val} in {args:?}");
     }
+
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == "-c" && w[1] == "merge.conflictStyle=merge"),
+        "missing -c merge.conflictStyle=merge in {args:?}"
+    );
 
     let tail: Vec<&str> = args[args.len() - 7..].iter().map(String::as_str).collect();
     assert_eq!(
@@ -74,7 +81,12 @@ fn classify_exit_code_distinguishes_clean_conflict_and_sandbox_errors() {
         LineMergeOutcome::Conflict
     );
     assert_eq!(
-        classify_exit_code(Some(127), b"<<<<<<<\n".to_vec(), "").unwrap(),
+        classify_exit_code(
+            Some(127),
+            b"<<<<<<< current\n=======\n>>>>>>> other\n".to_vec(),
+            "",
+        )
+        .unwrap(),
         LineMergeOutcome::Conflict
     );
 
@@ -91,6 +103,10 @@ fn classify_exit_code_distinguishes_clean_conflict_and_sandbox_errors() {
     let err = classify_exit_code(Some(1), Vec::new(), "bwrap: uid map failed").unwrap_err();
     assert!(matches!(err, JoinError::MergeFailed { .. }));
 
+    // Non-conflict stdout with exit 1 MUST NOT be treated as LineConflict.
+    let err = classify_exit_code(Some(1), b"unexpected error text\n".to_vec(), "").unwrap_err();
+    assert!(matches!(err, JoinError::MergeFailed { .. }));
+
     // Git fatal error (255) or signal (None) -> MergeFailed.
     assert!(matches!(
         classify_exit_code(Some(255), Vec::new(), "fatal: cannot open"),
@@ -98,6 +114,57 @@ fn classify_exit_code_distinguishes_clean_conflict_and_sandbox_errors() {
     ));
     assert!(matches!(
         classify_exit_code(None, Vec::new(), ""),
+        Err(JoinError::MergeFailed { .. })
+    ));
+}
+
+#[test]
+fn classify_exit_code_handles_125_conflicts_and_fails_closed_on_sandbox_errors() {
+    // Legitimate 125-conflict git merge-file run with normal Landlock ABI stderr.
+    assert_eq!(
+        classify_exit_code(
+            Some(SANDBOX_FAILURE_EXIT),
+            b"<<<<<<< current\na\n=======\nb\n>>>>>>> other\n".to_vec(),
+            &format!("{REPORT_PREFIX} landlock abi 3\n"),
+        )
+        .unwrap(),
+        LineMergeOutcome::Conflict
+    );
+
+    // CRLF conflict markers on exit 125 are also recognized.
+    assert_eq!(
+        classify_exit_code(
+            Some(SANDBOX_FAILURE_EXIT),
+            b"line\r\n<<<<<<< current\r\na\r\n=======\r\nb\r\n>>>>>>> other\r\n".to_vec(),
+            &format!("{REPORT_PREFIX} landlock abi 3\n"),
+        )
+        .unwrap(),
+        LineMergeOutcome::Conflict
+    );
+
+    // Exit 125 with empty stdout MUST fail closed.
+    assert!(matches!(
+        classify_exit_code(Some(SANDBOX_FAILURE_EXIT), Vec::new(), ""),
+        Err(JoinError::MergeFailed { .. })
+    ));
+
+    // Exit 125 with sandbox error stderr MUST fail closed even if stdout looks conflicted.
+    assert!(matches!(
+        classify_exit_code(
+            Some(SANDBOX_FAILURE_EXIT),
+            b"<<<<<<< current\na\n=======\nb\n>>>>>>> other\n".to_vec(),
+            &format!("{REPORT_PREFIX} error: landlock failed\n"),
+        ),
+        Err(JoinError::MergeFailed { .. })
+    ));
+
+    // Exit 125 with non-conflict garbage stdout MUST fail closed.
+    assert!(matches!(
+        classify_exit_code(
+            Some(SANDBOX_FAILURE_EXIT),
+            b"not a conflict output\n".to_vec(),
+            &format!("{REPORT_PREFIX} landlock abi 3\n"),
+        ),
         Err(JoinError::MergeFailed { .. })
     ));
 }

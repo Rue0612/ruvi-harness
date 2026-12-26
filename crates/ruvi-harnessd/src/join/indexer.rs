@@ -83,12 +83,13 @@ impl SymbolParser for IndexerSymbolParser {
 /// Sends `blobs` to `launch` via [`index_blobs`] and converts each answer into
 /// a validated `Option<FileSymbols>` (fail closed on skipped or invalid symbol
 /// lists; propagate invalid repo-relative paths as [`JoinError::InvalidPath`]).
-pub(crate) fn parse_batch(
+fn parse_batch(
     launch: &dyn Fn() -> Command,
     timeout: Duration,
     path: &str,
     blobs: &[&[u8]],
 ) -> Result<Vec<Option<FileSymbols>>, JoinError> {
+    super::validate_repo_path(path)?;
     let answers = index_blobs(launch, blobs, timeout)?;
     let mut parsed = Vec::with_capacity(answers.len());
     for answer in answers {

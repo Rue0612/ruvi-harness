@@ -11,6 +11,8 @@
 //! joined and explicitly marked, and any parse failure, ambiguity, or mismatch
 //! fails closed by holding the file for manual merge.
 
+#[cfg(test)]
+mod edge_tests;
 mod indexer;
 mod merge_file;
 #[cfg(test)]
@@ -28,7 +30,6 @@ pub use self::merge_file::{
     ConfinedMergeFile, DEFAULT_MERGE_TIMEOUT, MERGE_CPU_SECS, MergeFileSandbox,
 };
 use crate::cartography::{IndexerError, RUST_SOURCE_SUFFIX};
-use crate::review::BINARY_PROBE_BYTES;
 
 /// Default per-file byte limit for 3-way joins (matches `MAX_BLOB_BYTES`, 4 MiB).
 pub const DEFAULT_MAX_JOIN_BYTES: usize = collective::cartography::wire::MAX_BLOB_BYTES as usize;
@@ -53,8 +54,8 @@ pub enum HoldReason {
     BothAdded,
     /// One side deleted the file while the other modified it.
     DeleteModifyConflict,
-    /// A present side (or merged output) contains a NUL byte in the binary
-    /// probe window or is not valid UTF-8.
+    /// A present side (or merged output) contains a NUL byte or is not valid
+    /// UTF-8.
     Binary,
     /// A present side (or merged output) exceeds the configured byte limit.
     TooLarge,
@@ -189,6 +190,7 @@ pub fn join_file(
     parser: &dyn SymbolParser,
     max_bytes: usize,
 ) -> Result<JoinOutcome, JoinError> {
+    validate_repo_path(sides.path)?;
     match (sides.base, sides.current, sides.other) {
         (_, None, None) => Ok(JoinOutcome::Deleted),
         (None, Some(_), Some(_)) => Ok(JoinOutcome::Held(HoldReason::BothAdded)),
@@ -212,6 +214,14 @@ pub fn join_file(
             join_three_way(sides.path, base, current, other, merger, parser, max_bytes)
         }
     }
+}
+
+/// Validates that `path` is a safe repo-relative path using `collective`'s
+/// canonical [`FileSymbols`] path rules.
+fn validate_repo_path(path: &str) -> Result<(), JoinError> {
+    let _ = FileSymbols::new(path.to_owned(), Vec::new())
+        .map_err(|err| JoinError::InvalidPath(err.to_string()))?;
+    Ok(())
 }
 
 fn join_three_way(
@@ -297,13 +307,12 @@ fn join_three_way(
     )
 }
 
-/// Validates size limit, binary NUL probe, and UTF-8 encoding.
+/// Validates size limit, binary NUL bytes, and UTF-8 encoding.
 fn validate_text(bytes: &[u8], max_bytes: usize) -> Result<&str, HoldReason> {
     if bytes.len() > max_bytes {
         return Err(HoldReason::TooLarge);
     }
-    let probe = &bytes[..bytes.len().min(BINARY_PROBE_BYTES)];
-    if probe.contains(&0) {
+    if bytes.contains(&0) {
         return Err(HoldReason::Binary);
     }
     std::str::from_utf8(bytes).map_err(|_| HoldReason::Binary)
