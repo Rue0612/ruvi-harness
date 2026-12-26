@@ -29,6 +29,7 @@ pub const RETRY: &str = "retry";
 pub const DECIDE: &str = "decide";
 pub const READ: &str = "read";
 pub const READ_ALL: &str = "read_all";
+pub const ALL_TEAMS: &str = "all_teams";
 
 /// Longest heading in the list of actions, in characters.
 const MAX_SECTION: usize = 48;
@@ -36,6 +37,10 @@ const MAX_SECTION: usize = 48;
 const NAMES: usize = 2;
 /// The name of a card whose agent does not exist yet.
 const NONE_YET: &str = "none yet";
+/// The shape of a team's card: a folder, with its label on the tab.
+pub const FOLDER: &str = "folder";
+/// The most lines Ruvi takes in a card.
+const MAX_LINES: usize = 4;
 /// What a task of a paused goal waits for.
 const WITH_THE_GOAL: &str = "Goes on with the goal";
 
@@ -116,37 +121,41 @@ pub fn working_in(goal: &Goal, area: Option<&str>) -> usize {
     goal.working().filter(here).count()
 }
 
-/// A team. One with no goal is a single dim line. `middle` is its own map's.
+/// A team with a goal: a folder. `middle` is its own map's, which says all
+/// in lines; elsewhere its agents are at the right end of its name.
 pub fn team_card(area: &Area, goals: &[&Goal], middle: bool) -> Card {
     let agents: usize = goals.iter().map(|g| working_in(g, Some(&area.id))).sum();
     let needs: usize = goals.iter().map(|goal| goal.needs()).sum();
+    let number = count(goals.len(), "goal");
     let mut lines = Vec::new();
-    if !goals.is_empty() {
-        let (goals, agents) = (count(goals.len(), "goal"), count(agents, "agent"));
-        if middle {
-            lines.push(vec![span(&format!("{goals}{SEPARATOR}{agents}"), MUTED)]);
-        } else {
-            lines.push(vec![span(&goals, MUTED)]);
-            lines.push(vec![span(&agents, MUTED)]);
+    let mut status = None;
+    if middle {
+        let agents = count(agents, "agent");
+        lines.push(vec![span(&format!("{number}{SEPARATOR}{agents}"), MUTED)]);
+        if let Some(path) = area.paths.first() {
+            let more = match area.paths.len() {
+                1 => String::new(),
+                all => format!(" +{}", all - 1),
+            };
+            lines.push(labelled("Area: ", &format!("{path}{more}"), DEFAULT));
         }
-    }
-    if middle && let Some(path) = area.paths.first() {
-        let more = match area.paths.len() {
-            1 => String::new(),
-            all => format!(" +{}", all - 1),
-        };
-        lines.push(labelled("Area: ", &format!("{path}{more}"), DEFAULT));
+    } else {
+        lines.push(vec![span(&number, MUTED)]);
+        status = (agents > 0).then(|| span(&count(agents, "agent"), MUTED));
     }
     if needs > 0 {
         lines.push(vec![span(&need_you(needs), WARN)]);
     }
-    let idle = goals.is_empty() && !middle;
+    // The room below the last line, as the folder has when it is not full.
+    if lines.len() < MAX_LINES {
+        lines.push(Vec::new());
+    }
     Card {
         title: area.name.clone(),
         label: "TEAM",
-        border: if idle { "none" } else { "rounded" },
-        style: if idle { MUTED } else { OK },
-        status: None,
+        border: FOLDER,
+        style: INFO,
+        status,
         lines,
         actions: Vec::new(),
     }

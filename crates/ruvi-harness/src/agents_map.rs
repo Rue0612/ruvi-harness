@@ -24,6 +24,7 @@ use crate::host::{Host, HostError};
 use crate::plan_view::PlanView;
 use crate::protocol::{INVALID_PARAMS, Level, methods};
 use crate::team_map::OnTeam;
+use crate::team_map_cards::ALL_TEAMS;
 use crate::team_places::Places;
 
 /// The tab's title.
@@ -52,6 +53,8 @@ struct Open {
 pub enum Chosen {
     /// Start an agent.
     New,
+    /// List all the teams of the project.
+    Teams,
     /// Open this one's chat.
     Agent(OnMap),
     /// Do this with a goal or a task.
@@ -299,6 +302,7 @@ impl AgentsMap {
         Some(
             match (action, open.agents.get(node), open.teams.get(node)) {
                 (NEW, ..) => Chosen::New,
+                (ALL_TEAMS, ..) => Chosen::Teams,
                 (OPEN, Some(agent), _) => Chosen::Agent(agent.clone()),
                 (_, _, Some(team)) => {
                     let wish = Wish {

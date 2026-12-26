@@ -9,6 +9,7 @@ Accepted, 2026-12-26. Details [0034](./0034-areas-and-places-on-the-map.md) and 
 - **A path has one team.** Adding it to one takes it from the other.
 - **Joining and sending ask for the other team on the map:** then `<CR>` on a card chooses it, and nothing else works until you choose or cancel.
 - **What is in a team is a window over the map,** with one line for each path.
+- **With confirmed teams and no change, it is the list of all of them:** each card says its files and goals instead of a folder. Opened with `t` on the team map, closing it goes back there.
 
 **Why:**
 - The names come from folders, so you will change some. That must cost a key, not a file to edit.

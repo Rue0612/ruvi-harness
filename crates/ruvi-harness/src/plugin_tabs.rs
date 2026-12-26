@@ -94,7 +94,10 @@ impl Plugin {
     /// Takes a `ui/flow/closed`, of whichever map it was.
     pub(super) fn flow_closed(&self, params: &Value) {
         self.map.closed(params);
-        self.teams.flow_closed(params);
+        if self.teams.flow_closed(params) {
+            let (map, host) = (self.map.clone(), self.host.clone());
+            tokio::spawn(async move { map.focus(&host).await });
+        }
         self.chats.flow_closed(params);
     }
 
@@ -169,8 +172,9 @@ impl Plugin {
         });
     }
 
-    /// Opens the teams of the project, to change and confirm them.
-    pub(super) fn open_teams(&self) {
+    /// Opens the teams of the project, to change and confirm them. Closing
+    /// them goes back to the map when they were opened `from_map`.
+    pub(super) fn open_teams(&self, from_map: bool) {
         let Some((root, session)) = self.project().filter(|_| self.needs_ui("teams")) else {
             return;
         };
@@ -180,7 +184,7 @@ impl Plugin {
             keys: session.config.keys.teams.clone(),
         };
         let (screen, host) = (self.teams.clone(), self.host.clone());
-        tokio::spawn(async move { screen.open(&host, source).await });
+        tokio::spawn(async move { screen.open(&host, source, from_map).await });
     }
 
     /// Takes a `ui/flow/action`, of a map or of a review's.
@@ -191,6 +195,7 @@ impl Plugin {
         match self.map.action(params) {
             None => self.chats.flow_action(&self.host, params),
             Some(Chosen::New) => self.open_home(false),
+            Some(Chosen::Teams) => self.open_teams(true),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
             Some(Chosen::Team(about, wish)) => self.team_action(*about, wish),
             Some(Chosen::Nothing) => {}

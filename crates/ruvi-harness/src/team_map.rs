@@ -17,7 +17,8 @@ use crate::agents_map_cards::{
 use crate::outcome::Agent;
 use crate::team_list::{Area, Draft, Goal, Gone, Task, TaskState, Teams, in_area, uses};
 use crate::team_map_cards::{
-    ACCENT, Card, goal_card, project_card, small_goal_card, task_card, team_card, working_in,
+    ACCENT, ALL_TEAMS, Card, action, goal_card, project_card, small_goal_card, task_card,
+    team_card, working_in,
 };
 use crate::team_map_drafts::gone_card;
 use crate::team_places::{
@@ -215,13 +216,16 @@ impl<'a> Drawing<'a, '_> {
         let places = self.places.give(&wanted);
         let at = |id: &str| places.get(id).copied();
 
-        self.put(&hub, map, Some(MIDDLE), None, self.about(root));
+        self.hub(&hub, root, map);
         for area in &areas {
             let id = team_id(area);
             let goals = in_area(&goals, &area.id);
-            let opens = (!goals.is_empty()).then(|| team_map(area));
+            // An idle team leaves the map. Its place stays its own.
+            if goals.is_empty() {
+                continue;
+            }
             let card = team_card(area, &goals, false);
-            self.put(&id, map, at(&id), opens.as_deref(), card);
+            self.put(&id, map, at(&id), Some(&team_map(area)), card);
             self.join(&hub, &id, link(goals.iter().any(|goal| is_busy(goal))));
         }
         for goal in here {
@@ -247,6 +251,22 @@ impl<'a> Drawing<'a, '_> {
         }
         for goal in goals {
             self.inside(goal, &areas);
+        }
+    }
+
+    /// The card in the middle of a project's map. Only this Ruvi's project
+    /// can list all its teams, which `:Harness teams` does.
+    fn hub(&mut self, id: &str, root: &Path, map: Option<&str>) {
+        let shown = self.map.nodes.len();
+        self.put(id, map, Some(MIDDLE), None, self.about(root));
+        if self.scene.own != Some(root) {
+            return;
+        }
+        let key = &self.scene.keys.all_teams;
+        let node = self.map.nodes.get_mut(shown);
+        // After the others, so that `<CR>` stays what it was.
+        if let Some(actions) = node.and_then(|node| node["actions"].as_array_mut()) {
+            actions.push(action(ALL_TEAMS, "all teams", key));
         }
     }
 

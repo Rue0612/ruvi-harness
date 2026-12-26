@@ -10,6 +10,8 @@ Accepted, 2026-12-26. Extends [0023](./0023-map-of-agents.md) with [0034](./0034
 - **A goal with one task has no map.** Its card shows the agent, and `<CR>` opens the chat.
 - **A review you accept whole accepts its task.** You don't say yes twice. Marking a task as done without that review asks first, since none of its code enters your files.
 - **A finished goal stays until you mark it as read,** because Ruvi doesn't say when you enter a map.
+- **A team with no goal leaves the map,** and comes back to the same place. A goal you did not read counts. `t` on the project's card opens `:Harness teams`, which lists every team.
+- **A team's card is a folder,** so that it doesn't look like an agent's.
 
 **Why:**
 - You learn where each card is, so the map must not rearrange itself.
@@ -17,7 +19,8 @@ Accepted, 2026-12-26. Extends [0023](./0023-map-of-agents.md) with [0034](./0034
 
 **Rejected:**
 - One map with everything: it doesn't fit a screen with two goals.
+- A line for each idle team: a project with many would fill the screen.
 - Asking the daemon for each map when it opens: a wait at every step.
 - Going away once you look: you would lose the goal before reading its agents.
 
-**Limits:** Ruvi takes 512 cards over all the maps, and the first line says how many are left out. It needs a Ruvi whose cards say their map and place.
+**Limits:** Ruvi takes 512 cards over all the maps, and the first line says how many are left out. It needs a Ruvi whose cards say their map and place, and can be a folder.
