@@ -162,6 +162,9 @@ impl Chats {
 
     /// Takes a `review/resolved`.
     pub fn review_resolved(&self, params: Value) {
+        if let Some(reviews) = &self.reviews {
+            reviews.resolved(&params);
+        }
         self.outcomes.resolved(params);
     }
 

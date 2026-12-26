@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use ruvi_harness_sandbox::{KillSwitchCallback, RunStop, ScanVerdict};
+
 use crate::backend::{AgentBackend, CancelHandle};
 
 /// A backend shared by the turn that runs on it and whoever stops it.
@@ -33,6 +35,61 @@ pub fn end_backend(backend: &SharedBackend, cancel: &CancelHandle) {
     });
     if ended.recv_timeout(STOP_GRACE).is_err() {
         cancel.kill();
+    }
+}
+
+/// Cancels the turn in flight and closes the backend's input, ends the
+/// agent's `commands`, and kills its process after [`STOP_GRACE`]. Does not
+/// wait: an agent that does not read its stdin blocks the cancel.
+pub fn cut_off(cancel: &CancelHandle, commands: &RunStop) {
+    commands.stop();
+    let turn = cancel.clone();
+    thread::spawn(move || {
+        let _ = turn.send();
+        turn.close_transport();
+    });
+    let process = cancel.clone();
+    thread::spawn(move || {
+        thread::sleep(STOP_GRACE);
+        process.kill();
+    });
+}
+
+/// The proxy's kill-switch callback: a canary or a registered secret cuts
+/// the agent off, anything else that looks like a secret cancels its turn.
+/// It never holds up the proxy.
+pub fn kill_switch(
+    agent_id: String,
+    kill_target: Arc<Mutex<Option<CancelHandle>>>,
+    commands: RunStop,
+) -> KillSwitchCallback {
+    Arc::new(move |verdict| {
+        eprintln!(
+            "ruvi-harnessd: security kill-switch triggered for agent `{agent_id}`: {}",
+            verdict_summary(verdict)
+        );
+        let target = kill_target
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(cancel) = target else { return };
+        if matches!(
+            verdict,
+            ScanVerdict::CanaryTriggered { .. } | ScanVerdict::RegisteredSecret
+        ) {
+            cut_off(&cancel, &commands);
+        } else {
+            thread::spawn(move || cancel.send());
+        }
+    })
+}
+
+fn verdict_summary(verdict: &ScanVerdict) -> &'static str {
+    match verdict {
+        ScanVerdict::Clean => "clean",
+        ScanVerdict::CanaryTriggered { .. } => "canary token exfiltration",
+        ScanVerdict::RegisteredSecret => "registered secret exfiltration",
+        ScanVerdict::SecretPattern { kind } => kind,
     }
 }
 

@@ -138,26 +138,45 @@ fn files_past_the_budget_are_held() {
     assert_eq!(review.held[0].1, "the review is full");
 }
 
+/// Keeps the head of each `chat/reviewed` a test daemon is told.
+type Saved = std::sync::mpsc::Sender<String>;
+
 /// A daemon that answers `daemon/status` with `policy` and, when it is
 /// `review`, one `review/prepare` with `prepared`, and returns the prepare
-/// request it saw.
-fn daemon(dir: &Path, policy: &'static str, prepared: Value) -> JoinHandle<Option<Value>> {
+/// request it saw. It then takes `saves` calls of `chat/reviewed`.
+fn daemon(
+    dir: &Path,
+    policy: &'static str,
+    prepared: Value,
+    (saves, tell): (usize, Saved),
+) -> JoinHandle<Option<Value>> {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     std::thread::spawn(move || {
-        let calls = if policy == REVIEW_POLICY { 2 } else { 1 };
+        let calls = saves + if policy == REVIEW_POLICY { 2 } else { 1 };
         let mut seen = None;
-        for _ in 0..calls {
+        let mut answered = 0;
+        while answered < calls {
             let (stream, _) = listener.accept_verified().unwrap();
             let mut writer = stream.try_clone().unwrap();
             let mut reader = BufReader::new(stream);
             let mut line = String::new();
             while reader.read_line(&mut line).unwrap() > 0 {
                 let request: Value = serde_json::from_str(&line).unwrap();
+                // Asked for on the side, at any time: left unanswered.
+                if request["method"] == "review/proofs" {
+                    break;
+                }
+                answered += 1;
                 let result = match request["method"].as_str().unwrap() {
                     "daemon/status" => json!({ "writePolicy": policy }),
                     "review/prepare" => {
                         seen = Some(request["params"].clone());
                         prepared.clone()
+                    }
+                    "chat/reviewed" => {
+                        let head = request["params"]["head"].as_str().unwrap();
+                        tell.send(head.to_owned()).unwrap();
+                        json!({})
                     }
                     other => panic!("unexpected call {other}"),
                 };
@@ -213,7 +232,8 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
             ],
         },
     });
-    let served = daemon(sock.path(), REVIEW_POLICY, prepared);
+    let (saved, heads) = std::sync::mpsc::channel();
+    let served = daemon(sock.path(), REVIEW_POLICY, prepared, (2, saved));
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (host, reviews, target) = (
         Host::new(tx),
@@ -260,15 +280,21 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
         "{note}"
     );
     assert!(note.contains("gone.rs: deleted"), "{note}");
+    assert_eq!(reviews.since(&target), Some("h".repeat(40)));
+    // Closing Ruvi now would lose the review, so its work is not done yet.
+    assert_eq!(heads.recv().unwrap(), "b".repeat(40));
+    reviews.resolved(&json!({ "review": 5, "decision": "accepted" }));
+    let done = tokio::task::spawn_blocking(move || heads.recv().unwrap());
+    assert_eq!(done.await.unwrap(), "h".repeat(40));
     let seen = served.join().unwrap().unwrap();
     assert!(seen.get("since").is_none());
-    assert_eq!(reviews.since(&target), Some("h".repeat(40)));
 }
 
 #[tokio::test]
 async fn other_write_policies_emit_a_visible_notice_and_open_no_review() {
     let (sock, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let served = daemon(sock.path(), "auto_apply", Value::Null);
+    let (saved, _) = std::sync::mpsc::channel();
+    let served = daemon(sock.path(), "auto_apply", Value::Null, (0, saved));
     let (tx, _rx) = mpsc::unbounded_channel();
     let (host, reviews) = (Host::new(tx), Reviews::default());
     let target = target(sock.path(), root.path());

@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(any(target_os = "linux", test))]
 use crate::bwrap::RunOutcome;
+#[cfg(any(target_os = "linux", test))]
+use crate::run_stop::{PipesClosed, RunStop};
 
 /// Maximum captured bytes per output stream (`stdout` and `stderr`) for a
 /// Zone C command (16 MiB). Bytes beyond this cap are drained to `io::sink()`
@@ -156,12 +158,14 @@ pub(crate) fn read_capped_and_drain<R: Read>(mut pipe: R, cap: usize) -> Vec<u8>
 }
 
 /// Spawns `command`, captures capped `stdout`/`stderr`, and waits via a
-/// pipe-EOF [`Condvar`] (no 10 ms sleep polling) up to `timeout`.
+/// pipe-EOF [`Condvar`] (no 10 ms sleep polling) up to `timeout`, or until
+/// `stop` ends it.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn wait_with_timeout(
     mut command: std::process::Command,
     timeout: Duration,
     input: Option<Vec<u8>>,
+    stop: &RunStop,
 ) -> io::Result<RunOutcome> {
     use std::io::Write as _;
     let mut child = command.spawn()?;
@@ -196,8 +200,9 @@ pub(crate) fn wait_with_timeout(
         buf
     });
 
+    stop.watch(&done);
     let deadline = Instant::now() + timeout;
-    let (status, timed_out) = wait_child_until(&mut child, &done, deadline)?;
+    let (status, timed_out) = wait_child_until(&mut child, &done, deadline, stop)?;
     if let Some(writer) = writer {
         let _ = writer.join();
     }
@@ -212,7 +217,7 @@ pub(crate) fn wait_with_timeout(
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn signal_pipe_eof(done: &(Mutex<u8>, Condvar)) {
+fn signal_pipe_eof(done: &PipesClosed) {
     let mut count = done.0.lock().unwrap_or_else(PoisonError::into_inner);
     *count = count.saturating_add(1);
     done.1.notify_all();
@@ -221,19 +226,22 @@ fn signal_pipe_eof(done: &(Mutex<u8>, Condvar)) {
 #[cfg(any(target_os = "linux", test))]
 fn wait_child_until(
     child: &mut std::process::Child,
-    done: &(Mutex<u8>, Condvar),
+    done: &PipesClosed,
     deadline: Instant,
+    stop: &RunStop,
 ) -> io::Result<(std::process::ExitStatus, bool)> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok((status, false));
         }
         let now = Instant::now();
-        if now >= deadline {
-            let _ = child.kill();
-            return Ok((child.wait()?, true));
-        }
+        let timed_out = now >= deadline;
         let count = done.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if timed_out || stop.is_stopped() {
+            drop(count);
+            let _ = child.kill();
+            return Ok((child.wait()?, timed_out));
+        }
         if *count < PIPE_READER_COUNT {
             let remaining = deadline.saturating_duration_since(now);
             let (guard, _) = done

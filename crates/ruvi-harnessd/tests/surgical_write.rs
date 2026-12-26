@@ -11,10 +11,10 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use ruvi_harness_sandbox::ZoneLauncher;
+use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, RunStop, ZoneLauncher};
 use ruvi_harnessd::agent_file_create::FileCreator;
 use ruvi_harnessd::agent_surgical_edit::{FileWriter, ZoneCWriter};
-use ruvi_harnessd::agent_zone_c::{CommandLeases, ZoneCCommand};
+use ruvi_harnessd::agent_zone_c::{CommandLeases, CommandSetup, ZoneCCommand};
 use ruvi_harnessd::worktrees::AgentGit;
 
 /// Whether Zone C can run here; Linux CI must be able to, so there a
@@ -69,8 +69,35 @@ fn writer_with_path(
             canary_env_file: None,
             path_var,
             seq: AtomicU64::new(0),
+            stop: RunStop::default(),
         }),
     }
+}
+
+/// Stopping the agent refuses its later commands, but an edit under way
+/// still takes all its steps, so no temporary file stays in the worktree.
+#[test]
+fn an_edit_finishes_when_the_agent_is_stopped() {
+    if !zone_c_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (wt, git, console) = dirs(tmp.path());
+    fs::write(wt.join("lib.rs"), "old\n").unwrap();
+    let writer = writer(&wt, &git, &console);
+    writer.zone.stop.stop();
+    writer.write("lib.rs", b"new\n").unwrap();
+    assert_eq!(fs::read_to_string(wt.join("lib.rs")).unwrap(), "new\n");
+
+    let setup = CommandSetup {
+        program: "true",
+        target_dir: None,
+        home: None,
+        env: &[],
+        timeout: DEFAULT_CONSOLE_TIMEOUT,
+    };
+    let refused = writer.zone.run(&setup, &[]).unwrap_err();
+    assert_eq!(refused, "true could not start: the agent was stopped");
 }
 
 /// The writer replaces a worktree file with exactly the bytes it is given.

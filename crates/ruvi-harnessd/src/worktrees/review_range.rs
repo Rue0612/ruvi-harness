@@ -23,4 +23,15 @@ impl WorktreeStore {
         let fork = repo.run(&["merge-base", "--end-of-options", "HEAD", &tip])?;
         Ok(ReviewRange { fork, tip })
     }
+
+    /// Whether `commit` is on the way from the fork point to the tip of
+    /// `range`, both included.
+    #[must_use]
+    pub fn is_in_range(&self, commit: &str, range: &ReviewRange) -> bool {
+        let holds = |older: &str, newer: &str| {
+            let ask = ["merge-base", "--is-ancestor", older, newer];
+            self.repo().run(&ask).is_ok()
+        };
+        holds(&range.fork, commit) && holds(commit, &range.tip)
+    }
 }

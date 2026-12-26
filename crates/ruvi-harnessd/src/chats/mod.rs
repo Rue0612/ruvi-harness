@@ -75,6 +75,10 @@ pub struct Chat {
     /// Its worktree was made again and the agent was not told yet.
     #[serde(default)]
     pub remade: bool,
+    /// The commit the user's reviews of the agent's work got to: the next
+    /// review starts there.
+    #[serde(default)]
+    pub reviewed: Option<String>,
 }
 
 /// Now, in seconds of Unix time.

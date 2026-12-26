@@ -78,6 +78,7 @@ impl Daemon {
             title: Some(title.to_owned()),
             last_used: now() - ago,
             remade: false,
+            reviewed: None,
         };
         chats.store(&hold.unwrap(), &chat).unwrap();
         Target {

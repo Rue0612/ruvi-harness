@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use ruvi_harness_sandbox::{CanaryRegistry, EgressProxyServer, StubGuard};
+use ruvi_harness_sandbox::{CanaryRegistry, EgressProxyServer, RunStop, StubGuard};
 use serde::Serialize;
 
 use crate::agent_activity::{Activity, Changes, Doing};
@@ -89,6 +89,8 @@ pub struct AgentSlot {
     pub turn_mode: Arc<TurnMode>,
     /// Where the agent's MCP tools ask the user of the current turn.
     pub asks: Arc<TurnAsks>,
+    /// Ends the commands that run for the agent.
+    pub commands: RunStop,
     /// The editor diagnostics of the current turn, read by `lsp_diagnostics`.
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The messages the current turn replies to, read by `chat_read`.
@@ -134,11 +136,12 @@ impl AgentSlot {
     }
 
     /// Ends the backend, the proxy and the mount stubs, and removes the
-    /// agent's directory. The worktree and the saved chat stay. A turn in
-    /// flight gets a moment to end by itself, then its process is killed.
+    /// agent's directory. The worktree and the saved chat stay. The agent's
+    /// commands are killed; a turn in flight gets a moment to end by itself, then its process is killed.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
         self.asks.stop();
+        self.commands.stop();
         end_backend(&self.backend, &self.cancel);
         let taken = self
             .resources

@@ -64,6 +64,7 @@ pub mod mcp_bridge;
 pub mod path_guard;
 mod plain_value;
 mod policy;
+mod run_stop;
 #[cfg(target_os = "linux")]
 mod seccomp;
 mod shim_mounts;
@@ -102,6 +103,7 @@ pub use self::policy::{
     AgentSandbox, ArgsError, DEFAULT_CONSOLE_CPU_SECS, DEFAULT_CONSOLE_FSIZE_BYTES,
     DEFAULT_CONSOLE_NOFILE, ResourceLimits, SandboxPolicy, SandboxedCommand,
 };
+pub use self::run_stop::RunStop;
 pub use self::zones::{ConsoleTier, EgressHost, EgressHostError, Zone};
 
 /// First argument that turns `ruvi-harness` / `ruvi-harnessd` into the sandbox
