@@ -150,17 +150,14 @@ fn join_one(
 ) -> Result<JoinOutcome, RpcError> {
     let base_side = read_blob_bytes(reader, base_oid)?;
     let other_side = read_blob_bytes(reader, other_oid)?;
-    let (base_bytes, other_bytes) = match (base_side, other_side) {
-        (BlobSide::TooLarge, _) | (_, BlobSide::TooLarge) => {
-            return Ok(JoinOutcome::Held(HoldReason::TooLarge));
-        }
-        (base, other) => (blob_bytes(&base), blob_bytes(&other)),
-    };
+    if matches!(base_side, BlobSide::TooLarge) || matches!(other_side, BlobSide::TooLarge) {
+        return Ok(JoinOutcome::Held(HoldReason::TooLarge));
+    }
     let sides = FileSides {
         path: &file.path,
-        base: base_bytes,
+        base: blob_bytes(&base_side),
         current: file.current.as_deref().map(str::as_bytes),
-        other: other_bytes,
+        other: blob_bytes(&other_side),
     };
     join_file_default(sides, merger, parser).map_err(err_code(REVIEW_ERROR))
 }
