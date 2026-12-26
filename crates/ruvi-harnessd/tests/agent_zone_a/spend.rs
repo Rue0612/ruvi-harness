@@ -61,10 +61,9 @@ pub fn each_agent_has_its_own_cap(fx: &Fixture) {
 
     let turn = prompt(&sup, fx, &first, "check").unwrap();
     let problem = turn["quotaProblem"].as_str().unwrap_or_default();
-    assert!(
-        problem.contains("`agents.fake.max_session_cost_micros`"),
-        "{turn}"
-    );
+    assert!(problem.contains("reached its cost cap"), "{turn}");
+    assert!(problem.contains("config.toml"), "{turn}");
+    assert!(!problem.contains("micro-USD"), "{turn}");
     let err = prompt(&sup, fx, &first, "check").expect_err("past its cap");
     assert!(err.contains(&format!("agent `{first}` reached")), "{err}");
     prompt(&sup, fx, &second, "check").expect("the other agent has its own budget");

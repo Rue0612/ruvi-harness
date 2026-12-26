@@ -134,7 +134,7 @@ impl Supervisor {
             None,
         );
         drop(pending);
-        let (report, _) = turn?;
+        let report = turn?.report;
         let answer = sanitize(&turn_text(&report), &slot.secrets)
             .map_err(|refused| (REVIEW_ERROR, format!("no answer: {refused}")))?;
         if req.question.is_none() {

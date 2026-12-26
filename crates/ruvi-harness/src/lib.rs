@@ -53,6 +53,7 @@ mod review_wire;
 mod team_card;
 #[cfg(all(test, unix))]
 mod test_daemon;
+mod usage;
 #[cfg(unix)]
 mod worktrees_view;
 

@@ -80,6 +80,7 @@ pub mod shim;
 #[cfg(unix)]
 pub mod socket;
 pub mod spend;
+pub mod spend_format;
 pub mod supervisor;
 #[cfg(unix)]
 mod supervisor_agent;

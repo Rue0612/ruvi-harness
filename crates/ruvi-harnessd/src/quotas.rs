@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::spend_format::{format_tokens, format_usd, reached_soft_warning};
+
 /// Default maximum concurrent agents across all projects and sessions.
 pub const DEFAULT_MAX_GLOBAL_AGENTS: usize = 4;
 /// Default maximum concurrent Zone C console commands across all projects.
@@ -92,7 +94,11 @@ pub enum QuotaError {
         limit_bytes: u64,
     },
     /// Aggregate token circuit-breaker has tripped.
-    #[error("session token budget exceeded ({used}/{limit})")]
+    #[error(
+        "session token budget exceeded ({} of {} tokens); stop idle agents, raise the token budget cap in config.toml, or restart the daemon",
+        format_tokens(*.used),
+        format_tokens(*.limit)
+    )]
     TokenBudgetExceeded {
         /// Accumulated session tokens.
         used: u64,
@@ -100,7 +106,11 @@ pub enum QuotaError {
         limit: u64,
     },
     /// Aggregate cost circuit-breaker has tripped.
-    #[error("session cost budget exceeded ({used_micros}/{limit_micros} micro-USD)")]
+    #[error(
+        "session cost budget exceeded ({} of {}); stop idle agents, raise the cost budget cap in config.toml, or restart the daemon",
+        format_usd(*.used_micros),
+        format_usd(*.limit_micros)
+    )]
     CostBudgetExceeded {
         /// Accumulated session cost in microdollars.
         used_micros: u64,
@@ -145,6 +155,8 @@ pub struct QuotaEnforcer {
     disk_bytes_used: u64,
     tokens_used: u64,
     cost_micros_used: u64,
+    token_warning_emitted: bool,
+    cost_warning_emitted: bool,
 }
 
 impl QuotaEnforcer {
@@ -158,6 +170,8 @@ impl QuotaEnforcer {
             disk_bytes_used: 0,
             tokens_used: 0,
             cost_micros_used: 0,
+            token_warning_emitted: false,
+            cost_warning_emitted: false,
         }
     }
 
@@ -256,6 +270,48 @@ impl QuotaEnforcer {
         self.tokens_used = self.tokens_used.saturating_add(tokens);
         self.cost_micros_used = self.cost_micros_used.saturating_add(cost_micros);
         self.check_session_budgets()
+    }
+
+    /// Emits one-time soft warnings when session token or cost usage reaches
+    /// 80% of its configured limit without tripping the hard cap.
+    pub fn take_soft_warnings(&mut self) -> Vec<String> {
+        if self.check_session_budgets().is_err() {
+            return Vec::new();
+        }
+        let mut warnings = Vec::new();
+        if !self.token_warning_emitted
+            && reached_soft_warning(self.tokens_used, self.limits.max_session_tokens)
+        {
+            self.token_warning_emitted = true;
+            let remaining = self
+                .limits
+                .max_session_tokens
+                .saturating_sub(self.tokens_used);
+            warnings.push(format!(
+                "approaching session token budget ({} of {} tokens used, {} remaining); \
+                 checkpoint work, stop idle agents, or raise the cap in config.toml",
+                format_tokens(self.tokens_used),
+                format_tokens(self.limits.max_session_tokens),
+                format_tokens(remaining),
+            ));
+        }
+        if !self.cost_warning_emitted
+            && reached_soft_warning(self.cost_micros_used, self.limits.max_session_cost_micros)
+        {
+            self.cost_warning_emitted = true;
+            let remaining = self
+                .limits
+                .max_session_cost_micros
+                .saturating_sub(self.cost_micros_used);
+            warnings.push(format!(
+                "approaching session cost budget ({} of {} used, {} remaining); \
+                 checkpoint work, stop idle agents, or raise the cap in config.toml",
+                format_usd(self.cost_micros_used),
+                format_usd(self.limits.max_session_cost_micros),
+                format_usd(remaining),
+            ));
+        }
+        warnings
     }
 
     fn count_kind(&self, kind: LeaseKind) -> usize {
