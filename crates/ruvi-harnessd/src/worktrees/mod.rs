@@ -398,7 +398,7 @@ impl WorktreeStore {
 
     /// The git directory whose `gitdir` file names the `.git` of the worktree
     /// at `path`.
-    pub(super) fn record_of(&self, path: &Path) -> Option<PathBuf> {
+    pub(crate) fn record_of(&self, path: &Path) -> Option<PathBuf> {
         let wanted = canonical(&path.join(DOT_GIT));
         let entries = std::fs::read_dir(self.common_dir.join(GIT_WORKTREES_DIR)).ok()?;
         entries.flatten().map(|e| e.path()).find(|entry| {
