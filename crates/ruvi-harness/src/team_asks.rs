@@ -13,7 +13,7 @@ const IN_CONTRACT: &str = " in contract ";
 /// Title of a question about new names that don't fit in one.
 const NEW_NAME_TITLE: &str = "Allow a new name?";
 
-/// Whether `ask` is about a new name in a contract (decision `0050`): its
+/// Whether `ask` is about a new name in a contract (decision `0051`): its
 /// summary says which, and what the contract is now.
 pub fn is_new_name(ask: &Ask) -> bool {
     ask.tool == TOOL_TEAM_FORM

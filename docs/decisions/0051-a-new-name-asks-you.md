@@ -1,4 +1,4 @@
-# 0050. A new name asks you
+# 0051. A new name asks you
 
 Accepted, 2026-12-26. Changes [0043](./0043-forms-between-agents.md), which refused a new name, as [the Collective's design](../collective-design.md) already says it should wait for your yes.
 

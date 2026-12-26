@@ -23,7 +23,7 @@ pub struct Call {
 
 impl Call {
     /// Asks for the names in `new`, which `signature` adds to `contract`
-    /// (decision `0050`). `form` is the one the agent sent, and `now` the
+    /// (decision `0051`). `form` is the one the agent sent, and `now` the
     /// signature the contract has.
     #[must_use]
     pub fn new_name(
