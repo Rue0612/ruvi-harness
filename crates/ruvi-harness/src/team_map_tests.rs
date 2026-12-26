@@ -291,3 +291,22 @@ fn another_project_has_a_map_of_its_own() {
     assert_eq!(there["PROJECT other"].0, MIDDLE);
     assert!(there.contains_key("AGENT far"));
 }
+
+/// Nobody works then, though the task keeps its agent.
+#[test]
+fn after_the_harness_starts_again_the_map_says_what_waits_for_you() {
+    let tasks = vec![
+        task("go", "working", None, json!({ "agent": "c-1" })),
+        task("lua", "needs_review", None, json!({ "agent": "c-2" })),
+        task("ruby", "working", None, json!({ "agent": "c-3" })),
+    ];
+    let mut goal = goal("langs", "paused", &[], tasks);
+    goal["paused"] = json!("the harness started again");
+    let teams = serde_json::from_value(json!({ "goals": [goal], "areas": [] })).unwrap();
+    let map = draw(&teams, &agents(&["c-3"]), &mut Places::default());
+    let project = on(&map, None);
+    assert_eq!(project["GOAL langs"].1[1], "paused · 1 needs you");
+    let langs = on(&map, Some(opens(&project, "GOAL langs")));
+    assert_eq!(langs["AGENT c-1"].1, ["Task: go", "Goes on with the goal"]);
+    assert_ne!(langs["AGENT c-3"].1[1], "Goes on with the goal");
+}
