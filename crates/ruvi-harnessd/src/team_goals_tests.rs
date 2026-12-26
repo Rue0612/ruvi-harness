@@ -1,5 +1,7 @@
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use collective::plan::Plan;
 use collective::team::{Failure, Team, Why};
@@ -7,11 +9,21 @@ use serde_json::json;
 
 use super::{Goals, NewGoal};
 use crate::agent_activity::Changes;
+use crate::team_files::TeamFiles;
 
 const EXAMPLE: &str = include_str!("../../collective/src/plan/example.toml");
 
+/// With no days, nothing is written.
+fn no_files() -> TeamFiles {
+    TeamFiles::new(Path::new("/nonexistent"), 0)
+}
+
 fn goals() -> (Goals, String) {
-    let goals = Goals::new(Arc::new(Changes::default()));
+    goals_in(no_files())
+}
+
+fn goals_in(files: TeamFiles) -> (Goals, String) {
+    let goals = Goals::new(Arc::new(Changes::default()), files);
     let id = goals.add(NewGoal {
         repo_root: PathBuf::from("/p"),
         backend: "claude".to_owned(),
@@ -81,7 +93,7 @@ fn the_code_of_the_tests_is_not_listed() {
 #[test]
 fn hidden_characters_of_the_plan_are_seen_in_the_list() {
     let text = EXAMPLE.replace("The list of saved", "The\u{200b} list of saved");
-    let goals = Goals::new(Arc::new(Changes::default()));
+    let goals = Goals::new(Arc::new(Changes::default()), no_files());
     goals.add(NewGoal {
         repo_root: PathBuf::from("/p"),
         backend: "claude".to_owned(),
@@ -136,9 +148,142 @@ fn a_goal_over_its_tokens_pauses_until_it_gets_more() {
 #[test]
 fn only_a_change_is_told() {
     let changes = Arc::new(Changes::default());
-    let goals = Goals::new(Arc::clone(&changes));
+    let goals = Goals::new(Arc::clone(&changes), no_files());
     assert_eq!(goals.list().len(), 0);
     goals.look("goal-1", |_| ());
     goals.change("goal-1", |_| ());
     assert_eq!(changes.count(), 0);
+}
+
+/// The goals after the daemon started again.
+fn again(dir: &Path, days: u32) -> Goals {
+    let goals = Goals::new(Arc::new(Changes::default()), TeamFiles::new(dir, days));
+    goals.load().unwrap();
+    goals
+}
+
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(dir.join("teams"));
+    entries.map_or(Vec::new(), |entries| {
+        entries.map(|entry| entry.unwrap().path()).collect()
+    })
+}
+
+/// Makes the file as old as `days`.
+fn age(file: &Path, days: u64) {
+    let then = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+    let file = std::fs::File::options().write(true).open(file).unwrap();
+    file.set_modified(then).unwrap();
+}
+
+#[test]
+fn a_goal_comes_back_paused_with_what_was_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let (goals, id) = goals_in(TeamFiles::new(dir.path(), 30));
+    goals.change(&id, |goal| {
+        goal.team.start("save-tokens", "claude-1").unwrap();
+        goal.spent("save-tokens", 30);
+    });
+    let mut before = goals.list();
+    before[0]["state"] = json!("paused");
+    before[0]["paused"] = json!("the harness started again");
+
+    let goals = again(dir.path(), 30);
+    let after = goals.list();
+    assert_eq!(after[0]["tasks"][0], before[0]["tasks"][0]);
+    assert_eq!(after[0]["tokens"], 30);
+    assert_eq!(after[0]["paused"], before[0]["paused"]);
+    assert_eq!(after[0]["state"], "paused");
+    let working = goals.look(&id, super::Goal::working).unwrap();
+    assert_eq!(working, [("save-tokens".to_owned(), "claude-1".to_owned())]);
+}
+
+#[test]
+fn a_goal_that_waits_for_the_user_is_not_paused_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (goals, id) = goals_in(TeamFiles::new(dir.path(), 30));
+    goals.change(&id, |goal| {
+        for task in ["save-tokens", "show-tokens"] {
+            goal.team.start(task, "claude-1").unwrap();
+            goal.team.passed(task, "claude-1").unwrap();
+        }
+    });
+    assert_eq!(again(dir.path(), 30).list(), goals.list());
+}
+
+#[test]
+fn only_the_user_can_read_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let _goals = goals_in(TeamFiles::new(dir.path(), 30));
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dir.path().join("teams")), 0o700);
+    assert_eq!(mode(&files(dir.path())[0]), 0o600);
+}
+
+#[test]
+fn a_goal_leaves_the_disk_once_read_or_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (goals, id) = goals_in(TeamFiles::new(dir.path(), 30));
+    finish(&goals, &id);
+    assert_eq!(files(dir.path()).len(), 1, "it was not read yet");
+    goals.read(None);
+    assert_eq!(files(dir.path()).len(), 0);
+
+    let (goals, id) = goals_in(TeamFiles::new(dir.path(), 30));
+    assert_eq!(files(dir.path()).len(), 1);
+    goals.change(&id, super::Goal::stop);
+    assert_eq!(files(dir.path()).len(), 0);
+    goals.change(&id, |goal| goal.spent("save-tokens", 1));
+    assert_eq!(
+        files(dir.path()).len(),
+        0,
+        "late news does not bring it back"
+    );
+}
+
+#[test]
+fn an_idle_goal_goes_after_its_days() {
+    let dir = tempfile::tempdir().unwrap();
+    let (goals, _) = goals_in(TeamFiles::new(dir.path(), 30));
+    let file = files(dir.path())[0].clone();
+    age(&file, 29);
+    goals.tidy().unwrap();
+    assert_eq!(goals.list().len(), 1);
+    age(&file, 31);
+    goals.tidy().unwrap();
+    assert_eq!(goals.list().len(), 0);
+    assert_eq!(files(dir.path()).len(), 0);
+
+    let _goals = goals_in(TeamFiles::new(dir.path(), 30));
+    age(&file, 31);
+    assert_eq!(again(dir.path(), 30).list().len(), 0);
+}
+
+#[test]
+fn no_days_write_nothing_and_delete_what_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let _kept = goals_in(TeamFiles::new(dir.path(), 30));
+    let goals = again(dir.path(), 0);
+    assert_eq!(files(dir.path()).len(), 0);
+    let (new, id) = goals_in(TeamFiles::new(dir.path(), 0));
+    new.change(&id, |goal| goal.spent("save-tokens", 1));
+    new.tidy().unwrap();
+    assert_eq!(new.list().len(), 1, "it still runs");
+    assert_eq!((files(dir.path()).len(), goals.list().len()), (0, 0));
+}
+
+#[test]
+fn a_damaged_file_stays_out_and_its_number_is_not_given_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let _kept = goals_in(TeamFiles::new(dir.path(), 30));
+    std::fs::write(&files(dir.path())[0], "{").unwrap();
+    let goals = again(dir.path(), 30);
+    assert_eq!(goals.list().len(), 0);
+    let new = NewGoal {
+        repo_root: PathBuf::from("/p"),
+        backend: "claude".to_owned(),
+        team: Team::new(Plan::from_toml(EXAMPLE).unwrap()).unwrap(),
+        max_tokens: None,
+    };
+    assert_eq!(goals.add(new), "goal-2");
 }

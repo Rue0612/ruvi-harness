@@ -1,5 +1,5 @@
-//! The goals that teams of agents work on, in memory
-//! (`docs/collective-design.md` §2 and §3, decision `0032`), and how
+//! The goals that teams of agents work on (`docs/collective-design.md` §2
+//! and §3, decision `0032`), kept in memory and in [`TeamFiles`], and how
 //! `agent/list` tells them to the map.
 //!
 //! The words come from the plan the user approved and from test runs, so
@@ -7,21 +7,26 @@
 //! judging tests is never listed.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use collective::plan::Task;
 use collective::team::{Closed, GoalState, TaskState, Team, TeamError, Why};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agent_activity::Changes;
 use crate::chats::now;
 use crate::hidden_chars::show_hidden;
+use crate::team_files::TeamFiles;
 
 /// How a goal's id starts.
 const ID_PREFIX: &str = "goal-";
 /// Why a goal over its own limit is paused.
 const OVER_LIMIT: &str = "the goal reached its token limit";
+/// Why a goal is paused when the daemon started again.
+const STARTED_AGAIN: &str = "the harness started again";
 
 /// What a goal starts with.
 #[derive(Debug)]
@@ -36,8 +41,9 @@ pub struct NewGoal {
     pub max_tokens: Option<u64>,
 }
 
-/// A goal with its team.
-#[derive(Debug)]
+/// A goal with its team, as its file keeps it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Goal {
     /// The project.
     pub repo_root: PathBuf,
@@ -60,6 +66,22 @@ impl Goal {
     /// Ends it. Its agents are closed by whoever calls this.
     pub fn stop(&mut self) {
         self.stopped = true;
+    }
+
+    /// The tasks that agents have, each with its agent.
+    #[must_use]
+    pub fn working(&self) -> Vec<(String, String)> {
+        let tasks = self.team.plan().tasks.iter();
+        let with_agent = tasks.filter_map(|task| {
+            let agent = self.team.work(&task.id)?.agent()?;
+            Some((task.id.clone(), agent.to_owned()))
+        });
+        with_agent.collect()
+    }
+
+    /// Whether agents work or may open by themselves.
+    fn is_moving(&self) -> bool {
+        self.team.paused().is_none() && !(self.team.ready().is_empty() && self.working().is_empty())
     }
 
     /// Counts tokens spent on `task`, and pauses when they are too many.
@@ -190,21 +212,80 @@ struct Kept {
 #[derive(Clone, Debug)]
 pub struct Goals {
     kept: Arc<Mutex<Kept>>,
+    files: TeamFiles,
     changes: Arc<Changes>,
 }
 
 impl Goals {
-    /// No goals. What changes is told to `changes`.
+    /// No goals. What changes is told to `changes` and kept in `files`.
     #[must_use]
-    pub fn new(changes: Arc<Changes>) -> Self {
+    pub fn new(changes: Arc<Changes>, files: TeamFiles) -> Self {
         Self {
             kept: Arc::default(),
+            files,
             changes,
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the goals back from their files, once, before any is added.
+    /// Those that would go on by themselves are paused: the user may not be
+    /// there, and agents cost tokens. Returns their ids.
+    ///
+    /// # Errors
+    ///
+    /// When the files can't be read. One that is damaged only stays out.
+    pub fn load(&self) -> io::Result<Vec<String>> {
+        self.files.tidy()?;
+        let mut kept = self.lock();
+        for (id, goal) in self.files.load()? {
+            let Some(number) = id.strip_prefix(ID_PREFIX).and_then(|n| n.parse().ok()) else {
+                continue;
+            };
+            kept.count = kept.count.max(number);
+            match goal {
+                Ok(mut goal) => {
+                    if goal.is_moving() {
+                        goal.team.pause(STARTED_AGAIN);
+                    }
+                    kept.goals.insert(id, goal);
+                }
+                Err(err) => eprintln!("ruvi-harnessd: the team of `{id}` is not read: {err}"),
+            }
+        }
+        Ok(kept.goals.keys().cloned().collect())
+    }
+
+    /// Deletes the goals that did not change for the days they are kept.
+    ///
+    /// # Errors
+    ///
+    /// When a file can't be deleted.
+    pub fn tidy(&self) -> io::Result<()> {
+        let mut kept = self.lock();
+        let gone = self.files.tidy()?;
+        kept.goals.retain(|id, _| !gone.contains(id));
+        drop(kept);
+        if !gone.is_empty() {
+            self.changes.tell();
+        }
+        Ok(())
+    }
+
+    /// Keeps `goal` in its file, or deletes that of one the user stopped. A
+    /// team goes on when its file can't be written.
+    fn save(&self, id: &str, goal: &Goal) {
+        let saved = if goal.stopped {
+            self.files.delete(id)
+        } else {
+            self.files.save(id, goal)
+        };
+        if let Err(err) = saved {
+            eprintln!("ruvi-harnessd: the team of `{id}` is not saved: {err}");
+        }
     }
 
     /// Keeps a goal, and returns its id.
@@ -220,6 +301,7 @@ impl Goals {
             done_at: None,
             stopped: false,
         };
+        self.save(&id, &goal);
         kept.goals.insert(id.clone(), goal);
         drop(kept);
         self.changes.tell();
@@ -233,7 +315,12 @@ impl Goals {
 
     /// Changes goal `id`, when there is one, and tells it.
     pub fn change<T>(&self, id: &str, change: impl FnOnce(&mut Goal) -> T) -> Option<T> {
-        let changed = self.lock().goals.get_mut(id).map(change);
+        // Saved under the lock, so an older state never comes last.
+        let changed = self.lock().goals.get_mut(id).map(|goal| {
+            let changed = change(goal);
+            self.save(id, goal);
+            changed
+        });
         if changed.is_some() {
             self.changes.tell();
         }
@@ -249,6 +336,11 @@ impl Goals {
         };
         let gone: Vec<String> = kept.goals.iter().filter_map(read).collect();
         kept.goals.retain(|id, _| !gone.contains(id));
+        for id in &gone {
+            if let Err(err) = self.files.delete(id) {
+                eprintln!("ruvi-harnessd: the team of `{id}` is not deleted: {err}");
+            }
+        }
         drop(kept);
         if !gone.is_empty() {
             self.changes.tell();

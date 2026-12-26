@@ -20,7 +20,7 @@ Accepted, 2026-12-26. Replaces item 2 of [0013](./0013-collective.md), "Teams ar
 **How the daemon does it:**
 - **Eight messages:** `team/start` takes the whole text of the plan you approved. `team/pause`, `team/go_on` and `team/stop` are for the goal, and `team/accept`, `team/retry` and `team/answer` for a task. `team/read` takes a finished goal off the map. No sandbox reaches the daemon's socket, so no agent can send them.
 - **The test runs on a scratch copy** of the agent's work, in Zone C, with a build directory the agent never sees. The agent has an empty file in its place.
-- **`agent/list` also answers `goals`,** with their tasks. Goals live in memory for now.
+- **`agent/list` also answers `goals`,** with their tasks. They stay on disk while they are open ([0033](./0033-a-team-on-disk.md)).
 
 **Limits:**
 - Nobody watches these turns yet, so a tool that needs your yes is refused.
