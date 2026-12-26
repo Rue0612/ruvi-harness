@@ -166,6 +166,9 @@ pub struct Task {
     /// The works of other goals that fail with its own.
     #[serde(default)]
     pub clashes: Vec<Clash>,
+    /// The goals whose turn comes before its own.
+    #[serde(default)]
+    pub waits_for: Vec<OtherGoal>,
     /// Of its page, in a draft.
     #[serde(default)]
     pub hash: Option<String>,
@@ -200,6 +203,13 @@ pub struct Clash {
     /// What it is called.
     pub name: String,
     pub why: String,
+}
+
+/// Another goal, as the card of a task names it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct OtherGoal {
+    /// What it is called.
+    pub name: String,
 }
 
 /// An agent that a task had.

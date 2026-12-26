@@ -15,7 +15,7 @@ use crate::agents_map_cards::{
 };
 use crate::team_asks::asked;
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
-use crate::team_map_clashes::clash_line;
+use crate::team_map_clashes::{clash_line, turn_line};
 use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines, draft_lines, draft_word};
 
 /// Styles of Ruvi's `ui/flow` that only this map uses.
@@ -376,7 +376,7 @@ fn task_lines(
                 .collect();
             vec![labelled("After: ", &left.join(", "), MUTED)]
         }
-        TaskState::Next => one("Next in line", MUTED),
+        TaskState::Next => vec![turn_line(task)],
         TaskState::Paused => one(WITH_THE_GOAL, MUTED),
         TaskState::Other => Vec::new(),
     };

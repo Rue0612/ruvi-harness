@@ -120,6 +120,8 @@ pub fn two_goals_need_one_file_and_neither_is_lost() {
     let first = wait_for_review(&sup, 0, |[_, second]| {
         assert_eq!(second["state"], "next", "{second}");
         assert_eq!(second["agent"], Value::Null, "{second}");
+        let first = json!([{ "goal": "goal-1", "name": "Change start" }]);
+        assert_eq!(second["waitsFor"], first, "{second}");
     });
 
     // The user accepts it and does not commit.
