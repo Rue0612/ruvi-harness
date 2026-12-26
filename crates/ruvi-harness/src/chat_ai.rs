@@ -18,17 +18,36 @@ use crate::models_view::{For, Who, ask};
 /// What the box sends for the key that opens the window.
 pub(super) const CHANGE_AI: &str = "ai";
 
-/// What the agent of `target` runs, when the daemon says.
-pub(crate) async fn running(target: &Target) -> Option<Choice> {
+/// What the agent of `target` runs, or ran last if it ended, when the daemon
+/// says.
+pub(crate) async fn runs(target: &Target) -> Option<Choice> {
+    if let Some(agent) = listed(target).await {
+        return choice(&agent, "backend");
+    }
+    let params = json!({ "repoPath": target.project_root });
+    let list = ask(&target.socket, "chat/list", params).await.ok()?;
+    let mut chats = list["chats"].as_array()?.iter();
+    choice(
+        chats.find(|c| c["id"].as_str() == Some(&target.id))?,
+        "backend",
+    )
+}
+
+/// The agent of `target` in `agent/list`, while it runs.
+async fn listed(target: &Target) -> Option<Value> {
     let list = ask(&target.socket, "agent/list", Value::Null).await.ok()?;
-    let agents = list["agents"].as_array()?;
-    let agent = agents.iter().find(|a| {
+    let mut agents = list["agents"].as_array()?.iter();
+    let found = agents.find(|a| {
         a["id"].as_str() == Some(&target.id)
             && a["repoRoot"].as_str().map(Path::new) == Some(&target.project_root)
-    })?;
+    });
+    found.cloned()
+}
+
+fn choice(of: &Value, agent: &str) -> Option<Choice> {
     Some(Choice {
-        agent: agent["backend"].as_str()?.to_owned(),
-        model: agent["model"].as_str().map(str::to_owned),
+        agent: of[agent].as_str()?.to_owned(),
+        model: of["model"].as_str().map(str::to_owned),
     })
 }
 
@@ -96,6 +115,14 @@ impl Chats {
                 "ai",
                 &format!("{} is starting…", to.agent),
             ));
+        }
+        // Another agent takes the place of a running one.
+        if other && listed(&target).await.is_none() {
+            let its = json!({ "repoPath": target.project_root, "id": target.id });
+            if let Err(problem) = ask(&target.socket, "chat/continue", its).await {
+                feed.show(chat_output::note("error", &problem));
+                return;
+            }
         }
         let params = json!({
             "repoPath": target.project_root,

@@ -292,7 +292,7 @@ impl Supervisor {
             "agent/accepted" => self.handle_agent_accepted(params),
             "agent/list" => Ok(self.handle_agent_list(&params)),
             "agent/model" => self.handle_agent_model(params),
-            "model/list" => Ok(self.handle_model_list()),
+            "model/list" => Ok(self.handle_model_ask(&params)),
             "model/set" => self.handle_model_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),

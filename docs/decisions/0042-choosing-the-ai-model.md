@@ -4,7 +4,8 @@ Accepted, 2026-12-26. Details [0003](./0003-agent-launch-and-login.md) and [0024
 
 **Decision:**
 - **You choose inside the harness, not in `config.toml`:** one agent and model for everything, and another for any role that should differ (chats, orchestrator, team agents). `model/list` and `model/set`.
-- **The choice stays in `<data dir>/models.json`,** with the models each agent listed when it started last. Nothing is read from the repository, and no sandbox sees the file.
+- **The choice stays in `<data dir>/models.json`,** with the models each agent listed when it was asked last. Nothing is read from the repository, and no sandbox sees the file.
+- **A driver that never ran is started when you open the list,** only to say its models: an empty directory, no network, no harness tools and none of your `home_files`. It needs no login and no model call. If it can't, the list says why.
 - **A choice counts for agents that start later.** One that works keeps its model until you change that one (`agent/model`), and its chat remembers it.
 - **Another model of the same agent keeps its memory.** The session opens again with the new model, before the agent's next turn. If the provider refuses, you are told and the agent keeps the model it had.
 - **Another agent can take over a chat between turns.** It works on the same files and reads the messages you saw, up to 32 KiB. It never gets the memory of the agent before it, which is deleted. If it can't start, the one before it comes back.
