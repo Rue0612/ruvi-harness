@@ -212,7 +212,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let (proxy, mcp, secrets, canary_env) =
         start_servers(input, &agent_dir, &dirs, Arc::clone(&kill_target))?;
 
-    let path_var = std::env::var_os(PATH_ENV);
+    let path_var = config.search_path();
     let tools: Vec<PathBuf> = tool_paths(config);
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
     let ro_refs = path_pairs(&home.read_only);
@@ -458,6 +458,7 @@ pub(crate) fn tool_paths(config: &BackendConfig) -> Vec<PathBuf> {
     if let Some(dir) = program.parent().filter(|_| program.is_absolute()) {
         tools.push(dir.to_path_buf());
     }
+    tools.extend(config.program_dir.clone());
     tools
 }
 

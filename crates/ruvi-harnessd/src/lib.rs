@@ -67,6 +67,7 @@ pub mod config;
 pub mod config_agents;
 pub mod config_backends;
 mod config_home;
+mod config_program;
 pub mod config_sign_in;
 #[cfg(unix)]
 pub mod connection;

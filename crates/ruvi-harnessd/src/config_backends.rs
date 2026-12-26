@@ -48,6 +48,10 @@ pub struct BackendConfig {
     /// directory of a tool that lives outside `$PATH`.
     #[serde(default)]
     pub tool_paths: Vec<String>,
+    /// Directory of the provider's program that Ruvi installed (harness ADR
+    /// `0059`). Never written by the user.
+    #[serde(skip)]
+    pub program_dir: Option<PathBuf>,
     /// Files mounted read-only in the agent's private home directory.
     #[serde(default)]
     pub home_files: Vec<HomeFile>,

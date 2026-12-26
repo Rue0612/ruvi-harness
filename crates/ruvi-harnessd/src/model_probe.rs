@@ -10,8 +10,7 @@ use ruvi_harness_sandbox::{EgressPolicy, ZoneASpec, ZoneLauncher};
 
 use crate::agent_home;
 use crate::agents_launch::{
-    HOME_ENV, LaunchError, PATH_ENV, agent_limits, path_pairs, program_of, start_backend,
-    tool_paths,
+    HOME_ENV, LaunchError, agent_limits, path_pairs, program_of, start_backend, tool_paths,
 };
 use crate::bare_zone::BareZone;
 use crate::config_backends::BackendConfig;
@@ -40,7 +39,7 @@ pub(crate) fn models_of(
     bare.home_files.clear();
     let home_of = agent_home::prepare(&bare, &zone.home, &memory)?;
 
-    let path_var = std::env::var_os(PATH_ENV);
+    let path_var = config.search_path();
     let tools = tool_paths(config);
     let tool_refs: Vec<&Path> = tools.iter().map(std::path::PathBuf::as_path).collect();
     let home_str = zone.home.to_string_lossy().into_owned();

@@ -109,6 +109,33 @@ fn the_driver_renews_the_login_and_sees_nothing_else() {
     assert_eq!(fs::read_to_string(&users).unwrap(), "mine");
 }
 
+/// The program Ruvi installed runs in the zone, before the user's own copy.
+#[test]
+fn the_driver_finds_the_program_that_ruvi_installed() {
+    if !bwrap_works() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (bin, programs) = (tmp.path().join("bin"), tmp.path().join("programs"));
+    let write = |dir: &Path, name: &str, text: &str| {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(name), text).unwrap();
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    // `id` stands for the provider's program: the system has one too.
+    write(&bin, "driver", "#!/bin/sh\nexec id\n");
+    let answer = r#"{"account":{"name":"ruvi's copy","plan":null,"endsAt":null}}"#;
+    let program = format!("#!/bin/sh\ncat <<'END'\n{answer}\nEND\n");
+    write(&programs, "id", &program);
+
+    let mut config = config(&bin.join("driver"), tmp.path(), &[LOGIN_HOST]);
+    config.program_dir = Some(programs);
+    let data = tmp.path().join("data");
+    let sign_in = SignIn::new(&data, "tool", &config, Path::new(DAEMON)).unwrap();
+    let account = sign_in.account().unwrap().unwrap();
+    assert_eq!(account.name.as_deref(), Some("ruvi's copy"));
+}
+
 /// The browser's answer comes in, and nothing else of the computer's network
 /// is shared.
 #[test]
