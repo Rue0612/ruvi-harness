@@ -8,6 +8,7 @@
 //! which git takes literally.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -195,9 +196,12 @@ impl FileSearch {
     }
 
     /// Whether `path` is an empty file the sandbox put over a missing
-    /// protected one.
+    /// protected one. It is gone after the command, unless the agent's own
+    /// sandbox holds one too.
     fn is_mount_point(&self, path: &str) -> bool {
-        PROTECTED_WORKTREE_FILES.contains(&path) && is_mount_placeholder(&self.worktree.join(path))
+        let file = self.worktree.join(path);
+        PROTECTED_WORKTREE_FILES.contains(&path)
+            && (is_mount_placeholder(&file) || fs::symlink_metadata(&file).is_err())
     }
 }
 

@@ -126,6 +126,20 @@ fn mount_points_are_not_listed() {
     assert!(!text.contains(".mcp.json"), "{text}");
 }
 
+/// A mount point made for this one command is gone when it ends.
+#[test]
+fn mount_points_that_are_gone_are_not_listed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let run = ConsoleRun {
+        exit_code: Some(0),
+        stdout: "? .mcp.json\0? a\0H .envrc\0".to_owned(),
+        ..ConsoleRun::default()
+    };
+    let search = FileSearch::new(Box::new(Fixed(run)), tmp.path().to_path_buf());
+    let text = search.list_files(&json!({})).unwrap();
+    assert_eq!(text, "files: 2\n.envrc\na");
+}
+
 /// A name that could pass for two lines is counted, not shown.
 #[cfg(unix)]
 #[test]
