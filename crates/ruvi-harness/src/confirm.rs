@@ -2,7 +2,8 @@
 //! harness ADR `0004`): Deny or Allow once, never "always". A chat asks in
 //! its own block instead (harness ADR `0026`).
 
-use std::time::Duration;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 
 use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
 use ruvi_harnessd::backend::permission::{DEFAULT_PERMISSION_TIMEOUT, TOO_LONG_MESSAGE, cut_chars};
@@ -19,6 +20,8 @@ pub const DENY: &str = "deny";
 pub(crate) const TITLE_LIMIT: usize = 80;
 /// Longest message Ruvi's dialog takes, in characters.
 const MESSAGE_LIMIT: usize = DIALOG_MESSAGE_LIMIT;
+/// How often a question that may go stale is checked.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 /// Structured result of asking the user whether an agent may run a tool
 /// (harness ADRs `0004` and `0019`).
@@ -183,6 +186,18 @@ pub(crate) fn choose(
     question: &ConfirmParams,
     wait: Duration,
 ) -> Result<ConfirmResult, AskOutcome> {
+    choose_while(runtime, host, question, wait, || true)
+}
+
+/// Like [`choose`], and cancels the question once `waits` says that nobody
+/// waits for its answer any more.
+pub(crate) fn choose_while(
+    runtime: &tokio::runtime::Handle,
+    host: &Host,
+    question: &ConfirmParams,
+    wait: Duration,
+    mut waits: impl FnMut() -> bool,
+) -> Result<ConfirmResult, AskOutcome> {
     let (id, rx) = host
         .start_request(methods::UI_CONFIRM, question)
         .map_err(|err| AskOutcome::RpcError(err.message))?;
@@ -196,19 +211,32 @@ pub(crate) fn choose(
         };
         let _ = tx.send(answer);
     });
-    match done.recv_timeout(wait) {
+    let asked = Instant::now();
+    let answer = loop {
+        let left = wait.saturating_sub(asked.elapsed());
+        match done.recv_timeout(left.min(LOOK_EVERY)) {
+            Err(RecvTimeoutError::Timeout) if asked.elapsed() < wait => {
+                if !waits() {
+                    host.cancel(id);
+                    return Err(AskOutcome::Denied);
+                }
+            }
+            answer => break answer,
+        }
+    };
+    match answer {
         Ok(Ok(res)) => Ok(res),
         Ok(Err(msg)) => {
             eprintln!("ruvi-harness: cannot ask the user: {msg}");
             Err(AskOutcome::RpcError(msg))
         }
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+        Err(RecvTimeoutError::Timeout) => {
             host.cancel(id);
             Err(AskOutcome::TimedOut {
                 timeout_secs: wait.as_secs(),
             })
         }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+        Err(RecvTimeoutError::Disconnected) => {
             host.cancel(id);
             Err(AskOutcome::RpcError("Ruvi is gone".to_owned()))
         }
