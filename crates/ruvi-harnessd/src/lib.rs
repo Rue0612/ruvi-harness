@@ -110,6 +110,7 @@ mod supervisor_team;
 mod supervisor_team_contracts;
 #[cfg(unix)]
 mod supervisor_team_run;
+#[cfg(unix)]
 mod supervisor_team_suggest;
 #[cfg(unix)]
 mod supervisor_team_talk;
