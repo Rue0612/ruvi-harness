@@ -129,8 +129,8 @@ impl<'a> TreeDraft<'a> {
 
     /// Joins the commits `current` and `other`, which both come from `base`.
     /// The draft holds everything only one side changed; the answer is what
-    /// both did. Each of those needs a [`Self::put`], [`Self::remove`] or
-    /// [`Self::keep_current`] before [`Self::commit`].
+    /// both did. Each of those needs a [`Self::put`] or a [`Self::remove`]
+    /// before [`Self::commit`].
     ///
     /// # Errors
     /// When git fails, or a contested path isn't UTF-8.
@@ -190,17 +190,6 @@ impl<'a> TreeDraft<'a> {
         let store = ["hash-object", "-w", "--stdin"];
         let blob = self.store.repo().run_with_input(&store, text)?;
         self.set(path, mode.unwrap_or(REGULAR_FILE_MODE), &blob)
-    }
-
-    /// Settles `file` with the version of the current side.
-    ///
-    /// # Errors
-    /// When git fails.
-    pub fn keep_current(&self, file: &Contested) -> Result<(), WorktreeError> {
-        match &file.current {
-            Some(entry) => self.set(&file.path, &entry.mode, entry.blob.as_str()),
-            None => self.remove(&file.path),
-        }
     }
 
     /// Leaves `path` out.

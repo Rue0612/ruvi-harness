@@ -121,7 +121,7 @@ fn a_deleted_file_that_changed_is_contested() {
     assert_eq!(contested.len(), 2);
     assert!(contested.iter().all(|file| file.other.is_none()));
     draft.remove("a").unwrap();
-    draft.keep_current(&contested[1]).unwrap();
+    draft.put("b", contested[1].mode(), "1").unwrap();
     let joined = draft.commit(&ours, "joined", &identity()).unwrap();
     assert_eq!(fx.files(&joined), "b");
     assert_eq!(fx.text(&joined, "b"), "1");

@@ -13,6 +13,7 @@ Accepted, 2026-12-26
 **Cost:**
 - Code you left half-written can make a check fail. The second run shows that the agent isn't to blame.
 - A failing check takes up to twice the time.
+- The agent's tests can read files you have not committed. They run offline, and what they print never goes back to the agent. Files that Git ignores, such as most `.env` files, are never in the copy.
 - A large file that Git doesn't ignore is copied in each run.
 - After Ruvi restarts, accepted code that you never saved doesn't count.
 
