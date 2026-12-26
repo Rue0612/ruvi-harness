@@ -37,7 +37,7 @@ collective = { version = "0.1.5", path = "crates/collective" }
 ruvi-harness-sandbox = { version = "0.1.5", path = "crates/ruvi-harness-sandbox" }
 ruvi-harnessd = { version = "0.1.5", path = "crates/ruvi-harnessd" }
 # Pinned to a commit on Ruvi's main, so it only moves when this line changes.
-ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "e59258d94d50d95a698709a7f6264cc5a6d7049a", features = ["tokio"] }
+ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "e0e335b426c39fcc33feb3c8bc3d9320012030b6", features = ["tokio"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = { version = "1.1", default-features = false, features = ["std", "parse", "serde", "display"] }
