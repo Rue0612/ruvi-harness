@@ -7,15 +7,14 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use agent_client_protocol_schema::ProtocolVersion;
-use agent_client_protocol_schema::v1::{
+use ruvi_harness_sandbox::ExecutionMode;
+use ruvi_harnessd::backend::acp::AcpBackend;
+use ruvi_harnessd::backend::acp_wire::{
     AgentCapabilities, ContentBlock, ContentChunk, Cost, Implementation, InitializeResponse,
-    NewSessionResponse, PromptRequest as AcpPromptRequest, PromptResponse,
+    NewSessionResponse, PromptRequest as AcpPromptRequest, PromptResponse, ProtocolVersion,
     RequestPermissionOutcome, RequestPermissionResponse, SessionId, SessionNotification,
     SessionUpdate, StopReason, ToolCall, ToolCallId, UsageUpdate,
 };
-use ruvi_harness_sandbox::ExecutionMode;
-use ruvi_harnessd::backend::acp::AcpBackend;
 use ruvi_harnessd::backend::driver::{DRIVER_PROTOCOL_VERSION, DriverBackend, methods};
 use ruvi_harnessd::backend::stdio::{JSONRPC_VERSION, MAX_JSONRPC_LINE_BYTES};
 use ruvi_harnessd::backend::{
@@ -280,16 +279,20 @@ fn probe_acp(
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         match method {
             "initialize" => {
-                let resp = InitializeResponse::new(ProtocolVersion::V1)
-                    .agent_capabilities(AgentCapabilities::new())
-                    .agent_info(Implementation::new("mock-acp", "0.1.0"));
+                let resp = InitializeResponse {
+                    protocol_version: ProtocolVersion::V1,
+                    agent_capabilities: AgentCapabilities::default(),
+                    agent_info: Some(Implementation::new("mock-acp", "0.1.0")),
+                };
                 write_rpc(
                     writer,
                     &json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": resp }),
                 );
             }
             "session/new" => {
-                let resp = NewSessionResponse::new(SessionId::new("acp-sess-1"));
+                let resp = NewSessionResponse {
+                    session_id: SessionId::new("acp-sess-1"),
+                };
                 write_rpc(
                     writer,
                     &json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": resp }),
@@ -329,28 +332,38 @@ fn handle_acp_prompt_probe(
     };
     assert!(first_text.starts_with("[Mode: READ-ONLY PLAN]\nGoal: audit crate\n"));
 
-    let text_note = SessionNotification::new(
-        SessionId::new("acp-sess-1"),
-        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from("working..."))),
-    );
+    let text_note = SessionNotification {
+        session_id: SessionId::new("acp-sess-1"),
+        update: SessionUpdate::AgentMessageChunk(ContentChunk {
+            content: ContentBlock::from("working..."),
+        }),
+    };
     write_rpc(
         writer,
         &json!({ "jsonrpc": JSONRPC_VERSION, "method": "session/update", "params": text_note }),
     );
 
-    let tool_note = SessionNotification::new(
-        SessionId::new("acp-sess-1"),
-        SessionUpdate::ToolCall(ToolCall::new(ToolCallId::new("tc-1"), "read lib.rs")),
-    );
+    let tool_note = SessionNotification {
+        session_id: SessionId::new("acp-sess-1"),
+        update: SessionUpdate::ToolCall(ToolCall {
+            tool_call_id: ToolCallId::new("tc-1"),
+            title: "read lib.rs".to_owned(),
+            name: None,
+        }),
+    };
     write_rpc(
         writer,
         &json!({ "jsonrpc": JSONRPC_VERSION, "method": "session/update", "params": tool_note }),
     );
 
-    let usage_note = SessionNotification::new(
-        SessionId::new("acp-sess-1"),
-        SessionUpdate::UsageUpdate(UsageUpdate::new(900, 200_000).cost(Cost::new(0.045, "USD"))),
-    );
+    let usage_note = SessionNotification {
+        session_id: SessionId::new("acp-sess-1"),
+        update: SessionUpdate::UsageUpdate(UsageUpdate {
+            used: 900,
+            size: 200_000,
+            cost: Some(Cost::new(0.045, "USD")),
+        }),
+    };
     write_rpc(
         writer,
         &json!({ "jsonrpc": JSONRPC_VERSION, "method": "session/update", "params": usage_note }),
@@ -375,7 +388,9 @@ fn handle_acp_prompt_probe(
         serde_json::from_value(perm_reply["result"].clone()).expect("permission response");
     assert_eq!(parsed_reply.outcome, RequestPermissionOutcome::Cancelled);
 
-    let prompt_resp = PromptResponse::new(StopReason::EndTurn);
+    let prompt_resp = PromptResponse {
+        stop_reason: StopReason::EndTurn,
+    };
     write_rpc(
         writer,
         &json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": prompt_resp }),

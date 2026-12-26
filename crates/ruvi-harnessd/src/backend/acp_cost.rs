@@ -2,7 +2,7 @@
 //! running total, turned into `usage` events of what was spent since the last
 //! one (harness ADR `0008`). ACP gives no token counts.
 
-use agent_client_protocol_schema::v1::Cost;
+use super::acp_wire::Cost;
 
 use super::AgentEvent;
 

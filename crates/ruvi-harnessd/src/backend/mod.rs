@@ -15,6 +15,7 @@ use self::permission::{PermissionAsk, PermissionDecision, PermissionRequest, den
 
 pub mod acp;
 mod acp_cost;
+pub mod acp_wire;
 pub mod driver;
 #[cfg(test)]
 mod error_text_tests;
