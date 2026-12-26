@@ -1,6 +1,8 @@
 //! Works of two goals that pass alone and fail together (decision `0048`).
 //! Kept only in memory: the tests run again after a restart.
 
+use std::path::Path;
+
 use collective::plan::Task;
 use collective::team::Code;
 use serde_json::{Value, json};
@@ -166,6 +168,28 @@ impl Goals {
         let kept = self.lock();
         let sides = kept.clashes.iter().flat_map(|clash| &clash.sides);
         sides.filter(|side| side.goal == id).cloned().collect()
+    }
+
+    /// The commits, from the first to the second, of each work that the user
+    /// accepted and that fails with the one of `agent` in the project at
+    /// `root`, which still waits for the review.
+    #[must_use]
+    pub fn accepted_clashes(&self, root: &Path, agent: &str) -> Vec<(String, String)> {
+        let kept = self.lock();
+        let its = |side: &Side| {
+            let goal = kept.goals.get(&side.goal);
+            side.agent == agent && goal.is_some_and(|goal| goal.repo_root == root)
+        };
+        let accepted = kept.clashes.iter().filter_map(|clash| {
+            let [one, two] = &clash.sides;
+            let (mine, other) = if its(one) { (one, two) } else { (two, one) };
+            if !its(mine) || !kept.is_reviewed(mine) || !kept.is_accepted(other) {
+                return None;
+            }
+            let work = kept.goals.get(&other.goal)?.team.work(&other.task)?;
+            Some((work.code()?.base.clone(), other.tip.clone()))
+        });
+        accepted.collect()
     }
 
     /// The work of `side` is at `tip` now. When it changed, what was found

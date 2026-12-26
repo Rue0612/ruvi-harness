@@ -1,6 +1,7 @@
 //! Joins the works of two goals that wait for the user's review, on a scratch
 //! copy of the harness, and runs the judging test of each there (decision
-//! `0048`). It only tells the map: no agent hears of it.
+//! `0048`). It only tells the map: no agent hears of it, until the user
+//! accepted one work and opens the agent of the other again.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,10 @@ use collective::plan::Task;
 use collective::team::Code;
 use ruvi_harness_sandbox::RunStop;
 
+use crate::agent_accepted::AcceptedFile;
+use crate::git_reader::{BlobRead, GitReadError, GitReader, ObjectId};
 use crate::supervisor::Supervisor;
+use crate::supervisor_accepted::waits_for_a_start;
 use crate::supervisor_team_run::LONGEST_WAIT;
 use crate::supervisor_team_test::{TREE_DIR, TestPlace, open};
 use crate::team_goals::{ClashWhy, Reviewed, Side};
@@ -95,6 +99,56 @@ impl Supervisor {
             }
             tested.insert(sides);
         }
+    }
+
+    /// Agent `id` just opened again. When its work fails with work that the
+    /// user accepted while it was closed, it gets that code at its next step.
+    pub(crate) fn bring_clashing(&self, store: &WorktreeStore, id: &str) {
+        let works = self.goals.accepted_clashes(store.repo_root(), id);
+        let slot = self.agents.get(store.repo_root(), id);
+        let Some(slot) = slot.filter(|_| !works.is_empty()) else {
+            return;
+        };
+        match self.accepted_files(store, &works) {
+            Ok(files) => slot.accepted.add(&files),
+            Err(err) => eprintln!("ruvi-harnessd: agent `{id}` opens without accepted code: {err}"),
+        }
+    }
+
+    /// The files that `works` changed, each from what it was before to what
+    /// the user has saved: they may have taken only a part.
+    fn accepted_files(
+        &self,
+        store: &WorktreeStore,
+        works: &[(String, String)],
+    ) -> Result<Vec<AcceptedFile>, String> {
+        let saved = self.saved_start(store).map_err(|err| err.to_string())?;
+        let mut reader = self.object_reader(store).map_err(|(_, err)| err)?;
+        let mut files = Vec::new();
+        for (base, tip) in works {
+            let [base, tip, saved] = [base, tip, &saved].map(|commit| tree(&mut reader, commit));
+            let (base, tip, saved) = (base?, tip?, saved?);
+            let text = |err: GitReadError| err.to_string();
+            let theirs = reader.changed_files(base, tip).map_err(text)?.changes;
+            let now = reader.changed_files(base, saved).map_err(text)?.changes;
+            for change in now {
+                if !theirs.iter().any(|file| file.path == change.path)
+                    || waits_for_a_start(&change.path)
+                {
+                    continue;
+                }
+                let sides = [change.old, change.new].map(|blob| read_text(&mut reader, blob));
+                // What is no text can't be joined.
+                if let [Ok(before), Ok(after)] = sides {
+                    files.push(AcceptedFile {
+                        path: change.path,
+                        before,
+                        after,
+                    });
+                }
+            }
+        }
+        Ok(files)
     }
 
     /// A test that could not run says nothing about the works.
@@ -203,5 +257,23 @@ impl Bench {
                 .map_err(|err| err.to_string())?;
         }
         std::fs::remove_dir_all(&self.dir).map_err(|err| err.to_string())
+    }
+}
+
+fn tree(reader: &mut GitReader, commit: &str) -> Result<ObjectId, String> {
+    let commit = ObjectId::parse(commit).map_err(|err| err.to_string())?;
+    reader.tree_of(commit).map_err(|err| err.to_string())
+}
+
+/// The text of `blob`, or none without one.
+fn read_text(reader: &mut GitReader, blob: Option<ObjectId>) -> Result<Option<String>, String> {
+    let Some(blob) = blob else {
+        return Ok(None);
+    };
+    match reader.read_blob(blob).map_err(|err| err.to_string())? {
+        BlobRead::Bytes(bytes) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|err| err.to_string()),
+        BlobRead::TooLarge { .. } => Err("it is too large".to_owned()),
     }
 }

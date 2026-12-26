@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use collective::plan::Plan;
 use collective::team::{Code, Team};
 use serde_json::{Value, json};
@@ -104,6 +106,18 @@ fn the_other_one_still_says_it_once_one_is_accepted() {
     goals.change(&first, |goal| goal.accept(TASK).unwrap());
     assert_eq!(clashes(&goals, &first), json!([]));
     assert_eq!(clashes(&goals, &second)[0]["goal"], first);
+}
+
+#[test]
+fn only_accepted_code_is_for_the_other_agent() {
+    let (goals, [first, _]) = two_that_clash();
+    let root = Path::new(PROJECT);
+    assert_eq!(goals.accepted_clashes(root, "claude-2"), []);
+    goals.change(&first, |goal| goal.accept(TASK).unwrap());
+    let work = ("head".to_owned(), "claude-1".to_owned());
+    assert_eq!(goals.accepted_clashes(root, "claude-2"), [work]);
+    assert_eq!(goals.accepted_clashes(root, "claude-1"), []);
+    assert_eq!(goals.accepted_clashes(Path::new("/q"), "claude-2"), []);
 }
 
 #[test]

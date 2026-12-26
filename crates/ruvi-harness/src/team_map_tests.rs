@@ -1,7 +1,7 @@
 //! Which maps there are, where their cards go and what they say.
 
 use super::*;
-use crate::agents_map_cards::NEW;
+use crate::agents_map_cards::{NEW, WARN};
 
 const ROOT: &str = "/p/ruvi";
 
@@ -358,4 +358,49 @@ fn after_the_harness_starts_again_the_map_says_what_waits_for_you() {
     let zig = &langs["AGENT c-4"];
     assert_eq!(zig.1, ["Task: zig", "Tested with the others next"]);
     assert_ne!(langs["AGENT c-3"].1[1], "Goes on with the goal");
+}
+
+/// Works of two goals that pass alone: both cards say it, and the goal's too.
+#[test]
+fn works_that_fail_together_say_so_on_both_cards() {
+    let clash =
+        |name: &str, why: &str| json!({ "goal": name, "name": name, "task": "t", "why": why });
+    let review = |id: &str, clashes: Value| {
+        let more = json!({ "agent": format!("c-{id}"), "tokens": 900, "clashes": clashes });
+        task(id, "needs_review", None, more)
+    };
+    let small = vec![review("small", json!([clash("langs", "fails")]))];
+    let twice = json!([
+        clash("small", "fails"),
+        clash("small", "fails"),
+        clash("fast", "fails")
+    ]);
+    let langs = vec![
+        review("go", twice),
+        review("lua", json!([clash("fast", "same_code")])),
+        review("zig", json!([])),
+    ];
+    let goals = json!([
+        goal("small", "running", &[], small),
+        goal("langs", "running", &[], langs)
+    ]);
+    let teams = serde_json::from_value(json!({ "goals": goals, "areas": [] })).unwrap();
+    let map = draw(&teams, &agents(&[]), &mut Places::default());
+    let project = on(&map, None);
+    let small = &project["GOAL small"];
+    assert_eq!(
+        small.1,
+        [
+            "Agent: c-small",
+            "Needs you: review its work",
+            "Fails with: langs",
+            "900 tokens"
+        ]
+    );
+    assert_eq!(small.2["card"]["lines"][2][1]["style"], WARN);
+    assert_eq!(project["GOAL langs"].1[3], "Fails with: small +1");
+    let langs = on(&map, Some(opens(&project, "GOAL langs")));
+    assert_eq!(langs["AGENT c-go"].1[2], "Fails with: small +1");
+    assert_eq!(langs["AGENT c-lua"].1[2], "Same code as: fast");
+    assert_eq!(langs["AGENT c-zig"].1[2], "900 tokens");
 }

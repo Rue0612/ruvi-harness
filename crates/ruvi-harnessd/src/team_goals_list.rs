@@ -15,7 +15,7 @@ impl Goal {
             .plan()
             .tasks
             .iter()
-            .map(|task| self.task_json(task, clashes(&task.id)))
+            .map(|task| self.task_json(task, &clashes(&task.id)))
             .collect();
         let count = |state| {
             let tasks = self.team.plan().tasks.iter();
@@ -64,7 +64,7 @@ impl Goal {
         plan.contracts.iter().map(contract).collect()
     }
 
-    fn task_json(&self, task: &Task, clashes: Vec<Value>) -> Value {
+    fn task_json(&self, task: &Task, clashes: &[Value]) -> Value {
         let work = self.team.work(&task.id);
         let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
         json!({

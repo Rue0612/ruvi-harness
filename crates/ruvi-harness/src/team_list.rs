@@ -156,6 +156,9 @@ pub struct Task {
     /// The agents that gave up on it.
     #[serde(default)]
     pub closed: Option<Vec<Closed>>,
+    /// The works of other goals that fail with its own.
+    #[serde(default)]
+    pub clashes: Vec<Clash>,
     /// Of its page, in a draft.
     #[serde(default)]
     pub hash: Option<String>,
@@ -165,6 +168,17 @@ pub struct Task {
     /// Whether the user read its page.
     #[serde(skip)]
     pub read: bool,
+}
+
+/// A work of another goal that passes alone, as this task's does, and fails
+/// with it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Clash {
+    /// The id of that goal.
+    pub goal: String,
+    /// What it is called.
+    pub name: String,
+    pub why: String,
 }
 
 /// An agent that a task had.

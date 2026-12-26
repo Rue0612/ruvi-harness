@@ -14,6 +14,7 @@ use crate::agents_map_cards::{
     DEFAULT, INFO, MAX_TEXT, MUTED, OK, OPEN, OnMap, SEPARATOR, WARN, count, doing, span,
 };
 use crate::team_list::{Area, Goal, GoalState, Task, TaskState};
+use crate::team_map_clashes::clash_line;
 use crate::team_map_drafts::{PLAN, draft_actions, draft_goal_lines, draft_lines, draft_word};
 
 /// Styles of Ruvi's `ui/flow` that only this map uses.
@@ -261,6 +262,7 @@ pub fn goal_card(goal: &Goal, area: Option<&str>, middle: bool, keys: &KeysConfi
     } else {
         lines.push(names(goal, area));
     }
+    lines.extend(clash_line(&goal.tasks));
     Card {
         title: goal.name.clone(),
         label: "GOAL",
@@ -376,6 +378,7 @@ fn task_lines(
         TaskState::Paused => one(WITH_THE_GOAL, MUTED),
         TaskState::Other => Vec::new(),
     };
+    lines.extend(clash_line([task]));
     if let Some(spent) = task.tokens.filter(|spent| *spent > 0) {
         lines.push(vec![span(&format!("{} tokens", tokens(spent)), MUTED)]);
     }
