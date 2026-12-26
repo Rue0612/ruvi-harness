@@ -20,7 +20,7 @@ use crate::team_map_cards::{
     ACCENT, ALL_TEAMS, Card, MAX_LINES, On, action, goal_card, project_card, small_goal_card,
     team_card,
 };
-use crate::team_places::{Places, Slot, between, number_of, slot, team_near, unnumbered};
+use crate::team_places::{Places, Slot, number_of, slot, unnumbered};
 
 /// Most cards over all the maps: Ruvi refuses more (`:help plugin-api`).
 const MAX_CARDS: usize = 512;
@@ -209,34 +209,22 @@ impl<'a> Drawing<'a, '_> {
             .chain(others.iter().map(|root| other_id(root)))
             .collect();
         let held = rest.iter().filter_map(|id| self.places.of(id)).collect();
-        let teams = self.team_places(&areas, &goals, &here, map, held);
+        let kept = self.place_teams(&areas, &goals, &here, map, held);
+        let teams = kept.teams;
         let mut wanted: Vec<_> = areas
             .iter()
             .filter_map(|area| Some((team_id(area), vec![*teams.get(area.id.as_str())?])))
             .collect();
-        let fixed: Vec<_> = teams.values().copied().chain([MIDDLE]).collect();
-        // In the daemon's order, so that after Ruvi starts again the goals
-        // take their places in the same turn.
-        let mut in_order = here.clone();
-        in_order.sort_by_key(|goal| goal.place);
-        wanted.extend(in_order.iter().map(|goal| {
+        wanted.extend(here.iter().map(|goal| {
+            let at = kept.goals.get(goal.id.as_str()).copied();
             let id = goal_id(map, goal);
-            if let Some(at) = goal.place.filter(|_| goal.chosen).map(slot) {
+            if let Some(at) = at {
                 // The daemon's place wins over the one this Ruvi had.
                 self.places.put(id.clone(), at);
-                return (id, vec![at]);
             }
-            let teams: Vec<_> = areas
-                .iter()
-                .filter(|area| uses(goal, &area.id))
-                .filter_map(|area| teams.get(area.id.as_str()).copied())
-                .collect();
-            let numbered = if teams.is_empty() {
-                goal.place.map(slot).into_iter().collect()
-            } else {
-                between(&teams, &fixed)
-            };
-            (id, numbered)
+            // A goal of no team keeps the place of its number.
+            let numbered = at.or_else(|| goal.place.map(slot));
+            (id, numbered.into_iter().collect())
         }));
         wanted.extend(rest.into_iter().map(|id| (id, unnumbered().collect())));
         let places = self.places.give(&wanted);
@@ -297,59 +285,6 @@ impl<'a> Drawing<'a, '_> {
         for goal in goals {
             self.inside(goal, &areas);
         }
-    }
-
-    /// Where each team of a project's map is: where the daemon says, else
-    /// where this Ruvi shows it, else, once it has a goal, near the teams it
-    /// shares goals with. A team that never had one has no place.
-    fn team_places<'b>(
-        &mut self,
-        areas: &[&'b Area],
-        goals: &[&Goal],
-        here: &[&Goal],
-        map: Option<&str>,
-        mut taken: BTreeSet<Slot>,
-    ) -> BTreeMap<&'b str, Slot> {
-        let mut teams = BTreeMap::new();
-        for &area in areas.iter().filter(|area| area.chosen) {
-            self.places.put(team_id(area), slot(area.place));
-            teams.insert(area.id.as_str(), slot(area.place));
-        }
-        let goal_at = |goal: &&Goal| {
-            let chosen = goal.place.filter(|_| goal.chosen).map(slot);
-            chosen.or_else(|| self.places.of(&goal_id(map, goal)))
-        };
-        taken.extend(here.iter().filter_map(goal_at));
-        taken.extend(teams.values());
-        let busy = |area: &Area| goals.iter().any(|goal| uses(goal, &area.id));
-        let mut new: Vec<&Area> = areas.iter().copied().filter(|a| !a.chosen).collect();
-        new.sort_by_key(|area| area.place);
-        // Those this Ruvi shows already keep their places.
-        new.retain(|area| {
-            let held = self.places.of(&team_id(area)).filter(|_| busy(area));
-            let Some(at) = held.filter(|at| taken.insert(*at)) else {
-                return true;
-            };
-            teams.insert(area.id.as_str(), at);
-            false
-        });
-        for area in new {
-            if !busy(area) {
-                self.places.forget(&team_id(area));
-                continue;
-            }
-            let theirs = goals.iter().filter(|goal| uses(goal, &area.id));
-            let mates: Vec<Slot> = theirs
-                .flat_map(|goal| &goal.areas)
-                .filter_map(|used| teams.get(used.id.as_str()).copied())
-                .collect();
-            if let Some(at) = team_near(&mates, &taken) {
-                taken.insert(at);
-                self.places.put(team_id(area), at);
-                teams.insert(area.id.as_str(), at);
-            }
-        }
-        teams
     }
 
     /// The card in the middle of a project's map. Only this Ruvi's project
@@ -440,6 +375,9 @@ mod inside;
 
 #[path = "team_map_end.rs"]
 mod end;
+
+#[path = "team_map_places.rs"]
+mod places;
 
 #[cfg(test)]
 #[path = "team_map_tests.rs"]
