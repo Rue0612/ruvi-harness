@@ -171,6 +171,13 @@ impl Chats {
         self.outcomes.resolved(params);
     }
 
+    /// Takes a `review/undone`.
+    pub fn review_undone(&self, host: &Host, params: &Value) {
+        if let Some(reviews) = &self.reviews {
+            reviews.undone(host, params);
+        }
+    }
+
     /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,
     /// after the turns this chat still waits for. Unknown inputs are ignored.
     pub fn submit(&self, host: &Host, params: Value) {

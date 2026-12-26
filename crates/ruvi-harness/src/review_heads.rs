@@ -130,6 +130,16 @@ impl Reviews {
         });
     }
 
+    /// Takes a `review/undone`: code accepted in a finished review left the
+    /// user's files or came back, so the open reviews are joined and tested
+    /// again without it or with it.
+    pub(crate) fn undone(&self, host: &Host, params: &Value) {
+        self.accepted.undone(params);
+        if let Some(review) = params["review"].as_u64() {
+            self.tests.again(host, &self.tests.count_on(review));
+        }
+    }
+
     async fn save_now(&self, agent: Agent) {
         if let Err(err) = self.save_in_background(agent).await {
             eprintln!("ruvi-harness: how far the review got is not saved: {err}");

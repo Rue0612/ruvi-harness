@@ -5,6 +5,7 @@
 //! run on that. So a review that ends can change every other open one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
@@ -43,6 +44,8 @@ struct State {
     open: BTreeMap<u64, Waiting>,
     /// The daemon runs one proof of an agent at a time.
     turns: HashMap<Agent, Arc<Turn<()>>>,
+    /// The project of each finished review with accepted code.
+    accepted: HashMap<u64, PathBuf>,
 }
 
 /// The reviews that wait for the user.
@@ -95,10 +98,26 @@ impl Tests {
             .into_iter()
             .flatten()
             .any(|file| file["acceptedHunks"].as_u64().is_some_and(|n| n > 0));
+        if accepted {
+            state.accepted.insert(review, agent.0.clone());
+        }
         let touched = state.open.iter().filter(|(id, other)| {
             (accepted && other.agent.0 == agent.0) || (other.agent == agent && **id > review)
         });
         touched.map(|(id, _)| *id).collect()
+    }
+
+    /// The open reviews that count on the code accepted in `review`: all of
+    /// its project.
+    pub(crate) fn count_on(&self, review: u64) -> Vec<u64> {
+        let state = lock(&self.0);
+        let Some(project) = state.accepted.get(&review) else {
+            return Vec::new();
+        };
+        let open = state.open.iter();
+        open.filter(|(_, waiting)| waiting.agent.0 == *project)
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     /// Takes a `ui/flow/closed`: without its map a review's results have

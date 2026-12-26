@@ -208,6 +208,11 @@ impl Fixture {
         self.reviews.resolved(&self.host, &params);
     }
 
+    fn undo(&self, review: u64, undone: bool) {
+        let params = json!({ "review": review, "files": [{ "path": "a.rs", "undone": undone }] });
+        self.reviews.undone(&self.host, &params);
+    }
+
     /// Nothing more reaches the daemon or Ruvi, saves aside.
     async fn quiet(&mut self) {
         tokio::time::sleep(QUIET).await;
@@ -383,6 +388,31 @@ async fn a_failed_join_leaves_the_open_review_alone() {
     assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
     fx.asked(2).await.answer.send(green()).unwrap();
     fx.updated(2).await;
+    fx.quiet().await;
+}
+
+/// Undoing or redoing accepted code tests the open reviews of that project
+/// again. A review where nothing was accepted has nothing to undo.
+#[tokio::test]
+async fn undoing_accepted_code_tests_the_open_reviews_again() {
+    let mut fx = Fixture::new();
+    for (agent, review) in [("a", 1), ("b", 2), ("c", 3)] {
+        fx.open(agent, review).await;
+        fx.asked(review).await.answer.send(green()).unwrap();
+        fx.updated(review).await;
+    }
+    fx.end(3, 0);
+    fx.end(1, 1);
+    fx.updated(2).await;
+    fx.asked(2).await.answer.send(green()).unwrap();
+    fx.updated(2).await;
+    for undone in [true, false] {
+        fx.undo(1, undone);
+        assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
+        fx.asked(2).await.answer.send(green()).unwrap();
+        fx.updated(2).await;
+    }
+    fx.undo(3, true);
     fx.quiet().await;
 }
 

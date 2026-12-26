@@ -46,6 +46,7 @@ pub mod methods {
     /// Plugin → Ruvi request: propose an open review again.
     pub const REVIEW_UPDATE: &str = "review/update";
     pub const REVIEW_RESOLVED: &str = "review/resolved";
+    pub const REVIEW_UNDONE: &str = "review/undone";
     pub const UI_FLOW_OPEN: &str = "ui/flow/open";
     pub const UI_FLOW_UPDATE: &str = "ui/flow/update";
     pub const UI_FLOW_FOCUS: &str = "ui/flow/focus";
