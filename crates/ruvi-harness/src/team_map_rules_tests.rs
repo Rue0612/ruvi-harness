@@ -30,8 +30,12 @@ fn teams_of(count: usize, goals: &[(usize, Vec<usize>)]) -> Teams {
 }
 
 fn draw(teams: &Teams, places: &mut Places) -> Cards {
+    draw_with(&[], teams, places)
+}
+
+fn draw_with(agents: &[OnMap], teams: &Teams, places: &mut Places) -> Cards {
     let scene = Scene {
-        agents: &[],
+        agents,
         teams,
         needs: &HashMap::new(),
         own: Some(Path::new("/p/ruvi")),
@@ -141,6 +145,26 @@ fn a_team_keeps_the_place_it_was_born_in() {
     assert_eq!(now["T0"], before["T0"]);
     for new in ["T6", "T7"] {
         assert!(!before.values().any(|at| *at == now[new]), "{new}: {now:?}");
+    }
+}
+
+/// Agents of no team have their cards already when the first teams start:
+/// none of them takes their places.
+#[test]
+fn a_new_team_takes_no_place_of_an_agent_without_a_team() {
+    let agent = |n: usize| {
+        let agent = json!({ "id": format!("claude-{n}"), "repoRoot": "/p/ruvi",
+            "worktree": format!("/wt/{n}"), "state": "working", "task": "t", "now": "x" });
+        serde_json::from_value::<OnMap>(agent).unwrap()
+    };
+    // Enough to fill every place next to the middle.
+    let agents: Vec<_> = (0..8).map(agent).collect();
+    let mut places = Places::default();
+    let before = places_of(&draw_with(&agents, &teams_of(4, &[]), &mut places));
+    let teams = teams_of(4, &[(0, vec![0, 1])]);
+    let now = places_of(&draw_with(&agents, &teams, &mut places));
+    for (card, place) in &before {
+        assert_eq!(now[card], *place, "{card:?} moved: {before:?} {now:?}");
     }
 }
 
