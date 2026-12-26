@@ -168,3 +168,21 @@ fn a_chat_that_ended_keeps_its_agent() {
     assert!(unknown.1.contains("no agent `codex`"), "{unknown:?}");
     assert_eq!(sup.chats.load(&key).unwrap().backend, "claude");
 }
+
+#[test]
+fn only_an_ask_starts_a_driver_and_says_why_it_could_not() {
+    let fx = Fixture::new();
+    let sup = fx.daemon();
+    sup.models.learn("claude", ["opus"]).unwrap();
+    let plain = call(&sup, "model/list", &Value::Null).unwrap();
+    assert!(plain["agents"][0].get("problem").is_none(), "{plain}");
+
+    // `/x` is no driver, so it can't say anything, sandbox or not.
+    let asked = call(&sup, "model/list", &json!({ "ask": true })).unwrap();
+    let [antigravity, claude] = [&asked["agents"][0], &asked["agents"][1]];
+    let problem = antigravity["problem"].as_str().unwrap_or_default();
+    assert!(!problem.is_empty(), "{asked}");
+    assert_eq!(antigravity["models"], json!([]));
+    // One that told its models before is not started again.
+    assert_eq!(claude, &json!({ "id": "claude", "models": ["opus"] }));
+}

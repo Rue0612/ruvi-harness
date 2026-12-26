@@ -9,6 +9,7 @@ description = "Zero-trust OS sandbox, strict egress host validation, and console
 publish = false
 
 [dependencies]
+aho-corasick.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true

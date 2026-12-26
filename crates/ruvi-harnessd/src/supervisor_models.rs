@@ -1,6 +1,7 @@
 //! `model/*` and `agent/model` on [`Supervisor`]: the user chooses the AI
 //! models inside the harness (decision `0042`).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -11,12 +12,16 @@ use crate::backend::{AgentBackend, BackendKind, SessionOpenRequest};
 use crate::chats::ChatKey;
 use crate::hidden_chars::show_hidden;
 use crate::last_agent;
+use crate::model_probe;
 use crate::models::{ModelChoice, ModelUse, is_model_name};
 use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, INVALID_PARAMS, RpcError, RpcResult, Supervisor, err_code,
     parse_params,
 };
 use crate::supervisor_handover::ENDED;
+
+/// Most characters of why a driver could not say its models.
+const MAX_PROBLEM: usize = 200;
 
 #[derive(Deserialize)]
 struct ModelSetParams {
@@ -101,8 +106,59 @@ impl Supervisor {
 
     /// The choices, and the models of each agent as it told them last.
     pub(crate) fn handle_model_list(&self) -> Value {
+        self.list_models(&BTreeMap::new())
+    }
+
+    /// `model/list`. With `ask`, a driver that never said which models it has
+    /// is started to say it, and the list tells why one couldn't.
+    pub(crate) fn handle_model_ask(&self, params: &Value) -> Value {
+        let ask = params.get("ask").and_then(Value::as_bool) == Some(true);
+        let problems = if ask {
+            self.ask_for_models()
+        } else {
+            BTreeMap::new()
+        };
+        self.list_models(&problems)
+    }
+
+    fn ask_for_models(&self) -> BTreeMap<&str, String> {
+        let _one_at_a_time = self.models.probing();
+        let mut problems = BTreeMap::new();
+        for (id, config) in &self.config.agents {
+            if config.kind != BackendKind::Driver || self.models.has_seen(id) {
+                continue;
+            }
+            let asked = self.ask_driver(id);
+            let kept = asked.and_then(|models| {
+                let models = models.iter().map(String::as_str);
+                self.models.learn(id, models).map_err(|err| err.to_string())
+            });
+            if let Err(problem) = kept {
+                // The driver wrote it, so it isn't trusted.
+                let problem = show_hidden(&problem);
+                problems.insert(id.as_str(), problem.chars().take(MAX_PROBLEM).collect());
+            }
+        }
+        problems
+    }
+
+    fn ask_driver(&self, id: &str) -> Result<Vec<String>, String> {
+        let config = self.agent_config(id).map_err(|(_, problem)| problem)?;
+        let trampoline = self.trampoline.as_deref();
+        let trampoline = trampoline.ok_or("there is no sandbox to start it in")?;
+        let data_dir = self.collective.data_dir();
+        model_probe::models_of(id, &config, data_dir, trampoline).map_err(|err| err.to_string())
+    }
+
+    fn list_models(&self, problems: &BTreeMap<&str, String>) -> Value {
         let known = self.config.agents.keys().filter(|id| self.can_start(id));
-        let agents = known.map(|id| json!({ "id": id, "models": self.models.seen(id) }));
+        let agents = known.map(|id| {
+            let mut agent = json!({ "id": id, "models": self.models.seen(id) });
+            if let Some(problem) = problems.get(id.as_str()) {
+                agent["problem"] = json!(problem);
+            }
+            agent
+        });
         let own = |for_what| {
             let choice = self.models.own(for_what);
             choice.filter(|choice| self.can_start(&choice.agent))
