@@ -13,6 +13,7 @@ pub mod contracts;
 pub mod names;
 mod saved;
 mod start_map;
+pub mod suggest;
 mod talk;
 mod talk_answers;
 mod talk_turns;
