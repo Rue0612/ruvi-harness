@@ -1,13 +1,16 @@
 //! The list of the project's saved chats in a window (harness decision
-//! `0024`): `<CR>` goes on with one, and a key deletes one at once.
+//! `0024`): `<CR>` goes on with one, and a key deletes one after confirmation.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use ruvi_harnessd::client::DaemonClient;
+use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
+use ruvi_harnessd::backend::permission::cut_chars;
+use ruvi_harnessd::client::{ClientError, DaemonClient};
 use ruvi_plugin_sdk::protocol::{
-    Level, Span, Style, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    ConfirmChoice, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams,
+    UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,9 +25,14 @@ const OPEN: &str = "open";
 const OPEN_KEY: &str = "<CR>";
 /// What it sends for the key that deletes one.
 const DELETE: &str = "delete";
-/// After a delete, how long the window takes no other: Vim users press `dd`
-/// to delete one line.
-const DELETE_PAUSE: Duration = Duration::from_millis(400);
+/// Choice id that cancels chat deletion; also what closing the dialog picks.
+const CANCEL_CHOICE: &str = "cancel";
+/// Choice id that confirms deleting an idle chat.
+const DELETE_CHOICE: &str = "delete";
+/// Choice id that confirms stopping a running agent and deleting its chat.
+const STOP_AND_DELETE_CHOICE: &str = "stop_and_delete";
+/// Longest title Ruvi's `ui/confirm` dialog accepts, in characters.
+const DIALOG_TITLE_LIMIT: usize = 80;
 /// Size of the window, in percent of the screen.
 const WIDTH: u8 = 70;
 const HEIGHT: u8 = 50;
@@ -36,6 +44,10 @@ const NONE: &str = "no saved chats";
 const NO_MESSAGE: &str = "no message yet";
 /// In the place of the age of a chat whose agent runs.
 const RUNNING: &str = "running";
+/// Permanent deletion warning for an idle saved chat.
+const IDLE_DELETE_WARNING: &str = "This permanently deletes the chat history and agent memory.";
+/// Permanent deletion warning for a running saved chat.
+const RUNNING_DELETE_WARNING: &str = "This agent is currently running. Stopping it ends its session and permanently deletes the chat history and agent memory.";
 
 /// One saved chat, as `chat/list` has it.
 #[derive(Clone, Debug, Deserialize)]
@@ -63,9 +75,23 @@ struct Open {
     view: ViewId,
     source: Source,
     /// The chat on each of its lines.
-    ids: Vec<String>,
-    /// A chat is being deleted, so the lines may move.
-    deleting: bool,
+    chats: Vec<Saved>,
+    /// A confirmation dialog or delete request is in flight.
+    busy: bool,
+}
+
+/// Resets `Open.busy` when a delete confirmation or request finishes.
+struct BusyGuard {
+    window: ChatsView,
+    view: ViewId,
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        if let Some(open) = self.window.lock().as_mut().filter(|o| o.view == self.view) {
+            open.busy = false;
+        }
+    }
 }
 
 /// The window, when it is open.
@@ -84,6 +110,14 @@ fn age(used: u64, now: u64) -> String {
         past @ ..HOUR => format!("{} min ago", past / MINUTE),
         past @ ..DAY => format!("{} h ago", past / HOUR),
         past => format!("{} d ago", past / DAY),
+    }
+}
+
+/// Single-line sanitized title, or [`NO_MESSAGE`] when there is none.
+fn display_title(title: Option<&str>) -> String {
+    match title {
+        Some(title) => clean(title).replace('\n', " "),
+        None => NO_MESSAGE.to_owned(),
     }
 }
 
@@ -134,28 +168,107 @@ fn list(chats: &[Saved], source: &Source) -> View {
     }
 }
 
+/// Builds a fail-closed `ui/confirm` dialog for deleting `chat`.
+fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str) {
+    let (title_text, confirm_id, confirm_label, warning) = if running {
+        (
+            format!("Stop and delete chat {}?", chat.id),
+            STOP_AND_DELETE_CHOICE,
+            "Stop and delete",
+            RUNNING_DELETE_WARNING,
+        )
+    } else {
+        (
+            format!("Delete chat {}?", chat.id),
+            DELETE_CHOICE,
+            "Delete",
+            IDLE_DELETE_WARNING,
+        )
+    };
+    let header = format!("Chat: {}\nTitle: ", chat.id);
+    let footer = format!("\n\n{warning}");
+    let fixed_len = header.chars().count() + footer.chars().count();
+    let title_budget = DIALOG_MESSAGE_LIMIT.saturating_sub(fixed_len);
+    let safe_title = cut_chars(&display_title(chat.title.as_deref()), title_budget);
+    let message = cut_chars(
+        &format!("{header}{safe_title}{footer}"),
+        DIALOG_MESSAGE_LIMIT,
+    );
+    let params = UiConfirmParams {
+        title: cut_chars(&title_text, DIALOG_TITLE_LIMIT),
+        message,
+        choices: vec![
+            ConfirmChoice {
+                id: CANCEL_CHOICE.to_owned(),
+                label: "Cancel".to_owned(),
+                shortcut: Some('c'),
+            },
+            ConfirmChoice {
+                id: confirm_id.to_owned(),
+                label: confirm_label.to_owned(),
+                // No single-letter shortcut on the destructive action so stray
+                // typing (or a Vim `dd`) cannot confirm deletion.
+                shortcut: None,
+            },
+        ],
+        cancel_id: Some(CANCEL_CHOICE.to_owned()),
+        default_id: Some(CANCEL_CHOICE.to_owned()),
+        chat: None,
+    };
+    (params, confirm_id)
+}
+
+/// Turns a daemon client error into a user-facing message without leaking
+/// filesystem paths or internal Rust error details.
+fn format_client_error(err: &ClientError) -> String {
+    match err {
+        ClientError::NotRunning(_) => {
+            "ruvi-harnessd is not running (start `ruvi-harnessd` first)".to_owned()
+        }
+        ClientError::DaemonError { message, .. } => message.clone(),
+        ClientError::MalformedResponse | ClientError::Io(_) | ClientError::Json(_) => {
+            "could not communicate with ruvi-harnessd".to_owned()
+        }
+    }
+}
+
 /// Calls `method` with `params`, off the message loop.
 async fn call(source: &Source, method: &'static str, params: Value) -> Result<Value, String> {
     let client = DaemonClient::new(&source.socket);
     let called = tokio::task::spawn_blocking(move || {
-        client.call(method, &params).map_err(|err| err.to_string())
+        client
+            .call(method, &params)
+            .map_err(|err| format_client_error(&err))
     });
-    called.await.unwrap_or_else(|err| Err(err.to_string()))
+    called
+        .await
+        .unwrap_or_else(|_| Err("daemon request was interrupted".to_owned()))
 }
 
 /// The project's chats, the one used last first.
 async fn fetch(source: &Source) -> Result<Vec<Saved>, String> {
     let mut listed = call(source, "chat/list", json!({ "repoPath": source.root })).await?;
-    serde_json::from_value(listed["chats"].take()).map_err(|err| err.to_string())
+    serde_json::from_value(listed["chats"].take())
+        .map_err(|_| "invalid response from ruvi-harnessd".to_owned())
 }
 
-async fn delete(source: &Source, id: &str) -> Result<(), String> {
-    let params = json!({ "repoPath": source.root, "id": id });
+async fn delete(source: &Source, id: &str, stop_if_running: bool) -> Result<(), String> {
+    let params = json!({
+        "repoPath": source.root,
+        "id": id,
+        "stopIfRunning": stop_if_running,
+    });
     call(source, "chat/delete", params).await.map(|_| ())
 }
 
-fn ids(chats: Vec<Saved>) -> Vec<String> {
-    chats.into_iter().map(|chat| chat.id).collect()
+/// Asks the user to confirm deleting `chat`. Fail-closed: returns `true` only
+/// when the user explicitly selects the destructive choice.
+async fn confirm_delete(host: &Host, chat: &Saved, running: bool) -> bool {
+    let (dialog, expected_choice) = delete_dialog(chat, running);
+    let answer = host
+        .request::<_, UiConfirmResult>(methods::UI_CONFIRM, &dialog)
+        .await;
+    matches!(answer, Ok(result) if result.choice.as_deref() == Some(expected_choice))
 }
 
 async fn close(host: &Host, view: ViewId) {
@@ -189,64 +302,109 @@ impl ChatsView {
                 *self.lock() = Some(Open {
                     view,
                     source,
-                    ids: ids(chats),
-                    deleting: false,
+                    chats,
+                    busy: false,
                 });
             }
             Err(err) => tell(host, Level::Error, err.message).await,
         }
     }
 
-    /// Takes a `ui/key`: deletes the chat, or closes the window and returns
-    /// the chat to go on with.
+    /// Takes a `ui/key`: prompts to delete the chat, or closes the window and
+    /// returns the chat to go on with.
     pub fn key(&self, host: &Host, params: &Value) -> Option<String> {
         let UiKeyParams { view, action, line } = serde_json::from_value(params.clone()).ok()?;
         let mut open = self.lock();
-        let shown = open.as_mut().filter(|o| o.view == view && !o.deleting)?;
-        let id = shown.ids.get(line?)?.clone();
+        let shown = open.as_mut().filter(|o| o.view == view && !o.busy)?;
+        let chat = shown.chats.get(line?)?.clone();
         let host = host.clone();
         match action.as_str() {
             OPEN => {
                 *open = None;
                 tokio::spawn(async move { close(&host, view).await });
-                Some(id)
+                Some(chat.id)
             }
             DELETE => {
-                shown.deleting = true;
+                shown.busy = true;
                 let (window, source) = (self.clone(), shown.source.clone());
-                tokio::spawn(async move { window.delete(&host, view, &source, &id).await });
+                tokio::spawn(async move {
+                    window.confirm_and_delete(&host, view, &source, chat).await;
+                });
                 None
             }
             _ => None,
         }
     }
 
-    /// Deletes chat `id` and shows what is left.
-    async fn delete(&self, host: &Host, view: ViewId, source: &Source, id: &str) {
-        let deleted = delete(source, id).await;
-        let left = fetch(source).await;
-        match left {
+    /// Confirms deletion of `chat`, deletes it (stopping a running agent when
+    /// confirmed), and refreshes or closes the window.
+    async fn confirm_and_delete(&self, host: &Host, view: ViewId, source: &Source, chat: Saved) {
+        let _guard = BusyGuard {
+            window: self.clone(),
+            view,
+        };
+        if !confirm_delete(host, &chat, chat.running).await {
+            return;
+        }
+        let mut deleted = delete(source, &chat.id, chat.running).await;
+        // If the chat became active after `chat/list`, re-prompt with
+        // "Stop and delete" so the user can stop and delete in one flow.
+        if !chat.running
+            && deleted
+                .as_ref()
+                .is_err_and(|problem| problem.contains("is in use"))
+        {
+            if !confirm_delete(host, &chat, true).await {
+                return;
+            }
+            deleted = delete(source, &chat.id, true).await;
+        }
+        self.refresh_after_delete(host, view, source, &chat.id, deleted)
+            .await;
+    }
+
+    /// Refreshes the list after a delete attempt, or closes the stale float
+    /// with a warning if refreshing fails.
+    async fn refresh_after_delete(
+        &self,
+        host: &Host,
+        view: ViewId,
+        source: &Source,
+        id: &str,
+        deleted: Result<(), String>,
+    ) {
+        match fetch(source).await {
             Ok(chats) if chats.is_empty() => {
                 self.closed(&json!({ "view": view }));
                 close(host, view).await;
+                if let Err(problem) = deleted {
+                    tell(host, Level::Warn, problem).await;
+                }
             }
             Ok(chats) => {
                 let content = list(&chats, source);
                 let update = UiUpdateParams { view, content };
                 let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
                 if let Some(open) = self.lock().as_mut().filter(|o| o.view == view) {
-                    open.ids = ids(chats);
+                    open.chats = chats;
+                }
+                if let Err(problem) = deleted {
+                    tell(host, Level::Warn, problem).await;
                 }
             }
-            // The daemon is gone: the lines stay, and each key says so.
-            Err(_) => {}
-        }
-        if let Err(problem) = deleted {
-            tell(host, Level::Warn, problem).await;
-        }
-        tokio::time::sleep(DELETE_PAUSE).await;
-        if let Some(open) = self.lock().as_mut().filter(|o| o.view == view) {
-            open.deleting = false;
+            Err(_) => {
+                self.closed(&json!({ "view": view }));
+                close(host, view).await;
+                let message = match deleted {
+                    Ok(()) => {
+                        format!("Deleted chat `{id}`, but could not refresh the saved chats list.")
+                    }
+                    Err(problem) => format!(
+                        "Could not delete chat `{id}` ({problem}) and could not refresh the saved chats list."
+                    ),
+                };
+                tell(host, Level::Warn, message).await;
+            }
         }
     }
 
