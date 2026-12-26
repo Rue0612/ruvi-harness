@@ -176,7 +176,7 @@ impl TurnOutput {
         }
         if let Some(warnings) = res["quotaWarnings"].as_array() {
             for warning in warnings.iter().filter_map(Value::as_str) {
-                out.push(note("quota", warning));
+                out.push(ChatOut::Block(ChatBlockKind::Warning, clean(warning)));
             }
         }
         let reason = res["report"]["stop_reason"]

@@ -95,7 +95,7 @@ pub enum QuotaError {
     },
     /// Aggregate token circuit-breaker has tripped.
     #[error(
-        "session token budget exceeded ({} of {} tokens); stop idle agents, raise the token budget cap in config.toml, or restart the daemon",
+        "session token budget exceeded ({} of {} tokens); raise [plugin.ruvi-harness.config] max_session_tokens in config.toml and restart the daemon",
         format_tokens(*.used),
         format_tokens(*.limit)
     )]
@@ -107,7 +107,7 @@ pub enum QuotaError {
     },
     /// Aggregate cost circuit-breaker has tripped.
     #[error(
-        "session cost budget exceeded ({} of {}); stop idle agents, raise the cost budget cap in config.toml, or restart the daemon",
+        "session cost budget exceeded ({} of {}); raise [plugin.ruvi-harness.config] max_session_cost_micros in config.toml and restart the daemon",
         format_usd(*.used_micros),
         format_usd(*.limit_micros)
     )]
@@ -283,32 +283,24 @@ impl QuotaEnforcer {
             && reached_soft_warning(self.tokens_used, self.limits.max_session_tokens)
         {
             self.token_warning_emitted = true;
-            let remaining = self
-                .limits
-                .max_session_tokens
-                .saturating_sub(self.tokens_used);
             warnings.push(format!(
-                "approaching session token budget ({} of {} tokens used, {} remaining); \
-                 checkpoint work, stop idle agents, or raise the cap in config.toml",
+                "All agents: {} of {} tokens used. At {} none takes more prompts. Raise \
+                 [plugin.ruvi-harness.config] max_session_tokens in config.toml and restart the daemon.",
                 format_tokens(self.tokens_used),
                 format_tokens(self.limits.max_session_tokens),
-                format_tokens(remaining),
+                format_tokens(self.limits.max_session_tokens),
             ));
         }
         if !self.cost_warning_emitted
             && reached_soft_warning(self.cost_micros_used, self.limits.max_session_cost_micros)
         {
             self.cost_warning_emitted = true;
-            let remaining = self
-                .limits
-                .max_session_cost_micros
-                .saturating_sub(self.cost_micros_used);
             warnings.push(format!(
-                "approaching session cost budget ({} of {} used, {} remaining); \
-                 checkpoint work, stop idle agents, or raise the cap in config.toml",
+                "All agents: {} of {} used. At {} none takes more prompts. Raise \
+                 [plugin.ruvi-harness.config] max_session_cost_micros in config.toml and restart the daemon.",
                 format_usd(self.cost_micros_used),
                 format_usd(self.limits.max_session_cost_micros),
-                format_usd(remaining),
+                format_usd(self.limits.max_session_cost_micros),
             ));
         }
         warnings

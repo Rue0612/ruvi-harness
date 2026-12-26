@@ -169,7 +169,7 @@ fn lockout_errors_use_plain_language_usd_and_recovery_steps() {
     .to_string();
     assert!(cost_err.contains("$25.00 of $25.00"), "{cost_err}");
     assert!(!cost_err.contains("micro-USD"), "{cost_err}");
-    assert!(cost_err.contains("stop idle agents"), "{cost_err}");
+    assert!(cost_err.contains("max_session_cost_micros"), "{cost_err}");
     assert!(cost_err.contains("config.toml"), "{cost_err}");
     assert!(cost_err.contains("restart the daemon"), "{cost_err}");
 
@@ -179,7 +179,7 @@ fn lockout_errors_use_plain_language_usd_and_recovery_steps() {
     }
     .to_string();
     assert!(token_err.contains("2M of 2M tokens"), "{token_err}");
-    assert!(token_err.contains("stop idle agents"), "{token_err}");
+    assert!(token_err.contains("max_session_tokens"), "{token_err}");
     assert!(token_err.contains("config.toml"), "{token_err}");
     assert!(token_err.contains("restart the daemon"), "{token_err}");
 }
@@ -205,7 +205,6 @@ fn soft_warnings_fire_once_at_eighty_percent_without_repeats() {
         "{}",
         warnings[0]
     );
-    assert!(warnings[0].contains("2k remaining"), "{}", warnings[0]);
     assert!(warnings[0].contains("config.toml"), "{}", warnings[0]);
 
     // Subsequent turns above 80% do not repeat the token warning.
@@ -221,7 +220,6 @@ fn soft_warnings_fire_once_at_eighty_percent_without_repeats() {
         "{}",
         warnings[0]
     );
-    assert!(warnings[0].contains("$1.50 remaining"), "{}", warnings[0]);
     assert!(!warnings[0].contains("micro-USD"), "{}", warnings[0]);
 
     // Cost warning does not repeat either.

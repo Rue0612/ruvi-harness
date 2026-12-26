@@ -45,7 +45,7 @@ fn the_first_cap_reached_refuses_with_what_to_change() {
         message.contains("agent `claude-1` reached its token cap (200 of 150 tokens)"),
         "{message}"
     );
-    assert!(message.contains("stop idle agents"), "{message}");
+    assert!(message.contains("start a new one"), "{message}");
     assert!(message.contains("config.toml"), "{message}");
     assert!(message.contains("restart the daemon"), "{message}");
     assert!(
@@ -163,13 +163,11 @@ fn per_agent_soft_warnings_emit_once_at_eighty_percent() {
         "{}",
         warnings[0]
     );
-    assert!(warnings[0].contains("1.5k remaining"), "{}", warnings[0]);
     assert!(
         warnings[1].contains("$4.25 of $5.00 used"),
         "{}",
         warnings[1]
     );
-    assert!(warnings[1].contains("$0.75 remaining"), "{}", warnings[1]);
     assert!(!warnings[1].contains("micro-USD"), "{}", warnings[1]);
 
     // Later turn still under 100% does not repeat either warning.

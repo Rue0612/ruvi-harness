@@ -119,7 +119,10 @@ pub fn a_soft_warning_is_told_once(fx: &Fixture) {
     let id = start_agent(&sup, fx);
     let turn = prompt(&sup, fx, &id, "check").unwrap();
     let warning = turn["quotaWarnings"][0].as_str().unwrap_or_default();
-    assert!(warning.contains("approaching its token cap"), "{turn}");
+    assert!(
+        warning.contains("agents.") && warning.contains("max_session_tokens"),
+        "{turn}"
+    );
     let again = prompt(&sup, fx, &id, SILENT_PROMPT).unwrap();
     assert_eq!(again["quotaWarnings"], json!([]), "{again}");
     stop(&sup, fx, &id);

@@ -165,23 +165,25 @@ impl AgentSpend {
             };
             return Some(format!(
                 "agent `{agent}` reported no {what}, so its {cap_kind} cap cannot be enforced \
-                 and it takes no more prompts; stop idle agents, remove or adjust the `{table}` \
-                 cap in config.toml, or restart the daemon"
+                 and it takes no more prompts; remove the cap in \
+                 [plugin.ruvi-harness.config.agents.{table}] and restart the daemon to use it"
             ));
         }
         let reached = |used: u64, cap: Option<u64>| cap.filter(|cap| used >= *cap);
         if let Some(cap) = reached(self.tokens, self.cap.tokens) {
             return Some(format!(
-                "agent `{agent}` reached its token cap ({} of {} tokens); stop idle agents, \
-                 raise the `{table}` token cap in config.toml, or restart the daemon",
+                "agent `{agent}` reached its token cap ({} of {} tokens); stop it and start a new one, \
+                 or raise [plugin.ruvi-harness.config.agents.{table}] max_session_tokens in config.toml and \
+                 restart the daemon",
                 format_tokens(self.tokens),
                 format_tokens(cap),
             ));
         }
         let cap = reached(self.cost_micros, self.cap.cost_micros)?;
         Some(format!(
-            "agent `{agent}` reached its cost cap ({} of {}); stop idle agents, \
-             raise the `{table}` cost cap in config.toml, or restart the daemon",
+            "agent `{agent}` reached its cost cap ({} of {}); stop it and start a new one, \
+             or raise [plugin.ruvi-harness.config.agents.{table}] max_session_cost_micros in config.toml and \
+             restart the daemon",
             format_usd(self.cost_micros),
             format_usd(cap),
         ))
@@ -199,14 +201,13 @@ impl AgentSpend {
             && reached_soft_warning(self.tokens, cap)
         {
             self.token_warning_emitted = true;
-            let remaining = cap.saturating_sub(self.tokens);
             warnings.push(format!(
-                "agent `{}` is approaching its token cap ({} of {} tokens used, {} remaining); \
-                 checkpoint work, stop idle agents, or raise the `{}` cap in config.toml",
+                "{}: {} of {} tokens used. At {} it takes no more prompts. Raise \
+                 [plugin.ruvi-harness.config.agents.{}] max_session_tokens in config.toml and restart the daemon.",
                 self.agent,
                 format_tokens(self.tokens),
                 format_tokens(cap),
-                format_tokens(remaining),
+                format_tokens(cap),
                 self.table,
             ));
         }
@@ -215,14 +216,13 @@ impl AgentSpend {
             && reached_soft_warning(self.cost_micros, cap)
         {
             self.cost_warning_emitted = true;
-            let remaining = cap.saturating_sub(self.cost_micros);
             warnings.push(format!(
-                "agent `{}` is approaching its cost cap ({} of {} used, {} remaining); \
-                 checkpoint work, stop idle agents, or raise the `{}` cap in config.toml",
+                "{}: {} of {} used. At {} it takes no more prompts. Raise \
+                 [plugin.ruvi-harness.config.agents.{}] max_session_cost_micros in config.toml and restart the daemon.",
                 self.agent,
                 format_usd(self.cost_micros),
                 format_usd(cap),
-                format_usd(remaining),
+                format_usd(cap),
                 self.table,
             ));
         }

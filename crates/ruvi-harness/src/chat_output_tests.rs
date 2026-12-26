@@ -172,15 +172,15 @@ fn turn_end_formats_turn_spend_and_renders_soft_quota_warnings() {
         "report": { "stop_reason": "end_turn" },
         "turnUsage": { "tokens": 4_200, "costMicros": 80_000 },
         "quotaWarnings": [
-            "approaching session cost budget ($20.00 of $25.00 used, $5.00 remaining); checkpoint work, stop idle agents, or raise the cap in config.toml"
+            "All agents: $20.00 of $25.00 used."
         ]
     }));
     let (shown, last, end) = turn().end(&answer);
     assert_eq!(
         shown[1],
-        note(
-            "quota",
-            "approaching session cost budget ($20.00 of $25.00 used, $5.00 remaining); checkpoint work, stop idle agents, or raise the cap in config.toml"
+        ChatOut::Block(
+            ChatBlockKind::Warning,
+            "All agents: $20.00 of $25.00 used.".to_owned()
         )
     );
     assert_eq!(
