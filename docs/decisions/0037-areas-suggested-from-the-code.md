@@ -1,4 +1,4 @@
-# 0040. Areas suggested from the code
+# 0037. Areas suggested from the code
 
 Accepted, 2026-12-26. Details [0032](./0032-permanent-teams-and-stuck-agents.md) and [0034](./0034-areas-and-places-on-the-map.md).
 
