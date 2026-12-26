@@ -88,6 +88,7 @@ mod team_map_clashes;
 #[cfg(unix)]
 mod team_map_drafts;
 #[cfg(unix)]
+mod team_minimap;
 mod team_places;
 #[cfg(unix)]
 mod team_waits;
