@@ -30,11 +30,11 @@ use sha2::{Digest, Sha256};
 use crate::chats::CHATS_DIR;
 use crate::git::{Git, GitError};
 
-pub mod accepted;
 mod agent_git;
 mod changes;
 pub mod include;
 pub mod locks;
+pub mod photo;
 mod porcelain;
 mod remake;
 pub mod retention;

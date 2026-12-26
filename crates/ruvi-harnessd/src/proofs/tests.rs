@@ -298,3 +298,28 @@ fn a_moved_test_gets_no_proof() {
     let plan = plan_proofs(&moved, &set(&[""]), &set(&["tests/api.rs"]));
     assert!(plan.tests.is_empty() && plan.unprovable.is_empty());
 }
+
+/// A gate that fails without the change too is still a risk, and says so.
+#[test]
+fn a_gate_that_already_failed_says_so() {
+    let mut results = GATES.map(|g| (g, GateResult::Passed));
+    results[1].1 = GateResult::AlreadyFailing;
+    let node = gate_node(&results);
+    assert_eq!(node["kind"], "risk");
+    let body = node["body"].as_str().unwrap();
+    assert!(body.contains("it also fails without this change"), "{body}");
+}
+
+/// Work that could not be joined is a risk in the place of the checks, never
+/// a pass, and names each file.
+#[test]
+fn untested_work_is_a_risk() {
+    let node = untested_node(&[("a.rs".into(), "line conflict on both sides".into())]);
+    assert_eq!(node["id"], GATES_NODE_ID);
+    assert_eq!(node["kind"], "risk");
+    let body = node["body"].as_str().unwrap();
+    assert!(
+        body.contains("a.rs: line conflict on both sides."),
+        "{body}"
+    );
+}

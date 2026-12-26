@@ -19,6 +19,7 @@ use crate::supervisor::{
     parse_params,
 };
 use crate::walkthrough::{ChangedFile, SYMBOLS_FIELD, Status, WalkthroughInput, build_flow};
+use crate::worktrees::photo::Photo;
 use crate::worktrees::{ReviewRange, WorktreeStore};
 use collective::cartography::graph::SymbolGraph;
 
@@ -123,6 +124,17 @@ impl Supervisor {
     /// The confined reader of the repository's objects.
     pub(crate) fn object_reader(&self, store: &WorktreeStore) -> Result<GitReader, RpcError> {
         self.reader_spec(&store.common_dir().join(OBJECTS_DIR))
+            .and_then(GitReader::open)
+            .map_err(err_code(REVIEW_ERROR))
+    }
+
+    /// The confined reader of a copy's objects and of those it borrows.
+    pub(crate) fn photo_reader(&self, photo: &Photo<'_>) -> Result<GitReader, RpcError> {
+        self.reader_spec(&photo.store().common_dir().join(OBJECTS_DIR))
+            .map(|spec| GitReaderSpec {
+                lender: Some(photo.lender()),
+                ..spec
+            })
             .and_then(GitReader::open)
             .map_err(err_code(REVIEW_ERROR))
     }

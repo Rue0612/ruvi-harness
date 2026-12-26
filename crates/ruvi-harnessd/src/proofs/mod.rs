@@ -12,7 +12,7 @@ pub mod run;
 
 pub use self::flow::{
     BUILD_ONLY_GROUP, GATES_NODE_ID, PROOFS_TAG, TESTS_GROUP, TestNode, gate_node, group_of,
-    proof_node, proof_record, test_groups,
+    proof_node, proof_record, test_groups, untested_node,
 };
 pub use self::plan::{PlannedTest, ProofPlan, TestTarget, Unprovable, plan_proofs};
 pub(crate) use self::plan::{is_test, locate};
@@ -171,6 +171,8 @@ pub enum GateResult {
     Passed,
     /// Any other exit code.
     Failed,
+    /// Failed, and fails without the agent's change too.
+    AlreadyFailing,
     /// Stopped before it exited.
     Unfinished,
 }

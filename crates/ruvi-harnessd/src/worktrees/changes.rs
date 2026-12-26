@@ -59,7 +59,7 @@ pub(super) fn changes(git: &Git, root: &Path) -> Result<Changes, GitError> {
 }
 
 /// The pathspec that leaves out exactly `path`.
-fn exclude(path: &str) -> String {
+pub(super) fn exclude(path: &str) -> String {
     format!(":(exclude,top,literal){path}")
 }
 

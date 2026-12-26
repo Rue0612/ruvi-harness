@@ -88,6 +88,7 @@ mod supervisor_chats;
 #[cfg(unix)]
 mod supervisor_explain;
 mod supervisor_join;
+mod supervisor_joined;
 #[cfg(unix)]
 mod supervisor_mutants;
 #[cfg(unix)]
