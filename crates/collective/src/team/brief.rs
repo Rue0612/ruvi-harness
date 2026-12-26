@@ -20,6 +20,10 @@ that of other agents, use the tool `team_form`.";
 #[must_use]
 pub fn brief(plan: &Plan, task: &str) -> Option<String> {
     let task = plan.tasks.iter().find(|t| t.id == task)?;
+    let mut kept = plan.contracts_kept_by(task);
+    let mut needs = plan.contracts_called(&task.needs);
+    needs.retain(|contract| !kept.contains(contract));
+    let provides = plan.contracts_called(&task.provides);
     let mut text = format!(
         "You are one agent of a team. The goal of the team:\n{}\n\nYour task, `{}`:\n{}\n",
         plan.goal, task.id, task.goal
@@ -29,13 +33,19 @@ pub fn brief(plan: &Plan, task: &str) -> Option<String> {
     list(
         &mut text,
         "Write these exactly so, since other agents already use them:",
-        contracts(plan, &task.provides),
+        provides.into_iter().map(contract_line),
     );
     list(
         &mut text,
         "Other agents write these now. Use them as they are here, and don't write them. A function may be \
          empty in your code, with only a `todo!()`:",
-        contracts(plan, &task.needs),
+        needs.into_iter().map(contract_line),
+    );
+    kept.retain(|c| !task.provides.contains(&c.name));
+    list(
+        &mut text,
+        "Keep these exactly so. They are in your code, and other agents use them:",
+        kept.into_iter().map(contract_line),
     );
     let conventions = plan.conventions.iter().cloned();
     list(&mut text, "Rules for the whole team:", conventions);
@@ -112,11 +122,8 @@ pub(super) fn failed_together(
     }
 }
 
-/// The contracts called `names`, one line each.
-fn contracts<'a>(plan: &'a Plan, names: &'a [String]) -> impl Iterator<Item = String> + 'a {
-    let wanted = |contract: &&Contract| names.contains(&contract.name);
-    let line = |c: &Contract| format!("`{}`: {}", c.item, c.signature);
-    plan.contracts.iter().filter(wanted).map(line)
+fn contract_line(contract: &Contract) -> String {
+    format!("`{}`: {}", contract.item, contract.signature)
 }
 
 /// Adds `title` and a line for each of `items`, unless there are none.

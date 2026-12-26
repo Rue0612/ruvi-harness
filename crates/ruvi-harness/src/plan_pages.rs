@@ -212,7 +212,7 @@ impl Plan {
         };
         let uses: Vec<String> = task.needs.iter().map(from).collect();
         for (name, values, style) in [
-            ("Only it changes", &task.owns, Style::Normal),
+            ("Changes only", &task.owns, Style::Normal),
             ("Gives", &task.provides, Style::Ok),
             ("Uses", &uses, Style::Ok),
             ("Waits for", &task.after, Style::Normal),
