@@ -284,7 +284,7 @@ impl WorktreeStore {
         head: &str,
         git: impl Fn(&[&str]) -> Result<String, GitError>,
     ) -> Result<(), WorktreeError> {
-        if fs::copy(self.common_dir.join(INDEX_FILE), index).is_ok()
+        if copy_with_time(&self.common_dir.join(INDEX_FILE), index).is_ok()
             && git(&["ls-files", "--error-unmatch", "--", "."]).is_ok()
         {
             return Ok(());
@@ -294,6 +294,18 @@ impl WorktreeStore {
         git(&["read-tree", head])?;
         Ok(())
     }
+}
+
+/// Copies an index with its time. Git reads a file again when it is as new as
+/// the index: a newer copy would hide what was saved right after it.
+fn copy_with_time(from: &Path, to: &Path) -> std::io::Result<()> {
+    // First, so that an index replaced meanwhile only looks older.
+    let time = fs::metadata(from)?.modified()?;
+    fs::copy(from, to)?;
+    fs::File::options()
+        .append(true)
+        .open(to)?
+        .set_modified(time)
 }
 
 /// The ignore rules the user keeps for every project. The daemon's git reads
