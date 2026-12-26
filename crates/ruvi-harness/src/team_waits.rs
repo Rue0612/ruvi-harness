@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::agents_map::{GROUPED, RETRY, running};
 use crate::chat::{Chats, one_line, team_place};
 use crate::outcome::Agent;
+use crate::team_asks::listed;
 use crate::team_list::{Goal, GoalState, OnTeam, Task, TaskState, Teams};
 use ruvi_plugin_sdk::tokio::host::Host;
 
@@ -194,7 +195,7 @@ fn of_task(
         TaskState::NeedsYes => {
             let asks = task.asks().iter().map(|ask| {
                 let id = format!("{id}/{}", ask.hash);
-                let text = format!("Allow {}? {}", ask.tool, ask.summary);
+                let text = listed(ask);
                 let item = item(id, "permission", text, its(task.agent.as_ref()));
                 waits(item, Some(ask.hash.clone()))
             });

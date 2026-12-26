@@ -467,3 +467,17 @@ fn a_broken_file_is_written_by_git_and_never_through_a_link() {
 
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
 }
+
+/// Two goals start their first agents at once.
+#[test]
+fn agents_made_at_the_same_time_get_their_own_ids() {
+    let fx = fixture();
+    let store = WorktreeStore::open(&fx.repo, &fx.data).unwrap();
+    let ids: std::collections::BTreeSet<String> = std::thread::scope(|scope| {
+        let made: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| store.create("claude").unwrap().id))
+            .collect();
+        made.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    assert_eq!(ids.len(), 8);
+}
