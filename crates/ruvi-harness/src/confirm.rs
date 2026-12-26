@@ -104,6 +104,8 @@ pub fn dialog(ask: &Value) -> Option<UiConfirmParams> {
         ],
         cancel_id: Some(DENY.to_owned()),
         default_id: None,
+        // Once: there is no "always" to approve.
+        approve_id: Some(ALLOW.to_owned()),
         chat: None,
     })
 }
