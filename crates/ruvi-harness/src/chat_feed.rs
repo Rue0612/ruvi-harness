@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::host::Host;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::chats::messages::Block;
 use ruvi_plugin_sdk::protocol::{
@@ -23,6 +22,7 @@ use crate::chat::Target;
 use crate::chat_history::{Saver, TOGETHER, writer};
 use crate::chat_marks::Mark;
 use crate::chat_output::{ChatOut, clean};
+use crate::host::Host;
 use crate::news::News;
 
 /// Blocks Ruvi keeps in a chat; the oldest go first (`:help plugin-api`).

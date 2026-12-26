@@ -7,7 +7,6 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::host::{Host, HostError};
 use ruvi_harnessd::config::{HarnessConfig, KeysConfig};
 use ruvi_plugin_sdk::protocol::{
     HomeActionParams, HomeContent, HomeItem, HomeItemKind, HomeUpdateParams, InputRef,
@@ -22,6 +21,7 @@ pub use crate::home_facts::Place;
 use crate::home_facts::{Facts, facts};
 use crate::home_launch::Launch;
 use crate::home_logo::{Frame, frames, logo};
+use crate::host::{Host, HostError};
 use crate::mode::{Mode, SWITCH_MODE, span, view_key};
 use crate::models_rows::Choice;
 

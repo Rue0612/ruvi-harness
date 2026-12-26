@@ -63,9 +63,21 @@ impl Supervisor {
     }
 
     fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
-        WorktreeStore::open(repo_path, self.collective.data_dir())
-            .map(|store| store.repo_root().to_path_buf())
-            .map_err(err_code(WORKTREE_ERROR))
+        if let Some(root) = self.repo_cache.get(repo_path) {
+            return Ok(root);
+        }
+        #[cfg(test)]
+        self.repo_cache.record_open();
+        match WorktreeStore::open(repo_path, self.collective.data_dir()) {
+            Ok(store) => {
+                self.repo_cache.insert(repo_path, &store);
+                Ok(store.repo_root().to_path_buf())
+            }
+            Err(err) => {
+                self.repo_cache.evict(repo_path);
+                Err(err_code(WORKTREE_ERROR)(err))
+            }
+        }
     }
 
     fn chat_key(&self, params: &AgentIdParams) -> Result<ChatKey, RpcError> {

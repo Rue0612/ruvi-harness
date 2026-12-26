@@ -23,6 +23,7 @@ pub mod mcp_server;
 pub mod permission;
 pub mod spawner;
 pub mod stdio;
+mod transport;
 
 /// Default wall-clock limit for one prompt turn, which runs far longer than an
 /// ordinary backend request (30 minutes).

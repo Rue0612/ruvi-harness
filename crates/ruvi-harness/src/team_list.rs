@@ -27,6 +27,9 @@ pub struct Area {
     pub paths: Vec<String>,
     /// Its number on the project's map.
     pub place: u32,
+    /// Whether that was picked for it, not just the lowest free one.
+    #[serde(default)]
+    pub chosen: bool,
 }
 
 /// Where a goal is.
@@ -94,6 +97,8 @@ pub struct Goal {
     /// Its number on the project's map, when that shows it.
     #[serde(default)]
     pub place: Option<u32>,
+    #[serde(default)]
+    pub chosen: bool,
     pub tasks: Vec<Task>,
     /// What only a draft has.
     #[serde(flatten)]
@@ -166,6 +171,9 @@ pub struct Task {
     /// The works of other goals that fail with its own.
     #[serde(default)]
     pub clashes: Vec<Clash>,
+    /// The goals whose turn comes before its own.
+    #[serde(default)]
+    pub waits_for: Vec<OtherGoal>,
     /// Of its page, in a draft.
     #[serde(default)]
     pub hash: Option<String>,
@@ -200,6 +208,13 @@ pub struct Clash {
     /// What it is called.
     pub name: String,
     pub why: String,
+}
+
+/// Another goal, as the card of a task names it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct OtherGoal {
+    /// What it is called.
+    pub name: String,
 }
 
 /// An agent that a task had.

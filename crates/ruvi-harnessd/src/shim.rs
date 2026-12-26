@@ -18,6 +18,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_bytes};
 use ruvi_harness_sandbox::mcp_bridge::MAX_MCP_MESSAGE_BYTES;
 use serde_json::{Value, json};
 
@@ -192,23 +193,20 @@ pub fn call<S: Read + Write>(
 
 /// The first message whose id is the request's.
 fn read_reply(mut reader: impl BufRead) -> Result<Value, String> {
-    // One extra byte for the newline, one more to notice an oversized line.
-    let cap = u64::try_from(MAX_MCP_MESSAGE_BYTES).unwrap_or(u64::MAX) + 2;
     let mut line = Vec::new();
     loop {
-        line.clear();
-        let read = reader
-            .by_ref()
-            .take(cap)
-            .read_until(b'\n', &mut line)
-            .map_err(|err| format!("cannot read the answer: {err}"))?;
-        if read == 0 {
-            return Err("the harness closed the connection without answering".to_owned());
-        }
-        if line.len() > MAX_MCP_MESSAGE_BYTES + 1 {
-            return Err(format!("answer longer than {MAX_MCP_MESSAGE_BYTES} bytes"));
-        }
-        let message: Value = serde_json::from_slice(&line)
+        let bytes = match read_bounded_bytes(&mut reader, &mut line, MAX_MCP_MESSAGE_BYTES)
+            .map_err(|err| format!("cannot read the answer: {err}"))?
+        {
+            BoundedLine::Eof => {
+                return Err("the harness closed the connection without answering".to_owned());
+            }
+            BoundedLine::TooLong => {
+                return Err(format!("answer longer than {MAX_MCP_MESSAGE_BYTES} bytes"));
+            }
+            BoundedLine::Line(bytes) => bytes,
+        };
+        let message: Value = serde_json::from_slice(bytes)
             .map_err(|err| format!("the answer is not JSON: {err}"))?;
         if message.get("id").and_then(Value::as_u64) == Some(REQUEST_ID) {
             return Ok(message);

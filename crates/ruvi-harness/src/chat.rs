@@ -20,7 +20,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::host::{Host, HostError};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
     ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
@@ -34,6 +33,7 @@ use crate::chat_history::Saver;
 use crate::chat_output::{self, ChatOut, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
+use crate::host::{Host, HostError};
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::models_rows::Choice;
 use crate::news::News;

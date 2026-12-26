@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::host::Host;
 use ruvi_harnessd::agent_team::{AGENT_TEAM, CHOICE, TeamChoice};
 use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
@@ -18,6 +17,7 @@ use crate::chat_history::{REMADE, find, go_on};
 use crate::chat_marks::{Mark, Marked};
 use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
 use crate::confirm;
+use crate::host::Host;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
 use crate::review::{self, Reviews};

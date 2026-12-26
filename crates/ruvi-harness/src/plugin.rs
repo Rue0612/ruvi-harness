@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::host::{Host, HostError, REQUIRED_GRANTS};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::protocol::{
     Capability, CommandCompleteParams, CommandRunParams, INVALID_PARAMS, InitializeParams, Level,
@@ -18,6 +17,8 @@ use ruvi_plugin_sdk::tokio::framing::{read_message, write_message};
 use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
+
+use crate::host::{Host, HostError, REQUIRED_GRANTS};
 
 #[cfg(unix)]
 use crate::agents_map::AgentsMap;
@@ -313,7 +314,7 @@ impl Plugin {
         }
         match commands::parse(&run.args) {
             Ok(sub) => self.run_command(sub),
-            Err(err) => self.tell_user(Level::Error, &format!(":{COMMAND_NAME}: {err}")),
+            Err(err) => self.tell_user(Level::Error, &err),
         }
     }
 
@@ -334,7 +335,7 @@ impl Plugin {
         let socket_path = session.socket();
         let uses_git = sub.uses_git();
         if uses_git && self.busy.swap(true, Ordering::AcqRel) {
-            return self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: still busy"));
+            return self.tell_user(Level::Warn, "still busy");
         }
         let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
         let (asker, runtime) = (self.host.clone(), tokio::runtime::Handle::current());
@@ -370,7 +371,7 @@ impl Plugin {
             .clone()
             .and_then(|s| Some((s.root.clone()?, s)));
         if open.is_none() {
-            self.tell_user(Level::Warn, &format!(":{COMMAND_NAME}: no project is open"));
+            self.tell_user(Level::Warn, "no project is open");
         }
         open
     }

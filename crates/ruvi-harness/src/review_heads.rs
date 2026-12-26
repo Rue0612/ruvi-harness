@@ -9,11 +9,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::host::Host;
 use ruvi_harnessd::client::DaemonClient;
 use serde_json::{Value, json};
 
 use crate::chat::Target;
-use crate::host::Host;
 use crate::outcome::Outcomes;
 use crate::review_accepted::Accepted;
 use crate::review_again::Tests;

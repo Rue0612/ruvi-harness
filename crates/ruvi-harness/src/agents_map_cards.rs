@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::chat_output::{ChatOut, tool};
 use crate::outcome::Agent;
 use crate::team_list::{OnTeam, Teams};
-use crate::team_map::{self, Scene};
+use crate::team_map::{self, Born, Scene};
 use crate::team_map_cards;
 use crate::team_places::Places;
 
@@ -105,6 +105,8 @@ pub struct Cards {
     pub teams: HashMap<String, OnTeam>,
     /// Every card says its map and its place, so changes go one by one.
     pub placed: bool,
+    /// Places picked for new cards, for the daemon to keep.
+    pub born: Vec<Born>,
 }
 
 pub fn span(text: &str, style: &str) -> Value {
@@ -227,6 +229,7 @@ pub fn cards(
         agents: HashMap::new(),
         teams: HashMap::new(),
         placed: false,
+        born: Vec::new(),
     };
     let mut left_out = 0;
     // This Ruvi's own project first.
