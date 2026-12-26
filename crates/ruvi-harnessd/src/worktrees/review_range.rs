@@ -28,10 +28,6 @@ impl WorktreeStore {
     /// `range`, both included.
     #[must_use]
     pub fn is_in_range(&self, commit: &str, range: &ReviewRange) -> bool {
-        let holds = |older: &str, newer: &str| {
-            let ask = ["merge-base", "--is-ancestor", older, newer];
-            self.repo().run(&ask).is_ok()
-        };
-        holds(&range.fork, commit) && holds(commit, &range.tip)
+        self.is_ancestor(&range.fork, commit) && self.is_ancestor(commit, &range.tip)
     }
 }
