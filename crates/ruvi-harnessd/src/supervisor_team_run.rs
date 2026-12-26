@@ -78,16 +78,12 @@ impl Supervisor {
             loop {
                 // Counted first: a change while opening is seen again.
                 let seen = supervisor.agents.changes().count();
-                let next = supervisor.goals.look(&goal, |goal| {
-                    let back = goal.team.going_back().into_iter().map(Opens::Again);
-                    let ready = goal.team.ready().into_iter().map(str::to_owned);
-                    let next = back.chain(ready.map(Opens::New));
-                    (!goal.is_over()).then(|| next.collect::<Vec<_>>())
-                });
-                let Some(next) = next.flatten() else {
+                let Some(ready) = supervisor.goals.ready(&goal) else {
                     return;
                 };
-                for opens in next {
+                let back = supervisor.goals.look(&goal, |goal| goal.team.going_back());
+                let back = back.unwrap_or_default().into_iter().map(Opens::Again);
+                for opens in back.chain(ready.into_iter().map(Opens::New)) {
                     let opened = match opens {
                         Opens::Again(back) => supervisor.open_again(&goal, &back),
                         Opens::New(task) => supervisor.open(&goal, &task),
@@ -196,16 +192,16 @@ impl Supervisor {
         });
         reviewed.inspect_err(|_| forget())?;
         let map = self.map_around(&store, &info.id, goal, task);
-        let given = self.goals.change(goal, |goal| {
+        let given = self.goals.start(goal, task, |goal| {
             // A contract may have changed after its stubs were written.
             let same = goal.team.plan().contracts == starting.plan.contracts;
-            if goal.is_over() || !same || goal.team.start(task, &info.id).is_err() {
+            if !same || goal.team.start(task, &info.id).is_err() {
                 return false;
             }
             code.is_none_or(|code| goal.team.started_from(task, &info.id, code).is_ok())
         });
-        if given != Some(true) {
-            // Paused or stopped meanwhile.
+        if !given {
+            // Paused or stopped meanwhile, or another goal took its turn.
             forget();
             return Ok(false);
         }

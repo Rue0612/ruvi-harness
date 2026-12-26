@@ -11,6 +11,7 @@ pub mod areas;
 mod brief;
 pub mod contracts;
 pub mod names;
+mod queue;
 mod saved;
 mod start_map;
 pub mod suggest;
@@ -24,6 +25,8 @@ mod work;
 mod areas_tests;
 #[cfg(test)]
 mod brief_tests;
+#[cfg(test)]
+mod queue_tests;
 #[cfg(test)]
 mod saved_tests;
 #[cfg(test)]
