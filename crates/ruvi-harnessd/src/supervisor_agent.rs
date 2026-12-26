@@ -5,7 +5,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ use crate::agent_stop::cancel_turn;
 use crate::agent_surgical::{SurgicalReads, SymbolSource, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
+use crate::agent_team::TeamProposals;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
@@ -235,7 +236,12 @@ impl Supervisor {
             indexer,
         };
         let verifier = Verifier::new(verify_tools, worktree.path.clone(), Arc::clone(turn_mode));
+        let teams = self
+            .config
+            .teams
+            .then(|| TeamProposals::new(Arc::clone(turn_mode), Arc::clone(asks)));
         AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
+            .with_teams(teams)
             .with_shell_cargo(cargo)
             .with_shell_git(git)
             .with_shell(shell)
@@ -330,7 +336,15 @@ impl Supervisor {
         // The agent's tools ask from their own threads while the turn runs.
         let result = thread::scope(|scope| {
             let (_open, incoming) = slot.asks.open();
-            scope.spawn(|| incoming.answer_with(|ask| (&relay).permission(ask)));
+            let relay = &relay;
+            let decide = |ask: &_| (&*relay).permission(ask);
+            let choose = |question: &_| {
+                relay
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .choose(question)
+            };
+            scope.spawn(move || incoming.answer_with(decide, choose));
             backend.send_prompt_hooked(&prompt, &mut recorded)
         });
         // Recorded whatever happened, so a failed turn still counts.

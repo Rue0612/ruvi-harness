@@ -98,6 +98,7 @@ pub fn dialog(ask: &Value) -> Option<ConfirmParams> {
             },
         ],
         cancel_id: Some(DENY.to_owned()),
+        default_id: None,
         chat: None,
     })
 }
@@ -168,11 +169,23 @@ pub(crate) fn ask_user(
         eprintln!("ruvi-harness: a tool's question is too long for the dialog");
         return AskOutcome::TooLong;
     };
-    let wait = wait(ask);
-    let (id, rx) = match host.start_request(methods::UI_CONFIRM, &dialog) {
-        Ok(pair) => pair,
-        Err(err) => return AskOutcome::RpcError(err.message),
-    };
+    match choose(runtime, host, &dialog, wait(ask)) {
+        Ok(result) if allowed(&result) => AskOutcome::Allowed,
+        Ok(_) => AskOutcome::Denied,
+        Err(problem) => problem,
+    }
+}
+
+/// Shows `question` and returns what the user picked, if anything. Blocks up to `wait`, and then cancels the question.
+pub(crate) fn choose(
+    runtime: &tokio::runtime::Handle,
+    host: &Host,
+    question: &ConfirmParams,
+    wait: Duration,
+) -> Result<ConfirmResult, AskOutcome> {
+    let (id, rx) = host
+        .start_request(methods::UI_CONFIRM, question)
+        .map_err(|err| AskOutcome::RpcError(err.message))?;
     let (tx, done) = std::sync::mpsc::channel();
     runtime.spawn(async move {
         let answer = match rx.await {
@@ -184,21 +197,20 @@ pub(crate) fn ask_user(
         let _ = tx.send(answer);
     });
     match done.recv_timeout(wait) {
-        Ok(Ok(res)) if allowed(&res) => AskOutcome::Allowed,
-        Ok(Ok(_)) => AskOutcome::Denied,
+        Ok(Ok(res)) => Ok(res),
         Ok(Err(msg)) => {
-            eprintln!("ruvi-harness: cannot ask about a tool: {msg}");
-            AskOutcome::RpcError(msg)
+            eprintln!("ruvi-harness: cannot ask the user: {msg}");
+            Err(AskOutcome::RpcError(msg))
         }
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             host.cancel(id);
-            AskOutcome::TimedOut {
+            Err(AskOutcome::TimedOut {
                 timeout_secs: wait.as_secs(),
-            }
+            })
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
             host.cancel(id);
-            AskOutcome::RpcError("Ruvi is gone".to_owned())
+            Err(AskOutcome::RpcError("Ruvi is gone".to_owned()))
         }
     }
 }

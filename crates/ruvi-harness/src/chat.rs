@@ -28,7 +28,7 @@ use tokio::sync::Notify;
 
 use crate::chat_feed::{Feed, Opens, named_file};
 use crate::chat_history::Saver;
-use crate::chat_output::{self, ChatOut};
+use crate::chat_output::{self, ChatOut, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::mode::{Mode, SWITCH_MODE};
@@ -225,8 +225,12 @@ impl Chats {
                     marked: message.marked,
                     marks: message.marks,
                 };
-                let end = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
-                let Some(next) = outbox.next(end, &host, input, &feed) else {
+                let ended = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
+                let alone = ended.alone && matches!(ended.end, TurnEnd::Finished);
+                let alone = alone.then(|| chats.work_alone(&host, input)).flatten();
+                // Before those that wait: it goes on with the turn's goal.
+                let next = alone.or_else(|| outbox.next(ended.end, &host, input, &feed));
+                let Some(next) = next else {
                     break;
                 };
                 show_sent(&feed, &next.text);
@@ -469,6 +473,8 @@ pub async fn open(
     Ok(input)
 }
 
+#[path = "chat_team.rs"]
+mod team;
 #[path = "chat_unfinished.rs"]
 mod unfinished;
 
