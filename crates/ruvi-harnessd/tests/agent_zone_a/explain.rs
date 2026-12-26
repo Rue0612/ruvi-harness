@@ -104,13 +104,18 @@ fn worktree_of(sup: &Supervisor, fx: &Fixture, id: &str) -> PathBuf {
     PathBuf::from(agent["worktree"].as_str().unwrap())
 }
 
-/// The git reader or the indexer helper is not available where the test
-/// runs (git below the reader's floor, helper not built).
-fn skip(sup: &Supervisor, fx: &Fixture, id: &str, why: &str) {
+/// Checks that `why` only says that the git reader or the indexer helper is
+/// not available where the test runs (git below the reader's floor, helper
+/// not built).
+pub fn assert_unavailable(why: &str) {
     assert!(
         why.contains("version floor") || why.contains("indexer") || why.contains("bwrap"),
         "{why}"
     );
+}
+
+fn skip(sup: &Supervisor, fx: &Fixture, id: &str, why: &str) {
+    assert_unavailable(why);
     println!("skipped explanations_wait_for_the_turn_and_are_cached: {why}");
     stop(sup, fx, id);
 }

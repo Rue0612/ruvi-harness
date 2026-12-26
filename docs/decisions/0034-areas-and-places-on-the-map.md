@@ -18,4 +18,4 @@ Accepted, 2026-12-26. Details [0032](./0032-permanent-teams-and-stuck-agents.md)
 - The area of each task in the plan: a model would write it, and the files already say it.
 - Rows and columns in the daemon: the plugin knows the size of the screen.
 
-**Not here:** the harness suggesting areas from the code.
+**Not here:** the harness suggesting areas from the code ([0037](./0037-areas-suggested-from-the-code.md)).

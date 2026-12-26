@@ -90,7 +90,7 @@ Teams are permanent areas of a project and cost nothing while idle ([decision 00
 
 Cheapest first. Most conflicts should die in the first three.
 
-1. **Cut where the code is loosely tied.** The harness suggests areas from which files use each other and which change together in the history.
+1. **Cut where the code is loosely tied.** The harness suggests areas from which files use each other and which change together in the history ([decision 0037](./decisions/0037-areas-suggested-from-the-code.md)).
 2. **Busy files belong to nobody.** `main.rs` was in 63 of 159 Ruvi PRs. Such files have a queue: one agent at a time, for a short edit.
 3. **Contracts have an owner, a version and a list of users.** Adding is free. Breaking one makes a new version, and the pieces that use it are marked out of date at once. The team that uses a contract writes its test.
 4. **The join order is in the plan:** who provides goes first.

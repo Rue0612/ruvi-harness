@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
+use super::explain::assert_unavailable;
 use super::git::git;
 use super::{BACKEND, Fixture, call};
 
@@ -320,7 +321,32 @@ pub fn a_team_that_cannot_start_says_why() {
     git(&fx.repo, &["commit", "-q", "-m", "test"]);
     let err = start(&plan()).unwrap_err();
     assert!(err.contains("must be a new file"), "{err}");
+    suggests_areas(&sup, &fx, &now);
     println!("test a_team_that_cannot_start_says_why ... ok");
+}
+
+/// The committed code suggests an area, and those of the user, `areas`, stay.
+fn suggests_areas(sup: &Supervisor, fx: &Fixture, areas: &Value) {
+    std::fs::create_dir_all(fx.repo.join("chat/src")).unwrap();
+    for name in ["input", "list", "tab"] {
+        let code = format!("pub fn {name}() {{}}\n");
+        std::fs::write(fx.repo.join(format!("chat/src/{name}.rs")), code).unwrap();
+    }
+    git(&fx.repo, &["add", "."]);
+    git(&fx.repo, &["commit", "-q", "-m", "chat"]);
+    let project = json!({ "repoPath": fx.repo });
+    match call(sup, "team/suggest_areas", &project) {
+        Ok(suggested) => {
+            // The modules of the tasks have no word in common.
+            let expected = json!([
+                { "name": "Team 1", "paths": ["src"] },
+                { "name": "Chat", "paths": ["chat"] },
+            ]);
+            assert_eq!(suggested, json!({ "areas": expected, "busy": [] }));
+        }
+        Err(why) => assert_unavailable(&why),
+    }
+    assert_eq!(&call(sup, "team/areas", &project).unwrap(), areas);
 }
 
 /// After the daemon started again the team waits for the user, and then the

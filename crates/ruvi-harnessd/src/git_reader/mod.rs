@@ -6,14 +6,15 @@
 //! repository is `objects/info/alternates`. Every git process runs confined
 //! (`confine`): only the shim and the real objects directory are readable,
 //! nothing is writable, no network, a clean environment, a wall-clock deadline
-//! (`watchdog`), and `--no-replace-objects`. Only four commands run:
+//! (`watchdog`), and `--no-replace-objects`. Only five commands run:
 //!
 //! - `git version`, once, against the version floor (`version`);
 //! - one persistent `cat-file --batch-command` per repository (`batch`) for
 //!   commit → tree, object sizes (the size cap is checked first) and blob
 //!   bytes;
 //! - `ls-tree -r -z` and `diff-tree -r -z --raw` (`listing`), whose output is
-//!   size-capped and checked entry by entry.
+//!   size-capped and checked entry by entry;
+//! - `rev-list`, for the last commits, whose ids go back to `diff-tree`.
 //!
 //! Only full [`ObjectId`]s reach git. Symlinks and submodules are skipped.
 
@@ -56,6 +57,20 @@ pub(crate) use self::watchdog::Watchdog;
 pub const MAX_BLOB_BYTES: u64 = collective::cartography::wire::MAX_BLOB_BYTES as u64;
 /// Largest `ls-tree` or `diff-tree` output accepted.
 pub const MAX_LISTING_BYTES: usize = 64 * 1024 * 1024;
+/// Most commits [`GitReader::history`] reads.
+pub const MAX_HISTORY_COMMITS: usize = 1000;
+/// Switches of `diff-tree`: one record for each file, and no program of the
+/// repository.
+const DIFF_TREE_ARGS: [&str; 8] = [
+    "diff-tree",
+    "-r",
+    "-z",
+    "--raw",
+    "--no-renames",
+    "--no-abbrev",
+    "--no-ext-diff",
+    "--no-textconv",
+];
 /// Largest `git version` output accepted.
 const MAX_VERSION_BYTES: usize = 256;
 /// Default wall-clock deadline of one git request.
@@ -203,20 +218,34 @@ impl GitReader {
         old: ObjectId,
         new: ObjectId,
     ) -> Result<TreeDiff, GitReadError> {
-        let args = [
-            "diff-tree",
-            "-r",
-            "-z",
-            "--raw",
-            "--no-renames",
-            "--no-abbrev",
-            "--no-ext-diff",
-            "--no-textconv",
-            old.as_str(),
-            new.as_str(),
-        ];
+        let args = [&DIFF_TREE_ARGS[..], &[old.as_str(), new.as_str()]].concat();
         let output = self.run("diff-tree", &args)?;
         Ok(listing::parse_diff_tree(&output)?)
+    }
+
+    /// What each of the last [`MAX_HISTORY_COMMITS`] commits up to `commit`
+    /// changed, newest first. Merges and the first commit are left out: they
+    /// change everything at once.
+    pub fn history(&mut self, commit: ObjectId) -> Result<Vec<TreeDiff>, GitReadError> {
+        let count = format!("--max-count={MAX_HISTORY_COMMITS}");
+        let args = ["rev-list", "--no-merges", &count, commit.as_str()];
+        let commits = self.run("rev-list", &args)?;
+        // Only ids of git's own go back to it.
+        for id in commits
+            .split(|&byte| byte == b'\n')
+            .filter(|id| !id.is_empty())
+        {
+            ObjectId::from_bytes(id).map_err(|_| MalformedOutput("rev-list id"))?;
+        }
+        let args = [&DIFF_TREE_ARGS[..], &["--stdin"]].concat();
+        let output = oneshot::run_with_input(
+            self.sandbox.command(&args),
+            "diff-tree",
+            commits,
+            MAX_LISTING_BYTES,
+            self.timeout,
+        )?;
+        Ok(listing::parse_history(&output)?)
     }
 
     fn run(&self, name: &'static str, args: &[&str]) -> Result<Vec<u8>, GitReadError> {
