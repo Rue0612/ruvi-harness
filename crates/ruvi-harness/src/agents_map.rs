@@ -18,10 +18,14 @@ use tokio::sync::{Notify, oneshot};
 
 pub use crate::agents_map_cards::OnMap;
 use crate::agents_map_cards::{CANCEL, Cards, MUTED, NEW, OPEN, Running, STOP, cards};
+use crate::agents_map_changes::changes;
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
 use crate::host::{Host, HostError};
+use crate::plan_view::PlanView;
 use crate::protocol::{INVALID_PARAMS, Level, methods};
+use crate::team_map::OnTeam;
+use crate::team_places::Places;
 
 /// The tab's title.
 const TITLE: &str = "Harness map";
@@ -42,6 +46,8 @@ struct Open {
     agents: HashMap<String, OnMap>,
     /// The repository root of each project card.
     projects: HashMap<String, PathBuf>,
+    /// The goal or the task of each card of a team.
+    teams: HashMap<String, OnTeam>,
 }
 
 /// What the user chose on the map.
@@ -55,8 +61,18 @@ pub enum Chosen {
     Cancel(OnMap),
     /// Stop this agent.
     Stop(OnMap),
+    /// Do this with a goal or a task.
+    Team(Box<OnTeam>, Wish),
     /// A card that is gone.
     Nothing,
+}
+
+/// What to do with a goal or a task.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wish {
+    pub action: String,
+    /// What the user wrote, for an action that asks for it.
+    pub text: String,
 }
 
 /// The plugin's map: one at a time, or none.
@@ -65,6 +81,10 @@ pub struct AgentsMap {
     open: Arc<Mutex<Option<Open>>>,
     /// Told when the map closes.
     closing: Arc<Notify>,
+    /// Where each card of the teams is. A closed map keeps it.
+    places: Arc<Mutex<Places>>,
+    /// What the user read of each plan. The map marks it.
+    pub plans: PlanView,
 }
 
 #[derive(Deserialize)]
@@ -78,13 +98,32 @@ struct Source {
     chats: Chats,
     place: Place,
     keys: KeysConfig,
+    places: Arc<Mutex<Places>>,
+    plans: PlanView,
+}
+
+/// What Ruvi shows.
+struct Shown {
+    /// The whole map, as an update.
+    update: Value,
+    /// Its cards say where they go.
+    placed: bool,
+}
+
+/// An update with the whole map.
+fn whole(flow: u64, nodes: &[Value], edges: &[Value], summary: &[Value]) -> Value {
+    json!({ "flow": flow, "nodes": nodes, "edges": edges, "summary": summary })
 }
 
 impl Source {
     fn cards(&self, running: &Running) -> Cards {
         let root = self.place.root.as_ref();
         let own = root.map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()));
-        cards(running, &self.chats.needs(), own.as_deref(), &self.keys)
+        let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+        let needs = self.chats.needs();
+        let mut running = running.clone();
+        self.plans.mark(&mut running.teams);
+        cards(&running, &needs, own.as_deref(), &self.keys, &mut places)
     }
 
     /// Asks the daemon for the agents, or for the next change after `seen`.
@@ -110,28 +149,36 @@ impl AgentsMap {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Opens the map, or goes to the open one. `keys` configures its card
-    /// action keys.
+    /// Goes to the open map. `false` when there is none.
+    pub async fn focus(&self, host: &Host) -> bool {
+        let open = self.lock().as_ref().map(|open| open.flow);
+        let Some(flow) = open else {
+            return false;
+        };
+        let focus = json!({ "flow": flow });
+        let went = host.request::<_, Value>(methods::UI_FLOW_FOCUS, &focus);
+        went.await.is_ok()
+    }
+
+    /// Opens the map, or goes to the open one. `keys` has those of
+    /// its cards.
     pub async fn open(
         &self,
         host: &Host,
         chats: Chats,
         place: Place,
-        keys: KeysConfig,
+        keys: &KeysConfig,
     ) -> Result<(), (Level, String)> {
-        let open = self.lock().as_ref().map(|open| open.flow);
-        if let Some(flow) = open {
-            let focus = json!({ "flow": flow });
-            let went = host.request::<_, Value>(methods::UI_FLOW_FOCUS, &focus);
-            if went.await.is_ok() {
-                return Ok(());
-            }
+        if self.focus(host).await {
+            return Ok(());
         }
         let source = Source {
             host: host.clone(),
             chats,
             place,
-            keys,
+            keys: keys.clone(),
+            places: Arc::clone(&self.places),
+            plans: self.plans.clone(),
         };
         let running = source.ask(None).await.map_err(|err| (Level::Warn, err))?;
         let map = source.cards(&running);
@@ -150,20 +197,22 @@ impl AgentsMap {
                 _ => (Level::Error, format!("cannot open the map: {message}")),
             },
         )?;
-        let agents = map.agents;
-        let projects = map.projects;
+        let shown = Shown {
+            update: whole(flow, &map.nodes, &map.edges, &map.summary),
+            placed: map.placed,
+        };
         *self.lock() = Some(Open {
             flow,
-            agents,
-            projects,
+            agents: map.agents,
+            projects: map.projects,
+            teams: map.teams,
         });
-        tokio::spawn(self.clone().follow(source, flow, running));
+        tokio::spawn(self.clone().follow(source, flow, running, shown));
         Ok(())
     }
 
     /// Shows every change until map `flow` closes.
-    async fn follow(self, source: Source, flow: u64, mut running: Running) {
-        let mut shown = Value::Null;
+    async fn follow(self, source: Source, flow: u64, mut running: Running, mut shown: Shown) {
         let mut problem = None;
         loop {
             {
@@ -202,36 +251,42 @@ impl AgentsMap {
         flow: u64,
         running: &Running,
         problem: Option<&str>,
-        shown: &mut Value,
+        shown: &mut Shown,
     ) -> bool {
         let map = source.cards(running);
         let summary = problem.map_or(map.summary, |problem| {
             vec![json!({ "text": problem, "style": "warn" })]
         });
-        let update = json!({
-            "flow": flow,
-            "nodes": map.nodes,
-            "edges": map.edges,
-            "summary": summary,
-        });
+        let update = whole(flow, &map.nodes, &map.edges, &summary);
         {
             let mut open = self.lock();
             let Some(open) = open.as_mut().filter(|open| open.flow == flow) else {
                 return false;
             };
-            open.agents = map.agents;
-            open.projects = map.projects;
+            (open.agents, open.projects, open.teams) = (map.agents, map.projects, map.teams);
         }
-        if update == *shown {
+        if update == shown.update {
             return true;
         }
+        // The cards of the older map have no place of their own, so it goes
+        // whole.
+        let news = if shown.placed && map.placed {
+            changes(&shown.update, &update)
+        } else {
+            update.clone()
+        };
         let sent = source
             .host
-            .request::<_, Value>(methods::UI_FLOW_UPDATE, &update);
-        if let Err(err) = sent.await {
+            .request::<_, Value>(methods::UI_FLOW_UPDATE, &news);
+        let sent = sent.await;
+        if let Err(err) = &sent {
             eprintln!("ruvi-harness: cannot update the map: {err}");
         }
-        *shown = update;
+        *shown = Shown {
+            update,
+            // Whole the next time, whatever Ruvi has now.
+            placed: map.placed && sent.is_ok(),
+        };
         true
     }
 
@@ -247,17 +302,26 @@ impl AgentsMap {
     pub fn action(&self, params: &Value) -> Option<Chosen> {
         let open = self.lock();
         let open = open.as_ref().filter(|open| params["flow"] == open.flow)?;
-        let node = params["node"].as_str();
-        let agent = node.and_then(|id| open.agents.get(id));
-        let project = node.and_then(|id| open.projects.get(id));
-        Some(match (params["action"].as_str(), agent) {
-            (Some(NEW), Some(agent)) => Chosen::New(Some(agent.repo_root.clone())),
-            (Some(NEW), None) => Chosen::New(project.cloned()),
-            (Some(OPEN), Some(agent)) => Chosen::Agent(agent.clone()),
-            (Some(CANCEL), Some(agent)) => Chosen::Cancel(agent.clone()),
-            (Some(STOP), Some(agent)) => Chosen::Stop(agent.clone()),
-            _ => Chosen::Nothing,
-        })
+        let node = params["node"].as_str().unwrap_or_default();
+        let action = params["action"].as_str().unwrap_or_default();
+        Some(
+            match (action, open.agents.get(node), open.teams.get(node)) {
+                (NEW, Some(agent), _) => Chosen::New(Some(agent.repo_root.clone())),
+                (NEW, None, Some(team)) => Chosen::New(Some(team.root.clone())),
+                (NEW, None, None) => Chosen::New(open.projects.get(node).cloned()),
+                (OPEN, Some(agent), _) => Chosen::Agent(agent.clone()),
+                (CANCEL, Some(agent), _) => Chosen::Cancel(agent.clone()),
+                (STOP, Some(agent), _) => Chosen::Stop(agent.clone()),
+                (_, _, Some(team)) => {
+                    let wish = Wish {
+                        action: action.to_owned(),
+                        text: params["text"].as_str().unwrap_or_default().to_owned(),
+                    };
+                    Chosen::Team(Box::new(team.clone()), wish)
+                }
+                _ => Chosen::Nothing,
+            },
+        )
     }
 }
 

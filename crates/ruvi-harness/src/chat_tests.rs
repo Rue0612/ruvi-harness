@@ -1,6 +1,7 @@
 //! The chat tab against a fake Ruvi (the host channel) and a fake daemon
 //! (a real `daemon.sock` served by a test thread).
 
+use crate::protocol_home::methods as home_methods;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::thread::JoinHandle;

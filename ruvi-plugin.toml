@@ -24,6 +24,7 @@ config = "agents"
 [activation]
 commands = [{ name = "Harness", desc = "Start and manage coding agents, with their map", complete = true, args = [
   { name = "map", desc = "Map of the running agents in every project" },
+  { name = "teams", desc = "Name, join, split and confirm the project's teams" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
   { name = "open", desc = "Open an agent's worktree in a tab" },

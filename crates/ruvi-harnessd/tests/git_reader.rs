@@ -281,3 +281,45 @@ fn blocked_git_is_killed_at_the_deadline() {
         LIB_RS.as_bytes()
     );
 }
+
+/// Each commit's own changes, newest first, without the first commit and
+/// the merges. A clone that lacks the older commits fails.
+#[test]
+fn history_has_the_files_of_each_commit() {
+    let repo = Repo::new();
+    repo.write("a.rs", b"1");
+    repo.commit("first");
+    repo.write("a.rs", b"2");
+    repo.write("b.rs", b"2");
+    repo.commit("second");
+    repo.git(&["checkout", "-q", "-b", "side", "HEAD~1"]);
+    repo.write("c.rs", b"3");
+    repo.commit("side");
+    repo.git(&["checkout", "-q", "main"]);
+    repo.git(&["merge", "-q", "--no-ff", "-m", "merge", "side"]);
+    fs::remove_file(repo.path().join("a.rs")).expect("remove");
+    let last = repo.commit("last");
+
+    let shims = tempfile::tempdir().expect("temp dir");
+    let Some(mut reader) = open(&repo, shims.path()) else {
+        return;
+    };
+    let history = reader.history(last).expect("history");
+    let mut paths: Vec<Vec<String>> = history
+        .into_iter()
+        .map(|diff| diff.changes.into_iter().map(|c| c.path).collect())
+        .collect();
+    assert_eq!(paths.remove(0), ["a.rs"], "the newest is first");
+    // The other two may have the same second.
+    paths.sort();
+    assert_eq!(paths, [vec!["a.rs", "b.rs"], vec!["c.rs"]]);
+
+    let clone = Repo::new();
+    let from = format!("file://{}", repo.path().display());
+    clone.git(&["fetch", "-q", "--depth=1", &from, "main"]);
+    let shims = tempfile::tempdir().expect("temp dir");
+    let mut reader = open(&clone, shims.path()).expect("the same git");
+    let err = reader.history(last).expect_err("its parents are missing");
+    assert!(matches!(err, GitReadError::Failed { .. }), "{err}");
+    reader.tree_of(last).expect("the reader goes on");
+}

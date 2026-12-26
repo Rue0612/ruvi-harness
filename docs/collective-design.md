@@ -1,6 +1,6 @@
 # The Collective
 
-Teams of agents on one map. Choices and reasons: [decision 0013](./decisions/0013-collective.md). Built so far: PRs 1 to 4 of section 10.
+Teams of agents on one map. Choices and reasons: [decision 0013](./decisions/0013-collective.md). Built so far: PRs 1 to 8, 12 and 14 of section 10.
 
 ## 1. Who does what
 
@@ -60,17 +60,17 @@ One graph: goal, teams, agents, pieces, contracts, functions and proofs, joined 
 4. **You approve the plan.** This is where text written by an agent reaches the others, so a person reads it first. Its length is capped, and invisible characters are shown. A new plan needs the same yes; only moving pieces around does not. With several teams, each orchestrator repairs its own part, and the owner of a contract proposes its new version.
 5. **The harness opens a fresh agent for each ready piece,** up to the agent limit. When the piece is done, the agent closes. Its state stays on disk, so it can come back to answer a review. A stuck agent is closed, and another is opened on the same piece. When it counts as stuck: [decision 0032](./decisions/0032-permanent-teams-and-stuck-agents.md).
 
-**Contracts let agents work at the same time.** A contract is the signature of a function or type that crosses two pieces. The harness writes it as an empty stub in both worktrees. A stub has names and types only, with no comments, attributes or text values.
+**Contracts let agents work at the same time.** A contract is the signature of a function or type that crosses two pieces. The harness writes it as an empty stub in both worktrees. A stub has names and types only, with no comments, attributes or text values ([decision 0035](./decisions/0035-contracts-and-their-stubs.md)). Before your review, the work of both is joined and tested as one ([decision 0036](./decisions/0036-tasks-tested-together.md)).
 
 | Role | Does | Cannot | When |
 | :-- | :-- | :-- | :-- |
 | Orchestrator | drafts and repairs the plan | assign, approve, join | several teams |
-| Builder | writes a piece, starting from the project map (`repo_map`) | write the test that judges it | first |
+| Builder | writes a piece, starting from the project map (`repo_map`): its first message has the outline of the files nearest to its piece, up to 8 KiB, and the tool shows the rest | write the test that judges it | first |
 | Tester | writes that test from the contract, before the code; the builder reads it only after you accept it | see the builder's code | later |
 | Explorer | reads code, returns paths and lines; a cheap model | edit | only if it beats the map alone |
 | Reviewer | looks for problems ([decision 0010](./decisions/0010-reviewer-proves-findings.md)); its word is a hint, never a pass | edit or approve | after the Collective |
 
-**Until the tester exists, the planner writes the judging test.** It comes in the plan, and you approve it with the plan. The builder learns only whether it passes.
+**Until the tester exists, the planner writes the judging test.** It comes in the plan, and you approve it with the plan. The builder learns only whether it passes. The test enters your project with the work, in the same review ([decision 0047](./decisions/0047-the-test-that-judged-a-task-is-in-its-review.md)).
 
 ## 4. Teams
 
@@ -90,8 +90,8 @@ Teams are permanent areas of a project and cost nothing while idle ([decision 00
 
 Cheapest first. Most conflicts should die in the first three.
 
-1. **Cut where the code is loosely tied.** The harness suggests areas from which files use each other and which change together in the history.
-2. **Busy files belong to nobody.** `main.rs` was in 63 of 159 Ruvi PRs. Such files have a queue: one agent at a time, for a short edit.
+1. **Cut where the code is loosely tied.** The harness suggests areas from which files use each other and which change together in the history ([decision 0037](./decisions/0037-areas-suggested-from-the-code.md)).
+2. **Busy files belong to nobody.** `main.rs` was in 63 of 159 Ruvi PRs. Such files have a queue: one agent at a time, for a short edit. Built so far: two goals that own the same code take turns ([decision 0040](./decisions/0040-goals-take-turns.md)).
 3. **Contracts have an owner, a version and a list of users.** Adding is free. Breaking one makes a new version, and the pieces that use it are marked out of date at once. The team that uses a contract writes its test.
 4. **The join order is in the plan:** who provides goes first.
 5. **Old readings are flagged.** The harness knows which functions it showed each agent, and at which version. When accepted code changes one, the agent gets the old and new signature. What an agent reads with its own tools is not seen.
@@ -100,17 +100,17 @@ Cheapest first. Most conflicts should die in the first three.
 
 ## 6. Talking directly
 
-**Forms, never prose:** free chat lets a planted instruction travel. An agent fills in fields, and the harness writes the sentence the other one reads.
+**Forms, never prose** ([decision 0043](./decisions/0043-forms-between-agents.md); *settle* is not built yet)**:** free chat lets a planted instruction travel. An agent fills in fields, and the harness writes the sentence the other one reads.
 
 | Form | Fields | Answers |
 | :-- | :-- | :-- |
 | Settle | function, proposal: *you keep it*, *I go first*, *you go first*, *I adapt to yours*, *I move mine out* | accept, or one counter-proposal |
-| Change a contract | contract, new types | accept, refuse with a failing test's id, or counter |
-| Ask | contract or function; one of: *ready?*, *who owns it?*, *does this test fail for you?* | yes, no, or a proof's id |
+| Change a contract | contract, new types | accept, refuse with a failing test's id, or counter once; without a yes from all, it stays |
+| Ask | contract or function; one of: *ready?*, *who owns it?*, *does this test fail for you?* | from the harness, which knows: yes, no, or a task |
 | Hand over | piece, accepted version, ids of proofs and of failing tests | taken, or refused with a failing test's id |
 | Help | piece, reason from a list, failing test's id | the harness closes the agent and opens another on the piece |
 
-- **A test crosses as id, pass or fail, and line.** Its code and output are text from another agent. To let the other side read a test, you accept it first.
+- **A test crosses as id, pass or fail, and file.** Its code and output are text from another agent. To let the other side read a test, you accept it first.
 - **Two rounds, then a fixed rule:** the plan's owner keeps the function; with no owner, whoever changed it first. The other adapts. No form has a deadline or a rank, and no answer never means yes.
 - **If the rule can't solve it,** for example when both tests can't pass, it goes to you. A new plan needs your yes.
 - **Delivered in time.** A form arrives with the next tool result, and the harness's edit tools don't change a disputed function until its question is answered. An agent's own editor can't be held, so the join is the net.
@@ -141,13 +141,13 @@ Agents share nothing they can write, not even a build cache, which would work as
 
 In the 377 merge commits of Ruvi and this repository, both sides changed a common file in 100. Git's line merge solves 69, function-level merging adds 6, and 25 needed someone. Sections 3 to 6 exist to avoid those.
 
-- **The accepted line** is your last commit plus what you accepted in reviews. Accepting writes to your files, so they hold it and no second record is kept ([decision 0029](./decisions/0029-proofs-on-your-files.md)). Only accepted code moves from one agent to another. It reaches running agents as soon as you accept it, between their steps.
+- **The accepted line** is your last commit plus what you accepted in reviews. Accepting writes to your files, so they hold it and no second record is kept ([decision 0029](./decisions/0029-proofs-on-your-files.md)). Only accepted code moves from one agent to another. It reaches running agents as soon as you accept it, between their steps ([decision 0041](./decisions/0041-accepted-code-reaches-running-agents.md)).
 - **Your unsaved edits never reach an agent.** Changes to `AGENTS.md`, `CLAUDE.md` and other instruction files wait for the agent's next start.
 - **A spike** stays on the version it started from, and nothing leaves it until it becomes normal work.
 - **Join:** a 3-way `git merge-file` per file, confined and outside any repository. Then a symbol check: each item must have the hash of the one side that changed it, or the file is held. Comments follow Git alone.
 - **The same function on both sides** is joined but marked, even on different lines.
 - **Held for you:** two new files with one path, deleted against changed, binary, too large. Files that are not Rust get no symbol check.
-- **Proof:** format, `clippy`, all tests and Red→Green run on a throwaway copy of your files with this agent's work joined in. If a file is held, nothing is tested. A check that fails runs again without the agent's work, to tell whether it already failed. When the line moves, waiting reviews are joined and tested again. A shared rule that no test covers is not caught.
+- **Proof:** format, `clippy`, all tests and Red→Green run on a throwaway copy of your files with this agent's work joined in. If a file is held, nothing is tested. A check that fails runs again without the agent's work, to tell whether it already failed. When the line moves, waiting reviews are joined and tested again: Ruvi updates them in place, with your answers and edits kept, and their old results are marked until the new ones are in. A shared rule that no test covers is not caught.
 - **No new crate:** syntax-aware tools can miss conflicts that a line merge reports ([arXiv:2608.11345](https://arxiv.org/abs/2608.11345)).
 
 | Problem | What happens |

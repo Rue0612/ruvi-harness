@@ -1,10 +1,12 @@
 //! What the home asks the daemon: the agents, the one started last, how many
 //! run and how many worktrees and saved chats the project has.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ruvi_harnessd::client::{ClientError, DaemonClient};
 use serde_json::{Value, json};
+
+use crate::models_rows::{Choice, Choices};
 
 /// The kind of agent that never starts (harness decision `0017`).
 const ACP: &str = "acp";
@@ -34,6 +36,9 @@ pub(crate) struct Facts {
     pub(crate) chats: Option<usize>,
     /// Running agents, in every project.
     pub(crate) running: Option<usize>,
+    /// The AI chosen for all, and the one chosen for chats.
+    pub(crate) default_ai: Option<Choice>,
+    pub(crate) chats_ai: Option<Choice>,
 }
 
 /// `err` in few words: the home has three rows for it.
@@ -42,6 +47,23 @@ pub(crate) fn told(err: &ClientError) -> String {
         ClientError::NotRunning(_) => DAEMON_OFF.to_owned(),
         err => err.to_string(),
     }
+}
+
+/// The target project's name when it differs from the current window's project.
+pub(crate) fn other_project_name(target: Option<&Path>, window: Option<&Path>) -> Option<String> {
+    let target = target?;
+    if window.is_some_and(|w| same_path(target, w)) {
+        return None;
+    }
+    let name = target.file_name().map_or_else(
+        || target.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    (!name.is_empty()).then_some(name)
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    left == right || matches!((left.canonicalize(), right.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Asks the daemon what the home shows. Blocks.
@@ -56,7 +78,14 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
         Some(list.ok()?[of].as_array()?.len())
     };
     let running = client.call("agent/list", &Value::Null);
+    // A daemon from before the choice has no such method.
+    let choices = client.call("model/list", &Value::Null).ok();
+    let choices: Choices = choices
+        .and_then(|list| serde_json::from_value(list).ok())
+        .unwrap_or_default();
     Ok(Facts {
+        chats_ai: choices.chats.or_else(|| choices.default.clone()),
+        default_ai: choices.default,
         agents: agents
             .filter(|a| a["kind"] != ACP)
             .filter_map(|a| Some(a["id"].as_str()?.to_owned()))

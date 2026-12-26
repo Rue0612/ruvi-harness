@@ -35,7 +35,9 @@ fn a_worktree_that_is_there_is_not_touched() {
     let fx = fixture();
     let made = store(&fx).create("claude").unwrap();
     fs::write(made.path.join("a.txt"), "changed\n").unwrap();
-    let (found, remade) = store(&fx).get_or_remake(&made.id).unwrap();
+    let (found, remade) = store(&fx)
+        .get_or_remake(&made.id, || store(&fx).head())
+        .unwrap();
     assert_eq!((found.path.clone(), remade), (made.path, false));
     let text = fs::read_to_string(found.path.join("a.txt")).unwrap();
     assert_eq!(text, "changed\n");
@@ -48,7 +50,9 @@ fn without_worktree_and_branch_it_starts_at_the_project_of_today() {
     store(&fx).remove(&made.id, true).unwrap();
     fs::write(fx.repo.join("a.txt"), "two\n").unwrap();
     run_git(&fx.repo, &["commit", "--quiet", "-am", "today"]);
-    let (again, remade) = store(&fx).get_or_remake(&made.id).unwrap();
+    let (again, remade) = store(&fx)
+        .get_or_remake(&made.id, || store(&fx).head())
+        .unwrap();
     assert_eq!((&again, remade), (&made, true), "the same path and branch");
     let text = fs::read_to_string(again.path.join("a.txt")).unwrap();
     assert_eq!(text, "two\n");
@@ -66,7 +70,9 @@ fn a_branch_that_is_left_keeps_its_work() {
     store(&fx).checkpoint(&made.id, "work", &identity).unwrap();
     let tip = run_git(&fx.repo, &["rev-parse", &made.branch]);
     fs::remove_dir_all(&made.path).unwrap();
-    let (again, remade) = store(&fx).get_or_remake(&made.id).unwrap();
+    let (again, remade) = store(&fx)
+        .get_or_remake(&made.id, || store(&fx).head())
+        .unwrap();
     assert!(remade);
     let text = fs::read_to_string(again.path.join("a.txt")).unwrap();
     assert_eq!(text, "work\n");

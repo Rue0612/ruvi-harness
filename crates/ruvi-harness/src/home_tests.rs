@@ -63,6 +63,22 @@ fn daemon(dir: &Path, answers: Vec<(&'static str, Result<Value, &'static str>)>)
     });
 }
 
+/// Sonnet for all, and Opus for the chats.
+fn models() -> Value {
+    json!({
+        "default": { "agent": "claude", "model": "sonnet" },
+        "chats": { "agent": "codex", "model": "o3" },
+        "agents": [],
+    })
+}
+
+/// The new agent, as `agent/list` has it once its chat opens.
+fn listed(root: &Path) -> Value {
+    json!({ "agents": [
+        { "id": "codex-1", "repoRoot": root, "backend": "codex", "model": "o3" },
+    ] })
+}
+
 fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
     let backends = json!({ "last": "codex", "backends": [
         { "id": "claude", "kind": "driver" },
@@ -72,6 +88,7 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
     let worktrees = json!({ "worktrees": [{}, {}] });
     vec![
         ("backend/list", Ok(backends)),
+        ("model/list", Ok(models())),
         ("worktree/list", Ok(worktrees)),
         ("chat/list", Ok(json!({ "chats": [{}, {}, {}, {}] }))),
         ("agent/list", Ok(json!({ "agents": [{}, {}, {}] }))),
@@ -162,14 +179,15 @@ async fn it_offers_the_last_agent_and_real_counts() {
     let dir = tempfile::tempdir().unwrap();
     daemon(dir.path(), known());
     let mut rig = Rig::open(dir.path()).await;
-    let update = rig.shows(|u| agent(u) == "codex").await;
+    let update = rig.shows(|u| agent(u) == "codex · o3").await;
     let menu = &update["menu"];
     let keys = menu.as_array().unwrap().iter().map(|line| &line["key"]);
-    assert_eq!(keys.collect::<Vec<_>>(), ["n", "m", "p", "w", "c"]);
+    assert_eq!(keys.collect::<Vec<_>>(), ["n", "m", "p", "w", "c", "a"]);
     assert_eq!(
         (&menu[1]["note"], &menu[3]["note"], &menu[4]["note"]),
         (&json!("3 open"), &json!("2"), &json!("4"))
     );
+    assert_eq!(menu[5]["note"], "claude · sonnet");
     let chosen = |tab: u64| rig.home.action(json!({ "tab": tab, "action": MAP }));
     assert_eq!(
         (chosen(TAB).as_deref(), chosen(CHAT_TAB)),
@@ -197,9 +215,10 @@ async fn a_text_becomes_the_first_message_of_a_new_chat() {
     let mut answers = known();
     let started = json!({ "agent": { "id": "codex-1", "worktree": dir.path() } });
     answers.push(("agent/start", Ok(started)));
+    answers.push(("agent/list", Ok(listed(dir.path()))));
     daemon(dir.path(), answers);
     let mut rig = Rig::open(dir.path()).await;
-    rig.shows(|u| agent(u) == "codex").await;
+    rig.shows(|u| agent(u) == "codex · o3").await;
     rig.home
         .key(&json!({ "input": BOX, "action": SWITCH_MODE }));
     assert!(rig.submit("Count words"));
@@ -219,6 +238,7 @@ async fn a_text_becomes_the_first_message_of_a_new_chat() {
         match method.as_str() {
             home_methods::UI_INPUT_STATUS => {
                 assert_eq!(call["params"]["status"][0]["text"], "Plan");
+                assert_eq!(call["params"]["status"][1]["text"], " · codex · o3");
             }
             home_methods::HOME_CLOSE => assert_eq!(call["params"]["tab"], TAB),
             methods::CHAT_APPEND => {
@@ -239,7 +259,7 @@ async fn a_failed_start_gives_the_text_back() {
     answers.push(("agent/start", Err("claude is not installed")));
     daemon(dir.path(), answers);
     let mut rig = Rig::open(dir.path()).await;
-    rig.shows(|u| agent(u) == "codex").await;
+    rig.shows(|u| agent(u) == "codex · o3").await;
     assert!(rig.submit("Count words"));
     let update = rig.shows(|u| u["message"]["style"] == "error").await;
     assert_eq!(
@@ -299,6 +319,7 @@ async fn a_daemon_started_later_is_found() {
     let mut answers = known();
     let started = json!({ "agent": { "id": "codex-1", "worktree": dir.path() } });
     answers.push(("agent/start", Ok(started)));
+    answers.push(("agent/list", Ok(listed(dir.path()))));
     daemon(dir.path(), answers);
     assert!(rig.submit("Count words"));
     let chat = rig
@@ -318,10 +339,12 @@ async fn home_targeted_at_another_project_shows_its_name_and_launches_there() {
     let worktree = dir.path().to_owned();
     let saw_start = Arc::new(Mutex::new(None::<String>));
     let seen_start = Arc::clone(&saw_start);
+    let listed_repo = other.clone();
     std::thread::spawn(move || {
         let mut answers = known();
         let started = json!({ "agent": { "id": "codex-2", "worktree": worktree } });
         answers.push(("agent/start", Ok(started)));
+        answers.push(("agent/list", Ok(listed(&listed_repo))));
         while !answers.is_empty() {
             let (mut stream, _) = listener.accept_verified().unwrap();
             let mut line = String::new();
@@ -367,7 +390,7 @@ async fn home_targeted_at_another_project_shows_its_name_and_launches_there() {
         .await;
     opening.await.unwrap().unwrap();
 
-    let update = rig.shows(|u| agent(u) == "codex").await;
+    let update = rig.shows(|u| agent(u) == "codex · o3").await;
     assert_eq!(update["status"][4]["text"], "other-repo");
     assert_eq!(update["status"][4]["style"], "info");
 

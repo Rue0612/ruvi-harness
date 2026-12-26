@@ -16,6 +16,7 @@ use ruvi_harness_sandbox::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent_accepted::AcceptedCode;
 use crate::agent_chat_read::MarkedMessage;
 use crate::agent_confirm::ConfirmContext;
 use crate::agent_file_create::FileCreates;
@@ -28,24 +29,23 @@ use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
 use crate::agent_stats::Recorded;
 use crate::agent_stop::cancel_turn;
-use crate::agent_surgical::{SurgicalReads, SymbolSource, ZoneCReader};
+use crate::agent_surgical::{SurgicalReads, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
-use crate::agent_team::TeamProposals;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
-use crate::backend::{AgentEvent, PromptRequest, TurnHooks, TurnReport};
+use crate::backend::{AgentBackend, AgentEvent, PromptRequest, TurnHooks, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
-use crate::last_agent;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
 use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
 };
+use crate::supervisor_accepted::Delivery;
 use crate::supervisor_surgical_map::WorktreeMap;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
@@ -115,6 +115,10 @@ mod optional_mode {
 
 /// Where an agent's console tools work.
 pub(crate) struct ConsolePlace<'a> {
+    /// The project.
+    pub(crate) repo_root: &'a Path,
+    /// The agent of the config.
+    pub(crate) backend: &'a str,
     /// The agent's worktree.
     pub(crate) worktree: &'a AgentWorktree,
     /// The git directory its sandbox shows.
@@ -144,14 +148,17 @@ impl Supervisor {
     /// surgical reads) of the agent
     /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
     /// with the agent's own target dir; `verify` hashes and reads changed
-    /// files with read-only programs in the same Zone C.
+    /// files with read-only programs in the same Zone C. With them comes what
+    /// brings accepted code to the same files.
     pub(crate) fn console_tools(
         &self,
         place: ConsolePlace<'_>,
         turn_mode: &Arc<TurnMode>,
         asks: &Arc<TurnAsks>,
-    ) -> AgentCapsuleTools {
+    ) -> (AgentCapsuleTools, AcceptedCode) {
         let ConsolePlace {
+            repo_root,
+            backend,
             worktree,
             git,
             own_git,
@@ -192,16 +199,7 @@ impl Supervisor {
         let reader = Box::new(ZoneCReader {
             zone: Arc::clone(&zone),
         });
-        let reads = SurgicalReads::new(
-            Box::new(ZoneCReader {
-                zone: Arc::clone(&zone),
-            }),
-            worktree.path.clone(),
-            indexer
-                .clone()
-                .map(|sandbox| -> Box<dyn SymbolSource> { Box::new(sandbox) }),
-        );
-        let reads = Arc::new(reads);
+        let reads = Arc::new(SurgicalReads::in_zone(&zone, indexer.clone()));
         let edits = SurgicalEdits::new(
             Arc::clone(&reads),
             Box::new(ZoneCWriter {
@@ -210,6 +208,7 @@ impl Supervisor {
             Arc::clone(turn_mode),
         );
         let search = FileSearch::in_zone(&zone);
+        let delivery = Delivery::new(self.clone(), worktree.clone(), git.clone(), &zone, &reads);
         let creates = FileCreates::in_zone(&zone, &reads, own_git, turn_mode);
         let git = ZoneCGit { zone };
         let cargo = Arc::new(ShellCargo::new(
@@ -236,11 +235,8 @@ impl Supervisor {
             indexer,
         };
         let verifier = Verifier::new(verify_tools, worktree.path.clone(), Arc::clone(turn_mode));
-        let teams = self
-            .config
-            .teams
-            .then(|| TeamProposals::new(Arc::clone(turn_mode), Arc::clone(asks)));
-        AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
+        let teams = self.team_proposals((repo_root, backend, &worktree.id), turn_mode, asks);
+        let tools = AgentCapsuleTools::new(McpHandler::new(self.collective.clone()))
             .with_teams(teams)
             .with_shell_cargo(cargo)
             .with_shell_git(git)
@@ -250,7 +246,8 @@ impl Supervisor {
             .with_surgical_reads(reads)
             .with_surgical_edits(Arc::new(edits))
             .with_file_search(search)
-            .with_file_creates(creates)
+            .with_file_creates(creates);
+        (tools, AcceptedCode::new(Box::new(delivery)))
     }
 
     pub(crate) fn handle_agent_prompt(
@@ -313,7 +310,8 @@ impl Supervisor {
             slot.sync_blocked(false);
             return Err((QUOTA_EXHAUSTED, refusal));
         }
-        self.sync_git(slot)?;
+        let news = slot.accepted.before_turn();
+        self.make_ready(slot, &mut **backend)?;
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         slot.marked.replace(req.marked);
@@ -335,7 +333,10 @@ impl Supervisor {
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
             session_id: slot.info.session_id.clone(),
-            prompt: req.prompt,
+            prompt: match news {
+                Some(news) => format!("{news}\n{}", req.prompt),
+                None => req.prompt,
+            },
             mode,
         };
         // The agent's tools ask from their own threads while the turn runs.
@@ -374,8 +375,10 @@ impl Supervisor {
         Ok((report, problem))
     }
 
-    /// Shows the agent the checkpoints made since its last turn.
-    fn sync_git(&self, slot: &AgentSlot) -> Result<(), RpcError> {
+    /// Gives the agent the model chosen for it, and shows it the checkpoints
+    /// made since its last turn.
+    fn make_ready(&self, slot: &AgentSlot, backend: &mut dyn AgentBackend) -> Result<(), RpcError> {
+        self.switch_model(slot, backend)?;
         let info = &slot.info;
         WorktreeStore::open(&info.repo_root, self.collective.data_dir())
             .and_then(|store| store.sync_agent_git(&info.worktree, &info.branch, &slot.git))
@@ -400,26 +403,17 @@ impl Supervisor {
 
     /// Ends agent `id` of `root`, when it runs. Its worktree and chat stay.
     pub(crate) fn close_agent(&self, root: &Path, id: &str) -> Option<Arc<AgentSlot>> {
-        let slot = self.agents.remove(root, id)?;
-        slot.stop();
-        self.release_lease(slot.lease_id);
+        let slot = self.end_agent(root, id)?;
         self.tidy_chat(&slot.chat);
         Some(slot)
     }
 
-    /// The configured agents, for completion and the home: id and kind only,
-    /// never the command, environment or credentials of an agent. `last` is
-    /// the one started last, when there is one.
-    pub(crate) fn handle_backend_list(&self) -> Value {
-        let backends: Vec<Value> = self
-            .config
-            .agents
-            .iter()
-            .map(|(id, backend)| json!({ "id": id, "kind": backend.kind }))
-            .collect();
-        let last = last_agent::load(self.collective.data_dir())
-            .filter(|id| self.config.agents.contains_key(id));
-        json!({ "backends": backends, "last": last })
+    /// Like [`Self::close_agent`], for a chat that goes on at once.
+    pub(crate) fn end_agent(&self, root: &Path, id: &str) -> Option<Arc<AgentSlot>> {
+        let slot = self.agents.remove(root, id)?;
+        slot.stop();
+        self.release_lease(slot.lease_id);
+        Some(slot)
     }
 
     /// The running agents and what they do. With the `seen` of an earlier

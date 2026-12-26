@@ -5,7 +5,7 @@
 //! and what it shows is real: the agents in the config, the mode, and how
 //! many worktrees the project has. Ruvi itself counts what waits for you.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::host::{Host, HostError};
@@ -15,10 +15,11 @@ use tokio::sync::mpsc;
 
 use crate::chat::{Chats, Start};
 pub use crate::home_facts::Place;
-use crate::home_facts::{Facts, facts};
+use crate::home_facts::{Facts, facts, other_project_name};
 use crate::home_launch::Launch;
 use crate::home_logo::{Frame, frames, logo};
 use crate::mode::{Mode, SWITCH_MODE};
+use crate::models_rows::Choice;
 use crate::protocol::{
     InputClosedParams, InputOpenParams, InputOpenResult, InputSubmitParams, METHOD_NOT_FOUND,
     TabOpenResult, methods,
@@ -38,6 +39,8 @@ const SWITCH_AGENT: &str = "agent";
 pub const WORKTREES: &str = "worktrees";
 /// What the menu sends for its map line.
 pub const MAP: &str = "map";
+/// What the menu sends for its line of AI models.
+pub const MODELS: &str = "models";
 /// What the menu and the box send for the saved chats.
 pub const CHATS: &str = "chats";
 /// Between the mode and the agent.
@@ -76,6 +79,8 @@ pub(crate) struct State {
     worktrees: Option<usize>,
     chats: Option<usize>,
     running: Option<usize>,
+    default_ai: Option<Choice>,
+    chats_ai: Option<Choice>,
     message: Option<Span>,
     /// An agent is starting: one at a time.
     starting: bool,
@@ -92,21 +97,10 @@ impl State {
         self.starting = false;
     }
 
-    /// The target project's name when it differs from the current window's project.
-    fn other_project_name(&self) -> Option<String> {
-        let target = self.target_root.as_deref()?;
-        if self
-            .window_root
-            .as_deref()
-            .is_some_and(|window| same_path(target, window))
-        {
-            return None;
-        }
-        let name = target.file_name().map_or_else(
-            || target.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        (!name.is_empty()).then_some(name)
+    /// `id`, with the model it starts with when one was chosen for it.
+    fn ai_of(&self, id: &str) -> String {
+        let chosen = self.chats_ai.as_ref().filter(|ai| ai.agent == id);
+        chosen.map_or_else(|| id.to_owned(), Choice::name)
     }
 
     fn status(&self) -> Vec<Span> {
@@ -115,10 +109,12 @@ impl State {
             status.push(Span::new(SEPARATOR, Style::Muted));
             status.push(self.chosen().map_or_else(
                 || Span::new(NO_AGENT, Style::Warn),
-                |id| Span::new(id, Style::Muted),
+                |id| Span::new(self.ai_of(id), Style::Muted),
             ));
         }
-        if let Some(project) = self.other_project_name() {
+        if let Some(project) =
+            other_project_name(self.target_root.as_deref(), self.window_root.as_deref())
+        {
             status.push(Span::new(SEPARATOR, Style::Muted));
             status.push(Span::new(project, Style::Info));
         }
@@ -155,6 +151,15 @@ impl State {
                 note: count(self.chats),
                 ..item(&self.keys.chats, "Chats", HomeItemKind::Action)
             },
+            HomeItem {
+                action: MODELS.to_owned(),
+                note: self
+                    .default_ai
+                    .as_ref()
+                    .map(Choice::name)
+                    .unwrap_or_default(),
+                ..item(&self.keys.models, "AI models", HomeItemKind::Action)
+            },
         ]
     }
 
@@ -180,6 +185,8 @@ impl State {
                 self.worktrees = facts.worktrees;
                 self.chats = facts.chats;
                 self.running = facts.running;
+                self.default_ai = facts.default_ai;
+                self.chats_ai = facts.chats_ai;
                 self.message.take_if(|m| m.style == Style::Warn);
             }
             Err(problem) => self.message = Some(Span::new(problem, Style::Warn)),
@@ -268,6 +275,19 @@ impl Home {
         problem.map_or(Ok(chosen), Err)
     }
 
+    /// Shows the open home what a new choice of AI changed: its agent is
+    /// the one chosen for chats now.
+    pub(crate) async fn choice_changed(&self, place: Place) {
+        let tab = self.lock().as_ref().map(|s| s.tab);
+        let Some(tab) = tab else {
+            return;
+        };
+        // No agent has this index, so the daemon's answer picks one.
+        self.change(tab, |state| state.agent = usize::MAX);
+        // A problem is shown in the home.
+        let _ = self.ask(tab, place).await;
+    }
+
     /// Draws the first frame in the new tab `tab` and opens its text box,
     /// without waiting for the daemon.
     async fn fill(
@@ -294,6 +314,8 @@ impl Home {
             worktrees: None,
             chats: None,
             running: None,
+            default_ai: None,
+            chats_ai: None,
             message: None,
             starting: false,
         };
@@ -427,7 +449,8 @@ impl Home {
             Ok((root, agent)) => {
                 let start = Start {
                     mode: self.mode(),
-                    mode_key: self.mode_key(),
+                    mode_key: self.keys().switch_mode,
+                    ai_key: self.keys().change_model,
                     ..Start::default()
                 };
                 let mut target_place = place.clone();
@@ -445,20 +468,9 @@ impl Home {
         self.lock().as_ref().map(|s| s.mode).unwrap_or_default()
     }
 
-    fn mode_key(&self) -> String {
+    fn keys(&self) -> KeysConfig {
         let open = self.lock();
-        let keys = open.as_ref().map(|s| s.keys.clone()).unwrap_or_default();
-        keys.switch_mode
-    }
-}
-
-fn same_path(left: &Path, right: &Path) -> bool {
-    if left == right {
-        return true;
-    }
-    match (left.canonicalize(), right.canonicalize()) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => false,
+        open.as_ref().map(|s| s.keys.clone()).unwrap_or_default()
     }
 }
 

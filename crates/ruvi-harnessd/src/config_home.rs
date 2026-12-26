@@ -78,6 +78,96 @@ pub struct KeysConfig {
     pub cancel_agent: String,
     /// Stops the selected agent, on the map.
     pub stop_agent: String,
+    /// The map: pauses the goal of the card, or goes on with it.
+    pub pause_goal: String,
+    /// The map: stops the goal of the card, after a question.
+    pub stop_goal: String,
+    /// The map: accepts the work of the task under the cursor.
+    pub accept_task: String,
+    /// The map: gives a stuck task to a new agent.
+    pub retry_task: String,
+    /// The map: takes a finished goal off it.
+    pub read_goal: String,
+    /// The map: takes every finished goal off it.
+    pub read_all: String,
+    /// The map: starts the plan of the card, after a question.
+    pub start_plan: String,
+    /// The map: drops the plan, after a question.
+    pub refuse_plan: String,
+    /// The map: asks the agent that wrote the plan for changes.
+    pub ask_plan: String,
+    /// The map: opens the plan as text.
+    pub edit_plan: String,
+    /// The map: goes back to the plan before its last change.
+    pub undo_plan: String,
+    /// The pages of a plan: the next one.
+    pub next_page: String,
+    /// The pages of a plan: the one before.
+    pub previous_page: String,
+    /// The home's menu: the AI models.
+    pub models: String,
+    /// Changes the AI of a chat, while writing in it.
+    pub change_model: String,
+    /// Goes to the next role, in a chat's window of AI models.
+    pub next_role: String,
+    /// In the home's window of AI models: goes back, or drops the choice of
+    /// a role.
+    pub back: String,
+    /// The screen of a project's teams.
+    pub teams: TeamKeys,
+}
+
+/// Keys of the screen of a project's teams (decision `0044`). Those of the
+/// cards are a letter or digit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TeamKeys {
+    /// Uses the teams on the screen.
+    pub accept: String,
+    /// Renames a team.
+    pub rename: String,
+    /// Joins a team with another.
+    pub join: String,
+    /// Adds a folder or file to a team.
+    pub add: String,
+    /// Removes a team.
+    pub remove: String,
+    /// Makes an empty team.
+    pub new: String,
+    /// Undoes the last change.
+    pub undo: String,
+    /// Suggests the teams again.
+    pub suggest: String,
+    /// Stops choosing a team.
+    pub cancel: String,
+    /// In a team: marks a folder or file.
+    pub mark: String,
+    /// In a team: makes a new one of what is marked.
+    pub split: String,
+    /// In a team: sends what is marked to another.
+    pub send: String,
+    /// In a team: takes out what is marked.
+    pub take_out: String,
+}
+
+impl Default for TeamKeys {
+    fn default() -> Self {
+        Self {
+            accept: "y".to_owned(),
+            rename: "r".to_owned(),
+            join: "J".to_owned(),
+            add: "p".to_owned(),
+            remove: "x".to_owned(),
+            new: "n".to_owned(),
+            undo: "u".to_owned(),
+            suggest: "S".to_owned(),
+            cancel: "c".to_owned(),
+            mark: "<Space>".to_owned(),
+            split: "s".to_owned(),
+            send: "m".to_owned(),
+            take_out: "x".to_owned(),
+        }
+    }
 }
 
 impl Default for KeysConfig {
@@ -94,6 +184,24 @@ impl Default for KeysConfig {
             delete_chat: "d".to_owned(),
             cancel_agent: "c".to_owned(),
             stop_agent: "s".to_owned(),
+            pause_goal: "P".to_owned(),
+            stop_goal: "X".to_owned(),
+            accept_task: "y".to_owned(),
+            retry_task: "t".to_owned(),
+            read_goal: "r".to_owned(),
+            read_all: "R".to_owned(),
+            start_plan: "y".to_owned(),
+            refuse_plan: "d".to_owned(),
+            ask_plan: "i".to_owned(),
+            edit_plan: "e".to_owned(),
+            undo_plan: "u".to_owned(),
+            next_page: "n".to_owned(),
+            previous_page: "p".to_owned(),
+            models: "a".to_owned(),
+            change_model: "<C-a>".to_owned(),
+            next_role: "<Tab>".to_owned(),
+            back: "<BS>".to_owned(),
+            teams: TeamKeys::default(),
         }
     }
 }

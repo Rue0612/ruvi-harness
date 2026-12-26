@@ -2,6 +2,23 @@
 
 use super::*;
 
+fn keys(new_agent: &str) -> KeysConfig {
+    KeysConfig {
+        new_agent: new_agent.to_owned(),
+        ..KeysConfig::default()
+    }
+}
+
+/// The map without teams.
+fn plain(
+    running: &Running,
+    needs: &HashMap<Agent, String>,
+    own: Option<&Path>,
+    new_key: &str,
+) -> Cards {
+    cards(running, needs, own, &keys(new_key), &mut Places::default())
+}
+
 fn agent(project: &str, id: &str, state: &str, task: Option<&str>, now: Option<&str>) -> Value {
     json!({ "id": id, "backend": "claude", "repoRoot": project,
         "worktree": format!("/wt/{id}"), "state": state, "task": task, "now": now })
@@ -42,13 +59,6 @@ fn three() -> Running {
     ])
 }
 
-fn keys(new_agent: &str) -> KeysConfig {
-    KeysConfig {
-        new_agent: new_agent.to_owned(),
-        ..KeysConfig::default()
-    }
-}
-
 fn action_ids(node: &Value) -> Vec<&str> {
     node["actions"]
         .as_array()
@@ -60,12 +70,7 @@ fn action_ids(node: &Value) -> Vec<&str> {
 
 #[test]
 fn each_card_says_what_its_agent_does() {
-    let map = cards(
-        &three(),
-        &HashMap::new(),
-        Some(Path::new("/p/words")),
-        &keys("n"),
-    );
+    let map = plain(&three(), &HashMap::new(), Some(Path::new("/p/words")), "n");
     let shown: Vec<_> = map.nodes.iter().map(lines).collect();
     assert_eq!(shown[0], ["3 agents", "1 waiting for you"]);
     assert_eq!(shown[1], ["Task: Skip empty words", "Turn ended"]);
@@ -94,7 +99,7 @@ fn what_this_ruvi_waits_for_counts_too_and_a_question_goes_first() {
         )
     };
     let needs = HashMap::from([owed("c-1"), owed("c-3")]);
-    let map = cards(&three(), &needs, None, &keys("n"));
+    let map = plain(&three(), &needs, None, "n");
     assert_eq!(lines(&map.nodes[1])[1], "Needs you: review 1");
     assert_eq!(lines(&map.nodes[3])[1], "Needs you: Bash: cargo test");
     assert_eq!(lines(&map.nodes[0])[1], "2 waiting for you");
@@ -107,12 +112,7 @@ fn projects_come_with_their_agents_and_this_one_first() {
         agent("/p/a", "c-1", "working", None, None),
         agent("/p/b", "d-1", "idle", None, None),
     ]);
-    let map = cards(
-        &list,
-        &HashMap::new(),
-        Some(Path::new("/p/b")),
-        &keys("<C-n>"),
-    );
+    let map = plain(&list, &HashMap::new(), Some(Path::new("/p/b")), "<C-n>");
     let titles: Vec<_> = map
         .nodes
         .iter()
@@ -139,11 +139,11 @@ fn projects_come_with_their_agents_and_this_one_first() {
 
 #[test]
 fn without_agents_the_project_offers_a_new_one() {
-    let map = cards(
+    let map = plain(
         &running(&[]),
         &HashMap::new(),
         Some(Path::new("/p/words")),
-        &keys("n"),
+        "n",
     );
     assert_eq!(map.nodes.len(), 1);
     assert_eq!(lines(&map.nodes[0]), ["no agents yet"]);
@@ -157,7 +157,7 @@ fn a_long_task_or_many_agents_stay_within_the_limits_of_ruvi() {
     let list: Vec<Value> = (0..70)
         .map(|n| agent("/p", &format!("c-{n}"), "working", Some(&long), Some(&long)))
         .collect();
-    let map = cards(&running(&list), &HashMap::new(), None, &keys("n"));
+    let map = plain(&running(&list), &HashMap::new(), None, "n");
     assert_eq!(map.nodes.len(), MAX_CARDS);
     let id = card_id("a", Path::new(&long));
     assert!(id.len() < 32, "{id}");
@@ -191,7 +191,7 @@ fn blocked_agents_render_in_risk_style_and_take_priority() {
         (PathBuf::from("/p/words"), "c-2".to_owned()),
         "a turn failed".to_owned(),
     )]);
-    let map = cards(&list, &needs, Some(Path::new("/p/words")), &keys("n"));
+    let map = plain(&list, &needs, Some(Path::new("/p/words")), "n");
     assert_eq!(lines(&map.nodes[0]), ["2 agents", "1 blocked"]);
     assert_eq!(map.nodes[2]["card"]["style"], "risk");
     assert_eq!(map.nodes[2]["card"]["status"]["text"], "blocked");
