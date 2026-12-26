@@ -1,4 +1,4 @@
-# 0036. A proposed plan waits as a draft, and your yes names its text
+# 0038. A proposed plan waits as a draft, and your yes names its text
 
 Accepted, 2026-12-26. Follows [0031](./0031-asking-for-a-team.md) and [0032](./0032-permanent-teams-and-stuck-agents.md).
 

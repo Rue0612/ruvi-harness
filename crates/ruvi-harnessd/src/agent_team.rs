@@ -4,7 +4,7 @@
 //! The plan is untrusted text. The answer to the agent has only the plan's
 //! names, which the check keeps to plain ASCII. When one agent is enough the
 //! user chooses, on a card made of numbers the harness counted and the goal.
-//! A plan for a team becomes a draft on the user's map (decision `0036`).
+//! A plan for a team becomes a draft on the user's map (decision `0038`).
 //! Nothing starts from here, so Plan turns have the tool too.
 
 use std::fmt;

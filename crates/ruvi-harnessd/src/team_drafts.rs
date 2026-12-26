@@ -1,5 +1,5 @@
 //! The plans that agents proposed and that wait for the user (decision
-//! `0036`). The map shows each one as a goal in the state `draft`.
+//! `0038`). The map shows each one as a goal in the state `draft`.
 //!
 //! They are apart from the goals that run, so nothing that opens agents can
 //! see one. A draft becomes a goal only in [`Goals::approve`], which names

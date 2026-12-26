@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 //! What the user does with a plan that waits: `team/plan`, `team/change`,
-//! `team/undo`, `team/approve` and `team/refuse` (decision `0036`), and how
+//! `team/undo`, `team/approve` and `team/refuse` (decision `0038`), and how
+=======
+//! `team/plan`, `team/approve` and `team/refuse` (decision `0038`), and how
+>>>>>>> claude/project-thread-gizgkr
 //! an agent leaves a plan for the user.
 //!
 //! Like every `team/*` method, only a client of the daemon's socket can send
