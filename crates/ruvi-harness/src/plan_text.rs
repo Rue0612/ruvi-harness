@@ -10,6 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_plugin_sdk::protocol::{
+    BufferRef, DiagnosticSeverity, EditorDiagnosticsSetParams, SetDiagnostic,
+};
 use ruvi_plugin_sdk::protocol::{Level, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
@@ -54,10 +57,12 @@ struct Problem {
     message: String,
 }
 
+/// An `editor/event`.
 #[derive(Deserialize)]
-struct Event {
+struct Written {
     event: String,
     path: Option<PathBuf>,
+    buffer: Option<BufferRef>,
 }
 
 /// The plans whose text is open, by file.
@@ -113,9 +118,19 @@ fn line_of(text: &str, id: &str) -> Option<usize> {
     Some(at + 1)
 }
 
-/// What the user is told of `problems`: the first, and how many more.
-fn told(problems: &[Problem]) -> Option<String> {
+/// What the user is told of `problems`: the first, and how many more. When
+/// each is `marked` under its line, only how many and where.
+fn told(problems: &[Problem], marked: bool) -> Option<String> {
     let first = problems.first()?;
+    if let Some(at) = first.line.filter(|_| marked) {
+        let all = count(problems.len(), "problem");
+        let place = if problems.len() > 1 {
+            "the first on"
+        } else {
+            "on"
+        };
+        return Some(format!("the plan did not change: {all}, {place} line {at}"));
+    }
     let mut text = first
         .line
         .map_or_else(String::new, |at| format!("line {at}: "));
@@ -128,6 +143,33 @@ fn told(problems: &[Problem]) -> Option<String> {
 
 fn format_more(more: usize) -> String {
     format!(" (and {})", count(more, "more problem"))
+}
+
+/// Shows each of `problems` under its line of `buffer`, in place of the ones
+/// before. A problem without a line goes on the first. Returns whether Ruvi
+/// did: one older than `editor/diagnostics/set` does not.
+async fn mark(host: &Host, buffer: Option<BufferRef>, problems: &[Problem]) -> bool {
+    let Some(buffer) = buffer else {
+        return false;
+    };
+    let diagnostics = problems.iter().map(|problem| SetDiagnostic {
+        line: problem
+            .line
+            .map_or(0, |line| line.saturating_sub(1) as usize),
+        col: None,
+        end_line: None,
+        end_col: None,
+        severity: DiagnosticSeverity::Error,
+        code: None,
+        message: problem.message.clone(),
+    });
+    let params = EditorDiagnosticsSetParams {
+        buffer,
+        version: None,
+        diagnostics: diagnostics.collect(),
+    };
+    let set = host.request::<_, Value>(methods::EDITOR_DIAGNOSTICS_SET, &params);
+    set.await.is_ok()
 }
 
 /// Opens `path` on `line`, which counts from 1 here and from 0 in Ruvi.
@@ -186,7 +228,12 @@ impl PlanTexts {
 
     /// Takes an `editor/event`: sends the plan whose file was written.
     pub fn saved(&self, host: &Host, params: &Value) {
-        let Ok(Event { event, path }) = Event::deserialize(params) else {
+        let Ok(Written {
+            event,
+            path,
+            buffer,
+        }) = Written::deserialize(params)
+        else {
             return;
         };
         let Some(path) = path.filter(|_| event == WRITTEN) else {
@@ -194,17 +241,21 @@ impl PlanTexts {
         };
         if self.lock().contains_key(&path) {
             let (texts, host) = (self.clone(), host.clone());
-            tokio::spawn(async move { texts.send(&host, &path).await });
+            tokio::spawn(async move { texts.send(&host, &path, buffer).await });
         }
     }
 
-    async fn send(&self, host: &Host, path: &Path) {
+    async fn send(&self, host: &Host, path: &Path, buffer: Option<BufferRef>) {
         let _one = self.sending.lock().await;
         let Some(edit) = self.lock().get(path).cloned() else {
             return;
         };
         let text = match std::fs::read_to_string(path) {
-            Ok(text) if text == edit.text => return,
+            // Back to the text the daemon has: nothing is wrong any more.
+            Ok(text) if text == edit.text => {
+                mark(host, buffer, &[]).await;
+                return;
+            }
             Ok(text) => text,
             Err(err) => return tell(host, Level::Error, err.to_string()).await,
         };
@@ -218,12 +269,14 @@ impl PlanTexts {
         let answer = called.await.unwrap_or_else(|err| Err(err.to_string()));
         match answer {
             Err(problem) => {
+                mark(host, buffer, &[]).await;
                 let message =
                     format!("the plan did not change, and your text is still here: {problem}");
                 tell(host, Level::Warn, message).await;
             }
             Ok(Answer { problems, hash }) => {
-                if let Some(problem) = told(&problems) {
+                let marked = mark(host, buffer, &problems).await;
+                if let Some(problem) = told(&problems, marked) {
                     if let Some(line) = problems[0].line {
                         // Only a help: the message has the line too.
                         let _ = go_to(host, path, line as usize, "current").await;
