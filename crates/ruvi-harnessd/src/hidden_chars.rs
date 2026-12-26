@@ -52,6 +52,13 @@ pub fn show_hidden(text: &str) -> String {
     shown
 }
 
+/// The same, but the lines of `text` stay lines.
+#[must_use]
+pub fn show_hidden_lines(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(show_hidden).collect();
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};

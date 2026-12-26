@@ -91,6 +91,8 @@ mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_chats;
 #[cfg(unix)]
+mod supervisor_drafts;
+#[cfg(unix)]
 mod supervisor_explain;
 mod supervisor_join;
 mod supervisor_joined;

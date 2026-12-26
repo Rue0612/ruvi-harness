@@ -52,9 +52,14 @@ impl Plan {
     pub fn shape(&self) -> Shape {
         let spans = self.spans();
         let all: u32 = self.tasks.iter().map(|task| task.size.work()).sum();
-        let longest = spans.iter().map(|(_, end)| *end).max().unwrap_or(0);
-        let running = |at: u32| spans.iter().filter(|(s, e)| (*s..*e).contains(&at)).count();
-        let at_once = spans.iter().map(|(start, _)| running(*start)).max();
+        let longest = spans.values().map(|(_, end)| *end).max().unwrap_or(0);
+        let running = |at: u32| {
+            spans
+                .values()
+                .filter(|(s, e)| (*s..*e).contains(&at))
+                .count()
+        };
+        let at_once = spans.values().map(|(start, _)| running(*start)).max();
         let at_once = at_once.unwrap_or(0);
         let speedup_percent = (all * 100).checked_div(longest).unwrap_or(100);
         let fits = if speedup_percent < MIN_SPEEDUP_PERCENT {
@@ -71,10 +76,11 @@ impl Plan {
         }
     }
 
-    /// When each task starts and ends if each starts as soon as it can. A
-    /// task waits only for those in `after`: it starts from the signatures
-    /// of what it needs.
-    fn spans(&self) -> Vec<(u32, u32)> {
+    /// When each task starts and ends if each starts as soon as it can, in
+    /// units of the smallest size. A task waits only for those in `after`: it
+    /// starts from the signatures of what it needs.
+    #[must_use]
+    pub fn spans(&self) -> BTreeMap<&str, (u32, u32)> {
         let mut ends: BTreeMap<&str, (u32, u32)> = BTreeMap::new();
         // Each round places at least one task, unless they go in a circle.
         for _ in &self.tasks {
@@ -84,7 +90,7 @@ impl Plan {
                 }
             }
         }
-        ends.into_values().collect()
+        ends
     }
 }
 
