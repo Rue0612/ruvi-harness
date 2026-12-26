@@ -18,7 +18,7 @@ use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENTS_DIR, AgentInfo, LaunchInputs, launch};
 use crate::backend::BackendCapabilities;
-use crate::chats::{Chat, ChatKey, Hold, now};
+use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
@@ -334,5 +334,6 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         model: None,
         unread: resume.is_some_and(|chat| chat.unread),
         memory: 0,
+        works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
     }
 }

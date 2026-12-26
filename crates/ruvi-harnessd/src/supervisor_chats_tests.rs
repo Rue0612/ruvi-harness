@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::chats::Chat;
+use crate::chats::{Chat, WorksFor};
 use crate::config::HarnessConfig;
 use crate::supervisor::{AGENT_ERROR, INVALID_PARAMS};
 use crate::worktrees::BRANCH_PREFIX;
@@ -44,6 +44,7 @@ fn fixture() -> Fixture {
         model: None,
         unread: false,
         memory: 0,
+        works_for: WorksFor::default(),
     };
     sup.chats
         .store(&sup.chats.hold(&key).unwrap(), &chat)

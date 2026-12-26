@@ -1,7 +1,7 @@
 //! The choices of AI models over JSON-RPC, without an agent.
 
 use super::*;
-use crate::chats::{Chat, now};
+use crate::chats::{Chat, WorksFor, now};
 use crate::config::HarnessConfig;
 use crate::config_agents::AgentConfig;
 
@@ -52,6 +52,7 @@ impl Fixture {
             model: None,
             unread: false,
             memory: 0,
+            works_for: WorksFor::default(),
         };
         let hold = sup.chats.hold(&key).unwrap();
         sup.chats.store(&hold, &chat).unwrap();

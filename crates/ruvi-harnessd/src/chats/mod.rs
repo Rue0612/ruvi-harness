@@ -10,6 +10,8 @@
 //! continues or deletes the chat. So nothing is deleted under an agent, and
 //! no two agents share a memory.
 
+pub use record::{Chat, WorksFor};
+
 use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]
 use std::fmt;
@@ -23,12 +25,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use collective::private_fs::{PRIVATE_DIR_MODE, private_options};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
-use serde::{Deserialize, Serialize};
 
 use crate::worktrees::{is_agent_id, project_key};
 
 mod handover;
 pub mod messages;
+mod record;
 
 /// Directory under the data directory that holds every project's chats.
 pub const CHATS_DIR: &str = "chats";
@@ -62,52 +64,6 @@ pub enum ChatError {
     /// Its description is not valid.
     #[error("the saved chat is damaged: {0}")]
     Json(#[from] serde_json::Error),
-}
-
-/// A chat, as `chat.json` keeps it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Chat {
-    /// The agent's id, which is also the chat's.
-    pub id: String,
-    /// The agent's name in the config.
-    pub backend: String,
-    /// The provider's session, to go on with.
-    pub session_id: String,
-    /// The first message, on one line. A chat without one has nothing to
-    /// keep.
-    #[serde(default)]
-    pub title: Option<String>,
-    /// When it was used last, in seconds of Unix time.
-    pub last_used: u64,
-    /// Its worktree was made again and the agent was not told yet.
-    #[serde(default)]
-    pub remade: bool,
-    /// The commit the user's reviews of the agent's work got to: the next
-    /// review starts there.
-    #[serde(default)]
-    pub reviewed: Option<String>,
-    /// They also got to the test that judged the work.
-    #[serde(default)]
-    pub reviewed_test: bool,
-    /// The AI model the agent runs, or `None` for the one it uses by itself.
-    #[serde(default)]
-    pub model: Option<String>,
-    /// Another agent took over and was not told the conversation yet.
-    #[serde(default)]
-    pub unread: bool,
-    /// Which of its memories the agent has: one that takes over starts with
-    /// a new one.
-    #[serde(default)]
-    pub memory: u32,
-}
-
-impl Chat {
-    /// Whether the provider has a session to go on with: it had a turn.
-    #[must_use]
-    pub const fn has_session(&self) -> bool {
-        self.title.is_some() && !self.unread
-    }
 }
 
 /// Now, in seconds of Unix time.

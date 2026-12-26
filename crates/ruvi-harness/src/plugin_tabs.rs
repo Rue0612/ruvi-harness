@@ -11,7 +11,7 @@ use crate::agents_map::{Chosen, OnMap};
 use crate::areas_state;
 use crate::chat::{self, Chats, Target};
 use crate::chat_feed::Feed;
-use crate::chat_history::{GoesOn, REMADE, find, go_on};
+use crate::chat_history::{GoesOn, REMADE, find, go_on, of_a_team};
 use crate::chat_output;
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
@@ -264,15 +264,22 @@ impl Plugin {
 }
 
 /// Goes to the chat with `target`, or opens it in a tab. An agent that ended
-/// starts again.
+/// starts again, but for a team's, which opens asleep.
 pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
     let id = target.id.clone();
     let running = match look(&target, find).await {
         Ok(running) => running,
         Err(problem) => return show(&host, true, Level::Warn, problem).await,
     };
-    let started = running.is_none();
-    let agent = if let Some(worktree) = running {
+    // An older daemon marks no chat as a team's.
+    start.asleep = look(&target, of_a_team).await.unwrap_or(false);
+    let resting = match &running {
+        // Without its worktree, only its agent can make a new one.
+        None if start.asleep => look(&target, chat::worktree).await.ok(),
+        _ => None,
+    };
+    let started = running.is_none() && resting.is_none();
+    let agent = if let Some(worktree) = running.or(resting) {
         let remade = false;
         Ok(GoesOn { worktree, remade })
     } else {
