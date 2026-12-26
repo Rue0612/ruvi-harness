@@ -3,8 +3,8 @@
 //! each open agent gives it its task, has the test judge it and closes it.
 //! No model takes part in any of this.
 //!
-//! Nobody watches these turns, so a tool that needs the user's yes is
-//! refused, as in any turn without a client.
+//! Nobody watches these turns, so a tool that needs the user's yes is kept
+//! for them, and its agent closes until they answered (decision `0049`).
 
 use std::path::PathBuf;
 use std::thread;
@@ -21,8 +21,10 @@ use crate::agents::AgentSlot;
 use crate::models::ModelUse;
 use crate::supervisor::{QUOTA_EXHAUSTED, RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
+use crate::supervisor_team_ask::KeptForUser;
 use crate::supervisor_team_contracts::Starting;
 use crate::supervisor_team_test::Verdict;
+use crate::team_goals::Goal;
 use crate::worktrees::WorktreeStore;
 
 /// Longest a thread here sleeps when nothing is told to change.
@@ -64,7 +66,7 @@ enum Next {
     Prompt(String),
     /// The test passed.
     Passed,
-    /// It waits for the answers of other agents.
+    /// It waits for the answers of the user or of other agents.
     Wait,
     Close,
 }
@@ -73,6 +75,7 @@ impl Supervisor {
     /// Opens the agents of `goal` until it is over.
     pub(crate) fn run_goal(&self, goal: &str) {
         self.test_goal_together(goal);
+        self.test_goal_with_others(goal);
         let (supervisor, goal) = (self.clone(), goal.to_owned());
         thread::spawn(move || {
             supervisor.bring_back(&goal);
@@ -320,9 +323,15 @@ impl Supervisor {
             self.pause(&post.goal, &why);
             return Next::Prompt(prompt);
         }
-        let letters = self
-            .goals
-            .change(&post.goal, |goal| goal.team.take_letters(&post.agent));
+        // Cut before it closed, or the daemon ended.
+        let waits = |goal: &Goal| goal.team.waits_for_user(&post.task);
+        if self.goals.look(&post.goal, waits) == Some(true) {
+            return Next::Wait;
+        }
+        let letters = self.goals.change(&post.goal, |goal| {
+            goal.team.starts_turn(&post.agent);
+            goal.team.take_letters(&post.agent)
+        });
         let prompt = match letters.flatten() {
             Some(letters) => format!("{letters}\n\n{prompt}"),
             None => prompt,
@@ -360,12 +369,17 @@ impl Supervisor {
             id: post.agent.clone(),
             prompt,
             mode: Some(ExecutionMode::Build),
-            confirm: false,
+            confirm: true,
             cancelled: None,
             diagnostics: None,
             marked: Vec::new(),
         };
-        let ended = self.run_turn(slot, turn, None);
+        let mut user = KeptForUser {
+            goals: &self.goals,
+            goal: &post.goal,
+            agent: &post.agent,
+        };
+        let ended = self.run_turn(slot, turn, Some(&mut user));
         let spent = slot.spend().tokens().saturating_sub(before);
         self.goals
             .change(&post.goal, |goal| goal.spent(&post.task, spent));

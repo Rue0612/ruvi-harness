@@ -135,7 +135,7 @@ impl Draft {
     /// How `agent/list` tells it: a goal like the others, with a hash for
     /// each page the user reads.
     pub(super) fn to_json(&self, id: &str) -> Value {
-        let mut goal = self.now.goal.to_json(id);
+        let mut goal = self.now.goal.to_json(id, |_| Vec::new());
         let plan = self.now.plan();
         let before = self.before.as_ref().map(Version::plan);
         goal["state"] = json!(DRAFT);

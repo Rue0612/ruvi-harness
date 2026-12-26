@@ -156,6 +156,17 @@ impl Ruvi {
         (method, call["params"].take())
     }
 
+    /// The next call, not answered yet.
+    pub async fn call(&mut self) -> Value {
+        self.calls.recv().await.unwrap()
+    }
+
+    /// Answers `call`.
+    pub fn answer(&self, call: &Value, result: &Value) {
+        self.host
+            .complete(&json!({ "id": call["id"], "result": result }));
+    }
+
     /// Skips an answer to one of Ruvi's own requests.
     pub async fn skip(&mut self) {
         let answer = self.calls.recv().await.unwrap();

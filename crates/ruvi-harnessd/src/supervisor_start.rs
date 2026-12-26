@@ -125,6 +125,7 @@ impl Supervisor {
         // What was made stays: nothing here says that nobody else uses it.
         let mut answer = self.answer(lease_id, started)?;
         answer["remade"] = json!(chat.remade);
+        self.bring_clashing(&store, &req.id);
         Ok(answer)
     }
 

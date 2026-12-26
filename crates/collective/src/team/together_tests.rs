@@ -98,6 +98,18 @@ fn a_task_is_reviewed_after_it_passed_with_what_it_uses() {
 }
 
 #[test]
+fn a_reviewed_task_comes_with_the_works_it_uses() {
+    let (mut team, tested) = two_passed();
+    let tasks = |team: &Team| -> Vec<_> { team.reviewed().into_iter().map(|t| t.task).collect() };
+    assert_eq!(tasks(&team), ["count"], "`show` is not tested with it yet");
+    team.passed_together(&tested);
+    assert_eq!(tasks(&team), ["show", "count"]);
+    assert_eq!(team.reviewed()[0], tested);
+    team.accept("count").unwrap();
+    assert_eq!(tasks(&team), ["show"]);
+}
+
+#[test]
 fn a_broken_contract_fails_both_sides() {
     let (mut team, tested) = two_passed();
     team.failed_together(&tested, failure());
