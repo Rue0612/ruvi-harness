@@ -103,6 +103,28 @@ pub fn a_running_agents_worktree_stays(fx: &Fixture) {
     println!("test a_running_agents_worktree_stays ... ok");
 }
 
+/// Above the limit, the next start removes the worktree of an agent that
+/// ended, and not that of the one that runs.
+pub fn a_start_cleans_finished_worktrees() {
+    let fx = Fixture::new();
+    let keep_none = json!({ "max_finished_worktrees": 0 });
+    let me = std::env::current_exe().unwrap();
+    let sup = fx.supervisor_with(&me, &keep_none, &json!({}));
+    let start = json!({ "repoPath": fx.repo, "backend": BACKEND });
+    let agent = || call(&sup, "agent/start", &start).unwrap()["agent"].take();
+    let path = |agent: &Value| PathBuf::from(agent["worktree"].as_str().unwrap());
+    let ended = agent();
+    let stop = json!({ "repoPath": fx.repo, "id": ended["id"] });
+    call(&sup, "agent/stop", &stop).unwrap();
+
+    let runs = agent();
+    wait_until("the worktree is not cleaned", || !path(&ended).exists());
+    assert!(path(&runs).join("README.md").exists());
+    let stop = json!({ "repoPath": fx.repo, "id": runs["id"] });
+    call(&sup, "agent/stop", &stop).unwrap();
+    println!("test a_start_cleans_finished_worktrees ... ok");
+}
+
 /// A command that still runs for the agent ends with it, long before its own
 /// time limit.
 pub fn a_stop_ends_the_running_command(fx: &Fixture) {
