@@ -27,6 +27,7 @@ use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
+use crate::supervisor_turns::TURN_METHODS;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 use crate::team_goals::Goals;
@@ -243,7 +244,8 @@ impl Supervisor {
 
     /// Like [`Self::handle_request`], with the client end of the connection
     /// so a request can ask the client a question while it runs (harness ADR
-    /// `0004`). Only `agent/prompt` with `confirm: true` does.
+    /// `0004`). Only `agent/prompt` with `confirm: true` does, and the
+    /// `turn/watch` that shows its turn.
     pub fn handle_request_with(
         &self,
         message: &Value,
@@ -311,6 +313,7 @@ impl Supervisor {
             "limit/list" => self.handle_limit_list(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
+            _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),

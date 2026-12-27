@@ -80,6 +80,8 @@ pub mod git_reader;
 mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
+mod kept_turn;
+#[cfg(unix)]
 mod last_agent;
 pub mod limits;
 mod model_probe;
@@ -154,6 +156,8 @@ mod supervisor_team_test;
 #[cfg(unix)]
 mod supervisor_team_together;
 #[cfg(unix)]
+mod supervisor_turns;
+#[cfg(unix)]
 mod supervisor_words;
 mod supervisor_worktree;
 #[cfg(unix)]
@@ -165,6 +169,8 @@ mod team_files;
 #[cfg(unix)]
 mod team_goals;
 mod team_judge;
+#[cfg(all(test, unix))]
+mod test_agent;
 pub mod trusted_config;
 pub mod walkthrough;
 pub mod worktrees;

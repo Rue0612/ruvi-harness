@@ -174,6 +174,7 @@ impl Supervisor {
                 mode: Some(ExecutionMode::Plan),
                 // Every tool ask is denied: an explanation reads, never acts.
                 confirm: false,
+                keep: false,
                 cancelled: Some(pending.flag()),
                 // No editor read stands behind this turn, so the agent is told
                 // none are available rather than shown the last prompt's.

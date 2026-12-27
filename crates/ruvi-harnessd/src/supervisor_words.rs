@@ -78,6 +78,7 @@ impl Supervisor {
                 prompt,
                 mode: Some(ExecutionMode::Plan),
                 confirm: false,
+                keep: false,
                 cancelled: None,
                 diagnostics: None,
                 marked: Vec::new(),
