@@ -100,7 +100,7 @@ fn canary_env_replaces_sensitive_keys_and_preserves_non_sensitive_ones() {
 /// the value and that a request carrying it counts as a leak.
 fn assert_protected(key: &str, value: &str) {
     let mut reg = CanaryRegistry::new();
-    let rewritten = build_canary_env(&format!("{key}=\"{value}\"\n"), &mut reg);
+    let rewritten = build_canary_env(&format!("{key}=\"{value}\"\n"), &mut reg).unwrap();
     assert!(!rewritten.contains(value), "{rewritten}");
     let request = format!(r#"{{"content":"see {value} here"}}"#);
     assert_eq!(
@@ -159,7 +159,7 @@ fn protected_credentials_count_as_secrets() {
 #[test]
 fn values_under_six_characters_are_masked_without_counting() {
     let mut reg = CanaryRegistry::new();
-    let rewritten = build_canary_env("API_PORT=3000\n", &mut reg);
+    let rewritten = build_canary_env("API_PORT=3000\n", &mut reg).unwrap();
     assert!(!rewritten.contains("3000"), "{rewritten}");
     assert_eq!(
         SecretScanner::new(&reg).scan_str("3000"),
@@ -270,7 +270,7 @@ fn an_env_file_with_too_many_sensitive_keys_is_refused() {
     let mut reg = CanaryRegistry::new();
     let err = write_canary_env_file(&src, &dst, &mut reg, 1).unwrap_err();
     assert!(err.to_string().contains("max_env_secrets"), "{err}");
-    assert!(err.to_string().contains("2 sensitive keys"), "{err}");
+    assert!(err.to_string().contains("2 sensitive values"), "{err}");
     assert!(reg.tokens().is_empty() && !dst.exists());
     write_canary_env_file(&src, &dst, &mut reg, 2).unwrap();
     assert_eq!(reg.tokens().len(), 2);

@@ -57,6 +57,7 @@ mod egress_proxy_parse;
 mod egress_request_rules;
 #[cfg(unix)]
 mod egress_tls;
+mod env_file;
 mod env_guards;
 pub mod exec;
 #[cfg(target_os = "linux")]
