@@ -134,7 +134,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `fallback_agents` | `[]` | Agent ids to try, in order, with `"fallback"` |
 | `max_global_agents` | `4` | Agents at once, in all projects |
 | `max_global_commands` | `4` | Agent commands at once, in all projects |
-| `max_disk_bytes` | `10737418240` | Disk limit before new work is refused (10 GiB) |
+| `max_disk_bytes` | `10737418240` | Disk that the agents' worktrees and builds may take, in all projects (10 GiB). Above it, the project's finished worktrees go first, and if that is not enough no agent gets a new worktree; those that run go on. ([decision 0071](./docs/decisions/0071-the-disk-limit-counts.md)) |
 | `max_session_tokens` | `2000000` | Tokens for all agents until the daemon restarts, until you choose another limit in the harness |
 | `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25), until you choose another limit in the harness |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository: the agent does not run, no goal needs it and you reviewed all its work. Above it, the next agent to start removes the ones used longest ago. The chat stays, and so does a branch with commits your project lacks ([decision 0070](./docs/decisions/0070-finished-worktrees-are-cleaned.md)) |

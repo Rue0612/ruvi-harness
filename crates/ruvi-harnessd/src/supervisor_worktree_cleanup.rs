@@ -20,15 +20,22 @@ impl Supervisor {
         let (supervisor, store) = (self.clone(), store.clone());
         std::thread::spawn(move || {
             supervisor.clean_worktrees(&store, supervisor.config.max_finished_worktrees);
-            for problem in supervisor.sweep_proofs(&store) {
-                eprintln!("ruvi-harnessd: test builds are not removed: {problem}");
-            }
+            supervisor.clean_builds(&store);
         });
     }
 
     /// Removes the finished worktrees of `store` used longest ago, until
     /// `kept` are left. Answers the ids of those that went.
     pub(crate) fn clean_worktrees(&self, store: &WorktreeStore, kept: usize) -> Vec<String> {
+        let mut finished = self.finished_worktrees(store);
+        finished.truncate(finished.len().saturating_sub(kept));
+        finished.retain(|id| self.clean_worktree(store, id));
+        finished
+    }
+
+    /// The ids of the finished worktrees of `store`, the one used longest ago
+    /// first.
+    pub(crate) fn finished_worktrees(&self, store: &WorktreeStore) -> Vec<String> {
         let worktrees = store.list().unwrap_or_else(|err| {
             eprintln!("ruvi-harnessd: finished worktrees are not cleaned: {err}");
             Vec::new()
@@ -40,17 +47,24 @@ impl Supervisor {
             }
         }
         finished.sort();
-        finished.truncate(finished.len().saturating_sub(kept));
-        let mut cleaned = Vec::new();
-        for (_, id) in finished {
-            // Its agent may have started since.
-            match self.if_finished(store, &id, |worktree, _| store.clean(worktree)) {
-                Some(Ok(())) => cleaned.push(id),
-                Some(Err(err)) => eprintln!("ruvi-harnessd: `{id}` is not cleaned: {err}"),
-                None => {}
-            }
+        finished.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Removes the worktree `id` if it is still finished: its agent may have
+    /// started since. Answers whether it went.
+    pub(crate) fn clean_worktree(&self, store: &WorktreeStore, id: &str) -> bool {
+        let cleaned = self.if_finished(store, id, |worktree, _| store.clean(worktree));
+        if let Some(Err(err)) = &cleaned {
+            eprintln!("ruvi-harnessd: `{id}` is not cleaned: {err}");
         }
-        cleaned
+        matches!(cleaned, Some(Ok(())))
+    }
+
+    /// Removes the test builds of worktrees that are gone.
+    pub(crate) fn clean_builds(&self, store: &WorktreeStore) {
+        for problem in self.sweep_proofs(store) {
+            eprintln!("ruvi-harnessd: test builds are not removed: {problem}");
+        }
     }
 
     /// What `then` says of the worktree `id` and when it was last used, in
