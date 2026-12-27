@@ -8,7 +8,7 @@ use super::{BLOCK_CHARS, Feed, State, TurnBlocks};
 
 /// The agent's open block.
 pub(super) struct Stream {
-    /// [`NO_BLOCK`] when the chat dropped it.
+    /// [`super::NO_BLOCK`] when the chat dropped it.
     pub(super) id: u64,
     /// The characters of the turn's text up to here.
     chars: usize,
