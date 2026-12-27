@@ -188,8 +188,8 @@ impl Sandboxes {
             policy.read.push(self.own_program.clone());
             policy.execute.push(self.own_program.clone());
         }
-        // Mounted writable for the relay, which binds the socket and then gives
-        // that right up.
+        // Mounted writable for the relay, which may make the socket there and
+        // nothing else, and then gives that right up.
         let callback = spec
             .callback_dir
             .map(|dir| (dir, Path::new(crate::ZONE_A_CALLBACK_DIR)));

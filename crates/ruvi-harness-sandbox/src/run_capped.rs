@@ -79,14 +79,14 @@ pub(crate) fn wait_with_timeout(
 
     stop.watch(&done);
     let deadline = Instant::now() + timeout;
-    let (status, timed_out) = wait_child_until(&mut child, &done, deadline, stop)?;
+    let (exit_code, timed_out) = wait_child_until(&mut child, &done, deadline, stop)?;
     if let Some(writer) = writer {
         let _ = writer.join();
     }
     let stdout = out_reader.join().unwrap_or_default();
     let stderr = err_reader.join().unwrap_or_default();
     Ok(RunOutcome {
-        exit_code: if timed_out { None } else { status.code() },
+        exit_code,
         stdout,
         stderr,
         timed_out,
@@ -99,15 +99,17 @@ fn signal_pipe_eof(done: &PipesClosed) {
     done.1.notify_all();
 }
 
+/// The program's exit code, and whether its time ran out. One that was ended
+/// here has no code: what Ruvi says of it then is not its own answer.
 fn wait_child_until(
     child: &mut Running,
     done: &PipesClosed,
     deadline: Instant,
     stop: &RunStop,
-) -> io::Result<(std::process::ExitStatus, bool)> {
+) -> io::Result<(Option<i32>, bool)> {
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok((status, false));
+            return Ok((status.code(), false));
         }
         let now = Instant::now();
         let timed_out = now >= deadline;
@@ -115,7 +117,8 @@ fn wait_child_until(
         if timed_out || stop.is_stopped() {
             drop(count);
             let _ = child.kill();
-            return Ok((child.wait()?, timed_out));
+            child.wait()?;
+            return Ok((None, timed_out));
         }
         if *count < PIPE_READER_COUNT {
             let remaining = deadline.saturating_duration_since(now);
@@ -129,12 +132,13 @@ fn wait_child_until(
         drop(count);
         std::thread::yield_now();
         if let Some(status) = child.try_wait()? {
-            return Ok((status, false));
+            return Ok((status.code(), false));
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             let _ = child.kill();
-            return Ok((child.wait()?, true));
+            child.wait()?;
+            return Ok((None, true));
         }
         std::thread::sleep(remaining.min(POST_EOF_REAP_POLL));
     }
