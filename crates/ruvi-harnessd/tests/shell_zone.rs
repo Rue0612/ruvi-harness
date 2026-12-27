@@ -29,11 +29,12 @@ struct Fixture {
 
 fn fixture(timeout: Duration) -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
-    for dir in ["worktree", "home/.cargo"] {
+    for dir in ["worktree", "home/.cargo", "home/.cache"] {
         fs::create_dir_all(tmp.path().join(dir)).unwrap();
     }
     fs::write(tmp.path().join("home/.cargo/credentials.toml"), "secret\n").unwrap();
     fs::write(tmp.path().join("home/login.json"), "secret\n").unwrap();
+    fs::write(tmp.path().join("home/.cache/kept"), "secret\n").unwrap();
     let leases = Arc::new(Leases::default());
     let agent_dir = tmp.path().join("agent");
     let shell = ZoneCShell(ZoneCCargo {
@@ -97,6 +98,8 @@ fn a_command_reaches_nothing_else() {
         format!("exec 3<>/dev/tcp/127.0.0.1/{port}"),
         format!("cat '{}'", at("home/login.json")),
         format!("cat '{}'", at("home/.cargo/credentials.toml")),
+        format!("cat '{}'", at("home/.cache/kept")),
+        format!("touch '{}'", at("home/.cache/planted")),
         format!("touch '{}'", at("git/.git/config")),
         format!("touch '{}'", at("outside")),
     ];
@@ -107,6 +110,7 @@ fn a_command_reaches_nothing_else() {
     }
     assert!(!fx.path("git/.git/config").exists());
     assert!(!fx.path("outside").exists());
+    assert!(!fx.path("home/.cache/planted").exists());
 }
 
 /// A program left in the background ends with its command, and a command
@@ -126,4 +130,40 @@ fn nothing_outlives_the_command() {
     let run = fx.run(&format!("sleep {BACKGROUND_SECS}"));
     assert!(run.timed_out, "{run:?}");
     assert_eq!(run.exit_code, None);
+}
+
+/// A command's cache is an empty directory inside its own `TMPDIR`, which it
+/// can write to and which is gone, with what it holds, once the command ends.
+#[test]
+fn a_command_has_an_empty_cache_that_goes_with_it() {
+    if !zone_c_available("shell_zone") {
+        return;
+    }
+    let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
+    // What a command of a daemon that died left, under the first number.
+    let left = fx.path("agent/console/cmd-0/cache");
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("old"), "").unwrap();
+    for _ in 0..2 {
+        let run = fx.run(
+            "test \"$XDG_CACHE_HOME\" = \"$TMPDIR/cache\" && test -z \"$(ls -A \"$XDG_CACHE_HOME\")\" \
+             && touch \"$XDG_CACHE_HOME/x\" && echo \"$XDG_CACHE_HOME\"",
+        );
+        assert_eq!(run.exit_code, Some(0), "{run:?}");
+        let cache = PathBuf::from(run.stdout.trim_end());
+        assert!(cache.starts_with(fx.path("agent")), "{cache:?}");
+        assert!(!cache.exists(), "{cache:?}");
+    }
+}
+
+/// The cache comes with no new limit: a file takes 256 MiB and a command 300
+/// seconds of CPU, as before.
+#[test]
+fn the_limits_are_the_same() {
+    if !zone_c_available("shell_zone") {
+        return;
+    }
+    let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
+    let run = fx.run("ulimit -f; ulimit -t");
+    assert_eq!(run.stdout, "262144\n300\n", "{run:?}");
 }

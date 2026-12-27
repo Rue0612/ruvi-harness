@@ -15,6 +15,11 @@ use ruvi_harness_sandbox::{ResourceLimits, RunStop, ZoneCSpec, ZoneLauncher};
 
 use crate::worktrees::AgentGit;
 
+/// Where programs keep what they can make again, and its directory in the
+/// command's `TMPDIR` (decision `0073`). The user's own is out of reach, and
+/// many programs fail without one.
+const CACHE_ENV: &str = "XDG_CACHE_HOME";
+const CACHE_DIR: &str = "cache";
 /// Prefix of each command's private temporary directory.
 const COMMAND_DIR_PREFIX: &str = "cmd-";
 
@@ -215,14 +220,20 @@ impl ZoneCCommand {
         };
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let tmp_dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
+        let cache_dir = tmp_dir.join(CACHE_DIR);
+        // A daemon that died mid-command left its numbers to be used again.
+        let _ = fs::remove_dir_all(&cache_dir);
         let prepared = create_private_dir(&self.console_dir)
             .and_then(|()| create_private_dir(&tmp_dir))
+            .and_then(|()| create_private_dir(&cache_dir))
             .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir));
         prepared.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         let canary_env_file = self
             .canary_env_file
             .as_deref()
             .filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()));
+        let mut env = setup.env.to_vec();
+        env.extend(cache_dir.to_str().map(|dir| (CACHE_ENV, dir)));
         let spec = ZoneCSpec {
             worktree: &self.worktree,
             git: self.git.zone(),
@@ -233,7 +244,7 @@ impl ZoneCCommand {
             home: setup.home,
             limits: ResourceLimits::console_defaults(),
             timeout: setup.timeout,
-            extra_env: setup.env,
+            extra_env: &env,
         };
         let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let program_name = OsStr::new(program);
