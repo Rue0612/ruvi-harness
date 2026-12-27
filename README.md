@@ -273,7 +273,7 @@ egress_hosts = ["api.example.com"]
 - **Agents** see only their worktree, a private home they can't change and the proxy. The proxy allows listed hosts, and refuses IP addresses and local networks.
 - **API keys** stay in the daemon. The proxy adds yours only to model conversations, and refuses the ones that use server tools such as web search, or content given by link ([decision 0014](./docs/decisions/0014-credential-host-request-rules.md)). A subscription is different: its own program signs in, in a sandbox only for that, and agents read that login without being able to change it ([decision 0057](./docs/decisions/0057-a-login-only-for-the-agents.md)).
 - **Saved chats** are plain files that only your user can read. An agent sees its own memory, never a chat's files or another agent's.
-- **Commands** such as `cargo test` run with no network and no secrets.
+- **Commands** such as `cargo test` run with no network and no secrets. Cargo builds without debug info, so an agent takes less of your disk. One file can have up to 256 MiB: a project whose binaries are larger even so can't be built by an agent ([decision 0072](./docs/decisions/0072-small-builds.md)).
 - **The daemon** opens only a Unix socket for your user. While you sign in, it also listens on one port of `127.0.0.1` for your browser's answer. It never runs a repository's Git hooks.
 
 More in [`ARCHITECTURE.md`](./ARCHITECTURE.md) §3 and §7.

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use ruvi_harness_sandbox::DEFAULT_CONSOLE_TIMEOUT;
 use ruvi_harnessd::agent_shell::ZoneCShell;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
-use ruvi_harnessd::agent_zone_c::{CommandConsole, ConsoleRun};
+use ruvi_harnessd::agent_zone_c::{CommandConsole, ConsoleRun, answer_with};
 use ruvi_harnessd::worktrees::AgentGit;
 use zone_c::{Leases, zone, zone_c_available};
 
@@ -46,6 +46,7 @@ fn fixture(timeout: Duration) -> Fixture {
         target_dir: agent_dir.join("target"),
         home: Some(tmp.path().join("home")),
         timeout,
+        incremental: false,
     });
     Fixture { tmp, leases, shell }
 }
@@ -107,6 +108,21 @@ fn a_command_reaches_nothing_else() {
     }
     assert!(!fx.path("git/.git/config").exists());
     assert!(!fx.path("outside").exists());
+}
+
+/// Builds are small in any Cargo project, whatever its own profile says, and
+/// a file that is still too big is named as the reason.
+#[test]
+fn builds_are_small_and_the_file_limit_is_told() {
+    if !zone_c_available("shell_zone") {
+        return;
+    }
+    let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
+    let run = fx.run("echo $CARGO_INCREMENTAL $CARGO_PROFILE_DEV_DEBUG $CARGO_PROFILE_TEST_DEBUG");
+    assert_eq!(run.stdout, "0 0 0\n");
+    let run = fx.run("head -c 300M /dev/zero > big; test $? = 0");
+    let told = answer_with("shell", "", &run).compact;
+    assert!(told.contains("limit of 256 MiB"), "{told}\n{run:?}");
 }
 
 /// A program left in the background ends with its command, and a command
