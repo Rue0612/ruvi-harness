@@ -206,10 +206,6 @@ fn finish_prints_and_returns_the_status() {
 #[test]
 fn the_helper_dir_comes_from_git() {
     let root = tempfile::tempdir().unwrap();
-    let empty = root.path().join("empty");
-    fs::create_dir_all(&empty).unwrap();
-    assert_eq!(git_helper_dir(Some(empty.as_os_str())).unwrap(), None);
-
     let helpers = root.path().join("git-core");
     fs::create_dir_all(&helpers).unwrap();
     let fake = |dir: &str, body: &str| {
@@ -218,13 +214,12 @@ fn the_helper_dir_comes_from_git() {
         let git = bin.join("git");
         fs::write(&git, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&git, fs::Permissions::from_mode(EXECUTABLE)).unwrap();
-        bin
+        git
     };
     let good = fake("good", &format!("echo {}", helpers.display()));
-    assert_eq!(
-        git_helper_dir(Some(good.as_os_str())).unwrap(),
-        Some(helpers)
-    );
+    assert_eq!(helper_dir_of(Command::new(good)).unwrap(), Some(helpers));
     let bad = fake("bad", "exit 1");
-    assert!(git_helper_dir(Some(bad.as_os_str())).is_err());
+    assert!(helper_dir_of(Command::new(bad)).is_err());
+    let cant_start = root.path().join("missing");
+    assert!(helper_dir_of(Command::new(cant_start)).is_err());
 }

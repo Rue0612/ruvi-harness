@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use collective::private_fs::create_private_dir;
 
+use super::leftovers::LOCK_SUFFIX;
 use super::{Identity, WorktreeError, WorktreeStore};
 use crate::git::GitError;
 use crate::git_reader::ObjectId;
@@ -16,8 +17,6 @@ use crate::git_reader::ObjectId;
 const LITERAL_PATHSPECS: &str = "--literal-pathspecs";
 /// Git's variable that names the index file.
 pub(super) const INDEX_ENV: &str = "GIT_INDEX_FILE";
-/// What git adds to an index's name while it writes it.
-const LOCK_SUFFIX: &str = ".lock";
 /// Git's mode of a file that is not executable.
 const REGULAR_FILE_MODE: &str = "100644";
 /// Git's mode of an executable file.

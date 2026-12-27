@@ -7,15 +7,19 @@
 use std::collections::BTreeSet;
 use std::io;
 
+use crate::bwrap::WORKTREE_DOT_ENV;
 use crate::canary::is_sensitive_env_key;
 
 /// Minimum length of a value the secret check looks for, to avoid false
 /// positives on trivial values like `0` or `false`.
-const MIN_WATCHED_LEN: usize = 6;
+pub(crate) const MIN_WATCHED_LEN: usize = 6;
 /// Characters that end a line: some loaders also take a lone `\r`.
 const LINE_ENDS: [char; 2] = ['\r', '\n'];
+/// How many of an unquoted value's readings, the first ones, leave out a
+/// comment after a space.
+const READINGS_WITHOUT_COMMENT: usize = 2;
 /// Characters that open and close a quoted value.
-const QUOTES: [char; 3] = ['"', '\'', '`'];
+pub(crate) const QUOTES: [char; 3] = ['"', '\'', '`'];
 
 const NOT_AN_ASSIGNMENT: &str =
     "is not a KEY=value line. A value with several lines needs quotes around it";
@@ -44,6 +48,8 @@ pub(crate) struct EnvAssignment<'a> {
     pub(crate) prefix: &'a str,
     /// The variable's name.
     pub(crate) key: &'a str,
+    /// The comment after the value, with its `#`; empty without one.
+    pub(crate) comment: &'a str,
     /// What loaders may take as the value, shortest first; never empty.
     readings: Vec<&'a str>,
     /// Whether the value was written between quotes.
@@ -54,6 +60,34 @@ impl EnvAssignment<'_> {
     /// Whether every loader reads an empty value.
     pub(crate) fn is_empty(&self) -> bool {
         self.readings.iter().all(|reading| reading.is_empty())
+    }
+
+    /// The values that loaders which know comments take from it, with their
+    /// escapes decoded.
+    pub(crate) fn values(&self) -> impl Iterator<Item = String> {
+        self.readings
+            .iter()
+            .take(READINGS_WITHOUT_COMMENT)
+            .map(|text| unescape(text))
+    }
+
+    /// The shortest value a loader may take from it, with its escapes decoded
+    /// and, for an unquoted value, without quotes; `None` when all are empty.
+    /// A comment after an empty value doesn't count.
+    pub(crate) fn shortest_value(&self) -> Option<String> {
+        let is_comment = |text: &str| {
+            !self.quoted && text.starts_with('#') && text.contains(char::is_whitespace)
+        };
+        let value = self
+            .readings
+            .iter()
+            .find(|text| !text.is_empty() && !is_comment(text))?;
+        let decoded = unescape(value);
+        Some(if self.quoted {
+            decoded
+        } else {
+            decoded.replace(QUOTES, "")
+        })
     }
 
     /// The texts that give the value away: as written, with its backslash
@@ -85,7 +119,7 @@ fn shortest_watched<'a>(readings: impl Iterator<Item = &'a str>) -> BTreeSet<Str
 
 /// Each line of `value` on its own, so that a part of the value is recognized
 /// too; the whole value when all of its lines are short.
-fn watched_lines(value: &str) -> BTreeSet<String> {
+pub(crate) fn watched_lines(value: &str) -> BTreeSet<String> {
     let lines: BTreeSet<String> = value
         .split(LINE_ENDS)
         .map(str::trim)
@@ -104,7 +138,7 @@ fn is_pem_frame(line: &str) -> bool {
 }
 
 /// Decodes the backslash escapes of a double-quoted value.
-fn unescape(value: &str) -> String {
+pub(crate) fn unescape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
     while let Some(ch) = chars.next() {
@@ -158,18 +192,19 @@ fn parse_assignment<'a>(
         split_assignment(line).ok_or_else(|| refused(text, start, NOT_AN_ASSIGNMENT))?;
     let raw_start = start + line.len() - raw.len();
     let quote = raw.chars().next().filter(|first| QUOTES.contains(first));
-    let (readings, last) = match quote {
-        Some(quote) => {
-            let (value, after) = quoted_value(text, raw_start, quote)?;
-            (vec![value], after)
-        }
-        None => (unquoted_readings(text, start, raw.trim_end())?, raw_start),
+    let (readings, comment, last) = if let Some(quote) = quote {
+        let (value, after) = quoted_value(text, raw_start, quote)?;
+        (vec![value], &text[after..line_end(text, after)], after)
+    } else {
+        let (readings, comment) = unquoted_readings(text, start, raw.trim_end())?;
+        (readings, comment, raw_start)
     };
     let end = next_line(text, last);
     let assignment = EnvAssignment {
         source: &text[start..end],
         prefix,
         key,
+        comment,
         readings,
         quoted: quote.is_some(),
     };
@@ -241,9 +276,13 @@ fn refuse_keys_inside(text: &str, start: usize, value: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// The readings of an unquoted value: a `#` starts a comment for some loaders,
-/// only after a space for others, and never for a few.
-fn unquoted_readings<'a>(text: &str, start: usize, raw: &'a str) -> io::Result<Vec<&'a str>> {
+/// The readings of an unquoted value, and the comment after it: a `#` starts
+/// one for some loaders, only after a space for others, and never for a few.
+fn unquoted_readings<'a>(
+    text: &str,
+    start: usize,
+    raw: &'a str,
+) -> io::Result<(Vec<&'a str>, &'a str)> {
     let before_hash = raw.find('#').map_or(raw, |at| &raw[..at]);
     let before_comment = raw
         .match_indices('#')
@@ -254,7 +293,14 @@ fn unquoted_readings<'a>(text: &str, start: usize, raw: &'a str) -> io::Result<V
     if before_comment.ends_with('\\') {
         return Err(refused(text, start, UNCLEAR_BACKSLASH));
     }
-    Ok(vec![before_hash.trim_end(), before_comment.trim_end(), raw])
+    // After an empty value, the comment is all there is.
+    let comment = if raw.starts_with('#') {
+        raw
+    } else {
+        &raw[before_comment.len()..]
+    };
+    let readings = vec![before_hash.trim_end(), before_comment.trim_end(), raw];
+    Ok((readings, comment))
 }
 
 /// `text` without its indent, or the byte order mark some editors write.
@@ -280,13 +326,18 @@ fn next_line(text: &str, from: usize) -> usize {
     }
 }
 
-/// The error for the line of `text` that holds `at`.
-fn refused(text: &str, at: usize, why: &str) -> io::Error {
+/// The error for the line of `text`, a `.env`, that holds `at`.
+pub(crate) fn refused(text: &str, at: usize, why: &str) -> io::Error {
+    refused_in(WORKTREE_DOT_ENV, text, at, why)
+}
+
+/// The same for the worktree's `file`.
+pub(crate) fn refused_in(file: &str, text: &str, at: usize, why: &str) -> io::Error {
     let before = &text[..at];
     let line = 1 + before.matches(LINE_ENDS).count() - before.matches("\r\n").count();
     io::Error::new(
         io::ErrorKind::InvalidData,
-        format!("the agent was not started: line {line} of the worktree's .env {why}."),
+        format!("the agent was not started: line {line} of the worktree's {file} {why}."),
     )
 }
 

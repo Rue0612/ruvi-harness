@@ -15,7 +15,7 @@ use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
     DEFAULT_MAX_SESSION_COST_MICROS, DEFAULT_MAX_SESSION_TOKENS, GlobalQuotas,
 };
-use crate::worktrees::{DEFAULT_MAX_FINISHED_WORKTREES, Identity, RetentionPolicy};
+use crate::worktrees::{DEFAULT_MAX_FINISHED_WORKTREES, Identity};
 
 /// Default author and committer name of checkpoint commits.
 pub const DEFAULT_CHECKPOINT_NAME: &str = "Ruvi harness";
@@ -107,7 +107,7 @@ pub struct HarnessConfig {
     pub max_session_tokens: u64,
     /// Aggregate session cost budget in USD microdollars.
     pub max_session_cost_micros: u64,
-    /// Maximum clean, merged, unlocked worktrees kept per repository.
+    /// Finished worktrees kept per repository; `0` keeps none.
     pub max_finished_worktrees: usize,
     /// Most changed functions one mutation run breaks. Each costs a build.
     pub max_mutated_functions: usize,
@@ -118,6 +118,9 @@ pub struct HarnessConfig {
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
     pub saved_chats_days: u32,
+    /// Has the agent explain its work on the map of each review, for tokens
+    /// (`docs/walkthrough-design.md` §5).
+    pub explain_reviews: bool,
     /// Gives agents `propose_team` (harness decision `0031`). Off until a whole team was tried (`0038`).
     pub teams: bool,
     /// Agents `agent/start` can launch, by id
@@ -147,6 +150,7 @@ impl Default for HarnessConfig {
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
             max_env_secrets: DEFAULT_MAX_ENV_SECRETS,
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
+            explain_reviews: true,
             teams: false,
             agents: BTreeMap::new(),
             home: HomeConfig::default(),
@@ -189,14 +193,6 @@ impl HarnessConfig {
             max_session_cost_micros: self.max_session_cost_micros,
         }
     }
-
-    /// Finished-worktree retention policy derived from this config.
-    #[must_use]
-    pub const fn retention_policy(&self) -> RetentionPolicy {
-        RetentionPolicy {
-            max_finished_worktrees: self.max_finished_worktrees,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -225,6 +221,7 @@ mod tests {
             "max_global_agents": 8,
             "max_finished_worktrees": 3,
             "saved_chats_days": 7,
+            "explain_reviews": false,
         }));
         assert_eq!(problem, None);
         assert_eq!(config.checkpoint_name, "Rue");
@@ -233,8 +230,9 @@ mod tests {
         assert_eq!(config.on_quota_exhausted, OnQuotaExhausted::Fallback);
         assert_eq!(config.fallback_agents, ["opencode", "claude"]);
         assert_eq!(config.global_quotas().max_global_agents, 8);
-        assert_eq!(config.retention_policy().max_finished_worktrees, 3);
+        assert_eq!(config.max_finished_worktrees, 3);
         assert_eq!(config.saved_chats_days, 7);
+        assert!(!config.explain_reviews);
     }
 
     #[test]

@@ -28,6 +28,8 @@ use crate::team_files::TeamFiles;
 mod clash;
 #[path = "team_drafts.rs"]
 mod drafts;
+#[path = "team_goals_end.rs"]
+mod end;
 #[path = "team_goals_list.rs"]
 mod list;
 
@@ -40,8 +42,6 @@ pub use self::drafts::{DraftError, NewDraft};
 const ID_PREFIX: &str = "goal-";
 /// Why a goal over its own limit is paused.
 const OVER_LIMIT: &str = "the goal reached its token limit";
-/// Why a goal is paused when the daemon started again.
-const STARTED_AGAIN: &str = "the harness started again";
 
 /// What a goal starts with.
 #[derive(Debug)]
@@ -97,6 +97,9 @@ pub struct Goal {
     /// The place of each task among those of the goal.
     #[serde(default)]
     task_places: BTreeMap<String, u32>,
+    /// What the agent of a task hears next, until its turn starts.
+    #[serde(default)]
+    held: BTreeMap<String, String>,
 }
 
 impl Goal {
@@ -116,6 +119,7 @@ impl Goal {
             chosen: false,
             task_areas: BTreeMap::new(),
             tests: RunStop::default(),
+            held: BTreeMap::new(),
         }
     }
 
@@ -201,6 +205,8 @@ struct Kept {
     areas: ProjectAreas,
     /// Works of two goals that fail together.
     clashes: Vec<Clash>,
+    /// The daemon ends: they stay as they are.
+    frozen: bool,
 }
 
 impl Kept {
@@ -265,6 +271,7 @@ impl Goals {
             drafts: BTreeMap::new(),
             areas,
             clashes: Vec::new(),
+            frozen: false,
         };
         Self {
             kept: Arc::new(Mutex::new(kept)),
@@ -275,40 +282,6 @@ impl Goals {
 
     fn lock(&self) -> MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Takes the areas and the goals back from their files, once, before any is added.
-    /// Those that would go on by themselves are paused: the user may not be
-    /// there, and agents cost tokens. Returns their ids.
-    ///
-    /// # Errors
-    ///
-    /// When the files can't be read. One that is damaged only stays out.
-    pub fn load(&self) -> io::Result<Vec<String>> {
-        let mut kept = self.lock();
-        kept.areas.load()?;
-        self.files.tidy()?;
-        self.load_drafts(&mut kept)?;
-        for (id, goal) in self.files.load::<Goal>()? {
-            let Some(number) = number(&id) else {
-                continue;
-            };
-            kept.count = kept.count.max(number);
-            // Approved just before the daemon ended.
-            if kept.drafts.remove(&id).is_some() {
-                self.delete_draft(&id);
-            }
-            match goal {
-                Ok(mut goal) => {
-                    if goal.is_moving() {
-                        goal.team.pause(STARTED_AGAIN);
-                    }
-                    kept.goals.insert(id, goal);
-                }
-                Err(err) => eprintln!("ruvi-harnessd: the team of `{id}` is not read: {err}"),
-            }
-        }
-        Ok(kept.goals.keys().cloned().collect())
     }
 
     /// Deletes the goals that did not change for the days they are kept.
@@ -434,14 +407,19 @@ impl Goals {
         })
     }
 
-    /// Changes goal `id`, when there is one, and tells it.
+    /// Changes goal `id`, when there is one, and tells it. Nothing changes
+    /// once the daemon ends.
     pub fn change<T>(&self, id: &str, change: impl FnOnce(&mut Goal) -> T) -> Option<T> {
         // Saved under the lock, so an older state never comes last.
-        let changed = self.lock().goals.get_mut(id).map(|goal| {
+        let mut kept = self.lock();
+        let frozen = kept.frozen;
+        let goal = kept.goals.get_mut(id).filter(|_| !frozen);
+        let changed = goal.map(|goal| {
             let changed = change(goal);
             self.save(id, goal);
             changed
         });
+        drop(kept);
         if changed.is_some() {
             self.changes.tell();
         }

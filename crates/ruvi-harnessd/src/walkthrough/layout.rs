@@ -1,7 +1,6 @@
 //! Budget, order, edges and the final `ui/flow/open` parameters.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt::Write as _;
 
 use collective::cartography::graph::{Coverage, EdgeKind, NodeId, SymbolGraph};
 use serde_json::{Value, json};
@@ -9,12 +8,13 @@ use serde_json::{Value, json};
 use crate::mutation::is_function;
 use crate::proofs::PROOFS_TAG;
 
+use super::change_line::{card, change_card, counted, summary_card, verb};
 use super::hidden::HAS_HIDDEN;
-use super::runs::HAS_RUNS;
+use super::runs::{self, HAS_RUNS};
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
-    MAX_NODE_TITLE_CHARS, MUTATE_ACTION_ID, MUTATE_KEY, MUTATE_NODE_ID, STEP_MODE_MAX_NODES,
-    SUMMARY_NODE_ID, SYMBOLS_FIELD, Status, WalkthroughInput, clip, file_cohort, node_of,
+    MAX_NODE_TITLE_CHARS, MUTATE_ACTION_ID, MUTATE_KEY, MUTATE_NODE_ID, SUMMARY_NODE_ID,
+    SYMBOLS_FIELD, SameCode, Status, WalkthroughInput, add_line, clip, file_cohort, node_of,
 };
 
 /// Whole-change facts for the summary node.
@@ -49,7 +49,6 @@ pub(crate) fn flow(
     facts: &Facts<'_>,
 ) -> Value {
     let total = items.len();
-    let per_cohort = cohort_counts(&items);
     // Room for the summary node, and for the mutation one when there is a
     // changed function to break.
     let mutable = items
@@ -65,7 +64,7 @@ pub(crate) fn flow(
         } else {
             let mut dirs = collapse(files, |path| dir_of(path).to_owned(), true);
             // What doesn't fit is never a risk while something else is.
-            dirs.sort_by_key(|dir| !dir.risk);
+            dirs.sort_by_key(|dir| (!dir.risk, !dir.untested));
             dirs.truncate(room);
             (dirs, Level::Directories)
         }
@@ -79,12 +78,18 @@ pub(crate) fn flow(
     edges.sort_by_key(|e| items[e.from].cohort != items[e.to].cohort);
     let dropped = edges.len().saturating_sub(MAX_FLOW_EDGES);
     edges.truncate(MAX_FLOW_EDGES);
-    let summary = summary(total, &per_cohort, level, dropped, facts);
+    let size = format!(
+        "{} · {}",
+        counted(total, "change"),
+        counted(input.files.len(), "file")
+    );
+    let summary = summary(level, dropped, facts);
     let mut nodes = vec![json!({
         "id": SUMMARY_NODE_ID,
         "title": FLOW_TITLE,
         "body": clip(&summary, MAX_NODE_BODY_CHARS),
         "kind": "explain",
+        "card": summary_card(&size, runs::count(input.files)),
         "target": { "kind": "none" },
     })];
     nodes.extend(order.iter().map(|&i| node_json(&items[i], held)));
@@ -108,21 +113,16 @@ pub(crate) fn flow(
             ))
         })
         .collect();
-    let mode = if nodes.len() > STEP_MODE_MAX_NODES {
-        "map"
-    } else {
-        "step"
-    };
     json!({
         "title": FLOW_TITLE,
         "nodes": nodes,
         "edges": edges,
         "active": SUMMARY_NODE_ID,
-        "mode": mode,
+        "mode": "map",
         "filters": [
-            { "id": Status::Added.tag(), "label": "Added", "style": "ok" },
-            { "id": Status::Changed.tag(), "label": "Changed", "style": "info" },
-            { "id": Status::Removed.tag(), "label": "Removed", "style": "warn" },
+            { "id": Status::Added.tag(), "label": "Added", "style": Status::Added.style() },
+            { "id": Status::Changed.tag(), "label": "Changed", "style": Status::Changed.style() },
+            { "id": Status::Removed.tag(), "label": "Removed", "style": Status::Removed.style() },
             { "id": RISK_TAG, "label": "Risks", "style": "risk" },
             { "id": PROOFS_TAG, "label": "Proofs", "style": "ok" },
         ],
@@ -137,6 +137,7 @@ fn mutate_node() -> Value {
         "title": "Test the tests",
         "body": "Breaks each changed function on purpose and shows the ones no test notices. Each one costs a build. Press t on this card to run; from the map, m opens the card.",
         "kind": "question",
+        "card": card("t to run", "info"),
         "target": { "kind": "none" },
         "actions": [{ "id": MUTATE_ACTION_ID, "label": "Run", "key": MUTATE_KEY }],
     })
@@ -145,10 +146,24 @@ fn mutate_node() -> Value {
 /// Filter tag of risk nodes.
 const RISK_TAG: &str = "risk";
 
+/// Where `item` is in the review. Ruvi finds its changes by its lines
+/// (0-based there), so that each node asks about its own.
+fn review_target(item: &Item) -> Value {
+    let mut target = json!({ "kind": "review", "file": item.path });
+    if let Some(lines) = item.lines {
+        target["line"] = json!(lines.start.saturating_sub(1));
+        target["endLine"] = json!(lines.end.saturating_sub(1));
+        if item.status == Status::Removed {
+            target["side"] = json!("old");
+        }
+    }
+    target
+}
+
 fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
     let kind = if item.risk {
         "risk"
-    } else if item.cosmetic {
+    } else if item.same == Some(SameCode::Cosmetic) {
         "tip"
     } else {
         "explain"
@@ -156,10 +171,10 @@ fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
     let mut body = item.body.clone();
     let target = match held.get(item.path.as_str()) {
         Some(why) => {
-            let _ = write!(body, " Not in the review: {why}.");
+            add_line(&mut body, &format!("Not in the review: {why}."));
             json!({ "kind": "none" })
         }
-        None => json!({ "kind": "review", "file": item.path }),
+        None => review_target(item),
     };
     let mut tags: Vec<&str> = std::iter::once(item.status)
         .chain(item.also.iter().copied())
@@ -167,7 +182,7 @@ fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
         .into_iter()
         .map(Status::tag)
         .collect();
-    if item.risk {
+    if item.risk || item.untested {
         tags.push(RISK_TAG);
     }
     json!({
@@ -176,17 +191,10 @@ fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
         "body": clip(&body, MAX_NODE_BODY_CHARS),
         "kind": kind,
         "target": target,
+        "card": change_card(item),
         "group": item.cohort.label(),
         "tags": tags,
     })
-}
-
-fn cohort_counts(items: &[Item]) -> BTreeMap<Cohort, usize> {
-    let mut counts = BTreeMap::new();
-    for item in items {
-        *counts.entry(item.cohort).or_insert(0) += 1;
-    }
-    counts
 }
 
 fn dir_of(path: &str) -> &str {
@@ -239,14 +247,18 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
         },
         cohort: file_cohort(&group),
         risk: members.iter().any(|m| m.risk),
-        cosmetic: members.iter().all(|m| m.cosmetic),
+        untested: members.iter().any(|m| m.untested),
+        same: members
+            .first()
+            .and_then(|first| first.same)
+            .filter(|same| members.iter().all(|m| m.same == Some(*same))),
         hidden,
         runs,
         body,
         status,
         also: statuses.collect(),
         path: group,
-        line: 0,
+        lines: None,
         node: None,
         key: None,
     }
@@ -322,7 +334,14 @@ fn order(items: &[Item], edges: &[FlowEdge]) -> Vec<usize> {
             next[e.from].push(e.to);
         }
     }
-    let rank = |i: usize| (items[i].cohort, items[i].path.clone(), items[i].line, i);
+    let rank = |i: usize| {
+        (
+            items[i].cohort,
+            items[i].path.clone(),
+            items[i].lines.map(|l| l.start),
+            i,
+        )
+    };
     let mut left: BTreeSet<_> = (0..items.len()).map(rank).collect();
     let mut ready: BTreeSet<_> = (0..items.len())
         .filter(|&i| blockers[i] == 0)
@@ -351,39 +370,49 @@ fn order(items: &[Item], edges: &[FlowEdge]) -> Vec<usize> {
     out
 }
 
-fn summary(
-    total: usize,
-    per_cohort: &BTreeMap<Cohort, usize>,
-    level: Level,
-    dropped: usize,
-    facts: &Facts<'_>,
-) -> String {
-    let cohorts: Vec<String> = per_cohort
-        .iter()
-        .map(|(c, n)| format!("{} {n}", c.label()))
-        .collect();
-    let mut text = format!("{}{total} changes: {}.", facts.runs, cohorts.join(", "));
-    match level {
-        Level::Symbols => {}
-        Level::Files => text.push_str(" Shown as one node per file."),
-        Level::Directories => text.push_str(" Shown as one node per directory."),
-    }
-    let c = facts.coverage;
-    let _ = write!(
-        text,
-        " {} symbols outside the change depend on it ({} uncertain). The map resolved {} references; {} ambiguous, {} unresolved.",
-        facts.blast, facts.uncertain, c.resolved, c.ambiguous, c.unresolved
-    );
-    if dropped > 0 {
-        let _ = write!(text, " {dropped} links not shown.");
-    }
+/// The facts of the whole change, one per line, the most important first.
+fn summary(level: Level, dropped: usize, facts: &Facts<'_>) -> String {
+    let mut text = facts.runs.trim_end().to_owned();
     if !facts.held.is_empty() {
         let held: Vec<String> = facts
             .held
             .iter()
             .map(|(path, why)| format!("{path} ({why})"))
             .collect();
-        let _ = write!(text, " Left for git merge: {}.", held.join(", "));
+        add_line(
+            &mut text,
+            &format!("Left for git merge: {}.", held.join(", ")),
+        );
+    }
+    if facts.blast > 0 {
+        let outside = format!(
+            "{} outside the change {} on it, {} not for sure.",
+            counted(facts.blast, "symbol"),
+            verb(facts.blast, "depends", "depend"),
+            facts.uncertain
+        );
+        add_line(&mut text, &outside);
+    }
+    match level {
+        Level::Symbols => {}
+        Level::Files => add_line(&mut text, "Shown as one node per file."),
+        Level::Directories => add_line(&mut text, "Shown as one node per directory."),
+    }
+    if dropped > 0 {
+        add_line(
+            &mut text,
+            &format!("{} not shown.", counted(dropped, "link")),
+        );
+    }
+    let c = facts.coverage;
+    let unsure = c.ambiguous + c.unresolved;
+    if unsure > 0 {
+        let names = counted(c.resolved + unsure, "name");
+        let map = format!(
+            "The map could follow {} of {names} in the code.",
+            c.resolved
+        );
+        add_line(&mut text, &map);
     }
     text
 }

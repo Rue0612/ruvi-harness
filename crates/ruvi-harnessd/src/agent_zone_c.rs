@@ -11,10 +11,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use collective::compact::clean_line;
-use ruvi_harness_sandbox::{ResourceLimits, RunStop, ZoneCSpec, ZoneLauncher};
+use ruvi_harness_sandbox::{
+    DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, Sandboxes, ZoneCSpec,
+};
 
+use crate::chats::remove_tree;
 use crate::worktrees::AgentGit;
 
+/// Where programs keep what they can make again, and its directory in the
+/// command's `TMPDIR` (decision `0073`). The user's own is out of reach, and
+/// many programs fail without one.
+const CACHE_ENV: &str = "XDG_CACHE_HOME";
+const CACHE_DIR: &str = "cache";
 /// Prefix of each command's private temporary directory.
 const COMMAND_DIR_PREFIX: &str = "cmd-";
 
@@ -93,7 +101,7 @@ pub struct ShellAnswer {
 #[derive(Debug)]
 pub struct ZoneCCommand {
     /// Builds and runs the sandbox.
-    pub launcher: ZoneLauncher,
+    pub sandboxes: Sandboxes,
     /// Console quota.
     pub leases: Arc<dyn CommandLeases>,
     /// The agent's task id, which holds the leases.
@@ -215,14 +223,20 @@ impl ZoneCCommand {
         };
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let tmp_dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
+        let cache_dir = tmp_dir.join(CACHE_DIR);
+        // A daemon that died mid-command left its numbers to be used again.
+        let _ = remove_tree(&cache_dir);
         let prepared = create_private_dir(&self.console_dir)
             .and_then(|()| create_private_dir(&tmp_dir))
+            .and_then(|()| create_private_dir(&cache_dir))
             .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir));
         prepared.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         let canary_env_file = self
             .canary_env_file
             .as_deref()
             .filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()));
+        let mut env = setup.env.to_vec();
+        env.extend(cache_dir.to_str().map(|dir| (CACHE_ENV, dir)));
         let spec = ZoneCSpec {
             worktree: &self.worktree,
             git: self.git.zone(),
@@ -233,14 +247,14 @@ impl ZoneCCommand {
             home: setup.home,
             limits: ResourceLimits::console_defaults(),
             timeout: setup.timeout,
-            extra_env: setup.env,
+            extra_env: &env,
         };
         let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let program_name = OsStr::new(program);
         let outcome = self
-            .launcher
+            .sandboxes
             .run_zone_c_until(&spec, program_name, &os_args, input, stop);
-        let _ = fs::remove_dir_all(&tmp_dir);
+        let _ = remove_tree(&tmp_dir);
         let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         Ok(RawRun {
             exit_code: outcome.exit_code,
@@ -264,12 +278,33 @@ pub fn status_line(program: &str, run: &ConsoleRun) -> String {
     }
 }
 
+/// How a compiler, a shell and Cargo say that a program was stopped for
+/// writing a file above the limit.
+const FILE_LIMIT_TEXTS: [&str; 2] = ["File size limit exceeded", "file size limit exceeded"];
+
+/// Whether a failed run says that the system stopped a program for writing a
+/// file above the limit. A linker's own error is hard to read.
+fn passed_file_limit(run: &ConsoleRun) -> bool {
+    run.exit_code != Some(0)
+        && [&run.stdout, &run.stderr]
+            .into_iter()
+            .any(|text| FILE_LIMIT_TEXTS.iter().any(|told| text.contains(told)))
+}
+
 /// `body`, then the status line, then the full text for `output_read`.
 #[must_use]
 pub fn answer_with(program: &str, body: &str, run: &ConsoleRun) -> ShellAnswer {
     let separator = if body.is_empty() { "" } else { "\n" };
+    let too_big = if passed_file_limit(run) {
+        format!(
+            "\n[a file passed the sandbox's limit of {} MiB for each file, so it was not written]",
+            DEFAULT_CONSOLE_FSIZE_BYTES >> 20
+        )
+    } else {
+        String::new()
+    };
     ShellAnswer {
-        compact: format!("{body}{separator}{}", status_line(program, run)),
+        compact: format!("{body}{too_big}{separator}{}", status_line(program, run)),
         full: format!("{}{}", run.stdout, run.stderr),
         exit_code: if run.timed_out { None } else { run.exit_code },
     }
@@ -301,4 +336,27 @@ pub fn string_args(tool: &str, arguments: &serde_json::Value) -> Result<Vec<Stri
                 .collect::<Option<Vec<_>>>()
         })
         .ok_or_else(|| format!("{tool} requires `args`, an array of strings"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_above_the_limit_is_told() {
+        let told = |exit_code, stderr: &str| {
+            let run = ConsoleRun {
+                exit_code: Some(exit_code),
+                stderr: stderr.to_owned(),
+                ..ConsoleRun::default()
+            };
+            answer_with("cargo", "", &run).compact.contains("256 MiB")
+        };
+        let linker =
+            "collect2: fatal error: ld terminated with signal 25 [File size limit exceeded]";
+        assert!(told(101, linker));
+        assert!(told(101, "(signal: 25, SIGXFSZ: file size limit exceeded)"));
+        assert!(!told(101, "error[E0308]"));
+        assert!(!told(0, linker));
+    }
 }

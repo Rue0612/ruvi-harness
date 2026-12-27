@@ -1,7 +1,9 @@
+use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
 use serde_json::json;
 
 use super::*;
 use crate::agents_map_cards::Running;
+use crate::other_ruvis::OtherRuvis;
 use crate::test_daemon::{Ruvi, fake};
 
 fn running() -> Value {
@@ -43,10 +45,19 @@ fn running() -> Value {
     })
 }
 
+fn place(dir: &Path) -> Place {
+    Place {
+        root: Some("/p".into()),
+        data_dir: dir.to_owned(),
+        socket: dir.join(DEFAULT_SOCKET_NAME).into(),
+        others: OtherRuvis::default(),
+    }
+}
+
 #[test]
 fn everything_the_teams_want_is_in_the_list() {
     let now: Running = serde_json::from_value(running()).unwrap();
-    let all = list(&now.teams, Path::new("/p"), &Chats::default());
+    let all = list(&now.teams, Path::new("/p"));
     let shown: Vec<_> = all
         .iter()
         .map(|w| (&*w.item.kind, &*w.item.text, &*w.item.place))
@@ -66,15 +77,44 @@ fn everything_the_teams_want_is_in_the_list() {
     assert_eq!(ids.len(), all.len(), "each call has its own");
 }
 
+/// Two goals that stopped for one plan are one question.
+#[test]
+fn a_plan_that_ran_out_is_asked_once() {
+    let mut told = running();
+    told["plans"] = json!([{ "agent": "claude", "name": "Claude", "renews": "at 15:24",
+        "renewed": false, "reason": "r", "extraUsage": false, "answer": null,
+        "goals": ["g-1", "g-3"] }]);
+    let now: Running = serde_json::from_value(told.clone()).unwrap();
+    let all = list(&now.teams, Path::new("/p"));
+    assert_eq!(all[0].item.kind, "limit");
+    let text = "Your Claude plan ran out: 2 goals wait";
+    assert_eq!(all[0].item.text, text);
+    assert_eq!(all.iter().filter(|w| w.plan.is_some()).count(), 1);
+    let waits = TeamWaits::default();
+    waits.lock().teams = now.teams.clone();
+    let found = waits.find(&all[0].item.id).unwrap();
+    let plan = found.plan.unwrap();
+    assert_eq!(waits.goals_of(&plan), "Languages · Other");
+
+    // Nothing to ask once the user answered, or when no team stopped.
+    for (key, value) in [("answer", json!("wait")), ("goals", json!([]))] {
+        let mut told = told.clone();
+        told["plans"][0][key] = value;
+        let now: Running = serde_json::from_value(told).unwrap();
+        let all = list(&now.teams, Path::new("/p"));
+        assert!(all.iter().all(|waits| waits.plan.is_none()));
+    }
+}
+
 #[tokio::test]
 async fn the_list_goes_once_and_not_to_an_older_ruvi() {
     let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
     fake(dir.path(), &[("agent/list", running())]);
     let waits = TeamWaits::default();
-    let socket = dir.path().join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
+    let place = place(dir.path());
     let follow = waits
         .clone()
-        .follow(ruvi.host.clone(), Chats::default(), "/p".into(), socket);
+        .follow(ruvi.host.clone(), Chats::default(), place.clone(), true);
     let following = tokio::spawn(follow);
     let sent = ruvi.call().await;
     assert_eq!(sent["method"], methods::UI_PENDING);
@@ -91,9 +131,94 @@ async fn the_list_goes_once_and_not_to_an_older_ruvi() {
         tokio::task::yield_now().await;
     }
     waits.lock().sent.clear();
-    waits
-        .show(&ruvi.host, &Chats::default(), Path::new("/p"))
-        .await;
+    waits.show(&ruvi.host, &Chats::default(), &place).await;
     assert!(ruvi.is_quiet());
+    following.abort();
+}
+
+/// With teams off too: a list of another Ruvi's things, each with its place.
+#[tokio::test]
+async fn two_ruvis_list_what_waits_in_the_other() {
+    let all = tempfile::tempdir().unwrap();
+    let mut rigs = Vec::new();
+    for (project, state) in [("/p", "idle"), ("/q", "waiting")] {
+        let (dir, ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
+        let agent = json!({ "id": "c-1", "repoRoot": project, "worktree": "/wt", "state": state,
+            "task": "t", "now": "Bash: ls" });
+        let mut answer = running();
+        answer["agents"] = json!([agent]);
+        fake(dir.path(), &[("agent/list", answer)]);
+        let mut place = place(dir.path());
+        place.root = Some(project.into());
+        let chats = Chats::default();
+        place.others = OtherRuvis::new(chats.news().clone());
+        place.others.start(all.path()).unwrap();
+        let (waits, others) = (TeamWaits::default(), place.others.clone());
+        let follow = waits.clone().follow(ruvi.host.clone(), chats, place, false);
+        rigs.push((waits, ruvi, others, tokio::spawn(follow), dir));
+    }
+    let sent = rigs[0].1.take(methods::UI_PENDING, &Value::Null).await;
+    let sent = if sent["items"] == json!([]) {
+        rigs[0].1.take(methods::UI_PENDING, &Value::Null).await
+    } else {
+        sent
+    };
+    let item = &sent["items"][0];
+    assert_eq!(
+        sent["items"].as_array().unwrap().len(),
+        1,
+        "no teams: {sent}"
+    );
+    assert_eq!(
+        (&item["text"], &item["place"]),
+        (&json!("Bash: ls"), &json!("q · c-1"))
+    );
+    let it = rigs[0]
+        .0
+        .find_elsewhere(item["id"].as_str().unwrap())
+        .unwrap();
+    assert!(it.to_string().contains("in the Ruvi of `q`"));
+    assert_eq!(rigs[0].0.find(item["id"].as_str().unwrap()), None);
+
+    // Its Ruvi closed: nobody can answer there.
+    rigs[1].2.close();
+    let sent = rigs[0].1.take(methods::UI_PENDING, &Value::Null).await;
+    assert_eq!(sent["items"], json!([]));
+    for (_, _, others, following, _) in rigs {
+        others.close();
+        following.abort();
+    }
+}
+
+/// Another Ruvi's news doesn't wait for the next look at a daemon that isn't
+/// there.
+#[tokio::test]
+async fn without_a_daemon_the_others_are_heard_at_once() {
+    let (dir, mut ruvi, chats) = (tempfile::tempdir().unwrap(), Ruvi::new(), Chats::default());
+    let mut here = place(dir.path());
+    here.others = OtherRuvis::new(chats.news().clone());
+    here.others.start(dir.path()).unwrap();
+    let (waits, others) = (TeamWaits::default(), here.others.clone());
+    let following = tokio::spawn(waits.follow(ruvi.host.clone(), chats, here, false));
+    // The first look has failed by now.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let there = OtherRuvis::default();
+    let one = other_ruvis_said::Waits {
+        kind: Kind::Plan,
+        text: "One to approve".to_owned(),
+        place: String::new(),
+        agent: None,
+    };
+    there.say(other_ruvis_said::Said::new(
+        Some(Path::new("/q")),
+        Vec::new(),
+        vec![one],
+    ));
+    there.start(dir.path()).unwrap();
+    let sent = ruvi.take(methods::UI_PENDING, &Value::Null);
+    let sent = tokio::time::timeout(RETRY / 2, sent).await.unwrap();
+    assert_eq!(sent["items"][0]["place"], "q");
+    there.close();
+    others.close();
     following.abort();
 }

@@ -15,6 +15,7 @@ use std::process::{Command, Output, Stdio};
 
 pub use ruvi_harness_sandbox::NO_GLOBAL_CONFIG;
 
+use crate::computer;
 use crate::git_config::{LIST_ARGS, ProgramSetting, program_setting};
 
 /// `core.hooksPath` while the harness runs git: repository hooks never run.
@@ -27,6 +28,18 @@ const NO_PAGER_CONFIG: &str = "core.pager=cat";
 /// `protocol.allow` override so local daemon git calls never invoke remote
 /// transport helpers.
 const NO_PROTOCOL: &str = "protocol.allow=never";
+/// Git's cleaning by itself, off: it removes the records of worktrees that this
+/// process can't see, and writes in the `.git` directory itself.
+const NO_AUTO_GC: &str = "gc.auto=0";
+/// The same, for the command that newer versions of git start instead.
+const NO_AUTO_MAINTENANCE: &str = "maintenance.auto=false";
+/// Git's memory of solved conflicts, off: it is a directory of `.git` itself.
+const NO_RERERE: &str = "rerere.enabled=false";
+/// Records of worktrees with whole paths, not relative ones: those make git
+/// change the project's config.
+const NO_RELATIVE_PATHS: &str = "worktree.useRelativePaths=false";
+/// `HEAD` as a file and not a link.
+const NO_SYMLINK_REFS: &str = "core.preferSymlinkRefs=false";
 /// CLI flag disabling git's pager.
 const NO_PAGER_FLAG: &str = "--no-pager";
 /// The git program, looked up in `$PATH`.
@@ -145,7 +158,7 @@ impl Git {
         env: &[(&str, &str)],
         input: Option<&str>,
     ) -> Result<Output, GitError> {
-        let mut command = Command::new(GIT_PROGRAM);
+        let mut command = computer::program(GIT_PROGRAM).map_err(|e| could_not_run(args, &e))?;
         command.args(["-c", NO_RECURSE]);
         command.args(self.location_args());
         command
@@ -159,16 +172,23 @@ impl Git {
                 NO_PAGER_CONFIG,
                 "-c",
                 NO_PROTOCOL,
+                "-c",
+                NO_AUTO_GC,
+                "-c",
+                NO_AUTO_MAINTENANCE,
+                "-c",
+                NO_RERERE,
+                "-c",
+                NO_RELATIVE_PATHS,
+                "-c",
+                NO_SYMLINK_REFS,
             ])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
             .envs(env.iter().copied());
-        output_with(&mut command, input).map_err(|e| GitError::Failed {
-            command: args.first().copied().unwrap_or_default().to_owned(),
-            message: format!("could not run git: {e}"),
-        })
+        output_with(&mut command, input).map_err(|e| could_not_run(args, &e))
     }
 
     /// Runs `git <args>` with extra environment variables; returns its
@@ -184,6 +204,18 @@ impl Git {
         self.execute(args, &[])
     }
 
+    /// Runs `git <args>`; returns its raw stdout, and what it said on stderr
+    /// without translating it.
+    pub(crate) fn run_with_warnings(&self, args: &[&str]) -> Result<(Vec<u8>, String), GitError> {
+        self.check_config()?;
+        let output = self.output(args, &[("LC_ALL", "C")], None)?;
+        if !output.status.success() {
+            return Err(failure(args, &output));
+        }
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        Ok((output.stdout, said))
+    }
+
     /// Runs `git <args>`; returns its trimmed stdout.
     pub fn run(&self, args: &[&str]) -> Result<String, GitError> {
         self.run_with_env(args, &[])
@@ -193,8 +225,18 @@ impl Git {
     /// trimmed stdout. For commands that read all of `input` before they
     /// print.
     pub fn run_with_input(&self, args: &[&str], input: &str) -> Result<String, GitError> {
+        self.run_with_env_and_input(args, &[], input)
+    }
+
+    /// [`Self::run_with_input`] with extra environment variables.
+    pub(crate) fn run_with_env_and_input(
+        &self,
+        args: &[&str],
+        env: &[(&str, &str)],
+        input: &str,
+    ) -> Result<String, GitError> {
         self.check_config()?;
-        let stdout = self.start(args, &[], Some(input))?;
+        let stdout = self.start(args, env, Some(input))?;
         Ok(String::from_utf8_lossy(&stdout).trim().to_owned())
     }
 
@@ -211,6 +253,13 @@ impl Git {
                 vec!["-C".into(), work_tree.into(), git_dir_arg, work_tree_arg]
             }
         }
+    }
+}
+
+fn could_not_run(args: &[&str], why: &io::Error) -> GitError {
+    GitError::Failed {
+        command: args.first().copied().unwrap_or_default().to_owned(),
+        message: format!("could not run git: {why}"),
     }
 }
 

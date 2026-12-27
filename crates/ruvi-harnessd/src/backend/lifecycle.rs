@@ -155,6 +155,7 @@ mod tests {
             retry_after_secs: Some(45),
             http_status: Some(429),
             recoverable: true,
+            extra_usage: false,
         }
     }
 

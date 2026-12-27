@@ -6,17 +6,17 @@
 //! drop or timeout.
 
 use std::io::{self, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{ChildStdin, ExitStatus};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
+use ruvi_harness_sandbox::{Launch, Output, Pipes, Running};
 use serde_json::{Value, json};
 
 use super::BackendError;
-use super::spawner::spawn_on_spawner_thread;
 
 /// Maximum permitted bytes for a single newline-delimited JSON-RPC message
 /// (4 MiB). Prevents unbounded allocation on hostile agent stdout.
@@ -109,7 +109,7 @@ impl RpcWriter {
 /// The child process. Clones share it, so another thread can kill it while a
 /// call is waiting for its response.
 #[derive(Clone)]
-pub struct AgentProcess(Arc<Mutex<Child>>);
+pub struct AgentProcess(Arc<Mutex<Running>>);
 
 impl AgentProcess {
     fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
@@ -123,7 +123,7 @@ impl AgentProcess {
         let _ = child.wait();
     }
 
-    fn lock(&self) -> MutexGuard<'_, Child> {
+    fn lock(&self) -> MutexGuard<'_, Running> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -139,24 +139,19 @@ pub struct StdioJsonRpc {
 }
 
 impl StdioJsonRpc {
-    /// Spawns `command` with piped stdin/stdout and null stderr, starting a
-    /// bounded reader thread.
-    pub fn spawn(command: &mut Command, timeout: Duration) -> Result<Self, BackendError> {
-        Self::spawn_with_stderr(command, timeout, Stdio::null())
-    }
-
-    /// [`Self::spawn`] sending the child's stderr to `stderr` (such as a log
-    /// file) instead of discarding it.
-    pub fn spawn_with_stderr(
-        command: &mut Command,
+    /// Starts `program` with piped stdin/stdout, sending its stderr to `stderr`
+    /// (such as a log file), and a bounded reader thread.
+    pub fn spawn(
+        program: &mut dyn Launch,
         timeout: Duration,
-        stderr: Stdio,
+        stderr: Output,
     ) -> Result<Self, BackendError> {
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(stderr);
-        let mut child = spawn_on_spawner_thread(command).map_err(BackendError::SpawnFailed)?;
+        let pipes = Pipes {
+            stdin: true,
+            stdout: Output::Pipe,
+            stderr,
+        };
+        let mut child = program.launch(pipes).map_err(BackendError::SpawnFailed)?;
         let stdin = child.stdin.take().ok_or(BackendError::TransportClosed)?;
         let stdout = child.stdout.take().ok_or(BackendError::TransportClosed)?;
 

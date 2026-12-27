@@ -108,7 +108,7 @@ fn a_project_key_is_never_too_long_to_name_a_directory() {
 #[test]
 fn porcelain_keeps_only_agent_branches_and_parses_locks() {
     let text = "worktree /p\nHEAD 1\nbranch refs/heads/main\n\n\
-                worktree /w/claude-1\nHEAD 2\nbranch refs/heads/ruvi/agent/claude-1\nlocked ruvi-harness:pid:42\n\n\
+                worktree /w/claude-1\nHEAD 2\nbranch refs/heads/ruvi/agent/claude-1\nlocked ruvi-harness: an agent works here\n\n\
                 worktree /w/claude-2\nHEAD 5\nbranch refs/heads/ruvi/agent/claude-2\nlocked\n\n\
                 worktree /w/gone-1\nHEAD 3\nbranch refs/heads/ruvi/agent/gone-1\nprunable gitdir file points to non-existent location\n\n\
                 worktree /d\nHEAD 4\ndetached\n";
@@ -121,7 +121,7 @@ fn porcelain_keeps_only_agent_branches_and_parses_locks() {
                 path: "/w/claude-1".into(),
                 branch: "ruvi/agent/claude-1".into(),
                 missing: false,
-                locked_reason: Some("ruvi-harness:pid:42".into()),
+                locked_reason: Some("ruvi-harness: an agent works here".into()),
             },
             AgentWorktree {
                 id: "claude-2".into(),
@@ -411,8 +411,12 @@ fn sandbox_placeholders_are_never_committed_or_counted_as_changes() {
         assert!(wt.path.join(name).exists(), "a live mount point stays");
     }
 
+    // Reading a closed directory leaves them as they are.
     let clean = store.create("claude").unwrap();
     plant_placeholders(&clean.path);
+    let closed = clean.path.join("closed");
+    std::fs::create_dir(&closed).unwrap();
+    std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
     store.remove(&clean.id, false).unwrap();
 }
 

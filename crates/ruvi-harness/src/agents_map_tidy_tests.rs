@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
 
 use super::*;
@@ -110,9 +112,10 @@ fn tidy_does_not_stall_current_thread_runtime_timers() {
         *agents_map.lock() = Some(Open {
             flow: 1,
             agents: std::collections::HashMap::new(),
+            elsewhere: std::collections::HashMap::new(),
             teams: std::collections::HashMap::new(),
             tidy: Some(tidy_state),
-            socket,
+            socket: socket.into(),
         });
 
         let stop = Arc::new(AtomicBool::new(false));

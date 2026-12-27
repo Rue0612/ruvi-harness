@@ -1,12 +1,15 @@
-//! Where the agent of a chat works.
+//! Where the agent of a chat works, and the files it names there.
 
 use std::path::{Path, PathBuf};
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::worktrees::{AgentWorktree, WorktreeError};
+use ruvi_plugin_sdk::protocol::{Level, methods};
+use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::Target;
+use crate::chat_feed::named_file;
 
 fn call(target: &Target, method: &str, params: &Value) -> Result<Value, String> {
     DaemonClient::new(&target.socket)
@@ -50,4 +53,20 @@ pub fn is_running(list: &Value, id: &str, worktree: &Path) -> bool {
             a["id"].as_str() == Some(id) && a["worktree"].as_str().map(Path::new) == Some(worktree)
         })
     })
+}
+
+pub(super) async fn tell(host: &Host, message: &str) {
+    crate::plugin::show(host, true, Level::Info, message.to_owned()).await;
+}
+
+/// Opens the file a tool call names, in a tab. Most calls name none, and
+/// opening those does nothing.
+pub(super) async fn open_file(host: &Host, worktree: &Path, words: &str) {
+    if let Some(path) = named_file(worktree, words) {
+        let params = json!({ "path": path, "target": "tab" });
+        let opened = host.request::<_, Value>(methods::EDITOR_OPEN, &params);
+        if let Err(err) = opened.await {
+            tell(host, &format!("cannot open the file: {}", err.message)).await;
+        }
+    }
 }

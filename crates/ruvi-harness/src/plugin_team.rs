@@ -2,13 +2,14 @@
 //! one is a key of theirs: the daemon takes these calls only from its
 //! socket, which no agent has.
 
+use crate::daemon::Daemon;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::backend::permission::cut_chars;
-use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::protocol::{
     ChatMapParams, ConfirmChoice, Level, UiConfirmParams, UiPendingOpenParams,
@@ -17,9 +18,10 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::tabs::{open_asking, open_chat};
-use super::{Plugin, show};
+use super::{Plugin, Session, show};
 use crate::agents_map::{AgentsMap, Wish};
 use crate::agents_map_cards::{MAX_TEXT, OPEN};
+use crate::ai_plan::{AiPlan, answer_of};
 use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
 use crate::outcome::Agent;
@@ -44,7 +46,7 @@ struct Doing {
     host: Host,
     chats: Chats,
     about: OnTeam,
-    socket: PathBuf,
+    socket: Daemon,
     start: Start,
     map: AgentsMap,
     waits: TeamWaits,
@@ -222,6 +224,25 @@ impl Doing {
         }
     }
 
+    /// Asks what to do about the plan of an AI that ran out.
+    async fn answer_plan(self, plan: AiPlan) {
+        let goals = self.waits.goals_of(&plan);
+        let message = format!(
+            "{} These goals stopped where they were, and their agents keep their memory and \
+             files:\n\n{goals}\n\n{}",
+            plan.when(),
+            plan.shared()
+        );
+        let mut asked = question(&plan.title(), &message, &[(NOTHING, "Not now")]);
+        asked.choices.extend(plan.choices(false));
+        let Some(answer) = self.ask(asked).await.as_deref().and_then(answer_of) else {
+            return;
+        };
+        let params = json!({ "agent": plan.agent, "answer": answer });
+        let called = self.call("plan/answer", params).await;
+        self.tell(called).await;
+    }
+
     /// Asks what to do with a task that its agents gave up on.
     async fn decide(self, task: Task, on_task: Value) {
         let title = format!("{}: its agents gave up", task.id);
@@ -244,20 +265,15 @@ impl Doing {
 }
 
 impl Plugin {
-    /// Follows what the teams want from the user, where there may be teams.
-    pub(super) fn follow_teams(&self) {
-        let Some(session) = self.session.as_ref().filter(|_| self.has_ui()) else {
-            return;
-        };
-        let Some(root) = session.root.clone().filter(|_| session.config.teams) else {
-            return;
-        };
+    /// Follows what waits for the user: what the teams want, where there may
+    /// be teams, and what waits in the other Ruvis.
+    pub(super) fn follow_waits(&self, session: &Session) {
         let (host, chats) = (self.host.clone(), self.chats.clone());
-        tokio::spawn(
-            self.waits
-                .clone()
-                .follow(host, chats, root, session.socket()),
-        );
+        let mut place = session.place();
+        // It runs by itself, so it must not start a daemon.
+        place.socket = place.socket.passive();
+        let waits = self.waits.clone();
+        tokio::spawn(waits.follow(host, chats, place, session.config.teams));
     }
 
     /// Takes a `ui/pending/open`: opens what the user answers there, or its
@@ -266,6 +282,14 @@ impl Plugin {
         let Ok(UiPendingOpenParams { id, map }) = serde_json::from_value(params) else {
             return;
         };
+        if let Some(it) = self.waits.find_elsewhere(&id) {
+            if map {
+                self.show_map(|map, host| async move { map.go_elsewhere(&host, &it).await });
+            } else {
+                self.tell_user(Level::Info, &it.to_string());
+            }
+            return;
+        }
         let Some(waits) = self.waits.find(&id) else {
             return self.tell_user(Level::Info, NOT_WAITING);
         };
@@ -275,6 +299,10 @@ impl Plugin {
         let Some(doing) = self.doing(waits.about) else {
             return;
         };
+        if let Some(plan) = waits.plan {
+            tokio::spawn(async move { doing.answer_plan(plan).await });
+            return;
+        }
         if let Some(hash) = waits.hash {
             tokio::spawn(async move { doing.open_asking(&hash).await });
             return;
@@ -290,18 +318,28 @@ impl Plugin {
         }));
     }
 
-    /// Takes a `chat/map`: shows the card of the chat's agent.
+    /// Takes a `chat/map`: shows the map, on the card of the chat's agent
+    /// when it has one.
     pub(super) fn chat_map(&self, params: Value) {
         let Ok(ChatMapParams { tab }) = serde_json::from_value(params) else {
             return;
         };
         let agent = self.chats.in_tab(tab.0);
-        if let Some(about) = agent.and_then(|agent| self.waits.about(&agent)) {
-            self.show_card(about);
+        match agent.and_then(|agent| self.waits.about(&agent)) {
+            Some(about) => self.show_card(about),
+            None => self.open_map(),
         }
     }
 
     fn show_card(&self, about: OnTeam) {
+        self.show_map(|map, host| async move { map.go_to(&host, &about).await });
+    }
+
+    /// Opens the map, or goes to the open one, and then does `after`.
+    fn show_map<T>(&self, after: impl FnOnce(AgentsMap, Host) -> T + Send + 'static)
+    where
+        T: Future<Output = ()> + Send,
+    {
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -309,7 +347,7 @@ impl Plugin {
         let keys = session.config.keys.clone();
         tokio::spawn(async move {
             match map.open(&host, chats, session.place(), &keys).await {
-                Ok(()) => map.go_to(&host, &about).await,
+                Ok(()) => after(map, host).await,
                 Err((level, problem)) => show(&host, true, level, problem).await,
             }
         });

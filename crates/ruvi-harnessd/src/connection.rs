@@ -13,13 +13,15 @@ use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
 use serde_json::{Value, json};
 
 use crate::peer::PeerAsk;
-use crate::supervisor::Supervisor;
+use crate::supervisor::{RpcError, Supervisor};
 
 /// JSON-RPC version string on the wire.
 const JSONRPC_VERSION: &str = "2.0";
 /// Prefix of the ids the daemon gives its own asks, so they can't collide with
 /// the client's request ids.
 const ASK_ID_PREFIX: &str = "daemon-ask-";
+/// The method that keeps the daemon for as long as its connection is open.
+const ATTACH: &str = "daemon/attach";
 /// How long one write may block on a client that is not reading before the
 /// daemon drops the connection.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -33,6 +35,8 @@ pub const MAX_DAEMON_CONNECTIONS: usize = 64;
 #[derive(Clone, Debug)]
 pub struct ConnectionLimiter {
     active: Arc<AtomicUsize>,
+    /// How many of the active ones may still wait for an answer.
+    waiting: Arc<AtomicUsize>,
     max: usize,
 }
 
@@ -41,7 +45,8 @@ impl ConnectionLimiter {
     #[must_use]
     pub fn new(max: usize) -> Self {
         Self {
-            active: Arc::new(AtomicUsize::new(0)),
+            active: Arc::default(),
+            waiting: Arc::default(),
             max,
         }
     }
@@ -61,7 +66,14 @@ impl ConnectionLimiter {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
-                Ok(_) => return Some(ConnGuard(Arc::clone(&self.active))),
+                Ok(_) => {
+                    self.waiting.fetch_add(1, Ordering::Release);
+                    return Some(ConnGuard {
+                        active: Arc::clone(&self.active),
+                        waiting: Arc::clone(&self.waiting),
+                        only_listens: false,
+                    });
+                }
                 Err(observed) => current = observed,
             }
         }
@@ -72,26 +84,48 @@ impl ConnectionLimiter {
     pub fn active(&self) -> usize {
         self.active.load(Ordering::Acquire)
     }
+
+    /// How many of them may still wait for an answer.
+    #[must_use]
+    pub fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::Acquire)
+    }
 }
 
 /// RAII guard decrementing the active connection counter on drop.
 #[derive(Debug)]
-pub struct ConnGuard(Arc<AtomicUsize>);
+pub struct ConnGuard {
+    active: Arc<AtomicUsize>,
+    waiting: Arc<AtomicUsize>,
+    only_listens: bool,
+}
+
+impl ConnGuard {
+    /// The client waits for no answer any more. It keeps its place.
+    fn only_listens(&mut self) {
+        if !std::mem::replace(&mut self.only_listens, true) {
+            self.waiting.fetch_sub(1, Ordering::Release);
+        }
+    }
+}
 
 impl Drop for ConnGuard {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Release);
+        self.only_listens();
+        self.active.fetch_sub(1, Ordering::Release);
     }
 }
 
 /// Serves one accepted client until it hangs up or violates framing limits.
-pub fn serve_connection(supervisor: &Supervisor, stream: UnixStream) {
+/// `place` is its place among the connections, which an open Ruvi gives back.
+pub fn serve_connection(supervisor: &Supervisor, stream: UnixStream, mut place: Option<ConnGuard>) {
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
     let _ = writer.set_write_timeout(Some(WRITE_TIMEOUT));
     let mut reader = BufReader::new(stream);
     let mut next_ask = 0;
+    let mut attached = None;
     loop {
         let line = match read_bounded_line(&mut reader, MAX_DAEMON_LINE_BYTES) {
             Ok(BoundedLine::Line(line)) => line,
@@ -104,19 +138,57 @@ pub fn serve_connection(supervisor: &Supervisor, stream: UnixStream) {
         let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
             continue;
         };
-        if msg.get("method").is_none() {
+        let Some(method) = msg.get("method") else {
             // A late answer to an ask that already timed out.
             continue;
+        };
+        let method = method.as_str().unwrap_or_default();
+        if method == ATTACH {
+            let answer = supervisor.attach().map(|(ruvi, answer)| {
+                attached.get_or_insert(ruvi);
+                answer
+            });
+            let late = answer.is_err() && supervisor.leaves();
+            if answer.is_ok() {
+                drop(place.take());
+            }
+            if write_line(&mut writer, &answer_to(&msg, answer)).is_err() {
+                return;
+            }
+            // One that comes too late stays only to hear the end, which must
+            // not wait for it.
+            if late && let Some(place) = &mut place {
+                place.only_listens();
+            }
+            continue;
         }
-        let response = {
-            let mut peer = SocketPeer::new(&mut reader, &mut writer, &mut next_ask);
-            supervisor.handle_request_with(&msg, Some(&mut peer))
+        // Until the answer is written: a daemon that ends must not cut it.
+        let entered = supervisor.enter(method);
+        let response = match &entered {
+            Ok(_busy) => {
+                let mut peer = SocketPeer::new(&mut reader, &mut writer, &mut next_ask);
+                supervisor.handle_request_with(&msg, Some(&mut peer))
+            }
+            Err(refused) => Some(answer_to(&msg, Err(refused.clone()))),
         };
         if let Some(response) = response
             && write_line(&mut writer, &response).is_err()
         {
             return;
         }
+    }
+}
+
+/// The answer to the request `msg`.
+fn answer_to(msg: &Value, answer: Result<Value, RpcError>) -> Value {
+    let id = msg.get("id").cloned().unwrap_or_default();
+    match answer {
+        Ok(result) => json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": result }),
+        Err((code, message)) => json!({
+            "jsonrpc": JSONRPC_VERSION,
+            "id": id,
+            "error": { "code": code, "message": message },
+        }),
     }
 }
 

@@ -22,10 +22,10 @@ fn text(view: &Value, line: usize) -> String {
     spans.map(|s| s["text"].as_str().unwrap()).collect()
 }
 
-async fn open(dir: &Path, ruvi: &mut Ruvi, one: Option<For>) -> (ModelsView, Value) {
+async fn open(dir: &std::path::Path, ruvi: &mut Ruvi, one: Option<For>) -> (ModelsView, Value) {
     let view = ModelsView::default();
     let (shown, host) = (view.clone(), ruvi.host.clone());
-    let socket = dir.join("daemon.sock");
+    let socket = dir.join("daemon.sock").into();
     let opening =
         tokio::spawn(async move { shown.show(&host, socket, KeysConfig::default(), one).await });
     let opened = ruvi
@@ -58,8 +58,11 @@ async fn the_home_window_picks_a_model_for_a_role() {
 
     let socket = dir.path().join("daemon.sock");
     let (setting, host) = (view.clone(), ruvi.host.clone());
-    let set =
-        tokio::spawn(async move { setting.set(&host, &socket, Role::Team, Some(opus)).await });
+    let set = tokio::spawn(async move {
+        setting
+            .set(&host, &socket.into(), Role::Team, Some(opus))
+            .await;
+    });
     let roles = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
     set.await.unwrap();
     assert!(text(&roles, 0).starts_with("Default"));

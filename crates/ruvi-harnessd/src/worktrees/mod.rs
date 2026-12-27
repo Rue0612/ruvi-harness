@@ -9,7 +9,7 @@
 //!
 //! Git itself is the source of truth: [`WorktreeStore::list`] reads
 //! `git worktree list --porcelain` and keeps the entries on an agent branch.
-//! Hardening extensions add PID crash locks ([`locks`]), `.worktreeinclude`
+//! Beside it: the locks of running agents ([`locks`]), `.worktreeinclude`
 //! copying ([`mod@include`]), and finished-worktree retention caps ([`retention`]).
 //!
 //! The harness, not the agent, makes the commits on an agent's branch
@@ -20,26 +20,35 @@
 //! runtime's threads.
 
 use std::fmt::Write as _;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use collective::private_fs::create_private_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::chats::{CHATS_DIR, DELETING_PREFIX};
+use crate::file_lock::FileLock;
 use crate::git::{Git, GitError};
 
 mod accepted;
 mod agent_git;
+mod agent_git_hidden;
 mod changes;
+pub(crate) mod closed;
 mod ids;
 pub mod include;
 mod judging;
+mod leftovers;
+mod listing;
+mod live;
 pub mod locks;
 pub mod photo;
 mod porcelain;
+mod records;
 mod remake;
+mod removal;
 pub mod retention;
 mod review_range;
 mod saved;
@@ -50,14 +59,13 @@ pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;
 pub use self::ids::next_id;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
-pub use self::locks::{
-    LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
-};
+pub use self::locks::{AGENT_LOCK_REASON, AgentLock};
 pub use self::remake::is_agent_id;
-pub use self::retention::{DEFAULT_MAX_FINISHED_WORKTREES, RetentionPolicy};
+pub use self::removal::Removed;
+pub use self::retention::DEFAULT_MAX_FINISHED_WORKTREES;
 pub use self::review_range::ReviewRange;
 
-use self::porcelain::{agent_worktrees, parse_porcelain};
+use self::records::Checkout;
 
 /// Prefix of every agent branch: `ruvi/agent/<id>`.
 pub const BRANCH_PREFIX: &str = "ruvi/agent/";
@@ -78,16 +86,15 @@ const MAX_PROJECT_KEY_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * PROJECT_KEY_HA
 const GIT_WORKTREES_DIR: &str = "worktrees";
 /// File in a worktree's git directory that names the worktree's `.git` file.
 const GITDIR_FILE: &str = "gitdir";
+/// File in a worktree's git directory while a merge is not finished.
+const MERGE_FILE: &str = "MERGE_HEAD";
+const MERGING: &str =
+    "a merge is not finished in the agent's worktree: finish it there or use `git merge --abort`";
+const NO_MESSAGE: &str = "a checkpoint needs a message";
+/// Longest a checkpoint waits for another one of the same agent.
+const LONGEST_CHECKPOINT: Duration = Duration::from_secs(30);
 /// Name of the `.git` file at the top of a linked worktree.
 const DOT_GIT: &str = ".git";
-
-fn format_lock_suffix(reason: &str) -> String {
-    if reason.is_empty() {
-        String::new()
-    } else {
-        format!(": {reason}")
-    }
-}
 
 /// Why a worktree operation failed.
 #[derive(Debug, thiserror::Error)]
@@ -95,6 +102,12 @@ pub enum WorktreeError {
     /// The project is not inside a git repository.
     #[error("not a git repository: {0}")]
     NotARepo(PathBuf),
+    /// The project's Git data is not in a `.git` directory of its own.
+    #[error(
+        "agents don't work in `{}`: its Git data is not in a `.git` folder of its own, as in a submodule or a bare repository",
+        .0.display()
+    )]
+    NoProject(PathBuf),
     /// The agent name is empty, too long or has characters other than
     /// `a-z`, `0-9` and `-`.
     #[error(
@@ -107,6 +120,18 @@ pub enum WorktreeError {
     /// The worktree directory is gone; only its branch is left.
     #[error("the worktree of agent `{0}` is gone (only its branch is left)")]
     Gone(String),
+    /// The worktree is under another data directory. It may be there or not,
+    /// and is never touched.
+    #[error("agent `{id}` is not kept here: its files are in `{}`", path.display())]
+    Elsewhere {
+        /// Worktree identifier.
+        id: String,
+        /// Where Git says it is.
+        path: PathBuf,
+    },
+    /// The directory of Git's records is gone. A sandbox can't make it again.
+    #[error("no agent can start until Ruvi is closed and opened again: `{}` is gone", .0.display())]
+    NoRecords(PathBuf),
     /// The worktree has uncommitted or untracked changes.
     #[error(
         "agent `{0}` has uncommitted changes (use `:harness checkpoint {0}` to keep them or `:harness discard {0}` to throw them away)"
@@ -117,13 +142,21 @@ pub enum WorktreeError {
         "agent `{0}` has commits that are not merged (use `:harness discard {0}` to throw them away)"
     )]
     Unmerged(String),
-    /// The worktree is locked by an active process or manual user lock.
-    #[error("agent `{id}` worktree is locked{}", format_lock_suffix(.reason))]
+    /// The worktree is locked by a running agent or by the user.
+    #[error("agent `{id}` worktree is locked{}", locks::describe(.id, .reason))]
     Locked {
         /// Worktree identifier.
         id: String,
         /// Lock reason reported by Git.
         reason: String,
+    },
+    /// Its directory can't be locked, so nobody knows whether it is in use.
+    #[error("cannot tell whether an agent works in `{id}`, so it stays as it is: {source}")]
+    NoLocks {
+        /// Worktree identifier.
+        id: String,
+        /// Why.
+        source: io::Error,
     },
     /// `git` failed.
     #[error(transparent)]
@@ -149,17 +182,6 @@ pub struct AgentWorktree {
     /// locked without a reason; `None` when unlocked).
     #[serde(default)]
     pub locked_reason: Option<String>,
-}
-
-/// What [`WorktreeStore::remove`] did.
-#[derive(Debug)]
-pub struct Removed {
-    /// The worktree that was removed.
-    pub worktree: AgentWorktree,
-    /// Why the branch could not be deleted, when it was kept. Ruvi's plugin
-    /// sandbox lets it create branches but not delete them (`.git/packed-refs`
-    /// and `.git/config` stay read-only), so the user deletes it.
-    pub branch_kept: Option<GitError>,
 }
 
 /// Name and email of the commits the harness makes on agent branches.
@@ -240,11 +262,6 @@ pub fn project_key(repo_root: &Path) -> String {
     }
 }
 
-/// `path` with links resolved when it exists, as given otherwise.
-fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-}
-
 impl WorktreeStore {
     /// The store of the repository that contains `project`. Agent worktrees of
     /// the same repository share one store, even when `project` is itself an
@@ -263,15 +280,17 @@ impl WorktreeStore {
             Some(name) if name == DOT_GIT => common_dir.parent().map(Path::to_path_buf),
             _ => None,
         }
-        .ok_or_else(|| WorktreeError::NotARepo(project.to_path_buf()))?;
+        .ok_or_else(|| WorktreeError::NoProject(project.to_path_buf()))?;
         let key = project_key(&repo_root);
         let base = data_dir.join(WORKTREES_DIR).join(&key);
-        Ok(Self {
+        let store = Self {
             repo_root,
             common_dir,
             base,
             chats: data_dir.join(CHATS_DIR).join(key),
-        })
+        };
+        store.mend_records()?;
+        Ok(store)
     }
 
     /// The main worktree of the repository.
@@ -296,49 +315,6 @@ impl WorktreeStore {
         Git::in_dir(&self.repo_root)
     }
 
-    /// Every agent of the repository: its worktrees, then agent branches whose
-    /// worktree directory is gone (`missing`), so leftover work stays visible
-    /// until it is removed. Git's records of deleted worktrees are pruned.
-    pub fn list(&self) -> Result<Vec<AgentWorktree>, WorktreeError> {
-        self.repo().run(&["worktree", "prune"])?;
-        let text = self.repo().run(&["worktree", "list", "--porcelain"])?;
-        let mut list = agent_worktrees(parse_porcelain(&text));
-        for id in self.agent_branches()? {
-            if !list.iter().any(|w| w.id == id) {
-                list.push(AgentWorktree {
-                    path: self.base.join(&id),
-                    branch: format!("{BRANCH_PREFIX}{id}"),
-                    id,
-                    missing: true,
-                    locked_reason: None,
-                });
-            }
-        }
-        Ok(list)
-    }
-
-    /// The agent worktree `id`.
-    pub fn get(&self, id: &str) -> Result<AgentWorktree, WorktreeError> {
-        self.list()?
-            .into_iter()
-            .find(|w| w.id == id)
-            .ok_or_else(|| WorktreeError::NotFound(id.to_owned()))
-    }
-
-    /// Ids of every `ruvi/agent/*` branch.
-    fn agent_branches(&self) -> Result<Vec<String>, WorktreeError> {
-        let refs = self.repo().run(&[
-            "for-each-ref",
-            "--format=%(refname:short)",
-            &format!("refs/heads/{BRANCH_PREFIX}"),
-        ])?;
-        Ok(refs
-            .lines()
-            .filter_map(|r| r.strip_prefix(BRANCH_PREFIX))
-            .map(str::to_owned)
-            .collect())
-    }
-
     /// Creates a worktree for `agent` on a new branch `ruvi/agent/<id>` that
     /// starts at the current `HEAD` of the main worktree, copying any matching
     /// `.worktreeinclude` files safely.
@@ -361,12 +337,10 @@ impl WorktreeStore {
         let id = next_id(agent, &taken);
         let path = self.base.join(&id);
         let branch = format!("{BRANCH_PREFIX}{id}");
-        create_private_dir(&self.base)?;
-        let path_text = path.to_string_lossy();
-        self.repo().run(&[
-            "worktree", "add", "--quiet", "-b", &branch, "--", &path_text, start,
-        ])?;
-        include::copy_worktree_includes(&self.repo_root, &path, &self.repo())?;
+        self.create_base()?;
+        self.add_worktree(&path, Checkout::NewBranch(&branch, start), || {
+            include::copy_worktree_includes(&self.repo_root, &path, &self.repo()).map(drop)
+        })?;
         Ok(AgentWorktree {
             id,
             path,
@@ -385,15 +359,10 @@ impl WorktreeStore {
             .ok_or_else(|| WorktreeError::Gone(worktree.id.clone()))
     }
 
-    /// The git directory whose `gitdir` file names the `.git` of the worktree
-    /// at `path`.
-    pub(crate) fn record_of(&self, path: &Path) -> Option<PathBuf> {
-        let wanted = canonical(&path.join(DOT_GIT));
-        let entries = std::fs::read_dir(self.common_dir.join(GIT_WORKTREES_DIR)).ok()?;
-        entries.flatten().map(|e| e.path()).find(|entry| {
-            std::fs::read_to_string(entry.join(GITDIR_FILE))
-                .is_ok_and(|text| canonical(Path::new(text.trim_end())) == wanted)
-        })
+    /// The files agent `id` has new or changed.
+    pub(crate) fn changed_paths(&self, id: &str) -> Result<Vec<String>, WorktreeError> {
+        let worktree = self.get(id)?;
+        changes::paths(&self.worktree_git(&worktree)?, &worktree.path)
     }
 
     /// Git run against the files of `worktree`.
@@ -401,10 +370,7 @@ impl WorktreeStore {
         if worktree.missing {
             return Err(WorktreeError::Gone(worktree.id.clone()));
         }
-        Ok(Git::in_worktree(
-            &self.git_dir_of(worktree)?,
-            &worktree.path,
-        ))
+        self.git_of(&self.git_dir_of(worktree)?, &worktree.path)
     }
 
     /// Commits everything in the worktree `id` (new, changed and deleted
@@ -416,60 +382,49 @@ impl WorktreeStore {
         message: &str,
         identity: &Identity,
     ) -> Result<Option<String>, WorktreeError> {
+        if message.trim().is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, NO_MESSAGE).into());
+        }
         let worktree = self.get(id)?;
         let git = self.worktree_git(&worktree)?;
-        let changes = changes::changes(&git, &worktree.path)?;
-        if !changes.dirty {
+        // One at a time, in any process: another one can add a repository
+        // inside the worktree, which this one would then look into.
+        let record = self.git_dir_of(&worktree)?;
+        let _only = FileLock::wait(File::open(&record)?, LONGEST_CHECKPOINT)
+            .map_err(|err| io::Error::other(format!("another checkpoint of `{id}`: {err}")))?;
+        // It has two parents, which only Git's own commit brings together.
+        if record.join(MERGE_FILE).exists() {
+            return Err(io::Error::other(MERGING).into());
+        }
+        if !changes::changes(&git, &worktree.path)?.dirty {
             return Ok(None);
         }
-        let mut add = vec!["add", "--all", "--", "."];
-        add.extend(changes.excludes.iter().map(String::as_str));
-        git.run(&add)?;
-        git.run_with_env(
-            &["commit", "--quiet", "--no-verify", "-m", message],
-            &identity.env(),
-        )?;
-        Ok(Some(git.run(&["rev-parse", "--short", "HEAD"])?))
-    }
-
-    /// Removes the worktree `id`, then tries to delete its branch. Refuses if
-    /// locked. Unless `discard` is set, also refuses when the worktree has
-    /// uncommitted changes or the branch has commits the main worktree's `HEAD`
-    /// does not have, so no work is lost.
-    pub fn remove(&self, id: &str, discard: bool) -> Result<Removed, WorktreeError> {
-        let entry = self.get(id)?;
-        if let Some(reason) = entry.locked_reason {
-            return Err(WorktreeError::Locked {
-                id: id.to_owned(),
-                reason,
-            });
+        closed::reading_all(&worktree.path, || {
+            // Read each time: once `add` took a repository inside the worktree,
+            // the next one would look into it.
+            let changes = changes::changes(&git, &worktree.path)?;
+            let mut add = vec!["add", "--all", "--", "."];
+            add.extend(changes.excludes.iter().map(String::as_str));
+            Ok(git.run_with_warnings(&add)?)
+        })?;
+        // Not `git commit`: with nothing to commit, it looks into repositories
+        // inside the worktree.
+        let old = git.run(&["rev-parse", "HEAD"])?;
+        let tree = git.run(&["write-tree"])?;
+        if tree == git.run(&["rev-parse", &format!("{old}^{{tree}}")])? {
+            return Ok(None);
         }
-        if !discard {
-            if self.is_dirty(&entry)? {
-                return Err(WorktreeError::Dirty(id.to_owned()));
-            }
-            if !self.is_merged(&entry) {
-                return Err(WorktreeError::Unmerged(id.to_owned()));
-            }
-        }
-        let path_text = entry.path.to_string_lossy();
-        if !entry.missing {
-            self.repo()
-                .run(&["worktree", "remove", "--force", "--", &path_text])?;
-        }
-        let branch_kept = self
-            .repo()
-            .run(&["branch", "-D", "--", &entry.branch])
-            .err();
-        Ok(Removed {
-            worktree: entry,
-            branch_kept,
-        })
+        let env = identity.env();
+        let commit = ["commit-tree", "-p", &old, "-m", message, &tree];
+        let new = git.run_with_env(&commit, &env)?;
+        let reason = format!("commit: {message}");
+        git.run_with_env(&["update-ref", "-m", &reason, "HEAD", &new, &old], &env)?;
+        Ok(Some(git.run(&["rev-parse", "--short", &new])?))
     }
 }
 
 /// The id a directory entry holds. A chat being deleted is renamed to
-/// `.deleting-<id>-<pid>-<n>` and still holds its id until it is gone.
+/// `.deleting-<id>-<tag>-<n>` and still holds its id until it is gone.
 fn id_of(name: &str) -> String {
     name.strip_prefix(DELETING_PREFIX)
         .and_then(|rest| rest.rsplitn(3, '-').nth(2))
@@ -485,5 +440,7 @@ mod hardening_tests;
 mod nested_tests;
 #[cfg(test)]
 mod scratch_tests;
+#[cfg(test)]
+mod stopped_tests;
 #[cfg(test)]
 mod tests;
