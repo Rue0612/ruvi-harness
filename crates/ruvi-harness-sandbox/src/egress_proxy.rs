@@ -4,16 +4,15 @@
 //! domain socket (`proxy.sock`) inside a private `0700` directory. Outbound
 //! requests are parsed strictly once ([`EgressHost`]), scanned for canary tokens
 //! and leaked secrets (tripping an immediate kill-switch), checked against the
-//! domain/port allowlist, verified to resolve solely to public routable IPs,
-//! and enriched with API keys only on the Zone B proxy side.
+//! domain/port allowlist and enriched with API keys only on the Zone B proxy
+//! side. They go out through Ruvi's site filter (decision `0087`), which looks
+//! up the names and refuses private addresses.
 //!
 //! The scan covers forward requests in full. Of a `CONNECT` tunnel it covers the
 //! request head and the bytes that came with it: the rest is TLS between the
 //! agent and the host, relayed unread. Agents with a login of their own reach
 //! their provider this way.
 
-#[cfg(unix)]
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 use crate::canary::ScanVerdict;
@@ -22,8 +21,9 @@ pub use crate::egress_bridge::LoopbackNetBridge;
 pub use crate::egress_policy::EgressPolicy;
 pub use crate::egress_proxy_parse::{
     DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, MAX_PROXY_HEADER_BYTES, ProxyParseError,
-    is_public_routable_ip,
 };
+#[cfg(unix)]
+use crate::egress_way::{FilterWay, Unreached};
 #[cfg(unix)]
 use crate::zones::EgressHost;
 
@@ -43,6 +43,9 @@ const KILLED_DRAIN_BUF_BYTES: usize = 4096;
 /// Maximum buffered client bytes drained before writing an early error reply.
 #[cfg(unix)]
 const MAX_ERROR_DRAIN_BYTES: usize = 64 * 1024;
+/// What an agent reads for a site that is in its list and not in Ruvi's.
+#[cfg(unix)]
+const CLOSED_SITE: &str = "Ruvi doesn't open this site: `sites` of config.toml doesn't list it now";
 #[cfg(unix)]
 const SOCKET_FILE_MODE: u32 = 0o600;
 
@@ -144,6 +147,7 @@ impl EgressProxyServer {
         let tls = crate::egress_tls::TlsOriginator::for_policy(&policy)?;
         let ctx = Arc::new(ServerContext {
             tls,
+            way: FilterWay::from_env(),
             policy,
             registry,
             on_kill_switch,
@@ -229,6 +233,7 @@ impl Drop for EgressProxyServer {
 #[cfg(unix)]
 struct ServerContext {
     tls: crate::egress_tls::TlsOriginator,
+    way: FilterWay,
     policy: EgressPolicy,
     registry: Arc<crate::canary::CanaryRegistry>,
     on_kill_switch: Option<KillSwitchCallback>,
@@ -285,20 +290,16 @@ fn handle_client(mut client: std::os::unix::net::UnixStream, ctx: &ServerContext
         }
     };
 
-    let Some(upstream_addr) = resolve_public_upstream(&ctx.policy, route.host, route.port) else {
-        reply_error_and_close(
-            &mut client,
-            403,
-            "Forbidden",
-            "upstream resolved to non-public or unresolvable address",
-        );
-        return;
-    };
-
-    let Ok(upstream) = std::net::TcpStream::connect_timeout(&upstream_addr, PROXY_IO_TIMEOUT)
-    else {
-        reply_error_and_close(&mut client, 502, "Bad Gateway", "upstream connect failed");
-        return;
+    let upstream = match reach(ctx, route.host, route.port) {
+        Ok(upstream) => upstream,
+        Err(Unreached::Closed) => {
+            reply_error_and_close(&mut client, 403, "Forbidden", CLOSED_SITE);
+            return;
+        }
+        Err(Unreached::Down) => {
+            reply_error_and_close(&mut client, 502, "Bad Gateway", "upstream connect failed");
+            return;
+        }
     };
     let _ = upstream.set_read_timeout(Some(PROXY_IO_TIMEOUT));
     let _ = upstream.set_write_timeout(Some(PROXY_IO_TIMEOUT));
@@ -382,20 +383,21 @@ fn dispatch_to_upstream(
     }
 }
 
+/// A connection to `host`. Ruvi opens only port 443.
 #[cfg(unix)]
-fn resolve_public_upstream(
-    policy: &EgressPolicy,
+fn reach(
+    ctx: &ServerContext,
     host: &EgressHost,
     port: u16,
-) -> Option<SocketAddr> {
-    use std::net::ToSocketAddrs;
+) -> Result<std::net::TcpStream, Unreached> {
     #[cfg(test)]
-    if let Some(addr) = policy.test_upstream_override {
-        return Some(addr);
+    if let Some(addr) = ctx.policy.test_upstream_override {
+        return std::net::TcpStream::connect(addr).map_err(|_| Unreached::Down);
     }
-    let _ = policy;
-    let mut addrs = (host.as_str(), port).to_socket_addrs().ok()?;
-    addrs.find(|addr| is_public_routable_ip(addr.ip()))
+    if port != DEFAULT_HTTPS_PORT {
+        return Err(Unreached::Closed);
+    }
+    ctx.way.reach(host)
 }
 
 #[cfg(unix)]

@@ -124,6 +124,7 @@ pub mod shared;
 pub mod shim;
 #[cfg(unix)]
 pub mod sign_in;
+mod sign_in_answer;
 mod sign_in_new;
 mod sign_in_run;
 pub mod sign_in_start;

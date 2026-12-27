@@ -21,8 +21,8 @@
 //! - [`Sandboxes`]: the one place that asks Ruvi's service for sandboxes, with
 //!   a plain [`SandboxRequest`]. The harness makes none itself.
 //! - [`egress_proxy`]: single-parse strict ASCII egress allowlist proxy,
-//!   public-IP anti-DNS-rebinding filter, proxy-side API key injection, and
-//!   Zone A loopback forwarder.
+//!   proxy-side API key injection, and Zone A loopback forwarder. It goes out
+//!   through Ruvi's site filter.
 //! - [`path_guard`]: symlink-safe component-wise path canonicalization
 //!   (preventing "Overpatch"-style symlink escapes).
 //! - [`zones`]: zero-trust three-zone (`Agent`, `Supervisor`, `Console`)
@@ -52,6 +52,8 @@ mod egress_proxy_parse;
 mod egress_request_rules;
 #[cfg(unix)]
 mod egress_tls;
+#[cfg(unix)]
+mod egress_way;
 mod env_file;
 mod env_guards;
 mod env_overlay;
@@ -80,6 +82,8 @@ pub mod zone_relay;
 pub mod zone_specs;
 pub mod zones;
 
+#[cfg(unix)]
+pub use self::callback::send_answer;
 pub use self::canary::{
     CANARY_PREFIX, CanaryRegistry, MAX_ENV_FILE_BYTES, ScanVerdict, SecretScanner,
     build_canary_env, is_sensitive_env_key, write_canary_env_file,
@@ -92,7 +96,7 @@ pub use self::console::{
 pub use self::egress_proxy::{
     DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
     KillSwitchCallback, MAX_PROXY_CONNECTIONS, MAX_PROXY_HEADER_BYTES, MAX_UPSTREAM_RESPONSE_BYTES,
-    ProxyParseError, is_public_routable_ip,
+    ProxyParseError,
 };
 #[cfg(unix)]
 pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};
@@ -116,7 +120,7 @@ pub use self::zone_specs::{
 };
 pub use self::zones::{EgressHost, EgressHostError, Zone};
 pub use run_capped::find_executable;
-pub use ruvi_plugin_sdk::services::SERVICES_ENV;
+pub use ruvi_plugin_sdk::services::{SERVICES_ENV, SignInListen, SignInPort, Wait};
 
 /// First argument of the harness's program when it stands between an agent and
 /// its proxy.

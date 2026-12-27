@@ -2,41 +2,13 @@
 //! [`LoopbackNetBridge`].
 
 use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::canary::CanaryRegistry;
 
 use super::*;
-
-#[test]
-fn public_routable_ip_filter_blocks_private_loopback_imds_and_mapped_v6() {
-    let blocked: [IpAddr; 11] = [
-        IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
-        IpAddr::V4(Ipv4Addr::new(172, 16, 4, 2)),
-        IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
-        IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
-        IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
-        IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)),
-        IpAddr::V6(Ipv6Addr::LOCALHOST),
-        IpAddr::V6("fd00::1".parse().unwrap()),
-        IpAddr::V6("fe80::1".parse().unwrap()),
-        IpAddr::V6("::ffff:127.0.0.1".parse().unwrap()),
-    ];
-    for ip in blocked {
-        assert!(!is_public_routable_ip(ip), "must block {ip}");
-    }
-
-    let allowed: [IpAddr; 2] = [
-        IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
-        IpAddr::V6("2606:4700:4700::1111".parse().unwrap()),
-    ];
-    for ip in allowed {
-        assert!(is_public_routable_ip(ip), "must allow public {ip}");
-    }
-}
 
 #[test]
 fn null_byte_host_and_host_header_smuggling_are_rejected() {

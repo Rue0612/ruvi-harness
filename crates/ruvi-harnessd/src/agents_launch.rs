@@ -154,6 +154,9 @@ pub enum LaunchError {
     /// Nobody is signed in with the agents' own login.
     #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
     NotSignedIn(String),
+    /// The user doesn't list a site that the agent needs.
+    #[error("{0}")]
+    MissingSite(String),
     /// Filesystem or proxy failure.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -421,6 +424,8 @@ fn egress_policy(
     backend_id: &str,
     config: &BackendConfig,
 ) -> Result<(EgressPolicy, CanaryRegistry), LaunchError> {
+    let missing = config.check_agent_sites(backend_id);
+    missing.map_err(LaunchError::MissingSite)?;
     let hosts = config
         .agent_hosts(backend_id)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
