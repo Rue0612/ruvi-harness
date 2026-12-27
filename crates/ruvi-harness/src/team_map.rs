@@ -297,6 +297,11 @@ impl<'a> Drawing<'a, '_> {
         }
         for agent in alone {
             let id = agent_id(agent);
+            // Ruvi refuses a map with a card that is there twice.
+            if self.map.agents.contains_key(&id) {
+                self.left_out += 1;
+                continue;
+            }
             self.lone(&id, agent, map, at(&id));
             self.join(&hub, &id, MUTED);
         }
