@@ -67,7 +67,7 @@ fn detects_known_credential_patterns() {
 }
 
 #[test]
-fn canary_env_replaces_sensitive_keys_and_preserves_non_sensitive_ones() {
+fn canary_env_replaces_every_value_and_keeps_the_names() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join(".env");
     let dst = tmp.path().join("canary.env");
@@ -81,9 +81,8 @@ fn canary_env_replaces_sensitive_keys_and_preserves_non_sensitive_ones() {
     write_canary_env_file(&src, &dst, &mut reg, 100).unwrap();
     let rewritten = fs::read_to_string(&dst).unwrap();
 
-    assert!(rewritten.contains("# comment"));
-    assert!(rewritten.contains("APP_ENV=test"));
-    assert!(rewritten.contains("RUST_LOG=info"));
+    assert!(rewritten.contains("APP_ENV=hidden-by-ruvi-harness"));
+    assert!(rewritten.contains("RUST_LOG=hidden-by-ruvi-harness"));
     assert!(rewritten.contains("EMPTY_TOKEN=\n"));
     assert!(rewritten.contains("export ANTHROPIC_API_KEY=RUVI_CANARY_"));
     assert!(!rewritten.contains(&ant_real));

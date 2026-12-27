@@ -26,10 +26,13 @@ fn overlay(original: &str, limit: usize) -> io::Result<(String, CanaryRegistry)>
 }
 
 /// Checks that each of `parts` is replaced in the overlay and recognized, and
-/// that the file's last line, `PORT=80`, is still there.
+/// that the file's last line, `PORT=80`, is still a line of its own.
 fn assert_read(assignment: &str, parts: &[&str]) {
     let (text, registry) = overlay(&format!("{assignment}\nPORT=80\n"), LIMIT).unwrap();
-    assert!(text.ends_with("\nPORT=80\n"), "{assignment}: {text}");
+    assert!(
+        text.ends_with("\nPORT=hidden-by-ruvi-harness\n"),
+        "{assignment}: {text}"
+    );
     assert_eq!(text.lines().count(), 2, "{assignment}: {text}");
     assert_eq!(text.matches(CANARY_PREFIX).count(), 1, "{assignment}");
     for part in parts {
@@ -132,11 +135,16 @@ fn exports_spaces_and_line_endings_are_understood() {
     assert!(!text.contains("abcdefgh"), "{text}");
 }
 
+/// Values and comments go, and the lines stay in their order.
 #[test]
-fn other_lines_are_copied_as_they_are() {
+fn the_layout_is_kept() {
     let original = "# it's a note\n\nMOTD=\"hello\nworld\" # hi\r\nNAME=it's\nPORT=80";
     let (text, registry) = overlay(original, LIMIT).unwrap();
-    assert_eq!(text, original);
+    let hidden = "hidden-by-ruvi-harness";
+    assert_eq!(
+        text,
+        format!("# {hidden}\n\nMOTD={hidden}\nNAME={hidden}\nPORT={hidden}\n")
+    );
     assert!(registry.tokens().is_empty());
 }
 
@@ -190,6 +198,16 @@ fn each_line_of_a_value_counts_towards_the_limit() {
     let err = overlay(original, 2).map(|(text, _)| text).unwrap_err();
     assert!(err.to_string().contains("max_env_secrets"), "{err}");
     overlay(original, 3).unwrap();
+}
+
+/// So does a credential under another name or in a comment; ordinary values
+/// don't.
+#[test]
+fn everything_looked_for_counts_towards_the_limit() {
+    let original = "PORT=80\nSITE=http://localhost\nDB=pg://a:sunshine@db\n# B_KEY=abcdefgh\n";
+    let err = overlay(original, 1).map(|(text, _)| text).unwrap_err();
+    assert!(err.to_string().contains("2 sensitive values"), "{err}");
+    overlay(original, 2).unwrap();
 }
 
 #[test]

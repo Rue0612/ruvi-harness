@@ -118,7 +118,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. Conflicts, deletions, and binary or large files are listed for `git merge`.
 - **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
 - **History:** an agent's `git log` starts at the version it started from ([why](./docs/decisions/0018-git-directory-per-agent.md)).
-- **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out.
+- **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out. The exception is `.env`: in the one at the top the agent sees only the names, with fake values and no comments, and the others (`.env.local`, or a `.env` in a folder) look empty. Only `.env.example`, `.env.sample` and `.env.template` show as they are. Tests the agent runs get the fake values too, even for a port, and may fail because of it. The agent is stopped if it sends out a value whose name says it is sensitive, or one that looks like a credential, such as an address with a password or long random text ([decision 0064](./docs/decisions/0064-an-agent-sees-no-env-value.md)).
 
 ## Configuration
 
@@ -141,7 +141,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `saved_chats_days` | `30` | Days a chat is kept after its last message, and an idle team after its last change. `0` deletes a chat when its agent ends, and never writes a team to disk |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
-| `max_env_secrets` | `1000` | Sensitive values a worktree's `.env` may have, counting each line of a value with several. Above it the agent is not started, and neither when the file can't be read with certainty ([decision 0062](./docs/decisions/0062-reading-env-files.md)). Nor is it when a password, key or token there has under 6 characters ([decision 0063](./docs/decisions/0063-short-secrets-in-env.md)) |
+| `max_env_secrets` | `1000` | Sensitive values a worktree's `.env` may have, counting each line of a value with several, values that look like credentials and those in comments. Above it the agent is not started, and neither when the file can't be read with certainty ([decision 0062](./docs/decisions/0062-reading-env-files.md)). Nor is it when a password, key or token there has under 6 characters ([decision 0063](./docs/decisions/0063-short-secrets-in-env.md)) |
 
 ### Start screen
 

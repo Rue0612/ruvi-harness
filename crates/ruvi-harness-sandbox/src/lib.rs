@@ -46,6 +46,7 @@ mod canary_matcher;
 mod canary_patterns;
 pub mod cargo_shim;
 pub mod console;
+mod credential_shape;
 #[cfg(unix)]
 mod egress_bridge;
 #[cfg(unix)]
@@ -59,6 +60,7 @@ mod egress_request_rules;
 mod egress_tls;
 mod env_file;
 mod env_guards;
+mod env_overlay;
 pub mod exec;
 #[cfg(target_os = "linux")]
 mod exec_relay;

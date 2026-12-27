@@ -14,6 +14,9 @@ use crate::canary::is_sensitive_env_key;
 pub(crate) const MIN_WATCHED_LEN: usize = 6;
 /// Characters that end a line: some loaders also take a lone `\r`.
 const LINE_ENDS: [char; 2] = ['\r', '\n'];
+/// How many of an unquoted value's readings, the first ones, leave out a
+/// comment after a space.
+const READINGS_WITHOUT_COMMENT: usize = 2;
 /// Characters that open and close a quoted value.
 const QUOTES: [char; 3] = ['"', '\'', '`'];
 
@@ -44,6 +47,8 @@ pub(crate) struct EnvAssignment<'a> {
     pub(crate) prefix: &'a str,
     /// The variable's name.
     pub(crate) key: &'a str,
+    /// The comment after the value, with its `#`; empty without one.
+    pub(crate) comment: &'a str,
     /// What loaders may take as the value, shortest first; never empty.
     readings: Vec<&'a str>,
     /// Whether the value was written between quotes.
@@ -54,6 +59,15 @@ impl EnvAssignment<'_> {
     /// Whether every loader reads an empty value.
     pub(crate) fn is_empty(&self) -> bool {
         self.readings.iter().all(|reading| reading.is_empty())
+    }
+
+    /// The values that loaders which know comments take from it, with their
+    /// escapes decoded.
+    pub(crate) fn values(&self) -> impl Iterator<Item = String> {
+        self.readings
+            .iter()
+            .take(READINGS_WITHOUT_COMMENT)
+            .map(|text| unescape(text))
     }
 
     /// The shortest value a loader may take from it, with its escapes decoded
@@ -177,18 +191,19 @@ fn parse_assignment<'a>(
         split_assignment(line).ok_or_else(|| refused(text, start, NOT_AN_ASSIGNMENT))?;
     let raw_start = start + line.len() - raw.len();
     let quote = raw.chars().next().filter(|first| QUOTES.contains(first));
-    let (readings, last) = match quote {
-        Some(quote) => {
-            let (value, after) = quoted_value(text, raw_start, quote)?;
-            (vec![value], after)
-        }
-        None => (unquoted_readings(text, start, raw.trim_end())?, raw_start),
+    let (readings, comment, last) = if let Some(quote) = quote {
+        let (value, after) = quoted_value(text, raw_start, quote)?;
+        (vec![value], &text[after..line_end(text, after)], after)
+    } else {
+        let (readings, comment) = unquoted_readings(text, start, raw.trim_end())?;
+        (readings, comment, raw_start)
     };
     let end = next_line(text, last);
     let assignment = EnvAssignment {
         source: &text[start..end],
         prefix,
         key,
+        comment,
         readings,
         quoted: quote.is_some(),
     };
@@ -260,9 +275,13 @@ fn refuse_keys_inside(text: &str, start: usize, value: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// The readings of an unquoted value: a `#` starts a comment for some loaders,
-/// only after a space for others, and never for a few.
-fn unquoted_readings<'a>(text: &str, start: usize, raw: &'a str) -> io::Result<Vec<&'a str>> {
+/// The readings of an unquoted value, and the comment after it: a `#` starts
+/// one for some loaders, only after a space for others, and never for a few.
+fn unquoted_readings<'a>(
+    text: &str,
+    start: usize,
+    raw: &'a str,
+) -> io::Result<(Vec<&'a str>, &'a str)> {
     let before_hash = raw.find('#').map_or(raw, |at| &raw[..at]);
     let before_comment = raw
         .match_indices('#')
@@ -273,7 +292,14 @@ fn unquoted_readings<'a>(text: &str, start: usize, raw: &'a str) -> io::Result<V
     if before_comment.ends_with('\\') {
         return Err(refused(text, start, UNCLEAR_BACKSLASH));
     }
-    Ok(vec![before_hash.trim_end(), before_comment.trim_end(), raw])
+    // After an empty value, the comment is all there is.
+    let comment = if raw.starts_with('#') {
+        raw
+    } else {
+        &raw[before_comment.len()..]
+    };
+    let readings = vec![before_hash.trim_end(), before_comment.trim_end(), raw];
+    Ok((readings, comment))
 }
 
 /// `text` without its indent, or the byte order mark some editors write.
