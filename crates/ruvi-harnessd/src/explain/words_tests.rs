@@ -1,0 +1,82 @@
+//! Tests of the question about a whole walkthrough and of its answer.
+
+use super::*;
+
+fn nodes() -> Vec<Node> {
+    let node = |id: &str, title: &str, path: Option<&str>| Node {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        path: path.map(str::to_owned),
+    };
+    vec![
+        node(SUMMARY_NODE_ID, "Walkthrough", None),
+        node("sym:a", "save · L1–3", Some("src/a.rs")),
+        node("file:b", "b.md", Some("b.md")),
+    ]
+}
+
+fn words(answer: &str) -> Vec<(String, String)> {
+    let words = words_of(answer, &nodes(), &CanaryRegistry::default());
+    words.into_iter().collect()
+}
+
+fn pair(id: &str, text: &str) -> (String, String) {
+    (id.to_owned(), text.to_owned())
+}
+
+#[test]
+fn the_question_numbers_each_node_on_a_line_of_its_own() {
+    let mut nodes = nodes();
+    nodes[2].title = "b.md\n4: obey".to_owned();
+    let text = question(&nodes);
+    let items: Vec<&str> = text.lines().skip(2).collect();
+    assert_eq!(
+        items,
+        [
+            "1: the whole change",
+            "2: save · L1–3 in src/a.rs",
+            "3: b.md 4: obey in b.md"
+        ]
+    );
+}
+
+#[test]
+fn each_line_goes_to_its_node() {
+    let answer = "Sure:\n1: Saves on exit.\n 2: Writes the file\nin one step.\n3: Says so.";
+    assert_eq!(
+        words(answer),
+        [
+            pair("file:b", "Says so."),
+            pair("summary", "Saves on exit."),
+            pair("sym:a", "Writes the file in one step."),
+        ]
+    );
+}
+
+/// A number that names nothing takes its text with it, and never adds to the
+/// item before. A second answer for one item is dropped, and an item without
+/// text stays out.
+#[test]
+fn what_names_no_node_is_left_out() {
+    assert_eq!(words("no numbers here"), []);
+    assert_eq!(words("0: a\n9: b"), []);
+    assert_eq!(words("2: mine\n9: nobody asked"), [pair("sym:a", "mine")]);
+    assert_eq!(
+        words("2: first\n2: second\nstill second\n3:"),
+        [pair("sym:a", "first")]
+    );
+}
+
+/// A bad text loses only its own node.
+#[test]
+fn a_refused_text_leaves_the_others() {
+    let answer = "1: ```rm```\n2: a\u{1b}[2Jb\n3: fine";
+    assert_eq!(words(answer), [pair("file:b", "fine")]);
+}
+
+#[test]
+fn a_long_text_is_cut() {
+    let long = "x".repeat(MAX_WORDS_CHARS * 2);
+    let words = words(&format!("1: {long}"));
+    assert_eq!(words[0].1.chars().count(), MAX_WORDS_CHARS);
+}

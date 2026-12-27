@@ -10,6 +10,7 @@ use ruvi_plugin_sdk::protocol::{METHOD_NOT_FOUND, UiPendingItem, UiPendingParams
 use serde_json::Value;
 
 use crate::agent_list_watcher::AgentListWatcher;
+use crate::ai_plan::AiPlan;
 use crate::chat::{Chats, one_line, team_place};
 use crate::outcome::Agent;
 use crate::team_asks::listed;
@@ -26,6 +27,8 @@ pub struct Waits {
     pub about: OnTeam,
     /// Of the call that waits for a yes.
     pub hash: Option<String>,
+    /// The plan of an AI that ran out, when it is about that.
+    pub plan: Option<AiPlan>,
 }
 
 #[derive(Default)]
@@ -106,11 +109,19 @@ impl TeamWaits {
     /// The thing with `id` in the pending list, while it waits.
     pub fn find(&self, id: &str) -> Option<Waits> {
         let state = self.lock();
-        let mut goals = state.teams.goals.iter();
-        goals.find_map(|goal| {
-            let mut waits = of_goal(&state.teams, goal).into_iter();
-            waits.find(|waits| waits.item.id == id)
-        })
+        let teams = &state.teams;
+        let of_goals = teams.goals.iter().flat_map(|goal| of_goal(teams, goal));
+        let of_plans = teams.plans.iter().filter_map(|plan| of_plan(teams, plan));
+        of_plans.chain(of_goals).find(|waits| waits.item.id == id)
+    }
+
+    /// The names of the goals that stopped for `plan`, on one line.
+    pub fn goals_of(&self, plan: &AiPlan) -> String {
+        let state = self.lock();
+        let goals = state.teams.goals.iter();
+        let stopped = goals.filter(|goal| plan.goals.contains(&goal.id));
+        let lines: Vec<String> = stopped.map(|goal| one_line(&goal.name)).collect();
+        lines.join(" · ")
     }
 
     /// What the card of `agent` is about.
@@ -151,11 +162,40 @@ fn list(teams: &Teams, root: &Path, chats: &Chats) -> Vec<Waits> {
             open.contains(&agent) && owed.contains_key(&agent)
         }
     };
+    let of_plans = teams.plans.iter().filter_map(|plan| of_plan(teams, plan));
     let goals = teams.goals.iter().filter(|goal| goal.repo_root == root);
-    let all = goals.flat_map(|goal| of_goal(teams, goal));
+    let of_goals = goals.flat_map(|goal| of_goal(teams, goal));
+    // One plan stops teams of any project, and is asked about first.
+    let all = of_plans.chain(of_goals);
     all.filter(|waits| !in_chat(waits))
         .take(MAX_ITEMS)
         .collect()
+}
+
+/// The question about `plan`, once for all the goals that stopped for it.
+fn of_plan(teams: &Teams, plan: &AiPlan) -> Option<Waits> {
+    if plan.answer.is_some() {
+        return None;
+    }
+    let mut goals = teams.goals.iter();
+    let first = goals.find(|goal| plan.goals.contains(&goal.id))?;
+    let many = plan.goals.len();
+    let what = if many == 1 {
+        "goal waits"
+    } else {
+        "goals wait"
+    };
+    Some(Waits {
+        item: UiPendingItem {
+            id: one_line(&format!("plan of {}", plan.agent)),
+            kind: "limit".to_owned(),
+            text: one_line(&format!("{}: {many} {what}", plan.title())),
+            place: String::new(),
+        },
+        about: OnTeam::of(first, None),
+        hash: None,
+        plan: Some(plan.clone()),
+    })
 }
 
 fn of_goal(teams: &Teams, goal: &Goal) -> Vec<Waits> {
@@ -175,6 +215,7 @@ fn of_goal(teams: &Teams, goal: &Goal) -> Vec<Waits> {
             item: item(goal.id.clone(), "plan", text, team),
             about: OnTeam::of(goal, None),
             hash: None,
+            plan: None,
         }];
     }
     let of_task = |task: &Task| of_task(teams, goal, task, &item);
@@ -197,6 +238,7 @@ fn of_task(
         item,
         about: OnTeam::of(goal, Some(task)),
         hash,
+        plan: None,
     };
     match task.state {
         TaskState::NeedsYes => {

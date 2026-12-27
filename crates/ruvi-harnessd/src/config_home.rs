@@ -210,7 +210,7 @@ impl Default for KeysConfig {
             undo_plan: "u".to_owned(),
             next_page: "n".to_owned(),
             previous_page: "p".to_owned(),
-            map_model: "m".to_owned(),
+            map_model: "M".to_owned(),
             models: "a".to_owned(),
             sign_ins: "s".to_owned(),
             change_model: "<C-a>".to_owned(),

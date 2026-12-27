@@ -82,22 +82,12 @@ fn a_new_file_is_proposed_only_while_the_user_has_none() {
 }
 
 #[test]
-fn the_users_own_changes_and_deletions_are_held() {
+fn the_users_own_changes_are_held() {
     let mut review = Review::default();
     let root = Path::new(ROOT);
     review.add(root, write("a.rs", Some(OLD), NEW), on_disk("edited\n"));
     review.add(root, write("b.rs", Some(OLD), NEW), Current::Missing);
     review.add(root, write("c.rs", Some(OLD), NEW), Current::Unreadable);
-    review.add(
-        root,
-        Change {
-            path: "d.rs".to_owned(),
-            base_sha256: Some(text_sha256(OLD)),
-            text: None,
-            delete: true,
-        },
-        on_disk(OLD),
-    );
     review.left_out(vec![LeftOut {
         path: "logo.png".to_owned(),
         reason: "binary".to_owned(),
@@ -113,7 +103,6 @@ fn the_users_own_changes_and_deletions_are_held() {
          - a.rs: changed on both sides\n\
          - b.rs: changed on both sides\n\
          - c.rs: changed on both sides\n\
-         - d.rs: deleted; Ruvi's review cannot delete files yet\n\
          - logo.png: binary\n\
          - 1 entries git does not review here (symlinks, submodules, unsafe paths)"
     );
@@ -230,6 +219,8 @@ fn answer(host: &Host, request: &Value, result: &Value) {
 async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
     let (sock, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     std::fs::write(root.path().join("a.rs"), OLD).unwrap();
+    std::fs::write(root.path().join("gone.rs"), OLD).unwrap();
+    std::fs::write(root.path().join("kept.rs"), "mine\n").unwrap();
     let prepared = json!({
         "base": "b".repeat(40),
         "head": "h".repeat(40),
@@ -237,6 +228,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
             "changes": [
                 { "path": "a.rs", "base": "x", "baseSha256": text_sha256(OLD), "text": NEW },
                 { "path": "gone.rs", "base": "y", "baseSha256": text_sha256(OLD), "delete": true },
+                { "path": "kept.rs", "base": "y", "baseSha256": text_sha256(OLD), "delete": true },
             ],
             "leftOut": [],
             "skipped": { "symlinks": 0, "submodules": 0, "unsafePaths": 0, "other": 0 },
@@ -247,6 +239,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
                 { "id": "summary", "title": "Walkthrough", "target": { "kind": "none" } },
                 { "id": "a", "title": "a", "body": "Changed.", "target": { "kind": "review", "file": "a.rs" } },
                 { "id": "g", "title": "g", "body": "Removed.", "target": { "kind": "review", "file": "gone.rs" } },
+                { "id": "k", "title": "k", "body": "Removed.", "target": { "kind": "review", "file": "kept.rs" } },
             ],
         },
     });
@@ -263,7 +256,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
         async move {
             let (tx, rx) = std::sync::mpsc::channel();
             let opened = move |review, note| tx.send((review, note)).unwrap();
-            let rest = after_turn(&host, &target, &reviews, opened).await;
+            let rest = after_turn(&host, &target, &reviews, opened, false).await;
             (rest, rx.recv())
         }
     });
@@ -271,10 +264,15 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
     answer(&host, &state, &json!({ "buffers": [] }));
     let propose = expect(&mut rx, methods::REVIEW_PROPOSE).await;
     assert_eq!(propose["params"]["title"], "Review a-1");
-    assert_eq!(propose["params"]["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(propose["params"]["changes"].as_array().unwrap().len(), 2);
     assert_eq!(
         propose["params"]["changes"][0]["path"],
         root.path().join("a.rs").display().to_string()
+    );
+    let gone = root.path().canonicalize().unwrap().join("gone.rs");
+    assert_eq!(
+        propose["params"]["changes"][1],
+        json!({ "path": gone, "delete": true })
     );
     answer(&host, &propose, &json!({ "review": 5 }));
     let flow = expect(&mut rx, methods::UI_FLOW_OPEN).await;
@@ -283,10 +281,15 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
         nodes[1]["target"],
         json!({ "kind": "review", "file": "a.rs", "review": 5 })
     );
-    assert_eq!(nodes[2]["target"], json!({ "kind": "none" }));
     assert_eq!(
-        nodes[2]["body"],
-        "Removed. Not in the review: deleted; Ruvi's review cannot delete files yet."
+        nodes[2]["target"],
+        json!({ "kind": "review", "file": "gone.rs", "review": 5 })
+    );
+    assert_eq!(nodes[2]["body"], format!("Removed.\n{GOES}"));
+    assert_eq!(nodes[3]["target"], json!({ "kind": "none" }));
+    assert_eq!(
+        nodes[3]["body"],
+        "Removed.\nNot in the review: deleted; you changed it since."
     );
     answer(&host, &flow, &json!({ "flow": 1 }));
     let (rest, opened) = run.await.unwrap();
@@ -294,10 +297,10 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
     let (id, note) = opened.unwrap();
     assert_eq!(id, 5);
     assert!(
-        note.starts_with("Review 5 · 1 file\nLeft on ruvi/agent/a-1"),
+        note.starts_with("Review 5 · 2 files\nLeft on ruvi/agent/a-1"),
         "{note}"
     );
-    assert!(note.contains("gone.rs: deleted"), "{note}");
+    assert!(note.contains("kept.rs: deleted"), "{note}");
     assert_eq!(reviews.since(&target), Some("h".repeat(40)));
     // Closing Ruvi now would lose the review, so its work is not done yet.
     assert_eq!(heads.recv().unwrap(), "b".repeat(40));
@@ -316,7 +319,7 @@ async fn other_write_policies_emit_a_visible_notice_and_open_no_review() {
     let (tx, _rx) = mpsc::unbounded_channel();
     let (host, reviews) = (Host::new(tx), Reviews::default());
     let target = target(sock.path(), root.path());
-    let notice = after_turn(&host, &target, &reviews, |_, _| ())
+    let notice = after_turn(&host, &target, &reviews, |_, _| (), false)
         .await
         .unwrap()
         .expect("non-review writePolicy must surface a visible notice");

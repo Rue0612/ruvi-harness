@@ -14,6 +14,16 @@ const HOME_ENV: &str = "HOME";
 /// Keeps ANSI colour codes out of the text the agent reads.
 const CARGO_COLOR_ENV: (&str, &str) = ("CARGO_TERM_COLOR", "never");
 
+/// Keeps builds small (decision `0072`): no agent runs a debugger, and debug
+/// info is most of a build. A panic still tells its file and line.
+const NO_DEBUG_INFO_ENV: [(&str, &str); 2] = [
+    ("CARGO_PROFILE_DEV_DEBUG", "0"),
+    ("CARGO_PROFILE_TEST_DEBUG", "0"),
+];
+/// Whether Cargo keeps what makes the next build faster, about as big as the
+/// build itself.
+const INCREMENTAL_ENV: &str = "CARGO_INCREMENTAL";
+
 /// Where and how one agent's cargo commands run.
 #[derive(Clone, Debug)]
 pub struct ZoneCCargo {
@@ -25,6 +35,9 @@ pub struct ZoneCCargo {
     pub home: Option<PathBuf>,
     /// Wall-clock limit of one command.
     pub timeout: Duration,
+    /// Whether builds are incremental: faster after a small change, and about
+    /// twice as big.
+    pub incremental: bool,
 }
 
 impl ZoneCCargo {
@@ -43,7 +56,9 @@ impl ZoneCCargo {
             .home
             .as_ref()
             .map(|home| home.to_string_lossy().into_owned());
-        let mut env = vec![CARGO_COLOR_ENV];
+        let incremental = if self.incremental { "1" } else { "0" };
+        let mut env = vec![CARGO_COLOR_ENV, (INCREMENTAL_ENV, incremental)];
+        env.extend_from_slice(&NO_DEBUG_INFO_ENV);
         if let Some(home) = &home {
             env.push((HOME_ENV, home.as_str()));
         }

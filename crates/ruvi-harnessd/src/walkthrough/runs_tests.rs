@@ -81,12 +81,24 @@ fn a_file_that_runs_is_a_risk_and_says_when() {
     assert!(body(config).starts_with(SETTINGS), "{config}");
     let main = node(&flow, "sym:build.rs:main:fn");
     assert!(body(main).starts_with(BUILD), "{main}");
-    assert!(body(main).contains("Changed."), "{main}");
+    let last = |node: &Value| {
+        node["card"]["lines"][0]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(last(main), json!({ "text": " · can run", "style": "risk" }));
     let summary = node(&flow, SUMMARY_NODE_ID);
     assert!(
         body(summary)
-            .starts_with("Can run on their own once accepted: .cargo/config.toml, build.rs. "),
+            .starts_with("Can run on their own once accepted: .cargo/config.toml, build.rs."),
         "{summary}"
+    );
+    assert_eq!(
+        last(summary),
+        json!({ "text": " · 2 files can run", "style": "risk" })
     );
 }
 
@@ -108,6 +120,7 @@ fn a_procedural_macro_runs_but_its_tests_do_not() {
 fn a_script_is_a_risk_that_the_summary_does_not_name() {
     let flow = flow(&[ChangedFile {
         script: true,
+        same_text: None,
         ..changed("tools/release", Status::Added)
     }]);
     let script = node(&flow, "file:tools/release");
@@ -120,7 +133,7 @@ fn a_script_is_a_risk_that_the_summary_does_not_name() {
 fn a_removed_file_does_not_run() {
     let flow = flow(&[changed(".cargo/config.toml", Status::Removed)]);
     let config = node(&flow, "file:.cargo/config.toml");
-    assert_eq!(body(config), "Removed file.");
+    assert_eq!(body(config), "");
     assert!(!body(node(&flow, SUMMARY_NODE_ID)).contains("once accepted"));
 }
 
@@ -135,7 +148,7 @@ fn a_collapsed_directory_still_says_it_and_is_never_left_out() {
     let cargo = node(&flow, "dir:.cargo");
     assert_eq!(cargo["kind"], "risk");
     assert!(
-        body(cargo).starts_with("Has files that can run on their own. "),
+        body(cargo).starts_with("Has files that can run on their own.\n"),
         "{cargo}"
     );
 }

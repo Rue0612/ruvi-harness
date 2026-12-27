@@ -227,7 +227,10 @@ mod linux {
             Some(0),
             "stdout={stdout} stderr={stderr}"
         );
-        assert!(stdout.contains("APP_MODE=dev"), "{stdout}");
+        assert!(
+            stdout.contains("APP_MODE=hidden-by-ruvi-harness"),
+            "{stdout}"
+        );
         assert!(stdout.contains("RUVI_CANARY_"), "{stdout}");
         assert!(!stdout.contains(&real_key), "real secret leaked: {stdout}");
         assert!(matches!(
@@ -241,14 +244,17 @@ mod linux {
         let f = Fixture::new();
         let api = f.worktree.join("services/api");
         fs::create_dir_all(&api).unwrap();
-        for name in [".env", ".env.local"] {
+        let top = f.worktree.join(".envrc");
+        fs::write(&top, "export DB_PASSWORD=hunter22-9f3a\n").unwrap();
+        for name in [".env", ".env.local", ".envrc"] {
             fs::write(api.join(name), "DB_PASSWORD=hunter22-9f3a\n").unwrap();
         }
         fs::write(api.join(".env.example"), "DB_PASSWORD=changeme\n").unwrap();
 
         let path_var = std::env::var_os("PATH");
         let spec = f.zone_c(path_var.as_deref(), None, DEFAULT_CONSOLE_TIMEOUT);
-        let script = "cd services/api && cat .env .env.local .env.example; echo x > .env";
+        let script = "cat .envrc; cd services/api && cat .env .env.local .envrc .env.example; \
+                      echo x > .env";
         let args = [OsString::from("-c"), OsString::from(script)];
         let outcome = launcher.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
 

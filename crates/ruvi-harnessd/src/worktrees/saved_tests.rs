@@ -52,7 +52,7 @@ fn a_new_agent_has_the_saved_files() {
 
     // None of it is the agent's work.
     let store = store(&fx);
-    assert!(!store.has_own_work(&agent.branch).unwrap());
+    assert!(!store.has_work_after("HEAD", &agent.branch).unwrap());
     let head = store.head().unwrap();
     let marked = store.accepted_between(&head, &start).unwrap();
     assert_eq!(marked.len(), 1);

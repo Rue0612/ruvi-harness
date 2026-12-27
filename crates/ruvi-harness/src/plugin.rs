@@ -159,12 +159,12 @@ struct Plugin {
 impl Plugin {
     fn new(host: Host) -> Self {
         #[cfg(unix)]
-        let home = Home::default();
+        let (home, windows) = (Home::default(), Windows::default());
         #[cfg(unix)]
         let watcher = AgentListWatcher::default();
         Self {
             #[cfg(unix)]
-            chats: Chats::new(host.clone(), home.sign_ins.clone()),
+            chats: Chats::new(host.clone(), &home.sign_ins, &windows.models),
             host,
             session: None,
             granted: Vec::new(),
@@ -186,7 +186,7 @@ impl Plugin {
             #[cfg(unix)]
             saved: ChatsView::default(),
             #[cfg(unix)]
-            windows: Windows::default(),
+            windows,
             #[cfg(unix)]
             texts: PlanTexts::default(),
         }

@@ -117,6 +117,8 @@ pub fn a_worktree_that_is_gone_is_made_again(fx: &Fixture) {
     on(&sup, fx, "agent/stop", &id).unwrap();
     on(&sup, fx, "worktree/remove", &id).unwrap();
     assert!(!path.exists());
+    let place = on(&sup, fx, "chat/place", &id).unwrap();
+    assert_eq!(place["worktree"], json!(path), "read without its agent");
 
     let remade = || on(&sup, fx, "chat/continue", &id).unwrap()["remade"].clone();
     assert_eq!(remade(), true);
