@@ -287,5 +287,11 @@ async fn a_window_that_opens_while_the_daemon_leaves_gets_the_next_one() {
         .expect("the message waits forever")
         .unwrap()
         .unwrap();
+    // It attaches on a connection of its own, which may be read after the call.
+    let start = std::time::Instant::now();
+    while played.attached.lock().unwrap().is_empty() {
+        assert!(start.elapsed() < LONGEST, "it never attached");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
     assert_eq!(played.attached.lock().unwrap().len(), 1);
 }
