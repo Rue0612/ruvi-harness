@@ -115,6 +115,7 @@ struct FlowRef {
 }
 
 /// What the map is drawn from, besides the agents.
+#[derive(Clone)]
 struct Source {
     host: Host,
     chats: Chats,
@@ -139,18 +140,29 @@ fn whole(flow: u64, nodes: &[Value], edges: &[Value], summary: &[Value]) -> Valu
 }
 
 impl Source {
-    fn cards(&self, running: &Running) -> Cards {
+    fn cards(&self, mut running: Running) -> Cards {
         let root = self.place.root.as_ref();
         let own = root.map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()));
         let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
         let needs = self.chats.needs();
-        let mut running = running.clone();
         self.plans.mark(&mut running.teams);
         let mut map = cards(&running, &needs, own.as_deref(), &self.keys, &mut places);
         self.keep(&map.born);
         let undo = self.undo.lock().unwrap_or_else(PoisonError::into_inner);
         keys_on(&mut map, &self.keys, !undo.is_empty());
         map
+    }
+
+    /// Runs map placement on a blocking worker thread so the single-threaded
+    /// plugin runtime stays responsive to JSON-RPC I/O and chat streams.
+    async fn cards_async(&self, running: &Running) -> Cards {
+        let source = self.clone();
+        let running = running.clone();
+        match tokio::task::spawn_blocking(move || source.cards(running)).await {
+            Ok(map) => map,
+            Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+            Err(_) => Cards::default(),
+        }
     }
 
     /// Has the daemon keep the places picked for new cards. A thread of its
@@ -250,7 +262,7 @@ impl AgentsMap {
             undo: Arc::clone(&self.undo),
         };
         let running = source.ask(None).await.map_err(|err| (Level::Warn, err))?;
-        let map = source.cards(&running);
+        let map = source.cards_async(&running).await;
         let params = json!({
             "title": TITLE,
             "layout": "around",
@@ -324,7 +336,7 @@ impl AgentsMap {
         problem: Option<&str>,
         shown: &mut Shown,
     ) -> bool {
-        let map = source.cards(running);
+        let map = source.cards_async(running).await;
         let summary = problem.map_or(map.summary, |problem| {
             vec![json!({ "text": problem, "style": "warn" })]
         });
