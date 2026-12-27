@@ -48,6 +48,18 @@ pub enum BlobIndex {
     Skipped(SkipCause),
 }
 
+impl BlobIndex {
+    /// Whether this answer is deterministic and worth storing in
+    /// [`SharedBlobCache`](super::SharedBlobCache).
+    #[must_use]
+    pub const fn should_cache(&self) -> bool {
+        match self {
+            Self::Symbols { .. } => true,
+            Self::Skipped(cause) => cause.is_deterministic(),
+        }
+    }
+}
+
 /// Why a blob yields no symbols.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkipCause {

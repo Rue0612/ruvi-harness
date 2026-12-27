@@ -190,7 +190,7 @@ pub(crate) fn index_tree_symbols<R: TreeReader>(
     let mut retryable = false;
     for file in rust {
         let parsed = answers.get(&file.blob).and_then(|answer| {
-            retryable |= !should_cache(answer);
+            retryable |= !answer.should_cache();
             let BlobIndex::Symbols { symbols, .. } = answer.as_ref() else {
                 return None;
             };
@@ -360,7 +360,7 @@ fn flush(
     let results = index_blobs(launch, &blobs, timeout)?;
     let mut to_cache = Vec::new();
     for ((blob, _), result) in batch.drain(..).zip(results) {
-        if should_cache(&result) {
+        if result.should_cache() {
             to_cache.push((BlobKey::current(blob), result));
         } else {
             answers.insert(blob, Arc::new(result));
@@ -370,13 +370,6 @@ fn flush(
         answers.insert(key.blob, index);
     }
     Ok(())
-}
-
-const fn should_cache(index: &BlobIndex) -> bool {
-    match index {
-        BlobIndex::Symbols { .. } => true,
-        BlobIndex::Skipped(cause) => cause.is_deterministic(),
-    }
 }
 
 /// One file's view of its blob's answer. The path was checked by the tree

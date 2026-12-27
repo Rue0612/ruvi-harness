@@ -239,3 +239,86 @@ fn instructions_wait_for_the_next_start() {
         assert!(!waits_for_a_start(path), "{path}");
     }
 }
+
+/// Counting wrapper around `Work` to verify contiguous distinct-path batching
+/// and sequential splitting on repeated paths.
+struct CountingWork<'a> {
+    inner: Work<'a>,
+    batch_sizes: Vec<usize>,
+}
+
+impl JoinWork for CountingWork<'_> {
+    fn blob(&mut self, blob: ObjectId) -> Result<String, Miss> {
+        self.inner.blob(blob)
+    }
+
+    fn join(&mut self, path: &str, sides: [Option<&str>; 3]) -> Result<Text, Miss> {
+        self.inner.join(path, sides)
+    }
+
+    fn join_batch(
+        &mut self,
+        requests: &[JoinRequest<'_>],
+    ) -> Result<Vec<Result<Text, Miss>>, Miss> {
+        self.batch_sizes.push(requests.len());
+        requests
+            .iter()
+            .map(|req| match self.inner.join(req.path, req.sides) {
+                Err(Miss::Later(why)) => Err(Miss::Later(why)),
+                other => Ok(other),
+            })
+            .collect()
+    }
+}
+
+/// Distinct paths batch into one `join_batch` call, while a repeated path
+/// starts a new sequential run so ordered updates build on each other.
+#[test]
+fn put_all_batches_distinct_runs_and_splits_repeated_paths() {
+    let fx = fixture();
+    fx.write("a.rs", "fn a() {}\n// mine\n// end\n");
+    fx.write("gone.rs", "old\n// mine\n");
+    let files = [
+        file(
+            "a.rs",
+            Some("fn a() {}\n// two\n// private\n"),
+            Some("fn a(x: u8) {}\n// two\n// private\n"),
+        ),
+        file("gone.rs", Some("old\n"), Some("mid\n")),
+        // Repeats `a.rs`: must start a second run building on `fn a(x: u8) {}`.
+        file(
+            "a.rs",
+            Some("fn a(x: u8) {}\n// two\n// private\n"),
+            Some("fn a(x: u16) {}\n// two\n// private\n"),
+        ),
+    ];
+    let branch = Branch {
+        store: &fx.store,
+        worktree: &fx.agent,
+        index: fx.tmp.path().join("index-runs"),
+        identity: Identity {
+            name: "h".to_owned(),
+            email: "h@example.invalid".to_owned(),
+        },
+    };
+    let mut done = Done::default();
+    let mut work = CountingWork {
+        inner: Work(&fx.agent.path),
+        batch_sizes: Vec::new(),
+    };
+    put_all(&branch, &fx.disk(), &mut work, &files, &mut done).unwrap();
+    assert_eq!(done.count, 3);
+    assert_eq!(
+        work.batch_sizes.len(),
+        2,
+        "expected 2 runs, got {:?}",
+        work.batch_sizes
+    );
+    assert!(
+        work.batch_sizes[0] >= 2,
+        "first run should batch a.rs and gone.rs together"
+    );
+    assert_eq!(fx.read("a.rs"), "fn a(x: u16) {}\n// mine\n// end\n");
+    assert_eq!(fx.on_branch("a.rs"), "fn a(x: u16) {}\n// two\n// end\n");
+    assert_eq!(fx.read("gone.rs"), "mid\n// mine\n");
+}

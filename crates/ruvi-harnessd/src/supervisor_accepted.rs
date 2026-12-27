@@ -19,7 +19,7 @@ use crate::agent_surgical_edit::{FileWriter as _, ZoneCWriter};
 use crate::agent_zone_c::{NOT_STARTED, ZoneCCommand};
 use crate::cartography::RUST_SOURCE_SUFFIX;
 use crate::git_reader::ObjectId;
-use crate::join::JoinOutcome;
+use crate::join::{BatchFileSides, FileSides, JoinOutcome, SideObjectIds};
 use crate::review::MAX_REVIEW_FILES;
 use crate::supervisor::{
     INVALID_PARAMS, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
@@ -135,18 +135,6 @@ fn miss(why: String) -> Miss {
 
 /// A file's text, or none without a file.
 type Text = Option<String>;
-/// Joins the change from the first text to the third into the second. The
-/// inner error is a file that can't be joined.
-type Join<'a> = dyn FnMut(&str, [Option<&str>; 3]) -> Result<Text, Miss> + 'a;
-
-/// `current` with the change of `file`.
-fn settle(join: &mut Join<'_>, file: &AcceptedFile, current: Option<&str>) -> Result<Text, Miss> {
-    let (before, after) = (file.before.as_deref(), file.after.as_deref());
-    if current == before || current == after {
-        return Ok(file.after.clone());
-    }
-    join(&file.path, [before, current, after])
-}
 
 /// Brings accepted code to one agent.
 pub(crate) struct Delivery {
@@ -250,16 +238,35 @@ impl Deliver for Delivery {
     }
 }
 
+/// One 3-way join requested during accepted-file delivery.
+struct JoinRequest<'a> {
+    path: &'a str,
+    sides: [Option<&'a str>; 3],
+    oids: SideObjectIds,
+}
+
 /// Reads blobs and joins texts.
 trait JoinWork {
     fn blob(&mut self, blob: ObjectId) -> Result<String, Miss>;
     fn join(&mut self, path: &str, sides: [Option<&str>; 3]) -> Result<Text, Miss>;
+    fn join_batch(
+        &mut self,
+        requests: &[JoinRequest<'_>],
+    ) -> Result<Vec<Result<Text, Miss>>, Miss> {
+        requests
+            .iter()
+            .map(|req| match self.join(req.path, req.sides) {
+                Err(Miss::Later(why)) => Err(Miss::Later(why)),
+                other => Ok(other),
+            })
+            .collect()
+    }
 }
 
 impl JoinWork for Joiner {
     fn blob(&mut self, blob: ObjectId) -> Result<String, Miss> {
         match self.read(Some(blob)) {
-            Ok(BlobSide::Bytes(bytes)) => String::from_utf8(bytes).map_err(|_| Miss::Held),
+            Ok(BlobSide::Bytes { bytes, .. }) => String::from_utf8(bytes).map_err(|_| Miss::Held),
             Ok(BlobSide::Absent | BlobSide::TooLarge) => Err(Miss::Held),
             Err((_, why)) => Err(Miss::Later(why)),
         }
@@ -272,6 +279,35 @@ impl JoinWork for Joiner {
             Ok(JoinOutcome::Held(_)) => Err(Miss::Held),
             Err((_, why)) => Err(Miss::Later(why)),
         }
+    }
+
+    fn join_batch(
+        &mut self,
+        requests: &[JoinRequest<'_>],
+    ) -> Result<Vec<Result<Text, Miss>>, Miss> {
+        let batch: Vec<BatchFileSides<'_>> = requests
+            .iter()
+            .map(|req| BatchFileSides {
+                sides: FileSides {
+                    path: req.path,
+                    base: req.sides[0].map(str::as_bytes),
+                    current: req.sides[1].map(str::as_bytes),
+                    other: req.sides[2].map(str::as_bytes),
+                },
+                oids: req.oids,
+            })
+            .collect();
+        let outcomes = self
+            .join_texts_batch(&batch)
+            .map_err(|(_, why)| Miss::Later(why))?;
+        Ok(outcomes
+            .into_iter()
+            .map(|outcome| match outcome {
+                JoinOutcome::Joined { text, .. } => Ok(Some(text)),
+                JoinOutcome::Deleted => Ok(None),
+                JoinOutcome::Held(_) => Err(Miss::Held),
+            })
+            .collect())
     }
 }
 
@@ -347,19 +383,13 @@ fn put_all(
     let draft = TreeDraft::new(store, branch.index.clone()).map_err(git)?;
     draft.read(&tip).map_err(git)?;
     let (mut count, mut later) = (0, None);
-    for file in files {
-        match put_one(&draft, agent, work, file) {
-            Ok(Some(changed)) => done.changed.push(changed),
-            Ok(None) => {}
-            Err(Miss::Held) => done.held.push(file.path.clone()),
-            Err(Miss::Later(why)) => {
-                // A later change of this file builds on it, so all wait. What
-                // is in the agent's files goes on its branch now.
-                later = Some(why);
-                break;
-            }
+    for run in batch::distinct_path_runs(files) {
+        if let Some(why) = batch::put_run(&draft, agent, work, run, done, &mut count) {
+            // A later change of this file builds on it, so all wait. What
+            // is in the agent's files goes on its branch now.
+            later = Some(why);
+            break;
         }
-        count += 1;
     }
     let new = WorktreeStore::commit_accepted(&draft, &tip, &branch.identity).map_err(git)?;
     if !store.same_files(&tip, &new).map_err(git)? {
@@ -371,48 +401,8 @@ fn put_all(
     later.map_or(Ok(()), Err)
 }
 
-/// Puts one file into the agent's files and `draft`, its branch. Answers how
-/// the agent sees it change, if it does.
-fn put_one(
-    draft: &TreeDraft<'_>,
-    agent: &impl AgentFiles,
-    work: &mut impl JoinWork,
-    file: &AcceptedFile,
-) -> Result<Option<Changed>, Miss> {
-    let git = |err: WorktreeError| Miss::Later(err.to_string());
-    let path = &file.path;
-    let entry = draft.entry(path).map_err(git)?;
-    if entry.as_ref().is_some_and(|entry| !entry.is_plain()) {
-        return Err(Miss::Held);
-    }
-    let committed = entry.as_ref().map(|e| work.blob(e.blob)).transpose()?;
-    let old = agent.read(path).map_err(miss)?;
-    let mut join = |path: &str, sides: [Option<&str>; 3]| work.join(path, sides);
-    let new = settle(&mut join, file, old.as_deref())?;
-    let on_branch = if committed == old {
-        new.clone()
-    } else {
-        settle(&mut join, file, committed.as_deref())?
-    };
-    if new != old {
-        agent
-            .put(path, old.as_deref(), new.as_deref())
-            .map_err(miss)?;
-    }
-    if on_branch != committed {
-        let mode = entry.as_ref().map(|entry| entry.mode.as_str());
-        match &on_branch {
-            Some(text) => draft.put(path, mode, text),
-            None => draft.remove(path),
-        }
-        .map_err(git)?;
-    }
-    Ok((new != old).then(|| Changed {
-        path: path.clone(),
-        old,
-        new,
-    }))
-}
+#[path = "supervisor_accepted_batch.rs"]
+mod batch;
 
 #[cfg(test)]
 #[path = "supervisor_accepted_tests.rs"]

@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 
 use crate::git_reader::{BlobRead, GitReader, ObjectId};
 use crate::join::{
-    ConfinedMergeFile, FileSides, HoldReason, IndexerSymbolParser, JoinOutcome, SymbolHoldReason,
-    describe_hold_reason, join_file_default,
+    BatchFileSides, ConfinedMergeFile, FileSides, HoldReason, IndexerSymbolParser, JoinOutcome,
+    SideObjectIds, SymbolHoldReason, describe_hold_reason, join_file_default,
+    join_file_with_oids_default, join_files_default,
 };
 use crate::review::MAX_REVIEW_FILES;
 use crate::supervisor::{
@@ -51,8 +52,34 @@ struct JoinFileRequest {
 /// One side of a file.
 pub(crate) enum BlobSide {
     Absent,
-    Bytes(Vec<u8>),
+    Bytes {
+        bytes: Vec<u8>,
+        oid: Option<ObjectId>,
+    },
     TooLarge,
+}
+
+impl BlobSide {
+    /// Creates an uncommitted byte side with no Git [`ObjectId`].
+    pub(crate) fn bytes(bytes: Vec<u8>) -> Self {
+        Self::Bytes { bytes, oid: None }
+    }
+
+    /// Returns the known Git [`ObjectId`] of this side, if any.
+    const fn oid(&self) -> Option<ObjectId> {
+        match self {
+            Self::Bytes { oid, .. } => *oid,
+            Self::Absent | Self::TooLarge => None,
+        }
+    }
+}
+
+/// One file request passed to [`Joiner::join_batch`].
+pub(crate) struct JoinSpec<'a> {
+    pub path: &'a str,
+    pub base: Option<ObjectId>,
+    pub current: BlobSide,
+    pub other: Option<ObjectId>,
 }
 
 impl Supervisor {
@@ -81,17 +108,29 @@ impl Supervisor {
             }
         }
         let mut joiner = self.joiner(reader)?;
-        let mut results = Vec::with_capacity(req.files.len());
-        for file in req.files {
-            let &(base_oid, other_oid) = &diff_map[&file.path];
-            let outcome = {
-                let current = file
-                    .current
-                    .map_or(BlobSide::Absent, |text| BlobSide::Bytes(text.into_bytes()));
-                joiner.join(&file.path, base_oid, current, other_oid)?
-            };
-            results.push(outcome_json(&file.path, outcome));
-        }
+        let specs: Vec<JoinSpec<'_>> = req
+            .files
+            .iter()
+            .map(|file| {
+                let &(base, other) = &diff_map[&file.path];
+                let current = file.current.as_deref().map_or(BlobSide::Absent, |text| {
+                    BlobSide::bytes(text.as_bytes().to_vec())
+                });
+                JoinSpec {
+                    path: &file.path,
+                    base,
+                    current,
+                    other,
+                }
+            })
+            .collect();
+        let outcomes = joiner.join_batch(specs)?;
+        let results: Vec<Value> = req
+            .files
+            .iter()
+            .zip(outcomes)
+            .map(|(file, outcome)| outcome_json(&file.path, outcome))
+            .collect();
         Ok(json!({ "results": results }))
     }
 }
@@ -159,7 +198,9 @@ impl Supervisor {
             reader,
             merger: ConfinedMergeFile::new(trampoline.clone(), staging_root)
                 .map_err(err_code(REVIEW_ERROR))?,
-            parser: IndexerSymbolParser::new(trampoline).map_err(err_code(REVIEW_ERROR))?,
+            parser: IndexerSymbolParser::new(trampoline)
+                .map_err(err_code(REVIEW_ERROR))?
+                .with_cache(self.cartography.blobs.clone()),
         })
     }
 }
@@ -172,7 +213,10 @@ impl Joiner {
         };
         let read = self.reader.read_blob(oid).map_err(err_code(REVIEW_ERROR))?;
         Ok(match read {
-            BlobRead::Bytes(bytes) => BlobSide::Bytes(bytes),
+            BlobRead::Bytes(bytes) => BlobSide::Bytes {
+                bytes,
+                oid: Some(oid),
+            },
             BlobRead::TooLarge { .. } => BlobSide::TooLarge,
         })
     }
@@ -193,6 +237,15 @@ impl Joiner {
         join_file_default(sides, &self.merger, &self.parser).map_err(err_code(REVIEW_ERROR))
     }
 
+    /// Joins a batch of text/byte files in two phases, sharing one indexer
+    /// batch per 16 MiB chunk and [`SharedBlobCache`](crate::cartography::SharedBlobCache).
+    pub(crate) fn join_texts_batch(
+        &self,
+        files: &[BatchFileSides<'_>],
+    ) -> Result<Vec<JoinOutcome>, RpcError> {
+        join_files_default(files, &self.merger, &self.parser).map_err(err_code(REVIEW_ERROR))
+    }
+
     /// Joins the change of `path` from `base` to `other` into `current`.
     pub(crate) fn join(
         &mut self,
@@ -201,6 +254,11 @@ impl Joiner {
         current: BlobSide,
         other: Option<ObjectId>,
     ) -> Result<JoinOutcome, RpcError> {
+        let oids = SideObjectIds {
+            base,
+            current: current.oid(),
+            other,
+        };
         let sides = [self.read(base)?, current, self.read(other)?];
         if sides.iter().any(|side| matches!(side, BlobSide::TooLarge)) {
             return Ok(JoinOutcome::Held(HoldReason::TooLarge));
@@ -212,13 +270,76 @@ impl Joiner {
             current,
             other,
         };
-        join_file_default(sides, &self.merger, &self.parser).map_err(err_code(REVIEW_ERROR))
+        join_file_with_oids_default(sides, oids, &self.merger, &self.parser)
+            .map_err(err_code(REVIEW_ERROR))
+    }
+
+    /// Joins a batch of files in two phases, preserving known Git [`ObjectId`]s
+    /// for [`SharedBlobCache`](crate::cartography::SharedBlobCache) lookups.
+    pub(crate) fn join_batch(
+        &mut self,
+        mut specs: Vec<JoinSpec<'_>>,
+    ) -> Result<Vec<JoinOutcome>, RpcError> {
+        if specs.is_empty() {
+            return Ok(Vec::new());
+        }
+        if specs.len() == 1 {
+            let spec = specs.remove(0);
+            return Ok(vec![self.join(
+                spec.path,
+                spec.base,
+                spec.current,
+                spec.other,
+            )?]);
+        }
+        let mut loaded = Vec::with_capacity(specs.len());
+        for spec in specs {
+            let oids = SideObjectIds {
+                base: spec.base,
+                current: spec.current.oid(),
+                other: spec.other,
+            };
+            let base = self.read(spec.base)?;
+            let other = self.read(spec.other)?;
+            loaded.push((spec.path, [base, spec.current, other], oids));
+        }
+        let mut outcomes: Vec<Option<JoinOutcome>> = vec![None; loaded.len()];
+        let mut batch_indices = Vec::new();
+        let mut batch = Vec::new();
+        for (idx, (path, sides, oids)) in loaded.iter().enumerate() {
+            if sides.iter().any(|side| matches!(side, BlobSide::TooLarge)) {
+                outcomes[idx] = Some(JoinOutcome::Held(HoldReason::TooLarge));
+                continue;
+            }
+            let [base, current, other] = sides.each_ref().map(blob_bytes);
+            batch_indices.push(idx);
+            batch.push(BatchFileSides {
+                sides: FileSides {
+                    path,
+                    base,
+                    current,
+                    other,
+                },
+                oids: *oids,
+            });
+        }
+        if !batch.is_empty() {
+            let joined = join_files_default(&batch, &self.merger, &self.parser)
+                .map_err(err_code(REVIEW_ERROR))?;
+            for (idx, outcome) in batch_indices.into_iter().zip(joined) {
+                outcomes[idx] = Some(outcome);
+            }
+        }
+        Ok(outcomes
+            .into_iter()
+            .map(|outcome| outcome.unwrap_or(JoinOutcome::Deleted))
+            .collect())
     }
 }
 
 fn blob_bytes(side: &BlobSide) -> Option<&[u8]> {
     match side {
-        BlobSide::Bytes(bytes) => Some(bytes.as_slice()),
+        BlobSide::Bytes { bytes, .. } => Some(bytes.as_slice()),
         BlobSide::Absent | BlobSide::TooLarge => None,
     }
 }

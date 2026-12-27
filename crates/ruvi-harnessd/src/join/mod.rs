@@ -6,32 +6,43 @@
 //! Git repository ([`ConfinedMergeFile`]). For Rust files (`.rs`), all four
 //! sides `(base, current, other, joined)` are parsed by the confined
 //! `ruvi-harness-indexer` helper ([`IndexerSymbolParser`]) and verified with
-//! [`check_parsed_symbols`]: every symbol must keep the `sha256-ast1` hash of
+//! [`collective::cartography::join_check::check_parsed_symbols`]: every symbol must keep the `sha256-ast1` hash of
 //! the sole side that changed or kept it, symbols edited on both sides are
 //! joined and explicitly marked, and any parse failure, ambiguity, or mismatch
 //! fails closed by holding the file for manual merge.
 
+mod batch;
+#[cfg(test)]
+mod batch_tests;
+#[cfg(test)]
+mod bench_tests;
 mod describe;
 #[cfg(test)]
 mod edge_tests;
 mod indexer;
+#[cfg(test)]
+mod indexer_tests;
 mod merge_file;
 #[cfg(test)]
 mod tests;
 
-use collective::cartography::join_check::check_parsed_symbols;
 pub use collective::cartography::join_check::{
     JoinSide, MarkedSymbol, SymbolCheckOutcome, SymbolHoldReason,
 };
 use collective::cartography::symbol::FileSymbols;
 use serde::{Deserialize, Serialize};
 
+pub use self::batch::{
+    join_file, join_file_default, join_file_with_oids, join_file_with_oids_default, join_files,
+    join_files_default,
+};
 pub(crate) use self::describe::describe_hold_reason;
 pub use self::indexer::IndexerSymbolParser;
 pub use self::merge_file::{
     ConfinedMergeFile, DEFAULT_MERGE_TIMEOUT, MERGE_CPU_SECS, MergeFileSandbox,
 };
-use crate::cartography::{IndexerError, RUST_SOURCE_SUFFIX};
+use crate::cartography::IndexerError;
+use crate::git_reader::ObjectId;
 
 /// Default per-file byte limit for 3-way joins (matches `MAX_BLOB_BYTES`, 4 MiB).
 pub const DEFAULT_MAX_JOIN_BYTES: usize = collective::cartography::wire::MAX_BLOB_BYTES as usize;
@@ -47,6 +58,45 @@ pub struct FileSides<'a> {
     pub current: Option<&'a [u8]>,
     /// Incoming bytes (for example an agent's worktree; `None` if absent/deleted).
     pub other: Option<&'a [u8]>,
+}
+
+/// Known Git blob object ids for the three input sides of a file join.
+///
+/// Sides backed by a known Git [`ObjectId`] can hit and populate
+/// [`SharedBlobCache`](crate::cartography::SharedBlobCache) during Rust symbol
+/// verification. Uncommitted buffers (`current` from an editor or the merged
+/// output) leave their id as `None` so transient text never evicts committed
+/// repository blobs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SideObjectIds {
+    /// Blob id of `base`, when read from Git.
+    pub base: Option<ObjectId>,
+    /// Blob id of `current`, when read from Git.
+    pub current: Option<ObjectId>,
+    /// Blob id of `other`, when read from Git.
+    pub other: Option<ObjectId>,
+}
+
+/// One Rust source blob to parse, with an optional Git [`ObjectId`] for
+/// [`SharedBlobCache`](crate::cartography::SharedBlobCache) lookup and
+/// insertion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlobInput<'a> {
+    /// Repo-relative file path.
+    pub path: &'a str,
+    /// UTF-8 source bytes.
+    pub bytes: &'a [u8],
+    /// Known Git blob id, or `None` for transient/uncommitted buffers.
+    pub oid: Option<ObjectId>,
+}
+
+/// One file participating in a batched 3-way join.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BatchFileSides<'a> {
+    /// The file path and three side byte slices.
+    pub sides: FileSides<'a>,
+    /// Optional Git blob ids for cacheable sides.
+    pub oids: SideObjectIds,
 }
 
 /// Why a file was held for manual merge instead of auto-joined (fail closed).
@@ -169,52 +219,28 @@ pub trait SymbolParser {
             self.parse_rust_file(path, sides[3])?,
         ])
     }
-}
 
-/// Joins one file with [`DEFAULT_MAX_JOIN_BYTES`] as the per-file size cap.
-pub fn join_file_default(
-    sides: FileSides<'_>,
-    merger: &dyn LineMerger,
-    parser: &dyn SymbolParser,
-) -> Result<JoinOutcome, JoinError> {
-    join_file(sides, merger, parser, DEFAULT_MAX_JOIN_BYTES)
-}
-
-/// Performs a fail-closed 3-way join for one file.
-///
-/// Enforces pre-merge holds (`BothAdded`, `DeleteModifyConflict`, `TooLarge`,
-/// `Binary`), single-side fast paths, confined 3-way line merge when both sides
-/// changed, post-merge size/UTF-8 checks, and `sha256-ast1` symbol verification
-/// for `.rs` files.
-pub fn join_file(
-    sides: FileSides<'_>,
-    merger: &dyn LineMerger,
-    parser: &dyn SymbolParser,
-    max_bytes: usize,
-) -> Result<JoinOutcome, JoinError> {
-    validate_repo_path(sides.path)?;
-    match (sides.base, sides.current, sides.other) {
-        (_, None, None) => Ok(JoinOutcome::Deleted),
-        (None, Some(_), Some(_)) => Ok(JoinOutcome::Held(HoldReason::BothAdded)),
-        (None, Some(bytes), None) | (None, None, Some(bytes)) => {
-            Ok(match validate_text(bytes, max_bytes) {
-                Ok(text) => JoinOutcome::Joined {
-                    text: text.to_owned(),
-                    both_sides: Vec::new(),
-                },
-                Err(reason) => JoinOutcome::Held(reason),
-            })
+    /// Parses a batch of Rust source blobs, returning one `Option<FileSymbols>`
+    /// per input blob in the same order.
+    ///
+    /// Subprocess-backed implementations override this to query
+    /// [`SharedBlobCache`](crate::cartography::SharedBlobCache), deduplicate
+    /// uncached blobs, and flush them in bounded chunks through `index_blobs`.
+    fn parse_blobs(&self, blobs: &[BlobInput<'_>]) -> Result<Vec<Option<FileSymbols>>, JoinError> {
+        if let [b0, b1, b2, b3] = blobs
+            && b0.path == b1.path
+            && b0.path == b2.path
+            && b0.path == b3.path
+        {
+            return Ok(self
+                .parse_four_sides(b0.path, [b0.bytes, b1.bytes, b2.bytes, b3.bytes])?
+                .into_iter()
+                .collect());
         }
-        (Some(base), None, Some(side)) | (Some(base), Some(side), None) => {
-            if side == base {
-                Ok(JoinOutcome::Deleted)
-            } else {
-                Ok(JoinOutcome::Held(HoldReason::DeleteModifyConflict))
-            }
-        }
-        (Some(base), Some(current), Some(other)) => {
-            join_three_way(sides.path, base, current, other, merger, parser, max_bytes)
-        }
+        blobs
+            .iter()
+            .map(|blob| self.parse_rust_file(blob.path, blob.bytes))
+            .collect()
     }
 }
 
@@ -224,89 +250,6 @@ fn validate_repo_path(path: &str) -> Result<(), JoinError> {
     let _ = FileSymbols::new(path.to_owned(), Vec::new())
         .map_err(|err| JoinError::InvalidPath(err.to_string()))?;
     Ok(())
-}
-
-fn join_three_way(
-    path: &str,
-    base: &[u8],
-    current: &[u8],
-    other: &[u8],
-    merger: &dyn LineMerger,
-    parser: &dyn SymbolParser,
-    max_bytes: usize,
-) -> Result<JoinOutcome, JoinError> {
-    let base_text = match validate_text(base, max_bytes) {
-        Ok(text) => text,
-        Err(reason) => return Ok(JoinOutcome::Held(reason)),
-    };
-    let current_text = match validate_text(current, max_bytes) {
-        Ok(text) => text,
-        Err(reason) => return Ok(JoinOutcome::Held(reason)),
-    };
-    let other_text = match validate_text(other, max_bytes) {
-        Ok(text) => text,
-        Err(reason) => return Ok(JoinOutcome::Held(reason)),
-    };
-
-    if current == base && other == base {
-        return Ok(JoinOutcome::Joined {
-            text: base_text.to_owned(),
-            both_sides: Vec::new(),
-        });
-    }
-    if other == base {
-        return Ok(JoinOutcome::Joined {
-            text: current_text.to_owned(),
-            both_sides: Vec::new(),
-        });
-    }
-    if current == base {
-        return Ok(JoinOutcome::Joined {
-            text: other_text.to_owned(),
-            both_sides: Vec::new(),
-        });
-    }
-
-    let merged_text = if current == other {
-        current_text.to_owned()
-    } else {
-        match merger.merge_3way(base, current, other)? {
-            LineMergeOutcome::Conflict => return Ok(JoinOutcome::Held(HoldReason::LineConflict)),
-            LineMergeOutcome::TooLarge => return Ok(JoinOutcome::Held(HoldReason::TooLarge)),
-            LineMergeOutcome::Clean(bytes) => match validate_text(&bytes, max_bytes) {
-                Ok(text) => text.to_owned(),
-                Err(reason) => return Ok(JoinOutcome::Held(reason)),
-            },
-        }
-    };
-
-    if !path.ends_with(RUST_SOURCE_SUFFIX) {
-        return Ok(JoinOutcome::Joined {
-            text: merged_text,
-            both_sides: Vec::new(),
-        });
-    }
-
-    let [base_sym, current_sym, other_sym, joined_sym] =
-        parser.parse_four_sides(path, [base, current, other, merged_text.as_bytes()])?;
-    Ok(
-        match check_parsed_symbols(
-            base_sym.as_ref(),
-            current_sym.as_ref(),
-            other_sym.as_ref(),
-            joined_sym.as_ref(),
-        ) {
-            SymbolCheckOutcome::Clean => JoinOutcome::Joined {
-                text: merged_text,
-                both_sides: Vec::new(),
-            },
-            SymbolCheckOutcome::Marked { both_sides } => JoinOutcome::Joined {
-                text: merged_text,
-                both_sides,
-            },
-            SymbolCheckOutcome::Hold(reason) => JoinOutcome::Held(HoldReason::SymbolCheck(reason)),
-        },
-    )
 }
 
 /// Validates size limit, binary NUL bytes, and UTF-8 encoding.

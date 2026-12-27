@@ -4,9 +4,9 @@
 
 use crate::join::{JoinOutcome, describe_hold_reason};
 use crate::supervisor::{RpcError, Supervisor, WORKTREE_ERROR, err_code};
-use crate::supervisor_join::Joiner;
+use crate::supervisor_join::{JoinSpec, Joiner};
 use crate::worktrees::photo::{OpenText, Photo, global_ignore_rules};
-use crate::worktrees::tree_draft::{Contested, TreeDraft};
+use crate::worktrees::tree_draft::TreeDraft;
 use crate::worktrees::{WorktreeError, WorktreeStore};
 
 /// Why a link or a submodule that both sides changed isn't joined.
@@ -109,30 +109,41 @@ pub(crate) fn join_into(
     (base, other): (&str, &str),
 ) -> Result<Vec<Held>, RpcError> {
     let git = |err: WorktreeError| err_code(WORKTREE_ERROR)(err);
+    let contested = draft.join(base, current, other).map_err(git)?;
+    let mut plain_indices = Vec::new();
+    let mut specs = Vec::new();
+    for (idx, file) in contested.iter().enumerate() {
+        if !file.is_plain() {
+            continue;
+        }
+        let [base_oid, current_oid, other_oid] =
+            file.sides().map(|side| side.as_ref().map(|s| s.blob));
+        let current_side = joiner.read(current_oid)?;
+        plain_indices.push(idx);
+        specs.push(JoinSpec {
+            path: &file.path,
+            base: base_oid,
+            current: current_side,
+            other: other_oid,
+        });
+    }
+    let outcomes = joiner.join_batch(specs)?;
+    let mut outcome_by_idx: Vec<Option<JoinOutcome>> = vec![None; contested.len()];
+    for (idx, outcome) in plain_indices.into_iter().zip(outcomes) {
+        outcome_by_idx[idx] = Some(outcome);
+    }
     let mut held = Vec::new();
-    for file in draft.join(base, current, other).map_err(git)? {
-        match join_file(joiner, &file)? {
-            Ok(Some(text)) => draft.put(&file.path, file.mode(), &text).map_err(git)?,
-            Ok(None) => draft.remove(&file.path).map_err(git)?,
-            Err(why) => held.push((file.path, why)),
+    for (file, outcome) in contested.into_iter().zip(outcome_by_idx) {
+        match outcome {
+            None => held.push((file.path, NOT_A_FILE.to_owned())),
+            Some(JoinOutcome::Joined { text, .. }) => {
+                draft.put(&file.path, file.mode(), &text).map_err(git)?;
+            }
+            Some(JoinOutcome::Deleted) => draft.remove(&file.path).map_err(git)?,
+            Some(JoinOutcome::Held(reason)) => {
+                held.push((file.path, describe_hold_reason(&reason)));
+            }
         }
     }
     Ok(held)
-}
-
-/// The joined text of `file`, none when it goes away, or why it is held.
-fn join_file(
-    joiner: &mut Joiner,
-    file: &Contested,
-) -> Result<Result<Option<String>, String>, RpcError> {
-    if !file.is_plain() {
-        return Ok(Err(NOT_A_FILE.to_owned()));
-    }
-    let [base, current, other] = file.sides().map(|side| side.as_ref().map(|s| s.blob));
-    let current = joiner.read(current)?;
-    Ok(match joiner.join(&file.path, base, current, other)? {
-        JoinOutcome::Joined { text, .. } => Ok(Some(text)),
-        JoinOutcome::Deleted => Ok(None),
-        JoinOutcome::Held(reason) => Err(describe_hold_reason(&reason)),
-    })
 }
