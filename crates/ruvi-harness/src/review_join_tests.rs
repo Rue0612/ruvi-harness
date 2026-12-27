@@ -136,7 +136,7 @@ async fn two_agents_and_unsaved_edit_in_open_buffer_all_survive() {
     // Turn A: open buffer holds user's unsaved edit (version 1); disk still has BASE_LIB.
     let run_a = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target_a.clone());
-        async move { after_turn(&host, &target, &reviews, |_, _| ()).await }
+        async move { after_turn(&host, &target, &reviews, |_, _| (), false).await }
     });
     let state = expect_req(&mut rx, methods::EDITOR_STATE).await;
     reply(
@@ -163,7 +163,7 @@ async fn two_agents_and_unsaved_edit_in_open_buffer_all_survive() {
     // Turn B: buffer now holds JOINED_A (version 2); disk still has BASE_LIB.
     let run_b = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target_b.clone());
-        async move { after_turn(&host, &target, &reviews, |_, _| ()).await }
+        async move { after_turn(&host, &target, &reviews, |_, _| (), false).await }
     });
     let state = expect_req(&mut rx, methods::EDITOR_STATE).await;
     reply(
@@ -237,7 +237,7 @@ async fn dual_edited_symbol_is_marked_in_summary_and_walkthrough() {
     };
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
-        async move { after_turn(&host, &target, &reviews, |_, _| ()).await }
+        async move { after_turn(&host, &target, &reviews, |_, _| (), false).await }
     });
     let state = expect_req(&mut rx, methods::EDITOR_STATE).await;
     reply(&host, &state, &json!({ "buffers": [] }));
@@ -305,7 +305,7 @@ async fn held_join_and_rpc_error_fail_closed() {
     };
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
-        async move { after_turn(&host, &target, &reviews, |_, _| ()).await }
+        async move { after_turn(&host, &target, &reviews, |_, _| (), false).await }
     });
     let state = expect_req(&mut rx, methods::EDITOR_STATE).await;
     reply(&host, &state, &json!({ "buffers": [] }));

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use collective::private_fs::create_private_dir;
 
-use super::{AgentGit, WorktreeError, WorktreeStore};
+use super::{AgentGit, DOT_GIT, WorktreeError, WorktreeStore};
 use crate::git::Git;
 
 /// Git's global option that turns off pathspec magic and globs, so a path
@@ -55,7 +55,8 @@ impl WorktreeStore {
         commit: &str,
         overlay: Option<&Overlay<'_>>,
     ) -> Result<(), WorktreeError> {
-        let git = if let Some(git_dir) = self.record_of(dir) {
+        let git = if let Some(git_dir) = self.record_of(dir).filter(|_| dir.join(DOT_GIT).exists())
+        {
             let git = Git::in_worktree(&git_dir, dir);
             git.run(&["checkout", "--quiet", "--force", "--detach", commit])?;
             git.run(&["clean", "-ffdxq"])?;
@@ -68,9 +69,7 @@ impl WorktreeStore {
                 create_private_dir(parent)?;
             }
             let path = dir.to_string_lossy();
-            self.repo().run(&[
-                "worktree", "add", "--quiet", "--detach", "--", &path, commit,
-            ])?;
+            self.add_worktree(&["--detach", "--", &path, commit])?;
             let git_dir = self
                 .record_of(dir)
                 .ok_or_else(|| WorktreeError::Gone(path.into_owned()))?;

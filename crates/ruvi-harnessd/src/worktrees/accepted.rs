@@ -127,13 +127,13 @@ impl WorktreeStore {
         Ok(tree(one)? == tree(other)?)
     }
 
-    /// Whether `branch` has work of its own that the main worktree's `HEAD`
-    /// does not have. Accepted code is the user's already.
+    /// Whether `branch` has work of its own that `known`, a commit, does not
+    /// have. Accepted code is the user's already.
     ///
     /// # Errors
     /// When git fails.
-    pub(super) fn has_own_work(&self, branch: &str) -> Result<bool, WorktreeError> {
-        let range = format!("HEAD..refs/heads/{branch}");
+    pub fn has_work_after(&self, known: &str, branch: &str) -> Result<bool, WorktreeError> {
+        let range = format!("{known}..refs/heads/{branch}");
         let own = self.repo().run(&[
             "rev-list",
             "--count",

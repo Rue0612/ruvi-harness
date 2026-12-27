@@ -45,7 +45,7 @@ const MEMORY_DIR: &str = "memory";
 /// Prefix for a chat directory staged for deletion outside all locks.
 pub(crate) const DELETING_PREFIX: &str = ".deleting-";
 /// One day.
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+pub(crate) const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Monotonic counter so staged delete directory names never collide.
 static DELETE_NONCE: AtomicU64 = AtomicU64::new(0);
 
@@ -120,6 +120,27 @@ impl Hold {
     }
 }
 
+/// Nobody else takes a chat while this lives. Keep it short: a message of
+/// the user may wait for it.
+pub struct Alone<'a> {
+    chats: &'a Chats,
+    _alone: MutexGuard<'a, ()>,
+}
+
+impl Alone<'_> {
+    /// Takes the chat, unless someone has it.
+    pub fn hold(&self, key: &ChatKey) -> Result<Hold, ChatError> {
+        let held = &self.chats.held;
+        if !lock(held).insert(key.clone()) {
+            return Err(ChatError::InUse(key.id.clone()));
+        }
+        Ok(Hold {
+            key: key.clone(),
+            held: Arc::clone(held),
+        })
+    }
+}
+
 impl Drop for Hold {
     fn drop(&mut self) {
         lock(&self.held).remove(&self.key);
@@ -161,6 +182,8 @@ impl fmt::Debug for RemoveHookSlot {
 pub struct Chats {
     root: PathBuf,
     held: Arc<Mutex<BTreeSet<ChatKey>>>,
+    /// Who takes chats now ([`Alone`]).
+    taking: Arc<Mutex<()>>,
     /// Per-chat locks; dropped weak entries are pruned on miss.
     locks: Arc<Mutex<HashMap<ChatKey, Weak<Mutex<()>>>>>,
     /// Per-chat message log state and byte-read counter.
@@ -179,6 +202,7 @@ impl Chats {
         Self {
             root: data_dir.join(CHATS_DIR),
             held: Arc::default(),
+            taking: Arc::default(),
             locks: Arc::default(),
             logs: messages::LogTracker::default(),
             active_deletes: Arc::default(),
@@ -248,13 +272,16 @@ impl Chats {
 
     /// Takes the chat, unless someone has it.
     pub fn hold(&self, key: &ChatKey) -> Result<Hold, ChatError> {
-        if !lock(&self.held).insert(key.clone()) {
-            return Err(ChatError::InUse(key.id.clone()));
+        self.alone().hold(key)
+    }
+
+    /// Waits until nobody else is [`Alone`].
+    #[must_use]
+    pub fn alone(&self) -> Alone<'_> {
+        Alone {
+            chats: self,
+            _alone: lock(&self.taking),
         }
-        Ok(Hold {
-            key: key.clone(),
-            held: Arc::clone(&self.held),
-        })
     }
 
     /// The chat.

@@ -122,6 +122,19 @@ async fn reasons_wait_until_a_turn_that_carried_them_succeeds() {
     assert_eq!(needs().count(), 0);
 }
 
+/// What the explanation cost stays below the review when its files change.
+#[tokio::test]
+async fn the_cost_of_the_explanation_stays_in_the_chat() {
+    let (outcomes, (mut tab, feed)) = (Outcomes::default(), Tab::open());
+    outcomes.opened(REVIEW, &target(), &feed, "Review 5 · 1 file".to_owned());
+    outcomes.explained(REVIEW, Some("Explained by the agent · 7 tok".to_owned()));
+    outcomes.updated(REVIEW, "Review 5 · 2 files".to_owned());
+    assert_eq!(
+        tab.take(4).await.blocks[&1],
+        "Review 5 · 2 files\nExplained by the agent · 7 tok"
+    );
+}
+
 /// Reasons given while a turn runs were not in its message, so they stay.
 #[tokio::test]
 async fn reasons_given_during_a_turn_stay() {
@@ -216,4 +229,24 @@ async fn what_waits_is_shown_once_in_a_saved_chat() {
         format!("Review 4 ended: partial\n{REASONS_LOST}")
     );
     assert_eq!(feed.opens(2), Some(Opens::Review(REVIEW)));
+}
+
+/// A file that went to the trash says so, in place of a count.
+#[test]
+fn a_deleted_file_is_named_as_deleted() {
+    let resolved = json!({
+        "review": REVIEW,
+        "decision": "accepted",
+        "applied": [{
+            "path": "/project/src/old.rs",
+            "deleted": true,
+            "acceptedHunks": 1,
+            "rejectedHunks": 0,
+        }],
+    });
+    let resolved: Resolved = serde_json::from_value(resolved).unwrap();
+    assert_eq!(
+        summary(&resolved, Path::new("/project")),
+        format!("Review 5 ended: accepted\nsrc/old.rs: {DELETED}")
+    );
 }

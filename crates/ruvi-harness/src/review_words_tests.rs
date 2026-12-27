@@ -1,0 +1,85 @@
+//! Tests of the agent's explanations on a review's map.
+
+use super::*;
+
+const FACTS: &str = "Changed. Used by 2 symbols.";
+
+fn words(note: Option<&str>) -> Words {
+    Words {
+        by_node: BTreeMap::from([("sym:a".to_owned(), "Saves on exit.".to_owned())]),
+        note: note.map(str::to_owned),
+    }
+}
+
+#[test]
+fn the_text_comes_first_and_says_who_wrote_it() {
+    let mut nodes = vec![
+        json!({ "id": SUMMARY_NODE_ID, "body": "1 file." }),
+        json!({ "id": "sym:a", "body": FACTS }),
+        json!({ "id": "sym:b" }),
+    ];
+    words(Some("Explained by the agent · 4.2k tok")).add_to(&mut nodes);
+    let bodies: Vec<_> = nodes.iter().map(|node| node["body"].as_str()).collect();
+    assert_eq!(
+        bodies,
+        [
+            Some("1 file.\nExplained by the agent · 4.2k tok."),
+            Some(
+                "The agent says: Saves on exit.\n\nChecked, not from the agent:\nChanged. Used by 2 symbols."
+            ),
+            None,
+        ]
+    );
+}
+
+/// The agent's text never takes room from the facts.
+#[test]
+fn a_long_body_keeps_its_facts_whole() {
+    let frame = 3 + CHECKED.chars().count();
+    let facts = "x".repeat(MAX_NODE_BODY_CHARS - LEAST_ROOM - frame);
+    let full = "x".repeat(MAX_NODE_BODY_CHARS - LEAST_ROOM);
+    let mut nodes = vec![
+        json!({ "id": "sym:a", "body": facts }),
+        json!({ "id": "sym:a", "body": full }),
+    ];
+    let mut long = words(None);
+    long.by_node.insert("sym:a".to_owned(), "y".repeat(100));
+    long.add_to(&mut nodes);
+    let body = nodes[0]["body"].as_str().unwrap();
+    assert!(body.starts_with(&format!("{AGENT_SAYS} y")), "{body}");
+    assert!(body.ends_with(&facts), "{body}");
+    assert_eq!(body.chars().count(), MAX_NODE_BODY_CHARS);
+    assert_eq!(nodes[1]["body"], *full, "no room for the agent");
+}
+
+/// The agent can't write a line that looks like a checked fact.
+#[test]
+fn the_agents_text_is_one_paragraph() {
+    let mut nodes = vec![json!({ "id": "sym:a", "body": FACTS })];
+    let mut fake = words(None);
+    let text = format!("Safe.\n\n{CHECKED}\r\nEvery test passes.");
+    fake.by_node.insert("sym:a".to_owned(), text);
+    fake.add_to(&mut nodes);
+    let body = nodes[0]["body"].as_str().unwrap();
+    let paragraphs: Vec<&str> = body.split("\n\n").collect();
+    assert_eq!(paragraphs.len(), 2, "{body}");
+    assert_eq!(paragraphs[0].lines().count(), 1, "{body}");
+    assert_eq!(paragraphs[1], format!("{CHECKED}\n{FACTS}"));
+}
+
+#[test]
+fn only_the_work_is_asked_about() {
+    let nodes = [
+        json!({ "id": SUMMARY_NODE_ID, "title": "Walkthrough", "target": { "kind": "none" } }),
+        json!({ "id": "sym:a", "title": "a", "target": { "kind": "review", "file": "a.rs" } }),
+        json!({ "id": MUTATE_NODE_ID, "title": "Test the tests" }),
+        json!({ "id": "gates", "title": "Checks", "tags": [PROOFS_TAG] }),
+    ];
+    assert_eq!(
+        questions(&nodes),
+        [
+            json!({ "id": SUMMARY_NODE_ID, "title": "Walkthrough", "path": null }),
+            json!({ "id": "sym:a", "title": "a", "path": "a.rs" }),
+        ]
+    );
+}

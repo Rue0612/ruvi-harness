@@ -209,6 +209,22 @@ fn since_limits_the_review_to_later_work() {
     assert_eq!(paths, ["docs/notes.md"]);
 }
 
+/// A chat opens without its agent, also when only the branch is left.
+#[test]
+fn the_work_of_a_worktree_that_is_gone_is_still_reviewed() {
+    let fx = Fixture::new();
+    let (id, worktree) = fx.new_worktree();
+    write(&worktree, "src/lib.rs", NEW_RS.as_bytes());
+    let first = fx.prepare(&id, None);
+    if plan_or_skip(&first).is_none() {
+        return;
+    }
+    fs::remove_dir_all(&worktree).expect("remove");
+    let again = fx.prepare(&id, None);
+    assert_eq!(again["result"]["head"], first["result"]["head"]);
+    assert_eq!(again["result"]["plan"], first["result"]["plan"]);
+}
+
 /// What a Ruvi opened again does: it names no commit.
 #[test]
 fn without_since_the_review_starts_at_the_head_the_chat_kept() {

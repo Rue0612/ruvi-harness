@@ -8,12 +8,13 @@ Always on, in the changed symbol's own node.
 
 | Signal | How | Shows as |
 |---|---|---|
-| No test found that reaches a changed function | Follow the calls of every test in the new graph | Risk |
+| No test found that reaches a changed function | Follow the calls of every test in the new graph | `no test` on the box, and in the Risks filter |
 | Red→Green tests that reach it | The same walk, plus the proofs | Fact, later |
 | New use of processes, network, file writes or environment variables | Names in the new code and not in the old, against a fixed list | Risk |
 | New `unsafe`, or a changed signature or `pub` | The parser helper must report them first (new wire version) | Risk, later |
 
 - The graph goes by name, so the text says "no test **found**". It can't see a test that runs the program as a process, or a function passed as a value.
+- "No test found" is not red: it is so common that red would stop meaning a risk.
 - A test that reaches a function only through an ambiguous name is said to be uncertain, and isn't a risk. `main`, and trait methods with no caller in the graph (such as `fmt`, which `std` calls), get no signal.
 - New access goes by name too, for `std`, `tokio` and `async_std`. A wrapper in another crate or a macro body isn't seen, so it's a hint, and the sandbox is the guard. In tests it's a fact.
 - Callers outside the change stay a fact. As a risk, they would mark 14 of the 17 functions with a signal in ruvi #160.

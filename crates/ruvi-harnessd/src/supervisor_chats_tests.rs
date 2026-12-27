@@ -18,7 +18,7 @@ use crate::agent_mcp_service::{AgentToolService, McpCaller};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AgentInfo, AgentSlot, ZoneResources};
+use crate::agents::{AgentInfo, AgentSlot, Claim, ZoneResources};
 use crate::backend::AgentBackend;
 use crate::backend::driver::DriverBackend;
 use crate::chats::{Chat, WorksFor};
@@ -112,7 +112,7 @@ impl Fixture {
             .unwrap();
         let lease_id = lease["leaseId"].as_u64().unwrap();
         let key = ChatKey::new(&self.repo, ID).unwrap();
-        let hold = Arc::new(self.sup.chats.hold(&key).unwrap());
+        let claim = Arc::new(Claim::of_chat(self.sup.chats.hold(&key).unwrap()));
         let agent_dir = self.tmp.path().join("agent-run");
         std::fs::create_dir_all(&agent_dir).unwrap();
         let secrets = Arc::new(CanaryRegistry::default());
@@ -130,6 +130,7 @@ impl Fixture {
         let mut backend = DriverBackend::from_command("claude", command);
         let cancel = backend.cancel_handle("s-1").unwrap();
         let slot = AgentSlot {
+            images_dir: None,
             info: AgentInfo {
                 id: ID.to_owned(),
                 backend: "claude".to_owned(),
@@ -167,7 +168,7 @@ impl Fixture {
                 _guard: StubGuard::default(),
                 agent_dir,
                 _renewal: None,
-                _hold: hold,
+                _claim: claim,
             })),
         };
         self.sup.agents.insert(slot)
