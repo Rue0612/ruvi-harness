@@ -94,7 +94,7 @@ impl Supervisor {
 
     /// The running agent `id`, or that of its saved chat started again for
     /// the question, which `true` tells.
-    fn slot_to_explain(
+    pub(crate) fn slot_to_explain(
         &self,
         store: &WorktreeStore,
         repo_path: &Path,

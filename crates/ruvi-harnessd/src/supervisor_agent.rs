@@ -43,6 +43,7 @@ use crate::git::Git;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
 use crate::spend_format::TurnSpendSummary;
+use crate::supervisor::end::restarting;
 use crate::supervisor::leases::TurnOutcome;
 use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
@@ -292,6 +293,9 @@ impl Supervisor {
         }
         if slot.proxy_killed() {
             return Err(killed_agent(&req.id));
+        }
+        if !self.life.takes_turns() {
+            return Err(restarting());
         }
         if req
             .cancelled

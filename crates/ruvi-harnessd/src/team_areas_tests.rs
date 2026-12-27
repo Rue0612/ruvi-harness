@@ -17,7 +17,7 @@ const ROOT: &str = "/p";
 fn goals(dir: &Path) -> Goals {
     let changes = Arc::new(Changes::default());
     let goals = Goals::new(changes, TeamFiles::new(dir, 30), ProjectAreas::new(dir));
-    goals.load().unwrap();
+    goals.load(false).unwrap();
     goals
 }
 

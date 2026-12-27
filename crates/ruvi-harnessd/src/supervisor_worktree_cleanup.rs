@@ -10,6 +10,7 @@ use std::time::UNIX_EPOCH;
 
 use crate::chats::{Chat, ChatKey};
 use crate::git_reader::ObjectId;
+use crate::lifetime::Kind;
 use crate::supervisor::Supervisor;
 use crate::worktrees::{AgentWorktree, WorktreeStore};
 
@@ -53,6 +54,10 @@ impl Supervisor {
     /// Removes the worktree `id` if it is still finished: its agent may have
     /// started since. Answers whether it went.
     pub(crate) fn clean_worktree(&self, store: &WorktreeStore, id: &str) -> bool {
+        // The daemon must not end in the middle of a removal.
+        let Some(_busy) = self.life.enter(Kind::Quick) else {
+            return false;
+        };
         let cleaned = self.if_finished(store, id, |worktree, _| store.clean(worktree));
         if let Some(Err(err)) = &cleaned {
             eprintln!("ruvi-harnessd: `{id}` is not cleaned: {err}");
@@ -62,6 +67,9 @@ impl Supervisor {
 
     /// Removes the test builds of worktrees that are gone.
     pub(crate) fn clean_builds(&self, store: &WorktreeStore) {
+        let Some(_busy) = self.life.enter(Kind::Quick) else {
+            return;
+        };
         for problem in self.sweep_proofs(store) {
             eprintln!("ruvi-harnessd: test builds are not removed: {problem}");
         }

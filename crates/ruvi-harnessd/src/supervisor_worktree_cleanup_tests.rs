@@ -222,6 +222,30 @@ fn the_worktree_of_an_agent_with_a_task_stays() {
     fx.assert_stays(&agent);
 }
 
+/// The daemon never ends in the middle of a removal, and once it ends none
+/// starts (decision `0074`).
+#[test]
+fn the_daemon_ends_before_or_after_a_removal() {
+    let fx = Fixture::new();
+    let (first, second) = (fx.agent(1), fx.agent(2));
+    let (_ruvi, _) = fx.sup.attach().unwrap();
+    assert!(fx.sup.life.retire(false));
+    let waited = std::thread::scope(|scope| {
+        let cleans = scope.spawn(|| fx.sup.clean_worktrees(&fx.store, 1));
+        let mut waited = false;
+        while !cleans.is_finished() {
+            waited |= fx.sup.life.waiting_for(&fx.sup) == Some(1);
+        }
+        assert_eq!(cleans.join().unwrap(), std::slice::from_ref(&first.id));
+        waited
+    });
+    assert!(waited, "nothing kept the daemon");
+    assert_eq!(fx.sup.life.waiting_for(&fx.sup), Some(0));
+
+    fx.sup.life.stop();
+    fx.assert_stays(&second);
+}
+
 #[test]
 fn a_worktree_the_user_locked_stays() {
     let fx = Fixture::new();
@@ -298,6 +322,13 @@ fn no_worktree_is_made_above_the_disk_limit() {
     assert!(why.contains("raise `max_disk_bytes`"), "{why}");
     let again = json!({ "repoPath": repo, "id": old.id });
     let (_, why) = fx.sup.handle_chat_continue(again).unwrap_err();
+    assert!(why.contains("raise `max_disk_bytes`"), "{why}");
+    // A review that asks the agent for its words goes on with the chat too.
+    let node = json!({ "id": "summary", "title": "Walkthrough", "path": null });
+    let words = json!({
+        "repoPath": repo, "id": old.id, "base": "b", "head": "h", "nodes": [node],
+    });
+    let (_, why) = fx.sup.handle_review_words(words).unwrap_err();
     assert!(why.contains("raise `max_disk_bytes`"), "{why}");
     assert_eq!(fx.store.list().unwrap().len(), 0);
     assert!(fx.sup.chats.load(&fx.key(&old)).is_ok(), "the chat stays");
