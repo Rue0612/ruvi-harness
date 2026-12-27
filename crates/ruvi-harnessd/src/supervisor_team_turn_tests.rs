@@ -1,6 +1,6 @@
 //! A turn of a team's agent that can't start, with a running agent.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use collective::plan::Plan;
 use collective::team::Team;
