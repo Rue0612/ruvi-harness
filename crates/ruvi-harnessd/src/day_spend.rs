@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::shared::{Changing, SharedDir};
+use crate::shared::{Changing, SharedDir, say};
 
 /// The file, in the shared folder.
 const SPEND_FILE: &str = "day-spend.json";
@@ -67,13 +67,20 @@ impl Spent {
 /// What this service knows.
 #[derive(Debug, Default)]
 struct Known {
-    /// The count it saw last. It holds also when the file is deleted or
-    /// damaged.
+    /// The count it saw last. It holds also when the file is deleted.
     seen: Spent,
     /// Tokens and cost that could not be written yet.
     unwritten: (u64, u64),
     /// Whether the user was told that the file can't be read.
     told: bool,
+}
+
+impl Known {
+    fn all(&self) -> Spent {
+        let mut all = self.seen.clone();
+        all.add(self.unwritten);
+        all
+    }
 }
 
 /// The count on disk, which the services of all projects add to.
@@ -84,8 +91,7 @@ pub struct DaySpend {
 }
 
 impl DaySpend {
-    /// The count in `dir`. One that can't be read is said, and is what this
-    /// service saw last, at first zero.
+    /// The count in `dir`.
     #[must_use]
     pub fn new(dir: &SharedDir) -> Self {
         Self {
@@ -99,21 +105,33 @@ impl DaySpend {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What was spent, by all services.
+    /// What was spent, by all services, as far as this one knows. Only to be
+    /// shown: [`Self::sure`] is for a limit.
     #[must_use]
     pub fn now(&self) -> Spent {
         let mut known = self.known();
-        self.look(&mut known);
-        let mut now = known.seen.clone();
-        now.add(known.unwritten);
-        now
+        // Said in the log.
+        let _ = self.look(&mut known);
+        known.all()
+    }
+
+    /// What was spent, by all services.
+    ///
+    /// # Errors
+    /// When the count can't be read, or the others can't hear what was spent
+    /// here. Each would then spend up to the limit alone.
+    pub fn sure(&self) -> io::Result<Spent> {
+        self.keep()?;
+        let mut known = self.known();
+        self.look(&mut known)?;
+        Ok(known.all())
     }
 
     /// The user asks for something on `day`. The first time on a later day
     /// starts a new count for every service, and answers `true`.
     ///
     /// # Errors
-    /// When it can't be written, and then the old count goes on.
+    /// When it can't be read or written, and then the old count goes on.
     pub fn starts(&self, day: &str) -> io::Result<bool> {
         // Most calls end here, without the lock. A clock that went back
         // starts none.
@@ -122,19 +140,13 @@ impl DaySpend {
         }
         let changing = self.dir.change()?;
         let mut known = self.known();
-        self.look(&mut known);
+        self.look(&mut known)?;
         if known.seen.day.as_str() >= day {
             return Ok(false);
         }
         // What was counted before any day was known is of this one.
         let first = known.seen.day.is_empty();
-        let mut new = if first {
-            let mut spent = known.seen.clone();
-            spent.add(known.unwritten);
-            spent
-        } else {
-            Spent::default()
-        };
+        let mut new = if first { known.all() } else { Spent::default() };
         day.clone_into(&mut new.day);
         self.write(&changing, &new)?;
         known.seen = new;
@@ -152,7 +164,7 @@ impl DaySpend {
             unwritten.1 = unwritten.1.saturating_add(cost_micros);
         }
         if let Err(err) = self.keep() {
-            eprintln!("ruvi-harnessd: what was spent today is not kept yet: {err}");
+            say(format_args!("what was spent today is not kept yet: {err}"));
         }
     }
 
@@ -169,29 +181,30 @@ impl DaySpend {
         if known.unwritten == (0, 0) {
             return Ok(());
         }
-        self.look(&mut known);
-        let mut new = known.seen.clone();
-        new.add(known.unwritten);
+        self.look(&mut known)?;
+        let new = known.all();
         self.write(&changing, &new)?;
         known.seen = new;
         known.unwritten = (0, 0);
         Ok(())
     }
 
-    fn look(&self, known: &mut Known) {
+    /// Fails when the file can't be read: others may have spent more than
+    /// this service saw.
+    fn look(&self, known: &mut Known) -> io::Result<()> {
         match self.read() {
             Ok(spent) => {
                 known.seen = mem::take(&mut known.seen).later(spent);
                 known.told = false;
+                Ok(())
             }
             Err(err) => {
+                let err = self.dir.unreadable(SPEND_FILE, &err);
                 if !known.told {
-                    eprintln!(
-                        "ruvi-harnessd: what was spent today can't be read, so it counts from \
-                         what is known: {err}"
-                    );
+                    say(&err);
                 }
                 known.told = true;
+                Err(err)
             }
         }
     }

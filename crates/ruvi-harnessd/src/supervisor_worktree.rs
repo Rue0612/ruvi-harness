@@ -64,6 +64,7 @@ impl Supervisor {
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         let worktree = store.create(&req.agent).map_err(err_code(WORKTREE_ERROR))?;
+        self.tell_disk_later();
         Ok(json!({ "worktree": worktree }))
     }
 

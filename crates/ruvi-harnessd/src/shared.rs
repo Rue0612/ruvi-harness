@@ -7,6 +7,7 @@
 //! from a service that was taken over: no link is followed, nothing but a
 //! plain file is opened, and only so much of it is read.
 
+use std::fmt::Display;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -61,12 +62,20 @@ impl SharedDir {
     /// # Errors
     /// When that takes too long, or the system can't lock.
     pub fn change(&self) -> io::Result<Changing> {
+        self.change_within(LONGEST_WAIT)
+    }
+
+    /// Like [`Self::change`], waiting no longer than `wait`.
+    ///
+    /// # Errors
+    /// As there. [`io::ErrorKind::TimedOut`] when only the wait was too long.
+    pub fn change_within(&self, wait: Duration) -> io::Result<Changing> {
         ensure_private_dir(&self.0)?;
         let path = self.0.join(LOCK_FILE);
         for _ in 0..LOCK_TRIES {
             let file = open_or_make(&path)?;
             let id = id_of(&file.metadata()?);
-            let lock = FileLock::wait(file, LONGEST_WAIT).map_err(|err| match err {
+            let lock = FileLock::wait(file, wait).map_err(|err| match err {
                 FileLockError::Taken => io::Error::new(
                     io::ErrorKind::TimedOut,
                     "another project's service holds it for too long",
@@ -98,6 +107,16 @@ impl SharedDir {
         Ok(Some(bytes))
     }
 
+    /// `err` of reading the file `name`, with what the user can do.
+    pub(crate) fn unreadable(&self, name: &str, err: &io::Error) -> io::Error {
+        let path = self.0.join(name);
+        let why = format!(
+            "`{}` can't be read ({err}); delete it to start it again",
+            path.display()
+        );
+        io::Error::new(err.kind(), why)
+    }
+
     /// Writes the file `name` whole or not at all. The caller has the lock.
     ///
     /// # Errors
@@ -116,6 +135,12 @@ impl SharedDir {
         file.sync_all()?;
         fs::rename(new, path)
     }
+}
+
+/// Says `text` in the daemon's log. When that can't be written, as on a full
+/// disk, nothing else may fail with it.
+pub(crate) fn say(text: impl Display) {
+    let _ = writeln!(io::stderr(), "ruvi-harnessd: {text}");
 }
 
 /// The plain file at `path`, made when it is missing.
@@ -182,6 +207,8 @@ impl<T> Clone for SharedValue<T> {
 #[derive(Debug)]
 struct Known<T> {
     value: T,
+    /// Whether `value` was ever read, and is no guess.
+    read: bool,
     /// Whether the user was told that the file can't be read.
     told: bool,
 }
@@ -192,6 +219,7 @@ impl<T: Clone + Default + PartialEq + Serialize + DeserializeOwned> SharedValue<
     pub fn new(dir: &SharedDir, name: &'static str) -> Self {
         let known = Known {
             value: T::default(),
+            read: false,
             told: false,
         };
         Self {
@@ -213,21 +241,22 @@ impl<T: Clone + Default + PartialEq + Serialize + DeserializeOwned> SharedValue<
         }
     }
 
-    fn look(&self, known: &mut Known<T>) {
+    /// Fails when the file can't be read and never could.
+    fn look(&self, known: &mut Known<T>) -> io::Result<()> {
         match self.read() {
             Ok(value) => {
                 known.value = value;
+                known.read = true;
                 known.told = false;
+                Ok(())
             }
             Err(err) => {
+                let err = self.dir.unreadable(self.name, &err);
                 if !known.told {
-                    let path = self.dir.path().join(self.name);
-                    eprintln!(
-                        "ruvi-harnessd: `{}` can't be read, so what it said last counts: {err}",
-                        path.display()
-                    );
+                    say(format_args!("{err}. Until then what it said last counts"));
                 }
                 known.told = true;
+                if known.read { Ok(()) } else { Err(err) }
             }
         }
     }
@@ -236,18 +265,30 @@ impl<T: Clone + Default + PartialEq + Serialize + DeserializeOwned> SharedValue<
     #[must_use]
     pub fn get(&self) -> T {
         let mut known = self.known();
-        self.look(&mut known);
+        // Said in the log.
+        let _ = self.look(&mut known);
         known.value.clone()
+    }
+
+    /// Like [`Self::get`], for what must not be guessed.
+    ///
+    /// # Errors
+    /// When the file can't be read and never could.
+    pub fn sure(&self) -> io::Result<T> {
+        let mut known = self.known();
+        self.look(&mut known)?;
+        Ok(known.value.clone())
     }
 
     /// Changes it for every service.
     ///
     /// # Errors
-    /// When it can't be written, and then nothing changes.
+    /// When it can't be written, or what it says now isn't known. Then
+    /// nothing changes.
     pub fn change(&self, change: impl FnOnce(&mut T)) -> io::Result<()> {
         let changing = self.dir.change()?;
         let mut known = self.known();
-        self.look(&mut known);
+        self.look(&mut known)?;
         let mut new = known.value.clone();
         change(&mut new);
         if new != known.value || known.told {
@@ -255,6 +296,7 @@ impl<T: Clone + Default + PartialEq + Serialize + DeserializeOwned> SharedValue<
             self.dir.write(&changing, self.name, &bytes)?;
             *known = Known {
                 value: new,
+                read: true,
                 told: false,
             };
         }

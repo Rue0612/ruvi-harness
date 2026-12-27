@@ -62,13 +62,15 @@ pub const NOT_SIGNED_IN: i64 = -32008;
 /// The daemon makes place for another one. The request was not done: send it
 /// again once the next daemon runs.
 pub const RESTARTING: i64 = -32009;
+/// Another project's service has what all of them share for too long. The
+/// request was not done, and may work in a moment.
+pub const SHARED_BUSY: i64 = -32010;
 
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;
 
 #[derive(Debug)]
 struct SupervisorState {
-    quotas: QuotaEnforcer,
     registry: TaskRepoRegistry,
 }
 
@@ -78,6 +80,8 @@ pub struct Supervisor {
     pub(crate) collective: CollectiveStore,
     pub(crate) config: HarnessConfig,
     initial_quotas: GlobalQuotas,
+    /// Apart from `state`: it may wait for the services of other projects.
+    pub(crate) quotas: Arc<QuotaEnforcer>,
     state: Arc<Mutex<SupervisorState>>,
     pub(crate) agents: AgentTable,
     pub(crate) trampoline: Option<PathBuf>,
@@ -159,9 +163,9 @@ impl Supervisor {
     pub fn with_shared(data_dir: PathBuf, shared: SharedDir, config: HarnessConfig) -> Self {
         let initial_quotas = config.global_quotas();
         let disk = DiskUse::new(&shared, &data_dir);
+        let quotas = QuotaEnforcer::new(initial_quotas, &shared, disk);
         let collective = CollectiveStore::new(data_dir);
         let state = SupervisorState {
-            quotas: QuotaEnforcer::new(initial_quotas, &shared, disk),
             registry: TaskRepoRegistry::new(),
         };
         let agents = AgentTable::default();
@@ -179,6 +183,7 @@ impl Supervisor {
             collective,
             config,
             initial_quotas,
+            quotas: Arc::new(quotas),
             state: Arc::new(Mutex::new(state)),
             agents,
             trampoline: std::env::current_exe().ok(),
@@ -233,8 +238,8 @@ impl Supervisor {
 
     /// Current quota limits and consumption snapshot.
     #[must_use]
-    pub fn quota_snapshot(&self) -> Option<QuotaSnapshot> {
-        self.state.lock().ok().map(|s| s.quotas.snapshot())
+    pub fn quota_snapshot(&self) -> QuotaSnapshot {
+        self.quotas.snapshot()
     }
 
     /// Handles one daemon JSON-RPC request over the verified local socket.
@@ -329,8 +334,8 @@ impl Supervisor {
 
     fn handle_status(&self) -> RpcResult {
         let capsules = self.collective.list_capsules().map_or(0, |list| list.len());
+        let quota_snapshot = self.quota_snapshot();
         let state = self.lock_state()?;
-        let quota_snapshot = state.quotas.snapshot();
         let mut status = json!({
             "version": env!("CARGO_PKG_VERSION"),
             "dataDir": self.collective.data_dir(),
@@ -351,35 +356,30 @@ impl Supervisor {
 
     fn handle_quota_acquire(&self, params: Value) -> RpcResult {
         let req: AcquireParams = parse_params(params)?;
-        let mut state = self.lock_state()?;
         let lease_id = match req.kind {
-            LeaseKind::Agent => state.quotas.acquire_agent(req.task_id),
-            LeaseKind::Command => state.quotas.acquire_command(req.task_id),
+            LeaseKind::Agent => self.quotas.acquire_agent(req.task_id),
+            LeaseKind::Command => self.quotas.acquire_command(req.task_id),
         }
         .map_err(map_quota_error)?;
         Ok(json!({
             "leaseId": lease_id,
-            "snapshot": state.quotas.snapshot(),
+            "snapshot": self.quotas.snapshot(),
         }))
     }
 
     fn handle_quota_release(&self, params: Value) -> RpcResult {
         let req: ReleaseParams = parse_params(params)?;
-        let mut state = self.lock_state()?;
-        let kind = state
-            .quotas
-            .release(req.lease_id)
-            .map_err(map_quota_error)?;
+        let kind = self.quotas.release(req.lease_id).map_err(map_quota_error)?;
         Ok(json!({
             "kind": kind,
-            "snapshot": state.quotas.snapshot(),
+            "snapshot": self.quotas.snapshot(),
         }))
     }
 
     fn handle_quota_record(&self, params: Value) -> RpcResult {
         let req: RecordUsageParams = parse_params(params)?;
         self.record_usage(req.tokens, req.cost_micros)?;
-        Ok(json!({ "snapshot": self.lock_state()?.quotas.snapshot() }))
+        Ok(json!({ "snapshot": self.quota_snapshot() }))
     }
 }
 
@@ -387,8 +387,9 @@ pub(crate) fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Resul
     serde_json::from_value(params).map_err(|e| (INVALID_PARAMS, e.to_string()))
 }
 
-fn map_quota_error(err: QuotaError) -> RpcError {
+pub(crate) fn map_quota_error(err: QuotaError) -> RpcError {
     match err {
+        QuotaError::Busy(_) => (SHARED_BUSY, err.to_string()),
         QuotaError::UnknownLease(_) => (INVALID_PARAMS, err.to_string()),
         other => (QUOTA_EXHAUSTED, other.to_string()),
     }

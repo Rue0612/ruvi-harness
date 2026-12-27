@@ -5,6 +5,8 @@
 
 use std::collections::BTreeSet;
 use std::io;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
@@ -16,10 +18,16 @@ use crate::shared::{SharedDir, names_in, open_or_make};
 const PLACES_DIR: &str = "places";
 /// Most places looked at. No limit needs so many.
 const MAX_PLACES: usize = 1024;
+/// Longest wait for the lock when the answer is only shown.
+const SHORT_WAIT: Duration = Duration::from_millis(100);
 
 /// The places of every service.
 #[derive(Clone, Debug)]
-pub struct Places(SharedDir);
+pub struct Places {
+    shared: SharedDir,
+    /// How many agents and commands had one when it was looked last.
+    last: Arc<Mutex<(usize, usize)>>,
+}
 
 /// A place that is taken until this is dropped, or its process ends.
 #[derive(Debug)]
@@ -49,7 +57,10 @@ impl Places {
     /// Those in `shared`.
     #[must_use]
     pub fn new(shared: &SharedDir) -> Self {
-        Self(shared.clone())
+        Self {
+            shared: shared.clone(),
+            last: Arc::default(),
+        }
     }
 
     /// Takes a place while fewer than `max` are taken, by any service.
@@ -57,9 +68,10 @@ impl Places {
     /// # Errors
     /// All are taken, or the places can't be locked.
     pub fn take(&self, kind: LeaseKind, max: usize) -> Result<Place, NoPlace> {
+        let max = max.min(MAX_PLACES);
         // Between the count and the lock nobody else takes one.
-        let _changing = self.0.change()?;
-        ensure_private_dir(&self.0.path().join(PLACES_DIR))?;
+        let _changing = self.shared.change()?;
+        ensure_private_dir(&self.shared.path().join(PLACES_DIR))?;
         let (taken, free) = self.look(kind)?;
         if taken >= max {
             return Err(NoPlace::Full(taken));
@@ -74,24 +86,32 @@ impl Places {
         Ok(Place { _lock: lock })
     }
 
-    /// How many are taken.
-    ///
-    /// # Errors
-    /// When that can't be known.
-    pub fn taken(&self, kind: LeaseKind) -> io::Result<usize> {
-        let _changing = self.0.change()?;
-        Ok(self.look(kind)?.0)
+    /// How many agents and commands have one, to be shown. The last figures
+    /// while the lock is not free.
+    #[must_use]
+    pub fn taken(&self) -> (usize, usize) {
+        let look = || {
+            let _changing = self.shared.change_within(SHORT_WAIT)?;
+            let count = |kind| self.look(kind).map(|(taken, _)| taken);
+            Ok::<_, io::Error>((count(LeaseKind::Agent)?, count(LeaseKind::Command)?))
+        };
+        let now = look();
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Ok(now) = now {
+            *last = now;
+        }
+        *last
     }
 
     fn path(&self, kind: LeaseKind, number: usize) -> std::path::PathBuf {
         let name = format!("{}{number}", prefix(kind));
-        self.0.path().join(PLACES_DIR).join(name)
+        self.shared.path().join(PLACES_DIR).join(name)
     }
 
     /// How many are taken, and one that is free. Also counts those above the
     /// limit: a service may still have a higher one from before.
     fn look(&self, kind: LeaseKind) -> io::Result<(usize, Free)> {
-        let names = names_in(&self.0, PLACES_DIR)?;
+        let names = names_in(&self.shared, PLACES_DIR)?;
         let numbers = names
             .iter()
             .filter_map(|name| name.strip_prefix(prefix(kind))?.parse::<usize>().ok());
@@ -147,14 +167,11 @@ mod tests {
             all.into_iter().filter_map(|t| t.join().unwrap()).collect()
         });
         assert_eq!(took.len(), MAX);
-        assert_eq!(one().taken(LeaseKind::Agent).unwrap(), MAX);
+        assert_eq!(one().taken(), (MAX, 0));
         let full = one().take(LeaseKind::Agent, MAX);
         assert!(matches!(full, Err(NoPlace::Full(MAX))));
-        // Commands have places of their own.
-        assert_eq!(one().taken(LeaseKind::Command).unwrap(), 0);
-
         drop(took);
-        assert_eq!(one().taken(LeaseKind::Agent).unwrap(), 0);
+        assert_eq!(one().taken(), (0, 0));
         one().take(LeaseKind::Agent, MAX).unwrap();
     }
 

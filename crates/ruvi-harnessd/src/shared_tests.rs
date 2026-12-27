@@ -47,8 +47,15 @@ fn a_damaged_file_says_what_it_said_last() {
         fs::write(tmp.path().join(NAME), damaged).unwrap();
         assert_eq!(value.get(), 7);
     }
+    // One that never read it can't tell, and leaves it alone.
+    let new = super::tests::value(tmp.path());
+    let why = new.sure().unwrap_err().to_string();
+    assert!(why.contains(NAME) && why.contains("delete it"), "{why}");
+    assert!(new.change(|n| *n += 1).is_err());
+
+    assert_eq!(value.sure().unwrap(), 7);
     value.change(|n| *n += 1).unwrap();
-    assert_eq!(super::tests::value(tmp.path()).get(), 8);
+    assert_eq!(new.sure().unwrap(), 8);
 }
 
 /// A service that was taken over can put anything here.
@@ -63,6 +70,8 @@ fn nothing_goes_through_a_link_or_waits_for_a_pipe() {
     symlink(&own, dir.join(format!("{NAME}{NEW_SUFFIX}"))).unwrap();
     let linked = value(&dir);
     assert_eq!(linked.get(), 0);
+    assert!(linked.change(|n| *n = 9).is_err());
+    fs::remove_file(dir.join(NAME)).unwrap();
     linked.change(|n| *n = 9).unwrap();
     assert_eq!(fs::read_to_string(&own).unwrap(), "5");
     assert_eq!(linked.get(), 9);

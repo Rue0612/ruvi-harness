@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -25,16 +26,29 @@ pub struct DiskUse {
     shared: SharedDir,
     /// The file of this service.
     own: String,
+    measuring: Arc<Mutex<()>>,
 }
 
 impl DiskUse {
     /// For the service that keeps its files in `data_dir`.
     #[must_use]
     pub fn new(shared: &SharedDir, data_dir: &Path) -> Self {
+        // One name for the folder, however it was written.
+        let real = data_dir.canonicalize();
+        let real = real.unwrap_or_else(|_| data_dir.to_path_buf());
         Self {
             shared: shared.clone(),
-            own: format!("{}{FILE_SUFFIX}", project_key(data_dir)),
+            own: format!("{}{FILE_SUFFIX}", project_key(&real)),
+            measuring: Arc::default(),
         }
+    }
+
+    /// Held from before the files are measured until the others are told, so
+    /// that no older figure comes last.
+    pub fn measuring(&self) -> MutexGuard<'_, ()> {
+        self.measuring
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Tells the others that this service uses `bytes`.

@@ -53,6 +53,11 @@ impl ServiceDirs {
         // The command line names a daemon of its own.
         let by_ruvi = named.data.is_none() && all.iter().any(|name| env(name).is_some());
         if !by_ruvi {
+            if named.data.is_some() && named.shared.is_none() && env(SERVICE_SHARED_ENV).is_some() {
+                return Err(format!(
+                    "`{SERVICE_SHARED_ENV}` is set, so `--data-dir` needs `--shared-dir` too"
+                ));
+            }
             let data = named.data.unwrap_or_else(default_harness_data_dir);
             return Ok(Self {
                 shared: named.shared.unwrap_or_else(|| data.clone()),
@@ -118,15 +123,14 @@ mod tests {
             data: Some("/mine".into()),
             ..Named::default()
         };
-        // Also from a terminal inside of Ruvi.
-        for env in [&ALL[..], &[]] {
-            let dirs = resolve(named.clone(), env).unwrap();
-            assert_eq!(dirs.data, PathBuf::from("/mine"));
-            assert_eq!(dirs.shared, dirs.data);
-            assert_ne!(dirs.config, PathBuf::from("/c/a.toml"));
-        }
+        let dirs = resolve(named.clone(), &[]).unwrap();
+        assert_eq!(dirs.data, PathBuf::from("/mine"));
+        assert_eq!(dirs.shared, dirs.data);
+        // Never by accident where Ruvi names a shared one.
+        assert!(resolve(named.clone(), &ALL).is_err());
         let shared = Some("/all".into());
-        let dirs = resolve(Named { shared, ..named }, &[]).unwrap();
+        let dirs = resolve(Named { shared, ..named }, &ALL).unwrap();
         assert_eq!(dirs.shared, PathBuf::from("/all"));
+        assert_ne!(dirs.config, PathBuf::from("/c/a.toml"));
     }
 }

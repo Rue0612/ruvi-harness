@@ -38,7 +38,7 @@ fn agent_and_command_concurrency_caps_hold_across_tasks() {
         max_global_commands: 1,
         ..GlobalQuotas::default()
     };
-    let mut enforcer = service(quotas, tmp.path(), "/one");
+    let enforcer = service(quotas, tmp.path(), "/one");
 
     let a1 = enforcer.acquire_agent("task-a").unwrap();
     let a2 = enforcer.acquire_agent("task-b").unwrap();
@@ -83,7 +83,7 @@ fn disk_token_and_cost_circuit_breakers_fail_closed() {
         max_session_cost_micros: 1_000,
         ..GlobalQuotas::default()
     };
-    let mut enforcer = service(quotas, tmp.path(), "/one");
+    let enforcer = service(quotas, tmp.path(), "/one");
 
     assert!(enforcer.check_disk(999).is_ok());
     assert!(matches!(
@@ -121,7 +121,7 @@ fn disk_token_and_cost_circuit_breakers_fail_closed() {
         max_session_cost_micros: 2_000,
         ..GlobalQuotas::default()
     };
-    let mut cost_enforcer = service(quotas, tmp.path(), "/one");
+    let cost_enforcer = service(quotas, tmp.path(), "/one");
     assert_eq!(
         cost_enforcer.record_usage(100, 2_500),
         Err(QuotaError::CostBudgetExceeded {
@@ -197,7 +197,7 @@ fn soft_warnings_fire_once_at_eighty_percent_without_repeats() {
         max_session_cost_micros: 10_000_000, // $10.00
         ..GlobalQuotas::default()
     };
-    let mut enforcer = service(quotas, tmp.path(), "/one");
+    let enforcer = service(quotas, tmp.path(), "/one");
 
     // Below 80%: no warnings.
     enforcer.record_usage(7_999, 7_990_000).unwrap();
@@ -244,8 +244,8 @@ fn services_of_several_projects_share_every_limit() {
         max_session_tokens: 10,
         ..GlobalQuotas::default()
     };
-    let mut one = service(quotas, tmp.path(), "/one");
-    let mut two = service(quotas, tmp.path(), "/two");
+    let one = service(quotas, tmp.path(), "/one");
+    let two = service(quotas, tmp.path(), "/two");
 
     let agent = one.acquire_agent("a").unwrap();
     two.acquire_agent("a").unwrap();
@@ -276,4 +276,20 @@ fn services_of_several_projects_share_every_limit() {
         .unwrap();
     one.check_session_budgets().unwrap();
     two.check_session_budgets().unwrap();
+}
+
+#[test]
+fn nothing_starts_when_a_count_or_a_limit_is_not_known() {
+    let tmp = tempfile::tempdir().unwrap();
+    let new = || service(GlobalQuotas::default(), tmp.path(), "/one");
+    new().acquire_agent("a").unwrap();
+    for file in ["limits.json", "day-spend.json"] {
+        let file = tmp.path().join(file);
+        std::fs::write(&file, "").unwrap();
+        let refused = new().acquire_agent("a").unwrap_err();
+        assert!(matches!(refused, QuotaError::Unknown(_)), "{refused}");
+        assert!(new().check_session_budgets().is_err());
+        std::fs::remove_file(&file).unwrap();
+        new().acquire_agent("a").unwrap();
+    }
 }

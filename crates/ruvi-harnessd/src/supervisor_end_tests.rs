@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::config::HarnessConfig;
 use crate::day_spend::DaySpend;
+use crate::places::Places;
 use crate::shared::SharedDir;
 use crate::team_goals::{Goal, NewGoal};
 
@@ -18,7 +19,7 @@ fn call(sup: &Supervisor, method: &str, params: &Value) -> Value {
 }
 
 fn tokens(sup: &Supervisor) -> u64 {
-    sup.quota_snapshot().unwrap().usage.tokens_used
+    sup.quota_snapshot().usage.tokens_used
 }
 
 fn restart_at(dir: &std::path::Path, at: u64) {
@@ -195,4 +196,16 @@ fn a_team_with_no_place_for_its_agent_keeps_no_daemon() {
         sup.acquire_agent_lease("claude").unwrap();
     };
     assert!(ends_with(full));
+}
+
+/// That project's service gives them back when it ends, and then nothing
+/// would start this one again.
+#[test]
+fn a_team_waits_for_a_place_that_another_project_has() {
+    let mut place = None;
+    let taken = |sup: &Supervisor, _: &str| {
+        let taken = Places::new(&sup.shared).take(LeaseKind::Agent, 1);
+        place = Some(taken.unwrap());
+    };
+    assert!(!ends_with(taken));
 }

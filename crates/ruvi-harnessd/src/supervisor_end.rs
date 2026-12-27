@@ -16,6 +16,7 @@ use crate::cartography::find_indexer;
 use crate::chats::now;
 use crate::day_spend::today;
 use crate::lifetime::{Attached, Busy, Kind, Leaving, Teams};
+use crate::quotas::LeaseKind;
 use crate::team_files::write_whole;
 use crate::trusted_config::load_trusted_config;
 
@@ -85,10 +86,10 @@ impl Teams for Supervisor {
 }
 
 impl Supervisor {
-    /// Whether one more agent may run.
+    /// Whether one more agent may run here, now or once another project gives
+    /// a place back. Never waits, since the whole daemon waits for this.
     pub(crate) fn has_free_place(&self) -> bool {
-        let snapshot = self.quota_snapshot();
-        snapshot.is_some_and(|quotas| quotas.usage.active_agents < quotas.limits.max_global_agents)
+        self.quotas.own_places(LeaseKind::Agent) < self.initial_quotas.max_global_agents
     }
 
     /// The request `method` runs until this is dropped.
@@ -112,10 +113,7 @@ impl Supervisor {
     /// starts a new count.
     pub(super) fn note_use(&self, method: &str) {
         if ASKS_FOR_WORK.contains(&method) {
-            let today = today();
-            if let Ok(state) = self.lock_state() {
-                state.quotas.start_day(&today);
-            }
+            self.quotas.start_day(&today());
         }
     }
 
@@ -174,7 +172,7 @@ impl Supervisor {
         if why == Leaving::Retired {
             self.write_restart();
         }
-        self.keep_spend();
+        self.quotas.keep_spend();
         // Nobody can measure this project's files while it is closed.
         self.tell_disk();
     }

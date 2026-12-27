@@ -302,6 +302,19 @@ fn room_is_made_from_finished_worktrees_only() {
     assert!(!newer.path.exists() && working.path.exists());
 }
 
+/// Nothing says that the disk is full, so nothing goes for it.
+#[test]
+fn what_other_projects_use_must_be_known_before_anything_is_removed() {
+    let fx = Fixture::new();
+    let finished = [fx.agent(20), fx.agent(10)];
+    let told = fx.sup.shared.path().join("disk");
+    std::fs::create_dir_all(&told).unwrap();
+    std::fs::write(told.join("other.bytes"), "").unwrap();
+    let (_, why) = fx.sup.make_room(&fx.store).unwrap_err();
+    assert!(why.contains("other.bytes"), "{why}");
+    assert!(finished.iter().all(|made| made.path.exists()));
+}
+
 /// Neither a new agent nor an old chat whose worktree is gone gets one, and
 /// the refusal says what to do.
 #[test]

@@ -74,6 +74,7 @@ fn a_new_day_that_one_service_starts_is_new_for_all() {
 /// A limit must not open because a file went.
 #[test]
 fn a_count_that_is_deleted_or_damaged_never_goes_down() {
+    const DAMAGED: [&str; 3] = ["", "{", r#"{"day":"x","tokens":0,"costMicros":0}"#];
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(SPEND_FILE);
     let own = service(dir.path());
@@ -81,12 +82,25 @@ fn a_count_that_is_deleted_or_damaged_never_goes_down() {
     own.add(7, 5);
     fs::remove_file(&file).unwrap();
     assert_eq!(own.now(), spent(TODAY, 7, 5));
-    for damaged in ["{", r#"{"day":"x","tokens":0,"costMicros":0}"#] {
+    assert_eq!(own.sure().unwrap(), spent(TODAY, 7, 5));
+    for damaged in DAMAGED {
         fs::write(&file, damaged).unwrap();
         assert_eq!(own.now(), spent(TODAY, 7, 5));
-        assert_eq!(service(dir.path()).now(), Spent::default());
+        // Others may have spent more, so no service goes by what it knows.
+        for service in [&own, &service(dir.path())] {
+            let why = service.sure().unwrap_err().to_string();
+            assert!(
+                why.contains(SPEND_FILE) && why.contains("delete it"),
+                "{why}"
+            );
+            assert!(service.starts(TOMORROW).is_err());
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), damaged, "it stays");
     }
     own.add(1, 0);
+    assert_eq!(own.now(), spent(TODAY, 8, 5));
+    fs::remove_file(&file).unwrap();
+    own.keep().unwrap();
     assert_eq!(service(dir.path()).now(), spent(TODAY, 8, 5));
 }
 
@@ -106,6 +120,22 @@ fn what_can_not_be_written_counts_and_is_written_later() {
     own.keep().unwrap();
     assert_eq!(service(&dir).now(), spent("", 8, 6));
     assert_eq!(own.now(), spent("", 8, 6), "counted once");
+}
+
+/// On a full disk the lock works and the file can't be written. Each service
+/// would spend up to the limit alone.
+#[test]
+fn what_the_others_can_not_hear_is_no_sure_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let in_the_way = dir.path().join(format!("{SPEND_FILE}.new"));
+    fs::create_dir(&in_the_way).unwrap();
+    let own = service(dir.path());
+    own.add(7, 5);
+    assert_eq!(own.now(), spent("", 7, 5));
+    assert!(own.sure().is_err());
+    fs::remove_dir(&in_the_way).unwrap();
+    assert_eq!(own.sure().unwrap(), spent("", 7, 5));
+    assert_eq!(service(dir.path()).sure().unwrap(), spent("", 7, 5));
 }
 
 #[test]

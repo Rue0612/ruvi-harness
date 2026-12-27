@@ -4,7 +4,9 @@
 use std::thread;
 use std::time::Duration;
 
-use crate::disk::{DiskUse, bytes_in};
+use crate::disk::bytes_in;
+use crate::lifetime::Kind;
+use crate::shared::say;
 use crate::supervisor::Supervisor;
 use crate::{agents::AGENTS_DIR, worktrees::WORKTREES_DIR};
 
@@ -13,14 +15,16 @@ const TELL_EVERY: Duration = Duration::from_secs(60);
 
 impl Supervisor {
     /// Tells the others about the files here: now, each minute while agents
-    /// work, and once after that.
+    /// are open or a review builds, and once after that.
     pub(crate) fn keep_telling(&self) {
         let mut tells = true;
         loop {
-            let works = !self.agents.list().is_empty() || self.goals.open() > 0;
+            let works = !self.agents.list().is_empty()
+                || self.goals.open() > 0
+                || self.life.runs(Kind::Proof);
             if works || tells {
                 self.tell_disk();
-                self.keep_spend();
+                self.quotas.keep_spend();
             }
             tells = works;
             thread::sleep(TELL_EVERY);
@@ -29,9 +33,12 @@ impl Supervisor {
 
     /// Tells the services of other projects how much the files here take.
     pub(crate) fn tell_disk(&self) {
-        let told = DiskUse::new(&self.shared, self.collective.data_dir()).tell(self.own_disk());
-        if let Err(err) = told {
-            eprintln!("ruvi-harnessd: other projects don't hear of the disk used here: {err}");
+        let disk = self.quotas.disk();
+        let _one = disk.measuring();
+        if let Err(err) = disk.tell(self.own_disk()) {
+            say(format_args!(
+                "other projects don't hear of the disk used here: {err}"
+            ));
         }
     }
 

@@ -55,7 +55,7 @@ impl Supervisor {
             (Some(path), Some(id)) => self.agents.get(&self.repo_root_of(&path)?, &id),
             _ => None,
         };
-        self.list_limits(slot.as_ref())
+        Ok(self.list_limits(slot.as_ref()))
     }
 
     /// Changes one limit. It counts at once.
@@ -78,7 +78,7 @@ impl Supervisor {
             }
         }
         self.agents.changes().tell();
-        self.list_limits(slot.as_ref())
+        Ok(self.list_limits(slot.as_ref()))
     }
 
     /// The breaker always has a limit: it is what stops a runaway team.
@@ -105,8 +105,8 @@ impl Supervisor {
             .map_err(err_code(AGENT_ERROR))
     }
 
-    fn list_limits(&self, slot: Option<&Arc<AgentSlot>>) -> RpcResult {
-        let snapshot = self.lock_state()?.quotas.snapshot();
+    fn list_limits(&self, slot: Option<&Arc<AgentSlot>>) -> Value {
+        let snapshot = self.quota_snapshot();
         let (limits, usage) = (snapshot.limits, snapshot.usage);
         let each = self.limits.get().each;
         // Whether an agent table of the config sets one.
@@ -128,7 +128,7 @@ impl Supervisor {
                 "tokens": { "used": spend.tokens(), "cap": cap.tokens },
             })
         });
-        Ok(json!({
+        json!({
             "all": {
                 "cost": {
                     "used": usage.cost_micros_used,
@@ -141,6 +141,6 @@ impl Supervisor {
                 "tokens": each_of(each.tokens, config_tokens),
             },
             "agent": agent,
-        }))
+        })
     }
 }

@@ -20,8 +20,10 @@ use crate::agents::AgentSlot;
 use crate::chats::ChatKey;
 use crate::lifetime::{Busy, Kind};
 use crate::models::ModelUse;
+use crate::shared::say;
 use crate::supervisor::{
-    NOT_SIGNED_IN, QUOTA_EXHAUSTED, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR, err_code,
+    NOT_SIGNED_IN, QUOTA_EXHAUSTED, RESTARTING, RpcError, SHARED_BUSY, Supervisor, WORKTREE_ERROR,
+    err_code,
 };
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
 use crate::supervisor_team_ask::KeptForUser;
@@ -92,6 +94,11 @@ impl Supervisor {
                     match opened {
                         Ok(true) => {}
                         Ok(false) => break,
+                        // It tries again after the wait.
+                        Err((SHARED_BUSY, why)) => {
+                            say(why);
+                            break;
+                        }
                         Err((_, why)) => {
                             supervisor.pause(&goal, &why);
                             break;
@@ -145,6 +152,7 @@ impl Supervisor {
                     let prompt = prompt.unwrap_or_else(|| GO_ON.to_owned());
                     return self.work_on(&post.goal, &post.task, &post.agent, prompt, busy);
                 }
+                Err((SHARED_BUSY, why)) => say(why),
                 Err((QUOTA_EXHAUSTED, why)) => self.pause(&post.goal, &why),
                 Err((_, why)) => {
                     eprintln!(
@@ -251,6 +259,7 @@ impl Supervisor {
         if !was_open {
             match self.handle_chat_continue(json!({ "repoPath": root, "id": agent })) {
                 Ok(_) => {}
+                Err((SHARED_BUSY, _)) => return Ok(false),
                 Err((QUOTA_EXHAUSTED, _)) => {
                     return self.check_session_budgets().map(|()| false);
                 }

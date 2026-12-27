@@ -231,6 +231,18 @@ fn one_that_keeps_the_lock_lets_nobody_past_the_limit() {
     assert!(one.agent().is_err());
     let problem = other.agent().unwrap_err().to_string();
     assert!(problem.contains("too long"), "{problem}");
+    // What only shows something doesn't wait for it.
+    let start = Instant::now();
+    for _ in 0..5 {
+        for method in ["daemon/ping", "daemon/status", "limit/list"] {
+            one.ask(method, &json!({})).unwrap();
+        }
+    }
+    assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        start.elapsed()
+    );
     drop(locks);
     one.spend(1);
     assert_eq!(other.tokens(), 1001);

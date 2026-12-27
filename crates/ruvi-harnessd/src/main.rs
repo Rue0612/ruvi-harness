@@ -161,8 +161,11 @@ fn serve(args: Args) -> Result<(), String> {
 
 #[cfg(unix)]
 fn stop(args: Args) -> Result<(), String> {
-    let dirs = ServiceDirs::find(args.dirs)?;
-    daemon::stop(&dirs.data, args.socket)
+    let data_dir = match args.dirs.data {
+        Some(data_dir) => data_dir,
+        None => ServiceDirs::find(args.dirs)?.data,
+    };
+    daemon::stop(&data_dir, args.socket)
 }
 
 #[cfg(not(unix))]
