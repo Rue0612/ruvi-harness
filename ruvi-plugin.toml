@@ -15,6 +15,25 @@ x86_64-linux  = "ruvi-harness-x86_64-linux"
 aarch64-linux = "ruvi-harness-aarch64-linux"
 aarch64-macos = "ruvi-harness-aarch64-macos"
 
+# The daemon and, beside it, the program that reads code for the map. Ruvi
+# installs both with the plugin and starts the daemon when it is first needed
+# (`:help plugin-service`). It ends by itself once every Ruvi has closed and no
+# agent works (harness decision 0074).
+[service]
+command = ["ruvi-harnessd", "--exit-when-unused"]
+stop    = ["ruvi-harnessd", "stop"]
+socket  = "daemon.sock"
+
+[service.files.ruvi-harnessd]
+x86_64-linux  = "ruvi-harnessd-x86_64-linux"
+aarch64-linux = "ruvi-harnessd-aarch64-linux"
+aarch64-macos = "ruvi-harnessd-aarch64-macos"
+
+[service.files.ruvi-harness-indexer]
+x86_64-linux  = "ruvi-harness-indexer-x86_64-linux"
+aarch64-linux = "ruvi-harness-indexer-aarch64-linux"
+aarch64-macos = "ruvi-harness-indexer-aarch64-macos"
+
 # Agents that name a driver release (`url` and `version`) in
 # `[plugin.ruvi-harness.config.agents.<id>]` are installed by Ruvi as sidecars
 # (Ruvi decision 0025, harness decision 0006).
@@ -56,5 +75,6 @@ startup  = true
 # `:harness` forwards requests over `daemon.sock` inside Ruvi's plugin data dir
 # (`listen-local`) to `ruvi-harnessd`; no `exec`, `network`, or `git-write` in the editor sandbox.
 # `open-links` lets it ask Ruvi to open the page where you sign in: Ruvi shows
-# the address and asks every time.
-request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links"]
+# the address and asks every time. `service` lets it ask Ruvi to start the
+# daemon above, which runs outside the sandbox: Ruvi asks the first time.
+request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "service"]
