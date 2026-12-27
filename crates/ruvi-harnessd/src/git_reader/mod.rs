@@ -279,6 +279,38 @@ impl GitReader {
     }
 }
 
+/// Read-only access to a repository's git objects, implemented by both an
+/// unpooled [`GitReader`] and a pooled [`SharedReader`].
+pub(crate) trait ObjectReader {
+    fn tree_of(&mut self, commit: ObjectId) -> Result<ObjectId, GitReadError>;
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError>;
+    fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError>;
+    fn changed_files(&mut self, old: ObjectId, new: ObjectId) -> Result<TreeDiff, GitReadError>;
+    fn history(&mut self, commit: ObjectId) -> Result<Vec<TreeDiff>, GitReadError>;
+}
+
+impl ObjectReader for GitReader {
+    fn tree_of(&mut self, commit: ObjectId) -> Result<ObjectId, GitReadError> {
+        Self::tree_of(self, commit)
+    }
+
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
+        Self::read_blob(self, blob)
+    }
+
+    fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError> {
+        Self::list_tree(self, tree)
+    }
+
+    fn changed_files(&mut self, old: ObjectId, new: ObjectId) -> Result<TreeDiff, GitReadError> {
+        Self::changed_files(self, old, new)
+    }
+
+    fn history(&mut self, commit: ObjectId) -> Result<Vec<TreeDiff>, GitReadError> {
+        Self::history(self, commit)
+    }
+}
+
 #[cfg(test)]
 #[path = "batch_tests.rs"]
 mod batch_tests;

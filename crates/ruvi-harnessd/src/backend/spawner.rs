@@ -1,4 +1,4 @@
-//! Starts agent processes from one long-lived thread.
+//! Starts agent and git reader processes from one long-lived thread.
 //!
 //! The Zone A sandbox runs agents under `bwrap --die-with-parent`, which sets
 //! `PR_SET_PDEATHSIG`. Linux sends that signal when the *thread* that forked
@@ -64,5 +64,5 @@ fn start_spawner_thread() -> io::Result<Sender<SpawnJob>> {
 }
 
 fn spawner_stopped() -> io::Error {
-    io::Error::other("the agent spawner thread has stopped")
+    io::Error::other("the spawner thread has stopped")
 }

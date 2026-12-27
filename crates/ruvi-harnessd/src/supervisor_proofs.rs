@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun, ZoneCCommand};
 use crate::agents::AGENTS_DIR;
-use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeListing};
+use crate::git_reader::{BlobRead, ObjectId, ObjectReader, TreeListing};
 use crate::proofs::run::{CrateInfo, ProofConsole, ProofReport, Side, package_name, run_proofs};
 use crate::proofs::{
     TestNode, gate_node, plan_proofs, proof_node, proof_record, test_groups, untested_node,
@@ -342,7 +342,7 @@ fn untested(held: &[Held]) -> Value {
 /// Every crate directory of the head tree (`""` for the root) and what its
 /// manifest and file layout say.
 pub(crate) fn crate_infos(
-    reader: &mut GitReader,
+    reader: &mut impl ObjectReader,
     listing: &TreeListing,
 ) -> BTreeMap<String, CrateInfo> {
     let paths: BTreeSet<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();

@@ -13,7 +13,7 @@ use collective::team::{Answer, Asked, Call, FormError, Question, Team};
 use crate::agent_accepted::AcceptedFile;
 use crate::agent_team_forms::{Form, TeamTalk};
 use crate::cartography::RUST_SOURCE_SUFFIX;
-use crate::git_reader::{BlobRead, GitReader, TreeListing};
+use crate::git_reader::{BlobRead, ObjectReader, TreeListing};
 use crate::hidden_chars::show_hidden;
 use crate::supervisor::Supervisor;
 use crate::supervisor_team_test::{files_of, open};
@@ -184,7 +184,7 @@ impl Supervisor {
     ) -> Result<Vec<String>, String> {
         let mut new = signature.new_names(&plan_names(plan));
         if !new.is_empty() {
-            let mut reader = self.object_reader(store).map_err(|(_, err)| err)?;
+            let mut reader = self.shared_store_reader(store);
             let listing = files_of(&mut reader, head)?;
             drop_known(&mut new, &mut reader, &listing)?;
         }
@@ -276,7 +276,7 @@ impl Supervisor {
 /// Takes out of `names` those that the Rust files of `listing` declare.
 fn drop_known(
     names: &mut BTreeSet<String>,
-    reader: &mut GitReader,
+    reader: &mut impl ObjectReader,
     listing: &TreeListing,
 ) -> Result<(), String> {
     let rust = |path: &str| path.ends_with(RUST_SOURCE_SUFFIX);

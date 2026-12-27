@@ -7,13 +7,14 @@
 //! the caller drops the process and the next read starts a new one.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{ChildStdin, ChildStdout, Stdio};
+use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
 use super::confine::ReaderSandbox;
 use super::error::GitReadError;
 use super::object_id::ObjectId;
 use super::watchdog::Watchdog;
+use crate::backend::spawner::spawn_on_spawner_thread;
 
 /// Name of the batch process in errors.
 const COMMAND: &str = "cat-file";
@@ -73,13 +74,19 @@ impl BatchProcess {
     /// Starts the confined batch process; each request must answer within
     /// `timeout`.
     pub fn spawn(sandbox: &ReaderSandbox, timeout: Duration) -> Result<Self, GitReadError> {
-        let mut child = sandbox
-            .command(BATCH_ARGS)
+        Self::start(sandbox.command(BATCH_ARGS), timeout)
+    }
+
+    /// The process outlives the thread that asks for it, so it is forked from
+    /// the spawner thread: `bwrap --die-with-parent` would otherwise kill it
+    /// when that thread ends.
+    fn start(mut command: Command, timeout: Duration) -> Result<Self, GitReadError> {
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|source| GitReadError::Spawn {
+            .stderr(Stdio::null());
+        let mut child =
+            spawn_on_spawner_thread(&mut command).map_err(|source| GitReadError::Spawn {
                 command: COMMAND,
                 source,
             })?;
@@ -212,5 +219,32 @@ fn protocol(detail: &str) -> GitReadError {
     GitReadError::Failed {
         command: COMMAND,
         detail: detail.to_owned(),
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    /// `setpriv` asks for the parent-death signal that `bwrap` asks for.
+    #[test]
+    fn the_process_outlives_the_thread_that_started_it() {
+        let id = "1".repeat(40);
+        let script = format!("echo ready; read request; echo '{id} blob 3'");
+        let mut command = Command::new("setpriv");
+        command.args(["--pdeathsig", "KILL", "sh", "-c", &script]);
+        let mut process = std::thread::spawn(move || {
+            let mut process = BatchProcess::start(command, Duration::from_secs(10)).unwrap();
+            let mut ready = String::new();
+            process.stdout.read_line(&mut ready).unwrap();
+            process
+        })
+        .join()
+        .unwrap();
+        // The signal is sent while the thread ends, a moment after `join`.
+        std::thread::sleep(Duration::from_millis(100));
+        let id = ObjectId::parse(&id).unwrap();
+        let header = process.info(Query::Object(id)).unwrap().unwrap();
+        assert_eq!(header.size, 3);
     }
 }

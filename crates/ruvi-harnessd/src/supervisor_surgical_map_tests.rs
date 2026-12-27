@@ -22,8 +22,10 @@ use crate::cartography::{
     SharedBlobCache, SkipCause, TreeReader, TreeSymbols, index_tree_symbols,
 };
 use crate::git_reader::{
-    BlobRead, GitReadError, ObjectId, ReaderPool, Skipped, TreeFile, TreeListing,
+    BlobRead, GitReadError, ObjectId, ObjectReader, ReaderPool, SharedReader, Skipped, TreeChange,
+    TreeDiff, TreeFile, TreeListing,
 };
+use crate::review::{BlobSource, build_plan};
 
 const HASH: &str = "sha256-ast1:4444444444444444444444444444444444444444444444444444444444444444";
 
@@ -57,34 +59,52 @@ struct FakeGitReader {
     counters: Arc<Counters>,
 }
 
-impl FakeGitReader {
-    fn tree_of(&self, commit: ObjectId) -> Result<ObjectId, GitReadError> {
+fn not_found(id: ObjectId, expected: &'static str) -> GitReadError {
+    GitReadError::NotFound { id, expected }
+}
+
+impl ObjectReader for FakeGitReader {
+    fn tree_of(&mut self, commit: ObjectId) -> Result<ObjectId, GitReadError> {
         self.counters.tree_of_calls.fetch_add(1, Ordering::SeqCst);
-        self.commit_trees
-            .get(&commit)
-            .copied()
-            .ok_or(GitReadError::NotFound {
-                id: commit,
-                expected: "commit",
+        let err = || not_found(commit, "commit");
+        self.commit_trees.get(&commit).copied().ok_or_else(err)
+    }
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
+        TreeReader::read_blob(self, blob)
+    }
+    fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError> {
+        TreeReader::list_tree(self, tree)
+    }
+    fn changed_files(&mut self, _old: ObjectId, new: ObjectId) -> Result<TreeDiff, GitReadError> {
+        let skipped = Skipped::default();
+        let changes = TreeReader::list_tree(self, new)?
+            .files
+            .into_iter()
+            .map(|f| {
+                let (path, old, new) = (f.path, None, Some(f.blob));
+                TreeChange { path, old, new }
             })
+            .collect();
+        Ok(TreeDiff { changes, skipped })
+    }
+    fn history(&mut self, _commit: ObjectId) -> Result<Vec<TreeDiff>, GitReadError> {
+        Ok(Vec::new())
+    }
+}
+
+impl BlobSource for FakeGitReader {
+    fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
+        TreeReader::read_blob(self, blob)
     }
 }
 
 impl TreeReader for FakeGitReader {
     fn list_tree(&mut self, tree: ObjectId) -> Result<TreeListing, GitReadError> {
         self.counters.ls_tree_calls.fetch_add(1, Ordering::SeqCst);
-        let files = self
-            .trees
-            .get(&tree)
-            .cloned()
-            .ok_or(GitReadError::NotFound {
-                id: tree,
-                expected: "tree",
-            })?;
-        Ok(TreeListing {
-            files,
-            skipped: Skipped::default(),
-        })
+        let err = || not_found(tree, "tree");
+        let files = self.trees.get(&tree).cloned().ok_or_else(err)?;
+        let skipped = Skipped::default();
+        Ok(TreeListing { files, skipped })
     }
 
     fn read_blob(&mut self, blob: ObjectId) -> Result<BlobRead, GitReadError> {
@@ -93,13 +113,8 @@ impl TreeReader for FakeGitReader {
         {
             self.counters.manifest_reads.fetch_add(1, Ordering::SeqCst);
         }
-        self.blobs
-            .get(&blob)
-            .cloned()
-            .ok_or(GitReadError::NotFound {
-                id: blob,
-                expected: "blob",
-            })
+        let err = || not_found(blob, "blob");
+        self.blobs.get(&blob).cloned().ok_or_else(err)
     }
 }
 
@@ -150,15 +165,20 @@ impl Harness {
 
     fn add_commit(&self, commit: ObjectId, tree: ObjectId, files: Vec<(&str, ObjectId)>) {
         self.commit_trees.lock().unwrap().insert(commit, tree);
+        let executable = false;
         let entries = files
             .into_iter()
             .map(|(path, blob)| TreeFile {
                 path: path.to_owned(),
                 blob,
-                executable: false,
+                executable,
             })
             .collect();
         self.trees.lock().unwrap().insert(tree, entries);
+    }
+
+    fn add_blob(&self, blob: ObjectId, read: BlobRead) {
+        self.blobs.lock().unwrap().insert(blob, read);
     }
 
     fn set_status(&self, status: WorktreeStatus) {
@@ -170,6 +190,20 @@ impl Harness {
             path.to_owned(),
             content.map(str::to_owned).map_err(str::to_owned),
         );
+    }
+
+    fn shared_reader(
+        &self,
+    ) -> SharedReader<FakeGitReader, impl Fn() -> Result<FakeGitReader, GitReadError> + '_> {
+        self.readers.reader(&self.repo_dir, || {
+            self.counters.reader_opens.fetch_add(1, Ordering::SeqCst);
+            Ok(FakeGitReader {
+                commit_trees: self.commit_trees.lock().unwrap().clone(),
+                trees: self.trees.lock().unwrap().clone(),
+                blobs: self.blobs.lock().unwrap().clone(),
+                counters: Arc::clone(&self.counters),
+            })
+        })
     }
 }
 
@@ -184,31 +218,16 @@ impl MapBackend for Harness {
         if let Some(cached) = tree_cache.get_by_commit(&commit) {
             return Ok(cached);
         }
-        let mut reader = self.readers.reader(&self.repo_dir, || {
-            self.counters.reader_opens.fetch_add(1, Ordering::SeqCst);
-            Ok(FakeGitReader {
-                commit_trees: self.commit_trees.lock().unwrap().clone(),
-                trees: self.trees.lock().unwrap().clone(),
-                blobs: self.blobs.lock().unwrap().clone(),
-                counters: Arc::clone(&self.counters),
-            })
-        });
-        let tree = reader
-            .request(|reader| reader.tree_of(commit))
-            .map_err(|err| err.to_string())?;
+        let mut reader = self.shared_reader();
+        let tree = ObjectReader::tree_of(&mut reader, commit).map_err(|err| err.to_string())?;
         if let Some(cached) = tree_cache.get(&tree) {
             tree_cache.record_commit_tree(commit, tree);
             return Ok(cached);
         }
         let launch = || -> Command { panic!("unexpected helper spawn") };
-        let symbols = index_tree_symbols(
-            &mut reader,
-            &self.blob_cache,
-            &launch,
-            Duration::from_secs(1),
-            tree,
-        )
-        .map_err(|err| err.to_string())?;
+        let timeout = Duration::from_secs(1);
+        let symbols = index_tree_symbols(&mut reader, &self.blob_cache, &launch, timeout, tree)
+            .map_err(|err| err.to_string())?;
         Ok(tree_cache.insert(Some(commit), symbols))
     }
 
@@ -232,6 +251,7 @@ impl MapBackend for Harness {
         self.counters
             .dirty_index_calls
             .fetch_add(1, Ordering::SeqCst);
+        let refs = FileRefs::default();
         Ok(blobs
             .iter()
             .map(|bytes| {
@@ -239,10 +259,10 @@ impl MapBackend for Harness {
                 if text.contains("BROKEN") {
                     BlobIndex::Skipped(SkipCause::Crashed)
                 } else {
-                    let name = text.trim().to_owned();
+                    let symbols = vec![sym(text.trim(), 1, 2)];
                     BlobIndex::Symbols {
-                        symbols: vec![sym(&name, 1, 2)],
-                        refs: FileRefs::default(),
+                        symbols,
+                        refs: refs.clone(),
                     }
                 }
             })
@@ -257,15 +277,16 @@ impl MapSource for Harness {
 }
 
 fn status_with(head: ObjectId, changes: Vec<(&str, bool)>) -> WorktreeStatus {
+    let changes = changes
+        .into_iter()
+        .map(|(p, deleted)| Change {
+            path: p.to_owned(),
+            deleted,
+        })
+        .collect();
     WorktreeStatus {
         head: Some(head.as_str().to_owned()),
-        changes: changes
-            .into_iter()
-            .map(|(path, deleted)| Change {
-                path: path.to_owned(),
-                deleted,
-            })
-            .collect(),
+        changes,
         ..WorktreeStatus::default()
     }
 }
@@ -279,7 +300,7 @@ fn paginated_and_prefix_calls_reuse_cache_and_scope_dirty_reads() {
     let (commit, tree, manifest_blob) = (oid(1), oid(2), oid(3));
     let (a1, a2, b1) = (oid(10), oid(11), oid(12));
 
-    harness.blobs.lock().unwrap().insert(
+    harness.add_blob(
         manifest_blob,
         BlobRead::Bytes(b"[package]\nname = \"demo\"\n".to_vec()),
     );
@@ -334,10 +355,8 @@ fn paginated_and_prefix_calls_reuse_cache_and_scope_dirty_reads() {
         .repo_map(&json!({ "path_prefix": "crates/b/" }))
         .unwrap();
     assert!(b_map.contains("fn beta_edited"), "{b_map}");
-    assert_eq!(
-        *harness.counters.dirty_reads.lock().unwrap(),
-        vec!["crates/b/src/b1.rs".to_owned()]
-    );
+    let dirty = harness.counters.dirty_reads.lock().unwrap().clone();
+    assert_eq!(dirty, vec!["crates/b/src/b1.rs"]);
     assert_eq!(harness.counters.dirty_index_calls.load(Ordering::SeqCst), 1);
 }
 
@@ -350,11 +369,7 @@ fn skipped_committed_paths_and_head_transitions_stay_exact() {
     let (good, big) = (oid(24), oid(25));
 
     harness.seed_cached_blob(good, "ok_fn");
-    harness
-        .blobs
-        .lock()
-        .unwrap()
-        .insert(big, BlobRead::TooLarge { size: 99_999_999 });
+    harness.add_blob(big, BlobRead::TooLarge { size: 99_999_999 });
     harness.add_commit(
         commit1,
         tree1,
@@ -407,17 +422,16 @@ fn truncated_status_refuses_immediately() {
 #[test]
 fn slice_committed_handles_disjoint_and_unicode_bounds() {
     let mut files = BTreeMap::new();
-    for path in [
+    let paths = [
         "a/1.rs",
         "crates/a/lib.rs",
         "crates/a/z.rs",
         "crates/b/lib.rs",
         "z/9.rs",
-    ] {
-        files.insert(
-            path.to_owned(),
-            FileSymbols::new(path.to_owned(), vec![sym("f", 1, 2)]).unwrap(),
-        );
+    ];
+    for path in paths {
+        let sym_file = FileSymbols::new(path.to_owned(), vec![sym("f", 1, 2)]).unwrap();
+        files.insert(path.to_owned(), sym_file);
     }
     let committed = TreeSymbols {
         tree: oid(99),
@@ -426,7 +440,7 @@ fn slice_committed_handles_disjoint_and_unicode_bounds() {
         retryable: false,
     };
 
-    for (prefix, after) in [
+    for (path_prefix, after) in [
         ("", None),
         ("", Some("crates/a/lib.rs")),
         ("crates/a/", None),
@@ -436,10 +450,7 @@ fn slice_committed_handles_disjoint_and_unicode_bounds() {
         ("crates/a/", Some("crates/b/lib.rs")), // disjoint: after > prefix upper bound
         ("\u{10FFFF}", None),
     ] {
-        let query = MapQuery {
-            path_prefix: prefix,
-            after,
-        };
+        let query = MapQuery { path_prefix, after };
         let (sliced_files, sliced_skipped) = slice_committed(&committed, query);
         let expected_files: Vec<&str> = committed
             .files
@@ -448,10 +459,7 @@ fn slice_committed_handles_disjoint_and_unicode_bounds() {
             .map(String::as_str)
             .collect();
         let actual_files: Vec<&str> = sliced_files.keys().map(String::as_str).collect();
-        assert_eq!(
-            actual_files, expected_files,
-            "prefix={prefix:?} after={after:?}"
-        );
+        assert_eq!(actual_files, expected_files, "{path_prefix:?} {after:?}");
         let expected_skipped: Vec<&str> = committed
             .skipped
             .iter()
@@ -461,9 +469,23 @@ fn slice_committed_handles_disjoint_and_unicode_bounds() {
         let actual_skipped: Vec<&str> = sliced_skipped.iter().map(String::as_str).collect();
         assert_eq!(
             actual_skipped, expected_skipped,
-            "skipped prefix={prefix:?} after={after:?}"
+            "{path_prefix:?} {after:?}"
         );
     }
+}
+
+#[test]
+fn shared_reader_reuses_open_across_object_reader_and_blob_source() {
+    let h = Harness::new();
+    let (c, t, b) = (oid(40), oid(41), oid(42));
+    h.add_blob(b, BlobRead::Bytes(b"fn a() {}\n".to_vec()));
+    h.add_commit(c, t, vec![("src/lib.rs", b)]);
+    let mut r1 = h.shared_reader();
+    let tree = ObjectReader::tree_of(&mut r1, c).unwrap();
+    let diff = ObjectReader::changed_files(&mut r1, tree, tree).unwrap();
+    let mut r2 = h.shared_reader();
+    assert_eq!(build_plan(&mut r2, diff).unwrap().changes.len(), 1);
+    assert_eq!(h.counters.reader_opens.load(Ordering::SeqCst), 1);
 }
 
 #[derive(Debug)]
