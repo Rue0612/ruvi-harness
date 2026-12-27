@@ -12,13 +12,17 @@ use crate::chat_output::{self, TurnEnd};
 use crate::review::{self, REVIEW_POLICY, Reviews};
 use ruvi_plugin_sdk::tokio::host::Host;
 
-/// Whether a review may open: the daemon reviews turns, and no turn of the
-/// agent runs, whose end opens one. A resting agent has none, and is not
+/// Whether a review may open: the daemon reviews turns, the agent's branch is
+/// there, and no turn of the agent runs, whose end opens one. A resting agent has none, and is not
 /// started for it. Blocks on the daemon.
 fn no_turn_runs(target: &Target, worktree: &Path) -> bool {
     let client = DaemonClient::new(&target.socket);
     let call = |method| client.call(method, &json!({})).unwrap_or(Value::Null);
     if call("daemon/status")["writePolicy"] != REVIEW_POLICY {
+        return false;
+    }
+    let its = json!({ "repoPath": target.project_root, "id": target.id });
+    if client.call("worktree/get", &its).is_err() {
         return false;
     }
     // Without the list, a turn may be running.

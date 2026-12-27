@@ -4,7 +4,7 @@ Accepted, 2026-12-15. Decision 0006 renamed the table to `agents` and lets Ruvi 
 
 **Decision:** each agent is a table in the user's config, read only by the daemon.
 - **API key:** `inject` names a host, a header and a file with the value. The daemon reads it at start, adds it to the canary scanner, and the proxy sends it (decision 0002).
-- **Subscription:** the unmodified agent logs in by itself. Its login files (`home_files`) are mounted read-only in its private home, or copied with `copy = true`. The harness never reads, stores or forwards the token, but the agent can see it.
+- **Subscription:** the unmodified agent logs in by itself. Its login files (`home_files`) are mounted read-only in its private home, or copied with `copy = true`. The harness never reads, stores or forwards the token, but the agent can see it. Its requests to the provider are encrypted, so the secret check doesn't apply to them ([`ARCHITECTURE.md`](../../ARCHITECTURE.md) §3).
 - The harness sets `HOME`, `PATH`, `TMPDIR`, `GIT_CONFIG_GLOBAL` and the proxy variables. `env` can't.
 - Each agent has its own worktree, home, proxy and quota. `agent/stop` keeps the worktree.
 

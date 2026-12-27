@@ -11,6 +11,7 @@ use collective::plan::{Plan, Task};
 use collective::team::{Code, Failure, Together};
 use ruvi_harness_sandbox::RunStop;
 
+use crate::lifetime::Kind;
 use crate::supervisor::Supervisor;
 use crate::supervisor_joined::{Held, join_into};
 use crate::supervisor_team_run::LONGEST_WAIT;
@@ -61,8 +62,14 @@ impl Supervisor {
                     (!goal.is_over()).then(|| goal.team.to_test_together())
                 });
                 match next.flatten() {
-                    Some(Some(together)) => supervisor.test_and_tell(&goal, &tests, &together),
-                    Some(None) => supervisor.agents.changes().wait(seen, LONGEST_WAIT),
+                    Some(together) => {
+                        let runs = together.zip(supervisor.life.enter(Kind::Turn));
+                        if let Some((together, _busy)) = runs {
+                            supervisor.test_and_tell(&goal, &tests, &together);
+                        } else {
+                            supervisor.agents.changes().wait(seen, LONGEST_WAIT);
+                        }
+                    }
                     None => break,
                 }
             }
