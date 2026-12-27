@@ -17,6 +17,8 @@ use ruvi_harness_sandbox::{RunStop, SignInListen, SignInPort, Wait, send_answer}
 const REDIRECT: &str = "redirect_uri";
 /// What tells the answer to this sign-in from any other (RFC 6749, 10.12).
 const STATE: &str = "state";
+/// Of an address that isn't encrypted, which is fine only on this computer.
+const PLAIN: &str = "http:";
 const LOOPBACK_URLS: [&str; 2] = ["http://localhost:", "http://127.0.0.1:"];
 /// Lower ports belong to the system.
 const FIRST_USER_PORT: u16 = 1024;
@@ -43,12 +45,19 @@ impl Expected {
             _ => None,
         };
         let redirect = redirect.ok_or("its page doesn't say where the browser goes at the end")?;
-        let own = LOOPBACK_URLS.iter().find_map(|url| {
-            let start = redirect.get(..url.len())?;
-            let own = start.eq_ignore_ascii_case(url);
-            own.then(|| &redirect[url.len()..])
-        });
-        let Some(rest) = own else { return Ok(None) };
+        let after = |start: &str| {
+            let there = redirect.get(..start.len())?;
+            let same = there.eq_ignore_ascii_case(start);
+            same.then(|| &redirect[start.len()..])
+        };
+        let Some(rest) = LOOPBACK_URLS.into_iter().find_map(after) else {
+            return match after(PLAIN) {
+                // Another way to name this computer, or one that would send
+                // the answer over the network for all to read.
+                Some(_) => Err("its page sends the browser to an address that isn't safe"),
+                None => Ok(None),
+            };
+        };
         let rest = rest.split(['?', '#']).next().unwrap_or_default();
         let (port, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
         let port = port.parse().ok().filter(|port| *port >= FIRST_USER_PORT);

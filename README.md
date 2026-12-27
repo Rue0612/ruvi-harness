@@ -238,7 +238,7 @@ Each agent is a `[plugin.ruvi-harness.config.agents.<id>]` table. Ruvi downloads
 
 A key you write replaces the driver's default completely.
 
-New `sites` count once the harness restarts: by itself when no agent works, or with `:Harness restart`, which stops the agents at work. A site you remove closes at once.
+New `sites` count once the harness restarts: by itself when no agent works, or with `:Harness restart`, which stops the agents at work. A site you remove from every agent closes at once, and one that another agent still lists with that restart.
 
 Agents and the harness see none of your files outside the project, so an agent that needs them doesn't work: `home_files` and `tool_paths` stop it with a message ([decision 0085](./docs/decisions/0085-ruvi-makes-every-sandbox.md)).
 
