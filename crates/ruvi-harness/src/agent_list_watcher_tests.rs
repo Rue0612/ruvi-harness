@@ -56,15 +56,17 @@ struct CountingDaemon {
 /// counters.
 fn spawn_counting_daemon(dir: &Path, script: Vec<(Value, Value)>) -> CountingDaemon {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
-    let accepted = Arc::new(AtomicUsize::new(0));
-    let active = Arc::new(AtomicUsize::new(0));
-    let requests = Arc::new(AtomicUsize::new(0));
-    let (acc, act, req) = (
+    let (accepted, active, requests) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let (acc, act, req, script) = (
         Arc::clone(&accepted),
         Arc::clone(&active),
         Arc::clone(&requests),
+        Arc::new(script),
     );
-    let script = Arc::new(script);
     std::thread::spawn(move || {
         while let Ok((mut stream, _)) = listener.accept_verified() {
             let (acc, act, req, script) = (
@@ -124,14 +126,36 @@ fn spawn_counting_daemon(dir: &Path, script: Vec<(Value, Value)>) -> CountingDae
 
 #[cfg(target_os = "linux")]
 fn thread_count() -> usize {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap();
-    status
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
         .lines()
         .find_map(|line| line.strip_prefix("Threads:"))
         .unwrap()
         .trim()
         .parse()
         .unwrap()
+}
+
+/// Re-executes `test_name` alone in a child process so `/proc/self/status`
+/// `Threads:` is not polluted by unrelated parallel unit tests.
+#[cfg(target_os = "linux")]
+fn run_isolated(test_name: &str) -> bool {
+    const ENV: &str = "RUVI_HARNESS_ISOLATED_THREAD_TEST";
+    if std::env::var_os(ENV).is_some() {
+        return false;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
+        .env(ENV, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "isolated `{test_name}` failed:\n{stdout}\n{stderr}"
+    );
+    true
 }
 
 #[tokio::test]
@@ -204,15 +228,8 @@ async fn team_waits_and_agents_map_share_one_persistent_connection() {
     map.closed(&json!({ "flow": 10 }));
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    assert_eq!(
-        daemon.accepted.load(Ordering::SeqCst),
-        1,
-        "both consumers must share exactly 1 Unix socket connection"
-    );
-    assert!(
-        daemon.requests.load(Ordering::SeqCst) >= 3,
-        "multiple sequential agent/list requests must reuse the single connection"
-    );
+    assert_eq!(daemon.accepted.load(Ordering::SeqCst), 1);
+    assert!(daemon.requests.load(Ordering::SeqCst) >= 3);
 
     following.abort();
     watcher.stop();
@@ -220,6 +237,12 @@ async fn team_waits_and_agents_map_share_one_persistent_connection() {
 
 #[tokio::test]
 async fn rapid_map_open_and_close_keeps_one_connection_and_no_thread_growth() {
+    #[cfg(target_os = "linux")]
+    if run_isolated(
+        "agent_list_watcher::tests::rapid_map_open_and_close_keeps_one_connection_and_no_thread_growth",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let daemon = spawn_counting_daemon(
         dir.path(),
@@ -268,19 +291,12 @@ async fn rapid_map_open_and_close_keeps_one_connection_and_no_thread_growth() {
         tokio::task::yield_now().await;
     }
 
-    assert!(
-        daemon.active.load(Ordering::SeqCst) <= 1,
-        "active daemon connections must stay at most 1"
-    );
-    assert_eq!(
-        daemon.accepted.load(Ordering::SeqCst),
-        1,
-        "rapid open/close cycles must reuse the single persistent connection"
-    );
+    assert!(daemon.active.load(Ordering::SeqCst) <= 1);
+    assert_eq!(daemon.accepted.load(Ordering::SeqCst), 1);
     #[cfg(target_os = "linux")]
     assert!(
         thread_count() <= threads_before,
-        "client thread count must not grow across open/close cycles (before={threads_before}, after={})",
+        "client thread count grew (before={threads_before}, after={})",
         thread_count()
     );
     watcher.stop();
@@ -293,43 +309,23 @@ async fn watcher_recovers_after_daemon_restart_and_resets_seen() {
     let accepted = Arc::new(AtomicUsize::new(0));
     let acc = Arc::clone(&accepted);
     std::thread::spawn(move || {
-        // First connection: serve one snapshot, then drop connection (EOF).
-        let (mut stream1, _) = listener.accept_verified().unwrap();
-        acc.fetch_add(1, Ordering::SeqCst);
-        let mut reader1 = BufReader::new(stream1.try_clone().unwrap());
-        let mut line = String::new();
-        reader1.read_line(&mut line).unwrap();
-        let req1: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(req1["params"]["seen"], Value::Null);
-        writeln!(
-            stream1,
-            "{}",
-            json!({ "id": req1["id"], "result": agents_only_payload("idle", 1) })
-        )
-        .unwrap();
-        drop(reader1);
-        drop(stream1);
-
-        // Second connection after reconnect: must reset seen to null.
-        let (mut stream2, _) = listener.accept_verified().unwrap();
-        acc.fetch_add(1, Ordering::SeqCst);
-        let mut reader2 = BufReader::new(stream2.try_clone().unwrap());
-        let mut line2 = String::new();
-        reader2.read_line(&mut line2).unwrap();
-        let req2: Value = serde_json::from_str(&line2).unwrap();
-        assert_eq!(
-            req2["params"]["seen"],
-            Value::Null,
-            "reconnect must reset seen to None"
-        );
-        writeln!(
-            stream2,
-            "{}",
-            json!({ "id": req2["id"], "result": agents_only_payload("working", 1) })
-        )
-        .unwrap();
-        let mut hold = String::new();
-        let _ = reader2.read_line(&mut hold);
+        let serve_one = |state: &str, hold: bool| {
+            let (mut stream, _) = listener.accept_verified().unwrap();
+            acc.fetch_add(1, Ordering::SeqCst);
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let req: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(req["params"]["seen"], Value::Null);
+            let reply = json!({ "id": req["id"], "result": agents_only_payload(state, 1) });
+            writeln!(stream, "{reply}").unwrap();
+            if hold {
+                let mut eof = String::new();
+                let _ = reader.read_line(&mut eof);
+            }
+        };
+        serve_one("idle", false);
+        serve_one("working", true);
     });
 
     let watcher = AgentListWatcher::with_timings(Timings {
@@ -424,6 +420,12 @@ async fn team_waits_refresh_reuses_cached_snapshot_without_new_connection() {
 
 #[tokio::test]
 async fn steady_state_burst_uses_one_connection_and_zero_extra_threads() {
+    #[cfg(target_os = "linux")]
+    if run_isolated(
+        "agent_list_watcher::tests::steady_state_burst_uses_one_connection_and_zero_extra_threads",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let script: Vec<_> = (1_u64..=8)
         .map(|n| {
@@ -474,7 +476,11 @@ async fn steady_state_burst_uses_one_connection_and_zero_extra_threads() {
     assert_eq!(daemon.accepted.load(Ordering::SeqCst), 1);
     assert!(daemon.requests.load(Ordering::SeqCst) >= 6);
     #[cfg(target_os = "linux")]
-    assert!(thread_count() <= threads_before);
+    assert!(
+        thread_count() <= threads_before,
+        "thread count grew during burst (before={threads_before}, after={})",
+        thread_count()
+    );
 
     map.closed(&json!({ "flow": 20 }));
     following.abort();
