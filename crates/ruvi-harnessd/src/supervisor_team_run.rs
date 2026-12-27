@@ -314,6 +314,7 @@ impl Supervisor {
             prompt,
             mode: Some(ExecutionMode::Build),
             confirm: true,
+            keep: false,
             cancelled: None,
             diagnostics: None,
             marked: Vec::new(),

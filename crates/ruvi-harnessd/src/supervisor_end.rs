@@ -66,7 +66,7 @@ fn kind_of(method: &str) -> Kind {
         | "team/answer" => Kind::Turn,
         "sign_in/start" => Kind::SignIn,
         "review/proofs" | "review/mutants" => Kind::Proof,
-        "agent/list" => Kind::Watch,
+        "agent/list" | "turn/watch" => Kind::Watch,
         _ if method.starts_with("daemon/") => Kind::Watch,
         _ => Kind::Quick,
     }
@@ -155,13 +155,14 @@ impl Supervisor {
     pub fn leave(&self, why: Leaving) {
         // Who waits for news hears it and goes.
         self.agents.changes().tell();
-        self.life
-            .drain(&[Kind::Quick, Kind::Login, Kind::Watch], QUICK_WAIT);
+        self.life.drain(&[Kind::Quick, Kind::Login], QUICK_WAIT);
         // From here on nothing of what is cut counts as an agent's failure.
         self.goals.freeze();
         self.signing_in.cancel();
         self.close_all_agents();
-        self.life.drain(&[Kind::Turn, Kind::SignIn], TURN_WAIT);
+        // Who watches a turn hears how it ended.
+        let rest = [Kind::Turn, Kind::SignIn, Kind::Watch];
+        self.life.drain(&rest, TURN_WAIT);
         // One that was just opening.
         self.close_all_agents();
         if why == Leaving::Retired {
