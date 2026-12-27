@@ -11,7 +11,7 @@ Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message
 - **Deleting is for good, and asks first** (2026-12-26). Cancel is picked when the question opens and Delete has no letter of its own, so typing `dd` out of habit deletes nothing. For a running agent the question is "Stop and delete": the agent ends, then the chat goes.
 - **A long chat's log is compacted,** and read by byte offset, so opening it costs no more than its size. A compaction that fails stops neither saving nor opening.
 - An id stays taken while its chat is saved, so no other agent gets the chat.
-- Six messages: `chat/save`, `chat/list`, `chat/read`, `chat/delete`, `chat/continue` and `chat/reviewed`, which keeps how far you finished the agent's reviews.
+- Seven messages: `chat/save`, `chat/list`, `chat/read`, `chat/delete`, `chat/continue`, `chat/reviewed`, which keeps how far you finished the agent's reviews, and `chat/place`, which says where the chat opens. When the worktree is gone it makes an empty directory in its place (2026-12-27), because a Ruvi tab needs one: before, opening such a chat started its agent.
 
 **Why:** closing Ruvi or stopping an agent lost the conversation.
 
