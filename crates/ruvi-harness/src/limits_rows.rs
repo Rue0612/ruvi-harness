@@ -2,6 +2,7 @@
 //! was spent and may be, and the values to pick from. Only lines;
 //! `limits_view` asks the daemon and takes the keys.
 
+use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::spend_format::{format_tokens, format_usd};
 use ruvi_plugin_sdk::protocol::{Span, Style};
 use serde::{Deserialize, Serialize};
@@ -18,8 +19,8 @@ const STEPS: [u64; 3] = [1, 2, 5];
 const HIGHER: usize = 3;
 const NO_LIMIT: &str = "no limit";
 /// Columns of the parts of a line.
-const NAME_COLUMNS: usize = 21;
-const ABOUT_COLUMNS: usize = 20;
+const NAME_COLUMNS: usize = 20;
+const ABOUT_COLUMNS: usize = 19;
 
 /// A figure of one agent, or of all together.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
@@ -171,7 +172,7 @@ fn spender(screen: &mut Screen, name: &str, about: &str, whose: Whose, figures: 
 pub fn limits(of: &Limits) -> Screen {
     let mut screen = Screen::default();
     if let Some(agent) = &of.agent {
-        let id = clean(&agent.id);
+        let id = cut_chars(&clean(&agent.id), ABOUT_COLUMNS - 1);
         let figures = Both {
             cost: agent.cost,
             tokens: agent.tokens,
@@ -198,7 +199,7 @@ pub fn limits(of: &Limits) -> Screen {
     screen
 }
 
-/// The limits to pick from: a step under the one there is, when it is still
+/// The limits to pick from: every 1/2/5 step under the one there is that stays
 /// above what was used, that one, and some above.
 fn offered(smallest: u64, used: u64, cap: Option<u64>) -> Vec<u64> {
     let ladder =
@@ -208,10 +209,15 @@ fn offered(smallest: u64, used: u64, cap: Option<u64>) -> Vec<u64> {
                 .filter_map(move |step| scale.checked_mul(*step))
         });
     let floor = cap.unwrap_or(0).max(used);
-    let under = cap.and_then(|cap| {
-        let steps = ladder.clone().take_while(|value| *value < cap);
-        steps.filter(|value| *value > used).last()
-    });
+    let under: Vec<u64> = cap
+        .map(|cap| {
+            ladder
+                .clone()
+                .take_while(|value| *value < cap)
+                .filter(|value| *value > used)
+                .collect()
+        })
+        .unwrap_or_default();
     let higher = ladder.filter(|value| *value > floor).take(HIGHER);
     under.into_iter().chain(cap).chain(higher).collect()
 }
@@ -278,6 +284,17 @@ pub fn pick(of: &Limits, whose: Whose) -> Screen {
         ),
     }
     screen
+}
+
+/// The [`Row::Pick`] marked `now` for `whose` and `figure`, or `None` when
+/// `config.toml` holds per-agent values instead of one chosen cap.
+#[must_use]
+pub(crate) fn current_row(of: &Limits, whose: Whose, figure: Figure) -> Option<Row> {
+    if whose == Whose::Each && from_config(of, figure) {
+        return None;
+    }
+    let (_, cap) = figures(of, whose, figure);
+    Some(Row::Pick(figure, cap))
 }
 
 fn from_config(of: &Limits, figure: Figure) -> bool {
