@@ -6,6 +6,10 @@
 //! exposes the `sandbox-exec` trampoline from `ruvi-harness-sandbox`.
 
 #[cfg(unix)]
+mod agent_list_watcher;
+#[cfg(unix)]
+mod agent_list_wire;
+#[cfg(unix)]
 mod agents_map;
 #[cfg(unix)]
 mod agents_map_cards;

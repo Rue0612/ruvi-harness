@@ -19,14 +19,6 @@ use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
-#[cfg(unix)]
-use crate::agents_map::AgentsMap;
-#[cfg(unix)]
-use crate::areas_screen::AreasScreen;
-#[cfg(unix)]
-use crate::chat::Chats;
-#[cfg(unix)]
-use crate::chats_view::ChatsView;
 use crate::commands::{
     self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, Outcome, Subcommand,
     WORKTREES_COMMAND_NAME,
@@ -35,13 +27,17 @@ use crate::complete;
 pub(crate) use crate::confirm::ask_user;
 use crate::diagnostics;
 #[cfg(unix)]
-use crate::home::{Home, Place};
-#[cfg(unix)]
-use crate::plan_text::{PlanTexts, WRITTEN};
-#[cfg(unix)]
-use crate::team_waits::TeamWaits;
-#[cfg(unix)]
-use crate::worktrees_view::WorktreesView;
+use crate::{
+    agent_list_watcher::AgentListWatcher,
+    agents_map::AgentsMap,
+    areas_screen::AreasScreen,
+    chat::Chats,
+    chats_view::ChatsView,
+    home::{Home, Place},
+    plan_text::{PlanTexts, WRITTEN},
+    team_waits::TeamWaits,
+    worktrees_view::WorktreesView,
+};
 #[cfg(unix)]
 use tabs::Windows;
 
@@ -89,12 +85,7 @@ pub async fn run() -> io::Result<()> {
             break;
         }
     }
-    #[cfg(unix)]
-    plugin.chats.finish().await;
-    #[cfg(unix)]
-    if let Some(session) = &plugin.session {
-        plugin.texts.finish(session.config.saved_chats_days);
-    }
+    plugin.finish().await;
     host.close();
     let _ = writer.await;
     Ok(())
@@ -147,6 +138,8 @@ struct Plugin {
     #[cfg(unix)]
     home: Home,
     #[cfg(unix)]
+    watcher: AgentListWatcher,
+    #[cfg(unix)]
     map: AgentsMap,
     #[cfg(unix)]
     waits: TeamWaits,
@@ -167,6 +160,8 @@ impl Plugin {
     fn new(host: Host) -> Self {
         #[cfg(unix)]
         let home = Home::default();
+        #[cfg(unix)]
+        let watcher = AgentListWatcher::default();
         Self {
             #[cfg(unix)]
             chats: Chats::new(host.clone(), home.sign_ins.clone()),
@@ -179,9 +174,11 @@ impl Plugin {
             #[cfg(unix)]
             home,
             #[cfg(unix)]
-            map: AgentsMap::default(),
+            map: AgentsMap::with_watcher(watcher.clone()),
             #[cfg(unix)]
-            waits: TeamWaits::default(),
+            waits: TeamWaits::with_watcher(watcher.clone()),
+            #[cfg(unix)]
+            watcher,
             #[cfg(unix)]
             teams: AreasScreen::default(),
             #[cfg(unix)]

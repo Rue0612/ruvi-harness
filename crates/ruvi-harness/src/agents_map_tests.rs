@@ -7,6 +7,7 @@ use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::agent_list_watcher::OLD_DAEMON;
 
 const FLOW: u64 = 4;
 
@@ -15,23 +16,23 @@ fn one(state: &str) -> Value {
         "state": state, "task": "Do it", "now": null }])
 }
 
-/// Answers each `agent/list` in turn, checking the number it has seen. The
-/// last one waits for a change that never comes.
+/// Answers each `agent/list` in turn over one persistent connection, checking
+/// the number it has seen. The last one waits for a change that never comes.
 fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept_verified().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut held = Vec::new();
         for (seen, answer) in answers {
-            let (mut stream, _) = listener.accept_verified().unwrap();
             let mut line = String::new();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
             reader.read_line(&mut line).unwrap();
             let request: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(request["method"], "agent/list");
             assert_eq!(request["params"]["seen"], seen);
             if answer.is_null() {
                 held.push(stream);
-                continue;
+                break;
             }
             writeln!(
                 stream,

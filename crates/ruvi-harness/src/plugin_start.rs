@@ -24,4 +24,16 @@ impl Plugin {
             self.tell_user(Level::Warn, &problem);
         }
     }
+
+    /// Cleans up plugin background tasks and saved state on exit.
+    pub(super) async fn finish(&self) {
+        #[cfg(unix)]
+        {
+            self.chats.finish().await;
+            self.watcher.stop();
+            if let Some(session) = &self.session {
+                self.texts.finish(session.config.saved_chats_days);
+            }
+        }
+    }
 }

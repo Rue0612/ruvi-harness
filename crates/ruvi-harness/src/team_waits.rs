@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ruvi_plugin_sdk::protocol::{METHOD_NOT_FOUND, UiPendingItem, UiPendingParams, methods};
 use serde_json::Value;
 
-use crate::agents_map::{GROUPED, RETRY, running};
+use crate::agent_list_watcher::AgentListWatcher;
 use crate::chat::{Chats, one_line, team_place};
 use crate::outcome::Agent;
 use crate::team_asks::listed;
@@ -38,39 +38,46 @@ struct State {
 
 /// What the teams want, as the daemon said last.
 #[derive(Clone, Default)]
-pub struct TeamWaits(Arc<Mutex<State>>);
+pub struct TeamWaits {
+    state: Arc<Mutex<State>>,
+    watcher: AgentListWatcher,
+}
 
 impl TeamWaits {
+    /// Creates team waits sharing `watcher` with other plugin views.
+    pub fn with_watcher(watcher: AgentListWatcher) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(State::default())),
+            watcher,
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         // A panic while holding the lock leaves the state usable.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Shows what the teams of the project `root` want, until Ruvi closes.
     pub async fn follow(self, host: Host, chats: Chats, root: PathBuf, socket: PathBuf) {
         let root = root.canonicalize().unwrap_or(root);
         let mut heard = chats.news().listen();
-        let mut seen = None;
+        let mut sub = self.watcher.subscribe(socket);
+        if let Some(Ok(now)) = sub.borrow_and_mark() {
+            self.lock().teams = now.teams;
+        }
         loop {
-            let next = running(&socket, seen);
-            tokio::pin!(next);
-            let answer = loop {
-                self.show(&host, &chats, &root).await;
-                tokio::select! {
-                    answer = &mut next => break answer,
-                    _ = heard.changed() => {}
+            self.show(&host, &chats, &root).await;
+            tokio::select! {
+                changed = sub.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    if let Some(Ok(now)) = sub.latest() {
+                        self.lock().teams = now.teams;
+                    }
                 }
-            };
-            let pause = if let Ok(now) = answer {
-                seen = Some(now.seen);
-                self.lock().teams = now.teams;
-                GROUPED
-            } else {
-                // A daemon that starts again counts from the start.
-                seen = None;
-                RETRY
-            };
-            tokio::time::sleep(pause).await;
+                _ = heard.changed() => {}
+            }
         }
     }
 
@@ -115,7 +122,7 @@ impl TeamWaits {
 
     /// Asks the daemon now, and shows what it says in the open chats.
     pub async fn refresh(&self, host: &Host, chats: &Chats, socket: &Path) {
-        if let Ok(now) = running(socket, None).await {
+        if let Ok(now) = self.watcher.snapshot(socket.to_path_buf()).await {
             self.lock().teams = now.teams;
         }
         self.show_in_chats(host, chats);

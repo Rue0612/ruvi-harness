@@ -6,18 +6,17 @@
 //! in the daemon for something to change, so an idle map costs nothing.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
-use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{INVALID_PARAMS, Level, methods};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::Notify;
 
+use crate::agent_list_watcher::{AgentListSubscription, AgentListWatcher};
 pub use crate::agents_map_cards::OnMap;
 use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, cards};
 use crate::agents_map_changes::changes;
@@ -33,15 +32,8 @@ use crate::team_tidy::Tidy;
 
 /// The tab's title.
 const TITLE: &str = "Harness map";
-/// Changes this close together show at once.
-pub const GROUPED: Duration = Duration::from_millis(200);
-/// How long the open map waits to look for a daemon that stopped.
-pub const RETRY: Duration = Duration::from_secs(5);
 /// Why no map opens in a Ruvi without its layout.
 const OLD_RUVI: &str = "this Ruvi has no map of agents (Ruvi decision 0042); update it";
-/// Why there is no map with a daemon that doesn't say what agents do.
-const OLD_DAEMON: &str =
-    "this ruvi-harnessd doesn't say what agents do; update it and start it again";
 
 /// The open map.
 struct Open {
@@ -107,6 +99,8 @@ pub struct AgentsMap {
     pub plans: PlanView,
     /// The places before each tidy-up, to put them back.
     undo: Arc<Mutex<Vec<Born>>>,
+    /// Shared `agent/list` watcher.
+    watcher: AgentListWatcher,
 }
 
 #[derive(Deserialize)]
@@ -165,29 +159,17 @@ impl Source {
             });
         }
     }
-
-    async fn ask(&self, seen: Option<u64>) -> Result<Running, String> {
-        running(&self.place.socket, seen).await
-    }
-}
-
-/// Asks the daemon for the agents, or for the next change after `seen`.
-/// A thread of its own waits, so that it never keeps the plugin running.
-pub async fn running(socket: &Path, seen: Option<u64>) -> Result<Running, String> {
-    let client = DaemonClient::new(socket);
-    let (tx, rx) = oneshot::channel();
-    std::thread::spawn(move || {
-        let params = seen.map_or(Value::Null, |seen| json!({ "seen": seen }));
-        let answer = client.call("agent/list", &params);
-        let running = answer
-            .map_err(|err| told(&err))
-            .and_then(|answer| serde_json::from_value(answer).map_err(|_| OLD_DAEMON.to_owned()));
-        let _ = tx.send(running);
-    });
-    rx.await.unwrap_or_else(|err| Err(err.to_string()))
 }
 
 impl AgentsMap {
+    /// Creates a map sharing `watcher` with other plugin views.
+    pub fn with_watcher(watcher: AgentListWatcher) -> Self {
+        Self {
+            watcher,
+            ..Self::default()
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
         // A panic while holding the lock leaves the state usable.
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
@@ -249,7 +231,8 @@ impl AgentsMap {
             plans: self.plans.clone(),
             undo: Arc::clone(&self.undo),
         };
-        let running = source.ask(None).await.map_err(|err| (Level::Warn, err))?;
+        let mut sub = self.watcher.subscribe(source.place.socket.clone());
+        let running = sub.initial().await.map_err(|err| (Level::Warn, err))?;
         let map = source.cards(&running);
         let params = json!({
             "title": TITLE,
@@ -277,40 +260,43 @@ impl AgentsMap {
             tidy: map.tidy,
             socket: source.place.socket.clone(),
         });
-        tokio::spawn(self.clone().follow(source, flow, running, shown));
+        tokio::spawn(self.clone().follow(source, flow, running, shown, sub));
         Ok(())
     }
 
     /// Shows every change until map `flow` closes.
-    async fn follow(self, source: Source, flow: u64, mut running: Running, mut shown: Shown) {
+    async fn follow(
+        self,
+        source: Source,
+        flow: u64,
+        mut running: Running,
+        mut shown: Shown,
+        mut sub: AgentListSubscription,
+    ) {
         let mut problem = None;
         let mut heard = source.chats.news().listen();
         loop {
+            if !self
+                .show(&source, flow, &running, problem.as_deref(), &mut shown)
+                .await
             {
-                let next = source.ask(problem.is_none().then_some(running.seen));
-                tokio::pin!(next);
-                // Shows what this Ruvi knows while the daemon has no news.
-                loop {
-                    if !self
-                        .show(&source, flow, &running, problem.as_deref(), &mut shown)
-                        .await
-                    {
+                return;
+            }
+            tokio::select! {
+                changed = sub.changed() => {
+                    if changed.is_err() {
                         return;
                     }
-                    let answer = tokio::select! {
-                        answer = &mut next => answer,
-                        _ = heard.changed() => continue,
-                        () = self.closing.notified() => continue,
-                    };
-                    match answer {
-                        Ok(answer) => (running, problem) = (answer, None),
-                        Err(err) => problem = Some(err),
+                    if let Some(answer) = sub.latest() {
+                        match answer {
+                            Ok(answer) => (running, problem) = (answer, None),
+                            Err(err) => problem = Some(err),
+                        }
                     }
-                    break;
                 }
+                _ = heard.changed() => {}
+                () = self.closing.notified() => {}
             }
-            let pause = if problem.is_some() { RETRY } else { GROUPED };
-            tokio::time::sleep(pause).await;
         }
     }
 
