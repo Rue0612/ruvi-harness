@@ -75,14 +75,26 @@ impl Fixture {
         }
     }
 
-    fn remove(&self, discard: bool) -> Result<(), String> {
+    fn call(&self, method: &str, discard: bool) -> Result<Value, String> {
         let params = json!({ "repoPath": self.repo, "id": self.id, "discard": discard });
-        let call = json!({ "id": 1, "method": "worktree/remove", "params": params });
+        let call = json!({ "id": 1, "method": method, "params": params });
         let answer = self.sup.handle_request(&call).unwrap();
         match &answer["error"]["message"] {
             Value::String(problem) => Err(problem.clone()),
-            _ => Ok(()),
+            _ => Ok(answer["result"].clone()),
         }
+    }
+
+    fn remove(&self, discard: bool) -> Result<(), String> {
+        self.call("worktree/remove", discard).map(drop)
+    }
+
+    fn save_chat(&self) {
+        let key = ChatKey::new(&self.repo, &self.id).unwrap();
+        let chat = json!({ "id": self.id, "backend": "claude", "sessionId": "s", "lastUsed": 1 });
+        let chat = serde_json::from_value(chat).unwrap();
+        let hold = self.sup.chats.hold(&key).unwrap();
+        self.sup.chats.store(&hold, &chat).unwrap();
     }
 
     /// Neither `:harness remove` nor `:harness discard` works, and both say
@@ -154,4 +166,42 @@ fn a_lock_of_the_user_keeps_the_worktree() {
     let fx = Fixture::new();
     fx.lock("mine");
     fx.assert_kept("mine");
+}
+
+/// A chat opens where its agent will work, before there is anything there.
+#[test]
+fn a_chat_has_a_place_without_its_worktree() {
+    let fx = Fixture::new();
+    let place = |fx: &Fixture| fx.call("chat/place", false).unwrap()["worktree"].clone();
+    assert_eq!(place(&fx), json!(fx.worktree));
+    assert!(fx.worktree.join("lib.rs").exists());
+
+    fx.remove(false).unwrap();
+    fx.call("chat/place", false).unwrap_err();
+    assert!(!fx.worktree.exists(), "an id with no chat gets no place");
+    fx.save_chat();
+    assert_eq!(place(&fx), json!(fx.worktree));
+    assert!(fx.worktree.read_dir().unwrap().next().is_none());
+
+    let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
+    let head = || Ok("HEAD".to_owned());
+    let (made, remade) = store.get_or_remake(&fx.id, head).unwrap();
+    assert!(remade && made.path == fx.worktree);
+    assert!(fx.worktree.join("lib.rs").exists());
+}
+
+#[test]
+fn deleting_a_chat_leaves_no_empty_place() {
+    let fx = Fixture::new();
+    fx.save_chat();
+    fx.remove(false).unwrap();
+    fx.call("chat/place", false).unwrap();
+    fx.call("chat/delete", false).unwrap();
+    assert!(!fx.worktree.exists());
+
+    // One with files stays.
+    let fx = Fixture::new();
+    fx.save_chat();
+    fx.call("chat/delete", false).unwrap();
+    assert!(fx.worktree.join("lib.rs").exists());
 }
