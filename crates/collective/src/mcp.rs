@@ -4,26 +4,20 @@
 //! `collective_read_capsule`) so external tools can connect over stdio without
 //! pulling in any editor, daemon, or LLM SDK dependency.
 
-use ruvi_plugin_sdk::jsonrpc::result_response;
-use ruvi_plugin_sdk::mcp::{DispatchAction, McpConfig, McpDispatcher, ServerInfo};
-pub use ruvi_plugin_sdk::protocol::{INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use serde_json::{Value, json};
 
 use crate::store::CollectiveStore;
 
+/// JSON-RPC version string.
+const JSONRPC_VERSION: &str = "2.0";
 /// MCP protocol revision advertised by this stub.
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
-
-const MCP_CONFIG: McpConfig<'static> = McpConfig {
-    server: ServerInfo {
-        name: "collective",
-        version: env!("CARGO_PKG_VERSION"),
-    },
-    default_version: MCP_PROTOCOL_VERSION,
-    supported_versions: &[MCP_PROTOCOL_VERSION],
-    instructions: None,
-    require_initialize: false,
-};
+/// JSON-RPC error code: method not found.
+pub const METHOD_NOT_FOUND: i64 = -32601;
+/// JSON-RPC error code: invalid params.
+pub const INVALID_PARAMS: i64 = -32602;
+/// JSON-RPC error code: internal error.
+pub const INTERNAL_ERROR: i64 = -32603;
 
 /// Tool name: list stored task capsule identifiers.
 pub const TOOL_LIST_CAPSULES: &str = "collective_list_capsules";
@@ -47,14 +41,29 @@ impl McpHandler {
     /// notifications (messages without an `id`).
     #[must_use]
     pub fn handle(&self, message: &Value) -> Option<Value> {
-        let mut dispatcher = McpDispatcher::new(MCP_CONFIG);
-        match dispatcher.dispatch(message, tools_list, |_| Ok(())) {
-            DispatchAction::Silent => None,
-            DispatchAction::Reply(reply) => Some(reply),
-            DispatchAction::ToolCall { id, params } => {
-                Some(result_response(&id, self.call_tool(&params)))
-            }
-        }
+        let id = message.get("id")?;
+        let Some(method) = message.get("method").and_then(Value::as_str) else {
+            return Some(error_response(id, INVALID_PARAMS, "missing method"));
+        };
+        let params = message.get("params").unwrap_or(&Value::Null);
+        let outcome = match method {
+            "initialize" => Ok(json!({
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": { "tools": {} },
+                "serverInfo": {
+                    "name": "collective",
+                    "version": env!("CARGO_PKG_VERSION"),
+                }
+            })),
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(tools_list()),
+            "tools/call" => self.call_tool(params),
+            _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
+        };
+        Some(match outcome {
+            Ok(result) => json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": result }),
+            Err((code, msg)) => error_response(id, code, &msg),
+        })
     }
 
     fn call_tool(&self, params: &Value) -> Result<Value, (i64, String)> {
@@ -116,6 +125,14 @@ fn tool_json_result<T: serde::Serialize>(value: &T) -> Value {
     let text = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned());
     json!({
         "content": [{ "type": "text", "text": text }]
+    })
+}
+
+fn error_response(id: &Value, code: i64, message: &str) -> Value {
+    json!({
+        "jsonrpc": JSONRPC_VERSION,
+        "id": id,
+        "error": { "code": code, "message": message }
     })
 }
 

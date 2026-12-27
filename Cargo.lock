@@ -121,7 +121,6 @@ dependencies = [
 name = "collective"
 version = "0.1.5"
 dependencies = [
- "ruvi-plugin-sdk",
  "serde",
  "serde_json",
  "sha2",
