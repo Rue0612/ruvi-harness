@@ -17,8 +17,8 @@ pub enum Zone {
     Agent,
     /// Zone B: `ruvi-harnessd` user supervisor daemon (Trusted Computing Base).
     Supervisor,
-    /// Zone C: per-command offline console sandbox (zero network, zero secrets,
-    /// fresh PID/IPC namespaces, canary `.env`).
+    /// Zone C: per-command offline console sandbox (zero network, no API
+    /// key or login, fresh PID/IPC namespaces, canary `.env`).
     Console,
 }
 
