@@ -2,6 +2,7 @@
 //! Zone C in the agent's worktree, and the programs the repository configures
 //! (`fsmonitor`, pager, external diff, textconv) never run.
 
+mod service;
 mod zone_c;
 
 use std::fs;
@@ -13,7 +14,7 @@ use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_shell_git::{ShellGit, ZoneCGit};
 use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
 use serde_json::json;
-use zone_c::{Leases, zone, zone_c_available};
+use zone_c::{Leases, zone};
 
 /// Programs the hostile configuration names (hook name, config key); each
 /// would create a marker file.
@@ -96,7 +97,7 @@ fn hostile_repo(root: &Path) -> (AgentGit, std::path::PathBuf) {
 /// command takes one console lease and returns it.
 #[test]
 fn git_reads_a_hostile_repository_without_running_its_programs() {
-    if !zone_c_available("shell_git_zone") {
+    if !service::is_there("shell_git_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

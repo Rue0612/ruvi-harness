@@ -53,9 +53,7 @@ fn sandbox() -> Option<IndexerSandbox> {
         return None;
     };
     let sandboxes = Sandboxes::new(trampoline);
-    if !sandboxes.available() {
-        assert!(std::env::var_os(CI_ENV).is_none(), "bwrap is not installed");
-        eprintln!("skipping real-helper checks: bwrap is not installed");
+    if !crate::service::is_there("indexer") {
         return None;
     }
     Some(IndexerSandbox { sandboxes, helper })
@@ -282,7 +280,7 @@ mod linux {
             shims.path().to_path_buf(),
             repo.path().join(".git/objects"),
         )
-        .expect("git and bwrap in PATH");
+        .expect("git in PATH");
         let mut reader = match GitReader::open(spec) {
             Ok(reader) => reader,
             Err(GitReadError::GitTooOld { found }) => {
@@ -378,7 +376,7 @@ mod linux {
             shims.path().to_path_buf(),
             repo.path().join(".git/objects"),
         )
-        .expect("git and bwrap in PATH");
+        .expect("git in PATH");
         let mut reader = match GitReader::open(spec.clone()) {
             Ok(reader) => reader,
             Err(GitReadError::GitTooOld { found }) => {

@@ -1,5 +1,7 @@
 //! Errors of the git reader.
 
+use ruvi_harness_sandbox::SandboxError;
+
 use super::listing::MalformedOutput;
 use super::object_id::ObjectId;
 use super::shim::ShimError;
@@ -14,10 +16,9 @@ pub enum GitReadError {
     /// No git program was found in `$PATH`.
     #[error("git was not found in PATH")]
     GitNotFound,
-    /// No `bwrap` program was found in `$PATH`: reader processes never run
-    /// without their namespaces.
-    #[error("bwrap (bubblewrap) was not found in PATH; install it to read repositories")]
-    BubblewrapNotFound,
+    /// Nobody to ask for a sandbox: reader processes never run without one.
+    #[error(transparent)]
+    NoSandbox(SandboxError),
     /// The daemon's own program, which starts every confined process, is
     /// unknown.
     #[error("no sandbox trampoline")]

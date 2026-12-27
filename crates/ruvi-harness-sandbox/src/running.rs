@@ -2,9 +2,16 @@
 
 use std::fs::File;
 use std::io;
+#[cfg(target_os = "linux")]
+use std::os::fd::OwnedFd;
+#[cfg(target_os = "linux")]
+use std::os::unix::process::ExitStatusExt;
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 
-use crate::spawner::spawn_on_spawner_thread;
+#[cfg(target_os = "linux")]
+use ruvi_plugin_sdk::services::{Files, Sandbox, SandboxRequest, StartError};
 
 /// What the standard streams of a program are.
 #[derive(Debug)]
@@ -26,6 +33,21 @@ pub enum Output {
     Pipe,
     /// To an open file.
     File(File),
+}
+
+#[cfg(target_os = "linux")]
+impl Output {
+    /// The program's end of it, and this process's.
+    fn ends(self) -> io::Result<(Option<OwnedFd>, Option<OwnedFd>)> {
+        Ok(match self {
+            Self::Discard => (None, None),
+            Self::Pipe => {
+                let (reader, writer) = io::pipe()?;
+                (Some(writer.into()), Some(reader.into()))
+            }
+            Self::File(file) => (Some(file.into()), None),
+        })
+    }
 }
 
 impl From<Output> for Stdio {
@@ -56,12 +78,12 @@ impl Launch for Command {
             Stdio::null()
         };
         self.stdin(stdin).stdout(pipes.stdout).stderr(pipes.stderr);
-        let mut child = spawn_on_spawner_thread(self)?;
+        let mut child = self.spawn()?;
         Ok(Running {
             stdin: child.stdin.take(),
             stdout: child.stdout.take(),
             stderr: child.stderr.take(),
-            child,
+            program: Program::Child(child),
         })
     }
 }
@@ -76,16 +98,70 @@ pub struct Running {
     pub stdout: Option<ChildStdout>,
     /// Its errors, when that is a pipe.
     pub stderr: Option<ChildStderr>,
-    child: Child,
+    program: Program,
+}
+
+/// What a [`Running`] stands for.
+#[derive(Debug)]
+enum Program {
+    /// A process of this one, in a test.
+    Child(Child),
+    /// A sandbox that Ruvi's service made.
+    #[cfg(target_os = "linux")]
+    Asked(Sandbox),
+}
+
+/// How the program of a sandbox ended with `code`. A signal that ended it is
+/// 128 plus its number there.
+#[cfg(target_os = "linux")]
+fn status_of(code: i32) -> ExitStatus {
+    /// Where the exit code is in what the system says of an end.
+    const CODE_SHIFT: i32 = 8;
+    ExitStatus::from_raw((code & 0xff) << CODE_SHIFT)
 }
 
 impl Running {
+    /// Asks Ruvi's service at `socket` for the sandbox of `request`.
+    ///
+    /// # Errors
+    /// The service refuses it, or can't be asked.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn ask(socket: &Path, request: SandboxRequest, pipes: Pipes) -> io::Result<Self> {
+        let (theirs, stdin) = if pipes.stdin {
+            let (reader, writer) = io::pipe()?;
+            (Some(OwnedFd::from(reader)), Some(OwnedFd::from(writer)))
+        } else {
+            (None, None)
+        };
+        let (their_stdout, stdout) = pipes.stdout.ends()?;
+        let (their_stderr, stderr) = pipes.stderr.ends()?;
+        let files = Files {
+            stdin: theirs,
+            stdout: their_stdout,
+            stderr: their_stderr,
+        };
+        let sandbox = Sandbox::start(socket, request, &files).map_err(|err| match err {
+            StartError::Io(err) => err,
+            refused @ StartError::Refused(_) => io::Error::other(refused),
+        })?;
+        Ok(Self {
+            stdin: stdin.map(ChildStdin::from),
+            stdout: stdout.map(ChildStdout::from),
+            stderr: stderr.map(ChildStderr::from),
+            program: Program::Asked(sandbox),
+        })
+    }
+
     /// How it ended, if it did.
     ///
     /// # Errors
     /// The system can't tell.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        self.child.try_wait()
+        match &mut self.program {
+            Program::Child(child) => child.try_wait(),
+            #[cfg(target_os = "linux")]
+            Program::Asked(sandbox) => Ok(sandbox.try_wait()?.map(status_of)),
+        }
     }
 
     /// Closes its input and waits for its end.
@@ -94,7 +170,11 @@ impl Running {
     /// The system can't tell.
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
         drop(self.stdin.take());
-        self.child.wait()
+        match &mut self.program {
+            Program::Child(child) => child.wait(),
+            #[cfg(target_os = "linux")]
+            Program::Asked(sandbox) => sandbox.wait().map(status_of),
+        }
     }
 
     /// Ends it now. Nothing happens if it already ended.
@@ -102,7 +182,15 @@ impl Running {
     /// # Errors
     /// The system refuses.
     pub fn kill(&mut self) -> io::Result<()> {
-        self.child.kill()
+        match &mut self.program {
+            Program::Child(child) => child.kill(),
+            // Closed already when it ended.
+            #[cfg(target_os = "linux")]
+            Program::Asked(sandbox) => match sandbox.kill() {
+                Err(err) if err.kind() == io::ErrorKind::NotConnected => Ok(()),
+                killed => killed,
+            },
+        }
     }
 }
 

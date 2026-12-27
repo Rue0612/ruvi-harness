@@ -9,6 +9,7 @@ description = "Zero-trust OS sandbox, strict egress host validation, and console
 publish = false
 
 [dependencies]
+ruvi-plugin-sdk.workspace = true
 aho-corasick.workspace = true
 rustls.workspace = true
 serde.workspace = true
@@ -18,15 +19,13 @@ webpki-roots.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock.workspace = true
-libc.workspace = true
 rustix.workspace = true
-seccompiler.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 
 [[test]]
-name = "bwrap_zones"
+name = "real_zones"
 harness = false
 
 [lints]

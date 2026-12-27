@@ -111,7 +111,7 @@ fn worktree_of(sup: &Supervisor, fx: &Fixture, id: &str) -> PathBuf {
 /// not built).
 pub fn assert_unavailable(why: &str) {
     assert!(
-        why.contains("version floor") || why.contains("indexer") || why.contains("bwrap"),
+        why.contains("version floor") || why.contains("indexer"),
         "{why}"
     );
 }

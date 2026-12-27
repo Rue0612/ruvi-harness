@@ -1,48 +1,21 @@
-environment of bwrap: empty
-bwrap starts in: /
---unshare-user
---disable-userns
---unshare-all
---die-with-parent
---new-session
---clearenv
---dev /dev
---proc /proc
---ro-bind-try /bin /bin
---ro-bind-try /etc /etc
---ro-bind-try /lib /lib
---ro-bind-try /lib32 /lib32
---ro-bind-try /lib64 /lib64
---ro-bind-try /opt /opt
---ro-bind-try /sbin /sbin
---ro-bind-try /usr /usr
---ro-bind-try /nix/store /nix/store
---bind $ROOT/browser-data/sign-in/agent-fake/callback /run/ruvi-harness/callback
---ro-bind $ROOT/browser-data/sign-in/agent-fake/zone-start/proxy /run/ruvi-harness/proxy
---ro-bind-try $ROOT/bin $ROOT/bin
---ro-bind-try $ROOT/driver $ROOT/driver
---ro-bind-try $ROOT/tools $ROOT/tools
---ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
---bind $ROOT/browser-data/shared/sign-in/agent-fake/new $ROOT/browser-data/shared/sign-in/agent-fake/kept
---ro-bind-try $ROOT/browser-data/sign-in/agent-fake/zone-start/git $ROOT/browser-data/sign-in/agent-fake/zone-start/git
---bind-try $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
---bind-try $ROOT/browser-data/sign-in/agent-fake/zone-start/work $ROOT/browser-data/sign-in/agent-fake/zone-start/work
---ro-bind $ROOT/browser-data/sign-in/agent-fake/zone-start/ruvi-ro-empty-N $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.cargo
---ro-bind $ROOT/browser-data/sign-in/agent-fake/zone-start/ruvi-ro-empty-N $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.claude
---ro-bind /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.envrc
---ro-bind /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.git
---ro-bind /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.gitattributes
---ro-bind /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.gitmodules
---ro-bind /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.mcp.json
---ro-bind $ROOT/browser-data/sign-in/agent-fake/zone-start/ruvi-ro-empty-N $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.ruvi
+--mount-writable $ROOT/browser-data/sign-in/agent-fake/callback /run/ruvi-harness/callback
+--mount $ROOT/browser-data/sign-in/agent-fake/zone-start/proxy /run/ruvi-harness/proxy
+--mount-writable $ROOT/browser-data/shared/sign-in/agent-fake/new $ROOT/browser-data/shared/sign-in/agent-fake/kept
+--hide $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.cargo
+--hide $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.claude
+--mount /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.envrc
+--mount /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.git
+--mount /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.gitattributes
+--mount /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.gitmodules
+--mount /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.mcp.json
+--hide $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.ruvi
 --chdir $ROOT/browser-data/sign-in/agent-fake/zone-start/work
---setenv PATH $ROOT/bin
---setenv TMPDIR $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
+--setenv DRIVER_MODE test
 --setenv GIT_CONFIG_GLOBAL /dev/null
 --setenv HOME $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp/home
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
 --setenv TOOL_DIR $ROOT/browser-data/shared/sign-in/agent-fake/kept
---setenv DRIVER_MODE test
--- $ROOT/daemon/ruvi-harnessd sandbox-exec
 --read /usr
 --read /lib
 --read /lib32
@@ -58,12 +31,13 @@ bwrap starts in: /
 --read /proc/self
 --read $ROOT/browser-data/sign-in/agent-fake/zone-start/git
 --read $ROOT/bin
---read $ROOT/tools
 --read $ROOT/driver
+--read $ROOT/daemon/ruvi-harnessd
 --write /dev/null
 --write $ROOT/browser-data/sign-in/agent-fake/zone-start/work
 --write $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
 --write $ROOT/browser-data/shared/sign-in/agent-fake/kept
+--write /run/ruvi-harness/callback
 --execute /lib
 --execute /lib32
 --execute /lib64
@@ -77,11 +51,14 @@ bwrap starts in: /
 --execute /opt
 --execute $ROOT/browser-data/sign-in/agent-fake/zone-start/work
 --execute $ROOT/bin
---execute $ROOT/tools
 --execute $ROOT/driver
---proxy-socket /run/ruvi-harness/proxy/proxy.sock
---callback-socket /run/ruvi-harness/callback/callback.sock
+--execute $ROOT/daemon/ruvi-harnessd
+--listen-local /run/ruvi-harness/callback
+--loopback
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
+-- $ROOT/daemon/ruvi-harnessd zone-relay
+--proxy-socket /run/ruvi-harness/proxy/proxy.sock
+--callback-socket /run/ruvi-harness/callback/callback.sock
 -- $ROOT/driver/driver
 --serve sign-in start

@@ -790,10 +790,9 @@ version = "0.1.5"
 dependencies = [
  "aho-corasick",
  "landlock",
- "libc",
  "rustix",
  "rustls",
- "seccompiler",
+ "ruvi-plugin-sdk",
  "serde",
  "serde_json",
  "tempfile",
@@ -810,6 +809,7 @@ dependencies = [
  "libc",
  "rustix",
  "ruvi-harness-sandbox",
+ "ruvi-plugin-sdk",
  "serde",
  "serde_json",
  "sha2",
@@ -821,8 +821,9 @@ dependencies = [
 [[package]]
 name = "ruvi-plugin-sdk"
 version = "0.3.0"
-source = "git+https://github.com/Rue0612/ruvi?rev=03d96e9a3db08d2a286a7dcadc708f721679efc0#03d96e9a3db08d2a286a7dcadc708f721679efc0"
+source = "git+https://github.com/Rue0612/ruvi?rev=3e58de802a6a8442be16f941e0cc934b41100f89#3e58de802a6a8442be16f941e0cc934b41100f89"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "tokio",
@@ -850,15 +851,6 @@ dependencies = [
  "ref-cast",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "seccompiler"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
-dependencies = [
- "libc",
 ]
 
 [[package]]

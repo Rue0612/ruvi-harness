@@ -1,7 +1,8 @@
 //! `list_files`, `search_text` and `create_file` together in a real Zone C,
-//! over a worktree with the git directory an agent gets. Needs bwrap, so it
+//! over a worktree with the git directory an agent gets. Needs Ruvi's service, so it
 //! runs in Linux CI and is skipped elsewhere.
 
+mod service;
 mod zone_c;
 
 use std::fs;
@@ -17,7 +18,7 @@ use ruvi_harnessd::agent_surgical::{SurgicalReads, ZoneCReader};
 use ruvi_harnessd::git::Git;
 use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
 use serde_json::json;
-use zone_c::{Leases, zone, zone_c_available};
+use zone_c::{Leases, zone};
 
 fn host_git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
@@ -34,7 +35,7 @@ fn host_git(dir: &Path, args: &[&str]) {
 /// ignored one is refused, and the sandbox's own files are not listed.
 #[test]
 fn a_created_file_is_listed_found_and_seen_by_git() {
-    if !zone_c_available("agent_files_zone") {
+    if !service::is_there("agent_files_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

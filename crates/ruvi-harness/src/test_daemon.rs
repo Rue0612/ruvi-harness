@@ -184,6 +184,15 @@ impl Ruvi {
             .complete(&json!({ "id": call["id"], "result": result }));
     }
 
+    /// Refuses the next call, which must be a `method`.
+    pub async fn refuse(&mut self, method: &str) {
+        let call = self.call().await;
+        assert_eq!(call["method"], method);
+        let error = json!({ "code": -32000, "message": "refused" });
+        self.host
+            .complete(&json!({ "id": call["id"], "error": error }));
+    }
+
     /// Skips an answer to one of Ruvi's own requests.
     pub async fn skip(&mut self) {
         let answer = self.calls.recv().await.unwrap();

@@ -89,14 +89,7 @@ impl Plugin {
         self.problems.extend(problem);
         self.granted = params.granted;
         #[cfg(unix)]
-        let daemon = Daemon::started_by(
-            self.host.clone(),
-            // Without it, one started by hand.
-            params.service_socket.unwrap_or_else(|| {
-                let own = ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
-                params.data_dir.join(own)
-            }),
-        );
+        let daemon = Daemon::started_by(self.host.clone(), params.service_socket);
         self.session = Some(Session {
             #[cfg(unix)]
             daemon,

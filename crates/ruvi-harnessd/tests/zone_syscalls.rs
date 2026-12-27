@@ -3,6 +3,7 @@
 #![cfg(target_os = "linux")]
 
 mod ran;
+mod service;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -37,17 +38,14 @@ def attempt(label, action):
 /// Linux CI must be able to run these tests; elsewhere they are skipped when
 /// something they need is missing.
 fn can_run() -> bool {
-    let works = |program: &str, args: &[&str]| {
-        Command::new(program)
-            .args(args)
-            .output()
-            .is_ok_and(|output| output.status.success())
-    };
-    let ready = works("bwrap", &["--unshare-all", "--ro-bind", "/", "/", "true"])
-        && works(PYTHON, &["-c", "import ctypes"]);
+    if !service::is_there("zone_syscalls") {
+        return false;
+    }
+    let python = Command::new(PYTHON).args(["-c", "import ctypes"]).output();
+    let works = python.is_ok_and(|output| output.status.success());
     let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
-    assert!(ready || !in_ci, "bwrap and Python must work in CI");
-    ready
+    assert!(works || !in_ci, "Python must work in CI");
+    works
 }
 
 #[derive(Clone, Copy, Debug)]

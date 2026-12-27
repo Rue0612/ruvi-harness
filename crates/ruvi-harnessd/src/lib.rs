@@ -68,7 +68,7 @@ pub mod cartography;
 pub mod chats;
 #[cfg(unix)]
 pub mod client;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub mod clients;
 mod computer;
 pub mod config;
@@ -79,7 +79,7 @@ mod config_program;
 pub mod config_sign_in;
 #[cfg(unix)]
 pub mod connection;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub mod daemon;
 #[cfg(unix)]
 pub mod daemon_lock;

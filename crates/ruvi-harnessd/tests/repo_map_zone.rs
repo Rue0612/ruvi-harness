@@ -1,9 +1,10 @@
 //! `repo_map` over a real worktree: the committed files come from git's
 //! objects through the confined reader and parser helper, and the files the
 //! agent changed are read again in its Zone C, so the map shows the
-//! worktree as it is now. Needs bwrap, so it runs in Linux CI and is
+//! worktree as it is now. Needs Ruvi's service, so it runs in Linux CI and is
 //! skipped elsewhere.
 
+mod service;
 mod zone_c;
 
 use std::fs;
@@ -20,7 +21,7 @@ use ruvi_harnessd::supervisor::Supervisor;
 use ruvi_harnessd::supervisor_surgical_map::WorktreeMap;
 use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
 use serde_json::json;
-use zone_c::{Leases, zone, zone_c_available};
+use zone_c::{Leases, zone};
 
 fn host_git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
@@ -37,7 +38,7 @@ fn host_git(dir: &Path, args: &[&str]) {
 /// show in the map as they are now, before any commit.
 #[test]
 fn the_map_shows_the_worktree_as_it_is_now() {
-    if !zone_c_available("repo_map_zone") {
+    if !service::is_there("repo_map_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -106,7 +107,7 @@ fn the_map_shows_the_worktree_as_it_is_now() {
 /// deleted in the worktree all produce exact `repo_map` output.
 #[test]
 fn multi_page_prefix_and_unindexed_worktree_walks() {
-    if !zone_c_available("repo_map_zone") {
+    if !service::is_there("repo_map_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

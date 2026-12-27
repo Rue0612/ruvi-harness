@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::json;
 
-use ruvi_harness_sandbox::Sandboxes;
+use ruvi_harness_sandbox::{SandboxError, Sandboxes};
 
 use crate::cartography::{
     DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, TreeIndex, find_indexer, index_tree,
@@ -186,7 +186,7 @@ impl Supervisor {
             .ok_or("the indexer helper is not installed next to the daemon")?;
         let sandboxes = Sandboxes::new(trampoline);
         if !sandboxes.available() {
-            return Err("bwrap is not in PATH".to_owned());
+            return Err(SandboxError::NoService.to_string());
         }
         Ok(IndexerSandbox { sandboxes, helper })
     }

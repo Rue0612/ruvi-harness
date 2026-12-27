@@ -1,8 +1,8 @@
-//! What the sandboxes (`bwrap --unshare-all`, then Landlock) of
-//! zero-trust Zones A and C ask for (Ruvi ADR 0009 & ADR 0015).
+//! What the sandboxes of zero-trust Zones A and C ask for (Ruvi ADR 0009 &
+//! ADR 0015).
 //!
 //! Neither Zone A (agents/drivers) nor Zone C (offline console commands) ever
-//! receives `--share-net`. Protected worktree paths (`.git`, `.claude`, `.ruvi`,
+//! shares the computer's network. Protected worktree paths (`.git`, `.claude`, `.ruvi`,
 //! `.mcp.json`, `.envrc`) are mounted read-only on top of the writable
 //! worktree, including empty read-only overlays over absent paths (preventing
 //! CVE-2026-25725).
@@ -13,21 +13,17 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-#[cfg(target_os = "linux")]
-use crate::bwrap_exec::create_empty_guard_dir;
-use crate::bwrap_exec::wait_with_timeout;
 use crate::path_guard::PathEscapeError;
 use crate::place::{Sandbox, Sandboxes};
 use crate::policy::SandboxPolicy;
 use crate::request::{Mount, Network, SandboxRequest};
+use crate::run_capped::wait_with_timeout;
 use crate::run_stop::RunStop;
 use crate::worktree_guards::collect_worktree_guards;
 
-pub use crate::bwrap_exec::MAX_ZONE_C_OUTPUT_BYTES;
-pub use crate::bwrap_specs::{StubGuard, ZoneASpec, ZoneCSpec, ZoneGit, is_mount_placeholder};
+pub use crate::run_capped::MAX_ZONE_C_OUTPUT_BYTES;
+pub use crate::specs::{StubGuard, ZoneASpec, ZoneCSpec, ZoneGit, is_mount_placeholder};
 
-/// Bubblewrap executable name searched on `$PATH`.
-pub const BUBBLEWRAP_PROGRAM: &str = "bwrap";
 /// Default wall-clock timeout for Zone C console commands.
 pub const DEFAULT_CONSOLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Worktree directories mounted read-only (with an empty overlay if absent).
@@ -46,14 +42,14 @@ pub(crate) const WORKTREE_DOT_ENV: &str = ".env";
 /// Worktree direnv script, which shows nothing in Zones A and C.
 pub(crate) const WORKTREE_DOT_ENVRC: &str = ".envrc";
 
-/// Why a top-level `bwrap + Landlock` sandbox launch failed.
+/// Why a sandbox launch failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
-    /// `bwrap` was not found on `$PATH` (fail-closed: never run unconfined).
-    #[error("bubblewrap (`{BUBBLEWRAP_PROGRAM}`) is not installed on PATH")]
-    BubblewrapMissing,
-    /// Platform does not support Linux `bwrap + Landlock` namespaces.
-    #[error("top-level bwrap + Landlock sandbox is only supported on Linux")]
+    /// Nobody to ask for a sandbox (fail-closed: never run unconfined).
+    #[error("only Ruvi makes the sandboxes, and it didn't start this harness")]
+    NoService,
+    /// Platform does not support Linux sandboxes.
+    #[error("sandboxes are only supported on Linux")]
     UnsupportedPlatform,
     /// A path violated worktree confinement or used a symlink escape.
     #[error(transparent)]
@@ -93,7 +89,7 @@ pub struct RunOutcome {
 
 impl Sandboxes {
     /// The sandbox of an agent or a driver running `program` in Zone A. The
-    /// trampoline relays its `proxy.sock` on a loopback port and exports it as
+    /// relay passes its `proxy.sock` on a loopback port and exports it as
     /// `HTTP_PROXY`/`HTTPS_PROXY`. Keep the guard until the program ended:
     /// dropping it removes what the mounts left in the worktree.
     ///
@@ -105,9 +101,9 @@ impl Sandboxes {
         program: &OsStr,
         args: &[OsString],
     ) -> Result<(Sandbox, StubGuard), SandboxError> {
-        self.with_guard_dir(spec.tmp_dir, |empty_ro_dir| {
-            self.zone_a_request(spec, empty_ro_dir, program, args)
-        })
+        self.check()?;
+        let (request, guard) = self.zone_a_request(spec, program, args)?;
+        Ok((self.sandbox(request), guard))
     }
 
     /// Runs a command in Zone C with a wall-clock timeout, which kills its
@@ -139,52 +135,28 @@ impl Sandboxes {
         input: Option<&[u8]>,
         stop: &RunStop,
     ) -> Result<RunOutcome, SandboxError> {
-        let (mut sandbox, _guard) = self.with_guard_dir(spec.tmp_dir, |empty_ro_dir| {
-            zone_c_request(spec, empty_ro_dir, program, args)
-        })?;
+        self.check()?;
+        let (request, _guard) = zone_c_request(spec, program, args)?;
+        let mut sandbox = self.sandbox(request);
         let input = input.map(<[u8]>::to_vec);
         Ok(wait_with_timeout(&mut sandbox, spec.timeout, input, stop)?)
     }
 
-    /// The sandbox that `build` asks for, given a new empty directory to cover
-    /// others with. The guard owns that directory.
-    #[cfg(target_os = "linux")]
-    fn with_guard_dir(
-        &self,
-        tmp_dir: &Path,
-        build: impl FnOnce(&Path) -> Result<(SandboxRequest, StubGuard), SandboxError>,
-    ) -> Result<(Sandbox, StubGuard), SandboxError> {
+    /// Fail-closed: nothing is prepared for a sandbox that nobody would make.
+    fn check(&self) -> Result<(), SandboxError> {
+        if !cfg!(target_os = "linux") {
+            return Err(SandboxError::UnsupportedPlatform);
+        }
         if !self.available() {
-            return Err(SandboxError::BubblewrapMissing);
+            return Err(SandboxError::NoService);
         }
-        let empty_ro_dir = create_empty_guard_dir(tmp_dir)?;
-        match build(&empty_ro_dir) {
-            Ok((request, mut guard)) => {
-                guard.own_empty_ro_dir(empty_ro_dir);
-                Ok((self.sandbox(request), guard))
-            }
-            Err(err) => {
-                let _ = std::fs::remove_dir(&empty_ro_dir);
-                Err(err)
-            }
-        }
-    }
-
-    /// Fail-closed on non-Linux hosts until platform parity exists (ADR 0006).
-    #[cfg(not(target_os = "linux"))]
-    fn with_guard_dir(
-        &self,
-        _tmp_dir: &Path,
-        _build: impl FnOnce(&Path) -> Result<(SandboxRequest, StubGuard), SandboxError>,
-    ) -> Result<(Sandbox, StubGuard), SandboxError> {
-        Err(SandboxError::UnsupportedPlatform)
+        Ok(())
     }
 
     /// What an agent or driver in Zone A may see and do.
     pub(crate) fn zone_a_request(
         &self,
         spec: &ZoneASpec<'_>,
-        empty_ro_dir: &Path,
         program: &OsStr,
         args: &[OsString],
     ) -> Result<(SandboxRequest, StubGuard), SandboxError> {
@@ -195,9 +167,11 @@ impl Sandboxes {
             &mut mounts,
             spec.worktree,
             spec.git.link,
-            empty_ro_dir,
             spec.canary_env_file,
         )?;
+        for dir in spec.hidden_dirs {
+            mounts.insert(dir.to_path_buf(), Mount::nothing());
+        }
         let mut read_only = |source: &Path, dest: &Path| {
             mounts.insert(dest.to_path_buf(), Mount::read_only(source));
         };
@@ -207,9 +181,6 @@ impl Sandboxes {
         for dest in &shims {
             read_only(&self.own_program, dest);
         }
-        for dir in spec.hidden_dirs {
-            read_only(empty_ro_dir, dir);
-        }
         read_only(spec.proxy_socket_dir, Path::new(crate::ZONE_A_PROXY_DIR));
         if let Some(mcp_dir) = spec.mcp_socket_dir {
             read_only(mcp_dir, Path::new(crate::ZONE_A_MCP_DIR));
@@ -217,8 +188,8 @@ impl Sandboxes {
             policy.read.push(self.own_program.clone());
             policy.execute.push(self.own_program.clone());
         }
-        // Mounted writable for the trampoline, which binds the socket before it
-        // applies the policy; the policy lets the program write nothing there.
+        // Mounted writable for the relay, which binds the socket and then gives
+        // that right up.
         let callback = spec
             .callback_dir
             .map(|dir| (dir, Path::new(crate::ZONE_A_CALLBACK_DIR)));
@@ -234,7 +205,6 @@ impl Sandboxes {
 /// What an offline console command in Zone C may see and do.
 pub(crate) fn zone_c_request(
     spec: &ZoneCSpec<'_>,
-    empty_ro_dir: &Path,
     program: &OsStr,
     args: &[OsString],
 ) -> Result<(SandboxRequest, StubGuard), SandboxError> {
@@ -243,7 +213,6 @@ pub(crate) fn zone_c_request(
         &mut mounts,
         spec.worktree,
         spec.git.link,
-        empty_ro_dir,
         spec.canary_env_file,
     )?;
     let target_dir = spec.cargo_target_dir;
@@ -302,5 +271,5 @@ fn zone_request(
 }
 
 #[cfg(test)]
-#[path = "bwrap_tests.rs"]
+#[path = "zone_specs_tests.rs"]
 mod tests;

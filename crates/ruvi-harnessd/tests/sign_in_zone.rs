@@ -15,6 +15,8 @@ use ruvi_harnessd::sign_in::{Account, SignIn};
 use ruvi_harnessd::sign_in_start::{SigningIn, StartError};
 use serde_json::json;
 
+mod service;
+
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
 const LOGIN_HOST: &str = "login.example.com";
 /// A driver whose login is the file `login`. `status` renews it as a real one
@@ -54,16 +56,6 @@ name = "reached the computer" if reached else "me"
 print(json.dumps({"account": {"name": name, "plan": None, "endsAt": None}}))
 "#;
 
-fn bwrap_works() -> bool {
-    let works = std::process::Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "true"])
-        .status()
-        .is_ok_and(|status| status.success());
-    let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
-    assert!(works || !in_ci, "bwrap must work in CI");
-    works
-}
-
 /// The sign-in of a service that keeps its own things apart from the login.
 fn sign_in(home: &Path, config: &BackendConfig) -> SignIn {
     let shared = SharedDir::new(&home.join("shared"));
@@ -88,7 +80,7 @@ fn config(driver: &Path, users: &Path, hosts: &[&str]) -> BackendConfig {
 
 #[test]
 fn the_driver_renews_the_login_and_sees_nothing_else() {
-    if !bwrap_works() {
+    if !service::is_there("sign_in_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -120,7 +112,7 @@ fn the_driver_renews_the_login_and_sees_nothing_else() {
 /// The program Ruvi installed runs in the zone, before the user's own copy.
 #[test]
 fn the_driver_finds_the_program_that_ruvi_installed() {
-    if !bwrap_works() {
+    if !service::is_there("sign_in_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -147,7 +139,7 @@ fn the_driver_finds_the_program_that_ruvi_installed() {
 /// is shared.
 #[test]
 fn the_user_signs_in_with_the_browser() {
-    if !bwrap_works() {
+    if !service::is_there("sign_in_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

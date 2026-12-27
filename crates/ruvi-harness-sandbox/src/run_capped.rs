@@ -1,22 +1,16 @@
-//! Process execution, timeout handling, temporary mount-guard directory
-//! creation, and `$PATH` lookup for `bwrap` launchers.
+//! Runs a program with a time limit and bounded output, and finds programs in
+//! `$PATH`.
 
-#[cfg(target_os = "linux")]
-use std::collections::hash_map::RandomState;
 use std::ffi::OsStr;
 use std::fs;
-#[cfg(target_os = "linux")]
-use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "linux")]
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::bwrap::RunOutcome;
 use crate::run_stop::{PipesClosed, RunStop};
 use crate::running::{Launch, Output, Pipes, Running};
+use crate::zone_specs::RunOutcome;
 
 /// Maximum captured bytes per output stream (`stdout` and `stderr`) for a
 /// Zone C command (16 MiB). Bytes beyond this cap are drained to `io::sink()`
@@ -27,119 +21,6 @@ pub const MAX_ZONE_C_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const POST_EOF_REAP_POLL: Duration = Duration::from_millis(5);
 /// Total pipe readers (`stdout` + `stderr`) signaling the exit [`Condvar`].
 const PIPE_READER_COUNT: u8 = 2;
-/// Prefix of the temporary empty directory used for read-only missing guards.
-#[cfg(target_os = "linux")]
-const EMPTY_GUARD_DIR_PREFIX: &str = "ruvi-ro-empty";
-/// Prefix of the per-user private parent directory used when `tmp_dir`'s parent
-/// is not already owner-only (`0700`).
-#[cfg(target_os = "linux")]
-const GUARD_PARENT_PREFIX: &str = "ruvi-ro-guards";
-/// Permissions of an empty read-only mount guard directory.
-#[cfg(target_os = "linux")]
-const GUARD_DIR_MODE: u32 = 0o500;
-/// Permissions of the private parent directory holding mount guards.
-#[cfg(target_os = "linux")]
-const GUARD_PARENT_MODE: u32 = 0o700;
-/// Maximum collision retries when creating a unique empty guard directory.
-#[cfg(target_os = "linux")]
-const MAX_GUARD_DIR_ATTEMPTS: usize = 32;
-
-#[cfg(target_os = "linux")]
-static GUARD_SEQ: AtomicU64 = AtomicU64::new(1);
-
-/// Creates an empty `0500` mount-guard directory inside a private `0700` parent
-/// owned by the current effective UID (never directly inside world-writable
-/// `/tmp` with a predictable path).
-#[cfg(target_os = "linux")]
-pub(crate) fn create_empty_guard_dir(tmp_dir: &Path) -> io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-
-    let parent = resolve_private_guard_parent(tmp_dir)?;
-    let pid = std::process::id();
-    for _ in 0..MAX_GUARD_DIR_ATTEMPTS {
-        let seq = GUARD_SEQ.fetch_add(1, Ordering::Relaxed);
-        let mut hasher = RandomState::new().build_hasher();
-        hasher.write_u32(pid);
-        hasher.write_u64(seq);
-        let nonce = hasher.finish();
-        let path = parent.join(format!("{EMPTY_GUARD_DIR_PREFIX}-{pid}-{seq}-{nonce:016x}"));
-        let mut builder = fs::DirBuilder::new();
-        builder.mode(GUARD_DIR_MODE);
-        match builder.create(&path) {
-            Ok(()) => return Ok(path),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "could not allocate unique empty guard directory",
-    ))
-}
-
-#[cfg(target_os = "linux")]
-fn resolve_private_guard_parent(tmp_dir: &Path) -> io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-
-    let uid = rustix::process::geteuid().as_raw();
-    if let Some(parent) = tmp_dir.parent()
-        && is_private_owned_dir(parent, uid)
-    {
-        return Ok(parent.to_path_buf());
-    }
-    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        let runtime_path = PathBuf::from(runtime_dir);
-        if runtime_path.is_absolute() && is_private_owned_dir(&runtime_path, uid) {
-            return Ok(runtime_path);
-        }
-    }
-    let fallback = std::env::temp_dir().join(format!("{GUARD_PARENT_PREFIX}-{uid}"));
-    match fs::symlink_metadata(&fallback) {
-        Ok(_) => {
-            if !is_private_owned_dir(&fallback, uid) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "guard parent directory is not a private owner-only directory",
-                ));
-            }
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            let mut builder = fs::DirBuilder::new();
-            builder.mode(GUARD_PARENT_MODE);
-            if let Err(create_err) = builder.create(&fallback)
-                && create_err.kind() != io::ErrorKind::AlreadyExists
-            {
-                return Err(create_err);
-            }
-            if !is_private_owned_dir(&fallback, uid) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "guard parent directory is not a private owner-only directory",
-                ));
-            }
-        }
-        Err(err) => return Err(err),
-    }
-    Ok(fallback)
-}
-
-/// Number of low-order mode bits covering group and other permissions (`rwx` × 2).
-#[cfg(target_os = "linux")]
-const OWNER_ONLY_PERM_SHIFT: u32 = 6;
-
-#[cfg(target_os = "linux")]
-fn is_private_owned_dir(path: &Path, expected_uid: u32) -> bool {
-    use std::os::unix::fs::MetadataExt;
-
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return false;
-    };
-    !meta.file_type().is_symlink()
-        && meta.file_type().is_dir()
-        && meta.uid() == expected_uid
-        && meta.mode().trailing_zeros() >= OWNER_ONLY_PERM_SHIFT
-}
-
 /// Reads at most `cap` bytes from `pipe` and drains any remaining bytes into
 /// [`io::sink`] so the child does not stall on a full pipe buffer.
 pub(crate) fn read_capped_and_drain<R: Read>(mut pipe: R, cap: usize) -> Vec<u8> {
@@ -176,11 +57,11 @@ pub(crate) fn wait_with_timeout(
     let stdout_pipe = child
         .stdout
         .take()
-        .ok_or_else(|| io::Error::other("bwrap child missing piped stdout"))?;
+        .ok_or_else(|| io::Error::other("sandbox missing piped stdout"))?;
     let stderr_pipe = child
         .stderr
         .take()
-        .ok_or_else(|| io::Error::other("bwrap child missing piped stderr"))?;
+        .ok_or_else(|| io::Error::other("sandbox missing piped stderr"))?;
 
     let done = Arc::new((Mutex::new(0u8), Condvar::new()));
     let out_done = Arc::clone(&done);

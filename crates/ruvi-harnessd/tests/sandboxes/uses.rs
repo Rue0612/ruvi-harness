@@ -30,7 +30,7 @@ const AGENT: &str = "fake";
 const DRIVER_URL: &str = "https://example.com/driver";
 const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 
-/// An agent with a login of its own, files of the user, and a project with
+/// An agent with a login of its own and a project with
 /// secrets and settings that a hostile agent would like to change.
 pub fn agent(place: &Place) {
     let repo = project(place, "agent-project");
@@ -160,8 +160,8 @@ fn read_with(place: &Place, repo: &Path, objects: PathBuf, lender: Option<PathBu
     assert_eq!(reader.list_tree(tree).unwrap().files.len(), 2);
 }
 
-/// The daemon runs only programs of the computer: not a `bwrap` or a `git` next
-/// to the program that Ruvi installed for a driver, though that comes first in
+/// The daemon runs only programs of the computer: not a `git` next to
+/// the program that Ruvi installed for a driver, though that comes first in
 /// what the driver searches.
 pub fn never_by_an_installed_program(place: &Place) {
     let sidecars = install_driver(place);
@@ -206,7 +206,7 @@ pub fn never_from_where_it_is(place: &Place) {
 
 /// Puts programs that the daemon uses in `dir`, which leave `ran` if they run.
 fn plant(dir: &Path, ran: &Path) {
-    for name in ["bwrap", "git", "date"] {
+    for name in ["git", "date"] {
         script(&dir.join(name), &format!(": > '{}'", ran.display()));
     }
 }
@@ -275,9 +275,6 @@ fn config_of(agent: &Value) -> HarnessConfig {
 }
 
 fn agent_table(place: &Place) -> Value {
-    let files = place.dir("user");
-    let settings = files.join("settings.json");
-    fs::write(&settings, "{}\n").unwrap();
     let driver = place.dir("driver").join("driver");
     script(&driver, "");
     json!({
@@ -285,8 +282,6 @@ fn agent_table(place: &Place) -> Value {
         "command": [driver, "--serve"],
         "egress_hosts": ["login.example.com"],
         "env": { "DRIVER_MODE": "test" },
-        "tool_paths": [place.dir("tools")],
-        "home_files": [{ "source": settings, "target": ".tool/settings.json" }],
         "home_writable": [".tool/projects"],
     })
 }

@@ -84,7 +84,7 @@ impl Daemon {
             json!({ "agents": { BACKEND: fx.agent(&std::env::current_exe().unwrap()) } });
         extend(&mut table, top);
         let config = json!({ "plugin": { "ruvi-harness": { "config": table } } });
-        let file = fx.login.with_file_name("config.toml");
+        let file = fx.data.with_file_name("config.toml");
         std::fs::write(&file, toml::to_string(&config).unwrap()).unwrap();
         let child = Command::new(env!("CARGO_BIN_EXE_ruvi-harnessd"))
             .arg("--data-dir")

@@ -32,7 +32,7 @@ mod watchdog;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ruvi_harness_sandbox::Sandboxes;
+use ruvi_harness_sandbox::{SandboxError, Sandboxes};
 
 use self::batch::{BatchProcess, Query};
 pub use self::confine::{GIT_PROGRAM_NAME, READER_CPU_SECS, ReaderSandbox, find_git};
@@ -109,7 +109,7 @@ impl GitReaderSpec {
         let git = find_git(path_var.as_deref()).ok_or(GitReadError::GitNotFound)?;
         let sandboxes = Sandboxes::new(trampoline);
         if !sandboxes.available() {
-            return Err(GitReadError::BubblewrapNotFound);
+            return Err(GitReadError::NoSandbox(SandboxError::NoService));
         }
         Ok(Self {
             sandboxes,

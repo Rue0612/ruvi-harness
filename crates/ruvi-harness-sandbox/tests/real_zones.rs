@@ -1,8 +1,7 @@
-//! Real Linux `bwrap --unshare-all` + Landlock red-team tests for Zone C.
+//! Red-team tests of Zones A and C in the sandboxes that Ruvi's service makes.
 //!
-//! Uses `harness = false` so the test binary itself acts as the `sandbox-exec`
-//! trampoline when invoked inside bubblewrap, exercising the exact
-//! [`Sandboxes::run_zone_c`] path.
+//! Uses `harness = false` so the test binary itself acts as the relay between
+//! an agent and its proxy.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
@@ -23,7 +22,7 @@ mod linux {
 
     use ruvi_harness_sandbox::{
         CanaryRegistry, DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
-        EgressProxyServer, ResourceLimits, SANDBOX_EXEC_ARG, Sandboxes, ScanVerdict, SecretScanner,
+        EgressProxyServer, ResourceLimits, Sandboxes, ScanVerdict, SecretScanner, ZONE_RELAY_ARG,
         ZoneASpec, ZoneCSpec, ZoneGit, write_canary_env_file,
     };
 
@@ -33,8 +32,8 @@ mod linux {
     pub fn main() {
         let mut args = std::env::args_os().skip(1);
         match args.next().as_deref().and_then(|a| a.to_str()) {
-            Some(arg) if arg == SANDBOX_EXEC_ARG => {
-                let code = ruvi_harness_sandbox::exec::run(args);
+            Some(arg) if arg == ZONE_RELAY_ARG => {
+                let code = ruvi_harness_sandbox::zone_relay::run(args);
                 std::process::exit(code);
             }
             Some(arg) if arg == PROBE_NET_ARG => {
@@ -82,8 +81,8 @@ mod linux {
         let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
 
         if !place.available() {
-            assert!(!in_ci, "bubblewrap must be installed in CI");
-            eprintln!("skipped bwrap_zones: bwrap not installed");
+            assert!(!in_ci, "Ruvi's service must run in CI");
+            eprintln!("skipped real_zones: no service of Ruvi");
             return;
         }
         if !preflight_ok(&place, in_ci) {
@@ -118,11 +117,10 @@ mod linux {
             .expect("preflight run");
         let stderr = String::from_utf8_lossy(&outcome.stderr);
         if outcome.exit_code != Some(0) {
-            assert!(!in_ci, "bwrap + Landlock preflight failed in CI: {stderr}");
-            eprintln!("skipped bwrap_zones: {stderr}");
+            assert!(!in_ci, "the first sandbox failed in CI: {stderr}");
+            eprintln!("skipped real_zones: {stderr}");
             return false;
         }
-        assert!(stderr.contains("landlock abi"), "{stderr}");
         true
     }
 
