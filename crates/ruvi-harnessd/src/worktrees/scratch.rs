@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use collective::private_fs::create_private_dir;
 
-use super::{AgentGit, DOT_GIT, WorktreeError, WorktreeStore};
-use crate::git::Git;
+use super::records::Checkout;
+use super::{AgentGit, WorktreeError, WorktreeStore};
 
 /// Git's global option that turns off pathspec magic and globs, so a path
 /// from a tree is only ever that path.
@@ -55,9 +55,8 @@ impl WorktreeStore {
         commit: &str,
         overlay: Option<&Overlay<'_>>,
     ) -> Result<(), WorktreeError> {
-        let git = if let Some(git_dir) = self.record_of(dir).filter(|_| dir.join(DOT_GIT).exists())
-        {
-            let git = Git::in_worktree(&git_dir, dir);
+        let git = if let Some(git_dir) = self.whole_record_of(dir) {
+            let git = self.git_of(&git_dir, dir)?;
             git.run(&["checkout", "--quiet", "--force", "--detach", commit])?;
             git.run(&["clean", "-ffdxq"])?;
             git
@@ -68,12 +67,8 @@ impl WorktreeStore {
             if let Some(parent) = dir.parent() {
                 create_private_dir(parent)?;
             }
-            let path = dir.to_string_lossy();
-            self.add_worktree(&["--detach", "--", &path, commit])?;
-            let git_dir = self
-                .record_of(dir)
-                .ok_or_else(|| WorktreeError::Gone(path.into_owned()))?;
-            Git::in_worktree(&git_dir, dir)
+            self.add_worktree(dir, Checkout::Detached(commit), || Ok(()))?;
+            self.git_at(dir)?
         };
         if let Some(overlay) = overlay {
             if !overlay.take.is_empty() {
@@ -110,10 +105,7 @@ impl WorktreeStore {
         text: &str,
         staging: &Path,
     ) -> Result<(), WorktreeError> {
-        let git_dir = self
-            .record_of(dir)
-            .ok_or_else(|| WorktreeError::Gone(dir.to_string_lossy().into_owned()))?;
-        let git = Git::in_worktree(&git_dir, dir);
+        let git = self.git_at(dir)?;
         std::fs::write(staging, text)?;
         let source = staging.to_string_lossy();
         let blob = git.run(&["hash-object", "-w", "--no-filters", "--", &source])?;
@@ -123,19 +115,13 @@ impl WorktreeStore {
         Ok(())
     }
 
-    /// Removes the scratch worktree at `dir` and git's record of it.
+    /// Removes the scratch worktree at `dir` and git's record of it, also when
+    /// only one of them is left.
     ///
     /// # Errors
-    /// When git fails.
+    /// When the file system fails.
     pub fn remove_scratch(&self, dir: &Path) -> Result<(), WorktreeError> {
         scratch_git(dir).remove()?;
-        if self.record_of(dir).is_some() {
-            let path = dir.to_string_lossy();
-            self.repo()
-                .run(&["worktree", "remove", "--force", "--", &path])?;
-        } else if dir.exists() {
-            std::fs::remove_dir_all(dir)?;
-        }
-        Ok(())
+        self.delete_scratch(dir)
     }
 }

@@ -23,7 +23,6 @@ use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use collective::private_fs::create_private_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -37,11 +36,14 @@ mod changes;
 mod ids;
 pub mod include;
 mod judging;
+mod leftovers;
+mod listing;
 pub mod locks;
 pub mod photo;
 mod porcelain;
 mod records;
 mod remake;
+mod removal;
 pub mod retention;
 mod review_range;
 mod saved;
@@ -54,10 +56,11 @@ pub use self::ids::next_id;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{AGENT_LOCK_REASON, AgentLock};
 pub use self::remake::is_agent_id;
+pub use self::removal::Removed;
 pub use self::retention::DEFAULT_MAX_FINISHED_WORKTREES;
 pub use self::review_range::ReviewRange;
 
-use self::porcelain::{agent_worktrees, parse_porcelain};
+use self::records::Checkout;
 
 /// Prefix of every agent branch: `ruvi/agent/<id>`.
 pub const BRANCH_PREFIX: &str = "ruvi/agent/";
@@ -99,6 +102,18 @@ pub enum WorktreeError {
     /// The worktree directory is gone; only its branch is left.
     #[error("the worktree of agent `{0}` is gone (only its branch is left)")]
     Gone(String),
+    /// The worktree is under another data directory. It may be there or not,
+    /// and is never touched.
+    #[error("agent `{id}` is not kept here: its files are in `{}`", path.display())]
+    Elsewhere {
+        /// Worktree identifier.
+        id: String,
+        /// Where Git says it is.
+        path: PathBuf,
+    },
+    /// The directory of Git's records is gone. A sandbox can't make it again.
+    #[error("no agent can start until Ruvi is closed and opened again: `{}` is gone", .0.display())]
+    NoRecords(PathBuf),
     /// The worktree has uncommitted or untracked changes.
     #[error(
         "agent `{0}` has uncommitted changes (use `:harness checkpoint {0}` to keep them or `:harness discard {0}` to throw them away)"
@@ -149,17 +164,6 @@ pub struct AgentWorktree {
     /// locked without a reason; `None` when unlocked).
     #[serde(default)]
     pub locked_reason: Option<String>,
-}
-
-/// What [`WorktreeStore::remove`] did.
-#[derive(Debug)]
-pub struct Removed {
-    /// The worktree that was removed.
-    pub worktree: AgentWorktree,
-    /// Why the branch could not be deleted, when it was kept. Ruvi's plugin
-    /// sandbox lets it create branches but not delete them (`.git/packed-refs`
-    /// and `.git/config` stay read-only), so the user deletes it.
-    pub branch_kept: Option<GitError>,
 }
 
 /// Name and email of the commits the harness makes on agent branches.
@@ -240,11 +244,6 @@ pub fn project_key(repo_root: &Path) -> String {
     }
 }
 
-/// `path` with links resolved when it exists, as given otherwise.
-fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-}
-
 impl WorktreeStore {
     /// The store of the repository that contains `project`. Agent worktrees of
     /// the same repository share one store, even when `project` is itself an
@@ -296,48 +295,6 @@ impl WorktreeStore {
         Git::in_dir(&self.repo_root)
     }
 
-    /// Every agent of the repository: its worktrees, then agent branches whose
-    /// worktree directory is gone (`missing`), so leftover work stays visible
-    /// until it is removed.
-    pub fn list(&self) -> Result<Vec<AgentWorktree>, WorktreeError> {
-        let text = self.repo().run(&["worktree", "list", "--porcelain"])?;
-        let mut list = agent_worktrees(parse_porcelain(&text));
-        for id in self.agent_branches()? {
-            if !list.iter().any(|w| w.id == id) {
-                list.push(AgentWorktree {
-                    path: self.base.join(&id),
-                    branch: format!("{BRANCH_PREFIX}{id}"),
-                    id,
-                    missing: true,
-                    locked_reason: None,
-                });
-            }
-        }
-        Ok(list)
-    }
-
-    /// The agent worktree `id`.
-    pub fn get(&self, id: &str) -> Result<AgentWorktree, WorktreeError> {
-        self.list()?
-            .into_iter()
-            .find(|w| w.id == id)
-            .ok_or_else(|| WorktreeError::NotFound(id.to_owned()))
-    }
-
-    /// Ids of every `ruvi/agent/*` branch.
-    fn agent_branches(&self) -> Result<Vec<String>, WorktreeError> {
-        let refs = self.repo().run(&[
-            "for-each-ref",
-            "--format=%(refname:short)",
-            &format!("refs/heads/{BRANCH_PREFIX}"),
-        ])?;
-        Ok(refs
-            .lines()
-            .filter_map(|r| r.strip_prefix(BRANCH_PREFIX))
-            .map(str::to_owned)
-            .collect())
-    }
-
     /// Creates a worktree for `agent` on a new branch `ruvi/agent/<id>` that
     /// starts at the current `HEAD` of the main worktree, copying any matching
     /// `.worktreeinclude` files safely.
@@ -360,10 +317,10 @@ impl WorktreeStore {
         let id = next_id(agent, &taken);
         let path = self.base.join(&id);
         let branch = format!("{BRANCH_PREFIX}{id}");
-        create_private_dir(&self.base)?;
-        let path_text = path.to_string_lossy();
-        self.add_worktree(&["-b", &branch, "--", &path_text, start])?;
-        include::copy_worktree_includes(&self.repo_root, &path, &self.repo())?;
+        self.create_base()?;
+        self.add_worktree(&path, Checkout::NewBranch(&branch, start), || {
+            include::copy_worktree_includes(&self.repo_root, &path, &self.repo()).map(drop)
+        })?;
         Ok(AgentWorktree {
             id,
             path,
@@ -388,26 +345,12 @@ impl WorktreeStore {
         Ok(changes::paths(&git)?)
     }
 
-    /// The git directory whose `gitdir` file names the `.git` of the worktree
-    /// at `path`.
-    pub(crate) fn record_of(&self, path: &Path) -> Option<PathBuf> {
-        let wanted = canonical(&path.join(DOT_GIT));
-        let entries = std::fs::read_dir(self.common_dir.join(GIT_WORKTREES_DIR)).ok()?;
-        entries.flatten().map(|e| e.path()).find(|entry| {
-            std::fs::read_to_string(entry.join(GITDIR_FILE))
-                .is_ok_and(|text| canonical(Path::new(text.trim_end())) == wanted)
-        })
-    }
-
     /// Git run against the files of `worktree`.
     pub(crate) fn worktree_git(&self, worktree: &AgentWorktree) -> Result<Git, WorktreeError> {
         if worktree.missing {
             return Err(WorktreeError::Gone(worktree.id.clone()));
         }
-        Ok(Git::in_worktree(
-            &self.git_dir_of(worktree)?,
-            &worktree.path,
-        ))
+        self.git_of(&self.git_dir_of(worktree)?, &worktree.path)
     }
 
     /// Commits everything in the worktree `id` (new, changed and deleted
@@ -434,44 +377,6 @@ impl WorktreeStore {
         )?;
         Ok(Some(git.run(&["rev-parse", "--short", "HEAD"])?))
     }
-
-    /// Removes the worktree `id`, then tries to delete its branch. Refuses if
-    /// locked. Unless `discard` is set, also refuses when the worktree has
-    /// uncommitted changes or the branch has commits the main worktree's `HEAD`
-    /// does not have, so no work is lost.
-    pub fn remove(&self, id: &str, discard: bool) -> Result<Removed, WorktreeError> {
-        let entry = self.get(id)?;
-        if let Some(reason) = entry.locked_reason {
-            return Err(WorktreeError::Locked {
-                id: id.to_owned(),
-                reason,
-            });
-        }
-        if !discard {
-            if self.is_dirty(&entry)? {
-                return Err(WorktreeError::Dirty(id.to_owned()));
-            }
-            if !self.is_merged(&entry) {
-                return Err(WorktreeError::Unmerged(id.to_owned()));
-            }
-        }
-        let path_text = entry.path.to_string_lossy();
-        if entry.missing {
-            // Its record would keep the branch.
-            self.prune_records()?;
-        } else {
-            let remove = ["worktree", "remove", "--force", "--", &path_text];
-            locks::while_unused(&entry, || Ok(self.repo().run(&remove)?))?;
-        }
-        let branch_kept = self
-            .repo()
-            .run(&["branch", "-D", "--", &entry.branch])
-            .err();
-        Ok(Removed {
-            worktree: entry,
-            branch_kept,
-        })
-    }
 }
 
 /// The id a directory entry holds. A chat being deleted is renamed to
@@ -491,5 +396,7 @@ mod hardening_tests;
 mod nested_tests;
 #[cfg(test)]
 mod scratch_tests;
+#[cfg(test)]
+mod stopped_tests;
 #[cfg(test)]
 mod tests;

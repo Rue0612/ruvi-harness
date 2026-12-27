@@ -45,14 +45,15 @@ impl WorktreeStore {
     /// something in no commit.
     pub fn clean(&self, worktree: &AgentWorktree) -> Result<(), WorktreeError> {
         if self.is_merged(worktree) {
-            return self.remove(&worktree.id, false).map(drop);
+            let removed = self.remove(&worktree.id, false)?;
+            if let Some(err) = removed.branch_kept {
+                eprintln!("ruvi-harnessd: branch `{}` stays: {err}", worktree.branch);
+            }
+            return Ok(());
         }
         if self.is_dirty(worktree)? {
             return Err(WorktreeError::Dirty(worktree.id.clone()));
         }
-        // Once `--force` skips the sandbox's own files; a lock needs it twice.
-        let path = worktree.path.to_string_lossy();
-        let remove = ["worktree", "remove", "--force", "--", &path];
-        while_unused(worktree, || Ok(self.repo().run(&remove).map(drop)?))
+        while_unused(worktree, || self.take_away(worktree))
     }
 }

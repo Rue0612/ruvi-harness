@@ -27,6 +27,13 @@ const NO_PAGER_CONFIG: &str = "core.pager=cat";
 /// `protocol.allow` override so local daemon git calls never invoke remote
 /// transport helpers.
 const NO_PROTOCOL: &str = "protocol.allow=never";
+/// Git's cleaning by itself, off: it removes the records of worktrees that this
+/// process can't see, and writes in the `.git` directory itself.
+const NO_AUTO_GC: &str = "gc.auto=0";
+/// The same, for the command that newer versions of git start instead.
+const NO_AUTO_MAINTENANCE: &str = "maintenance.auto=false";
+/// Git's memory of solved conflicts, off: it is a directory of `.git` itself.
+const NO_RERERE: &str = "rerere.enabled=false";
 /// CLI flag disabling git's pager.
 const NO_PAGER_FLAG: &str = "--no-pager";
 /// The git program, looked up in `$PATH`.
@@ -159,6 +166,12 @@ impl Git {
                 NO_PAGER_CONFIG,
                 "-c",
                 NO_PROTOCOL,
+                "-c",
+                NO_AUTO_GC,
+                "-c",
+                NO_AUTO_MAINTENANCE,
+                "-c",
+                NO_RERERE,
             ])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -193,8 +206,18 @@ impl Git {
     /// trimmed stdout. For commands that read all of `input` before they
     /// print.
     pub fn run_with_input(&self, args: &[&str], input: &str) -> Result<String, GitError> {
+        self.run_with_env_and_input(args, &[], input)
+    }
+
+    /// [`Self::run_with_input`] with extra environment variables.
+    pub(crate) fn run_with_env_and_input(
+        &self,
+        args: &[&str],
+        env: &[(&str, &str)],
+        input: &str,
+    ) -> Result<String, GitError> {
         self.check_config()?;
-        let stdout = self.start(args, &[], Some(input))?;
+        let stdout = self.start(args, env, Some(input))?;
         Ok(String::from_utf8_lossy(&stdout).trim().to_owned())
     }
 

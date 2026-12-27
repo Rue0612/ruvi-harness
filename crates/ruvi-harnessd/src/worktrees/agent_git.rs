@@ -16,8 +16,10 @@ use collective::private_fs::create_private_dir;
 use ruvi_harness_sandbox::ZoneGit;
 
 use super::agent_git_hidden::HiddenFiles;
+use super::leftovers::LOCK_SUFFIX;
 use super::{DOT_GIT, WorktreeError, WorktreeStore};
 use crate::git::{Git, GitError};
+use crate::git_reader::ALTERNATES_FILE;
 
 /// The file mounted over the worktree's `.git`. Directories without it are
 /// made again: `link` marks the ones from before env files were hidden.
@@ -28,6 +30,14 @@ const SHALLOW_FILE: &str = "shallow";
 pub(super) const INDEX_FILE: &str = "index";
 /// Git's configuration, inside a git directory.
 pub(super) const CONFIG_FILE: &str = "config";
+/// Objects, inside a git directory.
+const OBJECTS_DIR: &str = "objects";
+/// Git's variable that names the objects directory it writes in.
+const OBJECTS_ENV: &str = "GIT_OBJECT_DIRECTORY";
+/// Git's variable that names the ones it reads too.
+const LENDERS_ENV: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
+/// Start of the name of a pack that git is still writing.
+const HALF_PACK_PREFIX: &str = "tmp_";
 /// Packs, inside a git directory.
 const PACK_DIR: &str = "objects/pack";
 /// Start of a pack's file names.
@@ -116,10 +126,10 @@ impl WorktreeStore {
         let real_dir = self
             .record_of(worktree)
             .ok_or_else(|| WorktreeError::Gone(worktree.to_string_lossy().into_owned()))?;
-        let real = Git::in_worktree(&real_dir, worktree);
+        let real = self.git_of(&real_dir, worktree)?;
         let tip = real.run(&["rev-parse", "--verify", "HEAD^{commit}"])?;
         let tip = tip.as_str();
-        if !git.link.is_file() {
+        if !git.link.is_file() || !is_sound(&git.dir)? {
             self.create_agent_git(&real, branch, git)?;
         }
         let old = git.head();
@@ -130,11 +140,8 @@ impl WorktreeStore {
         let hidden = HiddenFiles::of(&real, tip)?;
         let without = hidden.exclusions();
         let packs = git.dir.join(PACK_DIR);
-        let base = packs.join(PACK_PREFIX);
-        let pack = |revisions: &str| {
-            let base = base.to_string_lossy();
-            real.run_with_input(&["pack-objects", "--revs", "--quiet", &base], revisions)
-        };
+        remove_half_packs(&packs)?;
+        let pack = |revisions: &str| self.pack_into(&real, git, revisions);
         // `--shallow` hides a commit's parents from the walk: it keeps older
         // objects out of a new start, and does not take them for granted when
         // the new commit brings one of them back.
@@ -154,6 +161,21 @@ impl WorktreeStore {
             remove_other_packs(&packs, &kept)?;
         }
         Ok(())
+    }
+
+    /// Packs `revisions` of `real` into `git`, and answers the pack's id. Git
+    /// writes only there, also while the pack is half done: it takes `git` for
+    /// its objects directory, and only reads the repository's.
+    fn pack_into(&self, real: &Git, git: &AgentGit, revisions: &str) -> Result<String, GitError> {
+        let base = git.dir.join(PACK_DIR).join(PACK_PREFIX);
+        let args = ["pack-objects", "--revs", "--quiet", &base.to_string_lossy()];
+        let own = git.dir.join(OBJECTS_DIR);
+        let lender = quoted(&self.common_dir.join(OBJECTS_DIR));
+        let env = [
+            (OBJECTS_ENV, &*own.to_string_lossy()),
+            (LENDERS_ENV, &lender),
+        ];
+        real.run_with_env_and_input(&args, &env, revisions)
     }
 
     /// Creates `git` without any commit: no remotes, hooks or templates, and
@@ -233,6 +255,45 @@ fn copy_index(real_dir: &Path, git: &AgentGit, tip: &str) -> Result<(), Worktree
         fs::remove_file(&index)?;
     }
     reset()?;
+    Ok(())
+}
+
+/// `path` as git reads it in a list: without the quotes, a `:` would end it.
+fn quoted(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Whether git was never stopped while it wrote in the git directory `dir`, and
+/// nothing there leads elsewhere. Only the daemon writes there, but it would
+/// follow what somebody else put.
+fn is_sound(dir: &Path) -> std::io::Result<bool> {
+    if dir.join(OBJECTS_DIR).join(ALTERNATES_FILE).exists() {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let locked = entry.file_name().to_string_lossy().ends_with(LOCK_SUFFIX);
+        if locked || kind.is_symlink() || (kind.is_dir() && !is_sound(&entry.path())?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Deletes the packs git did not finish: a kill or a full disk leaves them.
+fn remove_half_packs(packs: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(packs)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(HALF_PACK_PREFIX)
+        {
+            fs::remove_file(entry.path())?;
+        }
+    }
     Ok(())
 }
 
