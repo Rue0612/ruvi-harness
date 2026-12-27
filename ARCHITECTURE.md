@@ -45,7 +45,8 @@ flowchart LR
 - **Git:** in zones A and C a worktree's `.git` is read-only and holds only the version the agent started from and its checkpoints ([0018](./docs/decisions/0018-git-directory-per-agent.md)).
 - **Sockets** work at paths of any length, in the same private directories ([0025](./docs/decisions/0025-sockets-at-long-paths.md)).
 - **Zone C:** missing config and hook paths are covered by empty read-only files, and CPU, memory and time are limited. A timeout kills the whole process tree.
-- **Quotas** (agents, commands, disk, tokens, cost) count across all projects.
+- **Quotas** (agents, commands, disk, tokens, cost) count across all projects. Tokens and cost count for each day, on disk.
+- **One daemon** runs for each data directory. It ends without cutting an agent when another version takes its place, and by itself, with `--exit-when-unused`, once no Ruvi is open and nothing is at work ([0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)).
 
 Console commands have three tiers:
 
@@ -72,7 +73,7 @@ Built in the daemon, but agents don't use it yet: no turn writes a capsule, and 
 
 - A capsule is written after each turn at 0 tokens: goal, limits, Git trees, changed symbols, checklist, test results and each provider's session id.
 - The prompt prefix never changes during a session, so going back to the same provider keeps its cache.
-- When a provider runs out, the worktree and capsule freeze, then `on_quota_exhausted` decides: `ask` (default), `wait` or `fallback`. The harness never spends on another provider by itself.
+- When the plan of a provider runs out, its agents stop where they are and the user is asked once for all of them (`on_quota_exhausted = "ask"`; `wait` and `fallback` are reserved). Nothing uses paid extra usage or another provider without a yes ([decision 0075](./docs/decisions/0075-a-plan-that-ran-out-asks-once.md)).
 - Other tools read capsules over MCP (`collective mcp`).
 
 ## 6. Memory

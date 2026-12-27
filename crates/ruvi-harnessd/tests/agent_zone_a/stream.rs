@@ -21,7 +21,7 @@ fn serve(sup: &Supervisor, count: usize) -> (tempfile::TempDir, PathBuf) {
     let sup = sup.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().take(count) {
-            serve_connection(&sup, stream.unwrap());
+            serve_connection(&sup, stream.unwrap(), None);
         }
     });
     (dir, path)
@@ -55,7 +55,6 @@ pub fn output_streams_before_the_response(fx: &Fixture) {
                 chunk("text", "one "),
                 chunk("tool", "Bash: Run: ls"),
                 chunk("text", "two"),
-                chunk("status", "slow down"),
             ]
         );
         assert_eq!(result["text"], "one two", "the response is unchanged");

@@ -104,6 +104,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 
 - **Start screen:** `<leader>hn` opens it, and `home = "ruvi-harness"` in your `config.toml` makes it Ruvi's first screen. `<CR>` starts the agent, `<Tab>` switches Build and Plan, `<C-a>` the agent. `<Esc>` shows the menu and `i` goes back to the text.
 - **Sign-ins:** `s` in the menu shows who the agents are signed in as and where that login is kept, and signs in or out. The agents have a login of their own, apart from the one you already use. Ruvi asks before it opens the sign-in page, with the `open-links` permission, and only the provider's own program sees the login ([decision 0058](./docs/decisions/0058-a-login-only-for-the-agents.md)). When a login ends, the chat asks you to sign in again, and your message goes out by itself after that ([decision 0060](./docs/decisions/0060-an-ended-sign-in-asks-in-the-chat.md)). The window gives the line to add to `config.toml` when a site is missing there. Needs a driver with a `[driver.sign_in]` table and a Ruvi with decision 0056.
+- **When the plan of your AI runs out:** its agents stop where they are and keep their memory and files. One question, in the chat and in the pending list, counts for all of them: wait and go on when the plan renews, go on with paid extra usage if your account has it, choose another AI, or stop. Nothing is paid without your yes, except that some providers say that they charge only after the first paid request ([decision 0075](./docs/decisions/0075-a-plan-that-ran-out-asks-once.md)). Needs a driver that reports it; the one for Claude Code does since 0.1.5.
 - **Spending limits:** `l` in the menu shows what was spent and changes the limit of all agents together and of each new agent. `<C-l>` in a chat, or `L` on a card of the map, also changes the limit of that agent. A change counts at once ([decision 0057](./docs/decisions/0057-spending-limits-are-changed-in-the-harness.md)).
 - **AI models:** `a` in the menu chooses one agent and model for everything, and another for chats, the orchestrator or the agents of a team. `<C-a>` in a chat changes that chat: another model of the same agent keeps its memory, and another agent reads the chat again, which costs tokens ([decision 0042](./docs/decisions/0042-choosing-the-ai-model.md)). Nothing starts an orchestrator yet. An agent that never ran is started to list its models, with no network and without your login. On the map, `a` on a card with an agent and `m` change that agent's model; an agent of a team stays the same agent.
 - **Saved chats:** `<leader>hc`, `<C-o>` on the start screen or `c` in its menu lists this project's chats. `<CR>` opens one, even if its agent ended or its worktree is gone; the agent starts again with your next message. `d` deletes it for good after a question that starts on Cancel, and stops its agent first if it runs. A chat not used for 30 days goes by itself ([decision 0024](./docs/decisions/0024-saved-chats.md)).
@@ -130,15 +131,15 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `checkpoint_email` | `"ruvi-harness@localhost"` | Email of checkpoints |
 | `checkpoint_message` | `"Checkpoint"` | Default message |
 | `write_policy` | `"review"` | After a turn: `"review"`. `"auto_apply"` and `"direct"` are reserved and rejected at startup until wired ([decision 0001](./docs/decisions/0001-opt-in-write-policy.md)) |
-| `on_quota_exhausted` | `"ask"` | When a provider runs out: `"ask"`. `"wait"` and `"fallback"` are reserved and rejected at startup until wired |
+| `on_quota_exhausted` | `"ask"` | When the plan of an AI runs out: `"ask"`. `"wait"` and `"fallback"` are reserved and rejected at startup until wired |
 | `fallback_agents` | `[]` | Agent ids to try, in order, with `"fallback"` |
 | `max_global_agents` | `4` | Agents at once, in all projects |
 | `max_global_commands` | `4` | Agent commands at once, in all projects |
 | `max_disk_bytes` | `10737418240` | Disk that the agents' worktrees and builds may take, in all projects (10 GiB). Above it, the project's finished worktrees go first, and if that is not enough no agent gets a new worktree; those that run go on. ([decision 0071](./docs/decisions/0071-the-disk-limit-counts.md)) |
-| `max_session_tokens` | `2000000` | Tokens for all agents until the daemon restarts, until you choose another limit in the harness |
-| `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25), until you choose another limit in the harness |
+| `max_session_tokens` | `2000000` | Tokens for all agents in a day, until you choose another limit in the harness. The count survives closing Ruvi, and goes back to zero with the first thing you ask for on a new day ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)) |
+| `max_session_cost_micros` | `25000000` | Cost for all agents in a day, counted the same way, in millionths of a dollar ($25), until you choose another limit in the harness |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository: the agent does not run, no goal needs it and you reviewed all its work. Above it, the next agent to start removes the ones used longest ago. The chat stays, and so does a branch with commits your project lacks ([decision 0070](./docs/decisions/0070-finished-worktrees-are-cleaned.md)) |
-| `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk |
+| `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk, so they are gone when the daemon ends |
 | `explain_reviews` | `true` | The agent explains each review once, when it opens, and the chat says how much that cost. `false` spends nothing: the map keeps what the harness checked ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)) |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
@@ -298,7 +299,8 @@ More in [`ARCHITECTURE.md`](./ARCHITECTURE.md) §3 and §7.
 ## Command line
 
 ```sh
-ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH]
+ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH] [--exit-when-unused]
+ruvi-harnessd stop [--data-dir PATH] [--socket PATH]
 ```
 
 Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. The daemon speaks JSON-RPC, one message per line, on `daemon.sock` there.

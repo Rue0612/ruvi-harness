@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use serde_json::{Value, json};
 
-use super::super::{Start, Target, open};
+use super::super::{Start, Target, open, tests::start};
 use super::*;
 use crate::test_daemon::Ruvi;
 use ruvi_plugin_sdk::protocol::methods as home_methods;
@@ -67,7 +67,7 @@ async fn team_turn(choice: Value, count: usize) -> (Vec<Value>, Vec<Value>) {
     };
     let start = Start {
         mode: Mode::Plan,
-        ..Start::default()
+        ..start()
     };
     let (host, opening) = (ruvi.host.clone(), chats.clone());
     let opened = tokio::spawn(async move {

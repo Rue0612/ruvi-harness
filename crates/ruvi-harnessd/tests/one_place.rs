@@ -5,11 +5,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Files that start a program of the system outside a sandbox.
-const STARTS_ONE: [&str; 4] = [
+const STARTS_ONE: [&str; 6] = [
+    // `date`: which day it is for the user.
+    "day_spend.rs",
     // The daemon's own Git, on a repository that the user approved.
     "git.rs",
     // Asks Git where its helpers are, outside any repository.
     "shim.rs",
+    // `date`: an hour as the user reads it.
+    "supervisor_plan.rs",
     // `kill -0`, off Linux: whether a process still runs.
     "worktrees/locks.rs",
     // Asks Git for the user's own ignore file, from the user's config.

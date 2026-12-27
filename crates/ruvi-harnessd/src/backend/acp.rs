@@ -189,6 +189,7 @@ impl AgentBackend for AcpBackend {
                     retry_after_secs: None,
                     http_status,
                     recoverable: true,
+                    extra_usage: false,
                 };
                 let event = AgentEvent::QuotaExhausted(quota.clone());
                 hooks.event(&event);

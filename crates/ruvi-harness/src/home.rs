@@ -461,9 +461,7 @@ impl Home {
             Ok((root, agent)) => {
                 let start = Start {
                     mode: self.mode(),
-                    mode_key: self.keys().switch_mode,
-                    ai_key: self.keys().change_model,
-                    limit_key: self.keys().change_limit,
+                    keys: self.keys(),
                     ..Start::default()
                 };
                 tokio::spawn(launch.run(agent, root, place.clone(), start));

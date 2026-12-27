@@ -126,6 +126,9 @@ pub struct PromptRequest {
     /// Only for a backend that `supports_images`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<PathBuf>,
+    /// The user agreed to usage that costs money after the plan runs out.
+    #[serde(default)]
+    pub extra_usage: bool,
 }
 
 pub(crate) mod execution_mode_serde {
@@ -179,6 +182,9 @@ pub struct QuotaExhaustedEvent {
     /// Whether waiting/retrying on the same provider can recover later.
     #[serde(default = "default_recoverable")]
     pub recoverable: bool,
+    /// The account can go on at once with usage that costs money.
+    #[serde(default)]
+    pub extra_usage: bool,
 }
 
 const fn default_recoverable() -> bool {
