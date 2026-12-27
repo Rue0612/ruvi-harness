@@ -1,4 +1,4 @@
-# 0085. Ruvi's service makes every sandbox
+# 0083. Ruvi's service makes every sandbox
 
 Accepted, 2026-12-27. Changes how [0079](./0079-one-place-asks-for-sandboxes.md) makes a sandbox and who starts the daemon of [0074](./0074-one-daemon-that-ends-cleanly.md) and [0082](./0082-ruvi-lets-the-clients-in.md).
 

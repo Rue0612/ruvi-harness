@@ -37,6 +37,7 @@ fn draw_with(agents: &[OnMap], teams: &Teams, places: &mut Places) -> Cards {
     let scene = Scene {
         agents,
         teams,
+        elsewhere: &BTreeSet::new(),
         needs: &HashMap::new(),
         own: Some(Path::new("/p/ruvi")),
         keys: &KeysConfig::default(),

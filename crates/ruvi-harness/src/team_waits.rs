@@ -3,16 +3,20 @@
 //! while Ruvi runs, with one call at a time that waits for a change.
 
 use crate::daemon::Daemon;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use ruvi_plugin_sdk::protocol::{METHOD_NOT_FOUND, UiPendingItem, UiPendingParams, methods};
 use serde_json::Value;
 
-use crate::agents_map::{GROUPED, RETRY, running};
+use crate::agents_map::{GROUPED, OnMap, RETRY, running, running_after};
 use crate::ai_plan::AiPlan;
 use crate::chat::{Chats, one_line, team_place};
+use crate::home_facts::Place;
+use crate::other_ruvis_join::{Elsewhere, pending, said};
+use crate::other_ruvis_said::{self, Kind};
 use crate::outcome::Agent;
 use crate::team_asks::listed;
 use crate::team_list::{Goal, GoalState, OnTeam, Task, TaskState, Teams};
@@ -35,7 +39,11 @@ pub struct Waits {
 #[derive(Default)]
 struct State {
     teams: Teams,
+    /// The agents that run.
+    agents: Vec<OnMap>,
     sent: Vec<UiPendingItem>,
+    /// What the list has of the other Ruvis, by id.
+    elsewhere: HashMap<String, Elsewhere>,
     /// This Ruvi lists only what is in the chats.
     old_ruvi: bool,
 }
@@ -50,40 +58,63 @@ impl TeamWaits {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Shows what the teams of the project `root` want, until Ruvi closes.
-    pub async fn follow(self, host: Host, chats: Chats, root: PathBuf, socket: Daemon) {
-        let root = root.canonicalize().unwrap_or(root);
+    /// Shows what the teams of the project at `place` want when `with_teams`,
+    /// and what waits in the other Ruvis, which hear what this one has. Until
+    /// Ruvi closes.
+    pub async fn follow(self, host: Host, chats: Chats, mut place: Place, with_teams: bool) {
+        let root = place.root.take();
+        place.root = root.map(|root| root.canonicalize().unwrap_or(root));
         let mut heard = chats.news().listen();
-        let mut seen = None;
+        let (mut seen, mut pause) = (None, Duration::ZERO);
         loop {
-            let next = running(&socket, seen);
+            let next = running_after(pause, &place.socket, seen);
             tokio::pin!(next);
             let answer = loop {
-                self.show(&host, &chats, &root).await;
+                self.show(&host, &chats, &place).await;
                 tokio::select! {
                     answer = &mut next => break answer,
                     _ = heard.changed() => {}
                 }
             };
-            let pause = if let Ok(now) = answer {
+            pause = if let Ok(now) = answer {
                 seen = Some(now.seen);
-                self.lock().teams = now.teams;
-                GROUPED
+                {
+                    let mut state = self.lock();
+                    state.agents = now.agents;
+                    if with_teams {
+                        state.teams = now.teams;
+                    }
+                }
+                tokio::time::sleep(GROUPED).await;
+                Duration::ZERO
             } else {
+                // They went with their daemon.
+                self.lock().agents.clear();
                 // A daemon that starts again counts from the start.
                 seen = None;
                 RETRY
             };
-            tokio::time::sleep(pause).await;
         }
     }
 
-    async fn show(&self, host: &Host, chats: &Chats, root: &Path) {
+    async fn show(&self, host: &Host, chats: &Chats, place: &Place) {
         let teams = self.show_in_chats(host, chats);
-        let items = list(&teams, root, chats);
-        let items: Vec<UiPendingItem> = items.into_iter().map(|waits| waits.item).collect();
+        let own = place.root.as_deref();
+        let all = own.map_or_else(Vec::new, |root| list(&teams, root));
+        self.tell_others(&all, chats, place);
+        let (elsewhere, whose): (Vec<_>, HashMap<_, _>) = pending(&place.others.projects(own))
+            .into_iter()
+            .map(|(item, it)| (item.clone(), (item.id, it)))
+            .unzip();
+        let mut items: Vec<UiPendingItem> = not_in_chats(all, chats)
+            .into_iter()
+            .map(|waits| waits.item)
+            .chain(elsewhere)
+            .collect();
+        items.truncate(MAX_ITEMS);
         let params = {
             let mut state = self.lock();
+            state.elsewhere = whose;
             if state.old_ruvi || state.sent == items {
                 return;
             }
@@ -98,6 +129,28 @@ impl TeamWaits {
             self.lock().old_ruvi = err.code == METHOD_NOT_FOUND;
             eprintln!("ruvi-harness: cannot list what waits: {}", err.message);
         }
+    }
+
+    /// Tells the other Ruvis about the agents here and `all` that the teams
+    /// want: they don't see the chats of this one.
+    fn tell_others(&self, all: &[Waits], chats: &Chats, place: &Place) {
+        let pending = all.iter().filter_map(|waits| {
+            Some(other_ruvis_said::Waits {
+                kind: Kind::named(&waits.item.kind)?,
+                text: waits.item.text.clone(),
+                place: waits.item.place.clone(),
+                agent: waits.about.task.as_ref().and_then(|t| t.agent.clone()),
+            })
+        });
+        let (own, needs) = (place.root.as_deref(), chats.needs());
+        let said = said(own, &self.lock().agents, &needs, pending.collect());
+        place.others.say(said);
+    }
+
+    /// Where the thing with `id` in the pending list is, when that is another
+    /// Ruvi.
+    pub fn find_elsewhere(&self, id: &str) -> Option<Elsewhere> {
+        self.lock().elsewhere.get(id).cloned()
     }
 
     /// The thing with `id` in the pending list, while it waits.
@@ -140,8 +193,17 @@ impl TeamWaits {
     }
 }
 
-/// What the teams of `root` want and no open chat lists already.
-fn list(teams: &Teams, root: &Path, chats: &Chats) -> Vec<Waits> {
+/// What the teams of `root` want.
+fn list(teams: &Teams, root: &Path) -> Vec<Waits> {
+    let of_plans = teams.plans.iter().filter_map(|plan| of_plan(teams, plan));
+    let goals = teams.goals.iter().filter(|goal| goal.repo_root == root);
+    let of_goals = goals.flat_map(|goal| of_goal(teams, goal));
+    // One plan stops teams of any project, and is asked about first.
+    of_plans.chain(of_goals).collect()
+}
+
+/// Those of `all` that no open chat lists already.
+fn not_in_chats(mut all: Vec<Waits>, chats: &Chats) -> Vec<Waits> {
     let open: HashSet<Agent> = chats.agents().into_iter().collect();
     let owed = chats.needs();
     let in_chat = |waits: &Waits| {
@@ -156,14 +218,8 @@ fn list(teams: &Teams, root: &Path, chats: &Chats) -> Vec<Waits> {
             open.contains(&agent) && owed.contains_key(&agent)
         }
     };
-    let of_plans = teams.plans.iter().filter_map(|plan| of_plan(teams, plan));
-    let goals = teams.goals.iter().filter(|goal| goal.repo_root == root);
-    let of_goals = goals.flat_map(|goal| of_goal(teams, goal));
-    // One plan stops teams of any project, and is asked about first.
-    let all = of_plans.chain(of_goals);
-    all.filter(|waits| !in_chat(waits))
-        .take(MAX_ITEMS)
-        .collect()
+    all.retain(|waits| !in_chat(waits));
+    all
 }
 
 /// The question about `plan`, once for all the goals that stopped for it.

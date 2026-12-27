@@ -1,6 +1,6 @@
 # 0011. The zones refuse the system calls they do not need
 
-Accepted, 2026-12-23. Since decision 0085 Ruvi makes the sandboxes, and adds this filter.
+Accepted, 2026-12-23. Since decision 0083 Ruvi makes the sandboxes, and adds this filter.
 
 **Decision:** the trampoline adds a short seccomp deny list to every zone, right after Landlock. If it can't, the program doesn't start.
 

@@ -94,7 +94,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Only Ruvi makes sandboxes (decision 0085), so its service runs beside
+      # Only Ruvi makes sandboxes (decision 0083), so its service runs beside
       # the tests, from the commit pinned in Cargo.toml. It needs a newer
       # bubblewrap than Ubuntu 24.04 has, in a place that nobody but root can
       # change, and user namespaces, which AppArmor refuses there.

@@ -64,7 +64,7 @@ impl Drawing<'_, '_> {
         let waits = |area: &&&Area| in_area(&goals, &area.id).iter().any(|g| g.needs() > 0);
         let alone = self.alone_in(own);
         let agent = alone.iter().find(|agent| agent.waits());
-        let agent = agent.map(|agent| card_id("a", &agent.worktree));
+        let agent = agent.map(|agent| agent.card_id());
         let mut here = goals.iter().filter(|goal| goal.areas.len() != 1);
         let goal = here.find(|goal| goal.needs() > 0);
         let areas = self.areas_of(own);

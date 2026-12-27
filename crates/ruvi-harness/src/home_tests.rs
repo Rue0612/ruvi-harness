@@ -9,6 +9,7 @@ use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use serde_json::json;
 
 use super::*;
+use crate::other_ruvis::OtherRuvis;
 
 const TAB: u64 = 7;
 const BOX: u64 = 8;
@@ -130,6 +131,7 @@ impl Rig {
                 root: Some(dir.to_owned()),
                 data_dir: dir.to_owned(),
                 socket: dir.join(DEFAULT_SOCKET_NAME).into(),
+                others: OtherRuvis::default(),
             },
         };
         let (home, host, place) = (rig.home.clone(), rig.host.clone(), rig.place.clone());
