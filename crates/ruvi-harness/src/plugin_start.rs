@@ -9,6 +9,7 @@ use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::protocol::{Capability, InitializeParams, PROTOCOL_VERSION, methods};
 
 use super::{Level, Plugin, REQUIRED_GRANTS};
+use crate::complete::{self, Item, Source};
 #[cfg(unix)]
 use crate::daemon::Daemon;
 #[cfg(unix)]
@@ -28,6 +29,19 @@ impl Session {
     #[cfg(unix)]
     pub(super) fn socket(&self) -> Daemon {
         self.daemon.clone()
+    }
+
+    /// The values to complete, from a daemon that runs. Blocks on it.
+    #[cfg(unix)]
+    pub(super) fn complete(&self, source: Source) -> Vec<Item> {
+        let root = self.root.as_deref();
+        root.map(|root| complete::items(source, root, &self.daemon))
+            .unwrap_or_default()
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn complete(&self, _source: Source) -> Vec<Item> {
+        Vec::new()
     }
 
     #[cfg(unix)]
@@ -77,9 +91,11 @@ impl Plugin {
         #[cfg(unix)]
         let daemon = Daemon::started_by(
             self.host.clone(),
-            params
-                .data_dir
-                .join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME),
+            // Without it, one started by hand.
+            params.service_socket.unwrap_or_else(|| {
+                let own = ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
+                params.data_dir.join(own)
+            }),
         );
         self.session = Some(Session {
             #[cfg(unix)]

@@ -11,6 +11,9 @@ use ruvi_harnessd::socket::DaemonSocket;
 use super::*;
 use crate::test_daemon::Ruvi;
 
+/// Longest an answer may take on a busy machine.
+const LONGEST: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// What the played daemon was asked, and its attached connections.
 #[derive(Clone, Default)]
 struct Played {
@@ -18,6 +21,10 @@ struct Played {
     attached: Arc<Mutex<Vec<UnixStream>>>,
     /// Answers `-32009` to work until it is cut.
     restarting: Arc<Mutex<bool>>,
+    /// Refuses to be attached to until it is cut.
+    leaving: Arc<Mutex<bool>>,
+    /// The connections it refused.
+    refused: Arc<Mutex<Vec<UnixStream>>>,
     status: Arc<Mutex<Value>>,
 }
 
@@ -44,6 +51,11 @@ impl Played {
         let id = request["id"].clone();
         let mut answer = json!({ "id": id, "result": {} });
         match method.as_str() {
+            "daemon/attach" if *self.leaving.lock().unwrap() => {
+                let kept = stream.try_clone().unwrap();
+                self.refused.lock().unwrap().push(kept);
+                answer = json!({ "id": id, "error": { "code": -32009, "message": "restarting" } });
+            }
             "daemon/attach" => self
                 .attached
                 .lock()
@@ -61,8 +73,10 @@ impl Played {
     }
 
     fn cut(&self) {
-        for stream in self.attached.lock().unwrap().drain(..) {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+        for streams in [&self.attached, &self.refused] {
+            for stream in streams.lock().unwrap().drain(..) {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
         }
     }
 
@@ -241,4 +255,37 @@ async fn an_update_installed_later_is_found_too() {
 
     let waiting = fx.ruvi.take("ui/notify", &Value::Null).await;
     assert_eq!(waiting["message"], WAITING);
+}
+
+/// A window that opens while the daemon leaves attaches to the next one,
+/// which would end under it otherwise. Work it sends meanwhile gets there.
+#[tokio::test]
+async fn a_window_that_opens_while_the_daemon_leaves_gets_the_next_one() {
+    let mut fx = fx();
+    let played = Played::default();
+    played.serve(fx.socket.clone());
+    *played.restarting.lock().unwrap() = true;
+    *played.leaving.lock().unwrap() = true;
+    fx.daemon.attach();
+    let called = call(&fx.daemon, "agent/prompt");
+    fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
+    fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
+    let (tx, rx) = channel();
+    wait_for(&played, "agent/prompt", tx);
+    tokio::task::spawn_blocking(move || rx.recv().unwrap())
+        .await
+        .unwrap();
+
+    *played.restarting.lock().unwrap() = false;
+    *played.leaving.lock().unwrap() = false;
+    played.cut();
+    fx.ruvi
+        .take("service/start", &answer("started", false))
+        .await;
+    let answered = tokio::time::timeout(LONGEST, called).await;
+    answered
+        .expect("the message waits forever")
+        .unwrap()
+        .unwrap();
+    assert_eq!(played.attached.lock().unwrap().len(), 1);
 }

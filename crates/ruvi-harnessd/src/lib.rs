@@ -66,6 +66,8 @@ pub mod cartography;
 pub mod chats;
 #[cfg(unix)]
 pub mod client;
+#[cfg(unix)]
+pub mod clients;
 pub mod config;
 pub mod config_agents;
 pub mod config_backends;
@@ -101,6 +103,8 @@ pub mod proofs;
 pub mod quotas;
 pub mod registry;
 pub mod review;
+#[cfg(target_os = "linux")]
+pub mod services;
 pub mod shim;
 #[cfg(unix)]
 pub mod sign_in;

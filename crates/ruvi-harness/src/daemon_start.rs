@@ -17,6 +17,8 @@ use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
+use super::RESTARTING;
+
 const ATTACH: &str = "daemon/attach";
 /// Most bytes of a line on the attached connection, which carries little.
 const ATTACH_LINE_BYTES: usize = 4096;
@@ -144,7 +146,13 @@ impl Starter {
         let mut reader = BufReader::new(stream);
         loop {
             match read_bounded_line(&mut reader, ATTACH_LINE_BYTES) {
-                Ok(BoundedLine::Line(line)) if refused(&line) => return,
+                // Without the method nothing cuts it. A daemon that leaves
+                // refuses too, and cuts it at its end.
+                Ok(BoundedLine::Line(line))
+                    if refusal(&line).is_some_and(|code| code != RESTARTING) =>
+                {
+                    return;
+                }
                 Ok(BoundedLine::Line(_)) => {}
                 _ => break,
             }
@@ -196,9 +204,10 @@ impl Starter {
     }
 }
 
-/// Whether the daemon answered that it has no such method.
-fn refused(line: &str) -> bool {
-    serde_json::from_str::<Value>(line).is_ok_and(|answer| answer.get("error").is_some())
+/// The code of the daemon's error, if it answered one.
+fn refusal(line: &str) -> Option<i64> {
+    let answer: Value = serde_json::from_str(line).ok()?;
+    answer.get("error")?["code"].as_i64()
 }
 
 fn why(err: &HostError) -> String {

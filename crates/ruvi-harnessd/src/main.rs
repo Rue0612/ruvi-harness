@@ -3,6 +3,8 @@
 //! - `ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH]`: binds
 //!   the `0700` Unix socket (`SO_PEERCRED` verified) after loading trusted user
 //!   policy directly from `~/.config/ruvi/config.toml`.
+//!   With `RUVI_SERVICES` set it binds none, and takes the connections that
+//!   Ruvi's service opened and checked.
 //!   With `--exit-when-unused` it ends once no Ruvi is open and nothing is at
 //!   work.
 //! - `ruvi-harnessd stop [--data-dir PATH] [--socket PATH]`: ends the daemon
@@ -22,6 +24,8 @@ use ruvi_harness_sandbox::SANDBOX_EXEC_ARG;
 #[cfg(unix)]
 use ruvi_harness_sandbox::mcp_bridge::{self, MCP_BRIDGE_ARG};
 #[cfg(unix)]
+use ruvi_harnessd::clients::SERVICES_ENV;
+#[cfg(unix)]
 use ruvi_harnessd::daemon;
 #[cfg(unix)]
 use ruvi_harnessd::shim;
@@ -34,7 +38,9 @@ Usage:
   ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH] [--exit-when-unused]
                                    bind the local 0700 Unix socket and serve requests;
                                    with --exit-when-unused, end once no Ruvi is open
-                                   and nothing is at work
+                                   and nothing is at work; with RUVI_SERVICES set,
+                                   bind no socket and take the connections that
+                                   Ruvi's service passes there
   ruvi-harnessd stop [--data-dir PATH] [--socket PATH]
                                    end the daemon that runs and wait for it
   ruvi-harnessd sandbox-exec [--read P] [--write P] [--execute P] [--network] -- PROGRAM [ARGS]
@@ -150,6 +156,7 @@ fn serve(args: Args) -> Result<(), String> {
     daemon::serve(daemon::Options {
         data_dir: args.data_dir.unwrap_or_else(default_harness_data_dir),
         socket: args.socket,
+        services: std::env::var_os(SERVICES_ENV),
         config: args.config.unwrap_or_else(default_ruvi_config_path),
         exit_when_unused: args.exit_when_unused,
     })
