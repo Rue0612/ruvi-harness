@@ -71,6 +71,19 @@ fn lock_reason(record: &Path) -> io::Result<Option<String>> {
     }
 }
 
+/// Where git says the linked worktrees of the repository `common_dir` are.
+pub(super) fn worktrees_of(common_dir: &Path) -> Vec<PathBuf> {
+    let records = fs::read_dir(common_dir.join(GIT_WORKTREES_DIR));
+    let records = records.into_iter().flatten().flatten().map(|e| e.path());
+    records
+        .filter_map(|record| {
+            let text = fs::read_to_string(record.join(GITDIR_FILE)).ok()?;
+            let link = canonical(&record.join(text.trim_end()));
+            link.parent().map(Path::to_path_buf)
+        })
+        .collect()
+}
+
 /// Whether there is no worktree at `path`. Fails when that can't be known.
 fn is_gone(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path.join(DOT_GIT)) {

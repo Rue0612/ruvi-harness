@@ -18,13 +18,13 @@ Accepted, 2026-12-27. Prepares the daemon to run in a sandbox of Ruvi's. Lines m
 - **The harness's own copies,** where tests and proofs run, are made again when they can't be brought back.
 
 **Work that Git can't read.** Git passes over a directory it can't open with only a warning, and never looks into a repository that is already recorded inside the worktree. That work would be left out of a commit, and removed with the worktree.
-- **When Git tells of an error of the system,** or fails, the daemon gives the owner its rights back on what the agent closed, and asks again. If Git still can't read all of it, nothing is committed, and only a removal that discards the work goes on. What Git says holds names the agent chose, so the daemon sees for itself that it can open every directory before it excuses anything: files that were deleted meanwhile, and links in the place of ignore rules, which Git never follows.
+- **When Git tells of an error of the system,** or fails, the daemon gives the owner its rights back on what the agent closed, and asks again. If Git still can't read all of it, nothing is committed, and only a removal that discards the work goes on. What Git says holds names the agent chose, so a directory that Git passed over is never excused: Git runs again, ten times at most. Only ignore rules that Git goes on without are, such as links in their place, which it never follows.
 - **A repository inside the worktree** counts as work when its directory is not empty or can't be read. No Git command looks into it. For that, a checkpoint is made with `write-tree` and `commit-tree`: with nothing to commit, `git commit` compares the files of such a repository too. Only one checkpoint of an agent runs at a time.
 - **Rights are only given in the worktree.** No link is followed, also when the agent swaps one in at that moment.
 
 **Why:** a half-made or half-removed worktree looked whole. The agent got stuck on Git's lock, or the next checkpoint recorded the missing files as deleted by the agent. In a sandbox every Git ends with the service, so this would happen more often.
 
-**Checked:** 3,765 kills at random moments of create, checkpoint, pack, proof copy and removal, and 195 full disks. No commit was lost and no worktree was taken for a whole one. The version before failed after 22 kills. One kill left the empty `commondir`, which is mended since: 1,177 of the kills came after that.
+**Checked:** 4,367 kills at random moments of create, checkpoint, pack, proof copy and removal, and 195 full disks. No commit was lost and no worktree was taken for a whole one. The version before failed after 22 kills. One kill left the empty `commondir`, which is mended since: 1,779 of the kills came after that.
 
 **Rejected:**
 - Send the pack through a pipe to `git index-pack`: it reads and checks every object a second time.
@@ -35,9 +35,9 @@ Accepted, 2026-12-27. Prepares the daemon to run in a sandbox of Ruvi's. Lines m
 **Limits:**
 - *For now,* your own `git gc` still cleans the project. Until it runs, checkpoints leave loose objects.
 - *For now,* when you remove your last worktree, Git deletes `.git/worktrees`. A sandbox can't make it again, so no agent starts until Ruvi is closed and opened again. The error says so.
-- The daemon tells a Git that runs by its name and directory, on Linux. In a sandbox it can't see yours, and it doesn't know other programs that write in a repository. If one of those has a lock there when the daemon first uses the worktree, the lock can go.
+- The daemon tells a Git that runs by its name and directory, on Linux. In a sandbox it can't see yours, outside of one it misses a Git started in another directory with `--git-dir`, and it doesn't know other programs that write in a repository. If one of those has a lock there when the daemon first uses the worktree, the lock can go.
 - A merge you started by hand in an agent's worktree has to be finished or stopped before the next checkpoint.
 - *For now,* in a sandbox, an agent that could not be made, as on a full disk, leaves its new branch. It is listed as gone.
 - In a repository that uses reftable, a lock Git left on the project's own `reftable` directory stays.
 - What the agent puts in place of a repository that is already recorded inside the worktree is not committed. The worktree then counts as having work, so only discarding removes it.
-- A worktree where Git could not read something, and that has more than 128 directories inside one another or a path the system can't open, is not committed. It can be removed by discarding its work.
+- A worktree where Git could not read something, and that has more than 128 directories inside one another, a path the system can't open or a name with an end of line, is not committed. It can be removed by discarding its work.

@@ -26,12 +26,17 @@ const DIR_RIGHTS: Mode = Mode::RWXU;
 const FILE_RIGHTS: Mode = Mode::RUSR;
 /// How deep directories are followed, since each one stays open meanwhile.
 const MAX_DEPTH: usize = 128;
+/// How often git runs before what it can't read is an error. A program that
+/// runs in the worktree can delete directories while git looks at them.
+const MOST_TRIES: usize = 10;
+/// How often a directory is emptied again because somebody else put something in.
+const MOST_REFILLS: usize = 10;
 /// How git starts a line about a directory it passes over.
 const PASSED_OVER: &str = "could not open directory";
 /// The longest path the system takes, in bytes, with the zero at its end.
 const MAX_PATH: usize = 4096;
 /// How git starts a line about a file of rules it does without: in the
-/// worktree, one that is a link.
+/// worktree, one that is a link, which it never follows.
 const NO_RULES: &str = "warning: unable to access '";
 /// The highest error number of the systems this runs on.
 const LAST_ERROR: i32 = 133;
@@ -50,27 +55,54 @@ pub(super) fn run_reading_all(
     reading_all(root, || Ok(git.run_with_warnings(args)?))
 }
 
-/// Answers what `run` printed, and runs it a second time when git could not
-/// read all files at `root` the first time. `run` answers what git printed and
-/// what it said.
+/// Answers what `run` printed, and runs it again when git could not read all
+/// files at `root`. `run` answers what git printed and what it said.
 pub(super) fn reading_all(
     root: &Path,
     run: impl Fn() -> Result<(Vec<u8>, String), WorktreeError>,
 ) -> Result<Vec<u8>, WorktreeError> {
-    match run() {
-        Ok((printed, said)) if errors(&said).next().is_none() => return Ok(printed),
-        Err(err @ WorktreeError::Git(GitError::Refused(_))) => return Err(err),
-        _ => open(root)?,
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let unread = match run() {
+            Ok((printed, said)) => match unread(&said, tries > 1) {
+                None => return Ok(printed),
+                Some(line) => {
+                    io::Error::other(format!("git could not read all files: {line}")).into()
+                }
+            },
+            Err(err @ WorktreeError::Git(GitError::Refused(_))) => return Err(err),
+            Err(err) => err,
+        };
+        if tries == MOST_TRIES {
+            return Err(unread);
+        }
+        open(root)?;
     }
-    // Names of the agent's are in what git says. So nothing there is excused
-    // before all of the tree was seen to be readable.
-    let (printed, said) = run()?;
-    let gone = io::Error::from(Errno::NOENT).to_string();
-    let gone = gone.split(ERROR_NUMBER).next().unwrap_or_default();
-    match errors(&said).find(|line| !line.starts_with(NO_RULES) && !line.ends_with(gone)) {
-        Some(line) => Err(io::Error::other(format!("git could not read all files: {line}")).into()),
-        None => Ok(printed),
+}
+
+/// The first line of what git `said` about something it could not read. What it
+/// says holds names the agent chose, also with ends of lines in them. So before
+/// all names were `seen`, only what no name can make up is excused.
+fn unread(said: &str, seen: bool) -> Option<&str> {
+    let link = text_of(Errno::LOOP.raw_os_error());
+    let is_link = |line: &str| {
+        line.starts_with(NO_RULES)
+            && line
+                .strip_suffix(&*link)
+                .is_some_and(|rest| rest.ends_with("': "))
+    };
+    if said.lines().all(is_link) {
+        return None;
     }
+    errors(said).find(|line| !seen || line.contains(PASSED_OVER) || !line.starts_with(NO_RULES))
+}
+
+/// The system's text of the error `number`.
+fn text_of(number: i32) -> String {
+    let mut text = io::Error::from_raw_os_error(number).to_string();
+    text.truncate(text.find(ERROR_NUMBER).unwrap_or(text.len()));
+    text
 }
 
 /// The lines of what git `said` that are about an error of the system. Git
@@ -78,9 +110,7 @@ pub(super) fn reading_all(
 pub(super) fn errors(said: &str) -> impl Iterator<Item = &str> {
     said.lines().filter(|line| {
         let is_error = |number| {
-            let text = io::Error::from_raw_os_error(number).to_string();
-            let text = text.split(ERROR_NUMBER).next().unwrap_or_default();
-            line.strip_suffix(text)
+            line.strip_suffix(&*text_of(number))
                 .is_some_and(|rest| rest.ends_with(": "))
         };
         line.contains(PASSED_OVER) || (1..=LAST_ERROR).any(is_error)
@@ -102,9 +132,17 @@ pub(crate) fn delete(path: &Path) -> io::Result<()> {
     };
     let mut moved = 0;
     // Each turn deletes what the one before moved up.
-    while !delete_inside(&top, top.fd()?, 0, &mut moved)? {}
-    if_there(fs::remove_dir(path))?;
-    Ok(())
+    let mut refills = 0;
+    loop {
+        while !delete_inside(&top, top.fd()?, 0, &mut moved)? {}
+        match if_there(fs::remove_dir(path)) {
+            // Another one that deletes it moved something up.
+            Err(err) if err.kind() == ErrorKind::DirectoryNotEmpty && refills < MOST_REFILLS => {
+                refills += 1;
+            }
+            done => return done.map(drop),
+        }
+    }
 }
 
 /// `None` when what `done` was about is not there.
@@ -169,7 +207,10 @@ fn move_up(
 /// Does nothing to a link.
 fn open(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path)?.is_dir() {
-        open_inside(&enter(CWD, path)?, 0, 0)?;
+        open_inside(&enter(CWD, path)?, 0, 0).map_err(|err| {
+            let text = format!("cannot read all files in `{}`: {err}", path.display());
+            io::Error::new(err.kind(), text)
+        })?;
     }
     Ok(())
 }
@@ -181,6 +222,9 @@ fn open_inside(dir: &Dir, depth: usize, length: usize) -> io::Result<()> {
     }
     let parent = dir.fd()?;
     for name in names(parent)? {
+        if name.to_bytes().contains(&b'\n') {
+            return Err(io::Error::other("a name has an end of line in it"));
+        }
         // With what comes after the name: the next one, or the end.
         let length = length + name.count_bytes() + 1;
         if length > MAX_PATH {

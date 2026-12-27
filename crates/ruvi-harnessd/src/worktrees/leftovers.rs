@@ -9,10 +9,11 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use super::{BRANCH_PREFIX, WorktreeError, WorktreeStore, live};
+use super::{BRANCH_PREFIX, WorktreeError, WorktreeStore, live, records};
 use crate::git::Git;
 
 /// The records, branches and agents' Git directories this process has used.
@@ -114,23 +115,30 @@ fn clear_branch_of(
     let path = common_dir.join(BRANCHES_DIR).join(branch);
     let mut lock = path.clone().into_os_string();
     lock.push(LOCK_SUFFIX);
-    let places: Vec<_> = [Some(common_dir), common_dir.parent(), worktree]
-        .into_iter()
-        .flatten()
-        .collect();
-    first_use(used, &path, |_| remove(Path::new(&lock), &places))
+    first_use(used, &path, |_| {
+        // Git can move a branch from any worktree of the project.
+        let others = records::worktrees_of(common_dir);
+        let known = [Some(common_dir), common_dir.parent(), worktree];
+        let places: Vec<_> = known
+            .into_iter()
+            .flatten()
+            .chain(others.iter().map(PathBuf::as_path))
+            .collect();
+        remove(Path::new(&lock), &places)
+    })
 }
 
 /// Removes `lock`, if it is there and no git works in `places`. Answers whether
-/// it is gone. With git's newer format of refs, the
-/// directory of the branches is a file.
+/// it is gone. With git's newer format of refs, the directory of the branches is
+/// a file.
 fn remove(lock: &Path, places: &[&Path]) -> io::Result<bool> {
     let gone =
         |err: &io::Error| [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&err.kind());
     match fs::symlink_metadata(lock) {
         Err(err) if gone(&err) => return Ok(true),
-        _ if live::git_works_in(places) => return Ok(false),
-        _ => {}
+        Err(err) => return Err(err),
+        Ok(found) if live::git_works_in(places, found.uid()) => return Ok(false),
+        Ok(_) => {}
     }
     match fs::remove_file(lock) {
         Err(err) if !gone(&err) => Err(err),

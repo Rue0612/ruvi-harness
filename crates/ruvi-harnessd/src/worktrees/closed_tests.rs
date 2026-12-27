@@ -285,6 +285,8 @@ fn work_that_only_a_closed_file_of_rules_shows_is_not_removed() {
 fn two_can_delete_the_same_directory() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("dir");
+    fs::create_dir(&dir).unwrap();
+    deep(&dir, "d", MAX_DEPTH * 3);
     for number in 0..200 {
         fs::create_dir_all(dir.join(format!("{number}/a/b"))).unwrap();
         fs::write(dir.join(format!("{number}/a/file")), "x").unwrap();
@@ -296,6 +298,37 @@ fn two_can_delete_the_same_directory() {
         }
     });
     assert!(!dir.exists());
+}
+
+/// Git goes on without such rules at once, so the tree needs not be opened.
+#[test]
+fn a_link_named_as_a_file_of_rules_stops_no_deep_tree() {
+    let (_fx, store, agent) = closed_agent(0o700);
+    deep(&agent.path, "d", MAX_DEPTH + 10);
+    symlink("nowhere", agent.path.join(".gitignore")).unwrap();
+    symlink(".gitignore", agent.path.join("new/.gitignore")).unwrap();
+    let made = store.checkpoint(&agent.id, "m", &identity()).unwrap();
+    assert!(made.is_some() && !store.is_dirty(&agent).unwrap());
+}
+
+/// The agent closes a directory again each time it was opened.
+#[test]
+fn what_git_says_of_a_name_excuses_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let texts = [
+        "warning: could not open directory 'x: No such file or directory\n\
+         warning: unable to access '/': Permission denied\n",
+        "warning: could not open directory 'x/': No such file or directory\n",
+        "warning: could not open directory 'x\n\
+         warning: unable to access 'a': Too many levels of symbolic links\n\
+         /': Permission denied\n",
+    ];
+    for text in texts {
+        let read = reading_all(tmp.path(), || Ok((Vec::new(), text.to_owned())));
+        assert!(read.is_err(), "{text}");
+    }
+    let home = "warning: unable to access '/home/a/.config/git/ignore': Permission denied\n";
+    reading_all(tmp.path(), || Ok((Vec::new(), home.to_owned()))).unwrap();
 }
 
 /// A build can still run there.

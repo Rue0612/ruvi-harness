@@ -1,3 +1,4 @@
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -39,19 +40,20 @@ fn a_lock_stays_while_a_git_works_there() {
     for lock in &locks {
         std::fs::write(lock, "").unwrap();
     }
+    let me = std::fs::metadata(&agent.path).unwrap().uid();
     // Who started this git is gone, so it is nobody's here.
     let script = "exec 3<&0; git cat-file --batch <&3 &";
     let mut starter = start(&agent.path, script);
     let input = starter.stdin.take();
     starter.wait().unwrap();
-    wait_until(|| git_works_in(&[&agent.path]));
+    wait_until(|| git_works_in(&[&agent.path], me));
 
     leftovers::start_again(store.common_dir());
     store.worktree_git(&agent).unwrap();
     assert!(locks.iter().all(|lock| lock.exists()));
 
     drop(input);
-    wait_until(|| !git_works_in(&[&agent.path]));
+    wait_until(|| !git_works_in(&[&agent.path], me));
     store.worktree_git(&agent).unwrap();
     assert!(!locks.iter().any(|lock| lock.exists()));
 }
@@ -61,8 +63,11 @@ fn a_git_of_this_process_does_not_count() {
     let fx = fixture();
     let mut git = start(&fx.repo, "exec git cat-file --batch");
     wait_until(|| linux::is_git(git.id()));
-    assert_eq!(linux::directory_of(git.id()), fx.repo.canonicalize().ok());
-    assert!(!git_works_in(&[&fx.repo]));
+    assert_eq!(
+        linux::directory_of(git.id()).unwrap(),
+        fx.repo.canonicalize().unwrap()
+    );
+    assert!(!git_works_in(&[&fx.repo], 0));
     drop(git.stdin.take());
     git.wait().unwrap();
 }

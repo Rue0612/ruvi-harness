@@ -1,12 +1,15 @@
 //! Git processes that still run. A lock file doesn't say who made it, so it
 //! only counts as left behind when no git works where it is.
 
+#[cfg(target_os = "linux")]
+use std::io::ErrorKind;
 use std::path::Path;
 
-/// Whether a git that this process didn't start works in one of `places`, as
-/// far as this process can see: a sandbox hides those outside it.
+/// Whether a git that this process didn't start, and that can have made the file
+/// of the user `owner`, works in one of `places`, as far as this process can
+/// see: a sandbox hides those outside it.
 #[cfg(target_os = "linux")]
-pub(super) fn git_works_in(places: &[&Path]) -> bool {
+pub(super) fn git_works_in(places: &[&Path], owner: u32) -> bool {
     let places: Vec<_> = places
         .iter()
         .filter_map(|place| place.canonicalize().ok())
@@ -18,26 +21,34 @@ pub(super) fn git_works_in(places: &[&Path]) -> bool {
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
         .any(|id| {
             linux::is_git(id)
-                && linux::directory_of(id)
-                    .is_some_and(|dir| places.iter().any(|place| dir.starts_with(place)))
+                && match linux::directory_of(id) {
+                    Ok(dir) => places.iter().any(|place| dir.starts_with(place)),
+                    // Another user's: it can be there.
+                    Err(err) => {
+                        err.kind() != ErrorKind::NotFound && linux::user_of(id) == Some(owner)
+                    }
+                }
                 && !linux::is_ours(id)
         })
 }
 
 /// This system has no list of processes to look at.
 #[cfg(not(target_os = "linux"))]
-pub(super) fn git_works_in(_places: &[&Path]) -> bool {
+pub(super) fn git_works_in(_places: &[&Path], _owner: u32) -> bool {
     false
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
+    use std::os::unix::fs::MetadataExt as _;
     use std::path::{Path, PathBuf};
 
     /// Where Linux lists the processes, each in a directory named by its number.
     pub(super) const PROCESSES: &str = "/proc";
-    /// How the name of git, and of the programs it consists of, starts.
+    /// The name of git.
     const GIT: &str = "git";
+    /// How the names of the programs it consists of start.
+    const PART_OF_GIT: &str = "git-";
     /// The line of a process's status that has the number of its parent.
     const PARENT: &str = "PPid:";
 
@@ -46,11 +57,17 @@ mod linux {
     }
 
     pub(super) fn is_git(id: u32) -> bool {
-        std::fs::read(file(id, "comm")).is_ok_and(|name| name.starts_with(GIT.as_bytes()))
+        std::fs::read_to_string(file(id, "comm"))
+            .is_ok_and(|name| name.trim_end() == GIT || name.starts_with(PART_OF_GIT))
     }
 
-    pub(super) fn directory_of(id: u32) -> Option<PathBuf> {
-        std::fs::read_link(file(id, "cwd")).ok()
+    pub(super) fn directory_of(id: u32) -> std::io::Result<PathBuf> {
+        std::fs::read_link(file(id, "cwd"))
+    }
+
+    pub(super) fn user_of(id: u32) -> Option<u32> {
+        let process = Path::new(PROCESSES).join(id.to_string());
+        Some(process.metadata().ok()?.uid())
     }
 
     /// Whether this process started `id`, or started who did.
