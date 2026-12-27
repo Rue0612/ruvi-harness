@@ -83,3 +83,21 @@ pub(super) fn nested_repositories(git: &Git) -> Result<Vec<String>, GitError> {
         })
         .collect()
 }
+
+/// Every path the worktree behind `git` has new or changed, one by one.
+pub(super) fn paths(git: &Git) -> Result<Vec<String>, GitError> {
+    let status = git.run_raw_bytes(&[
+        "status",
+        "--porcelain",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--ignore-submodules=all",
+    ])?;
+    let paths = status.split(|&byte| byte == 0).filter_map(|entry| {
+        // Two letters of state and a space come before each path.
+        let path = std::str::from_utf8(entry.get(3..)?).ok()?;
+        Some(path.to_owned())
+    });
+    Ok(paths.collect())
+}

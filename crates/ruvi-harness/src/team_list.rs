@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use crate::ai_plan::AiPlan;
 use crate::outcome::Agent;
 
 /// What an answer without teams, or from an older daemon, has.
@@ -14,6 +15,8 @@ use crate::outcome::Agent;
 pub struct Teams {
     pub areas: Vec<Area>,
     pub goals: Vec<Goal>,
+    /// The plans of AIs that ran out, of teams and of single agents.
+    pub plans: Vec<AiPlan>,
 }
 
 /// A permanent team of a project. On the screen it is a "team".

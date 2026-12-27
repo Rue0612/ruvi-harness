@@ -1,9 +1,8 @@
 //! Console Policy Broker (Tier 0 / Tier 1 / Tier 2) and Plan vs. Build
-//! tool-schema enforcement (Ruvi ADR 0015).
+//! command enforcement (Ruvi ADR 0015).
 //!
-//! Plan mode read-only guarantees are enforced deterministically by omitting
-//! write tools from the active tool schema ([`filter_tools_for_mode`]) and
-//! refusing mutating commands before spawning any process — never by prompt
+//! Plan mode read-only guarantees are enforced deterministically by refusing
+//! mutating commands before spawning any process — never by prompt
 //! instructions alone.
 
 use std::path::{Component, Path, PathBuf};
@@ -52,58 +51,6 @@ pub enum ExecutionMode {
     Plan,
     /// Full build mode: write tools and Tier 1 offline builds/tests allowed.
     Build,
-}
-
-/// Access class of a tool exposed to an agent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ToolAccess {
-    /// Reads files, AST symbols, diagnostics, or status without mutating state.
-    ReadOnly,
-    /// Writes files, applies patches, or runs mutating commands.
-    Write,
-}
-
-/// Minimal tool descriptor used to filter active schemas by [`ExecutionMode`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ToolDescriptor {
-    /// Tool identifier in the agent's active schema.
-    pub name: String,
-    /// Whether invoking this tool can mutate state.
-    pub access: ToolAccess,
-}
-
-/// Failure authorizing an individual tool invocation against [`ExecutionMode`].
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum ToolAuthError {
-    /// Write tool called while the task is in [`ExecutionMode::Plan`].
-    #[error("write tool `{0}` is forbidden in Plan mode")]
-    WriteForbiddenInPlan(String),
-}
-
-/// Filters `tools` for `mode`, omitting all [`ToolAccess::Write`] tools when
-/// `mode` is [`ExecutionMode::Plan`].
-#[must_use]
-pub fn filter_tools_for_mode(mode: ExecutionMode, tools: &[ToolDescriptor]) -> Vec<ToolDescriptor> {
-    match mode {
-        ExecutionMode::Build => tools.to_vec(),
-        ExecutionMode::Plan => tools
-            .iter()
-            .filter(|t| t.access == ToolAccess::ReadOnly)
-            .cloned()
-            .collect(),
-    }
-}
-
-/// Verifies a single tool call against `mode` (fail-closed enforcement behind
-/// schema omission).
-pub fn authorize_tool_call(
-    mode: ExecutionMode,
-    tool: &ToolDescriptor,
-) -> Result<(), ToolAuthError> {
-    if mode == ExecutionMode::Plan && tool.access == ToolAccess::Write {
-        return Err(ToolAuthError::WriteForbiddenInPlan(tool.name.clone()));
-    }
-    Ok(())
 }
 
 /// Request submitted to [`ConsolePolicyBroker::evaluate`].

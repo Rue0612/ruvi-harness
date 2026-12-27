@@ -25,6 +25,9 @@ const HOSTILE_HOOKS: &[(&str, &str)] = &[
 ];
 /// Prefix of the marker files a hostile hook would create.
 const MARKER_PREFIX: &str = "PWNED-";
+/// A tracked file that the sandbox hides, and its made-up text.
+const ENV_FILE: &str = ".env.local";
+const ENV_TEXT: &str = "MODE=made-up";
 
 /// Runs the host's git in `dir`, outside any sandbox, to build the fixture.
 fn host_git(dir: &Path, args: &[&str]) {
@@ -65,6 +68,7 @@ fn hostile_repo(root: &Path) -> (AgentGit, std::path::PathBuf) {
     host_git(&repo, &["init", "-q", "-b", "main"]);
     fs::write(repo.join("a.txt"), "one\n").unwrap();
     fs::write(repo.join(".gitattributes"), "*.txt diff=evil\n").unwrap();
+    fs::write(repo.join(ENV_FILE), format!("{ENV_TEXT}\n")).unwrap();
     host_git(&repo, &["add", "."]);
     host_git(&repo, &["commit", "-q", "-m", "first"]);
     host_git(
@@ -123,9 +127,12 @@ fn git_reads_a_hostile_repository_without_running_its_programs() {
             answer.full
         );
         assert!(!answer.full.contains('\u{1b}'), "{args:?} printed colour");
+        assert!(!answer.full.contains(ENV_TEXT), "{args:?}: {}", answer.full);
     }
     let diff = tool.execute(&json!({ "args": ["diff"] })).unwrap();
     assert!(diff.full.contains("+two"), "{}", diff.full);
+    // Hidden by the sandbox, not changed by the agent.
+    assert!(!diff.full.contains(ENV_FILE), "{}", diff.full);
 
     let markers: Vec<String> = fs::read_dir(&worktree)
         .unwrap()

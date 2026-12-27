@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
@@ -146,17 +146,24 @@ async fn change(
 ) -> Result<Change, String> {
     let path = PathBuf::from(file["path"].as_str().unwrap_or_default());
     let buffer = file["buffer"].as_u64();
+    let deleted = file["deleted"].as_bool().unwrap_or_default();
+    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let is_it = |before: &&Before| {
         let own = root.join(&before.path);
         (before.buffer.is_some() && before.buffer == buffer)
             || own == path
+            || (deleted && real_root.join(&before.path) == path)
             || matches!((own.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b)
     };
     let before = befores.iter().find(is_it).ok_or("it is not known")?;
     Ok(Change {
         path: before.path.clone(),
         before: before.text.clone(),
-        after: Some(text_after(host, &root.join(&before.path), file).await?),
+        after: if deleted {
+            None
+        } else {
+            Some(text_after(host, &root.join(&before.path), file).await?)
+        },
         undone: false,
     })
 }

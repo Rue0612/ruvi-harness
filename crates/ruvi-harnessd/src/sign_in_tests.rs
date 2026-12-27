@@ -20,7 +20,9 @@ fn test_sign_in(data_dir: &Path, agent: &str) -> SignIn {
         },
     }))
     .unwrap();
-    SignIn::new(data_dir, agent, &config, Path::new("/opt/daemon")).unwrap()
+    let shared = SharedDir::new(&data_dir.join("shared"));
+    let project = data_dir.join("project");
+    SignIn::new(&shared, &project, agent, &config, Path::new("/opt/daemon")).unwrap()
 }
 
 fn ok_account(name: &str) -> Ended {
@@ -144,20 +146,10 @@ fn concurrent_steps_for_same_agent_serialize() {
 }
 
 #[test]
-fn lock_key_matches_before_and_after_directory_creation() {
+fn panic_during_step_releases_per_agent_lock() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("sign-in").join("agent-claude");
-    let before = lock_key(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let after = lock_key(&dir);
-    assert_eq!(before, after);
-}
-
-#[test]
-fn poisoned_per_agent_lock_recovers() {
-    let tmp = tempfile::tempdir().unwrap();
-    let sign_in = test_sign_in(tmp.path(), "poisoned");
-    let poisoned = thread::spawn({
+    let sign_in = test_sign_in(tmp.path(), "panicked");
+    let panicked = thread::spawn({
         let sign_in = sign_in.clone();
         move || {
             let _ = sign_in.step_with(|| -> Result<Ended, LaunchError> {
@@ -165,7 +157,7 @@ fn poisoned_per_agent_lock_recovers() {
             });
         }
     });
-    assert!(poisoned.join().is_err());
+    assert!(panicked.join().is_err());
 
     let account = sign_in
         .step_with(|| Ok(ok_account("recovered")))

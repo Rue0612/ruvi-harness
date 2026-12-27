@@ -52,6 +52,7 @@ impl Mark {
                 );
             }
             ChatBlockKind::TurnMeta => "how a turn of yours ended",
+            ChatBlockKind::Image => "an image of this chat",
             ChatBlockKind::Review => "an open review of your work",
             ChatBlockKind::ReviewEnded => "how a review of your work ended",
             ChatBlockKind::Question => "a question you asked",

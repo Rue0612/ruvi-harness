@@ -13,13 +13,15 @@ use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
 use serde_json::{Value, json};
 
 use crate::peer::PeerAsk;
-use crate::supervisor::Supervisor;
+use crate::supervisor::{RpcError, Supervisor};
 
 /// JSON-RPC version string on the wire.
 const JSONRPC_VERSION: &str = "2.0";
 /// Prefix of the ids the daemon gives its own asks, so they can't collide with
 /// the client's request ids.
 const ASK_ID_PREFIX: &str = "daemon-ask-";
+/// The method that keeps the daemon for as long as its connection is open.
+const ATTACH: &str = "daemon/attach";
 /// How long one write may block on a client that is not reading before the
 /// daemon drops the connection.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -85,13 +87,15 @@ impl Drop for ConnGuard {
 }
 
 /// Serves one accepted client until it hangs up or violates framing limits.
-pub fn serve_connection(supervisor: &Supervisor, stream: UnixStream) {
+/// `place` is its place among the connections, which an open Ruvi gives back.
+pub fn serve_connection(supervisor: &Supervisor, stream: UnixStream, mut place: Option<ConnGuard>) {
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
     let _ = writer.set_write_timeout(Some(WRITE_TIMEOUT));
     let mut reader = BufReader::new(stream);
     let mut next_ask = 0;
+    let mut attached = None;
     loop {
         let line = match read_bounded_line(&mut reader, MAX_DAEMON_LINE_BYTES) {
             Ok(BoundedLine::Line(line)) => line,
@@ -104,19 +108,49 @@ pub fn serve_connection(supervisor: &Supervisor, stream: UnixStream) {
         let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
             continue;
         };
-        if msg.get("method").is_none() {
+        let Some(method) = msg.get("method") else {
             // A late answer to an ask that already timed out.
             continue;
+        };
+        let method = method.as_str().unwrap_or_default();
+        if method == ATTACH {
+            let answer = supervisor.attach().map(|(ruvi, answer)| {
+                attached.get_or_insert(ruvi);
+                place = None;
+                answer
+            });
+            if write_line(&mut writer, &answer_to(&msg, answer)).is_err() {
+                return;
+            }
+            continue;
         }
-        let response = {
-            let mut peer = SocketPeer::new(&mut reader, &mut writer, &mut next_ask);
-            supervisor.handle_request_with(&msg, Some(&mut peer))
+        // Until the answer is written: a daemon that ends must not cut it.
+        let entered = supervisor.enter(method);
+        let response = match &entered {
+            Ok(_busy) => {
+                let mut peer = SocketPeer::new(&mut reader, &mut writer, &mut next_ask);
+                supervisor.handle_request_with(&msg, Some(&mut peer))
+            }
+            Err(refused) => Some(answer_to(&msg, Err(refused.clone()))),
         };
         if let Some(response) = response
             && write_line(&mut writer, &response).is_err()
         {
             return;
         }
+    }
+}
+
+/// The answer to the request `msg`.
+fn answer_to(msg: &Value, answer: Result<Value, RpcError>) -> Value {
+    let id = msg.get("id").cloned().unwrap_or_default();
+    match answer {
+        Ok(result) => json!({ "jsonrpc": JSONRPC_VERSION, "id": id, "result": result }),
+        Err((code, message)) => json!({
+            "jsonrpc": JSONRPC_VERSION,
+            "id": id,
+            "error": { "code": code, "message": message },
+        }),
     }
 }
 

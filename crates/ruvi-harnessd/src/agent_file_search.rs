@@ -14,13 +14,14 @@ use std::sync::Arc;
 
 use collective::compact::clean_line;
 use ruvi_harness_sandbox::{
-    GIT_SHIM_SAFETY_ARGS, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_FILES, is_mount_placeholder,
+    DEFAULT_CONSOLE_TIMEOUT, GIT_SHIM_SAFETY_ARGS, MAX_ZONE_C_OUTPUT_BYTES,
+    PROTECTED_WORKTREE_FILES, is_mount_placeholder,
 };
 use serde_json::{Value, json};
 
-use crate::agent_shell_git::ZoneCGit;
+use crate::agent_shell_git::{GIT_ENV, ZoneCGit};
 use crate::agent_surgical::{confined, string_arg};
-use crate::agent_zone_c::{CommandConsole, ConsoleRun, ZoneCCommand};
+use crate::agent_zone_c::{CommandConsole, CommandSetup, ConsoleRun, ZoneCCommand};
 use crate::hidden_chars::is_hidden;
 
 /// Tool name: list the worktree's files.
@@ -54,9 +55,42 @@ const SEARCH_ARGS: &[&str] = &[
     "--no-color",
     "--no-textconv",
 ];
-/// Searches new files too, but then leaves out tracked files that match an
-/// ignore rule, so [`SEARCH_ARGS`] runs with it and without it.
+/// Searches untracked non-ignored files too; skips tracked files that match an
+/// ignore rule, which are searched separately only when present.
 const NEW_FILES_ARG: &str = "--untracked";
+/// Lists tracked files that match an ignore rule, NUL-delimited.
+const TRACKED_IGNORED_ARGS: &[&str] = &["ls-files", "-z", "-i", "--cached", "--exclude-standard"];
+/// Treats pathspecs literally so special characters in tracked ignored paths
+/// are not parsed as globs or magic.
+const LITERAL_PATHSPECS_ARG: &str = "--literal-pathspecs";
+/// Maximum tracked ignored paths per `git grep` call in the non-zone fallback.
+const TRACKED_IGNORED_CHUNK: usize = 256;
+/// Shell program that runs the single-sandbox search inside Zone C.
+const SEARCH_SHELL_PROGRAM: &str = "sh";
+/// POSIX `sh` script that searches untracked and tracked files in one Zone C
+/// invocation, falling back to `git --literal-pathspecs grep` over tracked
+/// ignored paths only when `git ls-files` finds any.
+const SEARCH_SCRIPT: &str = r#"
+kind=$1
+text=$2
+path=$3
+shift 3
+git "$@" grep -I -n -z --full-name --no-color --no-textconv --untracked "$kind" -e "$text" -- "$path"
+st=$?
+if [ "$st" -ne 0 ] && [ "$st" -ne 1 ]; then
+  exit "$st"
+fi
+ignored="$TMPDIR/ignored.z"
+if ! git "$@" ls-files -z -i --cached --exclude-standard -- "$path" > "$ignored"; then
+  exit 2
+fi
+if [ -s "$ignored" ]; then
+  if ! xargs -0 sh -c 'git "$@"; st=$?; [ "$st" -eq 0 ] || [ "$st" -eq 1 ] || exit 255' search-ignored "$@" --literal-pathspecs grep -I -n -z --full-name --no-color --no-textconv "$kind" -e "$text" -- < "$ignored"; then
+    exit 2
+  fi
+fi
+exit 0
+"#;
 /// The text is searched as it is.
 const LITERAL_ARG: &str = "-F";
 /// The text is an extended regular expression.
@@ -72,10 +106,45 @@ const EXIT_OK: i32 = 0;
 /// Exit status of a search that found nothing.
 const EXIT_NOTHING: i32 = 1;
 
+/// Runs [`SEARCH_SCRIPT`] for `search_text` in one Zone C invocation.
+#[derive(Debug)]
+struct ZoneCSearch {
+    zone: Arc<ZoneCCommand>,
+}
+
+impl CommandConsole for ZoneCSearch {
+    fn run(&self, args: &[String]) -> Result<ConsoleRun, String> {
+        let setup = CommandSetup {
+            program: SEARCH_SHELL_PROGRAM,
+            target_dir: None,
+            home: None,
+            env: GIT_ENV,
+            timeout: DEFAULT_CONSOLE_TIMEOUT,
+        };
+        self.zone.run(&setup, args)
+    }
+}
+
+/// Builds the `sh -c` argv for [`SEARCH_SCRIPT`], passing `kind`, `text`,
+/// `path`, and [`GIT_SHIM_SAFETY_ARGS`] as positional arguments so user input
+/// never interpolates into shell code.
+pub(crate) fn search_shell_args(kind: &str, text: &str, path: &str) -> Vec<String> {
+    let mut args = Vec::with_capacity(GIT_SHIM_SAFETY_ARGS.len() + 6);
+    args.push("-c".to_owned());
+    args.push(SEARCH_SCRIPT.to_owned());
+    args.push(TOOL_SEARCH_TEXT.to_owned());
+    args.push(kind.to_owned());
+    args.push(text.to_owned());
+    args.push(path.to_owned());
+    args.extend(GIT_SHIM_SAFETY_ARGS.iter().map(|&arg| arg.to_owned()));
+    args
+}
+
 /// One agent's file list and text search.
 #[derive(Debug)]
 pub struct FileSearch {
     git: Box<dyn CommandConsole>,
+    search: Option<Box<dyn CommandConsole>>,
     worktree: PathBuf,
 }
 
@@ -83,7 +152,11 @@ impl FileSearch {
     /// Searches `worktree` by running `git` at its root.
     #[must_use]
     pub fn new(git: Box<dyn CommandConsole>, worktree: PathBuf) -> Self {
-        Self { git, worktree }
+        Self {
+            git,
+            search: None,
+            worktree,
+        }
     }
 
     /// Searches the worktree of `zone`, in that Zone C.
@@ -92,7 +165,22 @@ impl FileSearch {
         let git = ZoneCGit {
             zone: Arc::clone(zone),
         };
-        Self::new(Box::new(git), zone.worktree.clone())
+        let search = ZoneCSearch {
+            zone: Arc::clone(zone),
+        };
+        Self {
+            git: Box::new(git),
+            search: Some(Box::new(search)),
+            worktree: zone.worktree.clone(),
+        }
+    }
+
+    /// Attaches a `sh` search runner for tests exercising [`SEARCH_SCRIPT`].
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_search_runner(mut self, runner: Box<dyn CommandConsole>) -> Self {
+        self.search = Some(runner);
+        self
     }
 
     /// `list_files`' answer to `arguments`: a count, then one path per line.
@@ -147,20 +235,16 @@ impl FileSearch {
         };
         let path = self.pathspec(arguments)?;
         let kind = if regex { REGEX_ARG } else { LITERAL_ARG };
-        let mut found = BTreeMap::new();
-        for scope in [&[][..], &[NEW_FILES_ARG]] {
-            let rest = [scope, &[kind, TEXT_ARG, text, OPTIONS_END, &path]].concat();
-            let run = self.run(SEARCH_ARGS, &rest)?;
+        let found = if let Some(runner) = &self.search {
+            let args = search_shell_args(kind, text, &path);
+            let run = check_cut(runner.run(&args)?)?;
             if !matches!(run.exit_code, Some(EXIT_OK | EXIT_NOTHING)) {
-                return Err(if regex {
-                    "git could not search; check that `text` is an extended regular expression"
-                } else {
-                    "git could not search the files"
-                }
-                .to_owned());
+                return Err(search_error(regex));
             }
-            found.extend(run.stdout.lines().filter_map(found_line));
-        }
+            run.stdout.lines().filter_map(found_line).collect()
+        } else {
+            self.search_text_console(kind, text, &path, regex)?
+        };
         let mut lines = vec![format!("matching lines: {}", found.len())];
         lines.extend(
             found
@@ -168,6 +252,49 @@ impl FileSearch {
                 .map(|((path, line), text)| format!("{path}:{line}:{text}")),
         );
         Ok(lines.join("\n"))
+    }
+
+    /// Fallback `search_text` over a plain `git` [`CommandConsole`]: mirrors
+    /// [`SEARCH_SCRIPT`] by running `git grep --untracked` and only grepping
+    /// tracked ignored paths when `git ls-files` finds any.
+    fn search_text_console(
+        &self,
+        kind: &str,
+        text: &str,
+        path: &str,
+        regex: bool,
+    ) -> Result<BTreeMap<(String, u64), String>, String> {
+        let mut found = BTreeMap::new();
+        let primary = self.run(
+            SEARCH_ARGS,
+            &[NEW_FILES_ARG, kind, TEXT_ARG, text, OPTIONS_END, path],
+        )?;
+        if !matches!(primary.exit_code, Some(EXIT_OK | EXIT_NOTHING)) {
+            return Err(search_error(regex));
+        }
+        found.extend(primary.stdout.lines().filter_map(found_line));
+
+        let ignored_run = self.run(TRACKED_IGNORED_ARGS, &[OPTIONS_END, path])?;
+        if ignored_run.exit_code != Some(EXIT_OK) {
+            return Err(search_error(regex));
+        }
+        let ignored: Vec<&str> = ignored_run
+            .stdout
+            .split('\0')
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        for chunk in ignored.chunks(TRACKED_IGNORED_CHUNK) {
+            let mut rest = Vec::with_capacity(SEARCH_ARGS.len() + chunk.len() + 4);
+            rest.extend_from_slice(SEARCH_ARGS);
+            rest.extend_from_slice(&[kind, TEXT_ARG, text, OPTIONS_END]);
+            rest.extend_from_slice(chunk);
+            let run = self.run(&[LITERAL_PATHSPECS_ARG], &rest)?;
+            if !matches!(run.exit_code, Some(EXIT_OK | EXIT_NOTHING)) {
+                return Err(search_error(regex));
+            }
+            found.extend(run.stdout.lines().filter_map(found_line));
+        }
+        Ok(found)
     }
 
     /// The pathspec of the optional `path`: that file or directory, or the
@@ -188,11 +315,7 @@ impl FileSearch {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let run = self.git.run(&args)?;
-        if run.timed_out || run.stdout.len() >= MAX_ZONE_C_OUTPUT_BYTES {
-            return Err("this is too much for one call; give a narrower `path`".to_owned());
-        }
-        Ok(run)
+        check_cut(self.git.run(&args)?)
     }
 
     /// Whether `path` is an empty file the sandbox put over a missing
@@ -203,6 +326,25 @@ impl FileSearch {
         PROTECTED_WORKTREE_FILES.contains(&path)
             && (is_mount_placeholder(&file) || fs::symlink_metadata(&file).is_err())
     }
+}
+
+/// Rejects a run that hit its time limit or stdout cap so a truncated answer
+/// never passes for a complete one.
+fn check_cut(run: ConsoleRun) -> Result<ConsoleRun, String> {
+    if run.timed_out || run.stdout.len() >= MAX_ZONE_C_OUTPUT_BYTES {
+        return Err("this is too much for one call; give a narrower `path`".to_owned());
+    }
+    Ok(run)
+}
+
+/// Error line when `git grep` or `git ls-files` fails during `search_text`.
+fn search_error(regex: bool) -> String {
+    if regex {
+        "git could not search; check that `text` is an extended regular expression"
+    } else {
+        "git could not search the files"
+    }
+    .to_owned()
 }
 
 /// Whether `path` reads as itself on one line and names the file when it is

@@ -43,6 +43,7 @@ fn main() -> ExitCode {
             hidden: Vec::new(),
             build_code: false,
             script: false,
+            same_text: None,
         })
         .collect();
 

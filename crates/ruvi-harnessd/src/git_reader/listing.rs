@@ -73,6 +73,9 @@ pub struct TreeChange {
     pub old: Option<ObjectId>,
     /// The blob in the new tree.
     pub new: Option<ObjectId>,
+    /// Whether the path has something else in the new tree, such as a
+    /// symlink: the old file is gone, but not deleted.
+    pub replaced: bool,
 }
 
 /// The changed regular files between two trees.
@@ -189,7 +192,12 @@ fn parse_change<'a>(
         return Ok(());
     }
     match safe_path(path) {
-        Some(path) => diff.changes.push(TreeChange { path, old, new }),
+        Some(path) => diff.changes.push(TreeChange {
+            path,
+            old,
+            new,
+            replaced: new.is_none() && new_mode != MODE_ABSENT,
+        }),
         None => diff.skipped.unsafe_paths += 1,
     }
     Ok(())

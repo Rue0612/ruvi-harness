@@ -5,14 +5,13 @@
 //! Agents see it read-only, so none of them can renew it. The driver does,
 //! run here without an agent, before each start and while an agent runs.
 
-use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs;
+use std::fs::File;
+use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -26,13 +25,17 @@ use crate::agents_launch::{HOME_ENV, LaunchError, agent_limits, program_of, tool
 use crate::bare_zone::BareZone;
 use crate::config_backends::BackendConfig;
 use crate::config_sign_in::SignInConfig;
+use crate::file_lock::{FileLock, FileLockError};
 use crate::hidden_chars::show_hidden;
+use crate::shared::SharedDir;
 use crate::sign_in_run::{Ended, follow};
 
-/// Holds one directory for each agent of the config, under the data directory.
+/// Holds one directory for each agent of the config, in the shared folder and
+/// in the service's own.
 const SIGN_IN_DIR: &str = "sign-in";
 const AGENT_PREFIX: &str = "agent-";
-/// In an agent's directory: what the program keeps, and the zone it runs in.
+/// In an agent's directories: what the program keeps, which is shared, and
+/// the zone it runs in, which is not.
 const KEPT_DIR: &str = "kept";
 const ZONE_DIR: &str = "zone";
 /// The driver's command for all of this, and its steps.
@@ -47,50 +50,9 @@ const RENEW_EVERY: Duration = Duration::from_secs(120);
 /// Most characters shown of what the driver says.
 const MAX_SHOWN: usize = 300;
 
-/// Per-agent locks keyed by canonical agent sign-in directory (`sign-in/agent-<id>`).
-/// Two programs must not renew the same login at once: the second would use
-/// what the first already spent. Different agents use isolated directories and
-/// must not block each other.
-static SIGN_IN_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-
-/// Returns a stable canonical key for `path`, resolving the deepest existing
-/// ancestor when `path` has not been created yet.
-fn lock_key(path: &Path) -> PathBuf {
-    if let Ok(canon) = fs::canonicalize(path) {
-        return canon;
-    }
-    let mut missing = Vec::new();
-    let mut current = path;
-    while let Some(parent) = current.parent() {
-        if let Some(name) = current.file_name() {
-            missing.push(name.to_os_string());
-        }
-        let probe = if parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            parent
-        };
-        if let Ok(mut canon) = fs::canonicalize(probe) {
-            for part in missing.into_iter().rev() {
-                canon.push(part);
-            }
-            return canon;
-        }
-        current = parent;
-    }
-    path.to_path_buf()
-}
-
-/// Returns the per-agent mutex for `dir`, holding the outer table lock only
-/// during lookup or insertion.
-fn lock_for(dir: &Path) -> Arc<Mutex<()>> {
-    let key = lock_key(dir);
-    let mut locks = SIGN_IN_LOCKS
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    Arc::clone(locks.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
-}
+/// Longest wait for the step of somebody else on the same login. Several may
+/// wait.
+const LONGEST_WAIT: Duration = Duration::from_secs(3 * 60);
 
 /// Who is signed in, as the driver says.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -126,7 +88,11 @@ pub struct SignIn {
     agent: String,
     config: BackendConfig,
     place: SignInConfig,
+    /// Its directory in the shared folder: there is one login for the
+    /// services of all projects.
     dir: PathBuf,
+    /// Where this service runs the steps.
+    zones: PathBuf,
     trampoline: PathBuf,
 }
 
@@ -139,6 +105,7 @@ impl SignIn {
     /// the user placed no login by hand.
     #[must_use]
     pub fn new(
+        shared: &SharedDir,
         data_dir: &Path,
         agent: &str,
         config: &BackendConfig,
@@ -148,7 +115,8 @@ impl SignIn {
             agent: agent.to_owned(),
             config: config.clone(),
             place: config.sign_in.clone()?,
-            dir: data_dir.join(SIGN_IN_DIR).join(dir_name(agent)),
+            dir: shared.path().join(SIGN_IN_DIR).join(dir_name(agent)),
+            zones: data_dir.join(SIGN_IN_DIR).join(dir_name(agent)),
             trampoline: trampoline.to_path_buf(),
         })
     }
@@ -187,10 +155,27 @@ impl SignIn {
         F: FnOnce() -> Result<Ended, LaunchError>,
     {
         self.check_hosts()?;
-        let lock = lock_for(&self.dir);
-        let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = self.one_at_a_time()?;
         let ended = run().map_err(|err| self.problem(&err.to_string()));
         self.answer(ended?)
+    }
+
+    /// Two programs must not renew the same login at once: the second would use
+    /// what the first already spent. Also when they run for other projects.
+    fn one_at_a_time(&self) -> Result<FileLock, String> {
+        let dir = self.make_dirs().and_then(|()| File::open(&self.dir));
+        let dir = dir.map_err(|err| self.problem(&err.to_string()))?;
+        FileLock::wait(dir, LONGEST_WAIT).map_err(|err| match err {
+            FileLockError::Taken => self.problem("another window of Ruvi is busy with it"),
+            FileLockError::Io(err) => self.problem(&err.to_string()),
+        })
+    }
+
+    pub(crate) fn make_dirs(&self) -> io::Result<()> {
+        // Each on its own, so that none of them is a link.
+        self.dir.parent().map_or(Ok(()), ensure_private_dir)?;
+        ensure_private_dir(&self.dir)?;
+        ensure_private_dir(&self.kept())
     }
 
     /// Fails with what to write in the config when a site is missing there.
@@ -237,11 +222,11 @@ impl SignIn {
 
     /// An empty zone named `name`, which reaches the agent's sites.
     pub(crate) fn zone(&self, name: &str) -> Result<BareZone, LaunchError> {
-        ensure_private_dir(&self.dir)?;
-        ensure_private_dir(&self.kept())?;
+        self.make_dirs()?;
+        ensure_private_dir(&self.zones)?;
         let hosts = self.config.parsed_hosts(&self.agent);
         let hosts = hosts.map_err(|err| LaunchError::SignIn(err.to_string()))?;
-        BareZone::new(&self.dir.join(name), EgressPolicy::new(hosts))
+        BareZone::new(&self.zones.join(name), EgressPolicy::new(hosts))
     }
 
     /// The driver's `step` in `zone`. It can write only the login's directory
@@ -287,6 +272,11 @@ impl SignIn {
 
     pub(crate) fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Where this service runs the steps.
+    pub(crate) fn zones(&self) -> &Path {
+        &self.zones
     }
 
     /// Gives an agent the login, read-only, and renews it while the agent
