@@ -20,22 +20,19 @@
 //! runtime's threads.
 
 use std::fmt::Write as _;
-use std::fs::File;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::chats::{CHATS_DIR, DELETING_PREFIX};
-use crate::file_lock::FileLock;
 use crate::git::{Git, GitError};
 
 mod accepted;
 mod agent_git;
 mod agent_git_hidden;
 mod changes;
+mod checkpoint;
 pub(crate) mod closed;
 mod error;
 mod ids;
@@ -91,13 +88,6 @@ const MAX_PROJECT_KEY_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * PROJECT_KEY_HA
 const GIT_WORKTREES_DIR: &str = "worktrees";
 /// File in a worktree's git directory that names the worktree's `.git` file.
 const GITDIR_FILE: &str = "gitdir";
-/// File in a worktree's git directory while a merge is not finished.
-const MERGE_FILE: &str = "MERGE_HEAD";
-const MERGING: &str =
-    "a merge is not finished in the agent's worktree: finish it there or use `git merge --abort`";
-const NO_MESSAGE: &str = "a checkpoint needs a message";
-/// Longest a checkpoint waits for another one of the same agent.
-const LONGEST_CHECKPOINT: Duration = Duration::from_secs(30);
 /// Name of the `.git` file at the top of a linked worktree.
 const DOT_GIT: &str = ".git";
 
@@ -342,67 +332,6 @@ impl WorktreeStore {
             return Err(WorktreeError::Gone(worktree.id.clone()));
         }
         self.git_of(&self.git_dir_of(worktree)?, &worktree.path)
-    }
-
-    /// Commits everything in the worktree `id` (new, changed and deleted
-    /// files) to its branch as `identity`. Answers the short id of the new
-    /// commit, or `None` when there was nothing to commit.
-    pub fn checkpoint(
-        &self,
-        id: &str,
-        message: &str,
-        identity: &Identity,
-    ) -> Result<Option<String>, WorktreeError> {
-        if message.trim().is_empty() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, NO_MESSAGE).into());
-        }
-        let worktree = self.get(id)?;
-        let git = self.worktree_git(&worktree)?;
-        // One at a time, in any process: another one can add a repository
-        // inside the worktree, which this one would then look into.
-        let record = self.git_dir_of(&worktree)?;
-        let _only = FileLock::wait(File::open(&record)?, LONGEST_CHECKPOINT)
-            .map_err(|err| io::Error::other(format!("another checkpoint of `{id}`: {err}")))?;
-        // It has two parents, which only Git's own commit brings together.
-        if record.join(MERGE_FILE).exists() {
-            return Err(io::Error::other(MERGING).into());
-        }
-        let old = git.run(&["rev-parse", "HEAD"])?;
-        // It can be one made by hand.
-        self.keep(&worktree.branch, &old)?;
-        if !changes::changes(&git, &worktree.path)?.dirty {
-            return Ok(None);
-        }
-        closed::reading_all(&worktree.path, || {
-            // Read each time: once `add` took a repository inside the worktree,
-            // the next one would look into it.
-            let changes = changes::changes(&git, &worktree.path)?;
-            let mut add = vec!["add", "--all", "--", "."];
-            add.extend(changes.excludes.iter().map(String::as_str));
-            Ok(git.run_with_warnings(&add)?)
-        })?;
-        // Not `git commit`: with nothing to commit, it looks into repositories
-        // inside the worktree.
-        let tree = match git.run(&["write-tree"]) {
-            // A checkpoint that was stopped can leave files in the index that
-            // only the project had, and it may have deleted them since.
-            Err(GitError::Failed { .. }) => {
-                let again = ["add", "--renormalize", "--", "."];
-                closed::reading_all(&worktree.path, || Ok(git.run_with_warnings(&again)?))?;
-                git.run(&["write-tree"])?
-            }
-            tree => tree?,
-        };
-        if tree == git.run(&["rev-parse", &format!("{old}^{{tree}}")])? {
-            return Ok(None);
-        }
-        let env = identity.env();
-        let commit = ["commit-tree", "-p", &old, "-m", message, &tree];
-        let new = git.run_with_env(&commit, &env)?;
-        self.keep(&worktree.branch, &new)?;
-        let reason = format!("commit: {message}");
-        git.run_with_env(&["update-ref", "-m", &reason, "HEAD", &new, &old], &env)?;
-        Ok(Some(git.run(&["rev-parse", "--short", &new])?))
     }
 }
 

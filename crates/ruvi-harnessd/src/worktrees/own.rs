@@ -46,8 +46,12 @@ const LAST_SETTINGS: &str =
 const RULE_FILES: &[&str] = &["core.excludesfile", "core.attributesfile"];
 /// The formats of object ids that Git has.
 const OBJECT_FORMATS: &[&str] = &["sha1", "sha256"];
-/// How many digits an id has in them.
-const ID_LENGTHS: &[usize] = &[40, 64];
+/// How many digits an id has in the first.
+const ID_LENGTH: usize = 40;
+/// How many it has in the second.
+const LONG_ID_LENGTH: usize = 64;
+/// How the configuration here says that it has the second.
+const LONG_IDS: &str = "objectformat = sha256";
 /// Added to a pack's name, it makes git leave the pack alone, also when the
 /// user cleans the repository by hand.
 const KEEP_SUFFIX: &str = ".keep";
@@ -110,7 +114,9 @@ fn check_closed(project_dir: &Path, sandbox: bool) -> Result<(), WorktreeError> 
     let mut places = vec![project_dir.to_path_buf()];
     for entry in fs::read_dir(project_dir)? {
         let entry = entry?;
-        if !entry.file_type()?.is_symlink() {
+        let kind = entry.file_type()?;
+        // Links lead elsewhere, and a socket is open also where all is read-only.
+        if kind.is_dir() || kind.is_file() {
             places.push(entry.path());
         }
     }
@@ -228,9 +234,9 @@ fn change(file: &Path, text: &[u8]) -> io::Result<()> {
     write_atomically(file, text)
 }
 
-/// Whether `text` is the whole id of an object, and nothing else.
-fn is_whole_id(text: &str) -> bool {
-    ID_LENGTHS.contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+/// Whether `text` is a whole id of `length` digits, and nothing else.
+fn is_whole_id(text: &str, length: usize) -> bool {
+    text.len() == length && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Tells git that there is nothing before `commits`. One line there that is no
@@ -241,7 +247,13 @@ fn cut_history<'a>(own: &Path, commits: impl Iterator<Item = &'a str>) -> io::Re
         Err(err) if err.kind() == ErrorKind::NotFound => String::new(),
         text => text?,
     };
-    for commit in commits.filter(|commit| is_whole_id(commit)) {
+    let config = fs::read_to_string(own.join(CONFIG_FILE))?;
+    let length = if config.contains(LONG_IDS) {
+        LONG_ID_LENGTH
+    } else {
+        ID_LENGTH
+    };
+    for commit in commits.filter(|commit| is_whole_id(commit, length)) {
         if !text.lines().any(|line| line == commit) {
             let _ = writeln!(text, "{commit}");
         }
@@ -354,4 +366,4 @@ impl WorktreeStore {
 mod hostile_tests;
 #[cfg(test)]
 #[path = "own_tests.rs"]
-mod tests;
+pub(super) mod tests;

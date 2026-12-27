@@ -3,10 +3,10 @@
 //! file the user never commits would get into a copy.
 
 use std::ffi::OsString;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind, Read as _};
 use std::os::unix::ffi::OsStringExt as _;
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
 use super::{WorktreeError, WorktreeStore};
@@ -21,6 +21,8 @@ const SERVICE_IGNORE_ENV: &str = "RUVI_SERVICE_IGNORE";
 /// The user's own ignore rules when their Git config names no other file,
 /// under `$XDG_CONFIG_HOME` or `~/.config`.
 const DEFAULT_IGNORE_FILE: &str = "git/ignore";
+/// Where Git's configuration is not the project's.
+const USER_SCOPES: &[&[u8]] = &[b"system", b"global"];
 /// The largest file with rules that is read.
 const MAX_RULES: u64 = 4 << 20;
 
@@ -58,7 +60,7 @@ impl WorktreeStore {
         if service {
             return from_ruvi(std::env::var_os(SERVICE_IGNORE_ENV)).map(Some);
         }
-        global_ignore_file()
+        global_ignore_file(&self.repo_root)
     }
 }
 
@@ -74,7 +76,11 @@ pub(super) fn read_rules(path: &Path) -> io::Result<Vec<u8>> {
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         opened => opened?,
     };
-    if !file.metadata()?.is_file() {
+    let found = file.metadata()?;
+    if is_null(&found) {
+        return Ok(Vec::new());
+    }
+    if !found.is_file() {
         return Err(refused("is not a file"));
     }
     let mut rules = Vec::new();
@@ -85,6 +91,12 @@ pub(super) fn read_rules(path: &Path) -> io::Result<Vec<u8>> {
     Ok(rules)
 }
 
+/// Whether it is `/dev/null`, a common way to say that there are no rules.
+fn is_null(found: &Metadata) -> bool {
+    found.file_type().is_char_device()
+        && std::fs::metadata("/dev/null").is_ok_and(|null| null.rdev() == found.rdev())
+}
+
 /// The file `named` by Ruvi with the rules for every project.
 fn from_ruvi(named: Option<OsString>) -> Result<PathBuf, WorktreeError> {
     let named = named.ok_or(WorktreeError::NoIgnoreRules(None))?;
@@ -92,7 +104,8 @@ fn from_ruvi(named: Option<OsString>) -> Result<PathBuf, WorktreeError> {
 }
 
 fn seen(file: PathBuf) -> Result<PathBuf, WorktreeError> {
-    if file.is_absolute() && file.is_file() {
+    let there = |found: Metadata| found.is_file() || is_null(&found);
+    if file.is_absolute() && file.metadata().is_ok_and(there) {
         Ok(file)
     } else {
         Err(WorktreeError::NoIgnoreRules(Some(file)))
@@ -100,21 +113,43 @@ fn seen(file: PathBuf) -> Result<PathBuf, WorktreeError> {
 }
 
 /// The file with the user's rules for every project, from their home.
-fn global_ignore_file() -> Result<Option<PathBuf>, WorktreeError> {
-    let named = computer::program("git")?
-        .args(["config", "--global", "--includes", "--type=path"])
-        .args(["--get", EXCLUDES_FILE])
+/// Asked for in the project at `repo_root`, since their configuration can depend
+/// on where it is.
+fn global_ignore_file(repo_root: &Path) -> Result<Option<PathBuf>, WorktreeError> {
+    let listed = computer::program("git")?
+        .arg("-C")
+        .arg(repo_root)
+        .args(["config", "--show-scope", "--includes", "--type=path", "-z"])
+        .args(["--get-all", EXCLUDES_FILE])
         .output()?;
-    let named = named.stdout.strip_suffix(b"\n").unwrap_or_default();
-    if !named.is_empty() {
-        let named = OsString::from_vec(named.to_vec());
-        return Ok(Some(PathBuf::from(named)));
+    match listed.status.code() {
+        Some(0) => {
+            if let Some(named) = last_of_the_user(&listed.stdout) {
+                return Ok(Some(named).filter(|file| !file.as_os_str().is_empty()));
+            }
+        }
+        // It is set nowhere.
+        Some(1) => {}
+        _ => {
+            let why = String::from_utf8_lossy(&listed.stderr).trim().to_owned();
+            return Err(io::Error::other(format!("git config: {why}")).into());
+        }
     }
     let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
     let config = var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|home| Path::new(&home).join(".config")));
     Ok(config.map(|config| config.join(DEFAULT_IGNORE_FILE)))
+}
+
+/// The last value in `listed`, scopes and values in turn, that is not the
+/// project's own.
+fn last_of_the_user(listed: &[u8]) -> Option<PathBuf> {
+    let parts: Vec<_> = listed.split(|byte| *byte == 0).collect();
+    let (pairs, _) = parts.as_chunks::<2>();
+    let mut last_first = pairs.iter().rev();
+    let [_, named] = last_first.find(|[scope, _]| USER_SCOPES.contains(scope))?;
+    Some(PathBuf::from(OsString::from_vec(named.to_vec())))
 }
 
 #[cfg(test)]

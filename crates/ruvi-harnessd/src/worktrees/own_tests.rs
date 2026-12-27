@@ -12,26 +12,26 @@ use super::super::tests::{Fixture, fixture, run_git};
 use super::super::{AgentGit, AgentWorktree, Identity, WorktreeError, WorktreeStore};
 use super::{check_closed, own_dir, project_of};
 
-pub(super) fn identity() -> Identity {
+pub(in crate::worktrees) fn identity() -> Identity {
     Identity {
         name: "t".into(),
         email: "t@example.invalid".into(),
     }
 }
 
-pub(super) fn open(f: &Fixture) -> WorktreeStore {
+pub(in crate::worktrees) fn open(f: &Fixture) -> WorktreeStore {
     WorktreeStore::open(&f.repo, &f.data).unwrap()
 }
 
 /// Starts an agent on the user's saved files.
-pub(super) fn start(f: &Fixture, store: &WorktreeStore) -> AgentWorktree {
+pub(in crate::worktrees) fn start(f: &Fixture, store: &WorktreeStore) -> AgentWorktree {
     let start = store
         .saved_files(&f.data.join("index"), &identity())
         .unwrap();
     store.create_at("claude", &start).unwrap()
 }
 
-pub(super) fn save(store: &WorktreeStore, agent: &AgentWorktree) -> String {
+pub(in crate::worktrees) fn save(store: &WorktreeStore, agent: &AgentWorktree) -> String {
     let saved = store.checkpoint(&agent.id, "m", &identity()).unwrap();
     assert!(saved.is_some());
     store.review_range(&agent.id).unwrap().tip
@@ -71,13 +71,13 @@ fn assert_untouched(dir: &Path, before: &[Entry]) {
 }
 
 /// The project deletes all of its Git data.
-pub(super) fn lose_the_project(f: &Fixture) {
+pub(in crate::worktrees) fn lose_the_project(f: &Fixture) {
     fs::remove_dir_all(f.repo.join(".git/objects")).unwrap();
     fs::create_dir(f.repo.join(".git/objects")).unwrap();
 }
 
 /// An object the project has and nothing in it uses.
-pub(super) fn unused_object(f: &Fixture, text: &str) {
+pub(in crate::worktrees) fn unused_object(f: &Fixture, text: &str) {
     fs::write(f.data.with_file_name("unused"), text).unwrap();
     let file = f.data.with_file_name("unused");
     run_git(&f.repo, &["hash-object", "-w", &file.to_string_lossy()]);

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 use super::super::WorktreeStore;
-use super::{EXCLUDES_FILE, MAX_RULES, from_ruvi, read_rules, seen};
+use super::{EXCLUDES_FILE, MAX_RULES, from_ruvi, last_of_the_user, read_rules, seen};
 
 #[test]
 fn a_service_takes_the_rules_for_every_project_only_from_ruvi() {
@@ -78,4 +78,22 @@ fn only_a_file_that_ends_is_read_for_rules() {
     file.set_len(MAX_RULES).unwrap();
     assert!(read_rules(&large).is_ok());
     assert_eq!(read_rules(&dir.path().join("none")).unwrap(), b"");
+}
+
+#[test]
+fn the_null_device_says_there_are_no_rules() {
+    let null = Path::new("/dev/null");
+    assert_eq!(read_rules(null).unwrap(), b"");
+    assert!(seen(null.to_path_buf()).is_ok());
+    assert!(seen("/dev/zero".into()).is_err());
+}
+
+#[test]
+fn the_rules_for_every_project_are_not_the_projects_own() {
+    let listed = b"system\0/etc/a\0global\0/home/b\0local\0/project/c\0";
+    assert_eq!(last_of_the_user(listed).unwrap(), Path::new("/home/b"));
+    let listed = b"system\0/etc/a\0worktree\0/project/c\0";
+    assert_eq!(last_of_the_user(listed).unwrap(), Path::new("/etc/a"));
+    assert!(last_of_the_user(b"local\0/project/c\0").is_none());
+    assert!(last_of_the_user(b"").is_none());
 }

@@ -124,7 +124,7 @@ impl Git {
         &self,
         args: &[&str],
         env: &[(&str, &str)],
-        input: Option<&str>,
+        input: Option<&[u8]>,
     ) -> Result<Vec<u8>, GitError> {
         let output = self.output(args, env, input)?;
         if output.status.success() {
@@ -156,7 +156,7 @@ impl Git {
         &self,
         args: &[&str],
         env: &[(&str, &str)],
-        input: Option<&str>,
+        input: Option<&[u8]>,
     ) -> Result<Output, GitError> {
         let mut command = computer::program(GIT_PROGRAM).map_err(|e| could_not_run(args, &e))?;
         command.args(["-c", NO_RECURSE]);
@@ -236,8 +236,14 @@ impl Git {
         input: &str,
     ) -> Result<String, GitError> {
         self.check_config()?;
-        let stdout = self.start(args, env, Some(input))?;
+        let stdout = self.start(args, env, Some(input.as_bytes()))?;
         Ok(String::from_utf8_lossy(&stdout).trim().to_owned())
+    }
+
+    /// [`Self::run_with_input`] with bytes, for names of files.
+    pub(crate) fn run_with_bytes(&self, args: &[&str], input: &[u8]) -> Result<(), GitError> {
+        self.check_config()?;
+        self.start(args, &[], Some(input)).map(drop)
     }
 
     fn location_args(&self) -> Vec<OsString> {
@@ -272,7 +278,7 @@ fn failure(args: &[&str], output: &Output) -> GitError {
 }
 
 /// Runs `command` to its end, with `input` as its standard input when given.
-fn output_with(command: &mut Command, input: Option<&str>) -> io::Result<Output> {
+fn output_with(command: &mut Command, input: Option<&[u8]>) -> io::Result<Output> {
     let Some(input) = input else {
         return command.output();
     };
@@ -283,7 +289,7 @@ fn output_with(command: &mut Command, input: Option<&str>) -> io::Result<Output>
         .spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
         // A command that stopped early says why on stderr.
-        let _ = stdin.write_all(input.as_bytes());
+        let _ = stdin.write_all(input);
     }
     child.wait_with_output()
 }

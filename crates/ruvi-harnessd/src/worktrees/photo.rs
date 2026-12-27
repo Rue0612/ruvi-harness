@@ -31,6 +31,8 @@ const DRAFT_INDEX: &str = "draft-index";
 const OBJECTS_INFO: &str = "info";
 /// The ignore rules of one repository alone, inside a git directory.
 pub(super) const EXCLUDE_FILE: &str = "info/exclude";
+/// What some editors put at the start of a text.
+const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 /// Message of every commit here. No one sees them.
 const MESSAGE: &str = "copy";
 
@@ -142,8 +144,11 @@ impl<'a> Photo<'a> {
         let git_dir = self.store.common_dir();
         // The last rule that matches wins, and the project's come last.
         let own = read_rules(&self.project.project_dir.join(EXCLUDE_FILE))?;
+        // Git passes over this mark only at the start of a file.
+        let [ignored, own] =
+            [ignored, &own].map(|text| text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text));
         create_private_dir(&git_dir.join(OBJECTS_INFO))?;
-        fs::write(git_dir.join(EXCLUDE_FILE), [ignored, &own].join(&b'\n'))?;
+        fs::write(git_dir.join(EXCLUDE_FILE), [ignored, own].join(&b'\n'))?;
         let git = Git::in_worktree(git_dir, &self.project.repo_root);
         self.seed_index(&git, &head)?;
         let mut add = vec!["add".to_owned(), "--all".into(), "--".into(), ".".into()];

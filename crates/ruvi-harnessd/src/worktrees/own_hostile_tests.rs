@@ -4,11 +4,15 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::net::UnixListener;
 
 use super::super::accepted::SAVED_MESSAGE;
+use super::super::photo::Photo;
 use super::super::tests::{fixture, run_git};
 use super::super::{WorktreeError, WorktreeStore};
-use super::tests::{lose_the_project, open, save, start, unused_object};
+use super::check_closed;
+use super::tests::{identity, open, start, unused_object};
 
 #[test]
 fn a_private_file_with_any_name_is_not_copied() {
@@ -21,27 +25,6 @@ fn a_private_file_with_any_name_is_not_copied() {
     let agent = start(&f, &open(&f));
     assert!(agent.path.join("new.txt").exists());
     assert!(!agent.path.join(name).exists());
-}
-
-/// Git's index names a file that only the project had.
-#[test]
-fn a_stopped_checkpoint_does_not_stop_the_next_one() {
-    let f = fixture();
-    let store = open(&f);
-    let agent = start(&f, &store);
-    unused_object(&f, "draft\n");
-    let file = agent.path.join("a.txt");
-    fs::write(&file, "draft\n").unwrap();
-    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-    let open_file = fs::File::options().append(true).open(&file).unwrap();
-    open_file.set_modified(past).unwrap();
-    let git = store.worktree_git(&agent).unwrap();
-    git.run(&["add", "--all", "--", "."]).unwrap();
-    run_git(&f.repo, &["gc", "--quiet", "--prune=now"]);
-    let tip = save(&store, &agent);
-    lose_the_project(&f);
-    let text = run_git(store.common_dir(), &["show", &format!("{tip}:a.txt")]);
-    assert_eq!(text, "draft");
 }
 
 #[test]
@@ -126,4 +109,58 @@ fn a_project_with_the_longest_name_works() {
     fs::rename(&f.repo, &long).unwrap();
     let store = WorktreeStore::open(&long, &f.data).unwrap();
     store.create("claude").unwrap();
+}
+
+/// Editors put a mark at the start of a file, which git passes over.
+#[test]
+fn a_mark_at_the_start_of_the_rules_hides_none() {
+    let f = fixture();
+    fs::create_dir_all(f.repo.join(".git/info")).unwrap();
+    fs::write(f.repo.join(".git/info/exclude"), "\u{feff}secret.txt\n").unwrap();
+    fs::write(f.repo.join("secret.txt"), "secret").unwrap();
+    let store = open(&f);
+    assert!(!start(&f, &store).path.join("secret.txt").exists());
+    let head = store.head().unwrap();
+    let photo = Photo::new(&store, &f.data.join("photo"), &[], &head).unwrap();
+    let taken = photo
+        .take(&[], b"\xef\xbb\xbfother\n", &identity())
+        .unwrap();
+    let files = run_git(
+        photo.store().common_dir(),
+        &["ls-tree", "--name-only", &taken],
+    );
+    assert!(!files.contains("secret.txt"), "{files}");
+}
+
+#[test]
+fn a_socket_does_not_open_the_project() {
+    let f = fixture();
+    let _socket = UnixListener::bind(f.repo.join(".git/daemon.ipc")).unwrap();
+    std::os::unix::fs::symlink("/dev/null", f.repo.join(".git/info/exclude.new")).unwrap();
+    fs::rename(
+        f.repo.join(".git/info/exclude.new"),
+        f.repo.join(".git/info/exclude"),
+    )
+    .unwrap();
+    open(&f);
+    if rustix::process::geteuid().is_root() {
+        return; // Root writes also where nobody may.
+    }
+    let dot_git = f.repo.join(".git");
+    let dirs = || fs::read_dir(&dot_git).unwrap().map(|e| e.unwrap().path());
+    let own = |path: &std::path::Path| path.is_dir() || path.is_file();
+    let rights = |mode| {
+        for path in dirs()
+            .filter(|path| own(path))
+            .chain([dot_git.join("objects/pack")])
+        {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        }
+    };
+    rights(0o500);
+    fs::set_permissions(&dot_git, fs::Permissions::from_mode(0o500)).unwrap();
+    let closed = check_closed(&dot_git, true);
+    fs::set_permissions(&dot_git, fs::Permissions::from_mode(0o700)).unwrap();
+    rights(0o700);
+    closed.unwrap();
 }
