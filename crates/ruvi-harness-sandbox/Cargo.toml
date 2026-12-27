@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 aho-corasick.workspace = true
 rustls.workspace = true
-ruvi-plugin-sdk = { workspace = true, default-features = false }
+ruvi-plugin-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -12,7 +12,7 @@ publish = false
 agent-client-protocol-schema.workspace = true
 collective.workspace = true
 ruvi-harness-sandbox.workspace = true
-ruvi-plugin-sdk = { workspace = true, default-features = false }
+ruvi-plugin-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
