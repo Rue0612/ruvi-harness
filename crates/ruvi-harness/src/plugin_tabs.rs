@@ -1,7 +1,8 @@
 //! The tabs and windows the plugin opens: the home, chats and the lists of
 //! worktrees and saved chats.
 
-use std::path::{Path, PathBuf};
+use crate::daemon::Daemon;
+use std::path::PathBuf;
 
 use ruvi_plugin_sdk::protocol::{Level, PERMISSION_DENIED, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -25,7 +26,7 @@ use crate::team_waits::TeamWaits;
 /// The windows that change what the harness remembers.
 #[derive(Default)]
 pub(super) struct Windows {
-    models: ModelsView,
+    pub(super) models: ModelsView,
     limits: LimitsView,
 }
 
@@ -325,7 +326,7 @@ impl Plugin {
 
     /// Goes to the chat with agent `id`, or opens it in a tab, off the
     /// message loop. An agent that ended starts again.
-    pub(super) fn chat(&self, id: String, project_root: PathBuf, socket: PathBuf) {
+    pub(super) fn chat(&self, id: String, project_root: PathBuf, socket: Daemon) {
         if !self.needs_ui("chat") {
             return;
         }
@@ -343,9 +344,7 @@ impl Plugin {
         let keys = self.session.as_ref().map(|s| s.config.keys.clone());
         let keys = keys.unwrap_or_default();
         chat::Start {
-            mode_key: keys.switch_mode,
-            ai_key: keys.change_model,
-            limit_key: keys.change_limit,
+            keys,
             ..chat::Start::default()
         }
     }
@@ -420,7 +419,7 @@ pub(super) async fn open_asking(
 }
 
 /// Changes the model of an agent with no open chat, and says so.
-async fn change_card(host: &Host, socket: &Path, card: &OnModel, to: &Choice) {
+async fn change_card(host: &Host, socket: &Daemon, card: &OnModel, to: &Choice) {
     let params = json!({
         "repoPath": card.root,
         "id": card.id,

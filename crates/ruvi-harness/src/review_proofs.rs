@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_plugin_sdk::protocol::{Level, Span, Style, View, ViewKind, ViewRef, methods};

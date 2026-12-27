@@ -174,7 +174,7 @@ pub(crate) struct Before {
 }
 
 impl Before {
-    fn new(path: &str, current: &Current) -> Self {
+    pub(crate) fn new(path: &str, current: &Current) -> Self {
         let (text, buffer) = match current {
             Current::Text { text, buffer } => (Some(text.clone()), buffer.map(|(id, _)| id)),
             Current::Missing | Current::Unreadable => (None, None),
@@ -194,29 +194,33 @@ pub(crate) struct Review {
     pub proposed: Vec<Value>,
     /// Their paths from the repository root.
     pub proposed_paths: BTreeSet<String>,
+    /// Those that the review deletes.
+    pub deletions: BTreeSet<String>,
     /// The user's copies they were made on. Some may not be proposed.
     pub befores: Vec<Before>,
     /// Dual-edited Rust symbols per proposed path.
     pub both_sides: BTreeMap<String, Vec<MarkedSymbol>>,
     /// Paths and why they stay on the agent's branch.
     pub held: Vec<(String, String)>,
+    /// Paths with nothing left to propose or merge, and why.
+    pub gone: Vec<(String, String)>,
     /// Why the daemon could not join the files that need it.
     pub join_failed: Option<String>,
     bytes: usize,
 }
 
 impl Review {
-    /// Adds `change`: proposed when the user's `current` text is still the
+    /// Adds the written file `change`: proposed when the user's `current` text is still the
     /// base text and the review has room, held otherwise.
     pub fn add(&mut self, root: &Path, change: Change, current: Current) {
         let Change {
             path,
             base_sha256,
             text,
-            delete,
+            delete: _,
         } = change;
-        let Some(text) = text.filter(|_| !delete) else {
-            self.hold(path, "deleted; Ruvi's review cannot delete files yet");
+        let Some(text) = text else {
+            self.hold(path, "left out");
             return;
         };
         self.befores.push(Before::new(&path, &current));
@@ -258,7 +262,6 @@ impl Review {
                 };
                 self.push_proposal(root, path, &old, buffer, &text, result.both_sides);
             }
-            "deleted" => self.hold(path, "deleted; Ruvi's review cannot delete files yet"),
             "held" => {
                 let why = result.detail.as_deref().unwrap_or("changed on both sides");
                 self.hold(path, why);
@@ -277,17 +280,23 @@ impl Review {
         both_sides: Vec<MarkedSymbol>,
     ) {
         let proposal = proposal(root, &path, old, buffer, new);
+        if self.push(path.clone(), proposal) && !both_sides.is_empty() {
+            self.both_sides.insert(path, both_sides);
+        }
+    }
+
+    /// Proposes `proposal` for `path`, or holds it when the review is full.
+    /// Returns whether it is proposed.
+    pub(crate) fn push(&mut self, path: String, proposal: Value) -> bool {
         let size = proposal.to_string().len();
         if self.bytes + size > PROPOSE_BUDGET_BYTES {
             self.hold(path, "the review is full");
-            return;
+            return false;
         }
         self.bytes += size;
         self.proposed.push(proposal);
-        self.proposed_paths.insert(path.clone());
-        if !both_sides.is_empty() {
-            self.both_sides.insert(path, both_sides);
-        }
+        self.proposed_paths.insert(path);
+        true
     }
 
     /// Adds the files the daemon left out.
@@ -297,6 +306,7 @@ impl Review {
                 "binary" => "binary",
                 "too_large" => "too large to review",
                 "review_full" => "the review is full",
+                "replaced" => "now a link or a submodule",
                 _ => "left out",
             };
             self.hold(path, why);
@@ -404,6 +414,7 @@ pub(crate) fn held_walkthrough(
                 let why = review
                     .held
                     .iter()
+                    .chain(&review.gone)
                     .find(|(path, _)| *path == file)
                     .map_or("not proposed", |(_, why)| why.as_str());
                 let body = node["body"].as_str().unwrap_or_default();

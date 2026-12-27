@@ -16,7 +16,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use collective::private_fs::{create_private_dir, private_options};
+use collective::private_fs::{create_private_dir, private_options, process_tag};
 use ruvi_harness_sandbox::{
     Bubblewrap, DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, HelperSpec,
     LOADER_DIRS, NO_GLOBAL_CONFIG, REPORT_PREFIX, ResourceLimits, SYSTEM_READ_DIRS, SandboxPolicy,
@@ -351,10 +351,9 @@ fn create_staging_dir(root: &Path) -> io::Result<PathBuf> {
             fs::Permissions::from_mode(collective::private_fs::PRIVATE_DIR_MODE),
         )?;
     }
-    let pid = std::process::id();
     for _ in 0..MAX_STAGING_ATTEMPTS {
         let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate = root.join(format!("{STAGING_PREFIX}{pid}-{seq}"));
+        let candidate = root.join(format!("{STAGING_PREFIX}{}-{seq}", process_tag()));
         let mut builder = DirBuilder::new();
         #[cfg(unix)]
         {

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chats::ChatKey;
-use crate::worktrees::{RetentionPolicy, WorktreeStore};
+use crate::worktrees::WorktreeStore;
 
 use crate::supervisor::{RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params};
 
@@ -64,6 +64,7 @@ impl Supervisor {
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         let worktree = store.create(&req.agent).map_err(err_code(WORKTREE_ERROR))?;
+        self.tell_disk_later();
         Ok(json!({ "worktree": worktree }))
     }
 
@@ -119,6 +120,7 @@ impl Supervisor {
             .remove(&req.id, req.discard)
             .map_err(err_code(WORKTREE_ERROR))?;
         let proofs_kept = self.sweep_proofs(&store);
+        self.tell_disk_later();
         Ok(json!({
             "worktree": removed.worktree,
             "branchKept": removed.branch_kept.map(|e| e.to_string()),
@@ -126,32 +128,16 @@ impl Supervisor {
         }))
     }
 
-    pub(crate) fn handle_unlock_stale(&self, params: Value) -> RpcResult {
-        let req: RepoOnlyParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
-        let unlocked = store
-            .unlock_stale_locks()
-            .map_err(err_code(WORKTREE_ERROR))?;
-        Ok(json!({ "unlocked": unlocked }))
-    }
-
     pub(crate) fn handle_prune_finished(&self, params: Value) -> RpcResult {
         let req: PruneFinishedParams = parse_params(params)?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
-        let policy = RetentionPolicy {
-            max_finished_worktrees: req
-                .max_finished
-                .unwrap_or(self.config.max_finished_worktrees),
-        };
-        let removed: Vec<String> = store
-            .prune_finished(policy)
-            .map_err(err_code(WORKTREE_ERROR))?
-            .into_iter()
-            .map(|r| r.worktree.id)
-            .collect();
+        let kept = req
+            .max_finished
+            .unwrap_or(self.config.max_finished_worktrees);
+        let removed = self.clean_worktrees(&store, kept);
         let proofs_kept = self.sweep_proofs(&store);
+        self.tell_disk_later();
         Ok(json!({ "removed": removed, "proofsKept": proofs_kept }))
     }
 }

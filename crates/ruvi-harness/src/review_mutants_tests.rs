@@ -12,7 +12,7 @@ fn mutable() -> Mutable {
         target: Target {
             id: "a-1".to_owned(),
             project_root: ".".into(),
-            socket: "daemon.sock".into(),
+            socket: std::path::Path::new("daemon.sock").into(),
         },
         base: String::new(),
         head: String::new(),

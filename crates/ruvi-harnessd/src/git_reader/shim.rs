@@ -12,7 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use collective::private_fs::create_private_dir;
+use collective::private_fs::{create_private_dir, process_tag};
 use sha2::{Digest, Sha256};
 
 /// `HEAD` of the shim: an unborn branch (the shim has no refs).
@@ -129,7 +129,7 @@ pub(crate) fn alternates_line(objects: &Path) -> Result<Vec<u8>, ShimError> {
 fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let number = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
     let mut temp = path.as_os_str().to_owned();
-    temp.push(format!(".{}-{number}{TEMP_SUFFIX}", std::process::id()));
+    temp.push(format!(".{}-{number}{TEMP_SUFFIX}", process_tag()));
     let temp = PathBuf::from(temp);
     let written = write_synced(&temp, contents).and_then(|()| fs::rename(&temp, path));
     if written.is_err() {

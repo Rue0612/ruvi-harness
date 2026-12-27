@@ -212,7 +212,7 @@ fn again(dir: &Path, days: u32) -> Goals {
         TeamFiles::new(dir, days),
         ProjectAreas::new(dir),
     );
-    goals.load().unwrap();
+    goals.load(false).unwrap();
     goals
 }
 

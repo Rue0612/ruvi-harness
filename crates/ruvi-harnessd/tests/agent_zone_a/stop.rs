@@ -20,7 +20,7 @@ pub const LONG_COMMAND_PROMPT: &str = "run a long command";
 /// Says that it runs, then takes longer than any command may.
 pub const LONG_COMMAND: &str = "touch running.txt; sleep 600";
 /// The file it makes in the worktree.
-const RUNNING_FILE: &str = "running.txt";
+pub const RUNNING_FILE: &str = "running.txt";
 /// Time between two looks at something that is about to happen.
 const POLL: Duration = Duration::from_millis(20);
 
@@ -101,6 +101,28 @@ pub fn a_running_agents_worktree_stays(fx: &Fixture) {
     remove(false).unwrap();
     assert!(!Path::new(worktree).exists());
     println!("test a_running_agents_worktree_stays ... ok");
+}
+
+/// Above the limit, the next start removes the worktree of an agent that
+/// ended, and not that of the one that runs.
+pub fn a_start_cleans_finished_worktrees() {
+    let fx = Fixture::new();
+    let keep_none = json!({ "max_finished_worktrees": 0 });
+    let me = std::env::current_exe().unwrap();
+    let sup = fx.supervisor_with(&me, &keep_none, &json!({}));
+    let start = json!({ "repoPath": fx.repo, "backend": BACKEND });
+    let agent = || call(&sup, "agent/start", &start).unwrap()["agent"].take();
+    let path = |agent: &Value| PathBuf::from(agent["worktree"].as_str().unwrap());
+    let ended = agent();
+    let stop = json!({ "repoPath": fx.repo, "id": ended["id"] });
+    call(&sup, "agent/stop", &stop).unwrap();
+
+    let runs = agent();
+    wait_until("the worktree is not cleaned", || !path(&ended).exists());
+    assert!(path(&runs).join("README.md").exists());
+    let stop = json!({ "repoPath": fx.repo, "id": runs["id"] });
+    call(&sup, "agent/stop", &stop).unwrap();
+    println!("test a_start_cleans_finished_worktrees ... ok");
 }
 
 /// A command that still runs for the agent ends with it, long before its own
