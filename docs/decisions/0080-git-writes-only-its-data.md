@@ -17,11 +17,14 @@ Accepted, 2026-12-27. Prepares the daemon to run in a sandbox of Ruvi's. Changes
 - **An agent's Git directory** that was not made to the end, has such a lock when the daemon first uses it, or has a link or file that leads Git elsewhere, is made again.
 - **The harness's own copies,** where tests and proofs run, are made again when they can't be brought back.
 
-**What the agent closed to its owner,** a file or a directory, gets the owner's rights back when Git says it could not read something. Git passes over it with only a warning, so work in there would be left out of a commit, and removed with the worktree. If Git still can't read all of it, nothing is committed or removed. Rights are only given to files in the worktree: no link is followed, also when the agent swaps one in at that moment.
+**Work that Git can't read.** Git passes over a directory it can't open with only a warning, and never looks into a repository that is already recorded inside the worktree. That work would be left out of a commit, and removed with the worktree.
+- **When Git tells of an error of the system,** or fails, the daemon gives the owner its rights back on what the agent closed, and asks again. If Git still can't read all of it, nothing is committed, and only a removal that discards the work goes on. A file of ignore rules that can't be read stops nothing, since that only shows more files.
+- **A repository inside the worktree** counts as work when its directory is not empty or can't be read. No Git command looks into it.
+- **Rights are only given in the worktree.** No link is followed, also when the agent swaps one in at that moment.
 
 **Why:** a half-made or half-removed worktree looked whole. The agent got stuck on Git's lock, or the next checkpoint recorded the missing files as deleted by the agent. In a sandbox every Git ends with the service, so this would happen more often.
 
-**Checked:** 895 kills at random moments of create, checkpoint, pack, proof copy and removal, and 38 full disks. No commit was lost and no worktree was taken for a whole one. The version before failed after 22 kills.
+**Checked:** 1,503 kills at random moments of create, checkpoint, pack, proof copy and removal, and 78 full disks. No commit was lost and no worktree was taken for a whole one. The version before failed after 22 kills.
 
 **Rejected:**
 - Send the pack through a pipe to `git index-pack`: it reads and checks every object a second time.
@@ -36,4 +39,4 @@ Accepted, 2026-12-27. Prepares the daemon to run in a sandbox of Ruvi's. Changes
 - Outside a sandbox, a Git call can go on for a moment after only the daemon is killed. If the next daemon uses that worktree before it ends, the daemon can remove its lock too. In the sandbox both end together.
 - In a sandbox, an agent that could not be made, as on a full disk, leaves its new branch. It is listed as gone.
 - In a repository that uses reftable, a lock Git left on the project's own `reftable` directory stays.
-- A worktree with more than 256 directories inside one another, one of them closed, is not committed or removed.
+- A worktree with something closed and more than 128 directories inside one another is not committed. It can be removed by discarding its work.

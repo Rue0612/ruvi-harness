@@ -7,6 +7,7 @@
 //! behind, so they are ignored here instead. `info/exclude` is not used: linked
 //! worktrees share it with the user's checkout.
 
+use std::io::ErrorKind;
 use std::path::Path;
 
 use ruvi_harness_sandbox::{PROTECTED_WORKTREE_FILES, is_mount_placeholder};
@@ -86,6 +87,22 @@ pub(super) fn nested_repositories(git: &Git) -> Result<Vec<String>, GitError> {
                 })
         })
         .collect()
+}
+
+/// Whether a repository inside the worktree at `root`, that git already tracks,
+/// can have files there. They are in no commit, and git never tells of them.
+pub(super) fn has_nested_files(git: &Git, root: &Path) -> Result<bool, GitError> {
+    let empty = |path: &String| {
+        let path = root.join(path);
+        match std::fs::symlink_metadata(&path) {
+            Ok(found) => {
+                found.is_dir()
+                    && std::fs::read_dir(path).is_ok_and(|mut files| files.next().is_none())
+            }
+            Err(err) => err.kind() == ErrorKind::NotFound,
+        }
+    };
+    Ok(!nested_repositories(git)?.iter().all(empty))
 }
 
 /// Every path the worktree behind `git` has new or changed, one by one.

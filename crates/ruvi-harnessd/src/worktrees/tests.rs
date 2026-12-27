@@ -411,8 +411,12 @@ fn sandbox_placeholders_are_never_committed_or_counted_as_changes() {
         assert!(wt.path.join(name).exists(), "a live mount point stays");
     }
 
+    // Reading a closed directory leaves them as they are.
     let clean = store.create("claude").unwrap();
     plant_placeholders(&clean.path);
+    let closed = clean.path.join("closed");
+    std::fs::create_dir(&closed).unwrap();
+    std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
     store.remove(&clean.id, false).unwrap();
 }
 

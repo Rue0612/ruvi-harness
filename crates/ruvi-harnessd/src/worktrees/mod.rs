@@ -371,13 +371,17 @@ impl WorktreeStore {
     ) -> Result<Option<String>, WorktreeError> {
         let worktree = self.get(id)?;
         let git = self.worktree_git(&worktree)?;
-        let changes = changes::changes(&git, &worktree.path)?;
-        if !changes.dirty {
+        if !changes::changes(&git, &worktree.path)?.dirty {
             return Ok(None);
         }
-        let mut add = vec!["add", "--all", "--", "."];
-        add.extend(changes.excludes.iter().map(String::as_str));
-        git.run(&add)?;
+        closed::reading_all(&worktree.path, || {
+            // Read each time: once `add` took a repository inside the worktree,
+            // the next one would look into it.
+            let changes = changes::changes(&git, &worktree.path)?;
+            let mut add = vec!["add", "--all", "--", "."];
+            add.extend(changes.excludes.iter().map(String::as_str));
+            Ok(git.run_with_warnings(&add)?)
+        })?;
         git.run_with_env(
             &["commit", "--quiet", "--no-verify", "-m", message],
             &identity.env(),

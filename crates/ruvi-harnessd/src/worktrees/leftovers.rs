@@ -14,7 +14,7 @@ use std::sync::{Mutex, PoisonError};
 use super::{BRANCH_PREFIX, WorktreeError, WorktreeStore};
 use crate::git::Git;
 
-/// The records, branch locks and agents' Git directories this process has used.
+/// The records, branches and agents' Git directories this process has used.
 static USED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 /// What git adds to a file's name to lock it.
@@ -29,9 +29,26 @@ const REFTABLE_DIR: &str = "reftable";
 const BRANCHES_DIR: &str = "refs/heads";
 
 impl WorktreeStore {
-    /// Git run against the files at `path`, whose record is `record`.
+    /// Git run against the files at `path`, whose record is `record`. The first
+    /// time, it removes the locks in the record and the one of its agent's branch.
     pub(super) fn git_of(&self, record: &Path, path: &Path) -> Result<Git, WorktreeError> {
-        before_first_use(record, || clear(&self.common_dir, record))?;
+        let mut branch = None;
+        before_first_use(record, || {
+            clear_dir(record)?;
+            let table = record.join(REFTABLE_DIR);
+            if table.is_dir() {
+                clear_dir(&table)?;
+            }
+            let head = fs::read_to_string(record.join(HEAD_FILE))?;
+            branch = head
+                .trim_end()
+                .strip_prefix(HEAD_ON_BRANCH)
+                .map(str::to_owned);
+            Ok(())
+        })?;
+        if let Some(branch) = branch {
+            clear_branch(&self.common_dir, &branch)?;
+        }
         Ok(Git::in_worktree(record, path))
     }
 }
@@ -56,20 +73,6 @@ pub(super) fn start_again(dir: &Path) {
     used.retain(|path| !path.starts_with(dir));
 }
 
-/// Removes the locks in `record` and the one of the agent's branch it is on.
-fn clear(common_dir: &Path, record: &Path) -> io::Result<()> {
-    clear_dir(record)?;
-    let table = record.join(REFTABLE_DIR);
-    if table.is_dir() {
-        clear_dir(&table)?;
-    }
-    let head = fs::read_to_string(record.join(HEAD_FILE))?;
-    match head.trim_end().strip_prefix(HEAD_ON_BRANCH) {
-        Some(branch) => remove_branch_lock(common_dir, branch),
-        None => Ok(()),
-    }
-}
-
 fn clear_dir(dir: &Path) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -84,19 +87,13 @@ fn clear_dir(dir: &Path) -> io::Result<()> {
 /// use it yet.
 pub(super) fn clear_branch(common_dir: &Path, branch: &str) -> io::Result<()> {
     let used = common_dir.join(BRANCHES_DIR).join(branch);
-    before_first_use(&used, || remove_branch_lock(common_dir, branch))
-}
-
-fn remove_branch_lock(common_dir: &Path, branch: &str) -> io::Result<()> {
     let id = branch.strip_prefix(BRANCH_PREFIX);
     if !id.is_some_and(super::is_agent_id) {
         return Ok(());
     }
-    remove(
-        &common_dir
-            .join(BRANCHES_DIR)
-            .join(format!("{branch}{LOCK_SUFFIX}")),
-    )
+    let mut lock = used.clone().into_os_string();
+    lock.push(LOCK_SUFFIX);
+    before_first_use(&used, || remove(Path::new(&lock)))
 }
 
 /// Removes `file`, if it is there. With git's newer format of refs, the

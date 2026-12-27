@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use collective::private_fs::create_private_dir;
 
+use super::changes::has_nested_files;
+use super::closed::errors;
 use super::records::Checkout;
 use super::{AgentGit, WorktreeError, WorktreeStore};
 use crate::git::Git;
@@ -88,10 +90,16 @@ impl WorktreeStore {
     /// `commit`.
     fn reset_scratch(&self, dir: &Path, commit: &str) -> Option<Git> {
         let git = self.git_of(&self.whole_record_of(dir)?, dir).ok()?;
-        git.run(&["checkout", "--quiet", "--force", "--detach", commit])
-            .ok()?;
-        git.run(&["clean", "-ffdxq"]).ok()?;
-        Some(git)
+        let checkout: &[&str] = &["checkout", "--quiet", "--force", "--detach", commit];
+        for args in [checkout, &["clean", "-ffdxq"]] {
+            let (_, said) = git.run_with_warnings(args).ok()?;
+            if errors(&said).next().is_some() {
+                return None;
+            }
+        }
+        // Git leaves these alone.
+        let nested = has_nested_files(&git, dir).ok()?;
+        (!nested).then_some(git)
     }
 
     fn make_scratch(&self, dir: &Path, commit: &str) -> Result<Git, WorktreeError> {

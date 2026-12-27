@@ -94,6 +94,21 @@ fn checkpoints_never_look_into_a_nested_repository() {
     assert!(!f.marker.exists(), "remove ran its program");
 }
 
+/// The files are added a second time then, with the repository already known.
+#[test]
+fn a_closed_file_makes_no_checkpoint_look_into_a_nested_repository() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let f = fixture();
+    trapped_repository(&f.worktree.path.join(NESTED), &f.marker);
+    let closed = f.worktree.path.join("closed");
+    std::fs::write(&closed, "x").unwrap();
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let made = f.store.checkpoint(&f.worktree.id, "m", &f.identity);
+    assert!(made.unwrap().is_some());
+    assert!(!f.marker.exists());
+}
+
 #[test]
 fn a_config_that_follows_submodules_is_ignored() {
     let f = fixture();
@@ -115,8 +130,9 @@ fn a_config_that_follows_submodules_is_ignored() {
             .checkpoint(&f.worktree.id, text.trim(), &f.identity)
             .unwrap();
     }
+    let tip = f.store.tip(&f.worktree.path).unwrap();
     f.store
-        .prepare_scratch(&f.worktree.path, "HEAD~1", None)
+        .prepare_scratch(&f.worktree.path, &format!("{tip}~1"), None)
         .unwrap();
     assert!(!f.marker.exists());
 }

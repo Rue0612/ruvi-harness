@@ -16,6 +16,13 @@ fn mode_of(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
+fn identity() -> Identity {
+    Identity {
+        name: "t".to_owned(),
+        email: "t@example.invalid".to_owned(),
+    }
+}
+
 /// An agent with work in a new directory and in one of the project, both
 /// closed with `mode`.
 fn closed_agent(mode: u32) -> (Fixture, WorktreeStore, AgentWorktree) {
@@ -51,13 +58,9 @@ fn work_in_a_closed_directory_is_not_removed() {
 fn work_in_a_closed_directory_is_committed() {
     for mode in [0o000, 0o444, 0o300] {
         let (fx, store, agent) = closed_agent(mode);
-        let identity = Identity {
-            name: "t".to_owned(),
-            email: "t@example.invalid".to_owned(),
-        };
         assert!(
             store
-                .checkpoint(&agent.id, "m", &identity)
+                .checkpoint(&agent.id, "m", &identity())
                 .unwrap()
                 .is_some()
         );
@@ -90,7 +93,7 @@ fn only_what_is_in_the_directory_is_opened() {
     open(&tmp.path().join("top")).unwrap();
 
     assert_eq!(mode_of(&dir.join("a/b")), 0o700);
-    assert_eq!(mode_of(&dir.join("a/b/file")), 0o700);
+    assert_eq!(mode_of(&dir.join("a/b/file")), 0o500);
     assert_eq!(mode_of(&outside), 0o500);
     set(&outside, 0o700);
     assert_eq!(mode_of(&outside.join("file")), 0o100);
@@ -111,4 +114,124 @@ fn a_link_that_can_not_be_deleted_is_not_followed() {
     set(&base, 0o700);
     assert_eq!(mode_of(&outside), 0o750);
     assert_eq!(mode_of(&outside.join("in")), 0o750);
+}
+
+/// Makes `count` directories inside one another in `root`, with a file in the last.
+fn deep(root: &Path, name: &str, count: usize) {
+    use rustix::fs::{mkdirat, open};
+
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let mut dir = open(root, flags, Mode::empty()).unwrap();
+    for _ in 0..count {
+        mkdirat(&dir, name, Mode::RWXU).unwrap();
+        dir = openat(&dir, name, flags, Mode::empty()).unwrap();
+    }
+    let create = OFlags::WRONLY | OFlags::CREATE | OFlags::CLOEXEC;
+    openat(&dir, "file", create, Mode::RUSR).unwrap();
+}
+
+/// Git can't open such a long path, and only warns.
+#[test]
+fn work_too_deep_for_git_is_not_removed() {
+    let fx = fixture();
+    let store = WorktreeStore::open(&fx.repo, &fx.data).unwrap();
+    let agent = store.create("claude").unwrap();
+    let name = "d".repeat(250);
+    deep(&agent.path, &name, 18);
+    assert!(store.remove(&agent.id, false).is_err());
+    assert!(store.clean(&agent).is_err());
+    assert!(agent.path.join(&name).exists());
+    store.remove(&agent.id, true).unwrap();
+    assert_eq!(fs::read_dir(store.base()).unwrap().count(), 0);
+}
+
+/// More of them than files this process may have open.
+#[test]
+fn a_very_deep_directory_with_a_closed_one_is_deleted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("dir");
+    fs::create_dir_all(dir.join(format!("{DEEP_PREFIX}1/taken"))).unwrap();
+    deep(&dir, "d", 1500);
+    fs::create_dir_all(dir.join("closed/in")).unwrap();
+    set(&dir.join("d/d/d"), 0o000);
+    set(&dir.join("closed"), 0o000);
+    delete_closed(&dir).unwrap();
+    assert!(!dir.exists());
+}
+
+#[test]
+fn a_closed_file_is_committed() {
+    let (fx, store, agent) = closed_agent(0o700);
+    set(&agent.path.join("src/t.txt"), 0o000);
+    set(&agent.path.join("new/file"), 0o000);
+    store.checkpoint(&agent.id, "m", &identity()).unwrap();
+    for file in ["src/t.txt", "new/file"] {
+        let name = format!("{}:{file}", agent.branch);
+        assert_eq!(run_git(&fx.repo, &["show", &name]), "work");
+    }
+}
+
+/// Git does without its rules, as in a project of the user's.
+#[test]
+fn a_link_named_as_a_file_of_rules_stops_nothing() {
+    let (_fx, store, agent) = closed_agent(0o700);
+    symlink("nowhere", agent.path.join("new/.gitignore")).unwrap();
+    assert!(
+        store
+            .checkpoint(&agent.id, "m", &identity())
+            .unwrap()
+            .is_some()
+    );
+    assert!(!store.is_dirty(&agent).unwrap());
+}
+
+#[test]
+fn only_errors_of_the_system_are_errors() {
+    let said = "warning: could not open directory 'a/': File name too long\n\
+        src/t.txt: Permission denied\n\
+        warning: unable to access 'a/.gitignore': Permission denied\n\
+        warning: in the working copy of 'a', LF will be replaced by CRLF\n\
+        x is not a valid attribute name: .gitattributes:1\n";
+    let found: Vec<_> = errors(said).collect();
+    assert_eq!(found, said.lines().take(3).collect::<Vec<_>>());
+}
+
+/// Git never looks into a repository inside the worktree, nor says so.
+#[test]
+fn work_in_a_nested_repository_is_not_removed() {
+    let hide: [fn(&Path); 3] = [
+        |_| {},
+        |nested| fs::rename(nested.join(".git"), nested.join("moved")).unwrap(),
+        |nested| set(nested, 0o000),
+    ];
+    for hide in hide {
+        let (_fx, store, agent) = closed_agent(0o700);
+        let nested = agent.path.join("nested");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("file"), "x").unwrap();
+        run_git(&nested, &["init", "--quiet"]);
+        run_git(&nested, &["add", "--all"]);
+        run_git(&nested, &["commit", "--quiet", "-m", "nested"]);
+        store.checkpoint(&agent.id, "m", &identity()).unwrap();
+        fs::write(nested.join("new"), "work").unwrap();
+        hide(&nested);
+        let removed = store.remove(&agent.id, false);
+        assert!(matches!(removed, Err(WorktreeError::Dirty(_))));
+        assert!(nested.exists());
+    }
+}
+
+/// A test could hide them there from the next proof.
+#[test]
+fn a_scratch_worktree_keeps_no_file_in_a_closed_directory() {
+    let (fx, store, _agent) = closed_agent(0o700);
+    let dir = fx.data.join("scratch");
+    for mode in [0o000, 0o300, 0o500] {
+        store.prepare_scratch(&dir, "HEAD", None).unwrap();
+        fs::write(dir.join("src/planted"), "x").unwrap();
+        set(&dir.join("src"), mode);
+        store.prepare_scratch(&dir, "HEAD", None).unwrap();
+        assert!(!dir.join("src/planted").exists(), "{mode:o}");
+        assert!(dir.join("src/t.txt").exists());
+    }
 }

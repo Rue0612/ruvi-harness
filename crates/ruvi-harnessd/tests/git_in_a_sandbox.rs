@@ -1,6 +1,6 @@
 //! The daemon's Git work inside a sandbox where, of the project, only the data
 //! directories of `.git` can be written, each on a mount of its own (decision
-//! 0078). This test runs itself again inside it.
+//! 0080). This test runs itself again inside it.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
