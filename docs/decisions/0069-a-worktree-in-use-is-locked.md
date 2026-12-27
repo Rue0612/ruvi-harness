@@ -1,4 +1,4 @@
-# 0066. A worktree in use is locked
+# 0069. A worktree in use is locked
 
 Accepted, 2026-12-27. Builds what Ruvi's decision 0008 planned.
 
