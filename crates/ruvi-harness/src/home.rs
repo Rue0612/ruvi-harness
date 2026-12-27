@@ -340,6 +340,7 @@ impl Home {
                 _ => err,
             })?;
         let params = UiInputOpenParams {
+            images: false,
             tab: TabRef(tab),
             prompt: Some(String::new()),
             placeholder: Some(PLACEHOLDER.to_owned()),

@@ -55,6 +55,7 @@ pub struct Turn {
     pub worktree: PathBuf,
     pub feed: Feed,
     pub text: String,
+    pub images: Vec<String>,
     /// Whether the agent may write.
     pub mode: Mode,
     /// How many blocks the user marked, and those the chat still has.
@@ -97,6 +98,7 @@ impl Turn {
         let (feedback, text) = (feedback.unwrap_or_default().to_owned(), self.text.clone());
         let (worktree, count) = (self.worktree.clone(), self.marked);
         let mode = self.mode;
+        let images = std::mem::take(&mut self.images);
         let marks = std::mem::take(&mut self.marks);
         let alone = Arc::new(AtomicBool::new(false));
         let chosen = Arc::clone(&alone);
@@ -114,6 +116,9 @@ impl Turn {
                 "mode": mode,
                 "confirm": true,
             });
+            if !images.is_empty() {
+                params["images"] = json!(images);
+            }
             crate::diagnostics::attach(&mut params, diagnostics);
             marked.attach(&mut params);
             let mut team = |ask: &Value| {
@@ -265,6 +270,7 @@ fn run_turn(
         };
         return (TurnEnd::Failed, Some(when));
     }
+    let made = answer.as_ref().map(made_images).unwrap_or_default();
     let (shown, last, end) = output.end(&answer.map_err(|err| err.to_string()));
     for out in shown {
         feed.show(out);
@@ -275,5 +281,18 @@ fn run_turn(
         }
         (_, (kind, text)) => feed.show(ChatOut::Block(kind, text)),
     }
+    // After the turn's last line: an older Ruvi refuses the kind, and then
+    // only the cards are lost.
+    for path in made {
+        feed.show(ChatOut::Block(ChatBlockKind::Image, path));
+    }
     (end, None)
+}
+
+/// The image files the daemon says the turn made.
+fn made_images(answer: &Value) -> Vec<String> {
+    let images = answer["images"].as_array().into_iter().flatten();
+    images
+        .filter_map(|i| i.as_str().map(str::to_owned))
+        .collect()
 }

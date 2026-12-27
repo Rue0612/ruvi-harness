@@ -114,6 +114,7 @@ fn prompt_contract_modes_and_fields_round_trip() {
     ] {
         let raw = &f["prompt"][key];
         let req = PromptRequest {
+            images: Vec::new(),
             session_id: raw["sessionId"].as_str().unwrap().to_owned(),
             prompt: raw["prompt"].as_str().unwrap().to_owned(),
             mode: expected_mode,

@@ -371,6 +371,7 @@ impl Supervisor {
     fn team_turn(&self, post: &Post, slot: &AgentSlot, prompt: String) -> Turn {
         let before = slot.spend().tokens();
         let turn = AgentPromptParams {
+            images: Vec::new(),
             repo_path: post.root.clone(),
             id: post.agent.clone(),
             prompt,

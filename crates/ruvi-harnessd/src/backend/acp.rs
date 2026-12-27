@@ -121,6 +121,7 @@ impl AgentBackend for AcpBackend {
         let resp: InitializeResponse = serde_json::from_value(raw)?;
         let _ = resp.agent_capabilities;
         Ok(BackendCapabilities {
+            supports_images: false,
             provider_id: self.provider_id().to_owned(),
             kind: BackendKind::Acp,
             models: Vec::new(),

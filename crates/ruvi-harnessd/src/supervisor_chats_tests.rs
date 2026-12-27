@@ -130,6 +130,7 @@ impl Fixture {
         let mut backend = DriverBackend::from_command("claude", command);
         let cancel = backend.cancel_handle("s-1").unwrap();
         let slot = AgentSlot {
+            images_dir: None,
             info: AgentInfo {
                 id: ID.to_owned(),
                 backend: "claude".to_owned(),

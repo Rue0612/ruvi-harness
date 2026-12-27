@@ -385,6 +385,12 @@ impl WorktreeStore {
             .ok_or_else(|| WorktreeError::Gone(worktree.id.clone()))
     }
 
+    /// The files agent `id` has new or changed.
+    pub(crate) fn changed_paths(&self, id: &str) -> Result<Vec<String>, WorktreeError> {
+        let git = self.worktree_git(&self.get(id)?)?;
+        Ok(changes::paths(&git)?)
+    }
+
     /// The git directory whose `gitdir` file names the `.git` of the worktree
     /// at `path`.
     pub(crate) fn record_of(&self, path: &Path) -> Option<PathBuf> {
