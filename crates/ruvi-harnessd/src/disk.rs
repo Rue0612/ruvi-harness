@@ -36,9 +36,12 @@ impl DiskUse {
         // One name for the folder, however it was written.
         let real = data_dir.canonicalize();
         let real = real.unwrap_or_else(|_| data_dir.to_path_buf());
+        // Only the hash: the whole key can be as long as a name may be.
+        let key = project_key(&real);
+        let hash = key.rsplit('-').next().unwrap_or(&key);
         Self {
             shared: shared.clone(),
-            own: format!("{}{FILE_SUFFIX}", project_key(&real)),
+            own: format!("{hash}{FILE_SUFFIX}"),
             measuring: Arc::default(),
         }
     }
@@ -182,5 +185,15 @@ mod tests {
         // Then nobody knows how much is left.
         std::fs::write(tmp.path().join("disk/x.bytes"), "-1").unwrap();
         assert!(one.elsewhere().is_err());
+    }
+
+    #[test]
+    fn a_folder_with_the_longest_name_is_told_about() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shared = SharedDir::new(tmp.path());
+        let of = |name: &str| DiskUse::new(&shared, &tmp.path().join(name.repeat(255)));
+        of("d").tell(3).unwrap();
+        of("e").tell(4).unwrap();
+        assert_eq!(of("d").elsewhere().unwrap(), 4);
     }
 }
