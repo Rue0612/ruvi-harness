@@ -92,7 +92,13 @@ fn the_release_ships_every_program_of_the_workspace() {
         .find(|line| line.trim().starts_with("for bin in "))
         .unwrap();
     let programs = programs();
-    assert!(programs.iter().any(|name| name == "ruvi-harness-indexer"));
+    let installed = ["ruvi-harness", "ruvi-harnessd", "ruvi-harness-indexer"];
+    for name in installed {
+        assert!(programs.iter().any(|program| program == name), "{name}");
+    }
+    let service = "for name, files in service.items()";
+    let service_linux = "for file, files in service.items()";
+    assert!(text.contains(service) && text.contains(service_linux));
     for name in &programs {
         let count = |part: String| text.matches(&part).count();
         assert_eq!(
@@ -111,9 +117,29 @@ fn the_release_ships_every_program_of_the_workspace() {
             loop_line.split([' ', ';']).any(|word| word == name),
             "{name} is not checked when the macOS build is attached"
         );
-        // The plugin's own asset name comes from `ruvi-plugin.toml`.
-        if name != "ruvi-harness" {
+        // The names of what Ruvi installs come from `ruvi-plugin.toml`.
+        if !installed.contains(&name.as_str()) {
             assert_eq!(count(format!("f\"{name}-{{target}}\"")), builds, "{name}");
         }
     }
+}
+
+/// Ruvi puts the daemon and the indexer in one folder, and refuses to install
+/// a plugin that lacks one of them for the computer's platform.
+#[test]
+fn ruvi_installs_the_daemon_and_the_indexer_on_every_platform() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ruvi-plugin.toml");
+    let manifest: toml::Table = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let platforms = manifest["release"]["assets"].as_table().unwrap();
+    let files = manifest["service"]["files"].as_table().unwrap();
+    for name in ["ruvi-harnessd", "ruvi-harness-indexer"] {
+        let assets = files[name].as_table().unwrap();
+        assert_eq!(assets.len(), platforms.len(), "{name}");
+        for platform in platforms.keys() {
+            let asset = format!("{name}-{platform}");
+            assert_eq!(assets[platform].as_str(), Some(asset.as_str()));
+        }
+    }
+    let command = manifest["service"]["command"].as_array().unwrap();
+    assert!(files.contains_key(command[0].as_str().unwrap()));
 }
