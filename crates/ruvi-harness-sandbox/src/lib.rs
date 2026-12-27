@@ -65,7 +65,6 @@ mod landlock;
 #[cfg(unix)]
 pub mod mcp_bridge;
 pub mod path_guard;
-mod plain_value;
 mod policy;
 #[cfg(unix)]
 pub mod private_fs;
