@@ -21,11 +21,11 @@ bwrap starts in: where the daemon is
 --ro-bind $ROOT/agent-data/agents/agent-project-N/fake-N/proxy /run/ruvi-harness/proxy
 --ro-bind-try $ROOT/bin $ROOT/bin
 --ro-bind-try $ROOT/driver $ROOT/driver
+--ro-bind $ROOT/agent-data/agents/agent-project-N/fake-N/ruvi-ro-empty-N $ROOT/git-core
 --ro-bind-try $ROOT/tools $ROOT/tools
---ro-bind $ROOT/agent-data/agents/agent-project-N/fake-N/ruvi-ro-empty-N $GIT_HELPERS
 --ro-bind $ROOT/daemon/ruvi-harnessd $ROOT/bin/cargo
+--ro-bind $ROOT/daemon/ruvi-harnessd $ROOT/bin/git
 --ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
---ro-bind $ROOT/daemon/ruvi-harnessd $GIT
 --bind-try $ROOT/agent-data/worktrees/agent-project-N/fake-N $ROOT/agent-data/worktrees/agent-project-N/fake-N
 --ro-bind-try $ROOT/agent-data/agents/agent-project-N/fake-N/canary.env $ROOT/agent-data/agents/agent-project-N/fake-N/canary.env
 --bind-try $ROOT/agent-data/agents/agent-project-N/fake-N/tmp $ROOT/agent-data/agents/agent-project-N/fake-N/tmp

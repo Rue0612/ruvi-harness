@@ -19,6 +19,9 @@ const BIN_DIR: &str = "bin";
 const DAEMON_DIR: &str = "daemon";
 const DAEMON_NAME: &str = "ruvi-harnessd";
 const HOME_DIR: &str = "home";
+/// Where Git says its helpers are. The real place differs between computers,
+/// and so would the order of the mounts.
+const GIT_HELPERS_DIR: &str = "git-core";
 /// The same depth and beginning on every computer: mounts are sorted by both.
 const PARENT: &str = "/tmp";
 /// Length of a shim's name, which is a hash of the project's path.
@@ -62,8 +65,15 @@ pub fn run_again() {
     let [bin, daemon, home, _] = dirs;
     let me = std::env::current_exe().unwrap();
     symlink(&me, bin.join("bwrap")).unwrap();
-    symlink(system_git(), bin.join("git")).unwrap();
-    script(&bin.join("cargo"));
+    let helpers = root.join(GIT_HELPERS_DIR);
+    fs::create_dir(&helpers).unwrap();
+    let git = format!(
+        "if [ \"$1\" = --exec-path ]; then echo '{}'; else exec '{}' \"$@\"; fi",
+        helpers.display(),
+        system_git().display()
+    );
+    script(&bin.join("git"), &git);
+    script(&bin.join("cargo"), "");
     fs::copy(real, daemon.join(DAEMON_NAME)).unwrap();
     fs::copy(&indexer, daemon.join(indexer.file_name().unwrap())).unwrap();
     let status = Command::new(me)
@@ -78,9 +88,9 @@ pub fn run_again() {
     assert!(status.success(), "{status}");
 }
 
-/// A program that does nothing.
-pub fn script(path: &Path) {
-    fs::write(path, "#!/bin/sh\n").unwrap();
+/// A program that does `what`.
+pub fn script(path: &Path, what: &str) {
+    fs::write(path, format!("#!/bin/sh\n{what}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -155,18 +165,10 @@ impl Place {
     /// An option on each line, without what differs between two runs or two
     /// computers.
     fn readable(&self, asked: &str) -> String {
-        let git = system_git();
-        let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref());
-        let helpers = helpers.unwrap().unwrap_or_default();
         let mut text = String::new();
         for (at, part) in asked.split(SPLIT).enumerate() {
-            let part = part
-                .replace(self.root.to_str().unwrap(), "$ROOT")
-                .replace(helpers.to_str().unwrap(), "$GIT_HELPERS");
-            let part = match part.strip_prefix(git.to_str().unwrap()) {
-                Some("") => "$GIT".to_owned(),
-                _ => part.split('/').map(plain).collect::<Vec<_>>().join("/"),
-            };
+            let part = part.replace(self.root.to_str().unwrap(), "$ROOT");
+            let part = part.split('/').map(plain).collect::<Vec<_>>().join("/");
             if at > 0 {
                 text.push(if at < 3 || part.starts_with("--") {
                     '\n'

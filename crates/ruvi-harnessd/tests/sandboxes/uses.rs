@@ -182,7 +182,7 @@ fn agent_table(place: &Place) -> Value {
     let settings = files.join("settings.json");
     fs::write(&settings, "{}\n").unwrap();
     let driver = place.dir("driver").join("driver");
-    script(&driver);
+    script(&driver, "");
     json!({
         "kind": "driver",
         "command": [driver, "--serve"],
