@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
-use ruvi_harness_sandbox::{RunStop, ZoneLauncher};
+use ruvi_harness_sandbox::{RunStop, Sandboxes};
 use ruvi_harnessd::agent_zone_c::{CommandLeases, ZoneCCommand};
 use ruvi_harnessd::worktrees::AgentGit;
 
@@ -56,7 +56,7 @@ pub fn zone(
     }
     let path_var = std::env::var_os("PATH");
     Arc::new(ZoneCCommand {
-        launcher: ZoneLauncher::new(
+        sandboxes: Sandboxes::new(
             PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
             path_var.as_deref(),
         ),

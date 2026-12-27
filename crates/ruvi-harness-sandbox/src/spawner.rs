@@ -1,13 +1,13 @@
-//! Starts agent processes from one long-lived thread.
+//! Starts every sandbox from one long-lived thread.
 //!
-//! The Zone A sandbox runs agents under `bwrap --die-with-parent`, which sets
+//! Sandboxes run under `bwrap --die-with-parent`, which sets
 //! `PR_SET_PDEATHSIG`. Linux sends that signal when the *thread* that forked
 //! the child exits, not when the whole process does (`prctl(2)`). The daemon
 //! serves each client connection on its own thread, so an agent forked there
 //! was killed as soon as the `agent/start` connection closed, and the next
-//! prompt wrote to a dead pipe. Forking every agent from this thread, which
-//! lives as long as the daemon, keeps the agents alive between requests while
-//! they still die with the daemon.
+//! prompt wrote to a dead pipe. Forking from this thread, which lives as
+//! long as the daemon, keeps them alive between requests while they still die
+//! with the daemon.
 
 use std::io;
 use std::process::{Child, Command};
@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 
-/// Name of the thread that forks every agent process.
+/// Name of the thread that forks every sandbox.
 const SPAWNER_THREAD_NAME: &str = "ruvi-harnessd-spawner";
 /// Program of the inert command left in a caller's slot while its command is
 /// lent to the spawner thread. It is never run.
@@ -35,7 +35,7 @@ static SPAWNER: OnceLock<io::Result<Sender<SpawnJob>>> = OnceLock::new();
 ///
 /// The spawn error, or an error when the spawner thread cannot be started or
 /// has stopped.
-pub fn spawn_on_spawner_thread(command: &mut Command) -> io::Result<Child> {
+pub(crate) fn spawn_on_spawner_thread(command: &mut Command) -> io::Result<Child> {
     let jobs = SPAWNER
         .get_or_init(start_spawner_thread)
         .as_ref()
@@ -54,7 +54,7 @@ fn start_spawner_thread() -> io::Result<Sender<SpawnJob>> {
         .name(SPAWNER_THREAD_NAME.to_owned())
         .spawn(move || {
             // `jobs_tx` lives in a static, so this loop runs until the daemon
-            // exits and the thread never ends while agents depend on it.
+            // exits and the thread never ends while sandboxes depend on it.
             for (mut command, reply) in jobs_rx {
                 let result = command.spawn();
                 let _ = reply.send((command, result));
@@ -64,5 +64,5 @@ fn start_spawner_thread() -> io::Result<Sender<SpawnJob>> {
 }
 
 fn spawner_stopped() -> io::Error {
-    io::Error::other("the agent spawner thread has stopped")
+    io::Error::other("the spawner thread has stopped")
 }

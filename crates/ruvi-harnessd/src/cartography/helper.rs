@@ -1,17 +1,14 @@
-//! How `ruvi-harness-indexer` runs: as a `bwrap --unshare-all` helper around
-//! the daemon's own `sandbox-exec` trampoline (no network namespace, so no
-//! TCP, UDP or DNS), with nothing readable but the loader directories and the
+//! How `ruvi-harness-indexer` runs: in a sandbox with nothing readable but the loader directories and the
 //! helper itself, nothing writable, no network, a clean environment and a
 //! CPU limit (`docs/cartography-design.md` §1). The helper reads blob bytes
 //! on stdin and writes answers on stdout, so it needs no file at all.
 
-use std::ffi::OsString;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use collective::cartography::wire::{CONTRACTS_FLAG, STUBS_FLAG};
 use ruvi_harness_sandbox::{
-    Bubblewrap, HelperSpec, LOADER_DIRS, ResourceLimits, SandboxPolicy, helper_bwrap_args,
+    LOADER_DIRS, Network, ResourceLimits, Sandbox, SandboxRequest, Sandboxes,
 };
 
 use crate::git_reader::is_executable_file;
@@ -32,71 +29,51 @@ const INDEXER_WORKING_DIR: &str = "/";
 /// Where and how the helper runs.
 #[derive(Clone, Debug)]
 pub struct IndexerSandbox {
-    /// The host's `bwrap`.
-    pub bubblewrap: Bubblewrap,
-    /// Program that understands `sandbox-exec` (the daemon's own executable).
-    pub trampoline: PathBuf,
+    /// Makes the sandbox.
+    pub sandboxes: Sandboxes,
     /// Absolute path of `ruvi-harness-indexer`.
     pub helper: PathBuf,
 }
 
 impl IndexerSandbox {
-    /// The allow list of a helper process.
-    #[must_use]
-    pub fn policy(&self) -> SandboxPolicy {
-        let mut runnable: Vec<PathBuf> = LOADER_DIRS.iter().map(PathBuf::from).collect();
-        runnable.push(self.helper.clone());
-        SandboxPolicy {
-            read: runnable.clone(),
-            write: Vec::new(),
-            execute: runnable,
-            network: false,
-            proxy_socket: None,
-            callback_socket: None,
-            limits: ResourceLimits {
-                cpu_secs: Some(INDEXER_CPU_SECS),
-                nofile: Some(INDEXER_NOFILE),
-                ..ResourceLimits::default()
-            },
-        }
-    }
-
     /// A confined helper process, ready for its pipes.
     #[must_use]
-    pub fn command(&self) -> Command {
+    pub fn command(&self) -> Sandbox {
         self.command_with(&[])
     }
 
     /// A confined helper process that suggests broken bodies.
     #[must_use]
-    pub fn stubs_command(&self) -> Command {
-        self.command_with(&[OsString::from(STUBS_FLAG)])
+    pub fn stubs_command(&self) -> Sandbox {
+        self.command_with(&[STUBS_FLAG])
     }
 
     /// A confined helper process that checks contracts.
     #[must_use]
-    pub fn contracts_command(&self) -> Command {
-        self.command_with(&[OsString::from(CONTRACTS_FLAG)])
+    pub fn contracts_command(&self) -> Sandbox {
+        self.command_with(&[CONTRACTS_FLAG])
     }
 
-    fn command_with(&self, args: &[OsString]) -> Command {
-        let policy = self.policy();
-        let spec = HelperSpec {
-            policy: &policy,
-            working_dir: Path::new(INDEXER_WORKING_DIR),
-            env: &[],
-        };
-        let mut command = self.bubblewrap.command();
-        command
-            .args(helper_bwrap_args(
-                &self.trampoline,
-                &spec,
-                self.helper.as_os_str(),
-                args,
-            ))
-            .current_dir(INDEXER_WORKING_DIR)
-            .env_clear();
-        command
+    fn command_with(&self, args: &[&str]) -> Sandbox {
+        let mut runnable: Vec<PathBuf> = LOADER_DIRS.iter().map(PathBuf::from).collect();
+        runnable.push(self.helper.clone());
+        self.sandboxes.sandbox(SandboxRequest {
+            program: self.helper.clone().into_os_string(),
+            args: args.iter().map(Into::into).collect(),
+            env: Vec::new(),
+            working_dir: PathBuf::from(INDEXER_WORKING_DIR),
+            read: runnable.clone(),
+            write: Vec::new(),
+            execute: runnable,
+            mounts: BTreeMap::new(),
+            network: Network::None,
+            limits: ResourceLimits {
+                cpu_secs: Some(INDEXER_CPU_SECS),
+                nofile: Some(INDEXER_NOFILE),
+                ..ResourceLimits::default()
+            },
+            clean_start: true,
+        })
     }
 }
 

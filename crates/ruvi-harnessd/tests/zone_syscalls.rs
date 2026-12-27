@@ -2,13 +2,15 @@
 //! A Python program inside the zone makes each call and reports the error.
 #![cfg(target_os = "linux")]
 
+mod ran;
+
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ruvi_harness_sandbox::{
-    DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, ResourceLimits, ZoneASpec, ZoneCSpec,
-    ZoneGit, ZoneLauncher,
+    DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, ResourceLimits, Sandboxes, ZoneASpec,
+    ZoneCSpec, ZoneGit,
 };
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
@@ -63,7 +65,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
         dir
     });
     let path_var = std::env::var_os("PATH");
-    let launcher = ZoneLauncher::new(PathBuf::from(DAEMON), path_var.as_deref());
+    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON), path_var.as_deref());
     let args = [OsString::from("-c"), format!("{PRELUDE}{script}").into()];
     let (stdout, stderr) = match zone {
         Zone::Console => {
@@ -82,7 +84,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 timeout: DEFAULT_CONSOLE_TIMEOUT,
                 extra_env: &[],
             };
-            let outcome = launcher
+            let outcome = sandboxes
                 .run_zone_c(&spec, OsStr::new(PYTHON), &args)
                 .unwrap();
             (outcome.stdout, outcome.stderr)
@@ -113,10 +115,8 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 shimmed_programs: &[],
                 hidden_dirs: &[],
             };
-            let (mut command, _guard) = launcher
-                .zone_a_command(&spec, OsStr::new(PYTHON), &args)
-                .unwrap();
-            let output = command.output().unwrap();
+            let (sandbox, _guard) = sandboxes.zone_a(&spec, OsStr::new(PYTHON), &args).unwrap();
+            let output = ran::to_the_end(sandbox);
             (output.stdout, output.stderr)
         }
     };

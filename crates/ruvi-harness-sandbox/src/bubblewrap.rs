@@ -1,4 +1,5 @@
-//! The host's `bwrap` and the namespace options it accepts.
+//! The host's `bwrap` and the namespace options it accepts. Only the place
+//! that makes sandboxes uses it.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ const TRIAL_SANDBOX: [&str; 5] = ["--unshare-all", "--ro-bind", "/", "/", "--"];
 
 /// An installed `bwrap`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Bubblewrap {
+pub(crate) struct Bubblewrap {
     path: PathBuf,
     blocks_user_namespaces: bool,
 }
@@ -27,7 +28,7 @@ impl Bubblewrap {
     /// builds cannot. Those still run the zones, without this one protection
     /// and with a line in the log.
     #[must_use]
-    pub fn find(path_var: Option<&OsStr>) -> Option<Self> {
+    pub(crate) fn find(path_var: Option<&OsStr>) -> Option<Self> {
         let path = find_executable(BUBBLEWRAP_PROGRAM, path_var)?;
         // Dropped only when it is the option that fails: a `bwrap` that does
         // not work, or could not be tried, keeps it and reports its own error
@@ -47,19 +48,10 @@ impl Bubblewrap {
         })
     }
 
-    /// `bwrap` at `path`, taken to accept every option.
-    #[must_use]
-    pub fn at(path: PathBuf) -> Self {
-        Self {
-            path,
-            blocks_user_namespaces: true,
-        }
-    }
-
     /// The command of a new sandbox; the caller appends the other options and
     /// the program.
     #[must_use]
-    pub fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         let mut command = Command::new(&self.path);
         if self.blocks_user_namespaces {
             command.args(NO_USER_NAMESPACES);

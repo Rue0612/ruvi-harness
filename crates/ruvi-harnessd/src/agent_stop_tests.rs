@@ -39,7 +39,7 @@ impl TurnHooks for SlowUser {
 fn agent(script: &str) -> (SharedBackend, CancelHandle) {
     let mut command = Command::new("sh");
     command.args(["-c", script]);
-    let mut backend = DriverBackend::from_command("fake", command);
+    let mut backend = DriverBackend::new("fake", command);
     let cancel = backend.cancel_handle("s-1").unwrap();
     (Arc::new(Mutex::new(Box::new(backend))), cancel)
 }

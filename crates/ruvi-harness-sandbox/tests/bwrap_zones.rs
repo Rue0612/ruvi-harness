@@ -2,7 +2,7 @@
 //!
 //! Uses `harness = false` so the test binary itself acts as the `sandbox-exec`
 //! trampoline when invoked inside bubblewrap, exercising the exact
-//! [`ZoneLauncher::run_zone_c`] path.
+//! [`Sandboxes::run_zone_c`] path.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
@@ -23,8 +23,8 @@ mod linux {
 
     use ruvi_harness_sandbox::{
         CanaryRegistry, DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
-        EgressProxyServer, ResourceLimits, SANDBOX_EXEC_ARG, ScanVerdict, SecretScanner, ZoneASpec,
-        ZoneCSpec, ZoneGit, ZoneLauncher, write_canary_env_file,
+        EgressProxyServer, ResourceLimits, SANDBOX_EXEC_ARG, Sandboxes, ScanVerdict, SecretScanner,
+        ZoneASpec, ZoneCSpec, ZoneGit, write_canary_env_file,
     };
 
     const PROBE_NET_ARG: &str = "probe-net";
@@ -78,42 +78,42 @@ mod linux {
 
     fn run_tests() {
         let exe = std::env::current_exe().expect("current_exe");
-        let launcher = ZoneLauncher::new(exe, std::env::var_os("PATH").as_deref());
+        let place = Sandboxes::new(exe, std::env::var_os("PATH").as_deref());
         let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
 
-        if launcher.bubblewrap.is_none() {
+        if !place.available() {
             assert!(!in_ci, "bubblewrap must be installed in CI");
             eprintln!("skipped bwrap_zones: bwrap not installed");
             return;
         }
-        if !preflight_ok(&launcher, in_ci) {
+        if !preflight_ok(&place, in_ci) {
             return;
         }
 
-        zone_c_blocks_host_tcp_and_udp(&launcher);
+        zone_c_blocks_host_tcp_and_udp(&place);
         println!("test zone_c_blocks_host_tcp_and_udp ... ok");
 
-        zone_c_blocks_absent_config_creation_and_leaves_host_worktree_clean(&launcher);
+        zone_c_blocks_absent_config_creation_and_leaves_host_worktree_clean(&place);
         println!("test zone_c_blocks_absent_config_creation_and_leaves_host_worktree_clean ... ok");
 
-        zone_c_canary_env_hides_real_secrets(&launcher);
+        zone_c_canary_env_hides_real_secrets(&place);
         println!("test zone_c_canary_env_hides_real_secrets ... ok");
 
-        zone_c_hides_env_files_in_subfolders(&launcher);
+        zone_c_hides_env_files_in_subfolders(&place);
         println!("test zone_c_hides_env_files_in_subfolders ... ok");
 
-        zone_c_timeout_kills_hung_process_tree(&launcher);
+        zone_c_timeout_kills_hung_process_tree(&place);
         println!("test zone_c_timeout_kills_hung_process_tree ... ok");
 
-        zone_a::reaches_only_its_proxy_relay(&launcher);
+        zone_a::reaches_only_its_proxy_relay(&place);
         println!("test zone_a_reaches_only_its_proxy_relay ... ok");
     }
 
-    fn preflight_ok(launcher: &ZoneLauncher, in_ci: bool) -> bool {
+    fn preflight_ok(place: &Sandboxes, in_ci: bool) -> bool {
         let f = Fixture::new();
         let path_var = std::env::var_os("PATH");
         let spec = f.zone_c(path_var.as_deref(), None, DEFAULT_CONSOLE_TIMEOUT);
-        let outcome = launcher
+        let outcome = place
             .run_zone_c(&spec, "true".as_ref(), &[])
             .expect("preflight run");
         let stderr = String::from_utf8_lossy(&outcome.stderr);
@@ -126,7 +126,7 @@ mod linux {
         true
     }
 
-    fn zone_c_blocks_host_tcp_and_udp(launcher: &ZoneLauncher) {
+    fn zone_c_blocks_host_tcp_and_udp(place: &Sandboxes) {
         let f = Fixture::new();
         let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
         let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -136,7 +136,7 @@ mod linux {
         let tcp_port = tcp.local_addr().unwrap().port().to_string();
         let udp_port = udp.local_addr().unwrap().port().to_string();
 
-        let exe_dir = launcher.trampoline.parent().unwrap().to_path_buf();
+        let exe_dir = place.own_program().parent().unwrap().to_path_buf();
         let mut paths = vec![exe_dir];
         if let Some(existing) = std::env::var_os("PATH") {
             paths.extend(std::env::split_paths(&existing));
@@ -148,8 +148,8 @@ mod linux {
             OsString::from(&tcp_port),
             OsString::from(&udp_port),
         ];
-        let outcome = launcher
-            .run_zone_c(&spec, launcher.trampoline.as_os_str(), &probe_args)
+        let outcome = place
+            .run_zone_c(&spec, place.own_program().as_os_str(), &probe_args)
             .unwrap();
         let stdout = String::from_utf8_lossy(&outcome.stdout);
         let stderr = String::from_utf8_lossy(&outcome.stderr);
@@ -168,9 +168,7 @@ mod linux {
         );
     }
 
-    fn zone_c_blocks_absent_config_creation_and_leaves_host_worktree_clean(
-        launcher: &ZoneLauncher,
-    ) {
+    fn zone_c_blocks_absent_config_creation_and_leaves_host_worktree_clean(place: &Sandboxes) {
         let f = Fixture::new();
         let path_var = std::env::var_os("PATH");
         let spec = f.zone_c(path_var.as_deref(), None, DEFAULT_CONSOLE_TIMEOUT);
@@ -180,7 +178,7 @@ mod linux {
             "test $r1 -ne 0 -a $r2 -ne 0"
         );
         let args = [OsString::from("-c"), OsString::from(script)];
-        let outcome = launcher.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
+        let outcome = place.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
         let stdout = String::from_utf8_lossy(&outcome.stdout);
         let stderr = String::from_utf8_lossy(&outcome.stderr);
         assert_eq!(
@@ -199,7 +197,7 @@ mod linux {
         assert!(!f.worktree.join(".envrc").exists());
     }
 
-    fn zone_c_canary_env_hides_real_secrets(launcher: &ZoneLauncher) {
+    fn zone_c_canary_env_hides_real_secrets(place: &Sandboxes) {
         let f = Fixture::new();
         let real_key = ["sk-ant-", "real-secret-value-9988776655"].concat();
         let original = format!("ANTHROPIC_API_KEY={real_key}\nAPP_MODE=dev\n");
@@ -218,7 +216,7 @@ mod linux {
         );
         let script = "cat .env && (echo OVERWRITE > .env 2>&1; test $? -ne 0)";
         let args = [OsString::from("-c"), OsString::from(script)];
-        let outcome = launcher.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
+        let outcome = place.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
         let stdout = String::from_utf8_lossy(&outcome.stdout);
         let stderr = String::from_utf8_lossy(&outcome.stderr);
 
@@ -240,7 +238,7 @@ mod linux {
         assert_eq!(fs::read_to_string(&env_path).unwrap(), original);
     }
 
-    fn zone_c_hides_env_files_in_subfolders(launcher: &ZoneLauncher) {
+    fn zone_c_hides_env_files_in_subfolders(place: &Sandboxes) {
         let f = Fixture::new();
         let api = f.worktree.join("services/api");
         fs::create_dir_all(&api).unwrap();
@@ -256,7 +254,7 @@ mod linux {
         let script = "cat .envrc; cd services/api && cat .env .env.local .envrc .env.example; \
                       echo x > .env";
         let args = [OsString::from("-c"), OsString::from(script)];
-        let outcome = launcher.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
+        let outcome = place.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
 
         assert_eq!(
             String::from_utf8_lossy(&outcome.stdout),
@@ -269,13 +267,13 @@ mod linux {
         );
     }
 
-    fn zone_c_timeout_kills_hung_process_tree(launcher: &ZoneLauncher) {
+    fn zone_c_timeout_kills_hung_process_tree(place: &Sandboxes) {
         let f = Fixture::new();
         let path_var = std::env::var_os("PATH");
         let spec = f.zone_c(path_var.as_deref(), None, Duration::from_millis(300));
         let args = [OsString::from("-c"), OsString::from("sleep 30 & wait")];
         let started = Instant::now();
-        let outcome = launcher.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
+        let outcome = place.run_zone_c(&spec, "sh".as_ref(), &args).unwrap();
         let elapsed = started.elapsed();
 
         assert!(outcome.timed_out, "{outcome:?}");
@@ -344,16 +342,18 @@ mod linux {
 
     /// Zone A: the agent reaches the host only through its proxy relay.
     mod zone_a {
-        use std::io::{BufRead, BufReader, Write};
-        use std::process::{Output, Stdio};
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::process::ExitStatus;
         use std::sync::Arc;
 
         use super::{
             CanaryRegistry, DEFAULT_PROXY_SOCKET_NAME, Duration, EgressPolicy, EgressProxyServer,
-            Fixture, Instant, OsString, PROBE_PROXY_ARG, ResourceLimits, TcpListener, TcpStream,
-            ZoneASpec, ZoneLauncher,
+            Fixture, Instant, OsString, PROBE_PROXY_ARG, ResourceLimits, Sandboxes, TcpListener,
+            TcpStream, ZoneASpec,
         };
-        use ruvi_harness_sandbox::{PROTECTED_WORKTREE_FILES, is_mount_placeholder};
+        use ruvi_harness_sandbox::{
+            Launch, Output, PROTECTED_WORKTREE_FILES, Pipes, Sandbox, is_mount_placeholder,
+        };
 
         /// Longest the Zone A probe may take: a hang fails the test instead of
         /// stalling CI.
@@ -363,27 +363,43 @@ mod linux {
         /// Poll interval while waiting for the probe.
         const PROBE_POLL: Duration = Duration::from_millis(20);
 
-        fn output_within(command: &mut std::process::Command, deadline: Duration) -> Output {
-            let mut child = command
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
+        /// How the program ended, and what it wrote to its output and errors.
+        fn output_within(
+            sandbox: &mut Sandbox,
+            deadline: Duration,
+        ) -> (ExitStatus, String, String) {
+            let mut running = sandbox
+                .launch(Pipes {
+                    stdin: false,
+                    stdout: Output::Pipe,
+                    stderr: Output::Pipe,
+                })
                 .unwrap();
+            let read = |mut pipe: Box<dyn Read + Send>| {
+                std::thread::spawn(move || {
+                    let mut said = Vec::new();
+                    pipe.read_to_end(&mut said).unwrap();
+                    String::from_utf8_lossy(&said).into_owned()
+                })
+            };
+            let stdout = read(Box::new(running.stdout.take().unwrap()));
+            let stderr = read(Box::new(running.stderr.take().unwrap()));
             let started = Instant::now();
-            while child.try_wait().unwrap().is_none() {
+            let ended = loop {
+                if let Some(status) = running.try_wait().unwrap() {
+                    break Some(status);
+                }
                 if started.elapsed() > deadline {
-                    let _ = child.kill();
-                    let output = child.wait_with_output().unwrap();
-                    panic!(
-                        "Zone A probe hung: stdout={} stderr={}",
-                        String::from_utf8_lossy(&output.stdout),
-                        String::from_utf8_lossy(&output.stderr)
-                    );
+                    running.kill().unwrap();
+                    break None;
                 }
                 std::thread::sleep(PROBE_POLL);
-            }
-            child.wait_with_output().unwrap()
+            };
+            let (stdout, stderr) = (stdout.join().unwrap(), stderr.join().unwrap());
+            let Some(status) = ended else {
+                panic!("Zone A probe hung: stdout={stdout} stderr={stderr}");
+            };
+            (status, stdout, stderr)
         }
 
         /// Inside the sandbox: talks to the relay named by `HTTP_PROXY`, then
@@ -408,7 +424,7 @@ mod linux {
             println!("LISTEN {listen:?}");
         }
 
-        pub fn reaches_only_its_proxy_relay(launcher: &ZoneLauncher) {
+        pub fn reaches_only_its_proxy_relay(place: &Sandboxes) {
             let f = Fixture::new();
             // Longer than a socket's address: a project's name is in it.
             let proxy_dir = f.tmp_root.join("p".repeat(LONGEST_NAME)).join("proxy");
@@ -419,7 +435,7 @@ mod linux {
                 None,
             )
             .unwrap();
-            let exe_dir = launcher.trampoline.parent().unwrap().to_path_buf();
+            let exe_dir = place.own_program().parent().unwrap().to_path_buf();
             let mut paths = vec![exe_dir];
             paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
             let path_var = std::env::join_paths(paths).unwrap();
@@ -441,14 +457,14 @@ mod linux {
                 hidden_dirs: &[],
                 canary_env_file: None,
             };
-            let (mut command, guard) = launcher
-                .zone_a_command(
+            let (mut sandbox, guard) = place
+                .zone_a(
                     &spec,
-                    launcher.trampoline.as_os_str(),
+                    place.own_program().as_os_str(),
                     &[OsString::from(PROBE_PROXY_ARG)],
                 )
                 .unwrap();
-            let output = output_within(&mut command, PROBE_DEADLINE);
+            let (status, stdout, stderr) = output_within(&mut sandbox, PROBE_DEADLINE);
             // The worktree store relies on recognising what `bwrap` left.
             let stubs: Vec<_> = PROTECTED_WORKTREE_FILES
                 .iter()
@@ -457,9 +473,7 @@ mod linux {
             assert!(stubs.iter().all(|p| is_mount_placeholder(p)), "{stubs:?}");
             drop(guard);
             assert!(!stubs.iter().any(|p| p.exists()), "{stubs:?}");
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success(), "stdout={stdout} stderr={stderr}");
+            assert!(status.success(), "stdout={stdout} stderr={stderr}");
             assert!(stderr.contains("proxy relay 127.0.0.1:"), "{stderr}");
             assert!(
                 stdout.contains("PROXY_STATUS HTTP/1.1 403"),

@@ -9,8 +9,8 @@
 //!
 //! `harness = false` keeps libtest banners out of the probe's stdout.
 
-use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
+use std::process::Command;
 
 use ruvi_harness_sandbox::ExecutionMode;
 use ruvi_harnessd::backend::driver::{DRIVER_PROTOCOL_VERSION, DriverBackend, methods};
@@ -37,10 +37,15 @@ fn main() {
     println!("agent_spawn_thread: all 2 checks passed");
 }
 
+/// This test binary, playing `role`.
+fn in_role(role: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().expect("test executable path"));
+    command.env(ROLE_ENV, role);
+    command
+}
+
 fn probe_backend(role: &str) -> DriverBackend {
-    let exe = std::env::current_exe().expect("test executable path");
-    DriverBackend::new("spawn-probe", exe, Vec::new())
-        .with_env(vec![(OsString::from(ROLE_ENV), OsString::from(role))])
+    DriverBackend::new("spawn-probe", in_role(role))
 }
 
 /// Starts the agent on a thread that ends right away, as the `agent/start`

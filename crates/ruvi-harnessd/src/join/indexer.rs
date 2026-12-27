@@ -6,11 +6,10 @@
 //! `ruvi-harness-indexer` helper via [`index_blobs`].
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::Duration;
 
 use collective::cartography::symbol::{FileSymbols, SymbolError};
-use ruvi_harness_sandbox::Bubblewrap;
+use ruvi_harness_sandbox::{Launch, Sandboxes};
 
 use super::{JoinError, SymbolParser};
 use crate::cartography::{
@@ -25,16 +24,15 @@ pub struct IndexerSymbolParser {
 }
 
 impl IndexerSymbolParser {
-    /// Locates `ruvi-harness-indexer` next to `trampoline` and `bwrap` in `$PATH`.
+    /// Locates `ruvi-harness-indexer` next to `trampoline`, and what makes a
+    /// sandbox in `$PATH`.
     pub fn new(trampoline: PathBuf) -> Result<Self, JoinError> {
         let helper = find_indexer(&trampoline).ok_or(JoinError::IndexerNotFound)?;
-        let bubblewrap = Bubblewrap::find(std::env::var_os("PATH").as_deref())
-            .ok_or(JoinError::BubblewrapNotFound)?;
-        Ok(Self::from_sandbox(IndexerSandbox {
-            bubblewrap,
-            trampoline,
-            helper,
-        }))
+        let sandboxes = Sandboxes::new(trampoline, std::env::var_os("PATH").as_deref());
+        if !sandboxes.available() {
+            return Err(JoinError::BubblewrapNotFound);
+        }
+        Ok(Self::from_sandbox(IndexerSandbox { sandboxes, helper }))
     }
 
     /// Creates a parser from an explicit [`IndexerSandbox`] and default timeout.
@@ -83,8 +81,8 @@ impl SymbolParser for IndexerSymbolParser {
 /// Sends `blobs` to `launch` via [`index_blobs`] and converts each answer into
 /// a validated `Option<FileSymbols>` (fail closed on skipped or invalid symbol
 /// lists; propagate invalid repo-relative paths as [`JoinError::InvalidPath`]).
-fn parse_batch(
-    launch: &dyn Fn() -> Command,
+fn parse_batch<L: Launch>(
+    launch: &dyn Fn() -> L,
     timeout: Duration,
     path: &str,
     blobs: &[&[u8]],

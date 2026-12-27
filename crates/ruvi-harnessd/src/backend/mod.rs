@@ -21,7 +21,6 @@ mod error_text_tests;
 pub mod lifecycle;
 pub mod mcp_server;
 pub mod permission;
-pub mod spawner;
 pub mod stdio;
 mod transport;
 

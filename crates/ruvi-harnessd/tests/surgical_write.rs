@@ -11,7 +11,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, RunStop, ZoneLauncher};
+use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, RunStop, Sandboxes};
 use ruvi_harnessd::agent_file_create::FileCreator;
 use ruvi_harnessd::agent_surgical_edit::{FileWriter, ZoneCWriter};
 use ruvi_harnessd::agent_zone_c::{CommandLeases, CommandSetup, ZoneCCommand};
@@ -57,7 +57,7 @@ fn writer_with_path(
 ) -> ZoneCWriter {
     ZoneCWriter {
         zone: Arc::new(ZoneCCommand {
-            launcher: ZoneLauncher::new(
+            sandboxes: Sandboxes::new(
                 PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
                 path_var.as_deref(),
             ),

@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
-use ruvi_harness_sandbox::{EgressPolicy, ZoneASpec, ZoneLauncher};
+use ruvi_harness_sandbox::{EgressPolicy, Sandboxes, ZoneASpec};
 
 use crate::agent_home;
 use crate::agents_launch::{
@@ -63,11 +63,11 @@ pub(crate) fn models_of(
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let launcher = ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref());
+    let sandboxes = Sandboxes::new(trampoline.to_path_buf(), path_var.as_deref());
     let (program, args) = program_of(config);
-    let (command, _guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
+    let (sandbox, _guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 
-    let mut backend = start_backend(backend_id, config, command, &dir.join(LOG));
+    let mut backend = start_backend(backend_id, config, sandbox, &dir.join(LOG));
     let answered = backend.initialize();
     let _ = backend.shutdown();
     Ok(answered?.models.into_iter().map(|model| model.id).collect())

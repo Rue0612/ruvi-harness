@@ -7,12 +7,11 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 
+use ruvi_harness_sandbox::{Network, Sandbox, Sandboxes};
 use ruvi_harnessd::cartography::IndexerSandbox;
 
 /// Set by CI runners; a missing helper there is a failure, not a skip.
 const CI_ENV: &str = "CI";
-/// A `bwrap` path for checks that build a command without running it.
-const PLACEHOLDER_BWRAP: &str = "/usr/bin/bwrap";
 
 /// Runs every real-helper check, or explains why they were skipped.
 pub fn run_all() {
@@ -53,18 +52,13 @@ fn sandbox() -> Option<IndexerSandbox> {
         eprintln!("skipping real-helper checks: run `cargo test --workspace`");
         return None;
     };
-    let Some(bubblewrap) =
-        ruvi_harness_sandbox::Bubblewrap::find(std::env::var_os("PATH").as_deref())
-    else {
+    let sandboxes = Sandboxes::new(trampoline, std::env::var_os("PATH").as_deref());
+    if !sandboxes.available() {
         assert!(std::env::var_os(CI_ENV).is_none(), "bwrap is not installed");
         eprintln!("skipping real-helper checks: bwrap is not installed");
         return None;
-    };
-    Some(IndexerSandbox {
-        bubblewrap,
-        trampoline,
-        helper,
-    })
+    }
+    Some(IndexerSandbox { sandboxes, helper })
 }
 
 /// The helper may read and run only the loader directories and itself, and
@@ -72,22 +66,17 @@ fn sandbox() -> Option<IndexerSandbox> {
 fn policy_reads_only_loaders_and_the_helper() {
     let helper = helper_path();
     let sandbox = IndexerSandbox {
-        bubblewrap: ruvi_harness_sandbox::Bubblewrap::at(PathBuf::from(PLACEHOLDER_BWRAP)),
-        trampoline: PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
+        sandboxes: Sandboxes::new(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")), None),
         helper: helper.clone(),
     };
     let command = sandbox.command();
-    assert_eq!(command.get_program(), PLACEHOLDER_BWRAP);
-    let args: Vec<_> = command.get_args().collect();
-    for option in ["--unshare-all", "--disable-userns"] {
-        assert!(args.contains(&option.as_ref()), "{option}");
-    }
-    assert!(!args.contains(&"--share-net".as_ref()));
-    assert_eq!(args.last().copied(), Some(helper.as_os_str()));
-    let policy = sandbox.policy();
+    let policy = command.request();
+    assert_eq!(policy.program, helper);
+    assert_eq!(policy.args, [""; 0]);
+    assert_eq!(policy.env, []);
+    assert!(policy.mounts.is_empty());
     assert_eq!(policy.write, Vec::<PathBuf>::new());
-    assert!(!policy.network);
-    assert!(policy.proxy_socket.is_none());
+    assert_eq!(policy.network, Network::None);
     assert_eq!(policy.read, policy.execute);
     assert_eq!(policy.read.last(), Some(&helper));
     for dir in &policy.read[..policy.read.len() - 1] {
@@ -107,8 +96,6 @@ fn policy_reads_only_loaders_and_the_helper() {
         policy.limits.nofile,
         Some(ruvi_harnessd::cartography::INDEXER_NOFILE)
     );
-    let command = sandbox.command();
-    assert_eq!(command.get_envs().len(), 0, "environment is cleared");
 }
 
 /// Counts how many helper processes a closure started.
@@ -126,7 +113,7 @@ struct Launches<'a> {
     expect(dead_code, reason = "used only by Linux bubblewrap integration tests")
 )]
 impl Launches<'_> {
-    fn launch(&self) -> std::process::Command {
+    fn launch(&self) -> Sandbox {
         self.count.set(self.count.get() + 1);
         self.sandbox.command()
     }
@@ -291,7 +278,7 @@ mod linux {
 
         let shims = tempfile::tempdir().expect("temp dir");
         let spec = GitReaderSpec::new(
-            sandbox.trampoline.clone(),
+            sandbox.sandboxes.own_program().to_path_buf(),
             shims.path().to_path_buf(),
             repo.path().join(".git/objects"),
         )
@@ -387,7 +374,7 @@ mod linux {
 
         let shims = tempfile::tempdir().expect("temp dir");
         let spec = GitReaderSpec::new(
-            sandbox.trampoline.clone(),
+            sandbox.sandboxes.own_program().to_path_buf(),
             shims.path().to_path_buf(),
             repo.path().join(".git/objects"),
         )

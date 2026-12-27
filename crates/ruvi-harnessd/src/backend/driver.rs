@@ -5,11 +5,10 @@
 //! metadata than base ACP: model catalogs, quota/rate-limit events, and fast
 //! session forking.
 
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 use std::time::Duration;
 
+use ruvi_harness_sandbox::Launch;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -114,32 +113,12 @@ pub struct DriverBackend {
 }
 
 impl DriverBackend {
-    /// Configures an external driver backend launching `program` with `args`.
+    /// Configures a backend that talks to `program`: an agent's sandbox.
     #[must_use]
-    pub fn new(
-        provider_id: impl Into<String>,
-        program: impl AsRef<Path>,
-        args: Vec<OsString>,
-    ) -> Self {
+    pub fn new(provider_id: impl Into<String>, program: impl Launch + Send + 'static) -> Self {
         Self {
-            transport: BackendTransport::new(provider_id, program, args),
+            transport: BackendTransport::new(provider_id, program),
         }
-    }
-
-    /// Configures a backend launched by a ready `command`, such as the Zone A
-    /// `bwrap` command from `ZoneLauncher::zone_a_command`.
-    #[must_use]
-    pub fn from_command(provider_id: impl Into<String>, command: Command) -> Self {
-        Self {
-            transport: BackendTransport::from_command(provider_id, command),
-        }
-    }
-
-    /// Appends environment variables passed to the driver subprocess.
-    #[must_use]
-    pub fn with_env(mut self, envs: Vec<(OsString, OsString)>) -> Self {
-        self.transport = self.transport.with_env(envs);
-        self
     }
 
     /// Overrides the per-RPC wall-clock timeout.

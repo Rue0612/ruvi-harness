@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
-use ruvi_harness_sandbox::{RunStop, ZoneLauncher};
+use ruvi_harness_sandbox::{RunStop, Sandboxes};
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use ruvi_harnessd::config::HarnessConfig;
@@ -54,7 +54,7 @@ pub fn command(place: &Place) {
     fs::write(git.zone().link, "").unwrap();
     let path_var = std::env::var_os("PATH");
     let zone = ZoneCCommand {
-        launcher: ZoneLauncher::new(place.daemon(), path_var.as_deref()),
+        sandboxes: Sandboxes::new(place.daemon(), path_var.as_deref()),
         leases: Arc::new(NoLimit),
         task_id: "task".to_owned(),
         worktree,

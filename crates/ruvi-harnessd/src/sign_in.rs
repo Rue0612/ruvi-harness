@@ -8,14 +8,13 @@
 use std::ffi::OsString;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
-use ruvi_harness_sandbox::{EgressPolicy, RunStop, StubGuard, ZoneASpec, ZoneLauncher};
+use ruvi_harness_sandbox::{EgressPolicy, RunStop, Sandbox, Sandboxes, StubGuard, ZoneASpec};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -201,7 +200,7 @@ impl SignIn {
         step: &str,
         zone: &BareZone,
         callback: Option<&Path>,
-    ) -> Result<(Command, StubGuard), LaunchError> {
+    ) -> Result<(Sandbox, StubGuard), LaunchError> {
         let kept = self.kept();
         let (home, dir) = (zone.home.to_string_lossy(), kept.to_string_lossy());
         let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, &home), (&self.place.dir_env, &dir)];
@@ -228,10 +227,10 @@ impl SignIn {
             hidden_dirs: &[],
             canary_env_file: None,
         };
-        let launcher = ZoneLauncher::new(self.trampoline.clone(), path_var.as_deref());
+        let sandboxes = Sandboxes::new(self.trampoline.clone(), path_var.as_deref());
         let (program, mut args) = program_of(&self.config);
         args.extend([SIGN_IN_COMMAND, step].map(OsString::from));
-        Ok(launcher.zone_a_command(&spec, program.as_os_str(), &args)?)
+        Ok(sandboxes.zone_a(&spec, program.as_os_str(), &args)?)
     }
 
     pub(crate) fn dir(&self) -> &Path {

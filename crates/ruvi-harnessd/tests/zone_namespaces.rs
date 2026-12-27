@@ -2,13 +2,15 @@
 //! the trampoline: agents (Zone A), console commands (Zone C) and helpers.
 #![cfg(target_os = "linux")]
 
+mod ran;
+
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use ruvi_harness_sandbox::{
-    Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, HelperSpec, LOADER_DIRS,
-    ResourceLimits, SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, SandboxPolicy, ZoneASpec, ZoneCSpec,
-    ZoneGit, ZoneLauncher, helper_bwrap_args,
+    DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, LOADER_DIRS, Network, ResourceLimits,
+    SYSTEM_EXEC_DIRS, SYSTEM_READ_DIRS, SandboxRequest, Sandboxes, ZoneASpec, ZoneCSpec, ZoneGit,
 };
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
@@ -64,7 +66,7 @@ fn console_commands_cannot_create_user_namespaces() {
     }
     let dirs = dirs();
     let path_var = std::env::var_os("PATH");
-    let launcher = ZoneLauncher::new(PathBuf::from(DAEMON), path_var.as_deref());
+    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON), path_var.as_deref());
     let spec = ZoneCSpec {
         worktree: &dirs.worktree,
         git: ZoneGit {
@@ -80,7 +82,7 @@ fn console_commands_cannot_create_user_namespaces() {
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
     };
-    let outcome = launcher
+    let outcome = sandboxes
         .run_zone_c(&spec, OsStr::new("sh"), &probe_args())
         .unwrap();
     assert_eq!(
@@ -98,7 +100,7 @@ fn agents_cannot_create_user_namespaces() {
     }
     let dirs = dirs();
     let path_var = std::env::var_os("PATH");
-    let launcher = ZoneLauncher::new(PathBuf::from(DAEMON), path_var.as_deref());
+    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON), path_var.as_deref());
     // The trampoline connects to it before it starts the agent.
     let _proxy =
         std::os::unix::net::UnixListener::bind(dirs.proxy.join(DEFAULT_PROXY_SOCKET_NAME)).unwrap();
@@ -123,10 +125,10 @@ fn agents_cannot_create_user_namespaces() {
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let (mut command, _guard) = launcher
-        .zone_a_command(&spec, OsStr::new("sh"), &probe_args())
+    let (sandbox, _guard) = sandboxes
+        .zone_a(&spec, OsStr::new("sh"), &probe_args())
         .unwrap();
-    let output = command.output().unwrap();
+    let output = ran::to_the_end(sandbox);
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "refused\n",
@@ -143,25 +145,21 @@ fn helpers_cannot_create_user_namespaces() {
     let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
     let mut execute = paths(SYSTEM_EXEC_DIRS);
     execute.extend(paths(LOADER_DIRS));
-    let policy = SandboxPolicy {
+    let path_var = std::env::var_os("PATH");
+    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON), path_var.as_deref());
+    let output = ran::to_the_end(sandboxes.sandbox(SandboxRequest {
+        program: "/bin/sh".into(),
+        args: probe_args().to_vec(),
+        env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+        working_dir: PathBuf::from("/"),
         read: paths(SYSTEM_READ_DIRS),
         write: vec![PathBuf::from("/dev/null")],
         execute,
-        ..SandboxPolicy::default()
-    };
-    let spec = HelperSpec {
-        policy: &policy,
-        working_dir: Path::new("/"),
-        env: &[("PATH", "/usr/bin:/bin")],
-    };
-    let args = helper_bwrap_args(
-        Path::new(DAEMON),
-        &spec,
-        OsStr::new("/bin/sh"),
-        &probe_args(),
-    );
-    let bubblewrap = Bubblewrap::find(std::env::var_os("PATH").as_deref()).unwrap();
-    let output = bubblewrap.command().args(args).output().unwrap();
+        mounts: BTreeMap::new(),
+        network: Network::None,
+        limits: ResourceLimits::default(),
+        clean_start: true,
+    }));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "refused\n",

@@ -21,9 +21,8 @@
 //!   (build/test/lint allow-list, offline, fail-closed denies).
 //! - [`git_shim`]: pure classification policy of the Zone A `git` command shim
 //!   (read-only allow-list, mandatory safety arguments, fail-closed denies).
-//! - [`helper`]: `bwrap --unshare-all` + Landlock launch arguments for
-//!   harness helpers that read hostile input (cartography git reader and
-//!   parser helper), with no worktree and only the environment they name.
+//! - [`Sandboxes`]: the one place that makes sandboxes, from a plain
+//!   [`SandboxRequest`].
 //! - [`egress_proxy`]: single-parse strict ASCII egress allowlist proxy,
 //!   public-IP anti-DNS-rebinding filter, proxy-side API key injection, and
 //!   Zone A loopback forwarder.
@@ -67,30 +66,32 @@ pub mod exec;
 #[cfg(target_os = "linux")]
 mod exec_relay;
 pub mod git_shim;
-pub mod helper;
 #[cfg(target_os = "linux")]
 mod landlock;
 #[cfg(unix)]
 pub mod mcp_bridge;
 pub mod path_guard;
+mod place;
 mod policy;
 #[cfg(unix)]
 pub mod private_fs;
+mod request;
 mod run_stop;
+mod running;
 #[cfg(target_os = "linux")]
 mod seccomp;
 mod shim_mounts;
 mod short_secret;
+mod spawner;
 #[cfg(unix)]
 pub mod unix_socket;
-mod zone_a;
+mod worktree_guards;
 pub mod zones;
 
-pub use self::bubblewrap::Bubblewrap;
 pub use self::bwrap::{
     BUBBLEWRAP_PROGRAM, DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
     PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit,
-    ZoneLauncher, is_mount_placeholder,
+    is_mount_placeholder,
 };
 pub use self::canary::{
     CANARY_PREFIX, CanaryRegistry, MAX_ENV_FILE_BYTES, ScanVerdict, SecretScanner,
@@ -112,13 +113,15 @@ pub use self::env_guards::is_secret_env_name;
 pub use self::env_overlay::HIDDEN_VALUE;
 pub use self::envrc::watch_envrc;
 pub use self::git_shim::{GIT_SHIM_SAFETY_ARGS, GitShimDecision, classify_git};
-pub use self::helper::{HelperSpec, helper_bwrap_args};
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
+pub use self::place::{Sandbox, Sandboxes};
 pub use self::policy::{
     AgentSandbox, ArgsError, DEFAULT_CONSOLE_CPU_SECS, DEFAULT_CONSOLE_FSIZE_BYTES,
     DEFAULT_CONSOLE_NOFILE, ResourceLimits, SandboxPolicy, SandboxedCommand,
 };
+pub use self::request::{Mount, Network, SandboxRequest};
 pub use self::run_stop::RunStop;
+pub use self::running::{Launch, Output, Pipes, Running};
 pub use self::zones::{EgressHost, EgressHostError, Zone};
 
 /// First argument that turns `ruvi-harness` / `ruvi-harnessd` into the sandbox

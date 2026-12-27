@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::json;
 
-use ruvi_harness_sandbox::Bubblewrap;
+use ruvi_harness_sandbox::Sandboxes;
 
 use crate::cartography::{
     DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, TreeIndex, find_indexer, index_tree,
@@ -184,13 +184,11 @@ impl Supervisor {
         let trampoline = self.trampoline.clone().ok_or("no sandbox trampoline")?;
         let helper = find_indexer(&trampoline)
             .ok_or("the indexer helper is not installed next to the daemon")?;
-        let bubblewrap =
-            Bubblewrap::find(std::env::var_os("PATH").as_deref()).ok_or("bwrap is not in PATH")?;
-        Ok(IndexerSandbox {
-            bubblewrap,
-            trampoline,
-            helper,
-        })
+        let sandboxes = Sandboxes::new(trampoline, std::env::var_os("PATH").as_deref());
+        if !sandboxes.available() {
+            return Err("bwrap is not in PATH".to_owned());
+        }
+        Ok(IndexerSandbox { sandboxes, helper })
     }
 
     /// The symbol graphs of `trees`, parsing only blobs the shared cache
