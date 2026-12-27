@@ -155,7 +155,7 @@ In the 377 merge commits of Ruvi and this repository, both sides changed a commo
 | Stuck, or budget gone | the agent is closed and another starts the piece from the accepted line; the old work waits for your review; after two, a new plan or you |
 | Works outside its piece | marked in the review; the owner gets a *settle* form |
 | Floods or hoards | extra forms are dropped; one piece each |
-| Hostile (canary, secret scanner) | stopped; what it said leaves the map; agents that got its forms are paused until you look |
+| Caught sending a secret (canary, secret scanner), in a request the proxy can read | stopped; what it said leaves the map; agents that got its forms are paused until you look |
 | A whole team goes wrong | one key stops it; its pieces and contracts stay |
 | A bad plan | the orchestrator can't approve its own plan; you see it first |
 | Agents agree on something false | only the harness's proof and your review count |
