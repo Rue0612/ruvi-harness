@@ -24,7 +24,13 @@ if [ "$1" = "--source" ]; then
   printf '%s\n' "$ruvi"
   exit 0
 fi
-cargo build --manifest-path "$ruvi/Cargo.toml" --target-dir "$target/ruvi" --locked \
+# A directory for each commit: in a shared one, Cargo looks at the files of the
+# commit before, and takes that Ruvi for this one.
+commit="$(basename "$ruvi")"
+built="$target/ruvi/$commit"
+mkdir -p "$built"
+find "$target/ruvi" -mindepth 1 -maxdepth 1 ! -name "$commit" -exec rm -rf {} +
+cargo build --manifest-path "$ruvi/Cargo.toml" --target-dir "$built" --locked \
   -p ruvi --bin ruvi --example service_sandboxes
 # The service has to find it when it starts.
 mkdir -p "$target"
@@ -70,8 +76,8 @@ socket="$work/socket/ruvi.sock"
     file="${open##*/}"
     if [ "$file" -gt 2 ]; then exec {file}>&-; fi
   done
-  exec "$target/ruvi/debug/examples/service_sandboxes" "${places[@]}" \
-    -- "$target/ruvi/debug/ruvi" "$socket" > "$work/said"
+  exec "$built/debug/examples/service_sandboxes" "${places[@]}" \
+    -- "$built/debug/ruvi" "$socket" > "$work/said"
 ) &
 service=$!
 until grep -q '^ready$' "$work/said"; do
