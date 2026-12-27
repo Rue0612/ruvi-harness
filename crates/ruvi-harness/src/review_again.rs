@@ -9,15 +9,19 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
+use ruvi_plugin_sdk::protocol::{Level, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::sync::Mutex as Turn;
 
-use ruvi_plugin_sdk::protocol::methods;
-
 use crate::review_heads::{Agent, lock};
-use crate::review_proofs::{OpenedReview, prove};
-use crate::review_rejoin::{changed_nodes, rejoin};
+use crate::review_proofs::{
+    OpenedReview, PROOF_LOG_ACTION_ID, PROOF_RETRY_ACTION_ID, ProofResult, open_log_view, prove,
+};
+use crate::review_rejoin::{
+    REJOIN_ACTION_ID, REJOIN_STALE_NODE_ID, RejoinOutcome, StaleReason, changed_nodes, rejoin,
+    stale_chat_note, stale_node, stale_warning,
+};
 
 /// The checks' box while the tests run again.
 const AGAIN_TITLE: &str = "Testing again";
@@ -35,8 +39,12 @@ struct Waiting {
     /// Whether a task joins it, and whether one tests it.
     joining: bool,
     testing: bool,
+    /// Whether the last rejoin failed or left all proposed files held.
+    stale: bool,
     /// The nodes its last tests put on the map.
     shown: BTreeSet<String>,
+    /// Unclipped proof error lines from the most recent proof run.
+    proof_errors: Vec<String>,
 }
 
 #[derive(Default)]
@@ -63,7 +71,9 @@ impl Tests {
             wanted: 0,
             joining: false,
             testing: false,
+            stale: false,
             shown: BTreeSet::new(),
+            proof_errors: Vec::new(),
             opened: Arc::new(opened),
         };
         let review = waiting.opened.review;
@@ -151,33 +161,106 @@ impl Tests {
         }
     }
 
-    /// Joins `review` until it is up to date, and has it tested.
+    /// Takes a `ui/flow/action` of an open review's walkthrough: Rejoin,
+    /// View proof log, or Retry proofs.
+    pub(crate) fn action(&self, host: &Host, params: &Value) {
+        let flow = &params["flow"];
+        match params["action"].as_str() {
+            Some(REJOIN_ACTION_ID) => {
+                if let Some(review) = self.review_of_flow(flow) {
+                    self.again(host, &[review]);
+                }
+            }
+            Some(PROOF_LOG_ACTION_ID) => {
+                let Some((review, errors)) = self.proof_errors_of_flow(flow) else {
+                    return;
+                };
+                let host = host.clone();
+                tokio::spawn(async move { open_log_view(&host, review, &errors).await });
+            }
+            Some(PROOF_RETRY_ACTION_ID) => {
+                let review = {
+                    let mut state = lock(&self.0);
+                    state
+                        .open
+                        .iter_mut()
+                        .find(|(_, w)| w.flow.as_ref() == Some(flow) && !w.stale)
+                        .map(|(&id, w)| {
+                            w.wanted += 1;
+                            id
+                        })
+                };
+                if let Some(review) = review {
+                    self.test(host, review);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn review_of_flow(&self, flow: &Value) -> Option<u64> {
+        let state = lock(&self.0);
+        state
+            .open
+            .iter()
+            .find(|(_, w)| w.flow.as_ref() == Some(flow))
+            .map(|(&id, _)| id)
+    }
+
+    fn proof_errors_of_flow(&self, flow: &Value) -> Option<(u64, Vec<String>)> {
+        let state = lock(&self.0);
+        state
+            .open
+            .iter()
+            .find(|(_, w)| w.flow.as_ref() == Some(flow))
+            .map(|(&id, w)| (id, w.proof_errors.clone()))
+    }
+
+    /// Joins `review` until it is up to date, and has it tested unless rejoin
+    /// failed or left all proposed files held.
     async fn join(&self, host: &Host, review: u64) {
-        loop {
+        let stale = loop {
             let Some((opened, wanted)) = self.current(review) else {
                 return;
             };
-            match rejoin(host, &opened).await {
-                Ok(Some(joined)) => self.joined(host, joined).await,
-                Ok(None) => {}
-                // Ruvi refuses to apply what is out of date.
-                Err(err) => eprintln!("ruvi-harness: review {review} was not updated: {err}"),
-            }
+            let stale = match rejoin(host, &opened).await {
+                RejoinOutcome::Updated(joined) => {
+                    self.joined(host, *joined).await;
+                    false
+                }
+                RejoinOutcome::Unchanged => {
+                    self.clear_stale(host, &opened).await;
+                    false
+                }
+                RejoinOutcome::AllHeld(files) => {
+                    self.mark_stale(host, &opened, &StaleReason::AllHeld(files))
+                        .await;
+                    true
+                }
+                RejoinOutcome::Failed(err) => {
+                    eprintln!("ruvi-harness: review {review} was not updated: {err}");
+                    self.mark_stale(host, &opened, &StaleReason::Failed(err))
+                        .await;
+                    true
+                }
+            };
             let done = lock(&self.0).open.get_mut(&review).is_none_or(|waiting| {
                 waiting.joining = waiting.wanted != wanted;
                 !waiting.joining
             });
             if done {
-                break;
+                break stale;
             }
+        };
+        if !stale {
+            self.test(host, review);
         }
-        self.test(host, review);
     }
 
     /// Ruvi shows `joined` now: its map and its chat follow.
     async fn joined(&self, host: &Host, mut joined: OpenedReview) {
         let review = joined.review;
-        let (opened, flow, nodes) = {
+        let (opened, flow, nodes, was_stale) = {
             let mut state = lock(&self.0);
             let Some(waiting) = state.open.get_mut(&review) else {
                 return;
@@ -189,22 +272,87 @@ impl Tests {
                 let id = node["id"].as_str();
                 !id.is_some_and(|id| waiting.shown.contains(id))
             });
+            let was_stale = std::mem::replace(&mut waiting.stale, false);
             waiting.opened = Arc::new(joined);
-            (Arc::clone(&waiting.opened), waiting.flow.clone(), nodes)
+            (
+                Arc::clone(&waiting.opened),
+                waiting.flow.clone(),
+                nodes,
+                was_stale,
+            )
         };
-        if let Some(flow) = flow.filter(|_| !nodes.is_empty()) {
-            opened.mutations.changed(&flow, &nodes);
-            update(host, &flow, &json!({ "upsertNodes": nodes })).await;
+        if let Some(flow) = flow.filter(|_| !nodes.is_empty() || was_stale) {
+            if !nodes.is_empty() {
+                opened.mutations.changed(&flow, &nodes);
+            }
+            let mut patch = json!({});
+            if !nodes.is_empty() {
+                patch["upsertNodes"] = json!(nodes);
+            }
+            if was_stale {
+                patch["removeNodes"] = json!([REJOIN_STALE_NODE_ID]);
+            }
+            update(host, &flow, &patch).await;
         }
     }
 
-    /// Tests `review`, unless a task already does or it has no map.
+    /// Clears a prior stale warning once rejoin confirms the review is current.
+    async fn clear_stale(&self, host: &Host, opened: &OpenedReview) {
+        let flow = {
+            let mut state = lock(&self.0);
+            let Some(waiting) = state.open.get_mut(&opened.review) else {
+                return;
+            };
+            if !std::mem::replace(&mut waiting.stale, false) {
+                return;
+            }
+            waiting.flow.clone()
+        };
+        let note = opened.work.note(opened.review, &opened.files);
+        opened.outcomes.updated(opened.review, note);
+        if let Some(flow) = flow {
+            update(
+                host,
+                &flow,
+                &json!({ "removeNodes": [REJOIN_STALE_NODE_ID] }),
+            )
+            .await;
+        }
+    }
+
+    /// Surfaces a failed or all-held rejoin on the walkthrough map, in the chat
+    /// review block, and via `ui/notify` when the map is closed.
+    async fn mark_stale(&self, host: &Host, opened: &OpenedReview, reason: &StaleReason) {
+        let flow = {
+            let mut state = lock(&self.0);
+            let Some(waiting) = state.open.get_mut(&opened.review) else {
+                return;
+            };
+            waiting.stale = true;
+            waiting.flow.clone()
+        };
+        opened
+            .outcomes
+            .updated(opened.review, stale_chat_note(opened, reason));
+        if let Some(flow) = flow {
+            let node = stale_node(opened, reason);
+            update(host, &flow, &json!({ "upsertNodes": [node] })).await;
+        } else {
+            let message = stale_warning(opened, reason);
+            crate::plugin::show(host, true, Level::Warn, message).await;
+        }
+    }
+
+    /// Tests `review`, unless a task already does, it is stale, or it has no map.
     fn test(&self, host: &Host, review: u64) {
         let mut state = lock(&self.0);
         let Some(waiting) = state.open.get_mut(&review) else {
             return;
         };
-        if waiting.flow.is_some() && !std::mem::replace(&mut waiting.testing, true) {
+        if !waiting.stale
+            && waiting.flow.is_some()
+            && !std::mem::replace(&mut waiting.testing, true)
+        {
             let (tests, host) = (self.clone(), host.clone());
             tokio::spawn(async move { tests.run(&host, review).await });
         }
@@ -222,9 +370,13 @@ impl Tests {
             let Some((opened, wanted)) = self.current(review) else {
                 return;
             };
-            let (nodes, groups) = prove(host, &opened).await;
+            let ProofResult {
+                nodes,
+                groups,
+                errors,
+            } = prove(host, &opened).await;
             if self.current(review).is_some_and(|(_, now)| now == wanted) {
-                let Some(gone) = self.show(review, &nodes) else {
+                let Some(gone) = self.show(review, &nodes, errors) else {
                     return;
                 };
                 let change = change(&opened, nodes, &groups, gone);
@@ -237,10 +389,14 @@ impl Tests {
     }
 
     /// The map of `review`, its agent's turn, and whether the map has
-    /// results. Without a map its tests end.
+    /// results. Without a map or when stale, its tests end.
     fn next(&self, review: u64) -> Option<(Value, Arc<Turn<()>>, bool)> {
         let mut state = lock(&self.0);
         let waiting = state.open.get_mut(&review)?;
+        if waiting.stale {
+            waiting.testing = false;
+            return None;
+        }
         let Some(flow) = waiting.flow.clone() else {
             waiting.testing = false;
             return None;
@@ -257,11 +413,12 @@ impl Tests {
         Some((Arc::clone(&waiting.opened), waiting.wanted))
     }
 
-    /// Notes that `nodes` are on the map now, and returns the ids of the ones
-    /// the run before put there and this one did not.
-    fn show(&self, review: u64, nodes: &[Value]) -> Option<BTreeSet<String>> {
+    /// Notes that `nodes` are on the map now, stores full `errors`, and returns
+    /// the ids of the nodes the run before put there and this one did not.
+    fn show(&self, review: u64, nodes: &[Value], errors: Vec<String>) -> Option<BTreeSet<String>> {
         let mut state = lock(&self.0);
         let waiting = state.open.get_mut(&review)?;
+        waiting.proof_errors = errors;
         let now: BTreeSet<String> = nodes
             .iter()
             .filter_map(|node| node["id"].as_str().map(str::to_owned))
@@ -274,10 +431,11 @@ impl Tests {
         Some(before.difference(&now).cloned().collect())
     }
 
-    /// Whether nothing changed since `wanted`; the tests end then.
+    /// Whether nothing changed since `wanted` (or the review became stale);
+    /// the tests end then.
     fn tested(&self, review: u64, wanted: u64) -> bool {
         lock(&self.0).open.get_mut(&review).is_none_or(|waiting| {
-            waiting.testing = waiting.wanted != wanted;
+            waiting.testing = !waiting.stale && waiting.wanted != wanted;
             !waiting.testing
         })
     }

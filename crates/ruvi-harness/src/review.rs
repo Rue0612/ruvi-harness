@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 
 use crate::chat::Target;
 pub use crate::review_heads::Reviews;
+use crate::review_held::held_walkthrough;
 use crate::review_io;
 use crate::review_proofs::OpenedReview;
 pub(crate) use crate::review_wire::{
@@ -93,8 +94,22 @@ pub async fn after_turn(
     });
     let review = assemble_review(host, &work).await?;
     if review.proposed.is_empty() {
+        let summary = work.summary(&review);
+        let notice = if !review.held.is_empty() || work.plan.skipped.total() > 0 {
+            let branch = format!("{BRANCH_PREFIX}{}", target.id);
+            let flow = held_walkthrough(walkthrough, &branch, &review, &work.plan.skipped);
+            match host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
+                Ok(_) => summary,
+                Err(err) => Some(match summary {
+                    Some(text) => format!("{text}\nno walkthrough: {}", err.message),
+                    None => format!("no walkthrough: {}", err.message),
+                }),
+            }
+        } else {
+            summary
+        };
         reviews.reviewed(target, work.head.clone()).await;
-        return Ok(work.summary(&review));
+        return Ok(notice);
     }
     let shown: Opened = host
         .request(

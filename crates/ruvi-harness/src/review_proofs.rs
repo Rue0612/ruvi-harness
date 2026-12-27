@@ -8,11 +8,14 @@
 use std::sync::Arc;
 
 use ruvi_harnessd::client::DaemonClient;
+use ruvi_harnessd::hidden_chars::show_hidden;
 use ruvi_harnessd::proofs::PROOFS_TAG;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
+use ruvi_plugin_sdk::protocol::{Level, Span, Style, View, ViewKind, ViewRef, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
+use crate::mode::span;
 use crate::outcome::Outcomes;
 use crate::review::{Review, Work, point_into};
 use crate::review_accepted::Accepted;
@@ -24,6 +27,19 @@ const REVIEW_PROOFS: &str = "review/proofs";
 pub(crate) const PROOF_PROBLEMS_NODE_ID: &str = "proof-problems";
 /// Title of that node.
 const PROOF_PROBLEMS_TITLE: &str = "Proofs: problems";
+/// Id of the flow action that opens the full multi-line proof log window.
+pub(crate) const PROOF_LOG_ACTION_ID: &str = "proof-log";
+/// Id of the flow action that retries running proofs for the review.
+pub(crate) const PROOF_RETRY_ACTION_ID: &str = "proof-retry";
+/// Key bound to [`PROOF_LOG_ACTION_ID`] on the proof-problems node.
+const PROOF_LOG_KEY: &str = "l";
+/// Key bound to [`PROOF_RETRY_ACTION_ID`] on the proof-problems node.
+const PROOF_RETRY_KEY: &str = "r";
+/// Filter tag of risk nodes.
+const RISK_TAG: &str = "risk";
+/// Size of the proof log window, in percent of the screen.
+const LOG_WIDTH: u8 = 80;
+const LOG_HEIGHT: u8 = 70;
 
 /// What the plugin needs to test an open review and to update it.
 #[derive(Clone)]
@@ -46,22 +62,43 @@ pub(crate) struct OpenedReview {
     pub mutations: Mutations,
 }
 
-/// Runs the proofs of `opened`: the nodes to add to its walkthrough, and the
-/// counts of their groups.
-pub(crate) async fn prove(host: &Host, opened: &OpenedReview) -> (Vec<Value>, Vec<Value>) {
-    let (nodes, groups) = match run(host, opened).await {
+/// Output of running proofs for one open review.
+pub(crate) struct ProofResult {
+    /// Nodes to upsert on the walkthrough map.
+    pub nodes: Vec<Value>,
+    /// Group counts for the walkthrough map.
+    pub groups: Vec<Value>,
+    /// Full, unclipped proof error entries for the scrollable log view.
+    pub errors: Vec<String>,
+}
+
+/// Runs the proofs of `opened`: the nodes to add to its walkthrough, the
+/// counts of their groups, and any full unclipped error entries.
+pub(crate) async fn prove(host: &Host, opened: &OpenedReview) -> ProofResult {
+    let (nodes, groups, errors) = match run(host, opened).await {
         Ok(answer) => answer,
-        Err(why) => (vec![problems_node(&[why])], Vec::new()),
+        Err(why) => (
+            vec![problems_node(std::slice::from_ref(&why))],
+            Vec::new(),
+            vec![why],
+        ),
     };
     let mut flow = json!({ "nodes": nodes });
     point_into(&mut flow, &json!(opened.review), &opened.files);
     let nodes = flow["nodes"].as_array_mut().map(std::mem::take);
-    (nodes.unwrap_or_default(), groups)
+    ProofResult {
+        nodes: nodes.unwrap_or_default(),
+        groups,
+        errors,
+    }
 }
 
-/// The nodes `review/proofs` answered, plus one for its errors, if any, and
-/// the group counts it asks Ruvi for.
-async fn run(host: &Host, opened: &OpenedReview) -> Result<(Vec<Value>, Vec<Value>), String> {
+/// The nodes `review/proofs` answered, plus one for its errors, if any, the
+/// group counts it asks Ruvi for, and the unclipped errors.
+async fn run(
+    host: &Host,
+    opened: &OpenedReview,
+) -> Result<(Vec<Value>, Vec<Value>, Vec<String>), String> {
     let work = &opened.work;
     let open = opened
         .accepted
@@ -92,19 +129,95 @@ async fn run(host: &Host, opened: &OpenedReview) -> Result<(Vec<Value>, Vec<Valu
         nodes.push(problems_node(&errors));
     }
     let groups = answer["groups"].as_array().cloned().unwrap_or_default();
-    Ok((nodes, groups))
+    Ok((nodes, groups, errors))
 }
 
-/// One node listing why proofs or gates could not run.
+/// One risk node summarizing why proofs or gates failed, with actions to view
+/// the full unclipped log and retry proofs.
 pub(crate) fn problems_node(lines: &[String]) -> Value {
+    let flat_lines: Vec<&str> = lines.iter().flat_map(|s| s.lines()).collect();
+    let count = lines.len();
+    let first = flat_lines
+        .iter()
+        .find(|line| !line.trim().is_empty())
+        .copied()
+        .unwrap_or_default()
+        .trim();
+    let summary = if count == 1 && flat_lines.len() <= 1 {
+        format!(
+            "1 proof error: {first}. Press {PROOF_LOG_KEY} to view log, {PROOF_RETRY_KEY} to retry."
+        )
+    } else {
+        let noun = if count == 1 { "error" } else { "errors" };
+        format!(
+            "{count} proof {noun} ({} lines): {first}. Press {PROOF_LOG_KEY} to view log, {PROOF_RETRY_KEY} to retry.",
+            flat_lines.len()
+        )
+    };
     json!({
         "id": PROOF_PROBLEMS_NODE_ID,
         "title": PROOF_PROBLEMS_TITLE,
-        "body": clip(&lines.join(" "), MAX_NODE_BODY_CHARS),
-        "kind": "explain",
+        "body": clip(&summary, MAX_NODE_BODY_CHARS),
+        "kind": "risk",
         "target": { "kind": "none" },
-        "tags": [PROOFS_TAG],
+        "tags": [PROOFS_TAG, RISK_TAG],
+        "actions": [
+            { "id": PROOF_LOG_ACTION_ID, "label": "View log", "key": PROOF_LOG_KEY },
+            { "id": PROOF_RETRY_ACTION_ID, "label": "Retry", "key": PROOF_RETRY_KEY },
+        ],
     })
+}
+
+/// Formats full, unclipped proof error entries into styled lines for `ui/view/open`.
+pub(crate) fn log_lines(errors: &[String]) -> Vec<Vec<Span>> {
+    let mut out = Vec::new();
+    for (idx, error) in errors.iter().enumerate() {
+        if idx > 0 {
+            out.push(vec![span("", Style::Normal)]);
+        }
+        for line in error.split('\n') {
+            let trimmed = line.trim_start();
+            let style = if trimmed.starts_with("error") {
+                Style::Error
+            } else if trimmed.starts_with("warning") {
+                Style::Warn
+            } else if trimmed.starts_with("-->") || trimmed.starts_with('|') {
+                Style::Muted
+            } else {
+                Style::Normal
+            };
+            // The log quotes the agent's code: nothing in it may be hidden.
+            out.push(vec![span(show_hidden(&line.replace('\t', "    ")), style)]);
+        }
+    }
+    out
+}
+
+/// Opens a scrollable floating TUI window showing the full unclipped proof error log.
+pub(crate) async fn open_log_view(host: &Host, review: u64, errors: &[String]) {
+    if errors.is_empty() {
+        crate::plugin::show(
+            host,
+            true,
+            Level::Info,
+            "no proof errors recorded for this review".to_owned(),
+        )
+        .await;
+        return;
+    }
+    let view = View {
+        kind: ViewKind::Float,
+        title: Some(format!("Proof log · Review {review}")),
+        width: Some(LOG_WIDTH),
+        height: Some(LOG_HEIGHT),
+        list: false,
+        cursor: None,
+        lines: log_lines(errors),
+        keys: Vec::new(),
+    };
+    if let Err(err) = host.request::<_, ViewRef>(methods::UI_OPEN, &view).await {
+        crate::plugin::show(host, true, Level::Error, err.message).await;
+    }
 }
 
 #[cfg(test)]
