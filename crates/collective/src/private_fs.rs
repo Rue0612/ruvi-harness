@@ -1,8 +1,10 @@
 //! Shared owner-only filesystem helpers for `collective` and workspace crates.
 
 use std::fs::{self, OpenOptions};
+use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::Path;
+use std::sync::LazyLock;
 
 /// Owner-only permissions for private directories on Unix (`rwx------`).
 #[cfg(unix)]
@@ -11,6 +13,17 @@ pub const PRIVATE_DIR_MODE: u32 = 0o700;
 /// Owner-only permissions for private files on Unix (`rw-------`).
 #[cfg(unix)]
 pub const PRIVATE_FILE_MODE: u32 = 0o600;
+
+static PROCESS_TAG: LazyLock<String> =
+    LazyLock::new(|| format!("{:016x}", RandomState::new().hash_one(())));
+
+/// A part of a file name that is this process's own: random, only hex digits.
+/// The process number would not do. In a sandbox it is the same at every
+/// start, so it would name what a crash left.
+#[must_use]
+pub fn process_tag() -> &'static str {
+    &PROCESS_TAG
+}
 
 /// Creates `dir` and its missing parents, owner-only on Unix.
 pub fn create_private_dir(dir: &Path) -> io::Result<()> {

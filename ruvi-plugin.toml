@@ -57,6 +57,7 @@ commands = [{ name = "Harness", desc = "Start and manage coding agents, with the
   { name = "stop", desc = "End a running agent, keeping its worktree" },
   { name = "running", desc = "Show the running agents" },
   { name = "usage", desc = "Show session token and cost usage against limits" },
+  { name = "restart", desc = "Restart the harness now, stopping what agents do" },
 ] },
 { name = "HarnessMap", desc = "Map of the running agents in every project" },
 { name = "HarnessWorktrees", desc = "List the agent worktrees and open one" },

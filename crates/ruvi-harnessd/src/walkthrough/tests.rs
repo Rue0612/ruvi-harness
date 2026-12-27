@@ -12,6 +12,8 @@ const LIB: &str = "src/lib.rs";
 const STORE: &str = "src/store.rs";
 const NOTES: &str = "src/notes.rs";
 
+#[path = "deleted_tests.rs"]
+mod deleted;
 #[path = "hidden_tests.rs"]
 mod hidden;
 #[path = "layout_tests.rs"]
@@ -73,6 +75,7 @@ fn changed(path: &str, status: Status) -> ChangedFile {
         hidden: Vec::new(),
         build_code: false,
         script: false,
+        same_text: None,
     }
 }
 
@@ -358,20 +361,27 @@ fn moved_symbols_say_where_and_are_no_risk() {
     use SymbolKind::Fn;
     let old = graph(&[file(
         STORE,
-        &[("save", Fn, "a", 1, &[]), ("tests::works", Fn, "t", 5, &[])],
-    )]);
-    let new = graph(&[file(
-        NOTES,
         &[
-            ("save", Fn, "a", 9, &[]),
-            ("tests::works", Fn, "t", 12, &[]),
+            ("save", Fn, "a", 1, &[]),
+            ("tests::works", Fn, "t", 5, &[]),
+            ("stays", Fn, "s", 9, &[]),
         ],
     )]);
+    let new = graph(&[
+        file(
+            NOTES,
+            &[
+                ("save", Fn, "a", 9, &[]),
+                ("tests::works", Fn, "t", 12, &[]),
+            ],
+        ),
+        file(STORE, &[("stays", Fn, "s", 1, &[])]),
+    ]);
     let flow = build_flow(&WalkthroughInput {
         base: &old,
         head: &new,
         files: &[
-            changed(STORE, Status::Removed),
+            changed(STORE, Status::Changed),
             changed(NOTES, Status::Added),
         ],
         held: &[],
@@ -458,7 +468,7 @@ fn a_moved_symbol_is_a_risk_when_a_caller_loses_it() {
             base: &graph(&old),
             head: &graph(new),
             files: &[
-                changed(STORE, Status::Removed),
+                changed(STORE, Status::Changed),
                 changed(NOTES, Status::Added),
                 changed(LOSES, Status::Changed),
             ],

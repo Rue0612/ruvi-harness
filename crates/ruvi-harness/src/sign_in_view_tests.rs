@@ -52,7 +52,7 @@ fn text(view: &Value) -> String {
 async fn open(dir: &Path, ruvi: &mut Ruvi) -> (SignInView, usize) {
     let view = SignInView::default();
     let (shown, host, socket) = (view.clone(), ruvi.host.clone(), dir.join("daemon.sock"));
-    let opening = tokio::spawn(async move { shown.show(&host, socket, None).await });
+    let opening = tokio::spawn(async move { shown.show(&host, socket.into(), None).await });
     let opened = ruvi
         .take(host_methods::UI_OPEN, &json!({ "view": VIEW }))
         .await;

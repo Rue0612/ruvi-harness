@@ -2,6 +2,7 @@
 //! keeps it in a file of its own, and sends it to the daemon each time the
 //! user writes that file.
 
+use crate::daemon::Daemon;
 use std::collections::HashMap;
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
     BufferRef, DiagnosticSeverity, EditorDiagnosticsSetParams, SetDiagnostic,
 };
@@ -35,7 +36,7 @@ const SHORT: usize = 12;
 #[derive(Clone, Debug)]
 pub struct Edit {
     /// `daemon.sock`.
-    pub socket: PathBuf,
+    pub socket: Daemon,
     /// The draft's id.
     pub goal: String,
     /// Of the text the daemon has.

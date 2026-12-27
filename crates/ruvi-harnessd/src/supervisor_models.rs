@@ -99,7 +99,7 @@ impl Supervisor {
             .chosen_model(ModelUse::Chats)
             .map(|chosen| chosen.agent);
         let last = chosen
-            .or_else(|| last_agent::load(self.collective.data_dir()))
+            .or_else(|| last_agent::load(&self.shared))
             .filter(|id| self.config.agents.contains_key(id));
         json!({ "backends": backends, "last": last })
     }

@@ -33,8 +33,9 @@ const LEAVES: &str = "the harness's service restarts: send it again in a moment"
 
 /// The methods with which the user asks agents for work. The first of a day
 /// starts a new count of what they spend.
-const ASKS_FOR_WORK: [&str; 9] = [
+const ASKS_FOR_WORK: [&str; 10] = [
     "agent/prompt",
+    "plan/answer",
     "review/explain",
     "team/start",
     "team/approve",
@@ -73,7 +74,7 @@ fn kind_of(method: &str) -> Kind {
 
 impl Teams for Supervisor {
     fn can_go_on(&self) -> bool {
-        self.goals.can_go_on(self.has_free_place())
+        self.goals.can_go_on(self.quotas.may_get_a_place())
     }
 
     fn only_here(&self) -> usize {
@@ -85,12 +86,6 @@ impl Teams for Supervisor {
 }
 
 impl Supervisor {
-    /// Whether one more agent may run.
-    pub(crate) fn has_free_place(&self) -> bool {
-        let snapshot = self.quota_snapshot();
-        snapshot.is_some_and(|quotas| quotas.usage.active_agents < quotas.limits.max_global_agents)
-    }
-
     /// The request `method` runs until this is dropped.
     ///
     /// # Errors
@@ -111,20 +106,9 @@ impl Supervisor {
     /// The user asks for something with `method`: the first one of a day
     /// starts a new count.
     pub(super) fn note_use(&self, method: &str) {
-        if ASKS_FOR_WORK.contains(&method) && self.day_spend.starts(&today()) {
-            if let Ok(mut state) = self.lock_state() {
-                state.quotas.set_usage(0, 0);
-            }
-            self.keep_day_spend();
+        if ASKS_FOR_WORK.contains(&method) {
+            self.quotas.start_day(&today());
         }
-    }
-
-    /// Writes down what was spent, so the next daemon counts on.
-    pub(crate) fn keep_day_spend(&self) {
-        self.day_spend.keep(|| {
-            let usage = self.quota_snapshot()?.usage;
-            Some((usage.tokens_used, usage.cost_micros_used))
-        });
     }
 
     pub(super) fn handle_retire(&self, params: Value) -> RpcResult {
@@ -182,7 +166,9 @@ impl Supervisor {
         if why == Leaving::Retired {
             self.write_restart();
         }
-        self.keep_day_spend();
+        self.quotas.keep_spend();
+        // Nobody can measure this project's files while it is closed.
+        self.tell_disk();
     }
 
     fn close_all_agents(&self) {

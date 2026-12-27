@@ -14,14 +14,14 @@ use collective::team::{
     AfterFailure, AfterTurn, Failure, GoesBack, Why, brief, keep_contracts, start_map, try_again,
 };
 use ruvi_harness_sandbox::ExecutionMode;
-use serde_json::json;
 
 use crate::agents::AgentSlot;
 use crate::chats::ChatKey;
 use crate::lifetime::{Busy, Kind};
 use crate::models::ModelUse;
+use crate::shared::say;
 use crate::supervisor::{
-    NOT_SIGNED_IN, QUOTA_EXHAUSTED, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR, err_code,
+    NOT_NOW, NOT_SIGNED_IN, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR, err_code,
 };
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
 use crate::supervisor_team_ask::KeptForUser;
@@ -34,8 +34,8 @@ use crate::worktrees::WorktreeStore;
 /// Longest a thread here sleeps when nothing is told to change.
 pub(crate) const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// What an agent hears when its team goes on after a pause that cut its turn.
-const GO_ON: &str = "Your last turn was cut short. Go on with your task from where you stopped.";
-const NO_QUOTA: &str = "the provider has no quota left";
+pub(crate) const GO_ON: &str =
+    "Your last turn was cut short. Go on with your task from where you stopped.";
 const CANCELLED_TURN: &str = "you cancelled the turn of one of its agents";
 
 /// How a turn of a team's agent ended.
@@ -44,10 +44,15 @@ enum Turn {
     Done,
     /// Cut short by something that is not the agent's fault.
     Cut(String),
+    /// Cut short, or not started, because the plan of its AI is out.
+    PlanIsOut,
     /// The agent can't go on.
     Over(Why),
-    /// It did not start: the daemon makes place for another one.
+    /// It did not start: the daemon makes place for another one, or another
+    /// project has what all share for a moment.
     Held,
+    /// It did not start, and waits for the user.
+    Refused(String),
 }
 
 /// An agent to open.
@@ -92,6 +97,11 @@ impl Supervisor {
                     match opened {
                         Ok(true) => {}
                         Ok(false) => break,
+                        // It tries again after the wait.
+                        Err((NOT_NOW, why)) => {
+                            say(why);
+                            break;
+                        }
                         Err((_, why)) => {
                             supervisor.pause(&goal, &why);
                             break;
@@ -103,64 +113,7 @@ impl Supervisor {
         });
     }
 
-    /// Opens the agents again that a saved goal had at work, each with its
-    /// memory, once the user goes on. A new goal has none.
-    fn bring_back(&self, goal: &str) {
-        let had = self
-            .goals
-            .look(goal, |goal| (goal.repo_root.clone(), goal.working()));
-        let Some((root, working)) = had else {
-            return;
-        };
-        for (task, agent) in working {
-            let post = Post {
-                goal: goal.to_owned(),
-                task,
-                agent,
-                root: root.clone(),
-            };
-            self.reopen(&post);
-        }
-    }
-
-    fn reopen(&self, post: &Post) {
-        // What a run that was cut left.
-        self.remove_test_tree(&post.root, &post.agent);
-        while self.wait_to_go_on(post, |_| false) {
-            let Some(busy) = self.life.wait_for_turn() else {
-                return;
-            };
-            let chat = json!({ "repoPath": post.root, "id": post.agent });
-            // The user may have its chat open.
-            let open = self.agents.get(&post.root, &post.agent).is_some();
-            let back = if open {
-                Ok(())
-            } else {
-                self.handle_chat_continue(chat).map(drop)
-            };
-            match back {
-                Ok(()) => {
-                    let held = |goal: &Goal| goal.held(&post.task).map(str::to_owned);
-                    let prompt = self.goals.look(&post.goal, held).flatten();
-                    let prompt = prompt.unwrap_or_else(|| GO_ON.to_owned());
-                    return self.work_on(&post.goal, &post.task, &post.agent, prompt, busy);
-                }
-                Err((QUOTA_EXHAUSTED, why)) => self.pause(&post.goal, &why),
-                Err((_, why)) => {
-                    eprintln!(
-                        "ruvi-harnessd: agent `{}` does not come back: {why}",
-                        post.agent
-                    );
-                    self.goals.change(&post.goal, |goal| {
-                        // Refused when the user stopped it meanwhile.
-                        let _ = goal.team.lost(&post.task, &post.agent);
-                    });
-                }
-            }
-        }
-    }
-
-    fn pause(&self, goal: &str, why: &str) {
+    pub(crate) fn pause(&self, goal: &str, why: &str) {
         self.goals.change(goal, |goal| goal.team.pause(why));
     }
 
@@ -226,62 +179,6 @@ impl Supervisor {
         }
         self.work_on(goal, task, &info.id, prompt, busy);
         Ok(true)
-    }
-
-    /// Opens an agent again that has to go on after its work failed with that
-    /// of others. `false` when there is no place for it now.
-    fn open_again(&self, goal: &str, back: &GoesBack) -> Result<bool, RpcError> {
-        let GoesBack {
-            task,
-            agent,
-            prompt,
-        } = back;
-        let known = self.goals.look(goal, |goal| goal.repo_root.clone());
-        let Some(root) = known else {
-            return Ok(false);
-        };
-        // The user may have its chat open.
-        let was_open = self.agents.get(&root, agent).is_some();
-        if !was_open && !self.has_free_place() {
-            return self.check_session_budgets().map(|()| false);
-        }
-        let Some(busy) = self.life.enter(Kind::Turn) else {
-            return Ok(false);
-        };
-        if !was_open {
-            match self.handle_chat_continue(json!({ "repoPath": root, "id": agent })) {
-                Ok(_) => {}
-                Err((QUOTA_EXHAUSTED, _)) => {
-                    return self.check_session_budgets().map(|()| false);
-                }
-                Err((_, why)) => {
-                    eprintln!("ruvi-harnessd: agent `{agent}` does not come back: {why}");
-                    self.goals.change(goal, |goal| {
-                        // Refused when the goal changed meanwhile.
-                        let _ = goal.team.went_back(task, agent);
-                        let _ = goal.team.lost(task, agent);
-                    });
-                    return Ok(true);
-                }
-            }
-        }
-        let given = self.goals.change(goal, |goal| {
-            let given = !goal.is_over()
-                && goal.team.paused().is_none()
-                && goal.team.went_back(task, agent).is_ok();
-            if given {
-                goal.hold(task, prompt);
-            }
-            given
-        });
-        if given == Some(true) {
-            self.work_on(goal, task, agent, prompt.clone(), busy);
-            return Ok(true);
-        }
-        if !was_open {
-            self.close_agent(&root, agent);
-        }
-        Ok(false)
     }
 
     /// What the new `agent` is told about the code around `task`. Nothing
@@ -365,9 +262,17 @@ impl Supervisor {
         };
         match self.team_turn(post, &slot, prompt.clone()) {
             Turn::Held => Next::Prompt(prompt),
+            Turn::Refused(why) => {
+                self.pause(&post.goal, &why);
+                Next::Prompt(prompt)
+            }
             Turn::Over(why) => self.give_up(post, why),
             Turn::Cut(why) => {
                 self.pause(&post.goal, &why);
+                Next::Prompt(GO_ON.to_owned())
+            }
+            Turn::PlanIsOut => {
+                self.pause_for_plan(&post.goal, &slot.info.backend);
                 Next::Prompt(GO_ON.to_owned())
             }
             Turn::Done => self.after_turn(post, &slot, busy),
@@ -391,6 +296,11 @@ impl Supervisor {
 
     /// Runs one turn and counts what it spent.
     fn team_turn(&self, post: &Post, slot: &AgentSlot, prompt: String) -> Turn {
+        match self.check_session_budgets() {
+            Ok(()) => {}
+            Err((NOT_NOW, _)) => return Turn::Held,
+            Err((_, why)) => return Turn::Refused(why),
+        }
         let before = slot.spend().tokens();
         let turn = AgentPromptParams {
             images: Vec::new(),
@@ -418,12 +328,12 @@ impl Supervisor {
             return Turn::Over(Why::Stopped);
         }
         match ended {
-            Ok(out) if out.report.quota_exhausted.is_some() => Turn::Cut(NO_QUOTA.to_owned()),
+            Ok(out) if out.plan_is_out => Turn::PlanIsOut,
             Ok(out) if out.report.stop_reason.as_deref() == Some(STOP_CANCELLED) => {
                 Turn::Cut(CANCELLED_TURN.to_owned())
             }
             Ok(_) => Turn::Done,
-            Err((RESTARTING, _)) => Turn::Held,
+            Err((RESTARTING | NOT_NOW, _)) => Turn::Held,
             Err(_) if slot.spend().refusal().is_some() => Turn::Over(Why::Limit),
             // The team goes on once the user signed in.
             Err((NOT_SIGNED_IN, why)) => Turn::Cut(why),

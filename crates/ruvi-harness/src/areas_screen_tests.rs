@@ -38,7 +38,7 @@ fn answers() -> Vec<(&'static str, Value)> {
 fn source(dir: &Path) -> Source {
     Source {
         root: "/p/demo".into(),
-        socket: dir.join(DEFAULT_SOCKET_NAME),
+        socket: dir.join(DEFAULT_SOCKET_NAME).into(),
         keys: TeamKeys::default(),
     }
 }

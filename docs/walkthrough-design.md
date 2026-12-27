@@ -12,7 +12,7 @@ A flow has up to 64 nodes, 128 edges, 12 filters and 8 tags. Texts: 512 characte
    The daemon keeps in the chat how far you finished or cancelled its reviews, so this also holds after you close Ruvi. A review still open then opens again with its chat, on the same line, unless a turn of the agent runs: that turn ends in the review.
 2. **Proposed files:** as they are if your text is still the one the agent started from, by SHA-256. A file you also changed is joined with yours first ([Collective, §8](./collective-design.md)). The review names each function both sides changed, and marks it as a risk on the map. A file that can't be joined is listed for `git merge` with the reason. When you accept another review, this one is joined again and updated in place.
 3. **Edits:** the whole new text. Ruvi finds the changes itself.
-4. **Never proposed,** only listed with the reason: deleted, binary or too large files, symlinks and submodules.
+4. **Never proposed,** only listed with the reason: binary or too large files, symlinks and submodules, and a deleted file that you changed ([decision 0076](./decisions/0076-a-review-holds-deleted-files.md)).
 5. The daemon prepares it. The plugin checks step 2, asks the daemon to join (`review/join`), calls `review/propose`, then opens the map.
 6. It runs after a chat turn when `write_policy` is `"review"`.
 
@@ -20,7 +20,7 @@ Good to know:
 - A review has up to 200 files and 6 MiB of text (Ruvi's messages stop at 8 MiB). The rest is listed as "the review is full".
 - An open file with CRLF is listed for `git merge`: Ruvi uses `\n`, so every line counts as changed by you.
 - If you reject part of a file, its next changes are still reviewed, without the rejected part. Changes to the same lines are listed for `git merge`.
-- Deletions wait for Ruvi decision 0029.
+- A deleted file goes to the trash when you finish, if you accepted it. A rename is a new file and a deleted one.
 
 **Rejected:**
 - A three-way merge into your text: can merge wrong without anyone noticing.
@@ -28,7 +28,7 @@ Good to know:
 
 ## 3. The map, at 0 tokens
 
-**Nodes:** one for each changed, added or removed symbol, one for each other file, and a summary that opens the map. The summary counts groups, files left out, symbols that depend on the change, and names it couldn't resolve. Over 64 nodes, symbols join by file, then by directory. A file where only comments or format changed gets one `tip`.
+**Nodes:** one for each changed, added or removed symbol, one for each other file, one for each deleted file with all its symbols, and a summary that opens the map. The summary counts groups, files left out, symbols that depend on the change, and names it couldn't resolve. Over 64 nodes, symbols join by file, then by directory. A file where only comments or format changed gets one `tip`.
 
 **Groups:** the first rule that matches wins.
 
@@ -43,7 +43,7 @@ Good to know:
 Inside a group, a symbol comes before the ones that use it. The index doesn't know what is `pub`, so a public function is in Core Logic. Security limits can't be seen in syntax, so they have no group.
 
 **Risk** only for:
-- a removed symbol that something still uses, or a moved one that an old caller no longer finds
+- a removed symbol or file that something still uses, or moved code that an old caller no longer finds
 - a changed symbol with 10 or more uses (`HIGH_FAN_IN`)
 - a removed test, unless it only moved
 - a new or changed function with no test found that reaches it ([reviewer](./reviewer-design.md), §1)
@@ -73,9 +73,9 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 
 **Filters:** Added, Changed, Removed, Risks. It always opens as a map, a small one too: the review is answered there (Ruvi decision 0061).
 
-**Second line of a box:** the kind of change, in its color (`+ new fn`, `~ changed`, `− removed fn`), then what needs a look: `can run`, `invisible characters`, `no test`. It shows without opening the box, and above what the agent says. The first box has the size of the change and how many files can run.
+**Second line of a box:** the kind of change, in its color (`+ new fn`, `~ changed`, `− removed fn`, `− removed file`), then what needs a look: `can run`, `invisible characters`, `no test`. It shows without opening the box, and above what the agent says. The first box has the size of the change and how many files can run.
 
-**Text:** the facts that help to decide, one per line, like "2 callers outside this change." The first box ends with how many names the map could follow in the code (one exact target), out of all it saw. A symbol that only moved says from where or to where, and gets no test signal. The title has the lines. A node points to the lines of its symbol; a removed one, to its lines in the old text.
+**Text:** the facts that help to decide, one per line, like "2 callers outside this change." The first box ends with how many names the map could follow in the code (one exact target), out of all it saw. A symbol that only moved says from where or to where, and gets no test signal. A deleted file says how much of its code is now elsewhere, and where. The title has the lines. A node points to the lines of its symbol; a removed one, to its lines in the old text.
 
 **Actions:** ask (`r`), request a change (`e`) and explain (`x`), when Ruvi can show the answers.
 

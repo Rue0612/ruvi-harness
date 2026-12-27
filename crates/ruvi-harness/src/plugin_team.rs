@@ -2,13 +2,14 @@
 //! one is a key of theirs: the daemon takes these calls only from its
 //! socket, which no agent has.
 
+use crate::daemon::Daemon;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::backend::permission::cut_chars;
-use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::protocol::{
     ChatMapParams, ConfirmChoice, Level, UiConfirmParams, UiPendingOpenParams,
@@ -20,6 +21,7 @@ use super::tabs::{open_asking, open_chat};
 use super::{Plugin, show};
 use crate::agents_map::{AgentsMap, Wish};
 use crate::agents_map_cards::{MAX_TEXT, OPEN};
+use crate::ai_plan::{AiPlan, answer_of};
 use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
 use crate::outcome::Agent;
@@ -44,7 +46,7 @@ struct Doing {
     host: Host,
     chats: Chats,
     about: OnTeam,
-    socket: PathBuf,
+    socket: Daemon,
     start: Start,
     map: AgentsMap,
     waits: TeamWaits,
@@ -222,6 +224,25 @@ impl Doing {
         }
     }
 
+    /// Asks what to do about the plan of an AI that ran out.
+    async fn answer_plan(self, plan: AiPlan) {
+        let goals = self.waits.goals_of(&plan);
+        let message = format!(
+            "{} These goals stopped where they were, and their agents keep their memory and \
+             files:\n\n{goals}\n\n{}",
+            plan.when(),
+            plan.shared()
+        );
+        let mut asked = question(&plan.title(), &message, &[(NOTHING, "Not now")]);
+        asked.choices.extend(plan.choices(false));
+        let Some(answer) = self.ask(asked).await.as_deref().and_then(answer_of) else {
+            return;
+        };
+        let params = json!({ "agent": plan.agent, "answer": answer });
+        let called = self.call("plan/answer", params).await;
+        self.tell(called).await;
+    }
+
     /// Asks what to do with a task that its agents gave up on.
     async fn decide(self, task: Task, on_task: Value) {
         let title = format!("{}: its agents gave up", task.id);
@@ -256,7 +277,7 @@ impl Plugin {
         tokio::spawn(
             self.waits
                 .clone()
-                .follow(host, chats, root, session.socket()),
+                .follow(host, chats, root, session.socket().passive()),
         );
     }
 
@@ -275,6 +296,10 @@ impl Plugin {
         let Some(doing) = self.doing(waits.about) else {
             return;
         };
+        if let Some(plan) = waits.plan {
+            tokio::spawn(async move { doing.answer_plan(plan).await });
+            return;
+        }
         if let Some(hash) = waits.hash {
             tokio::spawn(async move { doing.open_asking(&hash).await });
             return;

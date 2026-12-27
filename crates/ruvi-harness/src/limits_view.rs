@@ -1,7 +1,8 @@
 //! The window of spending limits (harness decision `0057`): opened from the
 //! home, a chat or a card of the map. The daemon keeps the limits.
 
-use std::path::{Path, PathBuf};
+use crate::daemon::Daemon;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::config::KeysConfig;
@@ -43,7 +44,7 @@ pub struct Set {
 
 struct Open {
     view: u64,
-    socket: PathBuf,
+    socket: Daemon,
     back: String,
     agent: Option<Agent>,
     limits: Limits,
@@ -102,7 +103,7 @@ impl LimitsView {
     }
 
     /// Opens the window.
-    pub async fn show(&self, host: &Host, socket: PathBuf, keys: KeysConfig, agent: Option<Agent>) {
+    pub async fn show(&self, host: &Host, socket: Daemon, keys: KeysConfig, agent: Option<Agent>) {
         let limits = ask(&socket, "limit/list", about(agent.as_ref())).await;
         let limits = match limits.and_then(parse) {
             Ok(limits) => limits,
@@ -196,7 +197,7 @@ impl LimitsView {
     }
 }
 
-async fn keep(socket: &Path, params: Value) -> Result<Limits, String> {
+async fn keep(socket: &Daemon, params: Value) -> Result<Limits, String> {
     ask(socket, "limit/set", params).await.and_then(parse)
 }
 

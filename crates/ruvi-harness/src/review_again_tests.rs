@@ -137,7 +137,7 @@ impl Fixture {
         let target = Target {
             id: agent.to_owned(),
             project_root: self.dir.path().to_path_buf(),
-            socket: self.dir.path().join(DEFAULT_SOCKET_NAME),
+            socket: self.dir.path().join(DEFAULT_SOCKET_NAME).into(),
         };
         let mut changes =
             vec![json!({ "path": "a.rs", "baseSha256": text_sha256(OLD), "text": NEW })];
