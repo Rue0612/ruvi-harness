@@ -4,8 +4,9 @@
 //! with a trailer, so a review can tell the agent's work from it. An agent
 //! can't make one: it never writes to the repository.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use super::checkpoint::alone;
 use super::tree_draft::TreeDraft;
 use super::{Identity, WorktreeError, WorktreeStore};
 use crate::git::Git;
@@ -56,10 +57,12 @@ impl WorktreeStore {
     }
 
     pub(super) fn git_at(&self, path: &Path) -> Result<Git, WorktreeError> {
-        let record = self
-            .record_of(path)
-            .ok_or_else(|| WorktreeError::Gone(path.to_string_lossy().into_owned()))?;
-        self.git_of(&record, path)
+        self.git_of(&self.record_at(path)?, path)
+    }
+
+    fn record_at(&self, path: &Path) -> Result<PathBuf, WorktreeError> {
+        self.record_of(path)
+            .ok_or_else(|| WorktreeError::Gone(path.to_string_lossy().into_owned()))
     }
 
     /// Commits `draft`, which is `parent` with accepted code, on no branch.
@@ -78,14 +81,18 @@ impl WorktreeStore {
     /// touching a file: what the agent did not commit stays uncommitted.
     ///
     /// # Errors
-    /// When the branch is not at `old` any more, or git fails.
+    /// When the branch is not at `old` any more, a checkpoint takes too long, or
+    /// git fails.
     pub fn advance(
         &self,
         path: &Path,
         branch: &str,
         (old, new): (&str, &str),
     ) -> Result<(), WorktreeError> {
-        let git = self.git_at(path)?;
+        let record = self.record_at(path)?;
+        let git = self.git_of(&record, path)?;
+        // It holds git's lock on the index, which `reset` needs.
+        let _only = alone(&record)?;
         self.keep(branch, new)?;
         git.run(&["update-ref", &format!("refs/heads/{branch}"), new, old])?;
         git.run(&["reset", "--quiet"])?;

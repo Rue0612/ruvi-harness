@@ -9,8 +9,7 @@ use super::super::leftovers::start_again;
 use super::super::own::tests::{identity, lose_the_project, open, save, start, unused_object};
 use super::super::tests::{Fixture, fixture, run_git};
 use super::super::{AgentWorktree, WorktreeStore};
-use super::NextIndex;
-use crate::git::Git;
+use super::{NextIndex, alone};
 
 /// The step after which a checkpoint is stopped.
 #[derive(Clone, Copy, Debug)]
@@ -40,8 +39,8 @@ fn stop_after(f: &Fixture, store: &WorktreeStore, agent: &AgentWorktree, stop: S
     let git = store.worktree_git(agent).unwrap();
     let record = store.git_dir_of(agent).unwrap();
     let old = git.run(&["rev-parse", "HEAD"]).unwrap();
-    let next = NextIndex::of(&record).unwrap();
-    let staged = Git::with_index(&record, &agent.path, &next.next);
+    let next = NextIndex::of(&record, &agent.path, &old).unwrap();
+    let staged = &next.git;
     match stop {
         Stop::Add | Stop::WriteTree => {
             staged.run(&["add", "--all", "--", "."]).unwrap();
@@ -50,13 +49,14 @@ fn stop_after(f: &Fixture, store: &WorktreeStore, agent: &AgentWorktree, stop: S
             }
         }
         Stop::Keep | Stop::Branch => {
-            let new = store.commit_all(agent, &staged, &old, "m", &identity());
+            let new = store.commit_all(agent, &next, &old, "m", &identity());
             let new = new.unwrap().unwrap();
             if matches!(stop, Stop::Branch) {
                 git.run(&["update-ref", "HEAD", &new, &old]).unwrap();
             }
         }
     }
+    fs::write(record.join("index.next.lock"), "").unwrap();
     std::mem::forget(next);
     run_git(&f.repo, &["gc", "--quiet", "--prune=now"]);
     start_again(&f.data);
@@ -170,6 +170,102 @@ fn a_failed_checkpoint_leaves_the_index() {
     fs::remove_file(&lock).unwrap();
     save(&store, &agent);
     assert_ne!(listed(), before);
+}
+
+/// An agent with a file that the ignore rules leave out now, and with work.
+fn with_an_ignored_file(f: &Fixture) -> (WorktreeStore, AgentWorktree) {
+    fs::write(f.repo.join("k.gen"), "kept\n").unwrap();
+    run_git(&f.repo, &["add", "k.gen"]);
+    fs::write(f.repo.join(".gitignore"), "*.gen\n").unwrap();
+    run_git(&f.repo, &["add", ".gitignore"]);
+    run_git(&f.repo, &["commit", "--quiet", "-m", "ignored"]);
+    let store = open(f);
+    let agent = start(f, &store);
+    fs::write(agent.path.join("a.txt"), "work\n").unwrap();
+    (store, agent)
+}
+
+#[test]
+fn a_worktree_without_an_index_is_saved_whole() {
+    let f = fixture();
+    let (store, agent) = with_an_ignored_file(&f);
+    let index = store.git_dir_of(&agent).unwrap().join("index");
+    fs::remove_file(&index).unwrap();
+    let tip = save_again(&f, &store, &agent);
+    assert_eq!(text(store.common_dir(), &tip, "k.gen"), "kept");
+    assert_eq!(text(store.common_dir(), &tip, "a.txt"), "work");
+    assert!(index.exists());
+}
+
+/// People delete a lock that is in their way, also in the middle of a checkpoint.
+#[test]
+fn a_deleted_lock_loses_no_file() {
+    let f = fixture();
+    let (store, agent) = with_an_ignored_file(&f);
+    let old = store.tip(&agent.path).unwrap();
+    let record = store.git_dir_of(&agent).unwrap();
+    let before = fs::read(record.join("index")).unwrap();
+    let next = NextIndex::of(&record, &agent.path, &old).unwrap();
+    let lock = record.join("index.lock");
+    fs::remove_file(&lock).unwrap();
+    let new = store.commit_all(&agent, &next, &old, "m", &identity());
+    let new = new.unwrap().unwrap();
+    assert_eq!(text(store.common_dir(), &new, "k.gen"), "kept");
+    fs::write(&lock, "theirs").unwrap();
+    assert!(next.put().is_err());
+    assert_eq!(fs::read(record.join("index")).unwrap(), before);
+    assert_eq!(fs::read_to_string(&lock).unwrap(), "theirs");
+    fs::remove_file(&lock).unwrap();
+    save(&store, &agent);
+}
+
+/// Git would take it for an empty one, and commit that files were deleted.
+#[test]
+fn nothing_is_committed_without_the_copy() {
+    let f = fixture();
+    let (store, agent) = with_an_ignored_file(&f);
+    let old = store.tip(&agent.path).unwrap();
+    let record = store.git_dir_of(&agent).unwrap();
+    let next = NextIndex::of(&record, &agent.path, &old).unwrap();
+    fs::remove_file(&next.next).unwrap();
+    let new = store.commit_all(&agent, &next, &old, "m", &identity());
+    assert!(new.is_err(), "{new:?}");
+}
+
+/// Git reads a file again when it is as new as the index.
+#[test]
+fn the_copy_is_as_old_as_the_index() {
+    let f = fixture();
+    let store = open(&f);
+    let agent = start(&f, &store);
+    let old = store.tip(&agent.path).unwrap();
+    let record = store.git_dir_of(&agent).unwrap();
+    let past = SystemTime::now() - Duration::from_secs(60);
+    let index = fs::File::options().append(true).open(record.join("index"));
+    index.unwrap().set_modified(past).unwrap();
+    let next = NextIndex::of(&record, &agent.path, &old).unwrap();
+    let time = |file: &Path| fs::metadata(file).unwrap().modified().unwrap();
+    assert_eq!(time(&next.next), time(&next.own));
+}
+
+/// It would move the branch, and then find the index locked.
+#[test]
+fn accepted_code_waits_for_a_checkpoint() {
+    let f = fixture();
+    let store = open(&f);
+    let agent = start(&f, &store);
+    let old = store.tip(&agent.path).unwrap();
+    let record = store.git_dir_of(&agent).unwrap();
+    let only = alone(&record).unwrap();
+    let next = NextIndex::of(&record, &agent.path, &old).unwrap();
+    std::thread::scope(|scope| {
+        let advance = scope.spawn(|| store.advance(&agent.path, &agent.branch, (&old, &old)));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!advance.is_finished());
+        drop(next);
+        drop(only);
+        advance.join().unwrap().unwrap();
+    });
 }
 
 /// Somebody works there by hand, and their index is not replaced.
