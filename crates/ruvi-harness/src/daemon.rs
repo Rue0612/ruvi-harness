@@ -86,6 +86,18 @@ impl Daemon {
         self.starter.as_ref().map_or(0, |s| s.generation())
     }
 
+    /// Why no daemon can be had for a message, if none can. Starts it when
+    /// none listens.
+    pub async fn unavailable(&self) -> Option<String> {
+        self.starter.as_ref()?;
+        let client = DaemonClient::new(self);
+        let asked = tokio::task::spawn_blocking(move || client.call("daemon/status", &Value::Null));
+        let err = asked.await.ok()?.err()?;
+        let not_started =
+            matches!(&err, ClientError::DaemonError { code, .. } if *code == NOT_STARTED);
+        not_started.then(|| err.to_string())
+    }
+
     /// Asks the daemon whether it should be replaced or misses something,
     /// and says so. A daemon with an update or a changed config is asked to
     /// retire: it ends once its agents are done, and the next one starts.
@@ -264,13 +276,6 @@ const fn not_started(message: String) -> ClientError {
         code: NOT_STARTED,
         message,
     }
-}
-
-/// Whether a call failed because no daemon could be started, so nothing of
-/// it was done.
-#[must_use]
-pub fn was_not_started(err: &ClientError) -> bool {
-    matches!(err, ClientError::DaemonError { code, .. } if *code == NOT_STARTED)
 }
 
 #[cfg(test)]

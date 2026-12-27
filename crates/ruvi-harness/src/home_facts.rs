@@ -16,7 +16,7 @@ use crate::models_rows::{Choice, Choices};
 /// The kind of agent that never starts (harness decision `0017`).
 const ACP: &str = "acp";
 /// Why the home has no agents while the daemon is off.
-const DAEMON_OFF: &str = "ruvi-harnessd is not running. Start it in a terminal.";
+const DAEMON_OFF: &str = "The harness's service is not running.";
 
 /// Where the home's agents work and where the daemon listens.
 #[derive(Clone, Debug)]

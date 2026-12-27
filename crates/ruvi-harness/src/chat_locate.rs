@@ -1,5 +1,10 @@
 //! Where the agent of a chat works.
 
+use ruvi_plugin_sdk::protocol::methods;
+use ruvi_plugin_sdk::tokio::host::Host;
+
+use super::tell;
+use crate::chat_feed::named_file;
 use std::path::{Path, PathBuf};
 
 use crate::daemon::DaemonClient;
@@ -50,4 +55,16 @@ pub fn is_running(list: &Value, id: &str, worktree: &Path) -> bool {
             a["id"].as_str() == Some(id) && a["worktree"].as_str().map(Path::new) == Some(worktree)
         })
     })
+}
+
+/// Opens the file a tool call names, in a tab. Most calls name none, and
+/// opening those does nothing.
+pub(super) async fn open_file(host: &Host, worktree: &Path, words: &str) {
+    if let Some(path) = named_file(worktree, words) {
+        let params = json!({ "path": path, "target": "tab" });
+        let opened = host.request::<_, Value>(methods::EDITOR_OPEN, &params);
+        if let Err(err) = opened.await {
+            tell(host, &format!("cannot open the file: {}", err.message)).await;
+        }
+    }
 }

@@ -309,10 +309,7 @@ async fn without_the_daemon_it_says_so() {
     let mut rig = Rig::open(dir.path()).await;
     let update = rig.shows(|u| u["message"]["style"] == "warn").await;
     let message = update["message"]["text"].as_str().unwrap();
-    assert!(
-        message.contains("ruvi-harnessd is not running"),
-        "{message}"
-    );
+    assert!(message.contains("service is not running"), "{message}");
     assert!(rig.submit("Count words"));
     rig.take(methods::UI_INPUT_RESTORE, &Value::Null).await;
 }
