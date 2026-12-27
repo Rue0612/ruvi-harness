@@ -38,6 +38,7 @@ impl Rig {
             ("chat/read", json!({ "blocks": [block], "next": null })),
             ("chat/save", json!({ "saved": true })),
             ("worktree/get", json!({ "worktree": worktree })),
+            ("chat/place", json!({ "worktree": "/wt" })),
             (
                 "agent/list",
                 json!({ "agents": running.collect::<Vec<_>>() }),
@@ -111,38 +112,27 @@ async fn an_old_chat_opens_without_its_agent() {
     assert!(!rig.was_asked("chat/continue"));
 }
 
-/// Without its worktree the agent starts again to make a new one, which the
-/// chat tells.
+/// Also when its worktree is gone: the agent gets a new one once it starts.
 #[tokio::test]
-async fn a_chat_without_its_worktree_goes_on() {
-    let started = json!({ "agent": { "id": "claude-1", "worktree": "/wt" }, "remade": true });
-    let answers = [("chat/continue", started), gone()];
-    let mut rig = Rig::new(&[], &answers).await;
+async fn an_old_chat_without_its_worktree_opens_without_its_agent() {
+    let mut rig = Rig::new(&[], &[gone()]).await;
     rig.choose().await;
-    let told = rig.take(methods::UI_NOTIFY, &Value::Null).await;
-    assert_eq!(told["message"], "claude-1: starting again…");
     let tab = rig.take(methods::TAB_OPEN, &json!({ "tab": TAB })).await;
     assert_eq!(
         (&tab["title"], &tab["root"]),
         (&json!("Chat claude-1"), &json!("/wt"))
     );
-    let input = json!({ "input": 8 });
-    rig.take(methods::UI_INPUT_OPEN, &input).await;
+    rig.take(methods::UI_INPUT_OPEN, &json!({ "input": 8 }))
+        .await;
     rig.take(methods::CHAT_PENDING, &Value::Null).await;
-    let (mut shown, mut told) = (Vec::new(), Vec::new());
-    while shown.len() < 2 || told.is_empty() {
+    loop {
         let (method, params) = rig.next(&Value::Null).await;
-        match method.as_str() {
-            methods::CHAT_APPEND => shown.push(params["blocks"][0]["text"].clone()),
-            methods::UI_NOTIFY => told.push(params["message"].clone()),
-            _ => {}
+        if method == methods::CHAT_APPEND {
+            assert_eq!(params["blocks"][0]["text"], "Fix it");
+            break;
         }
     }
-    assert_eq!(
-        shown,
-        [json!("Fix it"), json!(format!("worktree: {REMADE}"))]
-    );
-    assert_eq!(told, [format!("claude-1: {GOES_ON}")]);
+    assert!(!rig.was_asked("chat/continue"));
 }
 
 /// `:harness chat` and its key open the list of the home.
@@ -178,16 +168,16 @@ async fn a_chat_whose_agent_runs_opens_once() {
     assert!(!rig.was_asked("chat/continue"));
 }
 
-/// Why an agent does not start is told, and no tab opens.
+/// Why a chat does not open is told, and no tab opens.
 #[tokio::test]
-async fn a_chat_that_cannot_go_on_says_why() {
-    let mut rig = Rig::new(&[], &[gone()]).await;
+async fn a_chat_with_no_place_says_why() {
+    let nowhere = ("chat/place", json!({}));
+    let mut rig = Rig::new(&[], &[gone(), nowhere]).await;
     rig.choose().await;
-    rig.take(methods::UI_NOTIFY, &Value::Null).await;
     let told = rig.take(methods::UI_NOTIFY, &Value::Null).await;
     assert_eq!(
         told["message"],
-        "claude-1 did not start: no chat/continue here"
+        "claude-1: the daemon does not say where its chat is"
     );
     assert!(rig.ruvi.is_quiet() && rig.dir.path().exists());
 }

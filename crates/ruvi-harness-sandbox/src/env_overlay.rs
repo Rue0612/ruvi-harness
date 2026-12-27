@@ -1,9 +1,9 @@
 //! The `.env` an agent sees in place of the worktree's (ADR 0064): the same
 //! names, with no value or comment of the original.
 //!
-//! A sensitive key shows a canary, which stops the agent when it leaves the
-//! sandbox. Everything else shows [`HIDDEN_VALUE`], which never does: reading
-//! ordinary settings must not stop an agent.
+//! A sensitive key shows a canary, which stops the agent when a request that
+//! the proxy can read carries it. Everything else shows [`HIDDEN_VALUE`], which
+//! never does: reading ordinary settings must not stop an agent.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;

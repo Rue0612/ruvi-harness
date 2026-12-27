@@ -23,14 +23,17 @@ use crate::worktrees::{WorktreeError, WorktreeStore, validate_agent_name};
 
 impl Supervisor {
     /// Removes the proof copies of every agent of `store`'s project that has
-    /// no worktree any more, also those left before this cleanup existed or
-    /// by a removal that stopped halfway. Agents whose proofs are running
+    /// no worktree any more, even if its branch is left. Also those left
+    /// before this cleanup existed or by a removal that stopped halfway. Agents whose proofs are running
     /// are skipped: their run removes the copies when it ends. Answers one
     /// line per agent whose copies could not be removed; a later sweep tries
     /// again.
     pub(crate) fn sweep_proofs(&self, store: &WorktreeStore) -> Vec<String> {
         let live: BTreeSet<String> = match store.list() {
-            Ok(worktrees) => worktrees.into_iter().map(|w| w.id).collect(),
+            Ok(worktrees) => {
+                let there = worktrees.into_iter().filter(|w| !w.missing);
+                there.map(|w| w.id).collect()
+            }
             Err(err) => return vec![err.to_string()],
         };
         let Ok(entries) = std::fs::read_dir(self.agents_dir(store)) else {
