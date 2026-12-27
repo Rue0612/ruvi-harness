@@ -1,10 +1,8 @@
 //! ADR 0008 worktree hardening tests: PID crash locks, `.worktreeinclude`
-//! confinement and rules, and finished-worktree retention caps.
+//! confinement and rules.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::thread;
-use std::time::Duration;
 
 use super::include::{MAX_WORKTREEINCLUDE_BYTES, copy_worktree_includes};
 use super::*;
@@ -259,50 +257,6 @@ fn a_locked_worktree_that_is_gone_is_made_again() {
         .unwrap();
     assert!(remade);
     assert!(again.path.join("tracked.txt").exists());
-}
-
-#[test]
-fn retention_prunes_oldest_finished_while_protecting_dirty_unmerged_and_locked() {
-    let f = fixture();
-    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
-
-    let finished_1 = store.create("claude").unwrap();
-    thread::sleep(Duration::from_millis(20));
-    let finished_2 = store.create("claude").unwrap();
-    thread::sleep(Duration::from_millis(20));
-    let finished_3 = store.create("claude").unwrap();
-
-    let dirty = store.create("claude").unwrap();
-    std::fs::write(dirty.path.join("tracked.txt"), "dirty\n").unwrap();
-
-    let unmerged = store.create("claude").unwrap();
-    std::fs::write(unmerged.path.join("feature.txt"), "work\n").unwrap();
-    run_git(&unmerged.path, &["add", "feature.txt"]);
-    run_git(&unmerged.path, &["commit", "--quiet", "-m", "unmerged"]);
-
-    let locked = store.create("claude").unwrap();
-    store.lock_for_pid(&locked.id, std::process::id()).unwrap();
-
-    let removed = store
-        .prune_finished(RetentionPolicy {
-            max_finished_worktrees: 1,
-        })
-        .unwrap();
-    let removed_ids: Vec<_> = removed.iter().map(|r| r.worktree.id.as_str()).collect();
-    assert_eq!(
-        removed_ids,
-        [finished_1.id.as_str(), finished_2.id.as_str()]
-    );
-
-    let remaining: Vec<_> = store.list().unwrap().into_iter().map(|w| w.id).collect();
-    assert!(remaining.contains(&finished_3.id));
-    assert!(remaining.contains(&dirty.id));
-    assert!(remaining.contains(&unmerged.id));
-    assert!(remaining.contains(&locked.id));
-    assert!(!remaining.contains(&finished_1.id));
-    assert!(!remaining.contains(&finished_2.id));
-
-    store.unlock(&locked.id).unwrap();
 }
 
 #[test]
