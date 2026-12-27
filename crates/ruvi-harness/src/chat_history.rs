@@ -4,11 +4,12 @@
 //! One thread does both, in order: a chat opened again shows all that the
 //! tab before it did.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, RandomState};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ruvi_harnessd::chats::messages::Block;
@@ -47,6 +48,8 @@ enum Job {
 #[derive(Clone)]
 pub struct Saver {
     jobs: Sender<Job>,
+    /// The keys of the turns whose message this Ruvi sent.
+    sent: Arc<Mutex<HashSet<String>>>,
 }
 
 #[derive(Deserialize)]
@@ -64,7 +67,25 @@ impl Saver {
     pub fn new(host: Host) -> Self {
         let (jobs, todo) = channel();
         std::thread::spawn(move || work(&todo, &host));
-        Self { jobs }
+        Self {
+            jobs,
+            sent: Arc::default(),
+        }
+    }
+
+    /// This Ruvi sent the message of turn `key`.
+    pub fn mark_sent(&self, key: &str) {
+        self.sent().insert(key.to_owned());
+    }
+
+    /// Whether it did.
+    #[must_use]
+    pub fn was_sent(&self, key: &str) -> bool {
+        self.sent().contains(key)
+    }
+
+    fn sent(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.sent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Saves `block` of `target`'s chat, or changes it.

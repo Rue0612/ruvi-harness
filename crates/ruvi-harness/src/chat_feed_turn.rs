@@ -96,6 +96,20 @@ impl Feed {
         self.named(&mut state, name, (kind, text), None, waits)
     }
 
+    /// This Ruvi sent the turn's message, so it follows the turn itself.
+    pub fn mark_sent(&self) {
+        if let (Some(keep), Some(turn)) = (&self.keep, &self.turn) {
+            keep.saver.mark_sent(&turn.key);
+        }
+    }
+
+    /// Whether this Ruvi sent the turn's message, from any of its tabs.
+    #[must_use]
+    pub fn was_sent_here(&self) -> bool {
+        let both = self.keep.as_ref().zip(self.turn.as_ref());
+        both.is_some_and(|(keep, turn)| keep.saver.was_sent(&turn.key))
+    }
+
     /// Has the daemon forget the turn once all its blocks are saved.
     pub fn confirm(&self) {
         self.flush();

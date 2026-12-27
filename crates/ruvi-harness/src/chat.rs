@@ -393,6 +393,8 @@ pub async fn open(
     worktree: PathBuf,
     start: Start,
 ) -> Result<u64, HostError> {
+    // Before the saved chat is read: a turn that ends in between is in both.
+    let missed = chats.missed(&target).await;
     // Read first: a box that is open must send.
     let history = match &chats.saver {
         Some(saver) => saver.read(&target).await,
@@ -466,9 +468,7 @@ pub async fn open(
     chats.lock().insert(input, chat);
     chats.news.tell();
     ai::show_status(host, input, start.mode, shown.as_ref());
-    if earlier {
-        chats.review_unfinished(host, input);
-    }
+    chats.catch_up(host, input, missed, earlier);
     Ok(input)
 }
 
@@ -485,6 +485,8 @@ mod sign_in;
 mod team;
 #[path = "chat_unfinished.rs"]
 mod unfinished;
+#[path = "chat_watch.rs"]
+mod watch;
 
 use asks::InTeam;
 pub use asks::{one_line, team_place};
