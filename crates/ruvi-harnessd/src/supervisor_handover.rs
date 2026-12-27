@@ -8,7 +8,8 @@ use crate::agents::AgentSlot;
 use crate::chats::{Chat, ChatKey};
 use crate::models::ModelChoice;
 use crate::supervisor::{
-    AGENT_ERROR, CHAT_ERROR, INVALID_PARAMS, RpcError, Supervisor, WORKTREE_ERROR, err_code,
+    AGENT_ERROR, CHAT_ERROR, INVALID_PARAMS, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR,
+    err_code,
 };
 use crate::worktrees::WorktreeStore;
 
@@ -73,7 +74,7 @@ impl Supervisor {
         let changed = self
             .check_session_budgets()
             .and_then(|()| self.take_place(&store, &chat, lease_id));
-        let (_, why) = match changed {
+        let (code, why) = match changed {
             Ok(()) => return Ok(()),
             Err(err) => err,
         };
@@ -87,10 +88,13 @@ impl Supervisor {
                 format!("`{}` did not come back: {why}", before.backend)
             }
         };
-        Err((
-            AGENT_ERROR,
-            format!("`{name}` can't take over: {why}. {then}"),
-        ))
+        // The next daemon can do it.
+        let code = if code == RESTARTING {
+            code
+        } else {
+            AGENT_ERROR
+        };
+        Err((code, format!("`{name}` can't take over: {why}. {then}")))
     }
 
     /// Starts the agent of `chat` at the place `lease_id`, which stays the

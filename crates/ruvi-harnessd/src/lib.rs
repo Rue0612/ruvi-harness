@@ -68,6 +68,8 @@ pub mod cartography;
 pub mod chats;
 #[cfg(unix)]
 pub mod client;
+#[cfg(unix)]
+pub mod clients;
 mod computer;
 pub mod config;
 pub mod config_agents;
@@ -97,8 +99,10 @@ mod kept_turn;
 mod last_agent;
 pub mod lifetime;
 pub mod limits;
-mod model_probe;
 #[cfg(unix)]
+#[cfg(unix)]
+mod log;
+mod model_probe;
 pub mod models;
 pub mod mutation;
 #[cfg(unix)]
@@ -113,11 +117,14 @@ pub mod registry;
 pub mod review;
 #[cfg(unix)]
 pub mod service_dirs;
+#[cfg(target_os = "linux")]
+pub mod services;
 #[cfg(unix)]
 pub mod shared;
 pub mod shim;
 #[cfg(unix)]
 pub mod sign_in;
+mod sign_in_new;
 mod sign_in_run;
 pub mod sign_in_start;
 #[cfg(unix)]

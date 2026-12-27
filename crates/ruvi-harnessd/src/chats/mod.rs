@@ -33,7 +33,8 @@ pub mod messages;
 mod record;
 pub mod turns;
 
-use fs_ops::{names, remove_tree};
+use fs_ops::names;
+pub(crate) use fs_ops::remove_tree;
 
 /// Directory under the data directory that holds every project's chats.
 pub const CHATS_DIR: &str = "chats";

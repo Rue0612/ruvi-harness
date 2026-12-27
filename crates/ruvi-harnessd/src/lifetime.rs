@@ -30,6 +30,9 @@ pub enum Kind {
     Proof,
     /// Anything short. It is never cut: it may write.
     Quick,
+    /// A step on an agents' login. It is never cut either, but the daemon takes
+    /// it by itself, so it keeps no daemon that nobody uses.
+    Login,
     /// Only looks at the daemon, and may wait long for something to see.
     Watch,
 }
@@ -113,8 +116,8 @@ impl Drop for Busy {
     fn drop(&mut self) {
         self.shared.change(|state| {
             state.running[self.kind as usize] -= 1;
-            // Who only looks doesn't use it.
-            if self.kind != Kind::Watch {
+            // Neither uses it.
+            if !matches!(self.kind, Kind::Watch | Kind::Login) {
                 state.unused_since = Instant::now();
             }
         });
@@ -195,6 +198,12 @@ impl Lifetime {
         !state.retiring && state.leaving.is_none()
     }
 
+    /// Whether it was decided to leave.
+    #[must_use]
+    pub fn leaves(&self) -> bool {
+        self.0.lock().leaving.is_some()
+    }
+
     /// A Ruvi opened. `None` when the daemon leaves or too many are open.
     #[must_use]
     pub fn attach(&self) -> Option<Attached> {
@@ -256,7 +265,8 @@ impl Lifetime {
                 continue;
             }
             if ends_unused && state.attached == 0 {
-                let at_work = state.at_work() - state.count(Kind::SignIn);
+                let nobodys = state.count(Kind::SignIn) + state.count(Kind::Login);
+                let at_work = state.at_work() - nobodys;
                 if at_work > 0 || teams.can_go_on() {
                     state.unused_since = Instant::now();
                 } else if state.unused_since.elapsed() >= grace {

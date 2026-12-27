@@ -109,27 +109,33 @@ pub enum QuotaError {
     },
     /// Aggregate token circuit-breaker has tripped.
     #[error(
-        "session token budget exceeded ({} of {} tokens); raise the limit of all agents in the spending limits",
+        "session token budget exceeded ({} of {} tokens){}; raise the limit of all agents in the spending limits",
         format_tokens(*.used),
-        format_tokens(*.limit)
+        format_tokens(*.limit),
+        ahead(.day_ahead.as_deref())
     )]
     TokenBudgetExceeded {
         /// Accumulated session tokens.
         used: u64,
         /// Configured cap.
         limit: u64,
+        /// The day of the count, when it is still to come.
+        day_ahead: Option<String>,
     },
     /// Aggregate cost circuit-breaker has tripped.
     #[error(
-        "session cost budget exceeded ({} of {}); raise the limit of all agents in the spending limits",
+        "session cost budget exceeded ({} of {}){}; raise the limit of all agents in the spending limits",
         format_usd(*.used_micros),
-        format_usd(*.limit_micros)
+        format_usd(*.limit_micros),
+        ahead(.day_ahead.as_deref())
     )]
     CostBudgetExceeded {
         /// Accumulated session cost in microdollars.
         used_micros: u64,
         /// Configured cap in microdollars.
         limit_micros: u64,
+        /// The day of the count, when it is still to come.
+        day_ahead: Option<String>,
     },
     /// What all projects share can't be read or locked, so nobody knows what
     /// is left.
@@ -417,16 +423,28 @@ impl QuotaEnforcer {
             return Err(QuotaError::TokenBudgetExceeded {
                 used: spent.tokens,
                 limit: limits.max_session_tokens,
+                day_ahead: spent.day_ahead(),
             });
         }
         if spent.cost_micros >= limits.max_session_cost_micros {
             return Err(QuotaError::CostBudgetExceeded {
                 used_micros: spent.cost_micros,
                 limit_micros: limits.max_session_cost_micros,
+                day_ahead: spent.day_ahead(),
             });
         }
         Ok(())
     }
+}
+
+/// Says why no new day clears the count, when the clock was wrong once.
+fn ahead(day: Option<&str>) -> String {
+    let why = |day| {
+        format!(
+            ", counted since the computer's clock said {day}, so no new count starts before that day"
+        )
+    };
+    day.map(why).unwrap_or_default()
 }
 
 /// Says how much of the disk use the user finds only in other projects.

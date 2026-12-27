@@ -53,3 +53,36 @@ fn an_agent_of_a_team_keeps_its_task_when_its_turn_is_refused() {
         Some(BRIEF)
     );
 }
+
+/// Else it asks for a place again and again until the daemon ends.
+#[test]
+fn a_team_waits_quietly_while_the_daemon_retires() {
+    let table = json!({ "agents": { "claude": { "kind": "driver", "command": ["/bin/true"] } } });
+    let (config, problem) = HarnessConfig::from_value(&table);
+    assert_eq!(problem, None);
+    let fx = fixture_with_config(config);
+    let plan = Plan::from_toml(include_str!("../../collective/src/plan/example.toml")).unwrap();
+    let new = NewGoal {
+        repo_root: fx.repo.clone(),
+        backend: "claude".to_owned(),
+        team: Team::new(plan).unwrap(),
+        max_tokens: None,
+        area: None,
+    };
+    let goal = fx.sup.goals.add(new).unwrap();
+    let _ruvi = fx.sup.life.attach().unwrap();
+    let _turn = fx.sup.life.enter(Kind::Turn).unwrap();
+    assert!(fx.sup.life.retire(false));
+    assert_ne!(fx.sup.goals.ready(&goal).unwrap(), Vec::<String>::new());
+
+    let before = fx.sup.agents.changes().count();
+    fx.sup.run_goal(&goal);
+    std::thread::sleep(Duration::from_millis(500));
+    let told = fx.sup.agents.changes().count() - before;
+    let paused = fx
+        .sup
+        .goals
+        .look(&goal, |goal| goal.team.paused().map(str::to_owned));
+    assert_eq!(paused, Some(None));
+    assert!(told < 3, "told {told} times");
+}

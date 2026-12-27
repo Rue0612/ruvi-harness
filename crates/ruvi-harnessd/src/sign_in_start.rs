@@ -7,6 +7,7 @@
 
 use std::fs;
 use std::io;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -16,7 +17,8 @@ use serde::Deserialize;
 
 use crate::file_lock::{FileLock, FileLockError};
 use crate::shared::open_or_make;
-use crate::sign_in::{Account, SignIn};
+use crate::sign_in::{Account, SignIn, SignInError};
+use crate::sign_in_new::{NewLogin, waits};
 use crate::sign_in_run::{Ended, follow};
 
 const START: &str = "start";
@@ -41,8 +43,19 @@ const FIRST_USER_PORT: u16 = 1024;
 pub enum StartError {
     /// The user cancelled, or started another sign-in.
     Cancelled,
+    /// The daemon ends. The next one does it.
+    Leaves,
     /// Anything else, in words for the user.
     Failed(String),
+}
+
+impl From<SignInError> for StartError {
+    fn from(err: SignInError) -> Self {
+        match err {
+            SignInError::Leaves => Self::Leaves,
+            SignInError::Failed(why) => Self::Failed(why),
+        }
+    }
 }
 
 /// The driver's line with the page to open.
@@ -94,13 +107,17 @@ impl SignIn {
         let fail = |why: &str| StartError::Failed(self.problem(why));
         let failed = |err: &dyn std::fmt::Display| fail(&err.to_string());
 
-        let _only = self.only_window()?;
+        let _only = self.only_window().map_err(StartError::Failed)?;
+        if waits(self.dir()) {
+            // There is place for one.
+            drop(self.change()?);
+        }
+        let new = NewLogin::make(self.dir()).map_err(|err| failed(&err))?;
         let zone = self.zone(ZONE_DIR).map_err(|err| failed(&err))?;
         let callback = self.zones().join(CALLBACK_DIR);
-        let _ = fs::remove_dir_all(&callback);
-        ensure_private_dir(&callback).map_err(|err| failed(&err))?;
+        empty_dir(&callback).map_err(|err| failed(&err))?;
         let (command, _guard) = self
-            .command(START, &zone, Some(&callback))
+            .command(START, &zone, (new.dir(), Some(&callback)))
             .map_err(|err| failed(&err))?;
 
         let mut relay = None;
@@ -127,32 +144,50 @@ impl SignIn {
         if let Some(Err(problem)) = relay {
             return Err(fail(&problem));
         }
-        match ended.map_err(|err| failed(&err))? {
-            Ended::Cancelled => Err(StartError::Cancelled),
-            Ended::TimedOut => Err(fail("nobody signed in in time")),
+        let account = match ended.map_err(|err| failed(&err))? {
+            Ended::Cancelled => return Err(StartError::Cancelled),
+            Ended::TimedOut => return Err(fail("nobody signed in in time")),
             ended => self
                 .answer(ended)
                 .map_err(StartError::Failed)?
-                .ok_or_else(|| fail("it ended without an account")),
+                .ok_or_else(|| fail("it ended without an account"))?,
+        };
+        if stop.is_stopped() {
+            return Err(StartError::Cancelled);
         }
+        new.make_ready(self.login_file())
+            .map_err(|err| failed(&err))?;
+        // When this one can't, because it ends or another service is busy with
+        // the login, the next step does.
+        if let Ok(changing) = self.only_step() {
+            self.settle_new(&changing).map_err(StartError::Failed)?;
+        }
+        Ok(account)
     }
-}
 
-impl SignIn {
     /// Held while the user signs in: two windows of other projects would
     /// write the same login.
-    fn only_window(&self) -> Result<FileLock, StartError> {
-        let failed = |err: io::Error| StartError::Failed(self.problem(&err.to_string()));
+    pub(crate) fn only_window(&self) -> Result<FileLock, String> {
+        let failed = |err: io::Error| self.problem(&err.to_string());
         self.make_dirs().map_err(failed)?;
         let file = open_or_make(&self.dir().join(LOCK_FILE)).map_err(failed)?;
         FileLock::take(file).map_err(|err| match err {
-            FileLockError::Taken => StartError::Failed(self.problem(
-                "you are signing in to it in the window of another project; \
-                 finish or cancel that first",
-            )),
+            FileLockError::Taken => self.problem(
+                "somebody signs in to it or out of it, here or in the window of \
+                 another project; finish or cancel that first",
+            ),
             FileLockError::Io(err) => failed(err),
         })
     }
+}
+
+/// An empty private directory at `dir`.
+fn empty_dir(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    ensure_private_dir(dir)
 }
 
 /// The page that a line of the driver asks to open.
@@ -177,8 +212,6 @@ fn callback_port(page: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use serde_json::json;
 
     use super::*;
@@ -246,7 +279,7 @@ mod tests {
             SignIn::new(&shared, &data, agent, &config, Path::new("/d")).unwrap()
         };
         let first = of("one", "tool").only_window().unwrap();
-        let Err(StartError::Failed(why)) = of("other", "tool").only_window() else {
+        let Err(why) = of("other", "tool").only_window() else {
             panic!("two sign in at once");
         };
         assert!(why.contains("another project"), "{why}");

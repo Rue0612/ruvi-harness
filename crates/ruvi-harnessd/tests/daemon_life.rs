@@ -245,6 +245,20 @@ fn a_daemon_whose_socket_was_replaced_ends() {
     assert!(home.socket().exists(), "it is not the daemon's to delete");
 }
 
+/// It ends also when it can't say why.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_daemon_without_a_log_ends_when_its_socket_is_gone() {
+    let home = Home::new();
+    let full = std::fs::File::options().write(true).open("/dev/full");
+    let mut command = home.command(&[]);
+    command.arg("--config").arg(home.config());
+    let mut daemon = Daemon(command.stderr(full.unwrap()).spawn().unwrap());
+    wait_until("the daemon never answers", || home.call("daemon/ping").ok());
+    std::fs::remove_file(home.socket()).unwrap();
+    assert!(daemon.wait().success());
+}
+
 /// Only one has the data, also when the files of the first are gone.
 #[test]
 fn a_second_daemon_waits_for_one_whose_files_are_gone() {

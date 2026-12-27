@@ -36,11 +36,11 @@ use crate::backend::mcp_server::McpServerSpec;
 use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
-use crate::chats::Chat;
+use crate::chats::{Chat, remove_tree};
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::limits::Saved;
 use crate::shim;
-use crate::sign_in::{Renewal, SignIn};
+use crate::sign_in::{Renewal, SignIn, SignInError};
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeError, WorktreeStore};
@@ -146,8 +146,8 @@ pub enum LaunchError {
     #[error(transparent)]
     Git(#[from] WorktreeError),
     /// The agents' own login can't be used.
-    #[error("{0}")]
-    SignIn(String),
+    #[error(transparent)]
+    SignIn(#[from] SignInError),
     /// Nobody is signed in with the agents' own login.
     #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
     NotSignedIn(String),
@@ -204,7 +204,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         ..
     } = *input;
     let agent_dir = input.agent_dir.clone();
-    let _ = fs::remove_dir_all(&agent_dir);
+    let _ = remove_tree(&agent_dir);
     let dirs = prepare_agent_dirs(input, &agent_dir)?;
     let (home, renewal) = prepare_home(input, &dirs)?;
 

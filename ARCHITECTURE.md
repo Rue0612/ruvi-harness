@@ -35,7 +35,7 @@ flowchart LR
 | Zone | Runs | Can reach |
 |---|---|---|
 | **A** | Agents and drivers | Its worktree, a read-only private home ([0016](./docs/decisions/0016-read-only-agent-home.md)) with the settings its driver fixes ([0028](./docs/decisions/0028-files-the-driver-fixes.md)), a temp directory, and the egress proxy |
-| **B** | `ruvi-harnessd`, trusted | A Unix socket only (`0700` directory, `0600` socket, same user by `SO_PEERCRED`). No TCP port |
+| **B** | `ruvi-harnessd`, trusted | No TCP port. Clients come through Ruvi's service, which checks that they are the same user and passes the open connection ([0082](./docs/decisions/0082-ruvi-lets-the-clients-in.md)). Started by hand, through its own Unix socket (`0700` directory, `0600` socket, same user by `SO_PEERCRED`) |
 | **C** | One console command | Its worktree and build directory. No network, no API key or login, and the values of `.env` and `.envrc` hidden |
 
 - Zones A and C start with `bwrap --unshare-all`, then Landlock and a system call filter ([0011](./docs/decisions/0011-zone-system-call-filter.md)). If any can't be enforced, nothing runs.
