@@ -143,7 +143,7 @@ impl Fixture {
             AgentMcpServer::start(agent_dir.join("mcp.sock"), ID, Arc::new(NoopTools)).unwrap();
         let mut command = Command::new("sh");
         command.args(["-c", "exec sleep 60"]);
-        let mut backend = DriverBackend::from_command("claude", command);
+        let mut backend = DriverBackend::new("claude", command);
         let cancel = backend.cancel_handle("s-1").unwrap();
         let slot = AgentSlot {
             images_dir: None,

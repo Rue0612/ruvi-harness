@@ -4,9 +4,10 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use super::shim_mounts;
-use crate::bubblewrap::Bubblewrap;
-use crate::bwrap::{SandboxError, ZoneASpec, ZoneGit, ZoneLauncher};
+use crate::bwrap::{SandboxError, ZoneASpec, ZoneGit};
+use crate::place::Sandboxes;
 use crate::policy::ResourceLimits;
+use crate::request::{Mount, Network};
 
 /// Mode of a file anyone may run.
 const EXECUTABLE: u32 = 0o755;
@@ -156,22 +157,16 @@ fn the_launch_mounts_the_shim_and_hides_the_helper_dir() {
         proxy_socket_dir: &proxy,
         ..spec(root.path(), &path_var, &["git"], &hidden, Some(&mcp))
     };
-    let launcher = crate::ZoneLauncher {
-        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
+    let place = Sandboxes {
+        own_program: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: None,
     };
-    let (args, _guard) = launcher
-        .build_zone_a_args(&spec, &empty, std::ffi::OsStr::new("agent"), &[])
+    let (request, _guard) = place
+        .zone_a_request(&spec, &empty, std::ffi::OsStr::new("agent"), &[])
         .unwrap();
-    let bound = |source: &Path, dest: &Path| {
-        args.windows(3)
-            .any(|w| w[0] == "--ro-bind" && w[1] == source.as_os_str() && w[2] == dest.as_os_str())
-    };
-    assert!(bound(&launcher.trampoline, &git), "shim over git: {args:?}");
-    assert!(
-        bound(&empty, &helpers),
-        "empty dir over the helpers: {args:?}"
-    );
+    let shown = |source: &Path, dest: &Path| request.mounts[dest] == Mount::read_only(source);
+    assert!(shown(place.own_program(), &git), "shim over git");
+    assert!(shown(&empty, &helpers), "empty dir over the helpers");
 }
 
 /// A `cargo` that is a link to rustup puts the mount on rustup itself, so
@@ -220,17 +215,15 @@ fn the_callback_directory_is_not_the_programs_to_write() {
     let callback = root.path().join("callback");
     let mut spec = spec(root.path(), &path_var, &[], &[], None);
     spec.callback_dir = Some(&callback);
-    let launcher = ZoneLauncher {
-        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
+    let place = Sandboxes {
+        own_program: PathBuf::from("/usr/bin/ruvi-harnessd"),
         bubblewrap: None,
     };
-    let (args, _guard) = launcher
-        .build_zone_a_args(&spec, root.path(), OsStr::new("agent"), &[])
+    let (request, _guard) = place
+        .zone_a_request(&spec, root.path(), OsStr::new("agent"), &[])
         .unwrap();
     let inside = Path::new(crate::ZONE_A_CALLBACK_DIR);
-    let bind = |w: &[OsString]| w[0] == "--bind" && w[1] == callback && w[2] == inside;
-    assert!(args.windows(3).any(bind), "{args:?}");
-    assert!(args.iter().any(|arg| arg == "--unshare-all"), "{args:?}");
-    let policy = spec.policy();
-    assert!(!policy.network && !policy.write.iter().any(|path| path == inside));
+    assert_eq!(request.mounts[inside], Mount::writable(&callback));
+    assert!(matches!(request.network, Network::Proxy { .. }));
+    assert!(!request.write.iter().any(|path| path == inside));
 }

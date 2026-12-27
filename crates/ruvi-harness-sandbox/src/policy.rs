@@ -145,6 +145,10 @@ impl AgentSandbox<'_> {
     /// must exist.
     #[must_use]
     pub fn command(&self, harness: &Path, program: &OsStr, args: &[OsString]) -> Command {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the trampoline, which confines the program"
+        )]
         let mut command = Command::new(harness);
         command
             .arg(SANDBOX_EXEC_ARG)

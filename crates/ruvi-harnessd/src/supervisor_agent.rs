@@ -2,7 +2,6 @@
 //! `[plugin.ruvi-harness.config.agents.<id>]` table in Zone A, send it prompts, cancel a
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,9 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::{
-    Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, RunStop, ZoneLauncher,
-};
+use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, RunStop, Sandboxes};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -164,9 +161,9 @@ impl Supervisor {
             commands,
         } = place;
         let path_var = std::env::var_os(PATH_ENV);
-        let indexer = indexer_sandbox(trampoline, path_var.as_deref());
+        let indexer = indexer_sandbox(trampoline);
         let zone = Arc::new(ZoneCCommand {
-            launcher: ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref()),
+            sandboxes: Sandboxes::new(trampoline.to_path_buf()),
             leases: Arc::new(self.clone()),
             task_id: worktree.id.clone(),
             worktree: worktree.path.clone(),
@@ -462,14 +459,15 @@ fn ended_normally(report: &TurnReport) -> bool {
     report.quota_exhausted.is_none() && report.stop_reason.as_deref() != Some(STOP_CANCELLED)
 }
 
-/// The confined parser helper for the syntax step: `bwrap` from `path_var`
-/// and the helper installed next to the daemon (`trampoline`).
-fn indexer_sandbox(trampoline: &Path, path_var: Option<&OsStr>) -> Option<IndexerSandbox> {
-    Some(IndexerSandbox {
-        bubblewrap: Bubblewrap::find(path_var)?,
-        trampoline: trampoline.to_path_buf(),
-        helper: find_indexer(trampoline)?,
-    })
+/// The confined parser helper for the syntax step, with the helper installed
+/// next to the daemon (`trampoline`).
+fn indexer_sandbox(trampoline: &Path) -> Option<IndexerSandbox> {
+    let sandboxes = Sandboxes::new(trampoline.to_path_buf());
+    if !sandboxes.available() {
+        return None;
+    }
+    let helper = find_indexer(trampoline)?;
+    Some(IndexerSandbox { sandboxes, helper })
 }
 
 fn killed_agent(id: &str) -> RpcError {

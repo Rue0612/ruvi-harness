@@ -1,0 +1,85 @@
+environment of bwrap: empty
+bwrap starts in: /
+--unshare-user
+--disable-userns
+--unshare-all
+--die-with-parent
+--new-session
+--clearenv
+--dev /dev
+--proc /proc
+--ro-bind-try /bin /bin
+--ro-bind-try /etc /etc
+--ro-bind-try /lib /lib
+--ro-bind-try /lib32 /lib32
+--ro-bind-try /lib64 /lib64
+--ro-bind-try /opt /opt
+--ro-bind-try /sbin /sbin
+--ro-bind-try /usr /usr
+--ro-bind-try /nix/store /nix/store
+--ro-bind $ROOT/sign-in-data/sign-in/agent-fake/zone/proxy /run/ruvi-harness/proxy
+--ro-bind-try $ROOT/bin $ROOT/bin
+--ro-bind-try $ROOT/driver $ROOT/driver
+--ro-bind-try $ROOT/tools $ROOT/tools
+--ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
+--bind $ROOT/sign-in-data/shared/sign-in/agent-fake/kept $ROOT/sign-in-data/shared/sign-in/agent-fake/kept
+--ro-bind-try $ROOT/sign-in-data/sign-in/agent-fake/zone/git $ROOT/sign-in-data/sign-in/agent-fake/zone/git
+--bind-try $ROOT/sign-in-data/sign-in/agent-fake/zone/tmp $ROOT/sign-in-data/sign-in/agent-fake/zone/tmp
+--bind-try $ROOT/sign-in-data/sign-in/agent-fake/zone/work $ROOT/sign-in-data/sign-in/agent-fake/zone/work
+--ro-bind $ROOT/sign-in-data/sign-in/agent-fake/zone/ruvi-ro-empty-N $ROOT/sign-in-data/sign-in/agent-fake/zone/work/.cargo
+--ro-bind $ROOT/sign-in-data/sign-in/agent-fake/zone/ruvi-ro-empty-N $ROOT/sign-in-data/sign-in/agent-fake/zone/work/.claude
+--ro-bind /dev/null $ROOT/sign-in-data/sign-in/agent-fake/zone/work/.envrc
+--ro-bind /dev/null $ROOT/sign-in-data/sign-in/agent-fake/zone/work/.git
+--ro-bind /dev/null $ROOT/sign-in-data/sign-in/agent-fake/zone/work/.gitattributes
+--ro-bind /dev/null $ROOT/sign-in-data/sign-in/agent-fake/zone/work/.gitmodules
+--ro-bind /dev/null $ROOT/sign-in-data/sign-in/agent-fake/zone/work/.mcp.json
+--ro-bind $ROOT/sign-in-data/sign-in/agent-fake/zone/ruvi-ro-empty-N $ROOT/sign-in-data/sign-in/agent-fake/zone/work/.ruvi
+--chdir $ROOT/sign-in-data/sign-in/agent-fake/zone/work
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/sign-in-data/sign-in/agent-fake/zone/tmp
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv HOME $ROOT/sign-in-data/sign-in/agent-fake/zone/tmp/home
+--setenv TOOL_DIR $ROOT/sign-in-data/shared/sign-in/agent-fake/kept
+--setenv DRIVER_MODE test
+-- $ROOT/daemon/ruvi-harnessd sandbox-exec
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/sign-in-data/sign-in/agent-fake/zone/git
+--read $ROOT/bin
+--read $ROOT/tools
+--read $ROOT/driver
+--write /dev/null
+--write $ROOT/sign-in-data/sign-in/agent-fake/zone/work
+--write $ROOT/sign-in-data/sign-in/agent-fake/zone/tmp
+--write $ROOT/sign-in-data/shared/sign-in/agent-fake/kept
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/sign-in-data/sign-in/agent-fake/zone/work
+--execute $ROOT/bin
+--execute $ROOT/tools
+--execute $ROOT/driver
+--proxy-socket /run/ruvi-harness/proxy/proxy.sock
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- $ROOT/driver/driver
+--serve sign-in status

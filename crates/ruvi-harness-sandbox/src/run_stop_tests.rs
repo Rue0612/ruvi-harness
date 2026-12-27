@@ -1,6 +1,6 @@
 //! Tests for ending a run from another thread.
 
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,12 +18,8 @@ const START_TIME: Duration = Duration::from_millis(300);
 /// Runs `script` until it ends, `stop` ends it or its time is up.
 fn run(script: &str, stop: &RunStop) -> RunOutcome {
     let mut command = Command::new("sh");
-    command
-        .args(["-c", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    wait_with_timeout(command, RUN_LIMIT, None, stop).unwrap()
+    command.args(["-c", script]);
+    wait_with_timeout(&mut command, RUN_LIMIT, None, stop).unwrap()
 }
 
 /// Stops `script` while it runs and fails unless that ended it.
