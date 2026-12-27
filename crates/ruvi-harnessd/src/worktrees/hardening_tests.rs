@@ -1,10 +1,8 @@
 //! ADR 0008 worktree hardening tests: PID crash locks, `.worktreeinclude`
-//! confinement and rules, and finished-worktree retention caps.
+//! confinement and rules.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::thread;
-use std::time::Duration;
 
 use super::include::{MAX_WORKTREEINCLUDE_BYTES, copy_worktree_includes};
 use super::*;
@@ -210,47 +208,55 @@ fn worktreeinclude_rejects_symlinks_and_enforces_byte_budget() {
 }
 
 #[test]
-fn retention_prunes_oldest_finished_while_protecting_dirty_unmerged_and_locked() {
+fn an_agents_lock_ends_with_it_and_the_users_stays() {
     let f = fixture();
     let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let id = store.create("claude").unwrap().id;
+    let reason = || store.get(&id).unwrap().locked_reason;
 
-    let finished_1 = store.create("claude").unwrap();
-    thread::sleep(Duration::from_millis(20));
-    let finished_2 = store.create("claude").unwrap();
-    thread::sleep(Duration::from_millis(20));
-    let finished_3 = store.create("claude").unwrap();
+    let ours = format_pid_lock_reason(std::process::id());
+    let lock = store.lock_for_agent(&id).unwrap();
+    assert_eq!(reason(), Some(ours));
+    drop(lock);
+    assert_eq!(reason(), None);
 
-    let dirty = store.create("claude").unwrap();
-    std::fs::write(dirty.path.join("tracked.txt"), "dirty\n").unwrap();
+    // The number of a daemon that died, which another program has now.
+    let mut other = Command::new("sleep").arg("60").spawn().unwrap();
+    store.lock_for_pid(&id, other.id()).unwrap();
+    let taken = store.lock_for_agent(&id);
+    other.kill().unwrap();
+    other.wait().unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(taken.unwrap().is_some());
+        assert_eq!(reason(), None);
+    } else {
+        // Elsewhere the program's name is not known, so the lock stays.
+        assert!(matches!(taken, Err(WorktreeError::Locked { .. })));
+        store.unlock(&id).unwrap();
+    }
 
-    let unmerged = store.create("claude").unwrap();
-    std::fs::write(unmerged.path.join("feature.txt"), "work\n").unwrap();
-    run_git(&unmerged.path, &["add", "feature.txt"]);
-    run_git(&unmerged.path, &["commit", "--quiet", "-m", "unmerged"]);
+    let path = store.get(&id).unwrap().path;
+    let lock = ["worktree", "lock", "--", path.to_str().unwrap()];
+    run_git(&f.repo, &lock);
+    assert!(store.lock_for_agent(&id).unwrap().is_none());
+    assert_eq!(reason().as_deref(), Some(""));
+}
 
-    let locked = store.create("claude").unwrap();
-    store.lock_for_pid(&locked.id, std::process::id()).unwrap();
+/// The computer went off with the agent running, and its worktree was deleted.
+#[test]
+fn a_locked_worktree_that_is_gone_is_made_again() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let made = store.create("claude").unwrap();
+    store.lock_for_pid(&made.id, std::process::id()).unwrap();
+    std::fs::remove_dir_all(&made.path).unwrap();
 
-    let removed = store
-        .prune_finished(RetentionPolicy {
-            max_finished_worktrees: 1,
-        })
+    store.unlock_left(&made.id).unwrap();
+    let (again, remade) = store
+        .get_or_remake(&made.id, || Ok("HEAD".to_owned()))
         .unwrap();
-    let removed_ids: Vec<_> = removed.iter().map(|r| r.worktree.id.as_str()).collect();
-    assert_eq!(
-        removed_ids,
-        [finished_1.id.as_str(), finished_2.id.as_str()]
-    );
-
-    let remaining: Vec<_> = store.list().unwrap().into_iter().map(|w| w.id).collect();
-    assert!(remaining.contains(&finished_3.id));
-    assert!(remaining.contains(&dirty.id));
-    assert!(remaining.contains(&unmerged.id));
-    assert!(remaining.contains(&locked.id));
-    assert!(!remaining.contains(&finished_1.id));
-    assert!(!remaining.contains(&finished_2.id));
-
-    store.unlock(&locked.id).unwrap();
+    assert!(remade);
+    assert!(again.path.join("tracked.txt").exists());
 }
 
 #[test]
@@ -284,4 +290,18 @@ fn worktreeinclude_fails_closed_when_file_or_rules_exceed_limits() {
     let report = copy_worktree_includes(&f.repo, &wt.path, &Git::in_dir(&f.repo)).unwrap();
     assert_eq!(report.copied, Vec::<PathBuf>::new());
     assert_eq!(report.skipped, vec![PathBuf::from(".worktreeinclude")]);
+}
+
+/// Looking at the worktrees never breaks one that is being made: its record
+/// starts as an empty directory, which a prune would remove.
+#[test]
+fn a_look_leaves_the_record_of_a_worktree_being_made() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let agent = store.create("claude").unwrap();
+    let making = f.repo.join(".git/worktrees/claude-2");
+    std::fs::create_dir(&making).unwrap();
+    store.list().unwrap();
+    store.lock_for_agent(&agent.id).unwrap();
+    assert!(making.exists());
 }

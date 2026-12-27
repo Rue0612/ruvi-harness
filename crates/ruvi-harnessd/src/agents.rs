@@ -27,7 +27,7 @@ use crate::chats::{ChatKey, Hold};
 use crate::sign_in::Renewal;
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
-use crate::worktrees::AgentGit;
+use crate::worktrees::{AgentGit, AgentLock};
 
 /// Directory under the daemon data dir holding one directory per agent.
 pub const AGENTS_DIR: &str = "agents";
@@ -76,13 +76,37 @@ pub(crate) struct ZoneResources {
     /// Renews the login while the agent runs.
     pub(crate) _renewal: Option<Renewal>,
     /// Dropped last, once nothing uses the agent's memory.
-    pub(crate) _hold: Arc<Hold>,
+    pub(crate) _claim: Arc<Claim>,
+}
+
+/// What nobody else may use while the agent runs.
+#[derive(Debug)]
+pub struct Claim {
+    /// Its worktree. Dropped before the chat, so whoever takes that next
+    /// finds no lock.
+    pub(crate) _worktree: Option<AgentLock>,
+    /// Its chat.
+    pub chat: Hold,
+}
+
+impl Claim {
+    /// Of an agent that has no worktree.
+    #[cfg(test)]
+    pub(crate) const fn of_chat(chat: Hold) -> Self {
+        Self {
+            _worktree: None,
+            chat,
+        }
+    }
 }
 
 /// One running agent.
 pub struct AgentSlot {
     /// What the agent is.
     pub info: AgentInfo,
+    /// Where copies of the images sent to the agent go; `None` when its
+    /// backend takes none.
+    pub images_dir: Option<PathBuf>,
     /// The git directory the agent sees.
     pub git: AgentGit,
     /// The backend, locked for the whole of a turn.

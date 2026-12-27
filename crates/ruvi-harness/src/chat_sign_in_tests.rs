@@ -163,6 +163,7 @@ async fn an_agent_cut_midway_goes_on_after_a_sign_in_elsewhere() {
     let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
     let message = card["params"]["message"].as_str().unwrap();
     assert!(message.contains("It goes on"), "{message}");
+    assert_eq!(card["params"]["approveId"], Value::Null, "no approve key");
     let (window, ruvi) = (chats.sign_ins.clone(), host.clone());
     let socket = dir.path().join(DEFAULT_SOCKET_NAME);
     let elsewhere = tokio::spawn(async move { window.sign_in(&ruvi, socket, "claude").await });

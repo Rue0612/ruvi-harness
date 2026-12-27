@@ -58,6 +58,10 @@ pub fn build_plan(
             plan.left_out.push(left(path, LeftOutReason::ReviewFull));
             continue;
         }
+        if change.replaced {
+            plan.left_out.push(left(path, LeftOutReason::Replaced));
+            continue;
+        }
         let old = read_side(source, change.old)?;
         let new = read_side(source, change.new)?;
         let proposed = match (change.old, old, new) {

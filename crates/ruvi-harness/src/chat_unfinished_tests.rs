@@ -38,6 +38,7 @@ fn answers(worktree: &Path, state: &str) -> Vec<(&'static str, Value)> {
                 "walkthrough": null,
             }),
         ),
+        ("worktree/get", json!({})),
     ]
 }
 
@@ -196,4 +197,18 @@ async fn a_message_sent_while_it_opens_waits() {
             break;
         }
     }
+}
+
+/// Without its branch there is no work, and nothing to tell about it.
+#[tokio::test]
+async fn a_chat_whose_work_is_gone_says_nothing_about_a_review() {
+    let gone = |answers: &mut Vec<(&'static str, Value)>| {
+        answers.retain(|(method, _)| *method != "worktree/get");
+    };
+    let (calls, asked) = reopened_with("idle", gone, Start::default()).await;
+    assert!(!asked.iter().any(|method| method == "review/prepare"));
+    let told = |(method, params): &(String, Value)| {
+        method == methods::CHAT_APPEND && params.to_string().contains("did not open")
+    };
+    assert!(!calls.iter().any(told), "{calls:?}");
 }

@@ -155,6 +155,7 @@ async fn closed_agent(task: Value, more: &[(&str, Value)]) -> Rig {
             json!({ "agents": [], "seen": 1, "goals": [goal] }),
         ),
         ("worktree/get", json!({ "worktree": worktree })),
+        ("chat/place", json!({ "worktree": worktree["path"] })),
         // A chat that opens saves its lines, sooner or later than the test.
         ("chat/save", json!({ "saved": true })),
     ];
@@ -256,6 +257,11 @@ async fn a_thing_of_the_list_and_its_chat_go_to_the_card() {
     assert_eq!(again["flow"], 7);
     let again = until(&mut rig, "ui/flow/focus").await;
     assert_eq!(again["node"], focus["node"]);
+
+    // A chat with no card opens the map, where the user left it.
+    rig.plugin.chat_map(json!({ "tab": 99 }));
+    let map = until(&mut rig, "ui/flow/focus").await;
+    assert_eq!(map, json!({ "flow": 7 }));
 
     rig.plugin.pending_open(json!({ "id": "gone" }));
     let told = until(&mut rig, "ui/notify").await;

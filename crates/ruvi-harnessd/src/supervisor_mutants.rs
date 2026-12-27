@@ -21,7 +21,7 @@ use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::supervisor_proofs::{
-    PROOF_RUN_TIMEOUT, PROOFS_DIR, ReviewProofsParams, RunSlot, crate_infos,
+    Builds, PROOF_RUN_TIMEOUT, PROOFS_DIR, ReviewProofsParams, RunSlot, crate_infos,
 };
 use crate::supervisor_proofs_cleanup::remove_proofs;
 use crate::worktrees::WorktreeStore;
@@ -104,8 +104,16 @@ impl Supervisor {
         let sources = self
             .sources(&mut reader, &listing, &targets)
             .map_err(|e| (REVIEW_ERROR, e))?;
-        let console =
-            |timeout| self.zone_cargo(&agent.id, &dir, (MUTANT_DIR, MUTANT_TARGET_DIR), timeout);
+        let _builds = Builds(vec![dir.join(MUTANT_TARGET_DIR)]);
+        // Many builds, each of one small change.
+        let console = |timeout| {
+            let dirs = (MUTANT_DIR, MUTANT_TARGET_DIR);
+            let cargo = self.zone_cargo(&agent.id, &dir, dirs, timeout)?;
+            Ok(ZoneCCargo {
+                incremental: true,
+                ..cargo
+            })
+        };
         let tree = ScratchTree {
             store: &store,
             dir: dir.join(MUTANT_DIR),

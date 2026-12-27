@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::limits::Figure;
-use crate::spend_format::{format_tokens, format_usd, reached_soft_warning};
+use crate::spend_format::{format_bytes, format_tokens, format_usd, reached_soft_warning};
 
 /// Default maximum concurrent agents across all projects and sessions.
 pub const DEFAULT_MAX_GLOBAL_AGENTS: usize = 4;
@@ -82,15 +82,15 @@ pub enum QuotaError {
         /// Configured cap.
         limit: usize,
     },
-    /// Disk usage or projected allocation exceeds the global cap.
+    /// The agents' files take all the disk they may.
     #[error(
-        "global disk budget exceeded ({used_bytes} used + {requested_bytes} requested > {limit_bytes} limit)"
+        "the agents' files take {} and the limit is {}, so no new worktree is made. Review or discard one in `:harnessworktrees`, or raise `max_disk_bytes`",
+        format_bytes(*.used_bytes),
+        format_bytes(*.limit_bytes)
     )]
     DiskBudgetExceeded {
         /// Observed bytes currently used.
         used_bytes: u64,
-        /// Additional bytes requested.
-        requested_bytes: u64,
         /// Configured cap.
         limit_bytes: u64,
     },
@@ -130,7 +130,7 @@ pub struct QuotaUsage {
     pub active_agents: usize,
     /// Number of currently leased active Zone C commands.
     pub active_commands: usize,
-    /// Current tracked disk usage, in bytes.
+    /// Disk the agents' files took when a worktree was last made, in bytes.
     pub disk_bytes_used: u64,
     /// Cumulative tokens recorded in this daemon session.
     pub tokens_used: u64,
@@ -200,10 +200,9 @@ impl QuotaEnforcer {
     }
 
     /// Acquires one global agent execution lease for `task_id`, failing closed
-    /// when token, cost, disk, or agent concurrency caps are exhausted.
+    /// when token, cost, or agent concurrency caps are exhausted.
     pub fn acquire_agent(&mut self, task_id: impl Into<String>) -> Result<u64, QuotaError> {
         self.check_session_budgets()?;
-        self.check_disk_headroom()?;
         let active = self.count_kind(LeaseKind::Agent);
         if active >= self.limits.max_global_agents {
             return Err(QuotaError::AgentsExhausted {
@@ -215,9 +214,8 @@ impl QuotaEnforcer {
     }
 
     /// Acquires one global Zone C console command lease for `task_id`, failing
-    /// closed when disk or command concurrency caps are exhausted.
+    /// closed when the command concurrency cap is exhausted.
     pub fn acquire_command(&mut self, task_id: impl Into<String>) -> Result<u64, QuotaError> {
-        self.check_disk_headroom()?;
         let active = self.count_kind(LeaseKind::Command);
         if active >= self.limits.max_global_commands {
             return Err(QuotaError::CommandsExhausted {
@@ -244,22 +242,15 @@ impl QuotaEnforcer {
         before.saturating_sub(self.leases.len())
     }
 
-    /// Updates observed disk usage in bytes across managed worktrees/caches.
-    pub fn set_disk_usage(&mut self, bytes: u64) {
-        self.disk_bytes_used = bytes;
-    }
-
-    /// Checks whether reserving `additional_bytes` fits inside the global disk
-    /// budget.
-    pub fn check_disk_allocation(&self, additional_bytes: u64) -> Result<(), QuotaError> {
-        let projected = self.disk_bytes_used.saturating_add(additional_bytes);
-        if (additional_bytes == 0 && self.limits.max_disk_bytes == 0)
-            || projected > self.limits.max_disk_bytes
-        {
+    /// Whether a new worktree fits, now that the agents' files take
+    /// `used_bytes`. Agents that already run go on.
+    pub fn check_disk(&mut self, used_bytes: u64) -> Result<(), QuotaError> {
+        self.disk_bytes_used = used_bytes;
+        let limit_bytes = self.limits.max_disk_bytes;
+        if used_bytes >= limit_bytes {
             return Err(QuotaError::DiskBudgetExceeded {
-                used_bytes: self.disk_bytes_used,
-                requested_bytes: additional_bytes,
-                limit_bytes: self.limits.max_disk_bytes,
+                used_bytes,
+                limit_bytes,
             });
         }
         Ok(())
@@ -344,17 +335,6 @@ impl QuotaEnforcer {
             return Err(QuotaError::CostBudgetExceeded {
                 used_micros: self.cost_micros_used,
                 limit_micros: self.limits.max_session_cost_micros,
-            });
-        }
-        Ok(())
-    }
-
-    fn check_disk_headroom(&self) -> Result<(), QuotaError> {
-        if self.limits.max_disk_bytes == 0 || self.disk_bytes_used >= self.limits.max_disk_bytes {
-            return Err(QuotaError::DiskBudgetExceeded {
-                used_bytes: self.disk_bytes_used,
-                requested_bytes: 0,
-                limit_bytes: self.limits.max_disk_bytes,
             });
         }
         Ok(())

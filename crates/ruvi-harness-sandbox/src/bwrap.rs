@@ -29,12 +29,18 @@ pub const DEFAULT_CONSOLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Worktree directories mounted read-only (with an empty overlay if absent).
 pub const PROTECTED_WORKTREE_DIRS: &[&str] = &[".claude", ".ruvi", ".cargo"];
 /// Worktree files mounted read-only (overlaid with `/dev/null` if absent).
-pub const PROTECTED_WORKTREE_FILES: &[&str] =
-    &[".mcp.json", ".envrc", ".gitattributes", ".gitmodules"];
+pub const PROTECTED_WORKTREE_FILES: &[&str] = &[
+    ".mcp.json",
+    WORKTREE_DOT_ENVRC,
+    ".gitattributes",
+    ".gitmodules",
+];
 /// Worktree `.git` entry protected read-only inside the sandbox.
 pub(crate) const WORKTREE_DOT_GIT: &str = ".git";
 /// Worktree `.env` file overlaid with canary values in Zones A and C.
 pub(crate) const WORKTREE_DOT_ENV: &str = ".env";
+/// Worktree direnv script, which shows nothing in Zones A and C.
+pub(crate) const WORKTREE_DOT_ENVRC: &str = ".envrc";
 
 /// Why a top-level `bwrap + Landlock` sandbox launch failed.
 #[derive(Debug, thiserror::Error)]

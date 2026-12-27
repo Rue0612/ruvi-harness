@@ -167,6 +167,7 @@ impl Supervisor {
         let turn = self.run_turn(
             slot,
             AgentPromptParams {
+                images: Vec::new(),
                 repo_path: req.repo_path.clone(),
                 id: req.id.clone(),
                 prompt: text,

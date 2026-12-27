@@ -76,16 +76,17 @@ impl ObjectReader for FakeGitReader {
         TreeReader::list_tree(self, tree)
     }
     fn changed_files(&mut self, _old: ObjectId, new: ObjectId) -> Result<TreeDiff, GitReadError> {
-        let skipped = Skipped::default();
-        let changes = TreeReader::list_tree(self, new)?
-            .files
-            .into_iter()
-            .map(|f| {
-                let (path, old, new) = (f.path, None, Some(f.blob));
-                TreeChange { path, old, new }
-            })
-            .collect();
-        Ok(TreeDiff { changes, skipped })
+        let files = TreeReader::list_tree(self, new)?.files;
+        let changes = files.into_iter().map(|f| TreeChange {
+            path: f.path,
+            old: None,
+            new: Some(f.blob),
+            replaced: false,
+        });
+        Ok(TreeDiff {
+            changes: changes.collect(),
+            ..TreeDiff::default()
+        })
     }
     fn history(&mut self, _commit: ObjectId) -> Result<Vec<TreeDiff>, GitReadError> {
         Ok(Vec::new())

@@ -218,6 +218,7 @@ mod tests {
                     path: "src/lib.rs".to_owned(),
                     old: None,
                     new: Some(self.blob),
+                    replaced: false,
                 }],
                 skipped: Skipped::default(),
             })
@@ -230,6 +231,7 @@ mod tests {
                     path: "src/lib.rs".to_owned(),
                     old: None,
                     new: Some(self.blob),
+                    replaced: false,
                 }],
                 skipped: Skipped::default(),
             }])
