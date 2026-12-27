@@ -257,6 +257,11 @@ async fn a_thing_of_the_list_and_its_chat_go_to_the_card() {
     let again = until(&mut rig, "ui/flow/focus").await;
     assert_eq!(again["node"], focus["node"]);
 
+    // A chat with no card opens the map, where the user left it.
+    rig.plugin.chat_map(json!({ "tab": 99 }));
+    let map = until(&mut rig, "ui/flow/focus").await;
+    assert_eq!(map, json!({ "flow": 7 }));
+
     rig.plugin.pending_open(json!({ "id": "gone" }));
     let told = until(&mut rig, "ui/notify").await;
     assert_eq!(told["message"], NOT_WAITING);

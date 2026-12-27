@@ -157,6 +157,6 @@ fn a_card_offers_to_change_its_model() {
     let action = &map.nodes[1]["actions"][2];
     assert_eq!(
         action,
-        &json!({ "id": MODEL, "label": "Change its model  sonnet", "key": "m" })
+        &json!({ "id": MODEL, "label": "Change its model  sonnet", "key": "M" })
     );
 }
