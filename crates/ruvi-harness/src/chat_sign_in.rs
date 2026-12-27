@@ -60,6 +60,8 @@ fn card(one: &SignIn, when: SignedOut, at: ChatBlockRef) -> UiConfirmParams {
         choices: vec![choice(AGAIN, "Sign in again"), choice(LATER, "Not now")],
         cancel_id: None,
         default_id: Some(AGAIN.to_owned()),
+        // The approve key is for an agent's asks; this one opens the browser.
+        approve_id: None,
         chat: Some(at),
     }
 }
