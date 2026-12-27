@@ -40,8 +40,6 @@ pub const MAX_NODE_TITLE_CHARS: usize = 80;
 pub const MAX_NODE_BODY_CHARS: usize = 512;
 /// Callers in the base that make a changed symbol a risk.
 pub const HIGH_FAN_IN: usize = 10;
-/// Flows of at most this many nodes open as steps; larger ones as a map.
-pub const STEP_MODE_MAX_NODES: usize = 8;
 /// Title of the flow.
 pub const FLOW_TITLE: &str = "Walkthrough";
 /// Id of the summary node that opens the flow.
@@ -122,7 +120,8 @@ pub(crate) struct Item {
     pub hidden: bool,
     /// When it runs once accepted.
     pub runs: Option<Runs>,
-    pub line: u32,
+    /// The lines of the symbol, in the head, or in the base when removed.
+    pub lines: Option<LineSpan>,
     /// The graph node it stands for: in the head, or in the base when
     /// removed.
     pub node: Option<NodeId>,
@@ -342,7 +341,7 @@ fn symbol_item(
         cosmetic: false,
         hidden: false,
         runs: None,
-        line: lines.map_or(0, |l| l.start),
+        lines,
         node,
         key: Some(key.clone()),
         also: BTreeSet::new(),
@@ -392,7 +391,7 @@ fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {
         cosmetic,
         hidden: false,
         runs: None,
-        line: 0,
+        lines: None,
         node: None,
         key: None,
         also: BTreeSet::new(),

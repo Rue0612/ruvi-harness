@@ -210,6 +210,58 @@ fn worktreeinclude_rejects_symlinks_and_enforces_byte_budget() {
 }
 
 #[test]
+fn an_agents_lock_ends_with_it_and_the_users_stays() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let id = store.create("claude").unwrap().id;
+    let reason = || store.get(&id).unwrap().locked_reason;
+
+    let ours = format_pid_lock_reason(std::process::id());
+    let lock = store.lock_for_agent(&id).unwrap();
+    assert_eq!(reason(), Some(ours));
+    drop(lock);
+    assert_eq!(reason(), None);
+
+    // The number of a daemon that died, which another program has now.
+    let mut other = Command::new("sleep").arg("60").spawn().unwrap();
+    store.lock_for_pid(&id, other.id()).unwrap();
+    let taken = store.lock_for_agent(&id);
+    other.kill().unwrap();
+    other.wait().unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(taken.unwrap().is_some());
+        assert_eq!(reason(), None);
+    } else {
+        // Elsewhere the program's name is not known, so the lock stays.
+        assert!(matches!(taken, Err(WorktreeError::Locked { .. })));
+        store.unlock(&id).unwrap();
+    }
+
+    let path = store.get(&id).unwrap().path;
+    let lock = ["worktree", "lock", "--", path.to_str().unwrap()];
+    run_git(&f.repo, &lock);
+    assert!(store.lock_for_agent(&id).unwrap().is_none());
+    assert_eq!(reason().as_deref(), Some(""));
+}
+
+/// The computer went off with the agent running, and its worktree was deleted.
+#[test]
+fn a_locked_worktree_that_is_gone_is_made_again() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let made = store.create("claude").unwrap();
+    store.lock_for_pid(&made.id, std::process::id()).unwrap();
+    std::fs::remove_dir_all(&made.path).unwrap();
+
+    store.unlock_left(&made.id).unwrap();
+    let (again, remade) = store
+        .get_or_remake(&made.id, || Ok("HEAD".to_owned()))
+        .unwrap();
+    assert!(remade);
+    assert!(again.path.join("tracked.txt").exists());
+}
+
+#[test]
 fn retention_prunes_oldest_finished_while_protecting_dirty_unmerged_and_locked() {
     let f = fixture();
     let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
