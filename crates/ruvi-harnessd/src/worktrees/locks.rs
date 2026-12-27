@@ -9,6 +9,8 @@
 
 use std::fs::{self, File};
 use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
 
 use crate::file_lock::{FileLock, FileLockError};
 
@@ -20,14 +22,18 @@ pub const AGENT_LOCK_REASON: &str = "ruvi-harness: an agent works here";
 /// their process.
 const OLD_LOCK_PREFIX: &str = "ruvi-harness:pid:";
 
-/// How a file is locked: [`FileLock::take`], outside tests.
-type Take = fn(File) -> Result<FileLock, FileLockError>;
+/// What the owner needs to open a directory and remove what is in it.
+const OWNER_RIGHTS: u32 = 0o700;
+/// Longest a lock is waited for. What an agent started may have it for a
+/// moment more, until the end of the agent reaches it.
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
 
 /// The locks on the worktree of a running agent. Dropping it unlocks.
 #[derive(Debug)]
 pub struct AgentLock {
-    store: WorktreeStore,
-    worktree: AgentWorktree,
+    /// The one this made in Git: a lock of the user, or of an older version,
+    /// stays.
+    in_git: Option<(WorktreeStore, AgentWorktree)>,
     /// Goes after the lock in Git, which is then never taken for one that a
     /// crash left.
     _dir: FileLock,
@@ -35,10 +41,12 @@ pub struct AgentLock {
 
 impl Drop for AgentLock {
     fn drop(&mut self) {
-        if let Err(err) = self.store.unlock_entry(&self.worktree) {
+        if let Some((store, worktree)) = &self.in_git
+            && let Err(err) = store.unlock_entry(worktree)
+        {
             eprintln!(
                 "ruvi-harnessd: the worktree of `{}` stays locked: {err}",
-                self.worktree.id
+                worktree.id
             );
         }
     }
@@ -57,18 +65,31 @@ pub(super) fn describe(id: &str, reason: &str) -> String {
     }
 }
 
+/// Outside tests, how a directory is locked.
+fn take(dir: File) -> Result<FileLock, FileLockError> {
+    FileLock::wait(dir, LONGEST_WAIT)
+}
+
 /// Locks the directory of `worktree`. `None` when it is gone.
-fn lock_dir(worktree: &AgentWorktree, take: Take) -> Result<Option<FileLock>, WorktreeError> {
+fn lock_dir(
+    worktree: &AgentWorktree,
+    take: impl FnOnce(File) -> Result<FileLock, FileLockError>,
+) -> Result<Option<FileLock>, WorktreeError> {
     let unknown = |source| WorktreeError::NoLocks {
         id: worktree.id.clone(),
         source,
     };
     // Looked at first: opening something else there could wait forever.
-    match fs::symlink_metadata(&worktree.path) {
-        Ok(found) if found.is_dir() => {}
+    let mut rights = match fs::symlink_metadata(&worktree.path) {
+        Ok(found) if found.is_dir() => found.permissions(),
         Ok(_) => return Err(unknown(io::ErrorKind::NotADirectory.into())),
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(unknown(err)),
+    };
+    // The agent can take them away, and then nobody could go on or clean.
+    if rights.mode() & OWNER_RIGHTS != OWNER_RIGHTS {
+        rights.set_mode(rights.mode() | OWNER_RIGHTS);
+        fs::set_permissions(&worktree.path, rights).map_err(unknown)?;
     }
     let dir = File::open(&worktree.path).map_err(unknown)?;
     match take(dir) {
@@ -81,56 +102,67 @@ fn lock_dir(worktree: &AgentWorktree, take: Take) -> Result<Option<FileLock>, Wo
     }
 }
 
-/// Runs `then` while no agent can start in `worktree`. Fails when one runs
-/// there, or when that can't be known.
-pub(super) fn while_unused<T>(
-    worktree: &AgentWorktree,
-    then: impl FnOnce() -> Result<T, WorktreeError>,
-) -> Result<T, WorktreeError> {
-    let _dir = lock_dir(worktree, FileLock::take)?;
-    then()
+/// Keeps agents from starting in `worktree`, until it is dropped. `None` when
+/// its directory is gone. Fails when one runs there, or when that can't be
+/// known.
+pub(super) fn keep_unused(worktree: &AgentWorktree) -> Result<Option<FileLock>, WorktreeError> {
+    lock_dir(worktree, take)
 }
 
 impl WorktreeStore {
-    /// Locks the worktree of the agent `id` while it runs. `None` when it has
-    /// a lock of the user, which protects it too, or of an older version.
-    pub fn lock_for_agent(&self, id: &str) -> Result<Option<AgentLock>, WorktreeError> {
-        self.lock_for_agent_with(id, FileLock::take)
+    /// Locks the worktree of the agent `id` while it runs. A lock in Git of
+    /// the user, or of an older version, stays beside it.
+    pub fn lock_for_agent(&self, id: &str) -> Result<AgentLock, WorktreeError> {
+        self.lock_for_agent_with(id, take)
     }
 
     fn lock_for_agent_with(
         &self,
         id: &str,
-        take: Take,
-    ) -> Result<Option<AgentLock>, WorktreeError> {
-        let worktree = self.get(id)?;
-        let left = match worktree.locked_reason.as_deref() {
-            None => false,
-            Some(AGENT_LOCK_REASON) => true,
-            Some(_) => return Ok(None),
-        };
-        let dir = lock_dir(&worktree, take)?;
+        take: impl FnOnce(File) -> Result<FileLock, FileLockError>,
+    ) -> Result<AgentLock, WorktreeError> {
+        let dir = lock_dir(&self.get(id)?, take)?;
         let dir = dir.ok_or_else(|| WorktreeError::Gone(id.to_owned()))?;
-        // One that a crash left does as well as a new one.
-        if !left {
-            let path = worktree.path.to_string_lossy();
-            let lock = ["worktree", "lock", "--reason", AGENT_LOCK_REASON, "--"];
-            self.repo().run(&[&lock[..], &[&path]].concat())?;
-        }
-        Ok(Some(AgentLock {
-            store: self.clone(),
-            worktree,
+        // Looked at only now: the lock of another agent goes until then.
+        let worktree = self.get(id)?;
+        let is_ours = match worktree.locked_reason.as_deref() {
+            None => {
+                let path = worktree.path.to_string_lossy();
+                let lock = ["worktree", "lock", "--reason", AGENT_LOCK_REASON, "--"];
+                let locked = self.repo().run(&[&lock[..], &[&path]].concat());
+                locked.inspect_err(|_| self.unlock_half_made(id))?;
+                true
+            }
+            // One that a crash left does as well as a new one.
+            Some(reason) => reason == AGENT_LOCK_REASON,
+        };
+        Ok(AgentLock {
+            in_git: is_ours.then(|| (self.clone(), worktree)),
             _dir: dir,
-        }))
+        })
+    }
+
+    /// Takes away what a failed `git worktree lock` leaves on a full disk: a
+    /// lock without its reason, which would count as one of the user.
+    fn unlock_half_made(&self, id: &str) {
+        if let Ok(worktree) = self.get(id)
+            && worktree.locked_reason.as_deref() == Some("")
+        {
+            let _ = self.unlock_entry(&worktree);
+        }
     }
 
     /// Unlocks the worktree `id` if a crash left it locked. Fails when an
     /// agent runs there, or when that can't be known.
     pub fn unlock_left(&self, id: &str) -> Result<(), WorktreeError> {
-        self.unlock_left_with(id, FileLock::take)
+        self.unlock_left_with(id, take)
     }
 
-    fn unlock_left_with(&self, id: &str, take: Take) -> Result<(), WorktreeError> {
+    fn unlock_left_with(
+        &self,
+        id: &str,
+        take: impl FnOnce(File) -> Result<FileLock, FileLockError>,
+    ) -> Result<(), WorktreeError> {
         let Some(worktree) = self.list()?.into_iter().find(|w| w.id == id) else {
             return Ok(());
         };

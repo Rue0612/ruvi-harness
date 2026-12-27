@@ -447,6 +447,7 @@ impl WorktreeStore {
                 reason,
             });
         }
+        let unused = locks::keep_unused(&entry)?;
         if !discard {
             if self.is_dirty(&entry)? {
                 return Err(WorktreeError::Dirty(id.to_owned()));
@@ -460,9 +461,10 @@ impl WorktreeStore {
             // Its record would keep the branch.
             self.prune_records()?;
         } else {
-            let remove = ["worktree", "remove", "--force", "--", &path_text];
-            locks::while_unused(&entry, || Ok(self.repo().run(&remove)?))?;
+            self.repo()
+                .run(&["worktree", "remove", "--force", "--", &path_text])?;
         }
+        drop(unused);
         let branch_kept = self
             .repo()
             .run(&["branch", "-D", "--", &entry.branch])
