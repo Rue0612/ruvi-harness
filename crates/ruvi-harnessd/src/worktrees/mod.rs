@@ -37,6 +37,7 @@ mod agent_git;
 mod agent_git_hidden;
 mod changes;
 pub(crate) mod closed;
+mod error;
 mod ids;
 mod ignored;
 pub mod include;
@@ -59,6 +60,7 @@ pub mod tree_draft;
 
 pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;
+pub use self::error::WorktreeError;
 pub use self::ids::next_id;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{AGENT_LOCK_REASON, AgentLock};
@@ -67,6 +69,7 @@ pub use self::removal::Removed;
 pub use self::retention::DEFAULT_MAX_FINISHED_WORKTREES;
 pub use self::review_range::ReviewRange;
 
+use self::listing::agent_branches_in;
 use self::records::Checkout;
 
 /// Prefix of every agent branch: `ruvi/agent/<id>`.
@@ -97,88 +100,6 @@ const NO_MESSAGE: &str = "a checkpoint needs a message";
 const LONGEST_CHECKPOINT: Duration = Duration::from_secs(30);
 /// Name of the `.git` file at the top of a linked worktree.
 const DOT_GIT: &str = ".git";
-
-/// Why a worktree operation failed.
-#[derive(Debug, thiserror::Error)]
-pub enum WorktreeError {
-    /// The project is not inside a git repository.
-    #[error("not a git repository: {0}")]
-    NotARepo(PathBuf),
-    /// The project's Git data is not in a `.git` directory of its own.
-    #[error(
-        "agents don't work in `{}`: its Git data is not in a `.git` folder of its own, as in a submodule or a bare repository",
-        .0.display()
-    )]
-    NoProject(PathBuf),
-    /// The agent name is empty, too long or has characters other than
-    /// `a-z`, `0-9` and `-`.
-    #[error(
-        "invalid agent name `{0}`: use 1 to {MAX_AGENT_NAME_LEN} of a-z, 0-9 and -, starting with a letter or digit"
-    )]
-    InvalidName(String),
-    /// No agent worktree has this id.
-    #[error("no agent worktree `{0}`")]
-    NotFound(String),
-    /// The worktree directory is gone; only its branch is left.
-    #[error("the worktree of agent `{0}` is gone (only its branch is left)")]
-    Gone(String),
-    /// The worktree is under another data directory. It may be there or not,
-    /// and is never touched.
-    #[error("agent `{id}` is not kept here: its files are in `{}`", path.display())]
-    Elsewhere {
-        /// Worktree identifier.
-        id: String,
-        /// Where Git says it is.
-        path: PathBuf,
-    },
-    /// Agents can't work in this project.
-    #[error("agents don't work in `{}`: {why}", project.display())]
-    Unsupported {
-        /// The project.
-        project: PathBuf,
-        /// What stops them.
-        why: &'static str,
-    },
-    /// In a sandbox of Ruvi's, the ignore rules from outside the project can't
-    /// be read.
-    #[error(
-        "your files were not copied, because Git's ignore rules from outside the project can't be read here: {}",
-        .0.as_ref().map_or("Ruvi named no file in RUVI_SERVICE_IGNORE".into(), |file| file.display().to_string())
-    )]
-    NoIgnoreRules(Option<PathBuf>),
-    /// The worktree has uncommitted or untracked changes.
-    #[error(
-        "agent `{0}` has uncommitted changes (use `:harness checkpoint {0}` to keep them or `:harness discard {0}` to throw them away)"
-    )]
-    Dirty(String),
-    /// The agent branch has commits that the current branch does not have.
-    #[error(
-        "agent `{0}` has commits that are not merged (use `:harness discard {0}` to throw them away)"
-    )]
-    Unmerged(String),
-    /// The worktree is locked by a running agent or by the user.
-    #[error("agent `{id}` worktree is locked{}", locks::describe(.id, .reason))]
-    Locked {
-        /// Worktree identifier.
-        id: String,
-        /// Lock reason reported by Git.
-        reason: String,
-    },
-    /// Its directory can't be locked, so nobody knows whether it is in use.
-    #[error("cannot tell whether an agent works in `{id}`, so it stays as it is: {source}")]
-    NoLocks {
-        /// Worktree identifier.
-        id: String,
-        /// Why.
-        source: io::Error,
-    },
-    /// `git` failed.
-    #[error(transparent)]
-    Git(#[from] GitError),
-    /// A filesystem operation failed.
-    #[error(transparent)]
-    Io(#[from] io::Error),
-}
 
 /// One agent worktree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,6 +297,7 @@ impl WorktreeStore {
         validate_agent_name(agent)?;
         let _claim = ids::claim();
         let mut taken = self.agent_branches()?;
+        taken.extend(agent_branches_in(&self.project())?);
         // A leftover directory (a worktree removed by hand) or a saved chat blocks
         // a name too: never write into a directory the harness did not just create.
         for dir in [&self.base, &self.chats].map(std::fs::read_dir) {
@@ -461,7 +383,16 @@ impl WorktreeStore {
         })?;
         // Not `git commit`: with nothing to commit, it looks into repositories
         // inside the worktree.
-        let tree = git.run(&["write-tree"])?;
+        let tree = match git.run(&["write-tree"]) {
+            // A checkpoint that was stopped can leave files in the index that
+            // only the project had, and it may have deleted them since.
+            Err(GitError::Failed { .. }) => {
+                let again = ["add", "--renormalize", "--", "."];
+                closed::reading_all(&worktree.path, || Ok(git.run_with_warnings(&again)?))?;
+                git.run(&["write-tree"])?
+            }
+            tree => tree?,
+        };
         if tree == git.run(&["rev-parse", &format!("{old}^{{tree}}")])? {
             return Ok(None);
         }

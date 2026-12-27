@@ -5,6 +5,7 @@ use std::fs;
 use super::porcelain::{agent_worktrees, parse_porcelain};
 use super::records::{MAKING, canonical};
 use super::{AgentWorktree, BRANCH_PREFIX, DOT_GIT, WorktreeError, WorktreeStore};
+use crate::git::Git;
 
 impl WorktreeStore {
     /// Every agent of the repository: its worktrees, then agent branches whose
@@ -43,6 +44,7 @@ impl WorktreeStore {
         let id = id.to_owned();
         Err(match path {
             Some(path) => WorktreeError::Elsewhere { id, path },
+            None if agent_branches_in(&self.project())?.contains(&id) => WorktreeError::Before(id),
             None => WorktreeError::NotFound(id),
         })
     }
@@ -63,18 +65,23 @@ impl WorktreeStore {
 
     /// Ids of every `ruvi/agent/*` branch.
     pub(super) fn agent_branches(&self) -> Result<Vec<String>, WorktreeError> {
-        let refs = self.repo().run(&[
-            "for-each-ref",
-            "--format=%(refname)",
-            &format!("refs/heads/{BRANCH_PREFIX}"),
-        ])?;
-        Ok(refs
-            .lines()
-            // Whole names: git changes the short one when a tag has it too.
-            .filter_map(|r| r.strip_prefix("refs/heads/")?.strip_prefix(BRANCH_PREFIX))
-            .map(str::to_owned)
-            .collect())
+        agent_branches_in(&self.repo())
     }
+}
+
+/// Ids of the agents with a branch in the repository of `git`.
+pub(super) fn agent_branches_in(git: &Git) -> Result<Vec<String>, WorktreeError> {
+    let refs = git.run(&[
+        "for-each-ref",
+        "--format=%(refname)",
+        &format!("refs/heads/{BRANCH_PREFIX}"),
+    ])?;
+    Ok(refs
+        .lines()
+        // Whole names: git changes the short one when a tag has it too.
+        .filter_map(|r| r.strip_prefix("refs/heads/")?.strip_prefix(BRANCH_PREFIX))
+        .map(str::to_owned)
+        .collect())
 }
 
 fn is_half_made(worktree: &AgentWorktree) -> bool {

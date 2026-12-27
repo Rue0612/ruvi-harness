@@ -41,7 +41,7 @@ const OBJECTS_ENV: &str = "GIT_OBJECT_DIRECTORY";
 /// Git's variable that names the ones it reads too.
 const LENDERS_ENV: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
 /// Start of the name of a pack that git is still writing.
-const HALF_PACK_PREFIX: &str = "tmp_";
+pub(super) const HALF_PACK_PREFIX: &str = "tmp_";
 /// Packs, inside a git directory.
 pub(super) const PACK_DIR: &str = "objects/pack";
 /// Start of a pack's file names.
@@ -316,7 +316,7 @@ fn holds(dir: &Path, wanted: &impl Fn(&fs::DirEntry) -> bool) -> std::io::Result
 }
 
 /// Deletes the packs git did not finish: a kill or a full disk leaves them.
-pub(super) fn remove_half_packs(packs: &Path) -> std::io::Result<()> {
+fn remove_half_packs(packs: &Path) -> std::io::Result<()> {
     for entry in fs::read_dir(packs)? {
         let entry = entry?;
         if entry

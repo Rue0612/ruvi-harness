@@ -3,12 +3,15 @@
 //! file the user never commits would get into a copy.
 
 use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, ErrorKind, Read as _};
+use std::os::unix::ffi::OsStringExt as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use super::photo::read_or_empty;
 use super::{WorktreeError, WorktreeStore};
-use crate::clients::SERVICES_ENV;
 use crate::computer;
+use crate::service_dirs::SERVICE_DATA_ENV;
 
 /// The setting that names a file with more ignore rules.
 pub(super) const EXCLUDES_FILE: &str = "core.excludesFile";
@@ -18,25 +21,37 @@ const SERVICE_IGNORE_ENV: &str = "RUVI_SERVICE_IGNORE";
 /// The user's own ignore rules when their Git config names no other file,
 /// under `$XDG_CONFIG_HOME` or `~/.config`.
 const DEFAULT_IGNORE_FILE: &str = "git/ignore";
+/// The largest file with rules that is read.
+const MAX_RULES: u64 = 4 << 20;
+
+/// Whether the daemon runs in a sandbox of Ruvi's, as the service of a project.
+pub(super) fn in_a_sandbox() -> bool {
+    std::env::var_os(SERVICE_DATA_ENV).is_some()
+}
 
 impl WorktreeStore {
-    /// The text of [`WorktreeStore::ignore_file`].
+    /// The rules of the file that this project names, or of the user's for
+    /// every project.
     ///
     /// # Errors
     /// When nobody can tell the rules, or the file can't be read.
-    pub fn ignore_rules(&self) -> Result<String, WorktreeError> {
+    pub fn ignore_rules(&self) -> Result<Vec<u8>, WorktreeError> {
         let file = self.ignore_file()?;
-        Ok(file.map_or(Ok(String::new()), |file| read_or_empty(&file))?)
+        Ok(file.map_or(Ok(Vec::new()), |file| read_rules(&file))?)
     }
 
     /// The file with more ignore rules: the one this project names, or the
     /// user's for every project. It may not exist, but not in a sandbox of
     /// Ruvi's: there, that means it can't be seen.
     pub(super) fn ignore_file(&self) -> Result<Option<PathBuf>, WorktreeError> {
-        let service = std::env::var_os(SERVICES_ENV).is_some();
+        let service = in_a_sandbox();
         let git = self.repo();
         if git.run(&["config", "--get", EXCLUDES_FILE]).is_ok() {
             let named = git.run(&["config", "--type=path", "--get", EXCLUDES_FILE])?;
+            if named.is_empty() {
+                // For git too, that is no file.
+                return Ok(None);
+            }
             let file = self.repo_root.join(named);
             return if service { seen(file) } else { Ok(file) }.map(Some);
         }
@@ -45,6 +60,29 @@ impl WorktreeStore {
         }
         global_ignore_file()
     }
+}
+
+/// What the file of rules at `path` says, byte for byte: a name need not be
+/// text. Nothing when there is no such file. The project can put anything
+/// there, also something that never ends.
+pub(super) fn read_rules(path: &Path) -> io::Result<Vec<u8>> {
+    let refused = |why| io::Error::other(format!("`{}` {why}", path.display()));
+    // Without this, opening a pipe waits for somebody to write in it.
+    let nonblock = rustix::fs::OFlags::NONBLOCK.bits().cast_signed();
+    let opened = File::options().read(true).custom_flags(nonblock).open(path);
+    let file = match opened {
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        opened => opened?,
+    };
+    if !file.metadata()?.is_file() {
+        return Err(refused("is not a file"));
+    }
+    let mut rules = Vec::new();
+    file.take(MAX_RULES + 1).read_to_end(&mut rules)?;
+    if rules.len() as u64 > MAX_RULES {
+        return Err(refused("is too large"));
+    }
+    Ok(rules)
 }
 
 /// The file `named` by Ruvi with the rules for every project.
@@ -67,8 +105,9 @@ fn global_ignore_file() -> Result<Option<PathBuf>, WorktreeError> {
         .args(["config", "--global", "--includes", "--type=path"])
         .args(["--get", EXCLUDES_FILE])
         .output()?;
-    let named = String::from_utf8_lossy(&named.stdout).trim().to_owned();
+    let named = named.stdout.strip_suffix(b"\n").unwrap_or_default();
     if !named.is_empty() {
+        let named = OsString::from_vec(named.to_vec());
         return Ok(Some(PathBuf::from(named)));
     }
     let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());

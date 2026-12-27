@@ -14,6 +14,7 @@ use collective::private_fs::create_private_dir;
 
 use super::agent_git::{CONFIG_FILE, INDEX_FILE, OBJECTS_DIR, settings_of};
 use super::changes::{exclude, nested_repositories};
+use super::ignored::read_rules;
 use super::leftovers::LOCK_SUFFIX;
 use super::scratch::scratch_git;
 use super::tree_draft::TreeDraft;
@@ -134,15 +135,15 @@ impl<'a> Photo<'a> {
     pub fn take(
         &self,
         open: &[OpenText],
-        ignored: &str,
+        ignored: &[u8],
         identity: &Identity,
     ) -> Result<String, WorktreeError> {
         let head = self.project.head()?;
         let git_dir = self.store.common_dir();
         // The last rule that matches wins, and the project's come last.
-        let own = read_or_empty(&self.project.project_dir.join(EXCLUDE_FILE))?;
+        let own = read_rules(&self.project.project_dir.join(EXCLUDE_FILE))?;
         create_private_dir(&git_dir.join(OBJECTS_INFO))?;
-        fs::write(git_dir.join(EXCLUDE_FILE), format!("{ignored}\n{own}"))?;
+        fs::write(git_dir.join(EXCLUDE_FILE), [ignored, &own].join(&b'\n'))?;
         let git = Git::in_worktree(git_dir, &self.project.repo_root);
         self.seed_index(&git, &head)?;
         let mut add = vec!["add".to_owned(), "--all".into(), "--".into(), ".".into()];
@@ -266,15 +267,6 @@ fn remove_file(path: &Path) -> std::io::Result<()> {
     match fs::remove_file(path) {
         Err(err) if err.kind() != ErrorKind::NotFound => Err(err),
         _ => Ok(()),
-    }
-}
-
-/// The text at `path`, or none when there is no such file.
-pub(super) fn read_or_empty(path: &Path) -> std::io::Result<String> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(err) => Err(err),
     }
 }
 

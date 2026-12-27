@@ -18,11 +18,11 @@ use rustix::fs::{Access, access};
 use super::agent_git::{
     CONFIG_FILE, OBJECTS_DIR, PACK_DIR, PACK_PREFIX, SHALLOW_FILE, file_settings,
 };
-use super::photo::{EXCLUDE_FILE, read_or_empty};
+use super::ignored::{in_a_sandbox, read_rules};
+use super::photo::EXCLUDE_FILE;
 use super::records::canonical;
 use super::{BRANCH_PREFIX, WORKTREES_DIR, WorktreeError, WorktreeStore, leftovers, project_key};
 use crate::chats::remove_tree;
-use crate::clients::SERVICES_ENV;
 use crate::git::{Git, GitError};
 use crate::git_reader::{ALTERNATES_FILE, alternates_line, write_atomically};
 
@@ -43,6 +43,10 @@ const LAST_SETTINGS: &str =
     "\tlogallrefupdates = true\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n";
 /// Settings that name a file with more rules about files, as git lists them.
 const RULE_FILES: &[&str] = &["core.excludesfile", "core.attributesfile"];
+/// The formats of object ids that Git has.
+const OBJECT_FORMATS: &[&str] = &["sha1", "sha256"];
+/// How many digits an id has in them.
+const ID_LENGTHS: &[usize] = &[40, 64];
 /// Added to a pack's name, it makes git leave the pack alone, also when the
 /// user cleans the repository by hand.
 const KEEP_SUFFIX: &str = ".keep";
@@ -55,6 +59,8 @@ const KEPT_REFS: &str = "refs/ruvi/kept/";
 
 const PARTIAL: &str = "it is a partial clone, which misses files until Git asks a server for them";
 const BORROWS: &str = "it borrows its Git objects from another repository";
+const UNREADABLE: &str =
+    "its Git configuration names a file or a format of object ids that can't be read here";
 const OPEN: &str = "its Git data can be written from the sandbox of the harness";
 
 /// One at a time changes the files of a repository here.
@@ -96,16 +102,20 @@ pub fn project_of(path: &Path, data_dir: &Path) -> io::Result<Option<PathBuf>> {
 /// Refuses a project whose Git data at `project_dir` can be written from the
 /// `sandbox` of a service: there, it must be closed.
 fn check_closed(project_dir: &Path, sandbox: bool) -> Result<(), WorktreeError> {
-    let places = [
-        project_dir.to_path_buf(),
-        project_dir.join(OBJECTS_DIR),
-        project_dir.join("refs"),
-    ];
-    if sandbox
-        && places
-            .iter()
-            .any(|dir| access(dir, Access::WRITE_OK).is_ok())
-    {
+    if !sandbox {
+        return Ok(());
+    }
+    // Any of them can be a mount of its own.
+    let mut places = vec![project_dir.to_path_buf()];
+    for entry in fs::read_dir(project_dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_symlink() {
+            places.push(entry.path());
+        }
+    }
+    places.push(project_dir.join(PACK_DIR));
+    let open = |place: &PathBuf| access(place, Access::WRITE_OK).is_ok();
+    if places.iter().any(open) {
         return Err(unsupported(project_dir, OPEN));
     }
     Ok(())
@@ -122,19 +132,27 @@ fn unsupported(project_dir: &Path, why: &'static str) -> WorktreeError {
 fn config_of(project: &Git, project_dir: &Path) -> Result<String, WorktreeError> {
     let listing = project.run_raw_bytes(&["config", "--list", "-z"])?;
     let mut config = file_settings(&listing);
-    let listing = String::from_utf8_lossy(&listing);
     let mut format = None;
-    for (name, value) in listing.split('\0').filter_map(|line| line.split_once('\n')) {
+    for line in listing.split(|byte| *byte == 0) {
+        let line = String::from_utf8_lossy(line);
+        // A name alone means yes.
+        let (name, value) = line.split_once('\n').unwrap_or((&line, ""));
         let promisor = name.starts_with("remote.") && name.ends_with(".promisor");
         if name == "extensions.partialclone" || (promisor && value != "false") {
             return Err(unsupported(project_dir, PARTIAL));
         }
         if name == "extensions.objectformat" {
-            format = Some(value);
+            if !OBJECT_FORMATS.contains(&value) {
+                return Err(unsupported(project_dir, UNREADABLE));
+            }
+            format = Some(value.to_owned());
         }
         if let Some(key) = name.strip_prefix("core.")
             && RULE_FILES.contains(&name)
         {
+            if value.contains(char::REPLACEMENT_CHARACTER) {
+                return Err(unsupported(project_dir, UNREADABLE));
+            }
             let _ = writeln!(config, "\t{key} = \"{}\"", escaped(value));
         }
     }
@@ -162,20 +180,24 @@ fn escaped(value: &str) -> String {
 /// Makes the repository at `own` ready for the project at `project_dir`, where
 /// `project` runs.
 pub(super) fn prepare(project: &Git, project_dir: &Path, own: &Path) -> Result<(), WorktreeError> {
-    check_closed(project_dir, std::env::var_os(SERVICES_ENV).is_some())?;
+    check_closed(project_dir, in_a_sandbox())?;
     let config = config_of(project, project_dir)?;
+    // Read before the lock: what the project has there can be slow.
+    let rules = [EXCLUDE_FILE, ATTRIBUTES_FILE]
+        .map(|file| Ok((file, read_rules(&project_dir.join(file))?)));
+    let rules = rules.into_iter().collect::<io::Result<Vec<_>>>()?;
+    let cut = read_rules(&project_dir.join(SHALLOW_FILE))?;
     let _alone = alone();
     if fs::symlink_metadata(own).is_err() {
         make(project_dir, own)?;
     }
     leftovers::clear_own(own)?;
     // The user may have changed these since.
-    change(&own.join(CONFIG_FILE), &config)?;
-    for file in [EXCLUDE_FILE, ATTRIBUTES_FILE] {
-        change(&own.join(file), &read_or_empty(&project_dir.join(file))?)?;
+    change(&own.join(CONFIG_FILE), config.as_bytes())?;
+    for (file, text) in &rules {
+        change(&own.join(file), text)?;
     }
-    let cut = read_or_empty(&project_dir.join(SHALLOW_FILE))?;
-    Ok(cut_history(own, cut.lines())?)
+    Ok(cut_history(own, String::from_utf8_lossy(&cut).lines())?)
 }
 
 /// Makes an empty repository at `own`. It gets that name when it is whole.
@@ -196,23 +218,34 @@ fn make(project_dir: &Path, own: &Path) -> Result<(), WorktreeError> {
 }
 
 /// Writes `text` to `file` unless it has it.
-fn change(file: &Path, text: &str) -> io::Result<()> {
-    if read_or_empty(file)? == text {
-        return Ok(());
+fn change(file: &Path, text: &[u8]) -> io::Result<()> {
+    match fs::read(file) {
+        Ok(now) if now == text => return Ok(()),
+        Err(err) if err.kind() != ErrorKind::NotFound => return Err(err),
+        _ => {}
     }
-    write_atomically(file, text.as_bytes())
+    write_atomically(file, text)
 }
 
-/// Tells git that there is nothing before `commits`.
+/// Whether `text` is the whole id of an object, and nothing else.
+fn is_whole_id(text: &str) -> bool {
+    ID_LENGTHS.contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Tells git that there is nothing before `commits`. One line there that is no
+/// id would stop every git here, so such a commit is passed over.
 fn cut_history<'a>(own: &Path, commits: impl Iterator<Item = &'a str>) -> io::Result<()> {
     let file = own.join(SHALLOW_FILE);
-    let mut text = read_or_empty(&file)?;
-    for commit in commits {
+    let mut text = match fs::read_to_string(&file) {
+        Err(err) if err.kind() == ErrorKind::NotFound => String::new(),
+        text => text?,
+    };
+    for commit in commits.filter(|commit| is_whole_id(commit)) {
         if !text.lines().any(|line| line == commit) {
             let _ = writeln!(text, "{commit}");
         }
     }
-    change(&file, &text)
+    change(&file, text.as_bytes())
 }
 
 impl WorktreeStore {
@@ -315,6 +348,9 @@ impl WorktreeStore {
     }
 }
 
+#[cfg(test)]
+#[path = "own_hostile_tests.rs"]
+mod hostile_tests;
 #[cfg(test)]
 #[path = "own_tests.rs"]
 mod tests;

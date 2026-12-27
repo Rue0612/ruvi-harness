@@ -37,7 +37,8 @@ impl WorktreeStore {
         // Its own text, which also tells of a parent that git was told to leave
         // out.
         let text = self.repo().run(&["cat-file", "commit", start])?;
-        let parent = text
+        let (header, _) = text.split_once("\n\n").unwrap_or((&text, ""));
+        let parent = header
             .lines()
             .find_map(|line| line.strip_prefix(PARENT_PREFIX));
         let saved = text.ends_with(SAVED_MESSAGE);

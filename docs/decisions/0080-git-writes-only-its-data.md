@@ -5,7 +5,7 @@ Accepted, 2026-12-27. Prepares the daemon to run in a sandbox of Ruvi's. The lin
 **Decision:** *for now*, in the project's `.git`, the daemon writes only in `objects`, `refs`, `logs`, `worktrees` and `reftable`. These are the directories Ruvi's `git-write` opens. It works when each is a mount of its own, and when it can't see the user's other files.
 - **An agent's pack** is made in the agent's own Git directory from its first byte. Git reads the project's objects and writes none there. Nothing passes through the daemon.
 - **The daemon never runs `git worktree prune`.** In a sandbox, your worktrees in other folders look gone, and it would delete their records. Only the record of the worktree being made or removed goes.
-- **An agent kept under another data directory** is not listed. That is also so after you move the project to another folder. Asking for it says where it is. Neither it nor its branch is touched, and no new agent gets its name.
+- **An agent kept under another data directory** (*for now*) is not listed. That is also so after you move the project to another folder. Asking for it says where it is. Neither it nor its branch is touched, and no new agent gets its name.
 - **Git's automatic cleaning is off** in the daemon's calls: it prunes too. So are `rerere`, relative paths and other settings of the project that make Git write in `.git` itself.
 - *For now,* **in a submodule or a bare repository** no agent starts, as before. The error now says why.
 - *For now,* **a branch can't be deleted there,** because Git rewrites `packed-refs` for it. The branch stays, and the harness says how to delete it.

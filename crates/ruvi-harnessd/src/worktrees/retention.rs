@@ -55,6 +55,10 @@ impl WorktreeStore {
         if self.is_dirty(worktree)? {
             return Err(WorktreeError::Dirty(worktree.id.clone()));
         }
+        if !worktree.missing {
+            // It can be one made by hand, and the branch is all that stays.
+            self.keep(&worktree.branch, &self.tip(&worktree.path)?)?;
+        }
         self.take_away(worktree)
     }
 }

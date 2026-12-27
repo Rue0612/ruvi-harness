@@ -13,7 +13,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use super::agent_git::{PACK_DIR, remove_half_packs};
+use super::agent_git::{HALF_PACK_PREFIX, PACK_DIR};
 use super::{BRANCH_PREFIX, WorktreeError, WorktreeStore, live, records};
 use crate::git::Git;
 
@@ -83,8 +83,17 @@ pub(super) fn start_again(dir: &Path) {
 /// its locks and the packs it did not finish.
 pub(super) fn clear_own(common_dir: &Path) -> io::Result<()> {
     before_first_use(common_dir, || {
-        remove_half_packs(&common_dir.join(PACK_DIR))?;
         let mut clear = clear_dir(common_dir, common_dir, None)?;
+        for entry in fs::read_dir(common_dir.join(PACK_DIR))? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(HALF_PACK_PREFIX)
+            {
+                clear &= remove(&entry.path(), common_dir, None)?;
+            }
+        }
         for dir in OWN_REF_DIRS {
             match clear_dir(&common_dir.join(dir), common_dir, None) {
                 Err(err) if err.kind() == ErrorKind::NotFound => {}
@@ -134,8 +143,8 @@ fn clear_branch_of(
 }
 
 /// Removes `lock`, if it is there and no git works in the project or in a worktree
-/// of it, such as the one at `worktree`. Answers whether it is gone. With git's newer format of refs, the directory of the branches is
-/// a file.
+/// of it, such as the one at `worktree`. Answers whether it is gone. With git's
+/// newer format of refs, the directory of the branches is a file.
 fn remove(lock: &Path, common_dir: &Path, worktree: Option<&Path>) -> io::Result<bool> {
     let gone =
         |err: &io::Error| [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&err.kind());

@@ -29,10 +29,10 @@ impl WorktreeStore {
         self.copy_index_to(index, &head, git)?;
         let mut add = Vec::new();
         if let Some(file) = self.ignore_file()? {
-            add.extend([
-                "-c".to_owned(),
-                format!("{EXCLUDES_FILE}={}", file.display()),
-            ]);
+            let Some(named) = file.to_str() else {
+                return Err(WorktreeError::NoIgnoreRules(Some(file)));
+            };
+            add.extend(["-c".to_owned(), format!("{EXCLUDES_FILE}={named}")]);
         }
         add.extend(["add", "--all", "--", "."].map(str::to_owned));
         add.extend(nested_repositories(&project)?.iter().map(|p| exclude(p)));
