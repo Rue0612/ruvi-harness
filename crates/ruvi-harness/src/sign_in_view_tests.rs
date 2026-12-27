@@ -52,7 +52,7 @@ fn text(view: &Value) -> String {
 async fn open(dir: &Path, ruvi: &mut Ruvi) -> (SignInView, usize) {
     let view = SignInView::default();
     let (shown, host, socket) = (view.clone(), ruvi.host.clone(), dir.join("daemon.sock"));
-    let opening = tokio::spawn(async move { shown.show(&host, socket, None).await });
+    let opening = tokio::spawn(async move { shown.show(&host, socket.into(), None).await });
     let opened = ruvi
         .take(host_methods::UI_OPEN, &json!({ "view": VIEW }))
         .await;
@@ -193,7 +193,7 @@ async fn showing_twice_reuses_the_existing_float_and_cancels_waiting_sign_in() {
         ruvi.host.clone(),
         dir.path().join("daemon.sock"),
     );
-    let second = tokio::spawn(async move { shown.show(&host, socket, None).await });
+    let second = tokio::spawn(async move { shown.show(&host, socket.into(), None).await });
     let updated = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
     assert_eq!(updated["view"], VIEW);
     second.await.unwrap();
@@ -213,7 +213,7 @@ async fn failed_ui_update_closes_stale_float_and_opens_a_new_one() {
         ruvi.host.clone(),
         dir.path().join("daemon.sock"),
     );
-    let second = tokio::spawn(async move { shown.show(&host, socket, None).await });
+    let second = tokio::spawn(async move { shown.show(&host, socket.into(), None).await });
     let update = ruvi.call().await;
     assert_eq!(update["method"], host_methods::UI_UPDATE);
     ruvi.host.complete(&json!({
@@ -241,7 +241,8 @@ async fn multi_agent_back_key_and_row_return_to_agent_list() {
         ruvi.host.clone(),
         dir.path().join("daemon.sock"),
     );
-    let opening = tokio::spawn(async move { shown.show(&host, socket, Some("claude")).await });
+    let opening =
+        tokio::spawn(async move { shown.show(&host, socket.into(), Some("claude")).await });
     let opened = ruvi
         .take(host_methods::UI_OPEN, &json!({ "view": VIEW }))
         .await;
@@ -275,7 +276,8 @@ async fn sign_out_shows_loading_state_before_daemon_responds() {
         ruvi.host.clone(),
         dir.path().join("daemon.sock"),
     );
-    let opening = tokio::spawn(async move { shown.show(&host, socket, Some("claude")).await });
+    let opening =
+        tokio::spawn(async move { shown.show(&host, socket.into(), Some("claude")).await });
     ruvi.take(host_methods::UI_OPEN, &json!({ "view": VIEW }))
         .await;
     opening.await.unwrap();

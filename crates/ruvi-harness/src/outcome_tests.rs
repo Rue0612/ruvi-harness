@@ -16,7 +16,7 @@ fn target() -> Target {
     Target {
         id: "a-1".to_owned(),
         project_root: PathBuf::from("/project"),
-        socket: PathBuf::from("/nowhere.sock"),
+        socket: PathBuf::from("/nowhere.sock").into(),
     }
 }
 

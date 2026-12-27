@@ -26,6 +26,12 @@ pub(super) fn initialize(
         "granted": granted, "dataDir": data, "root": root,
         "config": { "checkpoint_message": "Saved" } } }),
     );
+    // These tests have their own daemon, or none: how one is started is
+    // tested in `daemon_tests.rs`.
+    #[cfg(unix)]
+    if let Some(session) = &mut plugin.session {
+        session.daemon = session.daemon.passive();
+    }
 }
 
 #[tokio::test]
@@ -166,10 +172,7 @@ async fn agent_warns_clearly_when_daemon_is_not_running() {
     let logged = rx.recv().await.unwrap();
     assert_eq!(logged["params"]["level"], "warn");
     let message = logged["params"]["message"].as_str().unwrap();
-    assert!(
-        message.contains("ruvi-harnessd is not running"),
-        "{message}"
-    );
+    assert!(message.contains("service is not running"), "{message}");
 }
 
 #[cfg(unix)]
@@ -441,10 +444,7 @@ async fn chat_without_a_daemon_opens_no_tab() {
     assert_eq!(shown["method"], "ui/notify");
     assert_eq!(shown["params"]["level"], "warn");
     let message = shown["params"]["message"].as_str().unwrap();
-    assert!(
-        message.contains("ruvi-harnessd is not running"),
-        "{message}"
-    );
+    assert!(message.contains("service is not running"), "{message}");
 }
 
 #[tokio::test]

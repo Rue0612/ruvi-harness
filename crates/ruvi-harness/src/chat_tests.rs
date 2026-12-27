@@ -21,7 +21,7 @@ fn target(dir: &Path) -> Target {
     Target {
         id: ID.to_owned(),
         project_root: PathBuf::from("/p"),
-        socket: dir.join(DEFAULT_SOCKET_NAME),
+        socket: dir.join(DEFAULT_SOCKET_NAME).into(),
     }
 }
 
