@@ -331,3 +331,6 @@ fn tampering_with_worktree_dot_git_invalidates_cache() {
     );
     assert_eq!(fx.sup.repo_cache.open_count(), 2);
 }
+
+#[path = "supervisor_team_turn_tests.rs"]
+mod team_turn;

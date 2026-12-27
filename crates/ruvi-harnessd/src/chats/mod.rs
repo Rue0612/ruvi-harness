@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use collective::private_fs::private_options;
+use collective::private_fs::{private_options, process_tag};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use crate::worktrees::{is_agent_id, project_key};
@@ -359,11 +359,7 @@ impl Chats {
     pub fn delete(&self, hold: &Hold) -> Result<(), ChatError> {
         let dir = self.dir(&hold.key);
         let nonce = DELETE_NONCE.fetch_add(1, Ordering::Relaxed);
-        let staged_name = format!(
-            "{DELETING_PREFIX}{}-{}-{nonce}",
-            hold.key.id,
-            std::process::id()
-        );
+        let staged_name = format!("{DELETING_PREFIX}{}-{}-{nonce}", hold.key.id, process_tag());
         let staged = self.root.join(&hold.key.project).join(staged_name);
         let _active = self.try_claim_delete(&staged);
         {

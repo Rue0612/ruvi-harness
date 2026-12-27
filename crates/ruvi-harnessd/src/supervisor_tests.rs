@@ -89,7 +89,7 @@ fn quota_rpc_enforces_concurrency_and_usage_circuit_breakers() {
             "params": { "taskId": "task-b", "kind": "agent" }
         }))
         .unwrap();
-    assert_eq!(second["error"]["code"], QUOTA_EXHAUSTED);
+    assert_eq!(second["error"]["code"], NOT_NOW);
 
     let released = sup
         .handle_request(&json!({
@@ -186,16 +186,6 @@ fn task_and_worktree_rpcs_persist_capsule_and_enforce_hardening() {
         .handle_request(&json!({ "jsonrpc": "2.0", "id": 121, "method": "repo/list" }))
         .unwrap();
     assert_eq!(repos["result"]["repos"].as_array().unwrap().len(), 1);
-
-    let unlocked = sup
-        .handle_request(&json!({
-            "jsonrpc": "2.0",
-            "id": 122,
-            "method": "worktree/unlock_stale",
-            "params": { "repoPath": repo }
-        }))
-        .unwrap();
-    assert_eq!(unlocked["result"]["unlocked"], json!([]));
 
     let pruned = sup
         .handle_request(&json!({

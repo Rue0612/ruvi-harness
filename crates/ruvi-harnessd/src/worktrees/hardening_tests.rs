@@ -1,5 +1,4 @@
-//! ADR 0008 worktree hardening tests: PID crash locks, `.worktreeinclude`
-//! confinement and rules.
+//! ADR 0008 worktree hardening tests: `.worktreeinclude` confinement and rules.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,7 +6,7 @@ use std::process::Command;
 use super::include::{MAX_WORKTREEINCLUDE_BYTES, copy_worktree_includes};
 use super::*;
 
-fn run_git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn run_git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -27,13 +26,13 @@ fn run_git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     tmp: tempfile::TempDir,
-    repo: PathBuf,
-    data: PathBuf,
+    pub(super) repo: PathBuf,
+    pub(super) data: PathBuf,
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("project");
     let data = tmp.path().join("data");
@@ -44,79 +43,6 @@ fn fixture() -> Fixture {
     run_git(&repo, &["commit", "--quiet", "-m", "init"]);
     let repo = repo.canonicalize().unwrap();
     Fixture { tmp, repo, data }
-}
-
-#[test]
-fn crash_locks_protect_from_remove_and_unlock_only_dead_daemon_pids() {
-    let f = fixture();
-    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
-    let dead_wt = store.create("claude").unwrap();
-    let live_wt = store.create("claude").unwrap();
-    let manual_wt = store.create("claude").unwrap();
-
-    store.lock_for_pid(&dead_wt.id, 999_001).unwrap();
-    store.lock_for_pid(&live_wt.id, std::process::id()).unwrap();
-    // Manual lock without the daemon prefix must stay locked.
-    run_git(
-        &f.repo,
-        &[
-            "worktree",
-            "lock",
-            "--reason",
-            "manual-hold",
-            "--",
-            manual_wt.path.to_str().unwrap(),
-        ],
-    );
-
-    assert_eq!(
-        store.get(&dead_wt.id).unwrap().locked_reason.as_deref(),
-        Some("ruvi-harness:pid:999001")
-    );
-
-    // Both regular and discard removal must refuse a locked worktree.
-    assert!(matches!(
-        store.remove(&dead_wt.id, false),
-        Err(WorktreeError::Locked { .. })
-    ));
-    assert!(matches!(
-        store.remove(&dead_wt.id, true),
-        Err(WorktreeError::Locked { .. })
-    ));
-
-    let unlocked = store.unlock_stale_locks_with(|pid| pid != 999_001).unwrap();
-    assert_eq!(unlocked, vec![dead_wt.id.clone()]);
-    assert!(store.get(&dead_wt.id).unwrap().locked_reason.is_none());
-    assert!(store.get(&live_wt.id).unwrap().locked_reason.is_some());
-    assert_eq!(
-        store.get(&manual_wt.id).unwrap().locked_reason.as_deref(),
-        Some("manual-hold")
-    );
-
-    store.unlock(&live_wt.id).unwrap();
-    store.unlock(&manual_wt.id).unwrap();
-    store.remove(&dead_wt.id, false).unwrap();
-    store.remove(&live_wt.id, false).unwrap();
-    store.remove(&manual_wt.id, false).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn real_dead_child_pid_is_detected_and_unlocked() {
-    let f = fixture();
-    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
-    let wt = store.create("claude").unwrap();
-
-    let mut child = Command::new("true").spawn().unwrap();
-    let dead_pid = child.id();
-    let _ = child.wait().unwrap();
-
-    assert!(is_pid_alive(std::process::id()));
-    assert!(!is_pid_alive(dead_pid));
-
-    store.lock_for_pid(&wt.id, dead_pid).unwrap();
-    assert_eq!(store.unlock_stale_locks().unwrap(), vec![wt.id.clone()]);
-    assert!(store.get(&wt.id).unwrap().locked_reason.is_none());
 }
 
 #[test]
@@ -205,58 +131,6 @@ fn worktreeinclude_rejects_symlinks_and_enforces_byte_budget() {
     assert_eq!(report.copied, vec![PathBuf::from(".env")]);
     assert!(report.skipped.contains(&PathBuf::from("secret-link")));
     assert!(report.skipped.contains(&PathBuf::from("big.bin")));
-}
-
-#[test]
-fn an_agents_lock_ends_with_it_and_the_users_stays() {
-    let f = fixture();
-    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
-    let id = store.create("claude").unwrap().id;
-    let reason = || store.get(&id).unwrap().locked_reason;
-
-    let ours = format_pid_lock_reason(std::process::id());
-    let lock = store.lock_for_agent(&id).unwrap();
-    assert_eq!(reason(), Some(ours));
-    drop(lock);
-    assert_eq!(reason(), None);
-
-    // The number of a daemon that died, which another program has now.
-    let mut other = Command::new("sleep").arg("60").spawn().unwrap();
-    store.lock_for_pid(&id, other.id()).unwrap();
-    let taken = store.lock_for_agent(&id);
-    other.kill().unwrap();
-    other.wait().unwrap();
-    if cfg!(target_os = "linux") {
-        assert!(taken.unwrap().is_some());
-        assert_eq!(reason(), None);
-    } else {
-        // Elsewhere the program's name is not known, so the lock stays.
-        assert!(matches!(taken, Err(WorktreeError::Locked { .. })));
-        store.unlock(&id).unwrap();
-    }
-
-    let path = store.get(&id).unwrap().path;
-    let lock = ["worktree", "lock", "--", path.to_str().unwrap()];
-    run_git(&f.repo, &lock);
-    assert!(store.lock_for_agent(&id).unwrap().is_none());
-    assert_eq!(reason().as_deref(), Some(""));
-}
-
-/// The computer went off with the agent running, and its worktree was deleted.
-#[test]
-fn a_locked_worktree_that_is_gone_is_made_again() {
-    let f = fixture();
-    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
-    let made = store.create("claude").unwrap();
-    store.lock_for_pid(&made.id, std::process::id()).unwrap();
-    std::fs::remove_dir_all(&made.path).unwrap();
-
-    store.unlock_left(&made.id).unwrap();
-    let (again, remade) = store
-        .get_or_remake(&made.id, || Ok("HEAD".to_owned()))
-        .unwrap();
-    assert!(remade);
-    assert!(again.path.join("tracked.txt").exists());
 }
 
 #[test]

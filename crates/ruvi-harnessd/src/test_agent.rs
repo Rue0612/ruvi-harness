@@ -29,6 +29,7 @@ use crate::supervisor_models::RunningModel;
 use crate::worktrees::{AgentGit, BRANCH_PREFIX, WorktreeStore};
 
 pub const ID: &str = "claude-1";
+pub const TITLE: &str = "Fix the counter";
 
 #[derive(Debug)]
 struct NoopTools;
@@ -75,7 +76,7 @@ pub fn fixture_with_config(config: HarnessConfig) -> Fixture {
         id: ID.to_owned(),
         backend: "claude".to_owned(),
         session_id: "s-1".to_owned(),
-        title: Some("Fix the counter".to_owned()),
+        title: Some(TITLE.to_owned()),
         last_used: now(),
         remade: false,
         reviewed: None,
@@ -167,10 +168,7 @@ impl Fixture {
             marked: Arc::new(MarkedMessages::default()),
             accepted: Arc::new(AcceptedCode::new(Box::new(NoopTools))),
             stats: Arc::new(AgentStats::disabled()),
-            activity: Activity::new(
-                Arc::new(Changes::default()),
-                Some("Fix the counter".to_owned()),
-            ),
+            activity: Activity::new(Arc::new(Changes::default()), Some(TITLE.to_owned())),
             chat: key,
             secrets,
             stopped: AtomicBool::new(false),
