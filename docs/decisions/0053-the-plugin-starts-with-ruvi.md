@@ -1,6 +1,6 @@
 # 0053. The plugin starts with Ruvi
 
-Accepted, 2026-12-26. Changed by [0083](./0083-open-ruvis-tell-each-other.md): with `teams` off it still tells the other Ruvis what its agents do, and lists what waits there.
+Accepted, 2026-12-26. Changed by [0085](./0085-open-ruvis-tell-each-other.md): with `teams` off it still tells the other Ruvis what its agents do, and lists what waits there.
 
 **Decision:** the manifest says `startup = true`: Ruvi starts the plugin right after the first screen, in every window. With `teams` on it lists at once what the teams wait for. With `teams` off it says and does nothing until first used, and problems with its config or grants wait for that use.
 

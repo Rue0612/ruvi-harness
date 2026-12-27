@@ -1,5 +1,5 @@
 //! How the open Ruvis tell each other what their agents do (harness decision
-//! `0083`): each listens on a socket of its own in one directory, and two of
+//! `0085`): each listens on a socket of its own in one directory, and two of
 //! them share one connection, on which each only tells. What is said is only
 //! in memory, and gone when the connection ends.
 //!

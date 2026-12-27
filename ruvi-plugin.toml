@@ -57,7 +57,7 @@ startup  = true
 # `:harness` forwards requests to `ruvi-harnessd` over its socket; no `exec`,
 # `network`, or `git-write` in the editor sandbox.
 # `listen-local`: the open Ruvis tell each other, over sockets in the plugin's
-# data, what their agents do and what waits for you (harness decision 0083).
+# data, what their agents do and what waits for you (harness decision 0085).
 # `open-links` lets it ask Ruvi to open the page where you sign in: Ruvi shows
 # the address and asks every time.
 request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links"]
