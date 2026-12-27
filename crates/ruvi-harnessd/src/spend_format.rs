@@ -1,4 +1,4 @@
-//! Human-readable formatting for token counts, USD spend, and soft budget
+//! Human-readable formatting for token counts, disk space, USD spend, and soft budget
 //! warning thresholds shared across `ruvi-harnessd` and `ruvi-harness`.
 
 use serde::Serialize;
@@ -8,6 +8,8 @@ pub const SOFT_WARNING_PERCENT: u64 = 80;
 
 /// Microdollars per one US cent (`$0.01`).
 const MICROS_PER_CENT: u128 = 10_000;
+/// Bytes of a GiB.
+const GIB: u128 = 1 << 30;
 /// Half a US cent in microdollars, for nearest-cent rounding.
 const HALF_CENT_MICROS: u128 = 5_000;
 
@@ -51,6 +53,13 @@ pub fn format_usd(micros: u64) -> String {
     }
     let cents = (micros + HALF_CENT_MICROS) / MICROS_PER_CENT;
     format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+/// Formats bytes in GiB with one decimal (`11.9 GiB`), rounded down.
+#[must_use]
+pub fn format_bytes(bytes: u64) -> String {
+    let tenths = u128::from(bytes) * 10 / GIB;
+    format!("{}.{} GiB", tenths / 10, tenths % 10)
 }
 
 /// Formats a token count in compact readable units (`420`, `4.2k`, `2M`).
