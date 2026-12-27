@@ -71,15 +71,15 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 
 **Edges** go from what is needed to what needs it: "used by", "implemented by", "verified by". Edges to a risk are red. Over 128, edges between groups go first.
 
-**Filters:** Added, Changed, Removed, Risks. With more than 8 nodes it opens as a map, otherwise step by step.
+**Filters:** Added, Changed, Removed, Risks. It always opens as a map, a small one too: the review is answered there (Ruvi decision 0061).
 
-**Text:** a fixed sentence with facts, like "Changed. 4 callers, 2 of them in this change." A symbol that only moved says from where or to where, and gets no test signal. The title has the lines. A node points to its file; pointing to the exact change waits for Ruvi decision 0028.
+**Text:** a fixed sentence with facts, like "Changed. 4 callers, 2 of them in this change." A symbol that only moved says from where or to where, and gets no test signal. The title has the lines. A node points to the lines of its symbol; a removed one, to its lines in the old text.
 
 **Actions:** ask (`r`), request a change (`e`) and explain (`x`), when Ruvi can show the answers.
 
 ## 4. Pointing at a change
 
-Ruvi gets a `line` in review targets (Ruvi decision 0028) and finds the change itself. Until then, targets are files.
+A review target has the first and last line of the symbol (Ruvi decision 0028), and Ruvi finds the changes itself. A node about a whole file has only the file. A Ruvi older than decision 0061 ignores the lines.
 
 **Rejected:** computing Ruvi's diff here. It breaks silently when Ruvi changes its own.
 
