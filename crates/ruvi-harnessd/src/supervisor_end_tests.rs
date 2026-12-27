@@ -1,8 +1,11 @@
+use collective::plan::Plan;
+use collective::team::{Team, Why};
 use serde_json::{Value, json};
 
 use super::*;
 use crate::config::HarnessConfig;
 use crate::day_spend::DaySpend;
+use crate::team_goals::{Goal, NewGoal};
 
 fn daemon(dir: &std::path::Path) -> Supervisor {
     Supervisor::with_config(dir, HarnessConfig::default())
@@ -118,4 +121,77 @@ fn a_retiring_daemon_refuses_only_turns() {
     drop(sup.enter("chat/save").unwrap());
     call(&sup, "daemon/stop", &json!({}));
     assert_eq!(sup.enter("chat/save").unwrap_err().0, RESTARTING);
+}
+
+const PLAN: &str = include_str!("../../collective/src/plan/example.toml");
+/// The tasks of that plan, each with its agent.
+const TASKS: [(&str, &str); 2] = [("save-tokens", "claude-1"), ("show-tokens", "claude-2")];
+
+/// Whether a daemon with only the goal that `prepare` left ends by itself,
+/// although the threads of that goal wake all the time.
+fn ends_with(prepare: impl FnOnce(&Supervisor, &str)) -> bool {
+    const GRACE: Duration = Duration::from_secs(1);
+    const LONGEST: Duration = Duration::from_secs(10);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let made = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .arg(&repo)
+        .status();
+    assert!(made.unwrap().success());
+    let agent = json!({ "kind": "driver", "command": ["/nonexistent"] });
+    let table = json!({ "max_global_agents": 1, "agents": { "claude": agent } });
+    let (config, problem) = HarnessConfig::from_value(&table);
+    assert_eq!(problem, None);
+    let sup = Supervisor::with_config(tmp.path().join("data"), config);
+    let new = NewGoal {
+        repo_root: repo.canonicalize().unwrap(),
+        backend: "claude".to_owned(),
+        team: Team::new(Plan::from_toml(PLAN).unwrap()).unwrap(),
+        max_tokens: None,
+        area: None,
+    };
+    let goal = sup.goals.add(new).unwrap();
+    prepare(&sup, &goal);
+    sup.run_goal(&goal);
+
+    let (tell, ended) = std::sync::mpsc::channel();
+    let waits = sup.clone();
+    thread::spawn(move || tell.send(waits.wait_for_end(true, GRACE)));
+    let start = std::time::Instant::now();
+    let left = loop {
+        sup.agents.changes().tell();
+        if let Ok(why) = ended.recv_timeout(Duration::from_millis(20)) {
+            break why == Leaving::Unused;
+        }
+        if start.elapsed() > LONGEST {
+            break false;
+        }
+    };
+    let paused = |goal: &Goal| goal.team.paused().map(str::to_owned);
+    assert_eq!(sup.goals.look(&goal, paused), Some(None));
+    left
+}
+
+#[test]
+fn a_team_that_waits_for_the_user_keeps_no_daemon() {
+    let stuck = |sup: &Supervisor, goal: &str| {
+        sup.goals.change(goal, |goal| {
+            for (task, agent) in TASKS {
+                goal.team.start(task, agent).unwrap();
+                goal.team.close(task, agent, Why::Stopped).unwrap();
+            }
+        });
+    };
+    assert!(ends_with(stuck));
+}
+
+/// The user's idle agents have every place, and nobody is there to end one.
+#[test]
+fn a_team_with_no_place_for_its_agent_keeps_no_daemon() {
+    let full = |sup: &Supervisor, _: &str| {
+        sup.acquire_agent_lease("claude").unwrap();
+    };
+    assert!(ends_with(full));
 }

@@ -87,7 +87,9 @@ impl Supervisor {
                 let sides = pair.each_ref().map(Reviewed::side);
                 (!tested.contains(&sides)).then_some((pair, sides))
             });
-            let runs = next.zip(self.life.enter(Kind::Turn));
+            // Entered only with a test to run: each entry keeps the daemon a
+            // while longer.
+            let runs = next.and_then(|test| Some((test, self.life.enter(Kind::Turn)?)));
             let Some(((pair, sides), _busy)) = runs else {
                 self.agents.changes().wait(seen, LONGEST_WAIT);
                 continue;
