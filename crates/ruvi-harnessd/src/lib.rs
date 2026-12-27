@@ -11,7 +11,7 @@
 //! `SO_PEERCRED` local Unix socket boundary ([`socket`]), the daemon client
 //! ([`client`]), per-connection serving with asks back to the client
 //! ([`connection`], [`peer`]), the process and its end ([`daemon`],
-//! [`lifetime`], [`daemon_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
+//! [`lifetime`], [`daemon_lock`], [`file_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
 //! [`collective`] and [`ruvi_harness_sandbox`]. Also hosts the unified agent
 //! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
@@ -82,6 +82,7 @@ pub mod daemon_lock;
 mod day_spend;
 pub mod disk;
 pub mod explain;
+pub mod file_lock;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
