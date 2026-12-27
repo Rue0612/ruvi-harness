@@ -98,7 +98,7 @@ fn daemon(dir: &Path, handlers: Vec<(&'static str, Handler)>) -> JoinHandle<()> 
         let count = handlers.lock().unwrap().len();
         let served: Vec<JoinHandle<()>> = (0..count)
             .map(|_| {
-                let (stream, _) = listener.accept_verified().unwrap();
+                let stream = listener.accept().unwrap();
                 let handlers = Arc::clone(&handlers);
                 std::thread::spawn(move || {
                     let mut writer = stream.try_clone().unwrap();

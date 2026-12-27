@@ -15,7 +15,7 @@ use crate::review_wire::Plan;
 fn daemon(dir: &Path, answer: Value) -> JoinHandle<Value> {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept_verified().unwrap();
+        let stream = listener.accept().unwrap();
         let mut writer = stream.try_clone().unwrap();
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).unwrap();

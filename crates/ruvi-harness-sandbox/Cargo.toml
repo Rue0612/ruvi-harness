@@ -28,5 +28,9 @@ tempfile.workspace = true
 name = "real_zones"
 harness = false
 
+[[test]]
+name = "agent_sockets"
+harness = false
+
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-//! End-to-end thin-plugin `:harness` IPC over `0700` `daemon.sock` (`SO_PEERCRED`),
+//! End-to-end thin-plugin `:harness` IPC over `0700` `daemon.sock`,
 //! configured from trusted TOML.
 
 #![cfg(unix)]
@@ -55,7 +55,7 @@ impl ServerHandle {
 
         let join = std::thread::spawn(move || {
             while !stop_flag.load(Ordering::Acquire) {
-                let Ok((stream, _)) = listener.accept_verified() else {
+                let Ok(stream) = listener.accept() else {
                     break;
                 };
                 if stop_flag.load(Ordering::Acquire) {

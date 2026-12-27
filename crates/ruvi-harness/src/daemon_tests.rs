@@ -33,7 +33,7 @@ impl Played {
         let listener = DaemonSocket::bind(socket).unwrap();
         let played = self.clone();
         std::thread::spawn(move || {
-            while let Ok((mut stream, _)) = listener.accept_verified() {
+            while let Ok(mut stream) = listener.accept() {
                 let played = played.clone();
                 std::thread::spawn(move || played.answer(&mut stream));
             }

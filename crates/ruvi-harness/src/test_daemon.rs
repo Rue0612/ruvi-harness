@@ -38,7 +38,7 @@ pub fn serve_live(
     let listener = DaemonSocket::bind(socket).unwrap();
     let handle = Arc::new(handle);
     std::thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept_verified() {
+        while let Ok(mut stream) = listener.accept() {
             let handle = Arc::clone(&handle);
             std::thread::spawn(move || {
                 let mut line = String::new();
