@@ -46,8 +46,10 @@ pub(crate) fn collect_dot_env_guards(
     Ok(())
 }
 
-/// Whether a file of this name holds secrets.
-fn is_secret_env_name(name: &str) -> bool {
+/// Whether a file of this name holds secrets: `.env`, `.envrc` and those with
+/// a suffix, except templates such as `.env.example`.
+#[must_use]
+pub fn is_secret_env_name(name: &str) -> bool {
     SECRET_ENV_NAMES
         .iter()
         .filter_map(|secret| name.strip_prefix(secret))

@@ -2,7 +2,7 @@
 //! names, with no value or comment of the original.
 //!
 //! A sensitive key shows a canary, which stops the agent when it leaves the
-//! sandbox. Everything else shows [`HIDDEN`], which never does: reading
+//! sandbox. Everything else shows [`HIDDEN_VALUE`], which never does: reading
 //! ordinary settings must not stop an agent.
 
 use std::collections::BTreeSet;
@@ -15,7 +15,7 @@ use crate::credential_shape::looks_like_credential;
 use crate::env_file::{EnvAssignment, EnvEntry, MIN_WATCHED_LEN, parse_env_file};
 
 /// What an agent sees in place of a comment or an ordinary value.
-const HIDDEN: &str = "hidden-by-ruvi-harness";
+pub const HIDDEN_VALUE: &str = "hidden-by-ruvi-harness";
 /// Punctuation around a word of a comment that isn't part of it.
 const AROUND_WORDS: [char; 11] = ['"', '\'', '`', ',', ';', '(', ')', '<', '>', '[', ']'];
 
@@ -61,7 +61,7 @@ impl<'a> EnvOverlay<'a> {
     /// Registers what to look for in `registry` and returns the text to show.
     pub(crate) fn register(self, registry: &mut CanaryRegistry) -> String {
         for text in self.watched.into_iter().flatten() {
-            if !text.starts_with(CANARY_PREFIX) && text != HIDDEN {
+            if !text.starts_with(CANARY_PREFIX) && text != HIDDEN_VALUE {
                 registry.register_secret(text);
             }
         }
@@ -70,7 +70,7 @@ impl<'a> EnvOverlay<'a> {
             match entry {
                 EnvEntry::Other(blank) if comment_text(blank).is_empty() => out.push_str(blank),
                 EnvEntry::Other(_) => {
-                    let _ = writeln!(out, "# {HIDDEN}");
+                    let _ = writeln!(out, "# {HIDDEN_VALUE}");
                 }
                 EnvEntry::Assignment(found) => {
                     let shown = if has_canary(entry) {
@@ -78,7 +78,7 @@ impl<'a> EnvOverlay<'a> {
                     } else if found.is_empty() {
                         String::new()
                     } else {
-                        HIDDEN.to_owned()
+                        HIDDEN_VALUE.to_owned()
                     };
                     let _ = writeln!(out, "{}{}={shown}", found.prefix, found.key);
                 }
