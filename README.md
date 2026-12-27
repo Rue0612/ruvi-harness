@@ -77,7 +77,7 @@ Start the daemon, then use `:harness` in Ruvi:
 ruvi-harnessd
 ```
 
-Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. To build it yourself, use Rust 1.89+: `cargo build --workspace --release --locked`.
+Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. Keep `ruvi-harnessd` and `ruvi-harness-indexer` in the same folder, without the platform in their names: the daemon looks for the indexer there, and without it a review has no map. To build it yourself, use Rust 1.89+: `cargo build --workspace --release --locked`.
 
 ## Commands
 

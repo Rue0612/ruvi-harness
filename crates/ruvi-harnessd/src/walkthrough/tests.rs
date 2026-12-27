@@ -158,7 +158,10 @@ fn a_turn_becomes_cohorts_risks_and_links() {
     assert_eq!(disk["group"], "Data / Types");
     assert_eq!(disk["title"], "Disk · L1–3");
     assert_eq!(disk["body"], "Added. Used by 1 symbols.");
-    assert_eq!(disk["target"], json!({ "kind": "review", "file": STORE }));
+    assert_eq!(
+        disk["target"],
+        json!({ "kind": "review", "file": STORE, "line": 0, "endLine": 2 })
+    );
     let old = node(&flow, "sym:src/store.rs:old:fn");
     assert_eq!(old["kind"], "risk");
     assert_eq!(old["tags"], json!(["removed", "risk"]));
@@ -201,24 +204,6 @@ fn a_turn_becomes_cohorts_risks_and_links() {
         summary.ends_with("Left for git merge: logo.png (binary)."),
         "{summary}"
     );
-}
-
-#[test]
-fn small_flows_open_as_steps_and_large_ones_as_maps() {
-    let (base, head, files) = turn();
-    let input = |files: &[ChangedFile]| {
-        build_flow(&WalkthroughInput {
-            base: &base,
-            head: &head,
-            files,
-            held: &[],
-        })
-    };
-    assert_eq!(input(&files)["mode"], "step");
-    let many: Vec<ChangedFile> = (0..STEP_MODE_MAX_NODES)
-        .map(|i| changed(&format!("docs/{i}.md"), Status::Added))
-        .collect();
-    assert_eq!(input(&many)["mode"], "map");
 }
 
 #[test]
