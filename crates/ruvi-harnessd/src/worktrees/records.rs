@@ -9,15 +9,17 @@
 //! lock with the reason [`MAKING`]. Left there, it says that files are missing:
 //! nobody worked in it yet, and it is made again.
 
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock, RwLockWriteGuard};
 
 use collective::private_fs::create_private_dir;
 
 use super::{
-    AgentWorktree, DOT_GIT, GIT_WORKTREES_DIR, GITDIR_FILE, WorktreeError, WorktreeStore, leftovers,
+    AgentWorktree, DOT_GIT, GIT_WORKTREES_DIR, GITDIR_FILE, WorktreeError, WorktreeStore,
+    leftovers, locks::OWNER_RIGHTS,
 };
 
 /// Read while a worktree is made, written to remove one or its record.
@@ -66,11 +68,42 @@ fn lock_reason(record: &Path) -> io::Result<Option<String>> {
     }
 }
 
-/// Deletes the directory `path`, if it is there.
+/// Deletes the directory `path`, if it is there. A link is not followed.
 fn delete(path: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(path) {
+    let mut deleted = fs::remove_dir_all(path);
+    // The agent can take the owner's rights on what it made away.
+    if matches!(&deleted, Err(err) if err.kind() == ErrorKind::PermissionDenied) {
+        give_rights_back(path)?;
+        deleted = fs::remove_dir_all(path);
+    }
+    match deleted {
         Err(err) if err.kind() != ErrorKind::NotFound => Err(err),
         _ => Ok(()),
+    }
+}
+
+/// Lets the owner delete what is in the directory `path`.
+fn give_rights_back(path: &Path) -> io::Result<()> {
+    let mut dirs = vec![path.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        fs::set_permissions(&dir, Permissions::from_mode(OWNER_RIGHTS))?;
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            // Of the entry itself, never of what a link leads to.
+            if entry.file_type()?.is_dir() {
+                dirs.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether there is no worktree at `path`. Fails when that can't be known.
+fn is_gone(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path.join(DOT_GIT)) {
+        Ok(_) => Ok(false),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(true),
+        Err(err) => Err(err),
     }
 }
 
@@ -82,14 +115,15 @@ impl WorktreeStore {
         let entries = fs::read_dir(self.records_dir()).ok()?;
         entries.flatten().map(|e| e.path()).find(|entry| {
             fs::read_to_string(entry.join(GITDIR_FILE))
-                .is_ok_and(|text| canonical(Path::new(text.trim_end())) == wanted)
+                // It can be relative to the record.
+                .is_ok_and(|text| canonical(&entry.join(text.trim_end())) == wanted)
         })
     }
 
     /// [`Self::record_of`] a worktree that is there and was made to the end.
     pub(super) fn whole_record_of(&self, path: &Path) -> Option<PathBuf> {
         self.record_of(path).filter(|record| {
-            path.join(DOT_GIT).exists()
+            is_gone(path).is_ok_and(|gone| !gone)
                 && lock_reason(record).is_ok_and(|reason| reason.as_deref() != Some(MAKING))
         })
     }
@@ -99,7 +133,7 @@ impl WorktreeStore {
     }
 
     /// Makes a worktree at `path` and runs `finish` on it. Until both are done
-    /// it counts as gone; if one fails, nothing of it stays. A worktree there
+    /// it counts as gone; if one fails, its files and record go. A worktree there
     /// that is gone or half made goes first.
     pub(super) fn add_worktree(
         &self,
@@ -108,25 +142,33 @@ impl WorktreeStore {
         finish: impl FnOnce() -> Result<(), WorktreeError>,
     ) -> Result<(), WorktreeError> {
         self.forget(path)?;
-        let start = match checkout {
-            Checkout::NewBranch(_, start) => {
+        let (start, new_branch) = match checkout {
+            Checkout::NewBranch(branch, start) => {
                 let commit = format!("{start}^{{commit}}");
                 let args = ["rev-parse", "--verify", "--end-of-options", &commit];
-                self.repo().run(&args)?
+                let was_there = self.has_branch(branch);
+                (self.repo().run(&args)?, (!was_there).then_some(branch))
             }
-            Checkout::Branch(start) | Checkout::Detached(start) => start.to_owned(),
+            Checkout::Branch(start) | Checkout::Detached(start) => (start.to_owned(), None),
         };
         let made = self.make(path, checkout, &start, finish);
         if made.is_err() {
             // The first error says more than one of these.
             let _ = self.forget(path);
-            if let Checkout::NewBranch(branch, _) = checkout {
-                // Only while it is where it was made.
+            if let Some(branch) = new_branch {
+                // Only while it is where it was made. In a sandbox git can't,
+                // and the branch is all that stays.
                 let full = format!("refs/heads/{branch}");
                 let _ = self.repo().run(&["update-ref", "-d", &full, &start]);
             }
         }
         made
+    }
+
+    fn has_branch(&self, branch: &str) -> bool {
+        let full = format!("refs/heads/{branch}");
+        let args = ["show-ref", "--verify", "--quiet", &full];
+        self.repo().run(&args).is_ok()
     }
 
     fn make(
@@ -137,10 +179,7 @@ impl WorktreeStore {
         finish: impl FnOnce() -> Result<(), WorktreeError>,
     ) -> Result<(), WorktreeError> {
         let _making = RECORDS.read().unwrap_or_else(PoisonError::into_inner);
-        let records = self.records_dir();
-        if !records.is_dir() {
-            fs::create_dir(&records).map_err(|_| WorktreeError::NoRecords(records))?;
-        }
+        self.create_records_dir()?;
         let path = path.to_string_lossy();
         let mut add = vec!["worktree", "add", "--quiet", "--lock", "--reason", MAKING];
         match checkout {
@@ -148,7 +187,7 @@ impl WorktreeStore {
                 leftovers::clear_branch(&self.common_dir, branch)?;
                 add.extend(["-b", branch]);
             }
-            Checkout::Branch(_) => {}
+            Checkout::Branch(branch) => leftovers::clear_branch(&self.common_dir, branch)?,
             Checkout::Detached(_) => add.push("--detach"),
         }
         self.repo()
@@ -156,6 +195,17 @@ impl WorktreeStore {
         finish()?;
         self.repo().run(&["worktree", "unlock", "--", &path])?;
         Ok(())
+    }
+
+    /// Makes the directory of the records, which git deletes with the last one.
+    fn create_records_dir(&self) -> Result<(), WorktreeError> {
+        let dir = self.records_dir();
+        match fs::create_dir(&dir) {
+            Err(_) if dir.is_dir() => Ok(()),
+            Err(err) if err.kind() == ErrorKind::StorageFull => Err(err.into()),
+            Err(_) => Err(WorktreeError::NoRecords(dir)),
+            Ok(()) => Ok(()),
+        }
     }
 
     /// Removes the record of the worktree at `path` when that is gone, and
@@ -168,7 +218,7 @@ impl WorktreeStore {
         };
         match lock_reason(&record)?.as_deref() {
             Some(MAKING) => delete(path)?,
-            None if !path.join(DOT_GIT).exists() => {}
+            None if is_gone(path)? => {}
             _ => return Ok(()),
         }
         Ok(delete(&record)?)

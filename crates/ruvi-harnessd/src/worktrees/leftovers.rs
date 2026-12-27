@@ -23,6 +23,8 @@ pub(super) const LOCK_SUFFIX: &str = ".lock";
 const HEAD_FILE: &str = "HEAD";
 /// Start of that file, when it is on an agent's branch.
 const HEAD_ON_BRANCH: &str = "ref: refs/heads/";
+/// Directory of a record's own refs, in a repository with git's newer format.
+const REFTABLE_DIR: &str = "reftable";
 /// Directory of the branches, inside the git directory.
 const BRANCHES_DIR: &str = "refs/heads";
 
@@ -40,17 +42,26 @@ impl WorktreeStore {
 
 /// Removes the locks in `record` and the one of the agent's branch it is on.
 fn clear(common_dir: &Path, record: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(record)? {
-        let entry = entry?;
-        if entry.file_name().to_string_lossy().ends_with(LOCK_SUFFIX) {
-            remove(&entry.path())?;
-        }
+    clear_dir(record)?;
+    let table = record.join(REFTABLE_DIR);
+    if table.is_dir() {
+        clear_dir(&table)?;
     }
     let head = fs::read_to_string(record.join(HEAD_FILE))?;
     match head.trim_end().strip_prefix(HEAD_ON_BRANCH) {
         Some(branch) => clear_branch(common_dir, branch),
         None => Ok(()),
     }
+}
+
+fn clear_dir(dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().ends_with(LOCK_SUFFIX) {
+            remove(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Removes the lock of `branch`, if it is an agent's.

@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::records::{MAKING, REMOVING_PREFIX};
+use super::records::{Checkout, MAKING, REMOVING_PREFIX};
 use super::scratch::scratch_git;
 use super::tests::{Fixture, agent_refs, fixture, run_git};
 use super::*;
@@ -250,6 +250,7 @@ fn a_worktree_that_could_not_be_made_leaves_nothing() {
 fn no_setting_of_the_project_makes_git_write_elsewhere() {
     let fx = fixture();
     for (name, value) in [
+        ("core.preferSymlinkRefs", "true"),
         ("branch.autoSetupMerge", "always"),
         ("branch.autoSetupRebase", "always"),
         ("gc.auto", "1"),
@@ -294,4 +295,122 @@ fn missing_records_are_said() {
         Err(WorktreeError::NoRecords(_))
     ));
     assert_eq!(agent_refs(&fx.repo), "");
+}
+
+/// Git locks the branch while it checks the files out.
+#[test]
+fn a_kill_in_the_middle_of_a_checkout_does_not_stop_the_agent_for_good() {
+    let fx = fixture();
+    let store = store(&fx);
+    let made = store.create("claude").unwrap();
+    unfinish(&fx, &made.path);
+    let branch = store.common_dir().join("refs/heads").join(&made.branch);
+    let lock = || plant(&branch.with_extension("lock"));
+    lock();
+    assert!(store.get_or_remake(&made.id, || store.head()).unwrap().1);
+    unfinish(&fx, &made.path);
+    lock();
+    let removed = store.remove(&made.id, true).unwrap();
+    assert!(removed.branch_kept.is_none());
+}
+
+#[test]
+fn a_record_with_a_relative_path_is_found() {
+    let fx = fixture();
+    let store = store(&fx);
+    let made = store.create("claude").unwrap();
+    let record = store.git_dir_of(&made).unwrap();
+    // `.git/worktrees/claude-1` is four levels below what both are in.
+    let path = made.path.strip_prefix(fx.repo.parent().unwrap()).unwrap();
+    let relative = format!("../../../../{}/.git\n", path.display());
+    fs::write(record.join("gitdir"), relative).unwrap();
+    assert_eq!(store.git_dir_of(&made).unwrap(), record);
+}
+
+/// Without the right to look, nobody knows that a worktree is gone.
+#[cfg(unix)]
+#[test]
+fn a_worktree_that_can_not_be_entered_keeps_its_record() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = fixture();
+    let store = store(&fx);
+    let made = store.create("claude").unwrap();
+    let rights = |mode| fs::set_permissions(&made.path, fs::Permissions::from_mode(mode));
+    rights(0o000).unwrap();
+    // Root can enter it anyway.
+    let _ = store.forget(&made.path);
+    rights(0o700).unwrap();
+    assert!(store.record_of(&made.path).is_some());
+}
+
+/// An agent can take its owner's rights away, on any directory it made.
+#[cfg(unix)]
+#[test]
+fn a_directory_without_rights_goes_too() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = fixture();
+    let store = store(&fx);
+    let made = store.create("claude").unwrap();
+    let outside = fx.data.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o500)).unwrap();
+    let closed = made.path.join("one/two");
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("file"), "x").unwrap();
+    std::os::unix::fs::symlink(&outside, closed.join("link")).unwrap();
+    for dir in [&closed, closed.parent().unwrap()] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    store.remove(&made.id, true).unwrap();
+    assert_eq!(fs::read_dir(store.base()).unwrap().count(), 0);
+    let rights = fs::metadata(&outside).unwrap().permissions().mode();
+    assert_eq!(rights & 0o777, 0o500, "a link is not followed");
+}
+
+/// A fetch can bring one.
+#[test]
+fn a_tag_with_the_name_of_a_branch_hides_no_agent() {
+    let fx = fixture();
+    let store = store(&fx);
+    let made = store.create("claude").unwrap();
+    run_git(&fx.repo, &["tag", &made.branch]);
+    fs::remove_dir_all(&made.path).unwrap();
+    run_git(&fx.repo, &["worktree", "prune"]);
+    assert!(store.get(&made.id).unwrap().missing);
+    let (again, _) = store.get_or_remake(&made.id, || store.head()).unwrap();
+    assert_eq!(again, made);
+    assert_eq!(store.create("claude").unwrap().id, "claude-2");
+}
+
+#[test]
+fn a_branch_that_was_there_is_not_undone() {
+    let fx = fixture();
+    let store = store(&fx);
+    let branch = "ruvi/agent/claude-1";
+    run_git(&fx.repo, &["branch", branch]);
+    let new = Checkout::NewBranch(branch, "HEAD");
+    let made = store.add_worktree(&store.base().join("claude-1"), new, || Ok(()));
+    assert!(made.is_err());
+    assert_eq!(agent_refs(&fx.repo), branch);
+}
+
+/// Its Git data is inside the project around it, so nothing is made.
+#[test]
+fn a_submodule_says_why_no_agent_works_there() {
+    let fx = fixture();
+    let library = fx.repo.parent().unwrap().join("library");
+    fs::rename(&fx.repo, &library).unwrap();
+    fs::create_dir(&fx.repo).unwrap();
+    run_git(&fx.repo, &["init", "--quiet"]);
+    let path = library.to_string_lossy();
+    let allow = "protocol.file.allow=always";
+    let add = ["-c", allow, "submodule", "--quiet", "add", &path, "part"];
+    run_git(&fx.repo, &add);
+    let part = fx.repo.join("part");
+    let error = WorktreeStore::open(&part, &fx.data).unwrap_err();
+    assert!(matches!(&error, WorktreeError::NoProject(at) if *at == part));
+    assert!(error.to_string().contains("submodule"), "{error}");
+    assert!(!fx.data.exists());
 }

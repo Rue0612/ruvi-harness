@@ -455,11 +455,38 @@ fn a_directory_that_leads_elsewhere_is_made_again() {
     again();
     assert!(!alternates.exists());
 
+    std::fs::write(dir.join("commondir"), format!("{}\n", outside.display())).unwrap();
+    again();
+    assert!(!dir.join("commondir").exists());
+
+    // A full disk leaves it empty.
+    std::fs::write(own.zone().link, "").unwrap();
+    again();
+    assert_ne!(std::fs::read_to_string(own.zone().link).unwrap(), "");
+
     for name in [PACK_DIR, "objects", "refs"] {
         std::fs::remove_dir_all(dir.join(name)).unwrap();
         std::os::unix::fs::symlink(&outside, dir.join(name)).unwrap();
         again();
         assert!(!dir.join(name).is_symlink(), "{name}");
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{name}");
+    }
+
+    // The directory itself, and the one it is in, lead to the project.
+    let theirs = fx.repo.join(".git");
+    for (link, target) in [
+        (dir.as_path(), theirs.as_path()),
+        (dir.parent().unwrap(), &fx.repo),
+    ] {
+        let text = std::fs::read_to_string(own.zone().link).unwrap();
+        std::fs::remove_dir_all(link).unwrap();
+        std::os::unix::fs::symlink(target, link).unwrap();
+        if link != dir {
+            std::fs::write(own.zone().link, text).unwrap();
+        }
+        again();
+        assert!(!link.is_symlink(), "{}", link.display());
+        assert!(!theirs.join("shallow").exists());
+        git(&fx.repo, &["fsck", "--strict"]);
     }
 }

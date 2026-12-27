@@ -10,6 +10,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use collective::private_fs::create_private_dir;
@@ -30,6 +31,8 @@ const SHALLOW_FILE: &str = "shallow";
 pub(super) const INDEX_FILE: &str = "index";
 /// Git's configuration, inside a git directory.
 pub(super) const CONFIG_FILE: &str = "config";
+/// File that sends git to another directory for all that worktrees share.
+const COMMON_DIR_FILE: &str = "commondir";
 /// Objects, inside a git directory.
 const OBJECTS_DIR: &str = "objects";
 /// Git's variable that names the objects directory it writes in.
@@ -89,10 +92,31 @@ impl AgentGit {
 
     /// Deletes it.
     pub(super) fn remove(&self) -> std::io::Result<()> {
-        if self.root.exists() {
-            fs::remove_dir_all(&self.root)?;
+        match fs::remove_dir_all(&self.root) {
+            Err(err) if err.kind() != ErrorKind::NotFound => Err(err),
+            _ => Ok(()),
         }
-        Ok(())
+    }
+
+    /// The text of the file mounted over the worktree's `.git`.
+    fn link_text(&self) -> String {
+        format!("gitdir: {}\n", self.dir.display())
+    }
+
+    /// Whether it was made to the end, git was never stopped while it wrote
+    /// there, and nothing in it leads elsewhere. Only the daemon writes there,
+    /// but it would follow what somebody else put.
+    fn is_whole(&self) -> std::io::Result<bool> {
+        let is_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|found| found.is_dir());
+        let is_file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|found| found.is_file());
+        let made = is_dir(&self.root)
+            && is_dir(&self.dir)
+            && is_file(&self.link)
+            && fs::read(&self.link)? == self.link_text().into_bytes();
+        let leads_away = [&format!("{OBJECTS_DIR}/{ALTERNATES_FILE}"), COMMON_DIR_FILE]
+            .into_iter()
+            .any(|file| fs::symlink_metadata(self.dir.join(file)).is_ok());
+        Ok(made && !leads_away && !has_lock_or_link(&self.dir)?)
     }
 
     /// Git run on this directory alone, away from the worktree's files. The
@@ -129,7 +153,7 @@ impl WorktreeStore {
         let real = self.git_of(&real_dir, worktree)?;
         let tip = real.run(&["rev-parse", "--verify", "HEAD^{commit}"])?;
         let tip = tip.as_str();
-        if !git.link.is_file() || !is_sound(&git.dir)? {
+        if !git.is_whole()? {
             self.create_agent_git(&real, branch, git)?;
         }
         let old = git.head();
@@ -200,7 +224,7 @@ impl WorktreeStore {
         git.git()
             .run(&["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")])?;
         // Last: it marks the directory as created.
-        fs::write(&git.link, format!("gitdir: {}\n", git.dir.display()))?;
+        fs::write(&git.link, git.link_text())?;
         Ok(())
     }
 }
@@ -264,22 +288,17 @@ fn quoted(path: &Path) -> String {
     format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Whether git was never stopped while it wrote in the git directory `dir`, and
-/// nothing there leads elsewhere. Only the daemon writes there, but it would
-/// follow what somebody else put.
-fn is_sound(dir: &Path) -> std::io::Result<bool> {
-    if dir.join(OBJECTS_DIR).join(ALTERNATES_FILE).exists() {
-        return Ok(false);
-    }
+/// Whether the git directory `dir` has a lock of git's or a link in it.
+fn has_lock_or_link(dir: &Path) -> std::io::Result<bool> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         let locked = entry.file_name().to_string_lossy().ends_with(LOCK_SUFFIX);
-        if locked || kind.is_symlink() || (kind.is_dir() && !is_sound(&entry.path())?) {
-            return Ok(false);
+        if locked || kind.is_symlink() || (kind.is_dir() && has_lock_or_link(&entry.path())?) {
+            return Ok(true);
         }
     }
-    Ok(true)
+    Ok(false)
 }
 
 /// Deletes the packs git did not finish: a kill or a full disk leaves them.

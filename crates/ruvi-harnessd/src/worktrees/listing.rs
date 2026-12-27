@@ -58,12 +58,13 @@ impl WorktreeStore {
     pub(super) fn agent_branches(&self) -> Result<Vec<String>, WorktreeError> {
         let refs = self.repo().run(&[
             "for-each-ref",
-            "--format=%(refname:short)",
+            "--format=%(refname)",
             &format!("refs/heads/{BRANCH_PREFIX}"),
         ])?;
         Ok(refs
             .lines()
-            .filter_map(|r| r.strip_prefix(BRANCH_PREFIX))
+            // Whole names: git changes the short one when a tag has it too.
+            .filter_map(|r| r.strip_prefix("refs/heads/")?.strip_prefix(BRANCH_PREFIX))
             .map(str::to_owned)
             .collect())
     }

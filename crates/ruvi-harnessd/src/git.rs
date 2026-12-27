@@ -34,6 +34,11 @@ const NO_AUTO_GC: &str = "gc.auto=0";
 const NO_AUTO_MAINTENANCE: &str = "maintenance.auto=false";
 /// Git's memory of solved conflicts, off: it is a directory of `.git` itself.
 const NO_RERERE: &str = "rerere.enabled=false";
+/// Records of worktrees with whole paths, not relative ones: those make git
+/// change the project's config.
+const NO_RELATIVE_PATHS: &str = "worktree.useRelativePaths=false";
+/// `HEAD` as a file and not a link.
+const NO_SYMLINK_REFS: &str = "core.preferSymlinkRefs=false";
 /// CLI flag disabling git's pager.
 const NO_PAGER_FLAG: &str = "--no-pager";
 /// The git program, looked up in `$PATH`.
@@ -172,6 +177,10 @@ impl Git {
                 NO_AUTO_MAINTENANCE,
                 "-c",
                 NO_RERERE,
+                "-c",
+                NO_RELATIVE_PATHS,
+                "-c",
+                NO_SYMLINK_REFS,
             ])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")

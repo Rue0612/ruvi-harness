@@ -90,6 +90,12 @@ pub enum WorktreeError {
     /// The project is not inside a git repository.
     #[error("not a git repository: {0}")]
     NotARepo(PathBuf),
+    /// The project's Git data is not in a `.git` directory of its own.
+    #[error(
+        "agents don't work in `{}`: it is a submodule or a bare repository. Open the project it belongs to",
+        .0.display()
+    )]
+    NoProject(PathBuf),
     /// The agent name is empty, too long or has characters other than
     /// `a-z`, `0-9` and `-`.
     #[error(
@@ -262,7 +268,7 @@ impl WorktreeStore {
             Some(name) if name == DOT_GIT => common_dir.parent().map(Path::to_path_buf),
             _ => None,
         }
-        .ok_or_else(|| WorktreeError::NotARepo(project.to_path_buf()))?;
+        .ok_or_else(|| WorktreeError::NoProject(project.to_path_buf()))?;
         let key = project_key(&repo_root);
         let base = data_dir.join(WORKTREES_DIR).join(&key);
         Ok(Self {

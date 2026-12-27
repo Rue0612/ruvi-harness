@@ -1,6 +1,6 @@
 //! Removing the worktree of an agent.
 
-use super::{AgentWorktree, WorktreeError, WorktreeStore, locks};
+use super::{AgentWorktree, WorktreeError, WorktreeStore, leftovers, locks};
 use crate::git::GitError;
 
 /// What [`WorktreeStore::remove`] did.
@@ -44,6 +44,8 @@ impl WorktreeStore {
             self.take_away(&entry)?;
         }
         drop(unused);
+        // Nothing uses the branch now: a lock on it is of a git that is gone.
+        leftovers::clear_branch(&self.common_dir, &entry.branch)?;
         let branch_kept = self
             .repo()
             .run(&["branch", "-D", "--", &entry.branch])
