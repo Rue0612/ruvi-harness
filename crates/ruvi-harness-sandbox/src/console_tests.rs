@@ -6,33 +6,6 @@ use std::fs;
 use super::*;
 
 #[test]
-fn plan_mode_omits_write_tools_and_forbids_write_calls() {
-    let tools = vec![
-        ToolDescriptor {
-            name: "read_slice".into(),
-            access: ToolAccess::ReadOnly,
-        },
-        ToolDescriptor {
-            name: "apply_patch".into(),
-            access: ToolAccess::Write,
-        },
-    ];
-    let plan_tools = filter_tools_for_mode(ExecutionMode::Plan, &tools);
-    assert_eq!(plan_tools.len(), 1);
-    assert_eq!(plan_tools[0].name, "read_slice");
-
-    let build_tools = filter_tools_for_mode(ExecutionMode::Build, &tools);
-    assert_eq!(build_tools.len(), 2);
-
-    assert!(authorize_tool_call(ExecutionMode::Plan, &tools[0]).is_ok());
-    assert_eq!(
-        authorize_tool_call(ExecutionMode::Plan, &tools[1]),
-        Err(ToolAuthError::WriteForbiddenInPlan("apply_patch".into()))
-    );
-    assert!(authorize_tool_call(ExecutionMode::Build, &tools[1]).is_ok());
-}
-
-#[test]
 fn broker_routes_tier0_tier1_tier2_and_blocks_plan_mutations() {
     let tmp = tempfile::tempdir().unwrap();
     let wt = tmp.path().join("wt");

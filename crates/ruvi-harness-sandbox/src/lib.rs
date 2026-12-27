@@ -15,8 +15,8 @@
 //!   agent in Zone A starts as its MCP server.
 //! - [`canary`]: canary token generation, `.env` honeypot substitution, and
 //!   outbound secret scanning.
-//! - [`console`]: Tier 0/1/2 console policy broker and Plan vs. Build tool
-//!   schema enforcement.
+//! - [`console`]: Tier 0/1/2 console policy broker and Plan vs. Build
+//!   command enforcement.
 //! - [`cargo_shim`]: pure classification policy of the `cargo` command shim
 //!   (build/test/lint allow-list, offline, fail-closed denies).
 //! - [`git_shim`]: pure classification policy of the Zone A `git` command shim
@@ -29,9 +29,9 @@
 //!   Zone A loopback forwarder.
 //! - [`path_guard`]: symlink-safe component-wise path canonicalization
 //!   (preventing "Overpatch"-style symlink escapes).
-//! - [`zones`]: zero-trust three-zone (`Agent`, `Supervisor`, `Console`),
-//!   Tier 0/1/2 console policy, and single-parse strict ASCII [`zones::EgressHost`]
-//!   validation (closing SOCKS5/proxy null-byte allowlist bypasses).
+//! - [`zones`]: zero-trust three-zone (`Agent`, `Supervisor`, `Console`)
+//!   model and single-parse strict ASCII [`zones::EgressHost`] validation
+//!   (closing SOCKS5/proxy null-byte allowlist bypasses).
 
 pub mod bounded_line;
 mod bubblewrap;
@@ -94,8 +94,7 @@ pub use self::canary::{
 pub use self::cargo_shim::{CargoOutputKind, CargoShimDecision, classify_cargo};
 pub use self::console::{
     ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, EscalationRequest, ExecutionMode,
-    OPAQUE_SHELL_PROGRAMS, TIER0_NATIVE_TOOLS, ToolAccess, ToolAuthError, ToolDescriptor,
-    authorize_tool_call, filter_tools_for_mode,
+    OPAQUE_SHELL_PROGRAMS, TIER0_NATIVE_TOOLS,
 };
 pub use self::egress_proxy::{
     DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
@@ -112,7 +111,7 @@ pub use self::policy::{
     DEFAULT_CONSOLE_NOFILE, ResourceLimits, SandboxPolicy, SandboxedCommand,
 };
 pub use self::run_stop::RunStop;
-pub use self::zones::{ConsoleTier, EgressHost, EgressHostError, Zone};
+pub use self::zones::{EgressHost, EgressHostError, Zone};
 
 /// First argument that turns `ruvi-harness` / `ruvi-harnessd` into the sandbox
 /// trampoline.
