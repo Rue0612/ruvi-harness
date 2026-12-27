@@ -39,9 +39,8 @@ use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
-use crate::spend_format::TurnSpendSummary;
 use crate::supervisor::end::restarting;
-use crate::supervisor::leases::{TurnOutcome, turn_text};
+use crate::supervisor::leases::TurnOutcome;
 use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
@@ -87,6 +86,10 @@ pub(crate) struct AgentPromptParams {
     /// (harness ADR `0004`); without it every such tool is denied.
     #[serde(default)]
     pub(crate) confirm: bool,
+    /// Keep the turn for `turn/watch` until the client says with
+    /// `turn/saved` that its blocks are saved (decision 0077).
+    #[serde(default)]
+    pub(crate) keep: bool,
     /// Set to drop the prompt if it is still waiting for the turn before it.
     #[serde(skip)]
     pub(crate) cancelled: Option<Arc<AtomicBool>>,
@@ -249,21 +252,11 @@ impl Supervisor {
     ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
-        let turn = self.run_turn(&slot, req, peer);
-        self.close_if_idle(&slot);
-        let out = turn?;
-        let turn_usage: TurnSpendSummary = out.usage.summary();
-        Ok(json!({
-            "report": out.report,
-            "text": turn_text(&out.report),
-            "images": out.images,
-            "planIsOut": out.plan_is_out,
-            "proxyKilled": slot.proxy_killed(),
-            "quotaProblem": out.quota_problem,
-            "quotaWarnings": self.take_soft_warnings(&slot),
-            "turnUsage": turn_usage,
-            "budgetRemaining": self.budget_remaining(),
-        }))
+        if req.keep {
+            self.prompt_kept(&slot, req, peer)
+        } else {
+            self.prompt(&slot, req, peer)
+        }
     }
 
     /// Runs one turn, unless a spend cap refuses it, and returns its report,

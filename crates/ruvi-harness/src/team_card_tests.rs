@@ -54,10 +54,8 @@ fn one_agent_comes_first_and_closing_the_card_picks_nothing() {
 #[test]
 fn the_chat_keeps_how_the_card_ended() {
     let ask = ask(1, 1, 100);
-    let last = |ended| {
-        let words = words(&ask, Some(&ended));
-        words.lines().last().unwrap().to_owned()
-    };
+    assert!(words(&ask).starts_with(TITLE));
+    let last = |ended| how(&ended);
     assert_eq!(
         last(Ok(TeamChoice::OneAgent)),
         "chosen: One agent, start now"

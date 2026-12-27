@@ -31,6 +31,7 @@ mod fs_ops;
 mod handover;
 pub mod messages;
 mod record;
+pub mod turns;
 
 use fs_ops::{names, remove_tree};
 
@@ -190,6 +191,8 @@ pub struct Chats {
     locks: Arc<Mutex<HashMap<ChatKey, Weak<Mutex<()>>>>>,
     /// Per-chat message log state and byte-read counter.
     logs: messages::LogTracker,
+    /// The turns whose blocks no Ruvi saved yet.
+    turns: turns::KeptTurns,
     /// Staged delete directories currently being removed by this process.
     active_deletes: Arc<Mutex<BTreeSet<PathBuf>>>,
     /// Optional test hook invoked just before `remove_tree` runs outside locks.
@@ -207,6 +210,7 @@ impl Chats {
             taking: Arc::default(),
             locks: Arc::default(),
             logs: messages::LogTracker::default(),
+            turns: turns::KeptTurns::default(),
             active_deletes: Arc::default(),
             #[cfg(test)]
             before_remove: RemoveHookSlot::default(),
@@ -367,6 +371,7 @@ impl Chats {
                 Err(err) => return Err(err.into()),
             }
             self.logs.remove(&hold.key);
+            self.turns.remove(&hold.key);
         }
         #[cfg(test)]
         self.run_before_remove(&staged);
