@@ -75,10 +75,10 @@ impl Supervisor {
     }
 
     pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
-        self.lock_state()?
-            .quotas
-            .record_usage(tokens, cost_micros)
-            .map_err(map_quota_error)
+        let recorded = self.lock_state()?.quotas.record_usage(tokens, cost_micros);
+        // At once, so not even a crash gives a second budget.
+        self.keep_day_spend();
+        recorded.map_err(map_quota_error)
     }
 
     pub(crate) fn budget_remaining(&self) -> Option<BudgetRemaining> {

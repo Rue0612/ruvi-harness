@@ -6,7 +6,7 @@
 
 use std::fs::{self, Permissions};
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
@@ -63,6 +63,8 @@ pub enum SocketError {
 pub struct DaemonSocket {
     path: PathBuf,
     listener: UnixListener,
+    /// The device and the number of its file.
+    file: (u64, u64),
 }
 
 impl DaemonSocket {
@@ -84,13 +86,36 @@ impl DaemonSocket {
         })?;
         let listener = unix_socket::bind(&path)?;
         fs::set_permissions(&path, Permissions::from_mode(SOCKET_FILE_MODE))?;
-        Ok(Self { path, listener })
+        let file = file_at(&path)?;
+        Ok(Self {
+            path,
+            listener,
+            file,
+        })
     }
 
     /// Filesystem path of the bound socket.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether clients still find this socket at its path. `false` only when
+    /// its file is known to be gone or replaced.
+    #[must_use]
+    pub fn is_in_place(&self) -> bool {
+        match file_at(&self.path) {
+            Ok(file) => file == self.file,
+            Err(err) => err.kind() != io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Takes the socket's file away: nobody connects any more. One that took
+    /// its place stays.
+    pub fn remove(&self) {
+        if self.is_in_place() {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 
     /// Accepts one incoming client and verifies same-UID credentials before
@@ -104,8 +129,13 @@ impl DaemonSocket {
 
 impl Drop for DaemonSocket {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        self.remove();
     }
+}
+
+fn file_at(path: &Path) -> io::Result<(u64, u64)> {
+    let file = fs::symlink_metadata(path)?;
+    Ok((file.dev(), file.ino()))
 }
 
 /// Verifies that the peer connected to `stream` belongs to the same effective
