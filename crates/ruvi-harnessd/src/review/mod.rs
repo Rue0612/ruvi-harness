@@ -92,6 +92,9 @@ pub enum LeftOutReason {
     /// The review already holds [`MAX_REVIEW_FILES`] files or
     /// [`MAX_REVIEW_BYTES`] of text.
     ReviewFull,
+    /// The path is now a link or a submodule: showing it as deleted would
+    /// hide that.
+    Replaced,
 }
 
 impl LeftOutReason {
@@ -102,6 +105,7 @@ impl LeftOutReason {
             Self::Binary => "binary",
             Self::TooLarge => "too_large",
             Self::ReviewFull => "review_full",
+            Self::Replaced => "replaced",
         }
     }
 
@@ -112,6 +116,7 @@ impl LeftOutReason {
             Self::Binary => "binary",
             Self::TooLarge => "too large to review",
             Self::ReviewFull => "the review is full",
+            Self::Replaced => "now a link or a submodule",
         }
     }
 }
