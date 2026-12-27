@@ -337,6 +337,27 @@ fn what_git_says_of_a_name_excuses_nothing() {
     }
 }
 
+/// Such as another user's, which git has no need to read.
+#[test]
+fn what_can_not_be_opened_stops_nothing_that_git_can_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work");
+    for name in ["a\nb", "z\nz"] {
+        fs::create_dir(tmp.path().join(name)).unwrap();
+    }
+    fs::create_dir(&work).unwrap();
+    set(&work, 0o000);
+    let closed = || Ok((Vec::new(), "work: Permission denied\n".to_owned()));
+    let read = reading_all(tmp.path(), || match mode_of(&work) {
+        0 => closed(),
+        _ => Ok((b"all".to_vec(), String::new())),
+    });
+    assert_eq!(read.unwrap(), b"all");
+    // Without its end, which git cuts off when it is too long.
+    let cut = || Ok((Vec::new(), format!("{NO_RULES}{}", "d".repeat(4000))));
+    assert!(reading_all(tmp.path(), cut).is_err());
+}
+
 /// A build can still run there.
 #[test]
 fn files_that_come_and_go_stop_nothing() {

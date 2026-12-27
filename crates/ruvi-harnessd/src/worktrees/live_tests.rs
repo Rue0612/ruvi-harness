@@ -28,11 +28,19 @@ fn wait_until(done: impl Fn() -> bool) {
     }
 }
 
+/// Git can lock both from the project itself.
 #[test]
 fn a_lock_stays_while_a_git_works_there() {
+    for in_project in [false, true] {
+        a_lock_stays(in_project);
+    }
+}
+
+fn a_lock_stays(in_project: bool) {
     let fx = fixture();
     let store = WorktreeStore::open(&fx.repo, &fx.data).unwrap();
     let agent = store.create("claude").unwrap();
+    let place = if in_project { &fx.repo } else { &agent.path };
     let record = store.git_dir_of(&agent).unwrap();
     let index = record.join("index.lock");
     let branch = store.common_dir().join("refs/heads").join(&agent.branch);
@@ -43,17 +51,17 @@ fn a_lock_stays_while_a_git_works_there() {
     let me = std::fs::metadata(&agent.path).unwrap().uid();
     // Who started this git is gone, so it is nobody's here.
     let script = "exec 3<&0; git cat-file --batch <&3 &";
-    let mut starter = start(&agent.path, script);
+    let mut starter = start(place, script);
     let input = starter.stdin.take();
     starter.wait().unwrap();
-    wait_until(|| git_works_in(&[&agent.path], me));
+    wait_until(|| git_works_in(&[place], me));
 
     leftovers::start_again(store.common_dir());
     store.worktree_git(&agent).unwrap();
     assert!(locks.iter().all(|lock| lock.exists()));
 
     drop(input);
-    wait_until(|| !git_works_in(&[&agent.path], me));
+    wait_until(|| !git_works_in(&[place], me));
     store.worktree_git(&agent).unwrap();
     assert!(!locks.iter().any(|lock| lock.exists()));
 }

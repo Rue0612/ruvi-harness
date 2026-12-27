@@ -63,10 +63,11 @@ pub(super) fn reading_all(
     run: impl Fn() -> Result<(Vec<u8>, String), WorktreeError>,
 ) -> Result<Vec<u8>, WorktreeError> {
     let mut tries = 0;
+    let mut seen = false;
     loop {
         tries += 1;
         let unread = match run() {
-            Ok((printed, said)) => match unread(&said, tries > 1) {
+            Ok((printed, said)) => match unread(&said, seen) {
                 None => return Ok(printed),
                 Some(line) => {
                     io::Error::other(format!("git could not read all files: {line}")).into()
@@ -78,7 +79,9 @@ pub(super) fn reading_all(
         if tries == MOST_TRIES {
             return Err(unread);
         }
-        open(root)?;
+        // It can fail for what git ignores, such as another user's files. Then
+        // git still has to read all it needs.
+        seen = open(root).is_ok();
     }
 }
 
@@ -120,7 +123,7 @@ pub(super) fn errors(said: &str) -> impl Iterator<Item = &str> {
             line.strip_suffix(&*text_of(number))
                 .is_some_and(|rest| rest.ends_with(": "))
         };
-        line.contains(PASSED_OVER) || (1..=LAST_ERROR).any(is_error)
+        line.contains(PASSED_OVER) || line.starts_with(NO_RULES) || (1..=LAST_ERROR).any(is_error)
     })
 }
 
@@ -222,30 +225,35 @@ fn open(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// `length` is that of the path of `dir`.
+/// Opens all it can in `dir`, and answers the first error. `length` is that of
+/// the path of `dir`.
 fn open_inside(dir: &Dir, depth: usize, length: usize) -> io::Result<()> {
     if depth > MAX_DEPTH {
         return Err(io::Error::other("directories are too deep"));
     }
     let parent = dir.fd()?;
+    let mut all = Ok(());
     for name in names(parent)? {
-        if name.to_bytes().contains(&b'\n') {
-            return Err(io::Error::other("a name has an end of line in it"));
-        }
-        // With what comes after the name: the next one, or the end.
-        let length = length + name.count_bytes() + 1;
-        if length > MAX_PATH {
-            return Err(io::Error::other("a path is too long"));
-        }
-        // A program that runs can delete any of them meanwhile.
-        let Some(kind) = if_there(open_file(parent, &name))? else {
-            continue;
-        };
-        if kind == FileType::Directory
-            && let Some(inside) = if_there(enter(parent, &name))?
-        {
-            open_inside(&inside, depth + 1, length)?;
-        }
+        let done = open_named(parent, &name, depth, length);
+        all = all.and(done);
+    }
+    all
+}
+
+fn open_named(parent: BorrowedFd<'_>, name: &CStr, depth: usize, length: usize) -> io::Result<()> {
+    if name.to_bytes().contains(&b'\n') {
+        return Err(io::Error::other("a name has an end of line in it"));
+    }
+    // With what comes after the name: the next one, or the end.
+    let length = length + name.count_bytes() + 1;
+    if length > MAX_PATH {
+        return Err(io::Error::other("a path is too long"));
+    }
+    // A program that runs can delete any of them meanwhile.
+    if if_there(open_file(parent, name))? == Some(FileType::Directory)
+        && let Some(inside) = if_there(enter(parent, name))?
+    {
+        open_inside(&inside, depth + 1, length)?;
     }
     Ok(())
 }
