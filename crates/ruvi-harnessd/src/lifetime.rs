@@ -113,7 +113,10 @@ impl Drop for Busy {
     fn drop(&mut self) {
         self.shared.change(|state| {
             state.running[self.kind as usize] -= 1;
-            state.unused_since = Instant::now();
+            // Who only looks doesn't use it.
+            if self.kind != Kind::Watch {
+                state.unused_since = Instant::now();
+            }
         });
     }
 }
