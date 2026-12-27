@@ -10,6 +10,9 @@ use super::*;
 
 pub(super) fn run_git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
+        // Newer versions of git go on with it after the command, and its lock
+        // would come and go during a test.
+        .args(["-c", "maintenance.auto=false"])
         .arg("-C")
         .arg(dir)
         .args(args)
