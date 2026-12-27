@@ -217,7 +217,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
     let ro_refs = path_pairs(&home.read_only);
     let writable_refs = path_pairs(&home.writable);
-    let helper_dir = shim::git_helper_dir(path_var.as_deref())?;
+    let helper_dir = shim::git_helper_dir()?;
     let home_str = dirs.home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));

@@ -261,12 +261,17 @@ pub fn finish(answer: &ShimAnswer, stdout: &mut dyn Write, stderr: &mut dyn Writ
 }
 
 /// Git's helper directory on this host, hidden in Zone A because it holds a
-/// second copy of git; `None` when git is not on `path_var`.
+/// second copy of git; `None` when git is not on the daemon's `PATH`. Never
+/// asks a git of the agent's own `PATH`: it runs here without a sandbox.
 ///
 /// # Errors
-/// Git is on `path_var` but did not name its helper directory, so it could
-/// not be hidden (the agent must not start).
-pub fn git_helper_dir(path_var: Option<&OsStr>) -> io::Result<Option<PathBuf>> {
+/// Git is there but did not name its helper directory, so it could not be
+/// hidden (the agent must not start).
+pub fn git_helper_dir() -> io::Result<Option<PathBuf>> {
+    helper_dir_of(std::env::var_os("PATH").as_deref())
+}
+
+fn helper_dir_of(path_var: Option<&OsStr>) -> io::Result<Option<PathBuf>> {
     let mut command = Command::new(GIT);
     command.arg(GIT_EXEC_PATH_ARG).env_clear();
     if let Some(path) = path_var {

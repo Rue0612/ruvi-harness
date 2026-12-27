@@ -208,7 +208,7 @@ fn the_helper_dir_comes_from_git() {
     let root = tempfile::tempdir().unwrap();
     let empty = root.path().join("empty");
     fs::create_dir_all(&empty).unwrap();
-    assert_eq!(git_helper_dir(Some(empty.as_os_str())).unwrap(), None);
+    assert_eq!(helper_dir_of(Some(empty.as_os_str())).unwrap(), None);
 
     let helpers = root.path().join("git-core");
     fs::create_dir_all(&helpers).unwrap();
@@ -222,9 +222,9 @@ fn the_helper_dir_comes_from_git() {
     };
     let good = fake("good", &format!("echo {}", helpers.display()));
     assert_eq!(
-        git_helper_dir(Some(good.as_os_str())).unwrap(),
+        helper_dir_of(Some(good.as_os_str())).unwrap(),
         Some(helpers)
     );
     let bad = fake("bad", "exit 1");
-    assert!(git_helper_dir(Some(bad.as_os_str())).is_err());
+    assert!(helper_dir_of(Some(bad.as_os_str())).is_err());
 }

@@ -135,8 +135,9 @@ pub fn git_reader(place: &Place) {
     assert_eq!(reader.list_tree(tree).unwrap().files.len(), 2);
 }
 
-/// A `bwrap` next to the program that Ruvi installed for a driver, which comes
-/// first in what the driver searches, isn't the one that makes its sandbox.
+/// The daemon runs only programs of the computer: not a `bwrap` or a `git` next
+/// to the program that Ruvi installed for a driver, though that comes first in
+/// what the driver searches.
 pub fn never_by_an_installed_program(place: &Place) {
     let sidecars = install_driver(place);
     let programs = place.dir(&format!("plugin-programs/ruvi-harness/{AGENT}/bin"));
@@ -146,7 +147,9 @@ pub fn never_by_an_installed_program(place: &Place) {
     )
     .unwrap();
     let ran = programs.join("ran");
-    script(&programs.join("bwrap"), &format!(": > '{}'", ran.display()));
+    for name in ["bwrap", "git"] {
+        script(&programs.join(name), &format!(": > '{}'", ran.display()));
+    }
 
     let agent = json!({ "kind": "driver", "url": DRIVER_URL, "version": "1" });
     let config = config_of(&agent);
