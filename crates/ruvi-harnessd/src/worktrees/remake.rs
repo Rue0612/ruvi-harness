@@ -32,7 +32,6 @@ impl WorktreeStore {
         let path = self.base.join(id);
         let branch = format!("{BRANCH_PREFIX}{id}");
         let path_text = path.to_string_lossy();
-        let add = ["worktree", "add", "--quiet"];
         let commit;
         let rest: &[&str] = match self.get(id) {
             Ok(found) if !found.missing => return Ok((found, false)),
@@ -44,7 +43,7 @@ impl WorktreeStore {
             Err(err) => return Err(err),
         };
         create_private_dir(&self.base)?;
-        self.repo().run(&[&add, rest].concat())?;
+        self.add_worktree(rest)?;
         include::copy_worktree_includes(&self.repo_root, &path, &self.repo())?;
         let made = AgentWorktree {
             id: id.to_owned(),

@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use collective::compact::clean_line;
-use ruvi_harness_sandbox::{ResourceLimits, RunStop, ZoneCSpec, ZoneLauncher};
+use ruvi_harness_sandbox::{
+    DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, ZoneCSpec, ZoneLauncher,
+};
 
 use crate::worktrees::AgentGit;
 
@@ -264,12 +266,33 @@ pub fn status_line(program: &str, run: &ConsoleRun) -> String {
     }
 }
 
+/// How a compiler, a shell and Cargo say that a program was stopped for
+/// writing a file above the limit.
+const FILE_LIMIT_TEXTS: [&str; 2] = ["File size limit exceeded", "file size limit exceeded"];
+
+/// Whether a failed run says that the system stopped a program for writing a
+/// file above the limit. A linker's own error is hard to read.
+fn passed_file_limit(run: &ConsoleRun) -> bool {
+    run.exit_code != Some(0)
+        && [&run.stdout, &run.stderr]
+            .into_iter()
+            .any(|text| FILE_LIMIT_TEXTS.iter().any(|told| text.contains(told)))
+}
+
 /// `body`, then the status line, then the full text for `output_read`.
 #[must_use]
 pub fn answer_with(program: &str, body: &str, run: &ConsoleRun) -> ShellAnswer {
     let separator = if body.is_empty() { "" } else { "\n" };
+    let too_big = if passed_file_limit(run) {
+        format!(
+            "\n[a file passed the sandbox's limit of {} MiB for each file, so it was not written]",
+            DEFAULT_CONSOLE_FSIZE_BYTES >> 20
+        )
+    } else {
+        String::new()
+    };
     ShellAnswer {
-        compact: format!("{body}{separator}{}", status_line(program, run)),
+        compact: format!("{body}{too_big}{separator}{}", status_line(program, run)),
         full: format!("{}{}", run.stdout, run.stderr),
         exit_code: if run.timed_out { None } else { run.exit_code },
     }
@@ -301,4 +324,27 @@ pub fn string_args(tool: &str, arguments: &serde_json::Value) -> Result<Vec<Stri
                 .collect::<Option<Vec<_>>>()
         })
         .ok_or_else(|| format!("{tool} requires `args`, an array of strings"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_above_the_limit_is_told() {
+        let told = |exit_code, stderr: &str| {
+            let run = ConsoleRun {
+                exit_code: Some(exit_code),
+                stderr: stderr.to_owned(),
+                ..ConsoleRun::default()
+            };
+            answer_with("cargo", "", &run).compact.contains("256 MiB")
+        };
+        let linker =
+            "collect2: fatal error: ld terminated with signal 25 [File size limit exceeded]";
+        assert!(told(101, linker));
+        assert!(told(101, "(signal: 25, SIGXFSZ: file size limit exceeded)"));
+        assert!(!told(101, "error[E0308]"));
+        assert!(!told(0, linker));
+    }
 }

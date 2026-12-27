@@ -40,6 +40,7 @@ mod judging;
 pub mod locks;
 pub mod photo;
 mod porcelain;
+mod records;
 mod remake;
 pub mod retention;
 mod review_range;
@@ -299,9 +300,8 @@ impl WorktreeStore {
 
     /// Every agent of the repository: its worktrees, then agent branches whose
     /// worktree directory is gone (`missing`), so leftover work stays visible
-    /// until it is removed. Git's records of deleted worktrees are pruned.
+    /// until it is removed.
     pub fn list(&self) -> Result<Vec<AgentWorktree>, WorktreeError> {
-        self.repo().run(&["worktree", "prune"])?;
         let text = self.repo().run(&["worktree", "list", "--porcelain"])?;
         let mut list = agent_worktrees(parse_porcelain(&text));
         for id in self.agent_branches()? {
@@ -364,9 +364,7 @@ impl WorktreeStore {
         let branch = format!("{BRANCH_PREFIX}{id}");
         create_private_dir(&self.base)?;
         let path_text = path.to_string_lossy();
-        self.repo().run(&[
-            "worktree", "add", "--quiet", "-b", &branch, "--", &path_text, start,
-        ])?;
+        self.add_worktree(&["-b", &branch, "--", &path_text, start])?;
         include::copy_worktree_includes(&self.repo_root, &path, &self.repo())?;
         Ok(AgentWorktree {
             id,
@@ -460,7 +458,10 @@ impl WorktreeStore {
             }
         }
         let path_text = entry.path.to_string_lossy();
-        if !entry.missing {
+        if entry.missing {
+            // Its record would keep the branch.
+            self.prune_records()?;
+        } else {
             self.repo()
                 .run(&["worktree", "remove", "--force", "--", &path_text])?;
         }
