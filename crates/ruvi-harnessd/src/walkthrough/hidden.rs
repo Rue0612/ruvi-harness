@@ -6,12 +6,12 @@ use std::fmt::Write as _;
 
 use crate::review::{HiddenLine, hidden_chars};
 
-use super::{ChangedFile, Item, Status, WalkthroughInput, capitalized, file_item, file_node_id};
+use super::{ChangedFile, Item, Status, WalkthroughInput, file_item, file_node_id};
 
 /// Lines, and characters, one sentence names before it counts the rest.
 const MAX_NAMED: usize = 3;
 /// Opens the body of a node that stands for others with such characters.
-pub(super) const HAS_HIDDEN: &str = "Has invisible characters. ";
+pub(super) const HAS_HIDDEN: &str = "Has invisible characters.\n";
 
 /// Marks the symbols of `items` that hold the characters. A file gets its
 /// own node for those in its name or outside its changed symbols.
@@ -79,7 +79,7 @@ fn file_node<'a>(
         .position(|item| item.id == id)
         .unwrap_or_else(|| {
             items.push(Item {
-                body: format!("{} file.", capitalized(file.status.tag())),
+                body: String::new(),
                 ..file_item(input, file)
             });
             items.len() - 1
@@ -91,7 +91,7 @@ fn file_node<'a>(
 fn warn(item: &mut Item, text: &str) {
     item.body.insert_str(0, text);
     item.risk = true;
-    item.cosmetic = false;
+    item.same = None;
     item.hidden = true;
 }
 
@@ -104,7 +104,7 @@ fn on_lines(lines: &[&HiddenLine]) -> String {
 
 fn sentence(place: &str, chars: &BTreeSet<char>) -> String {
     let codes = named(chars.iter().map(|c| format!("U+{:04X}", u32::from(*c))));
-    format!("Invisible characters {place}: {codes}. ")
+    format!("Invisible characters {place}: {codes}.\n")
 }
 
 /// `a, b, c and 2 more`.

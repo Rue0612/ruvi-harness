@@ -286,7 +286,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
     assert_eq!(nodes[2]["target"], json!({ "kind": "none" }));
     assert_eq!(
         nodes[2]["body"],
-        "Removed. Not in the review: deleted; Ruvi's review cannot delete files yet."
+        "Removed.\nNot in the review: deleted; Ruvi's review cannot delete files yet."
     );
     answer(&host, &flow, &json!({ "flow": 1 }));
     let (rest, opened) = run.await.unwrap();
