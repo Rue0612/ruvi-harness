@@ -3,7 +3,7 @@
 Accepted, 2026-12-26. Changes [0003](./0003-agent-launch-and-login.md).
 
 **Decision:**
-- **The harness keeps one login for each agent of the config,** apart from the user's. It is in a private directory under the data directory, and only the provider's own unmodified program writes it. The harness never reads the login.
+- **The harness keeps one login for each agent of the config,** apart from the user's. It is in a private directory under the shared directory ([0081](./0081-one-service-for-each-project.md)), and only the provider's own unmodified program writes it. The harness never reads the login.
 - **The driver knows how to sign in.** It has the commands `sign-in status`, `start` and `end`, and a `[driver.sign_in]` table that says which variable names the directory, which file an agent needs and where.
 - **Those steps run in a sandbox of their own,** with no project and none of the user's files. They write only the login's directory.
 - **The browser answers through the daemon.** The provider sends the browser to a port of the computer. The daemon listens there only while the user signs in, and passes what comes into that sandbox, which shares no network with the computer. Any other port stays closed to it.

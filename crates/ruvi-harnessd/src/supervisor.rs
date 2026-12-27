@@ -14,7 +14,7 @@ use crate::cartography::CartographyState;
 use crate::chats::Chats;
 use crate::config::HarnessConfig;
 use crate::config_agents::default_sidecars_dir;
-use crate::day_spend::DaySpend;
+use crate::disk::DiskUse;
 use crate::explain::PendingExplains;
 use crate::lifetime::Lifetime;
 use crate::limits::Limits;
@@ -23,6 +23,7 @@ use crate::peer::PeerAsk;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::TaskRepoRegistry;
+use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
@@ -100,8 +101,8 @@ pub struct Supervisor {
     pub(crate) signing_in: Arc<SigningIn>,
     /// What keeps the daemon alive.
     pub(crate) life: Lifetime,
-    /// What all agents spent today, on disk.
-    pub(crate) day_spend: DaySpend,
+    /// What the services of all projects share.
+    pub(crate) shared: SharedDir,
     /// The file `config` comes from.
     config_file: Option<PathBuf>,
 }
@@ -142,18 +143,25 @@ impl Supervisor {
         Self::with_config(data_dir, config)
     }
 
-    /// Creates a new supervisor configured directly from trusted `config`.
+    /// Creates a new supervisor configured directly from trusted `config`,
+    /// which shares nothing with another one.
     #[must_use]
     pub fn with_config(data_dir: impl Into<PathBuf>, config: HarnessConfig) -> Self {
+        let data_dir = data_dir.into();
+        let shared = SharedDir::new(&data_dir);
+        Self::with_shared(data_dir, shared, config)
+    }
+
+    /// Like [`Self::with_config`], for one project of several: `data_dir` is
+    /// its own, and `shared` is that of the services of all projects
+    /// (decision `0081`).
+    #[must_use]
+    pub fn with_shared(data_dir: PathBuf, shared: SharedDir, config: HarnessConfig) -> Self {
         let initial_quotas = config.global_quotas();
+        let disk = DiskUse::new(&shared, &data_dir);
         let collective = CollectiveStore::new(data_dir);
-        let limits = Limits::new(collective.data_dir());
-        let day_spend = DaySpend::new(collective.data_dir());
-        let mut quotas = QuotaEnforcer::new(limits.saved().over(initial_quotas));
-        let spent = day_spend.saved();
-        quotas.set_usage(spent.tokens, spent.cost_micros);
         let state = SupervisorState {
-            quotas,
+            quotas: QuotaEnforcer::new(initial_quotas, &shared, disk),
             registry: TaskRepoRegistry::new(),
         };
         let agents = AgentTable::default();
@@ -161,13 +169,13 @@ impl Supervisor {
         let team_files = TeamFiles::new(collective.data_dir(), config.saved_chats_days);
         Self {
             life: Lifetime::new(Arc::clone(agents.changes())),
-            day_spend,
             config_file: None,
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             chats: Chats::new(collective.data_dir()),
-            models: Models::new(collective.data_dir()),
-            limits,
+            models: Models::new(&shared),
+            limits: Limits::of(&shared),
             repo_cache: RepoRootCache::default(),
+            shared,
             collective,
             config,
             initial_quotas,
@@ -326,6 +334,7 @@ impl Supervisor {
         let mut status = json!({
             "version": env!("CARGO_PKG_VERSION"),
             "dataDir": self.collective.data_dir(),
+            "sharedDir": self.shared.path(),
             "writePolicy": self.config.write_policy,
             "onQuotaExhausted": self.config.on_quota_exhausted,
             "capsules": capsules,

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::config::HarnessConfig;
 use crate::day_spend::DaySpend;
+use crate::shared::SharedDir;
 use crate::team_goals::{Goal, NewGoal};
 
 fn daemon(dir: &std::path::Path) -> Supervisor {
@@ -61,8 +62,8 @@ fn what_was_spent_stays_until_the_user_asks_on_a_new_day() {
     call(&daemon(dir), "quota/record_usage", &spend);
     assert_eq!(tokens(&daemon(dir)), 40, "also after a crash");
 
-    let old = DaySpend::new(dir);
-    assert!(!old.starts("2000-01-01"));
+    let old = DaySpend::new(&SharedDir::new(dir));
+    assert!(!old.starts("2000-01-01").unwrap());
     let sup = daemon(dir);
     call(&sup, "agent/list", &json!({}));
     call(&sup, "daemon/status", &json!({}));

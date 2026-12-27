@@ -3,15 +3,13 @@
 
 use super::{RpcError, Supervisor, map_quota_error};
 #[cfg(unix)]
-use crate::agents::{AGENTS_DIR, AgentSlot};
+use crate::agents::AgentSlot;
 #[cfg(unix)]
 use crate::backend::TurnReport;
-use crate::disk::bytes_in;
 use crate::quotas::{LeaseKind, QuotaError};
 #[cfg(unix)]
 use crate::spend::TurnUsage;
 use crate::spend_format::BudgetRemaining;
-use crate::worktrees::WORKTREES_DIR;
 
 /// Result of one executed agent turn.
 #[cfg(unix)]
@@ -47,6 +45,16 @@ impl Supervisor {
             .map_err(map_quota_error)
     }
 
+    /// A place for one more command, or `None` while all are taken.
+    #[cfg(unix)]
+    pub(crate) fn free_command_lease(&self, task_id: &str) -> Result<Option<u64>, RpcError> {
+        match self.lock_state()?.quotas.acquire_command(task_id) {
+            Ok(lease_id) => Ok(Some(lease_id)),
+            Err(QuotaError::CommandsExhausted { .. }) => Ok(None),
+            Err(err) => Err(map_quota_error(err)),
+        }
+    }
+
     pub(crate) fn release_lease(&self, lease_id: u64) {
         let released = self.lock_state().map(|mut s| s.quotas.release(lease_id));
         if let Ok(Ok(LeaseKind::Agent)) = released {
@@ -55,16 +63,19 @@ impl Supervisor {
         }
     }
 
-    /// Measures the files of all agents, in all projects.
+    /// Measures the files of the agents here, and adds what the services of
+    /// other projects told about theirs.
     pub(crate) fn check_disk(&self) -> Result<(), RpcError> {
-        let data_dir = self.collective.data_dir();
-        let used = bytes_in(
-            [WORKTREES_DIR, AGENTS_DIR]
-                .map(|dir| data_dir.join(dir))
-                .to_vec(),
-        );
+        let used = self.own_disk();
         let checked = self.lock_state()?.quotas.check_disk(used);
         checked.map_err(map_quota_error)
+    }
+
+    /// Writes what was spent and could not be written before.
+    pub(crate) fn keep_spend(&self) {
+        if let Ok(state) = self.lock_state() {
+            state.quotas.keep_spend();
+        }
     }
 
     pub(crate) fn check_session_budgets(&self) -> Result<(), RpcError> {
@@ -75,9 +86,8 @@ impl Supervisor {
     }
 
     pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
+        // On disk at once, so not even a crash gives a second budget.
         let recorded = self.lock_state()?.quotas.record_usage(tokens, cost_micros);
-        // At once, so not even a crash gives a second budget.
-        self.keep_day_spend();
         recorded.map_err(map_quota_error)
     }
 

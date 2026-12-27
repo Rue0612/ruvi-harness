@@ -92,9 +92,7 @@ impl Supervisor {
                 Figure::Cost => saved.all.cost = Some(cap),
                 Figure::Tokens => saved.all.tokens = Some(cap),
             })
-            .map_err(err_code(AGENT_ERROR))?;
-        self.lock_state()?.quotas.set_session_limit(figure, cap);
-        Ok(())
+            .map_err(err_code(AGENT_ERROR))
     }
 
     fn set_each(&self, figure: Figure, cap: Option<u64>) -> Result<(), RpcError> {
@@ -110,7 +108,7 @@ impl Supervisor {
     fn list_limits(&self, slot: Option<&Arc<AgentSlot>>) -> RpcResult {
         let snapshot = self.lock_state()?.quotas.snapshot();
         let (limits, usage) = (snapshot.limits, snapshot.usage);
-        let each = self.limits.saved().each;
+        let each = self.limits.get().each;
         // Whether an agent table of the config sets one.
         let tables = &self.config.agents;
         let config_cost = tables.values().any(|t| t.max_session_cost_micros.is_some());

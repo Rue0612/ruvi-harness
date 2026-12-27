@@ -5,12 +5,20 @@
 //! concurrent agents, concurrent Zone C console commands, disk budget, session
 //! tokens, and estimated session cost (in USD microdollars) across all tasks
 //! and projects.
+//!
+//! Each project has a service of its own (decision `0081`), so nothing is
+//! counted in memory: limits, spend, places and disk use come from the folder
+//! that all services share, at each look.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::limits::Figure;
+use crate::day_spend::DaySpend;
+use crate::disk::DiskUse;
+use crate::limits::Limits;
+use crate::places::{NoPlace, Place, Places};
+use crate::shared::SharedDir;
 use crate::spend_format::{format_bytes, format_tokens, format_usd, reached_soft_warning};
 
 /// Default maximum concurrent agents across all projects and sessions.
@@ -67,7 +75,7 @@ pub enum LeaseKind {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum QuotaError {
     /// Global concurrent agent cap reached.
-    #[error("global agent quota exhausted ({active}/{limit} active)")]
+    #[error("global agent quota exhausted ({active}/{limit} active, in all projects)")]
     AgentsExhausted {
         /// Currently active agent leases.
         active: usize,
@@ -75,7 +83,7 @@ pub enum QuotaError {
         limit: usize,
     },
     /// Global concurrent console command cap reached.
-    #[error("global console command quota exhausted ({active}/{limit} active)")]
+    #[error("global console command quota exhausted ({active}/{limit} active, in all projects)")]
     CommandsExhausted {
         /// Currently active command leases.
         active: usize,
@@ -84,13 +92,16 @@ pub enum QuotaError {
     },
     /// The agents' files take all the disk they may.
     #[error(
-        "the agents' files take {} and the limit is {}, so no new worktree is made. Review or discard one in `:harnessworktrees`, or raise `max_disk_bytes`",
+        "the agents' files take {}{} and the limit is {}, so no new worktree is made. Review or discard one in `:harnessworktrees`, or raise `max_disk_bytes`",
         format_bytes(*.used_bytes),
+        elsewhere(*.elsewhere_bytes),
         format_bytes(*.limit_bytes)
     )]
     DiskBudgetExceeded {
         /// Observed bytes currently used.
         used_bytes: u64,
+        /// How much of it is in projects of other services.
+        elsewhere_bytes: u64,
         /// Configured cap.
         limit_bytes: u64,
     },
@@ -118,6 +129,10 @@ pub enum QuotaError {
         /// Configured cap in microdollars.
         limit_micros: u64,
     },
+    /// What all projects share can't be read or locked, so nobody knows what
+    /// is left.
+    #[error("what all projects share can't be used, so nothing starts: {0}")]
+    Unknown(String),
     /// Lease id is invalid or already released.
     #[error("unknown or already released quota lease {0}")]
     UnknownLease(u64),
@@ -147,54 +162,65 @@ pub struct QuotaSnapshot {
     pub usage: QuotaUsage,
 }
 
-/// Stateful cross-project quota enforcer and circuit breaker.
-#[derive(Clone, Debug)]
+/// Cross-project quota enforcer and circuit breaker of one service.
+#[derive(Debug)]
 pub struct QuotaEnforcer {
-    limits: GlobalQuotas,
+    /// What the config says, where the user chose nothing else.
+    config: GlobalQuotas,
+    limits: Limits,
+    spend: DaySpend,
+    places: Places,
+    disk: DiskUse,
     next_lease_id: u64,
-    leases: BTreeMap<u64, (LeaseKind, String)>,
+    /// The places this service took.
+    leases: BTreeMap<u64, (LeaseKind, String, Place)>,
+    /// Disk use when it was last measured.
     disk_bytes_used: u64,
-    tokens_used: u64,
-    cost_micros_used: u64,
-    token_warning_emitted: bool,
-    cost_warning_emitted: bool,
+    token_warning: Option<Told>,
+    cost_warning: Option<Told>,
 }
 
+/// The day and the limit that a warning was about. Another of either is
+/// worth another warning.
+type Told = (String, u64);
+
 impl QuotaEnforcer {
-    /// Creates an enforcer starting at zero usage with `limits`.
+    /// Enforces `config`, and what the user chose, on what all services in
+    /// `shared` use together. `disk` is the use of this one.
     #[must_use]
-    pub const fn new(limits: GlobalQuotas) -> Self {
+    pub fn new(config: GlobalQuotas, shared: &SharedDir, disk: DiskUse) -> Self {
         Self {
-            limits,
+            config,
+            limits: Limits::of(shared),
+            spend: DaySpend::new(shared),
+            places: Places::new(shared),
+            disk,
             next_lease_id: 1,
             leases: BTreeMap::new(),
             disk_bytes_used: 0,
-            tokens_used: 0,
-            cost_micros_used: 0,
-            token_warning_emitted: false,
-            cost_warning_emitted: false,
+            token_warning: None,
+            cost_warning: None,
         }
     }
 
-    /// Configured limits enforced by this instance.
+    /// The limits that hold now.
     #[must_use]
-    pub const fn limits(&self) -> GlobalQuotas {
-        self.limits
+    pub fn limits(&self) -> GlobalQuotas {
+        self.limits.get().over(self.config)
     }
 
     /// Snapshot of current limits and live consumption counters.
     #[must_use]
     pub fn snapshot(&self) -> QuotaSnapshot {
-        let active_agents = self.count_kind(LeaseKind::Agent);
-        let active_commands = self.count_kind(LeaseKind::Command);
+        let spent = self.spend.now();
         QuotaSnapshot {
-            limits: self.limits,
+            limits: self.limits(),
             usage: QuotaUsage {
-                active_agents,
-                active_commands,
+                active_agents: self.count_kind(LeaseKind::Agent),
+                active_commands: self.count_kind(LeaseKind::Command),
                 disk_bytes_used: self.disk_bytes_used,
-                tokens_used: self.tokens_used,
-                cost_micros_used: self.cost_micros_used,
+                tokens_used: spent.tokens,
+                cost_micros_used: spent.cost_micros,
             },
         }
     }
@@ -203,34 +229,32 @@ impl QuotaEnforcer {
     /// when token, cost, or agent concurrency caps are exhausted.
     pub fn acquire_agent(&mut self, task_id: impl Into<String>) -> Result<u64, QuotaError> {
         self.check_session_budgets()?;
-        let active = self.count_kind(LeaseKind::Agent);
-        if active >= self.limits.max_global_agents {
-            return Err(QuotaError::AgentsExhausted {
-                active,
-                limit: self.limits.max_global_agents,
-            });
-        }
-        Ok(self.allocate_lease(LeaseKind::Agent, task_id.into()))
+        let limit = self.config.max_global_agents;
+        let place = self.places.take(LeaseKind::Agent, limit);
+        let place = place.map_err(|err| match err {
+            NoPlace::Full(active) => QuotaError::AgentsExhausted { active, limit },
+            NoPlace::Io(err) => QuotaError::Unknown(err.to_string()),
+        })?;
+        Ok(self.allocate_lease(LeaseKind::Agent, task_id.into(), place))
     }
 
     /// Acquires one global Zone C console command lease for `task_id`, failing
     /// closed when the command concurrency cap is exhausted.
     pub fn acquire_command(&mut self, task_id: impl Into<String>) -> Result<u64, QuotaError> {
-        let active = self.count_kind(LeaseKind::Command);
-        if active >= self.limits.max_global_commands {
-            return Err(QuotaError::CommandsExhausted {
-                active,
-                limit: self.limits.max_global_commands,
-            });
-        }
-        Ok(self.allocate_lease(LeaseKind::Command, task_id.into()))
+        let limit = self.config.max_global_commands;
+        let place = self.places.take(LeaseKind::Command, limit);
+        let place = place.map_err(|err| match err {
+            NoPlace::Full(active) => QuotaError::CommandsExhausted { active, limit },
+            NoPlace::Io(err) => QuotaError::Unknown(err.to_string()),
+        })?;
+        Ok(self.allocate_lease(LeaseKind::Command, task_id.into(), place))
     }
 
     /// Releases a previously acquired lease, freeing its concurrency slot.
     pub fn release(&mut self, lease_id: u64) -> Result<LeaseKind, QuotaError> {
         self.leases
             .remove(&lease_id)
-            .map(|(kind, _)| kind)
+            .map(|(kind, _, _)| kind)
             .ok_or(QuotaError::UnknownLease(lease_id))
     }
 
@@ -238,18 +262,25 @@ impl QuotaEnforcer {
     /// freed.
     pub fn release_for_task(&mut self, task_id: &str) -> usize {
         let before = self.leases.len();
-        self.leases.retain(|_, (_, owner)| owner != task_id);
+        self.leases.retain(|_, (_, owner, _)| owner != task_id);
         before.saturating_sub(self.leases.len())
     }
 
-    /// Whether a new worktree fits, now that the agents' files take
-    /// `used_bytes`. Agents that already run go on.
-    pub fn check_disk(&mut self, used_bytes: u64) -> Result<(), QuotaError> {
+    /// Whether a new worktree fits, now that the agents' files of this
+    /// service take `own_bytes`. Agents that already run go on.
+    pub fn check_disk(&mut self, own_bytes: u64) -> Result<(), QuotaError> {
+        let elsewhere_bytes = self
+            .disk
+            .tell(own_bytes)
+            .and_then(|()| self.disk.elsewhere())
+            .map_err(|err| QuotaError::Unknown(err.to_string()))?;
+        let used_bytes = own_bytes.saturating_add(elsewhere_bytes);
         self.disk_bytes_used = used_bytes;
-        let limit_bytes = self.limits.max_disk_bytes;
+        let limit_bytes = self.config.max_disk_bytes;
         if used_bytes >= limit_bytes {
             return Err(QuotaError::DiskBudgetExceeded {
                 used_bytes,
+                elsewhere_bytes,
                 limit_bytes,
             });
         }
@@ -258,18 +289,24 @@ impl QuotaEnforcer {
 
     /// Accumulates token and cost consumption and trips the session circuit
     /// breaker once either limit is reached or exceeded.
-    pub fn record_usage(&mut self, tokens: u64, cost_micros: u64) -> Result<(), QuotaError> {
-        self.tokens_used = self.tokens_used.saturating_add(tokens);
-        self.cost_micros_used = self.cost_micros_used.saturating_add(cost_micros);
+    pub fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), QuotaError> {
+        self.spend.add(tokens, cost_micros);
         self.check_session_budgets()
     }
 
-    /// Goes on from what was counted before. The warnings are told again.
-    pub const fn set_usage(&mut self, tokens: u64, cost_micros: u64) {
-        self.tokens_used = tokens;
-        self.cost_micros_used = cost_micros;
-        self.token_warning_emitted = false;
-        self.cost_warning_emitted = false;
+    /// The user asks for something on `day`: the first time starts a new count
+    /// of what all services spend. When that fails, the old one goes on.
+    pub fn start_day(&self, day: &str) {
+        if let Err(err) = self.spend.starts(day) {
+            eprintln!("ruvi-harnessd: the count of a new day does not start: {err}");
+        }
+    }
+
+    /// Writes what was spent and could not be written before.
+    pub fn keep_spend(&self) {
+        if let Err(err) = self.spend.keep() {
+            eprintln!("ruvi-harnessd: what was spent today is not kept: {err}");
+        }
     }
 
     /// Emits one-time soft warnings when session token or cost usage reaches
@@ -278,75 +315,75 @@ impl QuotaEnforcer {
         if self.check_session_budgets().is_err() {
             return Vec::new();
         }
+        let (spent, limits) = (self.spend.now(), self.limits());
         let mut warnings = Vec::new();
-        if !self.token_warning_emitted
-            && reached_soft_warning(self.tokens_used, self.limits.max_session_tokens)
-        {
-            self.token_warning_emitted = true;
+        let cap = limits.max_session_tokens;
+        let told = Some((spent.day.clone(), cap));
+        if self.token_warning != told && reached_soft_warning(spent.tokens, cap) {
+            self.token_warning = told;
             warnings.push(format!(
                 "All agents: {} of {} tokens used. At {} none takes more prompts.",
-                format_tokens(self.tokens_used),
-                format_tokens(self.limits.max_session_tokens),
-                format_tokens(self.limits.max_session_tokens),
+                format_tokens(spent.tokens),
+                format_tokens(cap),
+                format_tokens(cap),
             ));
         }
-        if !self.cost_warning_emitted
-            && reached_soft_warning(self.cost_micros_used, self.limits.max_session_cost_micros)
-        {
-            self.cost_warning_emitted = true;
+        let cap = limits.max_session_cost_micros;
+        let told = Some((spent.day, cap));
+        if self.cost_warning != told && reached_soft_warning(spent.cost_micros, cap) {
+            self.cost_warning = told;
             warnings.push(format!(
                 "All agents: {} of {} used. At {} none takes more prompts.",
-                format_usd(self.cost_micros_used),
-                format_usd(self.limits.max_session_cost_micros),
-                format_usd(self.limits.max_session_cost_micros),
+                format_usd(spent.cost_micros),
+                format_usd(cap),
+                format_usd(cap),
             ));
         }
         warnings
     }
 
-    /// Changes one of the session's limits. It counts at once, and the
-    /// warning about it is given again.
-    pub fn set_session_limit(&mut self, figure: Figure, limit: u64) {
-        match figure {
-            Figure::Cost => {
-                self.limits.max_session_cost_micros = limit;
-                self.cost_warning_emitted = false;
-            }
-            Figure::Tokens => {
-                self.limits.max_session_tokens = limit;
-                self.token_warning_emitted = false;
-            }
-        }
-    }
-
+    /// How many places all services took. When nobody can tell, those of this
+    /// one: to start more needs the same lock, and is refused then.
     fn count_kind(&self, kind: LeaseKind) -> usize {
-        self.leases.values().filter(|(k, _)| *k == kind).count()
+        self.places.taken(kind).unwrap_or_else(|err| {
+            eprintln!("ruvi-harnessd: what other projects use isn't known: {err}");
+            self.leases.values().filter(|(k, _, _)| *k == kind).count()
+        })
     }
 
-    fn allocate_lease(&mut self, kind: LeaseKind, task_id: String) -> u64 {
+    fn allocate_lease(&mut self, kind: LeaseKind, task_id: String, place: Place) -> u64 {
         let id = self.next_lease_id;
         self.next_lease_id = self.next_lease_id.saturating_add(1);
-        self.leases.insert(id, (kind, task_id));
+        self.leases.insert(id, (kind, task_id, place));
         id
     }
 
     /// Fails once the session token or cost circuit breaker has tripped. New
     /// agents and new turns must pass this before they spend anything.
     pub fn check_session_budgets(&self) -> Result<(), QuotaError> {
-        if self.tokens_used >= self.limits.max_session_tokens {
+        let (spent, limits) = (self.spend.now(), self.limits());
+        if spent.tokens >= limits.max_session_tokens {
             return Err(QuotaError::TokenBudgetExceeded {
-                used: self.tokens_used,
-                limit: self.limits.max_session_tokens,
+                used: spent.tokens,
+                limit: limits.max_session_tokens,
             });
         }
-        if self.cost_micros_used >= self.limits.max_session_cost_micros {
+        if spent.cost_micros >= limits.max_session_cost_micros {
             return Err(QuotaError::CostBudgetExceeded {
-                used_micros: self.cost_micros_used,
-                limit_micros: self.limits.max_session_cost_micros,
+                used_micros: spent.cost_micros,
+                limit_micros: limits.max_session_cost_micros,
             });
         }
         Ok(())
     }
+}
+
+/// Says how much of the disk use the user finds only in other projects.
+fn elsewhere(bytes: u64) -> String {
+    if bytes == 0 {
+        return String::new();
+    }
+    format!(" ({} of it in other projects)", format_bytes(bytes))
 }
 
 #[cfg(test)]

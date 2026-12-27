@@ -1,22 +1,24 @@
-//! What all agents spent together, counted for one day (decision `0074`).
+//! What all agents of all projects spent together, counted for one day
+//! (decisions `0074` and `0081`).
 //!
 //! The daemon ends when every Ruvi closed, so the count is on disk: closing
-//! Ruvi must not clear a limit. It goes back to zero with the first thing
+//! Ruvi must not clear a limit. Each project has a service of its own, and all
+//! add to the same count. It goes back to zero with the first thing
 //! the user asks for on a later day. Midnight alone clears nothing, so a
 //! team that works at night never gets a second budget.
 
-use std::fs;
+use std::cmp::Ordering;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::mem;
 use std::process::Command;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::team_files::write_whole;
+use crate::shared::{Changing, SharedDir};
 
-/// The file, under the data directory.
+/// The file, in the shared folder.
 const SPEND_FILE: &str = "day-spend.json";
 /// The system's own program for the user's date: the standard library knows
 /// no time zones.
@@ -41,77 +43,174 @@ pub struct Spent {
     pub cost_micros: u64,
 }
 
-/// The count on disk.
+impl Spent {
+    /// The one of the two that was counted later. A count never goes down
+    /// within a day, so of one day the higher figures hold.
+    fn later(self, other: Self) -> Self {
+        match self.day.cmp(&other.day) {
+            Ordering::Greater => self,
+            Ordering::Less => other,
+            Ordering::Equal => Self {
+                tokens: self.tokens.max(other.tokens),
+                cost_micros: self.cost_micros.max(other.cost_micros),
+                day: self.day,
+            },
+        }
+    }
+
+    const fn add(&mut self, (tokens, cost_micros): (u64, u64)) {
+        self.tokens = self.tokens.saturating_add(tokens);
+        self.cost_micros = self.cost_micros.saturating_add(cost_micros);
+    }
+}
+
+/// What this service knows.
+#[derive(Debug, Default)]
+struct Known {
+    /// The count it saw last. It holds also when the file is deleted or
+    /// damaged.
+    seen: Spent,
+    /// Tokens and cost that could not be written yet.
+    unwritten: (u64, u64),
+    /// Whether the user was told that the file can't be read.
+    told: bool,
+}
+
+/// The count on disk, which the services of all projects add to.
 #[derive(Clone, Debug)]
 pub struct DaySpend {
-    dir: PathBuf,
-    saved: Arc<Mutex<Spent>>,
+    dir: SharedDir,
+    known: Arc<Mutex<Known>>,
 }
 
 impl DaySpend {
-    /// The count under `data_dir`. One that can't be read is said, and is
-    /// zero.
+    /// The count in `dir`. One that can't be read is said, and is what this
+    /// service saw last, at first zero.
     #[must_use]
-    pub fn new(data_dir: &Path) -> Self {
-        let saved = read(&data_dir.join(SPEND_FILE)).unwrap_or_else(|err| {
-            eprintln!("ruvi-harnessd: what was spent today is lost and counts from zero: {err}");
-            Spent::default()
-        });
+    pub fn new(dir: &SharedDir) -> Self {
         Self {
-            dir: data_dir.to_path_buf(),
-            saved: Arc::new(Mutex::new(saved)),
+            dir: dir.clone(),
+            known: Arc::default(),
         }
     }
 
-    /// The count as it was last kept.
-    #[must_use]
-    pub fn saved(&self) -> Spent {
-        let saved = self.saved.lock();
-        saved.unwrap_or_else(PoisonError::into_inner).clone()
+    fn known(&self) -> MutexGuard<'_, Known> {
+        // Every figure alone is right, so a panic leaves it usable.
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The user asks for something on `day`. Whether that starts a new count.
+    /// What was spent, by all services.
     #[must_use]
-    pub fn starts(&self, day: &str) -> bool {
-        let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
-        // A clock that went back starts none.
-        if saved.day.as_str() >= day {
-            return false;
+    pub fn now(&self) -> Spent {
+        let mut known = self.known();
+        self.look(&mut known);
+        let mut now = known.seen.clone();
+        now.add(known.unwritten);
+        now
+    }
+
+    /// The user asks for something on `day`. The first time on a later day
+    /// starts a new count for every service, and answers `true`.
+    ///
+    /// # Errors
+    /// When it can't be written, and then the old count goes on.
+    pub fn starts(&self, day: &str) -> io::Result<bool> {
+        // Most calls end here, without the lock. A clock that went back
+        // starts none.
+        if self.now().day.as_str() >= day {
+            return Ok(false);
+        }
+        let changing = self.dir.change()?;
+        let mut known = self.known();
+        self.look(&mut known);
+        if known.seen.day.as_str() >= day {
+            return Ok(false);
         }
         // What was counted before any day was known is of this one.
-        let first = saved.day.is_empty();
-        if !first {
-            (saved.tokens, saved.cost_micros) = (0, 0);
-        }
-        day.clone_into(&mut saved.day);
-        self.write(&saved);
-        !first
+        let first = known.seen.day.is_empty();
+        let mut new = if first {
+            let mut spent = known.seen.clone();
+            spent.add(known.unwritten);
+            spent
+        } else {
+            Spent::default()
+        };
+        day.clone_into(&mut new.day);
+        self.write(&changing, &new)?;
+        known.seen = new;
+        known.unwritten = (0, 0);
+        Ok(!first)
     }
 
-    /// Keeps the count that `now` tells. Asked under the lock, so an older
-    /// count never comes last.
-    pub fn keep(&self, now: impl FnOnce() -> Option<(u64, u64)>) {
-        let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(now) = now() else { return };
-        if (saved.tokens, saved.cost_micros) != now {
-            (saved.tokens, saved.cost_micros) = now;
-            self.write(&saved);
+    /// Adds what an agent spent. What can't be written still counts here,
+    /// and is written with the next.
+    pub fn add(&self, tokens: u64, cost_micros: u64) {
+        // Before the wait for the lock, so a turn that ends meanwhile knows.
+        {
+            let unwritten = &mut self.known().unwritten;
+            unwritten.0 = unwritten.0.saturating_add(tokens);
+            unwritten.1 = unwritten.1.saturating_add(cost_micros);
+        }
+        if let Err(err) = self.keep() {
+            eprintln!("ruvi-harnessd: what was spent today is not kept yet: {err}");
         }
     }
 
-    fn write(&self, spent: &Spent) {
-        let bytes = serde_json::to_vec(spent).map_err(io::Error::from);
-        let written = bytes.and_then(|bytes| write_whole(&self.dir, SPEND_FILE, &bytes));
-        if let Err(err) = written {
-            eprintln!("ruvi-harnessd: what was spent today is not kept: {err}");
+    /// Writes what could not be written before.
+    ///
+    /// # Errors
+    /// When it still can't.
+    pub fn keep(&self) -> io::Result<()> {
+        if self.known().unwritten == (0, 0) {
+            return Ok(());
+        }
+        let changing = self.dir.change()?;
+        let mut known = self.known();
+        if known.unwritten == (0, 0) {
+            return Ok(());
+        }
+        self.look(&mut known);
+        let mut new = known.seen.clone();
+        new.add(known.unwritten);
+        self.write(&changing, &new)?;
+        known.seen = new;
+        known.unwritten = (0, 0);
+        Ok(())
+    }
+
+    fn look(&self, known: &mut Known) {
+        match self.read() {
+            Ok(spent) => {
+                known.seen = mem::take(&mut known.seen).later(spent);
+                known.told = false;
+            }
+            Err(err) => {
+                if !known.told {
+                    eprintln!(
+                        "ruvi-harnessd: what was spent today can't be read, so it counts from \
+                         what is known: {err}"
+                    );
+                }
+                known.told = true;
+            }
         }
     }
-}
 
-fn read(path: &Path) -> io::Result<Spent> {
-    match fs::read(path) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Spent::default()),
-        bytes => Ok(serde_json::from_slice(&bytes?)?),
+    fn read(&self) -> io::Result<Spent> {
+        let Some(bytes) = self.dir.read(SPEND_FILE)? else {
+            return Ok(Spent::default());
+        };
+        let spent: Spent = serde_json::from_slice(&bytes)?;
+        if spent.day.is_empty() || is_day(&spent.day) {
+            Ok(spent)
+        } else {
+            Err(io::Error::new(io::ErrorKind::InvalidData, "it has no date"))
+        }
+    }
+
+    fn write(&self, changing: &Changing, spent: &Spent) -> io::Result<()> {
+        self.dir
+            .write(changing, SPEND_FILE, &serde_json::to_vec(spent)?)
     }
 }
 
@@ -156,54 +255,5 @@ fn utc_day(days: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn spent(day: &str, tokens: u64, cost_micros: u64) -> Spent {
-        Spent {
-            day: day.to_owned(),
-            tokens,
-            cost_micros,
-        }
-    }
-
-    #[test]
-    fn closing_ruvi_keeps_the_count_and_a_new_day_clears_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = DaySpend::new(dir.path());
-        first.keep(|| Some((2, 1)));
-        assert!(!first.starts("2026-12-27"), "the first day clears nothing");
-        first.keep(|| Some((7, 5)));
-
-        let again = DaySpend::new(dir.path());
-        assert_eq!(again.saved(), spent("2026-12-27", 7, 5));
-        assert!(!again.starts("2026-12-27"));
-        assert!(!again.starts("2026-12-26"), "the clock went back");
-        assert_eq!(again.saved(), spent("2026-12-27", 7, 5));
-        assert!(again.starts("2026-12-28"));
-        assert_eq!(DaySpend::new(dir.path()).saved(), spent("2026-12-28", 0, 0));
-    }
-
-    #[test]
-    fn a_damaged_count_is_zero() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(SPEND_FILE), "{").unwrap();
-        assert_eq!(DaySpend::new(dir.path()).saved(), Spent::default());
-    }
-
-    #[test]
-    fn days_are_dates() {
-        for (days, date) in [
-            (0, "1970-01-01"),
-            (59, "1970-03-01"),
-            (11_016, "2000-02-29"),
-            (20_814, "2026-12-27"),
-            (20_818, "2026-12-31"),
-            (20_819, "2027-01-01"),
-        ] {
-            assert_eq!(utc_day(days), date);
-        }
-        assert!(is_day(&today()));
-        assert!(!is_day("27/12/2026") && !is_day(""));
-    }
-}
+#[path = "day_spend_tests.rs"]
+mod tests;

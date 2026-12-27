@@ -111,20 +111,12 @@ impl Supervisor {
     /// The user asks for something with `method`: the first one of a day
     /// starts a new count.
     pub(super) fn note_use(&self, method: &str) {
-        if ASKS_FOR_WORK.contains(&method) && self.day_spend.starts(&today()) {
-            if let Ok(mut state) = self.lock_state() {
-                state.quotas.set_usage(0, 0);
+        if ASKS_FOR_WORK.contains(&method) {
+            let today = today();
+            if let Ok(state) = self.lock_state() {
+                state.quotas.start_day(&today);
             }
-            self.keep_day_spend();
         }
-    }
-
-    /// Writes down what was spent, so the next daemon counts on.
-    pub(crate) fn keep_day_spend(&self) {
-        self.day_spend.keep(|| {
-            let usage = self.quota_snapshot()?.usage;
-            Some((usage.tokens_used, usage.cost_micros_used))
-        });
     }
 
     pub(super) fn handle_retire(&self, params: Value) -> RpcResult {
@@ -182,7 +174,9 @@ impl Supervisor {
         if why == Leaving::Retired {
             self.write_restart();
         }
-        self.keep_day_spend();
+        self.keep_spend();
+        // Nobody can measure this project's files while it is closed.
+        self.tell_disk();
     }
 
     fn close_all_agents(&self) {
