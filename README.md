@@ -98,7 +98,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | `:harness open {id}` | Open the worktree in a tab |
 | `:harness checkpoint {id} [message]` | Commit everything in the worktree |
 | `:harness remove {id}` | Remove the worktree and branch, unless work would be lost |
-| `:harness discard {id}` | Remove them anyway |
+| `:harness discard {id}` | Remove them anyway. Neither command works while the agent runs or has a task of a goal that is not over ([decision 0069](./docs/decisions/0069-a-worktree-in-use-is-locked.md)) |
 
 `<Tab>` completes subcommands, ids and agent names.
 

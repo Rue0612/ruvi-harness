@@ -51,7 +51,7 @@ pub use self::agent_git::AgentGit;
 pub use self::ids::next_id;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{
-    LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
+    AgentLock, LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
 };
 pub use self::remake::is_agent_id;
 pub use self::retention::{DEFAULT_MAX_FINISHED_WORKTREES, RetentionPolicy};

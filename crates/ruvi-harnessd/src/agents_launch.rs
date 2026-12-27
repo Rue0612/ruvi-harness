@@ -30,14 +30,14 @@ use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_stop::{cut_off, kill_switch};
 use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AGENT_LOG, AgentInfo, AgentSlot, ZoneResources};
+use crate::agents::{AGENT_LOG, AgentInfo, AgentSlot, Claim, ZoneResources};
 use crate::backend::acp::AcpBackend;
 use crate::backend::driver::DriverBackend;
 use crate::backend::mcp_server::McpServerSpec;
 use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
-use crate::chats::{Chat, Hold};
+use crate::chats::Chat;
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::limits::Saved;
 use crate::shim;
@@ -102,8 +102,8 @@ pub struct LaunchInputs<'a> {
     pub stats: Arc<AgentStats>,
     /// Counts what changes in the agents.
     pub changes: Arc<Changes>,
-    /// The right to the agent's chat, which the agent keeps while it runs.
-    pub hold: Arc<Hold>,
+    /// The right to the agent's chat and worktree, which it keeps while it runs.
+    pub claim: Arc<Claim>,
     /// Where the agent's memory is kept.
     pub memory: PathBuf,
     /// The model it runs, or `None` for the one it uses by itself.
@@ -282,7 +282,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
             Arc::clone(&input.changes),
             input.resume.and_then(|chat| chat.title.clone()),
         ),
-        chat: input.hold.key().clone(),
+        chat: input.claim.chat.key().clone(),
         model: Mutex::new(RunningModel::new(input.model.clone())),
         secrets,
         stopped: AtomicBool::new(false),
@@ -297,7 +297,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
             _guard: guard,
             agent_dir,
             _renewal: renewal,
-            _hold: Arc::clone(&input.hold),
+            _claim: Arc::clone(&input.claim),
         })),
     };
     Ok((slot, caps))
