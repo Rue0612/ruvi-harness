@@ -8,7 +8,7 @@ Accepted, 2026-12-27. Extends Ruvi decision 0016 and decision 0060.
 - The answers are: wait until the plan renews and go on then, go on now with paid extra usage, or stop. A chat also offers another AI, which the user picks in the window of models. When nobody knows the time, "Go on now" takes the place of waiting.
 - **Nothing is paid without a yes.** The daemon tells the driver about a yes with `extraUsage: true` in `driver/prompt`. Without it the driver stops the turn as soon as it learns that the account pays, and the daemon starts no other turn on that plan. The yes ends when the plan renews, and paid usage is never the answer selected at first.
 - An answer that did not help is asked again. There are no retries.
-- `<data dir>/plan-limits.json` keeps the questions and answers, so a daemon that starts again neither pays nor forgets who waits. A wait follows the clock on the wall.
+- `<data dir>/plan-limits.json` keeps the questions and answers, so a daemon that starts again neither pays nor forgets who waits. A wait follows the clock on the wall. It keeps no daemon alive that nobody uses (decision 0074): then the teams go on the next time Ruvi opens.
 - The harness knows no AI by name. The name, the reason, the time and whether paid usage exists all come from the driver. Without a time the card only says that the AI has no usage left, and offers neither waiting nor paying.
 - A driver tells it with the `quota_exhausted` event, its new field `extra_usage`, and the stop reason `quota_exhausted`. A server that is only busy is an error, not the end of the plan.
 - The daemon runs `date` to write the renewal in the user's time zone.

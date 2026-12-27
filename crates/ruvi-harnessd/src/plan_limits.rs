@@ -76,6 +76,12 @@ impl Plan {
             .is_some_and(|at| at.saturating_add(LATER_SECS) <= now)
     }
 
+    /// Whether the agents that wait for it go on at `now`.
+    #[must_use]
+    pub fn is_due(&self, now: u64) -> bool {
+        self.answer == Some(Answer::Wait) && self.has_renewed(now)
+    }
+
     /// Whether agents may use what costs money.
     fn allows_extra(&self, now: u64) -> bool {
         self.answer == Some(Answer::Extra) && !self.has_renewed(now)
@@ -272,7 +278,7 @@ impl PlanLimits {
         let saved = &mut self.lock().saved;
         let mut renewed = Vec::new();
         for (agent, plan) in saved.iter_mut() {
-            if plan.answer == Some(Answer::Wait) && plan.has_renewed(now) {
+            if plan.is_due(now) {
                 plan.answer = Some(Answer::Now);
                 renewed.push((agent.clone(), std::mem::take(&mut plan.goals)));
             }

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::agents::AgentSlot;
 use crate::backend::{QuotaExhaustedEvent, TurnReport};
 use crate::chats::now;
+use crate::lifetime::Kind;
 use crate::plan_limits::Answer;
 use crate::spend::TurnUsage;
 use crate::supervisor::leases::TurnOutcome;
@@ -205,6 +206,14 @@ impl Supervisor {
     }
 
     fn go_on_when_renewed(&self, now: u64) {
+        // Looked at first: work would keep a daemon that nobody uses.
+        if !self.plans.all().values().any(|plan| plan.is_due(now)) {
+            return;
+        }
+        // A daemon that leaves changes no goal, so the next one does it.
+        let Some(_busy) = self.life.enter(Kind::Quick) else {
+            return;
+        };
         for (agent, goals) in self.plans.renewed(now) {
             for goal in goals {
                 self.go_on_after_plan(&goal, &agent);

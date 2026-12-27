@@ -1,7 +1,8 @@
 # Spending limits are changed in the harness
 
 Changes [decision 0008](./0008-per-agent-spend-cap.md) on where a limit is
-set.
+set. Since [decision 0074](./0074-one-daemon-that-ends-cleanly.md) what all
+agents spent counts for each day, also after the daemon ended.
 
 ## Context
 

@@ -132,9 +132,9 @@ pub struct QuotaUsage {
     pub active_commands: usize,
     /// Disk the agents' files took when a worktree was last made, in bytes.
     pub disk_bytes_used: u64,
-    /// Cumulative tokens recorded in this daemon session.
+    /// Cumulative tokens recorded since the first use of the day.
     pub tokens_used: u64,
-    /// Cumulative cost recorded in this daemon session (USD microdollars).
+    /// Cumulative cost recorded since the first use of the day (USD microdollars).
     pub cost_micros_used: u64,
 }
 
@@ -262,6 +262,14 @@ impl QuotaEnforcer {
         self.tokens_used = self.tokens_used.saturating_add(tokens);
         self.cost_micros_used = self.cost_micros_used.saturating_add(cost_micros);
         self.check_session_budgets()
+    }
+
+    /// Goes on from what was counted before. The warnings are told again.
+    pub const fn set_usage(&mut self, tokens: u64, cost_micros: u64) {
+        self.tokens_used = tokens;
+        self.cost_micros_used = cost_micros;
+        self.token_warning_emitted = false;
+        self.cost_warning_emitted = false;
     }
 
     /// Emits one-time soft warnings when session token or cost usage reaches

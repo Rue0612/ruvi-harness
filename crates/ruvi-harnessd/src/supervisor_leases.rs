@@ -91,12 +91,8 @@ impl Supervisor {
 
     pub(super) fn handle_quota_record(&self, params: Value) -> RpcResult {
         let req: RecordUsageParams = parse_params(params)?;
-        let mut state = self.lock_state()?;
-        state
-            .quotas
-            .record_usage(req.tokens, req.cost_micros)
-            .map_err(map_quota_error)?;
-        Ok(json!({ "snapshot": state.quotas.snapshot() }))
+        self.record_usage(req.tokens, req.cost_micros)?;
+        Ok(json!({ "snapshot": self.lock_state()?.quotas.snapshot() }))
     }
 
     pub(crate) fn acquire_agent_lease(&self, task_id: &str) -> Result<u64, RpcError> {
@@ -150,10 +146,10 @@ impl Supervisor {
     }
 
     pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
-        self.lock_state()?
-            .quotas
-            .record_usage(tokens, cost_micros)
-            .map_err(map_quota_error)
+        let recorded = self.lock_state()?.quotas.record_usage(tokens, cost_micros);
+        // At once, so not even a crash gives a second budget.
+        self.keep_day_spend();
+        recorded.map_err(map_quota_error)
     }
 
     pub(crate) fn budget_remaining(&self) -> Option<BudgetRemaining> {

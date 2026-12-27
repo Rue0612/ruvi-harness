@@ -84,6 +84,16 @@ fn waiting_goals_go_on_when_the_plan_renews() {
 }
 
 #[test]
+fn a_daemon_that_leaves_lets_the_next_one_go_on() {
+    let (_dir, supervisor, goals) = stopped(true);
+    answer(&supervisor, "wait").unwrap();
+    supervisor.life.stop();
+    supervisor.go_on_when_renewed(now() + 2 * HOUR);
+    assert_eq!(supervisor.list_plans()[0]["answer"], "wait");
+    assert!(goals.iter().all(|goal| paused(&supervisor, goal).is_some()));
+}
+
+#[test]
 fn stopped_goals_stay_paused() {
     let (_dir, supervisor, goals) = stopped(true);
     answer(&supervisor, "stop").unwrap();

@@ -21,7 +21,7 @@ fn serve(sup: &Supervisor, count: usize) -> (tempfile::TempDir, PathBuf) {
     let sup = sup.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().take(count) {
-            serve_connection(&sup, stream.unwrap());
+            serve_connection(&sup, stream.unwrap(), None);
         }
     });
     (dir, path)
