@@ -181,7 +181,10 @@ impl Supervisor {
 
     /// Where the indexer helper runs, or why it cannot.
     pub(crate) fn indexer_sandbox(&self) -> Result<IndexerSandbox, String> {
-        let own_program = self.own_program.clone().ok_or("the harness cannot find its own program")?;
+        let own_program = self
+            .own_program
+            .clone()
+            .ok_or("the harness cannot find its own program")?;
         let helper = find_indexer(&own_program)
             .ok_or("the indexer helper is not installed next to the daemon")?;
         let sandboxes = Sandboxes::new(own_program);

@@ -279,10 +279,12 @@ impl Supervisor {
         (worktree, target): (&str, &str),
         timeout: Duration,
     ) -> Result<ZoneCCargo, RpcError> {
-        let own_program = self
-            .own_program
-            .clone()
-            .ok_or_else(|| (REVIEW_ERROR, "the harness cannot find its own program".to_owned()))?;
+        let own_program = self.own_program.clone().ok_or_else(|| {
+            (
+                REVIEW_ERROR,
+                "the harness cannot find its own program".to_owned(),
+            )
+        })?;
         let path_var = std::env::var_os(PATH_ENV);
         let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
         Ok(ZoneCCargo {

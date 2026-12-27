@@ -150,10 +150,12 @@ pub(crate) struct Joiner {
 impl Supervisor {
     /// A joiner over the objects `reader` reads.
     pub(crate) fn joiner(&self, reader: GitReader) -> Result<Joiner, RpcError> {
-        let own_program = self
-            .own_program
-            .clone()
-            .ok_or_else(|| (REVIEW_ERROR, "the harness cannot find its own program".to_owned()))?;
+        let own_program = self.own_program.clone().ok_or_else(|| {
+            (
+                REVIEW_ERROR,
+                "the harness cannot find its own program".to_owned(),
+            )
+        })?;
         let staging_root = self.collective.data_dir().join(MERGE_STAGING_DIR);
         Ok(Joiner {
             reader,
