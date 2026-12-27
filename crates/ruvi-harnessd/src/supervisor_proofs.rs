@@ -10,6 +10,7 @@
 
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,7 +18,7 @@ use std::time::Duration;
 
 use collective::cartography::arch_diff::ArchDiff;
 use collective::cartography::graph::SymbolGraph;
-use ruvi_harness_sandbox::{RunStop, ZoneLauncher};
+use ruvi_harness_sandbox::{RunStop, Sandboxes};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -89,6 +90,24 @@ impl Drop for RunSlot {
     }
 }
 
+/// Build directories of one run, which go when it ends: gigabytes that only
+/// another review would use.
+pub(crate) struct Builds(pub(crate) Vec<PathBuf>);
+
+impl Drop for Builds {
+    fn drop(&mut self) {
+        for dir in &self.0 {
+            match std::fs::remove_dir_all(dir) {
+                Err(err) if err.kind() != ErrorKind::NotFound => {
+                    let dir = dir.display();
+                    eprintln!("ruvi-harnessd: the build in {dir} is not removed: {err}");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReviewProofsParams {
@@ -152,6 +171,11 @@ impl Supervisor {
             return Err((INVALID_PARAMS, "too many open files".to_owned()));
         }
         let done = self.done_before(&store, &agent.id, base.as_str())?;
+        let _builds = Builds(
+            [RED_TARGET_DIR, HEAD_TARGET_DIR]
+                .map(|name| dir.join(name))
+                .to_vec(),
+        );
         let answer = {
             let photo = Photo::new(&store, &dir, SCRATCH_DIRS, head.as_str())
                 .map_err(err_code(WORKTREE_ERROR))?;
@@ -263,7 +287,7 @@ impl Supervisor {
         let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
         Ok(ZoneCCargo {
             zone: Arc::new(ZoneCCommand {
-                launcher: ZoneLauncher::new(trampoline, path_var.as_deref()),
+                sandboxes: Sandboxes::new(trampoline),
                 leases: Arc::new(self.clone()),
                 task_id: id.to_owned(),
                 worktree: dir.join(worktree),
@@ -277,6 +301,7 @@ impl Supervisor {
             target_dir: dir.join(target),
             home,
             timeout,
+            incremental: false,
         })
     }
 }

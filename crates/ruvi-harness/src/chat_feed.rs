@@ -12,7 +12,7 @@ use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::chats::messages::Block;
 use ruvi_plugin_sdk::protocol::{
     ChatAppendParams, ChatBlock, ChatBlockKind, ChatPendingParams, ChatPlaceParams,
-    ChatUpdateParams, ChatWriteParams, TabRef, methods,
+    ChatUpdateParams, TabRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Serialize;
@@ -25,11 +25,21 @@ use crate::chat_marks::Mark;
 use crate::chat_output::{ChatOut, clean};
 use crate::news::News;
 
+#[path = "chat_feed_stream.rs"]
+mod stream;
+#[path = "chat_feed_turn.rs"]
+mod turn;
+
+use stream::Stream;
+use turn::{Place, TurnBlocks};
+
 /// Blocks Ruvi keeps in a chat; the oldest go first (`:help plugin-api`).
 const KEPT_BLOCKS: u64 = 2000;
 /// Longest text put in one block, in characters. Ruvi takes twice as much; a
 /// longer reply goes on in a new block.
 const BLOCK_CHARS: usize = 32 * 1024;
+/// Stands for a block that the chat no longer has. Theirs start at 1.
+const NO_BLOCK: u64 = 0;
 
 /// What opening a block shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,19 +84,20 @@ pub struct Feed {
     /// Told when what waits for the user changes.
     news: News,
     keep: Option<Arc<Keep>>,
+    /// The turn whose blocks this handle shows, if the daemon named it.
+    turn: Option<Arc<TurnBlocks>>,
     state: Arc<Mutex<State>>,
 }
 
 #[derive(Default)]
 struct State {
     last_id: u64,
-    /// The agent's open block and the characters in it.
-    streaming: Option<(u64, usize)>,
+    streaming: Option<Stream>,
     /// What each block shows.
     shown: BTreeMap<u64, (ChatBlockKind, String)>,
     opens: BTreeMap<u64, Opens>,
     waiting: BTreeSet<u64>,
-    /// The blocks read from the saved chat.
+    /// The blocks read from the saved chat, and those of kept turns.
     origins: BTreeMap<u64, Origin>,
 }
 
@@ -95,12 +106,13 @@ impl Feed {
     /// the user changes.
     pub fn new(host: Host, tab: u64, news: News) -> Self {
         let (calls, rx) = mpsc::unbounded_channel::<Call>();
-        tokio::spawn(drain(host, rx));
+        tokio::spawn(stream::drain(host, rx));
         Self {
             tab,
             calls,
             news,
             keep: None,
+            turn: None,
             state: Arc::default(),
         }
     }
@@ -163,8 +175,8 @@ impl Feed {
     /// Saves the text that still streams.
     pub fn flush(&self) {
         let state = self.lock();
-        if let Some((id, _)) = state.streaming {
-            self.keep(&state, id);
+        if let Some(stream) = &state.streaming {
+            self.keep(&state, stream.id);
         }
     }
 
@@ -205,6 +217,17 @@ impl Feed {
             .filter(|(id, (_, text))| text.ends_with(words) && !state.waiting.contains(id))
             .map(|(id, (_, text))| (*id, text.clone()))
             .collect()
+    }
+
+    /// The notices that start with `tag`, and what follows it.
+    #[must_use]
+    pub fn notices(&self, tag: &str) -> Vec<(u64, String)> {
+        let state = self.lock();
+        let notices = state.shown.iter().filter_map(|(id, (kind, text))| {
+            let rest = text.strip_prefix(tag)?;
+            (*kind == ChatBlockKind::Notice).then(|| (*id, rest.to_owned()))
+        });
+        notices.collect()
     }
 
     /// The tab the chat is in.
@@ -278,12 +301,19 @@ impl Feed {
 
     /// Replaces a block's text.
     pub fn update(&self, block: u64, text: &str) {
-        let text = cut_chars(text, BLOCK_CHARS);
         let mut state = self.lock();
+        self.change(&mut state, block, text);
+        self.keep(&state, block);
+    }
+
+    fn change(&self, state: &mut State, block: u64, text: &str) {
+        let text = cut_chars(text, BLOCK_CHARS);
         if let Some((_, shown)) = state.shown.get_mut(&block) {
+            if *shown == text {
+                return;
+            }
             shown.clone_from(&text);
         }
-        self.keep(&state, block);
         let tab = TabRef(self.tab);
         self.call(methods::CHAT_UPDATE, &ChatUpdateParams { tab, block, text });
     }
@@ -353,24 +383,57 @@ impl Feed {
 
     fn block(&self, kind: ChatBlockKind, text: &str, opens: Option<Opens>, waits: bool) -> u64 {
         let mut state = self.lock();
-        self.end_stream(&mut state);
-        let id = self.append(&mut state, kind, cut_chars(text, BLOCK_CHARS));
+        let name = self.turn.as_ref().map(|turn| turn.name());
+        self.named(&mut state, name, (kind, text), opens, waits)
+    }
+
+    /// Adds the block `name`, or changes the one the chat has.
+    fn named(
+        &self,
+        state: &mut State,
+        name: Option<Origin>,
+        (kind, text): (ChatBlockKind, &str),
+        opens: Option<Opens>,
+        waits: bool,
+    ) -> u64 {
+        self.end_stream(state);
+        let id = match self.find_or_append(state, name, kind, text) {
+            (NO_BLOCK, _) => return NO_BLOCK,
+            (id, true) => id,
+            (id, false) => {
+                self.change(state, id, text);
+                id
+            }
+        };
         if let Some(opens) = opens {
             state.opens.insert(id, opens);
         }
-        self.keep(&state, id);
+        self.keep(state, id);
         if waits {
             state.waiting.insert(id);
-            self.send_waiting(&state);
+            self.send_waiting(state);
         }
         id
     }
 
-    /// The agent's open block gets no more text, so it is saved.
-    fn end_stream(&self, state: &mut State) {
-        if let Some((id, _)) = state.streaming.take() {
-            self.keep(state, id);
+    /// The id of the block `name`, and whether it is a new one, with `text`.
+    fn find_or_append(
+        &self,
+        state: &mut State,
+        name: Option<Origin>,
+        kind: ChatBlockKind,
+        text: &str,
+    ) -> (u64, bool) {
+        match name.as_ref().map(|name| state.place_of(name)) {
+            Some(Place::At(id)) => return (id, false),
+            Some(Place::Dropped) => return (NO_BLOCK, false),
+            Some(Place::Nowhere) | None => {}
         }
+        let id = self.append(state, kind, cut_chars(text, BLOCK_CHARS));
+        if let Some(name) = name {
+            state.origins.insert(id, name);
+        }
+        (id, true)
     }
 
     fn append(&self, state: &mut State, kind: ChatBlockKind, text: String) -> u64 {
@@ -387,83 +450,6 @@ impl Feed {
         let tab = TabRef(self.tab);
         self.call(methods::CHAT_APPEND, &ChatAppendParams { tab, blocks });
         id
-    }
-
-    /// Adds `text` to the agent's open block, or to a new one.
-    fn stream(&self, text: &str) {
-        let mut state = self.lock();
-        let mut rest = text;
-        while !rest.is_empty() {
-            let open = state.streaming.filter(|(_, chars)| *chars < BLOCK_CHARS);
-            let room = BLOCK_CHARS - open.map_or(0, |(_, chars)| chars);
-            let end = rest
-                .char_indices()
-                .nth(room)
-                .map_or(rest.len(), |(at, _)| at);
-            let (part, tail) = rest.split_at(end);
-            let (text, added) = (part.to_owned(), part.chars().count());
-            state.streaming = Some(if let Some((block, chars)) = open {
-                if let Some((_, shown)) = state.shown.get_mut(&block) {
-                    shown.push_str(&text);
-                }
-                let _ = self.calls.send(Call::Write {
-                    tab: self.tab,
-                    block,
-                    text,
-                });
-                (block, chars + added)
-            } else {
-                self.end_stream(&mut state);
-                (self.append(&mut state, ChatBlockKind::Agent, text), added)
-            });
-            rest = tail;
-        }
-    }
-}
-
-/// Sends queued feed calls to Ruvi in strict FIFO order, merging consecutive
-/// queued `chat/write` deltas for the same tab and block.
-async fn drain(host: Host, mut rx: mpsc::UnboundedReceiver<Call>) {
-    let mut pending: Option<Call> = None;
-    while let Some(call) = match pending.take() {
-        Some(call) => Some(call),
-        None => rx.recv().await,
-    } {
-        match call {
-            Call::Host(method, params) => {
-                let _ = host.request::<_, Value>(method, &params).await;
-            }
-            Call::Write {
-                tab,
-                block,
-                mut text,
-            } => {
-                while let Ok(next) = rx.try_recv() {
-                    match next {
-                        Call::Write {
-                            tab: next_tab,
-                            block: next_block,
-                            text: next_text,
-                        } if next_tab == tab && next_block == block => {
-                            text.push_str(&next_text);
-                        }
-                        other => {
-                            pending = Some(other);
-                            break;
-                        }
-                    }
-                }
-                let params = ChatWriteParams {
-                    tab: TabRef(tab),
-                    block,
-                    text,
-                };
-                let _ = host.request::<_, Value>(methods::CHAT_WRITE, &params).await;
-            }
-            Call::Reached(told) => {
-                let _ = told.send(());
-            }
-        }
     }
 }
 

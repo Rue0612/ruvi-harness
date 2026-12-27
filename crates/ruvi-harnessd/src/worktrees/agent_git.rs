@@ -5,6 +5,8 @@
 //! work started from, cut from what came before, the checkpoints made since,
 //! one branch and one index. The daemon itself keeps using the repository's
 //! records, so reviews, checkpoints and merges don't depend on this copy.
+//!
+//! The text of env files stays out of it ([`HiddenFiles`]).
 
 use std::fmt::Write as _;
 use std::fs;
@@ -13,11 +15,13 @@ use std::path::{Path, PathBuf};
 use collective::private_fs::create_private_dir;
 use ruvi_harness_sandbox::ZoneGit;
 
+use super::agent_git_hidden::HiddenFiles;
 use super::{DOT_GIT, WorktreeError, WorktreeStore};
 use crate::git::{Git, GitError};
 
-/// The file mounted over the worktree's `.git`.
-const LINK_FILE: &str = "link";
+/// The file mounted over the worktree's `.git`. Directories without it are
+/// made again: `link` marks the ones from before env files were hidden.
+const LINK_FILE: &str = "gitlink";
 /// Git's file naming the commits whose parents are absent.
 const SHALLOW_FILE: &str = "shallow";
 /// Git's index, inside a git directory.
@@ -123,6 +127,8 @@ impl WorktreeStore {
             return Ok(());
         }
         let parents = real.run(&["rev-parse", &format!("{tip}^@")])?;
+        let hidden = HiddenFiles::of(&real, tip)?;
+        let without = hidden.exclusions();
         let packs = git.dir.join(PACK_DIR);
         let base = packs.join(PACK_PREFIX);
         let pack = |revisions: &str| {
@@ -133,13 +139,17 @@ impl WorktreeStore {
         // objects out of a new start, and does not take them for granted when
         // the new commit brings one of them back.
         if let Some(old) = old.filter(|old| *old == parents) {
-            pack(&format!("--shallow {old}\n{tip}\n^{old}\n"))?;
+            pack(&format!("--shallow {old}\n{tip}\n^{old}\n{without}"))?;
+            hidden.replace_texts(&git.git())?;
             copy_index(&real_dir, git, tip)?;
+            hidden.skip_in_index(&git.git())?;
             set_head(git, branch, tip)?;
         } else {
-            let kept = pack(&format!("--shallow {tip}\n{tip}\n"))?;
+            let kept = pack(&format!("--shallow {tip}\n{tip}\n{without}"))?;
             fs::write(git.dir.join(SHALLOW_FILE), format!("{tip}\n"))?;
+            hidden.replace_texts(&git.git())?;
             copy_index(&real_dir, git, tip)?;
+            hidden.skip_in_index(&git.git())?;
             set_head(git, branch, tip)?;
             remove_other_packs(&packs, &kept)?;
         }

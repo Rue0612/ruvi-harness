@@ -7,6 +7,8 @@
 //! directory (`--data-dir`), and compiles/tests standalone so it can be
 //! extracted into its own repository once `v1`/`v2` formats stabilize.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod capsule;
 pub mod cartography;
 pub mod compact;

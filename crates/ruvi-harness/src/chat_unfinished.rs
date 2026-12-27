@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use serde_json::{Value, json};
 
 use super::{Chats, Target};
@@ -12,13 +12,17 @@ use crate::chat_output::{self, TurnEnd};
 use crate::review::{self, REVIEW_POLICY, Reviews};
 use ruvi_plugin_sdk::tokio::host::Host;
 
-/// Whether a review may open: the daemon reviews turns, and no turn of the
-/// agent runs, whose end opens one. A resting agent has none, and is not
+/// Whether a review may open: the daemon reviews turns, the agent's branch is
+/// there, and no turn of the agent runs, whose end opens one. A resting agent has none, and is not
 /// started for it. Blocks on the daemon.
 fn no_turn_runs(target: &Target, worktree: &Path) -> bool {
     let client = DaemonClient::new(&target.socket);
     let call = |method| client.call(method, &json!({})).unwrap_or(Value::Null);
     if call("daemon/status")["writePolicy"] != REVIEW_POLICY {
+        return false;
+    }
+    let its = json!({ "repoPath": target.project_root, "id": target.id });
+    if client.call("worktree/get", &its).is_err() {
         return false;
     }
     // Without the list, a turn may be running.
@@ -54,7 +58,7 @@ impl Chats {
         chat.outbox.hold();
         let (host, this) = (host.clone(), self.clone());
         tokio::spawn(async move {
-            this.open_unfinished(&host, input, &reviews).await;
+            this.open_unfinished(&host, input, &reviews, true).await;
             let chats = this.lock();
             let Some(chat) = chats.get(&input) else {
                 return;
@@ -68,7 +72,14 @@ impl Chats {
         });
     }
 
-    async fn open_unfinished(&self, host: &Host, input: u64, reviews: &Reviews) {
+    /// Opens that review. The agent explains its work, unless it is `old`.
+    pub(super) async fn open_unfinished(
+        &self,
+        host: &Host,
+        input: u64,
+        reviews: &Reviews,
+        old: bool,
+    ) {
         let Some((target, worktree, feed)) = self.lock().get(&input).map(|chat| {
             (
                 chat.target.clone(),
@@ -86,7 +97,7 @@ impl Chats {
         let opened = |review, note| {
             self.outcomes.opened_again(review, &target, &feed, note);
         };
-        let note = match review::after_turn(host, &target, reviews, opened).await {
+        let note = match review::after_turn(host, &target, reviews, opened, old).await {
             Ok(note) => note,
             Err(err) => Some(format!("the unfinished review did not open: {err}")),
         };

@@ -37,7 +37,7 @@ fn signed_out(said: &'static str) -> Handler {
 }
 
 /// A turn that must be asked `prompt`, and ends well.
-fn asked(prompt: &'static str) -> Handler {
+pub(super) fn asked(prompt: &'static str) -> Handler {
     Box::new(move |request, writer| {
         assert_eq!(request["params"]["prompt"], prompt);
         let result = json!({ "report": { "stop_reason": "end_turn" } });
@@ -47,7 +47,7 @@ fn asked(prompt: &'static str) -> Handler {
 
 /// Answers every call until one of `method`, which it returns unanswered,
 /// and keeps the texts that the chat was given meanwhile.
-async fn until(
+pub(super) async fn until(
     host: &Host,
     rx: &mut mpsc::UnboundedReceiver<Value>,
     method: &str,
@@ -75,7 +75,10 @@ async fn until(
 }
 
 /// Everything the chat is given until its turn ends.
-async fn until_turn_ends(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>) -> String {
+pub(super) async fn until_turn_ends(
+    host: &Host,
+    rx: &mut mpsc::UnboundedReceiver<Value>,
+) -> String {
     let mut texts = String::new();
     while !texts.contains("turn ended") {
         let (call, more) = until(host, rx, methods::CHAT_APPEND).await;
@@ -163,9 +166,11 @@ async fn an_agent_cut_midway_goes_on_after_a_sign_in_elsewhere() {
     let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
     let message = card["params"]["message"].as_str().unwrap();
     assert!(message.contains("It goes on"), "{message}");
+    assert_eq!(card["params"]["approveId"], Value::Null, "no approve key");
     let (window, ruvi) = (chats.sign_ins.clone(), host.clone());
     let socket = dir.path().join(DEFAULT_SOCKET_NAME);
-    let elsewhere = tokio::spawn(async move { window.sign_in(&ruvi, socket, "claude").await });
+    let elsewhere =
+        tokio::spawn(async move { window.sign_in(&ruvi, socket.into(), "claude").await });
     let texts = until_turn_ends(&host, &mut rx).await;
     assert!(texts.contains("the agent goes on"), "{texts}");
     elsewhere.await.unwrap();

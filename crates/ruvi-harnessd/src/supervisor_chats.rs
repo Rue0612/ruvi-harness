@@ -1,21 +1,22 @@
 //! `chat/*` JSON-RPC handlers on [`Supervisor`]: the chats kept on disk
 //! (harness decision `0024`). `chat/continue` is in `supervisor_start`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agents::AgentSlot;
 use crate::chats::messages::Block;
-use crate::chats::{ChatError, ChatKey, WorksFor, now};
+use crate::chats::{ChatError, ChatKey, DAY, WorksFor, now};
+use crate::explain::forget_unused;
 use crate::git_reader::ObjectId;
 use crate::supervisor::{
     CHAT_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
     err_code, parse_params,
 };
 use crate::supervisor_agent::AgentIdParams;
-use crate::worktrees::WorktreeStore;
+use crate::worktrees::{WORKTREES_DIR, WorktreeStore, project_key};
 
 /// How every method here starts.
 pub(crate) const CHAT_METHODS: &str = "chat/";
@@ -69,6 +70,7 @@ impl Supervisor {
             "chat/save" => self.handle_chat_save(params),
             "chat/list" => self.handle_chat_list(params),
             "chat/read" => self.handle_chat_read(params),
+            "chat/place" => self.handle_chat_place(params),
             "chat/delete" => self.handle_chat_delete(params),
             "chat/continue" => self.handle_chat_continue(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
@@ -93,7 +95,7 @@ impl Supervisor {
         }
     }
 
-    fn chat_key(&self, params: &AgentIdParams) -> Result<ChatKey, RpcError> {
+    pub(crate) fn chat_key(&self, params: &AgentIdParams) -> Result<ChatKey, RpcError> {
         let root = self.chat_root(&params.repo_path)?;
         ChatKey::new(&root, &params.id).map_err(err_code(CHAT_ERROR))
     }
@@ -152,6 +154,21 @@ impl Supervisor {
         Ok(json!({ "chats": listed.collect::<Vec<_>>() }))
     }
 
+    /// The directory a chat opens on: its agent's worktree. When that is gone,
+    /// an empty one in its place, where the agent gets a new one once it goes
+    /// on. So a chat can be read without its agent.
+    fn handle_chat_place(&self, params: Value) -> RpcResult {
+        let req: AgentIdParams = parse_params(params)?;
+        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let key = ChatKey::new(store.repo_root(), &req.id).map_err(err_code(CHAT_ERROR))?;
+        if !store.get(&req.id).is_ok_and(|worktree| !worktree.missing) {
+            self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
+        }
+        let place = store.place_of(&req.id).map_err(err_code(WORKTREE_ERROR))?;
+        Ok(json!({ "worktree": place }))
+    }
+
     fn handle_chat_read(&self, params: Value) -> RpcResult {
         let req: ChatReadParams = parse_params(params)?;
         let key = self.chat_key(&req.chat)?;
@@ -176,7 +193,14 @@ impl Supervisor {
             Err(ChatError::NotFound(_)) if stopped => {}
             Err(err) => return Err(err_code(CHAT_ERROR)(err)),
         }
+        // Only an empty one goes: what `chat/place` made and no agent used.
+        let _ = std::fs::remove_dir(self.place_of_chat(&root, &req.chat.id));
         Ok(json!({ "deleted": req.chat.id }))
+    }
+
+    fn place_of_chat(&self, root: &Path, id: &str) -> PathBuf {
+        let worktrees = self.collective.data_dir().join(WORKTREES_DIR);
+        worktrees.join(project_key(root)).join(id)
     }
 
     /// A turn starts in the agent's chat, so its time starts again and the
@@ -224,12 +248,14 @@ impl Supervisor {
         }
     }
 
-    /// Deletes the chats of every project that were not used for
-    /// `saved_chats_days`.
+    /// Deletes the chats and the explanations of every project that were not
+    /// used for `saved_chats_days`.
     pub fn tidy_chats(&self) {
         if let Err(err) = self.chats.tidy_all(self.config.saved_chats_days) {
             eprintln!("ruvi-harnessd: old chats are not deleted: {err}");
         }
+        let days = DAY * self.config.saved_chats_days;
+        forget_unused(self.collective.data_dir(), days);
     }
 }
 

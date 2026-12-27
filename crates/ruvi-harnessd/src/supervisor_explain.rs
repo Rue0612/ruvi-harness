@@ -27,11 +27,12 @@ use crate::explain::{
 use crate::git_reader::{BlobRead, GitReader, ObjectId};
 use crate::registry::RepoIdentity;
 use crate::review::hex;
+use crate::supervisor::leases::turn_text;
 use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
 };
-use crate::supervisor_agent::{AgentPromptParams, turn_text};
+use crate::supervisor_agent::AgentPromptParams;
 use crate::walkthrough::node_of;
 use crate::worktrees::WorktreeStore;
 
@@ -94,7 +95,7 @@ impl Supervisor {
 
     /// The running agent `id`, or that of its saved chat started again for
     /// the question, which `true` tells.
-    fn slot_to_explain(
+    pub(crate) fn slot_to_explain(
         &self,
         store: &WorktreeStore,
         repo_path: &Path,
@@ -167,12 +168,14 @@ impl Supervisor {
         let turn = self.run_turn(
             slot,
             AgentPromptParams {
+                images: Vec::new(),
                 repo_path: req.repo_path.clone(),
                 id: req.id.clone(),
                 prompt: text,
                 mode: Some(ExecutionMode::Plan),
                 // Every tool ask is denied: an explanation reads, never acts.
                 confirm: false,
+                keep: false,
                 cancelled: Some(pending.flag()),
                 // No editor read stands behind this turn, so the agent is told
                 // none are available rather than shown the last prompt's.
@@ -183,7 +186,9 @@ impl Supervisor {
             None,
         );
         drop(pending);
-        let report = turn?.report;
+        let turn = turn?;
+        self.refuse_cut(slot, &turn)?;
+        let report = turn.report;
         let answer = sanitize(&turn_text(&report), &slot.secrets)
             .map_err(|refused| (REVIEW_ERROR, format!("no answer: {refused}")))?;
         if req.question.is_none() {

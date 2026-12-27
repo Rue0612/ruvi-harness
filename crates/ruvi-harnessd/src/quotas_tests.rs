@@ -1,8 +1,18 @@
 //! Unit tests for cross-project global quotas and circuit breakers.
 
+use std::path::Path;
+
 use serde_json::json;
 
 use super::*;
+
+/// The service of the project that keeps its files in `data`, and the folder
+/// it shares with the others.
+fn service(quotas: GlobalQuotas, shared: &Path, data: &str) -> QuotaEnforcer {
+    let shared = SharedDir::new(shared);
+    let disk = DiskUse::new(&shared, Path::new(data));
+    QuotaEnforcer::new(quotas, &shared, disk)
+}
 
 #[test]
 fn partial_json_deserializes_with_safe_defaults() {
@@ -22,11 +32,13 @@ fn partial_json_deserializes_with_safe_defaults() {
 
 #[test]
 fn agent_and_command_concurrency_caps_hold_across_tasks() {
-    let mut enforcer = QuotaEnforcer::new(GlobalQuotas {
+    let tmp = tempfile::tempdir().unwrap();
+    let quotas = GlobalQuotas {
         max_global_agents: 2,
         max_global_commands: 1,
         ..GlobalQuotas::default()
-    });
+    };
+    let enforcer = service(quotas, tmp.path(), "/one");
 
     let a1 = enforcer.acquire_agent("task-a").unwrap();
     let a2 = enforcer.acquire_agent("task-b").unwrap();
@@ -64,31 +76,26 @@ fn agent_and_command_concurrency_caps_hold_across_tasks() {
 
 #[test]
 fn disk_token_and_cost_circuit_breakers_fail_closed() {
-    let mut enforcer = QuotaEnforcer::new(GlobalQuotas {
+    let tmp = tempfile::tempdir().unwrap();
+    let quotas = GlobalQuotas {
         max_disk_bytes: 1_000,
         max_session_tokens: 500,
         max_session_cost_micros: 1_000,
         ..GlobalQuotas::default()
-    });
+    };
+    let enforcer = service(quotas, tmp.path(), "/one");
 
-    enforcer.set_disk_usage(600);
-    assert!(enforcer.check_disk_allocation(400).is_ok());
+    assert!(enforcer.check_disk(999).is_ok());
     assert!(matches!(
-        enforcer.check_disk_allocation(401),
+        enforcer.check_disk(1_000),
         Err(QuotaError::DiskBudgetExceeded { .. })
     ));
+    assert_eq!(enforcer.snapshot().usage.disk_bytes_used, 1_000);
 
-    enforcer.set_disk_usage(1_000);
-    assert!(matches!(
-        enforcer.acquire_agent("task-1"),
-        Err(QuotaError::DiskBudgetExceeded { .. })
-    ));
-    assert!(matches!(
-        enforcer.acquire_command("task-1"),
-        Err(QuotaError::DiskBudgetExceeded { .. })
-    ));
+    // Agents that already run finish their work.
+    let slot = enforcer.acquire_command("task-1").unwrap();
+    enforcer.release(slot).unwrap();
 
-    enforcer.set_disk_usage(100);
     assert!(enforcer.record_usage(499, 500).is_ok());
     let agent_slot = enforcer.acquire_agent("task-1").unwrap();
     enforcer.release(agent_slot).unwrap();
@@ -105,14 +112,16 @@ fn disk_token_and_cost_circuit_breakers_fail_closed() {
         Err(QuotaError::TokenBudgetExceeded { .. })
     ));
 
-    // Commands are offline/non-LLM and stay gated only by command & disk caps.
+    // Commands are offline/non-LLM and stay gated only by the command cap.
     let cmd_slot = enforcer.acquire_command("task-1").unwrap();
     enforcer.release(cmd_slot).unwrap();
 
-    let mut cost_enforcer = QuotaEnforcer::new(GlobalQuotas {
+    let tmp = tempfile::tempdir().unwrap();
+    let quotas = GlobalQuotas {
         max_session_cost_micros: 2_000,
         ..GlobalQuotas::default()
-    });
+    };
+    let cost_enforcer = service(quotas, tmp.path(), "/one");
     assert_eq!(
         cost_enforcer.record_usage(100, 2_500),
         Err(QuotaError::CostBudgetExceeded {
@@ -182,11 +191,13 @@ fn lockout_errors_use_plain_language_usd_and_recovery_steps() {
 
 #[test]
 fn soft_warnings_fire_once_at_eighty_percent_without_repeats() {
-    let mut enforcer = QuotaEnforcer::new(GlobalQuotas {
+    let tmp = tempfile::tempdir().unwrap();
+    let quotas = GlobalQuotas {
         max_session_tokens: 10_000,
         max_session_cost_micros: 10_000_000, // $10.00
         ..GlobalQuotas::default()
-    });
+    };
+    let enforcer = service(quotas, tmp.path(), "/one");
 
     // Below 80%: no warnings.
     enforcer.record_usage(7_999, 7_990_000).unwrap();
@@ -221,4 +232,67 @@ fn soft_warnings_fire_once_at_eighty_percent_without_repeats() {
     // Cost warning does not repeat either.
     enforcer.record_usage(0, 100_000).unwrap();
     assert_eq!(enforcer.take_soft_warnings(), Vec::<String>::new());
+}
+
+#[test]
+fn services_of_several_projects_share_every_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let quotas = GlobalQuotas {
+        max_global_agents: 2,
+        max_global_commands: 1,
+        max_disk_bytes: 100,
+        max_session_tokens: 10,
+        ..GlobalQuotas::default()
+    };
+    let one = service(quotas, tmp.path(), "/one");
+    let two = service(quotas, tmp.path(), "/two");
+
+    let agent = one.acquire_agent("a").unwrap();
+    two.acquire_agent("a").unwrap();
+    let full = QuotaError::AgentsExhausted {
+        active: 2,
+        limit: 2,
+    };
+    assert_eq!(one.acquire_agent("b"), Err(full.clone()));
+    assert_eq!(two.acquire_agent("b"), Err(full));
+    assert_eq!(one.snapshot().usage.active_agents, 2);
+    one.release(agent).unwrap();
+    two.acquire_agent("b").unwrap();
+    two.acquire_command("a").unwrap();
+    assert!(one.acquire_command("a").is_err());
+
+    one.check_disk(40).unwrap();
+    two.check_disk(50).unwrap();
+    let err = one.check_disk(60).unwrap_err();
+    assert!(err.to_string().contains("other projects"), "{err}");
+    // Files went, and there is still too much: the others hear it anyway.
+    assert!(one.check_disk(55).is_err());
+    two.check_disk(44).unwrap();
+    one.check_disk(1).unwrap();
+
+    one.record_usage(6, 0).unwrap();
+    assert!(two.record_usage(5, 0).is_err());
+    assert!(one.check_session_budgets().is_err());
+    // Raised in one window.
+    Limits::of(&SharedDir::new(tmp.path()))
+        .change(|saved| saved.all.tokens = Some(12))
+        .unwrap();
+    one.check_session_budgets().unwrap();
+    two.check_session_budgets().unwrap();
+}
+
+#[test]
+fn nothing_starts_when_a_count_or_a_limit_is_not_known() {
+    let tmp = tempfile::tempdir().unwrap();
+    let new = || service(GlobalQuotas::default(), tmp.path(), "/one");
+    new().acquire_agent("a").unwrap();
+    for file in ["limits.json", "day-spend.json"] {
+        let file = tmp.path().join(file);
+        std::fs::write(&file, "").unwrap();
+        let refused = new().acquire_agent("a").unwrap_err();
+        assert!(matches!(refused, QuotaError::Unknown(_)), "{refused}");
+        assert!(new().check_session_budgets().is_err());
+        std::fs::remove_file(&file).unwrap();
+        new().acquire_agent("a").unwrap();
+    }
 }

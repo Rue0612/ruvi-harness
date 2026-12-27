@@ -9,7 +9,7 @@
 //!
 //! Git itself is the source of truth: [`WorktreeStore::list`] reads
 //! `git worktree list --porcelain` and keeps the entries on an agent branch.
-//! Hardening extensions add PID crash locks ([`locks`]), `.worktreeinclude`
+//! Beside it: the locks of running agents ([`locks`]), `.worktreeinclude`
 //! copying ([`mod@include`]), and finished-worktree retention caps ([`retention`]).
 //!
 //! The harness, not the agent, makes the commits on an agent's branch
@@ -32,6 +32,7 @@ use crate::git::{Git, GitError};
 
 mod accepted;
 mod agent_git;
+mod agent_git_hidden;
 mod changes;
 mod ids;
 pub mod include;
@@ -39,6 +40,7 @@ mod judging;
 pub mod locks;
 pub mod photo;
 mod porcelain;
+mod records;
 mod remake;
 pub mod retention;
 mod review_range;
@@ -50,11 +52,9 @@ pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;
 pub use self::ids::next_id;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
-pub use self::locks::{
-    LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
-};
+pub use self::locks::{AGENT_LOCK_REASON, AgentLock};
 pub use self::remake::is_agent_id;
-pub use self::retention::{DEFAULT_MAX_FINISHED_WORKTREES, RetentionPolicy};
+pub use self::retention::DEFAULT_MAX_FINISHED_WORKTREES;
 pub use self::review_range::ReviewRange;
 
 use self::porcelain::{agent_worktrees, parse_porcelain};
@@ -80,14 +80,6 @@ const GIT_WORKTREES_DIR: &str = "worktrees";
 const GITDIR_FILE: &str = "gitdir";
 /// Name of the `.git` file at the top of a linked worktree.
 const DOT_GIT: &str = ".git";
-
-fn format_lock_suffix(reason: &str) -> String {
-    if reason.is_empty() {
-        String::new()
-    } else {
-        format!(": {reason}")
-    }
-}
 
 /// Why a worktree operation failed.
 #[derive(Debug, thiserror::Error)]
@@ -117,13 +109,21 @@ pub enum WorktreeError {
         "agent `{0}` has commits that are not merged (use `:harness discard {0}` to throw them away)"
     )]
     Unmerged(String),
-    /// The worktree is locked by an active process or manual user lock.
-    #[error("agent `{id}` worktree is locked{}", format_lock_suffix(.reason))]
+    /// The worktree is locked by a running agent or by the user.
+    #[error("agent `{id}` worktree is locked{}", locks::describe(.id, .reason))]
     Locked {
         /// Worktree identifier.
         id: String,
         /// Lock reason reported by Git.
         reason: String,
+    },
+    /// Its directory can't be locked, so nobody knows whether it is in use.
+    #[error("cannot tell whether an agent works in `{id}`, so it stays as it is: {source}")]
+    NoLocks {
+        /// Worktree identifier.
+        id: String,
+        /// Why.
+        source: io::Error,
     },
     /// `git` failed.
     #[error(transparent)]
@@ -298,9 +298,8 @@ impl WorktreeStore {
 
     /// Every agent of the repository: its worktrees, then agent branches whose
     /// worktree directory is gone (`missing`), so leftover work stays visible
-    /// until it is removed. Git's records of deleted worktrees are pruned.
+    /// until it is removed.
     pub fn list(&self) -> Result<Vec<AgentWorktree>, WorktreeError> {
-        self.repo().run(&["worktree", "prune"])?;
         let text = self.repo().run(&["worktree", "list", "--porcelain"])?;
         let mut list = agent_worktrees(parse_porcelain(&text));
         for id in self.agent_branches()? {
@@ -363,9 +362,7 @@ impl WorktreeStore {
         let branch = format!("{BRANCH_PREFIX}{id}");
         create_private_dir(&self.base)?;
         let path_text = path.to_string_lossy();
-        self.repo().run(&[
-            "worktree", "add", "--quiet", "-b", &branch, "--", &path_text, start,
-        ])?;
+        self.add_worktree(&["-b", &branch, "--", &path_text, start])?;
         include::copy_worktree_includes(&self.repo_root, &path, &self.repo())?;
         Ok(AgentWorktree {
             id,
@@ -383,6 +380,12 @@ impl WorktreeStore {
     pub fn git_dir_of(&self, worktree: &AgentWorktree) -> Result<PathBuf, WorktreeError> {
         self.record_of(&worktree.path)
             .ok_or_else(|| WorktreeError::Gone(worktree.id.clone()))
+    }
+
+    /// The files agent `id` has new or changed.
+    pub(crate) fn changed_paths(&self, id: &str) -> Result<Vec<String>, WorktreeError> {
+        let git = self.worktree_git(&self.get(id)?)?;
+        Ok(changes::paths(&git)?)
     }
 
     /// The git directory whose `gitdir` file names the `.git` of the worktree
@@ -444,6 +447,7 @@ impl WorktreeStore {
                 reason,
             });
         }
+        let unused = locks::keep_unused(&entry)?;
         if !discard {
             if self.is_dirty(&entry)? {
                 return Err(WorktreeError::Dirty(id.to_owned()));
@@ -453,10 +457,14 @@ impl WorktreeStore {
             }
         }
         let path_text = entry.path.to_string_lossy();
-        if !entry.missing {
+        if entry.missing {
+            // Its record would keep the branch.
+            self.prune_records()?;
+        } else {
             self.repo()
                 .run(&["worktree", "remove", "--force", "--", &path_text])?;
         }
+        drop(unused);
         let branch_kept = self
             .repo()
             .run(&["branch", "-D", "--", &entry.branch])
@@ -469,7 +477,7 @@ impl WorktreeStore {
 }
 
 /// The id a directory entry holds. A chat being deleted is renamed to
-/// `.deleting-<id>-<pid>-<n>` and still holds its id until it is gone.
+/// `.deleting-<id>-<tag>-<n>` and still holds its id until it is gone.
 fn id_of(name: &str) -> String {
     name.strip_prefix(DELETING_PREFIX)
         .and_then(|rest| rest.rsplitn(3, '-').nth(2))

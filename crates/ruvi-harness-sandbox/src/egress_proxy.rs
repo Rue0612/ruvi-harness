@@ -6,6 +6,11 @@
 //! and leaked secrets (tripping an immediate kill-switch), checked against the
 //! domain/port allowlist, verified to resolve solely to public routable IPs,
 //! and enriched with API keys only on the Zone B proxy side.
+//!
+//! The scan covers forward requests in full. Of a `CONNECT` tunnel it covers the
+//! request head and the bytes that came with it: the rest is TLS between the
+//! agent and the host, relayed unread. Agents with a login of their own reach
+//! their provider this way.
 
 #[cfg(unix)]
 use std::net::SocketAddr;

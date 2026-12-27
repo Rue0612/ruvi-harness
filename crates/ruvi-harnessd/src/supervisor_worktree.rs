@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::worktrees::{RetentionPolicy, WorktreeStore};
+use crate::chats::ChatKey;
+use crate::worktrees::WorktreeStore;
 
 use crate::supervisor::{RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params};
 
@@ -63,6 +64,7 @@ impl Supervisor {
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         let worktree = store.create(&req.agent).map_err(err_code(WORKTREE_ERROR))?;
+        self.tell_disk_later();
         Ok(json!({ "worktree": worktree }))
     }
 
@@ -100,10 +102,25 @@ impl Supervisor {
         let req: WorktreeRemoveParams = parse_params(params)?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
+        // Nothing starts the agent while the worktree goes.
+        let _hold = ChatKey::new(store.repo_root(), &req.id)
+            .and_then(|key| self.chats.hold(&key))
+            .map_err(err_code(WORKTREE_ERROR))?;
+        if let Some(goal) = self.goals.goal_with(store.repo_root(), &req.id) {
+            let id = &req.id;
+            let problem = format!(
+                "`{id}` has a task of the goal \"{goal}\"; stop that goal on the map of teams first"
+            );
+            return Err((WORKTREE_ERROR, problem));
+        }
+        store
+            .unlock_left(&req.id)
+            .map_err(err_code(WORKTREE_ERROR))?;
         let removed = store
             .remove(&req.id, req.discard)
             .map_err(err_code(WORKTREE_ERROR))?;
         let proofs_kept = self.sweep_proofs(&store);
+        self.tell_disk_later();
         Ok(json!({
             "worktree": removed.worktree,
             "branchKept": removed.branch_kept.map(|e| e.to_string()),
@@ -111,32 +128,20 @@ impl Supervisor {
         }))
     }
 
-    pub(crate) fn handle_unlock_stale(&self, params: Value) -> RpcResult {
-        let req: RepoOnlyParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
-        let unlocked = store
-            .unlock_stale_locks()
-            .map_err(err_code(WORKTREE_ERROR))?;
-        Ok(json!({ "unlocked": unlocked }))
-    }
-
     pub(crate) fn handle_prune_finished(&self, params: Value) -> RpcResult {
         let req: PruneFinishedParams = parse_params(params)?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
-        let policy = RetentionPolicy {
-            max_finished_worktrees: req
-                .max_finished
-                .unwrap_or(self.config.max_finished_worktrees),
-        };
-        let removed: Vec<String> = store
-            .prune_finished(policy)
-            .map_err(err_code(WORKTREE_ERROR))?
-            .into_iter()
-            .map(|r| r.worktree.id)
-            .collect();
+        let kept = req
+            .max_finished
+            .unwrap_or(self.config.max_finished_worktrees);
+        let removed = self.clean_worktrees(&store, kept);
         let proofs_kept = self.sweep_proofs(&store);
+        self.tell_disk_later();
         Ok(json!({ "removed": removed, "proofsKept": proofs_kept }))
     }
 }
+
+#[cfg(test)]
+#[path = "supervisor_worktree_tests.rs"]
+mod tests;

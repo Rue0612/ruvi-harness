@@ -32,7 +32,7 @@ mod watchdog;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ruvi_harness_sandbox::Bubblewrap;
+use ruvi_harness_sandbox::Sandboxes;
 
 use self::batch::{BatchProcess, Query};
 pub use self::confine::{GIT_PROGRAM_NAME, READER_CPU_SECS, ReaderSandbox, find_git};
@@ -46,7 +46,7 @@ pub(crate) use self::shim::{ALTERNATES_FILE, alternates_line};
 pub use self::version::{GitRelease, PATCHED_RELEASES, is_patched, parse_git_version};
 // Shared with the indexer runner (`crate::cartography`), which confines and
 // watches its helper process the same way.
-pub(crate) use self::confine::is_executable_file;
+pub(crate) use self::confine::{env_of, is_executable_file};
 #[cfg(test)]
 pub(crate) use self::pool::ReaderPool;
 pub(crate) use self::pool::{SharedGitReaders, SharedReader};
@@ -83,10 +83,8 @@ const KIND_TREE: &str = "tree";
 /// Everything a reader is built from.
 #[derive(Clone, Debug)]
 pub struct GitReaderSpec {
-    /// The host's `bwrap`.
-    pub bubblewrap: Bubblewrap,
-    /// Program that understands `sandbox-exec` (the daemon's own executable).
-    pub trampoline: PathBuf,
+    /// Makes the sandbox that git runs in.
+    pub sandboxes: Sandboxes,
     /// Absolute path of git.
     pub git: PathBuf,
     /// Harness-owned directory that holds one shim per repository.
@@ -100,7 +98,7 @@ pub struct GitReaderSpec {
 }
 
 impl GitReaderSpec {
-    /// A spec with git and `bwrap` looked up in the daemon's `$PATH` and the
+    /// A spec with git and what makes a sandbox looked up in the daemon's `$PATH` and the
     /// default deadline.
     pub fn new(
         trampoline: PathBuf,
@@ -109,11 +107,12 @@ impl GitReaderSpec {
     ) -> Result<Self, GitReadError> {
         let path_var = std::env::var_os("PATH");
         let git = find_git(path_var.as_deref()).ok_or(GitReadError::GitNotFound)?;
-        let bubblewrap =
-            Bubblewrap::find(path_var.as_deref()).ok_or(GitReadError::BubblewrapNotFound)?;
+        let sandboxes = Sandboxes::new(trampoline);
+        if !sandboxes.available() {
+            return Err(GitReadError::BubblewrapNotFound);
+        }
         Ok(Self {
-            bubblewrap,
-            trampoline,
+            sandboxes,
             git,
             shim_root,
             objects_dir,
@@ -149,8 +148,7 @@ impl GitReader {
         let (shim, objects) =
             shim::prepare(&spec.shim_root, &spec.objects_dir, spec.lender.as_deref())?;
         let sandbox = ReaderSandbox {
-            bubblewrap: spec.bubblewrap,
-            trampoline: spec.trampoline,
+            sandboxes: spec.sandboxes,
             git: spec.git,
             shim,
             objects,

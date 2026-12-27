@@ -1,0 +1,55 @@
+//! A turn of a team's agent that can't start, with a running agent.
+
+use std::time::{Duration, Instant};
+
+use collective::plan::Plan;
+use collective::team::Team;
+
+use super::*;
+use crate::lifetime::Kind;
+use crate::team_goals::{Goal, NewGoal};
+
+/// Nobody knows what was spent, so its turn doesn't start. It must still get
+/// its task once the user goes on.
+#[test]
+fn an_agent_of_a_team_keeps_its_task_when_its_turn_is_refused() {
+    const BRIEF: &str = "the brief";
+    let fx = fixture();
+    let _slot = fx.attach_running_agent();
+    let plan = Plan::from_toml(include_str!("../../collective/src/plan/example.toml")).unwrap();
+    let task = plan.tasks[0].id.clone();
+    let new = NewGoal {
+        repo_root: fx.repo.clone(),
+        backend: "claude".to_owned(),
+        team: Team::new(plan).unwrap(),
+        max_tokens: None,
+        area: None,
+    };
+    let goal = fx.sup.goals.add(new).unwrap();
+    let started = fx
+        .sup
+        .goals
+        .change(&goal, |goal| goal.team.start(&task, ID).is_ok());
+    assert_eq!(started, Some(true));
+    std::fs::write(fx.sup.shared.path().join("day-spend.json"), "").unwrap();
+
+    let busy = fx.sup.life.enter(Kind::Turn).unwrap();
+    fx.sup.work_on(&goal, &task, ID, BRIEF.to_owned(), busy);
+    let paused = || {
+        let look = |goal: &Goal| goal.team.paused().map(str::to_owned);
+        fx.sup.goals.look(&goal, look).flatten()
+    };
+    let start = Instant::now();
+    while paused().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(20), "it never pauses");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(paused().unwrap().contains("day-spend.json"));
+    // Kept again right after the pause.
+    std::thread::sleep(Duration::from_millis(200));
+    let look = |goal: &Goal| goal.held(&task).map(str::to_owned);
+    assert_eq!(
+        fx.sup.goals.look(&goal, look).flatten().as_deref(),
+        Some(BRIEF)
+    );
+}

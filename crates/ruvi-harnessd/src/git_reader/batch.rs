@@ -7,8 +7,10 @@
 //! the caller drops the process and the next read starts a new one.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{ChildStdin, ChildStdout, Stdio};
+use std::process::{ChildStdin, ChildStdout};
 use std::time::Duration;
+
+use ruvi_harness_sandbox::{Launch, Output, Pipes};
 
 use super::confine::ReaderSandbox;
 use super::error::GitReadError;
@@ -75,10 +77,11 @@ impl BatchProcess {
     pub fn spawn(sandbox: &ReaderSandbox, timeout: Duration) -> Result<Self, GitReadError> {
         let mut child = sandbox
             .command(BATCH_ARGS)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
+            .launch(Pipes {
+                stdin: true,
+                stdout: Output::Pipe,
+                stderr: Output::Discard,
+            })
             .map_err(|source| GitReadError::Spawn {
                 command: COMMAND,
                 source,

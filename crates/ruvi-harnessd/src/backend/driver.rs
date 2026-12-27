@@ -5,11 +5,10 @@
 //! metadata than base ACP: model catalogs, quota/rate-limit events, and fast
 //! session forking.
 
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 use std::time::Duration;
 
+use ruvi_harness_sandbox::Launch;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -37,9 +36,10 @@ pub mod methods {
     /// Open or resume a driver session inside an isolated worktree. Params
     /// are [`super::super::SessionOpenRequest`] in `camelCase`. The optional
     /// `mcp_servers`, the one name in `snake_case`, lists daemon-generated
-    /// stdio MCP servers (omitted when empty) as `{"args": [..], "command": "/abs/path", "name": ".."}`,
-    /// which the driver passes to its agent (e.g. Claude Code
-    /// `--mcp-config`) and never merges with repository MCP config.
+    /// stdio MCP servers (omitted when empty) as `{"args": [..], "command": "/abs/path", "name": "..", "non_edit_tools": [..]}`,
+    /// where `non_edit_tools` is omitted when empty, which the driver passes
+    /// to its agent (e.g. Claude Code `--mcp-config`) and never merges with
+    /// repository MCP config.
     pub const SESSION_OPEN: &str = "driver/session_open";
     /// Execute a prompt turn while streaming `driver/event` notifications.
     pub const PROMPT: &str = "driver/prompt";
@@ -65,6 +65,10 @@ const DENY_MESSAGE: &str = "denied in Ruvi";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag per optional feature of the driver protocol"
+)]
 struct DriverInitResult {
     protocol_version: u32,
     #[serde(default)]
@@ -75,6 +79,8 @@ struct DriverInitResult {
     supports_rollback: bool,
     #[serde(default)]
     supports_quota_signals: bool,
+    #[serde(default)]
+    supports_images: bool,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +103,10 @@ struct DriverPromptParams<'a> {
     prompt: &'a str,
     #[serde(with = "super::execution_mode_serde")]
     mode: ruvi_harness_sandbox::ExecutionMode,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    images: &'a [std::path::PathBuf],
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    extra_usage: bool,
 }
 
 /// Client adapter speaking `ruvi-harness-driver` v1 over [`super::stdio::StdioJsonRpc`].
@@ -105,32 +115,12 @@ pub struct DriverBackend {
 }
 
 impl DriverBackend {
-    /// Configures an external driver backend launching `program` with `args`.
+    /// Configures a backend that talks to `program`: an agent's sandbox.
     #[must_use]
-    pub fn new(
-        provider_id: impl Into<String>,
-        program: impl AsRef<Path>,
-        args: Vec<OsString>,
-    ) -> Self {
+    pub fn new(provider_id: impl Into<String>, program: impl Launch + Send + 'static) -> Self {
         Self {
-            transport: BackendTransport::new(provider_id, program, args),
+            transport: BackendTransport::new(provider_id, program),
         }
-    }
-
-    /// Configures a backend launched by a ready `command`, such as the Zone A
-    /// `bwrap` command from `ZoneLauncher::zone_a_command`.
-    #[must_use]
-    pub fn from_command(provider_id: impl Into<String>, command: Command) -> Self {
-        Self {
-            transport: BackendTransport::from_command(provider_id, command),
-        }
-    }
-
-    /// Appends environment variables passed to the driver subprocess.
-    #[must_use]
-    pub fn with_env(mut self, envs: Vec<(OsString, OsString)>) -> Self {
-        self.transport = self.transport.with_env(envs);
-        self
     }
 
     /// Overrides the per-RPC wall-clock timeout.
@@ -204,6 +194,7 @@ impl AgentBackend for DriverBackend {
             supports_fork: parsed.supports_fork,
             supports_rollback: parsed.supports_rollback,
             supports_quota_signals: parsed.supports_quota_signals,
+            supports_images: parsed.supports_images,
         })
     }
 
@@ -230,6 +221,8 @@ impl AgentBackend for DriverBackend {
             session_id: &req.session_id,
             prompt: &req.prompt,
             mode: req.mode,
+            images: &req.images,
+            extra_usage: req.extra_usage,
         })?;
         let mut events = Vec::new();
         let mut quota_exhausted: Option<QuotaExhaustedEvent> = None;

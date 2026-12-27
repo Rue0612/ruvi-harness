@@ -6,7 +6,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::chat::{Start, open};
+use crate::chat::{Start, open, tests::start};
+use crate::models_view::ModelsView;
 use crate::sign_in_view::SignInView;
 use crate::test_daemon::{Ruvi, fake};
 use ruvi_plugin_sdk::protocol::methods;
@@ -38,6 +39,7 @@ fn answers(worktree: &Path, state: &str) -> Vec<(&'static str, Value)> {
                 "walkthrough": null,
             }),
         ),
+        ("worktree/get", json!({})),
     ]
 }
 
@@ -61,11 +63,15 @@ async fn reopened_with(
     let target = Target {
         id: ID.to_owned(),
         project_root: dir.path().join("project"),
-        socket: dir.path().join("daemon.sock"),
+        socket: dir.path().join("daemon.sock").into(),
     };
     let (host, chats) = (
         ruvi.host.clone(),
-        Chats::new(ruvi.host.clone(), SignInView::default()),
+        Chats::new(
+            ruvi.host.clone(),
+            &SignInView::default(),
+            &ModelsView::default(),
+        ),
     );
     tokio::spawn(async move { open(&host, &chats, target, worktree, start).await });
     let mut calls = Vec::new();
@@ -108,7 +114,7 @@ async fn the_unfinished_review_opens_with_the_chat() {
 async fn the_work_of_a_team_opens_for_review_in_a_chat_with_no_lines() {
     let start = Start {
         goes_on: true,
-        ..Start::default()
+        ..start()
     };
     let no_lines = |answers: &mut Vec<_>| {
         answers[0] = ("chat/read", json!({ "blocks": [], "next": null }));
@@ -127,7 +133,7 @@ async fn a_resting_agent_is_reviewed_without_starting_it() {
     let resting = |answers: &mut Vec<_>| answers[4] = ("agent/list", json!({ "agents": [] }));
     let start = Start {
         asleep: true,
-        ..Start::default()
+        ..start()
     };
     let (calls, asked) = reopened_with("idle", resting, start).await;
     let proposed = calls
@@ -176,11 +182,15 @@ async fn a_message_sent_while_it_opens_waits() {
     let target = Target {
         id: ID.to_owned(),
         project_root: dir.path().join("project"),
-        socket: dir.path().join("daemon.sock"),
+        socket: dir.path().join("daemon.sock").into(),
     };
     let (host, chats) = (
         ruvi.host.clone(),
-        Chats::new(ruvi.host.clone(), SignInView::default()),
+        Chats::new(
+            ruvi.host.clone(),
+            &SignInView::default(),
+            &ModelsView::default(),
+        ),
     );
     let (opening, worktree) = (chats.clone(), dir.path().join("worktree"));
     let started = host.clone();
@@ -196,4 +206,18 @@ async fn a_message_sent_while_it_opens_waits() {
             break;
         }
     }
+}
+
+/// Without its branch there is no work, and nothing to tell about it.
+#[tokio::test]
+async fn a_chat_whose_work_is_gone_says_nothing_about_a_review() {
+    let gone = |answers: &mut Vec<(&'static str, Value)>| {
+        answers.retain(|(method, _)| *method != "worktree/get");
+    };
+    let (calls, asked) = reopened_with("idle", gone, Start::default()).await;
+    assert!(!asked.iter().any(|method| method == "review/prepare"));
+    let told = |(method, params): &(String, Value)| {
+        method == methods::CHAT_APPEND && params.to_string().contains("did not open")
+    };
+    assert!(!calls.iter().any(told), "{calls:?}");
 }
