@@ -1,4 +1,4 @@
-//! Zero-trust security zones, console tiers, and strict egress host validation
+//! Zero-trust security zones and strict egress host validation
 //! (Ruvi ADR 0015).
 
 use std::fmt;
@@ -20,17 +20,6 @@ pub enum Zone {
     /// Zone C: per-command offline console sandbox (zero network, zero secrets,
     /// fresh PID/IPC namespaces, canary `.env`).
     Console,
-}
-
-/// Execution tier of a tool or console command (ADR 0015).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ConsoleTier {
-    /// Tier 0: native Rust execution inside `collective` with zero shell.
-    Tier0Native,
-    /// Tier 1: allowlisted offline build/test/lint command in Zone C.
-    Tier1Offline,
-    /// Tier 2: escalated command requiring explicit human `ui/confirm`.
-    Tier2Escalated,
 }
 
 /// Why an outbound egress hostname was rejected.
