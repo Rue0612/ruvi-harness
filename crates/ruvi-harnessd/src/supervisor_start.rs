@@ -285,7 +285,7 @@ impl Supervisor {
         let claim = Arc::new(claim(store, worktree, start.hold)?);
         let sign_in = self.sign_in_of(backend, start.config);
         let launched = launch(&LaunchInputs {
-            limits: self.limits.saved(),
+            limits: self.limits.get(),
             backend_id: backend,
             config: start.config,
             worktree,
@@ -333,7 +333,7 @@ impl Supervisor {
         let slot = self.agents.insert(slot);
         self.clean_worktrees_later(store);
         // The home only offers another agent first without it.
-        let _ = last_agent::save(data_dir, backend);
+        let _ = last_agent::save(&self.shared, backend);
         // The list to choose from only misses them.
         let models = capabilities.models.iter().map(|model| model.id.as_str());
         let _ = self.models.learn(backend, models);

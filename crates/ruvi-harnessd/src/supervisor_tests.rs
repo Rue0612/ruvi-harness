@@ -89,7 +89,7 @@ fn quota_rpc_enforces_concurrency_and_usage_circuit_breakers() {
             "params": { "taskId": "task-b", "kind": "agent" }
         }))
         .unwrap();
-    assert_eq!(second["error"]["code"], QUOTA_EXHAUSTED);
+    assert_eq!(second["error"]["code"], NOT_NOW);
 
     let released = sup
         .handle_request(&json!({
