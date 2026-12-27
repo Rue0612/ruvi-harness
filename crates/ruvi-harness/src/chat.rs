@@ -23,14 +23,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
-    ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
+    ChatBlockKind, ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
     UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams,
     methods,
 };
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
-use crate::chat_feed::{Feed, Opens, named_file};
+use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::Saver;
 use crate::chat_output::{self, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
@@ -78,6 +78,8 @@ struct Chat {
     outbox: Outbox,
     /// What the next message is sent in.
     mode: Mode,
+    /// How many daemons had gone away when it opened.
+    daemons_gone: u64,
     /// The agent and model it talks to, when the daemon said.
     ai: Option<Choice>,
     /// The key that raises a spending limit, for the warning to name.
@@ -229,7 +231,8 @@ impl Chats {
     fn run(&self, host: &Host, input: u64, chat: &Chat, message: Message) {
         let (host, chats, outbox) = (host.clone(), self.clone(), chat.outbox.clone());
         let (target, worktree) = (chat.target.clone(), chat.worktree.clone());
-        let (feed, wakes) = (chat.feed.clone(), chat.team.asleep);
+        let feed = chat.feed.clone();
+        let wakes = chat.team.asleep || target.socket.generation() != chat.daemons_gone;
         let limit_key = chat.limit_key.clone();
         // Shown here, so it comes before anything else the chat is sent.
         show_sent(&feed, &message.text);
@@ -237,6 +240,12 @@ impl Chats {
             let mut message = message;
             loop {
                 let sent = message.clone();
+                if let Some(why) = target.socket.unavailable().await {
+                    feed.wait(ChatBlockKind::Notice, &why, Some(Opens::FailedTurn));
+                    outbox.take_back(sent);
+                    outbox.next(TurnEnd::Failed, &host, input, &feed);
+                    break;
+                }
                 let turn = Turn {
                     host: host.clone(),
                     target: target.clone(),
@@ -355,18 +364,6 @@ async fn tell(host: &Host, message: &str) {
     crate::plugin::show(host, true, Level::Info, message.to_owned()).await;
 }
 
-/// Opens the file a tool call names, in a tab. Most calls name none, and
-/// opening those does nothing.
-async fn open_file(host: &Host, worktree: &Path, words: &str) {
-    if let Some(path) = named_file(worktree, words) {
-        let params = json!({ "path": path, "target": "tab" });
-        let opened = host.request::<_, Value>(methods::EDITOR_OPEN, &params);
-        if let Err(err) = opened.await {
-            tell(host, &format!("cannot open the file: {}", err.message)).await;
-        }
-    }
-}
-
 /// How a chat starts.
 #[derive(Clone, Debug, Default)]
 pub struct Start {
@@ -456,6 +453,7 @@ pub async fn open(
     };
     let shown = ai.clone();
     let chat = Chat {
+        daemons_gone: target.socket.generation(),
         target,
         worktree,
         feed,
@@ -490,6 +488,7 @@ mod watch;
 
 use asks::InTeam;
 pub use asks::{one_line, team_place};
+use locate::open_file;
 pub use locate::{is_running, locate};
 
 #[cfg(test)]

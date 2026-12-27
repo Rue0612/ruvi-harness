@@ -8,10 +8,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::protocol::{
-    Capability, CommandCompleteParams, CommandRunParams, INVALID_PARAMS, InitializeParams, Level,
-    METHOD_NOT_FOUND, MessageParams, PROTOCOL_VERSION, TabOpenParams, methods,
+    Capability, CommandCompleteParams, CommandRunParams, INVALID_PARAMS, Level, METHOD_NOT_FOUND,
+    MessageParams, PROTOCOL_VERSION, TabOpenParams, methods,
 };
 use ruvi_plugin_sdk::tokio::framing::{read_message, write_message};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
@@ -33,11 +32,9 @@ use crate::commands::{
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
-#[cfg(unix)]
-use crate::daemon::Daemon;
 use crate::diagnostics;
 #[cfg(unix)]
-use crate::home::{Home, Place};
+use crate::home::Home;
 #[cfg(unix)]
 use crate::plan_text::{PlanTexts, WRITTEN};
 #[cfg(unix)]
@@ -49,6 +46,9 @@ use tabs::Windows;
 
 #[path = "plugin_start.rs"]
 mod start;
+use start::Session;
+#[cfg(unix)]
+use start::USER_ACTS;
 
 /// Minimal grants this thin UI plugin needs inside Ruvi's sandbox (ADR 0015),
 /// as named in the plugin's `allow` list.
@@ -61,17 +61,9 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
     Capability::Service,
 ];
 
-/// The notifications that the user's own keys send.
 #[cfg(unix)]
-const USER_ACTS: &[&str] = &[
-    methods::UI_INPUT_SUBMIT,
-    methods::HOME_SHOW,
-    methods::HOME_ACTION,
-    methods::UI_KEY,
-    methods::UI_PENDING_OPEN,
-    methods::CHAT_OPEN,
-];
-
+#[path = "plugin_restart.rs"]
+mod restart;
 #[cfg(unix)]
 #[path = "plugin_tabs.rs"]
 mod tabs;
@@ -118,32 +110,6 @@ pub async fn run() -> io::Result<()> {
 enum Flow {
     Continue,
     Exit,
-}
-
-/// What `initialize` told the plugin.
-#[derive(Clone, Debug)]
-struct Session {
-    root: Option<PathBuf>,
-    data_dir: PathBuf,
-    config: Arc<HarnessConfig>,
-    #[cfg(unix)]
-    daemon: Daemon,
-}
-
-impl Session {
-    #[cfg(unix)]
-    fn socket(&self) -> Daemon {
-        self.daemon.clone()
-    }
-
-    #[cfg(unix)]
-    fn place(&self) -> Place {
-        Place {
-            root: self.root.clone(),
-            data_dir: self.data_dir.clone(),
-            socket: self.socket(),
-        }
-    }
 }
 
 struct Plugin {
@@ -311,44 +277,6 @@ impl Plugin {
         Flow::Continue
     }
 
-    fn initialize(&mut self, params: InitializeParams) {
-        if params.protocol_version != PROTOCOL_VERSION {
-            eprintln!(
-                "ruvi-harness: Ruvi speaks plugin protocol {}, this plugin {PROTOCOL_VERSION}",
-                params.protocol_version
-            );
-        }
-        let missing: Vec<&str> = REQUIRED_GRANTS
-            .iter()
-            .copied()
-            .filter(|g| !params.granted.contains(g))
-            .map(Capability::name)
-            .collect();
-        if !missing.is_empty() {
-            self.problems.push(format!(
-                "add {} to allow in its [plugin.ruvi-harness] table (:help plugin-api)",
-                missing.join(", ")
-            ));
-        }
-        let (config, problem) = HarnessConfig::from_value(&params.config);
-        self.problems.extend(problem);
-        self.granted = params.granted;
-        #[cfg(unix)]
-        let daemon = Daemon::started_by(
-            self.host.clone(),
-            params
-                .data_dir
-                .join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME),
-        );
-        self.session = Some(Session {
-            #[cfg(unix)]
-            daemon,
-            root: params.root,
-            data_dir: params.data_dir,
-            config: Arc::new(config),
-        });
-    }
-
     /// Runs a command of the plugin.
     fn command(&self, run: &CommandRunParams) {
         #[cfg(unix)]
@@ -377,6 +305,7 @@ impl Plugin {
             Subcommand::Map => return self.open_map(),
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
+            Subcommand::Restart => return self.restart(),
             _ => {}
         }
         let Some((root, session)) = self.project() else {

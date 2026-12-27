@@ -22,6 +22,8 @@ const ATTACH: &str = "daemon/attach";
 const ATTACH_LINE_BYTES: usize = 4096;
 const DECLINED: &str = "the harness's service was not started, because you said no. \
                         Try again to be asked again";
+/// Ruvi itself shows the reason, with the log's path.
+const NOT_STARTED_HERE: &str = "the harness's service did not start";
 const OLD_RUVI: &str = "this Ruvi can't start the harness's service: update it";
 
 #[derive(Default)]
@@ -203,7 +205,8 @@ fn why(err: &HostError) -> String {
     if err.code == METHOD_NOT_FOUND {
         OLD_RUVI.to_owned()
     } else {
-        format!("the harness's service did not start: {}", err.message)
+        eprintln!("ruvi-harness: the service did not start: {}", err.message);
+        NOT_STARTED_HERE.to_owned()
     }
 }
 

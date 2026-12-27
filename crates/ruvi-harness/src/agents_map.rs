@@ -41,8 +41,7 @@ pub const RETRY: Duration = Duration::from_secs(5);
 /// Why no map opens in a Ruvi without its layout.
 const OLD_RUVI: &str = "this Ruvi has no map of agents (Ruvi decision 0042); update it";
 /// Why there is no map with a daemon that doesn't say what agents do.
-const OLD_DAEMON: &str =
-    "this ruvi-harnessd doesn't say what agents do; update it and start it again";
+const OLD_DAEMON: &str = "the harness's service is older than this plugin: run :Harness restart";
 
 /// The open map.
 struct Open {

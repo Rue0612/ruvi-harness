@@ -228,12 +228,10 @@ fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str)
 /// filesystem paths or internal Rust error details.
 fn format_client_error(err: &ClientError) -> String {
     match err {
-        ClientError::NotRunning(_) => {
-            "ruvi-harnessd is not running (start `ruvi-harnessd` first)".to_owned()
-        }
+        ClientError::NotRunning(_) => "the harness's service is not running".to_owned(),
         ClientError::DaemonError { message, .. } => message.clone(),
         ClientError::MalformedResponse | ClientError::Io(_) | ClientError::Json(_) => {
-            "could not communicate with ruvi-harnessd".to_owned()
+            "could not communicate with the harness's service".to_owned()
         }
     }
 }
@@ -255,7 +253,7 @@ async fn call(source: &Source, method: &'static str, params: Value) -> Result<Va
 async fn fetch(source: &Source) -> Result<Vec<Saved>, String> {
     let mut listed = call(source, "chat/list", json!({ "repoPath": source.root })).await?;
     serde_json::from_value(listed["chats"].take())
-        .map_err(|_| "invalid response from ruvi-harnessd".to_owned())
+        .map_err(|_| "invalid response from the harness's service".to_owned())
 }
 
 async fn delete(source: &Source, id: &str, stop_if_running: bool) -> Result<(), String> {
