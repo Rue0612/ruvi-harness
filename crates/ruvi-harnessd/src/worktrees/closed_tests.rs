@@ -318,7 +318,8 @@ fn what_git_says_of_a_name_excuses_nothing() {
     let texts = [
         "warning: could not open directory 'x: No such file or directory\n\
          warning: unable to access '/': Permission denied\n",
-        "warning: could not open directory 'x/': No such file or directory\n",
+        "warning: could not open directory 'x': No such file or directory\n\
+         /': Permission denied\n",
         "warning: could not open directory 'x\n\
          warning: unable to access 'a': Too many levels of symbolic links\n\
          /': Permission denied\n",
@@ -327,8 +328,13 @@ fn what_git_says_of_a_name_excuses_nothing() {
         let read = reading_all(tmp.path(), || Ok((Vec::new(), text.to_owned())));
         assert!(read.is_err(), "{text}");
     }
-    let home = "warning: unable to access '/home/a/.config/git/ignore': Permission denied\n";
-    reading_all(tmp.path(), || Ok((Vec::new(), home.to_owned()))).unwrap();
+    let texts = [
+        "warning: unable to access '/home/a/.config/git/ignore': Permission denied\n",
+        "warning: could not open directory 'gone/': No such file or directory\n",
+    ];
+    for text in texts {
+        reading_all(tmp.path(), || Ok((Vec::new(), text.to_owned()))).unwrap();
+    }
 }
 
 /// A build can still run there.
@@ -351,7 +357,7 @@ fn files_that_come_and_go_stop_nothing() {
                 }
             }
         });
-        let failed = (0..30).filter_map(|_| store.changed_paths(&agent.id).err());
+        let failed = (0..100).filter_map(|_| store.changed_paths(&agent.id).err());
         let failed = failed.map(|err| err.to_string()).collect::<Vec<_>>();
         stop.store(true, Ordering::Relaxed);
         assert!(failed.is_empty(), "{failed:?}");

@@ -35,6 +35,7 @@ const MOST_REFILLS: usize = 10;
 const PASSED_OVER: &str = "could not open directory";
 /// The longest path the system takes, in bytes, with the zero at its end.
 const MAX_PATH: usize = 4096;
+const WARNING: &str = "warning: ";
 /// How git starts a line about a file of rules it does without: in the
 /// worktree, one that is a link, which it never follows.
 const NO_RULES: &str = "warning: unable to access '";
@@ -82,17 +83,20 @@ pub(super) fn reading_all(
 }
 
 /// The first line of what git `said` about something it could not read. What it
-/// says holds names the agent chose, also with ends of lines in them. So before
-/// all names were `seen`, only what no name can make up is excused.
+/// says holds names the agent chose. One with an end of line in it could look
+/// like other lines, so little is excused before all names were `seen`.
 fn unread(said: &str, seen: bool) -> Option<&str> {
-    let link = text_of(Errno::LOOP.raw_os_error());
-    let is_link = |line: &str| {
-        line.starts_with(NO_RULES)
-            && line
-                .strip_suffix(&*link)
-                .is_some_and(|rest| rest.ends_with("': "))
+    let ends = |line: &str, error: Errno| {
+        line.strip_suffix(&*text_of(error.raw_os_error()))
+            .is_some_and(|rest| rest.ends_with("': "))
     };
-    if said.lines().all(is_link) {
+    let is_link = |line: &str| line.starts_with(NO_RULES) && ends(line, Errno::LOOP);
+    // A program that runs there deleted it meanwhile.
+    let is_gone = |line: &str| {
+        let rest = line.strip_prefix(WARNING);
+        rest.is_some_and(|rest| rest.starts_with(PASSED_OVER)) && ends(line, Errno::NOENT)
+    };
+    if said.lines().all(|line| is_link(line) || seen && is_gone(line)) {
         return None;
     }
     errors(said).find(|line| !seen || line.contains(PASSED_OVER) || !line.starts_with(NO_RULES))
