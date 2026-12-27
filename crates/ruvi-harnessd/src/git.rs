@@ -206,6 +206,18 @@ impl Git {
         self.execute(args, &[])
     }
 
+    /// Runs `git <args>`; returns its raw stdout, and what it said on stderr
+    /// without translating it.
+    pub(crate) fn run_with_warnings(&self, args: &[&str]) -> Result<(Vec<u8>, String), GitError> {
+        self.check_config()?;
+        let output = self.output(args, &[("LC_ALL", "C")], None)?;
+        if !output.status.success() {
+            return Err(failure(args, &output));
+        }
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        Ok((output.stdout, said))
+    }
+
     /// Runs `git <args>`; returns its trimmed stdout.
     pub fn run(&self, args: &[&str]) -> Result<String, GitError> {
         self.run_with_env(args, &[])

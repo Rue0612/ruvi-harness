@@ -3,6 +3,7 @@
 //! What git says about a worktree that may go, and the removal. The daemon
 //! picks which ones (`supervisor_worktree_cleanup`).
 
+use super::closed::run_reading_all;
 use super::locks::keep_unused;
 use super::{AgentWorktree, DOT_GIT, WorktreeError, WorktreeStore};
 
@@ -37,7 +38,8 @@ impl WorktreeStore {
     pub fn has_ignored_files(&self, worktree: &AgentWorktree) -> Result<bool, WorktreeError> {
         let git = self.worktree_git(worktree)?;
         let ignored = ["--others", "--ignored", "--exclude-standard", "--directory"];
-        Ok(!git.run(&[&["ls-files"], &ignored[..]].concat())?.is_empty())
+        let args = [&["ls-files"], &ignored[..]].concat();
+        Ok(!run_reading_all(&git, &worktree.path, &args)?.is_empty())
     }
 
     /// Removes the directory of `worktree`, and its branch only when that has

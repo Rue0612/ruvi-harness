@@ -33,6 +33,7 @@ mod accepted;
 mod agent_git;
 mod agent_git_hidden;
 mod changes;
+pub(crate) mod closed;
 mod ids;
 pub mod include;
 mod judging;
@@ -92,7 +93,7 @@ pub enum WorktreeError {
     NotARepo(PathBuf),
     /// The project's Git data is not in a `.git` directory of its own.
     #[error(
-        "agents don't work in `{}`: it is a submodule or a bare repository. Open the project it belongs to",
+        "agents don't work in `{}`: its Git data is not in a `.git` folder of its own, as in a submodule or a bare repository",
         .0.display()
     )]
     NoProject(PathBuf),
@@ -347,8 +348,8 @@ impl WorktreeStore {
 
     /// The files agent `id` has new or changed.
     pub(crate) fn changed_paths(&self, id: &str) -> Result<Vec<String>, WorktreeError> {
-        let git = self.worktree_git(&self.get(id)?)?;
-        Ok(changes::paths(&git)?)
+        let worktree = self.get(id)?;
+        changes::paths(&self.worktree_git(&worktree)?, &worktree.path)
     }
 
     /// Git run against the files of `worktree`.

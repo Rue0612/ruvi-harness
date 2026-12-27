@@ -19,6 +19,7 @@ use std::path::Path;
 use crate::supervisor::Supervisor;
 use crate::supervisor_mutants::MUTANT_DIR;
 use crate::supervisor_proofs::{HEAD_DIR, PROOFS_DIR, RED_DIR, RunSlot};
+use crate::worktrees::closed::delete;
 use crate::worktrees::{WorktreeError, WorktreeStore, validate_agent_name};
 
 impl Supervisor {
@@ -84,7 +85,7 @@ pub(crate) fn remove_proofs(store: &WorktreeStore, dir: &Path) -> Result<(), Wor
     }
     if there {
         // Does not follow symbolic links: a link inside is removed as a link.
-        std::fs::remove_dir_all(dir)?;
+        delete(dir)?;
     }
     Ok(())
 }

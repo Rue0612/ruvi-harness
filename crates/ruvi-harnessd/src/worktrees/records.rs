@@ -9,17 +9,16 @@
 //! lock with the reason [`MAKING`]. Left there, it says that files are missing:
 //! nobody worked in it yet, and it is made again.
 
-use std::fs::{self, Permissions};
+use std::fs;
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock, RwLockWriteGuard};
 
 use collective::private_fs::create_private_dir;
 
+use super::closed::delete;
 use super::{
-    AgentWorktree, DOT_GIT, GIT_WORKTREES_DIR, GITDIR_FILE, WorktreeError, WorktreeStore,
-    leftovers, locks::OWNER_RIGHTS,
+    AgentWorktree, DOT_GIT, GIT_WORKTREES_DIR, GITDIR_FILE, WorktreeError, WorktreeStore, leftovers,
 };
 
 /// Read while a worktree is made, written to remove one or its record.
@@ -66,36 +65,6 @@ fn lock_reason(record: &Path) -> io::Result<Option<String>> {
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err),
     }
-}
-
-/// Deletes the directory `path`, if it is there. A link is not followed.
-fn delete(path: &Path) -> io::Result<()> {
-    let mut deleted = fs::remove_dir_all(path);
-    // The agent can take the owner's rights on what it made away.
-    if matches!(&deleted, Err(err) if err.kind() == ErrorKind::PermissionDenied) {
-        give_rights_back(path)?;
-        deleted = fs::remove_dir_all(path);
-    }
-    match deleted {
-        Err(err) if err.kind() != ErrorKind::NotFound => Err(err),
-        _ => Ok(()),
-    }
-}
-
-/// Lets the owner delete what is in the directory `path`.
-fn give_rights_back(path: &Path) -> io::Result<()> {
-    let mut dirs = vec![path.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        fs::set_permissions(&dir, Permissions::from_mode(OWNER_RIGHTS))?;
-        for entry in fs::read_dir(&dir)? {
-            let entry = entry?;
-            // Of the entry itself, never of what a link leads to.
-            if entry.file_type()?.is_dir() {
-                dirs.push(entry.path());
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Whether there is no worktree at `path`. Fails when that can't be known.

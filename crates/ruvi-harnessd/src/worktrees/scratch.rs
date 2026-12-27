@@ -11,6 +11,7 @@ use collective::private_fs::create_private_dir;
 
 use super::records::Checkout;
 use super::{AgentGit, WorktreeError, WorktreeStore};
+use crate::git::Git;
 
 /// Git's global option that turns off pathspec magic and globs, so a path
 /// from a tree is only ever that path.
@@ -55,20 +56,11 @@ impl WorktreeStore {
         commit: &str,
         overlay: Option<&Overlay<'_>>,
     ) -> Result<(), WorktreeError> {
-        let git = if let Some(git_dir) = self.whole_record_of(dir) {
-            let git = self.git_of(&git_dir, dir)?;
-            git.run(&["checkout", "--quiet", "--force", "--detach", commit])?;
-            git.run(&["clean", "-ffdxq"])?;
-            git
-        } else {
-            if dir.exists() {
-                std::fs::remove_dir_all(dir)?;
-            }
-            if let Some(parent) = dir.parent() {
-                create_private_dir(parent)?;
-            }
-            self.add_worktree(dir, Checkout::Detached(commit), || Ok(()))?;
-            self.git_at(dir)?
+        // One that can't be brought back, such as after a test closed a
+        // directory in it, is made again.
+        let git = match self.reset_scratch(dir, commit) {
+            Some(git) => git,
+            None => self.make_scratch(dir, commit)?,
         };
         if let Some(overlay) = overlay {
             if !overlay.take.is_empty() {
@@ -90,6 +82,25 @@ impl WorktreeStore {
             }
         }
         self.sync_agent_git(dir, SCRATCH_BRANCH, &scratch_git(dir))
+    }
+
+    /// The Git of the scratch worktree at `dir`, brought back to the files of
+    /// `commit`.
+    fn reset_scratch(&self, dir: &Path, commit: &str) -> Option<Git> {
+        let git = self.git_of(&self.whole_record_of(dir)?, dir).ok()?;
+        git.run(&["checkout", "--quiet", "--force", "--detach", commit])
+            .ok()?;
+        git.run(&["clean", "-ffdxq"]).ok()?;
+        Some(git)
+    }
+
+    fn make_scratch(&self, dir: &Path, commit: &str) -> Result<Git, WorktreeError> {
+        self.delete_scratch(dir)?;
+        if let Some(parent) = dir.parent() {
+            create_private_dir(parent)?;
+        }
+        self.add_worktree(dir, Checkout::Detached(commit), || Ok(()))?;
+        self.git_at(dir)
     }
 
     /// Puts a file at `path` of the scratch worktree at `dir`, or replaces it, with

@@ -11,6 +11,8 @@ use std::path::Path;
 
 use ruvi_harness_sandbox::{PROTECTED_WORKTREE_FILES, is_mount_placeholder};
 
+use super::WorktreeError;
+use super::closed::run_reading_all;
 use crate::git::{Git, GitError};
 
 /// `git status --porcelain` prefix of an untracked path.
@@ -30,15 +32,17 @@ pub(super) struct Changes {
 }
 
 /// Reads the changes of the worktree at `root`.
-pub(super) fn changes(git: &Git, root: &Path) -> Result<Changes, GitError> {
+pub(super) fn changes(git: &Git, root: &Path) -> Result<Changes, WorktreeError> {
     // Explicit, so `status.showUntrackedFiles` cannot hide a path from here
     // that `git add --all` would still take.
-    let status = git.run(&[
+    let args = [
         "status",
         "--porcelain",
         "--untracked-files=normal",
         "--ignore-submodules=all",
-    ])?;
+    ];
+    let status = run_reading_all(git, root, &args)?;
+    let status = String::from_utf8_lossy(&status);
     let mut dirty = false;
     let mut excludes: Vec<String> = nested_repositories(git)?
         .iter()
@@ -85,15 +89,16 @@ pub(super) fn nested_repositories(git: &Git) -> Result<Vec<String>, GitError> {
 }
 
 /// Every path the worktree behind `git` has new or changed, one by one.
-pub(super) fn paths(git: &Git) -> Result<Vec<String>, GitError> {
-    let status = git.run_raw_bytes(&[
+pub(super) fn paths(git: &Git, root: &Path) -> Result<Vec<String>, WorktreeError> {
+    let args = [
         "status",
         "--porcelain",
         "-z",
         "--no-renames",
         "--untracked-files=all",
         "--ignore-submodules=all",
-    ])?;
+    ];
+    let status = run_reading_all(git, root, &args)?;
     let paths = status.split(|&byte| byte == 0).filter_map(|entry| {
         // Two letters of state and a space come before each path.
         let path = std::str::from_utf8(entry.get(3..)?).ok()?;

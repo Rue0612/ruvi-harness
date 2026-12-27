@@ -17,7 +17,7 @@ use collective::private_fs::create_private_dir;
 use ruvi_harness_sandbox::ZoneGit;
 
 use super::agent_git_hidden::HiddenFiles;
-use super::leftovers::LOCK_SUFFIX;
+use super::leftovers::{LOCK_SUFFIX, before_first_use};
 use super::{DOT_GIT, WorktreeError, WorktreeStore};
 use crate::git::{Git, GitError};
 use crate::git_reader::ALTERNATES_FILE;
@@ -103,8 +103,7 @@ impl AgentGit {
         format!("gitdir: {}\n", self.dir.display())
     }
 
-    /// Whether it was made to the end, git was never stopped while it wrote
-    /// there, and nothing in it leads elsewhere. Only the daemon writes there,
+    /// Whether it was made to the end, and nothing in it leads elsewhere. Only the daemon writes there,
     /// but it would follow what somebody else put.
     fn is_whole(&self) -> std::io::Result<bool> {
         let is_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|found| found.is_dir());
@@ -116,7 +115,18 @@ impl AgentGit {
         let leads_away = [&format!("{OBJECTS_DIR}/{ALTERNATES_FILE}"), COMMON_DIR_FILE]
             .into_iter()
             .any(|file| fs::symlink_metadata(self.dir.join(file)).is_ok());
-        Ok(made && !leads_away && !has_lock_or_link(&self.dir)?)
+        Ok(made
+            && !leads_away
+            && !holds(&self.dir, &|entry| {
+                entry.file_type().is_ok_and(|kind| kind.is_symlink())
+            })?)
+    }
+
+    /// Whether it has a lock of git's.
+    fn has_lock(&self) -> std::io::Result<bool> {
+        holds(&self.dir, &|entry| {
+            entry.file_name().to_string_lossy().ends_with(LOCK_SUFFIX)
+        })
     }
 
     /// Git run on this directory alone, away from the worktree's files. The
@@ -153,7 +163,12 @@ impl WorktreeStore {
         let real = self.git_of(&real_dir, worktree)?;
         let tip = real.run(&["rev-parse", "--verify", "HEAD^{commit}"])?;
         let tip = tip.as_str();
-        if !git.is_whole()? {
+        let mut whole = git.is_whole()?;
+        before_first_use(&git.dir, || {
+            whole = whole && !git.has_lock()?;
+            Ok(())
+        })?;
+        if !whole {
             self.create_agent_git(&real, branch, git)?;
         }
         let old = git.head();
@@ -288,13 +303,11 @@ fn quoted(path: &Path) -> String {
     format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Whether the git directory `dir` has a lock of git's or a link in it.
-fn has_lock_or_link(dir: &Path) -> std::io::Result<bool> {
+/// Whether something in the directory `dir`, at any depth, is as `wanted`.
+fn holds(dir: &Path, wanted: &impl Fn(&fs::DirEntry) -> bool) -> std::io::Result<bool> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        let kind = entry.file_type()?;
-        let locked = entry.file_name().to_string_lossy().ends_with(LOCK_SUFFIX);
-        if locked || kind.is_symlink() || (kind.is_dir() && has_lock_or_link(&entry.path())?) {
+        if wanted(&entry) || (entry.file_type()?.is_dir() && holds(&entry.path(), wanted)?) {
             return Ok(true);
         }
     }

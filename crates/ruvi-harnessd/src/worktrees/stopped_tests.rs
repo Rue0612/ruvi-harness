@@ -184,6 +184,7 @@ fn a_lock_git_left_does_not_stop_an_agent_for_good() {
     plant(&record.join("index.lock"));
     plant(&record.join("HEAD.lock"));
     plant(&branch.with_extension("lock"));
+    leftovers::start_again(store.common_dir());
     fs::write(made.path.join("a.txt"), "work\n").unwrap();
     assert!(
         store
@@ -222,6 +223,7 @@ fn a_lock_git_left_does_not_stop_the_proofs_for_good() {
     // The one the sandbox sees.
     let own = scratch_git(&dir);
     plant(&own.zone().dir.join("index.lock"));
+    leftovers::start_again(&fx.data);
     fs::write(fx.repo.join("a.txt"), "two\n").unwrap();
     run_git(&fx.repo, &["commit", "--quiet", "-am", "two"]);
     store.prepare_scratch(&dir, "HEAD", None).unwrap();
@@ -305,13 +307,55 @@ fn a_kill_in_the_middle_of_a_checkout_does_not_stop_the_agent_for_good() {
     let made = store.create("claude").unwrap();
     unfinish(&fx, &made.path);
     let branch = store.common_dir().join("refs/heads").join(&made.branch);
-    let lock = || plant(&branch.with_extension("lock"));
+    let lock = || {
+        leftovers::start_again(store.common_dir());
+        plant(&branch.with_extension("lock"))
+    };
     lock();
     assert!(store.get_or_remake(&made.id, || store.head()).unwrap().1);
     unfinish(&fx, &made.path);
     lock();
     let removed = store.remove(&made.id, true).unwrap();
     assert!(removed.branch_kept.is_none());
+}
+
+/// From here on, it can be of a git the user runs.
+#[test]
+fn a_new_lock_on_a_branch_is_respected() {
+    let fx = fixture();
+    let store = store(&fx);
+    let made = store.create("claude").unwrap();
+    let branch = store.common_dir().join("refs/heads").join(&made.branch);
+    let lock = plant(&branch.with_extension("lock"));
+    let removed = store.remove(&made.id, true).unwrap();
+    assert!(removed.branch_kept.is_some() && lock.exists());
+}
+
+/// In git's newer format of refs, `refs/heads` is a file.
+#[test]
+fn a_repository_without_a_directory_of_branches_has_no_locks_there() {
+    let fx = fixture();
+    let common = fx.data.join("common");
+    fs::create_dir_all(common.join("refs")).unwrap();
+    fs::write(common.join("refs/heads"), "").unwrap();
+    leftovers::clear_branch(&common, "ruvi/agent/claude-1").unwrap();
+}
+
+/// Tests can leave one in the copy they ran in.
+#[test]
+fn a_scratch_worktree_with_a_closed_directory_is_used_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = fixture();
+    let store = store(&fx);
+    let dir = fx.data.join("scratch");
+    store.prepare_scratch(&dir, "HEAD", None).unwrap();
+    let closed = dir.join("closed");
+    fs::create_dir(&closed).unwrap();
+    fs::write(closed.join("file"), "x").unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    store.prepare_scratch(&dir, "HEAD", None).unwrap();
+    assert!(!closed.exists());
 }
 
 #[test]

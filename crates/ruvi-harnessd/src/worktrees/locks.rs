@@ -26,7 +26,7 @@ const OLD_LOCK_PREFIX: &str = "ruvi-harness:pid:";
 /// What Git says when somebody else locked it first.
 const ALREADY_LOCKED: &str = "already locked";
 /// What the owner needs to open a directory and remove what is in it.
-pub(super) const OWNER_RIGHTS: u32 = 0o700;
+const OWNER_RIGHTS: u32 = 0o700;
 /// Longest a lock is waited for. What an agent started may have it for a
 /// moment more, until the end of the agent reaches it.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
