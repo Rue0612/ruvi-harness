@@ -345,7 +345,7 @@ impl Supervisor {
 fn claim(store: &WorktreeStore, worktree: &AgentWorktree, chat: Hold) -> Result<Claim, RpcError> {
     let lock = store.lock_for_agent(&worktree.id);
     Ok(Claim {
-        _worktree: lock.map_err(err_code(WORKTREE_ERROR))?,
+        _worktree: Some(lock.map_err(err_code(WORKTREE_ERROR))?),
         chat,
     })
 }

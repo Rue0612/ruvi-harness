@@ -3,6 +3,7 @@
 //! What git says about a worktree that may go, and the removal. The daemon
 //! picks which ones (`supervisor_worktree_cleanup`).
 
+use super::locks::keep_unused;
 use super::{AgentWorktree, DOT_GIT, WorktreeError, WorktreeStore};
 
 /// Default maximum number of finished worktrees kept per repository before
@@ -46,6 +47,7 @@ impl WorktreeStore {
         if self.is_merged(worktree) {
             return self.remove(&worktree.id, false).map(drop);
         }
+        let _unused = keep_unused(worktree)?;
         if self.is_dirty(worktree)? {
             return Err(WorktreeError::Dirty(worktree.id.clone()));
         }

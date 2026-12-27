@@ -126,16 +126,6 @@ impl Supervisor {
         }))
     }
 
-    pub(crate) fn handle_unlock_stale(&self, params: Value) -> RpcResult {
-        let req: RepoOnlyParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
-        let unlocked = store
-            .unlock_stale_locks()
-            .map_err(err_code(WORKTREE_ERROR))?;
-        Ok(json!({ "unlocked": unlocked }))
-    }
-
     pub(crate) fn handle_prune_finished(&self, params: Value) -> RpcResult {
         let req: PruneFinishedParams = parse_params(params)?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())

@@ -187,16 +187,6 @@ fn task_and_worktree_rpcs_persist_capsule_and_enforce_hardening() {
         .unwrap();
     assert_eq!(repos["result"]["repos"].as_array().unwrap().len(), 1);
 
-    let unlocked = sup
-        .handle_request(&json!({
-            "jsonrpc": "2.0",
-            "id": 122,
-            "method": "worktree/unlock_stale",
-            "params": { "repoPath": repo }
-        }))
-        .unwrap();
-    assert_eq!(unlocked["result"]["unlocked"], json!([]));
-
     let pruned = sup
         .handle_request(&json!({
             "jsonrpc": "2.0",
