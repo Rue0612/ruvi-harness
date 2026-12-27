@@ -1,7 +1,6 @@
 //! Starting an agent on [`Supervisor`]: a new one, or the one a saved chat
 //! goes on with (harness ADR `0003`, decision `0024`).
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -19,7 +18,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENTS_DIR, AgentInfo, Claim, LaunchInputs, launch};
 use crate::agents_launch::LaunchError;
 use crate::backend::BackendCapabilities;
-use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
+use crate::chats::{Chat, ChatKey, Hold, WorksFor, now, remove_tree};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
@@ -330,7 +329,7 @@ impl Supervisor {
                 }
             });
         let (slot, capabilities) = kept.inspect_err(|_| {
-            let _ = fs::remove_dir_all(&agent_dir);
+            let _ = remove_tree(&agent_dir);
         })?;
         let slot = self.agents.insert(slot);
         self.clean_worktrees_later(store);

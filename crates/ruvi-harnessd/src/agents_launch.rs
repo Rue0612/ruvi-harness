@@ -37,7 +37,7 @@ use crate::backend::mcp_server::McpServerSpec;
 use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
-use crate::chats::Chat;
+use crate::chats::{Chat, remove_tree};
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::limits::Saved;
 use crate::shim;
@@ -205,7 +205,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         ..
     } = *input;
     let agent_dir = input.agent_dir.clone();
-    let _ = fs::remove_dir_all(&agent_dir);
+    let _ = remove_tree(&agent_dir);
     let dirs = prepare_agent_dirs(input, &agent_dir)?;
     let (home, renewal) = prepare_home(input, &dirs)?;
 
