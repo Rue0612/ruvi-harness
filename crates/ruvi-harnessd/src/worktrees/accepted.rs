@@ -102,7 +102,8 @@ impl WorktreeStore {
             return Err(io::Error::other(MOVED).into());
         }
         self.keep(branch, new)?;
-        next.git.run(&["read-tree", "--reset", new])?;
+        // With a path it leaves the branch, and it notes the times of the files.
+        next.git.run(&["reset", "--quiet", new, "--", "."])?;
         next.put()?;
         git.run(&["update-ref", &name, new, old])?;
         Ok(())

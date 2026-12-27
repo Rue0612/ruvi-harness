@@ -354,6 +354,46 @@ fn accepted_code_that_was_stopped_stays() {
     assert_eq!(text(store.common_dir(), &tip, "new.gen"), "accepted");
 }
 
+/// The checkpoint itself moves the branch last too.
+#[test]
+fn a_file_stays_when_the_branch_could_not_move() {
+    let f = fixture();
+    let store = open(&f);
+    let agent = start(&f, &store);
+    fs::write(agent.path.join("n.gen"), "made\n").unwrap();
+    let branch = store.common_dir().join("refs/heads").join(&agent.branch);
+    let lock = branch.with_file_name(format!("{}.lock", agent.id));
+    store.worktree_git(&agent).unwrap();
+    fs::write(&lock, "").unwrap();
+    assert!(store.checkpoint(&agent.id, "m", &identity()).is_err());
+    fs::remove_file(&lock).unwrap();
+    fs::write(agent.path.join(".gitignore"), "*.gen\n").unwrap();
+    let tip = save_again(&f, &store, &agent);
+    assert_eq!(text(store.common_dir(), &tip, "n.gen"), "made");
+}
+
+/// Git reads again only the files that it doesn't know the time of.
+#[test]
+fn accepted_code_keeps_how_its_lines_end() {
+    let f = fixture();
+    let store = open(&f);
+    let agent = start(&f, &store);
+    let scratch = tempfile::tempdir().unwrap();
+    let old = store.tip(&agent.path).unwrap();
+    let draft = TreeDraft::new(&store, scratch.path().join("index")).unwrap();
+    draft.read(&old).unwrap();
+    draft.put("w.txt", None, "one\r\n").unwrap();
+    let new = WorktreeStore::commit_accepted(&draft, &old, &identity()).unwrap();
+    write(&f, &agent, "w.txt", "one\r\n");
+    store
+        .advance(&agent.path, &agent.branch, (&old, &new))
+        .unwrap();
+    fs::write(agent.path.join(".gitattributes"), "*.txt text\n").unwrap();
+    let tip = save_again(&f, &store, &agent);
+    let changed = run_git(store.common_dir(), &["diff", "--name-only", &new, &tip]);
+    assert_eq!(changed, ".gitattributes");
+}
+
 /// It would find the index locked.
 #[test]
 fn accepted_code_waits_for_a_checkpoint() {
