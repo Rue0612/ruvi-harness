@@ -19,6 +19,7 @@ use std::path::Path;
 use crate::supervisor::Supervisor;
 use crate::supervisor_mutants::MUTANT_DIR;
 use crate::supervisor_proofs::{HEAD_DIR, PROOFS_DIR, RED_DIR, RunSlot};
+use crate::worktrees::closed::delete;
 use crate::worktrees::{WorktreeError, WorktreeStore, validate_agent_name};
 
 impl Supervisor {
@@ -72,19 +73,21 @@ impl Supervisor {
 /// # Errors
 /// When git or the file system fails.
 pub(crate) fn remove_proofs(store: &WorktreeStore, dir: &Path) -> Result<(), WorktreeError> {
-    if !is_real_dir(dir)? {
-        return Ok(());
-    }
+    let there = is_real_dir(dir)?;
     for side in [RED_DIR, HEAD_DIR, MUTANT_DIR] {
         let side = dir.join(side);
-        if is_real_dir(&side)? {
-            store.remove_scratch(&side)?;
+        // A link goes here, so it is not followed there.
+        if there {
+            is_real_dir(&side)?;
         }
+        // Also the record of one that is gone, left by a removal that stopped.
+        store.remove_scratch(&side)?;
     }
-    // Does not follow symbolic links: a link inside is removed as a link.
-    std::fs::remove_dir_all(dir)?;
-    // Of those an earlier removal deleted before it stopped.
-    store.prune_records()
+    if there {
+        // Does not follow symbolic links: a link inside is removed as a link.
+        delete(dir)?;
+    }
+    Ok(())
 }
 
 /// Whether `path` is a directory itself, not a link to one. A link or a

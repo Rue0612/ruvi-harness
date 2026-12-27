@@ -4,7 +4,6 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
-use std::sync::mpsc::{Sender, channel};
 
 use ruvi_harnessd::socket::DaemonSocket;
 
@@ -13,6 +12,7 @@ use crate::test_daemon::Ruvi;
 
 /// Longest an answer may take on a busy machine.
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(10);
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// What the played daemon was asked, and its attached connections.
 #[derive(Clone, Default)]
@@ -78,6 +78,10 @@ impl Played {
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
         }
+    }
+
+    fn was_asked(&self, method: &str) -> bool {
+        self.asked().iter().any(|asked| asked == method)
     }
 
     fn asked(&self) -> Vec<String> {
@@ -184,11 +188,9 @@ async fn work_refused_by_a_restart_is_sent_to_the_next_daemon() {
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
     // Work looks first whether the daemon should be replaced.
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
-    let (tx, rx) = channel();
-    wait_for(&played, "agent/prompt", tx);
-    tokio::task::spawn_blocking(move || rx.recv().unwrap())
-        .await
-        .unwrap();
+    // Both, as `cut` misses a connection the daemon has not taken yet.
+    until(&played, |p| p.was_asked("daemon/attach")).await;
+    until(&played, |p| p.was_asked("agent/prompt")).await;
 
     *played.restarting.lock().unwrap() = false;
     played.cut();
@@ -204,15 +206,15 @@ async fn work_refused_by_a_restart_is_sent_to_the_next_daemon() {
     assert_eq!(prompts, 2);
 }
 
-/// Tells `tx` once `played` was asked for `method`.
-fn wait_for(played: &Played, method: &'static str, tx: Sender<()>) {
-    let played = played.clone();
-    std::thread::spawn(move || {
-        while !played.asked().iter().any(|m| m == method) {
-            std::thread::yield_now();
+/// Waits until `played` is as `is` says: it takes each connection in a thread
+/// of its own, which may be late on a busy machine.
+async fn until(played: &Played, is: impl Fn(&Played) -> bool) {
+    let waited = tokio::time::timeout(LONGEST, async {
+        while !is(played) {
+            tokio::time::sleep(LOOK_AGAIN).await;
         }
-        let _ = tx.send(());
     });
+    waited.await.expect("the daemon was not asked");
 }
 
 /// Runs [`Daemon::check`], answering its `service/start`.
@@ -270,11 +272,9 @@ async fn a_window_that_opens_while_the_daemon_leaves_gets_the_next_one() {
     let called = call(&fx.daemon, "agent/prompt");
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
-    let (tx, rx) = channel();
-    wait_for(&played, "agent/prompt", tx);
-    tokio::task::spawn_blocking(move || rx.recv().unwrap())
-        .await
-        .unwrap();
+    // Both, as `cut` misses a connection the daemon has not taken yet.
+    until(&played, |p| p.was_asked("daemon/attach")).await;
+    until(&played, |p| p.was_asked("agent/prompt")).await;
 
     *played.restarting.lock().unwrap() = false;
     *played.leaving.lock().unwrap() = false;
@@ -287,5 +287,5 @@ async fn a_window_that_opens_while_the_daemon_leaves_gets_the_next_one() {
         .expect("the message waits forever")
         .unwrap()
         .unwrap();
-    assert_eq!(played.attached.lock().unwrap().len(), 1);
+    until(&played, |p| p.attached.lock().unwrap().len() == 1).await;
 }

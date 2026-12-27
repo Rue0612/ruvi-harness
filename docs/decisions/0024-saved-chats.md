@@ -23,4 +23,4 @@ Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message
 - Encrypt the files: the key would be beside them, for the same user.
 - SQLite: lines added to a file are enough, with no new crate.
 
-**Limits:** an answer cut off by a crash of Ruvi is missing from the tab, not from the agent's memory. Reject reasons not sent when Ruvi closes stay in the chat, but the agent doesn't get them.
+**Limits:** an answer that goes on after Ruvi closed is shown when you open the chat again ([0077](./0077-a-turn-outlives-its-ruvi.md)). Reject reasons not sent when Ruvi closes stay in the chat, but the agent doesn't get them.

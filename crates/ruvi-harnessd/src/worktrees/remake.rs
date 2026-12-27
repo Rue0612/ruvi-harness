@@ -3,9 +3,12 @@
 
 use std::path::PathBuf;
 
+use collective::private_fs::create_private_dir;
+
+use super::records::Checkout;
 use super::{
-    AgentWorktree, BRANCH_PREFIX, MAX_AGENT_NAME_LEN, WorktreeError, WorktreeStore,
-    create_private_dir, include, validate_agent_name,
+    AgentWorktree, BRANCH_PREFIX, MAX_AGENT_NAME_LEN, WorktreeError, WorktreeStore, include,
+    validate_agent_name,
 };
 
 /// Whether `id` can be an agent's: `<agent>-<n>`. Such an id is safe in a
@@ -30,7 +33,7 @@ impl WorktreeStore {
             Ok(found) if !found.missing => Ok(found.path),
             Ok(_) | Err(WorktreeError::NotFound(_)) => {
                 let path = self.base.join(id);
-                create_private_dir(&self.base)?;
+                self.create_base()?;
                 create_private_dir(&path)?;
                 Ok(path)
             }
@@ -51,20 +54,20 @@ impl WorktreeStore {
         }
         let path = self.base.join(id);
         let branch = format!("{BRANCH_PREFIX}{id}");
-        let path_text = path.to_string_lossy();
         let commit;
-        let rest: &[&str] = match self.get(id) {
+        let checkout = match self.get(id) {
             Ok(found) if !found.missing => return Ok((found, false)),
-            Ok(_) => &["--", &path_text, &branch],
+            Ok(_) => Checkout::Branch(&branch),
             Err(WorktreeError::NotFound(_)) => {
                 commit = start()?;
-                &["-b", &branch, "--", &path_text, &commit]
+                Checkout::NewBranch(&branch, &commit)
             }
             Err(err) => return Err(err),
         };
-        create_private_dir(&self.base)?;
-        self.add_worktree(rest)?;
-        include::copy_worktree_includes(&self.repo_root, &path, &self.repo())?;
+        self.create_base()?;
+        self.add_worktree(&path, checkout, || {
+            include::copy_worktree_includes(&self.repo_root, &path, &self.repo()).map(drop)
+        })?;
         let made = AgentWorktree {
             id: id.to_owned(),
             path,

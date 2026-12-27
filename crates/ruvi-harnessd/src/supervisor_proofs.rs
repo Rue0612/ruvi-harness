@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use collective::cartography::arch_diff::ArchDiff;
 use collective::cartography::graph::SymbolGraph;
-use ruvi_harness_sandbox::{RunStop, ZoneLauncher};
+use ruvi_harness_sandbox::{RunStop, Sandboxes};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -287,7 +287,7 @@ impl Supervisor {
         let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
         Ok(ZoneCCargo {
             zone: Arc::new(ZoneCCommand {
-                launcher: ZoneLauncher::new(trampoline, path_var.as_deref()),
+                sandboxes: Sandboxes::new(trampoline),
                 leases: Arc::new(self.clone()),
                 task_id: id.to_owned(),
                 worktree: dir.join(worktree),

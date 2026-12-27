@@ -9,15 +9,16 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use collective::private_fs::create_private_dir;
 
 use super::agent_git::{CONFIG_FILE, INDEX_FILE, settings_of};
 use super::changes::{exclude, nested_repositories};
+use super::leftovers::LOCK_SUFFIX;
 use super::scratch::scratch_git;
 use super::tree_draft::TreeDraft;
 use super::{DOT_GIT, Identity, WorktreeError, WorktreeStore};
+use crate::computer;
 use crate::git::{Git, GitError};
 use crate::git_reader::{ALTERNATES_FILE, alternates_line};
 
@@ -222,11 +223,13 @@ fn create(project: &WorktreeStore, root: &Path) -> Result<(), WorktreeError> {
 }
 
 /// Whether the repository at `root` is missing, or whole and without objects
-/// of its own: a run that was stopped leaves some.
+/// of its own: a run that was stopped leaves some, or git's lock.
 fn is_clean(root: &Path) -> bool {
     let objects = root.join(DOT_GIT).join(OBJECTS_DIR);
+    let index_lock = format!("{INDEX_FILE}{LOCK_SUFFIX}");
     !root.exists()
         || (objects.join(ALTERNATES_FILE).is_file()
+            && !root.join(DOT_GIT).join(index_lock).exists()
             && own_objects(&objects).is_ok_and(|own| own.is_empty()))
 }
 
@@ -321,7 +324,7 @@ pub fn global_ignore_rules() -> Result<String, WorktreeError> {
 
 /// The file with those rules, which may not exist.
 pub(super) fn global_ignore_file() -> Result<Option<PathBuf>, WorktreeError> {
-    let named = Command::new("git")
+    let named = computer::program("git")?
         .args(["config", "--global", "--includes", "--type=path"])
         .args(["--get", "core.excludesFile"])
         .output()?;

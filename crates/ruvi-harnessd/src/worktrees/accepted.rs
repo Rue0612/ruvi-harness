@@ -39,11 +39,11 @@ impl WorktreeStore {
             .run(&["rev-parse", "--verify", "HEAD^{commit}"])?)
     }
 
-    fn git_at(&self, path: &Path) -> Result<Git, WorktreeError> {
+    pub(super) fn git_at(&self, path: &Path) -> Result<Git, WorktreeError> {
         let record = self
             .record_of(path)
             .ok_or_else(|| WorktreeError::Gone(path.to_string_lossy().into_owned()))?;
-        Ok(Git::in_worktree(&record, path))
+        self.git_of(&record, path)
     }
 
     /// Commits `draft`, which is `parent` with accepted code, on no branch.
