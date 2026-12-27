@@ -22,7 +22,7 @@ use crate::sign_in_view::list;
 const AGAIN: &str = "again";
 const LATER: &str = "later";
 /// Shown when the daemon can't say whose sign-in it was.
-const UNKNOWN: &str = "error: the agent's sign-in ended: choose Sign-ins in :Harness";
+const UNKNOWN: &str = "error: the agent's sign-in ended: run :Harness sign-in";
 /// What an agent that had started to work is told, in the user's name.
 const GO_ON: &str = "Go on where you stopped.";
 
@@ -178,6 +178,14 @@ impl Chats {
             }
             let socket = target.socket.clone();
             self.sign_ins.sign_in(host, socket, &one.agent).await;
+            if news.has_signed_in() {
+                break true;
+            }
+            tokio::select! {
+                biased;
+                () = news.signed_in() => break true,
+                () = self.sign_ins.wait_closed() => {}
+            }
         };
         feed.settle(block);
         feed.update(block, &words(over(when, signed_in)));

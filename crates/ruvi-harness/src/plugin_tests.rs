@@ -461,3 +461,35 @@ async fn host_close_wakes_pending_waiters() {
     assert!(err.message.contains("gone"), "{err}");
     assert_eq!(rx.recv().await.unwrap(), Value::Null);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sign_in_command_opens_list_and_targeted_agent() {
+    use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
+    let dir = tempfile::tempdir().unwrap();
+    crate::test_daemon::serve(dir.path().join(DEFAULT_SOCKET_NAME), |request| {
+        let sign_ins = json!([
+            { "agent": "claude", "name": "Claude", "program": "Claude Code", "keptIn": "/k1" },
+            { "agent": "codex", "name": "Codex", "program": "Codex CLI", "keptIn": "/k2" }
+        ]);
+        Some(json!([{ "id": request["id"], "result": { "signIns": sign_ins } }]))
+    });
+    let (mut plugin, mut rx) = plugin();
+    initialize(&mut plugin, &["ui"], dir.path(), &json!("/p"));
+    let _ = rx.recv().await;
+    plugin.handle(&json!({ "id": 10, "method": "command/run",
+        "params": { "name": "Harness", "args": "sign-in" } }));
+    assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
+    let opened = rx.recv().await.unwrap();
+    assert_eq!(opened["method"], methods::UI_OPEN);
+    assert_eq!(opened["params"]["title"], "Sign-ins");
+    plugin.handle(&json!({ "id": opened["id"], "result": { "view": 7 } }));
+
+    plugin.handle(&json!({ "id": 11, "method": "command/run",
+        "params": { "name": "Harness", "args": "sign-in codex" } }));
+    assert_eq!(rx.recv().await.unwrap()["result"], Value::Null);
+    let updated = rx.recv().await.unwrap();
+    assert_eq!(updated["method"], methods::UI_UPDATE);
+    assert_eq!(updated["params"]["view"], 7);
+    assert_eq!(updated["params"]["title"], "Set up Codex for the agents");
+}

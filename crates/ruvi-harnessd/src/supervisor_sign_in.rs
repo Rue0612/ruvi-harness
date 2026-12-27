@@ -138,7 +138,7 @@ impl Supervisor {
             matches!(err, BackendError::RpcError { code, .. } if *code == driver::NOT_SIGNED_IN);
         let config = self.agent_config(backend).ok().filter(|_| ended);
         if config.is_some_and(|config| self.sign_in_of(backend, &config).is_some()) {
-            let what = "ended: choose Sign-ins in :Harness";
+            let what = "ended: run :Harness sign-in";
             return (
                 NOT_SIGNED_IN,
                 format!("the sign-in of agent `{backend}` {what}"),

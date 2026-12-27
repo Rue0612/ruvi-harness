@@ -149,7 +149,7 @@ pub enum LaunchError {
     #[error("{0}")]
     SignIn(String),
     /// Nobody is signed in with the agents' own login.
-    #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
+    #[error("agent `{0}` is not signed in: run :Harness sign-in")]
     NotSignedIn(String),
     /// Filesystem or proxy failure.
     #[error(transparent)]

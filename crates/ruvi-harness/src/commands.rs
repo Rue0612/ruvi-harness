@@ -29,7 +29,7 @@ pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, teams, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage";
+const SUBCOMMANDS: &str = "map, teams, sign-in, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -58,6 +58,8 @@ pub enum Subcommand {
     Map,
     /// Open the project's teams (harness decision `0044`).
     Teams,
+    /// Open the window of sign-ins, optionally on one configured agent.
+    SignIn(Option<String>),
     /// Create a worktree for this agent name.
     New(String),
     /// Show every agent worktree.
@@ -99,6 +101,7 @@ impl Subcommand {
             Self::Home
                 | Self::Map
                 | Self::Teams
+                | Self::SignIn(_)
                 | Self::Prompt(..)
                 | Self::Chat
                 | Self::Cancel(_)
@@ -154,6 +157,8 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         "" => Ok(Subcommand::Home),
         "map" if rest.is_empty() => Ok(Subcommand::Map),
         "teams" if rest.is_empty() => Ok(Subcommand::Teams),
+        "sign-in" if rest.is_empty() => Ok(Subcommand::SignIn(None)),
+        "sign-in" => one("an agent name").map(|agent| Subcommand::SignIn(Some(agent))),
         "new" => one("an agent name").map(Subcommand::New),
         "list" if rest.is_empty() => Ok(Subcommand::List),
         "open" => one("an agent id").map(Subcommand::Open),
@@ -248,13 +253,14 @@ fn run_via_client(
     confirm: Option<&mut ConfirmAsk<'_>>,
     diagnostics: Option<serde_json::Value>,
 ) -> Result<Outcome, String> {
+    use Subcommand as S;
     use serde_json::{Value, json};
 
     let call =
         |method: &str, params: &Value| client.call(method, params).map_err(|err| err.to_string());
 
     Ok(match sub {
-        Subcommand::New(agent) => {
+        S::New(agent) => {
             let res = call(
                 "worktree/new",
                 &json!({ "repoPath": project_root, "agent": agent }),
@@ -262,12 +268,12 @@ fn run_via_client(
             let w: AgentWorktree = decode_field(res["worktree"].clone())?;
             Outcome::info(format!("{}: new worktree on branch {}", w.id, w.branch))
         }
-        Subcommand::List => {
+        S::List => {
             let res = call("worktree/list", &json!({ "repoPath": project_root }))?;
             let list: Vec<AgentWorktree> = decode_field(res["worktrees"].clone())?;
             Outcome::info(list_text(&list))
         }
-        Subcommand::Open(id) => {
+        S::Open(id) => {
             let res = call(
                 "worktree/get",
                 &json!({ "repoPath": project_root, "id": id }),
@@ -281,7 +287,7 @@ fn run_via_client(
                 ..Outcome::info(format!("{}: opened in a new tab", w.id))
             }
         }
-        Subcommand::Checkpoint(id, message) => {
+        S::Checkpoint(id, message) => {
             let params = match message {
                 Some(msg) => json!({ "repoPath": project_root, "id": id, "message": msg }),
                 None => json!({ "repoPath": project_root, "id": id }),
@@ -294,8 +300,8 @@ fn run_via_client(
                 None => Outcome::info(format!("{id}: nothing to commit")),
             }
         }
-        Subcommand::Remove(id) | Subcommand::Discard(id) => {
-            let discard = matches!(sub, Subcommand::Discard(_));
+        S::Remove(id) | S::Discard(id) => {
+            let discard = matches!(sub, S::Discard(_));
             let res = call(
                 "worktree/remove",
                 &json!({ "repoPath": project_root, "id": id, "discard": discard }),
@@ -309,7 +315,7 @@ fn run_via_client(
                 )),
             }
         }
-        Subcommand::Start(backend) => {
+        S::Start(backend) => {
             let res = call(
                 "agent/start",
                 &json!({ "repoPath": project_root, "backend": backend }),
@@ -318,7 +324,7 @@ fn run_via_client(
             let branch = res["agent"]["branch"].as_str().unwrap_or_default();
             Outcome::info(format!("{id}: {backend} started on branch {branch}"))
         }
-        Subcommand::Prompt(id, text) => {
+        S::Prompt(id, text) => {
             let prompt = Prompt {
                 id,
                 text,
@@ -326,25 +332,25 @@ fn run_via_client(
             };
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
-        Subcommand::Home | Subcommand::Map | Subcommand::Teams | Subcommand::Chat => {
+        S::Home | S::Map | S::Teams | S::SignIn(_) | S::Chat => {
             Outcome::warn(TABS_NEED_RUVI.to_owned())
         }
-        Subcommand::Cancel(id) => {
+        S::Cancel(id) => {
             call(
                 "agent/cancel",
                 &json!({ "repoPath": project_root, "id": id }),
             )?;
             Outcome::info(format!("{id}: asked to stop its turn"))
         }
-        Subcommand::Stop(id) => {
+        S::Stop(id) => {
             call("agent/stop", &json!({ "repoPath": project_root, "id": id }))?;
             Outcome::info(format!("{id}: stopped; its worktree stays"))
         }
-        Subcommand::Running => {
+        S::Running => {
             let res = call("agent/list", &Value::Null)?;
             Outcome::info(crate::usage::running_text(&res))
         }
-        Subcommand::Usage => {
+        S::Usage => {
             let res = call("daemon/status", &Value::Null)?;
             Outcome::info(crate::usage::format_status(&res)?)
         }
@@ -472,9 +478,11 @@ fn run_in(
                 )),
             }
         }
-        Subcommand::Home | Subcommand::Map | Subcommand::Teams | Subcommand::Chat => {
-            Outcome::warn(TABS_NEED_RUVI.to_owned())
-        }
+        Subcommand::Home
+        | Subcommand::Map
+        | Subcommand::Teams
+        | Subcommand::SignIn(_)
+        | Subcommand::Chat => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         Subcommand::Start(_)
         | Subcommand::Prompt(..)
         | Subcommand::Cancel(_)
