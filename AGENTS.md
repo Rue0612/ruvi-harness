@@ -18,7 +18,7 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
     - Permissions and hooks never come from the repository. Never trust a worktree's `.git` file, or run Git hooks or `core.fsmonitor`.
     - Egress hosts pass one strict ASCII parser.
     - Plan mode leaves write tools out of the schema.
-    - The daemon's socket is `0700` and checks `SO_PEERCRED`.
+    - Only Ruvi lets anyone in to the daemon, and it checks `SO_PEERCRED`. The daemon's sockets for its agents are `0600` in `0700`, and each agent sees only its own.
 11. **Clippy pedantic, zero warnings.** Never use a bare `allow`.
 12. **Never merge, force-push or change repository settings** without explicit approval.
 

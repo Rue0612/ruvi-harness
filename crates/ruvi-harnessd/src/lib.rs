@@ -8,7 +8,7 @@
 //! harness configuration ([`config`]) loaded directly from trusted user TOML
 //! ([`trusted_config`]), global cross-project quotas ([`quotas`]), the
 //! many-to-many `Task <-> Repository` registry ([`registry`]), the `0700` +
-//! `SO_PEERCRED` local Unix socket boundary ([`socket`]), the daemon client
+//! Unix sockets for this user only ([`socket`]), the daemon client
 //! ([`client`]), per-connection serving with asks back to the client
 //! ([`connection`], [`peer`]), the process and its end ([`daemon`],
 //! [`lifetime`], [`daemon_lock`], [`file_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by

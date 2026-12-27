@@ -22,7 +22,7 @@ fn daemon(dir: &std::path::Path) -> mpsc::Receiver<Value> {
     let (tell, told) = mpsc::channel();
     std::thread::spawn(move || {
         let mut asked = false;
-        while let Ok((mut stream, _)) = listener.accept_verified() {
+        while let Ok(mut stream) = listener.accept() {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut read = || {
                 let mut line = String::new();

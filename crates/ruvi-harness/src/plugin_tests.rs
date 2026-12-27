@@ -232,7 +232,7 @@ async fn agent_new_creates_a_worktree_via_daemon_socket() {
     let listener = DaemonSocket::bind(data.join(DEFAULT_SOCKET_NAME)).unwrap();
     let sup = Supervisor::new(&data, GlobalQuotas::default());
     let server = std::thread::spawn(move || {
-        let (stream, _) = listener.accept_verified().unwrap();
+        let stream = listener.accept().unwrap();
         let mut writer = stream.try_clone().unwrap();
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
             let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
@@ -269,7 +269,7 @@ async fn prompt_with_dialog_answer(choice: &str) -> String {
     let tmp = tempfile::tempdir().unwrap();
     let listener = DaemonSocket::bind(tmp.path().join(DEFAULT_SOCKET_NAME)).unwrap();
     let daemon = std::thread::spawn(move || {
-        let (stream, _) = listener.accept_verified().unwrap();
+        let stream = listener.accept().unwrap();
         let mut writer = stream.try_clone().unwrap();
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
@@ -403,7 +403,7 @@ async fn completion_asks_the_daemon_for_worktrees_and_backends() {
     // One connection per completion request, as `DaemonClient` opens them.
     let server = std::thread::spawn(move || {
         for _ in 0..3 {
-            let (stream, _) = listener.accept_verified().unwrap();
+            let stream = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
                 let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
