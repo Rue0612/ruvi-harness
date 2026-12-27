@@ -111,7 +111,7 @@ async fn with_teams_on_problems_are_told_at_the_start() {
 async fn missing_grants_are_logged_on_the_first_use() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
-    initialize(&mut plugin, &["project-read"], data.path(), &json!("/p"));
+    initialize(&mut plugin, &[], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "method": "initialized" }));
     plugin.handle(&json!({ "id": 3, "method": "command/run",
