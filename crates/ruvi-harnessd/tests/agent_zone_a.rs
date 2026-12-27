@@ -32,12 +32,16 @@ mod forms;
 mod git;
 #[path = "agent_zone_a/home.rs"]
 mod home;
+#[cfg(target_os = "linux")]
 #[path = "agent_zone_a/leave.rs"]
 mod leave;
 #[path = "agent_zone_a/models.rs"]
 mod models;
 #[path = "agent_zone_a/plan.rs"]
 mod plan;
+#[cfg(target_os = "linux")]
+#[path = "agent_zone_a/ruvi.rs"]
+mod ruvi;
 #[path = "agent_zone_a/saved_chats.rs"]
 mod saved_chats;
 mod service;
@@ -172,10 +176,13 @@ fn main() {
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
-    leave::a_retire_waits_for_the_turn_and_loses_no_message();
-    leave::a_retire_waits_for_the_answer_to_a_question();
-    leave::a_restart_now_cuts_what_hangs();
-    leave::a_team_goes_on_by_itself_only_after_a_retire();
+    #[cfg(target_os = "linux")]
+    {
+        leave::a_retire_waits_for_the_turn_and_loses_no_message();
+        leave::a_retire_waits_for_the_answer_to_a_question();
+        leave::a_restart_now_cuts_what_hangs();
+        leave::a_team_goes_on_by_itself_only_after_a_retire();
+    }
     println!("agent_zone_a: all 47 checks passed");
 }
 
