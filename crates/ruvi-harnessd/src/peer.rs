@@ -15,6 +15,22 @@ pub const AGENT_CONFIRM: &str = "agent/confirm";
 /// The daemon's notification carrying a running turn's output.
 pub const AGENT_OUTPUT: &str = "agent/output";
 
+/// Tells the client which turns of a chat `turn/watch` shows (decision 0077).
+pub const TURNS_KEPT: &str = "turn/kept";
+
+/// Tells the client that the output of a kept turn follows, and its key.
+pub const TURN_STARTED: &str = "turn/started";
+
+/// Tells the client that watches a turn how it ended.
+pub const TURN_ENDED: &str = "turn/ended";
+
+/// Tells the client that the user was asked, by another client or before it
+/// came. There is nothing to answer.
+pub const AGENT_ASKED: &str = "agent/asked";
+
+/// Tells the client how such a question was answered.
+pub const AGENT_ANSWERED: &str = "agent/answered";
+
 /// The other end of a connection, which the daemon may ask a question or
 /// notify. `Send`, because an agent's tools ask from another thread than the
 /// turn's.

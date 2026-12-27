@@ -92,6 +92,8 @@ pub mod git_reader;
 mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
+mod kept_turn;
+#[cfg(unix)]
 mod last_agent;
 pub mod lifetime;
 pub mod limits;
@@ -180,6 +182,8 @@ mod supervisor_team_test;
 mod supervisor_team_together;
 mod supervisor_team_wait;
 #[cfg(unix)]
+mod supervisor_turns;
+#[cfg(unix)]
 mod supervisor_words;
 mod supervisor_worktree;
 mod supervisor_worktree_cleanup;
@@ -194,6 +198,8 @@ mod team_files;
 #[cfg(unix)]
 mod team_goals;
 mod team_judge;
+#[cfg(all(test, unix))]
+mod test_agent;
 pub mod trusted_config;
 pub mod walkthrough;
 pub mod worktrees;
