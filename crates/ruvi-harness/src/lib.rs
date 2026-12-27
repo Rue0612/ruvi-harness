@@ -38,6 +38,7 @@ pub mod commands;
 pub mod complete;
 pub mod confirm;
 mod diagnostics;
+mod help;
 #[cfg(unix)]
 mod home;
 mod home_facts;
@@ -66,6 +67,7 @@ mod plan_text;
 #[cfg(unix)]
 mod plan_view;
 pub mod plugin;
+pub mod prompt_context;
 #[cfg(unix)]
 mod review;
 mod review_accepted;

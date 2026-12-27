@@ -254,6 +254,8 @@ async fn prompt_with_dialog_answer(choice: &str) -> String {
             request["params"]["diagnostics"],
             json!([{ "message": "m" }])
         );
+        let help = json!({ "topics": [], "keys": { "leader": "," } });
+        assert_eq!(request["params"]["help"], help);
         let ask = json!({ "jsonrpc": "2.0", "id": "daemon-ask-1", "method": "agent/confirm",
             "params": { "id": "a-1", "backend": "claude", "tool": "Bash",
                 "summary": "Run: ls", "input": "", "timeoutSecs": 60 } });
@@ -267,7 +269,7 @@ async fn prompt_with_dialog_answer(choice: &str) -> String {
         writeln!(writer, "{done}").unwrap();
     });
 
-    initialize(&mut plugin, &["ui"], tmp.path(), &json!("/p"));
+    initialize(&mut plugin, &["ui", "help-read"], tmp.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "id": 4, "method": "command/run",
         "params": { "name": "Harness", "args": "prompt a-1 list files" } }));
@@ -276,6 +278,11 @@ async fn prompt_with_dialog_answer(choice: &str) -> String {
     let read = rx.recv().await.unwrap();
     assert_eq!(read["method"], "editor/diagnostics");
     plugin.handle(&json!({ "id": read["id"], "result": { "diagnostics": [{ "message": "m" }] } }));
+    // And Ruvi's documentation, which the user allows here (decision 0078).
+    for answer in [json!({ "topics": [] }), json!({ "leader": "," })] {
+        let read = rx.recv().await.unwrap();
+        plugin.handle(&json!({ "id": read["id"], "result": answer }));
+    }
     let dialog = rx.recv().await.unwrap();
     assert_eq!(dialog["method"], "ui/confirm");
     assert_eq!(dialog["params"]["title"], "Agent a-1: allow Bash?");

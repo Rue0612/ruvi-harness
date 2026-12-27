@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 
 use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
 use ruvi_harnessd::agent_chat_read::TOOL_CHAT_READ;
+use ruvi_harnessd::agent_help::TOOL_RUVI_HELP;
 use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use serde_json::{Value, json};
 
@@ -22,6 +23,7 @@ use super::draft::{PROPOSE_PROMPT, propose};
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::forms::{is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
+use super::help::HELP_PROMPT;
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
@@ -106,6 +108,10 @@ pub fn run_fake_driver() {
                     &id.unwrap(),
                     &tool_answer(TOOL_SHELL, &json!({ "command": SHELL_COMMAND })),
                 );
+            }
+            "driver/prompt" if msg["params"]["prompt"] == HELP_PROMPT => {
+                let answer = tool_answer(TOOL_RUVI_HELP, &json!({ "query": "undo" }));
+                say(&mut out, &id.unwrap(), &answer);
             }
             "driver/prompt" if msg["params"]["prompt"] == CHAT_PROMPT => {
                 let answer = tool_answer(TOOL_CHAT_READ, &json!({ "message": 1 }));

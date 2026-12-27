@@ -34,6 +34,7 @@ use crate::chat_history::Saver;
 use crate::chat_output::{self, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
+use crate::help::HelpAccess;
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::models_rows::Choice;
 use crate::news::News;
@@ -99,18 +100,21 @@ pub struct Chats {
     saver: Option<Saver>,
     /// Signs an agent in again when its sign-in ends.
     sign_ins: SignInView,
+    /// Whether prompts carry Ruvi's help.
+    help: HelpAccess,
 }
 
 impl Chats {
     /// Chats that are saved, and whose turns end in a review when the
     /// daemon's write policy is `review`.
-    pub fn new(host: Host, sign_ins: SignInView) -> Self {
+    pub fn new(host: Host, sign_ins: SignInView, help: HelpAccess) -> Self {
         let outcomes = Outcomes::default();
         Self {
             reviews: Some(Reviews::new(outcomes.clone())),
             outcomes,
             saver: Some(Saver::new(host)),
             sign_ins,
+            help,
             ..Self::default()
         }
     }
@@ -238,6 +242,7 @@ impl Chats {
                 let sent = message.clone();
                 let turn = Turn {
                     host: host.clone(),
+                    help: chats.help.clone(),
                     target: target.clone(),
                     worktree: worktree.clone(),
                     feed: feed.clone(),

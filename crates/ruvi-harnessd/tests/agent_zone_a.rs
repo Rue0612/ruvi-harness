@@ -31,6 +31,8 @@ mod fixed_files;
 mod forms;
 #[path = "agent_zone_a/git.rs"]
 mod git;
+#[path = "agent_zone_a/help.rs"]
+mod help;
 #[path = "agent_zone_a/home.rs"]
 mod home;
 #[path = "agent_zone_a/leave.rs"]
@@ -131,6 +133,7 @@ fn main() {
     asks::tool_asks_reach_the_client(&fx);
     shell::shell_commands_wait_for_the_client(&fx);
     chat::an_agent_reads_only_its_own_marks(&fx);
+    help::an_agent_asks_ruvis_help(&fx);
     stream::output_streams_before_the_response(&fx);
     stream::a_closed_client_does_not_stall_the_agent(&fx);
     stop::a_stop_does_not_wait_for_the_turn(&fx);

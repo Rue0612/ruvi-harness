@@ -18,9 +18,11 @@ use crate::chat_history::{REMADE, find, start_again};
 use crate::chat_marks::{Mark, Marked};
 use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
 use crate::confirm;
+use crate::help::HelpAccess;
 use crate::home_launch::signed_out;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
+use crate::prompt_context::PromptContext;
 use crate::review::{self, Reviews};
 use crate::team_card;
 
@@ -51,6 +53,7 @@ pub enum SignedOut {
 /// One message to the agent and what comes of it.
 pub struct Turn {
     pub host: Host,
+    pub help: HelpAccess,
     pub target: Target,
     pub worktree: PathBuf,
     pub feed: Feed,
@@ -90,7 +93,7 @@ impl Turn {
                 signed_out,
             };
         }
-        let diagnostics = crate::diagnostics::fetch(&self.host).await;
+        let context = PromptContext::fetch(&self.host, &self.help).await;
         let runtime = tokio::runtime::Handle::current();
         let (host, target, feed) = (self.host.clone(), self.target.clone(), self.feed.clone());
         let output = TurnOutput::new(&self.target.id, &self.worktree).naming(&self.limit_key);
@@ -119,7 +122,7 @@ impl Turn {
             if !images.is_empty() {
                 params["images"] = json!(images);
             }
-            crate::diagnostics::attach(&mut params, diagnostics);
+            context.attach(&mut params);
             marked.attach(&mut params);
             let mut team = |ask: &Value| {
                 let waits = || is_at_work(&target, &worktree);

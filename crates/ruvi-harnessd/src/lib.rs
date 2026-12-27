@@ -28,6 +28,8 @@ pub mod agent_confirm;
 pub mod agent_diagnostics;
 pub mod agent_file_create;
 pub mod agent_file_search;
+pub mod agent_help;
+mod agent_help_search;
 #[cfg(unix)]
 mod agent_home;
 #[cfg(unix)]

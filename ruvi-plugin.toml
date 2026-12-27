@@ -77,4 +77,4 @@ startup  = true
 # `open-links` lets it ask Ruvi to open the page where you sign in: Ruvi shows
 # the address and asks every time. `service` lets it ask Ruvi to start the
 # daemon above, which runs outside the sandbox: Ruvi asks the first time.
-request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "service"]
+request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "service", "help-read"]
