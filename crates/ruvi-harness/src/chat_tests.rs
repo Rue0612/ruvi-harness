@@ -126,7 +126,7 @@ fn reply(writer: &mut UnixStream, request: &Value, result: &Value) {
     writeln!(writer, "{message}").unwrap();
 }
 
-fn start() -> Start {
+pub(super) fn start() -> Start {
     Start {
         keys: crate::config::KeysConfig {
             switch_mode: "<Tab>".to_owned(),

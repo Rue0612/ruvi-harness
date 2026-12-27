@@ -21,10 +21,9 @@ use crate::chat_turn::Reached;
 use crate::models_view::{For, Who, ask};
 
 /// Shown when the daemon can't say whose plan it was.
-const UNKNOWN: &str = "the plan of its AI ran out";
-/// What the user's answer is about, in the question.
-const FOR_ALL: &str = "The agent stopped where it was and keeps its memory and files. Your answer \
-     counts for every agent on this plan.";
+const UNKNOWN: &str = "its AI has no usage left";
+/// What the agent does while the chat asks.
+const STOPPED: &str = "The agent stopped where it was and keeps its memory and files.";
 
 /// How a card ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +66,7 @@ fn asks(plan: &AiPlan) -> String {
         let when = plan.when();
         return format!("{when} The agent then goes on by itself, while this chat is open.");
     }
-    format!("{} {FOR_ALL}", plan.when())
+    format!("{} {STOPPED} {}", plan.when(), plan.shared())
 }
 
 /// The daemon's plan of `agent`, and the number of that answer. `None` for a

@@ -43,6 +43,7 @@ fn an_unknown_or_past_renewal_is_not_offered() {
     let unknown = plan(&json!({ "renews": null }));
     assert_eq!(ids(&unknown), [NOW, ANOTHER, STOP]);
     assert!(unknown.when().ends_with("You've hit your limit"));
+    assert_eq!(unknown.title(), "Claude has no usage left");
     let past = plan(&json!({ "renewed": true }));
     assert_eq!(ids(&past), [NOW, ANOTHER, STOP]);
     assert_eq!(past.when(), "It should have renewed by now.");

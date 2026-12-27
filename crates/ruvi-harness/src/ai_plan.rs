@@ -22,7 +22,7 @@ pub const ANOTHER: &str = "another";
 pub struct AiPlan {
     /// The agent of the config that uses it.
     pub agent: String,
-    /// Whose plan it is, such as `Claude`.
+    /// What its driver calls the AI.
     name: String,
     /// When it renews, such as `at 15:24`, if that is known.
     renews: Option<String>,
@@ -58,8 +58,21 @@ fn choice(id: &str, label: &str) -> ConfirmChoice {
 }
 
 impl AiPlan {
+    /// Not every AI has a plan that renews, so only one that told when it does
+    /// is called a plan.
     pub fn title(&self) -> String {
-        format!("Your {} plan ran out", clean(&self.name))
+        let name = clean(&self.name);
+        if self.renews.is_some() {
+            format!("Your {name} plan ran out")
+        } else {
+            format!("{name} has no usage left")
+        }
+    }
+
+    /// Whom an answer is for.
+    pub fn shared(&self) -> String {
+        let name = clean(&self.name);
+        format!("Your answer counts for every agent that uses {name}.")
     }
 
     /// When it renews, while that is still to come.
@@ -73,7 +86,7 @@ impl AiPlan {
             Some(renews) => format!("It renews {}.", clean(renews)),
             None if self.renewed => "It should have renewed by now.".to_owned(),
             None => format!(
-                "Nobody knows when it renews. The provider said: {}",
+                "Nobody knows when it works again. The provider said: {}",
                 clean(&self.reason)
             ),
         }

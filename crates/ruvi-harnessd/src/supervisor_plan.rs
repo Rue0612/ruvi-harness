@@ -91,7 +91,7 @@ impl Supervisor {
         goals
     }
 
-    /// Whose plan `agent` uses, such as `Claude`.
+    /// What the driver of `agent` calls its AI, or else its name in the config.
     fn plan_name(&self, agent: &str) -> String {
         let place = self.agent_config(agent).ok().and_then(|c| c.sign_in);
         place.map_or_else(|| agent.to_owned(), |place| place.name)
@@ -191,7 +191,7 @@ impl Supervisor {
     }
 
     fn pause_words(&self, agent: &str) -> String {
-        format!("the {} plan ran out", self.plan_name(agent))
+        format!("{} has no usage left", self.plan_name(agent))
     }
 
     /// Lets the team of `goal` go on, unless something else paused it.

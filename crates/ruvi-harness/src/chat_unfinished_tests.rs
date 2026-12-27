@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::chat::{Start, open};
+use crate::chat::{Start, open, tests::start};
 use crate::models_view::ModelsView;
 use crate::sign_in_view::SignInView;
 use crate::test_daemon::{Ruvi, fake};
@@ -114,7 +114,7 @@ async fn the_unfinished_review_opens_with_the_chat() {
 async fn the_work_of_a_team_opens_for_review_in_a_chat_with_no_lines() {
     let start = Start {
         goes_on: true,
-        ..Start::default()
+        ..start()
     };
     let no_lines = |answers: &mut Vec<_>| {
         answers[0] = ("chat/read", json!({ "blocks": [], "next": null }));
@@ -133,7 +133,7 @@ async fn a_resting_agent_is_reviewed_without_starting_it() {
     let resting = |answers: &mut Vec<_>| answers[4] = ("agent/list", json!({ "agents": [] }));
     let start = Start {
         asleep: true,
-        ..Start::default()
+        ..start()
     };
     let (calls, asked) = reopened_with("idle", resting, start).await;
     let proposed = calls

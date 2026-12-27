@@ -63,7 +63,7 @@ fn two_goals_share_one_question() {
     assert_eq!(plans[0]["answer"], Value::Null);
     for goal in &goals {
         let why = paused(&supervisor, goal);
-        assert_eq!(why.as_deref(), Some("the claude plan ran out"));
+        assert_eq!(why.as_deref(), Some("claude has no usage left"));
     }
 
     answer(&supervisor, "now").unwrap();
@@ -74,7 +74,7 @@ fn two_goals_share_one_question() {
 fn waiting_goals_go_on_when_the_plan_renews() {
     let (_dir, supervisor, goals) = stopped(true);
     let told = |supervisor: &Supervisor| supervisor.list_goals()[0]["paused"].clone();
-    assert_eq!(told(&supervisor), "the claude plan ran out");
+    assert_eq!(told(&supervisor), "claude has no usage left");
     answer(&supervisor, "wait").unwrap();
     assert_eq!(told(&supervisor), "goes on at 15:24 (claude plan)");
     supervisor.go_on_when_renewed(now());

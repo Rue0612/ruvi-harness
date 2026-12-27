@@ -228,8 +228,9 @@ impl Doing {
         let goals = self.waits.goals_of(&plan);
         let message = format!(
             "{} These goals stopped where they were, and their agents keep their memory and \
-             files:\n\n{goals}\n\nYour answer counts for every agent on this plan.",
-            plan.when()
+             files:\n\n{goals}\n\n{}",
+            plan.when(),
+            plan.shared()
         );
         let mut asked = question(&plan.title(), &message, &[(NOTHING, "Not now")]);
         asked.choices.extend(plan.choices(false));
