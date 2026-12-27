@@ -93,11 +93,16 @@ impl Fixture {
 }
 
 /// Git as the agent runs it: `own` in place of the worktree's `.git`.
-fn seen(agent: &AgentWorktree, own: &AgentGit, args: &[&str]) -> String {
+fn own_git(agent: &AgentWorktree, own: &AgentGit, args: &[&str]) -> String {
     let git_dir = format!("--git-dir={}", own.zone().dir.display());
     let work_tree = format!("--work-tree={}", agent.path.display());
     let all = [&[git_dir.as_str(), work_tree.as_str()], args].concat();
-    let text = git(&agent.path, &all);
+    git(&agent.path, &all)
+}
+
+/// [`own_git`], on a directory that has every object.
+fn seen(agent: &AgentWorktree, own: &AgentGit, args: &[&str]) -> String {
+    let text = own_git(agent, own, args);
     git(own.zone().dir, &["fsck", "--strict", "--no-dangling"]);
     text
 }
@@ -253,4 +258,150 @@ fn an_unfinished_directory_is_completed() {
     std::fs::remove_dir_all(own.zone().dir.join("refs")).unwrap();
     fx.sync(&agent, &own);
     assert_eq!(seen(&agent, &own, &["status", "--porcelain"]), "");
+}
+
+/// Texts of made-up files that an agent must not see.
+const HIDDEN_TEXTS: [&str; 5] = [
+    "MODE=top\n",
+    "MODE=local\n",
+    "export MODE=folder\n",
+    "MODE=inside\n",
+    "MODE=newer\n",
+];
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// Every object of `own`, as git prints them.
+fn all_objects(own: &AgentGit) -> String {
+    let args = ["cat-file", "--batch-all-objects", "--batch"];
+    git(own.zone().dir, &args)
+}
+
+/// `fixture` with a committed file of each kind that is hidden.
+fn env_fixture() -> Fixture {
+    let fx = fixture(&[]);
+    let [top, local, folder, inside, _] = HIDDEN_TEXTS;
+    write(&fx.repo, ".env", top);
+    write(&fx.repo, ".env.local", local);
+    write(&fx.repo, "api/é/.envrc", folder);
+    write(&fx.repo, "py/.env/settings", inside);
+    write(&fx.repo, ".env.example", "MODE=example\n");
+    commit(&fx.repo, &[]);
+    fx
+}
+
+/// Env files keep their names and ids, with no text, in the version the
+/// agent starts from, in checkpoints and after a new start.
+#[test]
+fn env_files_have_no_text() {
+    let fx = env_fixture();
+    let (agent, own) = fx.agent();
+    let check = |step: &str| {
+        let objects = all_objects(&own);
+        for text in HIDDEN_TEXTS {
+            assert!(!objects.contains(text.trim_end()), "{step}: {text}");
+        }
+        // What the sandbox shows in their place is not a change.
+        let real = std::fs::read(agent.path.join(".env")).unwrap();
+        for path in [".env", ".env.local", "api/é/.envrc", "py/.env/settings"] {
+            std::fs::write(agent.path.join(path), "").unwrap();
+        }
+        for args in [&["status", "--porcelain"][..], &["diff"], &["diff", "HEAD"]] {
+            assert_eq!(own_git(&agent, &own, args), "", "{step}: {args:?}");
+        }
+        git(&agent.path, &["checkout", "--quiet", "HEAD", "--", "."]);
+        assert_eq!(std::fs::read(agent.path.join(".env")).unwrap(), real);
+        for (args, shown) in [
+            (&["show", "HEAD:.env"][..], "hidden-by-ruvi-harness"),
+            (&["show", "HEAD:.env.example"], "MODE=example"),
+            (&["log", "-p"], "+MODE=example"),
+            (&["log", "-p"], "+hidden-by-ruvi-harness"),
+            (&["blame", "HEAD", "--", ".env"], "hidden-by-ruvi-harness"),
+        ] {
+            let text = own_git(&agent, &own, args);
+            assert!(text.contains(shown), "{step}: {args:?}: {text}");
+        }
+        assert_eq!(
+            own_git(&agent, &own, &["rev-parse", "HEAD:.env"]),
+            git(&agent.path, &["rev-parse", "HEAD:.env"])
+        );
+    };
+    check("start");
+
+    write(&agent.path, ".env", HIDDEN_TEXTS[4]);
+    write(&agent.path, "a.txt", "step\n");
+    fx.checkpoint(&agent);
+    fx.sync(&agent, &own);
+    check("checkpoint");
+    let step = own_git(&agent, &own, &["show", "HEAD", "--", "a.txt"]);
+    assert!(step.contains("-second\n+step"), "{step}");
+
+    commit(&fx.repo, &[("b.txt", "other\n")]);
+    git(&agent.path, &["merge", "--quiet", "main"]);
+    fx.sync(&agent, &own);
+    check("merge");
+    // The daemon's own records keep the real text.
+    assert_eq!(
+        git(&agent.path, &["show", "HEAD:.env"]),
+        HIDDEN_TEXTS[4].trim_end()
+    );
+}
+
+/// A text that an ordinary file has too stays, and so does an empty one:
+/// hiding it would change what git shows of other files.
+#[test]
+fn a_text_of_an_ordinary_file_stays() {
+    let fx = fixture(&[]);
+    write(&fx.repo, ".env", "MODE=example\n");
+    write(&fx.repo, "api/.env", "");
+    write(&fx.repo, ".env.example", "MODE=example\n");
+    commit(&fx.repo, &[]);
+    let (agent, own) = fx.agent();
+    write(&agent.path, "empty", "");
+    fx.checkpoint(&agent);
+    fx.sync(&agent, &own);
+    assert_eq!(seen(&agent, &own, &["status", "--porcelain"]), "");
+    assert_eq!(
+        seen(&agent, &own, &["show", "HEAD:.env.example"]),
+        "MODE=example"
+    );
+    assert_eq!(seen(&agent, &own, &["show", "HEAD:empty"]), "");
+}
+
+/// A `git replace` of the repository doesn't change which files are hidden.
+#[test]
+fn a_replaced_version_is_hidden_too() {
+    let fx = env_fixture();
+    let real = git(&fx.repo, &["rev-parse", "HEAD"]);
+    let agent = fx.store.create("agent").unwrap();
+    git(&fx.repo, &["rm", "-rq", ".env", ".env.local", "api", "py"]);
+    let without = commit(&fx.repo, &[]);
+    git(&fx.repo, &["replace", &real, &without]);
+    let own = AgentGit::new(fx.tmp.path().join("own"));
+    fx.sync(&agent, &own);
+    let objects = all_objects(&own);
+    for text in HIDDEN_TEXTS {
+        assert!(!objects.contains(text.trim_end()), "{text}");
+    }
+}
+
+/// A directory made before env files were hidden is made again.
+#[test]
+fn an_older_directory_is_made_again() {
+    let fx = env_fixture();
+    let (agent, own) = fx.agent();
+    let id = git(&fx.repo, &["rev-parse", "HEAD:.env"]);
+    let file = agent.path.join(".env");
+    let copied = git(
+        own.zone().dir,
+        &["hash-object", "-w", &file.to_string_lossy()],
+    );
+    assert_eq!(copied, id);
+    std::fs::rename(own.zone().link, own.root.join("link")).unwrap();
+    fx.sync(&agent, &own);
+    assert!(!all_objects(&own).contains(HIDDEN_TEXTS[0].trim_end()));
 }

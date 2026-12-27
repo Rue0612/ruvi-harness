@@ -2,19 +2,20 @@
 //! names, with no value or comment of the original.
 //!
 //! A sensitive key shows a canary, which stops the agent when it leaves the
-//! sandbox. Everything else shows [`HIDDEN`], which never does: reading
+//! sandbox. Everything else shows [`HIDDEN_VALUE`], which never does: reading
 //! ordinary settings must not stop an agent.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io;
 
+use crate::bwrap::WORKTREE_DOT_ENV;
 use crate::canary::{CANARY_PREFIX, CanaryRegistry, is_sensitive_env_key};
 use crate::credential_shape::looks_like_credential;
 use crate::env_file::{EnvAssignment, EnvEntry, MIN_WATCHED_LEN, parse_env_file};
 
 /// What an agent sees in place of a comment or an ordinary value.
-const HIDDEN: &str = "hidden-by-ruvi-harness";
+pub const HIDDEN_VALUE: &str = "hidden-by-ruvi-harness";
 /// Punctuation around a word of a comment that isn't part of it.
 const AROUND_WORDS: [char; 11] = ['"', '\'', '`', ',', ';', '(', ')', '<', '>', '[', ']'];
 
@@ -54,22 +55,13 @@ impl<'a> EnvOverlay<'a> {
         if found <= max_secrets {
             return Ok(());
         }
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "the agent was not started: the worktree's .env has {found} sensitive values, \
-                 counting each line of a long one and those in comments, and the secret check \
-                 takes {max_secrets}. Remove some from .env, or raise \
-                 [plugin.ruvi-harness.config] max_env_secrets in config.toml and restart the \
-                 daemon."
-            ),
-        ))
+        Err(too_many_values(WORKTREE_DOT_ENV, found, max_secrets))
     }
 
     /// Registers what to look for in `registry` and returns the text to show.
     pub(crate) fn register(self, registry: &mut CanaryRegistry) -> String {
         for text in self.watched.into_iter().flatten() {
-            if !text.starts_with(CANARY_PREFIX) && text != HIDDEN {
+            if !text.starts_with(CANARY_PREFIX) && text != HIDDEN_VALUE {
                 registry.register_secret(text);
             }
         }
@@ -78,7 +70,7 @@ impl<'a> EnvOverlay<'a> {
             match entry {
                 EnvEntry::Other(blank) if comment_text(blank).is_empty() => out.push_str(blank),
                 EnvEntry::Other(_) => {
-                    let _ = writeln!(out, "# {HIDDEN}");
+                    let _ = writeln!(out, "# {HIDDEN_VALUE}");
                 }
                 EnvEntry::Assignment(found) => {
                     let shown = if has_canary(entry) {
@@ -86,7 +78,7 @@ impl<'a> EnvOverlay<'a> {
                     } else if found.is_empty() {
                         String::new()
                     } else {
-                        HIDDEN.to_owned()
+                        HIDDEN_VALUE.to_owned()
                     };
                     let _ = writeln!(out, "{}{}={shown}", found.prefix, found.key);
                 }
@@ -94,6 +86,20 @@ impl<'a> EnvOverlay<'a> {
         }
         out
     }
+}
+
+/// The error for a worktree's `file` with more to look for than `max_secrets`.
+pub(crate) fn too_many_values(file: &str, found: usize, max_secrets: usize) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "the agent was not started: the worktree's {file} has {found} sensitive values, \
+             counting each line of a long one and those in comments, and the secret check \
+             takes {max_secrets}. Remove some from {file}, or raise \
+             [plugin.ruvi-harness.config] max_env_secrets in config.toml and restart the \
+             daemon."
+        ),
+    )
 }
 
 /// Whether the agent sees a canary in place of the entry's value.
@@ -131,10 +137,15 @@ fn watched_in_comment(comment: &str) -> BTreeSet<String> {
 
 fn credential_words(text: &str) -> BTreeSet<String> {
     text.split_whitespace()
-        .map(|word| word.trim_matches(AROUND_WORDS))
-        .filter(|word| word.len() >= MIN_WATCHED_LEN && looks_like_credential(word))
+        .filter_map(credential_word)
         .map(str::to_owned)
         .collect()
+}
+
+/// `word` without the punctuation around it, when it looks like a credential.
+pub(crate) fn credential_word(word: &str) -> Option<&str> {
+    let word = word.trim_matches(AROUND_WORDS);
+    (word.len() >= MIN_WATCHED_LEN && looks_like_credential(word)).then_some(word)
 }
 
 /// A comment without the `#`s and spaces around it; empty for a blank line.

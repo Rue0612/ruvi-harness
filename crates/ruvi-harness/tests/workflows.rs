@@ -66,3 +66,54 @@ fn release_caches_save_on_main_and_tags_only() {
         );
     }
 }
+
+/// The name of every crate of the workspace that builds a program.
+fn programs() -> Vec<String> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut names: Vec<String> = std::fs::read_dir(crates)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.join("src/main.rs").is_file())
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// An install needs every program: the daemon runs the indexer from the
+/// folder it is in, and a release without it has no review map.
+#[test]
+fn the_release_ships_every_program_of_the_workspace() {
+    let text = workflow_text("release.yml");
+    // Once for the Linux build and once for the macOS one.
+    let builds = 2;
+    let loop_line = text
+        .lines()
+        .find(|line| line.trim().starts_with("for bin in "))
+        .unwrap();
+    let programs = programs();
+    assert!(programs.iter().any(|name| name == "ruvi-harness-indexer"));
+    for name in &programs {
+        let count = |part: String| text.matches(&part).count();
+        assert_eq!(
+            count(format!("./target/release/{name} --version")),
+            builds,
+            "{name}"
+        );
+        assert_eq!(
+            count(format!(
+                "install -m 0755 target/release/{name} \"dist/{name}-"
+            )),
+            builds,
+            "{name}"
+        );
+        assert!(
+            loop_line.split([' ', ';']).any(|word| word == name),
+            "{name} is not checked when the macOS build is attached"
+        );
+        // The plugin's own asset name comes from `ruvi-plugin.toml`.
+        if name != "ruvi-harness" {
+            assert_eq!(count(format!("f\"{name}-{{target}}\"")), builds, "{name}");
+        }
+    }
+}

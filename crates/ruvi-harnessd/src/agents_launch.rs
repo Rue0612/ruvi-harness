@@ -15,7 +15,7 @@ use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{
     CanaryRegistry, DEFAULT_CONSOLE_FSIZE_BYTES, DEFAULT_CONSOLE_NOFILE, DEFAULT_PROXY_SOCKET_NAME,
     EgressHost, EgressPolicy, EgressProxyServer, MCP_SOCKET_NAME, ResourceLimits, RunStop,
-    ZoneASpec, ZoneLauncher, write_canary_env_file,
+    ZoneASpec, ZoneLauncher, watch_envrc, write_canary_env_file,
 };
 
 use crate::agent_accepted::AcceptedCode;
@@ -30,14 +30,14 @@ use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_stop::{cut_off, kill_switch};
 use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AGENT_LOG, AgentInfo, AgentSlot, ZoneResources};
+use crate::agents::{AGENT_LOG, AgentInfo, AgentSlot, Claim, ZoneResources};
 use crate::backend::acp::AcpBackend;
 use crate::backend::driver::DriverBackend;
 use crate::backend::mcp_server::McpServerSpec;
 use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
-use crate::chats::{Chat, Hold};
+use crate::chats::Chat;
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::limits::Saved;
 use crate::shim;
@@ -102,8 +102,8 @@ pub struct LaunchInputs<'a> {
     pub stats: Arc<AgentStats>,
     /// Counts what changes in the agents.
     pub changes: Arc<Changes>,
-    /// The right to the agent's chat, which the agent keeps while it runs.
-    pub hold: Arc<Hold>,
+    /// The right to the agent's chat and worktree, which it keeps while it runs.
+    pub claim: Arc<Claim>,
     /// Where the agent's memory is kept.
     pub memory: PathBuf,
     /// The model it runs, or `None` for the one it uses by itself.
@@ -282,7 +282,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
             Arc::clone(&input.changes),
             input.resume.and_then(|chat| chat.title.clone()),
         ),
-        chat: input.hold.key().clone(),
+        chat: input.claim.chat.key().clone(),
         model: Mutex::new(RunningModel::new(input.model.clone())),
         secrets,
         stopped: AtomicBool::new(false),
@@ -297,7 +297,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
             _guard: guard,
             agent_dir,
             _renewal: renewal,
-            _hold: Arc::clone(&input.hold),
+            _claim: Arc::clone(&input.claim),
         })),
     };
     Ok((slot, caps))
@@ -358,7 +358,8 @@ fn prepare_home(
 
 /// Starts the agent's egress proxy in `proxy_dir` and its MCP socket in
 /// `mcp_dir`, each a private directory with one socket, and generates the
-/// canary `.env` overlay when the worktree contains `.env`.
+/// canary `.env` overlay when the worktree contains `.env`. The secrets of its
+/// `.envrc` are watched too.
 fn start_servers(
     input: &LaunchInputs<'_>,
     agent_dir: &Path,
@@ -380,6 +381,7 @@ fn start_servers(
         &mut registry,
         input.max_env_secrets,
     )?;
+    watch_envrc(&input.worktree.path, &mut registry, input.max_env_secrets)?;
     let registry = Arc::new(registry);
     let on_kill = kill_switch(
         input.worktree.id.clone(),

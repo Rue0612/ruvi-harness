@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::chats::ChatKey;
 use crate::worktrees::{RetentionPolicy, WorktreeStore};
 
 use crate::supervisor::{RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params};
@@ -100,6 +101,20 @@ impl Supervisor {
         let req: WorktreeRemoveParams = parse_params(params)?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
+        // Nothing starts the agent while the worktree goes.
+        let _hold = ChatKey::new(store.repo_root(), &req.id)
+            .and_then(|key| self.chats.hold(&key))
+            .map_err(err_code(WORKTREE_ERROR))?;
+        if let Some(goal) = self.goals.goal_with(store.repo_root(), &req.id) {
+            let id = &req.id;
+            let problem = format!(
+                "`{id}` has a task of the goal \"{goal}\"; stop that goal on the map of teams first"
+            );
+            return Err((WORKTREE_ERROR, problem));
+        }
+        store
+            .unlock_left(&req.id)
+            .map_err(err_code(WORKTREE_ERROR))?;
         let removed = store
             .remove(&req.id, req.discard)
             .map_err(err_code(WORKTREE_ERROR))?;
@@ -140,3 +155,7 @@ impl Supervisor {
         Ok(json!({ "removed": removed, "proofsKept": proofs_kept }))
     }
 }
+
+#[cfg(test)]
+#[path = "supervisor_worktree_tests.rs"]
+mod tests;

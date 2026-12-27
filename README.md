@@ -77,7 +77,7 @@ Start the daemon, then use `:harness` in Ruvi:
 ruvi-harnessd
 ```
 
-Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. To build it yourself, use Rust 1.89+: `cargo build --workspace --release --locked`.
+Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. Keep `ruvi-harnessd` and `ruvi-harness-indexer` in the same folder, without the platform in their names: the daemon looks for the indexer there, and without it a review has no map. To build it yourself, use Rust 1.89+: `cargo build --workspace --release --locked`.
 
 ## Commands
 
@@ -98,7 +98,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | `:harness open {id}` | Open the worktree in a tab |
 | `:harness checkpoint {id} [message]` | Commit everything in the worktree |
 | `:harness remove {id}` | Remove the worktree and branch, unless work would be lost |
-| `:harness discard {id}` | Remove them anyway |
+| `:harness discard {id}` | Remove them anyway. Neither command works while the agent runs or has a task of a goal that is not over ([decision 0069](./docs/decisions/0069-a-worktree-in-use-is-locked.md)) |
 
 `<Tab>` completes subcommands, ids and agent names.
 
@@ -118,7 +118,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. The agent that did the work says there what each change does and why, after what the harness checked, and the chat shows how much that cost (`explain_reviews = false` turns it off). A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. Conflicts, deletions, and binary or large files are listed for `git merge`.
 - **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
 - **History:** an agent's `git log` starts at the version it started from ([why](./docs/decisions/0018-git-directory-per-agent.md)).
-- **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out. The exception is `.env`: in the one at the top the agent sees only the names, with fake values and no comments, and the others (`.env.local`, or a `.env` in a folder) look empty. Only `.env.example`, `.env.sample` and `.env.template` show as they are. Tests the agent runs get the fake values too, even for a port, and may fail because of it. The agent is stopped if it sends out a value whose name says it is sensitive, or one that looks like a credential, such as an address with a password or long random text ([decision 0064](./docs/decisions/0064-an-agent-sees-no-env-value.md)).
+- **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out. The exceptions are `.env` and `.envrc`: in the `.env` at the top the agent sees only the names, with fake values and no comments, and the others (`.env.local`, or a `.env` in a folder) and every `.envrc` look empty ([decision 0066](./docs/decisions/0066-an-agent-sees-nothing-of-envrc.md)). Only those that end in `.example`, `.sample` or `.template` show as they are. The Git history the agent sees has no text of these files either ([decision 0067](./docs/decisions/0067-git-shows-no-env-text.md)). Tests the agent runs get the fake values too, even for a port, and may fail because of it. The agent is stopped if it sends out a value whose name says it is sensitive, or one that looks like a credential, such as an address with a password or long random text ([decision 0064](./docs/decisions/0064-an-agent-sees-no-env-value.md)).
 
 ## Configuration
 
@@ -142,7 +142,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `explain_reviews` | `true` | The agent explains each review once, when it opens, and the chat says how much that cost. `false` spends nothing: the map keeps what the harness checked ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)) |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
-| `max_env_secrets` | `1000` | Sensitive values a worktree's `.env` may have, counting each line of a value with several, values that look like credentials and those in comments. Above it the agent is not started, and neither when the file can't be read with certainty ([decision 0062](./docs/decisions/0062-reading-env-files.md)). Nor is it when a password, key or token there has under 6 characters ([decision 0063](./docs/decisions/0063-short-secrets-in-env.md)) |
+| `max_env_secrets` | `1000` | Sensitive values a worktree's `.env` may have, and its `.envrc` as many, counting each line of a value with several, values that look like credentials and those in comments. Above it the agent is not started, and neither when the `.env` can't be read with certainty ([decision 0062](./docs/decisions/0062-reading-env-files.md)). Nor is it when a password, key or token in either has under 6 characters ([decision 0063](./docs/decisions/0063-short-secrets-in-env.md)) |
 
 ### Start screen
 

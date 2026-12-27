@@ -131,6 +131,7 @@ fn main() {
     stream::a_closed_client_does_not_stall_the_agent(&fx);
     stop::a_stop_does_not_wait_for_the_turn(&fx);
     stop::a_stop_ends_the_running_command(&fx);
+    stop::a_running_agents_worktree_stays(&fx);
     spend::a_tripped_spend_cap_refuses_the_next_prompt(&fx);
     spend::each_agent_has_its_own_cap(&fx);
     spend::a_failed_turn_still_counts(&fx);
@@ -168,7 +169,7 @@ fn main() {
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
-    println!("agent_zone_a: all 41 checks passed");
+    println!("agent_zone_a: all 42 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -292,6 +293,14 @@ fn failed_start_leaves_nothing_behind(fx: &Fixture) {
         status["quotaSnapshot"]["usage"]["active_agents"], 0,
         "{status}"
     );
+    // Untracked files go to the worktree too, and what is in them counts.
+    let envrc = fx.repo.join(".envrc");
+    std::fs::write(&envrc, "export DB_PASSWORD=abc\n").unwrap();
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let start = json!({ "repoPath": fx.repo, "backend": BACKEND });
+    let err = call(&sup, "agent/start", &start).unwrap_err();
+    assert!(err.contains(".envrc sets DB_PASSWORD"), "{err}");
+    std::fs::remove_file(envrc).unwrap();
     println!("test failed_start_leaves_nothing_behind ... ok");
 }
 
