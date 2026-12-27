@@ -1,0 +1,587 @@
+environment of bwrap: empty
+bwrap starts in: /
+--unshare-user
+--disable-userns
+--unshare-all
+--die-with-parent
+--new-session
+--clearenv
+--dev /dev
+--proc /proc
+--ro-bind-try /bin /bin
+--ro-bind-try /etc /etc
+--ro-bind-try /lib /lib
+--ro-bind-try /lib32 /lib32
+--ro-bind-try /lib64 /lib64
+--ro-bind-try /opt /opt
+--ro-bind-try /sbin /sbin
+--ro-bind-try /usr /usr
+--ro-bind-try /nix/store /nix/store
+--ro-bind-try $ROOT/bin $ROOT/bin
+--ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
+--ro-bind-try $ROOT/home/.rustup $ROOT/home/.rustup
+--ro-bind-try $ROOT/home/.cargo/bin $ROOT/home/.cargo/bin
+--ro-bind-try $ROOT/home/.cargo/git $ROOT/home/.cargo/git
+--ro-bind-try $ROOT/home/.cargo/registry $ROOT/home/.cargo/registry
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0 $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.cargo
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.claude
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.envrc
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/gitlink $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.git
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.gitattributes
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.gitmodules
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.mcp.json
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.ruvi
+--ro-bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/.git $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/.git
+--chdir $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv CARGO_TARGET_DIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--setenv CARGO_TERM_COLOR never
+--setenv CARGO_INCREMENTAL 0
+--setenv CARGO_PROFILE_DEV_DEBUG 0
+--setenv CARGO_PROFILE_TEST_DEBUG 0
+--setenv HOME $ROOT/home
+--setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0/cache
+-- $ROOT/daemon/ruvi-harnessd sandbox-exec
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/.git
+--read $ROOT/bin
+--read $ROOT/home/.cargo/bin
+--read $ROOT/home/.cargo/registry
+--read $ROOT/home/.cargo/git
+--read $ROOT/home/.rustup
+--write /dev/null
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--execute $ROOT/bin
+--execute $ROOT/home/.cargo/bin
+--execute $ROOT/home/.cargo/registry
+--execute $ROOT/home/.cargo/git
+--execute $ROOT/home/.rustup
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- cargo fmt
+--all
+--check
+
+environment of bwrap: empty
+bwrap starts in: /
+--unshare-user
+--disable-userns
+--unshare-all
+--die-with-parent
+--new-session
+--clearenv
+--dev /dev
+--proc /proc
+--ro-bind-try /bin /bin
+--ro-bind-try /etc /etc
+--ro-bind-try /lib /lib
+--ro-bind-try /lib32 /lib32
+--ro-bind-try /lib64 /lib64
+--ro-bind-try /opt /opt
+--ro-bind-try /sbin /sbin
+--ro-bind-try /usr /usr
+--ro-bind-try /nix/store /nix/store
+--ro-bind-try $ROOT/bin $ROOT/bin
+--ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
+--ro-bind-try $ROOT/home/.rustup $ROOT/home/.rustup
+--ro-bind-try $ROOT/home/.cargo/bin $ROOT/home/.cargo/bin
+--ro-bind-try $ROOT/home/.cargo/git $ROOT/home/.cargo/git
+--ro-bind-try $ROOT/home/.cargo/registry $ROOT/home/.cargo/registry
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1 $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.cargo
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.claude
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.envrc
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/gitlink $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.git
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.gitattributes
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.gitmodules
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.mcp.json
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.ruvi
+--ro-bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/.git $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/.git
+--chdir $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv CARGO_TARGET_DIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--setenv CARGO_TERM_COLOR never
+--setenv CARGO_INCREMENTAL 0
+--setenv CARGO_PROFILE_DEV_DEBUG 0
+--setenv CARGO_PROFILE_TEST_DEBUG 0
+--setenv HOME $ROOT/home
+--setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1/cache
+-- $ROOT/daemon/ruvi-harnessd sandbox-exec
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/.git
+--read $ROOT/bin
+--read $ROOT/home/.cargo/bin
+--read $ROOT/home/.cargo/registry
+--read $ROOT/home/.cargo/git
+--read $ROOT/home/.rustup
+--write /dev/null
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--execute $ROOT/bin
+--execute $ROOT/home/.cargo/bin
+--execute $ROOT/home/.cargo/registry
+--execute $ROOT/home/.cargo/git
+--execute $ROOT/home/.rustup
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- cargo clippy
+--offline
+--message-format=json
+--workspace
+--all-targets
+-- -D warnings
+
+environment of bwrap: empty
+bwrap starts in: /
+--unshare-user
+--disable-userns
+--unshare-all
+--die-with-parent
+--new-session
+--clearenv
+--dev /dev
+--proc /proc
+--ro-bind-try /bin /bin
+--ro-bind-try /etc /etc
+--ro-bind-try /lib /lib
+--ro-bind-try /lib32 /lib32
+--ro-bind-try /lib64 /lib64
+--ro-bind-try /opt /opt
+--ro-bind-try /sbin /sbin
+--ro-bind-try /usr /usr
+--ro-bind-try /nix/store /nix/store
+--ro-bind-try $ROOT/bin $ROOT/bin
+--ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
+--ro-bind-try $ROOT/home/.rustup $ROOT/home/.rustup
+--ro-bind-try $ROOT/home/.cargo/bin $ROOT/home/.cargo/bin
+--ro-bind-try $ROOT/home/.cargo/git $ROOT/home/.cargo/git
+--ro-bind-try $ROOT/home/.cargo/registry $ROOT/home/.cargo/registry
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2 $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.cargo
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.claude
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.envrc
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/gitlink $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.git
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.gitattributes
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.gitmodules
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.mcp.json
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.ruvi
+--ro-bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/.git $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/.git
+--chdir $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv CARGO_TARGET_DIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--setenv CARGO_TERM_COLOR never
+--setenv CARGO_INCREMENTAL 0
+--setenv CARGO_PROFILE_DEV_DEBUG 0
+--setenv CARGO_PROFILE_TEST_DEBUG 0
+--setenv HOME $ROOT/home
+--setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2/cache
+-- $ROOT/daemon/ruvi-harnessd sandbox-exec
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head-git/.git
+--read $ROOT/bin
+--read $ROOT/home/.cargo/bin
+--read $ROOT/home/.cargo/registry
+--read $ROOT/home/.cargo/git
+--read $ROOT/home/.rustup
+--write /dev/null
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
+--execute $ROOT/bin
+--execute $ROOT/home/.cargo/bin
+--execute $ROOT/home/.cargo/registry
+--execute $ROOT/home/.cargo/git
+--execute $ROOT/home/.rustup
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- cargo test
+--offline
+--workspace
+
+environment of bwrap: empty
+bwrap starts in: /
+--unshare-user
+--disable-userns
+--unshare-all
+--die-with-parent
+--new-session
+--clearenv
+--dev /dev
+--proc /proc
+--ro-bind-try /bin /bin
+--ro-bind-try /etc /etc
+--ro-bind-try /lib /lib
+--ro-bind-try /lib32 /lib32
+--ro-bind-try /lib64 /lib64
+--ro-bind-try /opt /opt
+--ro-bind-try /sbin /sbin
+--ro-bind-try /usr /usr
+--ro-bind-try /nix/store /nix/store
+--ro-bind-try $ROOT/bin $ROOT/bin
+--ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
+--ro-bind-try $ROOT/home/.rustup $ROOT/home/.rustup
+--ro-bind-try $ROOT/home/.cargo/bin $ROOT/home/.cargo/bin
+--ro-bind-try $ROOT/home/.cargo/git $ROOT/home/.cargo/git
+--ro-bind-try $ROOT/home/.cargo/registry $ROOT/home/.cargo/registry
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0 $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.cargo
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.claude
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.envrc
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/gitlink $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.git
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitattributes
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitmodules
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.mcp.json
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.ruvi
+--ro-bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git
+--chdir $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv CARGO_TARGET_DIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--setenv CARGO_TERM_COLOR never
+--setenv CARGO_INCREMENTAL 0
+--setenv CARGO_PROFILE_DEV_DEBUG 0
+--setenv CARGO_PROFILE_TEST_DEBUG 0
+--setenv HOME $ROOT/home
+--setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0/cache
+-- $ROOT/daemon/ruvi-harnessd sandbox-exec
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git
+--read $ROOT/bin
+--read $ROOT/home/.cargo/bin
+--read $ROOT/home/.cargo/registry
+--read $ROOT/home/.cargo/git
+--read $ROOT/home/.rustup
+--write /dev/null
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--execute $ROOT/bin
+--execute $ROOT/home/.cargo/bin
+--execute $ROOT/home/.cargo/registry
+--execute $ROOT/home/.cargo/git
+--execute $ROOT/home/.rustup
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- cargo fmt
+--all
+--check
+
+environment of bwrap: empty
+bwrap starts in: /
+--unshare-user
+--disable-userns
+--unshare-all
+--die-with-parent
+--new-session
+--clearenv
+--dev /dev
+--proc /proc
+--ro-bind-try /bin /bin
+--ro-bind-try /etc /etc
+--ro-bind-try /lib /lib
+--ro-bind-try /lib32 /lib32
+--ro-bind-try /lib64 /lib64
+--ro-bind-try /opt /opt
+--ro-bind-try /sbin /sbin
+--ro-bind-try /usr /usr
+--ro-bind-try /nix/store /nix/store
+--ro-bind-try $ROOT/bin $ROOT/bin
+--ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
+--ro-bind-try $ROOT/home/.rustup $ROOT/home/.rustup
+--ro-bind-try $ROOT/home/.cargo/bin $ROOT/home/.cargo/bin
+--ro-bind-try $ROOT/home/.cargo/git $ROOT/home/.cargo/git
+--ro-bind-try $ROOT/home/.cargo/registry $ROOT/home/.cargo/registry
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1 $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.cargo
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.claude
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.envrc
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/gitlink $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.git
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitattributes
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitmodules
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.mcp.json
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.ruvi
+--ro-bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git
+--chdir $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv CARGO_TARGET_DIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--setenv CARGO_TERM_COLOR never
+--setenv CARGO_INCREMENTAL 0
+--setenv CARGO_PROFILE_DEV_DEBUG 0
+--setenv CARGO_PROFILE_TEST_DEBUG 0
+--setenv HOME $ROOT/home
+--setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1/cache
+-- $ROOT/daemon/ruvi-harnessd sandbox-exec
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git
+--read $ROOT/bin
+--read $ROOT/home/.cargo/bin
+--read $ROOT/home/.cargo/registry
+--read $ROOT/home/.cargo/git
+--read $ROOT/home/.rustup
+--write /dev/null
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--execute $ROOT/bin
+--execute $ROOT/home/.cargo/bin
+--execute $ROOT/home/.cargo/registry
+--execute $ROOT/home/.cargo/git
+--execute $ROOT/home/.rustup
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- cargo clippy
+--offline
+--message-format=json
+--workspace
+--all-targets
+-- -D warnings
+
+environment of bwrap: empty
+bwrap starts in: /
+--unshare-user
+--disable-userns
+--unshare-all
+--die-with-parent
+--new-session
+--clearenv
+--dev /dev
+--proc /proc
+--ro-bind-try /bin /bin
+--ro-bind-try /etc /etc
+--ro-bind-try /lib /lib
+--ro-bind-try /lib32 /lib32
+--ro-bind-try /lib64 /lib64
+--ro-bind-try /opt /opt
+--ro-bind-try /sbin /sbin
+--ro-bind-try /usr /usr
+--ro-bind-try /nix/store /nix/store
+--ro-bind-try $ROOT/bin $ROOT/bin
+--ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
+--ro-bind-try $ROOT/home/.rustup $ROOT/home/.rustup
+--ro-bind-try $ROOT/home/.cargo/bin $ROOT/home/.cargo/bin
+--ro-bind-try $ROOT/home/.cargo/git $ROOT/home/.cargo/git
+--ro-bind-try $ROOT/home/.cargo/registry $ROOT/home/.cargo/registry
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2 $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.cargo
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.claude
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.envrc
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/gitlink $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.git
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitattributes
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitmodules
+--ro-bind /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.mcp.json
+--ro-bind $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/ruvi-ro-empty-N $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.ruvi
+--ro-bind-try $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git
+--chdir $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv CARGO_TARGET_DIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--setenv CARGO_TERM_COLOR never
+--setenv CARGO_INCREMENTAL 0
+--setenv CARGO_PROFILE_DEV_DEBUG 0
+--setenv CARGO_PROFILE_TEST_DEBUG 0
+--setenv HOME $ROOT/home
+--setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2/cache
+-- $ROOT/daemon/ruvi-harnessd sandbox-exec
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git
+--read $ROOT/bin
+--read $ROOT/home/.cargo/bin
+--read $ROOT/home/.cargo/registry
+--read $ROOT/home/.cargo/git
+--read $ROOT/home/.rustup
+--write /dev/null
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--execute $ROOT/bin
+--execute $ROOT/home/.cargo/bin
+--execute $ROOT/home/.cargo/registry
+--execute $ROOT/home/.cargo/git
+--execute $ROOT/home/.rustup
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- cargo test
+--offline
+--workspace

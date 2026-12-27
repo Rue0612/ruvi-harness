@@ -2,10 +2,9 @@
 
 use std::fs;
 
-use crate::bwrap_args::{
-    BindSource, DEV_NULL, collect_worktree_guards, collect_worktree_guards_for_test,
-};
+use crate::bwrap_args::bwrap_args;
 use crate::policy::ResourceLimits;
+use crate::worktree_guards::{DEV_NULL, collect_worktree_guards_for_test};
 
 use super::*;
 
@@ -17,11 +16,27 @@ fn no_link(dir: &Path) -> ZoneGit<'_> {
     }
 }
 
-fn launcher() -> ZoneLauncher {
-    ZoneLauncher {
-        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
+fn place() -> Sandboxes {
+    Sandboxes {
+        own_program: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: None,
     }
+}
+
+/// The arguments of `bwrap` for `program` in Zone A.
+fn zone_a_args(spec: &ZoneASpec<'_>, empty: &Path, program: &str) -> (Vec<OsString>, StubGuard) {
+    let place = place();
+    let (request, guard) = place
+        .zone_a_request(spec, empty, OsStr::new(program), &[])
+        .unwrap();
+    (bwrap_args(&place.own_program, &request), guard)
+}
+
+/// The arguments of `bwrap` for `cargo` in Zone C.
+fn zone_c_args(spec: &ZoneCSpec<'_>, empty: &Path, args: &[&str]) -> (Vec<OsString>, StubGuard) {
+    let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let (request, guard) = zone_c_request(spec, empty, OsStr::new("cargo"), &args).unwrap();
+    (bwrap_args(&place().own_program, &request), guard)
 }
 
 /// Both zones mount the link they are given over the worktree's `.git`,
@@ -32,12 +47,9 @@ fn the_worktrees_git_file_is_replaced() {
     let (wt, link) = (tmp.path().join("wt"), tmp.path().join("link"));
     fs::create_dir(&wt).unwrap();
     fs::write(wt.join(".git"), "gitdir: /shared\n").unwrap();
-    let mut binds = std::collections::BTreeMap::new();
-    let guard = collect_worktree_guards(&mut binds, &wt, &link, tmp.path(), None).unwrap();
-    assert_eq!(
-        binds.get(&wt.join(".git")),
-        Some(&BindSource::ExactReadOnly(link))
-    );
+    let mut mounts = BTreeMap::new();
+    let guard = collect_worktree_guards(&mut mounts, &wt, &link, tmp.path(), None).unwrap();
+    assert_eq!(mounts.get(&wt.join(".git")), Some(&Mount::read_only(link)));
     assert!(!guard.absent_files().contains(&wt.join(".git")));
 }
 
@@ -55,8 +67,6 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
     }
     fs::write(wt.join(".env"), "SECRET=real\n").unwrap();
     fs::write(&canary_env, "SECRET=RUVI_CANARY_deadbeef\n").unwrap();
-
-    let launcher = launcher();
 
     let zone_a = ZoneASpec {
         worktree: &wt,
@@ -76,9 +86,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let (a_args, a_guard) = launcher
-        .build_zone_a_args(&zone_a, &empty_ro, OsStr::new("claude"), &[])
-        .unwrap();
+    let (a_args, a_guard) = zone_a_args(&zone_a, &empty_ro, "claude");
     assert!(!a_args.iter().any(|a| a == "--share-net"));
     assert!(a_args.iter().any(|a| a == "--unshare-all"));
     assert!(a_args.iter().any(|a| a == "--clearenv"));
@@ -122,14 +130,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
     };
-    let (c_args, _c_guard) = launcher
-        .build_zone_c_args(
-            &zone_c,
-            &empty_ro,
-            OsStr::new("cargo"),
-            &[OsString::from("test")],
-        )
-        .unwrap();
+    let (c_args, _c_guard) = zone_c_args(&zone_c, &empty_ro, &["test"]);
     assert!(!c_args.iter().any(|a| a == "--share-net"));
     assert!(!c_args.iter().any(|a| a == "--network"));
 
@@ -218,10 +219,6 @@ fn symlinked_protected_path_in_worktree_is_rejected() {
 #[test]
 fn run_zone_c_fails_closed_when_bwrap_missing_on_linux() {
     let tmp = tempfile::tempdir().unwrap();
-    let launcher = ZoneLauncher {
-        trampoline: PathBuf::from("/nonexistent/trampoline"),
-        bubblewrap: None,
-    };
     let spec = ZoneCSpec {
         worktree: tmp.path(),
         git: no_link(tmp.path()),
@@ -234,7 +231,7 @@ fn run_zone_c_fails_closed_when_bwrap_missing_on_linux() {
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
     };
-    let err = launcher
+    let err = place()
         .run_zone_c(&spec, OsStr::new("true"), &[])
         .unwrap_err();
     #[cfg(target_os = "linux")]
@@ -256,7 +253,6 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
     let tool = tmp.path().join("tools");
     let login = tmp.path().join("login.json");
     let placed = agent_tmp.join("home/login.json");
-    let launcher = launcher();
     let spec = ZoneASpec {
         worktree: &wt,
         git: no_link(tmp.path()),
@@ -278,9 +274,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
     let policy = spec.policy();
     assert!(policy.execute.contains(&tool) && policy.read.contains(&tool));
     assert!(policy.read.contains(&placed) && !policy.write.contains(&placed));
-    let (args, _guard) = launcher
-        .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])
-        .unwrap();
+    let (args, _guard) = zone_a_args(&spec, &empty_ro, "agent");
     assert!(
         args.windows(3).any(|w| w[0] == "--ro-bind"
             && w[1] == login.as_os_str()
@@ -310,7 +304,6 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
     }
     let (login, placed) = (tmp.path().join("login"), home.join(".agent/login"));
     let kept = tmp.path().join("kept");
-    let launcher = launcher();
     let spec = ZoneASpec {
         worktree: &wt,
         git: no_link(tmp.path()),
@@ -329,9 +322,7 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let (args, _guard) = launcher
-        .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])
-        .unwrap();
+    let (args, _guard) = zone_a_args(&spec, &empty_ro, "agent");
     let mount = |flag: &str, dest: &Path| {
         args.windows(3)
             .position(|w| w[0] == flag && w[2] == dest.as_os_str())
@@ -365,7 +356,6 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
     for d in [&wt, &agent_tmp, &proxy_dir, &mcp_dir, &empty_ro] {
         fs::create_dir_all(d).unwrap();
     }
-    let launcher = launcher();
     let mut spec = ZoneASpec {
         worktree: &wt,
         git: no_link(tmp.path()),
@@ -384,9 +374,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let (args, _guard) = launcher
-        .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])
-        .unwrap();
+    let (args, _guard) = zone_a_args(&spec, &empty_ro, "agent");
     assert!(
         args.windows(3).any(|w| w[0] == "--ro-bind"
             && w[1] == mcp_dir.as_os_str()
@@ -401,14 +389,12 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
     // must let it execute the trampoline, and only when it has an MCP socket.
     let executes_trampoline = |args: &[std::ffi::OsString]| {
         args.windows(2)
-            .any(|w| w[0] == crate::EXECUTE_FLAG && w[1] == launcher.trampoline.as_os_str())
+            .any(|w| w[0] == crate::EXECUTE_FLAG && w[1] == place().own_program.as_os_str())
     };
     assert!(executes_trampoline(&args), "{args:?}");
 
     spec.mcp_socket_dir = None;
-    let (args, _guard) = launcher
-        .build_zone_a_args(&spec, &empty_ro, OsStr::new("agent"), &[])
-        .unwrap();
+    let (args, _guard) = zone_a_args(&spec, &empty_ro, "agent");
     assert!(!args.iter().any(|a| a == crate::ZONE_A_MCP_DIR), "{args:?}");
     assert!(!executes_trampoline(&args), "{args:?}");
 }
@@ -431,7 +417,6 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
     }
     fs::write(&canary_env, "SECRET=RUVI_CANARY_deadbeef\n").unwrap();
 
-    let launcher = launcher();
     let spec = ZoneCSpec {
         worktree: &wt,
         git: no_link(&git_dir),
@@ -454,14 +439,7 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
     assert!(!policy.write.contains(&git_dir), "{policy:?}");
     assert!(!policy.write.contains(&canary_env), "{policy:?}");
 
-    let (args, _guard) = launcher
-        .build_zone_c_args(
-            &spec,
-            &empty_ro,
-            OsStr::new("cargo"),
-            &[OsString::from("test"), OsString::from("--offline")],
-        )
-        .unwrap();
+    let (args, _guard) = zone_c_args(&spec, &empty_ro, &["test", "--offline"]);
     assert!(
         args.windows(3).any(|w| w[0] == "--bind-try"
             && w[1] == target_dir.as_os_str()

@@ -15,6 +15,7 @@ use std::process::{Command, Output, Stdio};
 
 pub use ruvi_harness_sandbox::NO_GLOBAL_CONFIG;
 
+use crate::computer;
 use crate::git_config::{LIST_ARGS, ProgramSetting, program_setting};
 
 /// `core.hooksPath` while the harness runs git: repository hooks never run.
@@ -145,7 +146,7 @@ impl Git {
         env: &[(&str, &str)],
         input: Option<&str>,
     ) -> Result<Output, GitError> {
-        let mut command = Command::new(GIT_PROGRAM);
+        let mut command = computer::program(GIT_PROGRAM).map_err(|e| could_not_run(args, &e))?;
         command.args(["-c", NO_RECURSE]);
         command.args(self.location_args());
         command
@@ -165,10 +166,7 @@ impl Git {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
             .envs(env.iter().copied());
-        output_with(&mut command, input).map_err(|e| GitError::Failed {
-            command: args.first().copied().unwrap_or_default().to_owned(),
-            message: format!("could not run git: {e}"),
-        })
+        output_with(&mut command, input).map_err(|e| could_not_run(args, &e))
     }
 
     /// Runs `git <args>` with extra environment variables; returns its
@@ -211,6 +209,13 @@ impl Git {
                 vec!["-C".into(), work_tree.into(), git_dir_arg, work_tree_arg]
             }
         }
+    }
+}
+
+fn could_not_run(args: &[&str], why: &io::Error) -> GitError {
+    GitError::Failed {
+        command: args.first().copied().unwrap_or_default().to_owned(),
+        message: format!("could not run git: {why}"),
     }
 }
 

@@ -16,6 +16,8 @@
 //! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 /// The last number a card of the map can be put at.
 pub use collective::team::areas::MAX_PLACE;
 
@@ -68,6 +70,7 @@ pub mod chats;
 pub mod client;
 #[cfg(unix)]
 pub mod clients;
+mod computer;
 pub mod config;
 pub mod config_agents;
 pub mod config_backends;

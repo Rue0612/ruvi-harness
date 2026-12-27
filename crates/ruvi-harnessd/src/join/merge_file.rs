@@ -1,30 +1,29 @@
 //! Confined `git merge-file` runner (`docs/collective-design.md` §8,
 //! `AGENTS.md` rule 10).
 //!
-//! Runs `git merge-file -p -q` inside `bwrap --unshare-all` + the daemon's
-//! `sandbox-exec` Landlock/seccomp trampoline, completely outside any Git
+//! Runs `git merge-file -p -q` in a sandbox, completely outside any Git
 //! repository. The three input blobs are written into a fresh private `0700`
 //! staging directory mounted **read-only**, nothing is writable except
 //! `/dev/null`, network is disabled, environment is cleared to safe git
 //! variables, stdout is capped, and a [`Watchdog`] enforces the deadline.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use collective::private_fs::{create_private_dir, private_options, process_tag};
 use ruvi_harness_sandbox::{
-    Bubblewrap, DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, HelperSpec,
-    LOADER_DIRS, NO_GLOBAL_CONFIG, REPORT_PREFIX, ResourceLimits, SYSTEM_READ_DIRS, SandboxPolicy,
-    helper_bwrap_args,
+    DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, LOADER_DIRS, Launch,
+    NO_GLOBAL_CONFIG, Network, Output, Pipes, REPORT_PREFIX, ResourceLimits, SYSTEM_READ_DIRS,
+    Sandbox, SandboxRequest, Sandboxes,
 };
 
 use super::{DEFAULT_MAX_JOIN_BYTES, JoinError, LineMergeOutcome, LineMerger};
-use crate::git_reader::{Watchdog, find_git};
+use crate::git_reader::{Watchdog, env_of, find_git};
 
 /// CPU seconds one `git merge-file` process may use before the kernel stops it.
 pub const MERGE_CPU_SECS: u64 = 30;
@@ -36,8 +35,6 @@ const MAX_STDERR_BYTES: usize = 1024;
 const MAX_CONFLICT_EXIT: i32 = 127;
 /// Opening conflict marker line written by `git merge-file -p -q -- current base other`.
 const CONFLICT_MARKER_LINE: &[u8] = b"<<<<<<< current";
-/// Working directory of the `bwrap` launcher itself.
-const LAUNCHER_WORKING_DIR: &str = "/";
 /// Fixed staging filenames inside the private `0700` staging directory.
 const CURRENT_FILE: &str = "current";
 const BASE_FILE: &str = "base";
@@ -89,79 +86,53 @@ static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Sandbox parameters for running `git merge-file` confined outside any repo.
 #[derive(Clone, Debug)]
 pub struct MergeFileSandbox {
-    /// The host's `bwrap`.
-    pub bubblewrap: Bubblewrap,
-    /// Program that understands `sandbox-exec` (the daemon's own executable).
-    pub trampoline: PathBuf,
+    /// Makes the sandbox.
+    pub sandboxes: Sandboxes,
     /// Absolute path of `git`.
     pub git: PathBuf,
 }
 
 impl MergeFileSandbox {
-    /// Builds the allow list for one `git merge-file` run reading `staging_dir`
-    /// read-only and writing nothing except `/dev/null`.
+    /// A confined `git merge-file -p -q -- current base other` that reads
+    /// `staging_dir`, where it runs, and writes nothing except `/dev/null`.
     #[must_use]
-    pub fn policy(&self, staging_dir: &Path) -> SandboxPolicy {
+    pub fn command(&self, staging_dir: &Path) -> Sandbox {
         let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
         let mut read = paths(SYSTEM_READ_DIRS);
         read.extend(paths(DEVICE_READ_PATHS));
         read.push(staging_dir.to_path_buf());
         let mut execute = paths(LOADER_DIRS);
         execute.push(self.git.clone());
-        SandboxPolicy {
-            read,
-            write: paths(DEVICE_WRITE_PATHS),
-            execute,
-            network: false,
-            proxy_socket: None,
-            callback_socket: None,
-            limits: ResourceLimits {
-                cpu_secs: Some(MERGE_CPU_SECS),
-                nofile: Some(DEFAULT_CONSOLE_NOFILE),
-                ..ResourceLimits::default()
-            },
-        }
-    }
-
-    /// Builds a confined `git merge-file -p -q -- current base other` command
-    /// with `staging_dir` mounted read-only as its working directory.
-    #[must_use]
-    pub fn command(&self, staging_dir: &Path) -> Command {
-        let git_args: Vec<OsString> = SAFETY_ARGS
-            .iter()
-            .chain(MERGE_FILE_ARGS)
-            .map(OsString::from)
-            .collect();
-        let mut env: Vec<(&str, &str)> = MERGE_ENV.to_vec();
+        let mut env = env_of(MERGE_ENV);
         if let Some(ceiling) = staging_dir
             .parent()
             .and_then(Path::to_str)
             .filter(|path| !path.is_empty())
         {
-            env.push(("GIT_CEILING_DIRECTORIES", ceiling));
+            env.push(("GIT_CEILING_DIRECTORIES".into(), ceiling.into()));
         }
-        let policy = self.policy(staging_dir);
-        let spec = HelperSpec {
-            policy: &policy,
-            working_dir: staging_dir,
-            env: &env,
-        };
-        let mut command = self.bubblewrap.command();
-        command
-            .args(helper_bwrap_args(
-                &self.trampoline,
-                &spec,
-                self.git.as_os_str(),
-                &git_args,
-            ))
-            .current_dir(LAUNCHER_WORKING_DIR)
-            .env_clear();
-        command
+        let git_args = SAFETY_ARGS.iter().chain(MERGE_FILE_ARGS);
+        self.sandboxes.sandbox(SandboxRequest {
+            program: self.git.clone().into_os_string(),
+            args: git_args.map(OsString::from).collect(),
+            env,
+            working_dir: staging_dir.to_path_buf(),
+            read,
+            write: paths(DEVICE_WRITE_PATHS),
+            execute,
+            mounts: BTreeMap::new(),
+            network: Network::None,
+            limits: ResourceLimits {
+                cpu_secs: Some(MERGE_CPU_SECS),
+                nofile: Some(DEFAULT_CONSOLE_NOFILE),
+                ..ResourceLimits::default()
+            },
+        })
     }
 }
 
-/// Confined 3-way line merger running `git merge-file -p` via `bwrap` and
-/// `sandbox-exec` outside any Git repository.
+/// Confined 3-way line merger running `git merge-file -p` in a
+/// sandbox, outside any Git repository.
 #[derive(Clone, Debug)]
 pub struct ConfinedMergeFile {
     sandbox: MergeFileSandbox,
@@ -171,20 +142,16 @@ pub struct ConfinedMergeFile {
 }
 
 impl ConfinedMergeFile {
-    /// Looks up `git` and `bwrap` in `$PATH` and uses default size and time caps.
+    /// Looks up `git` and what makes a sandbox in `$PATH` and uses default size and time caps.
     pub fn new(trampoline: PathBuf, staging_root: PathBuf) -> Result<Self, JoinError> {
         let path_var = std::env::var_os("PATH");
         let git = find_git(path_var.as_deref()).ok_or(JoinError::GitNotFound)?;
-        let bubblewrap =
-            Bubblewrap::find(path_var.as_deref()).ok_or(JoinError::BubblewrapNotFound)?;
-        Ok(Self::from_sandbox(
-            MergeFileSandbox {
-                bubblewrap,
-                trampoline,
-                git,
-            },
-            staging_root,
-        ))
+        let sandboxes = Sandboxes::new(trampoline);
+        if !sandboxes.available() {
+            return Err(JoinError::BubblewrapNotFound);
+        }
+        let sandbox = MergeFileSandbox { sandboxes, git };
+        Ok(Self::from_sandbox(sandbox, staging_root))
     }
 
     /// Creates a merger from an explicit [`MergeFileSandbox`] and staging root.
@@ -249,15 +216,16 @@ impl LineMerger for ConfinedMergeFile {
 
 /// Runs a prepared `git merge-file` command with stdout cap and watchdog.
 fn run_merge_command(
-    mut command: Command,
+    mut command: impl Launch,
     max_stdout: usize,
     timeout: Duration,
 ) -> Result<LineMergeOutcome, JoinError> {
     let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .launch(Pipes {
+            stdin: false,
+            stdout: Output::Pipe,
+            stderr: Output::Pipe,
+        })
         .map_err(JoinError::MergeSpawn)?;
     let pipes = (child.stdout.take(), child.stderr.take());
     let watchdog = Watchdog::spawn(child);

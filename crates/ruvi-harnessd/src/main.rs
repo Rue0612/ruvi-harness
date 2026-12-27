@@ -19,6 +19,8 @@
 //!   `shell_cargo` tool; started as another Rust toolchain program, one line
 //!   naming the `cargo` command to use.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 

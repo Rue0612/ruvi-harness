@@ -129,5 +129,10 @@ fn set_capped_rlimit(resource: Resource, cap: u64) -> Result<(), String> {
 
 /// Replaces this process with the program. Returns only on failure.
 pub fn exec(program: &OsString, args: &[OsString]) -> std::io::Error {
-    std::process::Command::new(program).args(args).exec()
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "already confined, by this process"
+    )]
+    let mut command = std::process::Command::new(program);
+    command.args(args).exec()
 }
