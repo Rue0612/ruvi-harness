@@ -16,7 +16,7 @@ use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AGENTS_DIR, AgentInfo, LaunchInputs, launch};
+use crate::agents::{AGENTS_DIR, AgentInfo, Claim, LaunchInputs, launch};
 use crate::agents_launch::LaunchError;
 use crate::backend::BackendCapabilities;
 use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
@@ -82,13 +82,17 @@ impl Supervisor {
         lease_id: u64,
         prepare: impl FnOnce(&AgentWorktree) -> Result<(), RpcError>,
     ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
-        self.saved_start(store)
-            .and_then(|start| store.create_at(backend, &start))
+        self.make_room(store)?;
+        let start = self.saved_start(store).map_err(err_code(WORKTREE_ERROR))?;
+        // No cleanup sees the worktree before its agent has it.
+        let alone = self.chats.alone();
+        store
+            .create_at(backend, &start)
             .map_err(err_code(WORKTREE_ERROR))
             .and_then(|worktree| {
                 let key = ChatKey::new(store.repo_root(), &worktree.id);
                 let started = key
-                    .and_then(|key| self.chats.hold(&key))
+                    .and_then(move |key| alone.hold(&key))
                     .map_err(err_code(CHAT_ERROR))
                     .and_then(|hold| prepare(&worktree).map(|()| hold))
                     .and_then(|hold| {
@@ -140,8 +144,17 @@ impl Supervisor {
         hold: Hold,
         chat: &mut Chat,
     ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
+        if store
+            .get(&chat.id)
+            .map_or(true, |worktree| worktree.missing)
+        {
+            self.make_room(store)?;
+        }
+        // Git keeps the record of a locked worktree whose directory is gone,
+        // and then refuses to make it again.
         let (worktree, remade) = store
-            .get_or_remake(&chat.id, || self.saved_start(store))
+            .unlock_left(&chat.id)
+            .and_then(|()| store.get_or_remake(&chat.id, || self.saved_start(store)))
             .map_err(err_code(WORKTREE_ERROR))?;
         // Kept before the agent starts, and until it had a turn: it must be
         // told even if this start fails.
@@ -269,7 +282,7 @@ impl Supervisor {
         let number = start.resume.map_or(0, |chat| chat.memory);
         let memory = self.chats.memory_dir(start.hold.key(), number);
         let told_first = self.told_at_start(&start)?;
-        let hold = Arc::new(start.hold);
+        let claim = Arc::new(claim(store, worktree, start.hold)?);
         let sign_in = self.sign_in_of(backend, start.config);
         let launched = launch(&LaunchInputs {
             limits: self.limits.saved(),
@@ -290,7 +303,7 @@ impl Supervisor {
             accepted,
             stats,
             changes: Arc::clone(self.agents.changes()),
-            hold: Arc::clone(&hold),
+            claim: Arc::clone(&claim),
             memory,
             model: start.model.clone(),
             resume: start.resume,
@@ -306,7 +319,7 @@ impl Supervisor {
                     memory: number,
                     ..chat_of(&started.0.info, start.resume)
                 };
-                match self.chats.store(&hold, &chat) {
+                match self.chats.store(&claim.chat, &chat) {
                     Ok(()) => Ok(started),
                     Err(err) => {
                         started.0.stop();
@@ -318,6 +331,7 @@ impl Supervisor {
             let _ = fs::remove_dir_all(&agent_dir);
         })?;
         let slot = self.agents.insert(slot);
+        self.clean_worktrees_later(store);
         // The home only offers another agent first without it.
         let _ = last_agent::save(data_dir, backend);
         // The list to choose from only misses them.
@@ -325,6 +339,15 @@ impl Supervisor {
         let _ = self.models.learn(backend, models);
         Ok((slot.info.clone(), capabilities))
     }
+}
+
+/// Locks the worktree of the agent that has `chat`.
+fn claim(store: &WorktreeStore, worktree: &AgentWorktree, chat: Hold) -> Result<Claim, RpcError> {
+    let lock = store.lock_for_agent(&worktree.id);
+    Ok(Claim {
+        _worktree: lock.map_err(err_code(WORKTREE_ERROR))?,
+        chat,
+    })
 }
 
 /// The chat of the agent `info`, which goes on with `resume` if there is one.

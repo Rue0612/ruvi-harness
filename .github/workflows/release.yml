@@ -67,10 +67,10 @@ jobs:
           persist-credentials: false
       - name: Install toolchain
         run: rustup toolchain install --no-self-update
-      # Restores the cache written by the CI release build on main.
+      # Restores caches from main and saves on main or version tags.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: false
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
       - name: Build workspace
         run: cargo build --workspace --release --locked
       - name: Smoke test binaries
@@ -81,12 +81,15 @@ jobs:
           ./target/release/ruvi-harnessd --help
           ./target/release/collective --version
           ./target/release/collective --help
+          ./target/release/ruvi-harness-indexer --version
+          ./target/release/ruvi-harness-indexer --help
       - name: Stage platform executables
         run: |
           mkdir -p dist
           install -m 0755 target/release/ruvi-harness "dist/ruvi-harness-${{ matrix.target }}"
           install -m 0755 target/release/ruvi-harnessd "dist/ruvi-harnessd-${{ matrix.target }}"
           install -m 0755 target/release/collective "dist/collective-${{ matrix.target }}"
+          install -m 0755 target/release/ruvi-harness-indexer "dist/ruvi-harness-indexer-${{ matrix.target }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.target }}
@@ -109,7 +112,7 @@ jobs:
         run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: false
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
       - name: Workspace tests
         run: cargo test --workspace --locked
       - name: Standalone collective tests
@@ -133,10 +136,10 @@ jobs:
           persist-credentials: false
       - name: Install toolchain
         run: rustup toolchain install --no-self-update
-      # Restores the cache written by the CI release build on main.
+      # Restores caches from main and saves on main or version tags.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: false
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
       - name: Build workspace
         run: cargo build --workspace --release --locked
       - name: Smoke test binaries
@@ -147,12 +150,15 @@ jobs:
           ./target/release/ruvi-harnessd --help
           ./target/release/collective --version
           ./target/release/collective --help
+          ./target/release/ruvi-harness-indexer --version
+          ./target/release/ruvi-harness-indexer --help
       - name: Stage platform executables
         run: |
           mkdir -p dist
           install -m 0755 target/release/ruvi-harness "dist/ruvi-harness-${{ matrix.target }}"
           install -m 0755 target/release/ruvi-harnessd "dist/ruvi-harnessd-${{ matrix.target }}"
           install -m 0755 target/release/collective "dist/collective-${{ matrix.target }}"
+          install -m 0755 target/release/ruvi-harness-indexer "dist/ruvi-harness-indexer-${{ matrix.target }}"
       - name: Verify macOS assets match ruvi-plugin.toml
         env:
           TARGET: ${{ matrix.target }}
@@ -172,6 +178,7 @@ jobs:
               assets[target],
               f"ruvi-harnessd-{target}",
               f"collective-{target}",
+              f"ruvi-harness-indexer-{target}",
           }
           built = set(os.listdir("dist"))
           for name in sorted(expected - built):
@@ -221,6 +228,7 @@ jobs:
               expected.add(name)
               expected.add(f"ruvi-harnessd-{target}")
               expected.add(f"collective-{target}")
+              expected.add(f"ruvi-harness-indexer-{target}")
 
           built = set(os.listdir("dist"))
           for name in sorted(expected - built):
@@ -330,7 +338,7 @@ jobs:
             --dir dist
           cp macos/* dist/
           chmod 0755 dist/ruvi-harness-* dist/ruvi-harnessd-* dist/collective-*
-          for bin in ruvi-harness ruvi-harnessd collective; do
+          for bin in ruvi-harness ruvi-harnessd collective ruvi-harness-indexer; do
             test -f "dist/${bin}-aarch64-macos"
           done
           (

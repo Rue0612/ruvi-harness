@@ -179,7 +179,7 @@ fn a_draft_is_on_disk_until_it_is_answered() {
 
     let again = goals_in(dir.path());
     assert_eq!(
-        again.load().unwrap(),
+        again.load(false).unwrap(),
         Vec::<String>::new(),
         "none runs by itself"
     );
@@ -193,7 +193,7 @@ fn a_draft_is_on_disk_until_it_is_answered() {
     // The daemon ended between the two files of a yes: the goal counts.
     std::fs::write(file(&first), &saved).unwrap();
     let third = goals_in(dir.path());
-    third.load().unwrap();
+    third.load(false).unwrap();
     assert_eq!(third.list().len(), 1);
     assert!(third.look(&first, |_| ()).is_some() && !file(&first).exists());
 }
@@ -208,7 +208,7 @@ fn a_saved_draft_whose_text_is_not_its_plan_stays_out() {
     saved["now"]["text"] = json!(plan(&["y"]));
     std::fs::write(&file, saved.to_string()).unwrap();
     let again = goals_in(dir.path());
-    again.load().unwrap();
+    again.load(false).unwrap();
     assert_eq!(again.list(), Vec::<Value>::new());
 }
 
@@ -251,7 +251,7 @@ fn the_user_edits_a_draft_and_goes_back_once() {
     assert_eq!(goals.rewrite(&id, &was, &first), Err(DraftError::Changed));
     assert_eq!(tasks(&goals.list()[0], "changed"), [json!(["y", 2, false])]);
     let again = goals_in(dir.path());
-    again.load().unwrap();
+    again.load(false).unwrap();
     assert_eq!(again.undo(&id, &now).unwrap(), was);
     let listed = again.list()[0].clone();
     assert_eq!(listed["canUndo"], false);

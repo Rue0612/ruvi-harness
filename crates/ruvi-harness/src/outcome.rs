@@ -48,6 +48,9 @@ struct Resolved {
 struct Applied {
     #[serde(default)]
     path: Option<String>,
+    /// Whether it went to the trash.
+    #[serde(default)]
+    deleted: bool,
     accepted_hunks: usize,
     rejected_hunks: usize,
     #[serde(default)]
@@ -71,6 +74,8 @@ struct Shown {
     feed: Feed,
     block: u64,
     text: String,
+    /// Who explained the review and for how much, below the text.
+    explained: Option<String>,
 }
 
 impl Shown {
@@ -80,6 +85,15 @@ impl Shown {
             feed: feed.clone(),
             agent,
             text,
+            explained: None,
+        }
+    }
+
+    /// All that the block says.
+    fn full(&self) -> String {
+        match &self.explained {
+            Some(line) => format!("{}\n{line}", self.text),
+            None => self.text.clone(),
         }
     }
 
@@ -88,7 +102,7 @@ impl Shown {
         self.feed.settle(self.block);
         let origin = self.feed.origin(self.block);
         let there = origin.and_then(|origin| feed.wait_again(&origin, opens.clone()));
-        self.block = there.unwrap_or_else(|| feed.wait(kind, &self.text, Some(opens)));
+        self.block = there.unwrap_or_else(|| feed.wait(kind, &self.full(), Some(opens)));
         self.feed = feed.clone();
     }
 }
@@ -139,8 +153,17 @@ impl Outcomes {
     /// Review `review` changed while it waits: its block says `text`.
     pub fn updated(&self, review: u64, text: String) {
         if let Some(shown) = self.lock().open.get_mut(&review) {
-            shown.feed.update(shown.block, &text);
             shown.text = text;
+            shown.feed.update(shown.block, &shown.full());
+        }
+    }
+
+    /// Says `line` below the block of review `review` while it waits, or
+    /// nothing.
+    pub fn explained(&self, review: u64, line: Option<String>) {
+        if let Some(shown) = self.lock().open.get_mut(&review) {
+            shown.explained = line;
+            shown.feed.update(shown.block, &shown.full());
         }
     }
 
@@ -159,6 +182,7 @@ impl Outcomes {
             feed: feed.clone(),
             block,
             text,
+            explained: None,
         };
         self.lock().open.insert(review, shown);
     }
@@ -263,6 +287,9 @@ fn shown_path(path: Option<&str>, root: &Path) -> String {
     clean(&short).replace('\n', " ")
 }
 
+/// What the chat says of a file the user let go.
+const DELETED: &str = "deleted (it is in the trash)";
+
 /// What the user kept of the review, one line per file.
 fn summary(resolved: &Resolved, root: &Path) -> String {
     if resolved.applied.is_empty() {
@@ -270,12 +297,15 @@ fn summary(resolved: &Resolved, root: &Path) -> String {
     }
     let mut text = format!("Review {} ended: {}", resolved.review, resolved.decision);
     for file in &resolved.applied {
+        let path = shown_path(file.path.as_deref(), root);
+        if file.deleted {
+            let _ = write!(text, "\n{path}: {DELETED}");
+            continue;
+        }
         let _ = write!(
             text,
-            "\n{}: {} accepted, {} rejected",
-            shown_path(file.path.as_deref(), root),
-            file.accepted_hunks,
-            file.rejected_hunks,
+            "\n{path}: {} accepted, {} rejected",
+            file.accepted_hunks, file.rejected_hunks,
         );
         for reason in &file.rejection_reasons {
             let _ = write!(text, "\n  line {}: {}", reason.base_line, reason.reason);

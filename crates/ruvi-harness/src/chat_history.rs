@@ -183,14 +183,6 @@ fn latest(blocks: Vec<Block>) -> Vec<Block> {
 pub const REMADE: &str =
     "this chat's worktree was gone, so the agent goes on in a new one; files may differ";
 
-/// The agent of a saved chat, running again.
-pub struct GoesOn {
-    /// Where it works.
-    pub worktree: PathBuf,
-    /// Its worktree was gone, so it works in a new one.
-    pub remade: bool,
-}
-
 /// The worktree of `target`'s agent if it runs, or nothing if it ended and
 /// left a saved chat. Blocks on the daemon.
 pub fn find(target: &Target) -> Result<Option<PathBuf>, String> {
@@ -207,18 +199,21 @@ pub fn find(target: &Target) -> Result<Option<PathBuf>, String> {
     }
 }
 
-/// Starts the agent of `target`'s saved chat again. Blocks on the daemon.
-pub fn go_on(target: &Target) -> Result<GoesOn, String> {
-    start_again(target).map_err(|err| err.to_string())
+/// Where the saved chat of `target` opens, also when its worktree is gone:
+/// its agent makes that again once it starts. Blocks on the daemon.
+pub fn place(target: &Target) -> Result<PathBuf, String> {
+    let found = call(target, "chat/place", json!({})).map_err(|err| err.to_string())?;
+    let place = found["worktree"].as_str();
+    place
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("{}: the daemon does not say where its chat is", target.id))
 }
 
-/// Like [`go_on`], with the daemon's own error.
-pub fn start_again(target: &Target) -> Result<GoesOn, ClientError> {
+/// Starts the agent of `target`'s saved chat again. `true` when its worktree
+/// was gone, so it works in a new one. Blocks on the daemon.
+pub fn start_again(target: &Target) -> Result<bool, ClientError> {
     let started = call(target, "chat/continue", json!({}))?;
-    Ok(GoesOn {
-        worktree: PathBuf::from(started["agent"]["worktree"].as_str().unwrap_or_default()),
-        remade: started["remade"] == true,
-    })
+    Ok(started["remade"] == true)
 }
 
 /// A name no other tab has, for the blocks it saves.

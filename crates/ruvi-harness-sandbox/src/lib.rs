@@ -15,8 +15,8 @@
 //!   agent in Zone A starts as its MCP server.
 //! - [`canary`]: canary token generation, `.env` honeypot substitution, and
 //!   outbound secret scanning.
-//! - [`console`]: Tier 0/1/2 console policy broker and Plan vs. Build tool
-//!   schema enforcement.
+//! - [`console`]: Tier 0/1/2 console policy broker and Plan vs. Build
+//!   command enforcement.
 //! - [`cargo_shim`]: pure classification policy of the `cargo` command shim
 //!   (build/test/lint allow-list, offline, fail-closed denies).
 //! - [`git_shim`]: pure classification policy of the Zone A `git` command shim
@@ -29,9 +29,9 @@
 //!   Zone A loopback forwarder.
 //! - [`path_guard`]: symlink-safe component-wise path canonicalization
 //!   (preventing "Overpatch"-style symlink escapes).
-//! - [`zones`]: zero-trust three-zone (`Agent`, `Supervisor`, `Console`),
-//!   Tier 0/1/2 console policy, and single-parse strict ASCII [`zones::EgressHost`]
-//!   validation (closing SOCKS5/proxy null-byte allowlist bypasses).
+//! - [`zones`]: zero-trust three-zone (`Agent`, `Supervisor`, `Console`)
+//!   model and single-parse strict ASCII [`zones::EgressHost`] validation
+//!   (closing SOCKS5/proxy null-byte allowlist bypasses).
 
 pub mod bounded_line;
 mod bubblewrap;
@@ -46,6 +46,7 @@ mod canary_matcher;
 mod canary_patterns;
 pub mod cargo_shim;
 pub mod console;
+mod credential_shape;
 #[cfg(unix)]
 mod egress_bridge;
 #[cfg(unix)]
@@ -59,6 +60,9 @@ mod egress_request_rules;
 mod egress_tls;
 mod env_file;
 mod env_guards;
+mod env_overlay;
+mod envrc;
+mod envrc_word;
 pub mod exec;
 #[cfg(target_os = "linux")]
 mod exec_relay;
@@ -76,6 +80,7 @@ mod run_stop;
 #[cfg(target_os = "linux")]
 mod seccomp;
 mod shim_mounts;
+mod short_secret;
 #[cfg(unix)]
 pub mod unix_socket;
 mod zone_a;
@@ -94,8 +99,7 @@ pub use self::canary::{
 pub use self::cargo_shim::{CargoOutputKind, CargoShimDecision, classify_cargo};
 pub use self::console::{
     ConsoleDecision, ConsolePolicyBroker, ConsoleRequest, EscalationRequest, ExecutionMode,
-    OPAQUE_SHELL_PROGRAMS, TIER0_NATIVE_TOOLS, ToolAccess, ToolAuthError, ToolDescriptor,
-    authorize_tool_call, filter_tools_for_mode,
+    OPAQUE_SHELL_PROGRAMS, TIER0_NATIVE_TOOLS,
 };
 pub use self::egress_proxy::{
     DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, DEFAULT_PROXY_SOCKET_NAME, EgressPolicy,
@@ -104,6 +108,9 @@ pub use self::egress_proxy::{
 };
 #[cfg(unix)]
 pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};
+pub use self::env_guards::is_secret_env_name;
+pub use self::env_overlay::HIDDEN_VALUE;
+pub use self::envrc::watch_envrc;
 pub use self::git_shim::{GIT_SHIM_SAFETY_ARGS, GitShimDecision, classify_git};
 pub use self::helper::{HelperSpec, helper_bwrap_args};
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
@@ -112,7 +119,7 @@ pub use self::policy::{
     DEFAULT_CONSOLE_NOFILE, ResourceLimits, SandboxPolicy, SandboxedCommand,
 };
 pub use self::run_stop::RunStop;
-pub use self::zones::{ConsoleTier, EgressHost, EgressHostError, Zone};
+pub use self::zones::{EgressHost, EgressHostError, Zone};
 
 /// First argument that turns `ruvi-harness` / `ruvi-harnessd` into the sandbox
 /// trampoline.

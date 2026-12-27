@@ -10,11 +10,11 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::Value;
 use tokio::sync::watch;
 
+use super::held::After;
 use super::{Chats, Target};
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_output::clean;
-use crate::chat_queue::Message;
-use crate::chat_turn::SignedOut;
+use crate::chat_turn::Reached;
 use crate::sign_in_rows::SignIn;
 use crate::sign_in_view::list;
 
@@ -23,24 +23,22 @@ const AGAIN: &str = "again";
 const LATER: &str = "later";
 /// Shown when the daemon can't say whose sign-in it was.
 const UNKNOWN: &str = "error: the agent's sign-in ended: run :Harness sign-in";
-/// What an agent that had started to work is told, in the user's name.
-const GO_ON: &str = "Go on where you stopped.";
 
 /// What the card says under its title.
-const fn asks(when: SignedOut) -> &'static str {
+const fn asks(when: Reached) -> &'static str {
     match when {
-        SignedOut::Before => "The agent is waiting. Your message goes out as soon as you sign in.",
-        SignedOut::Midway => "The agent is waiting. It goes on as soon as you sign in.",
+        Reached::Start => "The agent is waiting. Your message goes out as soon as you sign in.",
+        Reached::Midway => "The agent is waiting. It goes on as soon as you sign in.",
     }
 }
 
 /// What it says once it is over.
-const fn over(when: SignedOut, signed_in: bool) -> &'static str {
+const fn over(when: Reached, signed_in: bool) -> &'static str {
     match (signed_in, when) {
-        (true, SignedOut::Before) => "You signed in, and your message went out.",
-        (true, SignedOut::Midway) => "You signed in, and the agent goes on.",
-        (false, SignedOut::Before) => "Not signed in. Your message is back in the box.",
-        (false, SignedOut::Midway) => "Not signed in. The agent stopped where it was.",
+        (true, Reached::Start) => "You signed in, and your message went out.",
+        (true, Reached::Midway) => "You signed in, and the agent goes on.",
+        (false, Reached::Start) => "Not signed in. Your message is back in the box.",
+        (false, Reached::Midway) => "Not signed in. The agent stopped where it was.",
     }
 }
 
@@ -48,7 +46,7 @@ fn title(one: &SignIn) -> String {
     format!("Your {} sign-in ended", clean(&one.name))
 }
 
-fn card(one: &SignIn, when: SignedOut, at: ChatBlockRef) -> UiConfirmParams {
+fn card(one: &SignIn, when: Reached, at: ChatBlockRef) -> UiConfirmParams {
     let choice = |id: &str, label: &str| ConfirmChoice {
         id: id.to_owned(),
         label: label.to_owned(),
@@ -99,39 +97,20 @@ impl News {
 }
 
 impl Chats {
-    /// Asks the user to sign in again, in the chat `feed` of `target` with
-    /// the box `input`. Returns what the agent is sent then: `sent`, or to go
-    /// on. Otherwise a message that it did not get goes back to the box.
+    /// Asks the user to sign in again, in the chat `feed` of `target`.
     pub(super) async fn sign_in_again(
         &self,
         host: &Host,
-        (target, feed, input): (&Target, &Feed, u64),
-        sent: Message,
-        when: SignedOut,
-    ) -> Option<Message> {
+        (target, feed, _): (&Target, &Feed, u64),
+        when: Reached,
+    ) -> After {
         let signed_in = if let Some(one) = self.whose(target).await {
             self.ask_to_sign_in(host, (target, feed), &one, when).await
         } else {
             feed.wait(ChatBlockKind::Notice, UNKNOWN, Some(Opens::FailedTurn));
             false
         };
-        let chats = self.lock();
-        // A chat closed meanwhile sends nothing.
-        let chat = chats.get(&input)?;
-        match (signed_in, when) {
-            (true, SignedOut::Before) => Some(sent),
-            (true, SignedOut::Midway) => Some(Message {
-                text: GO_ON.to_owned(),
-                marked: 0,
-                marks: Vec::new(),
-                ..sent
-            }),
-            (false, SignedOut::Before) => {
-                chat.outbox.take_back(sent);
-                None
-            }
-            (false, SignedOut::Midway) => None,
-        }
+        if signed_in { After::GoOn } else { After::Stop }
     }
 
     /// The sign-in that the agent of `target` uses.
@@ -148,7 +127,7 @@ impl Chats {
         host: &Host,
         (target, feed): (&Target, &Feed),
         one: &SignIn,
-        when: SignedOut,
+        when: Reached,
     ) -> bool {
         let mut news = News::new(self.sign_ins.signed_in(), &one.agent);
         let words = |how: &str| format!("{}\n{how}", title(one));

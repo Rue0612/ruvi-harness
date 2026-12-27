@@ -37,7 +37,7 @@ fn signed_out(said: &'static str) -> Handler {
 }
 
 /// A turn that must be asked `prompt`, and ends well.
-fn asked(prompt: &'static str) -> Handler {
+pub(super) fn asked(prompt: &'static str) -> Handler {
     Box::new(move |request, writer| {
         assert_eq!(request["params"]["prompt"], prompt);
         let result = json!({ "report": { "stop_reason": "end_turn" } });
@@ -47,7 +47,7 @@ fn asked(prompt: &'static str) -> Handler {
 
 /// Answers every call until one of `method`, which it returns unanswered,
 /// and keeps the texts that the chat was given meanwhile.
-async fn until(
+pub(super) async fn until(
     host: &Host,
     rx: &mut mpsc::UnboundedReceiver<Value>,
     method: &str,
@@ -75,7 +75,10 @@ async fn until(
 }
 
 /// Everything the chat is given until its turn ends.
-async fn until_turn_ends(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>) -> String {
+pub(super) async fn until_turn_ends(
+    host: &Host,
+    rx: &mut mpsc::UnboundedReceiver<Value>,
+) -> String {
     let mut texts = String::new();
     while !texts.contains("turn ended") {
         let (call, more) = until(host, rx, methods::CHAT_APPEND).await;

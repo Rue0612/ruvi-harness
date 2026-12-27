@@ -1,15 +1,20 @@
 //! Places for agents and commands, and the session's budgets, on
 //! [`Supervisor`].
 
-use super::{RpcError, Supervisor, map_quota_error};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{RpcError, RpcResult, Supervisor, map_quota_error, parse_params};
 #[cfg(unix)]
-use crate::agents::AgentSlot;
+use crate::agents::{AGENTS_DIR, AgentSlot};
 #[cfg(unix)]
-use crate::backend::TurnReport;
+use crate::backend::{AgentEvent, TurnReport};
+use crate::disk::bytes_in;
 use crate::quotas::{LeaseKind, QuotaError};
 #[cfg(unix)]
 use crate::spend::TurnUsage;
 use crate::spend_format::BudgetRemaining;
+use crate::worktrees::WORKTREES_DIR;
 
 /// Result of one executed agent turn.
 #[cfg(unix)]
@@ -17,9 +22,79 @@ pub(crate) struct TurnOutcome {
     pub(crate) report: TurnReport,
     pub(crate) usage: TurnUsage,
     pub(crate) quota_problem: Option<String>,
+    /// The image files the turn made or changed.
+    pub(crate) images: Vec<std::path::PathBuf>,
+    /// The turn stopped, or did not start, because the plan is out.
+    pub(crate) plan_is_out: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AcquireParams {
+    task_id: String,
+    kind: LeaseKind,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleaseParams {
+    lease_id: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordUsageParams {
+    tokens: u64,
+    cost_micros: u64,
+}
+
+#[cfg(unix)]
+/// The assistant's text for one turn, joined from its text deltas.
+pub(crate) fn turn_text(report: &TurnReport) -> String {
+    report
+        .events
+        .iter()
+        .filter_map(|ev| match ev {
+            AgentEvent::TextDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 impl Supervisor {
+    pub(super) fn handle_quota_acquire(&self, params: Value) -> RpcResult {
+        let req: AcquireParams = parse_params(params)?;
+        let mut state = self.lock_state()?;
+        let lease_id = match req.kind {
+            LeaseKind::Agent => state.quotas.acquire_agent(req.task_id),
+            LeaseKind::Command => state.quotas.acquire_command(req.task_id),
+        }
+        .map_err(map_quota_error)?;
+        Ok(json!({
+            "leaseId": lease_id,
+            "snapshot": state.quotas.snapshot(),
+        }))
+    }
+
+    pub(super) fn handle_quota_release(&self, params: Value) -> RpcResult {
+        let req: ReleaseParams = parse_params(params)?;
+        let mut state = self.lock_state()?;
+        let kind = state
+            .quotas
+            .release(req.lease_id)
+            .map_err(map_quota_error)?;
+        Ok(json!({
+            "kind": kind,
+            "snapshot": state.quotas.snapshot(),
+        }))
+    }
+
+    pub(super) fn handle_quota_record(&self, params: Value) -> RpcResult {
+        let req: RecordUsageParams = parse_params(params)?;
+        self.record_usage(req.tokens, req.cost_micros)?;
+        Ok(json!({ "snapshot": self.lock_state()?.quotas.snapshot() }))
+    }
+
     pub(crate) fn acquire_agent_lease(&self, task_id: &str) -> Result<u64, RpcError> {
         self.lock_state()?
             .quotas
@@ -51,6 +126,18 @@ impl Supervisor {
         }
     }
 
+    /// Measures the files of all agents, in all projects.
+    pub(crate) fn check_disk(&self) -> Result<(), RpcError> {
+        let data_dir = self.collective.data_dir();
+        let used = bytes_in(
+            [WORKTREES_DIR, AGENTS_DIR]
+                .map(|dir| data_dir.join(dir))
+                .to_vec(),
+        );
+        let checked = self.lock_state()?.quotas.check_disk(used);
+        checked.map_err(map_quota_error)
+    }
+
     pub(crate) fn check_session_budgets(&self) -> Result<(), RpcError> {
         self.lock_state()?
             .quotas
@@ -59,10 +146,10 @@ impl Supervisor {
     }
 
     pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
-        self.lock_state()?
-            .quotas
-            .record_usage(tokens, cost_micros)
-            .map_err(map_quota_error)
+        let recorded = self.lock_state()?.quotas.record_usage(tokens, cost_micros);
+        // At once, so not even a crash gives a second budget.
+        self.keep_day_spend();
+        recorded.map_err(map_quota_error)
     }
 
     pub(crate) fn budget_remaining(&self) -> Option<BudgetRemaining> {

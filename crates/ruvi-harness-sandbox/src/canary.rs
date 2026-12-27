@@ -1,10 +1,11 @@
 //! Canary token generation, `.env` honeypot substitution, and outbound secret
 //! scanning (Ruvi ADR 0015).
 //!
-//! Zone C console commands never see real `.env` secrets: sensitive keys are
-//! replaced in a read-only overlay with high-entropy canary tokens (`RUVI_CANARY_*`),
-//! while any real secret values are registered in [`CanaryRegistry`] so the
-//! egress scanner immediately catches exfiltration attempts.
+//! Sandboxed commands never see real `.env` values: a read-only overlay shows
+//! high-entropy canary tokens (`RUVI_CANARY_*`) for sensitive keys and a fixed
+//! text for the rest, while real secret values are registered in
+//! [`CanaryRegistry`] so the egress scanner catches them in the requests it
+//! can read. It can't read what is inside a TLS tunnel.
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +22,9 @@ use crate::canary_matcher::CompiledMatcher;
 use crate::canary_patterns::{
     base64_canary_variants, json_unescape_if_present, percent_decode_if_present,
 };
-use crate::env_file::{EnvEntry, parse_env_file};
+use crate::env_file::parse_env_file;
+use crate::env_overlay::EnvOverlay;
+use crate::short_secret::refuse_short_secrets;
 
 /// Prefix of every generated canary token.
 pub const CANARY_PREFIX: &str = "RUVI_CANARY_";
@@ -45,6 +48,7 @@ const SENSITIVE_KEY_MARKERS: &[&str] = &[
     "SECRET",
     "TOKEN",
     "PASS",
+    "PWD",
     "AUTH",
     "CREDENTIAL",
     "DSN",
@@ -236,82 +240,28 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
         .any(|marker| upper.contains(marker))
 }
 
-/// Rewrites `.env` contents replacing sensitive variable values with freshly
-/// generated canary tokens while preserving comments, blank lines, and
-/// non-sensitive configuration keys. Real secret values are registered in
-/// `registry` for leak detection, whatever they look like: an address, a name
-/// or a number stops the agent too.
+/// Rewrites `.env` contents without any of its values or comments: a sensitive
+/// key gets a freshly generated canary token, and the rest a fixed text. The
+/// values of sensitive keys, whatever they look like, and those that look like
+/// credentials are registered in `registry` for leak detection.
 ///
 /// # Errors
 ///
 /// Registers nothing and names the line when the file can't be read with
-/// certainty.
+/// certainty, or a password, key or token in it is too short to look for.
 pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> io::Result<String> {
-    Ok(replace_sensitive(&parse_env_file(original)?, registry))
-}
-
-fn replace_sensitive(entries: &[EnvEntry<'_>], registry: &mut CanaryRegistry) -> String {
-    let mut out = String::new();
-    for entry in entries {
-        let assignment = match entry {
-            EnvEntry::Other(source) => {
-                out.push_str(source);
-                continue;
-            }
-            EnvEntry::Assignment(assignment) => assignment,
-        };
-        if !is_sensitive_env_key(assignment.key) {
-            out.push_str(assignment.source);
-            continue;
-        }
-        let canary = if assignment.is_empty() {
-            String::new()
-        } else {
-            for text in assignment.watched_texts() {
-                if !text.starts_with(CANARY_PREFIX) {
-                    registry.register_secret(text);
-                }
-            }
-            registry.generate_token()
-        };
-        let _ = writeln!(out, "{}{}={canary}", assignment.prefix, assignment.key);
-    }
-    out
-}
-
-/// Refuses a file with more to look for than `max_secrets`: a sensitive value
-/// counts once for each text that gives it away, and at least once.
-fn check_secret_limit(entries: &[EnvEntry<'_>], max_secrets: usize) -> io::Result<()> {
-    let found: usize = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            EnvEntry::Assignment(found) if is_sensitive_env_key(found.key) => Some(found),
-            _ => None,
-        })
-        .filter(|assignment| !assignment.is_empty())
-        .map(|assignment| assignment.watched_texts().len().max(1))
-        .sum();
-    if found <= max_secrets {
-        return Ok(());
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!(
-            "the agent was not started: the worktree's .env has {found} sensitive values, counting \
-             each line of a long one, and the secret check takes {max_secrets}. Remove keys from \
-             .env, or raise [plugin.ruvi-harness.config] max_env_secrets in config.toml and \
-             restart the daemon."
-        ),
-    ))
+    let entries = parse_env_file(original)?;
+    refuse_short_secrets(original, &entries)?;
+    Ok(EnvOverlay::new(&entries).register(registry))
 }
 
 /// Reads `source_env` (verifying it is a regular non-symlink file within
-/// [`MAX_ENV_FILE_BYTES`]), replaces sensitive values with canary tokens via
-/// [`build_canary_env`], and atomically writes `dest_file` (`0400` on Unix).
+/// [`MAX_ENV_FILE_BYTES`]), hides its values as [`build_canary_env`] does, and atomically writes `dest_file` (`0400` on Unix).
 ///
-/// Fails, registering nothing, when the file can't be read with certainty or
-/// has more than `max_secrets` sensitive values, counting each line of a long
-/// one: the secret check's memory grows with each.
+/// Fails, registering nothing, when the file can't be read with certainty, a
+/// password, key or token in it is too short to look for, or it has more than
+/// `max_secrets` values to look for, counting each line of a long one: the secret
+/// check's memory grows with each.
 pub fn write_canary_env_file(
     source_env: &Path,
     dest_file: &Path,
@@ -320,8 +270,10 @@ pub fn write_canary_env_file(
 ) -> io::Result<()> {
     let original = read_regular_env_file(source_env)?;
     let entries = parse_env_file(&original)?;
-    check_secret_limit(&entries, max_secrets)?;
-    let sanitized = replace_sensitive(&entries, registry);
+    refuse_short_secrets(&original, &entries)?;
+    let overlay = EnvOverlay::new(&entries);
+    overlay.check_limit(max_secrets)?;
+    let sanitized = overlay.register(registry);
     let parent = dest_file.parent().unwrap_or_else(|| Path::new("."));
     let file_name = dest_file.file_name().map_or_else(
         || "canary.env".to_owned(),
@@ -335,18 +287,20 @@ pub fn write_canary_env_file(
     Ok(())
 }
 
-fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
+/// The text of an environment file, which must be a regular file within
+/// [`MAX_ENV_FILE_BYTES`].
+pub(crate) fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
     let meta = fs::symlink_metadata(source_env)?;
     if !meta.file_type().is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "canary source .env must be a regular non-symlink file",
+            "a worktree's environment file must be a regular non-symlink file",
         ));
     }
     if meta.len() > MAX_ENV_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "canary source .env exceeds maximum allowed size",
+            "a worktree's environment file exceeds the maximum allowed size",
         ));
     }
     let file = fs::File::open(source_env)?;
@@ -356,7 +310,7 @@ fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
     if u64::try_from(raw.len()).unwrap_or(u64::MAX) > MAX_ENV_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "canary source .env exceeds maximum allowed size",
+            "a worktree's environment file exceeds the maximum allowed size",
         ));
     }
     String::from_utf8(raw).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))

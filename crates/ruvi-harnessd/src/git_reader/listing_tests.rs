@@ -114,21 +114,25 @@ fn diff_tree_maps_sides() {
             path: "new.rs".into(),
             old: None,
             new: Some(id(ID_A)),
+            replaced: false,
         },
         TreeChange {
             path: "gone.rs".into(),
             old: Some(id(ID_A)),
             new: None,
+            replaced: false,
         },
         TreeChange {
             path: "mod.rs".into(),
             old: Some(id(ID_A)),
             new: Some(id(ID_B)),
+            replaced: false,
         },
         TreeChange {
             path: "was_file".into(),
             old: Some(id(ID_A)),
             new: None,
+            replaced: true,
         },
     ];
     assert_eq!(diff.changes, expected);

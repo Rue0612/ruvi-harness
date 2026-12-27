@@ -12,8 +12,7 @@ use crate::agents_map::{Chosen, OnMap, OnModel};
 use crate::areas_state;
 use crate::chat::{self, Chats, Target};
 use crate::chat_feed::Feed;
-use crate::chat_history::{GoesOn, REMADE, find, go_on};
-use crate::chat_output;
+use crate::chat_history::{find, place};
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
 use crate::home;
@@ -23,13 +22,10 @@ use crate::models_rows::Choice;
 use crate::models_view::{Asked, For, ModelsView, Who, ask};
 use crate::team_waits::TeamWaits;
 
-/// Told, after the agent's id, when its chat goes on.
-const GOES_ON: &str = "goes on where it stopped";
-
 /// The windows that change what the harness remembers.
 #[derive(Default)]
 pub(super) struct Windows {
-    models: ModelsView,
+    pub(super) models: ModelsView,
     limits: LimitsView,
 }
 
@@ -347,9 +343,7 @@ impl Plugin {
         let keys = self.session.as_ref().map(|s| s.config.keys.clone());
         let keys = keys.unwrap_or_default();
         chat::Start {
-            mode_key: keys.switch_mode,
-            ai_key: keys.change_model,
-            limit_key: keys.change_limit,
+            keys,
             ..chat::Start::default()
         }
     }
@@ -367,50 +361,28 @@ impl Plugin {
 /// Goes to the chat with `target`, or opens it in a tab. An agent that ended
 /// starts again only with a message of the user.
 pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
-    let id = target.id.clone();
     let running = match look(&target, find).await {
         Ok(running) => running,
         Err(problem) => return show(&host, true, Level::Warn, problem).await,
     };
     start.asleep = true;
-    let worktree = match running {
-        Some(worktree) => Some(worktree),
-        None => look(&target, chat::worktree).await.ok(),
+    let place = match running {
+        Some(worktree) => Ok(worktree),
+        None => look(&target, place).await,
     };
-    // Without its worktree, only its agent can make a new one.
-    let started = worktree.is_none();
-    let agent = if let Some(worktree) = worktree {
-        let remade = false;
-        Ok(GoesOn { worktree, remade })
-    } else {
-        show(&host, true, Level::Info, format!("{id}: starting again…")).await;
-        look(&target, go_on).await
+    let place = match place {
+        Ok(place) => place,
+        Err(problem) => return show(&host, true, Level::Warn, problem).await,
     };
-    let agent = match agent {
-        Ok(agent) => agent,
-        Err(problem) => {
-            let message = format!("{id} did not start: {problem}");
-            return show(&host, true, Level::Error, message).await;
-        }
-    };
-    let notice = agent.remade.then(|| chat_output::note("worktree", REMADE));
-    if let Some(chat) = chats.with(&agent.worktree) {
-        if let Some(notice) = notice {
-            chat.show(notice);
-        }
+    if let Some(chat) = chats.with(&place) {
         chats.review_again(&host, &target);
-        go_to(&host, &chat, None).await;
-    } else {
-        start.notice = notice;
-        start.goes_on = true;
-        let opened = chat::open(&host, &chats, target, agent.worktree, start);
-        if let Err(err) = opened.await {
-            let message = format!("cannot open the chat: {}", err.message);
-            return show(&host, true, Level::Error, message).await;
-        }
+        return go_to(&host, &chat, None).await;
     }
-    if started {
-        show(&host, true, Level::Info, format!("{id}: {GOES_ON}")).await;
+    start.goes_on = true;
+    let opened = chat::open(&host, &chats, target, place, start);
+    if let Err(err) = opened.await {
+        let message = format!("cannot open the chat: {}", err.message);
+        show(&host, true, Level::Error, message).await;
     }
 }
 
@@ -425,9 +397,9 @@ pub(super) async fn open_asking(
     hash: &str,
 ) {
     if chats.asking(&target, hash).is_none() {
-        let Ok(worktree) = look(&target, chat::worktree).await else {
-            // A new worktree needs its agent.
-            return open_chat(host, chats, target, start).await;
+        let worktree = match look(&target, place).await {
+            Ok(worktree) => worktree,
+            Err(problem) => return show(&host, true, Level::Warn, problem).await,
         };
         start.asleep = true;
         let opened = chat::open(&host, &chats, target.clone(), worktree, start);
