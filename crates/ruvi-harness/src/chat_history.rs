@@ -36,6 +36,8 @@ const MAX_READ_RETRIES: usize = 5;
 
 enum Job {
     Save(Target, Block),
+    /// All blocks of the turn with this key were sent before.
+    TurnSaved(Target, String),
     Read(Target, oneshot::Sender<Result<Vec<Block>, String>>),
     /// Tells that everything before it is done.
     Done(oneshot::Sender<()>),
@@ -70,6 +72,13 @@ impl Saver {
         let _ = self.jobs.send(Job::Save(target.clone(), block));
     }
 
+    /// Has the daemon forget turn `key` of `target`'s chat, unless one of the
+    /// chat's blocks before this was not saved.
+    pub fn turn_saved(&self, target: &Target, key: &str) {
+        let job = Job::TurnSaved(target.clone(), key.to_owned());
+        let _ = self.jobs.send(job);
+    }
+
     /// What `target`'s chat showed, oldest first.
     pub async fn read(&self, target: &Target) -> Result<Vec<Block>, String> {
         let (tx, rx) = oneshot::channel();
@@ -88,6 +97,8 @@ impl Saver {
 /// Does each job until every [`Saver`] is gone.
 fn work(todo: &Receiver<Job>, host: &Host) {
     let (mut next, mut told) = (None, false);
+    // The chats with a block that was not saved since their last turn.
+    let mut unsaved: Vec<Target> = Vec::new();
     while let Some(job) = next.take().or_else(|| todo.recv().ok()) {
         match job {
             Job::Save(target, block) => {
@@ -99,18 +110,30 @@ fn work(todo: &Receiver<Job>, host: &Host) {
                         Err(_) => break,
                     }
                 }
-                match call(&target, "chat/save", json!({ "blocks": blocks })) {
-                    // The turn already says that the daemon is gone.
-                    Ok(_) | Err(ClientError::NotRunning(_)) => {}
-                    Err(err) if !told => {
-                        told = true;
-                        let params = MessageParams {
-                            message: format!("chats are not saved: {err}"),
-                            level: Level::Warn,
-                        };
-                        let _ = host.start_request(methods::UI_NOTIFY, &params);
-                    }
-                    Err(_) => {}
+                let saved = call(&target, "chat/save", json!({ "blocks": blocks }));
+                let Err(err) = saved else {
+                    continue;
+                };
+                if !unsaved.contains(&target) {
+                    unsaved.push(target);
+                }
+                // The turn already says that the daemon is gone.
+                if !told && !matches!(err, ClientError::NotRunning(_)) {
+                    told = true;
+                    let params = MessageParams {
+                        message: format!("chats are not saved: {err}"),
+                        level: Level::Warn,
+                    };
+                    let _ = host.start_request(methods::UI_NOTIFY, &params);
+                }
+            }
+            Job::TurnSaved(target, key) => {
+                if let Some(at) = unsaved.iter().position(|chat| *chat == target) {
+                    // The daemon keeps the turn, and the chat opened again
+                    // shows and saves it.
+                    unsaved.swap_remove(at);
+                } else if let Err(err) = call(&target, "turn/saved", json!({ "key": key })) {
+                    eprintln!("ruvi-harness: a turn is shown again: {err}");
                 }
             }
             Job::Read(target, answer) => {
