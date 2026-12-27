@@ -4,7 +4,6 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
-use std::sync::mpsc::{Sender, channel};
 
 use ruvi_harnessd::socket::DaemonSocket;
 
@@ -184,11 +183,9 @@ async fn work_refused_by_a_restart_is_sent_to_the_next_daemon() {
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
     // Work looks first whether the daemon should be replaced.
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
-    let (tx, rx) = channel();
-    wait_for(&played, "agent/prompt", tx);
-    tokio::task::spawn_blocking(move || rx.recv().unwrap())
-        .await
-        .unwrap();
+    wait_for(&played, "agent/prompt").await;
+    // Read on a thread of its own, and only what was read is cut.
+    wait_for(&played, "daemon/attach").await;
 
     *played.restarting.lock().unwrap() = false;
     played.cut();
@@ -204,15 +201,13 @@ async fn work_refused_by_a_restart_is_sent_to_the_next_daemon() {
     assert_eq!(prompts, 2);
 }
 
-/// Tells `tx` once `played` was asked for `method`.
-fn wait_for(played: &Played, method: &'static str, tx: Sender<()>) {
-    let played = played.clone();
-    std::thread::spawn(move || {
-        while !played.asked().iter().any(|m| m == method) {
-            std::thread::yield_now();
-        }
-        let _ = tx.send(());
-    });
+/// Waits until `played` was asked for `method`.
+async fn wait_for(played: &Played, method: &str) {
+    let start = std::time::Instant::now();
+    while !played.asked().iter().any(|asked| asked == method) {
+        assert!(start.elapsed() < LONGEST, "nobody asked for `{method}`");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
 }
 
 /// Runs [`Daemon::check`], answering its `service/start`.
@@ -270,11 +265,9 @@ async fn a_window_that_opens_while_the_daemon_leaves_gets_the_next_one() {
     let called = call(&fx.daemon, "agent/prompt");
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
-    let (tx, rx) = channel();
-    wait_for(&played, "agent/prompt", tx);
-    tokio::task::spawn_blocking(move || rx.recv().unwrap())
-        .await
-        .unwrap();
+    wait_for(&played, "agent/prompt").await;
+    // Read on a thread of its own, and only what was read is cut.
+    wait_for(&played, "daemon/attach").await;
 
     *played.restarting.lock().unwrap() = false;
     *played.leaving.lock().unwrap() = false;

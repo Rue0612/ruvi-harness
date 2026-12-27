@@ -1,18 +1,12 @@
-//! `bwrap` command-line assembly and worktree read-only mount guards.
+//! `bwrap` command-line assembly.
 
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
-use std::fs;
-use std::io;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::bwrap::{
-    PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES, SandboxError, StubGuard, WORKTREE_DOT_GIT,
-};
-use crate::env_guards::collect_dot_env_guards;
-use crate::path_guard::PathEscapeError;
+use crate::SANDBOX_EXEC_ARG;
 use crate::policy::SandboxPolicy;
-use crate::{NO_GLOBAL_CONFIG, SANDBOX_EXEC_ARG};
+use crate::request::SandboxRequest;
 
 const BWRAP_UNSHARE_ALL: &str = "--unshare-all";
 const BWRAP_DIE_WITH_PARENT: &str = "--die-with-parent";
@@ -29,69 +23,50 @@ const BWRAP_BIND_TRY: &str = "--bind-try";
 const BWRAP_SEPARATOR: &str = "--";
 const DEV_DIR: &str = "/dev";
 const PROC_DIR: &str = "/proc";
-pub(crate) const DEV_NULL: &str = "/dev/null";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum BindSource {
+enum BindSource {
     SelfReadWriteTry,
     SelfReadOnlyTry,
     ExactReadOnly(PathBuf),
     ExactReadWrite(PathBuf),
 }
 
-pub(crate) struct LaunchInputs<'a> {
-    pub policy: &'a SandboxPolicy,
-    pub worktree: &'a Path,
-    pub git_link: &'a Path,
-    pub tmp_dir: &'a Path,
-    pub cargo_target_dir: Option<&'a Path>,
-    pub canary_env_file: Option<&'a Path>,
-    pub path_var: Option<&'a OsStr>,
-    pub extra_env: &'a [(&'a str, &'a str)],
-    pub read_only_files: &'a [(&'a Path, &'a Path)],
-    pub writable_dirs: &'a [(&'a Path, &'a Path)],
-    pub empty_ro_dir: &'a Path,
-}
-
-pub(crate) fn build_bwrap_args(
-    trampoline: &Path,
-    inputs: &LaunchInputs<'_>,
-    program: &OsStr,
-    program_args: &[OsString],
-) -> Result<(Vec<OsString>, StubGuard), SandboxError> {
+/// The arguments of `bwrap` for `request`. `trampoline` is the program inside
+/// that applies the other rules.
+pub(crate) fn bwrap_args(trampoline: &Path, request: &SandboxRequest) -> Vec<OsString> {
     let mut argv = base_args();
-
+    let policy = request.policy();
     let mut binds: BTreeMap<PathBuf, BindSource> = BTreeMap::new();
-    collect_policy_binds(&mut binds, inputs.policy, trampoline);
-    let guard = collect_worktree_guards(
-        &mut binds,
-        inputs.worktree,
-        inputs.git_link,
-        inputs.empty_ro_dir,
-        inputs.canary_env_file,
-    )?;
-    for (source, dest) in inputs.read_only_files {
-        binds.insert(
-            dest.to_path_buf(),
-            BindSource::ExactReadOnly(source.to_path_buf()),
-        );
-    }
-    for (source, dest) in inputs.writable_dirs {
-        binds.insert(
-            dest.to_path_buf(),
-            BindSource::ExactReadWrite(source.to_path_buf()),
-        );
-    }
-
+    collect_policy_binds(&mut binds, &policy, trampoline);
+    binds.extend(request.mounts.iter().map(|(dest, mount)| {
+        let source = mount.source.clone();
+        let bind = if mount.writable {
+            BindSource::ExactReadWrite(source)
+        } else {
+            BindSource::ExactReadOnly(source)
+        };
+        (dest.clone(), bind)
+    }));
     push_binds(&mut argv, binds);
-    push_env_and_trampoline(&mut argv, trampoline, inputs, program, program_args);
-    Ok((argv, guard))
+    argv.push(OsString::from(BWRAP_CHDIR));
+    argv.push(request.working_dir.as_os_str().to_owned());
+    for (name, value) in &request.env {
+        argv.extend([OsString::from(BWRAP_SETENV), name.clone(), value.clone()]);
+    }
+    argv.push(OsString::from(BWRAP_SEPARATOR));
+    argv.push(trampoline.as_os_str().to_owned());
+    argv.push(OsString::from(SANDBOX_EXEC_ARG));
+    argv.extend(policy.to_args());
+    argv.push(request.program.clone());
+    argv.extend(request.args.iter().cloned());
+    argv
 }
 
 /// The namespace switches every launch starts with: everything unshared,
 /// killed with its parent, a new session, an empty environment, and its own
 /// `/dev` and `/proc`.
-pub(crate) fn base_args() -> Vec<OsString> {
+fn base_args() -> Vec<OsString> {
     let mut argv: Vec<OsString> = [
         BWRAP_UNSHARE_ALL,
         BWRAP_DIE_WITH_PARENT,
@@ -105,7 +80,7 @@ pub(crate) fn base_args() -> Vec<OsString> {
 }
 
 /// Mounts `binds`, parents before children.
-pub(crate) fn push_binds(argv: &mut Vec<OsString>, binds: BTreeMap<PathBuf, BindSource>) {
+fn push_binds(argv: &mut Vec<OsString>, binds: BTreeMap<PathBuf, BindSource>) {
     let mut ordered: Vec<(PathBuf, BindSource)> = binds.into_iter().collect();
     ordered.sort_by(|(a, _), (b, _)| {
         a.components()
@@ -118,7 +93,7 @@ pub(crate) fn push_binds(argv: &mut Vec<OsString>, binds: BTreeMap<PathBuf, Bind
     }
 }
 
-pub(crate) fn collect_policy_binds(
+fn collect_policy_binds(
     binds: &mut BTreeMap<PathBuf, BindSource>,
     policy: &SandboxPolicy,
     trampoline: &Path,
@@ -160,55 +135,6 @@ pub(crate) fn collect_policy_binds(
     }
 }
 
-pub(crate) fn collect_worktree_guards(
-    binds: &mut BTreeMap<PathBuf, BindSource>,
-    worktree: &Path,
-    git_link: &Path,
-    empty_ro_dir: &Path,
-    canary_env_file: Option<&Path>,
-) -> Result<StubGuard, SandboxError> {
-    let mut guard = StubGuard::default();
-    let dot_git = worktree.join(WORKTREE_DOT_GIT);
-    if !check_not_symlink(worktree, &dot_git)? {
-        guard.push_absent_file(dot_git.clone());
-    }
-    binds.insert(dot_git, BindSource::ExactReadOnly(git_link.to_path_buf()));
-    for rel in PROTECTED_WORKTREE_DIRS {
-        let dest = worktree.join(rel);
-        if check_not_symlink(worktree, &dest)? {
-            binds.insert(dest.clone(), BindSource::ExactReadOnly(dest));
-        } else {
-            guard.push_absent_dir(dest.clone());
-            binds.insert(dest, BindSource::ExactReadOnly(empty_ro_dir.to_path_buf()));
-        }
-    }
-    for rel in PROTECTED_WORKTREE_FILES {
-        let dest = worktree.join(rel);
-        if check_not_symlink(worktree, &dest)? {
-            binds.insert(dest.clone(), BindSource::ExactReadOnly(dest));
-        } else {
-            guard.push_absent_file(dest.clone());
-            binds.insert(dest, BindSource::ExactReadOnly(PathBuf::from(DEV_NULL)));
-        }
-    }
-    collect_dot_env_guards(binds, &mut guard, worktree, empty_ro_dir, canary_env_file)?;
-    Ok(guard)
-}
-
-pub(crate) fn check_not_symlink(worktree: &Path, candidate: &Path) -> Result<bool, SandboxError> {
-    match fs::symlink_metadata(candidate) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            Err(SandboxError::PathEscape(PathEscapeError::EscapesRoot {
-                candidate: candidate.to_path_buf(),
-                root: worktree.to_path_buf(),
-            }))
-        }
-        Ok(_) => Ok(true),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(err) => Err(SandboxError::Io(err)),
-    }
-}
-
 fn push_bind(argv: &mut Vec<OsString>, dest: PathBuf, source: BindSource) {
     match source {
         BindSource::SelfReadWriteTry => {
@@ -234,66 +160,6 @@ fn push_bind(argv: &mut Vec<OsString>, dest: PathBuf, source: BindSource) {
     }
 }
 
-fn push_env_and_trampoline(
-    argv: &mut Vec<OsString>,
-    trampoline: &Path,
-    inputs: &LaunchInputs<'_>,
-    program: &OsStr,
-    program_args: &[OsString],
-) {
-    argv.push(OsString::from(BWRAP_CHDIR));
-    argv.push(inputs.worktree.as_os_str().to_owned());
-    if let Some(path) = inputs.path_var {
-        argv.extend([
-            OsString::from(BWRAP_SETENV),
-            OsString::from("PATH"),
-            path.to_owned(),
-        ]);
-    }
-    argv.extend([
-        OsString::from(BWRAP_SETENV),
-        OsString::from("TMPDIR"),
-        inputs.tmp_dir.as_os_str().to_owned(),
-    ]);
-    argv.extend([
-        OsString::from(BWRAP_SETENV),
-        OsString::from("GIT_CONFIG_GLOBAL"),
-        OsString::from(NO_GLOBAL_CONFIG),
-    ]);
-    if let Some(target_dir) = inputs.cargo_target_dir {
-        argv.extend([
-            OsString::from(BWRAP_SETENV),
-            OsString::from("CARGO_TARGET_DIR"),
-            target_dir.as_os_str().to_owned(),
-        ]);
-    }
-    for (key, val) in inputs.extra_env {
-        argv.extend([
-            OsString::from(BWRAP_SETENV),
-            OsString::from(key),
-            OsString::from(val),
-        ]);
-    }
-    argv.push(OsString::from(BWRAP_SEPARATOR));
-    argv.push(trampoline.as_os_str().to_owned());
-    argv.push(OsString::from(SANDBOX_EXEC_ARG));
-    argv.extend(inputs.policy.to_args());
-    argv.push(program.to_owned());
-    argv.extend(program_args.iter().cloned());
-}
-
 #[cfg(test)]
-pub(crate) fn collect_worktree_guards_for_test(
-    worktree: &Path,
-    git_link: &Path,
-    empty_ro_dir: &Path,
-    canary_env_file: Option<&Path>,
-) -> Result<StubGuard, SandboxError> {
-    collect_worktree_guards(
-        &mut BTreeMap::new(),
-        worktree,
-        git_link,
-        empty_ro_dir,
-        canary_env_file,
-    )
-}
+#[path = "bwrap_args_tests.rs"]
+mod tests;

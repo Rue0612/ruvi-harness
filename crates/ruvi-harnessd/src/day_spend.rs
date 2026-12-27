@@ -10,12 +10,12 @@
 use std::cmp::Ordering;
 use std::io;
 use std::mem;
-use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::computer;
 use crate::shared::{Changing, SharedDir, say};
 
 /// The file, in the shared folder.
@@ -247,7 +247,8 @@ impl DaySpend {
 /// doesn't tell.
 #[must_use]
 pub fn today() -> String {
-    let told = Command::new(DATE_PROGRAM).arg(ISO_DAY).output().ok();
+    let told = computer::program(DATE_PROGRAM).ok();
+    let told = told.and_then(|mut date| date.arg(ISO_DAY).output().ok());
     let told = told.filter(|told| told.status.success());
     let day = told.and_then(|told| String::from_utf8(told.stdout).ok());
     day.map(|day| day.trim().to_owned())

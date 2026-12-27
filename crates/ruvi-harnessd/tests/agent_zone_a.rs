@@ -242,7 +242,7 @@ impl Fixture {
 
     /// The table of an agent that runs `command`.
     fn agent(&self, command: &Path) -> Value {
-        let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref())
+        let helpers = ruvi_harnessd::shim::git_helper_dir()
             .unwrap()
             .unwrap_or_default();
         json!({
