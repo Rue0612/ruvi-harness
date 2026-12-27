@@ -91,7 +91,7 @@ impl CompiledMatcher {
 
     /// Scans `text` in a single overlapping pass, preserving exact precedence:
     /// `CanaryTriggered` (the first one found) > `RegisteredSecret`
-    /// > `SecretPattern` (in `detect_secret_pattern` order).
+    /// > `SecretPattern` (in `PatternRule::rank` order).
     pub(crate) fn scan_slice(&self, text: &str) -> ScanVerdict {
         let mut best_canary: Option<usize> = None;
         let mut found_secret = false;
