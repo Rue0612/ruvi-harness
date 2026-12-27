@@ -42,7 +42,6 @@ use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
-use crate::spend_format::TurnSpendSummary;
 use crate::supervisor::end::restarting;
 use crate::supervisor::leases::TurnOutcome;
 use crate::supervisor::{
@@ -261,29 +260,6 @@ impl Supervisor {
         } else {
             self.prompt(&slot, req, peer)
         }
-    }
-
-    /// Runs the turn, and says what `agent/prompt` answers.
-    pub(crate) fn prompt(
-        &self,
-        slot: &AgentSlot,
-        req: AgentPromptParams,
-        peer: Option<&mut dyn PeerAsk>,
-    ) -> RpcResult {
-        let turn = self.run_turn(slot, req, peer);
-        self.close_if_idle(slot);
-        let out = turn?;
-        let turn_usage: TurnSpendSummary = out.usage.summary();
-        Ok(json!({
-            "report": out.report,
-            "text": turn_text(&out.report),
-            "images": out.images,
-            "proxyKilled": slot.proxy_killed(),
-            "quotaProblem": out.quota_problem,
-            "quotaWarnings": self.take_soft_warnings(slot),
-            "turnUsage": turn_usage,
-            "budgetRemaining": self.budget_remaining(),
-        }))
     }
 
     /// Runs one turn, unless a spend cap refuses it, and returns its report,

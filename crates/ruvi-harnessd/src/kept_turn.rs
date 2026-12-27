@@ -20,7 +20,8 @@ const TEXT: &str = "text";
 /// The number of a question, in its params.
 const ASK: &str = "ask";
 /// Most bytes of questions kept of one turn. An agent that asks more, while
-/// nobody is there to answer, is not shown asking.
+/// nobody is there to answer, is not shown asking. A client that is asked
+/// one of those gets it without a number.
 const ASKED_LIMIT_BYTES: usize = 256 * 1024;
 
 /// One thing the client is told, in the order it is told.
@@ -64,6 +65,15 @@ struct Question {
     answer: Option<Value>,
 }
 
+/// A question that was noted.
+struct Noted {
+    ask: u64,
+    /// Whether a client that comes later is told of it.
+    kept: bool,
+    /// Whether there is a watcher to ask.
+    watched: bool,
+}
+
 #[derive(Default)]
 struct State {
     /// The agent's number of the turn.
@@ -72,6 +82,9 @@ struct State {
     asks: u64,
     asked_bytes: usize,
     question: Option<Question>,
+    /// The number of one that a watcher gets next, so that none is told of it
+    /// before.
+    about_to_ask: Option<u64>,
     /// Those that may be asked, the newest last.
     watchers: Vec<u64>,
     watched: u64,
@@ -195,9 +208,15 @@ impl KeptTurn {
         self.changed.notify_all();
     }
 
-    /// The params of [`TURN_STARTED`].
+    /// The params of [`TURN_STARTED`]. One that `ended` is only looked back
+    /// at: nobody waits for it.
     pub(crate) fn started(&self) -> Value {
-        json!({ "key": self.key, "mode": self.mode, "lost": self.lost })
+        json!({
+            "key": self.key,
+            "mode": self.mode,
+            "lost": self.lost,
+            "ended": self.has_ended(),
+        })
     }
 
     /// Notes one `agent/output`.
@@ -224,13 +243,16 @@ impl KeptTurn {
         self.changed.notify_all();
     }
 
-    /// Notes a question and returns its number.
-    fn asked(&self, method: &str, params: &Value) -> u64 {
+    /// Notes a question.
+    fn asked(&self, method: &str, params: &Value) -> Noted {
         let mut state = self.lock();
         state.asks += 1;
         let ask = state.asks;
         state.asked_bytes += params.to_string().len();
-        if state.asked_bytes <= ASKED_LIMIT_BYTES {
+        let kept = state.asked_bytes <= ASKED_LIMIT_BYTES;
+        let watched = !state.watchers.is_empty();
+        state.about_to_ask = watched.then_some(ask);
+        if kept {
             state.steps.push(Step::Asked {
                 ask,
                 method: method.to_owned(),
@@ -239,7 +261,7 @@ impl KeptTurn {
         }
         drop(state);
         self.changed.notify_all();
-        ask
+        Noted { ask, kept, watched }
     }
 
     fn answered(&self, ask: u64, answer: &Value) {
@@ -253,11 +275,6 @@ impl KeptTurn {
         self.changed.notify_all();
     }
 
-    /// Whether a client watches that may be asked.
-    fn is_watched(&self) -> bool {
-        !self.lock().watchers.is_empty()
-    }
-
     /// Asks the clients that watch, the newest first, until one answers.
     fn ask_watchers(
         &self,
@@ -267,6 +284,7 @@ impl KeptTurn {
         until: Instant,
     ) -> Option<Value> {
         let mut state = self.lock();
+        state.about_to_ask = None;
         while let Some(of) = state.watchers.last().copied() {
             state.question = Some(Question {
                 ask,
@@ -380,7 +398,7 @@ impl KeptTurn {
                     ask,
                     method,
                     params,
-                }) => {
+                }) if state.about_to_ask != Some(*ask) => {
                     let told = json!({ ASK: ask, "method": method, "params": params });
                     place.step += 1;
                     return Next::Tell(AGENT_ASKED, told);
@@ -392,8 +410,10 @@ impl KeptTurn {
                 }
                 // An empty text.
                 Some(Step::Output { .. }) => place.step += 1,
-                None => {
-                    if let Some(end) = &state.end {
+                Some(Step::Asked { .. }) | None => {
+                    if step.is_none()
+                        && let Some(end) = &state.end
+                    {
                         return Next::End(end.clone());
                     }
                     let waited = self.changed.wait(state);
@@ -430,14 +450,17 @@ impl PeerAsk for KeptPeer<'_, '_> {
     /// Asks the client that came last, and then the others: one may be gone.
     fn ask(&mut self, method: &str, params: &Value, timeout: Duration) -> Option<Value> {
         let until = Instant::now() + timeout;
-        let ask = self.turn.asked(method, params);
+        let Noted { ask, kept, watched } = self.turn.asked(method, params);
         let mut numbered = params.clone();
-        numbered[ASK] = json!(ask);
-        let watched = self.turn.is_watched();
+        if kept {
+            numbered[ASK] = json!(ask);
+        }
         let mut answer = None;
         if watched {
-            let told = json!({ ASK: ask, "method": method, "params": params });
-            self.tell(AGENT_ASKED, &told);
+            if kept {
+                let told = json!({ ASK: ask, "method": method, "params": params });
+                self.tell(AGENT_ASKED, &told);
+            }
             answer = self.turn.ask_watchers(ask, method, &numbered, until);
         }
         let left = until.saturating_duration_since(Instant::now());
@@ -449,7 +472,7 @@ impl PeerAsk for KeptPeer<'_, '_> {
         }
         let said = answer.clone().unwrap_or_default();
         self.turn.answered(ask, &said);
-        if watched {
+        if watched && kept {
             self.tell(AGENT_ANSWERED, &json!({ ASK: ask, "answer": said }));
         }
         answer

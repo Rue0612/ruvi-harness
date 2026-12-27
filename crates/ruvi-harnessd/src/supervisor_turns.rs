@@ -9,8 +9,10 @@ use serde_json::{Value, json};
 use crate::agents::AgentSlot;
 use crate::kept_turn::{KeptPeer, KeptTurn};
 use crate::peer::{PeerAsk, TURNS_KEPT};
-use crate::supervisor::{AGENT_ERROR, METHOD_NOT_FOUND, RpcResult, Supervisor, parse_params};
-use crate::supervisor_agent::{AgentIdParams, AgentPromptParams};
+use crate::supervisor::{
+    AGENT_ERROR, METHOD_NOT_FOUND, RESTARTING, RpcResult, Supervisor, parse_params,
+};
+use crate::supervisor_agent::{AgentIdParams, AgentPromptParams, turn_text};
 
 /// How every method here starts.
 pub(crate) const TURN_METHODS: &str = "turn/";
@@ -70,13 +72,40 @@ impl Supervisor {
         let turn = self.chats.keep_turn(&slot.chat, mode);
         let ending = Ending(&turn);
         let answer = self.prompt(slot, req, Some(&mut KeptPeer::new(&turn, peer)));
-        let end = end_of(&answer, turn.has_output());
-        let on_disk = self.config.saved_chats_days > 0;
-        self.chats.end_turn(&slot.chat, &turn, end, on_disk);
+        if matches!(answer, Err((RESTARTING, _))) {
+            // Nothing was done with it, and the client sends it again.
+            self.chats.turn_saved(&slot.chat, turn.key());
+        } else {
+            let end = end_of(&answer, turn.has_output());
+            let on_disk = self.config.saved_chats_days > 0;
+            self.chats.end_turn(&slot.chat, &turn, end, on_disk);
+        }
         drop(ending);
         answer
     }
 
+    /// Runs the turn, and says what `agent/prompt` answers.
+    pub(crate) fn prompt(
+        &self,
+        slot: &AgentSlot,
+        req: AgentPromptParams,
+        peer: Option<&mut dyn PeerAsk>,
+    ) -> RpcResult {
+        let turn = self.run_turn(slot, req, peer);
+        self.close_if_idle(slot);
+        let out = turn?;
+        let turn_usage = out.usage.summary();
+        Ok(json!({
+            "report": out.report,
+            "text": turn_text(&out.report),
+            "images": out.images,
+            "proxyKilled": slot.proxy_killed(),
+            "quotaProblem": out.quota_problem,
+            "quotaWarnings": self.take_soft_warnings(slot),
+            "turnUsage": turn_usage,
+            "budgetRemaining": self.budget_remaining(),
+        }))
+    }
     /// Tells the client the chat's turns whose blocks no Ruvi saved, each
     /// from its start, and goes on live with one that runs.
     fn handle_turn_watch(&self, params: Value, peer: Option<&mut dyn PeerAsk>) -> RpcResult {

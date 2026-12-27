@@ -94,6 +94,7 @@ fn every_kind_of_request_is_known() {
         ("review/proofs", Kind::Proof),
         ("chat/save", Kind::Quick),
         ("agent/list", Kind::Watch),
+        ("turn/watch", Kind::Watch),
         ("daemon/status", Kind::Watch),
         ("no/such", Kind::Quick),
     ] {

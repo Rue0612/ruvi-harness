@@ -16,7 +16,6 @@ use crate::backend::{
     AgentBackend, AgentEvent, BackendCapabilities, BackendError, CancelHandle, PromptRequest,
     SessionHandle, SessionOpenRequest, TurnHooks, TurnReport,
 };
-use crate::chats::turns::MAX_KEPT_TURNS;
 use crate::config::HarnessConfig;
 use crate::peer::{
     AGENT_ANSWERED, AGENT_ASKED, AGENT_CONFIRM, AGENT_OUTPUT, PeerAsk, TURN_ENDED, TURN_STARTED,
@@ -148,6 +147,7 @@ fn ask(fx: &Fixture, method: &'static str, more: &Value, gone: bool) -> Asked {
     }
     let sup = fx.sup.clone();
     let result = std::thread::spawn(move || {
+        let _busy = sup.enter(method);
         let ask = json!({ "id": 1, "method": method, "params": params });
         sup.handle_request_with(&ask, Some(&mut client)).unwrap()
     });
@@ -230,7 +230,11 @@ fn a_turn_that_ended_without_a_ruvi_is_told_whole_until_it_was_saved() {
     for _ in 0..2 {
         let (watched, kept) = watch(&fx);
         assert_eq!(kept, json!([key]));
-        assert_eq!(watched.started(), key);
+        let started = watched.next(TURN_STARTED);
+        assert_eq!(
+            (&started["key"], &started["ended"]),
+            (&json!(key), &json!(true))
+        );
         assert_eq!(watched.output(), "one two");
         let ended = watched.next(TURN_ENDED);
         assert_eq!(ended["key"], *key);
@@ -292,7 +296,7 @@ fn a_question_goes_to_the_ruvi_opened_last_and_the_others_see_it() {
     sent.started();
     say(&script, "before");
     let (watched, _) = watch(&fx);
-    watched.started();
+    assert_eq!(watched.next(TURN_STARTED)["ended"], false);
     assert_eq!(watched.output(), "before");
 
     let decided = asks(&script);
@@ -407,111 +411,5 @@ fn without_saved_chats_nothing_is_written() {
     assert_eq!(watch(&fx).1, json!([]));
 }
 
-/// A plugin that never says that it saved a turn doesn't fill the disk.
-#[test]
-fn only_the_newest_turns_are_kept_and_the_loss_is_told() {
-    let mut fx = fixture();
-    let script = agent(&fx);
-    let mut keys = Vec::new();
-    for _ in 0..MAX_KEPT_TURNS + 2 {
-        let sent = ask(&fx, "agent/prompt", &SENT(), true);
-        keys.push(sent.started());
-        end(&script, sent);
-    }
-    restart(&mut fx);
-    let (watched, kept) = watch(&fx);
-    assert_eq!(kept, json!(keys[2..]));
-    assert_eq!(turn_files(&fx).len(), MAX_KEPT_TURNS);
-    let started: Vec<Value> = {
-        watched.result.join().unwrap();
-        let told = watched.told.iter();
-        told.filter(|(method, _)| method == TURN_STARTED)
-            .map(|(_, p)| p)
-            .collect()
-    };
-    let lost: u64 = started.iter().filter_map(|p| p["lost"].as_u64()).sum();
-    assert_eq!(lost, 2);
-}
-
-#[test]
-fn a_deleted_chat_takes_its_turns_along() {
-    let fx = fixture();
-    let script = agent(&fx);
-    let sent = ask(&fx, "agent/prompt", &SENT(), true);
-    sent.started();
-    end(&script, sent);
-    assert_eq!(turn_files(&fx).len(), 1);
-    fx.call("chat/delete", &json!({ "stopIfRunning": true }))
-        .unwrap();
-    assert_eq!(turn_files(&fx).len(), 0);
-    assert_eq!(watch(&fx).1, json!([]));
-}
-
-/// Its end must not bring the chat back.
-#[test]
-fn a_chat_deleted_during_its_turn_stays_deleted() {
-    let fx = fixture();
-    let script = agent(&fx);
-    let sent = prompt(&fx);
-    sent.started();
-    let (watched, _) = watch(&fx);
-    watched.started();
-    let slot = fx.sup.agents.get(&fx.repo, ID).unwrap();
-    let hold = slot.resources.lock().unwrap().take();
-    drop(hold);
-    fx.call("chat/delete", &Value::Null).unwrap();
-    end(&script, sent);
-    // The one that watches still hears how it ended.
-    watched.next(TURN_ENDED);
-    assert_eq!(turn_files(&fx).len(), 0);
-    assert!(fx.call("chat/read", &Value::Null).is_err());
-}
-
-/// The command line and an older plugin show the answer themselves and never
-/// say that they saved it.
-#[test]
-fn a_turn_nobody_asked_to_keep_is_not_kept() {
-    let fx = fixture();
-    let script = agent(&fx);
-    let sent = ask(&fx, "agent/prompt", &json!({ "prompt": "go" }), false);
-    say(&script, "hi");
-    assert_eq!(sent.output(), "hi");
-    end(&script, sent);
-    assert_eq!(watch(&fx).1, json!([]));
-}
-
-/// A name from a client is never a path.
-#[test]
-fn a_saved_turn_is_one_of_the_chat() {
-    let fx = fixture();
-    let bad = fx.call("turn/saved", &json!({ "key": "../../chat" }));
-    assert_eq!(bad, Ok(json!({})));
-    assert!(fx.call("chat/read", &Value::Null).is_ok());
-}
-
-/// Two turns of one agent, each with its own end.
-#[test]
-fn a_message_that_waits_for_the_turn_before_it_is_kept_too() {
-    let fx = fixture();
-    let script = Arc::new(Mutex::new(agent(&fx)));
-    let first = ask(&fx, "agent/prompt", &SENT(), true);
-    first.started();
-    let second = ask(&fx, "agent/prompt", &SENT(), true);
-    second.started();
-    let script = script.lock().unwrap();
-    let (watched, kept) = watch(&fx);
-    assert_eq!(kept.as_array().unwrap().len(), 2);
-    watched.started();
-    say(&script, "a");
-    assert_eq!(watched.output(), "a");
-    script.send(Do::End).unwrap();
-    watched.next(TURN_ENDED);
-    watched.started();
-    say(&script, "b");
-    assert_eq!(watched.output(), "b");
-    script.send(Do::End).unwrap();
-    watched.next(TURN_ENDED);
-    for sent in [first, second] {
-        sent.result.join().unwrap();
-    }
-}
+#[path = "supervisor_turns_end_tests.rs"]
+mod ending;
