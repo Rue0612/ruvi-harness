@@ -165,6 +165,7 @@ mod supervisor_team_wait;
 #[cfg(unix)]
 mod supervisor_words;
 mod supervisor_worktree;
+mod supervisor_worktree_cleanup;
 #[cfg(unix)]
 mod team_areas;
 #[cfg(unix)]
