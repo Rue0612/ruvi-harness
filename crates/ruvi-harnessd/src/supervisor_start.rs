@@ -23,6 +23,8 @@ use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
+use crate::sign_in::SignInError;
+use crate::supervisor::end::restarting;
 use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
     err_code, parse_params,
@@ -370,8 +372,23 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
 
 fn launch_error(err: &LaunchError) -> RpcError {
     let code = match err {
+        LaunchError::SignIn(SignInError::Leaves) => return restarting(),
         LaunchError::NotSignedIn(_) => NOT_SIGNED_IN,
         _ => AGENT_ERROR,
     };
     (code, err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::supervisor::RESTARTING;
+
+    /// The client sends it again, and a team isn't paused for it.
+    #[test]
+    fn a_start_that_the_end_of_the_daemon_cut_is_no_failure() {
+        let code = |err| launch_error(&LaunchError::SignIn(err)).0;
+        assert_eq!(code(SignInError::Leaves), RESTARTING);
+        assert_eq!(code(SignInError::Failed(String::new())), AGENT_ERROR);
+    }
 }

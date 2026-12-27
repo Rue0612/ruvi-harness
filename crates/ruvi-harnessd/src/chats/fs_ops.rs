@@ -17,9 +17,9 @@ pub(super) fn names(dir: &Path) -> io::Result<Vec<String>> {
     Ok(entries.filter_map(name).collect())
 }
 
-/// Deletes `path` and all in it, without following links. An agent wrote part
+/// Deletes `path` and all in it, without following links. An agent or a program wrote part
 /// of it, and may have taken away the user's own rights on a directory.
-pub(super) fn remove_tree(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_tree(path: &Path) -> io::Result<()> {
     if !fs::symlink_metadata(path)?.is_dir() {
         return fs::remove_file(path);
     }

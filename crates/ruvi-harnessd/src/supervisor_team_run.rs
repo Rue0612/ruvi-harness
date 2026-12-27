@@ -96,7 +96,8 @@ impl Supervisor {
                     };
                     match opened {
                         Ok(true) => {}
-                        Ok(false) => break,
+                        // The next daemon goes on with it.
+                        Ok(false) | Err((RESTARTING, _)) => break,
                         // It tries again after the wait.
                         Err((NOT_NOW, why)) => {
                             say(why);

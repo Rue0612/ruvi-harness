@@ -41,7 +41,7 @@ use crate::chats::Chat;
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::limits::Saved;
 use crate::shim;
-use crate::sign_in::{Renewal, SignIn};
+use crate::sign_in::{Renewal, SignIn, SignInError};
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeError, WorktreeStore};
@@ -147,8 +147,8 @@ pub enum LaunchError {
     #[error(transparent)]
     Git(#[from] WorktreeError),
     /// The agents' own login can't be used.
-    #[error("{0}")]
-    SignIn(String),
+    #[error(transparent)]
+    SignIn(#[from] SignInError),
     /// Nobody is signed in with the agents' own login.
     #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
     NotSignedIn(String),
