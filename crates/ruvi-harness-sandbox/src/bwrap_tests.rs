@@ -17,7 +17,10 @@ fn no_link(dir: &Path) -> ZoneGit<'_> {
 }
 
 fn place() -> Sandboxes {
-    Sandboxes::new(PathBuf::from("/usr/bin/ruvi-harnessd"), None)
+    Sandboxes {
+        own_program: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: None,
+    }
 }
 
 /// The arguments of `bwrap` for `program` in Zone A.

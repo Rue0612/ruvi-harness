@@ -2,7 +2,6 @@
 //! `[plugin.ruvi-harness.config.agents.<id>]` table in Zone A, send it prompts, cancel a
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -158,9 +157,9 @@ impl Supervisor {
             commands,
         } = place;
         let path_var = std::env::var_os(PATH_ENV);
-        let indexer = indexer_sandbox(trampoline, path_var.as_deref());
+        let indexer = indexer_sandbox(trampoline);
         let zone = Arc::new(ZoneCCommand {
-            sandboxes: Sandboxes::new(trampoline.to_path_buf(), path_var.as_deref()),
+            sandboxes: Sandboxes::new(trampoline.to_path_buf()),
             leases: Arc::new(self.clone()),
             task_id: worktree.id.clone(),
             worktree: worktree.path.clone(),
@@ -467,8 +466,8 @@ pub(crate) fn turn_text(report: &TurnReport) -> String {
 }
 
 /// The confined parser helper for the syntax step, with the helper installed next to the daemon (`trampoline`).
-fn indexer_sandbox(trampoline: &Path, path_var: Option<&OsStr>) -> Option<IndexerSandbox> {
-    let sandboxes = Sandboxes::new(trampoline.to_path_buf(), path_var);
+fn indexer_sandbox(trampoline: &Path) -> Option<IndexerSandbox> {
+    let sandboxes = Sandboxes::new(trampoline.to_path_buf());
     if !sandboxes.available() {
         return None;
     }

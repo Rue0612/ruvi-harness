@@ -14,7 +14,7 @@ fn confined_merge_file_sandbox_enforces_ro_staging_env_and_arg_order() {
     let staging = PathBuf::from("/var/tmp/ruvi-staging-test");
     let git = PathBuf::from("/usr/bin/git");
     let sandbox = MergeFileSandbox {
-        sandboxes: Sandboxes::new(PathBuf::from("/usr/local/bin/ruvi-harnessd"), None),
+        sandboxes: Sandboxes::new(PathBuf::from("/usr/local/bin/ruvi-harnessd")),
         git: git.clone(),
     };
 

@@ -78,7 +78,7 @@ mod linux {
 
     fn run_tests() {
         let exe = std::env::current_exe().expect("current_exe");
-        let place = Sandboxes::new(exe, std::env::var_os("PATH").as_deref());
+        let place = Sandboxes::new(exe);
         let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
 
         if !place.available() {

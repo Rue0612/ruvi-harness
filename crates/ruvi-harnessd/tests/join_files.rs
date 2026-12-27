@@ -171,7 +171,7 @@ fn find_built_indexer() -> Option<PathBuf> {
 fn confined_merge_file_policy_and_args_always_confine() {
     let staging = PathBuf::from("/tmp/ruvi-join-policy-check");
     let sandbox = MergeFileSandbox {
-        sandboxes: Sandboxes::new(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")), None),
+        sandboxes: Sandboxes::new(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"))),
         git: PathBuf::from("/usr/bin/git"),
     };
     let sandbox = sandbox.command(&staging);

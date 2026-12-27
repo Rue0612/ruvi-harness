@@ -66,7 +66,7 @@ fn console_commands_cannot_create_user_namespaces() {
     }
     let dirs = dirs();
     let path_var = std::env::var_os("PATH");
-    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON), path_var.as_deref());
+    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
     let spec = ZoneCSpec {
         worktree: &dirs.worktree,
         git: ZoneGit {
@@ -100,7 +100,7 @@ fn agents_cannot_create_user_namespaces() {
     }
     let dirs = dirs();
     let path_var = std::env::var_os("PATH");
-    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON), path_var.as_deref());
+    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
     // The trampoline connects to it before it starts the agent.
     let _proxy =
         std::os::unix::net::UnixListener::bind(dirs.proxy.join(DEFAULT_PROXY_SOCKET_NAME)).unwrap();
@@ -145,8 +145,7 @@ fn helpers_cannot_create_user_namespaces() {
     let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
     let mut execute = paths(SYSTEM_EXEC_DIRS);
     execute.extend(paths(LOADER_DIRS));
-    let path_var = std::env::var_os("PATH");
-    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON), path_var.as_deref());
+    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
     let output = ran::to_the_end(sandboxes.sandbox(SandboxRequest {
         program: "/bin/sh".into(),
         args: probe_args().to_vec(),

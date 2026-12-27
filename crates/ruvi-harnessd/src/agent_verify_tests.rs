@@ -324,7 +324,7 @@ fn files_are_hashed_in_zone_c_after_an_options_end() {
 #[test]
 fn syntax_reads_ten_changed_rust_files_in_one_batch() {
     let dummy_indexer = IndexerSandbox {
-        sandboxes: Sandboxes::new(PathBuf::from("/nonexistent/ruvi-harnessd"), None),
+        sandboxes: Sandboxes::new(PathBuf::from("/nonexistent/ruvi-harnessd")),
         helper: PathBuf::from("/nonexistent/ruvi-harness-indexer"),
     };
     let fx = Fixture::with_indexer(Some(dummy_indexer));

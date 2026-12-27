@@ -43,6 +43,7 @@ fn main() {
         .map(|(name, _)| name)
         .collect();
     assert!(changed.is_empty(), "sandboxes that changed: {changed:?}");
+    uses::never_by_an_installed_program(&place);
     println!("sandboxes: all {} are as recorded", uses.len());
 }
 

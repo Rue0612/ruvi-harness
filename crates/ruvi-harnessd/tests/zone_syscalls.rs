@@ -65,7 +65,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
         dir
     });
     let path_var = std::env::var_os("PATH");
-    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON), path_var.as_deref());
+    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
     let args = [OsString::from("-c"), format!("{PRELUDE}{script}").into()];
     let (stdout, stderr) = match zone {
         Zone::Console => {

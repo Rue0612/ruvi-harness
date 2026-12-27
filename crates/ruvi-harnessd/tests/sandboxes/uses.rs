@@ -12,6 +12,7 @@ use ruvi_harness_sandbox::{RunStop, Sandboxes};
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use ruvi_harnessd::config::HarnessConfig;
+use ruvi_harnessd::config_backends::BackendConfig;
 use ruvi_harnessd::git_reader::{GitReader, GitReaderSpec, ObjectId};
 use ruvi_harnessd::join::{ConfinedMergeFile, IndexerSymbolParser, LineMerger, SymbolParser};
 use ruvi_harnessd::sign_in::SignIn;
@@ -24,6 +25,7 @@ use super::place::{Place, script};
 
 const LIMIT: Duration = Duration::from_secs(60);
 const AGENT: &str = "fake";
+const DRIVER_URL: &str = "https://example.com/driver";
 const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 
 /// An agent with a login of its own, files of the user, and a project with
@@ -54,7 +56,7 @@ pub fn command(place: &Place) {
     fs::write(git.zone().link, "").unwrap();
     let path_var = std::env::var_os("PATH");
     let zone = ZoneCCommand {
-        sandboxes: Sandboxes::new(place.daemon(), path_var.as_deref()),
+        sandboxes: Sandboxes::new(place.daemon()),
         leases: Arc::new(NoLimit),
         task_id: "task".to_owned(),
         worktree,
@@ -133,6 +135,46 @@ pub fn git_reader(place: &Place) {
     assert_eq!(reader.list_tree(tree).unwrap().files.len(), 2);
 }
 
+/// A `bwrap` next to the program that Ruvi installed for a driver, which comes
+/// first in what the driver searches, isn't the one that makes its sandbox.
+pub fn never_by_an_installed_program(place: &Place) {
+    let sidecars = install_driver(place);
+    let programs = place.dir(&format!("plugin-programs/ruvi-harness/{AGENT}/bin"));
+    fs::write(
+        programs.join("../installed.toml"),
+        "executable = \"tool\"\n",
+    )
+    .unwrap();
+    let ran = programs.join("ran");
+    script(&programs.join("bwrap"), &format!(": > '{}'", ran.display()));
+
+    let agent = json!({ "kind": "driver", "url": DRIVER_URL, "version": "1" });
+    let config = config_of(&agent);
+    let supervisor = supervisor_of(place, "installed-data", config).with_sidecars_dir(sidecars);
+    let repo = project(place, "installed-project");
+    let start = json!({ "repoPath": repo, "backend": AGENT });
+    call(&supervisor, "agent/start", &start).unwrap_err();
+    assert!(!ran.exists(), "agent");
+    call(&supervisor, "model/list", &json!({ "ask": true })).unwrap();
+    assert!(!ran.exists(), "model check");
+    let mut login = login_config(place);
+    login.program_dir = Some(programs);
+    let sign_in = SignIn::new(&place.dir("login-data"), AGENT, &login, &place.daemon());
+    sign_in.unwrap().account().unwrap_err();
+    assert!(!ran.exists(), "sign-in");
+}
+
+/// A driver as Ruvi installs it, and where all of them are.
+fn install_driver(place: &Place) -> PathBuf {
+    let driver = format!("plugin-sidecars/ruvi-harness/{AGENT}");
+    script(&place.dir(&format!("{driver}/bin")).join("driver"), "");
+    let source = place.dir(&format!("{driver}/source"));
+    fs::write(source.join("ruvi-sidecar.toml"), "[driver]\n").unwrap();
+    let installed = format!("url = \"{DRIVER_URL}\"\nexecutable = \"driver\"\n");
+    fs::write(place.dir(&driver).join("installed.toml"), installed).unwrap();
+    place.dir("plugin-sidecars")
+}
+
 /// Commands without a limit on how many run.
 #[derive(Debug)]
 struct NoLimit;
@@ -171,10 +213,18 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 /// A daemon with one agent, whose table sets all that reaches its sandbox.
 fn supervisor(place: &Place, data: &str) -> Supervisor {
-    let table = json!({ "agents": { AGENT: agent_table(place) } });
+    supervisor_of(place, data, config_of(&agent_table(place)))
+}
+
+fn supervisor_of(place: &Place, data: &str, config: HarnessConfig) -> Supervisor {
+    Supervisor::with_config(place.dir(data), config).with_trampoline(place.daemon())
+}
+
+fn config_of(agent: &Value) -> HarnessConfig {
+    let table = json!({ "agents": { AGENT: agent } });
     let (config, problem) = HarnessConfig::from_value(&table);
     assert_eq!(problem, None);
-    Supervisor::with_config(place.dir(data), config).with_trampoline(place.daemon())
+    config
 }
 
 fn agent_table(place: &Place) -> Value {
@@ -195,13 +245,22 @@ fn agent_table(place: &Place) -> Value {
 }
 
 fn login(place: &Place, data: &str) -> SignIn {
+    SignIn::new(
+        &place.dir(data),
+        AGENT,
+        &login_config(place),
+        &place.daemon(),
+    )
+    .unwrap()
+}
+
+fn login_config(place: &Place) -> BackendConfig {
     let mut table = agent_table(place);
     table["sign_in"] = json!({
         "name": "Tool", "program": "Tool CLI", "dir_env": "TOOL_DIR",
         "file": "login", "target": ".tool/login", "hosts": ["login.example.com"],
     });
-    let config = serde_json::from_value(table).unwrap();
-    SignIn::new(&place.dir(data), AGENT, &config, &place.daemon()).unwrap()
+    serde_json::from_value(table).unwrap()
 }
 
 fn call(supervisor: &Supervisor, method: &str, params: &Value) -> Result<Value, String> {

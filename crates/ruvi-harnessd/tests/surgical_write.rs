@@ -57,10 +57,7 @@ fn writer_with_path(
 ) -> ZoneCWriter {
     ZoneCWriter {
         zone: Arc::new(ZoneCCommand {
-            sandboxes: Sandboxes::new(
-                PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
-                path_var.as_deref(),
-            ),
+            sandboxes: Sandboxes::new(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"))),
             leases: Arc::new(NoQuota),
             task_id: "probe-1".to_owned(),
             worktree: worktree.to_path_buf(),

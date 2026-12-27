@@ -107,7 +107,7 @@ impl GitReaderSpec {
     ) -> Result<Self, GitReadError> {
         let path_var = std::env::var_os("PATH");
         let git = find_git(path_var.as_deref()).ok_or(GitReadError::GitNotFound)?;
-        let sandboxes = Sandboxes::new(trampoline, path_var.as_deref());
+        let sandboxes = Sandboxes::new(trampoline);
         if !sandboxes.available() {
             return Err(GitReadError::BubblewrapNotFound);
         }

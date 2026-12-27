@@ -184,7 +184,7 @@ impl Supervisor {
         let trampoline = self.trampoline.clone().ok_or("no sandbox trampoline")?;
         let helper = find_indexer(&trampoline)
             .ok_or("the indexer helper is not installed next to the daemon")?;
-        let sandboxes = Sandboxes::new(trampoline, std::env::var_os("PATH").as_deref());
+        let sandboxes = Sandboxes::new(trampoline);
         if !sandboxes.available() {
             return Err("bwrap is not in PATH".to_owned());
         }

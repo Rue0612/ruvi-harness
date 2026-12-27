@@ -63,7 +63,7 @@ pub(crate) fn models_of(
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let sandboxes = Sandboxes::new(trampoline.to_path_buf(), path_var.as_deref());
+    let sandboxes = Sandboxes::new(trampoline.to_path_buf());
     let (program, args) = program_of(config);
     let (sandbox, _guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 

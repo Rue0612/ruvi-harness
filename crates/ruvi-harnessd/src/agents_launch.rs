@@ -239,7 +239,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         hidden_dirs: &helper_dir.as_deref().into_iter().collect::<Vec<_>>(),
         canary_env_file: canary_env.as_deref(),
     };
-    let sandboxes = Sandboxes::new(input.trampoline.to_path_buf(), path_var.as_deref());
+    let sandboxes = Sandboxes::new(input.trampoline.to_path_buf());
     let (program, args) = program_of(config);
     let (sandbox, guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 

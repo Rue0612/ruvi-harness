@@ -157,7 +157,10 @@ fn the_launch_mounts_the_shim_and_hides_the_helper_dir() {
         proxy_socket_dir: &proxy,
         ..spec(root.path(), &path_var, &["git"], &hidden, Some(&mcp))
     };
-    let place = Sandboxes::new(PathBuf::from("/usr/bin/ruvi-harnessd"), None);
+    let place = Sandboxes {
+        own_program: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: None,
+    };
     let (request, _guard) = place
         .zone_a_request(&spec, &empty, std::ffi::OsStr::new("agent"), &[])
         .unwrap();
@@ -212,7 +215,10 @@ fn the_callback_directory_is_not_the_programs_to_write() {
     let callback = root.path().join("callback");
     let mut spec = spec(root.path(), &path_var, &[], &[], None);
     spec.callback_dir = Some(&callback);
-    let place = Sandboxes::new(PathBuf::from("/usr/bin/ruvi-harnessd"), None);
+    let place = Sandboxes {
+        own_program: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        bubblewrap: None,
+    };
     let (request, _guard) = place
         .zone_a_request(&spec, root.path(), OsStr::new("agent"), &[])
         .unwrap();

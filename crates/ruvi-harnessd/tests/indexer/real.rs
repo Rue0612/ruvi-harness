@@ -52,7 +52,7 @@ fn sandbox() -> Option<IndexerSandbox> {
         eprintln!("skipping real-helper checks: run `cargo test --workspace`");
         return None;
     };
-    let sandboxes = Sandboxes::new(trampoline, std::env::var_os("PATH").as_deref());
+    let sandboxes = Sandboxes::new(trampoline);
     if !sandboxes.available() {
         assert!(std::env::var_os(CI_ENV).is_none(), "bwrap is not installed");
         eprintln!("skipping real-helper checks: bwrap is not installed");
@@ -66,7 +66,7 @@ fn sandbox() -> Option<IndexerSandbox> {
 fn policy_reads_only_loaders_and_the_helper() {
     let helper = helper_path();
     let sandbox = IndexerSandbox {
-        sandboxes: Sandboxes::new(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")), None),
+        sandboxes: Sandboxes::new(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"))),
         helper: helper.clone(),
     };
     let command = sandbox.command();

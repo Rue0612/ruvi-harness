@@ -28,7 +28,7 @@ impl IndexerSymbolParser {
     /// sandbox in `$PATH`.
     pub fn new(trampoline: PathBuf) -> Result<Self, JoinError> {
         let helper = find_indexer(&trampoline).ok_or(JoinError::IndexerNotFound)?;
-        let sandboxes = Sandboxes::new(trampoline, std::env::var_os("PATH").as_deref());
+        let sandboxes = Sandboxes::new(trampoline);
         if !sandboxes.available() {
             return Err(JoinError::BubblewrapNotFound);
         }

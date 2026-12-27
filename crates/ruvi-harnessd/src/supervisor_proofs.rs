@@ -287,7 +287,7 @@ impl Supervisor {
         let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
         Ok(ZoneCCargo {
             zone: Arc::new(ZoneCCommand {
-                sandboxes: Sandboxes::new(trampoline, path_var.as_deref()),
+                sandboxes: Sandboxes::new(trampoline),
                 leases: Arc::new(self.clone()),
                 task_id: id.to_owned(),
                 worktree: dir.join(worktree),

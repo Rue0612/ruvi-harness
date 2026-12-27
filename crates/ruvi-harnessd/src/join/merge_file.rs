@@ -147,7 +147,7 @@ impl ConfinedMergeFile {
     pub fn new(trampoline: PathBuf, staging_root: PathBuf) -> Result<Self, JoinError> {
         let path_var = std::env::var_os("PATH");
         let git = find_git(path_var.as_deref()).ok_or(JoinError::GitNotFound)?;
-        let sandboxes = Sandboxes::new(trampoline, path_var.as_deref());
+        let sandboxes = Sandboxes::new(trampoline);
         if !sandboxes.available() {
             return Err(JoinError::BubblewrapNotFound);
         }

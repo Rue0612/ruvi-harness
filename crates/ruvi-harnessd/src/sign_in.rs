@@ -227,7 +227,7 @@ impl SignIn {
             hidden_dirs: &[],
             canary_env_file: None,
         };
-        let sandboxes = Sandboxes::new(self.trampoline.clone(), path_var.as_deref());
+        let sandboxes = Sandboxes::new(self.trampoline.clone());
         let (program, mut args) = program_of(&self.config);
         args.extend([SIGN_IN_COMMAND, step].map(OsString::from));
         Ok(sandboxes.zone_a(&spec, program.as_os_str(), &args)?)

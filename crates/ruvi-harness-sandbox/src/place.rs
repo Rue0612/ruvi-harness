@@ -1,7 +1,6 @@
 //! The one place that makes sandboxes. Everything the daemon confines is asked
 //! for here, as a [`SandboxRequest`]; nobody else knows how one is made.
 
-use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +8,8 @@ use crate::SandboxError;
 use crate::bubblewrap::Bubblewrap;
 use crate::request::SandboxRequest;
 use crate::running::{Launch, Pipes, Running};
+
+const PATH_ENV: &str = "PATH";
 
 /// Makes sandboxes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,13 +21,15 @@ pub struct Sandboxes {
 }
 
 impl Sandboxes {
-    /// Looks in `path_var` for what makes them. `own_program` is the harness's
-    /// program.
+    /// Looks for what makes them in the `$PATH` of this process, and nowhere
+    /// else: an agent's own `$PATH` also has directories that Ruvi fills with
+    /// downloaded programs. `own_program` is the harness's program.
     #[must_use]
-    pub fn new(own_program: PathBuf, path_var: Option<&OsStr>) -> Self {
+    pub fn new(own_program: PathBuf) -> Self {
+        let path_var = std::env::var_os(PATH_ENV);
         Self {
             own_program,
-            bubblewrap: Bubblewrap::find(path_var),
+            bubblewrap: Bubblewrap::find(path_var.as_deref()),
         }
     }
 

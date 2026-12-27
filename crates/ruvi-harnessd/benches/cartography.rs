@@ -69,7 +69,7 @@ mod linux {
             eprintln!("build the helper first: cargo build --release -p ruvi-harness-indexer");
             return ExitCode::FAILURE;
         };
-        let sandboxes = Sandboxes::new(trampoline, std::env::var_os("PATH").as_deref());
+        let sandboxes = Sandboxes::new(trampoline);
         if !sandboxes.available() {
             eprintln!("bwrap not found in PATH: the helper runs inside it");
             return ExitCode::FAILURE;

@@ -56,10 +56,7 @@ pub fn zone(
     }
     let path_var = std::env::var_os("PATH");
     Arc::new(ZoneCCommand {
-        sandboxes: Sandboxes::new(
-            PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
-            path_var.as_deref(),
-        ),
+        sandboxes: Sandboxes::new(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"))),
         leases: Arc::clone(leases) as Arc<dyn CommandLeases>,
         task_id: "probe-task".to_owned(),
         worktree: worktree.to_path_buf(),
