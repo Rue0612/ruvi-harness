@@ -59,6 +59,9 @@ struct Keep {
 enum Call {
     /// Calls Ruvi, and waits for its answer.
     Host(&'static str, Value),
+    /// Appends streamed text to one open block; consecutive writes for the
+    /// same tab and block merge while an earlier call is in flight.
+    Write { tab: u64, block: u64, text: String },
     /// Says that every call before it was answered.
     Reached(std::sync::mpsc::Sender<()>),
 }
@@ -91,19 +94,8 @@ impl Feed {
     /// A feed for the chat in `tab`, which tells `news` when what waits for
     /// the user changes.
     pub fn new(host: Host, tab: u64, news: News) -> Self {
-        let (calls, mut rx) = mpsc::unbounded_channel::<Call>();
-        tokio::spawn(async move {
-            while let Some(call) = rx.recv().await {
-                match call {
-                    Call::Host(method, params) => {
-                        let _ = host.request::<_, Value>(method, &params).await;
-                    }
-                    Call::Reached(told) => {
-                        let _ = told.send(());
-                    }
-                }
-            }
-        });
+        let (calls, rx) = mpsc::unbounded_channel::<Call>();
+        tokio::spawn(drain(host, rx));
         Self {
             tab,
             calls,
@@ -414,14 +406,63 @@ impl Feed {
                 if let Some((_, shown)) = state.shown.get_mut(&block) {
                     shown.push_str(&text);
                 }
-                let tab = TabRef(self.tab);
-                self.call(methods::CHAT_WRITE, &ChatWriteParams { tab, block, text });
+                let _ = self.calls.send(Call::Write {
+                    tab: self.tab,
+                    block,
+                    text,
+                });
                 (block, chars + added)
             } else {
                 self.end_stream(&mut state);
                 (self.append(&mut state, ChatBlockKind::Agent, text), added)
             });
             rest = tail;
+        }
+    }
+}
+
+/// Sends queued feed calls to Ruvi in strict FIFO order, merging consecutive
+/// queued `chat/write` deltas for the same tab and block.
+async fn drain(host: Host, mut rx: mpsc::UnboundedReceiver<Call>) {
+    let mut pending: Option<Call> = None;
+    while let Some(call) = match pending.take() {
+        Some(call) => Some(call),
+        None => rx.recv().await,
+    } {
+        match call {
+            Call::Host(method, params) => {
+                let _ = host.request::<_, Value>(method, &params).await;
+            }
+            Call::Write {
+                tab,
+                block,
+                mut text,
+            } => {
+                while let Ok(next) = rx.try_recv() {
+                    match next {
+                        Call::Write {
+                            tab: next_tab,
+                            block: next_block,
+                            text: next_text,
+                        } if next_tab == tab && next_block == block => {
+                            text.push_str(&next_text);
+                        }
+                        other => {
+                            pending = Some(other);
+                            break;
+                        }
+                    }
+                }
+                let params = ChatWriteParams {
+                    tab: TabRef(tab),
+                    block,
+                    text,
+                };
+                let _ = host.request::<_, Value>(methods::CHAT_WRITE, &params).await;
+            }
+            Call::Reached(told) => {
+                let _ = told.send(());
+            }
         }
     }
 }
