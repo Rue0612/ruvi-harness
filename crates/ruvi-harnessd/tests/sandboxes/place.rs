@@ -27,9 +27,10 @@ const PARENT: &str = "/tmp";
 /// Length of a shim's name, which is a hash of the project's path.
 const SHIM_NAME_LEN: usize = 32;
 /// Names with a number or a random part, and what is written for them.
-const NAMES: [(&str, &str); 6] = [
+const NAMES: [(&str, &str); 7] = [
     ("agent-project-", "agent-project-N"),
     ("proofs-project-", "proofs-project-N"),
+    ("lent-project-", "lent-project-N"),
     ("reader-project-", "reader-project-N"),
     ("ruvi-ro-empty-", "ruvi-ro-empty-N"),
     ("merge-", "merge-N"),

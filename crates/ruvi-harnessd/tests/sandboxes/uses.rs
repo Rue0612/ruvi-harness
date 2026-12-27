@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use ruvi_harness_sandbox::{RunStop, Sandboxes};
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
+use ruvi_harnessd::agent_shell_git::ZoneCGit;
 use ruvi_harnessd::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::config_backends::BackendConfig;
@@ -46,8 +47,28 @@ pub fn agent(place: &Place) {
 
 /// A command of an agent: Cargo, with the build directory it keeps.
 pub fn command(place: &Place) {
-    let dir = place.dir("command");
-    let worktree = place.dir("command/worktree");
+    let cargo = ZoneCCargo {
+        zone: Arc::new(console(place, "command")),
+        target_dir: place.dir("command").join("target"),
+        home: std::env::var_os("HOME").map(PathBuf::from),
+        timeout: LIMIT,
+        incremental: true,
+    };
+    cargo.run(&["check".to_owned()]).unwrap();
+}
+
+/// Every other command: Git, searches and edits of files get nothing kept and
+/// no home.
+pub fn plain_command(place: &Place) {
+    let git = ZoneCGit {
+        zone: Arc::new(console(place, "plain")),
+    };
+    git.run(&["status".to_owned()]).unwrap();
+}
+
+fn console(place: &Place, name: &str) -> ZoneCCommand {
+    let dir = place.dir(name);
+    let worktree = place.dir(&format!("{name}/worktree"));
     fs::write(worktree.join(".env"), "TOKEN=a-long-secret-value\n").unwrap();
     let canary = dir.join("canary.env");
     fs::write(&canary, "TOKEN=canary\n").unwrap();
@@ -55,7 +76,7 @@ pub fn command(place: &Place) {
     fs::create_dir_all(git.zone().dir).unwrap();
     fs::write(git.zone().link, "").unwrap();
     let path_var = std::env::var_os("PATH");
-    let zone = ZoneCCommand {
+    ZoneCCommand {
         sandboxes: Sandboxes::new(place.daemon()),
         leases: Arc::new(NoLimit),
         task_id: "task".to_owned(),
@@ -66,15 +87,7 @@ pub fn command(place: &Place) {
         path_var,
         seq: AtomicU64::new(0),
         stop: RunStop::default(),
-    };
-    let cargo = ZoneCCargo {
-        zone: Arc::new(zone),
-        target_dir: dir.join("target"),
-        home: std::env::var_os("HOME").map(PathBuf::from),
-        timeout: LIMIT,
-        incremental: true,
-    };
-    cargo.run(&["check".to_owned()]).unwrap();
+    }
 }
 
 pub fn sign_in(place: &Place) {
@@ -127,10 +140,21 @@ pub fn file_merge(place: &Place) {
 /// Its one-shot programs and the one that stays.
 pub fn git_reader(place: &Place) {
     let repo = project(place, "reader-project");
-    let (shims, objects) = (place.dir("shims"), repo.join(".git/objects"));
-    let spec = GitReaderSpec::new(place.daemon(), shims, objects).unwrap();
+    read_with(place, &repo, repo.join(".git/objects"), None);
+}
+
+/// The copy of a project borrows the project's objects.
+pub fn git_reader_of_a_copy(place: &Place) {
+    let repo = project(place, "lent-project");
+    let own = place.dir("copy-objects");
+    read_with(place, &repo, own, Some(repo.join(".git/objects")));
+}
+
+fn read_with(place: &Place, repo: &Path, objects: PathBuf, lender: Option<PathBuf>) {
+    let mut spec = GitReaderSpec::new(place.daemon(), place.dir("shims"), objects).unwrap();
+    spec.lender = lender;
     let mut reader = GitReader::open(spec).unwrap();
-    let head = ObjectId::parse(&git(&repo, &["rev-parse", "HEAD"])).unwrap();
+    let head = ObjectId::parse(&git(repo, &["rev-parse", "HEAD"])).unwrap();
     let tree = reader.tree_of(head).unwrap();
     assert_eq!(reader.list_tree(tree).unwrap().files.len(), 2);
 }

@@ -26,9 +26,10 @@ fn main() {
         return;
     }
     let place = place::Place::here();
-    let uses: [(&str, place::Ask); 9] = [
+    let uses: [(&str, place::Ask); 11] = [
         ("agent", uses::agent),
         ("command", uses::command),
+        ("plain_command", uses::plain_command),
         ("sign_in", uses::sign_in),
         ("sign_in_in_the_browser", uses::sign_in_in_the_browser),
         ("model_check", uses::model_check),
@@ -36,6 +37,7 @@ fn main() {
         (place::PROOFS, uses::proofs),
         ("file_merge", uses::file_merge),
         ("git_reader", uses::git_reader),
+        ("git_reader_of_a_copy", uses::git_reader_of_a_copy),
     ];
     let changed: Vec<&str> = uses
         .into_iter()

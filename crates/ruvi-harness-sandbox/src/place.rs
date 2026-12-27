@@ -96,3 +96,48 @@ impl Launch for Sandbox {
         self.place.start(&self.request, pipes)
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::policy::ResourceLimits;
+    use crate::request::Network;
+    use crate::running::Output;
+
+    /// Without what makes a sandbox the program must not run at all.
+    #[test]
+    fn nothing_starts_without_a_sandbox() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ran = tmp.path().join("ran");
+        let place = Sandboxes {
+            own_program: PathBuf::from("/bin/sh"),
+            bubblewrap: None,
+        };
+        assert!(!place.available());
+        let request = SandboxRequest {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), format!(": > '{}'", ran.display()).into()],
+            env: Vec::new(),
+            working_dir: tmp.path().to_path_buf(),
+            read: vec![PathBuf::from("/")],
+            write: vec![tmp.path().to_path_buf()],
+            execute: vec![PathBuf::from("/")],
+            mounts: BTreeMap::new(),
+            network: Network::None,
+            limits: ResourceLimits::default(),
+        };
+        let pipes = Pipes {
+            stdin: false,
+            stdout: Output::Discard,
+            stderr: Output::Discard,
+        };
+        let started = place.sandbox(request).launch(pipes);
+        if let Ok(mut running) = started {
+            running.wait().unwrap();
+            panic!("it started, and ran: {}", ran.exists());
+        }
+        assert!(!ran.exists());
+    }
+}
