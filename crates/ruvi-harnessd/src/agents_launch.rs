@@ -113,7 +113,7 @@ pub struct LaunchInputs<'a> {
     pub told_first: Option<String>,
     /// The login it uses, if the harness keeps one for it.
     pub sign_in: Option<&'a SignIn>,
-    /// Most sensitive keys the worktree's `.env` may have.
+    /// Most sensitive values the worktree's `.env` may have.
     pub max_env_secrets: usize,
 }
 
