@@ -122,6 +122,7 @@ impl Chats {
             (true, SignedOut::Before) => Some(sent),
             (true, SignedOut::Midway) => Some(Message {
                 text: GO_ON.to_owned(),
+                images: Vec::new(),
                 marked: 0,
                 marks: Vec::new(),
                 ..sent

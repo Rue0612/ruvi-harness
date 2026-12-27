@@ -189,19 +189,22 @@ impl Chats {
         }
     }
 
-    /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,
-    /// after the turns this chat still waits for. Unknown inputs are ignored.
+    /// `ui/input/submit`: a new turn, after those the chat still waits for.
     pub fn submit(&self, host: &Host, params: Value) {
         let Ok(p) = serde_json::from_value::<UiInputSubmitParams>(params) else {
             return;
         };
-        self.send(host, p.input.0, &p.text, &p.marked);
+        self.send_with(host, p.input.0, (&p.text, p.images), &p.marked);
     }
 
-    /// Sends `text` from the box `input` to its agent, as a reply to the
-    /// `marked` blocks.
+    /// Sends `text` from the box `input`, as a reply to the `marked` blocks.
     pub fn send(&self, host: &Host, input: u64, text: &str, marked: &[u64]) {
-        let text = text.trim();
+        self.send_with(host, input, (text, Vec::new()), marked);
+    }
+
+    /// [`Self::send`], with the image files that go with the text.
+    fn send_with(&self, host: &Host, input: u64, said: (&str, Vec<String>), marked: &[u64]) {
+        let (text, images) = (said.0.trim(), said.1);
         let chats = self.lock();
         let Some(chat) = chats.get(&input) else {
             return;
@@ -211,6 +214,7 @@ impl Chats {
         }
         let message = Message {
             text: text.to_owned(),
+            images,
             mode: chat.mode,
             marked: marked.len(),
             marks: chat.feed.marked(marked),
@@ -239,6 +243,7 @@ impl Chats {
                     feed: feed.clone(),
                     feedback: chats.outcomes.feedback(&target),
                     text: message.text,
+                    images: message.images,
                     mode: message.mode,
                     marked: message.marked,
                     marks: message.marks,
@@ -266,8 +271,7 @@ impl Chats {
         });
     }
 
-    /// Takes a `ui/input/key`: switches the mode of the chat's next message.
-    /// The turn that runs keeps the one it started in.
+    /// `ui/input/key`: switches the mode of the next message, not the turn's.
     pub fn key(&self, host: &Host, params: Value) {
         let Ok(p) = serde_json::from_value::<UiInputKeyParams>(params) else {
             return;
@@ -416,6 +420,7 @@ pub async fn open(
         prompt: Some(INPUT_PROMPT.to_owned()),
         placeholder: Some(INPUT_PLACEHOLDER.to_owned()),
         keys: ai::box_keys(&start),
+        images: true,
     };
     let input = host
         .request::<_, UiInputOpenResult>(methods::UI_INPUT_OPEN, &input_params)

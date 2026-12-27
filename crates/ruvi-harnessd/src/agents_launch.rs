@@ -23,6 +23,7 @@ use crate::agent_activity::{Activity, Changes};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_home::{self, AgentHome};
+use crate::agent_images;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
 use crate::agent_shell_cargo::TurnMode;
@@ -264,6 +265,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     }
     let slot = AgentSlot {
         info: agent_info(input, session.session_id, log),
+        images_dir: agent_images::dir_in(&dirs.home, &caps),
         git: input.git.clone(),
         backend: Arc::new(Mutex::new(backend)),
         cancel,

@@ -83,6 +83,9 @@ pub(crate) struct ZoneResources {
 pub struct AgentSlot {
     /// What the agent is.
     pub info: AgentInfo,
+    /// Where copies of the images sent to the agent go; `None` when its
+    /// backend takes none.
+    pub images_dir: Option<PathBuf>,
     /// The git directory the agent sees.
     pub git: AgentGit,
     /// The backend, locked for the whole of a turn.

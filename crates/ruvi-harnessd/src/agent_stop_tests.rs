@@ -56,6 +56,7 @@ fn start_turn(
         let mut backend = backend.lock().unwrap();
         locked.send(()).unwrap();
         let request = PromptRequest {
+            images: Vec::new(),
             session_id: "s-1".to_owned(),
             prompt,
             mode: ExecutionMode::Build,
