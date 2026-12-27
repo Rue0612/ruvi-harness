@@ -85,6 +85,7 @@ mod model_probe;
 pub mod models;
 pub mod mutation;
 pub mod peer;
+mod private_store;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;

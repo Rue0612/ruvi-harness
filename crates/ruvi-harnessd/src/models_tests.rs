@@ -52,7 +52,7 @@ fn the_choices_outlive_the_daemon() {
     assert_eq!(again.own(ModelUse::Chats), Some(opus));
     assert_eq!(again.seen("claude"), ["opus", "sonnet"]);
 
-    fs::write(dir.path().join(MODELS_FILE), "{").unwrap();
+    std::fs::write(dir.path().join(MODELS_FILE), "{").unwrap();
     assert_eq!(Models::new(dir.path()).own(ModelUse::Chats), None);
 }
 
