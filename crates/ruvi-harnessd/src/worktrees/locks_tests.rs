@@ -1,10 +1,13 @@
 //! Who may take the worktree of an agent, on real git repositories and with
 //! real processes.
 
+use std::fs::Permissions;
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
+use super::super::Identity;
 use super::super::hardening_tests::{Fixture, fixture, run_git};
 use super::*;
 
@@ -47,6 +50,11 @@ impl Agent {
             &self.fx.repo,
             &["worktree", "lock", "--reason", reason, "--", path],
         );
+    }
+
+    fn unlock_in_git(&self) {
+        let path = self.path.to_str().unwrap();
+        run_git(&self.fx.repo, &["worktree", "unlock", "--", path]);
     }
 
     /// Neither the cleaning nor `:harness discard` takes the files.
@@ -92,7 +100,7 @@ fn other_daemon() {
         return;
     };
     let store = WorktreeStore::open(repo.as_ref(), data.as_ref()).unwrap();
-    let _lock = store.lock_for_agent(id.to_str().unwrap()).unwrap().unwrap();
+    let _lock = store.lock_for_agent(id.to_str().unwrap()).unwrap();
     println!("{HELD}");
     // Until it is killed, or the test that started it is gone.
     let _ = std::io::stdin().read_line(&mut String::new());
@@ -102,7 +110,6 @@ fn other_daemon() {
 fn the_lock_of_an_agent_ends_with_it() {
     let agent = Agent::new();
     let lock = agent.store.lock_for_agent(&agent.id).unwrap();
-    assert!(lock.is_some());
     assert_eq!(agent.reason().as_deref(), Some(AGENT_LOCK_REASON));
     agent.assert_kept();
     assert_eq!(agent.reason().as_deref(), Some(AGENT_LOCK_REASON));
@@ -129,10 +136,7 @@ fn an_agent_of_another_daemon_keeps_its_worktree_until_that_is_killed() {
     agent.assert_kept();
     let mine = agent.store.lock_for_agent(&agent.id);
     assert!(matches!(mine, Err(WorktreeError::Locked { .. })));
-    agent
-        .store
-        .unlock_entry(&agent.store.get(&agent.id).unwrap())
-        .unwrap();
+    agent.unlock_in_git();
     let mine = agent.store.lock_for_agent(&agent.id);
     assert!(matches!(mine, Err(WorktreeError::Locked { .. })));
     agent.assert_kept();
@@ -155,7 +159,6 @@ fn an_agent_goes_on_in_the_worktree_of_a_daemon_that_was_killed() {
     other.wait().unwrap();
 
     let lock = agent.store.lock_for_agent(&agent.id).unwrap();
-    assert!(lock.is_some());
     agent.assert_kept();
     drop(lock);
     assert_eq!(agent.reason(), None);
@@ -166,13 +169,12 @@ fn a_lock_of_the_user_stays() {
     let agent = Agent::new();
     for reason in ["mine", ""] {
         agent.lock_in_git(reason);
-        assert!(agent.store.lock_for_agent(&agent.id).unwrap().is_none());
+        let lock = agent.store.lock_for_agent(&agent.id).unwrap();
+        agent.assert_kept();
+        drop(lock);
         agent.assert_kept();
         assert_eq!(agent.reason().as_deref(), Some(reason));
-        agent
-            .store
-            .unlock_entry(&agent.store.get(&agent.id).unwrap())
-            .unwrap();
+        agent.unlock_in_git();
     }
 }
 
@@ -182,7 +184,9 @@ fn a_lock_of_an_older_version_stays_and_says_how_to_end_it() {
     for reason in [LIVE_OLD, DEAD_OLD] {
         let agent = Agent::new();
         agent.lock_in_git(reason);
-        assert!(agent.store.lock_for_agent(&agent.id).unwrap().is_none());
+        let lock = agent.store.lock_for_agent(&agent.id).unwrap();
+        agent.assert_kept();
+        drop(lock);
         agent.assert_kept();
         assert_eq!(agent.reason().as_deref(), Some(reason));
 
@@ -223,4 +227,74 @@ fn a_worktree_that_cannot_be_locked_is_kept_and_gets_no_agent() {
     let lock = agent.store.lock_for_agent_with(&agent.id, no_locks);
     assert!(matches!(lock, Err(WorktreeError::NoLocks { .. })));
     assert_eq!(agent.reason().as_deref(), Some(AGENT_LOCK_REASON));
+}
+
+/// The user, or an older version, had it locked and unlocks it meanwhile.
+#[test]
+fn an_agent_keeps_a_worktree_that_was_locked_before_it() {
+    for reason in ["mine", DEAD_OLD] {
+        let agent = Agent::new();
+        agent.lock_in_git(reason);
+        let lock = agent.store.lock_for_agent(&agent.id).unwrap();
+        agent.unlock_in_git();
+        agent.assert_kept();
+        drop(lock);
+        agent.assert_can_go();
+    }
+}
+
+#[test]
+fn an_agent_keeps_a_worktree_whose_commits_were_reviewed() {
+    let agent = Agent::new();
+    std::fs::write(agent.path.join("new.txt"), "work").unwrap();
+    let who = Identity {
+        name: "t".to_owned(),
+        email: "t@example.invalid".to_owned(),
+    };
+    agent.store.checkpoint(&agent.id, "work", &who).unwrap();
+    let lock = agent.store.lock_for_agent(&agent.id).unwrap();
+    agent.unlock_in_git();
+    let entry = agent.store.get(&agent.id).unwrap();
+    let cleaned = agent.store.clean(&entry);
+    assert!(matches!(cleaned, Err(WorktreeError::Locked { .. })));
+    agent.lock_in_git(AGENT_LOCK_REASON);
+    drop(lock);
+    agent.store.clean(&entry).unwrap();
+    assert!(!agent.path.exists());
+}
+
+/// The agent before it ends just when the next one starts.
+#[test]
+fn an_agent_does_not_count_on_a_lock_that_goes() {
+    let agent = Agent::new();
+    agent.lock_in_git(AGENT_LOCK_REASON);
+    let take = |dir| {
+        agent.unlock_in_git();
+        FileLock::take(dir)
+    };
+    let _lock = agent.store.lock_for_agent_with(&agent.id, take).unwrap();
+    assert_eq!(agent.reason().as_deref(), Some(AGENT_LOCK_REASON));
+}
+
+#[test]
+fn an_agent_that_closed_its_directory_does_not_block_it() {
+    let agent = Agent::new();
+    let closed = Permissions::from_mode(0o300);
+    std::fs::set_permissions(&agent.path, closed).unwrap();
+    drop(agent.store.lock_for_agent(&agent.id).unwrap());
+    let mode = std::fs::metadata(&agent.path).unwrap().permissions().mode();
+    assert_eq!(mode & OWNER_RIGHTS, OWNER_RIGHTS);
+    agent.assert_can_go();
+}
+
+/// Git leaves an empty lock when the disk is full.
+#[test]
+fn a_lock_git_could_not_write_goes() {
+    let agent = Agent::new();
+    agent.lock_in_git("");
+    agent.store.unlock_half_made(&agent.id);
+    assert_eq!(agent.reason(), None);
+    agent.lock_in_git("mine");
+    agent.store.unlock_half_made(&agent.id);
+    assert_eq!(agent.reason().as_deref(), Some("mine"));
 }
