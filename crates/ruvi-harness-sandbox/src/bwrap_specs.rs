@@ -185,6 +185,7 @@ impl StubGuard {
     }
 
     /// Removes `dir` (the empty read-only overlay source) on drop.
+    #[cfg(target_os = "linux")]
     pub(crate) fn own_empty_ro_dir(&mut self, dir: PathBuf) {
         self.empty_ro_dir = Some(dir);
     }

@@ -36,6 +36,7 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
 
 - `./scripts/check.sh --fast`: formatting, 500-line file-size limit, and strict Clippy. `.githooks/pre-commit` runs the same; its header says how to install a copy. If you previously enabled `core.hooksPath`, clear it first with `git config --unset core.hooksPath`.
 - `./scripts/check.sh`: full CI parity (use `--allow-missing-tools` if Rust 1.89 or `cargo-deny` is not installed locally).
+- macOS CI (`.github/workflows/macos.yml`) enforces strict Clippy (`-D warnings`) on macOS before running tests. Locally on macOS, run `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 
 Hooks remain strictly opt-in for human developers; per rule 10, `ruvi-harness` never enables or executes repository hooks inside agent worktrees.
 
