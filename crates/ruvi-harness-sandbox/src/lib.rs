@@ -76,6 +76,7 @@ mod run_stop;
 #[cfg(target_os = "linux")]
 mod seccomp;
 mod shim_mounts;
+mod short_secret;
 #[cfg(unix)]
 pub mod unix_socket;
 mod zone_a;

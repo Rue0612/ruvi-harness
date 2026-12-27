@@ -22,6 +22,7 @@ use crate::canary_patterns::{
     base64_canary_variants, json_unescape_if_present, percent_decode_if_present,
 };
 use crate::env_file::{EnvEntry, parse_env_file};
+use crate::short_secret::refuse_short_secrets;
 
 /// Prefix of every generated canary token.
 pub const CANARY_PREFIX: &str = "RUVI_CANARY_";
@@ -45,6 +46,7 @@ const SENSITIVE_KEY_MARKERS: &[&str] = &[
     "SECRET",
     "TOKEN",
     "PASS",
+    "PWD",
     "AUTH",
     "CREDENTIAL",
     "DSN",
@@ -245,9 +247,11 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
 /// # Errors
 ///
 /// Registers nothing and names the line when the file can't be read with
-/// certainty.
+/// certainty, or a password, key or token in it is too short to look for.
 pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> io::Result<String> {
-    Ok(replace_sensitive(&parse_env_file(original)?, registry))
+    let entries = parse_env_file(original)?;
+    refuse_short_secrets(original, &entries)?;
+    Ok(replace_sensitive(&entries, registry))
 }
 
 fn replace_sensitive(entries: &[EnvEntry<'_>], registry: &mut CanaryRegistry) -> String {
@@ -309,9 +313,10 @@ fn check_secret_limit(entries: &[EnvEntry<'_>], max_secrets: usize) -> io::Resul
 /// [`MAX_ENV_FILE_BYTES`]), replaces sensitive values with canary tokens via
 /// [`build_canary_env`], and atomically writes `dest_file` (`0400` on Unix).
 ///
-/// Fails, registering nothing, when the file can't be read with certainty or
-/// has more than `max_secrets` sensitive values, counting each line of a long
-/// one: the secret check's memory grows with each.
+/// Fails, registering nothing, when the file can't be read with certainty, a
+/// password, key or token in it is too short to look for, or it has more than
+/// `max_secrets` sensitive values, counting each line of a long one: the secret
+/// check's memory grows with each.
 pub fn write_canary_env_file(
     source_env: &Path,
     dest_file: &Path,
@@ -320,6 +325,7 @@ pub fn write_canary_env_file(
 ) -> io::Result<()> {
     let original = read_regular_env_file(source_env)?;
     let entries = parse_env_file(&original)?;
+    refuse_short_secrets(&original, &entries)?;
     check_secret_limit(&entries, max_secrets)?;
     let sanitized = replace_sensitive(&entries, registry);
     let parent = dest_file.parent().unwrap_or_else(|| Path::new("."));

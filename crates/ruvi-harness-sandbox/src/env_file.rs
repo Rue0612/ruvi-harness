@@ -11,7 +11,7 @@ use crate::canary::is_sensitive_env_key;
 
 /// Minimum length of a value the secret check looks for, to avoid false
 /// positives on trivial values like `0` or `false`.
-const MIN_WATCHED_LEN: usize = 6;
+pub(crate) const MIN_WATCHED_LEN: usize = 6;
 /// Characters that end a line: some loaders also take a lone `\r`.
 const LINE_ENDS: [char; 2] = ['\r', '\n'];
 /// Characters that open and close a quoted value.
@@ -54,6 +54,25 @@ impl EnvAssignment<'_> {
     /// Whether every loader reads an empty value.
     pub(crate) fn is_empty(&self) -> bool {
         self.readings.iter().all(|reading| reading.is_empty())
+    }
+
+    /// The shortest value a loader may take from it, with its escapes decoded
+    /// and, for an unquoted value, without quotes; `None` when all are empty.
+    /// A comment after an empty value doesn't count.
+    pub(crate) fn shortest_value(&self) -> Option<String> {
+        let is_comment = |text: &str| {
+            !self.quoted && text.starts_with('#') && text.contains(char::is_whitespace)
+        };
+        let value = self
+            .readings
+            .iter()
+            .find(|text| !text.is_empty() && !is_comment(text))?;
+        let decoded = unescape(value);
+        Some(if self.quoted {
+            decoded
+        } else {
+            decoded.replace(QUOTES, "")
+        })
     }
 
     /// The texts that give the value away: as written, with its backslash
@@ -281,7 +300,7 @@ fn next_line(text: &str, from: usize) -> usize {
 }
 
 /// The error for the line of `text` that holds `at`.
-fn refused(text: &str, at: usize, why: &str) -> io::Error {
+pub(crate) fn refused(text: &str, at: usize, why: &str) -> io::Error {
     let before = &text[..at];
     let line = 1 + before.matches(LINE_ENDS).count() - before.matches("\r\n").count();
     io::Error::new(
