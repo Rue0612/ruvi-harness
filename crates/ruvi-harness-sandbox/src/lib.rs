@@ -108,6 +108,8 @@ pub use self::egress_proxy::{
 };
 #[cfg(unix)]
 pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};
+pub use self::env_guards::is_secret_env_name;
+pub use self::env_overlay::HIDDEN_VALUE;
 pub use self::envrc::watch_envrc;
 pub use self::git_shim::{GIT_SHIM_SAFETY_ARGS, GitShimDecision, classify_git};
 pub use self::helper::{HelperSpec, helper_bwrap_args};

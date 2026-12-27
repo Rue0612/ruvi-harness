@@ -32,6 +32,7 @@ use crate::git::{Git, GitError};
 
 mod accepted;
 mod agent_git;
+mod agent_git_hidden;
 mod changes;
 mod ids;
 pub mod include;
