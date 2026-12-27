@@ -135,8 +135,8 @@ impl Answers {
     }
 }
 
-/// Whether the address `rest`, without its scheme, is of a site that isn't on
-/// this computer.
+/// Whether the address `rest`, without its scheme, is of a site, going by
+/// its name, and not of this computer.
 fn is_a_site(rest: &str) -> bool {
     let place = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
     let (host, port) = place.split_once(':').unwrap_or((place, ""));

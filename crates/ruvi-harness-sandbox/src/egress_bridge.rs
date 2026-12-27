@@ -19,7 +19,7 @@ const BRIDGE_IO_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(not(test))]
 pub(crate) const MAX_QUIET: Duration = Duration::from_secs(5 * 60);
 #[cfg(test)]
-pub(crate) const MAX_QUIET: Duration = Duration::from_secs(1);
+pub(crate) const MAX_QUIET: Duration = Duration::from_secs(2);
 const RELAY_BUF_BYTES: usize = 16 * 1024;
 /// Loopback address with a port chosen by the kernel.
 pub(crate) const LOOPBACK_ANY_PORT: &str = "127.0.0.1:0";

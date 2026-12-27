@@ -410,7 +410,8 @@ fn a_connection_too_many_is_told_so_and_works_once_one_ends() {
         std::thread::sleep(std::time::Duration::from_millis(20));
         open().1
     });
-    assert!(again.take(100).any(|status| status == "HTTP/1.1 200"));
+    // Before the crowd is quiet for too long.
+    assert!(again.take(50).any(|status| status == "HTTP/1.1 200"));
 }
 
 #[test]
@@ -432,7 +433,10 @@ fn a_tunnel_that_is_quiet_both_ways_ends() {
     // It stays, and says nothing.
     let _held = site.accept().unwrap();
     client.set_read_timeout(Some(MAX_QUIET * 10)).unwrap();
+    let start = std::time::Instant::now();
     let mut answer = String::new();
     client.read_to_string(&mut answer).unwrap();
+    // Some slack: the count began before `start`.
+    assert!(start.elapsed() > MAX_QUIET / 2);
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
 }

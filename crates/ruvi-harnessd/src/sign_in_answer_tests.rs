@@ -58,6 +58,8 @@ fn a_page_whose_answer_anybody_could_send_is_refused() {
         "redirect_uri=http://localhost/callback&state=a".to_owned(),
         "redirect_uri=https://localhost:45123/callback&state=a".to_owned(),
         "redirect_uri=https://127.0.0.1/callback&state=a".to_owned(),
+        "redirect_uri=https://127.1.0x/callback&state=a".to_owned(),
+        "redirect_uri=https://localhost.localdomain/callback&state=a".to_owned(),
         "redirect_uri=https://login.example.com:x@localhost/&state=a".to_owned(),
         "redirect_uri=//localhost:45123/callback&state=a".to_owned(),
         "redirect_uri=%20http://login.example.com/&state=a".to_owned(),
