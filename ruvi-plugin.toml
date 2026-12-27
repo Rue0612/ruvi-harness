@@ -17,12 +17,13 @@ aarch64-macos = "ruvi-harness-aarch64-macos"
 
 # The daemon and, beside it, the program that reads code for the map. Ruvi
 # installs both with the plugin and starts the daemon when it is first needed
-# (`:help plugin-service`). It ends by itself once every Ruvi has closed and no
-# agent works (harness decision 0074).
+# (`:help plugin-service`), once for each project, in a sandbox. `request` is
+# what that sandbox may give it: the user allows it in
+# `[plugin.ruvi-harness.service]`. The daemon ends by itself once every Ruvi of
+# its project has closed and no agent works (harness decision 0074).
 [service]
 command = ["ruvi-harnessd", "--exit-when-unused"]
-stop    = ["ruvi-harnessd", "stop"]
-socket  = "daemon.sock"
+request = ["project-read", "exec", "listen-local"]
 
 [service.files.ruvi-harnessd]
 x86_64-linux  = "ruvi-harnessd-x86_64-linux"
@@ -72,10 +73,9 @@ keys = [{ mode = "n", lhs = "<leader>hn", command = "Harness", desc = "[H]arness
 startup  = true
 
 [permissions]
-# Narrowed zero-trust thin-plugin grants (ADR 0015):
-# `:harness` forwards requests over `daemon.sock` inside Ruvi's plugin data dir
-# (`listen-local`) to `ruvi-harnessd`; no `exec`, `network`, or `git-write` in the editor sandbox.
-# `open-links` lets it ask Ruvi to open the page where you sign in: Ruvi shows
-# the address and asks every time. `service` lets it ask Ruvi to start the
-# daemon above, which runs outside the sandbox: Ruvi asks the first time.
-request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "service"]
+# What the plugin itself needs in the editor (ADR 0015). It runs no programs,
+# reaches no site and writes nothing in the project. `listen-local` lets the
+# plugins of the open Ruvis tell each other which agents run, for the map of
+# every project. `open-links` lets it ask Ruvi to open the page where you sign
+# in: Ruvi shows the address and asks every time.
+request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links"]

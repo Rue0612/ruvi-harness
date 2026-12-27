@@ -52,24 +52,28 @@ The full plan is in [`TASKS.md`](./TASKS.md).
 
 ## Install
 
-You need Linux 5.13+ with Landlock, `bwrap` (bubblewrap), and a Git with the fix for [CVE-2026-111760](./docs/cartography-git-access.md): 2.56.1, or the latest patch of 2.50 to 2.55. Add this to `~/.config/ruvi/config.toml`:
+You need Linux 5.13+ with Landlock, bubblewrap 0.12 or newer, and a Git with the fix for [CVE-2026-111760](./docs/cartography-git-access.md): 2.56.1, or the latest patch of 2.50 to 2.55. Add this to `~/.config/ruvi/config.toml`:
 
 ```toml
 [plugin.ruvi-harness]
 url     = "https://github.com/Rue0612/ruvi-harness"
 version = "0.1"
-allow   = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "service"]
+allow   = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links"]
+
+[plugin.ruvi-harness.service] # the daemon, which runs the agents
+allow = ["project-read", "exec", "listen-local"]
 
 [plugin.ruvi-harness.config.agents.claude]
-kind         = "driver"
-url          = "https://github.com/Rue0612/ruvi-harness-claude-driver"
-version      = "0.1"
-egress_hosts = ["api.anthropic.com", "platform.claude.com"] # the second is for the sign-in
+kind    = "driver"
+url     = "https://github.com/Rue0612/ruvi-harness-claude-driver"
+version = "0.1"
+sites   = ["api.anthropic.com", "platform.claude.com"] # the second is for the sign-in
 ```
 
-Then open `ruvi` in a project and type `:harness`. Ruvi downloads the rest in the background: the plugin, its daemon, the driver, and Claude Code, once Anthropic's signature on it checks out. The first time, it asks before it starts the daemon. Press `<Esc>` and `s` to sign in.
+Then open `ruvi` in a project and type `:harness`. Ruvi downloads the rest in the background: the plugin, its daemon, the driver, and Claude Code, once Anthropic's signature on it checks out. Press `<Esc>` and `s` to sign in.
 
-- **The daemon** (`ruvi-harnessd`) runs outside Ruvi's plugin sandbox, as you, because it starts the agents and their sandboxes. It needs the word `service` in `allow` and your yes on screen. When every Ruvi has closed, it lets the agents finish and ends ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)).
+- **The daemon** (`ruvi-harnessd`) runs in a sandbox that Ruvi makes, one for each project. It reads that project and never writes in it. Of the rest of your files it sees only the programs you can run, and it reaches only the `sites` above. Each agent runs in a smaller sandbox inside those limits. Without the `service` section nothing starts, and Ruvi shows the lines to add.
+- **Closing:** when every Ruvi of the project has closed, the daemon lets the agents finish and ends ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)).
 - **Updates:** `ruvi --update-plugin ruvi-harness`, or `u` in `:packages`. Agents at work finish first, then the new version takes over and the chats go on.
 - **Removing:** `ruvi --remove-plugin ruvi-harness` ends the daemon and deletes the programs. Chats, worktrees and the agents' login stay in `~/.local/share/ruvi/plugin-data/ruvi-harness`.
 - **On Windows,** use it in WSL. WSL stops when its last terminal closes, and the agents at work with it, unless you turn off its [idle timeouts](https://github.com/microsoft/WSL/issues/13291).
