@@ -1,6 +1,6 @@
 //! The home's line of sign-ins, and its window (harness ADR `0058`).
 
-use std::path::Path;
+use crate::daemon::Daemon;
 
 use ruvi_plugin_sdk::protocol::{HomeItem, HomeItemKind, Span, Style};
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -29,7 +29,7 @@ pub(crate) fn line(key: &str, who: &Span) -> HomeItem {
 impl Home {
     /// Asks the daemon who the agents are signed in as, and shows it in the
     /// menu.
-    pub(crate) async fn ask_sign_ins(&self, socket: &Path) {
+    pub(crate) async fn ask_sign_ins(&self, socket: &Daemon) {
         // A daemon from before the sign-ins has none to show.
         let agents = list(socket).await.unwrap_or_default();
         if let Some(tab) = self.tab() {
@@ -38,7 +38,7 @@ impl Home {
     }
 
     /// Does what a line of the window says, and shows who is signed in then.
-    pub(crate) async fn take_sign_in(&self, host: &Host, socket: &Path, row: Row) {
+    pub(crate) async fn take_sign_in(&self, host: &Host, socket: &Daemon, row: Row) {
         if self.sign_ins.take(host, row).await {
             self.ask_sign_ins(socket).await;
         }

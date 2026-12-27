@@ -63,7 +63,7 @@ async fn reopened_with(
     let target = Target {
         id: ID.to_owned(),
         project_root: dir.path().join("project"),
-        socket: dir.path().join("daemon.sock"),
+        socket: dir.path().join("daemon.sock").into(),
     };
     let (host, chats) = (
         ruvi.host.clone(),
@@ -182,7 +182,7 @@ async fn a_message_sent_while_it_opens_waits() {
     let target = Target {
         id: ID.to_owned(),
         project_root: dir.path().join("project"),
-        socket: dir.path().join("daemon.sock"),
+        socket: dir.path().join("daemon.sock").into(),
     };
     let (host, chats) = (
         ruvi.host.clone(),

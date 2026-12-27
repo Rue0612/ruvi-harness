@@ -1,10 +1,11 @@
 //! The list of the project's agent worktrees in a window: `<CR>` opens one
 //! in a tab.
 
+use crate::daemon::Daemon;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
     Level, Span, Style, UiKeyParams, View, ViewId, ViewKind, ViewRef, methods,
 };
@@ -58,7 +59,7 @@ fn lines(worktrees: &[Item], running: &[Item]) -> Vec<Vec<Span>> {
 }
 
 /// The project's worktrees and running agents. Blocks on the daemon.
-fn fetch(root: PathBuf, socket: PathBuf) -> Result<(Vec<Item>, Vec<Item>), String> {
+fn fetch(root: PathBuf, socket: Daemon) -> Result<(Vec<Item>, Vec<Item>), String> {
     let client = DaemonClient::new(socket);
     let call =
         |method: &str, params: &Value| client.call(method, params).map_err(|err| err.to_string());
@@ -75,7 +76,7 @@ impl WorktreesView {
     }
 
     /// Opens the window on the worktrees of `root`.
-    pub async fn show(&self, host: &Host, root: PathBuf, socket: PathBuf) {
+    pub async fn show(&self, host: &Host, root: PathBuf, socket: Daemon) {
         let fetched = tokio::task::spawn_blocking(move || fetch(root, socket)).await;
         let (worktrees, running) = match fetched.unwrap_or_else(|err| Err(err.to_string())) {
             Ok((worktrees, _)) if worktrees.is_empty() => {
