@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{ChatBlockRef, ChatPlaceParams, TabRef, UiConfirmResult, methods};
 use serde_json::json;
 use tokio::sync::oneshot;

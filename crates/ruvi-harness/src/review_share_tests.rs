@@ -68,11 +68,12 @@ fn review(dir: &Path) -> Arc<OpenedReview> {
         before("new.rs", None, None),
         before("typed.rs", Some(3), Some("old\n")),
         before("rejected.rs", None, Some("old\n")),
+        before("gone.rs", None, Some("old\n")),
     ];
     Arc::new(OpenedReview {
         work: Arc::new(Work {
             target: Target {
-                socket: dir.join(DEFAULT_SOCKET_NAME),
+                socket: dir.join(DEFAULT_SOCKET_NAME).into(),
                 project_root: dir.to_path_buf(),
                 id: "a-1".to_owned(),
             },
@@ -104,6 +105,8 @@ async fn accepted_and_undone_code_is_sent() {
         { "path": "open.rs", "buffer": 1, "version": 7, "acceptedHunks": 1, "rejectedHunks": 1 },
         { "path": new, "acceptedHunks": 1, "rejectedHunks": 0 },
         { "path": "typed.rs", "buffer": 3, "version": 6, "acceptedHunks": 1, "rejectedHunks": 0 },
+        { "path": dir.path().canonicalize().unwrap().join("gone.rs"), "deleted": true,
+            "acceptedHunks": 1, "rejectedHunks": 0 },
         { "path": dir.path().join("rejected.rs"), "acceptedHunks": 0, "rejectedHunks": 1 },
     ] });
     shared.accepted(&ruvi("accepted\n"), review(dir.path()), &resolved);
@@ -114,6 +117,7 @@ async fn accepted_and_undone_code_is_sent() {
     assert_eq!(
         files,
         [
+            json!({ "path": "gone.rs", "before": "old\n", "after": null }),
             json!({ "path": "new.rs", "before": null, "after": "created\n" }),
             json!({ "path": "open.rs", "before": "old\n", "after": "accepted\n" }),
         ]

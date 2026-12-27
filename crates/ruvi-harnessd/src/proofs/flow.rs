@@ -6,7 +6,7 @@ use collective::cartography::symbol::LineSpan;
 use serde_json::{Value, json};
 
 use super::{Gate, GateResult, Proof, Unprovable};
-use crate::walkthrough::{MAX_NODE_BODY_CHARS, clip, symbol_node_id, symbol_title};
+use crate::walkthrough::{MAX_NODE_BODY_CHARS, Status, card, clip, symbol_node_id, symbol_title};
 
 /// Filter tag every proof and gate node carries.
 pub const PROOFS_TAG: &str = "proofs";
@@ -108,10 +108,23 @@ pub fn proof_node(test: &TestNode<'_>, proof: Proof) -> Value {
         "title": format!("{} · {badge}", symbol_title(&test.key.qualname, test.lines)),
         "body": body,
         "kind": kind,
+        "card": test_card(test.status),
         "target": target,
         "group": group_of(proof),
         "tags": tags,
     })
+}
+
+/// What happened to a test in this change; the title says what it proves.
+fn test_card(status: Option<&str>) -> Value {
+    let is = |other: Status| status == Some(other.tag());
+    if is(Status::Added) {
+        card("+ new test", Status::Added.style())
+    } else if is(Status::Changed) {
+        card("~ changed test", Status::Changed.style())
+    } else {
+        card("test", "muted")
+    }
 }
 
 /// The map group a test's node goes in.
@@ -162,6 +175,7 @@ pub fn untested_node(held: &[(String, String)]) -> Value {
         "title": UNTESTED_TITLE,
         "body": clip(&format!("{UNTESTED_BODY} {}", files.join(" ")), MAX_NODE_BODY_CHARS),
         "kind": "risk",
+        "card": card("no test ran", "risk"),
         "target": { "kind": "none" },
         "tags": [PROOFS_TAG, RISK_TAG],
     })
@@ -192,6 +206,11 @@ pub fn gate_node(results: &[(Gate, GateResult)]) -> Value {
         "title": GATES_TITLE,
         "body": body.join(" "),
         "kind": if failed { "risk" } else { "tip" },
+        "card": if failed {
+            card("a check did not pass", "risk")
+        } else {
+            card("all passed", "ok")
+        },
         "target": { "kind": "none" },
         "tags": tags,
     })

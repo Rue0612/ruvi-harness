@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
 use serde_json::Value;
 
-use super::super::{Start, open};
+use super::super::{Start, open, tests::start};
 use super::*;
 use crate::confirm::{ALLOW, DENY};
 use crate::test_daemon::{Ruvi, fake_calls};
@@ -56,7 +56,7 @@ impl Rig {
         let opening = tokio::spawn(async move {
             let start = Start {
                 asleep: true,
-                ..Start::default()
+                ..start()
             };
             open(&host, &chats, target, PathBuf::from("/w"), start).await
         });
@@ -72,7 +72,7 @@ impl Rig {
         Target {
             id: "c-5".to_owned(),
             project_root: self.root.clone(),
-            socket: self.dir.path().join(DEFAULT_SOCKET_NAME),
+            socket: self.dir.path().join(DEFAULT_SOCKET_NAME).into(),
         }
     }
 

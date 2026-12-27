@@ -7,8 +7,10 @@ use std::path::PathBuf;
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
-use super::{CANCEL_DELAY, EXPLAIN_ANSWER, Fixture, WAIT_PROMPT, call, start_agent};
+use super::{CANCEL_DELAY, Fixture, WAIT_PROMPT, call, start_agent};
 
+/// What the fake driver answers to an explanation, after `mode=<mode>`.
+pub const EXPLAIN_ANSWER: &str = "It now returns 43.";
 const LIB: &str = "src/lib.rs";
 const NEW_LIB: &str = "pub fn answer() -> u32 {\n    43\n}\n";
 

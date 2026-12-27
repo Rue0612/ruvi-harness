@@ -206,7 +206,7 @@ fn missing(screen: &mut Screen, one: &SignIn, sites: &[String]) {
     let why = format!("{program} signs in at a site that config.toml doesn't open yet.");
     screen.text(why, Style::Warn);
     screen.text(
-        "Write this there, and start ruvi-harnessd again:",
+        "Write this there and save. The harness applies it by itself:",
         Style::Normal,
     );
     screen.blank();

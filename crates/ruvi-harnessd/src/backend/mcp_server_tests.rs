@@ -20,7 +20,7 @@ fn open_request() -> SessionOpenRequest {
 
 /// Verifies the exact `driver/session_open` bytes, MCP field included: this
 /// is the wire contract out-of-tree drivers (`ruvi-claude`) read to build
-/// `--mcp-config`, so any change to it must be deliberate.
+/// `--mcp-config` and `--allowedTools`, so any change to it must be deliberate.
 #[test]
 fn driver_session_open_carries_the_mcp_field_exactly() {
     let bytes = serde_json::to_string(&open_request()).unwrap();
@@ -30,9 +30,42 @@ fn driver_session_open_carries_the_mcp_field_exactly() {
             r#"{"taskId":"t-1","cwd":"/work/t-1","model":null,"#,
             r#""resumeSessionId":null,"capsuleContext":null,"#,
             r#""mcp_servers":[{"args":["mcp-bridge"],"#,
-            r#""command":"/opt/ruvi/bin/ruvi-harnessd","name":"ruvi-harness"}]}"#
+            r#""command":"/opt/ruvi/bin/ruvi-harnessd","name":"ruvi-harness","#,
+            r#""non_edit_tools":["collective_read_capsule","output_read","#,
+            r#""shell_cargo","shell_git","shell","verify","lsp_diagnostics","#,
+            r#""chat_read","read_slice","read_symbol","repo_map","#,
+            r#""list_files","search_text","propose_team"]}]}"#
         )
     );
+}
+
+/// Verifies `harness_bridge` exposes all 14 non-edit tools from `AGENT_TOOLS`
+/// and excludes file-editing tools.
+#[test]
+fn harness_bridge_lists_all_non_edit_tools_and_excludes_edits() {
+    let server = McpServerSpec::harness_bridge(Path::new(TRAMPOLINE)).unwrap();
+    assert_eq!(server.non_edit_tools.len(), 14);
+    for expected in ["list_files", "search_text", "propose_team"] {
+        assert!(
+            server.non_edit_tools.iter().any(|tool| tool == expected),
+            "missing non-edit tool {expected}"
+        );
+    }
+    for edit in ["edit_slice", "edit_symbol", "create_file"] {
+        assert!(
+            !server.non_edit_tools.iter().any(|tool| tool == edit),
+            "edit tool {edit} must not be in non_edit_tools"
+        );
+    }
+}
+
+/// Verifies `non_edit_tools` is omitted when empty for backward compatibility.
+#[test]
+fn empty_non_edit_tools_is_omitted() {
+    let mut request = open_request();
+    request.mcp_servers[0].non_edit_tools.clear();
+    let value = serde_json::to_value(&request).unwrap();
+    assert!(value["mcp_servers"][0].get("non_edit_tools").is_none());
 }
 
 /// Verifies the config is byte-identical across two independent builds, so

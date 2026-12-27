@@ -125,7 +125,7 @@ write_policy = "review"
     .unwrap();
 
     let server = ServerHandle::start(&data, &config_path);
-    let run = |sub| run_via_daemon(&sub, &repo, &server.socket_path, None, None);
+    let run = |sub| run_via_daemon(&sub, &repo, &server.socket_path.clone().into(), None, None);
 
     let created = run(Subcommand::New("claude".into()));
     assert_eq!(created.level, Level::Info, "{}", created.message);

@@ -27,6 +27,8 @@ struct Asked {
 /// One call the fake daemon got.
 enum Call {
     Proofs(Asked),
+    /// `review/words`.
+    Words(Asked),
     /// `chat/reviewed`.
     Saved,
 }
@@ -62,6 +64,10 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
                 let result = if request["method"] == "review/proofs" {
                     let (answer, wait) = std::sync::mpsc::channel();
                     let _ = tx.send(Call::Proofs(Asked { head, answer }));
+                    wait.recv().unwrap_or_default()
+                } else if request["method"] == "review/words" {
+                    let (answer, wait) = std::sync::mpsc::channel();
+                    let _ = tx.send(Call::Words(Asked { head, answer }));
                     wait.recv().unwrap_or_default()
                 } else {
                     let _ = tx.send(Call::Saved);
@@ -131,7 +137,7 @@ impl Fixture {
         let target = Target {
             id: agent.to_owned(),
             project_root: self.dir.path().to_path_buf(),
-            socket: self.dir.path().join(DEFAULT_SOCKET_NAME),
+            socket: self.dir.path().join(DEFAULT_SOCKET_NAME).into(),
         };
         let mut changes =
             vec![json!({ "path": "a.rs", "baseSha256": text_sha256(OLD), "text": NEW })];
@@ -187,6 +193,7 @@ impl Fixture {
                     assert_eq!(asked.head, format!("head-{review}"));
                     return asked;
                 }
+                Call::Words(_) => panic!("asked the agent"),
                 Call::Saved => {}
             }
         }
@@ -447,4 +454,39 @@ async fn a_closed_map_is_not_tested_and_still_counts_when_accepted() {
     fx.asked(2).await.answer.send(green()).unwrap();
     fx.updated(2).await;
     fx.quiet().await;
+}
+
+/// The agent's text comes at any time: it waits for no test, leaves the
+/// tests' nodes alone, and stays when the review is joined again.
+#[tokio::test]
+async fn the_agents_explanation_stays_on_the_map() {
+    let mut fx = Fixture::new();
+    fx.open("a", 1).await;
+    fx.asked(1).await.answer.send(green()).unwrap();
+    fx.updated(1).await;
+    fx.reviews.tests.explain(&fx.host, 1, false);
+    let Some(Call::Words(asked)) = fx.calls.recv().await else {
+        panic!("the agent was not asked");
+    };
+    let words = json!({ "file:a.rs": "Now louder.", "sym:t": "Tests it." });
+    let answer = json!({ "words": words, "turnUsage": null });
+    asked.answer.send(answer).unwrap();
+    let map = fx.updated(1).await;
+    let nodes = map["upsertNodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1, "the test's node has its result");
+    assert_eq!(
+        nodes[0]["body"],
+        "The agent says: Now louder.\n\nChecked, not from the agent:\nChanged."
+    );
+    assert_eq!(nodes[0]["target"]["review"], 1);
+
+    std::fs::write(fx.dir.path().join("a.rs"), MOVED).unwrap();
+    fx.reviews.tests.again(&fx.host, &[1]);
+    let update = fx.joined(1).await;
+    fx.host
+        .complete(&json!({ "jsonrpc": "2.0", "id": update["id"], "result": null }));
+    let map = fx.updated(1).await;
+    let body = map["upsertNodes"][0]["body"].as_str().unwrap();
+    assert!(body.contains("The agent says: Now louder."), "{body}");
+    assert!(body.contains("Both sides changed"), "{body}");
 }
