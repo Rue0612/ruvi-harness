@@ -11,8 +11,9 @@ use crate::backend::BackendError;
 use crate::backend::driver;
 use crate::config_backends::BackendConfig;
 use crate::peer::PeerAsk;
-use crate::sign_in::{Account, SignIn};
+use crate::sign_in::{Account, SignIn, SignInError};
 use crate::sign_in_start::StartError;
+use crate::supervisor::end::restarting;
 use crate::supervisor::{
     AGENT_ERROR, CANCELLED, METHOD_NOT_FOUND, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor,
     parse_params,
@@ -54,7 +55,7 @@ impl Supervisor {
         })?;
         match method.strip_prefix(SIGN_IN_METHODS) {
             Some("status") => {
-                let account = sign_in.account().map_err(fail)?;
+                let account = sign_in.account().map_err(refused)?;
                 Ok(json!({ "account": account }))
             }
             Some("start") => {
@@ -65,6 +66,7 @@ impl Supervisor {
                     })
                     .map_err(|err| match err {
                         StartError::Cancelled => (CANCELLED, "cancelled".to_owned()),
+                        StartError::Leaves => restarting(),
                         StartError::Failed(problem) => fail(problem),
                     })?;
                 Ok(json!({ "account": account }))
@@ -74,7 +76,7 @@ impl Supervisor {
                 Ok(json!({}))
             }
             Some("end") => {
-                sign_in.end().map_err(fail)?;
+                sign_in.end().map_err(refused)?;
                 Ok(json!({ "account": null }))
             }
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
@@ -89,7 +91,7 @@ impl Supervisor {
 
     fn sign_ins_with<F>(&self, probe: F) -> Vec<Value>
     where
-        F: Fn(&SignIn) -> Result<Option<Account>, String> + Sync,
+        F: Fn(&SignIn) -> ProbeResult + Sync,
     {
         let entries: Vec<SignInEntry<'_>> = self
             .config
@@ -107,7 +109,7 @@ impl Supervisor {
                     "name": entry.name,
                     "program": entry.program,
                     "account": account.as_ref().ok(),
-                    "problem": account.as_ref().err(),
+                    "problem": account.as_ref().err().map(ToString::to_string),
                     "missing": entry.missing,
                     "keptIn": entry.sign_in.kept(),
                 })
@@ -150,13 +152,16 @@ impl Supervisor {
     /// The login that the harness keeps for `agent`, if it keeps one.
     pub(crate) fn sign_in_of(&self, agent: &str, config: &BackendConfig) -> Option<SignIn> {
         let trampoline = self.trampoline.as_deref()?;
-        SignIn::new(
-            &self.shared,
-            self.collective.data_dir(),
-            agent,
-            config,
-            trampoline,
-        )
+        let data_dir = self.collective.data_dir();
+        let sign_in = SignIn::new(&self.shared, data_dir, agent, config, trampoline)?;
+        Some(sign_in.kept_alive_by(&self.life))
+    }
+}
+
+fn refused(why: SignInError) -> RpcError {
+    match why {
+        SignInError::Leaves => restarting(),
+        SignInError::Failed(why) => (AGENT_ERROR, why),
     }
 }
 
@@ -168,7 +173,7 @@ struct SignInEntry<'a> {
     missing: Option<Vec<String>>,
 }
 
-type ProbeResult = Result<Option<Account>, String>;
+type ProbeResult = Result<Option<Account>, SignInError>;
 
 /// Probes resolved sign-in entries in parallel up to [`MAX_CONCURRENT_SIGN_IN_PROBES`],
 /// skipping entries with missing egress hosts and preserving input order.

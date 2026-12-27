@@ -2,7 +2,6 @@
 //! does not hold, and pair each path with its blob's answer.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,6 +9,7 @@ use collective::cartography::graph::SymbolGraph;
 use collective::cartography::names::CrateNames;
 use collective::cartography::refs::FileRefs;
 use collective::cartography::symbol::FileSymbols;
+use ruvi_harness_sandbox::Launch;
 
 use super::batch::{BlobIndex, IndexerError, SkipCause, index_blobs};
 use super::build_code::BuildCode;
@@ -130,14 +130,14 @@ where
 }
 
 /// What indexing a tree uses.
-pub struct Indexer<'a> {
+pub struct Indexer<'a, L> {
     /// Confined access to the repository's objects.
     pub reader: &'a mut GitReader,
     /// Answers kept from earlier trees, shared across concurrent callers.
     pub cache: &'a SharedBlobCache,
     /// Makes one confined helper process
     /// ([`IndexerSandbox::command`](super::IndexerSandbox::command)).
-    pub launch: &'a dyn Fn() -> Command,
+    pub launch: &'a dyn Fn() -> L,
     /// Deadline of each helper answer.
     pub timeout: Duration,
 }
@@ -151,7 +151,10 @@ pub struct Indexer<'a> {
 ///
 /// A [`TreeIndexError`] when git or the helper fails as a whole. A single
 /// blob the helper cannot handle is a [`FileIndex::Skipped`], not an error.
-pub fn index_tree(indexer: &mut Indexer<'_>, tree: ObjectId) -> Result<TreeIndex, TreeIndexError> {
+pub fn index_tree<L: Launch>(
+    indexer: &mut Indexer<'_, L>,
+    tree: ObjectId,
+) -> Result<TreeIndex, TreeIndexError> {
     index_tree_with(
         indexer.reader,
         indexer.cache,
@@ -171,10 +174,10 @@ pub fn index_tree(indexer: &mut Indexer<'_>, tree: ObjectId) -> Result<TreeIndex
 ///
 /// A [`TreeIndexError`] when git or the helper fails as a whole. A single
 /// blob the helper cannot handle is recorded in [`TreeSymbols::skipped`].
-pub(crate) fn index_tree_symbols<R: TreeReader>(
+pub(crate) fn index_tree_symbols<R: TreeReader, L: Launch>(
     reader: &mut R,
     cache: &SharedBlobCache,
-    launch: &dyn Fn() -> Command,
+    launch: &dyn Fn() -> L,
     timeout: Duration,
     tree: ObjectId,
 ) -> Result<TreeSymbols, TreeIndexError> {
@@ -214,10 +217,10 @@ pub(crate) fn index_tree_symbols<R: TreeReader>(
 }
 
 /// Like [`index_tree`], with a reader that others may share.
-pub(crate) fn index_tree_with<R: TreeReader>(
+pub(crate) fn index_tree_with<R: TreeReader, L: Launch>(
     reader: &mut R,
     cache: &SharedBlobCache,
-    launch: &dyn Fn() -> Command,
+    launch: &dyn Fn() -> L,
     timeout: Duration,
     tree: ObjectId,
 ) -> Result<TreeIndex, TreeIndexError> {
@@ -251,10 +254,10 @@ pub(crate) fn index_tree_with<R: TreeReader>(
     })
 }
 
-fn resolve_rust_blobs<R: TreeReader>(
+fn resolve_rust_blobs<R: TreeReader, L: Launch>(
     reader: &mut R,
     cache: &SharedBlobCache,
-    launch: &dyn Fn() -> Command,
+    launch: &dyn Fn() -> L,
     timeout: Duration,
     rust: &[TreeFile],
 ) -> Result<HashMap<ObjectId, Arc<BlobIndex>>, TreeIndexError> {
@@ -310,10 +313,10 @@ fn read_manifests<R: TreeReader>(
 
 /// Reads and parses `missing` in batches of at most [`MAX_BATCH_BYTES`],
 /// recording each answer in the cache (when worth keeping) and in `answers`.
-fn parse_missing<R: TreeReader>(
+fn parse_missing<R: TreeReader, L: Launch>(
     reader: &mut R,
     cache: &SharedBlobCache,
-    launch: &dyn Fn() -> Command,
+    launch: &dyn Fn() -> L,
     timeout: Duration,
     missing: &[ObjectId],
     answers: &mut HashMap<ObjectId, Arc<BlobIndex>>,
@@ -346,9 +349,9 @@ fn parse_missing<R: TreeReader>(
     Ok(())
 }
 
-fn flush(
+fn flush<L: Launch>(
     cache: &SharedBlobCache,
-    launch: &dyn Fn() -> Command,
+    launch: &dyn Fn() -> L,
     timeout: Duration,
     answers: &mut HashMap<ObjectId, Arc<BlobIndex>>,
     batch: &mut Vec<(ObjectId, Vec<u8>)>,

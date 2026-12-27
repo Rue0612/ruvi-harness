@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::lifetime::Kind;
 use crate::shared::say;
-use crate::supervisor::{NOT_NOW, QUOTA_EXHAUSTED, RpcError, Supervisor};
+use crate::supervisor::{NOT_NOW, QUOTA_EXHAUSTED, RESTARTING, RpcError, Supervisor};
 use crate::supervisor_team_run::{GO_ON, LONGEST_WAIT};
 use crate::supervisor_team_wait::Post;
 use crate::team_goals::Goal;
@@ -61,6 +61,7 @@ impl Supervisor {
                     drop(busy);
                     self.agents.changes().wait(seen, LONGEST_WAIT);
                 }
+                Err((RESTARTING, _)) => return,
                 Err((NOT_NOW | QUOTA_EXHAUSTED, why)) => self.pause(&post.goal, &why),
                 Err((_, why)) => {
                     eprintln!(
@@ -99,7 +100,7 @@ impl Supervisor {
         if !was_open {
             match self.handle_chat_continue(json!({ "repoPath": root, "id": agent })) {
                 Ok(_) => {}
-                Err((NOT_NOW, _)) => return Ok(false),
+                Err((NOT_NOW | RESTARTING, _)) => return Ok(false),
                 Err(refused @ (QUOTA_EXHAUSTED, _)) => return Err(refused),
                 Err((_, why)) => {
                     eprintln!("ruvi-harnessd: agent `{agent}` does not come back: {why}");

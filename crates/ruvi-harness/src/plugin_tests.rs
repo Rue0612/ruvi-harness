@@ -56,6 +56,27 @@ async fn initialize_answers_protocol_1_and_subscribes_to_writes() {
     assert_eq!(plugin.problems, [] as [String; 0]);
 }
 
+/// The plugin can write in its data directory, so what lies there doesn't
+/// matter once Ruvi names the service.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_service_is_where_ruvi_says() {
+    for (named, expected) in [(true, "service.sock"), (false, "data/daemon.sock")] {
+        let (mut plugin, _rx) = plugin();
+        let dir = tempfile::tempdir().unwrap();
+        let mut params = json!({
+            "protocolVersion": 1, "ruviVersion": "0.1.0", "name": "ruvi-harness",
+            "granted": [], "dataDir": dir.path().join("data"),
+        });
+        if named {
+            params["serviceSocket"] = json!(dir.path().join("service.sock"));
+        }
+        plugin.handle(&json!({ "id": 1, "method": "initialize", "params": params }));
+        let session = plugin.session.as_ref().unwrap();
+        assert_eq!(session.daemon.socket(), dir.path().join(expected));
+    }
+}
+
 #[tokio::test]
 async fn unknown_requests_get_method_not_found() {
     let (mut plugin, mut rx) = plugin();
@@ -68,7 +89,7 @@ async fn unknown_requests_get_method_not_found() {
 async fn with_teams_off_the_start_says_and_does_nothing() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
-    initialize(&mut plugin, &["listen-local"], data.path(), &json!("/p"));
+    initialize(&mut plugin, &["project-read"], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "method": "initialized" }));
     assert!(rx.try_recv().is_err());
@@ -90,7 +111,7 @@ async fn with_teams_on_problems_are_told_at_the_start() {
 async fn missing_grants_are_logged_on_the_first_use() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
-    initialize(&mut plugin, &["listen-local"], data.path(), &json!("/p"));
+    initialize(&mut plugin, &[], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "method": "initialized" }));
     plugin.handle(&json!({ "id": 3, "method": "command/run",
