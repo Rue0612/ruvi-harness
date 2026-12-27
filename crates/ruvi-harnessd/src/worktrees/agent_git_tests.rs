@@ -405,3 +405,88 @@ fn an_older_directory_is_made_again() {
     fx.sync(&agent, &own);
     assert!(!all_objects(&own).contains(HIDDEN_TEXTS[0].trim_end()));
 }
+
+/// The project's objects and this directory can be on different mounts, and
+/// what is left of a pack that was not finished must not add up.
+#[test]
+fn a_pack_is_only_ever_written_here() {
+    let fx = fixture(&[]);
+    let (agent, own) = fx.agent();
+    let packs = own.zone().dir.join(PACK_DIR);
+    let left = packs.join("tmp_pack_abc123");
+    std::fs::write(&left, "half").unwrap();
+    let theirs = fx.repo.join(".git/objects/pack");
+    let time = || std::fs::metadata(&theirs).unwrap().modified().unwrap();
+    let before = time();
+    std::fs::write(agent.path.join("a.txt"), "third\n").unwrap();
+    fx.checkpoint(&agent);
+    fx.sync(&agent, &own);
+    assert_eq!(
+        time(),
+        before,
+        "nothing was made there, not even for a while"
+    );
+    assert!(!left.exists());
+    assert_eq!(seen(&agent, &own, &["rev-list", "--count", "HEAD"]), "2");
+}
+
+/// Nothing but the daemon writes there. If something did, it could send the
+/// daemon's git to other files.
+#[cfg(unix)]
+#[test]
+fn a_directory_that_leads_elsewhere_is_made_again() {
+    let fx = fixture(&[]);
+    let (agent, own) = fx.agent();
+    let outside = fx.tmp.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let dir = own.zone().dir.to_path_buf();
+    let alternates = dir.join("objects/info/alternates");
+    let mut number = 0;
+    let mut again = || {
+        number += 1;
+        std::fs::write(agent.path.join("a.txt"), format!("{number}\n")).unwrap();
+        fx.checkpoint(&agent);
+        fx.sync(&agent, &own);
+        assert_eq!(seen(&agent, &own, &["status", "--short"]), "");
+    };
+
+    std::fs::create_dir_all(alternates.parent().unwrap()).unwrap();
+    std::fs::write(&alternates, format!("{}\n", outside.display())).unwrap();
+    again();
+    assert!(!alternates.exists());
+
+    std::fs::write(dir.join("commondir"), format!("{}\n", outside.display())).unwrap();
+    again();
+    assert!(!dir.join("commondir").exists());
+
+    // A full disk leaves it empty.
+    std::fs::write(own.zone().link, "").unwrap();
+    again();
+    assert_ne!(std::fs::read_to_string(own.zone().link).unwrap(), "");
+
+    for name in [PACK_DIR, "objects", "refs"] {
+        std::fs::remove_dir_all(dir.join(name)).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join(name)).unwrap();
+        again();
+        assert!(!dir.join(name).is_symlink(), "{name}");
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{name}");
+    }
+
+    // The directory itself, and the one it is in, lead to the project.
+    let theirs = fx.repo.join(".git");
+    for (link, target) in [
+        (dir.as_path(), theirs.as_path()),
+        (dir.parent().unwrap(), &fx.repo),
+    ] {
+        let text = std::fs::read_to_string(own.zone().link).unwrap();
+        std::fs::remove_dir_all(link).unwrap();
+        std::os::unix::fs::symlink(target, link).unwrap();
+        if link != dir {
+            std::fs::write(own.zone().link, text).unwrap();
+        }
+        again();
+        assert!(!link.is_symlink(), "{}", link.display());
+        assert!(!theirs.join("shallow").exists());
+        git(&fx.repo, &["fsck", "--strict"]);
+    }
+}
