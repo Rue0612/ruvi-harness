@@ -200,7 +200,7 @@ fn target(dir: &Path, root: &Path) -> Target {
     Target {
         id: "a-1".to_owned(),
         project_root: root.to_path_buf(),
-        socket: dir.join(DEFAULT_SOCKET_NAME),
+        socket: dir.join(DEFAULT_SOCKET_NAME).into(),
     }
 }
 

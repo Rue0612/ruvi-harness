@@ -22,7 +22,7 @@ bwrap starts in: /
 --ro-bind-try $ROOT/driver $ROOT/driver
 --ro-bind-try $ROOT/tools $ROOT/tools
 --ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
---bind $ROOT/sign-in-data/sign-in/agent-fake/kept $ROOT/sign-in-data/sign-in/agent-fake/kept
+--bind $ROOT/sign-in-data/shared/sign-in/agent-fake/kept $ROOT/sign-in-data/shared/sign-in/agent-fake/kept
 --ro-bind-try $ROOT/sign-in-data/sign-in/agent-fake/zone/git $ROOT/sign-in-data/sign-in/agent-fake/zone/git
 --bind-try $ROOT/sign-in-data/sign-in/agent-fake/zone/tmp $ROOT/sign-in-data/sign-in/agent-fake/zone/tmp
 --bind-try $ROOT/sign-in-data/sign-in/agent-fake/zone/work $ROOT/sign-in-data/sign-in/agent-fake/zone/work
@@ -39,7 +39,7 @@ bwrap starts in: /
 --setenv TMPDIR $ROOT/sign-in-data/sign-in/agent-fake/zone/tmp
 --setenv GIT_CONFIG_GLOBAL /dev/null
 --setenv HOME $ROOT/sign-in-data/sign-in/agent-fake/zone/tmp/home
---setenv TOOL_DIR $ROOT/sign-in-data/sign-in/agent-fake/kept
+--setenv TOOL_DIR $ROOT/sign-in-data/shared/sign-in/agent-fake/kept
 --setenv DRIVER_MODE test
 -- $ROOT/daemon/ruvi-harnessd sandbox-exec
 --read /usr
@@ -62,7 +62,7 @@ bwrap starts in: /
 --write /dev/null
 --write $ROOT/sign-in-data/sign-in/agent-fake/zone/work
 --write $ROOT/sign-in-data/sign-in/agent-fake/zone/tmp
---write $ROOT/sign-in-data/sign-in/agent-fake/kept
+--write $ROOT/sign-in-data/shared/sign-in/agent-fake/kept
 --execute /lib
 --execute /lib32
 --execute /lib64

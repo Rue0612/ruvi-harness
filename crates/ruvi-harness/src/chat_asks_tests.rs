@@ -72,7 +72,7 @@ impl Rig {
         Target {
             id: "c-5".to_owned(),
             project_root: self.root.clone(),
-            socket: self.dir.path().join(DEFAULT_SOCKET_NAME),
+            socket: self.dir.path().join(DEFAULT_SOCKET_NAME).into(),
         }
     }
 

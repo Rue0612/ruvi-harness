@@ -102,11 +102,17 @@ pub mod mutation;
 #[cfg(unix)]
 mod optional_mode;
 pub mod peer;
+#[cfg(unix)]
+pub mod places;
 pub mod plan_limits;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;
 pub mod review;
+#[cfg(unix)]
+pub mod service_dirs;
+#[cfg(unix)]
+pub mod shared;
 pub mod shim;
 #[cfg(unix)]
 pub mod sign_in;
@@ -146,6 +152,7 @@ mod supervisor_proofs_cleanup;
 mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
+mod supervisor_shared;
 #[cfg(unix)]
 pub mod supervisor_sign_in;
 #[cfg(unix)]
@@ -155,6 +162,8 @@ pub mod supervisor_surgical_map;
 mod supervisor_team;
 #[cfg(unix)]
 mod supervisor_team_ask;
+#[cfg(unix)]
+mod supervisor_team_back;
 #[cfg(unix)]
 mod supervisor_team_clash;
 mod supervisor_team_contracts;

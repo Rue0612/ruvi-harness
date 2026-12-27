@@ -299,11 +299,13 @@ More in [`ARCHITECTURE.md`](./ARCHITECTURE.md) §3 and §7.
 ## Command line
 
 ```sh
-ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH] [--exit-when-unused]
+ruvi-harnessd [--data-dir PATH] [--shared-dir PATH] [--socket PATH] [--config PATH] [--exit-when-unused]
 ruvi-harnessd stop [--data-dir PATH] [--socket PATH]
 ```
 
 Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. The daemon speaks JSON-RPC, one message per line, on `daemon.sock` there.
+
+When Ruvi starts the daemon, there is one for each project, with its own folder. All of them share one folder with the spending limits, what was spent today, the chosen models and the agents' login, so every limit counts for all projects together ([decision 0081](./docs/decisions/0081-one-service-for-each-project.md)).
 
 ## Docs
 

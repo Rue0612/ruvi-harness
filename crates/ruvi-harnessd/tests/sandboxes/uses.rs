@@ -16,6 +16,7 @@ use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::config_backends::BackendConfig;
 use ruvi_harnessd::git_reader::{GitReader, GitReaderSpec, ObjectId};
 use ruvi_harnessd::join::{ConfinedMergeFile, IndexerSymbolParser, LineMerger, SymbolParser};
+use ruvi_harnessd::shared::SharedDir;
 use ruvi_harnessd::sign_in::SignIn;
 use ruvi_harnessd::sign_in_start::SigningIn;
 use ruvi_harnessd::supervisor::Supervisor;
@@ -182,10 +183,10 @@ pub fn never_by_an_installed_program(place: &Place) {
     assert!(!ran.exists(), "agent");
     call(&supervisor, "model/list", &json!({ "ask": true })).unwrap();
     assert!(!ran.exists(), "model check");
-    let mut login = login_config(place);
-    login.program_dir = Some(programs);
-    let sign_in = SignIn::new(&place.dir("login-data"), AGENT, &login, &place.daemon());
-    sign_in.unwrap().account().unwrap_err();
+    let mut config = login_config(place);
+    config.program_dir = Some(programs);
+    let sign_in = login_with(place, "login-data", &config);
+    sign_in.account().unwrap_err();
     assert!(!ran.exists(), "sign-in");
 }
 
@@ -291,13 +292,13 @@ fn agent_table(place: &Place) -> Value {
 }
 
 fn login(place: &Place, data: &str) -> SignIn {
-    SignIn::new(
-        &place.dir(data),
-        AGENT,
-        &login_config(place),
-        &place.daemon(),
-    )
-    .unwrap()
+    login_with(place, data, &login_config(place))
+}
+
+fn login_with(place: &Place, data: &str, config: &BackendConfig) -> SignIn {
+    let data = place.dir(data);
+    let shared = SharedDir::new(&data.join("shared"));
+    SignIn::new(&shared, &data, AGENT, config, &place.daemon()).unwrap()
 }
 
 fn login_config(place: &Place) -> BackendConfig {

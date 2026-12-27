@@ -1,7 +1,8 @@
 //! The tabs and windows the plugin opens: the home, chats and the lists of
 //! worktrees and saved chats.
 
-use std::path::{Path, PathBuf};
+use crate::daemon::Daemon;
+use std::path::PathBuf;
 
 use ruvi_plugin_sdk::protocol::{Level, PERMISSION_DENIED, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -325,7 +326,7 @@ impl Plugin {
 
     /// Goes to the chat with agent `id`, or opens it in a tab, off the
     /// message loop. An agent that ended starts again.
-    pub(super) fn chat(&self, id: String, project_root: PathBuf, socket: PathBuf) {
+    pub(super) fn chat(&self, id: String, project_root: PathBuf, socket: Daemon) {
         if !self.needs_ui("chat") {
             return;
         }
@@ -418,7 +419,7 @@ pub(super) async fn open_asking(
 }
 
 /// Changes the model of an agent with no open chat, and says so.
-async fn change_card(host: &Host, socket: &Path, card: &OnModel, to: &Choice) {
+async fn change_card(host: &Host, socket: &Daemon, card: &OnModel, to: &Choice) {
     let params = json!({
         "repoPath": card.root,
         "id": card.id,

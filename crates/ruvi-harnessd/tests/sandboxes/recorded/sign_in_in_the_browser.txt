@@ -23,7 +23,7 @@ bwrap starts in: /
 --ro-bind-try $ROOT/driver $ROOT/driver
 --ro-bind-try $ROOT/tools $ROOT/tools
 --ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
---bind $ROOT/browser-data/sign-in/agent-fake/kept $ROOT/browser-data/sign-in/agent-fake/kept
+--bind $ROOT/browser-data/shared/sign-in/agent-fake/kept $ROOT/browser-data/shared/sign-in/agent-fake/kept
 --ro-bind-try $ROOT/browser-data/sign-in/agent-fake/zone-start/git $ROOT/browser-data/sign-in/agent-fake/zone-start/git
 --bind-try $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
 --bind-try $ROOT/browser-data/sign-in/agent-fake/zone-start/work $ROOT/browser-data/sign-in/agent-fake/zone-start/work
@@ -40,7 +40,7 @@ bwrap starts in: /
 --setenv TMPDIR $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
 --setenv GIT_CONFIG_GLOBAL /dev/null
 --setenv HOME $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp/home
---setenv TOOL_DIR $ROOT/browser-data/sign-in/agent-fake/kept
+--setenv TOOL_DIR $ROOT/browser-data/shared/sign-in/agent-fake/kept
 --setenv DRIVER_MODE test
 -- $ROOT/daemon/ruvi-harnessd sandbox-exec
 --read /usr
@@ -63,7 +63,7 @@ bwrap starts in: /
 --write /dev/null
 --write $ROOT/browser-data/sign-in/agent-fake/zone-start/work
 --write $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
---write $ROOT/browser-data/sign-in/agent-fake/kept
+--write $ROOT/browser-data/shared/sign-in/agent-fake/kept
 --execute /lib
 --execute /lib32
 --execute /lib64
