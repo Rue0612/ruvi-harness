@@ -97,20 +97,27 @@ pub struct OnMap {
 impl OnMap {
     /// An agent that another Ruvi has in its `project`.
     pub fn elsewhere(project: &Path, agent: other_ruvis_said::Agent) -> Self {
-        // No worktree has such a path, so its card can't take another's place.
-        let mut worktree = project.as_os_str().to_owned();
-        worktree.push("\0");
-        worktree.push(&agent.id);
         Self {
             id: agent.id,
             repo_root: project.to_owned(),
-            worktree: worktree.into(),
+            // Its own Ruvi knows that.
+            worktree: PathBuf::new(),
             backend: String::new(),
             model: None,
             state: agent.state,
             task: agent.task,
             now: agent.now,
             elsewhere: true,
+        }
+    }
+
+    /// The id of its card. A worktree belongs to one agent, whatever its id.
+    pub fn card_id(&self) -> String {
+        if self.elsewhere {
+            // Such an id is one plain name, so no two are the same path.
+            card_id("e", &self.repo_root.join(&self.id))
+        } else {
+            card_id("a", &self.worktree)
         }
     }
 
@@ -325,8 +332,12 @@ pub fn cards(
                 left_out += 1;
                 continue;
             }
-            // A worktree belongs to one agent, whatever its id.
-            let id = card_id("a", &agent.worktree);
+            let id = agent.card_id();
+            // Ruvi refuses a map with a card that is there twice.
+            if map.agents.contains_key(&id) {
+                left_out += 1;
+                continue;
+            }
             map.nodes.push(agent_card(&id, agent, new, keys));
             // A Ruvi without this layout doesn't know this style and refuses
             // the map, instead of showing it as a review's.

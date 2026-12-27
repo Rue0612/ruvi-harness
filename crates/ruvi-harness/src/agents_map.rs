@@ -173,8 +173,8 @@ impl Source {
         }
     }
 
-    async fn ask(&self, seen: Option<u64>) -> Result<Running, String> {
-        running(&self.place.socket, seen).await
+    async fn ask(&self, pause: Duration, seen: Option<u64>) -> Result<Running, String> {
+        running_after(pause, &self.place.socket, seen).await
     }
 }
 
@@ -199,6 +199,17 @@ async fn go_to_card(host: &Host, params: &Value) {
     if let Err(err) = went.await {
         eprintln!("ruvi-harness: cannot go to the card: {}", err.message);
     }
+}
+
+/// Like [`running`], after a `pause`. Meanwhile the caller can go on showing
+/// what it hears from elsewhere.
+pub async fn running_after(
+    pause: Duration,
+    socket: &Daemon,
+    seen: Option<u64>,
+) -> Result<Running, String> {
+    tokio::time::sleep(pause).await;
+    running(socket, seen).await
 }
 
 impl AgentsMap {
@@ -278,7 +289,10 @@ impl AgentsMap {
             plans: self.plans.clone(),
             undo: Arc::clone(&self.undo),
         };
-        let running = source.ask(None).await.map_err(|err| (Level::Warn, err))?;
+        let running = source
+            .ask(Duration::ZERO, None)
+            .await
+            .map_err(|err| (Level::Warn, err))?;
         let map = source.cards(&running);
         let params = json!({
             "title": TITLE,
@@ -320,7 +334,12 @@ impl AgentsMap {
         let mut heard = source.chats.news().listen();
         loop {
             {
-                let next = source.ask(problem.is_none().then_some(running.seen));
+                let late = if problem.is_some() {
+                    RETRY
+                } else {
+                    Duration::ZERO
+                };
+                let next = source.ask(late, problem.is_none().then_some(running.seen));
                 tokio::pin!(next);
                 // Shows what this Ruvi knows while the daemon has no news.
                 loop {
@@ -342,8 +361,9 @@ impl AgentsMap {
                     break;
                 }
             }
-            let pause = if problem.is_some() { RETRY } else { GROUPED };
-            tokio::time::sleep(pause).await;
+            if problem.is_none() {
+                tokio::time::sleep(GROUPED).await;
+            }
         }
     }
 

@@ -222,7 +222,7 @@ impl<'a> Drawing<'a, '_> {
             .copied()
             .filter(|g| g.areas.len() != 1)
             .collect();
-        let agent_id = |agent: &OnMap| card_id("a", &agent.worktree);
+        let agent_id = OnMap::card_id;
         let other_id = |root: &Path| card_id("o", root);
 
         // The cards without a number stay where they are too.

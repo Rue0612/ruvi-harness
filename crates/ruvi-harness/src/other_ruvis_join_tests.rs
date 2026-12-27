@@ -25,7 +25,7 @@ fn there(agents: &[(&str, State)], pending: &[Waits]) -> There {
 
 fn waits(agent: Option<&str>, text: &str) -> Waits {
     Waits {
-        kind: "permission".to_owned(),
+        kind: Kind::Permission,
         text: text.to_owned(),
         place: agent.unwrap_or("Servers").to_owned(),
         agent: agent.map(str::to_owned),
@@ -141,10 +141,34 @@ fn a_ruvi_says_its_own_agents_and_what_waits() {
     let needs = HashMap::from([((own.to_owned(), "c-1".to_owned()), "review 4".to_owned())]);
     let said = super::said(Some(own), &running.agents, &needs, Vec::new());
     assert_eq!(said.agents[0].state, State::Waiting);
-    assert_eq!(said.pending[0].kind, "review");
+    assert_eq!(said.pending[0].kind, Kind::Review);
     assert_eq!(said.pending[0].agent.as_deref(), Some("c-1"));
 
     let known = vec![waits(Some("c-1"), "Its work to review")];
     let said = super::said(Some(own), &running.agents, &needs, known.clone());
     assert_eq!(said.pending, known, "once, in the words of its team");
+}
+
+/// A daemon that lists too many can neither hold up the plugin nor push out
+/// what waits.
+#[test]
+fn of_too_many_agents_those_that_wait_are_said() {
+    let agent = |n: usize| {
+        let state = if n > 50_000 { "waiting" } else { "idle" };
+        json!({ "id": format!("c-{n}"), "repoRoot": "/p", "worktree": "/w", "state": state,
+            "task": null, "now": null })
+    };
+    let agents: Vec<OnMap> = (1..=100_000)
+        .map(|n| serde_json::from_value(agent(n)).unwrap())
+        .collect();
+    let start = std::time::Instant::now();
+    let said = said(Some(Path::new("/p")), &agents, &HashMap::new(), Vec::new());
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(said.agents.len(), MOST_THINGS);
+    assert!(
+        said.agents
+            .iter()
+            .all(|agent| agent.state == State::Waiting)
+    );
+    assert_eq!(said.pending.len(), MOST_THINGS);
 }

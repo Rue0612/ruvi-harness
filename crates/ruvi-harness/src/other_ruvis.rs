@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use ruvi_harness_sandbox::{private_fs, unix_socket};
 use ruvi_harnessd::file_lock::{FileLock, FileLockError};
-use ruvi_harnessd::socket::{DaemonSocket, SocketError, verify_peer};
+use ruvi_harnessd::socket::{DaemonSocket, SocketError};
 
 use crate::news::News;
 use crate::other_ruvis_said::{MAX_MESSAGE, MOST_RUVIS, Said, There, by_project};
@@ -41,6 +41,8 @@ struct Peer {
     slot: Option<usize>,
     stream: UnixStream,
     says: Said,
+    /// It said something, so it runs and isn't stopped.
+    talks: bool,
 }
 
 #[derive(Default)]
@@ -87,7 +89,9 @@ fn socket_in(dir: &Path, slot: usize) -> PathBuf {
 /// The first place that no Ruvi has, and its socket. Who has a place holds
 /// its lock, so a socket found there is of one that is gone.
 fn take_place(dir: &Path) -> io::Result<(usize, FileLock, DaemonSocket)> {
+    // Only the user gets in here, which is the check of who connects.
     private_fs::ensure_private_dir(dir)?;
+    let mut problem = None;
     for slot in 0..MOST_RUVIS {
         let lock = File::create(dir.join(format!("{slot}.lock")))?;
         let lock = match FileLock::take(lock) {
@@ -95,15 +99,17 @@ fn take_place(dir: &Path) -> io::Result<(usize, FileLock, DaemonSocket)> {
             Err(FileLockError::Taken) => continue,
             Err(FileLockError::Io(err)) => return Err(err),
         };
-        let socket = DaemonSocket::bind(socket_in(dir, slot)).map_err(|err| match err {
-            SocketError::Io(err) => err,
-            err => io::Error::other(err),
-        })?;
-        return Ok((slot, lock, socket));
+        match DaemonSocket::bind(socket_in(dir, slot)) {
+            Ok(socket) => return Ok((slot, lock, socket)),
+            Err(SocketError::Io(err)) => return Err(err),
+            // Somebody took its lock file away, or put another file there.
+            Err(err) => problem = Some(err),
+        }
     }
-    Err(io::Error::other(format!(
-        "{MOST_RUVIS} Ruvis tell each other already"
-    )))
+    Err(problem.map_or_else(
+        || io::Error::other(format!("{MOST_RUVIS} Ruvis tell each other already")),
+        io::Error::other,
+    ))
 }
 
 impl OtherRuvis {
@@ -184,17 +190,16 @@ impl OtherRuvis {
 
     fn listen(&self, socket: &DaemonSocket) {
         loop {
-            let accepted = socket.accept_verified();
+            let accepted = socket.accept_unverified();
             if self.lock().closed {
                 socket.remove();
                 return;
             }
             match accepted {
-                Ok((stream, _)) => {
+                Ok(stream) => {
                     let all = self.clone();
                     thread::spawn(move || all.talk(stream, None));
                 }
-                Err(SocketError::PeerUidMismatch { .. }) => {}
                 Err(err) => {
                     eprintln!("ruvi-harness: no other Ruvi can tell what it does: {err}");
                     thread::sleep(AGAIN);
@@ -218,7 +223,6 @@ impl OtherRuvis {
                 let (all, path) = (self.clone(), socket_in(&state.dir, slot));
                 thread::spawn(move || {
                     let stream = unix_socket::connect(&path).ok();
-                    let stream = stream.filter(|stream| verify_peer(stream).is_ok());
                     match stream {
                         Some(stream) => all.talk(stream, Some(slot)),
                         // It is gone, and only left its socket.
@@ -269,6 +273,9 @@ impl OtherRuvis {
             slot,
             stream: stream.try_clone().ok()?,
             says: Said::default(),
+            // Who comes is told first. One that this Ruvi goes to may be
+            // stopped, and would only collect what it is told.
+            talks: slot.is_none(),
         };
         let number = state.next;
         state.next += 1;
@@ -283,7 +290,8 @@ impl OtherRuvis {
         loop {
             let line = {
                 let same = |state: &mut State| {
-                    state.peers.contains_key(&peer) && told == Some(state.changes)
+                    let peer = state.peers.get(&peer);
+                    peer.is_some_and(|peer| !peer.talks || told == Some(state.changes))
                 };
                 let turn = self.shared.turn.wait_while(self.lock(), same);
                 let state = turn.unwrap_or_else(PoisonError::into_inner);
@@ -333,6 +341,10 @@ impl OtherRuvis {
                 peer.slot = Some(said.slot);
             }
             let said = said.unwrap_or_default();
+            let first = !std::mem::replace(&mut peer.talks, true);
+            if first {
+                self.shared.turn.notify_all();
+            }
             if peer.says == said {
                 return true;
             }

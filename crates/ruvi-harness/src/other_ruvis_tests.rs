@@ -7,7 +7,7 @@ use ruvi_harness_sandbox::unix_socket;
 
 use super::*;
 use crate::agents_map_cards::State as Does;
-use crate::other_ruvis_said::{Agent, Waits};
+use crate::other_ruvis_said::{Agent, Kind, Waits};
 
 /// More than any of this takes.
 const LONG: Duration = Duration::from_secs(20);
@@ -142,10 +142,18 @@ fn a_stopped_ruvi_holds_up_nobody() {
     let dir = tempfile::tempdir().unwrap();
     let stopped = unix_socket::bind(&socket(dir.path(), 7)).unwrap();
     let first = Ruvi::open(dir.path(), "/a");
+    // It hears nothing before it says something: it may be stopped already.
     let (mut held, _) = stopped.accept().unwrap();
+    held.set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    assert!(held.read(&mut [0]).is_err());
+    held.set_read_timeout(None).unwrap();
+    let mut hello = said("/d", "c-1");
+    hello.slot = 7;
+    held.write_all(&hello.line().unwrap()).unwrap();
     let second = Ruvi::open(dir.path(), "/b");
     let pending = Waits {
-        kind: "plan".to_owned(),
+        kind: Kind::Plan,
         text: "x".repeat(256),
         place: "y".repeat(256),
         agent: None,
@@ -170,9 +178,13 @@ fn a_stopped_ruvi_holds_up_nobody() {
         assert!(start.elapsed() < LONG);
         std::thread::sleep(Duration::from_millis(5));
     }
-    held.read_to_end(&mut Vec::new()).unwrap();
+    let _ = held.read_to_end(&mut Vec::new());
     loop {
-        let (again, _) = stopped.accept().unwrap();
+        let (mut again, _) = stopped.accept().unwrap();
+        // The second is a Ruvi that goes here for the first time.
+        if again.write_all(&hello.line().unwrap()).is_err() {
+            continue;
+        }
         let mut line = String::new();
         BufReader::new(again).read_line(&mut line).unwrap();
         let said = Said::read(line.as_bytes()).unwrap();
@@ -202,4 +214,17 @@ fn nonsense_says_nothing() {
     let mut got = Vec::new();
     let _ = odd.read_to_end(&mut got);
     assert!(Said::read(&got).is_some());
+}
+
+/// As when a cleaner deleted a lock file, or put something else there.
+#[test]
+fn an_odd_place_is_passed_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = Ruvi::open(dir.path(), "/a");
+    std::fs::remove_file(dir.path().join("0.lock")).unwrap();
+    std::fs::write(dir.path().join("1.sock"), "").unwrap();
+    let second = Ruvi::open(dir.path(), "/b");
+    assert!(socket(dir.path(), 2).exists());
+    first.hears(&["/b"]);
+    second.hears(&["/a"]);
 }

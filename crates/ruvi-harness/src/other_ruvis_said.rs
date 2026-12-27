@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::hidden_chars::is_hidden;
+use ruvi_harnessd::worktrees::is_agent_id;
 use serde::{Deserialize, Serialize};
 
 use crate::agents_map_cards::State;
@@ -16,10 +17,9 @@ const VERSION: u32 = 1;
 /// Most Ruvis that tell each other.
 pub const MOST_RUVIS: usize = 32;
 /// Most agents, and most things that wait, in one message.
-const MOST_THINGS: usize = 64;
-/// Longest text of one thing, and longest name, in characters.
+pub const MOST_THINGS: usize = 64;
+/// Longest text of one thing, in characters.
 const MAX_WORDS: usize = 256;
-const MAX_NAME: usize = 80;
 /// Longest path of a project, in bytes.
 const MAX_PATH: usize = 4096;
 /// Longest message, in bytes.
@@ -48,11 +48,39 @@ pub struct Agent {
     pub now: Option<String>,
 }
 
+/// What waits, in the words of the pending list.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Permission,
+    Review,
+    Plan,
+    Stuck,
+    Limit,
+}
+
+impl Kind {
+    /// The one that the pending list calls `name`.
+    pub fn named(name: &str) -> Option<Self> {
+        serde_json::from_value(name.into()).ok()
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Permission => "permission",
+            Self::Review => "review",
+            Self::Plan => "plan",
+            Self::Stuck => "stuck",
+            Self::Limit => "limit",
+        }
+    }
+}
+
 /// One thing that waits for the user in another Ruvi.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Waits {
-    pub kind: String,
+    pub kind: Kind,
     pub text: String,
     /// Where it is in that project.
     pub place: String,
@@ -92,8 +120,7 @@ impl Said {
         let said: Self = serde_json::from_slice(line).ok()?;
         let known = said.version == VERSION
             && said.slot < MOST_RUVIS
-            && said.project.as_deref().is_none_or(is_project)
-            && said.agents.iter().all(|agent| !agent.id.is_empty());
+            && said.project.as_deref().is_none_or(is_project);
         known.then(|| said.cleaned())
     }
 
@@ -105,19 +132,19 @@ impl Said {
     }
 
     fn cleaned(mut self) -> Self {
+        // An id is a name, and never words for the user.
+        self.agents.retain(|agent| is_agent_id(&agent.id));
         self.agents.truncate(MOST_THINGS);
         self.pending.truncate(MOST_THINGS);
         for agent in &mut self.agents {
-            agent.id = clean(&agent.id, MAX_NAME);
             for text in [&mut agent.task, &mut agent.now].into_iter().flatten() {
                 *text = clean(text, MAX_WORDS);
             }
         }
         for waits in &mut self.pending {
-            waits.kind = clean(&waits.kind, MAX_NAME);
             waits.text = clean(&waits.text, MAX_WORDS);
             waits.place = clean(&waits.place, MAX_WORDS);
-            waits.agent = waits.agent.as_deref().map(|id| clean(id, MAX_NAME));
+            waits.agent = waits.agent.take().filter(|id| is_agent_id(id));
         }
         self
     }

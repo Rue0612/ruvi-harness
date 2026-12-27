@@ -189,3 +189,36 @@ async fn two_ruvis_list_what_waits_in_the_other() {
         following.abort();
     }
 }
+
+/// Another Ruvi's news doesn't wait for the next look at a daemon that isn't
+/// there.
+#[tokio::test]
+async fn without_a_daemon_the_others_are_heard_at_once() {
+    let (dir, mut ruvi, chats) = (tempfile::tempdir().unwrap(), Ruvi::new(), Chats::default());
+    let mut here = place(dir.path());
+    here.others = OtherRuvis::new(chats.news().clone());
+    here.others.start(dir.path()).unwrap();
+    let (waits, others) = (TeamWaits::default(), here.others.clone());
+    let following = tokio::spawn(waits.follow(ruvi.host.clone(), chats, here, false));
+    // The first look has failed by now.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let there = OtherRuvis::default();
+    let one = other_ruvis_said::Waits {
+        kind: Kind::Plan,
+        text: "One to approve".to_owned(),
+        place: String::new(),
+        agent: None,
+    };
+    there.say(other_ruvis_said::Said::new(
+        Some(Path::new("/q")),
+        Vec::new(),
+        vec![one],
+    ));
+    there.start(dir.path()).unwrap();
+    let sent = ruvi.take(methods::UI_PENDING, &Value::Null);
+    let sent = tokio::time::timeout(RETRY / 2, sent).await.unwrap();
+    assert_eq!(sent["items"][0]["place"], "q");
+    there.close();
+    others.close();
+    following.abort();
+}

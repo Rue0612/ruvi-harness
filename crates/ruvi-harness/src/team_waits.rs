@@ -6,16 +6,17 @@ use crate::daemon::Daemon;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use ruvi_plugin_sdk::protocol::{METHOD_NOT_FOUND, UiPendingItem, UiPendingParams, methods};
 use serde_json::Value;
 
-use crate::agents_map::{GROUPED, OnMap, RETRY, running};
+use crate::agents_map::{GROUPED, OnMap, RETRY, running, running_after};
 use crate::ai_plan::AiPlan;
 use crate::chat::{Chats, one_line, team_place};
 use crate::home_facts::Place;
 use crate::other_ruvis_join::{Elsewhere, pending, said};
-use crate::other_ruvis_said;
+use crate::other_ruvis_said::{self, Kind};
 use crate::outcome::Agent;
 use crate::team_asks::listed;
 use crate::team_list::{Goal, GoalState, OnTeam, Task, TaskState, Teams};
@@ -64,9 +65,9 @@ impl TeamWaits {
         let root = place.root.take();
         place.root = root.map(|root| root.canonicalize().unwrap_or(root));
         let mut heard = chats.news().listen();
-        let mut seen = None;
+        let (mut seen, mut pause) = (None, Duration::ZERO);
         loop {
-            let next = running(&place.socket, seen);
+            let next = running_after(pause, &place.socket, seen);
             tokio::pin!(next);
             let answer = loop {
                 self.show(&host, &chats, &place).await;
@@ -75,14 +76,17 @@ impl TeamWaits {
                     _ = heard.changed() => {}
                 }
             };
-            let pause = if let Ok(now) = answer {
+            pause = if let Ok(now) = answer {
                 seen = Some(now.seen);
-                let mut state = self.lock();
-                state.agents = now.agents;
-                if with_teams {
-                    state.teams = now.teams;
+                {
+                    let mut state = self.lock();
+                    state.agents = now.agents;
+                    if with_teams {
+                        state.teams = now.teams;
+                    }
                 }
-                GROUPED
+                tokio::time::sleep(GROUPED).await;
+                Duration::ZERO
             } else {
                 // They went with their daemon.
                 self.lock().agents.clear();
@@ -90,7 +94,6 @@ impl TeamWaits {
                 seen = None;
                 RETRY
             };
-            tokio::time::sleep(pause).await;
         }
     }
 
@@ -131,11 +134,13 @@ impl TeamWaits {
     /// Tells the other Ruvis about the agents here and `all` that the teams
     /// want: they don't see the chats of this one.
     fn tell_others(&self, all: &[Waits], chats: &Chats, place: &Place) {
-        let pending = all.iter().map(|waits| other_ruvis_said::Waits {
-            kind: waits.item.kind.clone(),
-            text: waits.item.text.clone(),
-            place: waits.item.place.clone(),
-            agent: waits.about.task.as_ref().and_then(|t| t.agent.clone()),
+        let pending = all.iter().filter_map(|waits| {
+            Some(other_ruvis_said::Waits {
+                kind: Kind::named(&waits.item.kind)?,
+                text: waits.item.text.clone(),
+                place: waits.item.place.clone(),
+                agent: waits.about.task.as_ref().and_then(|t| t.agent.clone()),
+            })
         });
         let (own, needs) = (place.root.as_deref(), chats.needs());
         let said = said(own, &self.lock().agents, &needs, pending.collect());

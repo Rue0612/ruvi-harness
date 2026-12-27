@@ -118,6 +118,13 @@ impl DaemonSocket {
         }
     }
 
+    /// Accepts one client that only the private directory let in. For who
+    /// can't use [`Self::accept_verified`]: in a sandbox the kernel shows a
+    /// peer of another sandbox as process 0, which `rustix` can't take.
+    pub fn accept_unverified(&self) -> io::Result<UnixStream> {
+        self.listener.accept().map(|(stream, _)| stream)
+    }
+
     /// Accepts one incoming client and verifies same-UID credentials before
     /// returning the stream.
     pub fn accept_verified(&self) -> Result<(UnixStream, PeerCredentials), SocketError> {

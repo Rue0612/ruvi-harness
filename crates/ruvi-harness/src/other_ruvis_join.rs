@@ -11,12 +11,8 @@ use ruvi_plugin_sdk::protocol::UiPendingItem;
 
 use crate::agents_map_cards::{OnMap, Running, SEPARATOR, State, project_name};
 use crate::chat::one_line;
-use crate::other_ruvis_said::{Said, There, Waits};
+use crate::other_ruvis_said::{Kind, MOST_THINGS, Said, There, Waits};
 use crate::outcome;
-
-/// The kinds of the pending list, as Ruvi names those of its chats.
-const PERMISSION: &str = "permission";
-const REVIEW: &str = "review";
 
 /// What the other Ruvis say, by project.
 pub type Others = BTreeMap<PathBuf, There>;
@@ -94,7 +90,7 @@ pub fn pending(others: &Others) -> Vec<(UiPendingItem, Elsewhere)> {
             }
             let item = UiPendingItem {
                 id,
-                kind: waits.kind.clone(),
+                kind: waits.kind.name().to_owned(),
                 text: one_line(&waits.text),
                 place: one_line(&place),
             };
@@ -117,22 +113,29 @@ pub fn said(
     needs: &HashMap<outcome::Agent, String>,
     mut pending: Vec<Waits>,
 ) -> Said {
+    let owed = |agent: &OnMap| needs.get(&(agent.repo_root.clone(), agent.id.clone()));
+    let here = agents.iter().filter(|a| Some(&*a.repo_root) == own);
+    // Those that wait first, when there are too many.
+    let (mut chosen, others): (Vec<_>, Vec<_>) =
+        here.partition(|agent| agent.waits() || owed(agent).is_some());
+    chosen.extend(others);
+    chosen.truncate(MOST_THINGS);
+    let listed: HashSet<String> = pending.iter().filter_map(|w| w.agent.clone()).collect();
     let mut all = Vec::new();
-    for agent in agents.iter().filter(|a| Some(&*a.repo_root) == own) {
-        let owed = needs.get(&(agent.repo_root.clone(), agent.id.clone()));
+    for agent in chosen {
+        let owed = owed(agent);
         let mut said = agent.said();
         let kind = if said.state == State::Waiting {
-            Some(PERMISSION)
+            Some(Kind::Permission)
         } else if owed.is_some() {
             (said.state, said.now) = (State::Waiting, owed.cloned());
-            Some(REVIEW)
+            Some(Kind::Review)
         } else {
             None
         };
-        let known = |waits: &Waits| waits.agent.as_ref() == Some(&said.id);
-        if let Some(kind) = kind.filter(|_| !pending.iter().any(known)) {
+        if let Some(kind) = kind.filter(|_| !listed.contains(&said.id)) {
             pending.push(Waits {
-                kind: kind.to_owned(),
+                kind,
                 text: said.now.clone().unwrap_or_default(),
                 place: said.id.clone(),
                 agent: Some(said.id.clone()),
