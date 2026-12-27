@@ -9,6 +9,7 @@
 mod access;
 mod change_line;
 mod cohort;
+mod deleted;
 mod hidden;
 mod layout;
 mod moves;
@@ -96,6 +97,9 @@ pub struct ChangedFile {
     pub build_code: bool,
     /// Whether it names its interpreter on the first line (`#!`).
     pub script: bool,
+    /// The other end of a rename that changed nothing in the text: where the
+    /// text of a new file was, or where that of a removed one is now.
+    pub same_text: Option<String>,
 }
 
 /// Id of the node that runs mutation testing.
@@ -186,6 +190,10 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
         moves: Moves::new(&diff),
         reach: TestReach::new(input.head),
     };
+    // The card of a file that goes is about all of it.
+    let going = |file: &&ChangedFile| file.status == Status::Removed;
+    let going = input.files.iter().filter(going);
+    let going: BTreeSet<&str> = going.map(|file| file.path.as_str()).collect();
     let mut items = Vec::new();
     for (keys, status) in [
         (&diff.added_symbols, Status::Added),
@@ -193,12 +201,17 @@ pub fn build_flow(input: &WalkthroughInput<'_>) -> Value {
         (&diff.removed_symbols, Status::Removed),
     ] {
         for key in keys {
+            if going.contains(key.path.as_str()) {
+                continue;
+            }
             items.push(symbol_item(input, &turn, key, status));
         }
     }
     let with_symbols: BTreeSet<&str> = turn.changed.iter().map(|k| k.path.as_str()).collect();
     for file in input.files {
-        if !with_symbols.contains(file.path.as_str()) {
+        if file.status == Status::Removed {
+            items.push(deleted::item(input, &turn, file));
+        } else if !with_symbols.contains(file.path.as_str()) {
             items.push(file_item(input, file));
         }
     }
@@ -251,17 +264,16 @@ struct Turn<'a> {
     reach: TestReach<'a>,
 }
 
-/// The body and risk of a symbol that is now `new`. `users` called it before
-/// and did not change; they are fine when they call `new` now, through a
-/// `pub use` for example.
-fn moved_away(input: &WalkthroughInput<'_>, new: &SymbolKey, users: &[NodeId]) -> (String, bool) {
+/// How many of `users`, which called the symbol that is now `new` before and
+/// did not change, don't call it there, through a `pub use` for example.
+fn lost_callers(input: &WalkthroughInput<'_>, new: &SymbolKey, users: &[NodeId]) -> usize {
     let now: BTreeSet<SymbolKey> = node_of(input.head, new)
         .map(|node| callers(input.head, node))
         .unwrap_or_default()
         .into_iter()
         .filter_map(|node| input.head.key(node))
         .collect();
-    let lost = users
+    users
         .iter()
         .filter(|node| {
             input
@@ -269,7 +281,13 @@ fn moved_away(input: &WalkthroughInput<'_>, new: &SymbolKey, users: &[NodeId]) -
                 .key(**node)
                 .is_some_and(|key| !now.contains(&key))
         })
-        .count();
+        .count()
+}
+
+/// The body and risk of a symbol that is now `new`, and that `users` outside
+/// the change called before.
+fn moved_away(input: &WalkthroughInput<'_>, new: &SymbolKey, users: &[NodeId]) -> (String, bool) {
+    let lost = lost_callers(input, new, users);
     let callers = if users.is_empty() {
         "Nothing outside this change used it.".to_owned()
     } else if lost == 0 {
@@ -440,9 +458,12 @@ fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {
     let cosmetic = file.status == Status::Changed && indexed(input.base) && indexed(input.head);
     let body = if cosmetic {
         "Comments or formatting only.".to_owned()
+    } else if let Some(old) = &file.same_text {
+        format!("Moved from {old}, with the same text.")
     } else {
         String::new()
     };
+    let moved = file.same_text.as_ref().map(|_| SameCode::Moved);
     Item {
         id: file_node_id(&file.path),
         path: file.path.clone(),
@@ -452,7 +473,7 @@ fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {
         cohort: file_cohort(&file.path),
         risk: is_risk_path(&file.path),
         untested: false,
-        same: cosmetic.then_some(SameCode::Cosmetic),
+        same: cosmetic.then_some(SameCode::Cosmetic).or(moved),
         hidden: false,
         runs: None,
         lines: None,

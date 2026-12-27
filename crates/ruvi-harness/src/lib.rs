@@ -73,6 +73,7 @@ pub mod plugin;
 mod review;
 mod review_accepted;
 mod review_again;
+mod review_delete;
 mod review_heads;
 mod review_mutants;
 mod review_proofs;

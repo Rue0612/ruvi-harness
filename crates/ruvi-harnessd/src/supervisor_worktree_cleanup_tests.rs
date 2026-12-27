@@ -323,6 +323,13 @@ fn no_worktree_is_made_above_the_disk_limit() {
     let again = json!({ "repoPath": repo, "id": old.id });
     let (_, why) = fx.sup.handle_chat_continue(again).unwrap_err();
     assert!(why.contains("raise `max_disk_bytes`"), "{why}");
+    // A review that asks the agent for its words goes on with the chat too.
+    let node = json!({ "id": "summary", "title": "Walkthrough", "path": null });
+    let words = json!({
+        "repoPath": repo, "id": old.id, "base": "b", "head": "h", "nodes": [node],
+    });
+    let (_, why) = fx.sup.handle_review_words(words).unwrap_err();
+    assert!(why.contains("raise `max_disk_bytes`"), "{why}");
     assert_eq!(fx.store.list().unwrap().len(), 0);
     assert!(fx.sup.chats.load(&fx.key(&old)).is_ok(), "the chat stays");
 }

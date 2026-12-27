@@ -31,8 +31,7 @@ const WORK: &[&str] = &[
     "review/words",
     "team/answer",
 ];
-const NO_CODE_MAP: &str = "the indexer is missing, so agents have no code map: \
-                           run `ruvi --sync` or install the plugin again";
+const NO_CODE_MAP: &str = "Agents have no code map: run `ruvi --sync`";
 
 /// Where the daemon listens, and how it is started.
 #[derive(Clone)]

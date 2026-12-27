@@ -26,8 +26,8 @@ const CACHE_SCHEME: &str = "words1";
 #[serde(rename_all = "camelCase")]
 struct WordsParams {
     repo_path: PathBuf,
-    /// The agent that did the work. It must be running: only its session
-    /// knows why it changed what it did.
+    /// The agent that did the work: only its session knows why it changed
+    /// what it did, so a saved chat goes on for this.
     id: String,
     /// The commits of the review.
     base: String,
@@ -69,7 +69,7 @@ impl Supervisor {
         if req.kept_only || req.nodes.is_empty() {
             return Ok(json!({ "words": {}, "turnUsage": null }));
         }
-        let slot = self.agent_slot(&req.repo_path, &req.id)?;
+        let (slot, _) = self.slot_to_explain(&store, &req.repo_path, &req.id)?;
         let turn = self.run_turn(
             &slot,
             AgentPromptParams {
