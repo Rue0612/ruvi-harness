@@ -107,7 +107,7 @@ fn layout_edges_preserve_edge_index_order_and_parallel_edge_labels() {
                 "from": "sym:src/lib.rs:Legacy:fn",
                 "to": "sym:src/lib.rs:caller:fn",
                 "label": "used by",
-                "style": "risk",
+                "style": "default",
             },
             {
                 "from": "sym:src/lib.rs:Api:trait",
@@ -277,7 +277,7 @@ fn a_symbols_node_points_at_its_lines() {
         let line = |text: &str| text.parse::<u64>().unwrap() - 1;
         assert_eq!(node["target"]["line"], line(start), "{title}");
         assert_eq!(node["target"]["endLine"], line(end), "{title}");
-        let gone = node["body"].as_str().unwrap().contains("Removed.");
+        let gone = node["tags"][0] == "removed";
         assert_eq!(node["target"]["side"] == "old", gone, "{title}");
         removed += usize::from(gone);
     }

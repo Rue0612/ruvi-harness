@@ -73,7 +73,9 @@ Inside a group, a symbol comes before the ones that use it. The index doesn't kn
 
 **Filters:** Added, Changed, Removed, Risks. It always opens as a map, a small one too: the review is answered there (Ruvi decision 0061).
 
-**Text:** a fixed sentence with facts, like "Changed. 4 callers, 2 of them in this change." A symbol that only moved says from where or to where, and gets no test signal. The title has the lines. A node points to the lines of its symbol; a removed one, to its lines in the old text.
+**Second line of a box:** the kind of change, in its color (`+ new fn`, `~ changed`, `− removed fn`), then what needs a look: `can run`, `invisible characters`, `no test`. It shows without opening the box, and above what the agent says. The first box has the size of the change and how many files can run.
+
+**Text:** the facts that help to decide, one per line, like "2 callers outside this change." The first box ends with how many names the map could follow in the code (one exact target), out of all it saw. A symbol that only moved says from where or to where, and gets no test signal. The title has the lines. A node points to the lines of its symbol; a removed one, to its lines in the old text.
 
 **Actions:** ask (`r`), request a change (`e`) and explain (`x`), when Ruvi can show the answers.
 
@@ -88,7 +90,7 @@ A review target has the first and last line of the symbol (Ruvi decision 0028), 
 **Of the whole review** (`review/words`), by itself when it opens, unless `explain_reviews` is off:
 - One turn of the agent that did the work, with a numbered list of the nodes and no code: its session already has it. It answers one line per node, and one for the whole change.
 - Each line is checked alone, as below, and cut at 280 characters. A bad one loses only its node. Numbers that name no node are dropped.
-- The text goes after the harness's facts, never in their place, and starts with "The agent says:".
+- The text goes before the harness's facts, never in their place: it is cut to the room they leave. It starts with "The agent says:" and is one paragraph; the facts follow an empty line, under "Checked, not from the agent:".
 - The test that judged the work is not in the list.
 - The chat and the map's first box say what it cost. It counts on the spending limits. When it fails, the chat says why and the map keeps the facts.
 - A review that opens again after Ruvi closed shows what was kept (§6) and never asks.
