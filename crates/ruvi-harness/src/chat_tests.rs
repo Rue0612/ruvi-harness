@@ -128,7 +128,12 @@ fn reply(writer: &mut UnixStream, request: &Value, result: &Value) {
 
 fn start() -> Start {
     Start {
-        mode_key: "<Tab>".to_owned(),
+        keys: crate::config::KeysConfig {
+            switch_mode: "<Tab>".to_owned(),
+            change_model: String::new(),
+            change_limit: String::new(),
+            ..Default::default()
+        },
         ..Start::default()
     }
 }
@@ -390,6 +395,8 @@ async fn closing_an_idle_chat_calls_nobody() {
     assert!(chats.lock().is_empty());
 }
 
+#[path = "chat_ai_plan_tests.rs"]
+mod ai_plans;
 #[path = "chat_locate_tests.rs"]
 mod locating;
 #[path = "chat_marked_tests.rs"]

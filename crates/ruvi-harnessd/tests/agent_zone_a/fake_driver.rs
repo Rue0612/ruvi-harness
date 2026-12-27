@@ -24,6 +24,7 @@ use super::forms::{is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
+use super::plan::{self, PLAN_PROMPT};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::sign_in::ENDED_PROMPT;
@@ -71,6 +72,10 @@ pub fn run_fake_driver() {
             "driver/prompt" if explanation(&msg).is_some() => {
                 emit(&mut out, &usage());
                 say(&mut out, &id.unwrap(), &explanation(&msg).unwrap());
+            }
+            "driver/prompt" if msg["params"]["prompt"] == PLAN_PROMPT => {
+                let stop = plan::turn(&msg, &mut |event| emit(&mut out, &event));
+                reply(&mut out, &id.unwrap(), json!({ "stopReason": stop }));
             }
             "driver/prompt" if msg["params"]["prompt"] == STREAM_PROMPT => {
                 for event in stream_events() {

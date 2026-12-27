@@ -19,8 +19,9 @@ use crate::explain::PendingExplains;
 use crate::limits::Limits;
 use crate::models::Models;
 use crate::peer::PeerAsk;
+use crate::plan_limits::PlanLimits;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
-use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
+use crate::quotas::{QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
 use crate::sign_in_start::SigningIn;
 use crate::supervisor_chats::CHAT_METHODS;
@@ -94,30 +95,12 @@ pub struct Supervisor {
     pub(crate) goals: Goals,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
+    /// The plans that ran out.
+    pub(crate) plans: PlanLimits,
     /// The AI models the user chose.
     pub(crate) models: Models,
     /// The sign-in that waits for the user.
     pub(crate) signing_in: Arc<SigningIn>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AcquireParams {
-    task_id: String,
-    kind: LeaseKind,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReleaseParams {
-    lease_id: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RecordUsageParams {
-    tokens: u64,
-    cost_micros: u64,
 }
 
 #[derive(Deserialize)]
@@ -180,6 +163,7 @@ impl Supervisor {
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             chats: Chats::new(collective.data_dir()),
             models: Models::new(collective.data_dir()),
+            plans: PlanLimits::new(collective.data_dir()),
             limits,
             repo_cache: RepoRootCache::default(),
             collective,
@@ -308,6 +292,7 @@ impl Supervisor {
             "model/list" => Ok(self.handle_model_ask(&params)),
             "model/set" => self.handle_model_set(params),
             _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
+            "plan/answer" => self.handle_plan_answer(params),
             "limit/list" => self.handle_limit_list(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
@@ -339,43 +324,6 @@ impl Supervisor {
             "repos": state.registry.list_repos().len(),
             "sharedRepos": state.registry.shared_repos().len(),
         }))
-    }
-
-    fn handle_quota_acquire(&self, params: Value) -> RpcResult {
-        let req: AcquireParams = parse_params(params)?;
-        let mut state = self.lock_state()?;
-        let lease_id = match req.kind {
-            LeaseKind::Agent => state.quotas.acquire_agent(req.task_id),
-            LeaseKind::Command => state.quotas.acquire_command(req.task_id),
-        }
-        .map_err(map_quota_error)?;
-        Ok(json!({
-            "leaseId": lease_id,
-            "snapshot": state.quotas.snapshot(),
-        }))
-    }
-
-    fn handle_quota_release(&self, params: Value) -> RpcResult {
-        let req: ReleaseParams = parse_params(params)?;
-        let mut state = self.lock_state()?;
-        let kind = state
-            .quotas
-            .release(req.lease_id)
-            .map_err(map_quota_error)?;
-        Ok(json!({
-            "kind": kind,
-            "snapshot": state.quotas.snapshot(),
-        }))
-    }
-
-    fn handle_quota_record(&self, params: Value) -> RpcResult {
-        let req: RecordUsageParams = parse_params(params)?;
-        let mut state = self.lock_state()?;
-        state
-            .quotas
-            .record_usage(req.tokens, req.cost_micros)
-            .map_err(map_quota_error)?;
-        Ok(json!({ "snapshot": state.quotas.snapshot() }))
     }
 
     fn handle_task_create(&self, params: Value) -> RpcResult {

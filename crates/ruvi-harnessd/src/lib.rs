@@ -89,6 +89,7 @@ pub mod mutation;
 #[cfg(unix)]
 mod optional_mode;
 pub mod peer;
+pub mod plan_limits;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;
@@ -123,6 +124,8 @@ mod supervisor_joined;
 mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
+#[cfg(unix)]
+mod supervisor_plan;
 #[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;

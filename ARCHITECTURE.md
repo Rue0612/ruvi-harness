@@ -70,7 +70,7 @@ Built in the daemon, but agents don't use it yet: no turn writes a capsule, and 
 
 - A capsule is written after each turn at 0 tokens: goal, limits, Git trees, changed symbols, checklist, test results and each provider's session id.
 - The prompt prefix never changes during a session, so going back to the same provider keeps its cache.
-- When a provider runs out, the worktree and capsule freeze, then `on_quota_exhausted` decides: `ask` (default), `wait` or `fallback`. The harness never spends on another provider by itself.
+- When the plan of a provider runs out, its agents stop where they are and the user is asked once for all of them (`on_quota_exhausted = "ask"`; `wait` and `fallback` are reserved). Nothing uses paid extra usage or another provider without a yes ([decision 0075](./docs/decisions/0075-a-plan-that-ran-out-asks-once.md)).
 - Other tools read capsules over MCP (`collective mcp`).
 
 ## 6. Memory

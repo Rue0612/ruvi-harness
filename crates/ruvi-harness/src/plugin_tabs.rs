@@ -29,7 +29,7 @@ const GOES_ON: &str = "goes on where it stopped";
 /// The windows that change what the harness remembers.
 #[derive(Default)]
 pub(super) struct Windows {
-    models: ModelsView,
+    pub(super) models: ModelsView,
     limits: LimitsView,
 }
 
@@ -347,9 +347,7 @@ impl Plugin {
         let keys = self.session.as_ref().map(|s| s.config.keys.clone());
         let keys = keys.unwrap_or_default();
         chat::Start {
-            mode_key: keys.switch_mode,
-            ai_key: keys.change_model,
-            limit_key: keys.change_limit,
+            keys,
             ..chat::Start::default()
         }
     }

@@ -55,7 +55,6 @@ pub fn output_streams_before_the_response(fx: &Fixture) {
                 chunk("text", "one "),
                 chunk("tool", "Bash: Run: ls"),
                 chunk("text", "two"),
-                chunk("status", "slow down"),
             ]
         );
         assert_eq!(result["text"], "one two", "the response is unchanged");

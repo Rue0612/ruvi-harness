@@ -34,6 +34,8 @@ mod git;
 mod home;
 #[path = "agent_zone_a/models.rs"]
 mod models;
+#[path = "agent_zone_a/plan.rs"]
+mod plan;
 #[path = "agent_zone_a/saved_chats.rs"]
 mod saved_chats;
 #[path = "agent_zone_a/shell.rs"]
@@ -143,6 +145,7 @@ fn main() {
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
     fixed_files::the_agent_cannot_change_a_fixed_file(&fx);
     sign_in::agents_use_the_login_the_harness_keeps(&fx);
+    plan::nothing_is_paid_without_a_yes(&fx);
     git::the_agent_reads_only_its_own_git(&fx);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
