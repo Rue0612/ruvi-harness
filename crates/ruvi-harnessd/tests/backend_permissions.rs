@@ -2,9 +2,9 @@
 //! `0004`), against probe children played by this test binary (`harness =
 //! false` so libtest output does not corrupt the probes' stdio).
 
-use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
+use std::process::Command;
 
 use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v1::{
@@ -39,6 +39,13 @@ fn main() {
     acp_never_picks_allow_always();
     acp_hooks_see_events_during_the_turn();
     println!("backend_permissions: all 6 checks passed");
+}
+
+/// This test binary, playing `role`.
+fn in_role(role: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().expect("test executable path"));
+    command.env(ROLE_ENV, role);
+    command
 }
 
 fn driver_forwards_the_ask_and_its_answer() {
@@ -101,8 +108,7 @@ fn acp_hooks_see_events_during_the_turn() {
         }
     }
 
-    let mut backend = AcpBackend::new("acp-perm", std::env::current_exe().unwrap(), Vec::new())
-        .with_env(vec![(OsString::from(ROLE_ENV), OsString::from("acp"))]);
+    let mut backend = AcpBackend::new("acp-perm", in_role("acp"));
     backend.initialize().unwrap();
     backend.open_session(&open_request()).unwrap();
     let mut seen = Seen::default();
@@ -117,8 +123,7 @@ fn acp_hooks_see_events_during_the_turn() {
 }
 
 fn acp_outcome(options: &str, decision: PermissionDecision) -> String {
-    let mut backend = AcpBackend::new("acp-perm", std::env::current_exe().unwrap(), Vec::new())
-        .with_env(vec![(OsString::from(ROLE_ENV), OsString::from("acp"))]);
+    let mut backend = AcpBackend::new("acp-perm", in_role("acp"));
     backend.initialize().unwrap();
     let session = backend.open_session(&open_request()).unwrap();
     let mut seen = Vec::new();
@@ -146,8 +151,7 @@ fn acp_outcome(options: &str, decision: PermissionDecision) -> String {
 }
 
 fn started_driver() -> DriverBackend {
-    let mut backend = DriverBackend::new("drv-perm", std::env::current_exe().unwrap(), Vec::new())
-        .with_env(vec![(OsString::from(ROLE_ENV), OsString::from("driver"))]);
+    let mut backend = DriverBackend::new("drv-perm", in_role("driver"));
     backend.initialize().unwrap();
     backend.open_session(&open_request()).unwrap();
     backend

@@ -51,6 +51,7 @@ pub(crate) fn run(command: &SandboxedCommand, proxy_socket: &Path) -> Result<i32
     }
 
     let proxy_url = format!("{PROXY_URL_SCHEME}{relay_addr}");
+    #[expect(clippy::disallowed_methods, reason = "already inside the sandbox")]
     let mut child = Command::new(&command.program);
     child.args(&command.args);
     for var in PROXY_ENV_VARS {

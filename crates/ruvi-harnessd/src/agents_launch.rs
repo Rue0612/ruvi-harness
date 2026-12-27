@@ -6,7 +6,6 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -14,8 +13,8 @@ use std::time::Duration;
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{
     CanaryRegistry, DEFAULT_CONSOLE_FSIZE_BYTES, DEFAULT_CONSOLE_NOFILE, DEFAULT_PROXY_SOCKET_NAME,
-    EgressHost, EgressPolicy, EgressProxyServer, MCP_SOCKET_NAME, ResourceLimits, RunStop,
-    ZoneASpec, ZoneLauncher, watch_envrc, write_canary_env_file,
+    EgressHost, EgressPolicy, EgressProxyServer, MCP_SOCKET_NAME, ResourceLimits, RunStop, Sandbox,
+    Sandboxes, ZoneASpec, watch_envrc, write_canary_env_file,
 };
 
 use crate::agent_accepted::AcceptedCode;
@@ -170,18 +169,18 @@ struct AgentDirs {
 pub(crate) fn start_backend(
     backend_id: &str,
     config: &BackendConfig,
-    command: Command,
+    sandbox: Sandbox,
     log: &Path,
 ) -> Box<dyn AgentBackend + Send> {
     let turn = Duration::from_secs(config.turn_timeout_secs);
     match config.kind {
         BackendKind::Driver => Box::new(
-            DriverBackend::from_command(backend_id, command)
+            DriverBackend::new(backend_id, sandbox)
                 .with_turn_timeout(turn)
                 .with_stderr_log(log.to_path_buf()),
         ),
         BackendKind::Acp => Box::new(
-            AcpBackend::from_command(backend_id, command)
+            AcpBackend::new(backend_id, sandbox)
                 .with_turn_timeout(turn)
                 .with_stderr_log(log.to_path_buf()),
         ),
@@ -218,7 +217,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
     let ro_refs = path_pairs(&home.read_only);
     let writable_refs = path_pairs(&home.writable);
-    let helper_dir = shim::git_helper_dir(path_var.as_deref())?;
+    let helper_dir = shim::git_helper_dir()?;
     let home_str = dirs.home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -240,12 +239,12 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         hidden_dirs: &helper_dir.as_deref().into_iter().collect::<Vec<_>>(),
         canary_env_file: canary_env.as_deref(),
     };
-    let launcher = ZoneLauncher::new(input.trampoline.to_path_buf(), path_var.as_deref());
+    let sandboxes = Sandboxes::new(input.trampoline.to_path_buf());
     let (program, args) = program_of(config);
-    let (command, guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
+    let (sandbox, guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 
     let log = agent_dir.join(AGENT_LOG);
-    let mut backend = start_backend(backend_id, config, command, &log);
+    let mut backend = start_backend(backend_id, config, sandbox, &log);
     let caps = backend.initialize()?;
     let session = backend.open_session(&SessionOpenRequest {
         task_id: worktree.id.clone(),

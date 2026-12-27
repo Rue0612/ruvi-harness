@@ -33,7 +33,7 @@ mod linux {
 
     use collective::cartography::blast::DEFAULT_BLAST_DEPTH;
     use collective::cartography::graph::{NodeId, SymbolGraph};
-    use ruvi_harness_sandbox::Bubblewrap;
+    use ruvi_harness_sandbox::{Sandbox, Sandboxes};
     use ruvi_harnessd::cartography::{
         DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, Indexer, IndexerSandbox, RUST_SOURCE_SUFFIX,
         SharedBlobCache, find_indexer, index_blobs, index_tree,
@@ -69,18 +69,15 @@ mod linux {
             eprintln!("build the helper first: cargo build --release -p ruvi-harness-indexer");
             return ExitCode::FAILURE;
         };
-        let Some(bubblewrap) = Bubblewrap::find(std::env::var_os("PATH").as_deref()) else {
+        let sandboxes = Sandboxes::new(trampoline);
+        if !sandboxes.available() {
             eprintln!("bwrap not found in PATH: the helper runs inside it");
             return ExitCode::FAILURE;
-        };
-        let sandbox = IndexerSandbox {
-            bubblewrap,
-            trampoline,
-            helper,
-        };
+        }
+        let sandbox = IndexerSandbox { sandboxes, helper };
         let shims = tempfile::tempdir().expect("temp dir");
         let spec = GitReaderSpec::new(
-            sandbox.trampoline.clone(),
+            sandbox.sandboxes.own_program().to_path_buf(),
             shims.path().to_path_buf(),
             objects_dir(&repo),
         )
@@ -180,7 +177,7 @@ mod linux {
 
     /// The p99 of one blob's parse and extract: each blob in a helper of its
     /// own, less the median cost of a helper over an empty blob.
-    fn incremental_p99(launch: &dyn Fn() -> Command, blobs: &[Vec<u8>]) -> Duration {
+    fn incremental_p99(launch: &dyn Fn() -> Sandbox, blobs: &[Vec<u8>]) -> Duration {
         let mut spawn: Vec<Duration> = (0..SPAWN_SAMPLES)
             .map(|_| time_batch(launch, &[b""]))
             .collect();
@@ -201,7 +198,7 @@ mod linux {
         percentile(samples)
     }
 
-    fn time_batch(launch: &dyn Fn() -> Command, blobs: &[&[u8]]) -> Duration {
+    fn time_batch(launch: &dyn Fn() -> Sandbox, blobs: &[&[u8]]) -> Duration {
         let start = Instant::now();
         index_blobs(launch, blobs, DEFAULT_BLOB_TIMEOUT).expect("helper");
         start.elapsed()

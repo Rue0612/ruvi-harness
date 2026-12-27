@@ -7,9 +7,7 @@
 //! headless/unapproved tool requests; real OS confinement lives in Zone A/C).
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use agent_client_protocol_schema::ProtocolVersion;
@@ -20,7 +18,7 @@ use agent_client_protocol_schema::v1::{
     PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate,
 };
-use ruvi_harness_sandbox::ExecutionMode;
+use ruvi_harness_sandbox::{ExecutionMode, Launch};
 use serde_json::Value;
 
 use super::acp_cost::RunningCost;
@@ -44,36 +42,14 @@ pub struct AcpBackend {
 }
 
 impl AcpBackend {
-    /// Configures an ACP backend launching `program` with `args`.
+    /// Configures a backend that talks to `program`: an agent's sandbox.
     #[must_use]
-    pub fn new(
-        provider_id: impl Into<String>,
-        program: impl AsRef<Path>,
-        args: Vec<OsString>,
-    ) -> Self {
+    pub fn new(provider_id: impl Into<String>, program: impl Launch + Send + 'static) -> Self {
         Self {
-            transport: BackendTransport::new(provider_id, program, args),
+            transport: BackendTransport::new(provider_id, program),
             pending_contexts: BTreeMap::new(),
             costs: BTreeMap::new(),
         }
-    }
-
-    /// Configures a backend launched by a ready `command`, such as the Zone A
-    /// `bwrap` command from `ZoneLauncher::zone_a_command`.
-    #[must_use]
-    pub fn from_command(provider_id: impl Into<String>, command: Command) -> Self {
-        Self {
-            transport: BackendTransport::from_command(provider_id, command),
-            pending_contexts: BTreeMap::new(),
-            costs: BTreeMap::new(),
-        }
-    }
-
-    /// Appends environment variables passed to the ACP subprocess.
-    #[must_use]
-    pub fn with_env(mut self, envs: Vec<(OsString, OsString)>) -> Self {
-        self.transport = self.transport.with_env(envs);
-        self
     }
 
     /// Overrides the per-RPC wall-clock timeout.
