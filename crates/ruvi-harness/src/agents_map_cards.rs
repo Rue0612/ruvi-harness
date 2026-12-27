@@ -35,6 +35,8 @@ pub const LIMIT: &str = "limit";
 /// (`:help plugin-api`).
 const MAX_CARDS: usize = 64;
 pub const MAX_TEXT: usize = 80;
+/// The longest text in the menu of a card.
+pub const MAX_MENU_TEXT: usize = 48;
 /// Between the counts of the first line.
 pub const SEPARATOR: &str = " · ";
 
@@ -418,7 +420,7 @@ pub fn model_action(agent: &OnMap, keys: &KeysConfig) -> Option<Value> {
         return None;
     }
     let now = agent.model.as_ref().unwrap_or(&agent.backend);
-    let label = cut_chars(&format!("Change its model  {now}"), MAX_TEXT);
+    let label = cut_chars(&format!("Change its model  {now}"), MAX_MENU_TEXT);
     Some(team_map_cards::action(MODEL, &label, &keys.map_model))
 }
 
