@@ -2,6 +2,7 @@
 //! the agent's work joined in (`docs/collective-design.md` §8, decision
 //! 0029).
 
+use crate::git_reader::ObjectReader;
 use crate::join::{JoinOutcome, describe_hold_reason};
 use crate::supervisor::{RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_join::Joiner;
@@ -38,10 +39,10 @@ impl Supervisor {
     /// Copies the user's files into `photo`, with `open` in place of what is
     /// on disk, and joins `work` to them. When a file can't be joined there
     /// is nothing whole to test: answers those files instead.
-    pub(crate) fn join_with_files(
+    pub(crate) fn join_with_files<R: ObjectReader>(
         &self,
         photo: &Photo<'_>,
-        joiner: &mut Joiner,
+        joiner: &mut Joiner<R>,
         open: &[OpenText],
         work: &Work<'_>,
     ) -> Result<Result<Joined, Vec<Held>>, RpcError> {
@@ -62,10 +63,10 @@ impl Supervisor {
     }
 
     /// Joins the agent's commits from `base` to `other` to `current`.
-    fn join_commits(
+    fn join_commits<R: ObjectReader>(
         &self,
         photo: &Photo<'_>,
-        joiner: &mut Joiner,
+        joiner: &mut Joiner<R>,
         current: &str,
         (base, other): (&str, &str),
     ) -> Result<Result<String, Vec<Held>>, RpcError> {
@@ -102,9 +103,9 @@ impl Supervisor {
 
 /// Joins the commits from `base` to `other` to `current` in `draft`, and
 /// answers the files that could not be joined.
-pub(crate) fn join_into(
+pub(crate) fn join_into<R: ObjectReader>(
     draft: &TreeDraft<'_>,
-    joiner: &mut Joiner,
+    joiner: &mut Joiner<R>,
     current: &str,
     (base, other): (&str, &str),
 ) -> Result<Vec<Held>, RpcError> {
@@ -121,8 +122,8 @@ pub(crate) fn join_into(
 }
 
 /// The joined text of `file`, none when it goes away, or why it is held.
-fn join_file(
-    joiner: &mut Joiner,
+fn join_file<R: ObjectReader>(
+    joiner: &mut Joiner<R>,
     file: &Contested,
 ) -> Result<Result<Option<String>, String>, RpcError> {
     if !file.is_plain() {

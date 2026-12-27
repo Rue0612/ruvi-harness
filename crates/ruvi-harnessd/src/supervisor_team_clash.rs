@@ -12,7 +12,7 @@ use collective::team::Code;
 use ruvi_harness_sandbox::RunStop;
 
 use crate::agent_accepted::AcceptedFile;
-use crate::git_reader::{BlobRead, GitReadError, GitReader, ObjectId};
+use crate::git_reader::{BlobRead, GitReadError, ObjectId, ObjectReader};
 use crate::supervisor::Supervisor;
 use crate::supervisor_accepted::waits_for_a_start;
 use crate::supervisor_team_run::LONGEST_WAIT;
@@ -123,7 +123,7 @@ impl Supervisor {
         works: &[(String, String)],
     ) -> Result<Vec<AcceptedFile>, String> {
         let saved = self.saved_start(store).map_err(|err| err.to_string())?;
-        let mut reader = self.object_reader(store).map_err(|(_, err)| err)?;
+        let mut reader = self.shared_store_reader(store);
         let mut files = Vec::new();
         for (base, tip) in works {
             let [base, tip, saved] = [base, tip, &saved].map(|commit| tree(&mut reader, commit));
@@ -260,13 +260,16 @@ impl Bench {
     }
 }
 
-fn tree(reader: &mut GitReader, commit: &str) -> Result<ObjectId, String> {
+fn tree(reader: &mut impl ObjectReader, commit: &str) -> Result<ObjectId, String> {
     let commit = ObjectId::parse(commit).map_err(|err| err.to_string())?;
     reader.tree_of(commit).map_err(|err| err.to_string())
 }
 
 /// The text of `blob`, or none without one.
-fn read_text(reader: &mut GitReader, blob: Option<ObjectId>) -> Result<Option<String>, String> {
+fn read_text(
+    reader: &mut impl ObjectReader,
+    blob: Option<ObjectId>,
+) -> Result<Option<String>, String> {
     let Some(blob) = blob else {
         return Ok(None);
     };
