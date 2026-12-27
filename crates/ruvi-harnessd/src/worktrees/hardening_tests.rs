@@ -337,3 +337,17 @@ fn worktreeinclude_fails_closed_when_file_or_rules_exceed_limits() {
     assert_eq!(report.copied, Vec::<PathBuf>::new());
     assert_eq!(report.skipped, vec![PathBuf::from(".worktreeinclude")]);
 }
+
+/// Looking at the worktrees never breaks one that is being made: its record
+/// starts as an empty directory, which a prune would remove.
+#[test]
+fn a_look_leaves_the_record_of_a_worktree_being_made() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let agent = store.create("claude").unwrap();
+    let making = f.repo.join(".git/worktrees/claude-2");
+    std::fs::create_dir(&making).unwrap();
+    store.list().unwrap();
+    store.lock_for_agent(&agent.id).unwrap();
+    assert!(making.exists());
+}

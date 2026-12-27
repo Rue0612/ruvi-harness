@@ -36,7 +36,7 @@ Every new or changed `fn` with `tests` in its name path, or in a file under `tes
 - It runs in its own worktrees and build directories, never the agent's. An agent could plant a test binary there.
 - The copy of your files is erased when the run ends. The next review builds in the same directories, so builds are incremental. They're deleted with the agent's worktree.
 - If a file can't be joined with yours, nothing runs, and one risk node lists the files and why.
-- Tests run in Zone C: offline, no secrets, with a time limit. Their output is untrusted.
+- Tests run in Zone C: offline, with no API key or login, the values of `.env` and `.envrc` hidden, and a time limit. Their output is untrusted.
 
 **Rejected:**
 - The agent's worktree: it would race with the agent, and a crash could leave old code there.

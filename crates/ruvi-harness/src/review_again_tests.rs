@@ -445,7 +445,10 @@ async fn the_agents_explanation_stays_on_the_map() {
     let map = fx.updated(1).await;
     let nodes = map["upsertNodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 1, "the test's node has its result");
-    assert_eq!(nodes[0]["body"], "Changed. The agent says: Now louder.");
+    assert_eq!(
+        nodes[0]["body"],
+        "The agent says: Now louder.\n\nChecked, not from the agent:\nChanged."
+    );
     assert_eq!(nodes[0]["target"]["review"], 1);
 
     std::fs::write(fx.dir.path().join("a.rs"), MOVED).unwrap();

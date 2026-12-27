@@ -32,6 +32,7 @@ pub(crate) use crate::review_wire::{
 };
 #[cfg(test)]
 pub(crate) use crate::review_wire::{LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_of};
+use crate::review_words::with_line;
 #[cfg(test)]
 use ruvi_plugin_sdk::protocol::Position;
 use ruvi_plugin_sdk::protocol::methods;
@@ -312,7 +313,7 @@ pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
             .map_or("not proposed", |(_, why)| why.as_str());
         let body = node["body"].as_str().unwrap_or_default();
         let body = clip(
-            &format!("{body} Not in the review: {why}."),
+            &with_line(body, &format!("Not in the review: {why}.")),
             MAX_NODE_BODY_CHARS,
         );
         node["body"] = json!(body);
@@ -331,14 +332,14 @@ fn mark_both_sides(node: &mut Value, file: &str, symbols: &[MarkedSymbol]) {
         if !matched {
             return;
         }
-        " Both sides changed this symbol.".to_owned()
+        "Both sides changed this symbol.".to_owned()
     } else {
         let names = symbols
             .iter()
             .map(|sym| sym.qualname.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        format!(" Both sides changed: {names}.")
+        format!("Both sides changed: {names}.")
     };
     node["kind"] = json!("risk");
     let has_risk = node["tags"]
@@ -352,7 +353,7 @@ fn mark_both_sides(node: &mut Value, file: &str, symbols: &[MarkedSymbol]) {
         }
     }
     let body = node["body"].as_str().unwrap_or_default();
-    node["body"] = json!(clip(&format!("{body}{detail}"), MAX_NODE_BODY_CHARS));
+    node["body"] = json!(clip(&with_line(body, &detail), MAX_NODE_BODY_CHARS));
 }
 
 /// Result of checking `daemon/status` and calling `review/prepare`.

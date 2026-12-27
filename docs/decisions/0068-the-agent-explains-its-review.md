@@ -6,7 +6,9 @@ Accepted, 2026-12-27. Changes the walkthrough design, §5: tokens were spent onl
 
 **Why:** the review is where you understand a change, and only the author knows why it was made. One question for all nodes costs one short answer, on a session that already has the code.
 
-**What stays checked:** the text is the agent's claim. It comes after the harness's facts and warnings, says whose it is, passes the same checks as any explanation, and changes nothing about what a yes needs. The agent isn't told of the test that judged its work.
+**What stays checked:** the text is the agent's claim. It says whose it is, takes no room from the harness's facts, can't add a line that looks like one, passes the same checks as any explanation, and changes nothing about what a yes needs. The agent isn't told of the test that judged its work.
+
+**Changed on 2026-12-27:** the text comes before the facts, as in the approved drawing, because it says what the change is for. The warnings (files that can run, invisible characters, no test) are also on the second line of the box, above the text.
 
 **Good to know:**
 - A message you send meanwhile waits for the explanation.

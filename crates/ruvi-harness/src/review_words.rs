@@ -1,6 +1,6 @@
 //! The agent's own explanations on the map of its review
 //! (`docs/walkthrough-design.md` §5): asked once, when the review opens, and
-//! added after what the harness checked.
+//! put before what the harness checked.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +17,8 @@ use crate::review_proofs::OpenedReview;
 const REVIEW_WORDS: &str = "review/words";
 /// Opens what the agent wrote, so nobody takes it for a checked fact.
 const AGENT_SAYS: &str = "The agent says:";
+/// Opens the facts under it, which nobody but the harness wrote.
+const CHECKED: &str = "Checked, not from the agent:";
 /// The review's block in the chat while the agent writes.
 pub(crate) const WRITING: &str = "The agent is explaining this work…";
 /// Least room worth using after a node's facts, in characters.
@@ -80,36 +82,53 @@ fn questions(nodes: &[Value]) -> Vec<Value> {
 }
 
 impl Words {
-    /// Adds each text to its node. The facts stay first and whole, since
-    /// they are what the harness checked, and the summary says the cost.
+    /// Puts each text before its node's facts, which stay whole, and has the
+    /// summary say the cost. A line of the agent can't pass for a fact: its
+    /// text is one paragraph, and the facts say whose they are.
     pub(crate) fn add_to(&self, nodes: &mut [Value]) {
         for node in nodes {
             let id = node["id"].as_str().unwrap_or_default();
-            let mut body = node["body"].as_str().unwrap_or_default().to_owned();
+            let mut facts = node["body"].as_str().unwrap_or_default().to_owned();
             let note = self.note.as_ref().filter(|_| id == SUMMARY_NODE_ID);
             if let Some(note) = note {
-                add(&mut body, &format!("{note}."));
+                let room = MAX_NODE_BODY_CHARS.saturating_sub(facts.chars().count() + 1);
+                if room >= LEAST_ROOM {
+                    facts = with_line(&facts, &clip(&format!("{note}."), room));
+                }
             }
             if let Some(text) = self.by_node.get(id) {
-                add(&mut body, &format!("{AGENT_SAYS} {text}"));
+                facts = with_words(text, facts);
             }
-            if !body.is_empty() {
-                node["body"] = json!(body);
+            if !facts.is_empty() {
+                node["body"] = json!(facts);
             }
         }
     }
 }
 
-/// Puts `text` after `body`, cut to what still fits in a node.
-fn add(body: &mut String, text: &str) {
-    let room = MAX_NODE_BODY_CHARS.saturating_sub(body.chars().count() + 1);
+/// `body` with `line` after it, on a line of its own.
+pub(crate) fn with_line(body: &str, line: &str) -> String {
+    let gap = if body.is_empty() || line.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    format!("{body}{gap}{line}")
+}
+
+/// What the agent says, cut to the room `facts` leave in a node, then them.
+fn with_words(text: &str, facts: String) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let after = if facts.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{CHECKED}\n{facts}")
+    };
+    let room = MAX_NODE_BODY_CHARS.saturating_sub(after.chars().count());
     if room < LEAST_ROOM {
-        return;
+        return facts;
     }
-    if !body.is_empty() {
-        body.push(' ');
-    }
-    body.push_str(&clip(text, room));
+    clip(&format!("{AGENT_SAYS} {text}"), room) + &after
 }
 
 #[cfg(test)]

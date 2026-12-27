@@ -178,6 +178,7 @@ impl Supervisor {
             target_dir: agent_dir.join(CARGO_TARGET_SUBDIR),
             home: std::env::var_os(HOME_ENV).map(PathBuf::from),
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            incremental: false,
         };
         let shell = Shell::new(
             Box::new(ZoneCShell(cargo.clone())),
