@@ -35,15 +35,24 @@ pub struct Ended {
     pub end: TurnEnd,
     /// The user chose one agent for the plan of a turn that only read.
     pub alone: bool,
-    /// It failed because the agent's sign-in ended.
-    pub signed_out: Option<SignedOut>,
+    /// It can go on once something outside it changed.
+    pub held: Option<Held>,
 }
 
-/// How far a turn came before the agent's sign-in ended.
+/// Why a turn stopped that can go on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SignedOut {
+pub enum Held {
+    /// The agent's sign-in ended.
+    SignedOut(Reached),
+    /// The plan of its AI ran out.
+    PlanIsOut(Reached),
+}
+
+/// How far a held turn came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reached {
     /// The agent did nothing with the message.
-    Before,
+    Start,
     /// It had started to work.
     Midway,
 }
@@ -82,12 +91,12 @@ impl Turn {
     /// its work.
     pub async fn run(mut self, reviews: Option<&Reviews>, outcomes: &Outcomes) -> Ended {
         if self.wakes
-            && let Err(signed_out) = self.wake().await
+            && let Err(held) = self.wake().await
         {
             return Ended {
                 end: TurnEnd::Failed,
                 alone: false,
-                signed_out,
+                held,
             };
         }
         let diagnostics = crate::diagnostics::fetch(&self.host).await;
@@ -142,7 +151,7 @@ impl Turn {
             run_turn(&target, &params, output, &feed, &mut allow, &mut team)
         })
         .await;
-        let (end, signed_out) = ended.unwrap_or_else(|err| {
+        let (end, held) = ended.unwrap_or_else(|err| {
             eprintln!("ruvi-harness: a chat turn failed: {err}");
             (TurnEnd::Failed, None)
         });
@@ -158,16 +167,12 @@ impl Turn {
             self.review(reviews, outcomes).await;
         }
         let alone = self.mode == Mode::Plan && alone.load(Ordering::Acquire);
-        Ended {
-            end,
-            alone,
-            signed_out,
-        }
+        Ended { end, alone, held }
     }
 
     /// Starts the agent again if it closed. When it can't, says whether only
     /// a sign-in is missing.
-    async fn wake(&self) -> Result<(), Option<SignedOut>> {
+    async fn wake(&self) -> Result<(), Option<Held>> {
         let target = self.target.clone();
         let woken = tokio::task::spawn_blocking(move || {
             match find(&target).map_err(|problem| (problem, false))? {
@@ -185,7 +190,7 @@ impl Turn {
                 }
                 Ok(())
             }
-            Err((_, true)) => Err(Some(SignedOut::Before)),
+            Err((_, true)) => Err(Some(Held::SignedOut(Reached::Start))),
             Err((problem, false)) => {
                 let text = format!("{} did not start: {problem}", self.target.id);
                 let opens = Some(Opens::FailedTurn);
@@ -235,8 +240,8 @@ fn choose_team(
 }
 
 /// Runs one turn: `agent/prompt` with `params`, its output shown in `feed`.
-/// Tool asks go to `confirm`, and one agent or a team to `team`. A sign-in that
-/// ended is left for the caller to show. Blocks on the daemon.
+/// Tool asks go to `confirm`, and one agent or a team to `team`. Why a turn is
+/// held is left for the caller to show. Blocks on the daemon.
 fn run_turn(
     target: &Target,
     params: &Value,
@@ -244,7 +249,7 @@ fn run_turn(
     feed: &Feed,
     confirm: &mut dyn FnMut(&Value) -> bool,
     team: &mut dyn FnMut(&Value) -> Option<TeamChoice>,
-) -> (TurnEnd, Option<SignedOut>) {
+) -> (TurnEnd, Option<Held>) {
     let answer = DaemonClient::new(&target.socket).call_streaming(
         "agent/prompt",
         params,
@@ -261,20 +266,23 @@ fn run_turn(
             }
         },
     );
+    let reached = if output.wrote_any() {
+        Reached::Midway
+    } else {
+        Reached::Start
+    };
     if answer.as_ref().is_err_and(signed_out) {
-        let when = if output.wrote_any() {
-            SignedOut::Midway
-        } else {
-            SignedOut::Before
-        };
-        return (TurnEnd::Failed, Some(when));
+        return (TurnEnd::Failed, Some(Held::SignedOut(reached)));
     }
+    let plan_is_out = answer.as_ref().is_ok_and(|a| a["planIsOut"] == true);
     let made = answer.as_ref().map(made_images).unwrap_or_default();
     let (shown, last, end) = output.end(&answer.map_err(|err| err.to_string()));
     for out in shown {
         feed.show(out);
     }
     match (&end, last) {
+        // The card about the plan says how the turn ended.
+        _ if plan_is_out => {}
         (TurnEnd::Failed, (kind, text)) => {
             feed.wait(kind, &text, Some(Opens::FailedTurn));
         }
@@ -284,6 +292,9 @@ fn run_turn(
     // only the cards are lost.
     for path in made {
         feed.show(ChatOut::Block(ChatBlockKind::Image, path));
+    }
+    if plan_is_out {
+        return (TurnEnd::Failed, Some(Held::PlanIsOut(reached)));
     }
     (end, None)
 }
