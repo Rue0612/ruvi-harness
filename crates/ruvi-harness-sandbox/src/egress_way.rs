@@ -23,6 +23,8 @@ const HEAD_END: &[u8] = b"\r\n\r\n";
 pub(crate) enum Unreached {
     /// Ruvi doesn't open it.
     Closed,
+    /// Ruvi has too many connections open now.
+    Busy,
     /// It doesn't answer, or Ruvi doesn't.
     Down,
 }
@@ -46,6 +48,7 @@ impl FilterWay {
         match ask(&stream, host).map_err(down)?.as_str() {
             "200" => Ok(stream),
             "403" => Err(Unreached::Closed),
+            "503" => Err(Unreached::Busy),
             _ => Err(Unreached::Down),
         }
     }
@@ -124,6 +127,7 @@ mod tests {
     fn anything_but_a_yes_reaches_nothing() {
         for (answer, why) in [
             ("HTTP/1.1 403 Forbidden\r\n\r\n", Unreached::Closed),
+            ("HTTP/1.1 503 Service Unavailable\r\n\r\n", Unreached::Busy),
             ("HTTP/1.1 502 Bad Gateway\r\n\r\n", Unreached::Down),
             ("HTTP/1.1 2000 OK\r\n\r\n", Unreached::Down),
             ("200 200 OK\r\n\r\n", Unreached::Down),

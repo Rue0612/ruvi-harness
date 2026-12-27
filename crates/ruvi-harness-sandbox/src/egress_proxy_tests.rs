@@ -366,3 +366,49 @@ fn the_raw_body_of_a_credential_host_request_is_scanned() {
         assert!(proxy.is_killed(), "kill-switch must trip for: {body}");
     }
 }
+
+#[test]
+fn a_connection_too_many_is_told_so_and_works_once_one_ends() {
+    let site = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = site.local_addr().unwrap();
+    // It hangs up when the other side does.
+    std::thread::spawn(move || {
+        for mut stream in site.incoming().flatten() {
+            std::thread::spawn(move || stream.read(&mut [0]));
+        }
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let allowed = EgressHost::parse("api.example.com").unwrap();
+    let proxy = EgressProxyServer::start(
+        tmp.path().join(DEFAULT_PROXY_SOCKET_NAME),
+        EgressPolicy::new([allowed]).with_test_upstream(address),
+        Arc::new(CanaryRegistry::new()),
+        None,
+    )
+    .unwrap();
+    let open = || {
+        let mut stream = std::os::unix::net::UnixStream::connect(proxy.socket_path()).unwrap();
+        let ask = b"CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\n\r\n";
+        // A proxy that is full may hang up before it reads.
+        let _ = stream.write_all(ask);
+        let mut status = [0; 12];
+        stream.read_exact(&mut status).unwrap();
+        (stream, String::from_utf8(status.to_vec()).unwrap())
+    };
+
+    let mut crowd: Vec<_> = (0..MAX_PROXY_CONNECTIONS).map(|_| open()).collect();
+    assert!(crowd.iter().all(|(_, status)| status == "HTTP/1.1 200"));
+    let (mut refused, status) = open();
+    assert_eq!(status, "HTTP/1.1 503");
+    let mut rest = String::new();
+    refused.read_to_string(&mut rest).unwrap();
+    assert!(rest.ends_with(BUSY), "{rest}");
+
+    let (ended, _) = crowd.pop().unwrap();
+    ended.shutdown(std::net::Shutdown::Both).unwrap();
+    let again = std::iter::repeat_with(|| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        open().1
+    });
+    assert!(again.take(100).any(|status| status == "HTTP/1.1 200"));
+}

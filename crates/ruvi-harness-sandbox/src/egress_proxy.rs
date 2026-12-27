@@ -18,6 +18,8 @@ use std::sync::Arc;
 use crate::canary::ScanVerdict;
 #[cfg(unix)]
 pub use crate::egress_bridge::LoopbackNetBridge;
+#[cfg(unix)]
+use crate::egress_bridge::MAX_QUIET;
 pub use crate::egress_policy::EgressPolicy;
 pub use crate::egress_proxy_parse::{
     DEFAULT_HTTP_PORT, DEFAULT_HTTPS_PORT, MAX_PROXY_HEADER_BYTES, ProxyParseError,
@@ -46,6 +48,10 @@ const MAX_ERROR_DRAIN_BYTES: usize = 64 * 1024;
 /// What an agent reads for a site that is in its list and not in Ruvi's.
 #[cfg(unix)]
 const CLOSED_SITE: &str = "Ruvi doesn't open this site: `sites` of config.toml doesn't list it now";
+/// What an agent reads when it, or all agents together, have too many
+/// connections open.
+#[cfg(unix)]
+const BUSY: &str = "too many connections are open: try again in a moment";
 #[cfg(unix)]
 const SOCKET_FILE_MODE: u32 = 0o600;
 
@@ -203,7 +209,7 @@ fn accept_loop(
         if shutdown.load(Ordering::Acquire) {
             break;
         }
-        let Ok(stream) = incoming else {
+        let Ok(mut stream) = incoming else {
             if shutdown.load(Ordering::Acquire) {
                 break;
             }
@@ -213,6 +219,8 @@ fn accept_loop(
             break;
         }
         let Some(conn_guard) = ActiveConnGuard::try_acquire(active_conns) else {
+            let _ = stream.set_write_timeout(Some(KILLED_DRAIN_TIMEOUT));
+            reply_error_and_close(&mut stream, 503, "Service Unavailable", BUSY);
             continue;
         };
         let worker_ctx = Arc::clone(ctx);
@@ -296,6 +304,10 @@ fn handle_client(mut client: std::os::unix::net::UnixStream, ctx: &ServerContext
             reply_error_and_close(&mut client, 403, "Forbidden", CLOSED_SITE);
             return;
         }
+        Err(Unreached::Busy) => {
+            reply_error_and_close(&mut client, 503, "Service Unavailable", BUSY);
+            return;
+        }
         Err(Unreached::Down) => {
             reply_error_and_close(&mut client, 502, "Bad Gateway", "upstream connect failed");
             return;
@@ -371,6 +383,8 @@ fn dispatch_to_upstream(
             if !initial_bytes.is_empty() && upstream.write_all(&initial_bytes).is_err() {
                 return;
             }
+            let _ = client.set_read_timeout(Some(MAX_QUIET));
+            let _ = upstream.set_read_timeout(Some(MAX_QUIET));
             crate::egress_bridge::relay_streams(client, upstream);
         }
         forward @ ProxyRequestKind::Forward { .. } => {
@@ -378,6 +392,7 @@ fn dispatch_to_upstream(
                 reply_error_and_close(&mut client, 502, "Bad Gateway", "upstream write failed");
                 return;
             }
+            let _ = upstream.set_read_timeout(Some(MAX_QUIET));
             let _ = std::io::copy(&mut upstream.take(MAX_UPSTREAM_RESPONSE_BYTES), &mut client);
         }
     }

@@ -8,11 +8,15 @@ use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 const BRIDGE_IO_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a connection may carry nothing, either way, before it closes: a
+/// model can think for minutes before it says a word.
+pub(crate) const MAX_QUIET: Duration = Duration::from_secs(5 * 60);
+const RELAY_BUF_BYTES: usize = 16 * 1024;
 /// Loopback address with a port chosen by the kernel.
 pub(crate) const LOOPBACK_ANY_PORT: &str = "127.0.0.1:0";
 
@@ -60,9 +64,9 @@ impl LoopbackNetBridge {
                 let target = proxy_socket.clone();
                 thread::spawn(move || {
                     if let Ok(unix) = crate::unix_socket::connect(&target) {
-                        let _ = tcp.set_read_timeout(Some(BRIDGE_IO_TIMEOUT));
+                        let _ = tcp.set_read_timeout(Some(MAX_QUIET));
                         let _ = tcp.set_write_timeout(Some(BRIDGE_IO_TIMEOUT));
-                        let _ = unix.set_read_timeout(Some(BRIDGE_IO_TIMEOUT));
+                        let _ = unix.set_read_timeout(Some(MAX_QUIET));
                         let _ = unix.set_write_timeout(Some(BRIDGE_IO_TIMEOUT));
                         relay_streams(tcp, unix);
                     }
@@ -123,6 +127,8 @@ impl RelayEndpoint for UnixStream {
     }
 }
 
+/// Copies both ways until both sides are done sending. When nothing moves
+/// either way for the read timeout of the streams, it ends.
 pub(crate) fn relay_streams<A: RelayEndpoint, B: RelayEndpoint>(mut a_read: A, mut b_read: B) {
     let Ok(mut a_write) = a_read.clone_half() else {
         return;
@@ -130,14 +136,56 @@ pub(crate) fn relay_streams<A: RelayEndpoint, B: RelayEndpoint>(mut a_read: A, m
     let Ok(mut b_write) = b_read.clone_half() else {
         return;
     };
+    let moved = Arc::new(AtomicU64::new(0));
+    let also_moved = Arc::clone(&moved);
     let t1 = thread::spawn(move || {
-        let _ = io::copy(&mut a_read, &mut b_write);
+        let _ = copy_while_alive(&mut a_read, &mut b_write, &moved);
         let _ = b_write.shutdown_write();
     });
     let t2 = thread::spawn(move || {
-        let _ = io::copy(&mut b_read, &mut a_write);
+        let _ = copy_while_alive(&mut b_read, &mut a_write, &also_moved);
         let _ = a_write.shutdown_write();
     });
     let _ = t1.join();
     let _ = t2.join();
 }
+
+/// Copies one way. `moved` counts what goes either way, so that a side that
+/// only listens to a long answer isn't taken for one that left.
+fn copy_while_alive(
+    from: &mut impl io::Read,
+    to: &mut impl io::Write,
+    moved: &AtomicU64,
+) -> io::Result<()> {
+    let mut buffer = [0; RELAY_BUF_BYTES];
+    let mut seen = moved.load(Ordering::Acquire);
+    loop {
+        match from.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => {
+                to.write_all(&buffer[..read])?;
+                moved.fetch_add(1, Ordering::AcqRel);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if is_timeout(&error) => {
+                let now = moved.load(Ordering::Acquire);
+                if now == seen {
+                    return Err(error);
+                }
+                seen = now;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn is_timeout(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+#[cfg(test)]
+#[path = "egress_bridge_tests.rs"]
+mod tests;
