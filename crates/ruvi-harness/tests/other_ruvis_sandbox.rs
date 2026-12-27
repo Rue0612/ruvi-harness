@@ -56,7 +56,8 @@ impl Plugin {
         let mut plugin = Self { child, stdin, said };
         plugin.send(&json!({ "id": 1, "method": "initialize", "params": {
             "protocolVersion": 1, "ruviVersion": "0.1.0", "name": "ruvi-harness",
-            "granted": ["ui", "listen-local"], "dataDir": data, "root": project, "config": {} } }));
+            "granted": ["ui", "listen-local"], "dataDir": data, "root": project, "config": {},
+            "serviceSocket": data.join(DEFAULT_SOCKET_NAME) } }));
         plugin.send(&json!({ "method": "initialized" }));
         plugin
     }
