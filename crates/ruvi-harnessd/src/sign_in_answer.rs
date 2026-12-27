@@ -11,14 +11,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use ruvi_harness_sandbox::{RunStop, SignInListen, SignInPort, send_answer};
+use ruvi_harness_sandbox::{EgressHost, RunStop, SignInListen, SignInPort, send_answer};
 
 /// Where the provider sends the browser at the end (RFC 8252, section 7.3).
 const REDIRECT: &str = "redirect_uri";
 /// What tells the answer to this sign-in from any other (RFC 6749, 10.12).
 const STATE: &str = "state";
-/// Of an address that isn't encrypted, which is fine only on this computer.
-const PLAIN: &str = "http:";
+const ENCRYPTED: &str = "https://";
 const LOOPBACK_URLS: [&str; 2] = ["http://localhost:", "http://127.0.0.1:"];
 /// Lower ports belong to the system.
 const FIRST_USER_PORT: u16 = 1024;
@@ -51,11 +50,11 @@ impl Expected {
             same.then(|| &redirect[start.len()..])
         };
         let Some(rest) = LOOPBACK_URLS.into_iter().find_map(after) else {
-            return match after(PLAIN) {
-                // Another way to name this computer, or one that would send
-                // the answer over the network for all to read.
-                Some(_) => Err("its page sends the browser to an address that isn't safe"),
-                None => Ok(None),
+            // Anything but a site with `https` is another way to name this
+            // computer or a program on it, or lets others read the answer.
+            return match after(ENCRYPTED) {
+                Some(rest) if is_a_site(rest) => Ok(None),
+                _ => Err("its page sends the browser to an address that isn't safe"),
             };
         };
         let rest = rest.split(['?', '#']).next().unwrap_or_default();
@@ -134,6 +133,14 @@ impl Answers {
             Err(_) => Err("the port of the browser's answer failed".to_owned()),
         }
     }
+}
+
+/// Whether the address `rest`, without its scheme, is of a site that isn't on
+/// this computer.
+fn is_a_site(rest: &str) -> bool {
+    let place = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let (host, port) = place.split_once(':').unwrap_or((place, ""));
+    port.bytes().all(|byte| byte.is_ascii_digit()) && EgressHost::parse(host).is_ok()
 }
 
 /// Every value of `name` in the query of `address`, or `None` when the query

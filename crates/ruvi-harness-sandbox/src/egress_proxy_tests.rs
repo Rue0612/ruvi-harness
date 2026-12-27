@@ -412,3 +412,27 @@ fn a_connection_too_many_is_told_so_and_works_once_one_ends() {
     });
     assert!(again.take(100).any(|status| status == "HTTP/1.1 200"));
 }
+
+#[test]
+fn a_tunnel_that_is_quiet_both_ways_ends() {
+    let site = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let allowed = EgressHost::parse("api.example.com").unwrap();
+    let proxy = EgressProxyServer::start(
+        tmp.path().join(DEFAULT_PROXY_SOCKET_NAME),
+        EgressPolicy::new([allowed]).with_test_upstream(site.local_addr().unwrap()),
+        Arc::new(CanaryRegistry::new()),
+        None,
+    )
+    .unwrap();
+    let mut client = std::os::unix::net::UnixStream::connect(proxy.socket_path()).unwrap();
+    client
+        .write_all(b"CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\n\r\n")
+        .unwrap();
+    // It stays, and says nothing.
+    let _held = site.accept().unwrap();
+    client.set_read_timeout(Some(MAX_QUIET * 10)).unwrap();
+    let mut answer = String::new();
+    client.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+}

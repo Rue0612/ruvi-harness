@@ -34,8 +34,13 @@ fn a_page_names_the_port_the_path_and_the_state() {
 
 #[test]
 fn a_page_that_sends_the_browser_elsewhere_needs_no_port() {
-    let page = page("redirect_uri=https%3A%2F%2Flogin.example.com%2Fcallback");
-    assert_eq!(Expected::of(&page), Ok(None));
+    for redirect in [
+        "https%3A%2F%2Flogin.example.com%2Fcallback",
+        "HTTPS://login.example.com:8443/callback?a=b",
+    ] {
+        let page = page(&format!("redirect_uri={redirect}"));
+        assert_eq!(Expected::of(&page), Ok(None), "{redirect}");
+    }
     assert_eq!(Expected::of("https://login.example.com/"), Ok(None));
 }
 
@@ -51,6 +56,13 @@ fn a_page_whose_answer_anybody_could_send_is_refused() {
         "redirect_uri=http://localhost:22/callback&state=a".to_owned(),
         "redirect_uri=http%3A%2F%2Flocalhost.evil.com%3A45123%2F&state=a".to_owned(),
         "redirect_uri=http://localhost/callback&state=a".to_owned(),
+        "redirect_uri=https://localhost:45123/callback&state=a".to_owned(),
+        "redirect_uri=https://127.0.0.1/callback&state=a".to_owned(),
+        "redirect_uri=https://login.example.com:x@localhost/&state=a".to_owned(),
+        "redirect_uri=//localhost:45123/callback&state=a".to_owned(),
+        "redirect_uri=%20http://login.example.com/&state=a".to_owned(),
+        "redirect_uri=h%09ttp://localhost:45123/callback&state=a".to_owned(),
+        "redirect_uri=program://callback&state=a".to_owned(),
         "redirect_uri=http://[::1]:45123/callback&state=a".to_owned(),
         "redirect_uri=HTTP://x@localhost:45123/callback&state=a".to_owned(),
         "redirect_uri=http://localhost:99999/callback&state=a".to_owned(),

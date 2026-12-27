@@ -14,8 +14,12 @@ use std::time::Duration;
 
 const BRIDGE_IO_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a connection may carry nothing, either way, before it closes: a
-/// model can think for minutes before it says a word.
+/// model can think for minutes before it says a word. It is noticed after one
+/// to two times this.
+#[cfg(not(test))]
 pub(crate) const MAX_QUIET: Duration = Duration::from_secs(5 * 60);
+#[cfg(test)]
+pub(crate) const MAX_QUIET: Duration = Duration::from_secs(1);
 const RELAY_BUF_BYTES: usize = 16 * 1024;
 /// Loopback address with a port chosen by the kernel.
 pub(crate) const LOOPBACK_ANY_PORT: &str = "127.0.0.1:0";
