@@ -111,10 +111,9 @@ impl Daemon {
             return;
         };
         // Asked each time, as an update can be installed at any moment. It
-        // runs, so Ruvi asks the user nothing.
-        if starter.start().is_err() {
-            return;
-        }
+        // runs, so Ruvi asks the user nothing. A refusal is told by Ruvi, and
+        // the daemon's own report below still counts.
+        let _ = starter.start();
         if let Some(problem) = status["configError"].as_str() {
             starter.tell(Level::Error, &format!("config.toml: {problem}"));
         }
