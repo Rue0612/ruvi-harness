@@ -25,6 +25,7 @@ use crate::agents_map_changes::changes;
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
 use crate::limits_view::Agent;
+use crate::other_ruvis_join::{Elsewhere, join};
 use crate::plan_view::PlanView;
 use crate::team_list::OnTeam;
 use crate::team_map::Born;
@@ -48,6 +49,8 @@ struct Open {
     flow: u64,
     /// The agent of each card.
     agents: HashMap<String, OnMap>,
+    /// The card of each project of another Ruvi.
+    elsewhere: HashMap<PathBuf, String>,
     /// The goal or the task of each card of a team.
     teams: HashMap<String, OnTeam>,
     /// The project's map, to tidy it, and the daemon that keeps its places.
@@ -68,6 +71,8 @@ pub enum Chosen {
     Untidy,
     /// Open this one's chat.
     Agent(OnMap),
+    /// Say in which Ruvi this is.
+    Elsewhere(Elsewhere),
     /// Change the model of an agent.
     Model(OnModel),
     /// Change the spending limits of an agent.
@@ -146,6 +151,8 @@ impl Source {
         let needs = self.chats.needs();
         let mut running = running.clone();
         self.plans.mark(&mut running.teams);
+        let others = self.place.others.projects(own.as_deref());
+        join(&mut running, others);
         let mut map = cards(&running, &needs, own.as_deref(), &self.keys, &mut places);
         self.keep(&map.born);
         let undo = self.undo.lock().unwrap_or_else(PoisonError::into_inner);
@@ -187,6 +194,13 @@ pub async fn running(socket: &Daemon, seen: Option<u64>) -> Result<Running, Stri
     rx.await.unwrap_or_else(|err| Err(err.to_string()))
 }
 
+async fn go_to_card(host: &Host, params: &Value) {
+    let went = host.request::<_, Value>(methods::UI_FLOW_FOCUS, params);
+    if let Err(err) = went.await {
+        eprintln!("ruvi-harness: cannot go to the card: {}", err.message);
+    }
+}
+
 impl AgentsMap {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
         // A panic while holding the lock leaves the state usable.
@@ -220,11 +234,26 @@ impl AgentsMap {
             };
             json!({ "flow": open.flow, "node": card })
         };
-        if let Err(err) = host
-            .request::<_, Value>(methods::UI_FLOW_FOCUS, &params)
-            .await
-        {
-            eprintln!("ruvi-harness: cannot go to the card: {}", err.message);
+        go_to_card(host, &params).await;
+    }
+
+    /// Goes to the card of what is in another Ruvi, or to its project's.
+    pub async fn go_elsewhere(&self, host: &Host, to: &Elsewhere) {
+        let params = {
+            let open = self.lock();
+            let Some(open) = open.as_ref() else {
+                return;
+            };
+            let (project, id) = to.card();
+            let mut agents = open.agents.iter();
+            let its = |on: &OnMap| on.repo_root == project && Some(&*on.id) == id;
+            let agent = agents.find(|(_, on)| on.elsewhere && its(on));
+            let card = agent.map(|(card, _)| card.clone());
+            let card = card.or_else(|| open.elsewhere.get(project).cloned());
+            json!({ "flow": open.flow, "node": card })
+        };
+        if !params["node"].is_null() {
+            go_to_card(host, &params).await;
         }
     }
 
@@ -273,6 +302,7 @@ impl AgentsMap {
         *self.lock() = Some(Open {
             flow,
             agents: map.agents,
+            elsewhere: map.elsewhere,
             teams: map.teams,
             tidy: map.tidy,
             socket: source.place.socket.clone(),
@@ -338,6 +368,7 @@ impl AgentsMap {
                 return false;
             };
             (open.agents, open.teams, open.tidy) = (map.agents, map.teams, map.tidy);
+            open.elsewhere = map.elsewhere;
         }
         if update == shown.update {
             return true;
@@ -378,6 +409,13 @@ impl AgentsMap {
         let open = open.as_ref().filter(|open| params["flow"] == open.flow)?;
         let node = params["node"].as_str().unwrap_or_default();
         let action = params["action"].as_str().unwrap_or_default();
+        let elsewhere = open.agents.get(node).and_then(Elsewhere::of);
+        if let Some(elsewhere) = elsewhere.filter(|_| action != TIDY && action != UNTIDY) {
+            return Some(match action {
+                OPEN => Chosen::Elsewhere(elsewhere),
+                _ => Chosen::Nothing,
+            });
+        }
         Some(
             match (action, open.agents.get(node), open.teams.get(node)) {
                 (NEW, ..) => Chosen::New,

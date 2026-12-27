@@ -84,7 +84,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | Command | What it does |
 |---|---|
 | `:harness` | Start screen: write what you want, and a new agent starts on it |
-| `:harness map` | Map of the running agents, in every project, and of your teams with their goals |
+| `:harness map` | Map of the running agents, in every project with a Ruvi open, and of your teams with their goals |
 | `:harness teams` | All the project's teams: the harness suggests them from the code, and you change and confirm them |
 | `:harnessworktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:harness start {agent}` | Start an agent in a new worktree |
@@ -306,6 +306,8 @@ ruvi-harnessd stop [--data-dir PATH] [--socket PATH]
 Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. The daemon speaks JSON-RPC, one message per line, on `daemon.sock` there.
 
 When Ruvi starts the daemon, there is one for each project, with its own folder. All of them share one folder with the spending limits, what was spent today, the chosen models and the agents' login, so every limit counts for all projects together ([decision 0081](./docs/decisions/0081-one-service-for-each-project.md)).
+
+The open Ruvis tell each other what their agents do and what waits for you, over sockets in the plugin's data and only in memory. The map and the pending list show it. To answer an agent of another project, go to its Ruvi: `<CR>` says which one it is ([decision 0083](./docs/decisions/0083-open-ruvis-tell-each-other.md)). This is what the `listen-local` permission is for.
 
 ## Docs
 

@@ -43,6 +43,8 @@ pub struct Scene<'a> {
     /// Every running agent. One that this Ruvi waits for says so.
     pub agents: &'a [OnMap],
     pub teams: &'a Teams,
+    /// The projects of the other Ruvis, which only they change.
+    pub elsewhere: &'a BTreeSet<PathBuf>,
     /// What each agent needs from the user in this Ruvi.
     pub needs: &'a HashMap<Agent, String>,
     /// This Ruvi's project.
@@ -56,7 +58,7 @@ pub struct Scene<'a> {
 pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
     let mut roots: BTreeSet<&Path> = scene.agents.iter().map(|a| &*a.repo_root).collect();
     roots.extend(scene.teams.goals.iter().map(|goal| &*goal.repo_root));
-    // An idle project of another Ruvi is not on this map.
+    roots.extend(scene.elsewhere.iter().map(PathBuf::as_path));
     let own = scene.own.or_else(|| roots.first().copied());
     let own = own.unwrap_or(Path::new(""));
     roots.remove(own);
@@ -70,6 +72,7 @@ pub fn cards(scene: &Scene<'_>, places: &mut Places) -> Cards {
             summary: Vec::new(),
             first: None,
             agents: HashMap::new(),
+            elsewhere: HashMap::new(),
             teams: HashMap::new(),
             placed: true,
             born: Vec::new(),
@@ -153,14 +156,33 @@ impl<'a> Drawing<'a, '_> {
         map: Option<&str>,
         at: Option<Slot>,
         opens: Option<&str>,
+        card: Card,
+    ) {
+        self.put_with((id, map, at), opens, card, Some(self.scene.new));
+    }
+
+    /// Like [`Self::put`], but only `new` starts an agent.
+    fn put_with(
+        &mut self,
+        (id, map, at): (&str, Option<&str>, Option<Slot>),
+        opens: Option<&str>,
         mut card: Card,
+        new: Option<&Value>,
     ) {
         let Some(at) = at.filter(|_| self.map.nodes.len() < MAX_CARDS) else {
             self.left_out += 1;
             return;
         };
-        card.actions.push(self.scene.new.clone());
+        if let Some(new) = new {
+            card.actions.push(new.clone());
+        }
         self.map.nodes.push(card.node(id, map, at, opens));
+    }
+
+    /// What starts an agent, on the cards of `root`: only in the project of
+    /// this Ruvi.
+    fn new_in(&self, root: &Path) -> Option<&'a Value> {
+        (!self.scene.elsewhere.contains(root)).then_some(self.scene.new)
     }
 
     fn join(&mut self, from: &str, to: &str, style: &str) {
@@ -280,7 +302,11 @@ impl<'a> Drawing<'a, '_> {
         }
         for other in others {
             let (id, opens) = (other_id(other), card_id("P", other));
-            self.put(&id, map, at(&id), Some(&opens), self.about(other));
+            let (at, new) = (at(&id), self.new_in(other));
+            if new.is_none() {
+                self.map.elsewhere.insert(other.to_path_buf(), id.clone());
+            }
+            self.put_with((&id, map, at), Some(&opens), self.about(other), new);
             self.join(&hub, &id, MUTED);
         }
         for area in &areas {
@@ -295,7 +321,8 @@ impl<'a> Drawing<'a, '_> {
     /// can list all its teams, which `:harness teams` does.
     fn hub(&mut self, id: &str, root: &Path, map: Option<&str>) {
         let shown = self.map.nodes.len();
-        self.put(id, map, Some(MIDDLE), None, self.about(root));
+        let new = self.new_in(root);
+        self.put_with((id, map, Some(MIDDLE)), None, self.about(root), new);
         if self.scene.own != Some(root) {
             return;
         }
@@ -313,7 +340,8 @@ impl<'a> Drawing<'a, '_> {
             self.left_out += 1;
             return;
         };
-        let mut node = agent_card(id, agent, self.scene.new, self.scene.keys);
+        let new = self.new_in(&agent.repo_root);
+        let mut node = agent_card(id, agent, new, self.scene.keys);
         node["card"]["map"] = json!(map);
         node["card"]["place"] = json!({ "column": column, "row": row });
         self.map.nodes.push(node);
