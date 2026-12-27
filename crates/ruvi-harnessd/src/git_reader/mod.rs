@@ -101,13 +101,13 @@ impl GitReaderSpec {
     /// A spec with git and what makes a sandbox looked up in the daemon's `$PATH` and the
     /// default deadline.
     pub fn new(
-        trampoline: PathBuf,
+        own_program: PathBuf,
         shim_root: PathBuf,
         objects_dir: PathBuf,
     ) -> Result<Self, GitReadError> {
         let path_var = std::env::var_os("PATH");
         let git = find_git(path_var.as_deref()).ok_or(GitReadError::GitNotFound)?;
-        let sandboxes = Sandboxes::new(trampoline);
+        let sandboxes = Sandboxes::new(own_program);
         if !sandboxes.available() {
             return Err(GitReadError::NoSandbox(SandboxError::NoService));
         }

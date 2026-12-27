@@ -143,10 +143,10 @@ pub struct ConfinedMergeFile {
 
 impl ConfinedMergeFile {
     /// Looks up `git` and what makes a sandbox in `$PATH` and uses default size and time caps.
-    pub fn new(trampoline: PathBuf, staging_root: PathBuf) -> Result<Self, JoinError> {
+    pub fn new(own_program: PathBuf, staging_root: PathBuf) -> Result<Self, JoinError> {
         let path_var = std::env::var_os("PATH");
         let git = find_git(path_var.as_deref()).ok_or(JoinError::GitNotFound)?;
-        let sandboxes = Sandboxes::new(trampoline);
+        let sandboxes = Sandboxes::new(own_program);
         if !sandboxes.available() {
             return Err(JoinError::NoSandbox(SandboxError::NoService));
         }

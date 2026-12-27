@@ -1,5 +1,5 @@
 //! No zone lets its program create a user namespace, or look into another
-//! process of its sandbox, with the real daemon as the trampoline: agents
+//! process of its sandbox, with the real daemon as the relay: agents
 //! (Zone A), console commands (Zone C) and helpers.
 #![cfg(target_os = "linux")]
 
@@ -115,7 +115,7 @@ fn agent(args: &[OsString]) -> Ran {
     let dirs = dirs();
     let path_var = std::env::var_os("PATH");
     let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
-    // The trampoline connects to it before it starts the agent.
+    // The relay connects to it before it starts the agent.
     let _proxy =
         std::os::unix::net::UnixListener::bind(dirs.proxy.join(DEFAULT_PROXY_SOCKET_NAME)).unwrap();
     let spec = ZoneASpec {

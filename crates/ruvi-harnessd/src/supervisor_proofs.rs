@@ -279,15 +279,15 @@ impl Supervisor {
         (worktree, target): (&str, &str),
         timeout: Duration,
     ) -> Result<ZoneCCargo, RpcError> {
-        let trampoline = self
-            .trampoline
+        let own_program = self
+            .own_program
             .clone()
-            .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
+            .ok_or_else(|| (REVIEW_ERROR, "the harness cannot find its own program".to_owned()))?;
         let path_var = std::env::var_os(PATH_ENV);
         let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
         Ok(ZoneCCargo {
             zone: Arc::new(ZoneCCommand {
-                sandboxes: Sandboxes::new(trampoline),
+                sandboxes: Sandboxes::new(own_program),
                 leases: Arc::new(self.clone()),
                 task_id: id.to_owned(),
                 worktree: dir.join(worktree),

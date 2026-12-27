@@ -264,7 +264,7 @@ fn supervisor(place: &Place, data: &str) -> Supervisor {
 }
 
 fn supervisor_of(place: &Place, data: &str, config: HarnessConfig) -> Supervisor {
-    Supervisor::with_config(place.dir(data), config).with_trampoline(place.daemon())
+    Supervisor::with_config(place.dir(data), config).with_own_program(place.daemon())
 }
 
 fn config_of(agent: &Value) -> HarnessConfig {

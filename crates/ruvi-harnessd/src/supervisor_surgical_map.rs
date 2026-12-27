@@ -36,7 +36,7 @@ const OBJECTS_DIR: &str = "objects";
 
 /// Internal backend seam so [`WorktreeMap`]'s caching, range-slicing, and
 /// query-scoped dirty-file filtering are regression-tested and benchmarked
-/// without requiring `bwrap`.
+/// without a sandbox.
 pub(crate) trait MapBackend {
     fn status(&self) -> Result<WorktreeStatus, String>;
     fn committed(&self, head: &str) -> Result<Arc<TreeSymbols>, String>;
@@ -394,7 +394,7 @@ mod batch_tests {
         let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default());
         let map = WorktreeMap::new(supervisor, wt, git, reads);
 
-        // `indexer_sandbox()` may fail when `bwrap` is absent, after the batch read runs.
+        // `indexer_sandbox()` may fail without Ruvi's service, after the batch read runs.
         let _ = map.files(MapQuery::default());
 
         assert_eq!(*single_calls.lock().unwrap(), 0);

@@ -1,7 +1,7 @@
 //! Uncommitted changes of an agent worktree, leaving out the sandbox's own
 //! mount points.
 //!
-//! While an agent runs, `bwrap` needs an empty file on the host under every
+//! While an agent runs, bubblewrap needs an empty file on the host under every
 //! absent protected path (CVE-2026-25725). Deleting one would detach the
 //! read-only mount in the live sandbox, and a daemon that dies leaves them
 //! behind, so they are ignored here instead. `info/exclude` is not used: linked

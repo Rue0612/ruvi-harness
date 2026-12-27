@@ -72,7 +72,7 @@ fn the_function_whose_test_is_weak_is_the_one_reported() {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "--no-verify", "-m", "base"]);
     let supervisor = Supervisor::new(data_dir.path(), GlobalQuotas::default())
-        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+        .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
     let created = call(
         &supervisor,
         "worktree/new",

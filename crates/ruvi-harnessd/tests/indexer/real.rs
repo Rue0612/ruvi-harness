@@ -37,14 +37,14 @@ fn helper_path() -> PathBuf {
         .join(ruvi_harnessd::cartography::INDEXER_PROGRAM_NAME)
 }
 
-/// The daemon's trampoline and the built helper, if there is one.
+/// What makes the sandboxes, and the built helper, if there is one.
 #[cfg_attr(
     not(target_os = "linux"),
-    expect(dead_code, reason = "used only by Linux bubblewrap integration tests")
+    expect(dead_code, reason = "used only by the Linux sandbox tests")
 )]
 fn sandbox() -> Option<IndexerSandbox> {
-    let trampoline = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
-    let Some(helper) = ruvi_harnessd::cartography::find_indexer(&trampoline) else {
+    let own_program = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
+    let Some(helper) = ruvi_harnessd::cartography::find_indexer(&own_program) else {
         assert!(
             std::env::var_os(CI_ENV).is_none(),
             "ruvi-harness-indexer was not built next to ruvi-harnessd"
@@ -52,7 +52,7 @@ fn sandbox() -> Option<IndexerSandbox> {
         eprintln!("skipping real-helper checks: run `cargo test --workspace`");
         return None;
     };
-    let sandboxes = Sandboxes::new(trampoline);
+    let sandboxes = Sandboxes::new(own_program);
     if !crate::service::is_there("indexer") {
         return None;
     }
@@ -99,7 +99,7 @@ fn policy_reads_only_loaders_and_the_helper() {
 /// Counts how many helper processes a closure started.
 #[cfg_attr(
     not(target_os = "linux"),
-    expect(dead_code, reason = "used only by Linux bubblewrap integration tests")
+    expect(dead_code, reason = "used only by the Linux sandbox tests")
 )]
 struct Launches<'a> {
     sandbox: &'a IndexerSandbox,
@@ -108,7 +108,7 @@ struct Launches<'a> {
 
 #[cfg_attr(
     not(target_os = "linux"),
-    expect(dead_code, reason = "used only by Linux bubblewrap integration tests")
+    expect(dead_code, reason = "used only by the Linux sandbox tests")
 )]
 impl Launches<'_> {
     fn launch(&self) -> Sandbox {

@@ -106,7 +106,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --version
       - name: Workspace tests
-        run: ./scripts/with-ruvi-service.sh cargo test --workspace --locked
+        run: ./scripts/with-ruvi-service.sh cargo test --workspace --locked --no-fail-fast
       - name: Standalone collective tests
         run: cargo test -p collective --locked
 

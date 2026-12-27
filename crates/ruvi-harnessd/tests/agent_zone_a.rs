@@ -223,7 +223,7 @@ impl Fixture {
         // and what one spent must not reach the limits of another.
         let _ = std::fs::remove_file(self.data.join("day-spend.json"));
         Supervisor::with_config(&self.data, config)
-            .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
+            .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
     }
 
     /// The table of an agent that runs `command`.

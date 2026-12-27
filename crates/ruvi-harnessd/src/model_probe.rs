@@ -27,7 +27,7 @@ pub(crate) fn models_of(
     backend_id: &str,
     config: &BackendConfig,
     data_dir: &Path,
-    trampoline: &Path,
+    own_program: &Path,
 ) -> Result<Vec<String>, LaunchError> {
     let dir = data_dir.join(PROBE_DIR);
     // The sandbox wants a proxy. This one lets nothing through.
@@ -61,7 +61,7 @@ pub(crate) fn models_of(
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let sandboxes = Sandboxes::new(trampoline.to_path_buf());
+    let sandboxes = Sandboxes::new(own_program.to_path_buf());
     let (program, args) = program_of(config)?;
     let (sandbox, _guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 

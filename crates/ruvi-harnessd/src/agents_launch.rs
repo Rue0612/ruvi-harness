@@ -74,7 +74,7 @@ pub struct LaunchInputs<'a> {
     /// This agent's directory (created empty by [`launch`]).
     pub agent_dir: PathBuf,
     /// `ruvi-harnessd` itself, for what the sandbox runs of it.
-    pub trampoline: &'a Path,
+    pub own_program: &'a Path,
     /// The spending limits the user chose.
     pub limits: Saved,
     /// Quota lease taken for this agent.
@@ -238,7 +238,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         hidden_dirs: &helper_dir.as_deref().into_iter().collect::<Vec<_>>(),
         canary_env_file: canary_env.as_deref(),
     };
-    let sandboxes = Sandboxes::new(input.trampoline.to_path_buf());
+    let sandboxes = Sandboxes::new(input.own_program.to_path_buf());
     let (program, args) = program_of(config)?;
     let (sandbox, guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 
@@ -254,7 +254,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
             .filter(|chat| chat.has_session())
             .map(|chat| chat.session_id.clone()),
         capsule_context: input.told_first.clone(),
-        mcp_servers: harness_mcp_servers(input.trampoline),
+        mcp_servers: harness_mcp_servers(input.own_program),
     })?;
     let cancel = backend.cancel_handle(&session.session_id)?;
     *kill_target.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel.clone());
@@ -381,12 +381,12 @@ fn start_servers(
 /// The daemon-generated MCP server list for an agent: the in-zone bridge to
 /// its own socket. Fails closed: without a usable bridge the agent starts
 /// with no MCP server at all, never with another one, and the log says why.
-pub(crate) fn harness_mcp_servers(trampoline: &Path) -> Vec<McpServerSpec> {
-    McpServerSpec::harness_bridge(trampoline).map_or_else(
+pub(crate) fn harness_mcp_servers(own_program: &Path) -> Vec<McpServerSpec> {
+    McpServerSpec::harness_bridge(own_program).map_or_else(
         || {
             eprintln!(
-                "ruvi-harnessd: agent starts without MCP: trampoline {} is not an absolute path",
-                trampoline.display()
+                "ruvi-harnessd: agent starts without MCP: its own path {} is not an absolute path",
+                own_program.display()
             );
             Vec::new()
         },

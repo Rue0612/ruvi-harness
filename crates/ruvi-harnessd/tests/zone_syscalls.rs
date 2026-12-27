@@ -1,4 +1,4 @@
-//! The system calls a zone refuses, with the real daemon as the trampoline.
+//! The system calls a zone refuses, with the real daemon as the relay.
 //! A Python program inside the zone makes each call and reports the error.
 #![cfg(target_os = "linux")]
 
@@ -88,7 +88,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
             (outcome.stdout, outcome.stderr)
         }
         Zone::Agent => {
-            // The trampoline connects to it before it starts the agent.
+            // The relay connects to it before it starts the agent.
             let _proxy =
                 std::os::unix::net::UnixListener::bind(proxy.join(DEFAULT_PROXY_SOCKET_NAME))
                     .unwrap();

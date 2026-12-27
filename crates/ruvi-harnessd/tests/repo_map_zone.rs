@@ -84,7 +84,7 @@ fn the_map_shows_the_worktree_as_it_is_now() {
         None,
     ));
     let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default())
-        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+        .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
     let map = SurgicalMap::new(Box::new(WorktreeMap::new(supervisor, worktree, git, reads)));
 
     let text = map.repo_map(&json!({})).unwrap();
@@ -155,7 +155,7 @@ fn multi_page_prefix_and_unindexed_worktree_walks() {
         None,
     ));
     let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default())
-        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+        .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
     let map = SurgicalMap::new(Box::new(WorktreeMap::new(
         supervisor,
         worktree.clone(),

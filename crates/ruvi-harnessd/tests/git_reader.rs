@@ -1,7 +1,7 @@
 //! End-to-end checks of the confined git reader against real repositories.
 //!
 //! Each test builds a repository with the system git, then reads it through
-//! the daemon's own `sandbox-exec` trampoline, as the daemon will. When the
+//! a sandbox of Ruvi's service, as the daemon will. When the
 //! installed git is below the reader's version floor, the reader must refuse
 //! it, and that refusal is what gets checked instead.
 #![cfg(target_os = "linux")]

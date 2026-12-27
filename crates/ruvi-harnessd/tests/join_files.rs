@@ -157,8 +157,8 @@ impl TestDirectIndexer {
 }
 
 fn find_built_indexer() -> Option<PathBuf> {
-    let trampoline = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
-    if let Some(helper) = find_indexer(&trampoline) {
+    let own_program = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
+    if let Some(helper) = find_indexer(&own_program) {
         return Some(helper);
     }
     let fallback = std::env::current_exe()
@@ -207,8 +207,8 @@ fn confined_join_real_fixtures() {
     if !service::is_there("join_files") {
         return;
     }
-    let trampoline = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
-    let Some(_helper) = find_indexer(&trampoline) else {
+    let own_program = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
+    let Some(_helper) = find_indexer(&own_program) else {
         assert!(
             !in_ci(),
             "ruvi-harness-indexer missing next to ruvi-harnessd"
@@ -218,11 +218,11 @@ fn confined_join_real_fixtures() {
     };
     let staging = tempfile::tempdir().expect("staging dir");
     let merger = ruvi_harnessd::join::ConfinedMergeFile::new(
-        trampoline.clone(),
+        own_program.clone(),
         staging.path().to_path_buf(),
     )
     .expect("ConfinedMergeFile::new");
-    let parser = ruvi_harnessd::join::IndexerSymbolParser::new(trampoline)
+    let parser = ruvi_harnessd::join::IndexerSymbolParser::new(own_program)
         .expect("IndexerSymbolParser::new");
     join_files::fixtures::run_fixture_suite(&merger, &parser);
 }

@@ -1,5 +1,5 @@
 //! The driver keeps the agents' login in a zone of its own, with the real
-//! daemon as the trampoline.
+//! daemon as the relay.
 #![cfg(target_os = "linux")]
 
 use std::fs;

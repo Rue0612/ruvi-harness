@@ -62,7 +62,7 @@ impl Fixture {
         git(repo.path(), &["add", "-A"]);
         git(repo.path(), &["commit", "-q", "--no-verify", "-m", "base"]);
         let supervisor = Supervisor::new(data.path(), GlobalQuotas::default())
-            .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+            .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
         let mut fx = Self {
             repo,
             data,

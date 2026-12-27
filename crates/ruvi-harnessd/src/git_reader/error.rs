@@ -21,7 +21,7 @@ pub enum GitReadError {
     NoSandbox(SandboxError),
     /// The daemon's own program, which starts every confined process, is
     /// unknown.
-    #[error("no sandbox trampoline")]
+    #[error("the harness cannot find its own program")]
     NoTrampoline,
     /// Git is older than the version floor, or its version is unknown.
     #[error("git {found} is below the reader's version floor (CVE-2026-111760); update git")]
@@ -49,7 +49,7 @@ pub enum GitReadError {
         /// The git subcommand.
         command: &'static str,
     },
-    /// Git (or the sandbox trampoline) exited unsuccessfully.
+    /// Git (or its sandbox) exited unsuccessfully.
     #[error("git {command} failed: {detail}")]
     Failed {
         /// The git subcommand.

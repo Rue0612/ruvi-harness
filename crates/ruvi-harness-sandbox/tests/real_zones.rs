@@ -403,7 +403,7 @@ mod linux {
         /// Inside the sandbox: talks to the relay named by `HTTP_PROXY`, then
         /// tries another loopback port and a listening socket.
         pub fn run_proxy_probe() {
-            let proxy = std::env::var("HTTP_PROXY").expect("HTTP_PROXY set by the trampoline");
+            let proxy = std::env::var("HTTP_PROXY").expect("HTTP_PROXY set by the relay");
             let addr = proxy.strip_prefix("http://").expect("http proxy url");
             let mut stream = TcpStream::connect(addr).expect("relay reachable");
             stream.set_read_timeout(Some(PROBE_DEADLINE)).unwrap();
@@ -463,7 +463,7 @@ mod linux {
                 )
                 .unwrap();
             let (status, stdout, stderr) = output_within(&mut sandbox, PROBE_DEADLINE);
-            // The worktree store relies on recognising what `bwrap` left.
+            // The worktree store relies on recognising what bubblewrap left.
             let stubs: Vec<_> = PROTECTED_WORKTREE_FILES
                 .iter()
                 .map(|name| f.worktree.join(name))

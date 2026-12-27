@@ -61,8 +61,16 @@ give --read "${runs[@]}"
 give --execute "${runs[@]}"
 
 socket="$work/socket/ruvi.sock"
-"$target/ruvi/debug/examples/service_sandboxes" "${places[@]}" \
-  -- "$target/ruvi/debug/ruvi" "$socket" > "$work/said" &
+(
+  # A sandbox can't take back a file that whoever runs this left open, so
+  # Ruvi starts none while one is.
+  for open in /proc/self/fd/*; do
+    file="${open##*/}"
+    if [ "$file" -gt 2 ]; then exec {file}>&-; fi
+  done
+  exec "$target/ruvi/debug/examples/service_sandboxes" "${places[@]}" \
+    -- "$target/ruvi/debug/ruvi" "$socket" > "$work/said"
+) &
 service=$!
 until grep -q '^ready$' "$work/said"; do
   if ! kill -0 "$service" 2>/dev/null; then

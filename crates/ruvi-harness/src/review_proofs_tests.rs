@@ -22,7 +22,7 @@ fn daemon(dir: &Path, answer: Value) -> JoinHandle<Value> {
         let request: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(request["method"], REVIEW_PROOFS);
         let reply = if answer.is_null() {
-            json!({ "jsonrpc": "2.0", "id": request["id"], "error": { "code": -1, "message": "no bwrap" } })
+            json!({ "jsonrpc": "2.0", "id": request["id"], "error": { "code": -1, "message": "no sandbox" } })
         } else {
             json!({ "jsonrpc": "2.0", "id": request["id"], "result": answer })
         };
@@ -94,6 +94,6 @@ async fn a_refused_run_shows_why() {
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0]["id"], PROOF_PROBLEMS_NODE_ID);
     assert_eq!(groups, Vec::<Value>::new());
-    assert!(nodes[0]["body"].as_str().unwrap().contains("no bwrap"));
+    assert!(nodes[0]["body"].as_str().unwrap().contains("no sandbox"));
     served.join().unwrap();
 }
