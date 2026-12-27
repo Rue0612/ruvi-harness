@@ -4,19 +4,20 @@
 
 use std::fmt::Write as _;
 
+use ruvi_harnessd::spend_format::{format_tokens, format_usd};
 use ruvi_plugin_sdk::protocol::Level;
 use serde_json::json;
 
 use super::{Doing, NOTHING, question};
 use crate::agents_map_cards::count;
 use crate::chat::Target;
+use crate::limits_rows::Limits;
 use crate::mode::Mode;
 use crate::plan_pages::Plan;
 use crate::plan_text::Edit;
 use crate::plugin::show;
 use crate::plugin::tabs::open_chat;
 use crate::team_list::Draft;
-use crate::team_map_cards::tokens;
 use crate::team_map_drafts::{REFUSE, START};
 
 /// What the start question sends for one agent.
@@ -89,6 +90,29 @@ impl Doing {
         }
     }
 
+    /// Formats the live shared session limits from `limit/list`, falling back
+    /// to startup defaults from `config.toml` if the daemon call fails.
+    async fn session_limits_line(&self) -> String {
+        let live = self
+            .call("limit/list", json!({}))
+            .await
+            .and_then(|value| serde_json::from_value::<Limits>(value).map_err(|e| e.to_string()))
+            .ok()
+            .and_then(|limits| Some((limits.all.tokens.cap?, limits.all.cost.cap?)));
+        match live {
+            Some((tokens_cap, cost_cap)) => format!(
+                "Limit: {} tokens, {}, shared with every other agent",
+                format_tokens(tokens_cap),
+                format_usd(cost_cap),
+            ),
+            None => format!(
+                "Limit: {} tokens, {} (startup defaults), shared with every other agent",
+                format_tokens(self.config.max_session_tokens),
+                format_usd(self.config.max_session_cost_micros),
+            ),
+        }
+    }
+
     /// Asks, and only then starts the agents.
     pub(super) async fn start_plan(self) {
         let Some(draft) = self.about.draft.clone() else {
@@ -102,12 +126,12 @@ impl Doing {
             return self.warn(CHANGED.to_owned()).await;
         }
         let at_once = plan.at_once.min(self.config.max_global_agents);
+        let limits_line = self.session_limits_line().await;
         let mut message = format!(
-            "{}\n\n{}, up to {} at once\nLimit: {} tokens, shared with every other agent\n",
+            "{}\n\n{}, up to {} at once\n{limits_line}\n",
             self.about.name,
             count(plan.tasks.len(), "task"),
             count(at_once, "agent"),
-            tokens(self.config.max_session_tokens),
         );
         if self.about.unread > 0 {
             let pages = count(self.about.unread, "page");
