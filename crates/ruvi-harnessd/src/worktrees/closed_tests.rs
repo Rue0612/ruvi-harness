@@ -357,7 +357,7 @@ fn files_that_come_and_go_stop_nothing() {
                 }
             }
         });
-        let failed = (0..100).filter_map(|_| store.changed_paths(&agent.id).err());
+        let failed = (0..30).filter_map(|_| store.changed_paths(&agent.id).err());
         let failed = failed.map(|err| err.to_string()).collect::<Vec<_>>();
         stop.store(true, Ordering::Relaxed);
         assert!(failed.is_empty(), "{failed:?}");

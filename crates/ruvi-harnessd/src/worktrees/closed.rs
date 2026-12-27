@@ -96,7 +96,10 @@ fn unread(said: &str, seen: bool) -> Option<&str> {
         let rest = line.strip_prefix(WARNING);
         rest.is_some_and(|rest| rest.starts_with(PASSED_OVER)) && ends(line, Errno::NOENT)
     };
-    if said.lines().all(|line| is_link(line) || seen && is_gone(line)) {
+    if said
+        .lines()
+        .all(|line| is_link(line) || seen && is_gone(line))
+    {
         return None;
     }
     errors(said).find(|line| !seen || line.contains(PASSED_OVER) || !line.starts_with(NO_RULES))
