@@ -4,17 +4,25 @@
 //! The zone shares no network with the computer, so the trampoline leaves a
 //! Unix socket. A connection to it starts with the port, in two bytes.
 
-use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::thread;
-use std::time::Duration;
+use std::io::{self, Write};
+use std::os::unix::net::UnixStream;
+#[cfg(any(target_os = "linux", test))]
+use std::{
+    io::Read,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
+    os::unix::net::UnixListener,
+    thread,
+    time::Duration,
+};
 
+#[cfg(any(target_os = "linux", test))]
 use crate::egress_bridge::relay_streams;
 
+#[cfg(any(target_os = "linux", test))]
 /// Longest a connection may stay silent.
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 
+#[cfg(any(target_os = "linux", test))]
 /// Answers the connections to `listener` until the process ends.
 pub(crate) fn serve(listener: UnixListener) {
     thread::spawn(move || {
@@ -24,6 +32,7 @@ pub(crate) fn serve(listener: UnixListener) {
     });
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn relay(mut daemon: UnixStream) -> io::Result<()> {
     daemon.set_read_timeout(Some(IO_TIMEOUT))?;
     daemon.set_write_timeout(Some(IO_TIMEOUT))?;
