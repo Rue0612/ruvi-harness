@@ -168,6 +168,8 @@ async fn work_refused_by_a_restart_is_sent_to_the_next_daemon() {
     *played.restarting.lock().unwrap() = true;
     let called = call(&fx.daemon, "agent/prompt");
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
+    // Work looks first whether the daemon should be replaced.
+    fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
     let (tx, rx) = channel();
     wait_for(&played, "agent/prompt", tx);
     tokio::task::spawn_blocking(move || rx.recv().unwrap())
@@ -199,26 +201,44 @@ fn wait_for(played: &Played, method: &'static str, tx: Sender<()>) {
     });
 }
 
+/// Runs [`Daemon::check`], answering its `service/start`.
+async fn check(fx: &mut Fx, update_pending: bool) -> tokio::task::JoinHandle<()> {
+    let daemon = fx.daemon.clone();
+    let checked = tokio::task::spawn_blocking(move || daemon.check());
+    fx.ruvi
+        .take("service/start", &answer(RUNNING, update_pending))
+        .await;
+    checked
+}
+
+const WAITING: &str = "Update ready: waiting for 2 agents. :Harness restart restarts now";
+
 #[tokio::test]
-async fn an_update_asks_the_daemon_to_retire_and_says_who_it_waits_for() {
+async fn a_screen_that_opens_first_finds_the_update() {
     let mut fx = fx();
     let played = Played::default();
     *played.status.lock().unwrap() = json!({ "indexer": false, "retiring": false });
     played.serve(fx.socket.clone());
-    let called = call(&fx.daemon, "agent/list");
-    fx.ruvi.take("service/start", &answer(RUNNING, true)).await;
-    called.await.unwrap().unwrap();
 
-    let daemon = fx.daemon.clone();
-    tokio::task::spawn_blocking(move || daemon.check())
-        .await
-        .unwrap();
+    check(&mut fx, true).await.await.unwrap();
+
     let missing = fx.ruvi.take("ui/notify", &Value::Null).await;
     assert!(missing["message"].as_str().unwrap().contains("ruvi --sync"));
     let waiting = fx.ruvi.take("ui/notify", &Value::Null).await;
-    assert_eq!(
-        waiting["message"],
-        "Update ready: waiting for 2 agents. :Harness restart restarts now"
-    );
+    assert_eq!(waiting["message"], WAITING);
     assert!(played.asked().contains(&"daemon/retire".to_owned()));
+}
+
+#[tokio::test]
+async fn an_update_installed_later_is_found_too() {
+    let mut fx = fx();
+    let played = Played::default();
+    played.serve(fx.socket.clone());
+    check(&mut fx, false).await.await.unwrap();
+    assert!(fx.ruvi.is_quiet(), "nothing to say");
+
+    check(&mut fx, true).await.await.unwrap();
+
+    let waiting = fx.ruvi.take("ui/notify", &Value::Null).await;
+    assert_eq!(waiting["message"], WAITING);
 }

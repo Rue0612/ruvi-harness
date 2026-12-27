@@ -110,6 +110,11 @@ impl Daemon {
         let Ok(status) = client.call("daemon/status", &Value::Null) else {
             return;
         };
+        // Asked each time, as an update can be installed at any moment. It
+        // runs, so Ruvi asks the user nothing.
+        if starter.start().is_err() {
+            return;
+        }
         if let Some(problem) = status["configError"].as_str() {
             starter.tell(Level::Error, &format!("config.toml: {problem}"));
         }
