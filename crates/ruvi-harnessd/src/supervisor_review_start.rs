@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::git_reader::ObjectId;
 use crate::join::JoinOutcome;
 use crate::supervisor::{REVIEW_ERROR, RpcError, Supervisor, WORKTREE_ERROR, err_code};
-use crate::supervisor_join::{JoinSpec, Joiner};
+use crate::supervisor_join::{BlobSource, JoinSpec, Joiner};
 use crate::worktrees::tree_draft::TreeDraft;
 use crate::worktrees::{AcceptedCommit, WorktreeError, WorktreeStore};
 
@@ -75,39 +75,40 @@ impl Supervisor {
             if !file.is_plain() {
                 continue;
             }
-            let joiner = match joiner {
-                Some(joiner) => joiner,
-                None => joiner.insert(self.joiner(self.object_reader(store)?)?),
-            };
             let [base_oid, current_oid, other_oid] =
                 file.sides().map(|side| side.as_ref().map(|s| s.blob));
-            let current_side = joiner.read(current_oid)?;
             plain_indices.push(idx);
             specs.push(JoinSpec {
                 path: &file.path,
                 base: base_oid,
-                current: current_side,
+                current: BlobSource::Oid(current_oid),
                 other: other_oid,
             });
         }
-        let outcomes = if let Some(joiner) = joiner.as_mut()
-            && !specs.is_empty()
-        {
-            joiner.join_batch(specs)?
-        } else {
-            Vec::new()
-        };
-        let mut outcome_by_idx: Vec<Option<JoinOutcome>> = vec![None; contested.len()];
-        for (idx, outcome) in plain_indices.into_iter().zip(outcomes) {
-            outcome_by_idx[idx] = Some(outcome);
+        let mut next_idx = 0usize;
+        if !specs.is_empty() {
+            let joiner = match joiner {
+                Some(joiner) => joiner,
+                None => joiner.insert(self.joiner(self.object_reader(store)?)?),
+            };
+            joiner.join_streaming(specs, |plain_pos, outcome| {
+                let contested_idx = plain_indices[plain_pos];
+                for skipped in &contested[next_idx..contested_idx] {
+                    draft.keep_current(skipped).map_err(git)?;
+                }
+                let file = &contested[contested_idx];
+                match outcome {
+                    JoinOutcome::Joined { text, .. } => draft.put(&file.path, file.mode(), &text),
+                    JoinOutcome::Deleted => draft.remove(&file.path),
+                    JoinOutcome::Held(_) => draft.keep_current(file),
+                }
+                .map_err(git)?;
+                next_idx = contested_idx + 1;
+                Ok(())
+            })?;
         }
-        for (file, outcome) in contested.into_iter().zip(outcome_by_idx) {
-            match outcome {
-                Some(JoinOutcome::Joined { text, .. }) => draft.put(&file.path, file.mode(), &text),
-                Some(JoinOutcome::Deleted) => draft.remove(&file.path),
-                None | Some(JoinOutcome::Held(_)) => draft.keep_current(&file),
-            }
-            .map_err(git)?;
+        for skipped in &contested[next_idx..] {
+            draft.keep_current(skipped).map_err(git)?;
         }
         WorktreeStore::commit_accepted(&draft, start, &self.config.identity()).map_err(git)
     }

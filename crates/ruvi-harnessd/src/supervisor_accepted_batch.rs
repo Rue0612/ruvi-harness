@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use super::{AgentFiles, Changed, Done, JoinRequest, JoinWork, Miss, Text, miss};
 use crate::agent_accepted::AcceptedFile;
+use crate::cartography::MAX_BATCH_BYTES;
 use crate::join::SideObjectIds;
 use crate::worktrees::WorktreeError;
 use crate::worktrees::tree_draft::{TreeDraft, TreeEntry};
@@ -42,8 +43,9 @@ enum SidePlan {
     Joined(usize),
 }
 
-/// Delivers one contiguous run of distinct file paths, batching non-fast-path
-/// joins in a single [`JoinWork::join_batch`] call.
+/// Delivers one contiguous run of distinct file paths in chunks bounded by
+/// [`MAX_BATCH_BYTES`], batching non-fast-path joins in each chunk without
+/// holding all file contents in memory at once.
 pub(super) fn put_run(
     draft: &TreeDraft<'_>,
     agent: &impl AgentFiles,
@@ -52,37 +54,59 @@ pub(super) fn put_run(
     done: &mut Done,
     count: &mut usize,
 ) -> Option<String> {
-    let (prepared, prep_later) = prepare_run(draft, agent, work, run);
-    let (requests, plans, first_join_file) = build_requests(run, &prepared);
-    let (joined, apply_limit, join_later) = if requests.is_empty() {
-        (Vec::new(), prepared.len(), None)
-    } else {
-        match work.join_batch(&requests) {
-            Ok(results) => (results, prepared.len(), None),
-            Err(Miss::Later(why)) => (Vec::new(), first_join_file.unwrap_or(0), Some(why)),
-            Err(Miss::Held) => (
-                (0..requests.len()).map(|_| Err(Miss::Held)).collect(),
-                prepared.len(),
-                None,
-            ),
+    put_run_with_limit(draft, agent, work, run, done, count, MAX_BATCH_BYTES)
+}
+
+pub(super) fn put_run_with_limit(
+    draft: &TreeDraft<'_>,
+    agent: &impl AgentFiles,
+    work: &mut impl JoinWork,
+    run: &[AcceptedFile],
+    done: &mut Done,
+    count: &mut usize,
+    max_chunk_bytes: usize,
+) -> Option<String> {
+    let mut chunk_start = 0;
+    while chunk_start < run.len() {
+        let (prepared, prep_later) =
+            prepare_chunk(draft, agent, work, &run[chunk_start..], max_chunk_bytes);
+        let chunk_len = prepared.len();
+        let chunk_run = &run[chunk_start..chunk_start + chunk_len];
+        let (requests, plans, first_join_file) = build_requests(chunk_run, &prepared);
+        let (joined, apply_limit, join_later) = if requests.is_empty() {
+            (Vec::new(), prepared.len(), None)
+        } else {
+            match work.join_batch(&requests) {
+                Ok(results) => (results, prepared.len(), None),
+                Err(Miss::Later(why)) => (Vec::new(), first_join_file.unwrap_or(0), Some(why)),
+                Err(Miss::Held) => (
+                    (0..requests.len()).map(|_| Err(Miss::Held)).collect(),
+                    prepared.len(),
+                    None,
+                ),
+            }
+        };
+        if let Some(why) = apply_run(
+            &ApplyContext {
+                draft,
+                agent,
+                run: chunk_run,
+                joined: &joined,
+                apply_limit,
+            },
+            prepared,
+            plans,
+            done,
+            count,
+        ) {
+            return Some(why);
         }
-    };
-    if let Some(why) = apply_run(
-        &ApplyContext {
-            draft,
-            agent,
-            run,
-            joined: &joined,
-            apply_limit,
-        },
-        prepared,
-        plans,
-        done,
-        count,
-    ) {
-        return Some(why);
+        if let Some(why) = join_later.or(prep_later) {
+            return Some(why);
+        }
+        chunk_start += chunk_len;
     }
-    join_later.or(prep_later)
+    None
 }
 
 /// Shared read-only inputs for applying a prepared distinct-path run.
@@ -94,14 +118,16 @@ struct ApplyContext<'a, A: AgentFiles> {
     apply_limit: usize,
 }
 
-fn prepare_run(
+fn prepare_chunk(
     draft: &TreeDraft<'_>,
     agent: &impl AgentFiles,
     work: &mut impl JoinWork,
     run: &[AcceptedFile],
+    max_chunk_bytes: usize,
 ) -> (Vec<Prepared>, Option<String>) {
     let git = |err: WorktreeError| Miss::Later(err.to_string());
-    let mut prepared = Vec::with_capacity(run.len());
+    let mut prepared = Vec::new();
+    let mut chunk_bytes = 0usize;
     for file in run {
         let entry = match draft.entry(&file.path).map_err(git) {
             Ok(entry) => entry,
@@ -131,11 +157,22 @@ fn prepare_run(
             }
             Err(Miss::Later(why)) => return (prepared, Some(why)),
         };
+        let entry_bytes = file
+            .before
+            .as_deref()
+            .map_or(0, str::len)
+            .saturating_add(file.after.as_deref().map_or(0, str::len))
+            .saturating_add(committed.as_deref().map_or(0, str::len))
+            .saturating_add(old.as_deref().map_or(0, str::len));
+        chunk_bytes = chunk_bytes.saturating_add(entry_bytes);
         prepared.push(Prepared::Ready {
             entry,
             committed,
             old,
         });
+        if chunk_bytes >= max_chunk_bytes {
+            break;
+        }
     }
     (prepared, None)
 }

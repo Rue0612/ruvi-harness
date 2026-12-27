@@ -322,3 +322,48 @@ fn put_all_batches_distinct_runs_and_splits_repeated_paths() {
     assert_eq!(fx.on_branch("a.rs"), "fn a(x: u16) {}\n// two\n// end\n");
     assert_eq!(fx.read("gone.rs"), "mid\n// mine\n");
 }
+
+/// A distinct-path run larger than the chunk byte cap flushes in bounded
+/// chunks rather than holding every file's contents in memory at once.
+#[test]
+fn put_run_chunks_by_byte_budget() {
+    let fx = fixture();
+    fx.write("a.rs", "fn a() {}\n// mine\n// end\n");
+    fx.write("gone.rs", "old\n// mine\n");
+    let files = [
+        file(
+            "a.rs",
+            Some("fn a() {}\n// two\n// private\n"),
+            Some("fn a(x: u8) {}\n// two\n// private\n"),
+        ),
+        file("gone.rs", Some("old\n"), Some("mid\n")),
+    ];
+    let tip = fx.store.tip(&fx.agent.path).unwrap();
+    let draft = TreeDraft::new(&fx.store, fx.tmp.path().join("index-chunk")).unwrap();
+    draft.read(&tip).unwrap();
+    let mut done = Done::default();
+    let mut count = 0;
+    let mut work = CountingWork {
+        inner: Work(&fx.agent.path),
+        batch_sizes: Vec::new(),
+    };
+    let later = batch::put_run_with_limit(
+        &draft,
+        &fx.disk(),
+        &mut work,
+        &files,
+        &mut done,
+        &mut count,
+        1,
+    );
+    assert_eq!(later, None);
+    assert_eq!(count, 2);
+    assert_eq!(
+        work.batch_sizes.len(),
+        2,
+        "1-byte cap must flush each file in its own chunk, got {:?}",
+        work.batch_sizes
+    );
+    assert_eq!(fx.read("a.rs"), "fn a(x: u8) {}\n// mine\n// end\n");
+    assert_eq!(fx.read("gone.rs"), "mid\n// mine\n");
+}

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::cartography::MAX_BATCH_BYTES;
 use crate::git_reader::{BlobRead, GitReader, ObjectId};
 use crate::join::{
     BatchFileSides, ConfinedMergeFile, FileSides, HoldReason, IndexerSymbolParser, JoinOutcome,
@@ -74,11 +75,19 @@ impl BlobSide {
     }
 }
 
-/// One file request passed to [`Joiner::join_batch`].
+/// Source for the `current` side of a [`JoinSpec`]: either a lazy Git blob id
+/// (read only when its chunk is processed) or an already-loaded [`BlobSide`].
+pub(crate) enum BlobSource {
+    Oid(Option<ObjectId>),
+    Side(BlobSide),
+}
+
+/// One file request passed to [`Joiner::join_streaming`] or
+/// [`Joiner::join_batch`].
 pub(crate) struct JoinSpec<'a> {
     pub path: &'a str,
     pub base: Option<ObjectId>,
-    pub current: BlobSide,
+    pub current: BlobSource,
     pub other: Option<ObjectId>,
 }
 
@@ -119,7 +128,7 @@ impl Supervisor {
                 JoinSpec {
                     path: &file.path,
                     base,
-                    current,
+                    current: BlobSource::Side(current),
                     other,
                 }
             })
@@ -274,45 +283,110 @@ impl Joiner {
             .map_err(err_code(REVIEW_ERROR))
     }
 
-    /// Joins a batch of files in two phases, preserving known Git [`ObjectId`]s
-    /// for [`SharedBlobCache`](crate::cartography::SharedBlobCache) lookups.
+    /// Joins a batch of files in bounded-memory chunks of at most
+    /// [`MAX_BATCH_BYTES`], preserving known Git [`ObjectId`]s for
+    /// [`SharedBlobCache`](crate::cartography::SharedBlobCache) lookups.
     pub(crate) fn join_batch(
         &mut self,
-        mut specs: Vec<JoinSpec<'_>>,
+        specs: Vec<JoinSpec<'_>>,
     ) -> Result<Vec<JoinOutcome>, RpcError> {
+        let mut outcomes = Vec::with_capacity(specs.len());
+        self.join_streaming(specs, |_, outcome| {
+            outcomes.push(outcome);
+            Ok(())
+        })?;
+        Ok(outcomes)
+    }
+
+    /// Streams `specs` in bounded-memory chunks of at most [`MAX_BATCH_BYTES`],
+    /// reading Git blobs lazily per chunk and delivering each [`JoinOutcome`]
+    /// to `on_outcome` in original index order before dropping the chunk's
+    /// file buffers.
+    pub(crate) fn join_streaming<F>(
+        &mut self,
+        specs: Vec<JoinSpec<'_>>,
+        on_outcome: F,
+    ) -> Result<(), RpcError>
+    where
+        F: FnMut(usize, JoinOutcome) -> Result<(), RpcError>,
+    {
+        self.join_streaming_with_limit(specs, MAX_BATCH_BYTES, on_outcome)
+    }
+
+    fn join_streaming_with_limit<F>(
+        &mut self,
+        mut specs: Vec<JoinSpec<'_>>,
+        max_chunk_bytes: usize,
+        mut on_outcome: F,
+    ) -> Result<(), RpcError>
+    where
+        F: FnMut(usize, JoinOutcome) -> Result<(), RpcError>,
+    {
         if specs.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         if specs.len() == 1 {
             let spec = specs.remove(0);
-            return Ok(vec![self.join(
-                spec.path,
-                spec.base,
-                spec.current,
-                spec.other,
-            )?]);
+            let current = self.resolve_source(spec.current)?;
+            let outcome = self.join(spec.path, spec.base, current, spec.other)?;
+            return on_outcome(0, outcome);
         }
-        let mut loaded = Vec::with_capacity(specs.len());
-        for spec in specs {
-            let oids = SideObjectIds {
-                base: spec.base,
-                current: spec.current.oid(),
-                other: spec.other,
-            };
+        let mut chunk: Vec<LoadedSpec<'_>> = Vec::new();
+        let mut chunk_bytes = 0usize;
+        for (idx, spec) in specs.into_iter().enumerate() {
+            let current = self.resolve_source(spec.current)?;
             let base = self.read(spec.base)?;
             let other = self.read(spec.other)?;
-            loaded.push((spec.path, [base, spec.current, other], oids));
+            let oids = SideObjectIds {
+                base: spec.base,
+                current: current.oid(),
+                other: spec.other,
+            };
+            let entry_bytes = side_bytes_len(&base)
+                .saturating_add(side_bytes_len(&current))
+                .saturating_add(side_bytes_len(&other));
+            if !chunk.is_empty() && chunk_bytes.saturating_add(entry_bytes) > max_chunk_bytes {
+                self.flush_chunk(&mut chunk, &mut on_outcome)?;
+                chunk_bytes = 0;
+            }
+            chunk_bytes = chunk_bytes.saturating_add(entry_bytes);
+            chunk.push((idx, spec.path, [base, current, other], oids));
+            if chunk_bytes >= max_chunk_bytes {
+                self.flush_chunk(&mut chunk, &mut on_outcome)?;
+                chunk_bytes = 0;
+            }
         }
-        let mut outcomes: Vec<Option<JoinOutcome>> = vec![None; loaded.len()];
+        self.flush_chunk(&mut chunk, &mut on_outcome)
+    }
+
+    fn resolve_source(&mut self, source: BlobSource) -> Result<BlobSide, RpcError> {
+        match source {
+            BlobSource::Oid(oid) => self.read(oid),
+            BlobSource::Side(side) => Ok(side),
+        }
+    }
+
+    fn flush_chunk<F>(
+        &self,
+        chunk: &mut Vec<LoadedSpec<'_>>,
+        on_outcome: &mut F,
+    ) -> Result<(), RpcError>
+    where
+        F: FnMut(usize, JoinOutcome) -> Result<(), RpcError>,
+    {
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        let mut outcomes: Vec<Option<JoinOutcome>> = vec![None; chunk.len()];
         let mut batch_indices = Vec::new();
         let mut batch = Vec::new();
-        for (idx, (path, sides, oids)) in loaded.iter().enumerate() {
+        for (pos, (_, path, sides, oids)) in chunk.iter().enumerate() {
             if sides.iter().any(|side| matches!(side, BlobSide::TooLarge)) {
-                outcomes[idx] = Some(JoinOutcome::Held(HoldReason::TooLarge));
+                outcomes[pos] = Some(JoinOutcome::Held(HoldReason::TooLarge));
                 continue;
             }
             let [base, current, other] = sides.each_ref().map(blob_bytes);
-            batch_indices.push(idx);
+            batch_indices.push(pos);
             batch.push(BatchFileSides {
                 sides: FileSides {
                     path,
@@ -326,14 +400,24 @@ impl Joiner {
         if !batch.is_empty() {
             let joined = join_files_default(&batch, &self.merger, &self.parser)
                 .map_err(err_code(REVIEW_ERROR))?;
-            for (idx, outcome) in batch_indices.into_iter().zip(joined) {
-                outcomes[idx] = Some(outcome);
+            for (pos, outcome) in batch_indices.into_iter().zip(joined) {
+                outcomes[pos] = Some(outcome);
             }
         }
-        Ok(outcomes
-            .into_iter()
-            .map(|outcome| outcome.unwrap_or(JoinOutcome::Deleted))
-            .collect())
+        let indices: Vec<usize> = chunk.drain(..).map(|(idx, _, _, _)| idx).collect();
+        for (idx, outcome) in indices.into_iter().zip(outcomes) {
+            on_outcome(idx, outcome.unwrap_or(JoinOutcome::Deleted))?;
+        }
+        Ok(())
+    }
+}
+
+type LoadedSpec<'a> = (usize, &'a str, [BlobSide; 3], SideObjectIds);
+
+const fn side_bytes_len(side: &BlobSide) -> usize {
+    match side {
+        BlobSide::Bytes { bytes, .. } => bytes.len(),
+        BlobSide::Absent | BlobSide::TooLarge => 0,
     }
 }
 

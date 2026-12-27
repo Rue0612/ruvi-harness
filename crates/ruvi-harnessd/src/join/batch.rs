@@ -10,7 +10,7 @@ use super::{
     JoinOutcome, LineMergeOutcome, LineMerger, SideObjectIds, SymbolCheckOutcome, SymbolParser,
     validate_repo_path, validate_text,
 };
-use crate::cartography::{IndexerError, RUST_SOURCE_SUFFIX};
+use crate::cartography::{IndexerError, MAX_BATCH_BYTES, RUST_SOURCE_SUFFIX};
 
 /// Joins one file with [`DEFAULT_MAX_JOIN_BYTES`] as the per-file size cap.
 pub fn join_file_default(
@@ -115,14 +115,24 @@ pub fn join_files_default(
 /// single-side changed, binary, oversized, non-`.rs`), and runs 3-way line
 /// merges for files changed on both sides.
 ///
-/// Phase 2 resolves symbol records for all cleanly merged `.rs` files in a
-/// single [`SymbolParser::parse_blobs`] call and runs [`check_parsed_symbols`]
-/// for every pending Rust file in original order.
+/// Phase 2 flushes pending `.rs` symbol checks through
+/// [`SymbolParser::parse_blobs`] in chunks bounded by [`MAX_BATCH_BYTES`] and
+/// runs [`check_parsed_symbols`] for every pending Rust file in original order.
 pub fn join_files(
     files: &[BatchFileSides<'_>],
     merger: &dyn LineMerger,
     parser: &dyn SymbolParser,
     max_bytes: usize,
+) -> Result<Vec<JoinOutcome>, JoinError> {
+    join_files_with_batch_limit(files, merger, parser, max_bytes, MAX_BATCH_BYTES)
+}
+
+pub(crate) fn join_files_with_batch_limit(
+    files: &[BatchFileSides<'_>],
+    merger: &dyn LineMerger,
+    parser: &dyn SymbolParser,
+    max_bytes: usize,
+    max_batch_bytes: usize,
 ) -> Result<Vec<JoinOutcome>, JoinError> {
     if files.is_empty() {
         return Ok(Vec::new());
@@ -133,15 +143,30 @@ pub fn join_files(
 
     let mut outcomes: Vec<Option<JoinOutcome>> = vec![None; files.len()];
     let mut pending: Vec<(usize, String)> = Vec::new();
+    let mut pending_bytes = 0usize;
     for (idx, file) in files.iter().enumerate() {
         match phase1_join_file(file.sides, merger, max_bytes)? {
             Phase1Outcome::Done(outcome) => outcomes[idx] = Some(outcome),
-            Phase1Outcome::PendingRust { merged_text } => pending.push((idx, merged_text)),
+            Phase1Outcome::PendingRust { merged_text } => {
+                let entry_bytes = pending_rust_bytes(file.sides, &merged_text);
+                if !pending.is_empty()
+                    && pending_bytes.saturating_add(entry_bytes) > max_batch_bytes
+                {
+                    verify_pending_rust(files, &mut outcomes, &mut pending, parser)?;
+                    pending_bytes = 0;
+                }
+                pending_bytes = pending_bytes.saturating_add(entry_bytes);
+                pending.push((idx, merged_text));
+                if pending_bytes >= max_batch_bytes {
+                    verify_pending_rust(files, &mut outcomes, &mut pending, parser)?;
+                    pending_bytes = 0;
+                }
+            }
         }
     }
 
     if !pending.is_empty() {
-        verify_pending_rust(files, &mut outcomes, pending, parser)?;
+        verify_pending_rust(files, &mut outcomes, &mut pending, parser)?;
     }
 
     Ok(outcomes
@@ -150,14 +175,23 @@ pub fn join_files(
         .collect())
 }
 
+fn pending_rust_bytes(sides: FileSides<'_>, merged_text: &str) -> usize {
+    sides
+        .base
+        .map_or(0, <[u8]>::len)
+        .saturating_add(sides.current.map_or(0, <[u8]>::len))
+        .saturating_add(sides.other.map_or(0, <[u8]>::len))
+        .saturating_add(merged_text.len())
+}
+
 fn verify_pending_rust(
     files: &[BatchFileSides<'_>],
     outcomes: &mut [Option<JoinOutcome>],
-    pending: Vec<(usize, String)>,
+    pending: &mut Vec<(usize, String)>,
     parser: &dyn SymbolParser,
 ) -> Result<(), JoinError> {
     let mut inputs = Vec::with_capacity(pending.len() * 4);
-    for (idx, merged_text) in &pending {
+    for (idx, merged_text) in pending.iter() {
         let file = &files[*idx];
         if let (Some(base), Some(current), Some(other)) =
             (file.sides.base, file.sides.current, file.sides.other)
@@ -191,7 +225,7 @@ fn verify_pending_rust(
         )));
     }
     let mut parsed_iter = parsed.into_iter();
-    for (idx, merged_text) in pending {
+    for (idx, merged_text) in pending.drain(..) {
         let four = [
             parsed_iter.next().flatten(),
             parsed_iter.next().flatten(),

@@ -1,7 +1,7 @@
 //! Repeatable before-and-after benchmark comparing sequential uncached
 //! `join_file_default` against batched `join_files_default` with cold and
-//! `index_tree`-warmed [`SharedBlobCache`] using the real
-//! `ruvi-harness-indexer` binary.
+//! `index_tree`-warmed [`SharedBlobCache`] using real `git merge-file -p -q`
+//! and the real `ruvi-harness-indexer` binary.
 //!
 //! Run in release mode after building `ruvi-harness-indexer`:
 //! ```sh
@@ -10,12 +10,14 @@
 //! ```
 
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use collective::cartography::symbol::FileSymbols;
+use ruvi_harness_sandbox::NO_GLOBAL_CONFIG;
 
 use super::indexer::parse_blobs_with_launcher;
 use super::{
@@ -26,7 +28,9 @@ use crate::cartography::{
     DEFAULT_BLOB_TIMEOUT, DEFAULT_CACHE_BYTES, INDEXER_PROGRAM_NAME, MAX_BATCH_BYTES,
     SharedBlobCache, TreeReader, index_tree_with,
 };
-use crate::git_reader::{BlobRead, GitReadError, ObjectId, Skipped, TreeFile, TreeListing};
+use crate::git_reader::{
+    BlobRead, GitReadError, ObjectId, Skipped, TreeFile, TreeListing, find_git,
+};
 
 struct BenchFile {
     path: String,
@@ -45,6 +49,65 @@ impl BenchFile {
             base: Some(self.base.as_slice()),
             current: Some(self.current.as_slice()),
             other: Some(self.other.as_slice()),
+        }
+    }
+}
+
+struct RealGitMerger {
+    git: PathBuf,
+}
+
+impl LineMerger for RealGitMerger {
+    fn merge_3way(
+        &self,
+        base: &[u8],
+        current: &[u8],
+        other: &[u8],
+    ) -> Result<LineMergeOutcome, JoinError> {
+        let dir = tempfile::tempdir().map_err(JoinError::Staging)?;
+        fs::write(dir.path().join("current"), current).map_err(JoinError::Staging)?;
+        fs::write(dir.path().join("base"), base).map_err(JoinError::Staging)?;
+        fs::write(dir.path().join("other"), other).map_err(JoinError::Staging)?;
+        let mut cmd = Command::new(&self.git);
+        cmd.current_dir(dir.path())
+            .env_clear()
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("LC_ALL", "C");
+        if let Some(parent) = dir.path().parent() {
+            cmd.env("GIT_CEILING_DIRECTORIES", parent);
+        }
+        let out = cmd
+            .args([
+                "--no-replace-objects",
+                "--no-optional-locks",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.attributesFile=/dev/null",
+                "-c",
+                "merge.conflictStyle=merge",
+                "merge-file",
+                "-p",
+                "-q",
+                "--",
+                "current",
+                "base",
+                "other",
+            ])
+            .output()
+            .map_err(JoinError::MergeSpawn)?;
+        match out.status.code() {
+            Some(0) => Ok(LineMergeOutcome::Clean(out.stdout)),
+            Some(1..=127) => Ok(LineMergeOutcome::Conflict),
+            other => Err(JoinError::MergeFailed {
+                detail: format!("exit {other:?}"),
+            }),
         }
     }
 }
@@ -174,11 +237,17 @@ fn render_module(idx: usize, alpha_val: usize, beta_val: usize) -> Vec<u8> {
              pub fn compute_alpha(&self, delta: usize) -> usize {{\n\
                  self.count.wrapping_add(delta).wrapping_add({alpha_val})\n\
              }}\n\
+             pub fn unchanged_mid_1(&self) -> usize {{ self.count }}\n\
+             pub fn unchanged_mid_2(&self) -> &'static str {{ self.label }}\n\
+             pub fn unchanged_mid_3(&self) -> bool {{ self.count == 0 }}\n\
              pub fn compute_beta(&self, scale: usize) -> usize {{\n\
                  self.count.wrapping_mul(scale).wrapping_add({beta_val})\n\
              }}\n\
          }}\n\
          pub fn helper_a_{idx}(x: usize) -> usize {{ x + {alpha_val} }}\n\
+         pub fn separator_1_{idx}() -> usize {{ 1 }}\n\
+         pub fn separator_2_{idx}() -> usize {{ 2 }}\n\
+         pub fn separator_3_{idx}() -> usize {{ 3 }}\n\
          pub fn helper_b_{idx}(x: usize) -> usize {{ x + {beta_val} }}\n"
     )
     .into_bytes()
@@ -303,7 +372,7 @@ fn median_ms(mut times: Vec<Duration>) -> f64 {
 fn measure_baseline(
     helper: &Path,
     files: &[BenchFile],
-    merger: &MapMerger,
+    merger: &dyn LineMerger,
     runs: usize,
 ) -> (f64, usize, Vec<JoinOutcome>) {
     let parser = CountingDirectParser::new(helper.to_path_buf(), None);
@@ -325,7 +394,7 @@ fn measure_baseline(
 
 fn measure_batch(
     files: &[BenchFile],
-    merger: &MapMerger,
+    merger: &dyn LineMerger,
     parser: &CountingDirectParser,
     include_current_oid: bool,
     expected: &[JoinOutcome],
@@ -355,12 +424,12 @@ fn measure_batch(
     (median_ms(times), spawns)
 }
 
-fn run_case(helper: &Path, count: usize) {
+fn run_case(label: &str, helper: &Path, files: &[BenchFile], merger: &dyn LineMerger) {
     const RUNS: usize = 3;
-    let (files, merger) = build_fixture(count);
+    let count = files.len();
 
     let (baseline_ms, baseline_spawns, baseline_outcomes) =
-        measure_baseline(helper, &files, &merger, RUNS);
+        measure_baseline(helper, files, merger, RUNS);
 
     let mut cold_times = Vec::with_capacity(RUNS);
     let mut cold_spawns = 0;
@@ -369,30 +438,29 @@ fn run_case(helper: &Path, count: usize) {
             helper.to_path_buf(),
             Some(SharedBlobCache::new(DEFAULT_CACHE_BYTES)),
         );
-        let (ms, spawns) =
-            measure_batch(&files, &merger, &cold_parser, false, &baseline_outcomes, 1);
+        let (ms, spawns) = measure_batch(files, merger, &cold_parser, false, &baseline_outcomes, 1);
         cold_times.push(Duration::from_secs_f64(ms / 1000.0));
         cold_spawns = spawns;
     }
     let cold_ms = median_ms(cold_times);
 
-    let warm_review_cache = warm_cache_with_index_tree(helper, &files, false);
+    let warm_review_cache = warm_cache_with_index_tree(helper, files, false);
     let warm_review_parser =
         CountingDirectParser::new(helper.to_path_buf(), Some(warm_review_cache));
     let (warm_review_ms, warm_review_spawns) = measure_batch(
-        &files,
-        &merger,
+        files,
+        merger,
         &warm_review_parser,
         false,
         &baseline_outcomes,
         RUNS,
     );
 
-    let warm_all_cache = warm_cache_with_index_tree(helper, &files, true);
+    let warm_all_cache = warm_cache_with_index_tree(helper, files, true);
     let warm_all_parser = CountingDirectParser::new(helper.to_path_buf(), Some(warm_all_cache));
     let (warm_all_ms, warm_all_spawns) = measure_batch(
-        &files,
-        &merger,
+        files,
+        merger,
         &warm_all_parser,
         true,
         &baseline_outcomes,
@@ -405,7 +473,7 @@ fn run_case(helper: &Path, count: usize) {
     assert_eq!(warm_all_spawns, 1);
 
     eprintln!(
-        "BENCH files={count} | baseline={baseline_ms:.2}ms (spawns={baseline_spawns}) | \
+        "BENCH [{label}] files={count} | baseline={baseline_ms:.2}ms (spawns={baseline_spawns}) | \
          cold_batch={cold_ms:.2}ms (spawns={cold_spawns}) | \
          warm_review_batch={warm_review_ms:.2}ms (spawns={warm_review_spawns}) | \
          warm_all_git_batch={warm_all_ms:.2}ms (spawns={warm_all_spawns})",
@@ -416,6 +484,16 @@ fn run_case(helper: &Path, count: usize) {
 #[ignore = "benchmark; run with cargo test -p ruvi-harnessd --release --locked --lib bench_join_50_and_200_rust_files -- --ignored --nocapture"]
 fn bench_join_50_and_200_rust_files() {
     let helper = find_indexer_binary();
-    run_case(&helper, 50);
-    run_case(&helper, 200);
+    let git = find_git(std::env::var_os("PATH").as_deref()).expect("git in PATH");
+    let real_merger = RealGitMerger { git };
+    for count in [50, 200] {
+        let (files, map_merger) = build_fixture(count);
+        run_case(
+            "end-to-end git merge-file + indexer",
+            &helper,
+            &files,
+            &real_merger,
+        );
+        run_case("symbol-check only", &helper, &files, &map_merger);
+    }
 }

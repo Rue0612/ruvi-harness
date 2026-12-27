@@ -4,7 +4,7 @@
 
 use crate::join::{JoinOutcome, describe_hold_reason};
 use crate::supervisor::{RpcError, Supervisor, WORKTREE_ERROR, err_code};
-use crate::supervisor_join::{JoinSpec, Joiner};
+use crate::supervisor_join::{BlobSource, JoinSpec, Joiner};
 use crate::worktrees::photo::{OpenText, Photo, global_ignore_rules};
 use crate::worktrees::tree_draft::TreeDraft;
 use crate::worktrees::{WorktreeError, WorktreeStore};
@@ -118,32 +118,36 @@ pub(crate) fn join_into(
         }
         let [base_oid, current_oid, other_oid] =
             file.sides().map(|side| side.as_ref().map(|s| s.blob));
-        let current_side = joiner.read(current_oid)?;
         plain_indices.push(idx);
         specs.push(JoinSpec {
             path: &file.path,
             base: base_oid,
-            current: current_side,
+            current: BlobSource::Oid(current_oid),
             other: other_oid,
         });
     }
-    let outcomes = joiner.join_batch(specs)?;
-    let mut outcome_by_idx: Vec<Option<JoinOutcome>> = vec![None; contested.len()];
-    for (idx, outcome) in plain_indices.into_iter().zip(outcomes) {
-        outcome_by_idx[idx] = Some(outcome);
-    }
     let mut held = Vec::new();
-    for (file, outcome) in contested.into_iter().zip(outcome_by_idx) {
+    let mut next_idx = 0usize;
+    joiner.join_streaming(specs, |plain_pos, outcome| {
+        let contested_idx = plain_indices[plain_pos];
+        for skipped in &contested[next_idx..contested_idx] {
+            held.push((skipped.path.clone(), NOT_A_FILE.to_owned()));
+        }
+        let file = &contested[contested_idx];
         match outcome {
-            None => held.push((file.path, NOT_A_FILE.to_owned())),
-            Some(JoinOutcome::Joined { text, .. }) => {
+            JoinOutcome::Joined { text, .. } => {
                 draft.put(&file.path, file.mode(), &text).map_err(git)?;
             }
-            Some(JoinOutcome::Deleted) => draft.remove(&file.path).map_err(git)?,
-            Some(JoinOutcome::Held(reason)) => {
-                held.push((file.path, describe_hold_reason(&reason)));
+            JoinOutcome::Deleted => draft.remove(&file.path).map_err(git)?,
+            JoinOutcome::Held(reason) => {
+                held.push((file.path.clone(), describe_hold_reason(&reason)));
             }
         }
+        next_idx = contested_idx + 1;
+        Ok(())
+    })?;
+    for skipped in &contested[next_idx..] {
+        held.push((skipped.path.clone(), NOT_A_FILE.to_owned()));
     }
     Ok(held)
 }

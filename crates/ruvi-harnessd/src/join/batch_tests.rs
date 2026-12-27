@@ -474,3 +474,26 @@ fn batch_join_spawns_once_reuses_cache_and_never_caches_transient_buffers() {
         ]
     );
 }
+
+#[test]
+fn join_files_flushes_pending_rust_in_bounded_byte_chunks() {
+    let (merger, parser) = mixed_batch_fixtures();
+    let batch = [
+        batch_item(
+            "src/a.rs",
+            Some(b"clean_base"),
+            Some(b"clean_cur"),
+            Some(b"clean_oth"),
+        ),
+        batch_item(
+            "src/b.rs",
+            Some(b"marked_base"),
+            Some(b"marked_cur"),
+            Some(b"marked_oth"),
+        ),
+    ];
+    let outcomes = super::batch::join_files_with_batch_limit(&batch, &merger, &parser, 64, 50)
+        .expect("chunked join");
+    assert_eq!(parser.batch_calls.get(), 2, "must flush each file chunk");
+    assert_eq!(outcomes.len(), 2);
+}
