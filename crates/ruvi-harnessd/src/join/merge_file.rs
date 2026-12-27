@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use collective::private_fs::{create_private_dir, private_options};
+use ruvi_harness_sandbox::capped_pipe::read_capped_lossy_and_drain;
 use ruvi_harness_sandbox::{
     Bubblewrap, DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, HelperSpec,
     LOADER_DIRS, NO_GLOBAL_CONFIG, REPORT_PREFIX, ResourceLimits, SYSTEM_READ_DIRS, SandboxPolicy,
@@ -267,7 +268,8 @@ fn run_merge_command(
         });
     };
     watchdog.arm(timeout);
-    let stderr_reader = std::thread::spawn(move || read_capped(stderr, MAX_STDERR_BYTES));
+    let stderr_reader =
+        std::thread::spawn(move || read_capped_lossy_and_drain(stderr, MAX_STDERR_BYTES));
     let mut output = Vec::new();
     let limit = u64::try_from(max_stdout)
         .unwrap_or(u64::MAX)
@@ -381,14 +383,6 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), JoinError> {
         .map_err(JoinError::Staging)?;
     file.write_all(bytes).map_err(JoinError::Staging)?;
     file.flush().map_err(JoinError::Staging)
-}
-
-fn read_capped(mut reader: impl Read, max: usize) -> String {
-    let mut kept = Vec::new();
-    let limit = u64::try_from(max).unwrap_or(u64::MAX);
-    let _ = reader.by_ref().take(limit).read_to_end(&mut kept);
-    let _ = io::copy(&mut reader, &mut io::sink());
-    String::from_utf8_lossy(&kept).into_owned()
 }
 
 #[cfg(test)]

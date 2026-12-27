@@ -5,6 +5,8 @@ use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use ruvi_harness_sandbox::capped_pipe::read_capped_lossy_and_drain;
+
 use super::error::GitReadError;
 use super::watchdog::Watchdog;
 
@@ -55,7 +57,8 @@ pub fn run_with_input(
     }
     let watchdog = Watchdog::spawn(child);
     watchdog.arm(timeout);
-    let stderr_reader = std::thread::spawn(move || read_capped(stderr, MAX_STDERR_BYTES));
+    let stderr_reader =
+        std::thread::spawn(move || read_capped_lossy_and_drain(stderr, MAX_STDERR_BYTES));
     let mut output = Vec::new();
     let limit = u64::try_from(max_stdout)
         .unwrap_or(u64::MAX)
@@ -84,14 +87,4 @@ pub fn run_with_input(
 
 fn failed(command: &'static str, detail: String) -> GitReadError {
     GitReadError::Failed { command, detail }
-}
-
-/// Reads up to `max` bytes as lossy text, then drains the rest so the writer
-/// never blocks on a full pipe.
-fn read_capped(mut reader: impl Read, max: usize) -> String {
-    let mut kept = Vec::new();
-    let limit = u64::try_from(max).unwrap_or(u64::MAX);
-    let _ = reader.by_ref().take(limit).read_to_end(&mut kept);
-    let _ = std::io::copy(&mut reader, &mut std::io::sink());
-    String::from_utf8_lossy(&kept).into_owned()
 }

@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 
 use ruvi_harness_sandbox::RunStop;
 use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
+use ruvi_harness_sandbox::capped_pipe::read_capped_lossy_and_drain;
 
 /// Longest line that a driver may write.
 const MAX_LINE_BYTES: usize = 64 * 1024;
 /// Most bytes kept of what it says when it fails.
-const MAX_STDERR_BYTES: u64 = 64 * 1024;
+const MAX_STDERR_BYTES: usize = 64 * 1024;
 /// How often a step looks at its time limit and at a cancel.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 
@@ -44,16 +45,10 @@ pub(crate) fn follow(
         .stderr(Stdio::piped())
         .spawn()?;
     let lines = child.stdout.take().map(lines_of);
-    let stderr = child.stderr.take().map(|pipe| {
-        thread::spawn(move || {
-            let mut said = Vec::new();
-            let mut pipe = pipe;
-            let _ = pipe.by_ref().take(MAX_STDERR_BYTES).read_to_end(&mut said);
-            // The rest is read too, or the driver would wait on a full pipe.
-            let _ = io::copy(&mut pipe, &mut io::sink());
-            String::from_utf8_lossy(&said).into_owned()
-        })
-    });
+    let stderr = child
+        .stderr
+        .take()
+        .map(|pipe| thread::spawn(move || read_capped_lossy_and_drain(pipe, MAX_STDERR_BYTES)));
     let mut last = String::new();
     let ended = wait(&mut child, lines, deadline, stop, &mut |line| {
         on_line(&line);
