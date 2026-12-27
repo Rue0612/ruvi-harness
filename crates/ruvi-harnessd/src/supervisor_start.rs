@@ -83,13 +83,17 @@ impl Supervisor {
         lease_id: u64,
         prepare: impl FnOnce(&AgentWorktree) -> Result<(), RpcError>,
     ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
-        self.saved_start(store)
-            .and_then(|start| store.create_at(backend, &start))
+        self.make_room(store)?;
+        let start = self.saved_start(store).map_err(err_code(WORKTREE_ERROR))?;
+        // No cleanup sees the worktree before its agent has it.
+        let alone = self.chats.alone();
+        store
+            .create_at(backend, &start)
             .map_err(err_code(WORKTREE_ERROR))
             .and_then(|worktree| {
                 let key = ChatKey::new(store.repo_root(), &worktree.id);
                 let started = key
-                    .and_then(|key| self.chats.hold(&key))
+                    .and_then(move |key| alone.hold(&key))
                     .map_err(err_code(CHAT_ERROR))
                     .and_then(|hold| prepare(&worktree).map(|()| hold))
                     .and_then(|hold| {
@@ -141,6 +145,12 @@ impl Supervisor {
         hold: Hold,
         chat: &mut Chat,
     ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
+        if store
+            .get(&chat.id)
+            .map_or(true, |worktree| worktree.missing)
+        {
+            self.make_room(store)?;
+        }
         // Git keeps the record of a locked worktree whose directory is gone,
         // and then refuses to make it again.
         let (worktree, remade) = store
@@ -323,6 +333,7 @@ impl Supervisor {
             let _ = fs::remove_dir_all(&agent_dir);
         })?;
         let slot = self.agents.insert(slot);
+        self.clean_worktrees_later(store);
         // The home only offers another agent first without it.
         let _ = last_agent::save(data_dir, backend);
         // The list to choose from only misses them.
