@@ -93,6 +93,11 @@ impl DaemonSocket {
         &self.path
     }
 
+    /// Takes the socket's file away: nobody connects any more.
+    pub fn remove(&self) {
+        let _ = fs::remove_file(&self.path);
+    }
+
     /// Accepts one incoming client and verifies same-UID credentials before
     /// returning the stream.
     pub fn accept_verified(&self) -> Result<(UnixStream, PeerCredentials), SocketError> {
@@ -104,7 +109,7 @@ impl DaemonSocket {
 
 impl Drop for DaemonSocket {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        self.remove();
     }
 }
 

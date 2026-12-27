@@ -16,6 +16,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::hidden_chars::{show_hidden, show_hidden_lines};
+use crate::lifetime::Kind;
+use crate::supervisor::end::restarting;
 use crate::supervisor::{
     INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
@@ -199,9 +201,10 @@ impl Supervisor {
     }
 
     /// Takes the teams back that the last daemon had. No agent works before
-    /// the user goes on.
+    /// the user goes on, unless this daemon takes the place of one that just
+    /// retired.
     pub fn bring_teams_back(&self) {
-        match self.goals.load() {
+        match self.goals.load(self.take_restart()) {
             Ok(goals) => goals.iter().for_each(|goal| self.run_goal(goal)),
             Err(err) => eprintln!("ruvi-harnessd: the saved teams are not read: {err}"),
         }
@@ -293,16 +296,18 @@ impl Supervisor {
             .look(&req.goal, look)
             .ok_or_else(|| no_goal(&req.goal))?
             .ok_or_else(|| refused(TeamError::NotInReview))?;
+        let busy = self.life.enter(Kind::Turn).ok_or_else(restarting)?;
         // The user may have its chat open.
         if self.agents.get(&root, &agent).is_none() {
             self.handle_chat_continue(json!({ "repoPath": root, "id": agent }))?;
         }
         let back = self.change_goal(&req.goal, |goal| {
-            goal.team.answer_review(&req.task).map(str::to_owned)
+            let back = goal.team.answer_review(&req.task).map(str::to_owned);
+            back.inspect(|_| goal.hold(&req.task, &req.prompt))
         });
         match back {
             Ok(Ok(_)) => {
-                self.work_on(&req.goal, &req.task, &agent, req.prompt);
+                self.work_on(&req.goal, &req.task, &agent, req.prompt, busy);
                 Ok(json!({ "agent": agent }))
             }
             Ok(Err(err)) => Err(refused(err)),

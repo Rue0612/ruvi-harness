@@ -44,7 +44,8 @@ flowchart LR
 - **Git:** in zones A and C a worktree's `.git` is read-only and holds only the version the agent started from and its checkpoints ([0018](./docs/decisions/0018-git-directory-per-agent.md)).
 - **Sockets** work at paths of any length, in the same private directories ([0025](./docs/decisions/0025-sockets-at-long-paths.md)).
 - **Zone C:** missing config and hook paths are covered by empty read-only files, and CPU, memory and time are limited. A timeout kills the whole process tree.
-- **Quotas** (agents, commands, disk, tokens, cost) count across all projects.
+- **Quotas** (agents, commands, disk, tokens, cost) count across all projects. Tokens and cost count for each day, on disk.
+- **One daemon** runs for each data directory. It ends without cutting an agent when another version takes its place, and by itself, with `--exit-when-unused`, once no Ruvi is open and nothing is at work ([0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)).
 
 Console commands have three tiers:
 

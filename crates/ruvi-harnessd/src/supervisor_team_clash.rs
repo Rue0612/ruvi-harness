@@ -13,6 +13,7 @@ use ruvi_harness_sandbox::RunStop;
 
 use crate::agent_accepted::AcceptedFile;
 use crate::git_reader::{BlobRead, GitReadError, GitReader, ObjectId};
+use crate::lifetime::Kind;
 use crate::supervisor::Supervisor;
 use crate::supervisor_accepted::waits_for_a_start;
 use crate::supervisor_team_run::LONGEST_WAIT;
@@ -86,7 +87,8 @@ impl Supervisor {
                 let sides = pair.each_ref().map(Reviewed::side);
                 (!tested.contains(&sides)).then_some((pair, sides))
             });
-            let Some((pair, sides)) = next else {
+            let runs = next.zip(self.life.enter(Kind::Turn));
+            let Some(((pair, sides), _busy)) = runs else {
                 self.agents.changes().wait(seen, LONGEST_WAIT);
                 continue;
             };

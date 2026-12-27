@@ -8,12 +8,13 @@ use std::time::Duration;
 
 use ruvi_harness_sandbox::MCP_SOCKET_NAME;
 use ruvi_harnessd::config::HarnessConfig;
-use ruvi_harnessd::peer::{AGENT_CONFIRM, PeerAsk};
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
 #[path = "agent_zone_a/accepted.rs"]
 mod accepted;
+#[path = "agent_zone_a/asks.rs"]
+mod asks;
 #[path = "agent_zone_a/chat.rs"]
 mod chat;
 #[path = "agent_zone_a/contracts.rs"]
@@ -32,6 +33,8 @@ mod forms;
 mod git;
 #[path = "agent_zone_a/home.rs"]
 mod home;
+#[path = "agent_zone_a/leave.rs"]
+mod leave;
 #[path = "agent_zone_a/models.rs"]
 mod models;
 #[path = "agent_zone_a/saved_chats.rs"]
@@ -58,6 +61,7 @@ mod team_queue;
 mod turn_mode;
 #[path = "agent_zone_a/words.rs"]
 mod words;
+use asks::FakeClient;
 use fake_driver::run_fake_driver;
 use git::git;
 
@@ -124,7 +128,7 @@ fn main() {
     unknown_backend_is_an_error(&fx);
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
-    tool_asks_reach_the_client(&fx);
+    asks::tool_asks_reach_the_client(&fx);
     shell::shell_commands_wait_for_the_client(&fx);
     chat::an_agent_reads_only_its_own_marks(&fx);
     stream::output_streams_before_the_response(&fx);
@@ -169,7 +173,11 @@ fn main() {
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
-    println!("agent_zone_a: all 42 checks passed");
+    leave::a_retire_waits_for_the_turn_and_loses_no_message();
+    leave::a_retire_waits_for_the_answer_to_a_question();
+    leave::a_restart_now_cuts_what_hangs();
+    leave::a_team_goes_on_by_itself_only_after_a_retire();
+    println!("agent_zone_a: all 46 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -223,6 +231,9 @@ impl Fixture {
         extend(&mut table, top);
         let (config, problem) = HarnessConfig::from_value(&table);
         assert_eq!(problem, None);
+        // Each stands for a day of its own: the tests share this directory,
+        // and what one spent must not reach the limits of another.
+        let _ = std::fs::remove_file(self.data.join("day-spend.json"));
         Supervisor::with_config(&self.data, config)
             .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
     }
@@ -411,78 +422,6 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     assert!(!mcp_socket.exists(), "MCP socket removed on stop");
     assert!(worktree.exists(), "the worktree stays for review");
     println!("test start_prompt_cancel_and_stop ... ok");
-}
-
-/// The client end of a connection: answers every ask with `allow`.
-struct FakeClient {
-    allow: bool,
-    asked: Vec<Value>,
-}
-
-impl PeerAsk for FakeClient {
-    fn ask(&mut self, method: &str, params: &Value, _timeout: Duration) -> Option<Value> {
-        assert_eq!(method, AGENT_CONFIRM);
-        self.asked.push(params.clone());
-        Some(json!({ "allow": self.allow }))
-    }
-
-    fn notify(&mut self, _method: &str, _params: &Value) {}
-}
-
-/// Prompts with [`ASK_PROMPT`]; returns the agent's reply and what was asked.
-fn ask_turn(sup: &Supervisor, fx: &Fixture, id: &str, extra: &Value) -> (String, Vec<Value>) {
-    let mut params = json!({ "repoPath": fx.repo, "id": id, "prompt": ASK_PROMPT });
-    params
-        .as_object_mut()
-        .unwrap()
-        .extend(extra.as_object().unwrap().clone());
-    let mut client = FakeClient {
-        allow: true,
-        asked: Vec::new(),
-    };
-    let msg = json!({ "jsonrpc": "2.0", "id": 3, "method": "agent/prompt", "params": params });
-    let resp = sup.handle_request_with(&msg, Some(&mut client)).unwrap();
-    let text = resp["result"]["text"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    (text, client.asked)
-}
-
-fn tool_asks_reach_the_client(fx: &Fixture) {
-    let sup = fx.supervisor(&std::env::current_exe().unwrap());
-    let started = call(
-        &sup,
-        "agent/start",
-        &json!({ "repoPath": fx.repo, "backend": BACKEND }),
-    )
-    .unwrap();
-    let id = started["agent"]["id"].as_str().unwrap().to_owned();
-
-    let (text, asked) = ask_turn(&sup, fx, &id, &json!({ "confirm": true }));
-    assert_eq!(text, "decision=allow");
-    assert_eq!(asked.len(), 1);
-    assert_eq!(asked[0]["id"], id.as_str());
-    assert_eq!(asked[0]["backend"], BACKEND);
-    assert_eq!(asked[0]["tool"], "Bash");
-    assert_eq!(asked[0]["summary"], "Run: ls");
-    assert_eq!(asked[0]["input"], "{\"command\":\"ls\"}");
-
-    let (text, asked) = ask_turn(&sup, fx, &id, &json!({}));
-    assert_eq!(text, "decision=deny", "no confirm flag, no ask");
-    assert_eq!(asked.len(), 0);
-
-    let (text, asked) = ask_turn(&sup, fx, &id, &json!({ "confirm": true, "mode": "plan" }));
-    assert_eq!(text, "decision=deny", "plan mode runs no tools");
-    assert_eq!(asked.len(), 0);
-
-    call(
-        &sup,
-        "agent/stop",
-        &json!({ "repoPath": fx.repo, "id": id }),
-    )
-    .unwrap();
-    println!("test tool_asks_reach_the_client ... ok");
 }
 
 /// Starts an agent and returns its id.
