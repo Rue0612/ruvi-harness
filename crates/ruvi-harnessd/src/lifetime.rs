@@ -195,6 +195,12 @@ impl Lifetime {
         !state.retiring && state.leaving.is_none()
     }
 
+    /// Whether it was decided to leave.
+    #[must_use]
+    pub fn leaves(&self) -> bool {
+        self.0.lock().leaving.is_some()
+    }
+
     /// A Ruvi opened. `None` when the daemon leaves or too many are open.
     #[must_use]
     pub fn attach(&self) -> Option<Attached> {

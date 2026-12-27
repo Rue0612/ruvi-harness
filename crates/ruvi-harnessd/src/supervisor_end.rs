@@ -121,8 +121,18 @@ impl Supervisor {
         Ok(json!({ "waitingFor": waiting.unwrap_or_default() }))
     }
 
-    pub(super) fn handle_stop(&self) -> Value {
+    /// Whether it was decided to leave.
+    pub(crate) fn leaves(&self) -> bool {
+        self.life.leaves()
+    }
+
+    /// Leaves at once.
+    pub(crate) fn stop(&self) {
         self.life.stop();
+    }
+
+    pub(super) fn handle_stop(&self) -> Value {
+        self.stop();
         json!({})
     }
 

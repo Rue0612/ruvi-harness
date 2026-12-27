@@ -5,6 +5,8 @@
 //!   after loading trusted user policy directly from
 //!   `~/.config/ruvi/config.toml`, or from what Ruvi names when it starts the
 //!   daemon as the service of one project (`service_dirs`).
+//!   With `RUVI_SERVICES` set it binds none, and takes the connections that
+//!   Ruvi's service opened and checked.
 //!   With `--exit-when-unused` it ends once no Ruvi is open and nothing is at
 //!   work.
 //! - `ruvi-harnessd stop [--data-dir PATH] [--socket PATH]`: ends the daemon
@@ -26,6 +28,8 @@ use ruvi_harness_sandbox::SANDBOX_EXEC_ARG;
 #[cfg(unix)]
 use ruvi_harness_sandbox::mcp_bridge::{self, MCP_BRIDGE_ARG};
 #[cfg(unix)]
+use ruvi_harnessd::clients::SERVICES_ENV;
+#[cfg(unix)]
 use ruvi_harnessd::daemon;
 use ruvi_harnessd::service_dirs::{Named, ServiceDirs};
 #[cfg(unix)]
@@ -41,7 +45,9 @@ Usage:
                                    --shared-dir holds the limits, what was spent and the
                                    sign-in that several daemons share (default: --data-dir);
                                    with --exit-when-unused, end once no Ruvi is open
-                                   and nothing is at work
+                                   and nothing is at work; with RUVI_SERVICES set,
+                                   bind no socket and take the connections that
+                                   Ruvi's service passes there
   ruvi-harnessd stop [--data-dir PATH] [--socket PATH]
                                    end the daemon that runs and wait for it
   ruvi-harnessd sandbox-exec [--read P] [--write P] [--execute P] [--network] -- PROGRAM [ARGS]
@@ -157,6 +163,7 @@ fn serve(args: Args) -> Result<(), String> {
     daemon::serve(daemon::Options {
         dirs: ServiceDirs::find(args.dirs)?,
         socket: args.socket,
+        services: std::env::var_os(SERVICES_ENV),
         exit_when_unused: args.exit_when_unused,
     })
 }

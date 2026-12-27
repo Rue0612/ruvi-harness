@@ -57,7 +57,6 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
     Capability::Review,
     Capability::EditorRead,
     Capability::ProjectRead,
-    Capability::ListenLocal,
 ];
 
 #[cfg(unix)]
@@ -398,16 +397,10 @@ impl Plugin {
         let session = self.session.clone();
         tokio::spawn(async move {
             let items = match (source, session) {
-                (
-                    Some(source),
-                    Some(Session {
-                        root: Some(root),
-                        data_dir,
-                        ..
-                    }),
-                ) => tokio::task::spawn_blocking(move || complete::items(source, &root, &data_dir))
-                    .await
-                    .unwrap_or_default(),
+                (Some(source), Some(session)) => {
+                    let found = tokio::task::spawn_blocking(move || session.complete(source));
+                    found.await.unwrap_or_default()
+                }
                 _ => Vec::new(),
             };
             host.respond(&id, Ok(json!({ "items": items })));
