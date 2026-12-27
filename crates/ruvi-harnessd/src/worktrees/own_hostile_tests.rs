@@ -118,3 +118,12 @@ fn a_partial_clone_is_known_by_a_name_without_a_value() {
     let err = WorktreeStore::open(&f.repo, &f.data).unwrap_err();
     assert!(matches!(err, WorktreeError::Unsupported { .. }), "{err}");
 }
+
+#[test]
+fn a_project_with_the_longest_name_works() {
+    let f = fixture();
+    let long = f.repo.with_file_name("p".repeat(255));
+    fs::rename(&f.repo, &long).unwrap();
+    let store = WorktreeStore::open(&long, &f.data).unwrap();
+    store.create("claude").unwrap();
+}

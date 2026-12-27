@@ -28,8 +28,9 @@ use crate::git_reader::{ALTERNATES_FILE, alternates_line, write_atomically};
 
 /// Directory under the data directory with the repository of every project.
 pub const GIT_DIR: &str = "git";
-/// Start of the name of one that is being made.
-const MAKING_PREFIX: &str = ".making-";
+/// Directory next to them with those that are being made. A key can be as long
+/// as a name can be, so nothing is added to it.
+const MAKING_DIR: &str = ".making";
 /// Git's attributes of one repository alone, inside a git directory.
 const ATTRIBUTES_FILE: &str = "info/attributes";
 const HEAD_FILE: &str = "HEAD";
@@ -202,8 +203,8 @@ pub(super) fn prepare(project: &Git, project_dir: &Path, own: &Path) -> Result<(
 
 /// Makes an empty repository at `own`. It gets that name when it is whole.
 fn make(project_dir: &Path, own: &Path) -> Result<(), WorktreeError> {
-    let name = own.file_name().unwrap_or_default().to_string_lossy();
-    let half = own.with_file_name(format!("{MAKING_PREFIX}{name}"));
+    let name = own.file_name().unwrap_or_default();
+    let half = own.with_file_name(MAKING_DIR).join(name);
     if fs::symlink_metadata(&half).is_ok() {
         remove_tree(&half)?;
     }

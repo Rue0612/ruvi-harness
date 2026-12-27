@@ -12,7 +12,9 @@ use ruvi_harnessd::worktrees::{AgentGit, Identity, WorktreeStore};
 /// Names the directory of the test, inside the sandbox.
 const ROOT_ENV: &str = "RUVI_HARNESS_GIT_TEST_ROOT";
 /// Set in the sandbox of a service. There, the daemon wants a closed project.
-const SERVICES_ENV: &str = "RUVI_SERVICES";
+const SERVICE_DATA_ENV: &str = "RUVI_SERVICE_DATA";
+/// The file with the ignore rules of the user's home, which is not there.
+const SERVICE_IGNORE_ENV: &str = "RUVI_SERVICE_IGNORE";
 /// A text the project had once.
 const UNUSED: &str = "work\n";
 
@@ -85,6 +87,9 @@ fn the_life_of_an_agent_fits_in_the_sandbox() {
     std::fs::write(&unused, UNUSED).unwrap();
     git(&repo, &["hash-object", "-w", &unused.to_string_lossy()]);
     std::fs::write(repo.join("new.txt"), "not committed\n").unwrap();
+    std::fs::write(repo.join("private.txt"), "never committed\n").unwrap();
+    let rules = root.join("rules");
+    std::fs::write(&rules, "private.txt\n").unwrap();
     let before = all_files(&dot_git);
 
     let mut sandbox = Command::new("bwrap");
@@ -95,7 +100,10 @@ fn the_life_of_an_agent_fits_in_the_sandbox() {
     let out = sandbox
         .arg("--setenv")
         .args([ROOT_ENV.as_ref(), root.as_os_str()])
-        .args(["--setenv", SERVICES_ENV, "/nowhere"])
+        .arg("--setenv")
+        .args([SERVICE_DATA_ENV.as_ref(), data.as_os_str()])
+        .arg("--setenv")
+        .args([SERVICE_IGNORE_ENV.as_ref(), rules.as_os_str()])
         .arg("--")
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", "the_life_of_an_agent_fits_in_the_sandbox"])
@@ -132,6 +140,7 @@ fn live(root: &Path) {
     };
     let start = store.saved_files(&data.join("index"), &identity).unwrap();
     let agent = store.create_at("claude", &start).unwrap();
+    assert!(!agent.path.join("private.txt").exists());
     let own = AgentGit::new(data.join("own"));
     store
         .sync_agent_git(&agent.path, &agent.branch, &own)

@@ -274,12 +274,13 @@ fn what_a_stopped_git_left_goes() {
 fn a_repository_that_was_half_made_is_made_again() {
     let f = fixture();
     let own = own_dir(&f.data, &f.repo);
-    let half = own.parent().unwrap().join(".making-project");
+    let half = own.with_file_name(".making").join(own.file_name().unwrap());
     fs::create_dir_all(half.join("objects")).unwrap();
     fs::write(half.join("config"), "[core").unwrap();
     let store = open(&f);
     start(&f, &store);
     assert_eq!(store.common_dir(), own);
+    assert!(!half.exists());
 }
 
 #[test]
