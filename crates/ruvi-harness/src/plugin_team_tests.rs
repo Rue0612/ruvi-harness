@@ -43,6 +43,7 @@ impl Rig {
                 ("team/stop", json!({})),
                 ("team/retry", json!({})),
                 ("team/accept", json!({})),
+                ("plan/answer", json!({})),
                 ("agent/list", json!({ "agents": [], "goals": [goal] })),
             ],
         );
@@ -95,6 +96,23 @@ async fn a_stuck_task_says_what_happened_and_asks() {
     );
     assert!(message.contains("Test: lua_works"), "{message}");
     rig.wait_for("team/retry").await;
+}
+
+/// The question about a plan that ran out names no agent, and says yes to
+/// nothing by itself.
+#[tokio::test]
+async fn a_plan_that_ran_out_is_answered_once_for_its_goals() {
+    let mut rig = Rig::new().await;
+    let plan = json!({ "agent": "claude", "name": "Claude", "renews": "at 15:24",
+        "renewed": false, "reason": "r", "extraUsage": true, "answer": null, "goals": [] });
+    let doing = rig.plugin.doing(about("working")).unwrap();
+    tokio::spawn(doing.answer_plan(serde_json::from_value(plan).unwrap()));
+    let wait = json!({ "choice": "wait" });
+    let asked = rig.ruvi.take("ui/confirm", &wait).await;
+    let ids = asked["choices"].as_array().unwrap().iter();
+    let ids: Vec<_> = ids.map(|choice| choice["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [NOTHING, "wait", "extra", "stop"]);
+    rig.wait_for("plan/answer").await;
 }
 
 #[tokio::test]
