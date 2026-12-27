@@ -63,7 +63,10 @@ impl Supervisor {
                 });
                 match next.flatten() {
                     Some(together) => {
-                        let runs = together.zip(supervisor.life.enter(Kind::Turn));
+                        // Entered only with a test to run: each entry keeps
+                        // the daemon a while longer.
+                        let runs = together
+                            .and_then(|test| Some((test, supervisor.life.enter(Kind::Turn)?)));
                         if let Some((together, _busy)) = runs {
                             supervisor.test_and_tell(&goal, &tests, &together);
                         } else {

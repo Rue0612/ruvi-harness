@@ -15,7 +15,7 @@ use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
     DEFAULT_MAX_SESSION_COST_MICROS, DEFAULT_MAX_SESSION_TOKENS, GlobalQuotas,
 };
-use crate::worktrees::{DEFAULT_MAX_FINISHED_WORKTREES, Identity, RetentionPolicy};
+use crate::worktrees::{DEFAULT_MAX_FINISHED_WORKTREES, Identity};
 
 /// Default author and committer name of checkpoint commits.
 pub const DEFAULT_CHECKPOINT_NAME: &str = "Ruvi harness";
@@ -107,7 +107,7 @@ pub struct HarnessConfig {
     pub max_session_tokens: u64,
     /// Aggregate session cost budget in USD microdollars.
     pub max_session_cost_micros: u64,
-    /// Maximum clean, merged, unlocked worktrees kept per repository.
+    /// Finished worktrees kept per repository; `0` keeps none.
     pub max_finished_worktrees: usize,
     /// Most changed functions one mutation run breaks. Each costs a build.
     pub max_mutated_functions: usize,
@@ -193,14 +193,6 @@ impl HarnessConfig {
             max_session_cost_micros: self.max_session_cost_micros,
         }
     }
-
-    /// Finished-worktree retention policy derived from this config.
-    #[must_use]
-    pub const fn retention_policy(&self) -> RetentionPolicy {
-        RetentionPolicy {
-            max_finished_worktrees: self.max_finished_worktrees,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -238,7 +230,7 @@ mod tests {
         assert_eq!(config.on_quota_exhausted, OnQuotaExhausted::Fallback);
         assert_eq!(config.fallback_agents, ["opencode", "claude"]);
         assert_eq!(config.global_quotas().max_global_agents, 8);
-        assert_eq!(config.retention_policy().max_finished_worktrees, 3);
+        assert_eq!(config.max_finished_worktrees, 3);
         assert_eq!(config.saved_chats_days, 7);
         assert!(!config.explain_reviews);
     }

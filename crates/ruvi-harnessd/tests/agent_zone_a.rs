@@ -136,6 +136,7 @@ fn main() {
     stop::a_stop_does_not_wait_for_the_turn(&fx);
     stop::a_stop_ends_the_running_command(&fx);
     stop::a_running_agents_worktree_stays(&fx);
+    stop::a_start_cleans_finished_worktrees();
     spend::a_tripped_spend_cap_refuses_the_next_prompt(&fx);
     spend::each_agent_has_its_own_cap(&fx);
     spend::a_failed_turn_still_counts(&fx);
@@ -177,7 +178,7 @@ fn main() {
     leave::a_retire_waits_for_the_answer_to_a_question();
     leave::a_restart_now_cuts_what_hangs();
     leave::a_team_goes_on_by_itself_only_after_a_retire();
-    println!("agent_zone_a: all 46 checks passed");
+    println!("agent_zone_a: all 47 checks passed");
 }
 
 fn bwrap_works() -> bool {

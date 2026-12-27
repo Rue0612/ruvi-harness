@@ -80,6 +80,7 @@ pub mod daemon;
 pub mod daemon_lock;
 #[cfg(unix)]
 mod day_spend;
+pub mod disk;
 pub mod explain;
 pub mod git;
 pub mod git_config;
@@ -165,6 +166,9 @@ mod supervisor_team_wait;
 #[cfg(unix)]
 mod supervisor_words;
 mod supervisor_worktree;
+mod supervisor_worktree_cleanup;
+#[cfg(unix)]
+mod supervisor_worktree_room;
 #[cfg(unix)]
 mod team_areas;
 #[cfg(unix)]
