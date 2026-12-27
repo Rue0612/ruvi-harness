@@ -58,17 +58,20 @@ pub(super) fn reading_all(
     match run() {
         Ok((printed, said)) if errors(&said).next().is_none() => return Ok(printed),
         Err(err @ WorktreeError::Git(GitError::Refused(_))) => return Err(err),
-        _ => open(root)?,
+        _ => {}
     }
+    let opened = open(root);
     let (printed, said) = run()?;
-    match errors(&said).find(|line| !line.starts_with(NO_RULES)) {
-        Some(line) => Err(io::Error::other(format!("git could not read all files: {line}")).into()),
-        None => Ok(printed),
-    }
+    let Some(line) = errors(&said).find(|line| !line.starts_with(NO_RULES)) else {
+        return Ok(printed);
+    };
+    opened?;
+    Err(io::Error::other(format!("git could not read all files: {line}")).into())
 }
 
 /// The lines of what git `said` that are about an error of the system. Git
-/// goes on after one, and leaves out what it could not read.
+/// goes on after one, and leaves out what it could not read. What is gone
+/// meanwhile is no error.
 pub(super) fn errors(said: &str) -> impl Iterator<Item = &str> {
     said.lines().filter(|line| {
         let is_error = |number| {
@@ -77,26 +80,34 @@ pub(super) fn errors(said: &str) -> impl Iterator<Item = &str> {
             line.strip_suffix(text)
                 .is_some_and(|rest| rest.ends_with(": "))
         };
-        line.contains(PASSED_OVER) || (1..=LAST_ERROR).any(is_error)
+        !is_error(Errno::NOENT.raw_os_error())
+            && (line.contains(PASSED_OVER) || (1..=LAST_ERROR).any(is_error))
     })
 }
 
 /// Deletes `path` and what is in it, if it is there. A link is not followed.
 pub(crate) fn delete(path: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(path) {
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-        Err(_) if fs::symlink_metadata(path)?.is_dir() => delete_closed(path),
-        deleted => deleted,
+    let Some(found) = if_there(fs::symlink_metadata(path))? else {
+        return Ok(());
+    };
+    if found.is_symlink() {
+        return fs::remove_file(path);
     }
-}
-
-/// Deletes the directory `path`, whatever its rights and however deep it is.
-fn delete_closed(path: &Path) -> io::Result<()> {
+    // Not `fs::remove_dir_all`: it keeps a file open and calls itself again for
+    // each directory inside another, and an agent can make any number.
     let top = enter(CWD, path)?;
     let mut moved = 0;
     // Each turn deletes what the one before moved up.
     while !delete_inside(&top, top.fd()?, 0, &mut moved)? {}
     fs::remove_dir(path)
+}
+
+/// `None` when what `done` was about is not there.
+fn if_there<T>(done: io::Result<T>) -> io::Result<Option<T>> {
+    match done {
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        done => done.map(Some),
+    }
 }
 
 /// Deletes all that is in `dir`. What is too deep is moved up to `top`: then it
@@ -158,16 +169,27 @@ fn open_inside(dir: &Dir, depth: usize) -> io::Result<()> {
     }
     let parent = dir.fd()?;
     for name in names(parent)? {
-        let found = statat(parent, &name, AtFlags::SYMLINK_NOFOLLOW)?;
-        match FileType::from_raw_mode(found.st_mode) {
-            FileType::Directory => open_inside(&enter(parent, &name)?, depth + 1)?,
-            FileType::RegularFile => {
-                need(parent, &name, found.st_mode, FILE_RIGHTS)?;
-            }
-            _ => {}
+        // A program that runs can delete any of them meanwhile.
+        let Some(kind) = if_there(open_file(parent, &name))? else {
+            continue;
+        };
+        if kind == FileType::Directory
+            && let Some(inside) = if_there(enter(parent, &name))?
+        {
+            open_inside(&inside, depth + 1)?;
         }
     }
     Ok(())
+}
+
+/// Gives the owner its rights on `name` if it is a file, and answers what it is.
+fn open_file(parent: BorrowedFd<'_>, name: &CStr) -> io::Result<FileType> {
+    let found = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    let kind = FileType::from_raw_mode(found.st_mode);
+    if kind == FileType::RegularFile {
+        need(parent, name, found.st_mode, FILE_RIGHTS)?;
+    }
+    Ok(kind)
 }
 
 /// Opens the directory `name`, after giving the owner its rights on it.

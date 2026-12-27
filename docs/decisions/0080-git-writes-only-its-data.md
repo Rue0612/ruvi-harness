@@ -19,12 +19,12 @@ Accepted, 2026-12-27. Prepares the daemon to run in a sandbox of Ruvi's. Changes
 
 **Work that Git can't read.** Git passes over a directory it can't open with only a warning, and never looks into a repository that is already recorded inside the worktree. That work would be left out of a commit, and removed with the worktree.
 - **When Git tells of an error of the system,** or fails, the daemon gives the owner its rights back on what the agent closed, and asks again. If Git still can't read all of it, nothing is committed, and only a removal that discards the work goes on. A file of ignore rules that can't be read stops nothing, since that only shows more files.
-- **A repository inside the worktree** counts as work when its directory is not empty or can't be read. No Git command looks into it.
+- **A repository inside the worktree** counts as work when its directory is not empty or can't be read. No Git command looks into it. For that, a checkpoint is made with `write-tree` and `commit-tree`: with nothing to commit, `git commit` compares the files of such a repository too.
 - **Rights are only given in the worktree.** No link is followed, also when the agent swaps one in at that moment.
 
 **Why:** a half-made or half-removed worktree looked whole. The agent got stuck on Git's lock, or the next checkpoint recorded the missing files as deleted by the agent. In a sandbox every Git ends with the service, so this would happen more often.
 
-**Checked:** 1,503 kills at random moments of create, checkpoint, pack, proof copy and removal, and 78 full disks. No commit was lost and no worktree was taken for a whole one. The version before failed after 22 kills.
+**Checked:** 2,086 kills at random moments of create, checkpoint, pack, proof copy and removal, and 117 full disks. No commit was lost and no worktree was taken for a whole one. The version before failed after 22 kills.
 
 **Rejected:**
 - Send the pack through a pipe to `git index-pack`: it reads and checks every object a second time.
@@ -39,4 +39,5 @@ Accepted, 2026-12-27. Prepares the daemon to run in a sandbox of Ruvi's. Changes
 - Outside a sandbox, a Git call can go on for a moment after only the daemon is killed. If the next daemon uses that worktree before it ends, the daemon can remove its lock too. In the sandbox both end together.
 - In a sandbox, an agent that could not be made, as on a full disk, leaves its new branch. It is listed as gone.
 - In a repository that uses reftable, a lock Git left on the project's own `reftable` directory stays.
+- What the agent puts in place of a repository that is already recorded inside the worktree is not committed. The worktree then counts as having work, so only discarding removes it.
 - A worktree with something closed and more than 128 directories inside one another is not committed. It can be removed by discarding its work.

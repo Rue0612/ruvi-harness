@@ -94,6 +94,29 @@ fn checkpoints_never_look_into_a_nested_repository() {
     assert!(!f.marker.exists(), "remove ran its program");
 }
 
+/// The agent took its changes back after they were added.
+#[test]
+fn a_checkpoint_of_nothing_never_looks_into_a_nested_repository() {
+    let f = fixture();
+    let id = &f.worktree.id;
+    let nested = f.worktree.path.join(NESTED);
+    trapped_repository(&nested, &f.marker);
+    f.store.checkpoint(id, "m", &f.identity).unwrap();
+    let tip = f.store.tip(&f.worktree.path).unwrap();
+
+    let file = f.worktree.path.join("file.txt");
+    std::fs::write(&file, "agent\n").unwrap();
+    let git = f.store.worktree_git(&f.worktree).unwrap();
+    git.run(&["add", "--", "file.txt"]).unwrap();
+    std::fs::write(&file, "base\n").unwrap();
+    std::fs::write(nested.join("file.txt"), "more\n").unwrap();
+
+    let made = f.store.checkpoint(id, "m", &f.identity).unwrap();
+    assert!(made.is_none());
+    assert_eq!(f.store.tip(&f.worktree.path).unwrap(), tip);
+    assert!(!f.marker.exists());
+}
+
 /// The files are added a second time then, with the repository already known.
 #[test]
 fn a_closed_file_makes_no_checkpoint_look_into_a_nested_repository() {

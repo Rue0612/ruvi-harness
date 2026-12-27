@@ -382,11 +382,19 @@ impl WorktreeStore {
             add.extend(changes.excludes.iter().map(String::as_str));
             Ok(git.run_with_warnings(&add)?)
         })?;
-        git.run_with_env(
-            &["commit", "--quiet", "--no-verify", "-m", message],
-            &identity.env(),
-        )?;
-        Ok(Some(git.run(&["rev-parse", "--short", "HEAD"])?))
+        // Not `git commit`: with nothing to commit, it looks into repositories
+        // inside the worktree.
+        let old = git.run(&["rev-parse", "HEAD"])?;
+        let tree = git.run(&["write-tree"])?;
+        if tree == git.run(&["rev-parse", &format!("{old}^{{tree}}")])? {
+            return Ok(None);
+        }
+        let env = identity.env();
+        let commit = ["commit-tree", "-p", &old, "-m", message, &tree];
+        let new = git.run_with_env(&commit, &env)?;
+        let reason = format!("commit: {message}");
+        git.run_with_env(&["update-ref", "-m", &reason, "HEAD", &new, &old], &env)?;
+        Ok(Some(git.run(&["rev-parse", "--short", &new])?))
     }
 }
 

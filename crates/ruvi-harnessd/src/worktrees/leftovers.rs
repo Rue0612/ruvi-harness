@@ -32,23 +32,20 @@ impl WorktreeStore {
     /// Git run against the files at `path`, whose record is `record`. The first
     /// time, it removes the locks in the record and the one of its agent's branch.
     pub(super) fn git_of(&self, record: &Path, path: &Path) -> Result<Git, WorktreeError> {
-        let mut branch = None;
-        before_first_use(record, || {
+        let mut used = USED.lock().unwrap_or_else(PoisonError::into_inner);
+        first_use(&mut used, record, |used| {
             clear_dir(record)?;
             let table = record.join(REFTABLE_DIR);
             if table.is_dir() {
                 clear_dir(&table)?;
             }
             let head = fs::read_to_string(record.join(HEAD_FILE))?;
-            branch = head
-                .trim_end()
-                .strip_prefix(HEAD_ON_BRANCH)
-                .map(str::to_owned);
-            Ok(())
+            match head.trim_end().strip_prefix(HEAD_ON_BRANCH) {
+                Some(branch) => clear_branch_of(used, &self.common_dir, branch),
+                None => Ok(()),
+            }
         })?;
-        if let Some(branch) = branch {
-            clear_branch(&self.common_dir, &branch)?;
-        }
+        drop(used);
         Ok(Git::in_worktree(record, path))
     }
 }
@@ -59,8 +56,16 @@ pub(super) fn before_first_use(
     then: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let mut used = USED.lock().unwrap_or_else(PoisonError::into_inner);
+    first_use(&mut used, path, |_| then())
+}
+
+fn first_use(
+    used: &mut BTreeSet<PathBuf>,
+    path: &Path,
+    then: impl FnOnce(&mut BTreeSet<PathBuf>) -> io::Result<()>,
+) -> io::Result<()> {
     if !used.contains(path) {
-        then()?;
+        then(used)?;
         used.insert(path.to_path_buf());
     }
     Ok(())
@@ -86,14 +91,23 @@ fn clear_dir(dir: &Path) -> io::Result<()> {
 /// Removes the lock of `branch`, if it is an agent's and this process did not
 /// use it yet.
 pub(super) fn clear_branch(common_dir: &Path, branch: &str) -> io::Result<()> {
-    let used = common_dir.join(BRANCHES_DIR).join(branch);
+    let mut used = USED.lock().unwrap_or_else(PoisonError::into_inner);
+    clear_branch_of(&mut used, common_dir, branch)
+}
+
+fn clear_branch_of(
+    used: &mut BTreeSet<PathBuf>,
+    common_dir: &Path,
+    branch: &str,
+) -> io::Result<()> {
     let id = branch.strip_prefix(BRANCH_PREFIX);
     if !id.is_some_and(super::is_agent_id) {
         return Ok(());
     }
-    let mut lock = used.clone().into_os_string();
+    let path = common_dir.join(BRANCHES_DIR).join(branch);
+    let mut lock = path.clone().into_os_string();
     lock.push(LOCK_SUFFIX);
-    before_first_use(&used, || remove(Path::new(&lock)))
+    first_use(used, &path, |_| remove(Path::new(&lock)))
 }
 
 /// Removes `file`, if it is there. With git's newer format of refs, the

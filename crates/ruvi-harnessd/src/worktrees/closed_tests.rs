@@ -151,11 +151,11 @@ fn a_very_deep_directory_with_a_closed_one_is_deleted() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("dir");
     fs::create_dir_all(dir.join(format!("{DEEP_PREFIX}1/taken"))).unwrap();
-    deep(&dir, "d", 1500);
+    deep(&dir, "d", 20_000);
     fs::create_dir_all(dir.join("closed/in")).unwrap();
     set(&dir.join("d/d/d"), 0o000);
     set(&dir.join("closed"), 0o000);
-    delete_closed(&dir).unwrap();
+    delete(&dir).unwrap();
     assert!(!dir.exists());
 }
 
@@ -190,6 +190,7 @@ fn only_errors_of_the_system_are_errors() {
     let said = "warning: could not open directory 'a/': File name too long\n\
         src/t.txt: Permission denied\n\
         warning: unable to access 'a/.gitignore': Permission denied\n\
+        warning: could not open directory 'a/': No such file or directory\n\
         warning: in the working copy of 'a', LF will be replaced by CRLF\n\
         x is not a valid attribute name: .gitattributes:1\n";
     let found: Vec<_> = errors(said).collect();
@@ -234,4 +235,41 @@ fn a_scratch_worktree_keeps_no_file_in_a_closed_directory() {
         assert!(!dir.join("src/planted").exists(), "{mode:o}");
         assert!(dir.join("src/t.txt").exists());
     }
+}
+
+/// The tree is too deep to be opened, and needs not be.
+#[test]
+fn a_link_named_as_a_file_of_rules_stops_no_deep_tree() {
+    let (_fx, store, agent) = closed_agent(0o700);
+    deep(&agent.path, "d", MAX_DEPTH + 10);
+    symlink("nowhere", agent.path.join(".gitignore")).unwrap();
+    let made = store.checkpoint(&agent.id, "m", &identity()).unwrap();
+    assert!(made.is_some() && !store.is_dirty(&agent).unwrap());
+}
+
+/// A build can still run there.
+#[test]
+fn files_that_come_and_go_stop_nothing() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (_fx, store, agent) = closed_agent(0o700);
+    // Makes git say each time that it could not read something.
+    symlink("nowhere", agent.path.join(".gitignore")).unwrap();
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                for number in 0..20 {
+                    let dir = agent.path.join(format!("t{number}"));
+                    fs::create_dir(&dir).unwrap();
+                    fs::write(dir.join("file"), "x").unwrap();
+                    fs::remove_dir_all(dir).unwrap();
+                }
+            }
+        });
+        let failed = (0..30).filter_map(|_| store.changed_paths(&agent.id).err());
+        let failed = failed.map(|err| err.to_string()).collect::<Vec<_>>();
+        stop.store(true, Ordering::Relaxed);
+        assert!(failed.is_empty(), "{failed:?}");
+    });
 }
