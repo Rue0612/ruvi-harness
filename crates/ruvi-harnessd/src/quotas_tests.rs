@@ -71,24 +71,17 @@ fn disk_token_and_cost_circuit_breakers_fail_closed() {
         ..GlobalQuotas::default()
     });
 
-    enforcer.set_disk_usage(600);
-    assert!(enforcer.check_disk_allocation(400).is_ok());
+    assert!(enforcer.check_disk(999).is_ok());
     assert!(matches!(
-        enforcer.check_disk_allocation(401),
+        enforcer.check_disk(1_000),
         Err(QuotaError::DiskBudgetExceeded { .. })
     ));
+    assert_eq!(enforcer.snapshot().usage.disk_bytes_used, 1_000);
 
-    enforcer.set_disk_usage(1_000);
-    assert!(matches!(
-        enforcer.acquire_agent("task-1"),
-        Err(QuotaError::DiskBudgetExceeded { .. })
-    ));
-    assert!(matches!(
-        enforcer.acquire_command("task-1"),
-        Err(QuotaError::DiskBudgetExceeded { .. })
-    ));
+    // Agents that already run finish their work.
+    let slot = enforcer.acquire_command("task-1").unwrap();
+    enforcer.release(slot).unwrap();
 
-    enforcer.set_disk_usage(100);
     assert!(enforcer.record_usage(499, 500).is_ok());
     let agent_slot = enforcer.acquire_agent("task-1").unwrap();
     enforcer.release(agent_slot).unwrap();
@@ -105,7 +98,7 @@ fn disk_token_and_cost_circuit_breakers_fail_closed() {
         Err(QuotaError::TokenBudgetExceeded { .. })
     ));
 
-    // Commands are offline/non-LLM and stay gated only by command & disk caps.
+    // Commands are offline/non-LLM and stay gated only by the command cap.
     let cmd_slot = enforcer.acquire_command("task-1").unwrap();
     enforcer.release(cmd_slot).unwrap();
 

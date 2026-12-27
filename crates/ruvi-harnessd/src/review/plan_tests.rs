@@ -37,6 +37,7 @@ fn change(path: &str, old: Option<ObjectId>, new: Option<ObjectId>) -> TreeChang
         path: path.to_owned(),
         old,
         new,
+        replaced: false,
     }
 }
 
@@ -241,4 +242,16 @@ fn a_new_text_that_names_its_interpreter_is_a_script() {
     )
     .expect("plan");
     assert_eq!(plan.scripts.iter().collect::<Vec<_>>(), ["release"]);
+}
+
+/// A file that became a link has no new text either, but it was not deleted.
+#[test]
+fn a_file_that_became_a_link_is_no_deletion() {
+    let mut blobs = Blobs::default();
+    let old = blobs.text(1, "old\n");
+    let mut gone = change("a.rs", Some(old), None);
+    gone.replaced = true;
+    let plan = build_plan(&mut blobs, diff(vec![gone])).unwrap();
+    assert_eq!(plan.changes, []);
+    assert_eq!(plan.left_out[0].reason, LeftOutReason::Replaced);
 }

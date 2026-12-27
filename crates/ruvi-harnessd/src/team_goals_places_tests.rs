@@ -24,7 +24,7 @@ fn teams(dir: &Path, changes: &Arc<Changes>) -> Goals {
         TeamFiles::new(dir, 30),
         ProjectAreas::new(dir),
     );
-    goals.load().unwrap();
+    goals.load(false).unwrap();
     if goals.areas(Path::new(ROOT)).list().is_empty() {
         let area = |name: &str, path: &str| WantedArea {
             id: None,

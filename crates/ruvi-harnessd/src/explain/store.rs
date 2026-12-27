@@ -7,8 +7,9 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
+use collective::private_fs::process_tag;
 use serde::{Deserialize, Serialize};
 
 /// Answers kept per repository; the least recently used go first.
@@ -40,6 +41,26 @@ pub struct StoredExplanation {
 #[derive(Clone, Debug)]
 pub struct ExplanationStore {
     dir: PathBuf,
+}
+
+/// Removes the answers of every repository under `data_dir` that nobody used
+/// for `unused`. What can't be read or removed waits for the next time.
+pub fn forget_unused(data_dir: &Path, unused: Duration) {
+    let Some(oldest) = SystemTime::now().checked_sub(unused) else {
+        return;
+    };
+    let repos = fs::read_dir(data_dir.join(REPOS_DIR)).into_iter().flatten();
+    let answers = repos
+        .filter_map(Result::ok)
+        .filter_map(|repo| fs::read_dir(repo.path().join(EXPLANATIONS_DIR)).ok())
+        .flatten()
+        .filter_map(Result::ok);
+    for answer in answers {
+        let used = answer.metadata().and_then(|meta| meta.modified());
+        if used.is_ok_and(|used| used < oldest) {
+            let _ = fs::remove_file(answer.path());
+        }
+    }
 }
 
 impl ExplanationStore {
@@ -88,7 +109,7 @@ impl ExplanationStore {
         let text = toml::to_string(entry).map_err(io::Error::other)?;
         let temp = self.dir.join(format!(
             ".{key}.{}.{}",
-            std::process::id(),
+            process_tag(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let mut file = fs::File::create(&temp)?;

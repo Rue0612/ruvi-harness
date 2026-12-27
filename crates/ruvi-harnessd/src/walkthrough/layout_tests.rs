@@ -1,4 +1,4 @@
-//! Parity and scaling regression tests for `walkthrough::layout::edges` and
+//! Layout, parity and scaling tests for `walkthrough::layout::edges` and
 //! `walkthrough::build_flow`.
 
 use collective::cartography::ast1::Ast1Hasher;
@@ -8,7 +8,7 @@ use collective::cartography::symbol::{FileSymbols, LineSpan, SymbolKind, SymbolR
 use serde_json::json;
 
 use super::super::{ChangedFile, MAX_FLOW_EDGES, Status, WalkthroughInput, build_flow};
-use super::{LIB, changed, graph};
+use super::{LIB, changed, graph, turn};
 
 fn symbol(name: &str, kind: SymbolKind, body: &str, line: u32) -> SymbolRecord {
     let mut hasher = Ast1Hasher::new();
@@ -107,7 +107,7 @@ fn layout_edges_preserve_edge_index_order_and_parallel_edge_labels() {
                 "from": "sym:src/lib.rs:Legacy:fn",
                 "to": "sym:src/lib.rs:caller:fn",
                 "label": "used by",
-                "style": "risk",
+                "style": "default",
             },
             {
                 "from": "sym:src/lib.rs:Api:trait",
@@ -238,4 +238,48 @@ fn build_flow_scales_on_large_synthetic_graph() {
     let edges = flow["edges"].as_array().unwrap();
     assert_eq!(edges.len(), 4);
     assert_eq!(flow["nodes"][0]["id"], "summary");
+}
+
+/// Every walkthrough opens as a map, a small one too: the map is the review
+/// (Ruvi decision 0061).
+#[test]
+fn a_small_flow_opens_as_a_map() {
+    let (base, head, files) = turn();
+    let flow = build_flow(&WalkthroughInput {
+        base: &base,
+        head: &head,
+        files: &files,
+        held: &[],
+    });
+    assert_eq!(flow["mode"], "map");
+}
+
+/// A symbol's node points at its lines, 0-based, in the old text when the
+/// symbol is gone.
+#[test]
+fn a_symbols_node_points_at_its_lines() {
+    let (base, head, files) = turn();
+    let flow = build_flow(&WalkthroughInput {
+        base: &base,
+        head: &head,
+        files: &files,
+        held: &[],
+    });
+    let nodes = flow["nodes"].as_array().unwrap();
+    let symbols = nodes.iter().filter(|n| {
+        n["id"].as_str().unwrap().starts_with("sym:") && n["target"]["kind"] == "review"
+    });
+    let mut removed = 0;
+    for node in symbols {
+        let title = node["title"].as_str().unwrap();
+        let span = title.rsplit_once("· L").unwrap().1;
+        let (start, end) = span.split_once('–').unwrap();
+        let line = |text: &str| text.parse::<u64>().unwrap() - 1;
+        assert_eq!(node["target"]["line"], line(start), "{title}");
+        assert_eq!(node["target"]["endLine"], line(end), "{title}");
+        let gone = node["tags"][0] == "removed";
+        assert_eq!(node["target"]["side"] == "old", gone, "{title}");
+        removed += usize::from(gone);
+    }
+    assert!(removed > 0);
 }

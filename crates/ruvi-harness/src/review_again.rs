@@ -18,6 +18,7 @@ use ruvi_plugin_sdk::protocol::methods;
 use crate::review_heads::{Agent, lock};
 use crate::review_proofs::{OpenedReview, prove};
 use crate::review_rejoin::{changed_nodes, rejoin};
+use crate::review_words::{WRITING, ask};
 
 /// The checks' box while the tests run again.
 const AGAIN_TITLE: &str = "Testing again";
@@ -85,6 +86,25 @@ impl Tests {
             (opened.raw_nodes, opened.nodes) = (raw_nodes, nodes);
         }
         self.test(host, review);
+    }
+
+    /// Has the agent of `review` explain its work on its map, or with
+    /// `kept_only` shows what it explained before.
+    pub(crate) fn explain(&self, host: &Host, review: u64, kept_only: bool) {
+        let Some(opened) = self.waiting(review) else {
+            return;
+        };
+        if !kept_only {
+            opened.outcomes.explained(review, Some(WRITING.to_owned()));
+        }
+        let (tests, host) = (self.clone(), host.clone());
+        tokio::spawn(async move {
+            let words = ask(&opened, kept_only).await;
+            opened.outcomes.explained(review, words.note.clone());
+            tests
+                .show_nodes(&host, review, |now| words.add_to(&mut now.raw_nodes))
+                .await;
+        });
     }
 
     /// Takes the `review/resolved` of `agent`'s `review` and returns the
@@ -175,21 +195,39 @@ impl Tests {
     }
 
     /// Ruvi shows `joined` now: its map and its chat follow.
-    async fn joined(&self, host: &Host, mut joined: OpenedReview) {
+    async fn joined(&self, host: &Host, joined: OpenedReview) {
         let review = joined.review;
+        self.show_nodes(host, review, |now| {
+            let raw_nodes = std::mem::take(&mut now.raw_nodes);
+            *now = joined;
+            now.raw_nodes = raw_nodes;
+        })
+        .await;
+    }
+
+    /// Lets `change` change `review` as it is now, and shows the nodes that
+    /// differ then.
+    async fn show_nodes(
+        &self,
+        host: &Host,
+        review: u64,
+        change: impl FnOnce(&mut OpenedReview) + Send,
+    ) {
         let (opened, flow, nodes) = {
             let mut state = lock(&self.0);
             let Some(waiting) = state.open.get_mut(&review) else {
                 return;
             };
-            let raw_nodes = waiting.opened.raw_nodes.clone();
-            let mut nodes = changed_nodes(&mut joined, raw_nodes, &waiting.opened.nodes);
-            // The tests that run next put these there.
+            let before = waiting.opened.nodes.clone();
+            let opened = Arc::make_mut(&mut waiting.opened);
+            change(opened);
+            let raw_nodes = std::mem::take(&mut opened.raw_nodes);
+            let mut nodes = changed_nodes(opened, raw_nodes, &before);
+            // The tests put these there.
             nodes.retain(|node| {
                 let id = node["id"].as_str();
                 !id.is_some_and(|id| waiting.shown.contains(id))
             });
-            waiting.opened = Arc::new(joined);
             (Arc::clone(&waiting.opened), waiting.flow.clone(), nodes)
         };
         if let Some(flow) = flow.filter(|_| !nodes.is_empty()) {
@@ -223,7 +261,8 @@ impl Tests {
                 return;
             };
             let (nodes, groups) = prove(host, &opened).await;
-            if self.current(review).is_some_and(|(_, now)| now == wanted) {
+            // Read again: the agent may have explained the nodes since.
+            if let Some((opened, _)) = self.current(review).filter(|(_, now)| *now == wanted) {
                 let Some(gone) = self.show(review, &nodes) else {
                     return;
                 };

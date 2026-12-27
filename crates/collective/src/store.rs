@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::capsule::{CapsuleError, TaskCapsule, validate_task_id};
-use crate::private_fs::{create_private_dir, private_options};
+use crate::private_fs::{create_private_dir, private_options, process_tag};
 
 /// Subdirectory under `data_dir` storing serialized [`TaskCapsule`] files.
 pub const CAPSULES_DIR: &str = "capsules";
@@ -72,11 +72,7 @@ impl CollectiveStore {
         create_private_dir(&dir)?;
         let path = self.capsule_path(&capsule.task_id)?;
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = dir.join(format!(
-            ".{}.{}.{seq}.tmp",
-            capsule.task_id,
-            std::process::id()
-        ));
+        let tmp = dir.join(format!(".{}.{}.{seq}.tmp", capsule.task_id, process_tag()));
         let bytes = serde_json::to_vec_pretty(capsule)?;
         write_private_file(&tmp, &bytes)?;
         if let Err(err) = fs::rename(&tmp, &path) {
@@ -140,6 +136,20 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In a sandbox every start has the same process number.
+    #[test]
+    fn what_a_crash_left_does_not_block_a_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = CollectiveStore::new(tmp.path());
+        let capsule = TaskCapsule::new("task-1", "Split workspace").unwrap();
+        fs::create_dir_all(store.capsules_dir()).unwrap();
+        for seq in 0..64 {
+            let left = format!(".task-1.{}.{seq}.tmp", std::process::id());
+            fs::write(store.capsules_dir().join(left), "half").unwrap();
+        }
+        store.save_capsule(&capsule).unwrap();
+    }
 
     #[test]
     fn save_load_and_list_capsules_under_custom_data_dir() {
