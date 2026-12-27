@@ -11,6 +11,8 @@
 //!   hard timeout process-tree kill.
 //! - [`bounded_line`]: platform-independent bounded newline-delimited frame
 //!   reader shared across IPC and stdio boundaries.
+//! - [`capped_pipe`]: platform-independent capped pipe reader and [`std::io::sink`]
+//!   drainer shared across subprocess runners.
 //! - [`mcp_bridge`]: `mcp-bridge`, the bounded stdio ↔ MCP-socket bridge an
 //!   agent in Zone A starts as its MCP server.
 //! - [`canary`]: canary token generation, `.env` honeypot substitution, and
@@ -44,6 +46,7 @@ mod callback;
 pub mod canary;
 mod canary_matcher;
 mod canary_patterns;
+pub mod capped_pipe;
 pub mod cargo_shim;
 pub mod console;
 #[cfg(unix)]

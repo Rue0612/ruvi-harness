@@ -8,7 +8,7 @@ use std::fs;
 #[cfg(target_os = "linux")]
 use std::hash::{BuildHasher, Hasher};
 #[cfg(any(target_os = "linux", test))]
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -146,17 +146,6 @@ fn is_private_owned_dir(path: &Path, expected_uid: u32) -> bool {
         && meta.mode().trailing_zeros() >= OWNER_ONLY_PERM_SHIFT
 }
 
-/// Reads at most `cap` bytes from `pipe` and drains any remaining bytes into
-/// [`io::sink`] so the child does not stall on a full pipe buffer.
-#[cfg(any(target_os = "linux", test))]
-pub(crate) fn read_capped_and_drain<R: Read>(mut pipe: R, cap: usize) -> Vec<u8> {
-    let mut buf = Vec::new();
-    let limit = u64::try_from(cap).unwrap_or(u64::MAX);
-    let _ = pipe.by_ref().take(limit).read_to_end(&mut buf);
-    let _ = io::copy(&mut pipe, &mut io::sink());
-    buf
-}
-
 /// Spawns `command`, captures capped `stdout`/`stderr`, and waits via a
 /// pipe-EOF [`Condvar`] (no 10 ms sleep polling) up to `timeout`, or until
 /// `stop` ends it.
@@ -189,13 +178,13 @@ pub(crate) fn wait_with_timeout(
     let done = Arc::new((Mutex::new(0u8), Condvar::new()));
     let out_done = Arc::clone(&done);
     let out_reader = std::thread::spawn(move || {
-        let buf = read_capped_and_drain(stdout_pipe, MAX_ZONE_C_OUTPUT_BYTES);
+        let buf = crate::capped_pipe::read_capped_and_drain(stdout_pipe, MAX_ZONE_C_OUTPUT_BYTES);
         signal_pipe_eof(&out_done);
         buf
     });
     let err_done = Arc::clone(&done);
     let err_reader = std::thread::spawn(move || {
-        let buf = read_capped_and_drain(stderr_pipe, MAX_ZONE_C_OUTPUT_BYTES);
+        let buf = crate::capped_pipe::read_capped_and_drain(stderr_pipe, MAX_ZONE_C_OUTPUT_BYTES);
         signal_pipe_eof(&err_done);
         buf
     });
