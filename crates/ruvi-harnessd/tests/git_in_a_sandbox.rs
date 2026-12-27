@@ -1,6 +1,5 @@
-//! The daemon's Git work inside a sandbox where, of the project, only the data
-//! directories of `.git` can be written, each on a mount of its own (decision
-//! 0080). This test runs itself again inside it.
+//! The daemon's Git work inside a sandbox where nothing of the project can be
+//! written (decision 0084). This test runs itself again inside it.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
@@ -12,8 +11,10 @@ use ruvi_harnessd::worktrees::{AgentGit, Identity, WorktreeStore};
 
 /// Names the directory of the test, inside the sandbox.
 const ROOT_ENV: &str = "RUVI_HARNESS_GIT_TEST_ROOT";
-/// What Ruvi's `git-write` opens in `.git`.
-const WRITABLE: &[&str] = &["objects", "refs", "logs", "worktrees"];
+/// Set in the sandbox of a service. There, the daemon wants a closed project.
+const SERVICES_ENV: &str = "RUVI_SERVICES";
+/// A text the project had once.
+const UNUSED: &str = "work\n";
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -39,16 +40,13 @@ fn bwrap_works() -> bool {
     works
 }
 
-/// Every file of `.git` but those in [`WRITABLE`], with its text.
-fn closed_files(dot_git: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+/// Every file of `.git`, with its text.
+fn all_files(dot_git: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut files = Vec::new();
     let mut dirs = vec![dot_git.to_path_buf()];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if WRITABLE.iter().any(|name| dot_git.join(name) == path) {
-                continue;
-            }
             if path.is_dir() {
                 dirs.push(path);
             } else {
@@ -83,23 +81,21 @@ fn the_life_of_an_agent_fits_in_the_sandbox() {
     let path = theirs.to_string_lossy();
     git(&repo, &["worktree", "add", "--quiet", "--detach", &path]);
     let dot_git = repo.join(".git");
-    let before = closed_files(&dot_git);
+    let unused = root.join("unused");
+    std::fs::write(&unused, UNUSED).unwrap();
+    git(&repo, &["hash-object", "-w", &unused.to_string_lossy()]);
+    std::fs::write(repo.join("new.txt"), "not committed\n").unwrap();
+    let before = all_files(&dot_git);
 
     let mut sandbox = Command::new("bwrap");
     sandbox.args(["--unshare-all", "--die-with-parent", "--ro-bind", "/", "/"]);
     sandbox.args(["--dev", "/dev", "--proc", "/proc"]);
-    let mut open = WRITABLE
-        .iter()
-        .map(|name| dot_git.join(name))
-        .collect::<Vec<_>>();
-    open.push(data);
-    for dir in &open {
-        sandbox.arg("--bind").args([dir, dir]);
-    }
+    sandbox.arg("--bind").args([&data, &data]);
     sandbox.arg("--tmpfs").arg(&theirs);
     let out = sandbox
         .arg("--setenv")
         .args([ROOT_ENV.as_ref(), root.as_os_str()])
+        .args(["--setenv", SERVICES_ENV, "/nowhere"])
         .arg("--")
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", "the_life_of_an_agent_fits_in_the_sandbox"])
@@ -110,9 +106,19 @@ fn the_life_of_an_agent_fits_in_the_sandbox() {
     assert!(out.status.success(), "{said}");
     assert!(said.contains("1 passed"), "{said}");
 
-    assert_eq!(closed_files(&dot_git), before);
+    assert_eq!(all_files(&dot_git), before);
     assert_eq!(git(&theirs, &["status", "--short"]), "");
     git(&repo, &["fsck", "--strict"]);
+
+    // What is left in the harness's repository needs nothing of the project.
+    let store = WorktreeStore::open(&repo, &data).unwrap();
+    std::fs::remove_dir_all(dot_git.join("objects")).unwrap();
+    std::fs::create_dir(dot_git.join("objects")).unwrap();
+    let tip = store.review_range("claude-1").unwrap().tip;
+    let own = store.common_dir();
+    git(own, &["fsck", "--strict"]);
+    let text = |file: &str| git(own, &["show", &format!("{tip}:{file}")]);
+    assert_eq!([text("a.txt"), text("new.txt")], ["work", "not committed"]);
 }
 
 /// What the daemon does for an agent, from its first file to its end.
@@ -163,10 +169,13 @@ fn live(root: &Path) {
         "work\n"
     );
 
-    // Git needs all of `.git` to delete a branch, so it stays, and is told.
     let removed = store.remove(&agent.id, true).unwrap();
-    assert!(removed.branch_kept.is_some());
+    assert!(removed.branch_kept.is_none());
     assert!(!agent.path.exists());
-    assert_eq!(git(&repo, &["rev-parse", &agent.branch]), tip);
-    assert_eq!(store.create("claude").unwrap().id, "claude-2");
+
+    // Another one, which stays.
+    let start = store.saved_files(&data.join("index"), &identity).unwrap();
+    let last = store.create_at("claude", &start).unwrap();
+    std::fs::write(last.path.join("a.txt"), UNUSED).unwrap();
+    store.checkpoint(&last.id, "m", &identity).unwrap();
 }

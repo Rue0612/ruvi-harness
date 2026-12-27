@@ -201,7 +201,10 @@ fn dropping_it_erases_it() {
         }
         let text = fs::read_to_string(fx.dir().join("red/a.rs")).unwrap();
         assert_eq!(text, "old");
-        assert!(super::is_clean(&fx.dir().join(super::REPO_DIR)));
+        assert!(super::is_clean(
+            &fx.dir().join(super::REPO_DIR),
+            &super::lender_line(&fx.store).unwrap()
+        ));
     }
 }
 

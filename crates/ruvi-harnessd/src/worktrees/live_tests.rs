@@ -28,19 +28,23 @@ fn wait_until(done: impl Fn() -> bool) {
     }
 }
 
-/// Git can lock both from the project itself.
+/// Git can lock both from the repository itself.
 #[test]
 fn a_lock_stays_while_a_git_works_there() {
-    for in_project in [false, true] {
-        a_lock_stays(in_project);
+    for in_repository in [false, true] {
+        a_lock_stays(in_repository);
     }
 }
 
-fn a_lock_stays(in_project: bool) {
+fn a_lock_stays(in_repository: bool) {
     let fx = fixture();
     let store = WorktreeStore::open(&fx.repo, &fx.data).unwrap();
     let agent = store.create("claude").unwrap();
-    let place = if in_project { &fx.repo } else { &agent.path };
+    let place = if in_repository {
+        store.common_dir()
+    } else {
+        &agent.path
+    };
     let record = store.git_dir_of(&agent).unwrap();
     let index = record.join("index.lock");
     let branch = store.common_dir().join("refs/heads").join(&agent.branch);

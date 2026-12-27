@@ -1,8 +1,10 @@
 //! The agents of a repository, as Git has them.
 
+use std::fs;
+
 use super::porcelain::{agent_worktrees, parse_porcelain};
 use super::records::{MAKING, canonical};
-use super::{AgentWorktree, BRANCH_PREFIX, WorktreeError, WorktreeStore};
+use super::{AgentWorktree, BRANCH_PREFIX, DOT_GIT, WorktreeError, WorktreeStore};
 
 impl WorktreeStore {
     /// Every agent of the repository: its worktrees, then agent branches whose
@@ -31,13 +33,18 @@ impl WorktreeStore {
             return Ok(found);
         }
         let elsewhere = self.worktrees()?.1.into_iter().find(|w| w.id == id);
-        Err(elsewhere.map_or_else(
-            || WorktreeError::NotFound(id.to_owned()),
-            |w| WorktreeError::Elsewhere {
-                id: w.id,
-                path: w.path,
-            },
-        ))
+        // Or it is of an agent from before the harness had its own repository.
+        let before = self.base.join(id);
+        let path = elsewhere.map(|w| w.path).or_else(|| {
+            fs::symlink_metadata(before.join(DOT_GIT))
+                .is_ok()
+                .then_some(before)
+        });
+        let id = id.to_owned();
+        Err(match path {
+            Some(path) => WorktreeError::Elsewhere { id, path },
+            None => WorktreeError::NotFound(id),
+        })
     }
 
     /// The worktrees on an agent's branch: those of this store, and others.

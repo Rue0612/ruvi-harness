@@ -10,7 +10,7 @@ use collective::private_fs::create_private_dir;
 
 use super::leftovers::LOCK_SUFFIX;
 use super::{Identity, WorktreeError, WorktreeStore};
-use crate::git::GitError;
+use crate::git::{Git, GitError};
 use crate::git_reader::ObjectId;
 
 /// Git's global option that turns off pathspec magic and globs.
@@ -115,7 +115,9 @@ impl<'a> TreeDraft<'a> {
 
     fn git(&self, args: &[&str]) -> Result<String, GitError> {
         let index = self.index.to_string_lossy();
-        self.store.repo().run_with_env(args, &[(INDEX_ENV, &index)])
+        // Some commands want a directory of files, and touch none.
+        let git = Git::in_worktree(self.store.common_dir(), self.store.repo_root());
+        git.run_with_env(args, &[(INDEX_ENV, &index)])
     }
 
     /// Starts from the files of `commit`.

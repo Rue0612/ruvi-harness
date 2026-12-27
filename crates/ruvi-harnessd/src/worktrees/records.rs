@@ -18,7 +18,8 @@ use collective::private_fs::create_private_dir;
 
 use super::closed::delete;
 use super::{
-    AgentWorktree, DOT_GIT, GIT_WORKTREES_DIR, GITDIR_FILE, WorktreeError, WorktreeStore, leftovers,
+    AgentWorktree, BRANCH_PREFIX, DOT_GIT, GIT_WORKTREES_DIR, GITDIR_FILE, WorktreeError,
+    WorktreeStore, leftovers,
 };
 
 /// Read while a worktree is made, written to remove one or its record.
@@ -56,6 +57,16 @@ pub(super) fn canonical(path: &Path) -> PathBuf {
             (Some(parent), Some(name)) if parent != Path::new("") => canonical(parent).join(name),
             _ => path.to_path_buf(),
         })
+}
+
+fn record_in(records: &Path, path: &Path) -> Option<PathBuf> {
+    let wanted = canonical(&path.join(DOT_GIT));
+    let entries = fs::read_dir(records).ok()?;
+    entries.flatten().map(|e| e.path()).find(|entry| {
+        fs::read_to_string(entry.join(GITDIR_FILE))
+            // It can be relative to the record.
+            .is_ok_and(|text| canonical(&entry.join(text.trim_end())) == wanted)
+    })
 }
 
 fn alone() -> RwLockWriteGuard<'static, ()> {
@@ -97,13 +108,13 @@ impl WorktreeStore {
     /// The git directory whose `gitdir` file names the `.git` of the worktree
     /// at `path`.
     pub(crate) fn record_of(&self, path: &Path) -> Option<PathBuf> {
-        let wanted = canonical(&path.join(DOT_GIT));
-        let entries = fs::read_dir(self.records_dir()).ok()?;
-        entries.flatten().map(|e| e.path()).find(|entry| {
-            fs::read_to_string(entry.join(GITDIR_FILE))
-                // It can be relative to the record.
-                .is_ok_and(|text| canonical(&entry.join(text.trim_end())) == wanted)
-        })
+        record_in(&self.records_dir(), path)
+    }
+
+    /// [`Self::record_of`] a worktree of an agent, or one the user made.
+    pub(crate) fn user_record_of(&self, path: &Path) -> Option<PathBuf> {
+        let theirs = || record_in(&self.project_dir.join(GIT_WORKTREES_DIR), path);
+        self.record_of(path).or_else(theirs)
     }
 
     /// [`Self::record_of`] a worktree that is there and was made to the end.
@@ -156,7 +167,11 @@ impl WorktreeStore {
                 let commit = format!("{start}^{{commit}}");
                 let args = ["rev-parse", "--verify", "--end-of-options", &commit];
                 let was_there = self.has_branch(branch);
-                (self.repo().run(&args)?, (!was_there).then_some(branch))
+                let start = self.repo().run(&args)?;
+                if let Some(id) = branch.strip_prefix(BRANCH_PREFIX).filter(|_| !was_there) {
+                    self.copy_start(id, &start)?;
+                }
+                (start, (!was_there).then_some(branch))
             }
             Checkout::Branch(start) | Checkout::Detached(start) => (start.to_owned(), None),
         };
@@ -165,8 +180,7 @@ impl WorktreeStore {
             // The first error says more than one of these.
             let _ = self.forget(path);
             if let Some(branch) = new_branch {
-                // Only while it is where it was made. In a sandbox git can't,
-                // and the branch is all that stays.
+                // Only while it is where it was made.
                 let full = format!("refs/heads/{branch}");
                 let _ = self.repo().run(&["update-ref", "-d", &full, &start]);
             }
@@ -211,9 +225,7 @@ impl WorktreeStore {
         let dir = self.records_dir();
         match fs::create_dir(&dir) {
             Err(_) if dir.is_dir() => Ok(()),
-            Err(err) if err.kind() == ErrorKind::StorageFull => Err(err.into()),
-            Err(_) => Err(WorktreeError::NoRecords(dir)),
-            Ok(()) => Ok(()),
+            made => Ok(made?),
         }
     }
 

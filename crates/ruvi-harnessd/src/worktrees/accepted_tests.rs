@@ -136,9 +136,18 @@ fn accepted_code_is_no_unmerged_work() {
     assert!(!fx.store.is_merged(&fx.agent));
     let refused = fx.store.remove(&fx.agent.id, false);
     assert!(matches!(refused, Err(WorktreeError::Unmerged(_))));
+    // The user can bring it in by hand.
+    let own = fx.store.common_dir().to_string_lossy();
     git(
         &fx.repo,
-        &["merge", "--quiet", "--no-edit", &fx.agent.branch],
+        &[
+            "pull",
+            "--quiet",
+            "--no-rebase",
+            "--no-edit",
+            &own,
+            &fx.agent.branch,
+        ],
     );
     assert!(fx.store.is_merged(&fx.agent));
     fx.store.remove(&fx.agent.id, false).unwrap();

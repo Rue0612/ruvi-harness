@@ -1,6 +1,6 @@
 # 0080. The daemon's Git writes only Git's data
 
-Accepted, 2026-12-27. Prepares the daemon to run in a sandbox of Ruvi's. Lines marked *for now* hold only while the agents' branches are in the project's `.git`. Changes how [0018](./0018-git-directory-per-agent.md) packs and how [0070](./0070-finished-worktrees-are-cleaned.md) removes.
+Accepted, 2026-12-27. Prepares the daemon to run in a sandbox of Ruvi's. The lines marked *for now* are replaced by [0084](./0084-a-repository-of-the-harness.md): the agents' branches are not in the project's `.git` any more, and the daemon writes nothing there. The rest holds in the repository the harness has for them. Changes how [0018](./0018-git-directory-per-agent.md) packs and how [0070](./0070-finished-worktrees-are-cleaned.md) removes.
 
 **Decision:** *for now*, in the project's `.git`, the daemon writes only in `objects`, `refs`, `logs`, `worktrees` and `reftable`. These are the directories Ruvi's `git-write` opens. It works when each is a mount of its own, and when it can't see the user's other files.
 - **An agent's pack** is made in the agent's own Git directory from its first byte. Git reads the project's objects and writes none there. Nothing passes through the daemon.

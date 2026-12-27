@@ -19,6 +19,7 @@ use ruvi_harness_sandbox::ZoneGit;
 use super::agent_git_hidden::HiddenFiles;
 use super::leftovers::{LOCK_SUFFIX, before_first_use};
 use super::{DOT_GIT, WorktreeError, WorktreeStore};
+use crate::chats::remove_tree;
 use crate::git::{Git, GitError};
 use crate::git_reader::ALTERNATES_FILE;
 
@@ -26,7 +27,7 @@ use crate::git_reader::ALTERNATES_FILE;
 /// made again: `link` marks the ones from before env files were hidden.
 const LINK_FILE: &str = "gitlink";
 /// Git's file naming the commits whose parents are absent.
-const SHALLOW_FILE: &str = "shallow";
+pub(super) const SHALLOW_FILE: &str = "shallow";
 /// Git's index, inside a git directory.
 pub(super) const INDEX_FILE: &str = "index";
 /// Git's configuration, inside a git directory.
@@ -34,7 +35,7 @@ pub(super) const CONFIG_FILE: &str = "config";
 /// File that sends git to another directory for all that worktrees share.
 const COMMON_DIR_FILE: &str = "commondir";
 /// Objects, inside a git directory.
-const OBJECTS_DIR: &str = "objects";
+pub(super) const OBJECTS_DIR: &str = "objects";
 /// Git's variable that names the objects directory it writes in.
 const OBJECTS_ENV: &str = "GIT_OBJECT_DIRECTORY";
 /// Git's variable that names the ones it reads too.
@@ -42,9 +43,9 @@ const LENDERS_ENV: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
 /// Start of the name of a pack that git is still writing.
 const HALF_PACK_PREFIX: &str = "tmp_";
 /// Packs, inside a git directory.
-const PACK_DIR: &str = "objects/pack";
+pub(super) const PACK_DIR: &str = "objects/pack";
 /// Start of a pack's file names.
-const PACK_PREFIX: &str = "pack";
+pub(super) const PACK_PREFIX: &str = "pack";
 /// `core` settings that decide how files are compared with the index. Without
 /// the repository's own, unchanged files would show as changed.
 const FILE_SETTINGS: &[&str] = &[
@@ -92,7 +93,7 @@ impl AgentGit {
 
     /// Deletes it.
     pub(super) fn remove(&self) -> std::io::Result<()> {
-        match fs::remove_dir_all(&self.root) {
+        match remove_tree(&self.root) {
             Err(err) if err.kind() != ErrorKind::NotFound => Err(err),
             _ => Ok(()),
         }
@@ -253,7 +254,7 @@ pub(super) fn settings_of(git: &Git) -> Result<String, GitError> {
 
 /// The [`FILE_SETTINGS`] in the output of `git config --list -z`, as a
 /// configuration section.
-fn file_settings(listing: &[u8]) -> String {
+pub(super) fn file_settings(listing: &[u8]) -> String {
     let text = String::from_utf8_lossy(listing);
     let mut section = String::from(NO_REFLOG);
     for (name, value) in text.split('\0').filter_map(|line| line.split_once('\n')) {
@@ -315,7 +316,7 @@ fn holds(dir: &Path, wanted: &impl Fn(&fs::DirEntry) -> bool) -> std::io::Result
 }
 
 /// Deletes the packs git did not finish: a kill or a full disk leaves them.
-fn remove_half_packs(packs: &Path) -> std::io::Result<()> {
+pub(super) fn remove_half_packs(packs: &Path) -> std::io::Result<()> {
     for entry in fs::read_dir(packs)? {
         let entry = entry?;
         if entry

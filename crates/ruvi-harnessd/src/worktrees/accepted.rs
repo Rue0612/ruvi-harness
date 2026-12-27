@@ -18,6 +18,8 @@ pub(super) const SAVED_MESSAGE: &str =
     "Start from the user's saved files\n\nRuvi-Harness-Accepted: yes";
 /// Finds them by the trailer's line.
 const GREP_TRAILER: &str = "--grep=^Ruvi-Harness-Accepted: yes$";
+/// Start of the line of a commit's text that names one it was made on.
+const PARENT_PREFIX: &str = "parent ";
 
 /// A commit with code that is the user's already.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +31,19 @@ pub struct AcceptedCommit {
 }
 
 impl WorktreeStore {
+    /// The project's commit under `start`, when that holds the user's saved
+    /// files.
+    pub(super) fn under_saved(&self, start: &str) -> Result<Option<String>, WorktreeError> {
+        // Its own text, which also tells of a parent that git was told to leave
+        // out.
+        let text = self.repo().run(&["cat-file", "commit", start])?;
+        let parent = text
+            .lines()
+            .find_map(|line| line.strip_prefix(PARENT_PREFIX));
+        let saved = text.ends_with(SAVED_MESSAGE);
+        Ok(parent.filter(|_| saved).map(str::to_owned))
+    }
+
     /// The commit the worktree at `path` is on.
     ///
     /// # Errors
@@ -70,6 +85,7 @@ impl WorktreeStore {
         (old, new): (&str, &str),
     ) -> Result<(), WorktreeError> {
         let git = self.git_at(path)?;
+        self.keep(branch, new)?;
         git.run(&["update-ref", &format!("refs/heads/{branch}"), new, old])?;
         git.run(&["reset", "--quiet"])?;
         Ok(())
