@@ -11,6 +11,7 @@ Accepted, 2026-12-27. Lifts a limit of [0024](./0024-saved-chats.md): an answer 
 - **A question of the past only says what was asked and answered.** It is a note, not a request: no answer to it can allow anything.
 - **A kept turn is not work.** It doesn't keep the daemon alive. One that runs does ([0074](./0074-one-daemon-that-ends-cleanly.md)).
 - **Closing the chat's tab still stops the turn,** in any Ruvi that shows it. Closing Ruvi doesn't.
+- **Only the Ruvi that sent the message asks at once about a plan that ran out** ([0075](./0075-a-plan-that-ran-out-asks-once.md)). Another one says that the agent stopped, and asks when you send a message there. Two that ask could both tell the agent to go on.
 - **Every Ruvi names the blocks of a turn the same way:** the turn's key and the block's number in it. So one that shows the turn again changes the blocks the chat has, and adds none twice.
 - The messages: `agent/prompt` takes `keep: true`. `turn/watch` tells `turn/kept`, and for each turn `turn/started`, `agent/output`, `agent/asked`, `agent/answered` and `turn/ended`. `turn/saved { key }` lets a turn go.
 

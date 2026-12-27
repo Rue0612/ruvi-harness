@@ -37,7 +37,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
-use crate::backend::{AgentBackend, AgentEvent, PromptRequest, TurnHooks, TurnReport};
+use crate::backend::{AgentBackend, PromptRequest, TurnHooks, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
 use crate::peer::PeerAsk;
@@ -304,6 +304,10 @@ impl Supervisor {
         if let Some(refusal) = slot.spend().refusal() {
             return Err((QUOTA_EXHAUSTED, refusal));
         }
+        let paid = match self.may_start(slot) {
+            Ok(paid) => paid,
+            Err(plan_is_out) => return Ok(*plan_is_out),
+        };
         // Before anything of the turn changes, so a refused image only
         // refuses this message.
         let images = copies_of(slot, &req.images)?;
@@ -336,6 +340,7 @@ impl Supervisor {
             },
             mode,
             images,
+            extra_usage: paid.agreed(),
         };
         let before = self.images_of(slot);
         // The agent's tools ask from their own threads while the turn runs.
@@ -367,11 +372,13 @@ impl Supervisor {
             }
         })?;
         let quota_problem = self.turn_quota_problem(agent_problem);
+        let plan_is_out = self.note_plan(slot, &report, &paid);
         Ok(TurnOutcome {
             images: agent_images::made(&before, self.images_of(slot)),
             report,
             usage,
             quota_problem,
+            plan_is_out,
         })
     }
 
@@ -427,8 +434,9 @@ impl Supervisor {
         let seen = changes.count();
         json!({
             "agents": self.agents.list(),
-            "goals": self.goals.list(),
+            "goals": self.list_goals(),
             "areas": self.goals.list_areas(),
+            "plans": self.list_plans(),
             "seen": seen,
         })
     }
@@ -452,18 +460,6 @@ impl Supervisor {
 /// Whether the turn ran to its own end, so it should have reported its spend.
 fn ended_normally(report: &TurnReport) -> bool {
     report.quota_exhausted.is_none() && report.stop_reason.as_deref() != Some(STOP_CANCELLED)
-}
-
-/// The assistant's text for one turn, joined from its text deltas.
-pub(crate) fn turn_text(report: &TurnReport) -> String {
-    report
-        .events
-        .iter()
-        .filter_map(|ev| match ev {
-            AgentEvent::TextDelta { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect()
 }
 
 /// The confined parser helper for the syntax step: `bwrap` from `path_var`

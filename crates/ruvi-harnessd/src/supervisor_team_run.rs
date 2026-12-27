@@ -35,7 +35,6 @@ use crate::worktrees::WorktreeStore;
 pub(crate) const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// What an agent hears when its team goes on after a pause that cut its turn.
 const GO_ON: &str = "Your last turn was cut short. Go on with your task from where you stopped.";
-const NO_QUOTA: &str = "the provider has no quota left";
 const CANCELLED_TURN: &str = "you cancelled the turn of one of its agents";
 
 /// How a turn of a team's agent ended.
@@ -44,6 +43,8 @@ enum Turn {
     Done,
     /// Cut short by something that is not the agent's fault.
     Cut(String),
+    /// Cut short, or not started, because the plan of its AI is out.
+    PlanIsOut,
     /// The agent can't go on.
     Over(Why),
     /// It did not start: the daemon makes place for another one.
@@ -370,6 +371,10 @@ impl Supervisor {
                 self.pause(&post.goal, &why);
                 Next::Prompt(GO_ON.to_owned())
             }
+            Turn::PlanIsOut => {
+                self.pause_for_plan(&post.goal, &slot.info.backend);
+                Next::Prompt(GO_ON.to_owned())
+            }
             Turn::Done => self.after_turn(post, &slot, busy),
         }
     }
@@ -419,7 +424,7 @@ impl Supervisor {
             return Turn::Over(Why::Stopped);
         }
         match ended {
-            Ok(out) if out.report.quota_exhausted.is_some() => Turn::Cut(NO_QUOTA.to_owned()),
+            Ok(out) if out.plan_is_out => Turn::PlanIsOut,
             Ok(out) if out.report.stop_reason.as_deref() == Some(STOP_CANCELLED) => {
                 Turn::Cut(CANCELLED_TURN.to_owned())
             }

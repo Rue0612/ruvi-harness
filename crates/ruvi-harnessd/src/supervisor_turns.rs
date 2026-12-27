@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 use crate::agents::AgentSlot;
 use crate::kept_turn::{KeptPeer, KeptTurn};
 use crate::peer::{PeerAsk, TURNS_KEPT};
+use crate::supervisor::leases::turn_text;
 use crate::supervisor::{
     AGENT_ERROR, METHOD_NOT_FOUND, RESTARTING, RpcResult, Supervisor, parse_params,
 };
-use crate::supervisor_agent::{AgentIdParams, AgentPromptParams, turn_text};
+use crate::supervisor_agent::{AgentIdParams, AgentPromptParams};
 
 /// How every method here starts.
 pub(crate) const TURN_METHODS: &str = "turn/";
@@ -20,6 +21,7 @@ pub(crate) const TURN_METHODS: &str = "turn/";
 /// whole reply again, is not kept.
 const SHOWN: &[&str] = &[
     "images",
+    "planIsOut",
     "proxyKilled",
     "quotaProblem",
     "quotaWarnings",
@@ -99,6 +101,7 @@ impl Supervisor {
             "report": out.report,
             "text": turn_text(&out.report),
             "images": out.images,
+            "planIsOut": out.plan_is_out,
             "proxyKilled": slot.proxy_killed(),
             "quotaProblem": out.quota_problem,
             "quotaWarnings": self.take_soft_warnings(slot),
@@ -106,6 +109,7 @@ impl Supervisor {
             "budgetRemaining": self.budget_remaining(),
         }))
     }
+
     /// Tells the client the chat's turns whose blocks no Ruvi saved, each
     /// from its start, and goes on live with one that runs.
     fn handle_turn_watch(&self, params: Value, peer: Option<&mut dyn PeerAsk>) -> RpcResult {

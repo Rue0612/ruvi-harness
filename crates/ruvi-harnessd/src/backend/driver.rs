@@ -106,6 +106,8 @@ struct DriverPromptParams<'a> {
     mode: ruvi_harness_sandbox::ExecutionMode,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     images: &'a [std::path::PathBuf],
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    extra_usage: bool,
 }
 
 /// Client adapter speaking `ruvi-harness-driver` v1 over [`super::stdio::StdioJsonRpc`].
@@ -241,6 +243,7 @@ impl AgentBackend for DriverBackend {
             prompt: &req.prompt,
             mode: req.mode,
             images: &req.images,
+            extra_usage: req.extra_usage,
         })?;
         let mut events = Vec::new();
         let mut quota_exhausted: Option<QuotaExhaustedEvent> = None;

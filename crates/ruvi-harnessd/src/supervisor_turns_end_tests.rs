@@ -5,6 +5,7 @@ use super::*;
 use crate::chats::turns::MAX_KEPT_TURNS;
 use crate::lifetime::Leaving;
 use crate::supervisor::RESTARTING;
+use crate::supervisor_turns::end_of;
 
 /// Questions that fill what is kept of them.
 const MANY_ASKS: usize = 3000;
@@ -191,4 +192,11 @@ fn a_message_that_waits_for_the_turn_before_it_is_kept_too() {
     for sent in [first, second] {
         sent.result.join().unwrap();
     }
+}
+
+/// Without it, a chat that opens later would call it a turn that failed.
+#[test]
+fn a_kept_turn_says_that_the_plan_cut_it() {
+    let answer = json!({ "planIsOut": true, "report": { "stop_reason": "quota_exhausted" } });
+    assert_eq!(end_of(&Ok(answer), true)["result"]["planIsOut"], true);
 }

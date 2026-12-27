@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::daemon::DaemonClient;
+use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
     ChatBlockKind, ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
     UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams,
@@ -37,6 +38,7 @@ use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::models_rows::Choice;
+use crate::models_view::ModelsView;
 use crate::news::News;
 use crate::outcome::{Agent, Outcomes};
 use crate::review::Reviews;
@@ -82,8 +84,8 @@ struct Chat {
     daemons_gone: u64,
     /// The agent and model it talks to, when the daemon said.
     ai: Option<Choice>,
-    /// The key that raises a spending limit, for the warning to name.
-    limit_key: String,
+    /// The keys that its warnings and windows name.
+    keys: KeysConfig,
     /// What it shows of the team its agent is in.
     team: InTeam,
 }
@@ -102,18 +104,21 @@ pub struct Chats {
     saver: Option<Saver>,
     /// Signs an agent in again when its sign-in ends.
     sign_ins: SignInView,
+    /// Where the user chooses another AI when a plan ran out.
+    models: ModelsView,
 }
 
 impl Chats {
     /// Chats that are saved, and whose turns end in a review when the
     /// daemon's write policy is `review`.
-    pub fn new(host: Host, sign_ins: SignInView) -> Self {
+    pub fn new(host: Host, sign_ins: &SignInView, models: &ModelsView) -> Self {
         let outcomes = Outcomes::default();
         Self {
             reviews: Some(Reviews::new(outcomes.clone())),
             outcomes,
             saver: Some(Saver::new(host)),
-            sign_ins,
+            sign_ins: sign_ins.clone(),
+            models: models.clone(),
             ..Self::default()
         }
     }
@@ -233,7 +238,7 @@ impl Chats {
         let (target, worktree) = (chat.target.clone(), chat.worktree.clone());
         let feed = chat.feed.clone();
         let wakes = chat.team.asleep || target.socket.generation() != chat.daemons_gone;
-        let limit_key = chat.limit_key.clone();
+        let limit_key = chat.keys.change_limit.clone();
         // Shown here, so it comes before anything else the chat is sent.
         show_sent(&feed, &message.text);
         tokio::spawn(async move {
@@ -261,9 +266,9 @@ impl Chats {
                     limit_key: limit_key.clone(),
                 };
                 let ended = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
-                if let Some(when) = ended.signed_out {
+                if let Some(held) = ended.held {
                     let place = (&target, &feed, input);
-                    if let Some(again) = chats.sign_in_again(&host, place, sent, when).await {
+                    if let Some(again) = chats.after_held(&host, place, sent, held).await {
                         message = again;
                         continue;
                     }
@@ -360,21 +365,13 @@ fn show_sent(feed: &Feed, text: &str) {
     feed.show(chat_output::user_text(text));
 }
 
-async fn tell(host: &Host, message: &str) {
-    crate::plugin::show(host, true, Level::Info, message.to_owned()).await;
-}
-
 /// How a chat starts.
 #[derive(Clone, Debug, Default)]
 pub struct Start {
     /// The mode of its first message.
     pub mode: Mode,
-    /// The key that switches it.
-    pub mode_key: String,
-    /// The key that changes its agent or model; empty for none.
-    pub ai_key: String,
-    /// The key that opens the spending limits; empty for none.
-    pub limit_key: String,
+    /// The keys of its text box and of the windows it opens.
+    pub keys: KeysConfig,
     /// Whether its agent worked before. A team's agent did, in no chat.
     pub goes_on: bool,
     /// Its agent closed, and starts again only with the first message.
@@ -446,7 +443,7 @@ pub async fn open(
     }
     chats.outcomes.reopened(&target, &feed);
     // Asked only where the chat can change it.
-    let ai = if start.ai_key.is_empty() {
+    let ai = if start.keys.change_model.is_empty() {
         None
     } else {
         ai::runs(&target).await
@@ -460,7 +457,7 @@ pub async fn open(
         outbox: Outbox::default(),
         mode: start.mode,
         ai,
-        limit_key: start.limit_key,
+        keys: start.keys,
         team: InTeam::new(start.asleep),
     };
     chats.lock().insert(input, chat);
@@ -473,8 +470,12 @@ pub async fn open(
 #[path = "chat_ai.rs"]
 mod ai;
 pub(crate) use ai::runs as running_ai;
+#[path = "chat_ai_plan.rs"]
+mod ai_plan;
 #[path = "chat_asks.rs"]
 mod asks;
+#[path = "chat_held.rs"]
+mod held;
 #[path = "chat_locate.rs"]
 mod locate;
 #[path = "chat_sign_in.rs"]
@@ -488,8 +489,8 @@ mod watch;
 
 use asks::InTeam;
 pub use asks::{one_line, team_place};
-use locate::open_file;
 pub use locate::{is_running, locate};
+use locate::{open_file, tell};
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]

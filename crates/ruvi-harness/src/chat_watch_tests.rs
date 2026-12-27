@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::chat::{Start, open};
+use crate::models_view::ModelsView;
 use crate::sign_in_view::SignInView;
 use crate::test_daemon::{Ruvi, serve_live};
 use ruvi_plugin_sdk::protocol::methods;
@@ -118,7 +119,11 @@ impl Live {
     }
 
     fn open(&self, ruvi: &Ruvi) -> Chats {
-        let chats = Chats::new(ruvi.host.clone(), SignInView::default());
+        let chats = Chats::new(
+            ruvi.host.clone(),
+            &SignInView::default(),
+            &ModelsView::default(),
+        );
         let target = Target {
             id: ID.to_owned(),
             project_root: self.dir.path().join("project"),
@@ -332,6 +337,26 @@ async fn a_turn_this_ruvi_sent_opens_no_second_review() {
     let calls = calls(&mut ruvi).await;
     assert_eq!(count(&calls, methods::REVIEW_PROPOSE), 0);
     assert!(chat(&calls)[2].ends_with("turn ended"));
+}
+
+/// The Ruvi that sent the message may still ask about the plan, so this one
+/// tells the agent nothing by itself.
+#[tokio::test]
+async fn a_turn_that_the_end_of_the_plan_cut_says_so_and_sends_nothing() {
+    let (mut live, mut ruvi) = (Live::new(&json!([])), Ruvi::new());
+    live.kept(false, 0);
+    live.text("half");
+    live.open(&ruvi);
+    let mut all = calls(&mut ruvi).await;
+    let result = json!({ "planIsOut": true, "report": { "stop_reason": "quota_exhausted" } });
+    live.say(TURN_ENDED, &json!({ "key": KEY, "result": result }));
+    live.says = None;
+    all.extend(calls(&mut ruvi).await);
+    let shown = chat(&all);
+    assert_eq!(shown[..2], ["half", PLAN_IS_OUT]);
+    assert_eq!(count(&all, methods::UI_CONFIRM), 0);
+    assert_eq!(live.called("agent/prompt").len(), 0);
+    assert_eq!(live.called("turn/saved")[0]["key"], KEY);
 }
 
 /// Without a kept turn the chat opens as ever.

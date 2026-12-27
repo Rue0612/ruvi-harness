@@ -20,6 +20,11 @@ use crate::chat_showing::Showing;
 use crate::daemon::DaemonClient;
 use crate::mode::Mode;
 
+/// Shown for a turn that the end of the plan cut. Only the Ruvi that sent its
+/// message asks at once: two that ask could both tell the agent to go on.
+const PLAN_IS_OUT: &str = "The agent stopped where it was: its AI has no usage left. \
+                           Send a message, and the chat asks you how to go on";
+
 /// The turns the daemon keeps of a chat that opens.
 pub(super) struct Watching {
     showing: Sender<Showing>,
@@ -93,7 +98,7 @@ impl Turns {
         self.is_open = false;
         let sent_here = showing.feed().was_sent_here();
         self.last = Some(Last {
-            end: showing.end(answer),
+            end: showing.end(answer, Some(PLAN_IS_OUT)),
             is_live: self.is_live,
             sent_here,
             alone: showing.chose_one_agent() && self.mode == json!(Mode::Plan),
@@ -172,7 +177,13 @@ impl Chats {
         };
         chat.outbox.hold();
         let (target, feed) = (chat.target.clone(), chat.feed.clone());
-        let showing = Showing::new(host.clone(), target, &chat.worktree, feed, &chat.limit_key);
+        let showing = Showing::new(
+            host.clone(),
+            target,
+            &chat.worktree,
+            feed,
+            &chat.keys.change_limit,
+        );
         let _ = watching.showing.send(showing);
         drop(chats);
         let (host, this) = (host.clone(), self.clone());

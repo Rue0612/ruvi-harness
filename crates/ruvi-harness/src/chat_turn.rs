@@ -15,7 +15,7 @@ use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::{REMADE, find, start_again};
 use crate::chat_marks::{Mark, Marked};
 use crate::chat_output::{self, TurnEnd};
-use crate::chat_showing::Showing;
+use crate::chat_showing::{Showing, plan_is_out};
 use crate::home_launch::signed_out;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
@@ -32,15 +32,24 @@ pub struct Ended {
     pub end: TurnEnd,
     /// The user chose one agent for the plan of a turn that only read.
     pub alone: bool,
-    /// It failed because the agent's sign-in ended.
-    pub signed_out: Option<SignedOut>,
+    /// It can go on once something outside it changed.
+    pub held: Option<Held>,
 }
 
-/// How far a turn came before the agent's sign-in ended.
+/// Why a turn stopped that can go on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SignedOut {
+pub enum Held {
+    /// The agent's sign-in ended.
+    SignedOut(Reached),
+    /// The plan of its AI ran out.
+    PlanIsOut(Reached),
+}
+
+/// How far a held turn came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reached {
     /// The agent did nothing with the message.
-    Before,
+    Start,
     /// It had started to work.
     Midway,
 }
@@ -79,12 +88,12 @@ impl Turn {
     /// its work.
     pub async fn run(mut self, reviews: Option<&Reviews>, outcomes: &Outcomes) -> Ended {
         if self.wakes
-            && let Err(signed_out) = self.wake().await
+            && let Err(held) = self.wake().await
         {
             return Ended {
                 end: TurnEnd::Failed,
                 alone: false,
-                signed_out,
+                held,
             };
         }
         let diagnostics = crate::diagnostics::fetch(&self.host).await;
@@ -125,7 +134,7 @@ impl Turn {
             run_turn(&target, &params, showing)
         })
         .await;
-        let (end, signed_out, alone) = ended.unwrap_or_else(|err| {
+        let (end, held, alone) = ended.unwrap_or_else(|err| {
             eprintln!("ruvi-harness: a chat turn failed: {err}");
             (TurnEnd::Failed, None, false)
         });
@@ -141,16 +150,12 @@ impl Turn {
             self.review(reviews, outcomes).await;
         }
         let alone = self.mode == Mode::Plan && alone;
-        Ended {
-            end,
-            alone,
-            signed_out,
-        }
+        Ended { end, alone, held }
     }
 
     /// Starts the agent again if it closed. When it can't, says whether only
     /// a sign-in is missing.
-    async fn wake(&self) -> Result<(), Option<SignedOut>> {
+    async fn wake(&self) -> Result<(), Option<Held>> {
         let target = self.target.clone();
         let woken = tokio::task::spawn_blocking(move || {
             match find(&target).map_err(|problem| (problem, false))? {
@@ -168,7 +173,7 @@ impl Turn {
                 }
                 Ok(())
             }
-            Err((_, true)) => Err(Some(SignedOut::Before)),
+            Err((_, true)) => Err(Some(Held::SignedOut(Reached::Start))),
             Err((problem, false)) => {
                 let text = format!("{} did not start: {problem}", self.target.id);
                 let opens = Some(Opens::FailedTurn);
@@ -192,13 +197,9 @@ impl Turn {
     }
 }
 
-/// Runs one turn: `agent/prompt` with `params`, all it tells in `showing`. A
-/// sign-in that ended is left for the caller to show. Blocks on the daemon.
-fn run_turn(
-    target: &Target,
-    params: &Value,
-    showing: Showing,
-) -> (TurnEnd, Option<SignedOut>, bool) {
+/// Runs one turn: `agent/prompt` with `params`, all it tells in `showing`. Why
+/// it is held is left for the caller to show. Blocks on the daemon.
+fn run_turn(target: &Target, params: &Value, showing: Showing) -> (TurnEnd, Option<Held>, bool) {
     let showing = RefCell::new(showing);
     let answer = DaemonClient::new(&target.socket).call_streaming(
         "agent/prompt",
@@ -214,14 +215,16 @@ fn run_turn(
     );
     let mut showing = showing.into_inner();
     let alone = showing.chose_one_agent();
+    let reached = if showing.wrote_any() {
+        Reached::Midway
+    } else {
+        Reached::Start
+    };
     if answer.as_ref().is_err_and(signed_out) {
         showing.feed().confirm();
-        let when = if showing.wrote_any() {
-            SignedOut::Midway
-        } else {
-            SignedOut::Before
-        };
-        return (TurnEnd::Failed, Some(when), alone);
+        return (TurnEnd::Failed, Some(Held::SignedOut(reached)), alone);
     }
-    (showing.end(answer), None, alone)
+    let held = plan_is_out(&answer).then_some(Held::PlanIsOut(reached));
+    // The card about the plan says how the turn ended.
+    (showing.end(answer, None), held, alone)
 }

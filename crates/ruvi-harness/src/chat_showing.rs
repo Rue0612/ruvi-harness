@@ -177,8 +177,10 @@ impl Showing {
         Ok(answer)
     }
 
-    /// Shows how the turn ended.
-    pub fn end(&mut self, answer: Result<Value, ClientError>) -> TurnEnd {
+    /// Shows how the turn ended. One that the end of the plan cut says
+    /// `plan`, if anything.
+    pub fn end(&mut self, answer: Result<Value, ClientError>, plan: Option<&str>) -> TurnEnd {
+        let is_cut = plan_is_out(&answer);
         let is_told = match &answer {
             Ok(_) | Err(ClientError::DaemonError { .. }) => true,
             Err(_) => false,
@@ -195,7 +197,14 @@ impl Showing {
         for out in shown {
             self.feed.show(out);
         }
+        let end = if is_cut { TurnEnd::Failed } else { end };
         match (&end, last) {
+            _ if is_cut => {
+                if let Some(plan) = plan {
+                    let opens = Some(Opens::FailedTurn);
+                    self.feed.wait(ChatBlockKind::Notice, plan, opens);
+                }
+            }
             (TurnEnd::Failed, (kind, text)) => {
                 self.feed.wait(kind, &text, Some(Opens::FailedTurn));
             }
@@ -235,6 +244,11 @@ fn is_at_work(target: &Target, worktree: &Path) -> bool {
         .quiet()
         .call("agent/list", &Value::Null);
     listed.map_or(true, |list| is_running(&list, &target.id, worktree))
+}
+
+/// Whether the end of its AI's plan cut the turn (harness decision `0075`).
+pub fn plan_is_out(answer: &Result<Value, ClientError>) -> bool {
+    answer.as_ref().is_ok_and(|a| a["planIsOut"] == true)
 }
 
 /// The image files the daemon says the turn made.
