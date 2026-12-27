@@ -21,7 +21,7 @@ use tokio::sync::{Notify, oneshot};
 
 pub use crate::agents_map_cards::OnMap;
 use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, cards};
-use crate::agents_map_changes::changes;
+use crate::agents_map_changes::Shown;
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
 use crate::limits_view::Agent;
@@ -128,14 +128,6 @@ struct Source {
     places: Arc<Mutex<Places>>,
     plans: PlanView,
     undo: Arc<Mutex<Vec<Born>>>,
-}
-
-/// What Ruvi shows.
-struct Shown {
-    /// The whole map, as an update.
-    update: Value,
-    /// Its cards say where they go.
-    placed: bool,
 }
 
 /// An update with the whole map.
@@ -309,10 +301,10 @@ impl AgentsMap {
                 _ => (Level::Error, format!("cannot open the map: {message}")),
             },
         )?;
-        let shown = Shown {
-            update: whole(flow, &map.nodes, &map.edges, &map.summary),
-            placed: map.placed,
-        };
+        let shown = Shown::new(
+            whole(flow, &map.nodes, &map.edges, &map.summary),
+            map.placed,
+        );
         *self.lock() = Some(Open {
             flow,
             agents: map.agents,
@@ -390,28 +382,7 @@ impl AgentsMap {
             (open.agents, open.teams, open.tidy) = (map.agents, map.teams, map.tidy);
             open.elsewhere = map.elsewhere;
         }
-        if update == shown.update {
-            return true;
-        }
-        // The cards of the older map have no place of their own, so it goes
-        // whole.
-        let news = if shown.placed && map.placed {
-            changes(&shown.update, &update)
-        } else {
-            update.clone()
-        };
-        let sent = source
-            .host
-            .request::<_, Value>(methods::UI_FLOW_UPDATE, &news);
-        let sent = sent.await;
-        if let Err(err) = &sent {
-            eprintln!("ruvi-harness: cannot update the map: {err}");
-        }
-        *shown = Shown {
-            update,
-            // Whole the next time, whatever Ruvi has now.
-            placed: map.placed && sent.is_ok(),
-        };
+        shown.send(&source.host, update, map.placed).await;
         true
     }
 

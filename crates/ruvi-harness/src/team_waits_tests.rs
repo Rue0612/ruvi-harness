@@ -1,4 +1,5 @@
 use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
+use ruvi_plugin_sdk::protocol::INVALID_PARAMS;
 use serde_json::json;
 
 use super::*;
@@ -134,6 +135,34 @@ async fn the_list_goes_once_and_not_to_an_older_ruvi() {
     waits.show(&ruvi.host, &Chats::default(), &place).await;
     assert!(ruvi.is_quiet());
     following.abort();
+}
+
+/// Until Ruvi takes it, the list goes again with the next news.
+#[tokio::test]
+async fn a_refused_list_goes_again() {
+    let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
+    let (waits, place, chats) = (TeamWaits::default(), place(dir.path()), Chats::default());
+    waits.lock().teams = serde_json::from_value::<Running>(running()).unwrap().teams;
+    let no = json!({ "error": { "code": INVALID_PARAMS, "message": "no" } });
+    let yes = json!({ "result": null });
+    let mut sent = Vec::new();
+    for answer in [no, yes] {
+        let host = ruvi.host.clone();
+        let show = waits.show(&host, &chats, &place);
+        let answered = async {
+            let call = ruvi.call().await;
+            let mut answer = answer.clone();
+            answer["id"] = call["id"].clone();
+            host.complete(&answer);
+            call
+        };
+        let answered = tokio::time::timeout(RETRY, answered);
+        let (call, ()) = tokio::join!(answered, show);
+        sent.push(call.expect("the list goes")["params"].clone());
+    }
+    assert_eq!(sent[0], sent[1]);
+    waits.show(&ruvi.host, &chats, &place).await;
+    assert!(ruvi.is_quiet(), "Ruvi has it now");
 }
 
 /// With teams off too: a list of another Ruvi's things, each with its place.

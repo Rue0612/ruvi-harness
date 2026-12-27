@@ -272,3 +272,32 @@ fn every_place_a_goal_can_take_has_a_number() {
         assert_eq!(slot(number), place);
     }
 }
+
+/// Ruvi refuses a map with a card that is there twice.
+#[test]
+fn two_agents_in_one_worktree_share_a_card() {
+    let agent = |id: &str| {
+        serde_json::from_value(json!({ "id": id, "repoRoot": "/p/ruvi", "worktree": "/wt",
+            "state": "working", "task": "t", "now": null }))
+        .unwrap()
+    };
+    let agents = [agent("c-1"), agent("c-2")];
+    let teams = teams_of(1, &[(0, vec![0])]);
+    let scene = Scene {
+        agents: &agents,
+        teams: &teams,
+        elsewhere: &BTreeSet::new(),
+        needs: &HashMap::new(),
+        own: Some(Path::new("/p/ruvi")),
+        keys: &KeysConfig::default(),
+        new: &json!({ "id": "new" }),
+    };
+    let map = cards(&scene, &mut Places::default());
+    let card = agents[0].card_id();
+    let shown: Vec<_> = map.nodes.iter().filter(|n| n["id"] == *card).collect();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0]["title"], "c-1");
+    assert_eq!(map.agents[&card].id, "c-1", "its menu is about that one");
+    assert_eq!(map.edges.iter().filter(|e| e["to"] == *card).count(), 1);
+    assert_eq!(map.summary.last().unwrap()["text"], "1 not shown");
+}
