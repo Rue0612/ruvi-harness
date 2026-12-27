@@ -135,10 +135,10 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_global_agents` | `4` | Agents at once, in all projects |
 | `max_global_commands` | `4` | Agent commands at once, in all projects |
 | `max_disk_bytes` | `10737418240` | Disk limit before new work is refused (10 GiB) |
-| `max_session_tokens` | `2000000` | Tokens for all agents until the daemon restarts, until you choose another limit in the harness |
-| `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25), until you choose another limit in the harness |
+| `max_session_tokens` | `2000000` | Tokens for all agents in a day, until you choose another limit in the harness. The count survives closing Ruvi, and goes back to zero with the first thing you ask for on a new day ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)) |
+| `max_session_cost_micros` | `25000000` | Cost for all agents in a day, counted the same way, in millionths of a dollar ($25), until you choose another limit in the harness |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository |
-| `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk |
+| `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk, so they are gone when the daemon ends |
 | `explain_reviews` | `true` | The agent explains each review once, when it opens, and the chat says how much that cost. `false` spends nothing: the map keeps what the harness checked ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)) |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
@@ -298,7 +298,8 @@ More in [`ARCHITECTURE.md`](./ARCHITECTURE.md) §3 and §7.
 ## Command line
 
 ```sh
-ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH]
+ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH] [--exit-when-unused]
+ruvi-harnessd stop [--data-dir PATH] [--socket PATH]
 ```
 
 Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. The daemon speaks JSON-RPC, one message per line, on `daemon.sock` there.

@@ -10,7 +10,8 @@
 //! many-to-many `Task <-> Repository` registry ([`registry`]), the `0700` +
 //! `SO_PEERCRED` local Unix socket boundary ([`socket`]), the daemon client
 //! ([`client`]), per-connection serving with asks back to the client
-//! ([`connection`], [`peer`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
+//! ([`connection`], [`peer`]), the process and its end ([`daemon`],
+//! [`lifetime`], [`daemon_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
 //! [`collective`] and [`ruvi_harness_sandbox`]. Also hosts the unified agent
 //! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
@@ -73,6 +74,12 @@ mod config_program;
 pub mod config_sign_in;
 #[cfg(unix)]
 pub mod connection;
+#[cfg(unix)]
+pub mod daemon;
+#[cfg(unix)]
+pub mod daemon_lock;
+#[cfg(unix)]
+mod day_spend;
 pub mod explain;
 pub mod git;
 pub mod git_config;
@@ -83,6 +90,7 @@ pub mod join;
 mod kept_turn;
 #[cfg(unix)]
 mod last_agent;
+pub mod lifetime;
 pub mod limits;
 mod model_probe;
 #[cfg(unix)]
@@ -155,6 +163,7 @@ mod supervisor_team_talk;
 mod supervisor_team_test;
 #[cfg(unix)]
 mod supervisor_team_together;
+mod supervisor_team_wait;
 #[cfg(unix)]
 mod supervisor_turns;
 #[cfg(unix)]

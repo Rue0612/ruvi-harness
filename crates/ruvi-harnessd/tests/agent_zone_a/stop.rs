@@ -20,7 +20,7 @@ pub const LONG_COMMAND_PROMPT: &str = "run a long command";
 /// Says that it runs, then takes longer than any command may.
 pub const LONG_COMMAND: &str = "touch running.txt; sleep 600";
 /// The file it makes in the worktree.
-const RUNNING_FILE: &str = "running.txt";
+pub const RUNNING_FILE: &str = "running.txt";
 /// Time between two looks at something that is about to happen.
 const POLL: Duration = Duration::from_millis(20);
 
