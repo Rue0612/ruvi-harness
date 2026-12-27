@@ -13,8 +13,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use crate::file_lock::{FileLock, FileLockError};
+use crate::git::GitError;
 
-use super::{AgentWorktree, WorktreeError, WorktreeStore};
+use super::{AgentWorktree, WorktreeError, WorktreeStore, is_agent_id};
 
 /// The reason of Git's lock on the worktree of a running agent.
 pub const AGENT_LOCK_REASON: &str = "ruvi-harness: an agent works here";
@@ -22,6 +23,8 @@ pub const AGENT_LOCK_REASON: &str = "ruvi-harness: an agent works here";
 /// their process.
 const OLD_LOCK_PREFIX: &str = "ruvi-harness:pid:";
 
+/// What Git says when somebody else locked it first.
+const ALREADY_LOCKED: &str = "already locked";
 /// What the owner needs to open a directory and remove what is in it.
 const OWNER_RIGHTS: u32 = 0o700;
 /// Longest a lock is waited for. What an agent started may have it for a
@@ -80,16 +83,11 @@ fn lock_dir(
         source,
     };
     // Looked at first: opening something else there could wait forever.
-    let mut rights = match fs::symlink_metadata(&worktree.path) {
-        Ok(found) if found.is_dir() => found.permissions(),
+    match fs::symlink_metadata(&worktree.path) {
+        Ok(found) if found.is_dir() => {}
         Ok(_) => return Err(unknown(io::ErrorKind::NotADirectory.into())),
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(unknown(err)),
-    };
-    // The agent can take them away, and then nobody could go on or clean.
-    if rights.mode() & OWNER_RIGHTS != OWNER_RIGHTS {
-        rights.set_mode(rights.mode() | OWNER_RIGHTS);
-        fs::set_permissions(&worktree.path, rights).map_err(unknown)?;
     }
     let dir = File::open(&worktree.path).map_err(unknown)?;
     match take(dir) {
@@ -121,16 +119,14 @@ impl WorktreeStore {
         id: &str,
         take: impl FnOnce(File) -> Result<FileLock, FileLockError>,
     ) -> Result<AgentLock, WorktreeError> {
+        self.open_up(id)?;
         let dir = lock_dir(&self.get(id)?, take)?;
         let dir = dir.ok_or_else(|| WorktreeError::Gone(id.to_owned()))?;
         // Looked at only now: the lock of another agent goes until then.
         let worktree = self.get(id)?;
         let is_ours = match worktree.locked_reason.as_deref() {
             None => {
-                let path = worktree.path.to_string_lossy();
-                let lock = ["worktree", "lock", "--reason", AGENT_LOCK_REASON, "--"];
-                let locked = self.repo().run(&[&lock[..], &[&path]].concat());
-                locked.inspect_err(|_| self.unlock_half_made(id))?;
+                self.lock_entry(&worktree)?;
                 true
             }
             // One that a crash left does as well as a new one.
@@ -142,17 +138,51 @@ impl WorktreeStore {
         })
     }
 
-    /// Takes away what a failed `git worktree lock` leaves on a full disk: a
-    /// lock without its reason, which would count as one of the user.
-    fn unlock_half_made(&self, id: &str) {
-        if let Ok(worktree) = self.get(id)
-            && worktree.locked_reason.as_deref() == Some("")
+    /// Gives the owner its rights on the directory of the worktree `id` back,
+    /// before Git looks at it. The agent can take them away, and then Git
+    /// takes the worktree for one that is gone, with all its work.
+    fn open_up(&self, id: &str) -> Result<(), WorktreeError> {
+        if !is_agent_id(id) {
+            return Ok(());
+        }
+        let path = self.base.join(id);
+        let Ok(found) = fs::symlink_metadata(&path) else {
+            return Ok(());
+        };
+        let mut rights = found.permissions();
+        if found.is_dir() && rights.mode() & OWNER_RIGHTS != OWNER_RIGHTS {
+            rights.set_mode(rights.mode() | OWNER_RIGHTS);
+            fs::set_permissions(&path, rights)?;
+        }
+        Ok(())
+    }
+
+    fn lock_entry(&self, worktree: &AgentWorktree) -> Result<(), WorktreeError> {
+        let path = worktree.path.to_string_lossy();
+        let lock = ["worktree", "lock", "--reason", AGENT_LOCK_REASON, "--"];
+        // Without a translation, for `ALREADY_LOCKED`.
+        let locked = self
+            .repo()
+            .run_with_env(&[&lock[..], &[&path]].concat(), &[("LC_ALL", "C")]);
+        locked.inspect_err(|err| self.unlock_half_made(worktree, err))?;
+        Ok(())
+    }
+
+    /// Takes away what a `git worktree lock` that failed with `err` leaves on
+    /// a full disk: a lock without its reason, which would count as one of
+    /// the user.
+    fn unlock_half_made(&self, worktree: &AgentWorktree, err: &GitError) {
+        let is_other = err.to_string().contains(ALREADY_LOCKED);
+        if !is_other
+            && let Ok(now) = self.get(&worktree.id)
+            && now.locked_reason.as_deref() == Some("")
         {
-            let _ = self.unlock_entry(&worktree);
+            let _ = self.unlock_entry(worktree);
         }
     }
 
-    /// Unlocks the worktree `id` if a crash left it locked. Fails when an
+    /// Unlocks the worktree `id` if a crash left it locked, and gives the owner
+    /// its rights back. Comes before anything else looks at it. Fails when an
     /// agent runs there, or when that can't be known.
     pub fn unlock_left(&self, id: &str) -> Result<(), WorktreeError> {
         self.unlock_left_with(id, take)
@@ -163,6 +193,7 @@ impl WorktreeStore {
         id: &str,
         take: impl FnOnce(File) -> Result<FileLock, FileLockError>,
     ) -> Result<(), WorktreeError> {
+        self.open_up(id)?;
         let Some(worktree) = self.list()?.into_iter().find(|w| w.id == id) else {
             return Ok(());
         };

@@ -276,25 +276,63 @@ fn an_agent_does_not_count_on_a_lock_that_goes() {
     assert_eq!(agent.reason().as_deref(), Some(AGENT_LOCK_REASON));
 }
 
+/// Git takes a directory it can't enter for one that is gone.
 #[test]
 fn an_agent_that_closed_its_directory_does_not_block_it() {
+    for mode in [0o300, 0o000] {
+        let agent = Agent::new();
+        std::fs::write(agent.path.join("new.txt"), "work").unwrap();
+        let close = || {
+            std::fs::set_permissions(&agent.path, Permissions::from_mode(mode)).unwrap();
+        };
+        let is_open = || {
+            let now = std::fs::metadata(&agent.path).unwrap().permissions();
+            now.mode() & OWNER_RIGHTS == OWNER_RIGHTS
+        };
+        close();
+        agent.store.unlock_left(&agent.id).unwrap();
+        assert!(is_open());
+        let removed = agent.store.remove(&agent.id, false);
+        assert!(matches!(removed, Err(WorktreeError::Dirty(_))));
+        close();
+        drop(agent.store.lock_for_agent(&agent.id).unwrap());
+        assert!(is_open());
+    }
+}
+
+/// The id comes with a request.
+#[test]
+fn only_the_directory_of_an_agent_gets_its_rights_back() {
     let agent = Agent::new();
-    let closed = Permissions::from_mode(0o300);
-    std::fs::set_permissions(&agent.path, closed).unwrap();
-    drop(agent.store.lock_for_agent(&agent.id).unwrap());
-    let mode = std::fs::metadata(&agent.path).unwrap().permissions().mode();
-    assert_eq!(mode & OWNER_RIGHTS, OWNER_RIGHTS);
-    agent.assert_can_go();
+    let outside = agent.fx.data.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let closed = Permissions::from_mode(0o500);
+    std::fs::set_permissions(&outside, closed.clone()).unwrap();
+    std::os::unix::fs::symlink(&outside, agent.store.base().join("claude-9")).unwrap();
+    for id in ["../../outside", "claude-9"] {
+        agent.store.unlock_left(id).unwrap();
+    }
+    let now = std::fs::metadata(&outside).unwrap().permissions();
+    assert_eq!(now.mode() & OWNER_RIGHTS, closed.mode());
 }
 
 /// Git leaves an empty lock when the disk is full.
 #[test]
 fn a_lock_git_could_not_write_goes() {
     let agent = Agent::new();
+    let entry = agent.store.get(&agent.id).unwrap();
+    // The user was faster: nothing of ours is there.
+    for reason in ["", "mine"] {
+        agent.lock_in_git(reason);
+        assert!(agent.store.lock_entry(&entry).is_err());
+        assert_eq!(agent.reason().as_deref(), Some(reason));
+        agent.unlock_in_git();
+    }
+    let full = GitError::Failed {
+        command: "worktree lock".to_owned(),
+        message: "error: could not write: No space left on device".to_owned(),
+    };
     agent.lock_in_git("");
-    agent.store.unlock_half_made(&agent.id);
+    agent.store.unlock_half_made(&entry, &full);
     assert_eq!(agent.reason(), None);
-    agent.lock_in_git("mine");
-    agent.store.unlock_half_made(&agent.id);
-    assert_eq!(agent.reason().as_deref(), Some("mine"));
 }
