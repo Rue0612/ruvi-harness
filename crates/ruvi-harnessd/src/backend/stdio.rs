@@ -5,14 +5,18 @@
 //! arrays per ACP security guidance, and cleanly kills/reaps subprocesses on
 //! drop or timeout.
 
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufReader, Read};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
+pub use ruvi_plugin_sdk::jsonrpc::JSONRPC_VERSION;
+use ruvi_plugin_sdk::jsonrpc::{
+    BoundedLine, error_response, notification, read_bounded_line, request, response, write_line,
+};
+use ruvi_plugin_sdk::protocol::INTERNAL_ERROR;
 use serde_json::{Value, json};
 
 use super::BackendError;
@@ -27,10 +31,6 @@ pub const MAX_JSONRPC_LINE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_PENDING_STDIO_LINES: usize = 64;
 /// Default wall-clock timeout waiting for one backend RPC response.
 pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(30);
-/// JSON-RPC version string.
-pub const JSONRPC_VERSION: &str = "2.0";
-/// JSON-RPC fallback internal error code when an error object omits `code`.
-const RPC_INTERNAL_ERROR: i64 = -32603;
 /// Graceful exit wait window before forcing `SIGKILL`/terminate on shutdown.
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(150);
 /// Polling interval during graceful shutdown check.
@@ -56,42 +56,25 @@ pub struct RpcWriter {
 impl RpcWriter {
     /// Writes a JSON-RPC notification (no `id`) to the child process.
     pub fn send_notification(&mut self, method: &str, params: &Value) -> Result<(), BackendError> {
-        let payload = json!({
-            "jsonrpc": JSONRPC_VERSION,
-            "method": method,
-            "params": params,
-        });
-        self.write_json(&payload)
+        self.write_json(&notification(method, params))
     }
 
     /// Writes a successful JSON-RPC response matching an incoming request `id`.
     pub fn send_response(&mut self, id: &Value, result: &Value) -> Result<(), BackendError> {
-        let payload = json!({
-            "jsonrpc": JSONRPC_VERSION,
-            "id": id,
-            "result": result,
-        });
-        self.write_json(&payload)
+        self.write_json(&response(id, result))
     }
 
     /// Writes a JSON-RPC error response matching an incoming request `id`.
     pub fn send_error(&mut self, id: &Value, code: i64, message: &str) -> Result<(), BackendError> {
-        let payload = json!({
-            "jsonrpc": JSONRPC_VERSION,
-            "id": id,
-            "error": { "code": code, "message": message },
-        });
-        self.write_json(&payload)
+        self.write_json(&error_response(id, code, message))
     }
 
     fn write_json(&mut self, value: &Value) -> Result<(), BackendError> {
-        let encoded = serde_json::to_string(value)?;
         let mut guard = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(stdin) = guard.as_mut() else {
             return Err(BackendError::TransportClosed);
         };
-        writeln!(stdin, "{encoded}")?;
-        stdin.flush()?;
+        write_line(stdin, value)?;
         Ok(())
     }
 
@@ -217,14 +200,9 @@ impl StdioJsonRpc {
     ) -> Result<Value, BackendError> {
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
-        let request = json!({
-            "jsonrpc": JSONRPC_VERSION,
-            "id": id,
-            "method": method,
-            "params": params,
-        });
+        let req = request(&json!(id), method, params);
         self.writer
-            .write_json(&request)
+            .write_json(&req)
             .map_err(|err| self.explain_exit(err))?;
 
         let deadline = Instant::now() + timeout;
@@ -262,7 +240,7 @@ impl StdioJsonRpc {
                     let code = error
                         .get("code")
                         .and_then(Value::as_i64)
-                        .unwrap_or(RPC_INTERNAL_ERROR);
+                        .unwrap_or(INTERNAL_ERROR);
                     let err_msg = error
                         .get("message")
                         .and_then(Value::as_str)

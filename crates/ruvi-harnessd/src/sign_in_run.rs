@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ruvi_harness_sandbox::RunStop;
-use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
+use ruvi_plugin_sdk::jsonrpc::{BoundedLine, read_bounded_line};
 
 /// Longest line that a driver may write.
 const MAX_LINE_BYTES: usize = 64 * 1024;

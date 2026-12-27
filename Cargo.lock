@@ -121,6 +121,7 @@ dependencies = [
 name = "collective"
 version = "0.1.5"
 dependencies = [
+ "ruvi-plugin-sdk",
  "serde",
  "serde_json",
  "sha2",
@@ -793,6 +794,7 @@ dependencies = [
  "libc",
  "rustix",
  "rustls",
+ "ruvi-plugin-sdk",
  "seccompiler",
  "serde",
  "serde_json",
@@ -810,6 +812,7 @@ dependencies = [
  "libc",
  "rustix",
  "ruvi-harness-sandbox",
+ "ruvi-plugin-sdk",
  "serde",
  "serde_json",
  "sha2",
@@ -821,7 +824,7 @@ dependencies = [
 [[package]]
 name = "ruvi-plugin-sdk"
 version = "0.3.0"
-source = "git+https://github.com/Rue0612/ruvi?rev=f97bb31dcfaa90e16ed1fc04e48af24fa272f468#f97bb31dcfaa90e16ed1fc04e48af24fa272f468"
+source = "git+https://github.com/Rue0612/ruvi?rev=bf7978bc1b7211f3f0e9512fbcdc5e60ce8a51f4#bf7978bc1b7211f3f0e9512fbcdc5e60ce8a51f4"
 dependencies = [
  "serde",
  "serde_json",

@@ -9,14 +9,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
+use ruvi_plugin_sdk::jsonrpc::{BoundedLine, JSONRPC_VERSION, read_bounded_line};
 use serde_json::{Value, json};
 
 use crate::peer::PeerAsk;
 use crate::supervisor::Supervisor;
 
-/// JSON-RPC version string on the wire.
-const JSONRPC_VERSION: &str = "2.0";
 /// Prefix of the ids the daemon gives its own asks, so they can't collide with
 /// the client's request ids.
 const ASK_ID_PREFIX: &str = "daemon-ask-";

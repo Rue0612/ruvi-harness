@@ -14,7 +14,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::thread;
 
-use crate::bounded_line::{BoundedLine, read_bounded_bytes};
+use ruvi_plugin_sdk::jsonrpc::{BoundedLine, read_bounded_bytes};
 
 /// First argument selecting the bridge mode of the trampoline binaries.
 pub const MCP_BRIDGE_ARG: &str = "mcp-bridge";

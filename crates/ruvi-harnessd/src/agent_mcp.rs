@@ -8,7 +8,7 @@
 //! each at most [`MAX_MCP_MESSAGE_BYTES`]; a longer one closes the connection.
 
 use std::collections::BTreeMap;
-use std::io::{self, BufReader, Write};
+use std::io::BufReader;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -17,9 +17,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_bytes};
 use ruvi_harness_sandbox::unix_socket;
-use serde_json::{Value, json};
+use ruvi_plugin_sdk::jsonrpc::{BoundedLine, error_response, read_bounded_bytes, write_line};
+use ruvi_plugin_sdk::protocol::{INVALID_REQUEST, PARSE_ERROR};
+use serde_json::Value;
 
 use crate::agent_mcp_service::{AgentToolService, McpCaller};
 use crate::socket::{DaemonSocket, SocketError};
@@ -31,10 +32,6 @@ pub use ruvi_harness_sandbox::mcp_bridge::MAX_MCP_MESSAGE_BYTES;
 pub const MAX_MCP_CONNECTIONS: usize = 4;
 /// Longest the daemon waits to write an answer to a stuck agent.
 pub const MCP_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
-/// JSON-RPC error code: the message is not valid JSON.
-const PARSE_ERROR: i64 = -32700;
-/// JSON-RPC error code: the message is not a valid request.
-const INVALID_REQUEST: i64 = -32600;
 
 /// Open connections, by number, so [`AgentMcpServer::shutdown`] can end them.
 type Connections = Arc<Mutex<BTreeMap<u64, UnixStream>>>;
@@ -177,34 +174,25 @@ pub fn serve_mcp_connection(
             BoundedLine::Eof => return,
             BoundedLine::TooLong => {
                 let too_long = format!("message longer than {MAX_MCP_MESSAGE_BYTES} bytes");
-                let _ = write_message(&mut writer, &error(INVALID_REQUEST, &too_long));
+                let _ = write_line(
+                    &mut writer,
+                    &error_response(&Value::Null, INVALID_REQUEST, &too_long),
+                );
                 let _ = writer.shutdown(Shutdown::Both);
                 return;
             }
             BoundedLine::Line(bytes) if bytes.trim_ascii().is_empty() => continue,
             BoundedLine::Line(bytes) => match serde_json::from_slice::<Value>(bytes) {
                 Ok(message) => service.handle(caller, &message),
-                Err(err) => Some(error(PARSE_ERROR, &err.to_string())),
+                Err(err) => Some(error_response(&Value::Null, PARSE_ERROR, &err.to_string())),
             },
         };
         if let Some(answer) = answer
-            && write_message(&mut writer, &answer).is_err()
+            && write_line(&mut writer, &answer).is_err()
         {
             return;
         }
     }
-}
-
-fn write_message(writer: &mut UnixStream, message: &Value) -> io::Result<()> {
-    let mut bytes = serde_json::to_vec(message).map_err(io::Error::other)?;
-    bytes.push(b'\n');
-    writer.write_all(&bytes)?;
-    writer.flush()
-}
-
-/// An error answer to a message whose id is unknown.
-fn error(code: i64, message: &str) -> Value {
-    json!({ "jsonrpc": "2.0", "id": Value::Null, "error": { "code": code, "message": message } })
 }
 
 #[cfg(test)]

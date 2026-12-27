@@ -18,8 +18,8 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_bytes};
 use ruvi_harness_sandbox::mcp_bridge::MAX_MCP_MESSAGE_BYTES;
+use ruvi_plugin_sdk::jsonrpc::{BoundedLine, read_bounded_bytes};
 use serde_json::{Value, json};
 
 use crate::agent_shell_cargo::TOOL_SHELL_CARGO;

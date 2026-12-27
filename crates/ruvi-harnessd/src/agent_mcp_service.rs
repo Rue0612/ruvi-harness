@@ -7,7 +7,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use collective::compact::outputs::{MAX_READ_BYTES, MAX_READ_LINES, OutputStore};
-use collective::mcp::{INVALID_PARAMS, METHOD_NOT_FOUND, McpHandler, TOOL_READ_CAPSULE};
+use collective::mcp::{McpHandler, TOOL_READ_CAPSULE};
+use ruvi_plugin_sdk::jsonrpc::{error_response, response};
+use ruvi_plugin_sdk::protocol::{INVALID_PARAMS, METHOD_NOT_FOUND};
 use serde_json::{Value, json};
 
 use crate::agent_chat_read::{self, MarkedMessages, TOOL_CHAT_READ};
@@ -26,8 +28,6 @@ use crate::agent_team::{self, TOOL_PROPOSE_TEAM, TeamProposals};
 use crate::agent_verify::{self, TOOL_VERIFY, Verifier};
 use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
 
-/// JSON-RPC version string.
-const JSONRPC_VERSION: &str = "2.0";
 /// The MCP method listing tools.
 pub(crate) const TOOLS_LIST: &str = "tools/list";
 /// The MCP method calling a tool.
@@ -442,11 +442,7 @@ impl AgentToolService for AgentCapsuleTools {
                 Ok(()) => match self.own_tool(message) {
                     Some(result) => {
                         self.record(message, &result);
-                        Some(json!({
-                        "jsonrpc": JSONRPC_VERSION,
-                        "id": id,
-                            "result": result,
-                        }))
+                        Some(response(id, &result))
                     }
                     None => self.handler.handle(message),
                 },
@@ -476,14 +472,6 @@ fn check_call(caller: &McpCaller, message: &Value) -> Result<(), (i64, String)> 
         ));
     }
     Ok(())
-}
-
-fn error_response(id: &Value, code: i64, message: &str) -> Value {
-    json!({
-        "jsonrpc": JSONRPC_VERSION,
-        "id": id,
-        "error": { "code": code, "message": message }
-    })
 }
 
 #[cfg(test)]

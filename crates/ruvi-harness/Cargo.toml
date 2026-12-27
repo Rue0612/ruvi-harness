@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 ruvi-harness-sandbox.workspace = true
 ruvi-harnessd.workspace = true
-ruvi-plugin-sdk.workspace = true
+ruvi-plugin-sdk = { workspace = true, features = ["tokio"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -5,20 +5,16 @@ use std::io::{self, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
-use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
 use ruvi_harness_sandbox::unix_socket;
+use ruvi_plugin_sdk::jsonrpc::{
+    BoundedLine, INTERNAL_ERROR, JSONRPC_VERSION, METHOD_NOT_FOUND, read_bounded_line,
+};
 use serde_json::{Value, json};
 
 use crate::connection::MAX_DAEMON_LINE_BYTES;
 
-/// JSON-RPC version string sent to `ruvi-harnessd`.
-const JSONRPC_VERSION: &str = "2.0";
 /// Single-request identifier used per short-lived socket call.
 const REQUEST_ID: u64 = 1;
-/// JSON-RPC "method not found", for asks this client doesn't answer.
-const METHOD_NOT_FOUND: i64 = -32601;
-/// JSON-RPC "internal error", when the daemon's error has no code.
-const INTERNAL_ERROR: i64 = -32603;
 
 /// Failure communicating with `ruvi-harnessd` over `daemon.sock`.
 #[derive(Debug, thiserror::Error)]

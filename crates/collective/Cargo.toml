@@ -9,6 +9,7 @@ description = "Editor-agnostic bio-temporal AST memory, TaskCapsule store, 0-tok
 publish = false
 
 [dependencies]
+ruvi-plugin-sdk = { workspace = true, default-features = false }
 serde.workspace = true
 sha2.workspace = true
 serde_json.workspace = true

@@ -171,23 +171,14 @@ fn read_bounded_line<R: BufRead>(
     buf: &mut Vec<u8>,
     max_bytes: usize,
 ) -> io::Result<Option<()>> {
-    use std::io::Read;
-    buf.clear();
-    let cap = u64::try_from(max_bytes)
-        .unwrap_or(u64::MAX)
-        .saturating_add(2);
-    let read = reader.by_ref().take(cap).read_until(b'\n', buf)?;
-    if read == 0 {
-        return Ok(None);
-    }
-    let payload = buf.strip_suffix(b"\n").unwrap_or(buf);
-    if payload.len() > max_bytes {
-        return Err(io::Error::new(
+    match ruvi_plugin_sdk::jsonrpc::read_bounded_bytes(reader, buf, max_bytes)? {
+        ruvi_plugin_sdk::jsonrpc::BoundedLine::Eof => Ok(None),
+        ruvi_plugin_sdk::jsonrpc::BoundedLine::Line(_) => Ok(Some(())),
+        ruvi_plugin_sdk::jsonrpc::BoundedLine::TooLong => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "MCP request line exceeds maximum length",
-        ));
+        )),
     }
-    Ok(Some(()))
 }
 
 #[cfg(test)]
