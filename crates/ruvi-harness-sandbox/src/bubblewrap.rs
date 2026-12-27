@@ -49,10 +49,11 @@ impl Bubblewrap {
     }
 
     /// The command of a new sandbox; the caller appends the other options and
-    /// the program.
+    /// the program. `bwrap` gets nothing of this process: neither its
+    /// environment nor the directory it runs in.
     #[must_use]
     pub(crate) fn command(&self) -> Command {
-        let mut command = Command::new(&self.path);
+        let mut command = clean(&self.path);
         if self.blocks_user_namespaces {
             command.args(NO_USER_NAMESPACES);
         }
@@ -60,9 +61,16 @@ impl Bubblewrap {
     }
 }
 
+/// `bwrap` with an empty environment, in `/`.
+fn clean(bwrap: &Path) -> Command {
+    let mut command = Command::new(bwrap);
+    command.env_clear().current_dir("/");
+    command
+}
+
 /// Whether a trial sandbox runs; an error when `bwrap` itself cannot start.
 fn works(bwrap: &Path, options: &[&str]) -> std::io::Result<bool> {
-    Command::new(bwrap)
+    clean(bwrap)
         .args(options)
         .args(TRIAL_SANDBOX)
         .arg(bwrap)

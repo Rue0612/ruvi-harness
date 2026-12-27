@@ -1,5 +1,5 @@
-environment of bwrap: the daemon's
-bwrap starts in: where the daemon is
+environment of bwrap: empty
+bwrap starts in: /
 --unshare-user
 --disable-userns
 --unshare-all
@@ -95,8 +95,8 @@ bwrap starts in: where the daemon is
 --all
 --check
 
-environment of bwrap: the daemon's
-bwrap starts in: where the daemon is
+environment of bwrap: empty
+bwrap starts in: /
 --unshare-user
 --disable-userns
 --unshare-all
@@ -195,8 +195,8 @@ bwrap starts in: where the daemon is
 --all-targets
 -- -D warnings
 
-environment of bwrap: the daemon's
-bwrap starts in: where the daemon is
+environment of bwrap: empty
+bwrap starts in: /
 --unshare-user
 --disable-userns
 --unshare-all
@@ -292,8 +292,8 @@ bwrap starts in: where the daemon is
 --offline
 --workspace
 
-environment of bwrap: the daemon's
-bwrap starts in: where the daemon is
+environment of bwrap: empty
+bwrap starts in: /
 --unshare-user
 --disable-userns
 --unshare-all
@@ -389,8 +389,8 @@ bwrap starts in: where the daemon is
 --all
 --check
 
-environment of bwrap: the daemon's
-bwrap starts in: where the daemon is
+environment of bwrap: empty
+bwrap starts in: /
 --unshare-user
 --disable-userns
 --unshare-all
@@ -489,8 +489,8 @@ bwrap starts in: where the daemon is
 --all-targets
 -- -D warnings
 
-environment of bwrap: the daemon's
-bwrap starts in: where the daemon is
+environment of bwrap: empty
+bwrap starts in: /
 --unshare-user
 --disable-userns
 --unshare-all

@@ -1,5 +1,5 @@
-environment of bwrap: the daemon's
-bwrap starts in: where the daemon is
+environment of bwrap: empty
+bwrap starts in: /
 --unshare-user
 --disable-userns
 --unshare-all

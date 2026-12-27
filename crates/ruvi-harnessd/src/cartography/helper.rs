@@ -72,7 +72,6 @@ impl IndexerSandbox {
                 nofile: Some(INDEXER_NOFILE),
                 ..ResourceLimits::default()
             },
-            clean_start: true,
         })
     }
 }

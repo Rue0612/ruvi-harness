@@ -127,7 +127,6 @@ impl MergeFileSandbox {
                 nofile: Some(DEFAULT_CONSOLE_NOFILE),
                 ..ResourceLimits::default()
             },
-            clean_start: true,
         })
     }
 }

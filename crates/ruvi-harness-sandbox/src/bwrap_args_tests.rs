@@ -21,7 +21,6 @@ fn git_request() -> SandboxRequest {
         mounts: std::collections::BTreeMap::new(),
         network: Network::None,
         limits: ResourceLimits::default(),
-        clean_start: true,
     }
 }
 

@@ -37,8 +37,6 @@ pub struct SandboxRequest {
     pub network: Network,
     /// Limits of the kernel on what it uses.
     pub limits: ResourceLimits,
-    /// Starts what makes the sandbox with an empty environment, in `/`.
-    pub clean_start: bool,
 }
 
 /// What stands at a path of a sandbox.

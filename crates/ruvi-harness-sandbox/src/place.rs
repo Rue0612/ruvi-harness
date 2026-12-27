@@ -66,9 +66,6 @@ impl Sandboxes {
         };
         let mut command = bubblewrap.command();
         command.args(crate::bwrap_args::bwrap_args(&self.own_program, request));
-        if request.clean_start {
-            command.env_clear().current_dir("/");
-        }
         command.launch(pipes)
     }
 

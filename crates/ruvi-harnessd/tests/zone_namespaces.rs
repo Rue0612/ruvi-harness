@@ -1,5 +1,6 @@
-//! No zone lets its program create a user namespace, with the real daemon as
-//! the trampoline: agents (Zone A), console commands (Zone C) and helpers.
+//! No zone lets its program create a user namespace, or look into another
+//! process of its sandbox, with the real daemon as the trampoline: agents
+//! (Zone A), console commands (Zone C) and helpers.
 #![cfg(target_os = "linux")]
 
 mod ran;
@@ -16,8 +17,13 @@ use ruvi_harness_sandbox::{
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
 /// Reports whether a new user namespace was allowed. The program itself must
 /// run, or a broken zone would look like a safe one.
-const PROBE: &str = "unshare --version >/dev/null || exit 9; \
+const CREATES_ONE: &str = "unshare --version >/dev/null || exit 9; \
     if unshare --user true 2>/dev/null; then echo allowed; else echo refused; fi";
+/// Reports whether it can read what the first process of its sandbox, which is
+/// `bwrap`, was started with.
+const LOOKS_AT_BWRAP: &str = "cat /dev/null && test -d /proc/1 || exit 9; \
+    if cat /proc/1/environ >/dev/null 2>&1; then echo allowed; else echo refused; fi";
+const PROBES: [&str; 2] = [CREATES_ONE, LOOKS_AT_BWRAP];
 
 /// Linux CI must be able to run these tests; elsewhere they are skipped when
 /// `bwrap` is missing or not permitted.
@@ -55,15 +61,45 @@ fn dirs() -> Dirs {
     }
 }
 
-fn probe_args() -> [OsString; 2] {
-    ["-c", PROBE].map(OsString::from)
+/// What a script wrote to its output and its errors.
+type Ran = (Vec<u8>, Vec<u8>);
+
+fn sh(script: &str) -> [OsString; 2] {
+    ["-c", script].map(OsString::from)
 }
 
-#[test]
-fn console_commands_cannot_create_user_namespaces() {
+/// Tries the probes with `run`, which runs a script in a zone.
+fn assert_refused(run: fn(&[OsString]) -> Ran) {
     if !bwrap_works() {
         return;
     }
+    for probe in PROBES {
+        let (stdout, stderr) = run(&sh(probe));
+        let stderr = String::from_utf8_lossy(&stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&stdout),
+            "refused\n",
+            "{probe}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn console_commands_are_refused() {
+    assert_refused(console_command);
+}
+
+#[test]
+fn agents_are_refused() {
+    assert_refused(agent);
+}
+
+#[test]
+fn helpers_are_refused() {
+    assert_refused(helper);
+}
+
+fn console_command(args: &[OsString]) -> Ran {
     let dirs = dirs();
     let path_var = std::env::var_os("PATH");
     let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
@@ -82,22 +118,11 @@ fn console_commands_cannot_create_user_namespaces() {
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
     };
-    let outcome = sandboxes
-        .run_zone_c(&spec, OsStr::new("sh"), &probe_args())
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&outcome.stdout),
-        "refused\n",
-        "{}",
-        String::from_utf8_lossy(&outcome.stderr)
-    );
+    let outcome = sandboxes.run_zone_c(&spec, OsStr::new("sh"), args).unwrap();
+    (outcome.stdout, outcome.stderr)
 }
 
-#[test]
-fn agents_cannot_create_user_namespaces() {
-    if !bwrap_works() {
-        return;
-    }
+fn agent(args: &[OsString]) -> Ran {
     let dirs = dirs();
     let path_var = std::env::var_os("PATH");
     let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
@@ -125,30 +150,19 @@ fn agents_cannot_create_user_namespaces() {
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let (sandbox, _guard) = sandboxes
-        .zone_a(&spec, OsStr::new("sh"), &probe_args())
-        .unwrap();
+    let (sandbox, _guard) = sandboxes.zone_a(&spec, OsStr::new("sh"), args).unwrap();
     let output = ran::to_the_end(sandbox);
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "refused\n",
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    (output.stdout, output.stderr)
 }
 
-#[test]
-fn helpers_cannot_create_user_namespaces() {
-    if !bwrap_works() {
-        return;
-    }
+fn helper(args: &[OsString]) -> Ran {
     let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
     let mut execute = paths(SYSTEM_EXEC_DIRS);
     execute.extend(paths(LOADER_DIRS));
     let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
     let output = ran::to_the_end(sandboxes.sandbox(SandboxRequest {
         program: "/bin/sh".into(),
-        args: probe_args().to_vec(),
+        args: args.to_vec(),
         env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         working_dir: PathBuf::from("/"),
         read: paths(SYSTEM_READ_DIRS),
@@ -157,12 +171,6 @@ fn helpers_cannot_create_user_namespaces() {
         mounts: BTreeMap::new(),
         network: Network::None,
         limits: ResourceLimits::default(),
-        clean_start: true,
     }));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "refused\n",
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    (output.stdout, output.stderr)
 }

@@ -298,7 +298,6 @@ fn zone_request(
         mounts,
         network,
         limits: policy.limits,
-        clean_start: false,
     }
 }
 
