@@ -47,6 +47,10 @@ harness = false
 name = "indexer"
 harness = false
 
+[[test]]
+name = "sandboxes"
+harness = false
+
 [lints]
 workspace = true
 

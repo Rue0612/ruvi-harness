@@ -1,0 +1,192 @@
+//! Where the daemon runs in these tests, and what was asked of `bwrap` there.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use ruvi_harnessd::cartography::find_indexer;
+use ruvi_harnessd::git_reader::find_git;
+
+use super::fake_bwrap::{ASKED_DIR, DAEMON_ENV, SPLIT};
+
+/// The proofs also read Git and parse, which have files of their own.
+pub const PROOFS: &str = "proofs";
+const RUNS_CARGO: &str = "\n-- cargo";
+const RECORD_ENV: &str = "RUVI_SANDBOXES_RECORD";
+const BIN_DIR: &str = "bin";
+const DAEMON_DIR: &str = "daemon";
+const DAEMON_NAME: &str = "ruvi-harnessd";
+const HOME_DIR: &str = "home";
+/// The same depth and beginning on every computer: mounts are sorted by both.
+const PARENT: &str = "/tmp";
+/// Length of a shim's name, which is a hash of the project's path.
+const SHIM_NAME_LEN: usize = 32;
+/// Names with a number or a random part, and what is written for them.
+const NAMES: [(&str, &str); 6] = [
+    ("agent-project-", "agent-project-N"),
+    ("proofs-project-", "proofs-project-N"),
+    ("reader-project-", "reader-project-N"),
+    ("ruvi-ro-empty-", "ruvi-ro-empty-N"),
+    ("merge-", "merge-N"),
+    ("fake-", "fake-N"),
+];
+
+/// Makes the daemon ask for the sandboxes of one use.
+pub type Ask = fn(&Place);
+
+pub struct Place {
+    root: PathBuf,
+}
+
+/// Starts this binary again as the daemon, with a `$PATH` and a home of its
+/// own.
+pub fn run_again() {
+    let real = Path::new(env!("CARGO_BIN_EXE_ruvi-harnessd"));
+    let Some(indexer) = find_indexer(real) else {
+        let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
+        assert!(!in_ci, "the indexer must be built in CI");
+        println!("skipped sandboxes: run `cargo build --workspace` first");
+        return;
+    };
+    let tmp = tempfile::Builder::new()
+        .prefix("ruvi-sandboxes-")
+        .tempdir_in(PARENT)
+        .unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let dirs = [BIN_DIR, DAEMON_DIR, HOME_DIR, ASKED_DIR].map(|name| root.join(name));
+    for dir in &dirs {
+        fs::create_dir(dir).unwrap();
+    }
+    let [bin, daemon, home, _] = dirs;
+    let me = std::env::current_exe().unwrap();
+    symlink(&me, bin.join("bwrap")).unwrap();
+    symlink(system_git(), bin.join("git")).unwrap();
+    script(&bin.join("cargo"));
+    fs::copy(real, daemon.join(DAEMON_NAME)).unwrap();
+    fs::copy(&indexer, daemon.join(indexer.file_name().unwrap())).unwrap();
+    let status = Command::new(me)
+        .current_dir(&root)
+        .env("PATH", &bin)
+        .env("HOME", &home)
+        .env("TMPDIR", &root)
+        .env_remove("XDG_RUNTIME_DIR")
+        .env(DAEMON_ENV, &root)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
+}
+
+/// A program that does nothing.
+pub fn script(path: &Path) {
+    fs::write(path, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn system_git() -> PathBuf {
+    let path_var = std::env::var_os("PATH");
+    let git = find_git(path_var.as_deref()).expect("git in PATH");
+    git.canonicalize().unwrap()
+}
+
+impl Place {
+    pub fn here() -> Self {
+        Self {
+            root: PathBuf::from(std::env::var_os(DAEMON_ENV).unwrap()),
+        }
+    }
+
+    pub fn daemon(&self) -> PathBuf {
+        self.root.join(DAEMON_DIR).join(DAEMON_NAME)
+    }
+
+    /// A new directory of this name.
+    pub fn dir(&self, name: &str) -> PathBuf {
+        let dir = self.root.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Whether `ask` asks for the sandboxes that are written down for `name`.
+    pub fn asks_as_recorded(&self, name: &str, ask: Ask) -> bool {
+        self.take();
+        ask(self);
+        let mut asked = self.take();
+        if name == PROOFS {
+            asked.retain(|sandbox| sandbox.contains(RUNS_CARGO));
+        }
+        assert!(!asked.is_empty(), "{name} asked for no sandbox");
+        let asked = asked.into_iter().collect::<Vec<_>>().join("\n");
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/sandboxes/recorded")
+            .join(format!("{name}.txt"));
+        if std::env::var_os(RECORD_ENV).is_some() {
+            fs::write(file, asked).unwrap();
+            return true;
+        }
+        let recorded = fs::read_to_string(&file).unwrap_or_default();
+        if recorded == asked {
+            return true;
+        }
+        let new = asked.lines().collect::<BTreeSet<_>>();
+        let old = recorded.lines().collect::<BTreeSet<_>>();
+        for line in old.difference(&new) {
+            println!("{name}: - {line}");
+        }
+        for line in new.difference(&old) {
+            println!("{name}: + {line}");
+        }
+        println!("{name}: now asks for\n{asked}");
+        false
+    }
+
+    /// The different sandboxes asked for since the last time, as text.
+    fn take(&self) -> BTreeSet<String> {
+        let mut asked = BTreeSet::new();
+        for file in fs::read_dir(self.root.join(ASKED_DIR)).unwrap() {
+            let file = file.unwrap().path();
+            asked.insert(self.readable(&fs::read_to_string(&file).unwrap()));
+            fs::remove_file(file).unwrap();
+        }
+        asked
+    }
+
+    /// An option on each line, without what differs between two runs or two
+    /// computers.
+    fn readable(&self, asked: &str) -> String {
+        let git = system_git();
+        let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref());
+        let helpers = helpers.unwrap().unwrap_or_default();
+        let mut text = String::new();
+        for (at, part) in asked.split(SPLIT).enumerate() {
+            let part = part
+                .replace(self.root.to_str().unwrap(), "$ROOT")
+                .replace(helpers.to_str().unwrap(), "$GIT_HELPERS");
+            let part = match part.strip_prefix(git.to_str().unwrap()) {
+                Some("") => "$GIT".to_owned(),
+                _ => part.split('/').map(plain).collect::<Vec<_>>().join("/"),
+            };
+            if at > 0 {
+                text.push(if at < 3 || part.starts_with("--") {
+                    '\n'
+                } else {
+                    ' '
+                });
+            }
+            text.push_str(&part.replace('\n', "\\n"));
+        }
+        text.push('\n');
+        text
+    }
+}
+
+fn plain(name: &str) -> &str {
+    if name.len() == SHIM_NAME_LEN && name.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return "SHIM";
+    }
+    NAMES
+        .iter()
+        .find(|(start, _)| name.starts_with(start))
+        .map_or(name, |(_, plain)| plain)
+}
