@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::io;
 
+use crate::bwrap::WORKTREE_DOT_ENV;
 use crate::canary::is_sensitive_env_key;
 
 /// Minimum length of a value the secret check looks for, to avoid false
@@ -18,7 +19,7 @@ const LINE_ENDS: [char; 2] = ['\r', '\n'];
 /// comment after a space.
 const READINGS_WITHOUT_COMMENT: usize = 2;
 /// Characters that open and close a quoted value.
-const QUOTES: [char; 3] = ['"', '\'', '`'];
+pub(crate) const QUOTES: [char; 3] = ['"', '\'', '`'];
 
 const NOT_AN_ASSIGNMENT: &str =
     "is not a KEY=value line. A value with several lines needs quotes around it";
@@ -118,7 +119,7 @@ fn shortest_watched<'a>(readings: impl Iterator<Item = &'a str>) -> BTreeSet<Str
 
 /// Each line of `value` on its own, so that a part of the value is recognized
 /// too; the whole value when all of its lines are short.
-fn watched_lines(value: &str) -> BTreeSet<String> {
+pub(crate) fn watched_lines(value: &str) -> BTreeSet<String> {
     let lines: BTreeSet<String> = value
         .split(LINE_ENDS)
         .map(str::trim)
@@ -137,7 +138,7 @@ fn is_pem_frame(line: &str) -> bool {
 }
 
 /// Decodes the backslash escapes of a double-quoted value.
-fn unescape(value: &str) -> String {
+pub(crate) fn unescape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
     while let Some(ch) = chars.next() {
@@ -325,13 +326,18 @@ fn next_line(text: &str, from: usize) -> usize {
     }
 }
 
-/// The error for the line of `text` that holds `at`.
+/// The error for the line of `text`, a `.env`, that holds `at`.
 pub(crate) fn refused(text: &str, at: usize, why: &str) -> io::Error {
+    refused_in(WORKTREE_DOT_ENV, text, at, why)
+}
+
+/// The same for the worktree's `file`.
+pub(crate) fn refused_in(file: &str, text: &str, at: usize, why: &str) -> io::Error {
     let before = &text[..at];
     let line = 1 + before.matches(LINE_ENDS).count() - before.matches("\r\n").count();
     io::Error::new(
         io::ErrorKind::InvalidData,
-        format!("the agent was not started: line {line} of the worktree's .env {why}."),
+        format!("the agent was not started: line {line} of the worktree's {file} {why}."),
     )
 }
 

@@ -61,6 +61,8 @@ mod egress_tls;
 mod env_file;
 mod env_guards;
 mod env_overlay;
+mod envrc;
+mod envrc_word;
 pub mod exec;
 #[cfg(target_os = "linux")]
 mod exec_relay;
@@ -106,6 +108,7 @@ pub use self::egress_proxy::{
 };
 #[cfg(unix)]
 pub use self::egress_proxy::{EgressProxyServer, LoopbackNetBridge};
+pub use self::envrc::watch_envrc;
 pub use self::git_shim::{GIT_SHIM_SAFETY_ARGS, GitShimDecision, classify_git};
 pub use self::helper::{HelperSpec, helper_bwrap_args};
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};

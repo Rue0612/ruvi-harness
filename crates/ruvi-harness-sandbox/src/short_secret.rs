@@ -87,7 +87,8 @@ pub(crate) fn refuse_short_secrets(text: &str, entries: &[EnvEntry<'_>]) -> io::
     Ok(())
 }
 
-fn is_short(value: &str) -> bool {
+/// Whether a secret is too short to look for, and no switch.
+pub(crate) fn is_short(value: &str) -> bool {
     value.len() < MIN_WATCHED_LEN && !SWITCH_VALUES.iter().any(|s| value.eq_ignore_ascii_case(s))
 }
 
