@@ -57,6 +57,8 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
     Capability::Review,
     Capability::EditorRead,
     Capability::ProjectRead,
+    // For the other open Ruvis (`other_ruvis.rs`).
+    Capability::ListenLocal,
 ];
 
 #[cfg(unix)]
@@ -97,6 +99,7 @@ pub async fn run() -> io::Result<()> {
     plugin.chats.finish().await;
     #[cfg(unix)]
     if let Some(session) = &plugin.session {
+        session.others.close();
         plugin.texts.finish(session.config.saved_chats_days);
     }
     host.close();
@@ -453,3 +456,7 @@ pub(crate) async fn show(host: &Host, ui: bool, level: Level, message: String) {
 #[cfg(test)]
 #[path = "plugin_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "plugin_elsewhere_tests.rs"]
+mod elsewhere_tests;
