@@ -64,18 +64,32 @@ struct Open {
     one: Option<For>,
     /// The role whose models are listed; `None` for the list of roles.
     at: Option<Role>,
+    /// Whether a background `ask: true` probe is still running.
+    probing: bool,
     rows: Vec<Row>,
 }
 
 impl Open {
-    fn screen(&self) -> Screen {
-        let Some(role) = self.at else {
-            return roles(&self.choices);
-        };
-        let now = match (&self.one, role) {
+    fn now(&self, role: Role) -> Option<&Choice> {
+        match (&self.one, role) {
             (Some(one), Role::ThisChat) => one.now.as_ref(),
             _ => self.choices.own(role),
+        }
+    }
+
+    fn initial_cursor(&self) -> Option<usize> {
+        let active = self.at.and_then(|role| {
+            let target = Row::Pick(self.now(role).cloned());
+            self.rows.iter().position(|row| *row == target)
+        });
+        active.or_else(|| self.rows.iter().position(|row| *row != Row::Text))
+    }
+
+    fn screen(&self) -> Screen {
+        let Some(role) = self.at else {
+            return roles(&self.choices, self.probing);
         };
+        let now = self.now(role);
         let top = match &self.one {
             None => Top::Role,
             Some(For {
@@ -89,7 +103,7 @@ impl Open {
                 in_team: card.in_team,
             },
         };
-        models(&self.choices, role, now, &top)
+        models(&self.choices, role, now, &top, self.probing)
     }
 
     /// The window as it is now, keeping what each line does.
@@ -120,7 +134,7 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
-            cursor: None,
+            cursor: self.initial_cursor(),
             keys: view_keys,
         }
     }
@@ -149,6 +163,10 @@ fn parse(answer: Value) -> Result<Choices, String> {
     serde_json::from_value(answer).map_err(|err| err.to_string())
 }
 
+fn needs_probe(choices: &Choices) -> bool {
+    choices.agents.iter().any(|agent| agent.models.is_empty())
+}
+
 impl ModelsView {
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
         // A panic while holding the lock leaves the state usable.
@@ -157,27 +175,63 @@ impl ModelsView {
 
     /// Opens the window: on the roles, or on `one` agent's own models.
     pub async fn show(&self, host: &Host, socket: PathBuf, keys: KeysConfig, one: Option<For>) {
-        let choices = ask(&socket, "model/list", json!({ "ask": true })).await;
+        let choices = ask(&socket, "model/list", json!({ "ask": false })).await;
         let choices = match choices.and_then(parse) {
             Ok(choices) => choices,
             Err(problem) => return tell(host, Level::Warn, problem).await,
         };
+        let previous = self.lock().take();
+        if let Some(previous) = previous {
+            close(host, previous.view).await;
+        }
+        let probing = needs_probe(&choices);
         let mut open = Open {
             view: 0,
             at: one.as_ref().map(|_| Role::ThisChat),
             keys,
             choices,
             one,
+            probing,
             rows: Vec::new(),
         };
         let list = open.list();
         match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
             Ok(ViewRef { view: ViewId(view) }) => {
                 open.view = view;
-                *self.lock() = Some(open);
+                let replaced = self.lock().replace(open);
+                if let Some(replaced) = replaced {
+                    close(host, replaced.view).await;
+                }
+                if probing {
+                    let (this, host) = (self.clone(), host.clone());
+                    tokio::spawn(async move { this.refresh(&host, &socket, view).await });
+                }
             }
             Err(err) => tell(host, Level::Error, err.message).await,
         }
+    }
+
+    /// Probes uncached drivers in the background and refreshes `view` if it is
+    /// still open.
+    async fn refresh(&self, host: &Host, socket: &Path, view: u64) {
+        let probed = ask(socket, "model/list", json!({ "ask": true }))
+            .await
+            .and_then(parse);
+        let update = {
+            let mut open = self.lock();
+            let Some(shown) = open.as_mut().filter(|o| o.view == view) else {
+                return;
+            };
+            shown.probing = false;
+            if let Ok(choices) = probed {
+                shown.choices = choices;
+            }
+            UiUpdateParams {
+                view: ViewId(view),
+                content: shown.list(),
+            }
+        };
+        let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
     }
 
     /// Takes a `ui/key` of this window. `None` when it isn't its own, or

@@ -44,14 +44,39 @@ fn picks(screen: &Screen) -> Vec<Option<Choice>> {
 
 #[test]
 fn every_role_shows_its_choice_or_the_default() {
-    let screen = roles(&choices());
+    let screen = roles(&choices(), false);
     let lines = texts(&screen);
     assert!(lines[0].starts_with("Default") && lines[0].ends_with("claude · sonnet"));
     assert!(lines[1].starts_with("Chats") && lines[1].ends_with("default"));
-    assert!(lines[3].starts_with("Team agents") && lines[3].ends_with("claude · opus"));
-    let rows: Vec<&Row> = screen.rows[..4].iter().collect();
+    assert!(lines[2].starts_with("Team agents") && lines[2].ends_with("claude · opus"));
+    let rows: Vec<&Row> = screen.rows[..3].iter().collect();
     assert_eq!(rows, HOME_ROLES.map(Row::Role).iter().collect::<Vec<_>>());
     assert_eq!(screen.lines.len(), screen.rows.len());
+}
+
+#[test]
+fn orchestrator_role_and_footer_note_are_omitted() {
+    assert_eq!(HOME_ROLES, [Role::Default, Role::Chats, Role::Team]);
+    assert_eq!(CHAT_ROLES, [Role::ThisChat, Role::Team, Role::Default]);
+    let screen = roles(&choices(), false);
+    let joined = texts(&screen).join("\n").to_lowercase();
+    assert!(!joined.contains("orchestrator"), "{joined}");
+}
+
+#[test]
+fn probing_shows_inline_loading_indicator() {
+    let mut uncached = choices();
+    uncached.agents[1].models.clear();
+
+    let roles_loading = texts(&roles(&uncached, true)).join("\n");
+    assert!(roles_loading.contains(PROBING_ROLES), "{roles_loading}");
+    let roles_ready = texts(&roles(&uncached, false)).join("\n");
+    assert!(!roles_ready.contains(PROBING_ROLES), "{roles_ready}");
+
+    let models_loading =
+        texts(&models(&uncached, Role::Default, None, &Top::Role, true)).join("\n");
+    assert!(models_loading.contains(PROBING_AGENT), "{models_loading}");
+    assert!(!models_loading.contains(NO_MODELS), "{models_loading}");
 }
 
 /// An agent that told no model is offered as it is, and the model in use is
@@ -59,7 +84,7 @@ fn every_role_shows_its_choice_or_the_default() {
 #[test]
 fn a_chat_picks_from_the_models_of_each_agent() {
     let now = choice("claude", Some("sonnet"));
-    let screen = models(&choices(), Role::ThisChat, Some(&now), &Top::Tabs);
+    let screen = models(&choices(), Role::ThisChat, Some(&now), &Top::Tabs, false);
     assert_eq!(
         picks(&screen),
         [
@@ -80,7 +105,7 @@ fn a_chat_picks_from_the_models_of_each_agent() {
 #[test]
 fn a_role_can_use_the_default() {
     let now = choice("claude", None);
-    let screen = models(&choices(), Role::Team, Some(&now), &Top::Role);
+    let screen = models(&choices(), Role::Team, Some(&now), &Top::Role, false);
     assert_eq!(&picks(&screen)[..2], [None, Some(now)],);
     assert!(texts(&screen).contains(&"Use the default  claude · sonnet".to_owned()));
 }
@@ -100,7 +125,7 @@ fn an_agent_of_a_team_keeps_its_agent() {
             id: "claude-6",
             in_team,
         };
-        models(&choices(), Role::ThisChat, Some(&now), &top)
+        models(&choices(), Role::ThisChat, Some(&now), &top, false)
     };
     let team = of(true);
     assert_eq!(texts(&team)[0], "Model of: claude-6");
@@ -115,10 +140,10 @@ fn an_agent_of_a_team_keeps_its_agent() {
 fn an_agent_without_models_says_why() {
     let mut choices = choices();
     choices.agents[1].models.clear();
-    let screen = models(&choices, Role::Default, None, &Top::Role);
+    let screen = models(&choices, Role::Default, None, &Top::Role, false);
     assert!(texts(&screen).join("\n").contains("It lists no models."));
     choices.agents[1].problem = Some("no sandbox".to_owned());
-    let screen = models(&choices, Role::Default, None, &Top::Role);
+    let screen = models(&choices, Role::Default, None, &Top::Role, false);
     assert!(
         texts(&screen)
             .join("\n")

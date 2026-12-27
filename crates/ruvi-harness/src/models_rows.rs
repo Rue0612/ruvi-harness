@@ -14,6 +14,10 @@ const SEPARATOR: &str = " · ";
 const BY_ITSELF: &str = "the one it uses by itself";
 /// Under an agent that has none to choose from.
 const NO_MODELS: &str = "It lists no models.";
+/// Shown while background probes check agents for available models.
+const PROBING_ROLES: &str = "Checking agents for available models...";
+/// Shown under an uncached agent while its models are being probed.
+const PROBING_AGENT: &str = "Checking available models...";
 /// The line that drops a role's own choice.
 const USE_DEFAULT: &str = "Use the default";
 /// Columns of the parts of a role's line.
@@ -58,7 +62,6 @@ pub struct AgentModels {
 pub struct Choices {
     pub default: Option<Choice>,
     pub chats: Option<Choice>,
-    pub orchestrator: Option<Choice>,
     pub team: Option<Choice>,
     pub agents: Vec<AgentModels>,
 }
@@ -71,7 +74,6 @@ impl Choices {
             Role::ThisChat => None,
             Role::Default => self.default.as_ref(),
             Role::Chats => self.chats.as_ref(),
-            Role::Orchestrator => self.orchestrator.as_ref(),
             Role::Team => self.team.as_ref(),
         }
     }
@@ -85,19 +87,13 @@ pub enum Role {
     ThisChat,
     Default,
     Chats,
-    Orchestrator,
     Team,
 }
 
 /// The roles of the home's list.
-pub const HOME_ROLES: [Role; 4] = [Role::Default, Role::Chats, Role::Orchestrator, Role::Team];
+pub const HOME_ROLES: [Role; 3] = [Role::Default, Role::Chats, Role::Team];
 /// The roles on top of a chat's window.
-pub const CHAT_ROLES: [Role; 4] = [
-    Role::ThisChat,
-    Role::Orchestrator,
-    Role::Team,
-    Role::Default,
-];
+pub const CHAT_ROLES: [Role; 3] = [Role::ThisChat, Role::Team, Role::Default];
 
 impl Role {
     #[must_use]
@@ -106,7 +102,6 @@ impl Role {
             Self::ThisChat => "This chat",
             Self::Default => "Default",
             Self::Chats => "Chats",
-            Self::Orchestrator => "Orchestrator",
             Self::Team => "Team agents",
         }
     }
@@ -116,7 +111,6 @@ impl Role {
             Self::ThisChat => "the agent you are talking to",
             Self::Default => "used by all the others",
             Self::Chats => "the agents you talk to",
-            Self::Orchestrator => "splits the work into tasks",
             Self::Team => "each does one task of a plan",
         }
     }
@@ -134,10 +128,6 @@ impl Role {
                 "Agents that already work keep their model.",
             ],
             Self::Chats | Self::Team => &["Agents that start from now on use it."],
-            Self::Orchestrator => &[
-                "Nothing starts an orchestrator yet.",
-                "Your choice is kept for it.",
-            ],
         }
     }
 }
@@ -202,7 +192,7 @@ impl Screen {
 
 /// Every role, and what is chosen for it.
 #[must_use]
-pub fn roles(choices: &Choices) -> Screen {
+pub fn roles(choices: &Choices, probing: bool) -> Screen {
     let mut screen = Screen::default();
     for role in HOME_ROLES {
         let value = match choices.own(role) {
@@ -218,18 +208,23 @@ pub fn roles(choices: &Choices) -> Screen {
         screen.add(line, Row::Role(role));
     }
     screen.text("", Style::Normal);
+    if probing {
+        screen.text(PROBING_ROLES, Style::Muted);
+    }
     screen.text("Agents that already work keep their model.", Style::Muted);
-    screen.text(
-        "Nothing starts an orchestrator yet: its choice is kept.",
-        Style::Muted,
-    );
     screen
 }
 
 /// The models to pick from for `role`, under `top`. `now` marks the one it
 /// has.
 #[must_use]
-pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, top: &Top<'_>) -> Screen {
+pub fn models(
+    choices: &Choices,
+    role: Role,
+    now: Option<&Choice>,
+    top: &Top<'_>,
+    probing: bool,
+) -> Screen {
     let mut screen = Screen::default();
     match *top {
         Top::Role => screen.text(&format!("Model of: {}", role.name()), Style::Accent),
@@ -289,10 +284,14 @@ pub fn models(choices: &Choices, role: Role, now: Option<&Choice>, top: &Top<'_>
             screen.add(line, Row::Pick(Some(choice)));
         }
         if agent.models.is_empty() {
-            let why = agent.problem.as_deref().map_or_else(
-                || NO_MODELS.to_owned(),
-                |problem| format!("Its models can't be listed: {}", clean(problem)),
-            );
+            let why = if probing && agent.problem.is_none() {
+                PROBING_AGENT.to_owned()
+            } else {
+                agent.problem.as_deref().map_or_else(
+                    || NO_MODELS.to_owned(),
+                    |problem| format!("Its models can't be listed: {}", clean(problem)),
+                )
+            };
             screen.text(&format!("    {why}"), Style::Muted);
         }
     }
