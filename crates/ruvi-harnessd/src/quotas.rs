@@ -305,6 +305,8 @@ impl QuotaEnforcer {
         let elsewhere_bytes = self.disk.elsewhere().map_err(unknown)?;
         let used_bytes = own_bytes.saturating_add(elsewhere_bytes);
         self.own().disk_bytes_used = used_bytes;
+        // Also above the limit: files may have gone since.
+        let told = self.disk.tell(own_bytes);
         let limit_bytes = self.config.max_disk_bytes;
         if used_bytes >= limit_bytes {
             return Err(QuotaError::DiskBudgetExceeded {
@@ -313,7 +315,7 @@ impl QuotaEnforcer {
                 limit_bytes,
             });
         }
-        self.disk.tell(own_bytes).map_err(unknown)
+        told.map_err(unknown)
     }
 
     /// Accumulates token and cost consumption and trips the session circuit
@@ -377,6 +379,24 @@ impl QuotaEnforcer {
     pub fn own_places(&self, kind: LeaseKind) -> usize {
         let own = self.own();
         own.leases.values().filter(|(k, _, _)| *k == kind).count()
+    }
+
+    /// Whether one more agent may run here, now or once another project gives
+    /// a place back. Never waits: this goes by what was seen last.
+    ///
+    /// A service that has places itself doesn't count on those of others. Two
+    /// that did would wait for each other forever.
+    #[must_use]
+    pub fn may_get_a_place(&self) -> bool {
+        let own = self.own_places(LeaseKind::Agent);
+        let limit = self.config.max_global_agents;
+        own < limit && (own == 0 || self.places.last_taken().0 < limit)
+    }
+
+    /// Whether something was spent that the others can't see yet.
+    #[must_use]
+    pub fn owes(&self) -> bool {
+        self.spend.is_unwritten()
     }
 
     fn allocate_lease(&self, kind: LeaseKind, task_id: String, place: Place) -> u64 {

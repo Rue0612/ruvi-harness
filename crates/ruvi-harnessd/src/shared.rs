@@ -110,10 +110,12 @@ impl SharedDir {
     /// `err` of reading the file `name`, with what the user can do.
     pub(crate) fn unreadable(&self, name: &str, err: &io::Error) -> io::Error {
         let path = self.0.join(name);
-        let why = format!(
-            "`{}` can't be read ({err}); delete it to start it again",
-            path.display()
-        );
+        let mut why = format!("`{}` can't be read: {err}", path.display());
+        // Anything else may pass, and then the file is still good.
+        let damaged = [io::ErrorKind::InvalidData, io::ErrorKind::UnexpectedEof];
+        if damaged.contains(&err.kind()) {
+            why.push_str("; delete it to start it again");
+        }
         io::Error::new(err.kind(), why)
     }
 
@@ -143,15 +145,19 @@ pub(crate) fn say(text: impl Display) {
     let _ = writeln!(io::stderr(), "ruvi-harnessd: {text}");
 }
 
-/// The plain file at `path`, made when it is missing.
+/// The plain file at `path`, made when it is missing. An error names it.
 pub(crate) fn open_or_make(path: &Path) -> io::Result<File> {
     let made = private_options().create_new(true).write(true).open(path);
-    match made {
+    let file = match made {
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
             open_plain(path, private_options().write(true))
         }
         made => made,
-    }
+    };
+    file.map_err(|err| {
+        let why = format!("`{}` can't be used: {err}", path.display());
+        io::Error::new(err.kind(), why)
+    })
 }
 
 /// Opens `path` only when it is a plain file itself, no link to one. A pipe

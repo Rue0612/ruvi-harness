@@ -168,12 +168,18 @@ impl DaySpend {
         }
     }
 
+    /// Whether something could not be written yet.
+    #[must_use]
+    pub fn is_unwritten(&self) -> bool {
+        self.known().unwritten != (0, 0)
+    }
+
     /// Writes what could not be written before.
     ///
     /// # Errors
     /// When it still can't.
     pub fn keep(&self) -> io::Result<()> {
-        if self.known().unwritten == (0, 0) {
+        if !self.is_unwritten() {
             return Ok(());
         }
         let changing = self.dir.change()?;

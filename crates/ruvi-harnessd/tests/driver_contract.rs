@@ -118,6 +118,7 @@ fn prompt_contract_modes_and_fields_round_trip() {
             session_id: raw["sessionId"].as_str().unwrap().to_owned(),
             prompt: raw["prompt"].as_str().unwrap().to_owned(),
             mode: expected_mode,
+            extra_usage: false,
         };
         let encoded = serde_json::to_value(&req).unwrap();
         assert_eq!(encoded["mode"], raw["mode"]);
@@ -184,6 +185,7 @@ fn driver_events_contract_round_trips_present_and_absent_usage_and_quota() {
                 retry_after_secs: Some(300),
                 http_status: Some(429),
                 recoverable: true,
+                extra_usage: true,
             }),
         ),
         (

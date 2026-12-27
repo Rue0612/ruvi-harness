@@ -313,6 +313,12 @@ fn what_other_projects_use_must_be_known_before_anything_is_removed() {
     let (_, why) = fx.sup.make_room(&fx.store).unwrap_err();
     assert!(why.contains("other.bytes"), "{why}");
     assert!(finished.iter().all(|made| made.path.exists()));
+
+    // They alone take more than the limit.
+    std::fs::write(told.join("other.bytes"), u64::MAX.to_string()).unwrap();
+    let (_, why) = fx.sup.make_room(&fx.store).unwrap_err();
+    assert!(why.contains("in other projects"), "{why}");
+    assert!(finished.iter().all(|made| made.path.exists()));
 }
 
 /// Neither a new agent nor an old chat whose worktree is gone gets one, and

@@ -101,6 +101,7 @@ mod optional_mode;
 pub mod peer;
 #[cfg(unix)]
 pub mod places;
+pub mod plan_limits;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;
@@ -140,6 +141,8 @@ mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
 #[cfg(unix)]
+mod supervisor_plan;
+#[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 #[cfg(unix)]
@@ -156,6 +159,8 @@ pub mod supervisor_surgical_map;
 mod supervisor_team;
 #[cfg(unix)]
 mod supervisor_team_ask;
+#[cfg(unix)]
+mod supervisor_team_back;
 #[cfg(unix)]
 mod supervisor_team_clash;
 mod supervisor_team_contracts;

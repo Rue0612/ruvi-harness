@@ -20,8 +20,9 @@ use crate::lifetime::Lifetime;
 use crate::limits::Limits;
 use crate::models::Models;
 use crate::peer::PeerAsk;
+use crate::plan_limits::PlanLimits;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
-use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
+use crate::quotas::{QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::TaskRepoRegistry;
 use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
@@ -41,8 +42,8 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 /// JSON-RPC error code: internal daemon error.
 pub const INTERNAL_ERROR: i64 = -32603;
-/// JSON-RPC error code: global agent, command, disk, token, or cost quota
-/// exhausted.
+/// JSON-RPC error code: global disk, token, or cost quota exhausted, or not
+/// known.
 pub const QUOTA_EXHAUSTED: i64 = -32001;
 /// JSON-RPC error code: task/repository registry validation or confinement
 /// failure.
@@ -62,9 +63,10 @@ pub const NOT_SIGNED_IN: i64 = -32008;
 /// The daemon makes place for another one. The request was not done: send it
 /// again once the next daemon runs.
 pub const RESTARTING: i64 = -32009;
-/// Another project's service has what all of them share for too long. The
-/// request was not done, and may work in a moment.
-pub const SHARED_BUSY: i64 = -32010;
+/// All places for agents or commands are taken, or another project's service
+/// has what all of them share for too long. The request was not done, and may
+/// work in a moment.
+pub const NOT_NOW: i64 = -32010;
 
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;
@@ -99,6 +101,8 @@ pub struct Supervisor {
     pub(crate) goals: Goals,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
+    /// The plans that ran out.
+    pub(crate) plans: PlanLimits,
     /// The AI models the user chose.
     pub(crate) models: Models,
     /// The sign-in that waits for the user.
@@ -109,26 +113,6 @@ pub struct Supervisor {
     pub(crate) shared: SharedDir,
     /// The file `config` comes from.
     config_file: Option<PathBuf>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AcquireParams {
-    task_id: String,
-    kind: LeaseKind,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReleaseParams {
-    lease_id: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RecordUsageParams {
-    tokens: u64,
-    cost_micros: u64,
 }
 
 impl Supervisor {
@@ -178,6 +162,8 @@ impl Supervisor {
             chats: Chats::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),
+            // Each project asks for itself, so a yes to pay never counts in another.
+            plans: PlanLimits::new(collective.data_dir()),
             repo_cache: RepoRootCache::default(),
             shared,
             collective,
@@ -317,6 +303,7 @@ impl Supervisor {
             "model/list" => Ok(self.handle_model_ask(&params)),
             "model/set" => self.handle_model_set(params),
             _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
+            "plan/answer" => self.handle_plan_answer(params),
             "limit/list" => self.handle_limit_list(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
@@ -353,34 +340,6 @@ impl Supervisor {
         self.add_life(&mut status);
         Ok(status)
     }
-
-    fn handle_quota_acquire(&self, params: Value) -> RpcResult {
-        let req: AcquireParams = parse_params(params)?;
-        let lease_id = match req.kind {
-            LeaseKind::Agent => self.quotas.acquire_agent(req.task_id),
-            LeaseKind::Command => self.quotas.acquire_command(req.task_id),
-        }
-        .map_err(map_quota_error)?;
-        Ok(json!({
-            "leaseId": lease_id,
-            "snapshot": self.quotas.snapshot(),
-        }))
-    }
-
-    fn handle_quota_release(&self, params: Value) -> RpcResult {
-        let req: ReleaseParams = parse_params(params)?;
-        let kind = self.quotas.release(req.lease_id).map_err(map_quota_error)?;
-        Ok(json!({
-            "kind": kind,
-            "snapshot": self.quotas.snapshot(),
-        }))
-    }
-
-    fn handle_quota_record(&self, params: Value) -> RpcResult {
-        let req: RecordUsageParams = parse_params(params)?;
-        self.record_usage(req.tokens, req.cost_micros)?;
-        Ok(json!({ "snapshot": self.quota_snapshot() }))
-    }
 }
 
 pub(crate) fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, RpcError> {
@@ -389,7 +348,9 @@ pub(crate) fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Resul
 
 pub(crate) fn map_quota_error(err: QuotaError) -> RpcError {
     match err {
-        QuotaError::Busy(_) => (SHARED_BUSY, err.to_string()),
+        QuotaError::AgentsExhausted { .. }
+        | QuotaError::CommandsExhausted { .. }
+        | QuotaError::Busy(_) => (NOT_NOW, err.to_string()),
         QuotaError::UnknownLease(_) => (INVALID_PARAMS, err.to_string()),
         other => (QUOTA_EXHAUSTED, other.to_string()),
     }

@@ -265,6 +265,9 @@ fn services_of_several_projects_share_every_limit() {
     two.check_disk(50).unwrap();
     let err = one.check_disk(60).unwrap_err();
     assert!(err.to_string().contains("other projects"), "{err}");
+    // Files went, and there is still too much: the others hear it anyway.
+    assert!(one.check_disk(55).is_err());
+    two.check_disk(44).unwrap();
     one.check_disk(1).unwrap();
 
     one.record_usage(6, 0).unwrap();

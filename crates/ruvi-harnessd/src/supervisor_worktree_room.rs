@@ -13,8 +13,15 @@ impl Supervisor {
     /// When that is not enough. Nothing else is ever removed.
     pub(crate) fn make_room(&self, store: &WorktreeStore) -> Result<(), RpcError> {
         let mut full = match self.check_disk() {
-            Err(full @ QuotaError::DiskBudgetExceeded { .. }) => full,
-            // When nobody knows how much is used, nothing is removed for it.
+            // Others alone are above it, so nothing here would help.
+            Err(
+                full @ QuotaError::DiskBudgetExceeded {
+                    elsewhere_bytes,
+                    limit_bytes,
+                    ..
+                },
+            ) if elsewhere_bytes < limit_bytes => full,
+            // Or nobody knows how much is used.
             other => return other.map_err(map_quota_error),
         };
         for id in self.finished_worktrees(store) {

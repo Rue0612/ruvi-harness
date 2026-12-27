@@ -2,13 +2,14 @@
 //! inside the harness (decision `0057`). Only the user reaches the daemon's
 //! socket; no tool of an agent leads here.
 
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{AGENT_ERROR, INVALID_PARAMS, RpcError, RpcResult, Supervisor, err_code, parse_params};
+use super::{AGENT_ERROR, INVALID_PARAMS, NOT_NOW, RpcError, RpcResult, Supervisor, parse_params};
 use crate::agents::AgentSlot;
 use crate::limits::{Chosen, Figure};
 
@@ -45,6 +46,11 @@ struct LimitSetParams {
     repo_path: Option<PathBuf>,
     #[serde(default)]
     id: Option<String>,
+}
+
+fn not_changed(err: &io::Error) -> RpcError {
+    let busy = err.kind() == io::ErrorKind::TimedOut;
+    (if busy { NOT_NOW } else { AGENT_ERROR }, err.to_string())
 }
 
 impl Supervisor {
@@ -92,7 +98,7 @@ impl Supervisor {
                 Figure::Cost => saved.all.cost = Some(cap),
                 Figure::Tokens => saved.all.tokens = Some(cap),
             })
-            .map_err(err_code(AGENT_ERROR))
+            .map_err(|err| not_changed(&err))
     }
 
     fn set_each(&self, figure: Figure, cap: Option<u64>) -> Result<(), RpcError> {
@@ -102,7 +108,7 @@ impl Supervisor {
                 Figure::Cost => saved.each.cost = chosen,
                 Figure::Tokens => saved.each.tokens = chosen,
             })
-            .map_err(err_code(AGENT_ERROR))
+            .map_err(|err| not_changed(&err))
     }
 
     fn list_limits(&self, slot: Option<&Arc<AgentSlot>>) -> Value {

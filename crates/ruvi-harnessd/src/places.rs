@@ -73,6 +73,7 @@ impl Places {
         let _changing = self.shared.change()?;
         ensure_private_dir(&self.shared.path().join(PLACES_DIR))?;
         let (taken, free) = self.look(kind)?;
+        self.saw(kind, taken);
         if taken >= max {
             return Err(NoPlace::Full(taken));
         }
@@ -83,6 +84,7 @@ impl Places {
                 FileLock::take(file).map_err(as_io)?
             }
         };
+        self.saw(kind, taken + 1);
         Ok(Place { _lock: lock })
     }
 
@@ -96,11 +98,25 @@ impl Places {
             Ok::<_, io::Error>((count(LeaseKind::Agent)?, count(LeaseKind::Command)?))
         };
         let now = look();
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Ok(now) = now {
-            *last = now;
+        if let Ok((agents, commands)) = now {
+            self.saw(LeaseKind::Agent, agents);
+            self.saw(LeaseKind::Command, commands);
         }
-        *last
+        self.last_taken()
+    }
+
+    /// Like [`Self::taken`], when it was looked last.
+    #[must_use]
+    pub fn last_taken(&self) -> (usize, usize) {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn saw(&self, kind: LeaseKind, taken: usize) {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        match kind {
+            LeaseKind::Agent => last.0 = taken,
+            LeaseKind::Command => last.1 = taken,
+        }
     }
 
     fn path(&self, kind: LeaseKind, number: usize) -> std::path::PathBuf {

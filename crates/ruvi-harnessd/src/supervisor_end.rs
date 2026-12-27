@@ -16,7 +16,6 @@ use crate::cartography::find_indexer;
 use crate::chats::now;
 use crate::day_spend::today;
 use crate::lifetime::{Attached, Busy, Kind, Leaving, Teams};
-use crate::quotas::LeaseKind;
 use crate::team_files::write_whole;
 use crate::trusted_config::load_trusted_config;
 
@@ -34,8 +33,9 @@ const LEAVES: &str = "the harness's service restarts: send it again in a moment"
 
 /// The methods with which the user asks agents for work. The first of a day
 /// starts a new count of what they spend.
-const ASKS_FOR_WORK: [&str; 9] = [
+const ASKS_FOR_WORK: [&str; 10] = [
     "agent/prompt",
+    "plan/answer",
     "review/explain",
     "team/start",
     "team/approve",
@@ -74,7 +74,7 @@ fn kind_of(method: &str) -> Kind {
 
 impl Teams for Supervisor {
     fn can_go_on(&self) -> bool {
-        self.goals.can_go_on(self.has_free_place())
+        self.goals.can_go_on(self.quotas.may_get_a_place())
     }
 
     fn only_here(&self) -> usize {
@@ -86,12 +86,6 @@ impl Teams for Supervisor {
 }
 
 impl Supervisor {
-    /// Whether one more agent may run here, now or once another project gives
-    /// a place back. Never waits, since the whole daemon waits for this.
-    pub(crate) fn has_free_place(&self) -> bool {
-        self.quotas.own_places(LeaseKind::Agent) < self.initial_quotas.max_global_agents
-    }
-
     /// The request `method` runs until this is dropped.
     ///
     /// # Errors

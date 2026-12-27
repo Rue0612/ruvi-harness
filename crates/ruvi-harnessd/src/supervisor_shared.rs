@@ -22,7 +22,7 @@ impl Supervisor {
             let works = !self.agents.list().is_empty()
                 || self.goals.open() > 0
                 || self.life.runs(Kind::Proof);
-            if works || tells {
+            if works || tells || self.quotas.owes() {
                 self.tell_disk();
                 self.quotas.keep_spend();
             }
