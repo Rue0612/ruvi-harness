@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use ruvi_harness_sandbox::{RunStop, SignInListen, SignInPort, Wait, send_answer};
+use ruvi_harness_sandbox::{RunStop, SignInListen, SignInPort, send_answer};
 
 /// Where the provider sends the browser at the end (RFC 8252, section 7.3).
 const REDIRECT: &str = "redirect_uri";
@@ -96,7 +96,7 @@ impl Expected {
         let over = Arc::clone(&ended);
         let thread = thread::spawn(move || {
             while !over.load(Ordering::Acquire) {
-                match port.next(Wait::Until(Instant::now() + LOOK_EVERY)) {
+                match port.next(Instant::now() + LOOK_EVERY) {
                     // Without the program there is nobody to tell.
                     Ok(target) if self.is_answered_by(&target) => {
                         let _ = send_answer(&zone, number, &target);
@@ -170,6 +170,6 @@ fn hex(digit: u8) -> Option<u8> {
     u8::try_from(value).ok()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 #[path = "sign_in_answer_tests.rs"]
 mod tests;

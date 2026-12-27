@@ -73,6 +73,7 @@ mod run_stop;
 mod running;
 mod shim_mounts;
 mod short_secret;
+mod sign_in_port;
 mod specs;
 #[cfg(unix)]
 pub mod unix_socket;
@@ -113,6 +114,7 @@ pub use self::policy::{
 pub use self::request::{Mount, Network, SandboxRequest};
 pub use self::run_stop::RunStop;
 pub use self::running::{Launch, Output, Pipes, Running};
+pub use self::sign_in_port::SignInPort;
 pub use self::zone_specs::{
     DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
     PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit,
@@ -120,7 +122,7 @@ pub use self::zone_specs::{
 };
 pub use self::zones::{EgressHost, EgressHostError, Zone};
 pub use run_capped::find_executable;
-pub use ruvi_plugin_sdk::services::{SERVICES_ENV, SignInListen, SignInPort, Wait};
+pub use ruvi_plugin_sdk::services::{SERVICES_ENV, SignInListen};
 
 /// First argument of the harness's program when it stands between an agent and
 /// its proxy.

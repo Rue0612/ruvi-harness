@@ -82,7 +82,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | Command | What it does |
 |---|---|
 | `:harness` | Start screen: write what you want, and a new agent starts on it |
-| `:harness map` | Map of the running agents, in every project, and of your teams with their goals |
+| `:harness map` | Map of the running agents, in every project with a Ruvi open, and of your teams with their goals |
 | `:harness teams` | All the project's teams: the harness suggests them from the code, and you change and confirm them |
 | `:harnessworktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:harness start {agent}` | Start an agent in a new worktree |
@@ -240,7 +240,7 @@ A key you write replaces the driver's default completely.
 
 New `sites` count once the harness restarts: by itself when no agent works, or with `:Harness restart`, which stops the agents at work. A site you remove from every agent closes at once, and one that another agent still lists with that restart.
 
-Agents and the harness see none of your files outside the project, so an agent that needs them doesn't work: `home_files` and `tool_paths` stop it with a message ([decision 0085](./docs/decisions/0085-ruvi-makes-every-sandbox.md)).
+Agents and the harness see none of your files outside the project, so an agent that needs them doesn't work: `home_files` and `tool_paths` stop it with a message ([decision 0083](./docs/decisions/0083-ruvi-makes-every-sandbox.md)).
 
 A driver can also fix files in the agent's home, such as the settings that turn the agent's own tools off. They are the same for every agent. Neither the agent nor your config can change them ([decision 0028](./docs/decisions/0028-files-the-driver-fixes.md)).
 
@@ -305,6 +305,8 @@ ruvi-harnessd [--data-dir PATH] [--shared-dir PATH] [--config PATH] [--exit-when
 Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. Only Ruvi can start the daemon, because Ruvi makes its sandboxes and opens its connections. It speaks JSON-RPC, one message per line.
 
 There is one daemon for each project, with its own folder. All of them share one folder with the spending limits, what was spent today, the chosen models and the agents' login, so every limit counts for all projects together ([decision 0081](./docs/decisions/0081-one-service-for-each-project.md)).
+
+The open Ruvis tell each other what their agents do and what waits for you, over sockets in the plugin's data and only in memory. The map and the pending list show it. To answer an agent of another project, go to its Ruvi: `<CR>` says which one it is ([decision 0085](./docs/decisions/0085-open-ruvis-tell-each-other.md)). This is what the `listen-local` permission is for.
 
 ## Docs
 

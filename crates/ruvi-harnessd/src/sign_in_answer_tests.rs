@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixListener;
 use std::sync::mpsc;
 
-use ruvi_plugin_sdk::services::{Lines, SignInAnswer, send_line};
+use ruvi_plugin_sdk::services::{Lines, SignInAnswer, Wait, send_line};
 
 use super::*;
 

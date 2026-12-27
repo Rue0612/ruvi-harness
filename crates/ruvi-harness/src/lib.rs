@@ -62,6 +62,12 @@ mod models_view;
 #[cfg(unix)]
 mod news;
 #[cfg(unix)]
+mod other_ruvis;
+#[cfg(unix)]
+mod other_ruvis_join;
+#[cfg(unix)]
+mod other_ruvis_said;
+#[cfg(unix)]
 mod outcome;
 #[cfg(unix)]
 mod plan_pages;
