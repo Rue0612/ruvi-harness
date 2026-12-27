@@ -1,6 +1,7 @@
 //! `review/prepare`: what an agent's work since a commit holds for Ruvi's
 //! `review/propose` (`docs/walkthrough-design.md` §2).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -12,7 +13,9 @@ use crate::cartography::{
     DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, TreeIndex, find_indexer, index_tree,
 };
 use crate::chats::ChatKey;
-use crate::git_reader::{GitReadError, GitReader, GitReaderSpec, ObjectId, SharedReader, TreeDiff};
+use crate::git_reader::{
+    GitReadError, GitReader, GitReaderSpec, ObjectId, SharedReader, TreeChange, TreeDiff,
+};
 use crate::review::{ReviewPlan, build_plan};
 use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
@@ -249,6 +252,25 @@ impl Supervisor {
 
 /// The changed paths of `diff` and how each changed.
 fn changed_files(diff: &TreeDiff) -> Vec<ChangedFile> {
+    // The files that went and came with each text.
+    let mut ends: BTreeMap<ObjectId, [Vec<&str>; 2]> = BTreeMap::new();
+    for change in &diff.changes {
+        let (blob, end) = match (change.old, change.new) {
+            (Some(old), None) => (old, 0),
+            (None, Some(new)) => (new, 1),
+            _ => continue,
+        };
+        ends.entry(blob).or_default()[end].push(&change.path);
+    }
+    // Where a text went is known only when there is one place it can be.
+    let same_text = |change: &TreeChange| {
+        let [old, new] = ends.get(&change.old.xor(change.new)?)?;
+        let ([old], [new]) = (old.as_slice(), new.as_slice()) else {
+            return None;
+        };
+        let other = if change.new.is_some() { old } else { new };
+        Some((*other).to_owned())
+    };
     diff.changes
         .iter()
         .filter_map(|change| {
@@ -264,7 +286,42 @@ fn changed_files(diff: &TreeDiff) -> Vec<ChangedFile> {
                 hidden: Vec::new(),
                 build_code: false,
                 script: false,
+                same_text: same_text(change),
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rename is known by its text, unless it could be more than one.
+    #[test]
+    fn a_text_in_one_new_place_is_a_rename() {
+        let blob = |digit: &str| ObjectId::parse(&digit.repeat(40)).ok();
+        let change = |path: &str, old: Option<ObjectId>, new: Option<ObjectId>| TreeChange {
+            path: path.to_owned(),
+            old,
+            new,
+            replaced: false,
+        };
+        let diff = TreeDiff {
+            changes: vec![
+                change("old.toml", blob("a"), None),
+                change("new.toml", None, blob("a")),
+                change("edited.toml", blob("a"), blob("b")),
+                change("empty.txt", blob("c"), None),
+                change("one.txt", None, blob("c")),
+                change("two.txt", None, blob("c")),
+            ],
+            ..TreeDiff::default()
+        };
+        let ends = changed_files(&diff).into_iter().map(|file| file.same_text);
+        let some = |path: &str| Some(path.to_owned());
+        assert_eq!(
+            ends.collect::<Vec<_>>(),
+            [some("new.toml"), some("old.toml"), None, None, None, None]
+        );
+    }
 }

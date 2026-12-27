@@ -48,6 +48,9 @@ struct Resolved {
 struct Applied {
     #[serde(default)]
     path: Option<String>,
+    /// Whether it went to the trash.
+    #[serde(default)]
+    deleted: bool,
     accepted_hunks: usize,
     rejected_hunks: usize,
     #[serde(default)]
@@ -284,6 +287,9 @@ fn shown_path(path: Option<&str>, root: &Path) -> String {
     clean(&short).replace('\n', " ")
 }
 
+/// What the chat says of a file the user let go.
+const DELETED: &str = "deleted (it is in the trash)";
+
 /// What the user kept of the review, one line per file.
 fn summary(resolved: &Resolved, root: &Path) -> String {
     if resolved.applied.is_empty() {
@@ -291,12 +297,15 @@ fn summary(resolved: &Resolved, root: &Path) -> String {
     }
     let mut text = format!("Review {} ended: {}", resolved.review, resolved.decision);
     for file in &resolved.applied {
+        let path = shown_path(file.path.as_deref(), root);
+        if file.deleted {
+            let _ = write!(text, "\n{path}: {DELETED}");
+            continue;
+        }
         let _ = write!(
             text,
-            "\n{}: {} accepted, {} rejected",
-            shown_path(file.path.as_deref(), root),
-            file.accepted_hunks,
-            file.rejected_hunks,
+            "\n{path}: {} accepted, {} rejected",
+            file.accepted_hunks, file.rejected_hunks,
         );
         for reason in &file.rejection_reasons {
             let _ = write!(text, "\n  line {}: {}", reason.base_line, reason.reason);
