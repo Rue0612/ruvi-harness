@@ -30,6 +30,15 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// What a program says of a file it may not touch, or that the sandbox hides.
+const REFUSALS: [&str; 5] = [
+    "Permission denied",
+    "Operation not permitted",
+    "Read-only",
+    "No such file",
+    "Directory nonexistent",
+];
+
 struct Fixture {
     _tmp: tempfile::TempDir,
     repo: PathBuf,
@@ -119,11 +128,21 @@ fn the_agent_changes_its_worktree_and_reads_the_repository() {
 #[test]
 fn the_agent_cannot_commit_or_touch_anything_else() {
     let f = fixture();
+    let targets = [
+        f.repo.join("README"),
+        f.other.path.join("README"),
+        f.agent_git.zone().dir.join("config"),
+        f.store.common_dir().join("config"),
+    ];
+    // They are there, so a program that finds none was kept from them.
+    assert!(targets.iter().all(|path| path.is_file()), "{targets:?}");
+    let [project, other, own_config, project_config] =
+        targets.map(|path| path.display().to_string());
     let attempts = [
-        format!("echo x > {}/README", f.repo.display()),
-        format!("echo x > {}/README", f.other.path.display()),
-        format!("echo x > {}/config", f.agent_git.zone().dir.display()),
-        format!("cat {}/config", f.store.common_dir().display()),
+        format!("echo x > {project}"),
+        format!("echo x > {other}"),
+        format!("echo x > {own_config}"),
+        format!("cat {project_config}"),
         "git -c user.name=a -c user.email=a@b commit --allow-empty -m escape".to_owned(),
         "git branch escape".to_owned(),
         format!("cat {HARNESS}"),
@@ -136,9 +155,7 @@ fn the_agent_cannot_commit_or_touch_anything_else() {
         assert_ne!(out.exit_code, Some(0), "should be refused: {attempt}");
         // Refused by the sandbox, not by some other failure on the way.
         assert!(
-            ["Permission denied", "Operation not permitted", "Read-only"]
-                .iter()
-                .any(|denied| stderr.contains(denied)),
+            REFUSALS.iter().any(|refusal| stderr.contains(refusal)),
             "{attempt}: {stderr}"
         );
         assert!(!stderr.contains(".gitconfig"), "{attempt}: {stderr}");

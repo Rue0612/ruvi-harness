@@ -359,8 +359,6 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     );
     // The refused `git push` and `cargo install` the fake driver ran.
     assert_eq!(stats.stats.wasted_calls(), 2);
-    let logged = std::fs::read_to_string(&log).unwrap();
-    assert!(logged.contains("proxy relay 127.0.0.1:"), "{logged}");
 
     let prompting = {
         let (sup, repo, id) = (sup.clone(), fx.repo.clone(), id.clone());

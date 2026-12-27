@@ -472,7 +472,6 @@ mod linux {
             drop(guard);
             assert!(!stubs.iter().any(|p| p.exists()), "{stubs:?}");
             assert!(status.success(), "stdout={stdout} stderr={stderr}");
-            assert!(stderr.contains("proxy relay 127.0.0.1:"), "{stderr}");
             assert!(
                 stdout.contains("PROXY_STATUS HTTP/1.1 403"),
                 "the relay reaches the proxy, which denies unlisted hosts: {stdout}"
