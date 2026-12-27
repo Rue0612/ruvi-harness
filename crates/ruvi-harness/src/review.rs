@@ -7,7 +7,8 @@
 //! `review/propose`. Diverged files go through the daemon's confined 3-way
 //! `review/join`; clean joins are proposed (with dual-edited Rust symbols
 //! marked in the description and walkthrough), and conflicts stay on the
-//! agent's branch for `git merge`.
+//! agent's branch for `git merge`. A file the agent deleted is proposed as a
+//! deletion while the user's copy is the one the agent started from.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -24,6 +25,7 @@ use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
 use crate::chat::Target;
+use crate::review_delete::GOES;
 pub use crate::review_heads::Reviews;
 use crate::review_proofs::OpenedReview;
 pub(crate) use crate::review_wire::{
@@ -193,6 +195,10 @@ pub(crate) async fn assemble_review(host: &Host, work: &Work) -> Result<Review, 
     let mut review = Review::default();
     let mut diverged = Vec::new();
     for change in work.plan.changes.iter().cloned() {
+        if change.delete {
+            review.add_deletion(&target.project_root, &buffers, change);
+            continue;
+        }
         let current = current(host, &target.project_root, &buffers, &change.path).await;
         if needs_join(&change, &current) {
             diverged.push((change, current));
@@ -276,19 +282,18 @@ pub(crate) fn point_into(flow: &mut Value, id: &Value, review: &Review) {
             if let Some(symbols) = review.both_sides.get(&file) {
                 mark_both_sides(node, &file, symbols);
             }
+            if review.deletions.contains(&file) {
+                add_to_body(node, GOES);
+            }
             continue;
         }
         let why = review
             .held
             .iter()
+            .chain(&review.gone)
             .find(|(path, _)| *path == file)
             .map_or("not proposed", |(_, why)| why.as_str());
-        let body = node["body"].as_str().unwrap_or_default();
-        let body = clip(
-            &with_line(body, &format!("Not in the review: {why}.")),
-            MAX_NODE_BODY_CHARS,
-        );
-        node["body"] = json!(body);
+        add_to_body(node, &format!("Not in the review: {why}."));
         node["target"] = json!({ "kind": "none" });
     }
 }
@@ -324,8 +329,13 @@ fn mark_both_sides(node: &mut Value, file: &str, symbols: &[MarkedSymbol]) {
             node["tags"] = json!(["risk"]);
         }
     }
+    add_to_body(node, &detail);
+}
+
+/// Adds `line` to what `node` says.
+fn add_to_body(node: &mut Value, line: &str) {
     let body = node["body"].as_str().unwrap_or_default();
-    node["body"] = json!(clip(&with_line(body, &detail), MAX_NODE_BODY_CHARS));
+    node["body"] = json!(clip(&with_line(body, line), MAX_NODE_BODY_CHARS));
 }
 
 /// Result of checking `daemon/status` and calling `review/prepare`.

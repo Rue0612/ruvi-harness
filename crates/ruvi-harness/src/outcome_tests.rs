@@ -230,3 +230,23 @@ async fn what_waits_is_shown_once_in_a_saved_chat() {
     );
     assert_eq!(feed.opens(2), Some(Opens::Review(REVIEW)));
 }
+
+/// A file that went to the trash says so, in place of a count.
+#[test]
+fn a_deleted_file_is_named_as_deleted() {
+    let resolved = json!({
+        "review": REVIEW,
+        "decision": "accepted",
+        "applied": [{
+            "path": "/project/src/old.rs",
+            "deleted": true,
+            "acceptedHunks": 1,
+            "rejectedHunks": 0,
+        }],
+    });
+    let resolved: Resolved = serde_json::from_value(resolved).unwrap();
+    assert_eq!(
+        summary(&resolved, Path::new("/project")),
+        format!("Review 5 ended: accepted\nsrc/old.rs: {DELETED}")
+    );
+}
