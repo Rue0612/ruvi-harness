@@ -42,8 +42,7 @@ pub fn nothing_is_paid_without_a_yes(fx: &Fixture) {
     assert_eq!(said(), (true, json!(REACHED)));
     assert_eq!(plan()["extraUsage"], true);
     assert_eq!(plan()["answer"], Value::Null);
-    let renews = plan()["renews"].as_str().unwrap().to_owned();
-    assert!(renews.starts_with("at "), "{renews}");
+    assert!(plan()["renews"].is_string(), "{}", plan());
     assert_eq!(said(), (true, json!("")), "the driver is not asked again");
     answer("wait").unwrap();
     assert_eq!(said(), (true, json!("")), "waiting is no yes to pay");

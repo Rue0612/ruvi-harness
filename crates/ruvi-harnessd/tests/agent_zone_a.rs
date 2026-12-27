@@ -81,8 +81,6 @@ const SILENT_PROMPT: &str = "say nothing";
 const FAIL_PROMPT: &str = "spend and fail";
 /// How the daemon's explanation prompt starts.
 const EXPLAIN_PROMPT_START: &str = "You are explaining one change";
-/// What the fake driver answers to it, after `mode=<mode>`.
-const EXPLAIN_ANSWER: &str = "It now returns 43.";
 /// Prompt that makes the fake driver ask to run a tool.
 const ASK_PROMPT: &str = "ask to run a tool";
 /// Home file target and contents checked inside the zone.
