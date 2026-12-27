@@ -101,7 +101,9 @@ fn the_branch_moves_and_the_agents_changes_stay() {
         format!("{new}\n{old}\n")
     );
     let late = fx.store.advance(path, &fx.agent.branch, (&old, &new));
-    assert!(matches!(late, Err(WorktreeError::Git(_))), "{late:?}");
+    assert!(late.is_err(), "{late:?}");
+    assert_eq!(fx.store.tip(path).unwrap(), new);
+    assert_eq!(git(path, &["status", "--porcelain"]), " M b.txt");
 }
 
 /// Only the marked commits are found, each with the one it is on.

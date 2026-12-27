@@ -64,11 +64,10 @@ impl WorktreeStore {
             next.put()?;
             return Ok(None);
         };
-        next.check_lock()?;
+        next.put()?;
         let reason = format!("commit: {message}");
         let update = ["update-ref", "-m", &reason, "HEAD", &new, &old];
         git.run_with_env(&update, &identity.env())?;
-        next.put()?;
         Ok(Some(git.run(&["rev-parse", "--short", &new])?))
     }
 
@@ -94,8 +93,7 @@ impl WorktreeStore {
         })?;
         // Not `git commit`: with nothing to commit, it looks into repositories
         // inside the worktree.
-        next.check()?;
-        let tree = git.run(&["write-tree"])?;
+        let tree = next.tree()?;
         if tree == git.run(&["rev-parse", &format!("{old}^{{tree}}")])? {
             return Ok(None);
         }
@@ -114,9 +112,9 @@ impl WorktreeStore {
 /// Git's own lock on the index is held meanwhile, so nobody else changes that.
 /// The copy is not the lock itself: people delete a lock that is in their way,
 /// and git takes an index that is gone for an empty one.
-struct NextIndex {
+pub(super) struct NextIndex {
     /// Works in the worktree with the copy.
-    git: Git,
+    pub(super) git: Git,
     own: PathBuf,
     next: PathBuf,
     lock: PathBuf,
@@ -127,7 +125,7 @@ impl NextIndex {
     /// Copies the index in `record`, of the worktree at `path`. One that is gone
     /// starts from the files of `old`, or `add` would leave out those that are
     /// ignored now.
-    fn of(record: &Path, path: &Path, old: &str) -> Result<Self, WorktreeError> {
+    pub(super) fn of(record: &Path, path: &Path, old: &str) -> Result<Self, WorktreeError> {
         let lock = record.join(format!("{INDEX_FILE}{LOCK_SUFFIX}"));
         let held = File::create_new(&lock).map_err(|err| {
             io::Error::other(format!("another git uses `{}`: {err}", lock.display()))
@@ -151,6 +149,12 @@ impl NextIndex {
         Ok(copy)
     }
 
+    /// Writes the tree of the copy.
+    fn tree(&self) -> Result<String, WorktreeError> {
+        self.check()?;
+        Ok(self.git.run(&["write-tree"])?)
+    }
+
     /// Fails when the copy is gone.
     fn check(&self) -> io::Result<()> {
         fs::symlink_metadata(&self.next).map(drop)
@@ -168,8 +172,10 @@ impl NextIndex {
         }
     }
 
-    /// Makes it the worktree's own.
-    fn put(self) -> io::Result<()> {
+    /// Makes it the worktree's own. The commit has to be whole by now, and the
+    /// branch moves after this: `add` leaves out a file that the commit has and
+    /// the index has not, when it is ignored meanwhile.
+    pub(super) fn put(&self) -> io::Result<()> {
         self.check_lock()?;
         fs::rename(&self.next, &self.own)
     }

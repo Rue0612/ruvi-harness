@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use super::super::leftovers::start_again;
 use super::super::own::tests::{identity, lose_the_project, open, save, start, unused_object};
 use super::super::tests::{Fixture, fixture, run_git};
+use super::super::tree_draft::TreeDraft;
 use super::super::{AgentWorktree, WorktreeStore};
 use super::{NextIndex, alone};
 
@@ -17,10 +18,17 @@ enum Stop {
     Add,
     WriteTree,
     Keep,
+    Index,
     Branch,
 }
 
-const STOPS: &[Stop] = &[Stop::Add, Stop::WriteTree, Stop::Keep, Stop::Branch];
+const STOPS: &[Stop] = &[
+    Stop::Add,
+    Stop::WriteTree,
+    Stop::Keep,
+    Stop::Index,
+    Stop::Branch,
+];
 
 /// Writes `text`, which the project has too, as a file nobody touched lately.
 fn write(f: &Fixture, agent: &AgentWorktree, name: &str, text: &str) {
@@ -48,9 +56,12 @@ fn stop_after(f: &Fixture, store: &WorktreeStore, agent: &AgentWorktree, stop: S
                 staged.run(&["write-tree"]).unwrap();
             }
         }
-        Stop::Keep | Stop::Branch => {
+        Stop::Keep | Stop::Index | Stop::Branch => {
             let new = store.commit_all(agent, &next, &old, "m", &identity());
             let new = new.unwrap().unwrap();
+            if !matches!(stop, Stop::Keep) {
+                next.put().unwrap();
+            }
             if matches!(stop, Stop::Branch) {
                 git.run(&["update-ref", "HEAD", &new, &old]).unwrap();
             }
@@ -120,6 +131,21 @@ fn how_lines_end_stays_after_a_stop() {
         let changed = run_git(store.common_dir(), &["diff", "--numstat", &old, &tip]);
         let expected = "1\t1\tagain.txt\n1\t1\tchanged.txt";
         assert_eq!(changed, expected, "{stop:?}");
+    }
+}
+
+/// A commit has it already, or is about to.
+#[test]
+fn a_file_that_is_ignored_after_a_stop_stays() {
+    for stop in [Stop::Index, Stop::Branch] {
+        let f = fixture();
+        let store = open(&f);
+        let agent = start(&f, &store);
+        write(&f, &agent, "n.gen", "made\n");
+        stop_after(&f, &store, &agent, stop);
+        fs::write(agent.path.join(".gitignore"), "*.gen\n").unwrap();
+        let tip = save_again(&f, &store, &agent);
+        assert_eq!(text(store.common_dir(), &tip, "n.gen"), "made", "{stop:?}");
     }
 }
 
@@ -232,6 +258,33 @@ fn nothing_is_committed_without_the_copy() {
     assert!(new.is_err(), "{new:?}");
 }
 
+#[test]
+fn there_is_no_tree_without_the_copy() {
+    let f = fixture();
+    let (store, agent) = with_an_ignored_file(&f);
+    let old = store.tip(&agent.path).unwrap();
+    let record = store.git_dir_of(&agent).unwrap();
+    let next = NextIndex::of(&record, &agent.path, &old).unwrap();
+    next.tree().unwrap();
+    fs::remove_file(&next.next).unwrap();
+    assert!(next.tree().is_err());
+}
+
+/// What a stopped git left does not stop the next checkpoint.
+#[test]
+fn an_old_copy_is_replaced() {
+    let f = fixture();
+    let (store, agent) = with_an_ignored_file(&f);
+    store.worktree_git(&agent).unwrap();
+    let record = store.git_dir_of(&agent).unwrap();
+    for file in ["index.next", "index.next.lock"] {
+        fs::write(record.join(file), "half").unwrap();
+    }
+    save(&store, &agent);
+    assert!(!record.join("index.next").exists());
+    assert!(!record.join("index.next.lock").exists());
+}
+
 /// Git reads a file again when it is as new as the index.
 #[test]
 fn the_copy_is_as_old_as_the_index() {
@@ -248,7 +301,60 @@ fn the_copy_is_as_old_as_the_index() {
     assert_eq!(time(&next.next), time(&next.own));
 }
 
-/// It would move the branch, and then find the index locked.
+/// Accepted code with a file that the ignore rules leave out.
+fn accepted(store: &WorktreeStore, agent: &AgentWorktree, scratch: &Path) -> (String, String) {
+    let old = store.tip(&agent.path).unwrap();
+    let draft = TreeDraft::new(store, scratch.join("index")).unwrap();
+    draft.read(&old).unwrap();
+    draft.put("new.gen", None, "accepted\n").unwrap();
+    let new = WorktreeStore::commit_accepted(&draft, &old, &identity()).unwrap();
+    (old, new)
+}
+
+/// Else the next checkpoint would take the accepted file out of the branch.
+#[test]
+fn accepted_code_changes_nothing_while_another_git_works() {
+    let f = fixture();
+    let (store, agent) = with_an_ignored_file(&f);
+    let scratch = tempfile::tempdir().unwrap();
+    let (old, new) = accepted(&store, &agent, scratch.path());
+    fs::write(agent.path.join("new.gen"), "accepted\n").unwrap();
+    let lock = store.git_dir_of(&agent).unwrap().join("index.lock");
+    fs::write(&lock, "theirs").unwrap();
+    let advance = || store.advance(&agent.path, &agent.branch, (&old, &new));
+    assert!(advance().is_err());
+    assert_eq!(store.tip(&agent.path).unwrap(), old);
+    fs::remove_file(&lock).unwrap();
+    advance().unwrap();
+    let tip = save_again(&f, &store, &agent);
+    assert_eq!(text(store.common_dir(), &tip, "new.gen"), "accepted");
+    assert_eq!(text(store.common_dir(), &tip, "k.gen"), "kept");
+}
+
+/// The branch moves last, so what stops there leaves no file out.
+#[test]
+fn accepted_code_that_was_stopped_stays() {
+    let f = fixture();
+    let (store, agent) = with_an_ignored_file(&f);
+    let scratch = tempfile::tempdir().unwrap();
+    let (old, new) = accepted(&store, &agent, scratch.path());
+    fs::write(agent.path.join("new.gen"), "accepted\n").unwrap();
+    let branch = store.common_dir().join("refs/heads").join(&agent.branch);
+    let lock = branch.with_file_name(format!("{}.lock", agent.id));
+    store.worktree_git(&agent).unwrap();
+    fs::write(&lock, "").unwrap();
+    assert!(
+        store
+            .advance(&agent.path, &agent.branch, (&old, &new))
+            .is_err()
+    );
+    fs::remove_file(&lock).unwrap();
+    assert_eq!(store.tip(&agent.path).unwrap(), old);
+    let tip = save_again(&f, &store, &agent);
+    assert_eq!(text(store.common_dir(), &tip, "new.gen"), "accepted");
+}
+
+/// It would find the index locked.
 #[test]
 fn accepted_code_waits_for_a_checkpoint() {
     let f = fixture();

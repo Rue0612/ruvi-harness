@@ -4,9 +4,10 @@
 //! with a trailer, so a review can tell the agent's work from it. An agent
 //! can't make one: it never writes to the repository.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
-use super::checkpoint::alone;
+use super::checkpoint::{NextIndex, alone};
 use super::tree_draft::TreeDraft;
 use super::{Identity, WorktreeError, WorktreeStore};
 use crate::git::Git;
@@ -21,6 +22,9 @@ pub(super) const SAVED_MESSAGE: &str =
 const GREP_TRAILER: &str = "--grep=^Ruvi-Harness-Accepted: yes$";
 /// Start of the line of a commit's text that names one it was made on.
 const PARENT_PREFIX: &str = "parent ";
+
+/// Why accepted code waits.
+const MOVED: &str = "the agent's branch moved meanwhile";
 
 /// A commit with code that is the user's already.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,11 +95,16 @@ impl WorktreeStore {
     ) -> Result<(), WorktreeError> {
         let record = self.record_at(path)?;
         let git = self.git_of(&record, path)?;
-        // It holds git's lock on the index, which `reset` needs.
         let _only = alone(&record)?;
+        let next = NextIndex::of(&record, path, old)?;
+        let name = format!("refs/heads/{branch}");
+        if git.run(&["rev-parse", "--verify", &name])? != old {
+            return Err(io::Error::other(MOVED).into());
+        }
         self.keep(branch, new)?;
-        git.run(&["update-ref", &format!("refs/heads/{branch}"), new, old])?;
-        git.run(&["reset", "--quiet"])?;
+        next.git.run(&["read-tree", "--reset", new])?;
+        next.put()?;
+        git.run(&["update-ref", &name, new, old])?;
         Ok(())
     }
 
