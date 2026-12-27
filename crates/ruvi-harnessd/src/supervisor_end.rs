@@ -33,8 +33,9 @@ const LEAVES: &str = "the harness's service restarts: send it again in a moment"
 
 /// The methods with which the user asks agents for work. The first of a day
 /// starts a new count of what they spend.
-const ASKS_FOR_WORK: [&str; 9] = [
+const ASKS_FOR_WORK: [&str; 10] = [
     "agent/prompt",
+    "plan/answer",
     "review/explain",
     "team/start",
     "team/approve",
@@ -73,10 +74,7 @@ fn kind_of(method: &str) -> Kind {
 
 impl Teams for Supervisor {
     fn can_go_on(&self) -> bool {
-        let snapshot = self.quota_snapshot();
-        let free = snapshot
-            .is_some_and(|quotas| quotas.usage.active_agents < quotas.limits.max_global_agents);
-        self.goals.can_go_on(free)
+        self.goals.can_go_on(self.has_free_place())
     }
 
     fn only_here(&self) -> usize {
@@ -88,6 +86,12 @@ impl Teams for Supervisor {
 }
 
 impl Supervisor {
+    /// Whether one more agent may run.
+    pub(crate) fn has_free_place(&self) -> bool {
+        let snapshot = self.quota_snapshot();
+        snapshot.is_some_and(|quotas| quotas.usage.active_agents < quotas.limits.max_global_agents)
+    }
+
     /// The request `method` runs until this is dropped.
     ///
     /// # Errors

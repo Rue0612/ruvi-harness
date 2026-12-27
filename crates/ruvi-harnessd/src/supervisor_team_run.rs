@@ -35,7 +35,6 @@ use crate::worktrees::WorktreeStore;
 pub(crate) const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// What an agent hears when its team goes on after a pause that cut its turn.
 const GO_ON: &str = "Your last turn was cut short. Go on with your task from where you stopped.";
-const NO_QUOTA: &str = "the provider has no quota left";
 const CANCELLED_TURN: &str = "you cancelled the turn of one of its agents";
 
 /// How a turn of a team's agent ended.
@@ -44,6 +43,8 @@ enum Turn {
     Done,
     /// Cut short by something that is not the agent's fault.
     Cut(String),
+    /// Cut short, or not started, because the plan of its AI is out.
+    PlanIsOut,
     /// The agent can't go on.
     Over(Why),
     /// It did not start: the daemon makes place for another one.
@@ -166,9 +167,6 @@ impl Supervisor {
 
     /// Opens an agent for `task`. `false` when there is no place for one now.
     fn open(&self, goal: &str, task: &str) -> Result<bool, RpcError> {
-        let Some(busy) = self.life.enter(Kind::Turn) else {
-            return Ok(false);
-        };
         let known = self.goals.look(goal, |goal| {
             let starting = Starting::of(&goal.team, task)?;
             let mut prompt = brief(&starting.plan, task)?;
@@ -186,6 +184,11 @@ impl Supervisor {
         let store = WorktreeStore::open(&root, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         let Some(lease_id) = self.free_agent_lease(&backend)? else {
+            return Ok(false);
+        };
+        // Only with a place: each entry keeps the daemon a while longer.
+        let Some(busy) = self.life.enter(Kind::Turn) else {
+            self.release_lease(lease_id);
             return Ok(false);
         };
         let mut code = None;
@@ -229,9 +232,6 @@ impl Supervisor {
     /// Opens an agent again that has to go on after its work failed with that
     /// of others. `false` when there is no place for it now.
     fn open_again(&self, goal: &str, back: &GoesBack) -> Result<bool, RpcError> {
-        let Some(busy) = self.life.enter(Kind::Turn) else {
-            return Ok(false);
-        };
         let GoesBack {
             task,
             agent,
@@ -243,6 +243,12 @@ impl Supervisor {
         };
         // The user may have its chat open.
         let was_open = self.agents.get(&root, agent).is_some();
+        if !was_open && !self.has_free_place() {
+            return self.check_session_budgets().map(|()| false);
+        }
+        let Some(busy) = self.life.enter(Kind::Turn) else {
+            return Ok(false);
+        };
         if !was_open {
             match self.handle_chat_continue(json!({ "repoPath": root, "id": agent })) {
                 Ok(_) => {}
@@ -365,6 +371,10 @@ impl Supervisor {
                 self.pause(&post.goal, &why);
                 Next::Prompt(GO_ON.to_owned())
             }
+            Turn::PlanIsOut => {
+                self.pause_for_plan(&post.goal, &slot.info.backend);
+                Next::Prompt(GO_ON.to_owned())
+            }
             Turn::Done => self.after_turn(post, &slot, busy),
         }
     }
@@ -413,7 +423,7 @@ impl Supervisor {
             return Turn::Over(Why::Stopped);
         }
         match ended {
-            Ok(out) if out.report.quota_exhausted.is_some() => Turn::Cut(NO_QUOTA.to_owned()),
+            Ok(out) if out.plan_is_out => Turn::PlanIsOut,
             Ok(out) if out.report.stop_reason.as_deref() == Some(STOP_CANCELLED) => {
                 Turn::Cut(CANCELLED_TURN.to_owned())
             }

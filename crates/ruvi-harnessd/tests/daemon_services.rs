@@ -264,7 +264,7 @@ fn it_keeps_a_restart_when_ruvis_service_is_gone_too_early() {
     let restart = home.data().join("restart.json");
     fs::write(&restart, "{\"at\":0}").unwrap();
     // Held, so the daemon waits before it takes.
-    let lock = fs::File::create(home.data().join("daemon.lock")).unwrap();
+    let lock = fs::File::open(home.data()).unwrap();
     lock.lock().unwrap();
     let services = home.tmp.path().join("services.sock");
     let mut process = home.command(&services, &[]).spawn().unwrap();

@@ -82,6 +82,7 @@ pub mod daemon;
 pub mod daemon_lock;
 #[cfg(unix)]
 mod day_spend;
+pub mod disk;
 pub mod explain;
 pub mod git;
 pub mod git_config;
@@ -99,6 +100,7 @@ pub mod mutation;
 #[cfg(unix)]
 mod optional_mode;
 pub mod peer;
+pub mod plan_limits;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;
@@ -136,6 +138,8 @@ mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
 #[cfg(unix)]
+mod supervisor_plan;
+#[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 #[cfg(unix)]
@@ -169,6 +173,9 @@ mod supervisor_team_wait;
 #[cfg(unix)]
 mod supervisor_words;
 mod supervisor_worktree;
+mod supervisor_worktree_cleanup;
+#[cfg(unix)]
+mod supervisor_worktree_room;
 #[cfg(unix)]
 mod team_areas;
 #[cfg(unix)]

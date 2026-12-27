@@ -37,6 +37,8 @@ mod home;
 mod leave;
 #[path = "agent_zone_a/models.rs"]
 mod models;
+#[path = "agent_zone_a/plan.rs"]
+mod plan;
 #[path = "agent_zone_a/saved_chats.rs"]
 mod saved_chats;
 #[path = "agent_zone_a/shell.rs"]
@@ -83,8 +85,6 @@ const SILENT_PROMPT: &str = "say nothing";
 const FAIL_PROMPT: &str = "spend and fail";
 /// How the daemon's explanation prompt starts.
 const EXPLAIN_PROMPT_START: &str = "You are explaining one change";
-/// What the fake driver answers to it, after `mode=<mode>`.
-const EXPLAIN_ANSWER: &str = "It now returns 43.";
 /// Prompt that makes the fake driver ask to run a tool.
 const ASK_PROMPT: &str = "ask to run a tool";
 /// Home file target and contents checked inside the zone.
@@ -136,6 +136,7 @@ fn main() {
     stop::a_stop_does_not_wait_for_the_turn(&fx);
     stop::a_stop_ends_the_running_command(&fx);
     stop::a_running_agents_worktree_stays(&fx);
+    stop::a_start_cleans_finished_worktrees();
     spend::a_tripped_spend_cap_refuses_the_next_prompt(&fx);
     spend::each_agent_has_its_own_cap(&fx);
     spend::a_failed_turn_still_counts(&fx);
@@ -147,6 +148,7 @@ fn main() {
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
     fixed_files::the_agent_cannot_change_a_fixed_file(&fx);
     sign_in::agents_use_the_login_the_harness_keeps(&fx);
+    plan::nothing_is_paid_without_a_yes(&fx);
     git::the_agent_reads_only_its_own_git(&fx);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
@@ -177,7 +179,7 @@ fn main() {
     leave::a_retire_waits_for_the_answer_to_a_question();
     leave::a_restart_now_cuts_what_hangs();
     leave::a_team_goes_on_by_itself_only_after_a_retire();
-    println!("agent_zone_a: all 46 checks passed");
+    println!("agent_zone_a: all 47 checks passed");
 }
 
 fn bwrap_works() -> bool {

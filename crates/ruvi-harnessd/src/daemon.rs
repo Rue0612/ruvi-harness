@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,8 @@ const TIDY_EVERY: Duration = Duration::from_secs(60 * 60);
 /// Longest `stop` waits. More than the daemon takes to leave.
 const STOP_WAIT: Duration = Duration::from_secs(60);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
+/// Longest `stop` waits for one answer. What listens there may be no daemon.
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
 
 /// What the daemon starts with.
 #[derive(Debug)]
@@ -87,7 +90,8 @@ pub fn serve(options: Options) -> Result<(), String> {
 }
 
 /// Stops the daemon of `data_dir` and waits until its process is done with
-/// the data. No daemon is fine too.
+/// the data. No daemon is fine too. One whose socket was deleted ends by
+/// itself, and only the lock on the directory says that it did.
 ///
 /// # Errors
 /// Why one may still run, for the user.
@@ -96,13 +100,8 @@ pub fn stop(data_dir: &Path, socket: Option<PathBuf>) -> Result<(), String> {
     let start = Instant::now();
     loop {
         // Asked each time: a daemon that is starting has no socket yet.
-        match client.call("daemon/stop", &json!({})) {
-            Err(ClientError::DaemonError { code, .. }) if code == METHOD_NOT_FOUND => {
-                return Err("the daemon that runs is too old for `stop`; end its process".into());
-            }
-            // Anything else: it hears, leaves already or isn't there. Only
-            // the lock and the socket tell which.
-            _ => {}
+        if is_too_old(&client) {
+            return Err("the daemon that runs is too old for `stop`; end its process".into());
         }
         let free = DaemonLock::is_free(data_dir)
             .map_err(|err| format!("cannot tell whether a daemon runs: {err}"))?;
@@ -113,5 +112,34 @@ pub fn stop(data_dir: &Path, socket: Option<PathBuf>) -> Result<(), String> {
             return Err("the daemon still runs; end its process".into());
         }
         thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// Asks the daemon to stop, and answers whether it doesn't know how. Anything
+/// else says nothing: it hears, leaves already or isn't there. Only the lock
+/// and the socket tell which.
+fn is_too_old(client: &DaemonClient) -> bool {
+    let (tell, told) = mpsc::channel();
+    let client = client.clone();
+    thread::spawn(move || tell.send(client.call("daemon/stop", &json!({}))));
+    matches!(
+        told.recv_timeout(ANSWER_WAIT),
+        Ok(Err(ClientError::DaemonError { code, .. })) if code == METHOD_NOT_FOUND
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only something that took the place of the socket does that.
+    #[test]
+    fn a_socket_that_never_answers_does_not_hold_a_stop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("d.sock");
+        let _silent = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let start = Instant::now();
+        assert!(!is_too_old(&DaemonClient::new(path)));
+        assert!(start.elapsed() < STOP_WAIT / 2);
     }
 }

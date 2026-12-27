@@ -7,6 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use ruvi_harness_sandbox::unix_socket;
 
@@ -20,6 +21,9 @@ mod passed;
 
 /// Names the socket of Ruvi's service. Set, the daemon never listens itself.
 pub const SERVICES_ENV: &str = "RUVI_SERVICES";
+
+/// How often the daemon looks whether clients still find its own socket.
+const SOCKET_EVERY: Duration = Duration::from_secs(1);
 
 /// Where clients come from, before any is let in.
 #[derive(Debug)]
@@ -112,7 +116,16 @@ impl Clients {
             Self::Own(socket) => {
                 eprintln!("ruvi-harnessd: listening on {}", socket.path().display());
                 let accepting = Arc::clone(&socket);
+                let (watched, watching) = (Arc::clone(&socket), supervisor.clone());
                 thread::spawn(move || accept(&accepting, &desk));
+                thread::spawn(move || {
+                    while watched.is_in_place() {
+                        thread::sleep(SOCKET_EVERY);
+                    }
+                    // Nobody can reach it any more, not even to stop it.
+                    eprintln!("ruvi-harnessd: its socket is gone, so it ends");
+                    watching.stop();
+                });
                 Box::new(move || socket.remove())
             }
             #[cfg(target_os = "linux")]
