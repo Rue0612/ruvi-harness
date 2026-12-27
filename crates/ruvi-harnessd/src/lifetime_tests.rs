@@ -201,3 +201,15 @@ fn a_drain_waits_for_its_kinds_only() {
     life.drain(&[Kind::Turn], GRACE);
     assert!(start.elapsed() >= GRACE);
 }
+
+/// A client that asks again and again what the agents do, and never attached.
+#[test]
+fn who_looks_all_the_time_keeps_no_daemon() {
+    let daemon = Daemon::new(true);
+    let start = Instant::now();
+    while daemon.ended.try_recv().is_err() {
+        drop(daemon.life.enter(Kind::Watch));
+        assert!(start.elapsed() < LONGEST, "it stays");
+        thread::sleep(GRACE / 10);
+    }
+}

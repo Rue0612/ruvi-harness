@@ -167,9 +167,6 @@ impl Supervisor {
 
     /// Opens an agent for `task`. `false` when there is no place for one now.
     fn open(&self, goal: &str, task: &str) -> Result<bool, RpcError> {
-        let Some(busy) = self.life.enter(Kind::Turn) else {
-            return Ok(false);
-        };
         let known = self.goals.look(goal, |goal| {
             let starting = Starting::of(&goal.team, task)?;
             let mut prompt = brief(&starting.plan, task)?;
@@ -187,6 +184,11 @@ impl Supervisor {
         let store = WorktreeStore::open(&root, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         let Some(lease_id) = self.free_agent_lease(&backend)? else {
+            return Ok(false);
+        };
+        // Only with a place: each entry keeps the daemon a while longer.
+        let Some(busy) = self.life.enter(Kind::Turn) else {
+            self.release_lease(lease_id);
             return Ok(false);
         };
         let mut code = None;
@@ -230,9 +232,6 @@ impl Supervisor {
     /// Opens an agent again that has to go on after its work failed with that
     /// of others. `false` when there is no place for it now.
     fn open_again(&self, goal: &str, back: &GoesBack) -> Result<bool, RpcError> {
-        let Some(busy) = self.life.enter(Kind::Turn) else {
-            return Ok(false);
-        };
         let GoesBack {
             task,
             agent,
@@ -244,6 +243,12 @@ impl Supervisor {
         };
         // The user may have its chat open.
         let was_open = self.agents.get(&root, agent).is_some();
+        if !was_open && !self.has_free_place() {
+            return self.check_session_budgets().map(|()| false);
+        }
+        let Some(busy) = self.life.enter(Kind::Turn) else {
+            return Ok(false);
+        };
         if !was_open {
             match self.handle_chat_continue(json!({ "repoPath": root, "id": agent })) {
                 Ok(_) => {}

@@ -120,6 +120,7 @@ fn a_procedural_macro_runs_but_its_tests_do_not() {
 fn a_script_is_a_risk_that_the_summary_does_not_name() {
     let flow = flow(&[ChangedFile {
         script: true,
+        same_text: None,
         ..changed("tools/release", Status::Added)
     }]);
     let script = node(&flow, "file:tools/release");
