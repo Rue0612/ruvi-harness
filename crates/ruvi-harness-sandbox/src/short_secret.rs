@@ -92,7 +92,7 @@ fn is_short(value: &str) -> bool {
 }
 
 /// Whether `key` names a password, key or token itself.
-fn names_a_secret(key: &str) -> bool {
+pub(crate) fn names_a_secret(key: &str) -> bool {
     let words = words(key);
     let is_setting = words
         .last()

@@ -227,7 +227,10 @@ mod linux {
             Some(0),
             "stdout={stdout} stderr={stderr}"
         );
-        assert!(stdout.contains("APP_MODE=dev"), "{stdout}");
+        assert!(
+            stdout.contains("APP_MODE=hidden-by-ruvi-harness"),
+            "{stdout}"
+        );
         assert!(stdout.contains("RUVI_CANARY_"), "{stdout}");
         assert!(!stdout.contains(&real_key), "real secret leaked: {stdout}");
         assert!(matches!(
