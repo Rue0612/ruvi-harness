@@ -4,7 +4,7 @@
 //! open. After it, the browser answers at a port of this computer, where that
 //! program would listen without a sandbox. Ruvi opens that port while the
 //! sign-in lasts, and the daemon passes the answer into the zone
-//! ([`crate::sign_in_answer`]).
+//! (`sign_in_answer`).
 
 use std::fs;
 use std::io;
