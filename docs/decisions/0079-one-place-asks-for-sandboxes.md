@@ -11,7 +11,7 @@ Accepted, 2026-12-27
 - Every sandbox starts from one thread that lives as long as the daemon, because `bwrap` ends with the thread that started it.
 - What helps the program inside (the proxy relay, the shims, covering a worktree's files) stays with the harness and is only part of the request.
 
-**How it is kept:** `tests/sandboxes` runs each use, with the options that change its sandbox, and compares exactly what it asks `bwrap` for with `tests/sandboxes/recorded`, so a change in what one lets through shows in the diff of a pull request. `tests/one_place.rs` lists the few files that can start a program at all. The daemon finds each program it runs itself in its own `PATH`, never in an agent's.
+**How it is kept:** `tests/sandboxes` runs each use, with the options that change its sandbox, and compares exactly what it asks `bwrap` for with `tests/sandboxes/recorded`, so a change in what one lets through shows in the diff of a pull request. Clippy refuses `Command::new` in the crates of the daemon, so each place that may start a program says so and why. Git and `date`, which the daemon runs itself, come from `computer.rs`: only from the absolute directories of its own `PATH`.
 
 **Why:** Ruvi will run the harness's service in a sandbox of its own, where it can't make others. Another process will then answer the same requests, and only `Sandboxes` changes.
 

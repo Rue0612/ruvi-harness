@@ -32,6 +32,8 @@
 //!   model and single-parse strict ASCII [`zones::EgressHost`] validation
 //!   (closing SOCKS5/proxy null-byte allowlist bypasses).
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod bounded_line;
 mod bubblewrap;
 pub mod bwrap;
@@ -123,6 +125,7 @@ pub use self::request::{Mount, Network, SandboxRequest};
 pub use self::run_stop::RunStop;
 pub use self::running::{Launch, Output, Pipes, Running};
 pub use self::zones::{EgressHost, EgressHostError, Zone};
+pub use bwrap_exec::find_executable;
 
 /// First argument that turns `ruvi-harness` / `ruvi-harnessd` into the sandbox
 /// trampoline.

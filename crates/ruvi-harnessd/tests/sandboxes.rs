@@ -26,6 +26,10 @@ fn main() {
         return;
     }
     let place = place::Place::here();
+    if std::env::var_os(place::PLANTED_ENV).is_some() {
+        uses::never_from_where_it_is(&place);
+        return;
+    }
     let uses: [(&str, place::Ask); 11] = [
         ("agent", uses::agent),
         ("command", uses::command),

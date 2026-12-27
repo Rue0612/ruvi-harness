@@ -8,12 +8,12 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::computer;
 use crate::team_files::write_whole;
 
 /// The file, under the data directory.
@@ -119,7 +119,8 @@ fn read(path: &Path) -> io::Result<Spent> {
 /// doesn't tell.
 #[must_use]
 pub fn today() -> String {
-    let told = Command::new(DATE_PROGRAM).arg(ISO_DAY).output().ok();
+    let told = computer::program(DATE_PROGRAM).ok();
+    let told = told.and_then(|mut date| date.arg(ISO_DAY).output().ok());
     let told = told.filter(|told| told.status.success());
     let day = told.and_then(|told| String::from_utf8(told.stdout).ok());
     day.map(|day| day.trim().to_owned())

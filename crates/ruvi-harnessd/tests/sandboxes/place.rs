@@ -14,6 +14,8 @@ use super::fake_bwrap::{ASKED_DIR, DAEMON_ENV, SPLIT};
 /// The proofs also read Git and parse, which have files of their own.
 pub const PROOFS: &str = "proofs";
 const RUNS_CARGO: &str = "\n-- cargo";
+/// Set when the daemon searches the directory it is in first.
+pub const PLANTED_ENV: &str = "RUVI_SANDBOXES_PLANTED";
 const RECORD_ENV: &str = "RUVI_SANDBOXES_RECORD";
 const BIN_DIR: &str = "bin";
 const DAEMON_DIR: &str = "daemon";
@@ -77,15 +79,19 @@ pub fn run_again() {
     script(&bin.join("cargo"), "");
     fs::copy(real, daemon.join(DAEMON_NAME)).unwrap();
     fs::copy(&indexer, daemon.join(indexer.file_name().unwrap())).unwrap();
-    let status = Command::new(me)
+    let mut daemon = Command::new(me);
+    daemon
         .current_dir(&root)
         .env("PATH", &bin)
         .env("HOME", &home)
         .env("TMPDIR", &root)
         .env_remove("XDG_RUNTIME_DIR")
-        .env(DAEMON_ENV, &root)
-        .status()
-        .unwrap();
+        .env(DAEMON_ENV, &root);
+    let status = daemon.status().unwrap();
+    assert!(status.success(), "{status}");
+    let here_first = std::env::join_paths([Path::new("."), &bin]).unwrap();
+    daemon.env("PATH", here_first).env(PLANTED_ENV, "1");
+    let status = daemon.status().unwrap();
     assert!(status.success(), "{status}");
 }
 

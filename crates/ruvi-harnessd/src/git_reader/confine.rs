@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, LOADER_DIRS, NO_GLOBAL_CONFIG,
-    Network, ResourceLimits, SYSTEM_READ_DIRS, Sandbox, SandboxRequest, Sandboxes,
+    Network, ResourceLimits, SYSTEM_READ_DIRS, Sandbox, SandboxRequest, Sandboxes, find_executable,
 };
 
 /// The git program name, looked up in `$PATH` by [`find_git`].
@@ -101,15 +101,10 @@ pub(crate) fn env_of(vars: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     vars.iter().map(owned).collect()
 }
 
-/// The first executable file named [`GIT_PROGRAM_NAME`] in the absolute
-/// directories of `path_var` (relative entries are ignored: they would
-/// depend on the daemon's working directory).
+/// Git, in the absolute directories of `path_var`.
 #[must_use]
 pub fn find_git(path_var: Option<&OsStr>) -> Option<PathBuf> {
-    let dirs = path_var.map(std::env::split_paths)?;
-    dirs.filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(GIT_PROGRAM_NAME))
-        .find(|candidate| is_executable_file(candidate))
+    find_executable(GIT_PROGRAM_NAME, path_var)
 }
 
 /// Whether `path` is a regular file with an execute bit (any regular file

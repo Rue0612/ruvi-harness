@@ -63,6 +63,7 @@ impl Bubblewrap {
 
 /// `bwrap` with an empty environment, in `/`.
 fn clean(bwrap: &Path) -> Command {
+    #[expect(clippy::disallowed_methods, reason = "this is what makes a sandbox")]
     let mut command = Command::new(bwrap);
     command.env_clear().current_dir("/");
     command

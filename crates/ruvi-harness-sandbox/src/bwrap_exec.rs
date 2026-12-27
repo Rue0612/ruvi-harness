@@ -259,7 +259,10 @@ fn wait_child_until(
     }
 }
 
-pub(crate) fn find_executable(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
+/// The first executable file `name` in the absolute directories of `path_var`.
+/// Relative entries are ignored: they depend on the working directory.
+#[must_use]
+pub fn find_executable(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
     let path_var = path_var?;
     for dir in std::env::split_paths(path_var) {
         if !dir.is_absolute() {

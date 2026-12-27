@@ -40,6 +40,10 @@ pub(crate) fn spawn_on_spawner_thread(command: &mut Command) -> io::Result<Child
         .get_or_init(start_spawner_thread)
         .as_ref()
         .map_err(|err| io::Error::new(err.kind(), err.to_string()))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only a placeholder: it never starts"
+    )]
     let lent = std::mem::replace(command, Command::new(LENT_COMMAND_PLACEHOLDER));
     let (reply_tx, reply_rx) = mpsc::channel();
     jobs.send((lent, reply_tx)).map_err(|_| spawner_stopped())?;

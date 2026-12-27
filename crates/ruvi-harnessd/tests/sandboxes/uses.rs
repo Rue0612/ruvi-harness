@@ -171,9 +171,7 @@ pub fn never_by_an_installed_program(place: &Place) {
     )
     .unwrap();
     let ran = programs.join("ran");
-    for name in ["bwrap", "git"] {
-        script(&programs.join(name), &format!(": > '{}'", ran.display()));
-    }
+    plant(&programs, &ran);
 
     let agent = json!({ "kind": "driver", "url": DRIVER_URL, "version": "1" });
     let config = config_of(&agent);
@@ -189,6 +187,25 @@ pub fn never_by_an_installed_program(place: &Place) {
     let sign_in = SignIn::new(&place.dir("login-data"), AGENT, &login, &place.daemon());
     sign_in.unwrap().account().unwrap_err();
     assert!(!ran.exists(), "sign-in");
+}
+
+/// Nor one in the directory that the daemon is in, whatever its `PATH` says.
+pub fn never_from_where_it_is(place: &Place) {
+    let here = std::env::current_dir().unwrap();
+    let ran = here.join("ran");
+    plant(&here, &ran);
+    let supervisor = supervisor(place, "planted-data");
+    let repo = project(place, "planted-project");
+    let start = json!({ "repoPath": repo, "backend": AGENT });
+    call(&supervisor, "agent/start", &start).unwrap_err();
+    assert!(!ran.exists());
+}
+
+/// Puts programs that the daemon uses in `dir`, which leave `ran` if they run.
+fn plant(dir: &Path, ran: &Path) {
+    for name in ["bwrap", "git", "date"] {
+        script(&dir.join(name), &format!(": > '{}'", ran.display()));
+    }
 }
 
 /// A driver as Ruvi installs it, and where all of them are.
