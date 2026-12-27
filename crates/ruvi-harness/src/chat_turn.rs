@@ -200,7 +200,8 @@ impl Turn {
     /// Opens the review of the turn's work, which waits in the chat.
     async fn review(&self, reviews: &Reviews, outcomes: &Outcomes) {
         let opened = |review, note| outcomes.opened(review, &self.target, &self.feed, note);
-        let note = match review::after_turn(&self.host, &self.target, reviews, opened).await {
+        let note = match review::after_turn(&self.host, &self.target, reviews, opened, false).await
+        {
             Ok(note) => note,
             Err(err) => Some(format!("no review of this turn: {err}")),
         };

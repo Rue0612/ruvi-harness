@@ -47,7 +47,7 @@ const MEMORY_DIR: &str = "memory";
 /// Prefix for a chat directory staged for deletion outside all locks.
 pub(crate) const DELETING_PREFIX: &str = ".deleting-";
 /// One day.
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+pub(crate) const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Monotonic counter so staged delete directory names never collide.
 static DELETE_NONCE: AtomicU64 = AtomicU64::new(0);
 

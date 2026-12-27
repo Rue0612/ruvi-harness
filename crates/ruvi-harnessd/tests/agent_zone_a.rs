@@ -56,6 +56,8 @@ mod team_clash;
 mod team_queue;
 #[path = "agent_zone_a/turn_mode.rs"]
 mod turn_mode;
+#[path = "agent_zone_a/words.rs"]
+mod words;
 use fake_driver::run_fake_driver;
 use git::git;
 
@@ -137,6 +139,7 @@ fn main() {
     spend::a_soft_warning_is_told_once(&fx);
     spend::a_raised_limit_counts_at_once(&fx);
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
+    words::the_agent_explains_every_node_once(&fx);
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
     fixed_files::the_agent_cannot_change_a_fixed_file(&fx);
     sign_in::agents_use_the_login_the_harness_keeps(&fx);

@@ -9,11 +9,14 @@
 
 mod pending;
 mod store;
+pub mod words;
 
 use std::fmt::Write as _;
 
 pub use self::pending::{PendingExplain, PendingExplains};
-pub use self::store::{ExplanationStore, MAX_CACHED_EXPLANATIONS, StoredExplanation};
+pub use self::store::{
+    ExplanationStore, MAX_CACHED_EXPLANATIONS, StoredExplanation, forget_unused,
+};
 
 use collective::cartography::arch_diff::SymbolKey;
 use ruvi_harness_sandbox::{CanaryRegistry, ScanVerdict, SecretScanner};

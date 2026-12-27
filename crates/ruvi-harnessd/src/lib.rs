@@ -153,6 +153,8 @@ mod supervisor_team_talk;
 mod supervisor_team_test;
 #[cfg(unix)]
 mod supervisor_team_together;
+#[cfg(unix)]
+mod supervisor_words;
 mod supervisor_worktree;
 #[cfg(unix)]
 mod team_areas;
