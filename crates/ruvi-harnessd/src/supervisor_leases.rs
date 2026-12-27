@@ -6,13 +6,15 @@ use serde_json::{Value, json};
 
 use super::{RpcError, RpcResult, Supervisor, map_quota_error, parse_params};
 #[cfg(unix)]
-use crate::agents::AgentSlot;
+use crate::agents::{AGENTS_DIR, AgentSlot};
 #[cfg(unix)]
 use crate::backend::{AgentEvent, TurnReport};
+use crate::disk::bytes_in;
 use crate::quotas::{LeaseKind, QuotaError};
 #[cfg(unix)]
 use crate::spend::TurnUsage;
 use crate::spend_format::BudgetRemaining;
+use crate::worktrees::WORKTREES_DIR;
 
 /// Result of one executed agent turn.
 #[cfg(unix)]
@@ -126,6 +128,18 @@ impl Supervisor {
             // A task may wait for this place.
             self.agents.changes().tell();
         }
+    }
+
+    /// Measures the files of all agents, in all projects.
+    pub(crate) fn check_disk(&self) -> Result<(), RpcError> {
+        let data_dir = self.collective.data_dir();
+        let used = bytes_in(
+            [WORKTREES_DIR, AGENTS_DIR]
+                .map(|dir| data_dir.join(dir))
+                .to_vec(),
+        );
+        let checked = self.lock_state()?.quotas.check_disk(used);
+        checked.map_err(map_quota_error)
     }
 
     pub(crate) fn check_session_budgets(&self) -> Result<(), RpcError> {

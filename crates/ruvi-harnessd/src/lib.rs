@@ -73,6 +73,7 @@ mod config_program;
 pub mod config_sign_in;
 #[cfg(unix)]
 pub mod connection;
+pub mod disk;
 pub mod explain;
 pub mod git;
 pub mod git_config;
@@ -160,6 +161,8 @@ mod supervisor_team_together;
 mod supervisor_words;
 mod supervisor_worktree;
 mod supervisor_worktree_cleanup;
+#[cfg(unix)]
+mod supervisor_worktree_room;
 #[cfg(unix)]
 mod team_areas;
 #[cfg(unix)]
