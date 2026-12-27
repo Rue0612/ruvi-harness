@@ -32,7 +32,7 @@ impl Live {
         let dir = tempfile::tempdir().unwrap();
         let (says, script) = channel::<Value>();
         let (answered, heard) = channel();
-        let (script, hears) = (Mutex::new(script), Mutex::new(answered));
+        let (script, answered) = (Mutex::new(script), Mutex::new(answered));
         let calls = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&calls);
         let read = json!({ "blocks": blocks, "next": null });
@@ -47,7 +47,7 @@ impl Live {
                             let mut line = String::new();
                             back.read_line(&mut line).unwrap();
                             let answer = serde_json::from_str(&line).unwrap();
-                            hears.lock().unwrap().send(answer).unwrap();
+                            answered.lock().unwrap().send(answer).unwrap();
                         }
                         if message["id"] == request["id"] && message["method"].is_null() {
                             return;
