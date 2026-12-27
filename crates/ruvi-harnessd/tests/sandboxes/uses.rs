@@ -189,7 +189,8 @@ pub fn never_by_an_installed_program(place: &Place) {
     assert!(!ran.exists(), "sign-in");
 }
 
-/// Nor one in the directory that the daemon is in, whatever its `PATH` says.
+/// Nor one in the directory that the daemon is in, when its `PATH` names that
+/// directory as `.`.
 pub fn never_from_where_it_is(place: &Place) {
     let here = std::env::current_dir().unwrap();
     let ran = here.join("ran");
@@ -199,6 +200,7 @@ pub fn never_from_where_it_is(place: &Place) {
     let start = json!({ "repoPath": repo, "backend": AGENT });
     call(&supervisor, "agent/start", &start).unwrap_err();
     assert!(!ran.exists());
+    assert!(place.was_asked(), "the agent got as far as its sandbox");
 }
 
 /// Puts programs that the daemon uses in `dir`, which leave `ran` if they run.

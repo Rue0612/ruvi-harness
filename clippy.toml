@@ -3,7 +3,7 @@
 too-many-lines-threshold = 100
 
 # Agents, drivers and repositories are hostile (AGENTS.md rule 10): one place
-# starts programs, in a sandbox. `disallowed_methods` is on in the crates that
+# starts programs in a sandbox, and `computer.rs` the few that need none. `disallowed_methods` is on in the crates that
 # the daemon is made of, outside tests.
 disallowed-methods = [
     { path = "std::process::Command::new", reason = "ask `Sandboxes` for a sandbox" },

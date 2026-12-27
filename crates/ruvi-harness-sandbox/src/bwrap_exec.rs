@@ -293,3 +293,24 @@ pub(crate) fn is_executable_file(path: &Path) -> bool {
         true
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// An entry that depends on the working directory finds nothing, though
+    /// the program is there.
+    #[test]
+    fn only_absolute_directories_are_searched() {
+        let program = std::env::current_exe().unwrap();
+        let (dir, name) = (program.parent().unwrap(), program.file_name().unwrap());
+        let name = name.to_str().unwrap();
+        let here = std::env::current_dir().unwrap();
+        let to_root: PathBuf = here.components().skip(1).map(|_| "..").collect();
+        let relative = to_root.join(dir.strip_prefix("/").unwrap());
+        assert!(relative.join(name).is_file(), "{}", relative.display());
+        assert_eq!(find_executable(name, Some(relative.as_os_str())), None);
+        let both = std::env::join_paths([relative.as_path(), dir]).unwrap();
+        assert_eq!(find_executable(name, Some(&both)), Some(program));
+    }
+}

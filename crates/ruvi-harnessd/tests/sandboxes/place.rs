@@ -158,6 +158,11 @@ impl Place {
         false
     }
 
+    /// Whether a sandbox was asked for since the last time.
+    pub fn was_asked(&self) -> bool {
+        !self.take().is_empty()
+    }
+
     /// The different sandboxes asked for since the last time, as text.
     fn take(&self) -> BTreeSet<String> {
         let mut asked = BTreeSet::new();

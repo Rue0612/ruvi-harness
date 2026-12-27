@@ -1,6 +1,6 @@
 //! The computer's own programs that the daemon runs itself, outside a sandbox:
-//! Git, on a repository that the user approved, and `date`. Every other
-//! program runs in a sandbox ([`ruvi_harness_sandbox::Sandboxes`]).
+//! Git and `date`. Every other program is for a sandbox to run
+//! ([`ruvi_harness_sandbox::Sandboxes`]).
 
 use std::io;
 use std::process::Command;
@@ -10,7 +10,8 @@ use ruvi_harness_sandbox::find_executable;
 const PATH_ENV: &str = "PATH";
 
 /// A command for `name`, from an absolute directory of the daemon's own
-/// `PATH`: never from an agent's, or from the directory the daemon is in.
+/// `PATH`: never from an agent's, or from an entry that depends on the
+/// directory the daemon is in.
 ///
 /// # Errors
 /// `NotFound` when no such directory has it.
@@ -22,7 +23,7 @@ pub(crate) fn program(name: &str) -> io::Result<Command> {
     })?;
     #[expect(
         clippy::disallowed_methods,
-        reason = "the only programs that the daemon runs outside a sandbox"
+        reason = "the computer's own programs, which need no sandbox"
     )]
     Ok(Command::new(found))
 }
