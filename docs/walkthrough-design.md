@@ -1,6 +1,6 @@
 # Walkthrough design
 
-Decided, 2026-12-18. The review and its map are built. Explanations are built in the daemon, not in Ruvi yet. Code and Ruvi's decisions cite the section numbers.
+Decided, 2026-12-18. The review and its map are built. The agent explains each review ([decision 0068](./decisions/0068-the-agent-explains-its-review.md)); a question about one node is built in the daemon, not in Ruvi yet. Code and Ruvi's decisions cite the section numbers.
 
 ## 1. Limits from Ruvi
 
@@ -85,7 +85,15 @@ A review target has the first and last line of the symbol (Ruvi decision 0028), 
 
 ## 5. Explanations
 
-- Tokens are spent only when you ask. Rejected: a model text on every node, which most people never read.
+**Of the whole review** (`review/words`), by itself when it opens, unless `explain_reviews` is off:
+- One turn of the agent that did the work, with a numbered list of the nodes and no code: its session already has it. It answers one line per node, and one for the whole change.
+- Each line is checked alone, as below, and cut at 280 characters. A bad one loses only its node. Numbers that name no node are dropped.
+- The text goes after the harness's facts, never in their place, and starts with "The agent says:".
+- The test that judged the work is not in the list.
+- The chat and the map's first box say what it cost. It counts on the spending limits. When it fails, the chat says why and the map keeps the facts.
+- A review that opens again after Ruvi closed shows what was kept (§6) and never asks.
+
+**Of one node** (`review/explain`), only when you ask:
 - **The author answers,** in its own session and in Plan mode, with every tool denied. It waits for the current turn, and you can cancel (`review/explain_cancel`).
 - It gets the node, the symbol's text before and after, and your question. It should answer in two sentences with no code.
 - The answer isn't trusted: one paragraph of up to 512 characters. Code blocks, control characters or a secret refuse it. Its origin is always `agent`.
@@ -98,7 +106,9 @@ A review target has the first and last line of the symbol (Ruvi decision 0028), 
 
 - **Key:** SHA-256 of the scheme, prompt version, agent, its config, symbol, `ast1` before and after, and `ast1` of its direct neighbors. A change in any of them asks again.
 - **Where:** `<data-dir>/repos/<repo_id>/explanations/<key>.toml`, up to 2048 per repository, least used out first. Purged with the repository's memory.
-- Only `explain` is cached.
+- The explanations of a whole review are one answer, by agent, commits and question.
+- An answer nobody used for `saved_chats_days` is removed, and `0` keeps none of a whole review.
+- An answer to your own question is not cached.
 
 **Rejected:**
 - The whole tree in the key: any edit would miss.
@@ -106,7 +116,7 @@ A review target has the first and last line of the symbol (Ruvi decision 0028), 
 
 ## 7. Configuration
 
-None. The numbers are constants.
+`explain_reviews` (on) has the agent explain each review. The numbers are constants.
 
 **Goal:** the map is ready 100 ms after the checkpoint, for up to 20 files.
 

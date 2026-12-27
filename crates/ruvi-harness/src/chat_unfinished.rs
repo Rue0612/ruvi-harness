@@ -86,7 +86,7 @@ impl Chats {
         let opened = |review, note| {
             self.outcomes.opened_again(review, &target, &feed, note);
         };
-        let note = match review::after_turn(host, &target, reviews, opened).await {
+        let note = match review::after_turn(host, &target, reviews, opened, true).await {
             Ok(note) => note,
             Err(err) => Some(format!("the unfinished review did not open: {err}")),
         };

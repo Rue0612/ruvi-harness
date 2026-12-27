@@ -145,3 +145,16 @@ fn eviction_removes_the_least_recently_used() {
     assert_eq!(store.get(&keys[1]), None);
     assert!(store.get(&keys[2]).is_some());
 }
+
+#[test]
+fn answers_nobody_used_are_forgotten() {
+    let data = tempfile::tempdir().unwrap();
+    let store = ExplanationStore::new(data.path(), "repo-1");
+    let key = "a".repeat(64);
+    store.put(&key, &entry("It saves.")).unwrap();
+    forget_unused(data.path(), std::time::Duration::from_secs(60));
+    assert!(store.get(&key).is_some());
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    forget_unused(data.path(), std::time::Duration::ZERO);
+    assert_eq!(store.get(&key), None);
+}

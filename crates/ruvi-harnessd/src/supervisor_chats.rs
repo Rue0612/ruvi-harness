@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use crate::agents::AgentSlot;
 use crate::chats::messages::Block;
-use crate::chats::{ChatError, ChatKey, WorksFor, now};
+use crate::chats::{ChatError, ChatKey, DAY, WorksFor, now};
+use crate::explain::forget_unused;
 use crate::git_reader::ObjectId;
 use crate::supervisor::{
     CHAT_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
@@ -224,12 +225,14 @@ impl Supervisor {
         }
     }
 
-    /// Deletes the chats of every project that were not used for
-    /// `saved_chats_days`.
+    /// Deletes the chats and the explanations of every project that were not
+    /// used for `saved_chats_days`.
     pub fn tidy_chats(&self) {
         if let Err(err) = self.chats.tidy_all(self.config.saved_chats_days) {
             eprintln!("ruvi-harnessd: old chats are not deleted: {err}");
         }
+        let days = DAY * self.config.saved_chats_days;
+        forget_unused(self.collective.data_dir(), days);
     }
 }
 
