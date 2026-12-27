@@ -86,6 +86,7 @@ pub fn list(
         width: Some(WIDTH),
         height: Some(HEIGHT),
         list: true,
+        cursor: None,
         keys: vec![
             view_key(&keys.mark, MARK, "mark"),
             view_key(&keys.split, SPLIT, "split"),

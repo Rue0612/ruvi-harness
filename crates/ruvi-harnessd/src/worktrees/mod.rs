@@ -32,6 +32,7 @@ use crate::git::{Git, GitError};
 
 mod accepted;
 mod agent_git;
+mod agent_git_hidden;
 mod changes;
 mod ids;
 pub mod include;
@@ -39,6 +40,7 @@ mod judging;
 pub mod locks;
 pub mod photo;
 mod porcelain;
+mod records;
 mod remake;
 pub mod retention;
 mod review_range;
@@ -51,7 +53,7 @@ pub use self::agent_git::AgentGit;
 pub use self::ids::next_id;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{
-    LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
+    AgentLock, LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
 };
 pub use self::remake::is_agent_id;
 pub use self::retention::{DEFAULT_MAX_FINISHED_WORKTREES, RetentionPolicy};
@@ -109,12 +111,12 @@ pub enum WorktreeError {
     Gone(String),
     /// The worktree has uncommitted or untracked changes.
     #[error(
-        "agent `{0}` has uncommitted changes (use `:Harness checkpoint {0}` to keep them or `:Harness discard {0}` to throw them away)"
+        "agent `{0}` has uncommitted changes (use `:harness checkpoint {0}` to keep them or `:harness discard {0}` to throw them away)"
     )]
     Dirty(String),
     /// The agent branch has commits that the current branch does not have.
     #[error(
-        "agent `{0}` has commits that are not merged (use `:Harness discard {0}` to throw them away)"
+        "agent `{0}` has commits that are not merged (use `:harness discard {0}` to throw them away)"
     )]
     Unmerged(String),
     /// The worktree is locked by an active process or manual user lock.
@@ -298,9 +300,8 @@ impl WorktreeStore {
 
     /// Every agent of the repository: its worktrees, then agent branches whose
     /// worktree directory is gone (`missing`), so leftover work stays visible
-    /// until it is removed. Git's records of deleted worktrees are pruned.
+    /// until it is removed.
     pub fn list(&self) -> Result<Vec<AgentWorktree>, WorktreeError> {
-        self.repo().run(&["worktree", "prune"])?;
         let text = self.repo().run(&["worktree", "list", "--porcelain"])?;
         let mut list = agent_worktrees(parse_porcelain(&text));
         for id in self.agent_branches()? {
@@ -363,9 +364,7 @@ impl WorktreeStore {
         let branch = format!("{BRANCH_PREFIX}{id}");
         create_private_dir(&self.base)?;
         let path_text = path.to_string_lossy();
-        self.repo().run(&[
-            "worktree", "add", "--quiet", "-b", &branch, "--", &path_text, start,
-        ])?;
+        self.add_worktree(&["-b", &branch, "--", &path_text, start])?;
         include::copy_worktree_includes(&self.repo_root, &path, &self.repo())?;
         Ok(AgentWorktree {
             id,
@@ -383,6 +382,12 @@ impl WorktreeStore {
     pub fn git_dir_of(&self, worktree: &AgentWorktree) -> Result<PathBuf, WorktreeError> {
         self.record_of(&worktree.path)
             .ok_or_else(|| WorktreeError::Gone(worktree.id.clone()))
+    }
+
+    /// The files agent `id` has new or changed.
+    pub(crate) fn changed_paths(&self, id: &str) -> Result<Vec<String>, WorktreeError> {
+        let git = self.worktree_git(&self.get(id)?)?;
+        Ok(changes::paths(&git)?)
     }
 
     /// The git directory whose `gitdir` file names the `.git` of the worktree
@@ -453,7 +458,10 @@ impl WorktreeStore {
             }
         }
         let path_text = entry.path.to_string_lossy();
-        if !entry.missing {
+        if entry.missing {
+            // Its record would keep the branch.
+            self.prune_records()?;
+        } else {
             self.repo()
                 .run(&["worktree", "remove", "--force", "--", &path_text])?;
         }

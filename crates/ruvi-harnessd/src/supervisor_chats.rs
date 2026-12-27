@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use crate::agents::AgentSlot;
 use crate::chats::messages::Block;
-use crate::chats::{ChatKey, WorksFor, now};
+use crate::chats::{ChatError, ChatKey, DAY, WorksFor, now};
+use crate::explain::forget_unused;
 use crate::git_reader::ObjectId;
 use crate::supervisor::{
     CHAT_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
@@ -44,9 +45,22 @@ struct ChatReviewedParams {
 struct ChatReadParams {
     #[serde(flatten)]
     chat: AgentIdParams,
-    /// Where the page starts: the `next` of the one before.
+    /// Byte offset where the page starts: the `next` of the one before.
     #[serde(default)]
     from: usize,
+    /// File revision token returned by the previous page.
+    #[serde(default)]
+    revision: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatDeleteParams {
+    #[serde(flatten)]
+    chat: AgentIdParams,
+    /// Stop the chat's running agent before deleting the chat.
+    #[serde(default)]
+    stop_if_running: bool,
 }
 
 impl Supervisor {
@@ -134,7 +148,6 @@ impl Supervisor {
                 "title": chat.title,
                 "lastUsed": chat.last_used,
                 "running": self.agents.get(&root, &chat.id).is_some(),
-                "team": chat.works_for == WorksFor::Team,
             })
         });
         Ok(json!({ "chats": listed.collect::<Vec<_>>() }))
@@ -145,20 +158,26 @@ impl Supervisor {
         let key = self.chat_key(&req.chat)?;
         let page = self
             .chats
-            .read(&key, req.from)
+            .read_page(&key, req.from, req.revision)
             .map_err(err_code(CHAT_ERROR))?;
         Ok(json!(page))
     }
 
     fn handle_chat_delete(&self, params: Value) -> RpcResult {
-        let req: AgentIdParams = parse_params(params)?;
-        let key = self.chat_key(&req)?;
-        self.chats
-            .load(&key)
-            .and_then(|_| self.chats.hold(&key))
-            .and_then(|hold| self.chats.delete(&hold))
-            .map_err(err_code(CHAT_ERROR))?;
-        Ok(json!({ "deleted": req.id }))
+        let req: ChatDeleteParams = parse_params(params)?;
+        let root = self.chat_root(&req.chat.repo_path)?;
+        let key = ChatKey::new(&root, &req.chat.id).map_err(err_code(CHAT_ERROR))?;
+        self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;
+        let stopped = req.stop_if_running && self.close_agent(&root, &req.chat.id).is_some();
+        let hold = self.chats.hold(&key).map_err(err_code(CHAT_ERROR))?;
+        match self.chats.load(&key) {
+            Ok(_) => self.chats.delete(&hold).map_err(err_code(CHAT_ERROR))?,
+            // `close_agent` calls `tidy_chat`, which removes the chat immediately
+            // when `saved_chats_days == 0`.
+            Err(ChatError::NotFound(_)) if stopped => {}
+            Err(err) => return Err(err_code(CHAT_ERROR)(err)),
+        }
+        Ok(json!({ "deleted": req.chat.id }))
     }
 
     /// A turn starts in the agent's chat, so its time starts again and the
@@ -206,12 +225,14 @@ impl Supervisor {
         }
     }
 
-    /// Deletes the chats of every project that were not used for
-    /// `saved_chats_days`.
+    /// Deletes the chats and the explanations of every project that were not
+    /// used for `saved_chats_days`.
     pub fn tidy_chats(&self) {
         if let Err(err) = self.chats.tidy_all(self.config.saved_chats_days) {
             eprintln!("ruvi-harnessd: old chats are not deleted: {err}");
         }
+        let days = DAY * self.config.saved_chats_days;
+        forget_unused(self.collective.data_dir(), days);
     }
 }
 

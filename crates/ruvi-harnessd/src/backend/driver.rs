@@ -26,6 +26,10 @@ use super::{
 /// Wire protocol version spoken with external `ruvi-harness-driver` binaries.
 pub const DRIVER_PROTOCOL_VERSION: u32 = 1;
 
+/// Error code of a `driver/prompt` whose provider takes no login the agent
+/// has: the user must sign in (harness ADR `0060`).
+pub const NOT_SIGNED_IN: i64 = -32002;
+
 /// JSON-RPC method names defined by the `ruvi-harness-driver` v1 protocol.
 pub mod methods {
     /// Initialize driver and return capabilities/model catalog.
@@ -33,9 +37,10 @@ pub mod methods {
     /// Open or resume a driver session inside an isolated worktree. Params
     /// are [`super::super::SessionOpenRequest`] in `camelCase`. The optional
     /// `mcp_servers`, the one name in `snake_case`, lists daemon-generated
-    /// stdio MCP servers (omitted when empty) as `{"args": [..], "command": "/abs/path", "name": ".."}`,
-    /// which the driver passes to its agent (e.g. Claude Code
-    /// `--mcp-config`) and never merges with repository MCP config.
+    /// stdio MCP servers (omitted when empty) as `{"args": [..], "command": "/abs/path", "name": "..", "non_edit_tools": [..]}`,
+    /// where `non_edit_tools` is omitted when empty, which the driver passes
+    /// to its agent (e.g. Claude Code `--mcp-config`) and never merges with
+    /// repository MCP config.
     pub const SESSION_OPEN: &str = "driver/session_open";
     /// Execute a prompt turn while streaming `driver/event` notifications.
     pub const PROMPT: &str = "driver/prompt";
@@ -61,6 +66,10 @@ const DENY_MESSAGE: &str = "denied in Ruvi";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag per optional feature of the driver protocol"
+)]
 struct DriverInitResult {
     protocol_version: u32,
     #[serde(default)]
@@ -71,6 +80,8 @@ struct DriverInitResult {
     supports_rollback: bool,
     #[serde(default)]
     supports_quota_signals: bool,
+    #[serde(default)]
+    supports_images: bool,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +104,8 @@ struct DriverPromptParams<'a> {
     prompt: &'a str,
     #[serde(with = "super::execution_mode_serde")]
     mode: ruvi_harness_sandbox::ExecutionMode,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    images: &'a [std::path::PathBuf],
 }
 
 /// Client adapter speaking `ruvi-harness-driver` v1 over [`super::stdio::StdioJsonRpc`].
@@ -200,6 +213,7 @@ impl AgentBackend for DriverBackend {
             supports_fork: parsed.supports_fork,
             supports_rollback: parsed.supports_rollback,
             supports_quota_signals: parsed.supports_quota_signals,
+            supports_images: parsed.supports_images,
         })
     }
 
@@ -226,6 +240,7 @@ impl AgentBackend for DriverBackend {
             session_id: &req.session_id,
             prompt: &req.prompt,
             mode: req.mode,
+            images: &req.images,
         })?;
         let mut events = Vec::new();
         let mut quota_exhausted: Option<QuotaExhaustedEvent> = None;

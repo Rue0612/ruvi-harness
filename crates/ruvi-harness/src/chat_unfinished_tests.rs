@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::chat::{Start, open};
+use crate::sign_in_view::SignInView;
 use crate::test_daemon::{Ruvi, fake};
 use ruvi_plugin_sdk::protocol::methods;
 
@@ -62,7 +63,10 @@ async fn reopened_with(
         project_root: dir.path().join("project"),
         socket: dir.path().join("daemon.sock"),
     };
-    let (host, chats) = (ruvi.host.clone(), Chats::new(ruvi.host.clone()));
+    let (host, chats) = (
+        ruvi.host.clone(),
+        Chats::new(ruvi.host.clone(), SignInView::default()),
+    );
     tokio::spawn(async move { open(&host, &chats, target, worktree, start).await });
     let mut calls = Vec::new();
     let quiet = Duration::from_millis(500);
@@ -116,6 +120,40 @@ async fn the_work_of_a_team_opens_for_review_in_a_chat_with_no_lines() {
     assert!(proposed, "{calls:?}");
 }
 
+/// A team's agent closes when its task waits for review, and a saved chat
+/// opens without its agent. Neither costs a place or a turn to review.
+#[tokio::test]
+async fn a_resting_agent_is_reviewed_without_starting_it() {
+    let resting = |answers: &mut Vec<_>| answers[4] = ("agent/list", json!({ "agents": [] }));
+    let start = Start {
+        asleep: true,
+        ..Start::default()
+    };
+    let (calls, asked) = reopened_with("idle", resting, start).await;
+    let proposed = calls
+        .iter()
+        .any(|(method, _)| method == methods::REVIEW_PROPOSE);
+    assert!(proposed, "{calls:?}");
+    let woke = ["chat/continue", "agent/create", "agent/prompt"];
+    assert!(!asked.iter().any(|m| woke.contains(&&**m)), "{asked:?}");
+}
+
+/// Without its list, the daemon may be running a turn.
+#[tokio::test]
+async fn no_review_opens_while_the_agents_are_unknown() {
+    let unknown = |answers: &mut Vec<_>| {
+        answers.remove(4);
+    };
+    let (calls, asked) = reopened_with("idle", unknown, Start::default()).await;
+    assert!(
+        calls
+            .iter()
+            .all(|(method, _)| method != methods::REVIEW_PROPOSE),
+        "{calls:?}"
+    );
+    assert!(!asked.contains(&"review/prepare".to_owned()), "{asked:?}");
+}
+
 /// The turn that runs ends in its own review.
 #[tokio::test]
 async fn a_working_agent_is_left_alone() {
@@ -140,7 +178,10 @@ async fn a_message_sent_while_it_opens_waits() {
         project_root: dir.path().join("project"),
         socket: dir.path().join("daemon.sock"),
     };
-    let (host, chats) = (ruvi.host.clone(), Chats::new(ruvi.host.clone()));
+    let (host, chats) = (
+        ruvi.host.clone(),
+        Chats::new(ruvi.host.clone(), SignInView::default()),
+    );
     let (opening, worktree) = (chats.clone(), dir.path().join("worktree"));
     let started = host.clone();
     tokio::spawn(async move { open(&started, &opening, target, worktree, Start::default()).await });

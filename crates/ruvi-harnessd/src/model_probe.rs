@@ -1,0 +1,74 @@
+//! The models of an agent that never ran (decision `0042`): its driver starts
+//! only to say which it has. That needs no login and no model call, so it gets
+//! an empty directory, no network, no tools of the harness and none of the
+//! user's files.
+
+use std::path::Path;
+
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
+use ruvi_harness_sandbox::{EgressPolicy, ZoneASpec, ZoneLauncher};
+
+use crate::agent_home;
+use crate::agents_launch::{
+    HOME_ENV, LaunchError, agent_limits, path_pairs, program_of, start_backend, tool_paths,
+};
+use crate::bare_zone::BareZone;
+use crate::config_backends::BackendConfig;
+
+/// The probe's directory under the data directory, remade each time.
+const PROBE_DIR: &str = "model-probe";
+/// Where it puts what an agent may write in its home.
+const MEMORY_DIR: &str = "memory";
+/// The probe's log, which stays for when it fails.
+const LOG: &str = "driver.log";
+
+/// The models that the driver of `config` says it has.
+pub(crate) fn models_of(
+    backend_id: &str,
+    config: &BackendConfig,
+    data_dir: &Path,
+    trampoline: &Path,
+) -> Result<Vec<String>, LaunchError> {
+    let dir = data_dir.join(PROBE_DIR);
+    // The sandbox wants a proxy. This one lets nothing through.
+    let zone = BareZone::new(&dir, EgressPolicy::new([]))?;
+    let memory = dir.join(MEMORY_DIR);
+    ensure_private_dir(&memory)?;
+    // Its login and every other file of the user stay out.
+    let mut bare = config.clone();
+    bare.home_files.clear();
+    let home_of = agent_home::prepare(&bare, &zone.home, &memory)?;
+
+    let path_var = config.search_path();
+    let tools = tool_paths(config);
+    let tool_refs: Vec<&Path> = tools.iter().map(std::path::PathBuf::as_path).collect();
+    let home_str = zone.home.to_string_lossy().into_owned();
+    let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
+    env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    let spec = ZoneASpec {
+        worktree: &zone.work,
+        git: zone.git(),
+        tmp_dir: &zone.tmp,
+        proxy_socket_dir: &zone.proxy_dir,
+        mcp_socket_dir: None,
+        callback_dir: None,
+        path_var: path_var.as_deref(),
+        home: None,
+        limits: agent_limits(),
+        extra_env: &env,
+        tool_paths: &tool_refs,
+        read_only_files: &path_pairs(&home_of.read_only),
+        writable_dirs: &path_pairs(&home_of.writable),
+        shimmed_programs: &[],
+        hidden_dirs: &[],
+        canary_env_file: None,
+    };
+    let launcher = ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref());
+    let (program, args) = program_of(config);
+    let (command, _guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
+
+    let mut backend = start_backend(backend_id, config, command, &dir.join(LOG));
+    let answered = backend.initialize();
+    let _ = backend.shutdown();
+    Ok(answered?.models.into_iter().map(|model| model.id).collect())
+}

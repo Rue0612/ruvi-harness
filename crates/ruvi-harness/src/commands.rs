@@ -1,13 +1,13 @@
-//! `:Harness`: one git worktree and branch per AI agent.
+//! `:harness`: one git worktree and branch per AI agent.
 //!
-//! `:Harness new {name}` creates a worktree on a new `ruvi/agent/{name}-{n}`
-//! branch, outside the project; `:Harness list`, `:Harness open {id}`,
-//! `:Harness checkpoint {id} [message]`, `:Harness remove {id}` and
-//! `:Harness discard {id}` work with them. `:Harness start {agent}` starts a
+//! `:harness new {name}` creates a worktree on a new `ruvi/agent/{name}-{n}`
+//! branch, outside the project; `:harness list`, `:harness open {id}`,
+//! `:harness checkpoint {id} [message]`, `:harness remove {id}` and
+//! `:harness discard {id}` work with them. `:harness start {agent}` starts a
 //! configured agent in its own worktree, inside the Zone A
-//! sandbox; `:Harness prompt {id} {text}`, `:Harness cancel {id}`,
-//! `:Harness stop {id}` and `:Harness running` drive it, `:Harness chat`
-//! lists the chats, and `:Harness map` shows the agents. In plugin mode, commands
+//! sandbox; `:harness prompt {id} {text}`, `:harness cancel {id}`,
+//! `:harness stop {id}` and `:harness running` drive it, `:harness chat`
+//! lists the chats, and `:harness map` shows the agents. In plugin mode, commands
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
@@ -29,7 +29,7 @@ pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, teams, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running";
+const SUBCOMMANDS: &str = "map, teams, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -49,7 +49,7 @@ const TABS_NEED_RUVI: &str = "the home, the map and chats open only inside Ruvi"
 /// `chat` took an agent id once.
 const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and <CR> opens one";
 
-/// One `:Harness` subcommand.
+/// One `:harness` subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subcommand {
     /// Open the home tab (harness decision `0022`).
@@ -84,6 +84,8 @@ pub enum Subcommand {
     Stop(String),
     /// Show the running agents.
     Running,
+    /// Show session token and cost usage against configured limits.
+    Usage,
 }
 
 impl Subcommand {
@@ -102,6 +104,7 @@ impl Subcommand {
                 | Self::Cancel(_)
                 | Self::Stop(_)
                 | Self::Running
+                | Self::Usage
         )
     }
 }
@@ -135,7 +138,7 @@ impl Outcome {
     }
 }
 
-/// Parses the text after `:Harness`. No subcommand means the home.
+/// Parses the text after `:harness`. No subcommand means the home.
 pub fn parse(args: &str) -> Result<Subcommand, String> {
     let args = args.trim();
     let (sub, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
@@ -145,7 +148,9 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         arg if arg.contains(char::is_whitespace) => Err(format!("too many arguments: {args}")),
         arg => Ok(arg.to_owned()),
     };
-    match sub {
+    // Subcommands are typed in any case (Ruvi decision 0055); ids and text
+    // keep theirs.
+    match sub.to_ascii_lowercase().as_str() {
         "" => Ok(Subcommand::Home),
         "map" if rest.is_empty() => Ok(Subcommand::Map),
         "teams" if rest.is_empty() => Ok(Subcommand::Teams),
@@ -179,6 +184,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         "cancel" => one("an agent id").map(Subcommand::Cancel),
         "stop" => one("an agent id").map(Subcommand::Stop),
         "running" if rest.is_empty() => Ok(Subcommand::Running),
+        "usage" if rest.is_empty() => Ok(Subcommand::Usage),
         _ => Err(format!("unknown subcommand `{args}` ({SUBCOMMANDS})")),
     }
 }
@@ -336,7 +342,11 @@ fn run_via_client(
         }
         Subcommand::Running => {
             let res = call("agent/list", &Value::Null)?;
-            Outcome::info(running_text(&res))
+            Outcome::info(crate::usage::running_text(&res))
+        }
+        Subcommand::Usage => {
+            let res = call("daemon/status", &Value::Null)?;
+            Outcome::info(crate::usage::format_status(&res)?)
         }
     })
 }
@@ -398,30 +408,12 @@ fn prompt_outcome(id: &str, res: &serde_json::Value) -> Outcome {
     if let Some(problem) = res["quotaProblem"].as_str() {
         outcome = Outcome::warn(format!("{}; {problem}", outcome.message));
     }
-    outcome
-}
-
-/// One-line summary of `agent/list`.
-#[cfg(unix)]
-fn running_text(res: &serde_json::Value) -> String {
-    let items: Vec<String> = res["agents"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .map(|a| {
-            format!(
-                "{} ({})",
-                a["id"].as_str().unwrap_or_default(),
-                a["backend"].as_str().unwrap_or_default()
-            )
-        })
-        .collect();
-    if items.is_empty() {
-        "no running agents".to_owned()
-    } else {
-        items.join(", ")
+    if let Some(warnings) = res["quotaWarnings"].as_array() {
+        for warning in warnings.iter().filter_map(serde_json::Value::as_str) {
+            outcome = Outcome::warn(format!("{}; {warning}", outcome.message));
+        }
     }
+    outcome
 }
 
 /// Runs `sub` directly against the repository of `project_root`, with
@@ -487,7 +479,8 @@ fn run_in(
         | Subcommand::Prompt(..)
         | Subcommand::Cancel(_)
         | Subcommand::Stop(_)
-        | Subcommand::Running => Outcome::warn(AGENTS_NEED_DAEMON.to_owned()),
+        | Subcommand::Running
+        | Subcommand::Usage => Outcome::warn(AGENTS_NEED_DAEMON.to_owned()),
     })
 }
 

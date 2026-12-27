@@ -7,6 +7,7 @@
 //! flow.
 
 mod access;
+mod change_line;
 mod cohort;
 mod hidden;
 mod layout;
@@ -15,6 +16,8 @@ mod runs;
 mod test_reach;
 
 use self::access::new_access;
+pub(crate) use self::change_line::card;
+use self::change_line::{counted, verb};
 pub use self::cohort::{Cohort, UI_PATH_SEGMENTS, file_cohort, is_risk_path, symbol_cohort};
 use self::moves::Moves;
 pub use self::runs::{Runs, runs_by_path};
@@ -40,8 +43,6 @@ pub const MAX_NODE_TITLE_CHARS: usize = 80;
 pub const MAX_NODE_BODY_CHARS: usize = 512;
 /// Callers in the base that make a changed symbol a risk.
 pub const HIGH_FAN_IN: usize = 10;
-/// Flows of at most this many nodes open as steps; larger ones as a map.
-pub const STEP_MODE_MAX_NODES: usize = 8;
 /// Title of the flow.
 pub const FLOW_TITLE: &str = "Walkthrough";
 /// Id of the summary node that opens the flow.
@@ -62,13 +63,22 @@ pub enum Status {
 }
 
 impl Status {
-    /// Filter tag and the word a body opens with.
+    /// Filter tag.
     #[must_use]
     pub const fn tag(self) -> &'static str {
         match self {
             Self::Added => "added",
             Self::Changed => "changed",
             Self::Removed => "removed",
+        }
+    }
+
+    /// The theme color of the change, as `ui/flow` names it.
+    pub(crate) const fn style(self) -> &'static str {
+        match self {
+            Self::Added => "ok",
+            Self::Changed => "warn",
+            Self::Removed => "risk",
         }
     }
 }
@@ -107,6 +117,15 @@ pub struct WalkthroughInput<'a> {
     pub held: &'a [(String, String)],
 }
 
+/// A change that leaves the code as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SameCode {
+    /// Only comments or formatting changed.
+    Cosmetic,
+    /// It was, or is now, in another place.
+    Moved,
+}
+
 /// One flow node before layout.
 #[derive(Clone, Debug)]
 pub(crate) struct Item {
@@ -117,12 +136,16 @@ pub(crate) struct Item {
     pub status: Status,
     pub cohort: Cohort,
     pub risk: bool,
-    pub cosmetic: bool,
+    /// Whether no test was found that reaches it.
+    pub untested: bool,
+    /// Why its code is the same as before, when it is.
+    pub same: Option<SameCode>,
     /// Whether it brings in invisible characters.
     pub hidden: bool,
     /// When it runs once accepted.
     pub runs: Option<Runs>,
-    pub line: u32,
+    /// The lines of the symbol, in the head, or in the base when removed.
+    pub lines: Option<LineSpan>,
     /// The graph node it stands for: in the head, or in the base when
     /// removed.
     pub node: Option<NodeId>,
@@ -252,9 +275,13 @@ fn moved_away(input: &WalkthroughInput<'_>, new: &SymbolKey, users: &[NodeId]) -
     } else if lost == 0 {
         "Every caller outside this change finds it there.".to_owned()
     } else {
-        format!("{lost} callers outside this change don't find it there.")
+        format!(
+            "{} outside this change {} find it there.",
+            counted(lost, "caller"),
+            verb(lost, "doesn't", "don't")
+        )
     };
-    (format!("Moved to {}. {callers}", new.path), lost > 0)
+    (format!("Moved to {}.\n{callers}", new.path), lost > 0)
 }
 
 fn symbol_item(
@@ -272,27 +299,14 @@ fn symbol_item(
     let lines = node.and_then(|n| graph.symbol(n)).map(|(_, s)| s.lines);
     let in_change = |n: &NodeId| graph.key(*n).is_some_and(|k| turn.changed.contains(&k));
     let cohort = symbol_cohort(&key.path, &key.qualname, key.kind);
-    let (body, risk) = match (status, node) {
+    let (mut facts, risk) = match (status, node) {
         (Status::Added, Some(node)) => {
             let users = callers(graph, node).len();
-            (format!("Added. Used by {users} symbols."), false)
+            (format!("Used by {}.", counted(users, "symbol")), false)
         }
         (Status::Changed, _) => match node_of(input.base, key) {
-            Some(old) => {
-                let users = callers(input.base, old);
-                let inside = users.iter().filter(|n| in_change(n)).count();
-                let blast = input.base.blast_radius(&[old], DEFAULT_BLAST_DEPTH);
-                (
-                    format!(
-                        "Changed. {} callers, {inside} of them in this change. {} symbols depend on it ({} uncertain).",
-                        users.len(),
-                        blast.affected.len(),
-                        blast.uncertain
-                    ),
-                    users.len() >= HIGH_FAN_IN,
-                )
-            }
-            None => ("Changed.".to_owned(), false),
+            Some(old) => changed_facts(input, old, in_change),
+            None => (String::new(), false),
         },
         (Status::Removed, Some(node)) => {
             let users: Vec<NodeId> = callers(graph, node)
@@ -304,69 +318,117 @@ fn symbol_item(
             } else {
                 let test = cohort == Cohort::TestsDocs
                     && matches!(key.kind, SymbolKind::Fn | SymbolKind::Method);
-                let body = if users.is_empty() {
-                    "Removed. Nothing outside this change used it.".to_owned()
+                let facts = if users.is_empty() {
+                    "Nothing outside this change used it.".to_owned()
                 } else {
                     format!(
-                        "Removed. {} callers outside this change still name it.",
-                        users.len()
+                        "{} outside this change still {} it.",
+                        counted(users.len(), "caller"),
+                        verb(users.len(), "names", "name")
                     )
                 };
-                (body, test || !users.is_empty())
+                (facts, test || !users.is_empty())
             }
         }
-        (_, None) => (format!("{}.", capitalized(status.tag())), false),
+        (_, None) => (String::new(), false),
     };
     let mut risk = risk || is_risk_path(&key.path);
-    let body = match status {
-        Status::Removed => body,
-        Status::Added | Status::Changed => match (turn.moves.from(key), node) {
-            (Some(old), _) => format!("Moved from {}, with the same code.", old.path),
-            (None, Some(node)) => {
-                let (signals, risky) = signals(input, turn, key, node, cohort);
-                risk |= risky;
-                format!("{body}{signals}")
-            }
-            (None, None) => body,
-        },
-    };
+    let mut untested = false;
+    if status != Status::Removed {
+        if let Some(old) = turn.moves.from(key) {
+            facts = format!("Moved from {}, with the same code.", old.path);
+        } else if let Some(node) = node {
+            let signals = signals(input, turn, key, node, cohort);
+            risk |= signals.risk;
+            untested = signals.untested;
+            add_line(&mut facts, &signals.text);
+        }
+    }
     let title = symbol_title(&key.qualname, lines);
     Item {
         id: symbol_node_id(key),
         path: key.path.clone(),
         title,
-        body,
+        body: facts,
         status,
         cohort,
         risk,
-        cosmetic: false,
+        untested,
+        same: turn
+            .moves
+            .from(key)
+            .or_else(|| turn.moves.to(key))
+            .map(|_| SameCode::Moved),
         hidden: false,
         runs: None,
-        line: lines.map_or(0, |l| l.start),
+        lines,
         node,
         key: Some(key.clone()),
         also: BTreeSet::new(),
     }
 }
 
-/// The sentences to add to the body of a new or changed symbol, each after a
-/// space, and whether one of them is a risk. Test code may touch files and
-/// processes, so there it is only a fact.
+/// What the code of a new or changed symbol shows by itself.
+struct Signals {
+    /// One line for each.
+    text: String,
+    /// Whether one of them is a risk. Test code may touch files and
+    /// processes, so there it is only a fact.
+    risk: bool,
+    untested: bool,
+}
+
 fn signals(
     input: &WalkthroughInput<'_>,
     turn: &Turn<'_>,
     key: &SymbolKey,
     node: NodeId,
     cohort: Cohort,
-) -> (String, bool) {
-    let untested = turn.reach.note(key, node);
+) -> Signals {
+    let reached = turn.reach.note(key, node);
     let access = new_access(input.head, node, input.base, node_of(input.base, key));
-    let risk = untested == Some(NO_TEST_FOUND) || (access.is_some() && cohort != Cohort::TestsDocs);
-    let text = untested
-        .into_iter()
-        .chain(access.as_deref())
-        .fold(String::new(), |text, sentence| text + " " + sentence);
-    (text, risk)
+    let mut text = reached.unwrap_or_default().to_owned();
+    add_line(&mut text, access.as_deref().unwrap_or_default());
+    Signals {
+        text,
+        risk: access.is_some() && cohort != Cohort::TestsDocs,
+        untested: reached == Some(NO_TEST_FOUND),
+    }
+}
+
+/// Who depends on a changed symbol, `old` in the base, and whether so many
+/// do that it is a risk.
+fn changed_facts(
+    input: &WalkthroughInput<'_>,
+    old: NodeId,
+    in_change: impl Fn(&NodeId) -> bool,
+) -> (String, bool) {
+    let users = callers(input.base, old);
+    let outside = users.iter().filter(|n| !in_change(n)).count();
+    let mut facts = if outside > 0 {
+        format!("{} outside this change.", counted(outside, "caller"))
+    } else {
+        String::new()
+    };
+    let blast = input.base.blast_radius(&[old], DEFAULT_BLAST_DEPTH);
+    // Direct callers are said above, so only what is behind them is new.
+    if blast.affected.len() > users.len() || blast.uncertain > 0 {
+        let reach = counted(blast.affected.len(), "symbol");
+        let sure = match blast.uncertain {
+            0 => String::new(),
+            unsure => format!(", {unsure} not for sure"),
+        };
+        add_line(&mut facts, &format!("Can affect {reach}{sure}."));
+    }
+    (facts, users.len() >= HIGH_FAN_IN)
+}
+
+/// Adds `line` to `text` as a line of its own, unless it is empty.
+pub(crate) fn add_line(text: &mut String, line: &str) {
+    if !text.is_empty() && !line.is_empty() {
+        text.push('\n');
+    }
+    text.push_str(line);
 }
 
 fn file_node_id(path: &str) -> String {
@@ -379,7 +441,7 @@ fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {
     let body = if cosmetic {
         "Comments or formatting only.".to_owned()
     } else {
-        format!("{} file.", capitalized(file.status.tag()))
+        String::new()
     };
     Item {
         id: file_node_id(&file.path),
@@ -389,21 +451,15 @@ fn file_item(input: &WalkthroughInput<'_>, file: &ChangedFile) -> Item {
         status: file.status,
         cohort: file_cohort(&file.path),
         risk: is_risk_path(&file.path),
-        cosmetic,
+        untested: false,
+        same: cosmetic.then_some(SameCode::Cosmetic),
         hidden: false,
         runs: None,
-        line: 0,
+        lines: None,
         node: None,
         key: None,
         also: BTreeSet::new(),
     }
-}
-
-fn capitalized(word: &str) -> String {
-    let mut chars = word.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
 }
 
 /// `text` cut to `max` characters, ending in `…` when cut.

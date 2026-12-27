@@ -18,6 +18,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aho-corasick"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -779,6 +788,7 @@ dependencies = [
 name = "ruvi-harness-sandbox"
 version = "0.1.5"
 dependencies = [
+ "aho-corasick",
  "landlock",
  "libc",
  "rustix",
@@ -811,7 +821,7 @@ dependencies = [
 [[package]]
 name = "ruvi-plugin-sdk"
 version = "0.3.0"
-source = "git+https://github.com/Rue0612/ruvi?rev=4a9f98fe8f3f02b90e141bb09db88545ac88d1e0#4a9f98fe8f3f02b90e141bb09db88545ac88d1e0"
+source = "git+https://github.com/Rue0612/ruvi?rev=8412338b4c96f43fe3e074a5a14355be9efc834e#8412338b4c96f43fe3e074a5a14355be9efc834e"
 dependencies = [
  "serde",
  "serde_json",

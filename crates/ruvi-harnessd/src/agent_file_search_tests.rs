@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use collective::compact::ELLIPSIS;
 use serde_json::json;
@@ -13,13 +14,62 @@ use crate::agent_shell_git::GIT_ENV;
 
 /// Runs the tools' git commands in the worktree, with Zone C's environment.
 #[derive(Debug)]
-struct HostGit(PathBuf);
+struct HostGit {
+    root: PathBuf,
+    calls: Arc<AtomicUsize>,
+}
+
+impl HostGit {
+    fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            calls: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+}
 
 impl CommandConsole for HostGit {
     fn run(&self, args: &[String]) -> Result<ConsoleRun, String> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
         let out = Command::new("git")
             .args(args)
-            .current_dir(&self.0)
+            .current_dir(&self.root)
+            .envs(GIT_ENV.iter().copied())
+            .output()
+            .map_err(|e| e.to_string())?;
+        Ok(ConsoleRun {
+            exit_code: out.status.code(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            timed_out: false,
+        })
+    }
+}
+
+/// Runs `sh` in the worktree with Zone C's git environment and a private `TMPDIR`.
+#[derive(Debug)]
+struct HostSh {
+    root: PathBuf,
+    calls: Arc<AtomicUsize>,
+}
+
+impl HostSh {
+    fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            calls: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+}
+
+impl CommandConsole for HostSh {
+    fn run(&self, args: &[String]) -> Result<ConsoleRun, String> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let out = Command::new("sh")
+            .args(args)
+            .current_dir(&self.root)
+            .env("TMPDIR", tmp.path())
             .envs(GIT_ENV.iter().copied())
             .output()
             .map_err(|e| e.to_string())?;
@@ -84,7 +134,16 @@ impl Fixture {
 
     fn search(&self) -> FileSearch {
         let root = self.root().canonicalize().unwrap();
-        FileSearch::new(Box::new(HostGit(root.clone())), root)
+        FileSearch::new(Box::new(HostGit::new(root.clone())), root)
+    }
+
+    fn search_sh(&self) -> (FileSearch, Arc<AtomicUsize>) {
+        let root = self.root().canonicalize().unwrap();
+        let sh = HostSh::new(root.clone());
+        let calls = Arc::clone(&sh.calls);
+        let fs = FileSearch::new(Box::new(HostGit::new(root.clone())), root)
+            .with_search_runner(Box::new(sh));
+        (fs, calls)
     }
 }
 
@@ -287,4 +346,109 @@ fn a_cut_run_is_never_a_whole_answer() {
     };
     let search = FileSearch::new(Box::new(Fixed(full)), "/w".into());
     assert!(search.list_files(&json!({})).unwrap_err().contains("path"));
+}
+
+/// Tracked ignored files with special pathspec characters, deleted tracked
+/// ignored files, and tracked ignored symlinks are handled cleanly in both
+/// the console fallback and the single-sandbox `sh` runner.
+#[test]
+fn tracked_ignored_special_names_deleted_and_symlinks() {
+    let fx = Fixture::new();
+    fx.write("odd :(x) [y].log", "special needle\n");
+    fx.write("deleted.log", "special needle\n");
+    fx.git(&["add", "-f", "--", "odd :(x) [y].log", "deleted.log"]);
+    fs::remove_file(fx.root().join("deleted.log")).unwrap();
+
+    #[cfg(unix)]
+    let _outside = {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret"), "outside special needle\n").unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret"), fx.root().join("link.log"))
+            .unwrap();
+        std::os::unix::fs::symlink("/nonexistent/target", fx.root().join("broken.log")).unwrap();
+        fx.git(&["add", "-f", "--", "link.log", "broken.log"]);
+        outside
+    };
+
+    let (sh_search, sh_calls) = fx.search_sh();
+    for search in [&fx.search(), &sh_search] {
+        assert_eq!(
+            search
+                .search_text(&json!({ "text": "special needle" }))
+                .unwrap(),
+            "matching lines: 1\nodd :(x) [y].log:1:special needle"
+        );
+        assert_eq!(
+            search
+                .search_text(&json!({ "text": "special needle", "path": "odd :(x) [y].log" }))
+                .unwrap(),
+            "matching lines: 1\nodd :(x) [y].log:1:special needle"
+        );
+        assert_eq!(
+            search
+                .search_text(&json!({ "text": "absent in ignored" }))
+                .unwrap(),
+            "matching lines: 0"
+        );
+    }
+    assert_eq!(sh_calls.load(Ordering::Relaxed), 3);
+}
+
+/// A repository with no tracked ignored files skips the second `git grep`
+/// pass in both the console fallback and the single-sandbox `sh` runner.
+#[test]
+fn empty_tracked_ignored_repo_skips_second_grep() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fx = Fixture { tmp };
+    fx.git(&["init", "-q"]);
+    fx.write(".gitignore", "*.log\n");
+    fx.write("src/lib.rs", "fn hit() {}\n");
+    fx.git(&["add", "."]);
+    fx.write("src/new.rs", "// hit\n");
+    fx.write("ignored.log", "hit\n");
+
+    let root = fx.root().canonicalize().unwrap();
+    let git = HostGit::new(root.clone());
+    let git_calls = Arc::clone(&git.calls);
+    let console = FileSearch::new(Box::new(git), root);
+    let (sh_search, sh_calls) = fx.search_sh();
+
+    let expected = "matching lines: 2\nsrc/lib.rs:1:fn hit() {}\nsrc/new.rs:1:// hit";
+    assert_eq!(
+        console.search_text(&json!({ "text": "hit" })).unwrap(),
+        expected
+    );
+    // Primary `git grep --untracked` + `git ls-files`, no second `git grep`.
+    assert_eq!(git_calls.load(Ordering::Relaxed), 2);
+
+    assert_eq!(
+        sh_search.search_text(&json!({ "text": "hit" })).unwrap(),
+        expected
+    );
+    assert_eq!(sh_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        sh_search.search_text(&json!({ "text": "absent" })).unwrap(),
+        "matching lines: 0"
+    );
+    assert_eq!(sh_calls.load(Ordering::Relaxed), 2);
+}
+
+/// The single-sandbox `sh` runner reports invalid regexes and `git ls-files`
+/// failures as errors rather than empty results.
+#[test]
+fn sh_runner_reports_regex_and_ls_files_errors() {
+    let fx = Fixture::new();
+    let (sh_search, _) = fx.search_sh();
+    assert!(
+        sh_search
+            .search_text(&json!({ "text": "(", "regex": true }))
+            .unwrap_err()
+            .contains("regular expression")
+    );
+
+    let not_a_repo = tempfile::tempdir().unwrap();
+    let root = not_a_repo.path().canonicalize().unwrap();
+    let sh = FileSearch::new(Box::new(HostGit::new(root.clone())), root.clone())
+        .with_search_runner(Box::new(HostSh::new(root)));
+    assert!(sh.search_text(&json!({ "text": "x" })).is_err());
 }

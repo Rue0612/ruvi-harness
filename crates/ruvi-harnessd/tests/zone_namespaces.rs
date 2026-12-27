@@ -111,6 +111,7 @@ fn agents_cannot_create_user_namespaces() {
         tmp_dir: &dirs.tmp,
         proxy_socket_dir: &dirs.proxy,
         mcp_socket_dir: None,
+        callback_dir: None,
         path_var: path_var.as_deref(),
         home: None,
         limits: ResourceLimits::console_defaults(),

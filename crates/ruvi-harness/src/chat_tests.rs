@@ -398,3 +398,5 @@ mod marking;
 mod permissions;
 #[path = "chat_queue_tests.rs"]
 mod queueing;
+#[path = "chat_sign_in_tests.rs"]
+mod signing_in;

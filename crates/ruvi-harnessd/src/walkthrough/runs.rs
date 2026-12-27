@@ -5,7 +5,7 @@ use super::hidden::named;
 use super::{ChangedFile, Cohort, Item, Status, clip, file_cohort};
 
 /// Opens the body of a directory with such a file.
-pub(super) const HAS_RUNS: &str = "Has files that can run on their own. ";
+pub(super) const HAS_RUNS: &str = "Has files that can run on their own.\n";
 /// Characters of each path the summary names.
 const MAX_NAMED_PATH_CHARS: usize = 60;
 
@@ -37,22 +37,22 @@ impl Runs {
     pub(super) const fn sentence(self) -> &'static str {
         match self {
             Self::BuildCode => {
-                "Runs on your machine at the next build, which rust-analyzer can start by itself. "
+                "Runs on your machine at the next build, which rust-analyzer can start by itself.\n"
             }
             Self::BuildSettings => {
-                "Chooses what the next build runs on your machine; rust-analyzer can start it by itself. "
+                "Chooses what the next build runs on your machine; rust-analyzer can start it by itself.\n"
             }
-            Self::RustAnalyzer => "Can name commands that rust-analyzer runs on your machine. ",
-            Self::GitHook => "Git can run it on your machine at the next commit. ",
+            Self::RustAnalyzer => "Can name commands that rust-analyzer runs on your machine.\n",
+            Self::GitHook => "Git can run it on your machine at the next commit.\n",
             Self::CodeEditor => {
-                "VS Code and editors made from it load it, and it can name commands to run. "
+                "VS Code and editors made from it load it, and it can name commands to run.\n"
             }
             Self::AgentSettings => {
-                "AI agents load it when they start here, and it can name commands to run. "
+                "AI agents load it when they start here, and it can name commands to run.\n"
             }
-            Self::AgentText => "AI agents take it as orders when they start here. ",
-            Self::Ci => "Runs on the CI server after a push. ",
-            Self::Script => "A script: runs on your machine when something calls it. ",
+            Self::AgentText => "AI agents take it as orders when they start here.\n",
+            Self::Ci => "Runs on the CI server after a push.\n",
+            Self::Script => "A script: runs on your machine when something calls it.\n",
         }
     }
 
@@ -149,24 +149,34 @@ pub(super) fn mark(files: &[ChangedFile], items: &mut [Item]) {
             }
             item.body.insert_str(0, runs.sentence());
             item.risk = true;
-            item.cosmetic = false;
+            item.same = None;
             item.runs = Some(runs);
         }
     }
 }
 
-/// Opens the summary with the files that run without being called.
-pub(super) fn summary(files: &[ChangedFile]) -> String {
-    let paths: Vec<String> = files
+/// The files that run without being called.
+fn on_their_own(files: &[ChangedFile]) -> impl Iterator<Item = &ChangedFile> {
+    files
         .iter()
         .filter(|file| runs(file).is_some_and(Runs::on_its_own))
+}
+
+/// How many files run without being called.
+pub(super) fn count(files: &[ChangedFile]) -> usize {
+    on_their_own(files).count()
+}
+
+/// Opens the summary with the files that run without being called.
+pub(super) fn summary(files: &[ChangedFile]) -> String {
+    let paths: Vec<String> = on_their_own(files)
         .map(|file| clip(&file.path, MAX_NAMED_PATH_CHARS))
         .collect();
     if paths.is_empty() {
         return String::new();
     }
     format!(
-        "Can run on their own once accepted: {}. ",
+        "Can run on their own once accepted: {}.\n",
         named(paths.into_iter())
     )
 }

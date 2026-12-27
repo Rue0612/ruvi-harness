@@ -1,10 +1,11 @@
 //! Canary token generation, `.env` honeypot substitution, and outbound secret
 //! scanning (Ruvi ADR 0015).
 //!
-//! Zone C console commands never see real `.env` secrets: sensitive keys are
-//! replaced in a read-only overlay with high-entropy canary tokens (`RUVI_CANARY_*`),
-//! while any real secret values are registered in [`CanaryRegistry`] so the
-//! egress scanner immediately catches exfiltration attempts.
+//! Sandboxed commands never see real `.env` values: a read-only overlay shows
+//! high-entropy canary tokens (`RUVI_CANARY_*`) for sensitive keys and a fixed
+//! text for the rest, while real secret values are registered in
+//! [`CanaryRegistry`] so the egress scanner immediately catches exfiltration
+//! attempts.
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,13 +15,16 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::canary_matcher::CompiledMatcher;
 use crate::canary_patterns::{
-    base64_canary_variants, detect_secret_pattern, json_unescape_if_present,
-    percent_decode_if_present,
+    base64_canary_variants, json_unescape_if_present, percent_decode_if_present,
 };
-use crate::plain_value::is_plain_value;
+use crate::env_file::parse_env_file;
+use crate::env_overlay::EnvOverlay;
+use crate::short_secret::refuse_short_secrets;
 
 /// Prefix of every generated canary token.
 pub const CANARY_PREFIX: &str = "RUVI_CANARY_";
@@ -29,9 +33,6 @@ pub const CANARY_PREFIX: &str = "RUVI_CANARY_";
 pub const MAX_ENV_FILE_BYTES: u64 = 1024 * 1024;
 /// Number of random bytes encoded as lowercase hex in each canary token.
 const CANARY_RANDOM_BYTES: usize = 16;
-/// Minimum length of an auto-registered `.env` secret value to avoid false
-/// positives on trivial values like `0` or `false`.
-const MIN_AUTO_REGISTER_SECRET_LEN: usize = 6;
 /// Maximum attempts to allocate an exclusive temporary file name.
 const MAX_TEMP_ATTEMPTS: usize = 32;
 /// Read-only permissions on generated canary `.env` overlay files.
@@ -47,6 +48,7 @@ const SENSITIVE_KEY_MARKERS: &[&str] = &[
     "SECRET",
     "TOKEN",
     "PASS",
+    "PWD",
     "AUTH",
     "CREDENTIAL",
     "DSN",
@@ -65,6 +67,7 @@ pub struct CanaryRegistry {
     canaries: BTreeSet<String>,
     encoded_canaries: BTreeMap<String, Vec<String>>,
     secrets: BTreeSet<String>,
+    matcher: OnceLock<Arc<CompiledMatcher>>,
 }
 
 impl fmt::Debug for CanaryRegistry {
@@ -107,6 +110,7 @@ impl CanaryRegistry {
         let variants = base64_canary_variants(&token);
         self.encoded_canaries.insert(token.clone(), variants);
         self.canaries.insert(token);
+        self.matcher.take();
     }
 
     /// Registers a known real secret value for exfiltration detection.
@@ -114,6 +118,7 @@ impl CanaryRegistry {
         let secret = secret.into();
         if !secret.is_empty() {
             self.secrets.insert(secret);
+            self.matcher.take();
         }
     }
 
@@ -121,6 +126,16 @@ impl CanaryRegistry {
     #[must_use]
     pub fn tokens(&self) -> &BTreeSet<String> {
         &self.canaries
+    }
+
+    fn compiled_matcher(&self) -> &Arc<CompiledMatcher> {
+        self.matcher.get_or_init(|| {
+            Arc::new(CompiledMatcher::compile(
+                &self.canaries,
+                &self.encoded_canaries,
+                &self.secrets,
+            ))
+        })
     }
 }
 
@@ -164,37 +179,37 @@ impl<'a> SecretScanner<'a> {
     /// percent-encoded registered secrets and credential patterns.
     #[must_use]
     pub fn scan_str(&self, payload: &str) -> ScanVerdict {
-        let percent_decoded = percent_decode_if_present(payload);
-        let json_unescaped = json_unescape_if_present(payload);
-        let json_percent_decoded = json_unescaped
-            .as_deref()
-            .and_then(percent_decode_if_present);
-        let candidates = [
-            Some(payload),
-            percent_decoded.as_deref(),
-            json_unescaped.as_deref(),
-            json_percent_decoded.as_deref(),
-        ];
-        if let Some(token) = self.find_canary(&candidates) {
-            return ScanVerdict::CanaryTriggered { token };
+        let matcher = self.registry.compiled_matcher();
+        let mut best = matcher.scan_slice(payload);
+        if matches!(best, ScanVerdict::CanaryTriggered { .. }) {
+            return best;
         }
-        for secret in &self.registry.secrets {
-            if candidates
-                .iter()
-                .flatten()
-                .any(|text| text.contains(secret.as_str()))
-            {
-                return ScanVerdict::RegisteredSecret;
+
+        if let Some(percent_decoded) = percent_decode_if_present(payload) {
+            let verdict = matcher.scan_slice(&percent_decoded);
+            if matches!(verdict, ScanVerdict::CanaryTriggered { .. }) {
+                return verdict;
+            }
+            merge_verdict(&mut best, verdict);
+        }
+
+        if let Some(json_unescaped) = json_unescape_if_present(payload) {
+            let verdict = matcher.scan_slice(&json_unescaped);
+            if matches!(verdict, ScanVerdict::CanaryTriggered { .. }) {
+                return verdict;
+            }
+            merge_verdict(&mut best, verdict);
+
+            if let Some(json_percent_decoded) = percent_decode_if_present(&json_unescaped) {
+                let verdict = matcher.scan_slice(&json_percent_decoded);
+                if matches!(verdict, ScanVerdict::CanaryTriggered { .. }) {
+                    return verdict;
+                }
+                merge_verdict(&mut best, verdict);
             }
         }
-        if let Some(kind) = candidates
-            .iter()
-            .flatten()
-            .find_map(|text| detect_secret_pattern(text))
-        {
-            return ScanVerdict::SecretPattern { kind };
-        }
-        ScanVerdict::Clean
+
+        best
     }
 
     /// Scans arbitrary bytes by lossily decoding UTF-8 slices.
@@ -202,28 +217,17 @@ impl<'a> SecretScanner<'a> {
     pub fn scan_bytes(&self, payload: &[u8]) -> ScanVerdict {
         self.scan_str(&String::from_utf8_lossy(payload))
     }
+}
 
-    fn find_canary(&self, candidates: &[Option<&str>]) -> Option<String> {
-        for token in &self.registry.canaries {
-            if candidates
-                .iter()
-                .flatten()
-                .any(|text| text.contains(token.as_str()))
-            {
-                return Some(token.clone());
-            }
-            if let Some(variants) = self.registry.encoded_canaries.get(token)
-                && variants.iter().any(|encoded| {
-                    candidates
-                        .iter()
-                        .flatten()
-                        .any(|text| text.contains(encoded.as_str()))
-                })
-            {
-                return Some(token.clone());
-            }
+/// Merges a later candidate's non-canary verdict into `best`, preserving exact
+/// precedence (`RegisteredSecret` > earlier candidate's `SecretPattern` > `Clean`).
+fn merge_verdict(best: &mut ScanVerdict, candidate: ScanVerdict) {
+    match (&*best, candidate) {
+        (ScanVerdict::Clean, other) => *best = other,
+        (ScanVerdict::SecretPattern { .. }, ScanVerdict::RegisteredSecret) => {
+            *best = ScanVerdict::RegisteredSecret;
         }
-        None
+        _ => {}
     }
 }
 
@@ -236,61 +240,40 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
         .any(|marker| upper.contains(marker))
 }
 
-/// Rewrites `.env` contents replacing sensitive variable values with freshly
-/// generated canary tokens while preserving comments, blank lines, and
-/// non-sensitive configuration keys. Real secret values are registered in
-/// `registry` for leak detection, except addresses, names and numbers, which
-/// appear in ordinary requests too.
-pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> String {
-    let mut out = String::with_capacity(original.len());
-    for line in original.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            out.push_str(line);
-            out.push('\n');
-            continue;
-        }
-        let (prefix, rest) = if let Some(after_export) = trimmed.strip_prefix("export ") {
-            let indent_len = line.len() - trimmed.len();
-            (&line[..indent_len + "export ".len()], after_export)
-        } else {
-            let indent_len = line.len() - trimmed.len();
-            (&line[..indent_len], trimmed)
-        };
-        let Some((raw_key, raw_val)) = rest.split_once('=') else {
-            out.push_str(line);
-            out.push('\n');
-            continue;
-        };
-        let key = raw_key.trim();
-        let unquoted = unquote_env_value(raw_val.trim());
-        if is_sensitive_env_key(key) && !unquoted.is_empty() {
-            if unquoted.len() >= MIN_AUTO_REGISTER_SECRET_LEN
-                && !unquoted.starts_with(CANARY_PREFIX)
-                && !is_plain_value(unquoted)
-            {
-                registry.register_secret(unquoted);
-            }
-            let canary = registry.generate_token();
-            let _ = writeln!(out, "{prefix}{key}={canary}");
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    out
+/// Rewrites `.env` contents without any of its values or comments: a sensitive
+/// key gets a freshly generated canary token, and the rest a fixed text. The
+/// values of sensitive keys, whatever they look like, and those that look like
+/// credentials are registered in `registry` for leak detection.
+///
+/// # Errors
+///
+/// Registers nothing and names the line when the file can't be read with
+/// certainty, or a password, key or token in it is too short to look for.
+pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> io::Result<String> {
+    let entries = parse_env_file(original)?;
+    refuse_short_secrets(original, &entries)?;
+    Ok(EnvOverlay::new(&entries).register(registry))
 }
 
 /// Reads `source_env` (verifying it is a regular non-symlink file within
-/// [`MAX_ENV_FILE_BYTES`]), replaces sensitive values with canary tokens via
-/// [`build_canary_env`], and atomically writes `dest_file` (`0400` on Unix).
+/// [`MAX_ENV_FILE_BYTES`]), hides its values as [`build_canary_env`] does, and atomically writes `dest_file` (`0400` on Unix).
+///
+/// Fails, registering nothing, when the file can't be read with certainty, a
+/// password, key or token in it is too short to look for, or it has more than
+/// `max_secrets` values to look for, counting each line of a long one: the secret
+/// check's memory grows with each.
 pub fn write_canary_env_file(
     source_env: &Path,
     dest_file: &Path,
     registry: &mut CanaryRegistry,
+    max_secrets: usize,
 ) -> io::Result<()> {
     let original = read_regular_env_file(source_env)?;
-    let sanitized = build_canary_env(&original, registry);
+    let entries = parse_env_file(&original)?;
+    refuse_short_secrets(&original, &entries)?;
+    let overlay = EnvOverlay::new(&entries);
+    overlay.check_limit(max_secrets)?;
+    let sanitized = overlay.register(registry);
     let parent = dest_file.parent().unwrap_or_else(|| Path::new("."));
     let file_name = dest_file.file_name().map_or_else(
         || "canary.env".to_owned(),
@@ -304,18 +287,20 @@ pub fn write_canary_env_file(
     Ok(())
 }
 
-fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
+/// The text of an environment file, which must be a regular file within
+/// [`MAX_ENV_FILE_BYTES`].
+pub(crate) fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
     let meta = fs::symlink_metadata(source_env)?;
     if !meta.file_type().is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "canary source .env must be a regular non-symlink file",
+            "a worktree's environment file must be a regular non-symlink file",
         ));
     }
     if meta.len() > MAX_ENV_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "canary source .env exceeds maximum allowed size",
+            "a worktree's environment file exceeds the maximum allowed size",
         ));
     }
     let file = fs::File::open(source_env)?;
@@ -325,21 +310,10 @@ fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
     if u64::try_from(raw.len()).unwrap_or(u64::MAX) > MAX_ENV_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "canary source .env exceeds maximum allowed size",
+            "a worktree's environment file exceeds the maximum allowed size",
         ));
     }
     String::from_utf8(raw).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
-}
-
-fn unquote_env_value(raw: &str) -> &str {
-    if raw.len() >= 2
-        && ((raw.starts_with('"') && raw.ends_with('"'))
-            || (raw.starts_with('\'') && raw.ends_with('\'')))
-    {
-        &raw[1..raw.len() - 1]
-    } else {
-        raw
-    }
 }
 
 fn write_exclusive_readonly_temp(
@@ -422,3 +396,7 @@ fn random_bytes() -> [u8; CANARY_RANDOM_BYTES] {
 #[cfg(test)]
 #[path = "canary_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "canary_diff_tests.rs"]
+mod diff_tests;

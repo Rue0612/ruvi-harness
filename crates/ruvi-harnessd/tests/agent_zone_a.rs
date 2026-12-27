@@ -38,6 +38,8 @@ mod models;
 mod saved_chats;
 #[path = "agent_zone_a/shell.rs"]
 mod shell;
+#[path = "agent_zone_a/sign_in.rs"]
+mod sign_in;
 #[path = "agent_zone_a/spend.rs"]
 mod spend;
 #[path = "agent_zone_a/stop.rs"]
@@ -54,6 +56,8 @@ mod team_clash;
 mod team_queue;
 #[path = "agent_zone_a/turn_mode.rs"]
 mod turn_mode;
+#[path = "agent_zone_a/words.rs"]
+mod words;
 use fake_driver::run_fake_driver;
 use git::git;
 
@@ -101,7 +105,9 @@ const GIT_HELPERS_ENV: &str = "RUVI_AGENT_TEST_GIT_HELPERS";
 
 fn main() {
     if std::env::var(ROLE_ENV).as_deref() == Ok(DRIVER_ROLE) {
-        run_fake_driver();
+        if !sign_in::answered() {
+            run_fake_driver();
+        }
         return;
     }
     let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
@@ -125,17 +131,23 @@ fn main() {
     stream::a_closed_client_does_not_stall_the_agent(&fx);
     stop::a_stop_does_not_wait_for_the_turn(&fx);
     stop::a_stop_ends_the_running_command(&fx);
+    stop::a_running_agents_worktree_stays(&fx);
     spend::a_tripped_spend_cap_refuses_the_next_prompt(&fx);
     spend::each_agent_has_its_own_cap(&fx);
     spend::a_failed_turn_still_counts(&fx);
     spend::a_capped_agent_that_reports_nothing_is_refused(&fx);
+    spend::a_soft_warning_is_told_once(&fx);
+    spend::a_raised_limit_counts_at_once(&fx);
     explain::explanations_wait_for_the_turn_and_are_cached(&fx);
+    words::the_agent_explains_every_node_once(&fx);
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
     fixed_files::the_agent_cannot_change_a_fixed_file(&fx);
+    sign_in::agents_use_the_login_the_harness_keeps(&fx);
     git::the_agent_reads_only_its_own_git(&fx);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
     saved_chats::a_running_agents_chat_stays(&fx);
+    models::a_driver_is_asked_for_its_models(&fx);
     models::an_agent_runs_the_model_chosen_for_it(&fx);
     models::another_agent_takes_over(&fx);
     // No name of a project or a home may keep its agents from starting.
@@ -157,7 +169,7 @@ fn main() {
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
-    println!("agent_zone_a: all 40 checks passed");
+    println!("agent_zone_a: all 42 checks passed");
 }
 
 fn bwrap_works() -> bool {
@@ -281,6 +293,14 @@ fn failed_start_leaves_nothing_behind(fx: &Fixture) {
         status["quotaSnapshot"]["usage"]["active_agents"], 0,
         "{status}"
     );
+    // Untracked files go to the worktree too, and what is in them counts.
+    let envrc = fx.repo.join(".envrc");
+    std::fs::write(&envrc, "export DB_PASSWORD=abc\n").unwrap();
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let start = json!({ "repoPath": fx.repo, "backend": BACKEND });
+    let err = call(&sup, "agent/start", &start).unwrap_err();
+    assert!(err.contains(".envrc sets DB_PASSWORD"), "{err}");
+    std::fs::remove_file(envrc).unwrap();
     println!("test failed_start_leaves_nothing_behind ... ok");
 }
 

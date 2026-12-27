@@ -11,24 +11,46 @@ use serde_json::{Value, json};
 
 use super::{Chats, Start, Target};
 use crate::chat_output;
+use crate::limits_view::Agent;
 use crate::mode::{Mode, span, view_key};
 use crate::models_rows::Choice;
 use crate::models_view::{For, Who, ask};
 
 /// What the box sends for the key that opens the window.
 pub(super) const CHANGE_AI: &str = "ai";
+/// What it sends for the key that opens the spending limits.
+const CHANGE_LIMIT: &str = "limit";
 
-/// What the agent of `target` runs, when the daemon says.
-pub(crate) async fn running(target: &Target) -> Option<Choice> {
+/// What the agent of `target` runs, or ran last if it ended, when the daemon
+/// says.
+pub(crate) async fn runs(target: &Target) -> Option<Choice> {
+    if let Some(agent) = listed(target).await {
+        return choice(&agent, "backend");
+    }
+    let params = json!({ "repoPath": target.project_root });
+    let list = ask(&target.socket, "chat/list", params).await.ok()?;
+    let mut chats = list["chats"].as_array()?.iter();
+    choice(
+        chats.find(|c| c["id"].as_str() == Some(&target.id))?,
+        "backend",
+    )
+}
+
+/// The agent of `target` in `agent/list`, while it runs.
+async fn listed(target: &Target) -> Option<Value> {
     let list = ask(&target.socket, "agent/list", Value::Null).await.ok()?;
-    let agents = list["agents"].as_array()?;
-    let agent = agents.iter().find(|a| {
+    let mut agents = list["agents"].as_array()?.iter();
+    let found = agents.find(|a| {
         a["id"].as_str() == Some(&target.id)
             && a["repoRoot"].as_str().map(Path::new) == Some(&target.project_root)
-    })?;
+    });
+    found.cloned()
+}
+
+fn choice(of: &Value, agent: &str) -> Option<Choice> {
     Some(Choice {
-        agent: agent["backend"].as_str()?.to_owned(),
-        model: agent["model"].as_str().map(str::to_owned),
+        agent: of[agent].as_str()?.to_owned(),
+        model: of["model"].as_str().map(str::to_owned),
     })
 }
 
@@ -68,6 +90,21 @@ impl Chats {
         })
     }
 
+    /// The agent of the chat whose box asks for the spending limits with a
+    /// `ui/input/key`.
+    pub fn asks_limits(&self, params: &Value) -> Option<Agent> {
+        let UiInputKeyParams {
+            input: InputRef(input),
+            action,
+        } = serde_json::from_value(params.clone()).ok()?;
+        let chats = self.lock();
+        let chat = chats.get(&input).filter(|_| action == CHANGE_LIMIT)?;
+        Some(Agent {
+            root: chat.target.project_root.clone(),
+            id: chat.target.id.clone(),
+        })
+    }
+
     /// The box of the open chat with agent `id` of the project at `root`.
     pub fn box_of(&self, root: &Path, id: &str) -> Option<u64> {
         let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
@@ -96,6 +133,14 @@ impl Chats {
                 "ai",
                 &format!("{} is starting…", to.agent),
             ));
+        }
+        // Another agent takes the place of a running one.
+        if other && listed(&target).await.is_none() {
+            let its = json!({ "repoPath": target.project_root, "id": target.id });
+            if let Err(problem) = ask(&target.socket, "chat/continue", its).await {
+                feed.show(chat_output::note("error", &problem));
+                return;
+            }
         }
         let params = json!({
             "repoPath": target.project_root,
@@ -129,6 +174,9 @@ pub(super) fn box_keys(start: &Start) -> Vec<ViewKey> {
     let mut keys = vec![Mode::key(&start.mode_key)];
     if !start.ai_key.is_empty() {
         keys.push(view_key(&start.ai_key, CHANGE_AI, "AI"));
+    }
+    if !start.limit_key.is_empty() {
+        keys.push(view_key(&start.limit_key, CHANGE_LIMIT, "limits"));
     }
     keys
 }

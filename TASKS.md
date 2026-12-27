@@ -45,7 +45,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] Quarantine and purge
 - [ ] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
-- [ ] `:HarnessStats`
+- [ ] `:harnessstats`
 - [ ] Benchmark gates (§8 of the design)
 
 **1.4 MCP**
@@ -73,6 +73,6 @@ No version yet.
 
 - [ ] Time-Travel: go back to earlier states of an agent's work
 - [ ] A/B Duel: two models on the same task
-- [ ] `:HarnessTeach`: skip what you already know
+- [ ] `:harnessteach`: skip what you already know
 - [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then

@@ -22,6 +22,7 @@ impl Chats {
         show_status(host, input, chat.mode, chat.ai.as_ref());
         Some(Message {
             text: DO_IT_ALONE.to_owned(),
+            images: Vec::new(),
             mode: chat.mode,
             marked: 0,
             marks: Vec::new(),
@@ -63,6 +64,7 @@ impl Chats {
         }
         let message = Message {
             text,
+            images: Vec::new(),
             mode: chat.mode,
             marked: 0,
             marks: Vec::new(),

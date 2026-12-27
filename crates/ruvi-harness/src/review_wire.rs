@@ -27,6 +27,9 @@ pub(crate) struct Prepared {
     /// `None` when the daemon could not index the change.
     #[serde(default)]
     pub walkthrough: Option<Value>,
+    /// Whether the agent explains its work on the map, for tokens.
+    #[serde(default)]
+    pub explain: bool,
 }
 
 /// `review/propose`'s answer.

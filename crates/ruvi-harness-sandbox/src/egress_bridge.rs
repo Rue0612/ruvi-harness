@@ -4,7 +4,7 @@
 #![cfg(unix)]
 
 use std::io;
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -39,7 +39,21 @@ impl LoopbackNetBridge {
         listener: TcpListener,
         proxy_socket: impl Into<PathBuf>,
     ) -> io::Result<Self> {
-        let proxy_socket = proxy_socket.into();
+        Self::relay(listener, proxy_socket.into(), None)
+    }
+
+    /// Relays `127.0.0.1:port` of this computer to the same port inside the
+    /// zone that left its callback `socket`.
+    pub fn to_zone_port(port: u16, socket: impl Into<PathBuf>) -> io::Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        Self::relay(listener, socket.into(), Some(port))
+    }
+
+    fn relay(
+        listener: TcpListener,
+        proxy_socket: PathBuf,
+        zone_port: Option<u16>,
+    ) -> io::Result<Self> {
         let local_addr = listener.local_addr()?;
         let shutdown = Arc::new(AtomicBool::new(false));
         let thread_shutdown = Arc::clone(&shutdown);
@@ -59,7 +73,9 @@ impl LoopbackNetBridge {
                 }
                 let target = proxy_socket.clone();
                 thread::spawn(move || {
-                    if let Ok(unix) = UnixStream::connect(&target) {
+                    let unix = crate::unix_socket::connect(&target);
+                    let unix = unix.and_then(|unix| crate::callback::name_port(unix, zone_port));
+                    if let Ok(unix) = unix {
                         let _ = tcp.set_read_timeout(Some(BRIDGE_IO_TIMEOUT));
                         let _ = tcp.set_write_timeout(Some(BRIDGE_IO_TIMEOUT));
                         let _ = unix.set_read_timeout(Some(BRIDGE_IO_TIMEOUT));

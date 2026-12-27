@@ -27,6 +27,9 @@ pub const DEFAULT_CHECKPOINT_MESSAGE: &str = "Checkpoint";
 /// Default most functions one mutation run breaks.
 pub const DEFAULT_MAX_MUTATED_FUNCTIONS: usize = 10;
 
+/// Default most sensitive values of a worktree's `.env` an agent starts with.
+pub const DEFAULT_MAX_ENV_SECRETS: usize = 1000;
+
 /// Post-turn write application policy configured in trusted user config
 /// (`docs/decisions/0001-opt-in-write-policy.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,10 +111,16 @@ pub struct HarnessConfig {
     pub max_finished_worktrees: usize,
     /// Most changed functions one mutation run breaks. Each costs a build.
     pub max_mutated_functions: usize,
+    /// Most sensitive values a worktree's `.env` may have. Above it the agent
+    /// is not started, as the secret check's memory grows with each one.
+    pub max_env_secrets: usize,
     /// Days a chat is kept after its last use. `0` deletes it when its agent
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
     pub saved_chats_days: u32,
+    /// Has the agent explain its work on the map of each review, for tokens
+    /// (`docs/walkthrough-design.md` §5).
+    pub explain_reviews: bool,
     /// Gives agents `propose_team` (harness decision `0031`). Off until a whole team was tried (`0038`).
     pub teams: bool,
     /// Agents `agent/start` can launch, by id
@@ -139,7 +148,9 @@ impl Default for HarnessConfig {
             max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
+            max_env_secrets: DEFAULT_MAX_ENV_SECRETS,
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
+            explain_reviews: true,
             teams: false,
             agents: BTreeMap::new(),
             home: HomeConfig::default(),
@@ -218,6 +229,7 @@ mod tests {
             "max_global_agents": 8,
             "max_finished_worktrees": 3,
             "saved_chats_days": 7,
+            "explain_reviews": false,
         }));
         assert_eq!(problem, None);
         assert_eq!(config.checkpoint_name, "Rue");
@@ -228,6 +240,7 @@ mod tests {
         assert_eq!(config.global_quotas().max_global_agents, 8);
         assert_eq!(config.retention_policy().max_finished_worktrees, 3);
         assert_eq!(config.saved_chats_days, 7);
+        assert!(!config.explain_reviews);
     }
 
     #[test]

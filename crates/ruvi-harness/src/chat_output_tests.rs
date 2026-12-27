@@ -164,3 +164,94 @@ fn turn_end_tells_failures_from_cancels() {
     );
     assert_eq!(end, TurnEnd::Failed);
 }
+
+#[test]
+fn turn_end_formats_turn_spend_and_renders_soft_quota_warnings() {
+    let answer = Ok(json!({
+        "text": "Done.",
+        "report": { "stop_reason": "end_turn" },
+        "turnUsage": { "tokens": 4_200, "costMicros": 80_000 },
+        "quotaWarnings": [
+            "All agents: $20.00 of $25.00 used."
+        ]
+    }));
+    let (shown, last, end) = turn().end(&answer);
+    assert_eq!(
+        shown[1],
+        ChatOut::Block(
+            ChatBlockKind::Warning,
+            "All agents: $20.00 of $25.00 used.".to_owned()
+        )
+    );
+    assert_eq!(
+        last,
+        (
+            ChatBlockKind::TurnMeta,
+            "a-1 · turn ended · 4.2k tok · $0.08".to_owned()
+        )
+    );
+    assert_eq!(end, TurnEnd::Finished, "soft warnings stay non-blocking");
+}
+
+#[test]
+fn turn_end_omits_unreported_spend_and_keeps_uncounted_notice() {
+    let unreported = Ok(json!({
+        "text": "Done.",
+        "report": { "stop_reason": "end_turn" },
+        "turnUsage": {},
+        "quotaProblem": "agent `a-1` reported no usage, so the global spend cap does not count this turn"
+    }));
+    let (shown, last, end) = turn().end(&unreported);
+    assert_eq!(
+        shown[1],
+        note(
+            "quota",
+            "agent `a-1` reported no usage, so the global spend cap does not count this turn"
+        )
+    );
+    assert_eq!(
+        last,
+        (ChatBlockKind::TurnMeta, "a-1 · turn ended".to_owned())
+    );
+    assert_eq!(end, TurnEnd::Finished);
+
+    let tokens_only = Ok(json!({
+        "text": "",
+        "report": { "stop_reason": "cancelled" },
+        "turnUsage": { "tokens": 1_500 }
+    }));
+    let (_, last, end) = turn().end(&tokens_only);
+    assert_eq!(
+        last,
+        (
+            ChatBlockKind::TurnMeta,
+            "a-1 · turn ended: cancelled · 1.5k tok".to_owned()
+        )
+    );
+    assert_eq!(end, TurnEnd::Cancelled);
+}
+
+#[test]
+fn a_warning_or_refusal_about_a_limit_names_the_key() {
+    let turn = || turn().naming("<C-l>");
+    let answer = Ok(json!({
+        "text": "",
+        "report": { "stop_reason": "end_turn" },
+        "quotaWarnings": ["$0.81 of $1.00 used."]
+    }));
+    let warning = "$0.81 of $1.00 used.\n<C-l> raises the limit.".to_owned();
+    assert_eq!(
+        turn().end(&answer).0,
+        [ChatOut::Block(ChatBlockKind::Warning, warning)]
+    );
+
+    let refused = Err("reached its cost limit; raise it in the spending limits".to_owned());
+    assert_eq!(
+        turn().end(&refused).0,
+        [ChatOut::Block(
+            ChatBlockKind::Warning,
+            "<C-l> raises the limit.".to_owned()
+        )]
+    );
+    assert_eq!(turn().end(&Err("unknown agent".to_owned())).0, []);
+}

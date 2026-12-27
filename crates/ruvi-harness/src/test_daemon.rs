@@ -15,7 +15,8 @@ use tokio::sync::mpsc;
 use crate::chat::Target;
 use ruvi_plugin_sdk::tokio::host::Host;
 
-/// Answers every request to `socket` with `answer`, until the test ends.
+/// Answers every request to `socket` with `answer`, or with each of an array
+/// of them, until the test ends.
 pub fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
     let listener = DaemonSocket::bind(socket).unwrap();
     let answer = Arc::new(answer);
@@ -29,7 +30,10 @@ pub fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + 
                 if let Ok(request) = serde_json::from_str(&line)
                     && let Some(answer) = answer(&request)
                 {
-                    let _ = writeln!(stream, "{answer}");
+                    let one = std::slice::from_ref(&answer);
+                    for line in answer.as_array().map_or(one, Vec::as_slice) {
+                        let _ = writeln!(stream, "{line}");
+                    }
                 }
             });
         }

@@ -15,30 +15,33 @@ use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{
     CanaryRegistry, DEFAULT_CONSOLE_FSIZE_BYTES, DEFAULT_CONSOLE_NOFILE, DEFAULT_PROXY_SOCKET_NAME,
     EgressHost, EgressPolicy, EgressProxyServer, MCP_SOCKET_NAME, ResourceLimits, RunStop,
-    ZoneASpec, ZoneLauncher, write_canary_env_file,
+    ZoneASpec, ZoneLauncher, watch_envrc, write_canary_env_file,
 };
 
 use crate::agent_accepted::AcceptedCode;
 use crate::agent_activity::{Activity, Changes};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
-use crate::agent_home;
+use crate::agent_home::{self, AgentHome};
+use crate::agent_images;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_stop::{cut_off, kill_switch};
 use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AGENT_LOG, AgentInfo, AgentSlot, ZoneResources};
+use crate::agents::{AGENT_LOG, AgentInfo, AgentSlot, Claim, ZoneResources};
 use crate::backend::acp::AcpBackend;
 use crate::backend::driver::DriverBackend;
 use crate::backend::mcp_server::McpServerSpec;
 use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
-use crate::chats::{Chat, Hold};
+use crate::chats::Chat;
 use crate::config_backends::{BackendConfig, expand_home};
+use crate::limits::Saved;
 use crate::shim;
+use crate::sign_in::{Renewal, SignIn};
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeError, WorktreeStore};
@@ -56,9 +59,9 @@ pub(crate) const CANARY_ENV_FILE: &str = "canary.env";
 /// Worktree `.env` file checked for honeypot substitution before launch.
 const WORKTREE_DOT_ENV: &str = ".env";
 /// Environment variable naming the agent's home.
-const HOME_ENV: &str = "HOME";
+pub(crate) const HOME_ENV: &str = "HOME";
 /// Environment variable naming the executable search path.
-const PATH_ENV: &str = "PATH";
+pub(crate) const PATH_ENV: &str = "PATH";
 
 /// Everything [`launch`] needs that the supervisor already resolved.
 pub struct LaunchInputs<'a> {
@@ -77,6 +80,8 @@ pub struct LaunchInputs<'a> {
     pub agent_dir: PathBuf,
     /// The `sandbox-exec` trampoline (`ruvi-harnessd` itself).
     pub trampoline: &'a Path,
+    /// The spending limits the user chose.
+    pub limits: Saved,
     /// Quota lease taken for this agent.
     pub lease_id: u64,
     /// MCP tools served to this agent on its own socket.
@@ -97,8 +102,8 @@ pub struct LaunchInputs<'a> {
     pub stats: Arc<AgentStats>,
     /// Counts what changes in the agents.
     pub changes: Arc<Changes>,
-    /// The right to the agent's chat, which the agent keeps while it runs.
-    pub hold: Arc<Hold>,
+    /// The right to the agent's chat and worktree, which it keeps while it runs.
+    pub claim: Arc<Claim>,
     /// Where the agent's memory is kept.
     pub memory: PathBuf,
     /// The model it runs, or `None` for the one it uses by itself.
@@ -107,6 +112,10 @@ pub struct LaunchInputs<'a> {
     pub resume: Option<&'a Chat>,
     /// What it hears before its first turn.
     pub told_first: Option<String>,
+    /// The login it uses, if the harness keeps one for it.
+    pub sign_in: Option<&'a SignIn>,
+    /// Most sensitive values the worktree's `.env` may have.
+    pub max_env_secrets: usize,
 }
 
 /// Why an agent could not start.
@@ -137,6 +146,12 @@ pub enum LaunchError {
     /// The agent's git directory could not be written.
     #[error(transparent)]
     Git(#[from] WorktreeError),
+    /// The agents' own login can't be used.
+    #[error("{0}")]
+    SignIn(String),
+    /// Nobody is signed in with the agents' own login.
+    #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
+    NotSignedIn(String),
     /// Filesystem or proxy failure.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -152,7 +167,7 @@ struct AgentDirs {
 
 /// The backend object that speaks `config.kind`'s protocol over `command`,
 /// logging its stderr to `log`.
-fn start_backend(
+pub(crate) fn start_backend(
     backend_id: &str,
     config: &BackendConfig,
     command: Command,
@@ -173,6 +188,12 @@ fn start_backend(
     }
 }
 
+/// The program of an agent of the config, and its arguments.
+pub(crate) fn program_of(config: &BackendConfig) -> (PathBuf, Vec<OsString>) {
+    let args = config.command[1..].iter().map(OsString::from);
+    (expand_home(&config.command[0]), args.collect())
+}
+
 /// Starts the proxy, the MCP socket and the backend in Zone A, then opens a
 /// session in the worktree. Fails closed: without its proxy or its MCP socket
 /// the agent does not start.
@@ -186,13 +207,13 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let agent_dir = input.agent_dir.clone();
     let _ = fs::remove_dir_all(&agent_dir);
     let dirs = prepare_agent_dirs(input, &agent_dir)?;
-    let home = agent_home::prepare(config, &dirs.home, &input.memory)?;
+    let (home, renewal) = prepare_home(input, &dirs)?;
 
     let kill_target: Arc<Mutex<Option<CancelHandle>>> = Arc::new(Mutex::new(None));
     let (proxy, mcp, secrets, canary_env) =
         start_servers(input, &agent_dir, &dirs, Arc::clone(&kill_target))?;
 
-    let path_var = std::env::var_os(PATH_ENV);
+    let path_var = config.search_path();
     let tools: Vec<PathBuf> = tool_paths(config);
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
     let ro_refs = path_pairs(&home.read_only);
@@ -207,6 +228,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         tmp_dir: &dirs.tmp_dir,
         proxy_socket_dir: &dirs.proxy_dir,
         mcp_socket_dir: Some(&dirs.mcp_dir),
+        callback_dir: None,
         path_var: path_var.as_deref(),
         home: None,
         limits: agent_limits(),
@@ -219,8 +241,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         canary_env_file: canary_env.as_deref(),
     };
     let launcher = ZoneLauncher::new(input.trampoline.to_path_buf(), path_var.as_deref());
-    let program = expand_home(&config.command[0]);
-    let args: Vec<OsString> = config.command[1..].iter().map(OsString::from).collect();
+    let (program, args) = program_of(config);
     let (command, guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
 
     let log = agent_dir.join(AGENT_LOG);
@@ -244,6 +265,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     }
     let slot = AgentSlot {
         info: agent_info(input, session.session_id, log),
+        images_dir: agent_images::dir_in(&dirs.home, &caps),
         git: input.git.clone(),
         backend: Arc::new(Mutex::new(backend)),
         cancel,
@@ -260,28 +282,28 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
             Arc::clone(&input.changes),
             input.resume.and_then(|chat| chat.title.clone()),
         ),
-        chat: input.hold.key().clone(),
+        chat: input.claim.chat.key().clone(),
         model: Mutex::new(RunningModel::new(input.model.clone())),
         secrets,
         stopped: AtomicBool::new(false),
         turns: AtomicU64::new(0),
         spend: Mutex::new(AgentSpend::new(
             &worktree.id,
-            backend_id,
-            config.spend_cap(),
+            input.limits.cap(config.spend_cap()),
         )),
         resources: Mutex::new(Some(ZoneResources {
             proxy,
             mcp,
             _guard: guard,
             agent_dir,
-            _hold: Arc::clone(&input.hold),
+            _renewal: renewal,
+            _claim: Arc::clone(&input.claim),
         })),
     };
     Ok((slot, caps))
 }
 
-fn path_pairs(pairs: &[(PathBuf, PathBuf)]) -> Vec<(&Path, &Path)> {
+pub(crate) fn path_pairs(pairs: &[(PathBuf, PathBuf)]) -> Vec<(&Path, &Path)> {
     let paths = pairs.iter();
     paths.map(|(s, d)| (s.as_path(), d.as_path())).collect()
 }
@@ -321,9 +343,23 @@ fn prepare_agent_dirs(
     })
 }
 
+/// Fills the agent's home, with the login the harness keeps for it.
+fn prepare_home(
+    input: &LaunchInputs<'_>,
+    dirs: &AgentDirs,
+) -> Result<(AgentHome, Option<Renewal>), LaunchError> {
+    let mut home = agent_home::prepare(input.config, &dirs.home, &input.memory)?;
+    let renewal = input
+        .sign_in
+        .map(|sign_in| sign_in.lend(&dirs.home, &mut home))
+        .transpose()?;
+    Ok((home, renewal))
+}
+
 /// Starts the agent's egress proxy in `proxy_dir` and its MCP socket in
 /// `mcp_dir`, each a private directory with one socket, and generates the
-/// canary `.env` overlay when the worktree contains `.env`.
+/// canary `.env` overlay when the worktree contains `.env`. The secrets of its
+/// `.envrc` are watched too.
 fn start_servers(
     input: &LaunchInputs<'_>,
     agent_dir: &Path,
@@ -339,7 +375,13 @@ fn start_servers(
     LaunchError,
 > {
     let (policy, mut registry) = egress_policy(input.backend_id, input.config)?;
-    let canary_env = prepare_canary_env(&input.worktree.path, agent_dir, &mut registry)?;
+    let canary_env = prepare_canary_env(
+        &input.worktree.path,
+        agent_dir,
+        &mut registry,
+        input.max_env_secrets,
+    )?;
+    watch_envrc(&input.worktree.path, &mut registry, input.max_env_secrets)?;
     let registry = Arc::new(registry);
     let on_kill = kill_switch(
         input.worktree.id.clone(),
@@ -367,6 +409,7 @@ fn prepare_canary_env(
     worktree: &Path,
     agent_dir: &Path,
     registry: &mut CanaryRegistry,
+    max_secrets: usize,
 ) -> Result<Option<PathBuf>, LaunchError> {
     let source_env = worktree.join(WORKTREE_DOT_ENV);
     match fs::symlink_metadata(&source_env) {
@@ -378,7 +421,7 @@ fn prepare_canary_env(
                 )));
             }
             let dest = agent_dir.join(CANARY_ENV_FILE);
-            write_canary_env_file(&source_env, &dest, registry)?;
+            write_canary_env_file(&source_env, &dest, registry, max_secrets)?;
             Ok(Some(dest))
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -403,7 +446,7 @@ pub(crate) fn harness_mcp_servers(trampoline: &Path) -> Vec<McpServerSpec> {
 }
 
 /// Agents run for a long time, so there is no CPU-time cap.
-const fn agent_limits() -> ResourceLimits {
+pub(crate) const fn agent_limits() -> ResourceLimits {
     ResourceLimits {
         cpu_secs: None,
         fsize_bytes: Some(DEFAULT_CONSOLE_FSIZE_BYTES),
@@ -413,12 +456,13 @@ const fn agent_limits() -> ResourceLimits {
 }
 
 /// Configured tool paths plus the directory of the program itself.
-fn tool_paths(config: &BackendConfig) -> Vec<PathBuf> {
+pub(crate) fn tool_paths(config: &BackendConfig) -> Vec<PathBuf> {
     let mut tools: Vec<PathBuf> = config.tool_paths.iter().map(|p| expand_home(p)).collect();
     let program = expand_home(&config.command[0]);
     if let Some(dir) = program.parent().filter(|_| program.is_absolute()) {
         tools.push(dir.to_path_buf());
     }
+    tools.extend(config.program_dir.clone());
     tools
 }
 
@@ -429,7 +473,7 @@ fn egress_policy(
     config: &BackendConfig,
 ) -> Result<(EgressPolicy, CanaryRegistry), LaunchError> {
     let hosts = config
-        .parsed_hosts(backend_id)
+        .agent_hosts(backend_id)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
     let mut policy = EgressPolicy::new(hosts);
     let mut registry = CanaryRegistry::new();

@@ -67,7 +67,7 @@ fn detects_known_credential_patterns() {
 }
 
 #[test]
-fn canary_env_replaces_sensitive_keys_and_preserves_non_sensitive_ones() {
+fn canary_env_replaces_every_value_and_keeps_the_names() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join(".env");
     let dst = tmp.path().join("canary.env");
@@ -78,12 +78,11 @@ fn canary_env_replaces_sensitive_keys_and_preserves_non_sensitive_ones() {
     fs::write(&src, &original).unwrap();
 
     let mut reg = CanaryRegistry::new();
-    write_canary_env_file(&src, &dst, &mut reg).unwrap();
+    write_canary_env_file(&src, &dst, &mut reg, 100).unwrap();
     let rewritten = fs::read_to_string(&dst).unwrap();
 
-    assert!(rewritten.contains("# comment"));
-    assert!(rewritten.contains("APP_ENV=test"));
-    assert!(rewritten.contains("RUST_LOG=info"));
+    assert!(rewritten.contains("APP_ENV=hidden-by-ruvi-harness"));
+    assert!(rewritten.contains("RUST_LOG=hidden-by-ruvi-harness"));
     assert!(rewritten.contains("EMPTY_TOKEN=\n"));
     assert!(rewritten.contains("export ANTHROPIC_API_KEY=RUVI_CANARY_"));
     assert!(!rewritten.contains(&ant_real));
@@ -96,23 +95,74 @@ fn canary_env_replaces_sensitive_keys_and_preserves_non_sensitive_ones() {
     ));
 }
 
-/// An address, a name or a number under a sensitive key is hidden from the
-/// agent, but seeing it in a request does not mean a secret leaked.
-#[test]
-fn everyday_values_are_masked_without_counting_as_secrets() {
+/// Builds the overlay for `KEY="value"` and checks that the agent can't see
+/// the value and that a request carrying it counts as a leak.
+fn assert_protected(key: &str, value: &str) {
     let mut reg = CanaryRegistry::new();
-    let rewritten = build_canary_env(
-        "API_URL=http://localhost:3000\nAUTHOR_NAME=\"Ada Lovelace\"\nTOKEN_TTL=86400\nDB_PASSWORD=hunter22-9f3a\n",
-        &mut reg,
-    );
-    let scanner = SecretScanner::new(&reg);
-    for value in ["http://localhost:3000", "Ada Lovelace", "86400"] {
-        assert!(!rewritten.contains(value), "{rewritten}");
-        assert_eq!(scanner.scan_str(value), ScanVerdict::Clean, "{value}");
-    }
+    let rewritten = build_canary_env(&format!("{key}=\"{value}\"\n"), &mut reg).unwrap();
+    assert!(!rewritten.contains(value), "{rewritten}");
+    let request = format!(r#"{{"content":"see {value} here"}}"#);
     assert_eq!(
-        scanner.scan_str("hunter22-9f3a"),
-        ScanVerdict::RegisteredSecret
+        SecretScanner::new(&reg).scan_str(&request),
+        ScanVerdict::RegisteredSecret,
+        "{value}"
+    );
+}
+
+#[test]
+fn protected_addresses_count_as_secrets() {
+    for value in [
+        "http://localhost:3000",
+        "https://api.example.com/v1/users",
+        "localhost",
+        "127.0.0.1:5432",
+        "ada@example.com",
+    ] {
+        assert_protected("API_URL", value);
+    }
+}
+
+#[test]
+fn protected_names_count_as_secrets() {
+    for value in [
+        "Ada Lovelace",
+        "José Álvarez",
+        "development",
+        "PRODUCTION",
+        "us-east-1",
+        "postgres16",
+    ] {
+        assert_protected("AUTHOR_NAME", value);
+    }
+}
+
+#[test]
+fn protected_numbers_count_as_secrets() {
+    for value in ["86400000", "2026-12-23", "1234567890"] {
+        assert_protected("TOKEN_TTL", value);
+    }
+}
+
+#[test]
+fn protected_credentials_count_as_secrets() {
+    for value in [
+        "hunter22-9f3a",
+        "correct-horse-battery-staple",
+        "postgres://app:sunshine@db.example.com/app",
+    ] {
+        assert_protected("DB_PASSWORD", value);
+    }
+}
+
+/// A value this short is hidden too, but appears in too much ordinary text.
+#[test]
+fn values_under_six_characters_are_masked_without_counting() {
+    let mut reg = CanaryRegistry::new();
+    let rewritten = build_canary_env("API_PORT=3000\n", &mut reg).unwrap();
+    assert!(!rewritten.contains("3000"), "{rewritten}");
+    assert_eq!(
+        SecretScanner::new(&reg).scan_str("3000"),
+        ScanVerdict::Clean
     );
 }
 
@@ -204,4 +254,23 @@ fn malformed_json_escapes_and_unpaired_surrogates_do_not_panic_or_fail_open() {
             token: canary.to_owned()
         }
     );
+}
+
+/// Above the limit nothing is checked in part: the file is refused whole.
+#[test]
+fn an_env_file_with_too_many_sensitive_keys_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (src, dst) = (dir.path().join(".env"), dir.path().join("canary.env"));
+    std::fs::write(
+        &src,
+        "# A_KEY=x\nA_KEY=first-one\nexport B_TOKEN=second-one\nPORT=80\nC_SECRET=\n",
+    )
+    .unwrap();
+    let mut reg = CanaryRegistry::new();
+    let err = write_canary_env_file(&src, &dst, &mut reg, 1).unwrap_err();
+    assert!(err.to_string().contains("max_env_secrets"), "{err}");
+    assert!(err.to_string().contains("2 sensitive values"), "{err}");
+    assert!(reg.tokens().is_empty() && !dst.exists());
+    write_canary_env_file(&src, &dst, &mut reg, 2).unwrap();
+    assert_eq!(reg.tokens().len(), 2);
 }

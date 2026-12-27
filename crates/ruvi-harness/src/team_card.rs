@@ -60,6 +60,7 @@ pub fn card(ask: &Value, at: ChatBlockRef) -> UiConfirmParams {
         choices: TeamChoice::ALL.map(choice).to_vec(),
         cancel_id: None,
         default_id: Some(TeamChoice::OneAgent.id().to_owned()),
+        approve_id: Some(TeamChoice::OneAgent.id().to_owned()),
         chat: Some(at),
     }
 }

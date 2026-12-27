@@ -203,7 +203,7 @@ async fn after_turn_keeps_heartbeat_and_concurrent_host_messages_moving() {
         }
     });
 
-    let outcome = after_turn(&host, &target, &reviews, |id, _| assert_eq!(id, 11)).await;
+    let outcome = after_turn(&host, &target, &reviews, |id, _| assert_eq!(id, 11), false).await;
     done.store(true, Ordering::Relaxed);
     heartbeat.await.unwrap();
     responder.await.unwrap();

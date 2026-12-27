@@ -52,11 +52,13 @@ impl Mark {
                 );
             }
             ChatBlockKind::TurnMeta => "how a turn of yours ended",
+            ChatBlockKind::Image => "an image of this chat",
             ChatBlockKind::Review => "an open review of your work",
             ChatBlockKind::ReviewEnded => "how a review of your work ended",
             ChatBlockKind::Question => "a question you asked",
             ChatBlockKind::Permission => "a question about a tool you asked to run",
             ChatBlockKind::Notice => "a note from the harness",
+            ChatBlockKind::Warning => "a warning from the harness",
         };
         name.to_owned()
     }

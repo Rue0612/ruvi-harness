@@ -263,7 +263,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
         async move {
             let (tx, rx) = std::sync::mpsc::channel();
             let opened = move |review, note| tx.send((review, note)).unwrap();
-            let rest = after_turn(&host, &target, &reviews, opened).await;
+            let rest = after_turn(&host, &target, &reviews, opened, false).await;
             (rest, rx.recv())
         }
     });
@@ -286,7 +286,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
     assert_eq!(nodes[2]["target"], json!({ "kind": "none" }));
     assert_eq!(
         nodes[2]["body"],
-        "Removed. Not in the review: deleted; Ruvi's review cannot delete files yet."
+        "Removed.\nNot in the review: deleted; Ruvi's review cannot delete files yet."
     );
     answer(&host, &flow, &json!({ "flow": 1 }));
     let (rest, opened) = run.await.unwrap();
@@ -316,7 +316,7 @@ async fn other_write_policies_emit_a_visible_notice_and_open_no_review() {
     let (tx, _rx) = mpsc::unbounded_channel();
     let (host, reviews) = (Host::new(tx), Reviews::default());
     let target = target(sock.path(), root.path());
-    let notice = after_turn(&host, &target, &reviews, |_, _| ())
+    let notice = after_turn(&host, &target, &reviews, |_, _| (), false)
         .await
         .unwrap()
         .expect("non-review writePolicy must surface a visible notice");

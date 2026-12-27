@@ -29,12 +29,18 @@ pub const DEFAULT_CONSOLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Worktree directories mounted read-only (with an empty overlay if absent).
 pub const PROTECTED_WORKTREE_DIRS: &[&str] = &[".claude", ".ruvi", ".cargo"];
 /// Worktree files mounted read-only (overlaid with `/dev/null` if absent).
-pub const PROTECTED_WORKTREE_FILES: &[&str] =
-    &[".mcp.json", ".envrc", ".gitattributes", ".gitmodules"];
+pub const PROTECTED_WORKTREE_FILES: &[&str] = &[
+    ".mcp.json",
+    WORKTREE_DOT_ENVRC,
+    ".gitattributes",
+    ".gitmodules",
+];
 /// Worktree `.git` entry protected read-only inside the sandbox.
 pub(crate) const WORKTREE_DOT_GIT: &str = ".git";
 /// Worktree `.env` file overlaid with canary values in Zones A and C.
 pub(crate) const WORKTREE_DOT_ENV: &str = ".env";
+/// Worktree direnv script, which shows nothing in Zones A and C.
+pub(crate) const WORKTREE_DOT_ENVRC: &str = ".envrc";
 
 /// Why a top-level `bwrap + Landlock` sandbox launch failed.
 #[derive(Debug, thiserror::Error)]
@@ -125,6 +131,13 @@ impl ZoneLauncher {
             policy.read.push(self.trampoline.clone());
             policy.execute.push(self.trampoline.clone());
         }
+        // Mounted writable for the trampoline, which binds the socket before it
+        // applies the policy; the policy lets the program write nothing there.
+        let mut writable = spec.writable_dirs.to_vec();
+        writable.extend(
+            spec.callback_dir
+                .map(|dir| (dir, Path::new(crate::ZONE_A_CALLBACK_DIR))),
+        );
         let inputs = LaunchInputs {
             policy: &policy,
             worktree: spec.worktree,
@@ -135,7 +148,7 @@ impl ZoneLauncher {
             path_var: spec.path_var,
             extra_env: spec.extra_env,
             read_only_files: &read_only,
-            writable_dirs: spec.writable_dirs,
+            writable_dirs: &writable,
             empty_ro_dir,
         };
         build_bwrap_args(&self.trampoline, &inputs, program, args)

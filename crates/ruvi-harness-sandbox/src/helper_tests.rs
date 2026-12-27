@@ -29,6 +29,7 @@ fn helper_gets_its_policy_mounts_and_nothing_else() {
         execute: vec![PathBuf::from("/usr/bin/git")],
         network: false,
         proxy_socket: None,
+        callback_socket: None,
         limits: ResourceLimits::default(),
     };
     let spec = HelperSpec {

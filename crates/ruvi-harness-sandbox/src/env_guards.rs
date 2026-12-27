@@ -1,4 +1,4 @@
-//! Masks `.env` secret files in the worktree for Zones A and C.
+//! Masks `.env` and `.envrc` secret files in the worktree for Zones A and C.
 //!
 //! The top-level `.env` shows its canary overlay. Every other secret file, at
 //! any depth, shows nothing.
@@ -8,13 +8,15 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::bwrap::{SandboxError, StubGuard, WORKTREE_DOT_ENV, WORKTREE_DOT_GIT};
+use crate::bwrap::{
+    SandboxError, StubGuard, WORKTREE_DOT_ENV, WORKTREE_DOT_ENVRC, WORKTREE_DOT_GIT,
+};
 use crate::bwrap_args::{BindSource, DEV_NULL, check_not_symlink};
 use crate::path_guard::PathEscapeError;
 
-/// Prefix matching `.env.*` secret files (`.env.local`, `.env.production`).
-const DOT_ENV_VARIANT_PREFIX: &str = ".env.";
-/// Non-secret `.env.*` template suffixes that remain readable inside sandboxes.
+/// Files that hold secrets, also with a suffix (`.env.local`, `.envrc.private`).
+const SECRET_ENV_NAMES: [&str; 2] = [WORKTREE_DOT_ENV, WORKTREE_DOT_ENVRC];
+/// Non-secret template suffixes that remain readable inside sandboxes.
 const ALLOWED_ENV_TEMPLATE_SUFFIXES: &[&str] = &["example", "sample", "template"];
 
 /// Mounts a mask over every `.env` secret file of `worktree`.
@@ -44,16 +46,21 @@ pub(crate) fn collect_dot_env_guards(
     Ok(())
 }
 
-/// Whether a file of this name holds secrets.
-fn is_secret_env_name(name: &str) -> bool {
-    name == WORKTREE_DOT_ENV
-        || name
-            .strip_prefix(DOT_ENV_VARIANT_PREFIX)
-            .is_some_and(|suffix| {
-                !ALLOWED_ENV_TEMPLATE_SUFFIXES
-                    .iter()
-                    .any(|allowed| suffix.eq_ignore_ascii_case(allowed))
-            })
+/// Whether a file of this name holds secrets: `.env`, `.envrc` and those with
+/// a suffix, except templates such as `.env.example`.
+#[must_use]
+pub fn is_secret_env_name(name: &str) -> bool {
+    SECRET_ENV_NAMES
+        .iter()
+        .filter_map(|secret| name.strip_prefix(secret))
+        .any(|rest| {
+            rest.is_empty()
+                || rest.strip_prefix('.').is_some_and(|suffix| {
+                    !ALLOWED_ENV_TEMPLATE_SUFFIXES
+                        .iter()
+                        .any(|allowed| suffix.eq_ignore_ascii_case(allowed))
+                })
+        })
 }
 
 /// Every secret file below `worktree`, and whether it is a directory.
