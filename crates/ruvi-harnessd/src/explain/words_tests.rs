@@ -53,12 +53,14 @@ fn each_line_goes_to_its_node() {
     );
 }
 
-/// Numbers that name nothing are text of the item before, a second answer
-/// for one item is dropped, and an item without text stays out.
+/// A number that names nothing takes its text with it, and never adds to the
+/// item before. A second answer for one item is dropped, and an item without
+/// text stays out.
 #[test]
 fn what_names_no_node_is_left_out() {
     assert_eq!(words("no numbers here"), []);
     assert_eq!(words("0: a\n9: b"), []);
+    assert_eq!(words("2: mine\n9: nobody asked"), [pair("sym:a", "mine")]);
     assert_eq!(
         words("2: first\n2: second\nstill second\n3:"),
         [pair("sym:a", "first")]

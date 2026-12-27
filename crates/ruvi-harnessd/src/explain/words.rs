@@ -68,9 +68,11 @@ pub fn words_of(
     let mut found: BTreeMap<usize, String> = BTreeMap::new();
     let mut open = None;
     for line in answer.lines() {
-        if let Some((at, rest)) = numbered(line, nodes.len()) {
-            open = (!found.contains_key(&at)).then_some(at);
-            if open.is_some() {
+        if let Some((number, rest)) = numbered(line) {
+            // A number that names nothing still ends the item before it.
+            let at = number.checked_sub(1).filter(|at| *at < nodes.len());
+            open = at.filter(|at| !found.contains_key(at));
+            if let Some(at) = open {
                 found.insert(at, rest.to_owned());
             }
         } else if let Some(text) = open.and_then(|at| found.get_mut(&at)) {
@@ -85,11 +87,10 @@ pub fn words_of(
     checked.collect()
 }
 
-/// The index of the item that `line` opens, among `count`, and its text.
-fn numbered(line: &str, count: usize) -> Option<(usize, &str)> {
+/// The number that opens `line`, and the text after it.
+fn numbered(line: &str) -> Option<(usize, &str)> {
     let (number, rest) = line.trim_start().split_once(AFTER_NUMBER)?;
-    let at = number.parse::<usize>().ok()?.checked_sub(1)?;
-    (at < count).then_some((at, rest))
+    Some((number.parse().ok()?, rest))
 }
 
 #[cfg(test)]
