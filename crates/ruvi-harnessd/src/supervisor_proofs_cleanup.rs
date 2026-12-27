@@ -80,7 +80,8 @@ pub(crate) fn remove_proofs(store: &WorktreeStore, dir: &Path) -> Result<(), Wor
     }
     // Does not follow symbolic links: a link inside is removed as a link.
     std::fs::remove_dir_all(dir)?;
-    Ok(())
+    // Of those an earlier removal deleted before it stopped.
+    store.prune_records()
 }
 
 /// Whether `path` is a directory itself, not a link to one. A link or a
