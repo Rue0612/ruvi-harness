@@ -37,7 +37,7 @@ collective = { version = "0.1.5", path = "crates/collective" }
 ruvi-harness-sandbox = { version = "0.1.5", path = "crates/ruvi-harness-sandbox" }
 ruvi-harnessd = { version = "0.1.5", path = "crates/ruvi-harnessd" }
 # Pinned to a commit on Ruvi's main, so it only moves when this line changes.
-ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "6407ef8b6279e411ce8be4c104a6ecd3c3167c30", features = ["tokio"] }
+ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "a15a15af159fa58f1d12a374601e0290f2c4ee25", features = ["tokio"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Single-pass multi-pattern scanner for outbound secret/canary detection.
