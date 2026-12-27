@@ -53,6 +53,8 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_CREATE_FILE,
     TOOL_PROPOSE_TEAM,
 ];
+/// File-editing tools in [`AGENT_TOOLS`].
+pub const AGENT_EDIT_TOOLS: &[&str] = &[TOOL_EDIT_SLICE, TOOL_EDIT_SYMBOL, TOOL_CREATE_FILE];
 /// Line after a compact answer naming where the full output is.
 pub(crate) const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
 

@@ -37,9 +37,10 @@ pub mod methods {
     /// Open or resume a driver session inside an isolated worktree. Params
     /// are [`super::super::SessionOpenRequest`] in `camelCase`. The optional
     /// `mcp_servers`, the one name in `snake_case`, lists daemon-generated
-    /// stdio MCP servers (omitted when empty) as `{"args": [..], "command": "/abs/path", "name": ".."}`,
-    /// which the driver passes to its agent (e.g. Claude Code
-    /// `--mcp-config`) and never merges with repository MCP config.
+    /// stdio MCP servers (omitted when empty) as `{"args": [..], "command": "/abs/path", "name": "..", "non_edit_tools": [..]}`,
+    /// where `non_edit_tools` is omitted when empty, which the driver passes
+    /// to its agent (e.g. Claude Code `--mcp-config`) and never merges with
+    /// repository MCP config.
     pub const SESSION_OPEN: &str = "driver/session_open";
     /// Execute a prompt turn while streaming `driver/event` notifications.
     pub const PROMPT: &str = "driver/prompt";
