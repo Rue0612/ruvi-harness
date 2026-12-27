@@ -21,7 +21,6 @@ use crate::canary_matcher::CompiledMatcher;
 use crate::canary_patterns::{
     base64_canary_variants, json_unescape_if_present, percent_decode_if_present,
 };
-use crate::plain_value::is_plain_value;
 
 /// Prefix of every generated canary token.
 pub const CANARY_PREFIX: &str = "RUVI_CANARY_";
@@ -242,8 +241,8 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
 /// Rewrites `.env` contents replacing sensitive variable values with freshly
 /// generated canary tokens while preserving comments, blank lines, and
 /// non-sensitive configuration keys. Real secret values are registered in
-/// `registry` for leak detection, except addresses, names and numbers, which
-/// appear in ordinary requests too.
+/// `registry` for leak detection, whatever they look like: an address, a name
+/// or a number stops the agent too.
 pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> String {
     let mut out = String::with_capacity(original.len());
     for line in original.lines() {
@@ -255,7 +254,6 @@ pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> String
         if is_sensitive_env_key(key) && !unquoted.is_empty() {
             if unquoted.len() >= MIN_AUTO_REGISTER_SECRET_LEN
                 && !unquoted.starts_with(CANARY_PREFIX)
-                && !is_plain_value(unquoted)
             {
                 registry.register_secret(unquoted);
             }
