@@ -5,7 +5,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use collective::capsule::TaskCapsule;
 use collective::store::CollectiveStore;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,13 +14,15 @@ use crate::cartography::CartographyState;
 use crate::chats::Chats;
 use crate::config::HarnessConfig;
 use crate::config_agents::default_sidecars_dir;
+use crate::day_spend::DaySpend;
 use crate::explain::PendingExplains;
+use crate::lifetime::Lifetime;
 use crate::limits::Limits;
 use crate::models::Models;
 use crate::peer::PeerAsk;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
-use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
+use crate::registry::TaskRepoRegistry;
 use crate::sign_in_start::SigningIn;
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
@@ -30,11 +31,7 @@ use crate::supervisor_team::TEAM_METHODS;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 use crate::team_goals::Goals;
-use crate::worktrees::WorktreeStore;
 
-/// Default agent name used when `task/attach_repo` provisions a worktree without
-/// an explicit agent label.
-const DEFAULT_ATTACH_AGENT: &str = "task";
 /// JSON-RPC version string.
 const JSONRPC_VERSION: &str = "2.0";
 /// JSON-RPC error code: method not found.
@@ -61,6 +58,9 @@ pub const CHAT_ERROR: i64 = -32007;
 pub const CANCELLED: i64 = -32006;
 /// Nobody is signed in to the agent's provider.
 pub const NOT_SIGNED_IN: i64 = -32008;
+/// The daemon makes place for another one. The request was not done: send it
+/// again once the next daemon runs.
+pub const RESTARTING: i64 = -32009;
 
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;
@@ -98,6 +98,12 @@ pub struct Supervisor {
     pub(crate) models: Models,
     /// The sign-in that waits for the user.
     pub(crate) signing_in: Arc<SigningIn>,
+    /// What keeps the daemon alive.
+    pub(crate) life: Lifetime,
+    /// What all agents spent today, on disk.
+    pub(crate) day_spend: DaySpend,
+    /// The file `config` comes from.
+    config_file: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -118,33 +124,6 @@ struct ReleaseParams {
 struct RecordUsageParams {
     tokens: u64,
     cost_micros: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TaskCreateParams {
-    task_id: String,
-    goal: String,
-    #[serde(default)]
-    constraints: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TaskAttachParams {
-    task_id: String,
-    repo_path: PathBuf,
-    #[serde(default)]
-    create_worktree: bool,
-    #[serde(default)]
-    agent_name: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TaskDetachParams {
-    task_id: String,
-    repo_id: String,
 }
 
 impl Supervisor {
@@ -169,14 +148,21 @@ impl Supervisor {
         let initial_quotas = config.global_quotas();
         let collective = CollectiveStore::new(data_dir);
         let limits = Limits::new(collective.data_dir());
+        let day_spend = DaySpend::new(collective.data_dir());
+        let mut quotas = QuotaEnforcer::new(limits.saved().over(initial_quotas));
+        let spent = day_spend.saved();
+        quotas.set_usage(spent.tokens, spent.cost_micros);
         let state = SupervisorState {
-            quotas: QuotaEnforcer::new(limits.saved().over(initial_quotas)),
+            quotas,
             registry: TaskRepoRegistry::new(),
         };
         let agents = AgentTable::default();
         let areas = ProjectAreas::new(collective.data_dir());
         let team_files = TeamFiles::new(collective.data_dir(), config.saved_chats_days);
         Self {
+            life: Lifetime::new(Arc::clone(agents.changes())),
+            day_spend,
+            config_file: None,
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             chats: Chats::new(collective.data_dir()),
             models: Models::new(collective.data_dir()),
@@ -200,6 +186,14 @@ impl Supervisor {
     #[must_use]
     pub fn with_trampoline(mut self, trampoline: PathBuf) -> Self {
         self.trampoline = Some(trampoline);
+        self
+    }
+
+    /// Tells in `daemon/status` when `file`, where the configuration came
+    /// from, says something else.
+    #[must_use]
+    pub fn with_config_file(mut self, file: PathBuf) -> Self {
+        self.config_file = Some(file);
         self
     }
 
@@ -270,7 +264,10 @@ impl Supervisor {
     }
 
     fn dispatch(&self, method: &str, params: Value, peer: Option<&mut dyn PeerAsk>) -> RpcResult {
+        self.note_use(method);
         match method {
+            "daemon/retire" => self.handle_retire(params),
+            "daemon/stop" => Ok(self.handle_stop()),
             "daemon/ping" => Ok(json!({ "ok": true })),
             "daemon/status" => self.handle_status(),
             "quota/acquire" => self.handle_quota_acquire(params),
@@ -296,6 +293,7 @@ impl Supervisor {
             "review/proofs" => self.handle_review_proofs(params),
             "review/mutants" => self.handle_review_mutants(params),
             "review/explain" => self.handle_review_explain(params),
+            "review/words" => self.handle_review_words(params),
             "review/explain_cancel" => self.handle_review_explain_cancel(&params),
             "agent/start" => self.handle_agent_start(params),
             "agent/prompt" => self.handle_agent_prompt(params, peer),
@@ -326,7 +324,7 @@ impl Supervisor {
         let capsules = self.collective.list_capsules().map_or(0, |list| list.len());
         let state = self.lock_state()?;
         let quota_snapshot = state.quotas.snapshot();
-        Ok(json!({
+        let mut status = json!({
             "version": env!("CARGO_PKG_VERSION"),
             "dataDir": self.collective.data_dir(),
             "writePolicy": self.config.write_policy,
@@ -337,7 +335,10 @@ impl Supervisor {
             "tasks": state.registry.list_tasks().len(),
             "repos": state.registry.list_repos().len(),
             "sharedRepos": state.registry.shared_repos().len(),
-        }))
+        });
+        drop(state);
+        self.add_life(&mut status);
+        Ok(status)
     }
 
     fn handle_quota_acquire(&self, params: Value) -> RpcResult {
@@ -369,101 +370,8 @@ impl Supervisor {
 
     fn handle_quota_record(&self, params: Value) -> RpcResult {
         let req: RecordUsageParams = parse_params(params)?;
-        let mut state = self.lock_state()?;
-        state
-            .quotas
-            .record_usage(req.tokens, req.cost_micros)
-            .map_err(map_quota_error)?;
-        Ok(json!({ "snapshot": state.quotas.snapshot() }))
-    }
-
-    fn handle_task_create(&self, params: Value) -> RpcResult {
-        let req: TaskCreateParams = parse_params(params)?;
-        let mut capsule =
-            TaskCapsule::new(&req.task_id, &req.goal).map_err(err_code(REGISTRY_ERROR))?;
-        capsule.constraints = req.constraints;
-
-        let task_json = {
-            let mut state = self.lock_state()?;
-            if state.registry.get_task(&req.task_id).is_some() {
-                return Err((
-                    REGISTRY_ERROR,
-                    format!("task `{}` already exists", req.task_id),
-                ));
-            }
-            self.collective
-                .save_capsule(&capsule)
-                .map_err(err_code(INTERNAL_ERROR))?;
-            let task = state
-                .registry
-                .create_task(&req.task_id, &req.goal)
-                .map_err(err_code(REGISTRY_ERROR))?;
-            serde_json::to_value(task).map_err(err_code(INTERNAL_ERROR))?
-        };
-        Ok(json!({ "task": task_json }))
-    }
-
-    fn handle_task_list(&self) -> RpcResult {
-        let state = self.lock_state()?;
-        let tasks = state.registry.list_tasks();
-        Ok(json!({ "tasks": tasks }))
-    }
-
-    fn handle_task_attach(&self, params: Value) -> RpcResult {
-        let req: TaskAttachParams = parse_params(params)?;
-        {
-            let state = self.lock_state()?;
-            if state.registry.get_task(&req.task_id).is_none() {
-                return Err((REGISTRY_ERROR, format!("unknown task `{}`", req.task_id)));
-            }
-        }
-        let worktree = if req.create_worktree {
-            let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-                .map_err(err_code(WORKTREE_ERROR))?;
-            let agent = req.agent_name.as_deref().unwrap_or(DEFAULT_ATTACH_AGENT);
-            let created = store.create(agent).map_err(err_code(WORKTREE_ERROR))?;
-            Some((created.id, created.path))
-        } else {
-            None
-        };
-
-        let (attachment, shared, goal, repos) = {
-            let mut state = self.lock_state()?;
-            let (attachment, shared) = state
-                .registry
-                .attach_repo(&req.task_id, &req.repo_path, worktree)
-                .map_err(err_code(REGISTRY_ERROR))?;
-            let task = state
-                .registry
-                .get_task(&req.task_id)
-                .ok_or_else(|| (REGISTRY_ERROR, format!("unknown task `{}`", req.task_id)))?;
-            (attachment, shared, task.goal.clone(), capsule_repos(task))
-        };
-        self.sync_capsule_repos(&req.task_id, &goal, repos)?;
-        Ok(json!({ "attachment": attachment, "shared": shared }))
-    }
-
-    fn handle_task_detach(&self, params: Value) -> RpcResult {
-        let req: TaskDetachParams = parse_params(params)?;
-        let (removed, goal, repos) = {
-            let mut state = self.lock_state()?;
-            let removed = state
-                .registry
-                .detach_repo(&req.task_id, &req.repo_id)
-                .map_err(err_code(REGISTRY_ERROR))?;
-            let task = state
-                .registry
-                .get_task(&req.task_id)
-                .ok_or_else(|| (REGISTRY_ERROR, format!("unknown task `{}`", req.task_id)))?;
-            (removed, task.goal.clone(), capsule_repos(task))
-        };
-        self.sync_capsule_repos(&req.task_id, &goal, repos)?;
-        Ok(json!({ "removed": removed }))
-    }
-
-    fn handle_repo_list(&self) -> RpcResult {
-        let state = self.lock_state()?;
-        Ok(json!({ "repos": state.registry.list_repos() }))
+        self.record_usage(req.tokens, req.cost_micros)?;
+        Ok(json!({ "snapshot": self.lock_state()?.quotas.snapshot() }))
     }
 }
 
@@ -478,21 +386,18 @@ fn map_quota_error(err: QuotaError) -> RpcError {
     }
 }
 
-fn capsule_repos(task: &TaskRecord) -> Vec<collective::capsule::AttachedRepo> {
-    task.attached_repos
-        .values()
-        .map(TaskAttachment::to_capsule_repo)
-        .collect()
-}
-
 pub(crate) fn err_code<E: std::fmt::Display>(code: i64) -> impl FnOnce(E) -> RpcError {
     move |err| (code, err.to_string())
 }
 
+#[path = "supervisor_end.rs"]
+pub(crate) mod end;
 #[path = "supervisor_leases.rs"]
 pub(crate) mod leases;
 #[path = "supervisor_limits.rs"]
 mod limits;
+#[path = "supervisor_tasks.rs"]
+mod tasks;
 
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]

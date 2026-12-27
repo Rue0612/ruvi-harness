@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 
 use crate::chat_feed::{Feed, Opens, named_file};
 use crate::chat_history::Saver;
-use crate::chat_output::{self, ChatOut, TurnEnd};
+use crate::chat_output::{self, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::mode::{Mode, SWITCH_MODE};
@@ -189,19 +189,22 @@ impl Chats {
         }
     }
 
-    /// Takes a `ui/input/submit`: sends the text to the agent as a new turn,
-    /// after the turns this chat still waits for. Unknown inputs are ignored.
+    /// `ui/input/submit`: a new turn, after those the chat still waits for.
     pub fn submit(&self, host: &Host, params: Value) {
         let Ok(p) = serde_json::from_value::<UiInputSubmitParams>(params) else {
             return;
         };
-        self.send(host, p.input.0, &p.text, &p.marked);
+        self.send_with(host, p.input.0, (&p.text, p.images), &p.marked);
     }
 
-    /// Sends `text` from the box `input` to its agent, as a reply to the
-    /// `marked` blocks.
+    /// Sends `text` from the box `input`, as a reply to the `marked` blocks.
     pub fn send(&self, host: &Host, input: u64, text: &str, marked: &[u64]) {
-        let text = text.trim();
+        self.send_with(host, input, (text, Vec::new()), marked);
+    }
+
+    /// [`Self::send`], with the image files that go with the text.
+    fn send_with(&self, host: &Host, input: u64, said: (&str, Vec<String>), marked: &[u64]) {
+        let (text, images) = (said.0.trim(), said.1);
         let chats = self.lock();
         let Some(chat) = chats.get(&input) else {
             return;
@@ -211,6 +214,7 @@ impl Chats {
         }
         let message = Message {
             text: text.to_owned(),
+            images,
             mode: chat.mode,
             marked: marked.len(),
             marks: chat.feed.marked(marked),
@@ -239,6 +243,7 @@ impl Chats {
                     feed: feed.clone(),
                     feedback: chats.outcomes.feedback(&target),
                     text: message.text,
+                    images: message.images,
                     mode: message.mode,
                     marked: message.marked,
                     marks: message.marks,
@@ -266,8 +271,7 @@ impl Chats {
         });
     }
 
-    /// Takes a `ui/input/key`: switches the mode of the chat's next message.
-    /// The turn that runs keeps the one it started in.
+    /// `ui/input/key`: switches the mode of the next message, not the turn's.
     pub fn key(&self, host: &Host, params: Value) {
         let Ok(p) = serde_json::from_value::<UiInputKeyParams>(params) else {
             return;
@@ -373,8 +377,6 @@ pub struct Start {
     pub ai_key: String,
     /// The key that opens the spending limits; empty for none.
     pub limit_key: String,
-    /// What the chat says first, after what it showed before.
-    pub notice: Option<ChatOut>,
     /// Whether its agent worked before. A team's agent did, in no chat.
     pub goes_on: bool,
     /// Its agent closed, and starts again only with the first message.
@@ -416,6 +418,7 @@ pub async fn open(
         prompt: Some(INPUT_PROMPT.to_owned()),
         placeholder: Some(INPUT_PLACEHOLDER.to_owned()),
         keys: ai::box_keys(&start),
+        images: true,
     };
     let input = host
         .request::<_, UiInputOpenResult>(methods::UI_INPUT_OPEN, &input_params)
@@ -442,9 +445,6 @@ pub async fn open(
         feed = feed.saved(saver.clone(), target.clone(), history.unwrap_or_default());
     }
     chats.outcomes.reopened(&target, &feed);
-    if let Some(notice) = start.notice {
-        feed.show(notice);
-    }
     // Asked only where the chat can change it.
     let ai = if start.ai_key.is_empty() {
         None
@@ -487,7 +487,7 @@ mod unfinished;
 
 use asks::InTeam;
 pub use asks::{one_line, team_place};
-pub use locate::{is_running, locate, worktree};
+pub use locate::{is_running, locate};
 
 #[cfg(test)]
 #[path = "chat_tests.rs"]

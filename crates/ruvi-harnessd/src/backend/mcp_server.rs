@@ -12,8 +12,21 @@ use std::path::{Path, PathBuf};
 use ruvi_harness_sandbox::mcp_bridge::MCP_BRIDGE_ARG;
 use serde::{Deserialize, Serialize};
 
+use crate::agent_mcp_service::{AGENT_EDIT_TOOLS, AGENT_TOOLS};
+
 /// Name agents show for the harness MCP server.
 pub const HARNESS_MCP_SERVER_NAME: &str = "ruvi-harness";
+
+/// Non-edit tools derived from [`AGENT_TOOLS`], excluding [`AGENT_EDIT_TOOLS`].
+#[must_use]
+pub fn non_edit_agent_tools() -> Vec<String> {
+    AGENT_TOOLS
+        .iter()
+        .copied()
+        .filter(|tool| !AGENT_EDIT_TOOLS.contains(tool))
+        .map(str::to_owned)
+        .collect()
+}
 
 /// A stdio MCP server: the agent runs `command` with `args` and speaks MCP on
 /// its stdin and stdout. Same shape as ACP's stdio `McpServer`, minus `env`.
@@ -25,6 +38,9 @@ pub struct McpServerSpec {
     pub command: PathBuf,
     /// Name the agent shows for the server.
     pub name: String,
+    /// Tools on this server that never edit a file the agent names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub non_edit_tools: Vec<String>,
 }
 
 impl McpServerSpec {
@@ -38,6 +54,7 @@ impl McpServerSpec {
             args: vec![MCP_BRIDGE_ARG.to_owned()],
             command: trampoline.to_path_buf(),
             name: HARNESS_MCP_SERVER_NAME.to_owned(),
+            non_edit_tools: non_edit_agent_tools(),
         })
     }
 }

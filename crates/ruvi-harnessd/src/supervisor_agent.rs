@@ -21,6 +21,7 @@ use crate::agent_chat_read::MarkedMessage;
 use crate::agent_confirm::ConfirmContext;
 use crate::agent_file_create::FileCreates;
 use crate::agent_file_search::FileSearch;
+use crate::agent_images;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
 use crate::agent_shell::{Shell, ZoneCShell};
@@ -42,12 +43,14 @@ use crate::git::Git;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
 use crate::spend_format::TurnSpendSummary;
+use crate::supervisor::end::restarting;
 use crate::supervisor::leases::TurnOutcome;
 use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::supervisor_accepted::Delivery;
+use crate::supervisor_images::copies_of;
 use crate::supervisor_surgical_map::WorktreeMap;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
@@ -81,7 +84,7 @@ pub(crate) struct AgentPromptParams {
     pub(crate) repo_path: PathBuf,
     pub(crate) id: String,
     pub(crate) prompt: String,
-    #[serde(default, with = "optional_mode")]
+    #[serde(default, with = "crate::optional_mode")]
     pub(crate) mode: Option<ExecutionMode>,
     /// Ask the client with `agent/confirm` when a tool needs permission
     /// (harness ADR `0004`); without it every such tool is denied.
@@ -99,20 +102,9 @@ pub(crate) struct AgentPromptParams {
     /// the turn.
     #[serde(default)]
     pub(crate) marked: Vec<MarkedMessage>,
-}
-
-mod optional_mode {
-    use ruvi_harness_sandbox::ExecutionMode;
-    use serde::{Deserialize, Deserializer};
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<ExecutionMode>, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Wrapped(#[serde(with = "crate::backend::execution_mode_serde")] ExecutionMode);
-        Ok(Option::<Wrapped>::deserialize(deserializer)?.map(|Wrapped(mode)| mode))
-    }
+    /// Image files the user sends with the message.
+    #[serde(default)]
+    pub(crate) images: Vec<PathBuf>,
 }
 
 /// Where an agent's console tools work.
@@ -187,6 +179,7 @@ impl Supervisor {
             target_dir: agent_dir.join(CARGO_TARGET_SUBDIR),
             home: std::env::var_os(HOME_ENV).map(PathBuf::from),
             timeout: DEFAULT_CONSOLE_TIMEOUT,
+            incremental: false,
         };
         let shell = Shell::new(
             Box::new(ZoneCShell(cargo.clone())),
@@ -266,6 +259,7 @@ impl Supervisor {
         Ok(json!({
             "report": out.report,
             "text": turn_text(&out.report),
+            "images": out.images,
             "proxyKilled": slot.proxy_killed(),
             "quotaProblem": out.quota_problem,
             "quotaWarnings": self.take_soft_warnings(&slot),
@@ -300,6 +294,9 @@ impl Supervisor {
         if slot.proxy_killed() {
             return Err(killed_agent(&req.id));
         }
+        if !self.life.takes_turns() {
+            return Err(restarting());
+        }
         if req
             .cancelled
             .as_ref()
@@ -313,6 +310,9 @@ impl Supervisor {
         if let Some(refusal) = slot.spend().refusal() {
             return Err((QUOTA_EXHAUSTED, refusal));
         }
+        // Before anything of the turn changes, so a refused image only
+        // refuses this message.
+        let images = copies_of(slot, &req.images)?;
         let news = slot.accepted.before_turn();
         self.make_ready(slot, &mut **backend)?;
         // Under the lock, so a queued prompt cannot replace them mid-turn.
@@ -341,7 +341,9 @@ impl Supervisor {
                 None => req.prompt,
             },
             mode,
+            images,
         };
+        let before = self.images_of(slot);
         // The agent's tools ask from their own threads while the turn runs.
         let result = thread::scope(|scope| {
             let (_open, incoming) = slot.asks.open();
@@ -372,6 +374,7 @@ impl Supervisor {
         })?;
         let quota_problem = self.turn_quota_problem(agent_problem);
         Ok(TurnOutcome {
+            images: agent_images::made(&before, self.images_of(slot)),
             report,
             usage,
             quota_problem,

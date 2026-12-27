@@ -6,7 +6,6 @@
 //! Nobody watches these turns, so a tool that needs the user's yes is kept
 //! for them, and its agent closes until they answered (decision `0049`).
 
-use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -19,14 +18,16 @@ use serde_json::json;
 
 use crate::agents::AgentSlot;
 use crate::chats::ChatKey;
+use crate::lifetime::{Busy, Kind};
 use crate::models::ModelUse;
 use crate::supervisor::{
-    NOT_SIGNED_IN, QUOTA_EXHAUSTED, RpcError, Supervisor, WORKTREE_ERROR, err_code,
+    NOT_SIGNED_IN, QUOTA_EXHAUSTED, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR, err_code,
 };
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
 use crate::supervisor_team_ask::KeptForUser;
 use crate::supervisor_team_contracts::Starting;
 use crate::supervisor_team_test::Verdict;
+use crate::supervisor_team_wait::Post;
 use crate::team_goals::Goal;
 use crate::worktrees::WorktreeStore;
 
@@ -37,15 +38,6 @@ const GO_ON: &str = "Your last turn was cut short. Go on with your task from whe
 const NO_QUOTA: &str = "the provider has no quota left";
 const CANCELLED_TURN: &str = "you cancelled the turn of one of its agents";
 
-/// An agent at work on a task.
-#[derive(Clone)]
-struct Post {
-    goal: String,
-    task: String,
-    agent: String,
-    root: PathBuf,
-}
-
 /// How a turn of a team's agent ended.
 enum Turn {
     /// The agent says it is done.
@@ -54,6 +46,8 @@ enum Turn {
     Cut(String),
     /// The agent can't go on.
     Over(Why),
+    /// It did not start: the daemon makes place for another one.
+    Held,
 }
 
 /// An agent to open.
@@ -133,6 +127,9 @@ impl Supervisor {
         // What a run that was cut left.
         self.remove_test_tree(&post.root, &post.agent);
         while self.wait_to_go_on(post, |_| false) {
+            let Some(busy) = self.life.wait_for_turn() else {
+                return;
+            };
             let chat = json!({ "repoPath": post.root, "id": post.agent });
             // The user may have its chat open.
             let open = self.agents.get(&post.root, &post.agent).is_some();
@@ -143,7 +140,10 @@ impl Supervisor {
             };
             match back {
                 Ok(()) => {
-                    return self.work_on(&post.goal, &post.task, &post.agent, GO_ON.to_owned());
+                    let held = |goal: &Goal| goal.held(&post.task).map(str::to_owned);
+                    let prompt = self.goals.look(&post.goal, held).flatten();
+                    let prompt = prompt.unwrap_or_else(|| GO_ON.to_owned());
+                    return self.work_on(&post.goal, &post.task, &post.agent, prompt, busy);
                 }
                 Err((QUOTA_EXHAUSTED, why)) => self.pause(&post.goal, &why),
                 Err((_, why)) => {
@@ -185,6 +185,11 @@ impl Supervisor {
         let Some(lease_id) = self.free_agent_lease(&backend)? else {
             return Ok(false);
         };
+        // Only with a place: each entry keeps the daemon a while longer.
+        let Some(busy) = self.life.enter(Kind::Turn) else {
+            self.release_lease(lease_id);
+            return Ok(false);
+        };
         let mut code = None;
         let prepare = |worktree: &_| {
             code = Some(self.write_stubs(&store, worktree, &starting)?);
@@ -204,13 +209,14 @@ impl Supervisor {
             self.review_after_stubs(&store, &info.id, code)
         });
         reviewed.inspect_err(|_| forget())?;
-        let map = self.map_around(&store, &info.id, goal, task);
+        let prompt = prompt + &self.map_around(&store, &info.id, goal, task);
         let given = self.goals.start(goal, task, |goal| {
             // A contract may have changed after its stubs were written.
             let same = goal.team.plan().contracts == starting.plan.contracts;
             if !same || goal.team.start(task, &info.id).is_err() {
                 return false;
             }
+            goal.hold(task, &prompt);
             code.is_none_or(|code| goal.team.started_from(task, &info.id, code).is_ok())
         });
         if !given {
@@ -218,7 +224,7 @@ impl Supervisor {
             forget();
             return Ok(false);
         }
-        self.work_on(goal, task, &info.id, prompt + &map);
+        self.work_on(goal, task, &info.id, prompt, busy);
         Ok(true)
     }
 
@@ -236,6 +242,12 @@ impl Supervisor {
         };
         // The user may have its chat open.
         let was_open = self.agents.get(&root, agent).is_some();
+        if !was_open && !self.has_free_place() {
+            return self.check_session_budgets().map(|()| false);
+        }
+        let Some(busy) = self.life.enter(Kind::Turn) else {
+            return Ok(false);
+        };
         if !was_open {
             match self.handle_chat_continue(json!({ "repoPath": root, "id": agent })) {
                 Ok(_) => {}
@@ -254,12 +266,16 @@ impl Supervisor {
             }
         }
         let given = self.goals.change(goal, |goal| {
-            !goal.is_over()
+            let given = !goal.is_over()
                 && goal.team.paused().is_none()
-                && goal.team.went_back(task, agent).is_ok()
+                && goal.team.went_back(task, agent).is_ok();
+            if given {
+                goal.hold(task, prompt);
+            }
+            given
         });
         if given == Some(true) {
-            self.work_on(goal, task, agent, prompt.clone());
+            self.work_on(goal, task, agent, prompt.clone(), busy);
             return Ok(true);
         }
         if !was_open {
@@ -285,8 +301,8 @@ impl Supervisor {
     }
 
     /// Has `agent`, which has `task`, do what `prompt` says until the test of
-    /// the task passes or the agent closes.
-    pub(crate) fn work_on(&self, goal: &str, task: &str, agent: &str, prompt: String) {
+    /// the task passes or the agent closes. `busy` keeps the daemon meanwhile.
+    pub(crate) fn work_on(&self, goal: &str, task: &str, agent: &str, prompt: String, busy: Busy) {
         let Some(root) = self.goals.look(goal, |goal| goal.repo_root.clone()) else {
             return;
         };
@@ -298,9 +314,10 @@ impl Supervisor {
         };
         let supervisor = self.clone();
         thread::spawn(move || {
+            let mut busy = Some(busy);
             let mut next = Next::Prompt(prompt);
             while let Next::Prompt(prompt) = next {
-                next = supervisor.turn_and_judge(&post, prompt);
+                next = supervisor.turn_and_judge(&post, prompt, &mut busy);
             }
             supervisor.remove_test_tree(&post.root, &post.agent);
             supervisor.close_agent(&post.root, &post.agent);
@@ -316,9 +333,12 @@ impl Supervisor {
         });
     }
 
-    fn turn_and_judge(&self, post: &Post, prompt: String) -> Next {
+    fn turn_and_judge(&self, post: &Post, prompt: String, busy: &mut Option<Busy>) -> Next {
+        // Kept first: the daemon may end before the turn starts.
+        self.goals
+            .change(&post.goal, |goal| goal.hold(&post.task, &prompt));
         // A paused team starts no turn, so its limits hold.
-        if !self.wait_while_paused(post) {
+        if !self.wait_while_paused(post, busy) {
             return Next::Close;
         }
         let Some(slot) = self.agents.get(&post.root, &post.agent) else {
@@ -336,30 +356,32 @@ impl Supervisor {
         }
         let letters = self.goals.change(&post.goal, |goal| {
             goal.team.starts_turn(&post.agent);
+            goal.give_held(&post.task);
             goal.team.take_letters(&post.agent)
         });
         let prompt = match letters.flatten() {
             Some(letters) => format!("{letters}\n\n{prompt}"),
             None => prompt,
         };
-        match self.team_turn(post, &slot, prompt) {
+        match self.team_turn(post, &slot, prompt.clone()) {
+            Turn::Held => Next::Prompt(prompt),
             Turn::Over(why) => self.give_up(post, why),
             Turn::Cut(why) => {
                 self.pause(&post.goal, &why);
                 Next::Prompt(GO_ON.to_owned())
             }
-            Turn::Done => self.after_turn(post, &slot),
+            Turn::Done => self.after_turn(post, &slot, busy),
         }
     }
 
     /// What an agent does that says it is done: its test runs, unless
     /// something between the agents comes first.
-    fn after_turn(&self, post: &Post, slot: &AgentSlot) -> Next {
+    fn after_turn(&self, post: &Post, slot: &AgentSlot, busy: &mut Option<Busy>) -> Next {
         let after = self
             .goals
             .look(&post.goal, |goal| goal.team.after_turn(&post.task));
         match after.unwrap_or(AfterTurn::Judge) {
-            AfterTurn::Judge => self.judge(post, slot),
+            AfterTurn::Judge => self.judge(post, slot, busy),
             AfterTurn::GoOn(prompt) => Next::Prompt(prompt),
             AfterTurn::Wait => Next::Wait,
             AfterTurn::Leave(why) => self.give_up(post, why),
@@ -371,6 +393,7 @@ impl Supervisor {
     fn team_turn(&self, post: &Post, slot: &AgentSlot, prompt: String) -> Turn {
         let before = slot.spend().tokens();
         let turn = AgentPromptParams {
+            images: Vec::new(),
             repo_path: post.root.clone(),
             id: post.agent.clone(),
             prompt,
@@ -387,8 +410,7 @@ impl Supervisor {
         };
         let ended = self.run_turn(slot, turn, Some(&mut user));
         let spent = slot.spend().tokens().saturating_sub(before);
-        self.goals
-            .change(&post.goal, |goal| goal.spent(&post.task, spent));
+        self.goals.spent(&post.goal, &post.task, spent);
         if slot.proxy_killed() {
             return Turn::Over(Why::Unsafe);
         }
@@ -401,6 +423,7 @@ impl Supervisor {
                 Turn::Cut(CANCELLED_TURN.to_owned())
             }
             Ok(_) => Turn::Done,
+            Err((RESTARTING, _)) => Turn::Held,
             Err(_) if slot.spend().refusal().is_some() => Turn::Over(Why::Limit),
             // The team goes on once the user signed in.
             Err((NOT_SIGNED_IN, why)) => Turn::Cut(why),
@@ -410,7 +433,7 @@ impl Supervisor {
     }
 
     /// Runs the test of the task, and tells the team how it went.
-    fn judge(&self, post: &Post, slot: &AgentSlot) -> Next {
+    fn judge(&self, post: &Post, slot: &AgentSlot, busy: &mut Option<Busy>) -> Next {
         let (failure, again): (_, fn(&Task, &Failure) -> String) = loop {
             match self.run_task_test(&post.goal, &post.task, slot) {
                 Ok(Verdict::Passed) => return Next::Passed,
@@ -419,7 +442,7 @@ impl Supervisor {
                 Err(_) if slot.is_stopped() => return self.give_up(post, Why::Stopped),
                 Err(why) => {
                     self.pause(&post.goal, &why);
-                    if !self.wait_while_paused(post) {
+                    if !self.wait_while_paused(post, busy) {
                         return Next::Close;
                     }
                 }
@@ -454,30 +477,5 @@ impl Supervisor {
             let _ = goal.team.close(&post.task, &post.agent, why);
         });
         Next::Close
-    }
-
-    /// Waits until the team is not paused. `false` when the goal is over or
-    /// the agent has no task any more.
-    fn wait_while_paused(&self, post: &Post) -> bool {
-        // Its next turn finds out that it was stopped.
-        self.wait_to_go_on(post, |post| {
-            self.agents.get(&post.root, &post.agent).is_none()
-        })
-    }
-
-    /// The same, but also ends once `enough`.
-    fn wait_to_go_on(&self, post: &Post, enough: impl Fn(&Post) -> bool) -> bool {
-        loop {
-            let seen = self.agents.changes().count();
-            let state = self.goals.look(&post.goal, |goal| {
-                let its = goal.team.work(&post.task).and_then(|work| work.agent());
-                (its == Some(&post.agent), goal.team.paused().is_some())
-            });
-            match state {
-                Some((true, paused)) if !paused || enough(post) => return true,
-                Some((true, _)) => self.agents.changes().wait(seen, LONGEST_WAIT),
-                _ => return false,
-            }
-        }
     }
 }

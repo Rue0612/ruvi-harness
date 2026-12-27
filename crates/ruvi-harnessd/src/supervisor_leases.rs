@@ -3,13 +3,15 @@
 
 use super::{RpcError, Supervisor, map_quota_error};
 #[cfg(unix)]
-use crate::agents::AgentSlot;
+use crate::agents::{AGENTS_DIR, AgentSlot};
 #[cfg(unix)]
 use crate::backend::TurnReport;
+use crate::disk::bytes_in;
 use crate::quotas::{LeaseKind, QuotaError};
 #[cfg(unix)]
 use crate::spend::TurnUsage;
 use crate::spend_format::BudgetRemaining;
+use crate::worktrees::WORKTREES_DIR;
 
 /// Result of one executed agent turn.
 #[cfg(unix)]
@@ -17,6 +19,8 @@ pub(crate) struct TurnOutcome {
     pub(crate) report: TurnReport,
     pub(crate) usage: TurnUsage,
     pub(crate) quota_problem: Option<String>,
+    /// The image files the turn made or changed.
+    pub(crate) images: Vec<std::path::PathBuf>,
 }
 
 impl Supervisor {
@@ -51,6 +55,18 @@ impl Supervisor {
         }
     }
 
+    /// Measures the files of all agents, in all projects.
+    pub(crate) fn check_disk(&self) -> Result<(), RpcError> {
+        let data_dir = self.collective.data_dir();
+        let used = bytes_in(
+            [WORKTREES_DIR, AGENTS_DIR]
+                .map(|dir| data_dir.join(dir))
+                .to_vec(),
+        );
+        let checked = self.lock_state()?.quotas.check_disk(used);
+        checked.map_err(map_quota_error)
+    }
+
     pub(crate) fn check_session_budgets(&self) -> Result<(), RpcError> {
         self.lock_state()?
             .quotas
@@ -59,10 +75,10 @@ impl Supervisor {
     }
 
     pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
-        self.lock_state()?
-            .quotas
-            .record_usage(tokens, cost_micros)
-            .map_err(map_quota_error)
+        let recorded = self.lock_state()?.quotas.record_usage(tokens, cost_micros);
+        // At once, so not even a crash gives a second budget.
+        self.keep_day_spend();
+        recorded.map_err(map_quota_error)
     }
 
     pub(crate) fn budget_remaining(&self) -> Option<BudgetRemaining> {

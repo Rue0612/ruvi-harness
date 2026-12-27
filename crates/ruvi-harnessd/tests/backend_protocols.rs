@@ -66,6 +66,7 @@ fn test_acp_happy_path_and_fail_closed_permission() {
 
     let report = backend
         .send_prompt(&PromptRequest {
+            images: Vec::new(),
             session_id: session.session_id.clone(),
             prompt: "Inspect lib.rs".to_owned(),
             mode: ExecutionMode::Plan,
@@ -119,6 +120,7 @@ fn test_acp_maps_429_error_to_quota_exhausted() {
         .expect("acp session");
     let report = backend
         .send_prompt(&PromptRequest {
+            images: Vec::new(),
             session_id: session.session_id,
             prompt: "Continue".to_owned(),
             mode: ExecutionMode::Build,
@@ -166,6 +168,7 @@ fn test_driver_protocol_fork_and_quota_exhausted() {
 
     let report = backend
         .send_prompt(&PromptRequest {
+            images: Vec::new(),
             session_id: forked.session_id,
             prompt: "Run checks".to_owned(),
             mode: ExecutionMode::Build,
