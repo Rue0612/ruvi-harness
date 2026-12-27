@@ -13,7 +13,7 @@ const VIEW: u64 = 5;
 fn source(daemon: &Daemon) -> Source {
     Source {
         root: daemon.root(),
-        socket: daemon.socket(),
+        socket: daemon.socket().into(),
         delete_key: "d".to_owned(),
     }
 }
@@ -277,7 +277,7 @@ async fn running_chat_prompts_stop_and_delete() {
     let (view, host) = (ChatsView::default(), ruvi.host.clone());
     let src = Source {
         root: dir.path().to_path_buf(),
-        socket,
+        socket: socket.into(),
         delete_key: "d".to_owned(),
     };
     let shown = view.clone();
@@ -344,7 +344,7 @@ async fn post_delete_refresh_failure_warns_and_closes_stale_float() {
     let (view, host) = (ChatsView::default(), ruvi.host.clone());
     let src = Source {
         root: dir.path().to_path_buf(),
-        socket: socket.clone(),
+        socket: socket.clone().into(),
         delete_key: "d".to_owned(),
     };
     let shown = view.clone();

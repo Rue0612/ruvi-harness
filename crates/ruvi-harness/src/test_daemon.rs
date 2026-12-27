@@ -93,7 +93,7 @@ impl Daemon {
         Target {
             id: id.to_owned(),
             project_root: self.root(),
-            socket: self.socket(),
+            socket: self.socket().into(),
         }
     }
 }

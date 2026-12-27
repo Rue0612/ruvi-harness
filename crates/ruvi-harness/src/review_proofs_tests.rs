@@ -39,7 +39,7 @@ fn opened(dir: &Path) -> OpenedReview {
             target: Target {
                 id: "a-1".to_owned(),
                 project_root: dir.to_path_buf(),
-                socket: dir.join(DEFAULT_SOCKET_NAME),
+                socket: dir.join(DEFAULT_SOCKET_NAME).into(),
             },
             base: "b".repeat(40),
             head: "h".repeat(40),

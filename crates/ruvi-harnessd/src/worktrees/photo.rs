@@ -9,7 +9,6 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use collective::private_fs::create_private_dir;
 
@@ -18,6 +17,7 @@ use super::changes::{exclude, nested_repositories};
 use super::scratch::scratch_git;
 use super::tree_draft::TreeDraft;
 use super::{DOT_GIT, Identity, WorktreeError, WorktreeStore};
+use crate::computer;
 use crate::git::{Git, GitError};
 use crate::git_reader::{ALTERNATES_FILE, alternates_line};
 
@@ -321,7 +321,7 @@ pub fn global_ignore_rules() -> Result<String, WorktreeError> {
 
 /// The file with those rules, which may not exist.
 pub(super) fn global_ignore_file() -> Result<Option<PathBuf>, WorktreeError> {
-    let named = Command::new("git")
+    let named = computer::program("git")?
         .args(["config", "--global", "--includes", "--type=path"])
         .args(["--get", "core.excludesFile"])
         .output()?;

@@ -106,7 +106,7 @@ pub fn backend_items(res: &Value) -> Vec<Item> {
 /// Asks the daemon for the values of `source`.
 #[cfg(unix)]
 pub fn fetch(
-    client: &ruvi_harnessd::client::DaemonClient,
+    client: &crate::daemon::DaemonClient,
     source: Source,
     project_root: &Path,
 ) -> Result<Vec<Item>, String> {
@@ -135,12 +135,7 @@ pub fn fetch(
 #[cfg(unix)]
 pub(crate) fn items(source: Source, root: &Path, data_dir: &Path) -> Vec<Item> {
     let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
-    fetch(
-        &ruvi_harnessd::client::DaemonClient::new(socket_path),
-        source,
-        root,
-    )
-    .unwrap_or_default()
+    fetch(&crate::daemon::DaemonClient::new(socket_path), source, root).unwrap_or_default()
 }
 
 #[cfg(not(unix))]

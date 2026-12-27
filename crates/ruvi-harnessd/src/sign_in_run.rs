@@ -1,14 +1,13 @@
 //! Runs one of the driver's sign-in steps, reading what it says as it comes.
 
 use std::io::{self, BufReader, Read};
-use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ruvi_harness_sandbox::RunStop;
 use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
 use ruvi_harness_sandbox::capped_pipe::read_capped_lossy_and_drain;
+use ruvi_harness_sandbox::{Launch, Output, Pipes, RunStop, Running};
 
 /// Longest line that a driver may write.
 const MAX_LINE_BYTES: usize = 64 * 1024;
@@ -33,17 +32,17 @@ pub(crate) enum Ended {
 /// Runs `command` until it ends, `limit` passes or `stop` is asked, passing
 /// each line to `on_line`.
 pub(crate) fn follow(
-    mut command: Command,
+    mut command: impl Launch,
     limit: Duration,
     stop: &RunStop,
     on_line: &mut dyn FnMut(&str),
 ) -> io::Result<Ended> {
     let deadline = Instant::now() + limit;
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let mut child = command.launch(Pipes {
+        stdin: false,
+        stdout: Output::Pipe,
+        stderr: Output::Pipe,
+    })?;
     let lines = child.stdout.take().map(lines_of);
     let stderr = child
         .stderr
@@ -68,7 +67,7 @@ pub(crate) fn follow(
 
 /// `None` once the child ended by itself and all its lines were read.
 fn wait(
-    child: &mut Child,
+    child: &mut Running,
     lines: Option<Receiver<String>>,
     deadline: Instant,
     stop: &RunStop,
@@ -107,6 +106,8 @@ fn lines_of(pipe: impl Read + Send + 'static) -> Receiver<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     const LONG: Duration = Duration::from_secs(30);

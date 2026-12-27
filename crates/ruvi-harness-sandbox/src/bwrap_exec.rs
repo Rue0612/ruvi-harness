@@ -7,20 +7,16 @@ use std::ffi::OsStr;
 use std::fs;
 #[cfg(target_os = "linux")]
 use std::hash::{BuildHasher, Hasher};
-#[cfg(any(target_os = "linux", test))]
 use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicU64, Ordering};
-#[cfg(any(target_os = "linux", test))]
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-#[cfg(any(target_os = "linux", test))]
 use std::time::{Duration, Instant};
 
-#[cfg(any(target_os = "linux", test))]
 use crate::bwrap::RunOutcome;
-#[cfg(any(target_os = "linux", test))]
 use crate::run_stop::{PipesClosed, RunStop};
+use crate::running::{Launch, Output, Pipes, Running};
 
 /// Maximum captured bytes per output stream (`stdout` and `stderr`) for a
 /// Zone C command (16 MiB). Bytes beyond this cap are drained to `io::sink()`
@@ -28,10 +24,8 @@ use crate::run_stop::{PipesClosed, RunStop};
 pub const MAX_ZONE_C_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// Fallback wait slice only when a child explicitly closed stdout/stderr before
 /// exiting and has not yet been reaped.
-#[cfg(any(target_os = "linux", test))]
 const POST_EOF_REAP_POLL: Duration = Duration::from_millis(5);
 /// Total pipe readers (`stdout` + `stderr`) signaling the exit [`Condvar`].
-#[cfg(any(target_os = "linux", test))]
 const PIPE_READER_COUNT: u8 = 2;
 /// Prefix of the temporary empty directory used for read-only missing guards.
 #[cfg(target_os = "linux")]
@@ -146,18 +140,21 @@ fn is_private_owned_dir(path: &Path, expected_uid: u32) -> bool {
         && meta.mode().trailing_zeros() >= OWNER_ONLY_PERM_SHIFT
 }
 
-/// Spawns `command`, captures capped `stdout`/`stderr`, and waits via a
+/// Starts `program`, captures capped `stdout`/`stderr`, and waits via a
 /// pipe-EOF [`Condvar`] (no 10 ms sleep polling) up to `timeout`, or until
 /// `stop` ends it.
-#[cfg(any(target_os = "linux", test))]
 pub(crate) fn wait_with_timeout(
-    mut command: std::process::Command,
+    program: &mut impl Launch,
     timeout: Duration,
     input: Option<Vec<u8>>,
     stop: &RunStop,
 ) -> io::Result<RunOutcome> {
     use std::io::Write as _;
-    let mut child = command.spawn()?;
+    let mut child = program.launch(Pipes {
+        stdin: input.is_some(),
+        stdout: Output::Pipe,
+        stderr: Output::Pipe,
+    })?;
     // Fed from its own thread, so a child that stops reading cannot block
     // the timeout; closing the pipe after it is the child's end of input.
     let writer = input.and_then(|bytes| {
@@ -205,16 +202,14 @@ pub(crate) fn wait_with_timeout(
     })
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn signal_pipe_eof(done: &PipesClosed) {
     let mut count = done.0.lock().unwrap_or_else(PoisonError::into_inner);
     *count = count.saturating_add(1);
     done.1.notify_all();
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn wait_child_until(
-    child: &mut std::process::Child,
+    child: &mut Running,
     done: &PipesClosed,
     deadline: Instant,
     stop: &RunStop,
@@ -254,7 +249,10 @@ fn wait_child_until(
     }
 }
 
-pub(crate) fn find_executable(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
+/// The first executable file `name` in the absolute directories of `path_var`.
+/// Relative entries are ignored: they depend on the working directory.
+#[must_use]
+pub fn find_executable(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
     let path_var = path_var?;
     for dir in std::env::split_paths(path_var) {
         if !dir.is_absolute() {
@@ -283,5 +281,26 @@ pub(crate) fn is_executable_file(path: &Path) -> bool {
     #[cfg(not(unix))]
     {
         true
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// An entry that depends on the working directory finds nothing, though
+    /// the program is there.
+    #[test]
+    fn only_absolute_directories_are_searched() {
+        let program = std::env::current_exe().unwrap();
+        let (dir, name) = (program.parent().unwrap(), program.file_name().unwrap());
+        let name = name.to_str().unwrap();
+        let here = std::env::current_dir().unwrap();
+        let to_root: PathBuf = here.components().skip(1).map(|_| "..").collect();
+        let relative = to_root.join(dir.strip_prefix("/").unwrap());
+        assert!(relative.join(name).is_file(), "{}", relative.display());
+        assert_eq!(find_executable(name, Some(relative.as_os_str())), None);
+        let both = std::env::join_paths([relative.as_path(), dir]).unwrap();
+        assert_eq!(find_executable(name, Some(&both)), Some(program));
     }
 }

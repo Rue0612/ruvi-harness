@@ -2,8 +2,6 @@
 //! agent stopped where it was, and only the user lets it go on. Any chat, and
 //! the pending list, answers for all agents on that plan.
 
-use std::path::Path;
-
 use ruvi_harnessd::plan_limits::Answer;
 use ruvi_plugin_sdk::protocol::{
     ChatBlockKind, ChatBlockRef, ConfirmChoice, TabRef, UiConfirmParams, UiConfirmResult, methods,
@@ -18,6 +16,7 @@ use crate::ai_plan::{ANOTHER, AiPlan, answer_of};
 use crate::chat_feed::Feed;
 use crate::chat_output;
 use crate::chat_turn::Reached;
+use crate::daemon::Daemon;
 use crate::models_view::{For, Who, ask};
 
 /// Shown when the daemon can't say whose plan it was.
@@ -71,14 +70,18 @@ fn asks(plan: &AiPlan) -> String {
 
 /// The daemon's plan of `agent`, and the number of that answer. `None` for a
 /// plan that works again.
-async fn look(socket: &Path, agent: &str, seen: Option<u64>) -> Result<(Option<AiPlan>, u64), ()> {
+async fn look(
+    socket: &Daemon,
+    agent: &str,
+    seen: Option<u64>,
+) -> Result<(Option<AiPlan>, u64), ()> {
     let now = running(socket, seen).await.map_err(drop)?;
     let mut plans = now.teams.plans.into_iter();
     Ok((plans.find(|plan| plan.agent == agent), now.seen))
 }
 
 /// Ends once the daemon tells something else of `plan`.
-async fn changed(socket: &Path, plan: &AiPlan, mut seen: Option<u64>) {
+async fn changed(socket: &Daemon, plan: &AiPlan, mut seen: Option<u64>) {
     loop {
         match look(socket, &plan.agent, seen).await {
             Ok((now, _)) if now.as_ref() != Some(plan) => return,

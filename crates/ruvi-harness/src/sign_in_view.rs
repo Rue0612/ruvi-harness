@@ -2,11 +2,13 @@
 //! as, and signing them in and out. The daemon runs the provider's program,
 //! and Ruvi opens the browser after asking.
 
+use crate::daemon::Daemon;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::client::ClientError;
+
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::supervisor::CANCELLED;
 use ruvi_harnessd::supervisor_sign_in::SIGN_IN_OPEN;
 use ruvi_plugin_sdk::protocol::{
@@ -31,7 +33,7 @@ const HEIGHT: u8 = 60;
 
 struct Open {
     view: u64,
-    socket: PathBuf,
+    socket: Daemon,
     agents: Vec<SignIn>,
     page: Page,
     problem: Option<String>,
@@ -67,7 +69,7 @@ pub struct SignInView {
 }
 
 /// Who is signed in, for each agent with a login that the harness keeps.
-pub(crate) async fn list(socket: &std::path::Path) -> Result<Vec<SignIn>, String> {
+pub(crate) async fn list(socket: &Daemon) -> Result<Vec<SignIn>, String> {
     let mut answer = ask(socket, "sign_in/list", json!({})).await?;
     serde_json::from_value(answer["signIns"].take()).map_err(|err| err.to_string())
 }
@@ -79,7 +81,7 @@ impl SignInView {
     }
 
     /// Opens the window: on `agent`, on the only one there is, or on them all.
-    pub async fn show(&self, host: &Host, socket: PathBuf, agent: Option<&str>) {
+    pub async fn show(&self, host: &Host, socket: Daemon, agent: Option<&str>) {
         let agents = match list(&socket).await {
             Ok(agents) => agents,
             Err(problem) => return crate::plugin::show(host, true, Level::Warn, problem).await,
@@ -114,7 +116,7 @@ impl SignInView {
 
     /// Signs `agent` in at once, in a window that closes when it worked.
     /// Otherwise the window stays, and says why.
-    pub async fn sign_in(&self, host: &Host, socket: PathBuf, agent: &str) {
+    pub async fn sign_in(&self, host: &Host, socket: Daemon, agent: &str) {
         self.show(host, socket, Some(agent)).await;
         let at = self.lock().as_ref().and_then(|open| match open.page {
             Page::Agent(at) if open.agents[at].missing.is_none() => Some(at),
@@ -175,7 +177,7 @@ impl SignInView {
     }
 
     /// The daemon and the agent at `at` of the open window.
-    fn place(&self, at: usize) -> Option<(PathBuf, String)> {
+    fn place(&self, at: usize) -> Option<(Daemon, String)> {
         let open = self.lock();
         let open = open.as_ref()?;
         Some((open.socket.clone(), open.agents.get(at)?.agent.clone()))

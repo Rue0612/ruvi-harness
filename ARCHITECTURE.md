@@ -39,12 +39,13 @@ flowchart LR
 | **C** | One console command | Its worktree and build directory. No network, no API key or login, and the values of `.env` and `.envrc` hidden |
 
 - Zones A and C start with `bwrap --unshare-all`, then Landlock and a system call filter ([0011](./docs/decisions/0011-zone-system-call-filter.md)). If any can't be enforced, nothing runs.
+- Every sandbox, the helpers' too, is a plain request to one place in `ruvi-harness-sandbox`, and tests record exactly what each one lets through ([0079](./docs/decisions/0079-one-place-asks-for-sandboxes.md)).
 - **Egress:** the proxy allows only the listed hosts, and adds API keys itself ([decision 0002](./docs/decisions/0002-credential-hosts-tls-origination.md)). A request that gets a key must be a plain model conversation ([decision 0014](./docs/decisions/0014-credential-host-request-rules.md)).
 - **Secrets going out:** the proxy checks the requests it can read, and one that carries a secret stops the agent or cancels its turn. It reads every request to a host with an API key in `inject`, because it opens the TLS connection itself, and any request that isn't encrypted. An agent with its own login, such as a Claude subscription, opens an encrypted tunnel to its provider. There, as with any other listed host over HTTPS, the proxy sees the host and not the content, so the check doesn't apply. What protects you then is that the values of `.env` and `.envrc` are hidden ([0064](./docs/decisions/0064-an-agent-sees-no-env-value.md), [0066](./docs/decisions/0066-an-agent-sees-nothing-of-envrc.md)), that only the listed hosts can be reached, and that commands have no network.
 - **Git:** in zones A and C a worktree's `.git` is read-only and holds only the version the agent started from and its checkpoints ([0018](./docs/decisions/0018-git-directory-per-agent.md)).
 - **Sockets** work at paths of any length, in the same private directories ([0025](./docs/decisions/0025-sockets-at-long-paths.md)).
 - **Zone C:** missing config and hook paths are covered by empty read-only files, and CPU, memory and time are limited. A timeout kills the whole process tree.
-- **Quotas** (agents, commands, disk, tokens, cost) count across all projects. Tokens and cost count for each day, on disk.
+- **Quotas** (agents, commands, disk, tokens, cost) count across all projects, also with one daemon for each project ([0081](./docs/decisions/0081-one-service-for-each-project.md)). Tokens and cost count for each day, on disk.
 - **One daemon** runs for each data directory. It ends without cutting an agent when another version takes its place, and by itself, with `--exit-when-unused`, once no Ruvi is open and nothing is at work ([0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)).
 
 Console commands have three tiers:

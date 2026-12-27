@@ -10,6 +10,7 @@ use std::path::Path;
 use std::thread;
 
 use ruvi_harnessd::config_backends::BackendConfig;
+use ruvi_harnessd::shared::SharedDir;
 use ruvi_harnessd::sign_in::{Account, SignIn};
 use ruvi_harnessd::sign_in_start::{SigningIn, StartError};
 use serde_json::json;
@@ -63,6 +64,13 @@ fn bwrap_works() -> bool {
     works
 }
 
+/// The sign-in of a service that keeps its own things apart from the login.
+fn sign_in(home: &Path, config: &BackendConfig) -> SignIn {
+    let shared = SharedDir::new(&home.join("shared"));
+    let data = home.join("project");
+    SignIn::new(&shared, &data, "tool", config, Path::new(DAEMON)).unwrap()
+}
+
 fn config(driver: &Path, users: &Path, hosts: &[&str]) -> BackendConfig {
     serde_json::from_value(json!({
         "kind": "driver",
@@ -84,7 +92,7 @@ fn the_driver_renews_the_login_and_sees_nothing_else() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
-    let (bin, data) = (tmp.path().join("bin"), tmp.path().join("data"));
+    let (bin, shared) = (tmp.path().join("bin"), tmp.path().join("shared"));
     fs::create_dir(&bin).unwrap();
     let (driver, users) = (bin.join("driver"), tmp.path().join("users-file"));
     fs::write(&driver, DRIVER).unwrap();
@@ -93,9 +101,9 @@ fn the_driver_renews_the_login_and_sees_nothing_else() {
 
     let config = config(&driver, &users, &[LOGIN_HOST]);
     config.validate("tool").unwrap();
-    let sign_in = SignIn::new(&data, "tool", &config, Path::new(DAEMON)).unwrap();
+    let sign_in = sign_in(tmp.path(), &config);
     assert_eq!(sign_in.account(), Ok(None));
-    let login = data.join("sign-in/agent-tool/kept/login");
+    let login = shared.join("sign-in/agent-tool/kept/login");
     fs::write(&login, "old").unwrap();
     let account = Account {
         name: Some("me".to_owned()),
@@ -130,8 +138,7 @@ fn the_driver_finds_the_program_that_ruvi_installed() {
 
     let mut config = config(&bin.join("driver"), tmp.path(), &[LOGIN_HOST]);
     config.program_dir = Some(programs);
-    let data = tmp.path().join("data");
-    let sign_in = SignIn::new(&data, "tool", &config, Path::new(DAEMON)).unwrap();
+    let sign_in = sign_in(tmp.path(), &config);
     let account = sign_in.account().unwrap().unwrap();
     assert_eq!(account.name.as_deref(), Some("ruvi's copy"));
 }
@@ -144,7 +151,7 @@ fn the_user_signs_in_with_the_browser() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
-    let (bin, data) = (tmp.path().join("bin"), tmp.path().join("data"));
+    let (bin, shared) = (tmp.path().join("bin"), tmp.path().join("shared"));
     fs::create_dir(&bin).unwrap();
     let driver = bin.join("driver");
     fs::write(&driver, BROWSER_DRIVER).unwrap();
@@ -155,7 +162,7 @@ fn the_user_signs_in_with_the_browser() {
     config
         .env
         .insert("OUTSIDE_PORT".to_owned(), port.to_string());
-    let sign_in = SignIn::new(&data, "tool", &config, Path::new(DAEMON)).unwrap();
+    let sign_in = sign_in(tmp.path(), &config);
 
     let signing_in = SigningIn::default();
     let mut answered = None;
@@ -176,7 +183,7 @@ fn the_user_signs_in_with_the_browser() {
     assert_eq!(account.name.as_deref(), Some("me"));
     let page = answered.unwrap().join().unwrap();
     assert!(page.ends_with("signed in"), "{page}");
-    let login = data.join("sign-in/agent-tool/kept/login");
+    let login = shared.join("sign-in/agent-tool/kept/login");
     assert_eq!(fs::read_to_string(login).unwrap(), "/callback?code=7");
 
     let cancelled = sign_in.start(&signing_in, &mut |_| signing_in.cancel());
@@ -188,7 +195,7 @@ fn the_user_signs_in_with_the_browser() {
 fn a_site_the_user_did_not_list_is_named() {
     let tmp = tempfile::tempdir().unwrap();
     let config = config(Path::new("/opt/driver"), tmp.path(), &[]);
-    let sign_in = SignIn::new(tmp.path(), "tool", &config, Path::new(DAEMON)).unwrap();
+    let sign_in = sign_in(tmp.path(), &config);
     let problem = sign_in.account().unwrap_err();
     assert!(problem.contains(LOGIN_HOST), "{problem}");
     assert!(problem.contains("egress_hosts"), "{problem}");
