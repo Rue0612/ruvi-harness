@@ -10,13 +10,11 @@ use collective::private_fs::create_private_dir;
 
 use super::leftovers::LOCK_SUFFIX;
 use super::{Identity, WorktreeError, WorktreeStore};
-use crate::git::{Git, GitError};
+use crate::git::{Git, GitError, INDEX_ENV};
 use crate::git_reader::ObjectId;
 
 /// Git's global option that turns off pathspec magic and globs.
 const LITERAL_PATHSPECS: &str = "--literal-pathspecs";
-/// Git's variable that names the index file.
-pub(super) const INDEX_ENV: &str = "GIT_INDEX_FILE";
 /// Git's mode of a file that is not executable.
 const REGULAR_FILE_MODE: &str = "100644";
 /// Git's mode of an executable file.

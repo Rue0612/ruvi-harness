@@ -298,7 +298,7 @@ impl WorktreeStore {
 
 /// Copies an index with its time. Git reads a file again when it is as new as
 /// the index: a newer copy would hide what was saved right after it.
-fn copy_with_time(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn copy_with_time(from: &Path, to: &Path) -> std::io::Result<()> {
     // First, so that an index replaced meanwhile only looks older.
     let time = fs::metadata(from)?.modified()?;
     fs::copy(from, to)?;

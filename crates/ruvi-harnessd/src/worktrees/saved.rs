@@ -6,8 +6,8 @@ use std::path::Path;
 use super::accepted::SAVED_MESSAGE;
 use super::changes::{exclude, nested_repositories};
 use super::ignored::EXCLUDES_FILE;
-use super::tree_draft::{INDEX_ENV, TreeDraft};
-use crate::git::Git;
+use super::tree_draft::TreeDraft;
+use crate::git::{Git, INDEX_ENV};
 
 use super::{Identity, WorktreeError, WorktreeStore};
 

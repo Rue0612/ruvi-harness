@@ -4,7 +4,7 @@ Accepted, 2026-12-27. Replaces the lines of [0080](./0080-git-writes-only-its-da
 
 **Decision:** the daemon keeps the agents' branches, commits and worktree records of each project in a Git repository of its own, `<data dir>/git/<project>`. It only reads the project's `.git`.
 - **What an agent starts from is copied** before its branch is made: that version with all its files and, when it has work you did not commit, your last commit too. A later start brings only what changed since the one before. Older history is read from the project, and nothing depends on it.
-- **Every commit the daemon makes is copied whole before a branch names it.** Git doesn't write a file that the project has already, not even one that nothing there uses, and the project may delete it. So each commit is packed again with those files in it, and Git's cleaning leaves these packs alone. A commit made by hand in an agent's worktree is copied by the next checkpoint, or before the worktree is cleaned away. When a checkpoint was stopped and the project deleted since what only it had, just those files are read again.
+- **Every commit the daemon makes is copied whole before a branch names it.** Git doesn't write a file that the project has already, not even one that nothing there uses, and the project may delete it. So each commit is packed again with those files in it, and Git's cleaning leaves these packs alone. A commit made by hand in an agent's worktree is copied by the next checkpoint, or before the worktree is cleaned away. A checkpoint works on a copy of the worktree's index, which takes its place only once the commit is whole: one that is stopped halfway leaves nothing that needs the project.
 - **The review starts where the agent did,** which is saved with its branch. It used to be worked out from the project's history. If somebody merged by hand, it starts at the newest commit both have.
 - **From the project's Git configuration** come only how files compare and which files have more rules. `info/exclude` and `info/attributes` are copied. All of it is read again each time the daemon opens the project. A project whose configuration names a program is refused, as before. Files with rules are read byte for byte, up to 4 MB, and only when they are files.
 - **In a sandbox of Ruvi's,** the daemon first checks that it can't write in the project's `.git` or in anything directly in it, and refuses the project if it can.
@@ -16,6 +16,7 @@ Accepted, 2026-12-27. Replaces the lines of [0080](./0080-git-writes-only-its-da
 **Why:** a service that can write in `objects` and `refs` can still damage your repository, and no list of folders closes that. Now it needs no right to write there at all. Your `git branch` has no agents' branches, `git push --all` doesn't send them, and files you never committed are not copied into your repository.
 
 **Rejected:**
+- Repair the index after a stopped checkpoint: Git reads the lost text in many places, and what is read again can be saved with other line endings.
 - Only borrow from the project, with no copy: when you amend a commit and Git cleans up, an agent that started from it loses its files.
 - Copy all of the history: slow and large, and agents never see it.
 - A clone for each agent: the same copy once for each.
@@ -28,7 +29,7 @@ Accepted, 2026-12-27. Replaces the lines of [0080](./0080-git-writes-only-its-da
 - If you delete the data directory, work you did not accept goes with it.
 
 **Limits:**
-- If you commit by hand in an agent's worktree a text that only the project has, and the project deletes it before the next checkpoint, that commit is not whole and no checkpoint follows it. The file on disk stays.
+- If you commit or `git add` by hand in an agent's worktree a text that only the project has, and the project deletes it before the next checkpoint, no checkpoint works there. The file on disk stays.
 - Nothing cleans this repository yet. What removed agents left stays in it, also files you had not committed when an agent started.
 - If you move the project to another folder, it is a new project to the harness. The agents' work stays under the old one, and shows again when you move it back.
 - If you bring an agent's branch into the project by hand and then start another agent, the review of the first may show what you have already.

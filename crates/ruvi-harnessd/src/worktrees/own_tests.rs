@@ -80,7 +80,10 @@ pub(in crate::worktrees) fn lose_the_project(f: &Fixture) {
 pub(in crate::worktrees) fn unused_object(f: &Fixture, text: &str) {
     fs::write(f.data.with_file_name("unused"), text).unwrap();
     let file = f.data.with_file_name("unused");
-    run_git(&f.repo, &["hash-object", "-w", &file.to_string_lossy()]);
+    run_git(
+        &f.repo,
+        &["hash-object", "-w", "--no-filters", &file.to_string_lossy()],
+    );
 }
 
 #[test]

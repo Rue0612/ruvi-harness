@@ -248,7 +248,7 @@ fn cut_history<'a>(own: &Path, commits: impl Iterator<Item = &'a str>) -> io::Re
         text => text?,
     };
     let config = fs::read_to_string(own.join(CONFIG_FILE))?;
-    let length = if config.contains(LONG_IDS) {
+    let length = if config.lines().any(|line| line.trim() == LONG_IDS) {
         LONG_ID_LENGTH
     } else {
         ID_LENGTH
