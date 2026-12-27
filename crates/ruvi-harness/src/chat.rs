@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::Saver;
-use crate::chat_output::{self, ChatOut, TurnEnd};
+use crate::chat_output::{self, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::mode::{Mode, SWITCH_MODE};
@@ -362,8 +362,6 @@ pub struct Start {
     pub mode: Mode,
     /// The keys of its text box and of the windows it opens.
     pub keys: KeysConfig,
-    /// What the chat says first, after what it showed before.
-    pub notice: Option<ChatOut>,
     /// Whether its agent worked before. A team's agent did, in no chat.
     pub goes_on: bool,
     /// Its agent closed, and starts again only with the first message.
@@ -432,9 +430,6 @@ pub async fn open(
         feed = feed.saved(saver.clone(), target.clone(), history.unwrap_or_default());
     }
     chats.outcomes.reopened(&target, &feed);
-    if let Some(notice) = start.notice {
-        feed.show(notice);
-    }
     // Asked only where the chat can change it.
     let ai = if start.keys.change_model.is_empty() {
         None
@@ -481,7 +476,7 @@ mod unfinished;
 
 use asks::InTeam;
 pub use asks::{one_line, team_place};
-pub use locate::{is_running, locate, worktree};
+pub use locate::{is_running, locate};
 use locate::{open_file, tell};
 
 #[cfg(test)]

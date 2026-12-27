@@ -59,13 +59,20 @@ impl Supervisor {
             .map_err(|e| (INVALID_PARAMS, format!("since: {e}")))?;
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
-        store
-            .checkpoint(
-                &req.id,
-                &self.config.checkpoint_message,
-                &self.config.identity(),
-            )
-            .map_err(err_code(WORKTREE_ERROR))?;
+        // Of a worktree that is gone, the branch has all there is.
+        if !store
+            .get(&req.id)
+            .map_err(err_code(WORKTREE_ERROR))?
+            .missing
+        {
+            store
+                .checkpoint(
+                    &req.id,
+                    &self.config.checkpoint_message,
+                    &self.config.identity(),
+                )
+                .map_err(err_code(WORKTREE_ERROR))?;
+        }
         let range = store
             .review_range(&req.id)
             .map_err(err_code(WORKTREE_ERROR))?;

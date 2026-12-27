@@ -4,8 +4,8 @@
 //! Sandboxed commands never see real `.env` values: a read-only overlay shows
 //! high-entropy canary tokens (`RUVI_CANARY_*`) for sensitive keys and a fixed
 //! text for the rest, while real secret values are registered in
-//! [`CanaryRegistry`] so the egress scanner immediately catches exfiltration
-//! attempts.
+//! [`CanaryRegistry`] so the egress scanner catches them in the requests it
+//! can read. It can't read what is inside a TLS tunnel.
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};

@@ -177,9 +177,7 @@ impl Turn {
         let woken = tokio::task::spawn_blocking(move || {
             match find(&target).map_err(|problem| (problem, false))? {
                 Some(_) => Ok(false),
-                None => start_again(&target)
-                    .map(|agent| agent.remade)
-                    .map_err(|err| (err.to_string(), signed_out(&err))),
+                None => start_again(&target).map_err(|err| (err.to_string(), signed_out(&err))),
             }
         });
         match woken
