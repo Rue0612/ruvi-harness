@@ -15,7 +15,7 @@ use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{
     CanaryRegistry, DEFAULT_CONSOLE_FSIZE_BYTES, DEFAULT_CONSOLE_NOFILE, DEFAULT_PROXY_SOCKET_NAME,
     EgressHost, EgressPolicy, EgressProxyServer, MCP_SOCKET_NAME, ResourceLimits, RunStop,
-    ZoneASpec, ZoneLauncher, write_canary_env_file,
+    ZoneASpec, ZoneLauncher, watch_envrc, write_canary_env_file,
 };
 
 use crate::agent_accepted::AcceptedCode;
@@ -358,7 +358,8 @@ fn prepare_home(
 
 /// Starts the agent's egress proxy in `proxy_dir` and its MCP socket in
 /// `mcp_dir`, each a private directory with one socket, and generates the
-/// canary `.env` overlay when the worktree contains `.env`.
+/// canary `.env` overlay when the worktree contains `.env`. The secrets of its
+/// `.envrc` are watched too.
 fn start_servers(
     input: &LaunchInputs<'_>,
     agent_dir: &Path,
@@ -380,6 +381,7 @@ fn start_servers(
         &mut registry,
         input.max_env_secrets,
     )?;
+    watch_envrc(&input.worktree.path, &mut registry, input.max_env_secrets)?;
     let registry = Arc::new(registry);
     let on_kill = kill_switch(
         input.worktree.id.clone(),

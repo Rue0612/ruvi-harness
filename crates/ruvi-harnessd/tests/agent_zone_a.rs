@@ -290,6 +290,14 @@ fn failed_start_leaves_nothing_behind(fx: &Fixture) {
         status["quotaSnapshot"]["usage"]["active_agents"], 0,
         "{status}"
     );
+    // Untracked files go to the worktree too, and what is in them counts.
+    let envrc = fx.repo.join(".envrc");
+    std::fs::write(&envrc, "export DB_PASSWORD=abc\n").unwrap();
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let start = json!({ "repoPath": fx.repo, "backend": BACKEND });
+    let err = call(&sup, "agent/start", &start).unwrap_err();
+    assert!(err.contains(".envrc sets DB_PASSWORD"), "{err}");
+    std::fs::remove_file(envrc).unwrap();
     println!("test failed_start_leaves_nothing_behind ... ok");
 }
 

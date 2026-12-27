@@ -23,6 +23,11 @@ fn finds_secret_files_at_any_depth() {
         "api/deep/er/.env.production",
         ".env.example",
         "api/.env.SAMPLE",
+        ".envrc",
+        "api/.envrc",
+        "api/.envrc.local",
+        ".envrc.example",
+        "api/.envrcs",
         "api/env",
         "api/.environment",
         ".git/.env",
@@ -42,7 +47,10 @@ fn finds_secret_files_at_any_depth() {
     let expected = [
         (".env", false),
         (".env.local", false),
+        (".envrc", false),
         ("api/.env", false),
+        ("api/.envrc", false),
+        ("api/.envrc.local", false),
         ("api/deep/er/.env.production", false),
         ("py/.env", true),
     ];

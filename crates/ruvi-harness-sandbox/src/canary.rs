@@ -287,18 +287,20 @@ pub fn write_canary_env_file(
     Ok(())
 }
 
-fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
+/// The text of an environment file, which must be a regular file within
+/// [`MAX_ENV_FILE_BYTES`].
+pub(crate) fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
     let meta = fs::symlink_metadata(source_env)?;
     if !meta.file_type().is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "canary source .env must be a regular non-symlink file",
+            "a worktree's environment file must be a regular non-symlink file",
         ));
     }
     if meta.len() > MAX_ENV_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "canary source .env exceeds maximum allowed size",
+            "a worktree's environment file exceeds the maximum allowed size",
         ));
     }
     let file = fs::File::open(source_env)?;
@@ -308,7 +310,7 @@ fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
     if u64::try_from(raw.len()).unwrap_or(u64::MAX) > MAX_ENV_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "canary source .env exceeds maximum allowed size",
+            "a worktree's environment file exceeds the maximum allowed size",
         ));
     }
     String::from_utf8(raw).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
