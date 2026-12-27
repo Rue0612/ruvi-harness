@@ -74,14 +74,14 @@ pub struct AgentConfig {
     /// Plain environment variables; replaces the driver's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<BTreeMap<String, String>>,
-    /// Refused: it named programs outside `PATH` (harness ADR `0083`).
+    /// Refused: it named programs outside `PATH` (harness ADR `0085`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_paths: Option<Value>,
     /// `false` leaves the provider's program to the user, instead of the one
     /// that Ruvi installs (harness ADR `0059`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<bool>,
-    /// Refused: it named your files outside the project (harness ADR `0083`).
+    /// Refused: it named your files outside the project (harness ADR `0085`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_files: Option<Value>,
     /// Directories in that home the agent may write; replaces the driver's

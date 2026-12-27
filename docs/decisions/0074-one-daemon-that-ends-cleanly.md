@@ -1,6 +1,6 @@
 # 0074. One daemon for each data directory, and how it ends
 
-Accepted, 2026-12-27. Decision [0083](./0083-ruvi-makes-every-sandbox.md) removes its socket and `stop`. Changes [0033](./0033-a-team-on-disk.md) (which teams go on by themselves) and [0057](./0057-spending-limits-are-changed-in-the-harness.md) (when the count of a limit starts again).
+Accepted, 2026-12-27. Decision [0085](./0085-ruvi-makes-every-sandbox.md) removes its socket and `stop`. Changes [0033](./0033-a-team-on-disk.md) (which teams go on by themselves) and [0057](./0057-spending-limits-are-changed-in-the-harness.md) (when the count of a limit starts again).
 
 **Decision:**
 - **One daemon.** It holds the system's lock on its data directory itself until its process ends. A second one is refused, also with another socket. A crash gives the lock back, so nothing has to be cleaned by hand. No file of the directory takes part, because the plugin can write there: a deleted file must not hide a daemon that runs.

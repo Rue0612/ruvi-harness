@@ -1,6 +1,6 @@
 # 0028. A driver fixes files in the agent's home
 
-Accepted, 2026-12-26. Decision 0083 removes `home_files`.
+Accepted, 2026-12-26. Decision 0085 removes `home_files`.
 
 **Decision:** a driver's `ruvi-sidecar.toml` can list `home_fixed = [{ target, text }]` in `[driver]`. The daemon writes each file in the agent's private home, which is read-only ([0016](./0016-read-only-agent-home.md)), before the agent starts.
 - `{driver}` in a text is the path of the driver's executable, for settings that name a program to run. A path with a quote, a backslash or a control character is refused.
