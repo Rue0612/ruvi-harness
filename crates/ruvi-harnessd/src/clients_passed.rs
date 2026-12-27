@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{Close, Desk, SERVICES_ENV};
+use crate::log::say;
 use crate::services::{Connections, Services};
 
 /// Longest a daemon that left waits for Ruvi's service to close too, and for
@@ -21,7 +22,7 @@ pub(super) fn connect(services: &OsStr) -> Result<Services, String> {
 }
 
 pub(super) fn serve(services: Services, connections: Connections, desk: Desk) -> Close {
-    eprintln!("ruvi-harnessd: taking connections from Ruvi's service");
+    say("taking connections from Ruvi's service");
     let limiter = desk.limiter.clone();
     // Says nothing: its end is dropped with the last connection taken.
     let (taking, taken) = mpsc::channel::<()>();
@@ -51,7 +52,7 @@ fn take(mut connections: Connections, desk: &Desk) {
             Ok(Some(stream)) => desk.serve(stream),
             Ok(None) => break,
             Err(err) => {
-                eprintln!("ruvi-harnessd: {err}");
+                say(&err.to_string());
                 break;
             }
         }

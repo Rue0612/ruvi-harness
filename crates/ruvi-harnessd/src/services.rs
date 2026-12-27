@@ -1,5 +1,5 @@
 //! The connections of clients, which Ruvi's service opens and checks
-//! (decision `0079`).
+//! (decision `0082`).
 //!
 //! Inside its sandbox the daemon can't tell who connects, so it doesn't
 //! listen: Ruvi's service does that outside and passes each connection that
@@ -25,6 +25,8 @@ use rustix::net::{
 use ruvi_harness_sandbox::unix_socket;
 use serde::Deserialize;
 use serde_json::json;
+
+use crate::log::say;
 
 /// Asks for the connections of the clients, for as long as it stays open.
 const TAKE: &str = "connections/take";
@@ -93,7 +95,7 @@ impl Connections {
             while let Some(fd) = self.take_message()? {
                 match fd.and_then(connected) {
                     Ok(stream) => return Ok(Some(stream)),
-                    Err(err) => eprintln!("ruvi-harnessd: connection rejected: {err}"),
+                    Err(err) => say(&format!("connection rejected: {err}")),
                 }
             }
             if self.receive()? == 0 {

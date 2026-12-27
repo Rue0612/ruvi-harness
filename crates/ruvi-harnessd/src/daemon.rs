@@ -34,7 +34,7 @@ pub struct Options {
     /// The socket, or none for the one in `data_dir`.
     pub socket: Option<PathBuf>,
     /// The socket of Ruvi's service, which then lets the clients in
-    /// (decision `0079`).
+    /// (decision `0082`).
     pub services: Option<OsString>,
     /// The user's config.
     pub config: PathBuf,

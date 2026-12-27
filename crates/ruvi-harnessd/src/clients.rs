@@ -1,5 +1,5 @@
 //! Where the daemon's clients come from: its own socket, or Ruvi's service,
-//! which checks them outside the daemon's sandbox (decision `0079`). Never
+//! which checks them outside the daemon's sandbox (decision `0082`). Never
 //! both, and never the first because the second doesn't work.
 
 use std::ffi::OsString;
@@ -12,6 +12,7 @@ use std::time::Duration;
 use ruvi_harness_sandbox::unix_socket;
 
 use crate::connection::{ConnectionLimiter, MAX_DAEMON_CONNECTIONS, serve_connection};
+use crate::log::say;
 use crate::socket::DaemonSocket;
 use crate::supervisor::Supervisor;
 
@@ -92,7 +93,7 @@ impl Source {
     }
 }
 
-/// Where clients come from. Nothing can fail any more.
+/// Where clients come from, with nothing left to ask of anybody.
 #[derive(Debug)]
 pub enum Clients {
     /// The daemon's own socket.
@@ -114,7 +115,7 @@ impl Clients {
         };
         match self {
             Self::Own(socket) => {
-                eprintln!("ruvi-harnessd: listening on {}", socket.path().display());
+                say(&format!("listening on {}", socket.path().display()));
                 let accepting = Arc::clone(&socket);
                 let (watched, watching) = (Arc::clone(&socket), supervisor.clone());
                 thread::spawn(move || accept(&accepting, &desk));
@@ -123,7 +124,7 @@ impl Clients {
                         thread::sleep(SOCKET_EVERY);
                     }
                     // Nobody can reach it any more, not even to stop it.
-                    eprintln!("ruvi-harnessd: its socket is gone, so it ends");
+                    say("its socket is gone, so it ends");
                     watching.stop();
                 });
                 Box::new(move || socket.remove())
@@ -138,7 +139,7 @@ fn accept(socket: &DaemonSocket, desk: &Desk) {
     loop {
         match socket.accept_verified() {
             Ok((stream, _creds)) => desk.serve(stream),
-            Err(err) => eprintln!("ruvi-harnessd: connection rejected: {err}"),
+            Err(err) => say(&format!("connection rejected: {err}")),
         }
     }
 }
@@ -152,16 +153,16 @@ struct Desk {
 impl Desk {
     fn serve(&self, stream: UnixStream) {
         let Some(place) = self.limiter.try_acquire() else {
-            eprintln!(
-                "ruvi-harnessd: connection rejected: reached {MAX_DAEMON_CONNECTIONS} active connections"
-            );
+            say(&format!(
+                "connection rejected: reached {MAX_DAEMON_CONNECTIONS} active connections"
+            ));
             return;
         };
         let supervisor = self.supervisor.clone();
         let serve = move || serve_connection(&supervisor, stream, Some(place));
         // Without room for a thread only this client is lost.
         if let Err(err) = thread::Builder::new().spawn(serve) {
-            eprintln!("ruvi-harnessd: connection rejected: {err}");
+            say(&format!("connection rejected: {err}"));
         }
     }
 }

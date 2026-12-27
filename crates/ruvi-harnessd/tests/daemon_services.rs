@@ -1,5 +1,5 @@
 //! The real `ruvi-harnessd` process with connections that Ruvi's service
-//! opened and checked (decision `0079`). The test plays Ruvi's service.
+//! opened and checked (decision `0082`). The test plays Ruvi's service.
 #![cfg(target_os = "linux")]
 
 use std::collections::HashSet;
@@ -28,6 +28,9 @@ const LOOK_EVERY: Duration = Duration::from_millis(20);
 const LISTENS: &str = "00010000";
 /// Most clients at once.
 const MOST_CLIENTS: usize = 64;
+const HELD_CLIENTS: usize = 16;
+/// Room for small things, but not for a thread, which takes 2 MiB.
+const LESS_THAN_A_STACK: u64 = 512 * 1024;
 const RESTARTING: i64 = -32009;
 
 struct Home {
@@ -76,7 +79,11 @@ impl Home {
     /// Starts a daemon and waits until it takes connections.
     fn start(&self, args: &[&str]) -> Daemon {
         let services = self.tmp.path().join("services.sock");
-        let process = self.command(&services, args).spawn().unwrap();
+        self.taken_by(self.command(&services, args).spawn().unwrap())
+    }
+
+    /// Waits until the daemon `process` takes connections.
+    fn taken_by(&self, process: Child) -> Daemon {
         let (service, _) = self.listener.accept().unwrap();
         service.set_read_timeout(Some(LONGEST)).unwrap();
         let mut line = String::new();
@@ -138,6 +145,20 @@ fn ask(mut client: &UnixStream, method: &str) -> Value {
     let mut line = String::new();
     BufReader::new(client).read_line(&mut line).unwrap();
     serde_json::from_str(&line).unwrap()
+}
+
+/// Whether a client gets an answer, and not only its end.
+fn answers(mut client: &UnixStream) -> bool {
+    let _ = writeln!(client, "{{\"id\":1,\"method\":\"daemon/ping\"}}");
+    client.read(&mut [0]).is_ok_and(|read| read > 0)
+}
+
+/// The address space of the process `pid`, in bytes.
+fn memory(pid: u32) -> u64 {
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let line = status.lines().find(|line| line.starts_with("VmSize:"));
+    let kib = line.unwrap().split_whitespace().nth(1).unwrap();
+    kib.parse::<u64>().unwrap() * 1024
 }
 
 /// How many sockets of the process `pid` listen.
@@ -232,8 +253,10 @@ fn a_retire_answers_who_comes_late_and_leaves_the_data_free() {
 fn it_goes_on_when_the_system_has_no_room_for_a_client() {
     let home = Home::new();
     let mut daemon = home.start(&[]);
-    // Once it answers, it has read what it needs.
-    daemon.call("daemon/ping");
+    // Once it answers, it has read what it needs. Kept open, so that nothing
+    // closes while its files are counted.
+    let first = daemon.connect();
+    ask(&first, "daemon/ping");
     let pid = Pid::from_child(&daemon.process);
     let full = |limit, soft| {
         let before = getrlimit(limit);
@@ -242,17 +265,46 @@ fn it_goes_on_when_the_system_has_no_room_for_a_client() {
             maximum: before.maximum,
         };
         prlimit(Some(pid), limit, tight).unwrap();
-        let mut client = daemon.connect();
-        let _ = writeln!(client, "{{\"id\":1,\"method\":\"daemon/ping\"}}");
-        // Answered or not, but not kept waiting.
-        let _ = client.read(&mut [0]).unwrap_or_default();
+        let answered = answers(&daemon.connect());
         prlimit(Some(pid), limit, before).unwrap();
+        assert!(!answered, "the limit was not reached");
     };
     let open = fs::read_dir(format!("/proc/{}/fd", daemon.process.id())).unwrap();
     full(Resource::Nofile, open.count() as u64);
-    full(Resource::Nproc, 1);
+
+    // A new thread needs a stack: first the ones left over are used up.
+    let _held: Vec<_> = (0..HELD_CLIENTS)
+        .map(|_| {
+            let client = daemon.connect();
+            ask(&client, "daemon/ping");
+            client
+        })
+        .collect();
+    full(
+        Resource::As,
+        memory(daemon.process.id()) + LESS_THAN_A_STACK,
+    );
     assert_eq!(daemon.call("daemon/ping")["error"], Value::Null);
     assert!(daemon.runs());
+}
+
+/// A full disk under its log must not end the daemon, or keep it.
+#[test]
+fn it_goes_on_and_ends_without_a_log() {
+    let home = Home::new();
+    let services = home.tmp.path().join("services.sock");
+    let full = fs::File::options().write(true).open("/dev/full").unwrap();
+    let process = home.command(&services, &[]).stderr(full).spawn().unwrap();
+    let mut daemon = home.taken_by(process);
+    let clients: Vec<_> = (0..MOST_CLIENTS + 10).map(|_| daemon.connect()).collect();
+    drop(clients);
+    let start = Instant::now();
+    while !answers(&daemon.connect()) {
+        assert!(start.elapsed() < LONGEST, "it stopped answering");
+        std::thread::sleep(LOOK_EVERY);
+    }
+    daemon.service.shutdown(Shutdown::Write).unwrap();
+    daemon.assert_ends_well();
 }
 
 /// The teams that go on after a restart are only told once.

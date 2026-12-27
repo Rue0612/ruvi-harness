@@ -93,8 +93,10 @@ pub mod join;
 mod last_agent;
 pub mod lifetime;
 pub mod limits;
-mod model_probe;
 #[cfg(unix)]
+#[cfg(unix)]
+mod log;
+mod model_probe;
 pub mod models;
 pub mod mutation;
 #[cfg(unix)]

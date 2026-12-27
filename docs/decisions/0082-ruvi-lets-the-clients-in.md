@@ -1,4 +1,4 @@
-# 0079. Ruvi's service lets the clients in
+# 0082. Ruvi's service lets the clients in
 
 Accepted, 2026-12-27. Changes how clients reach the daemon in [0074](./0074-one-daemon-that-ends-cleanly.md). Rue decided that services run only in a sandbox.
 
@@ -19,6 +19,7 @@ Accepted, 2026-12-27. Changes how clients reach the daemon in [0074](./0074-one-
 - Asking for sandboxes on the same connection: the answers would mix. Each request opens its own.
 
 **Limits:**
+- When the system gives the daemon no memory at all, its process dies, as any program's. The kernel frees its data, and the next use starts it again.
 - A client above the most that fit at once, or passed after those 5 seconds, is closed without an answer, and the user sees an error.
 - The daemon trusts Ruvi's service for the check. It can't repeat it.
 - The words `connections/take` are open to every program in the daemon's sandbox, so Ruvi's service accepts them only once for each start. Agents and commands run in other sandboxes, which never get that socket.
