@@ -84,9 +84,15 @@ fn a_created_file_is_listed_found_and_seen_by_git() {
         search.list_files(&json!({})).unwrap(),
         "files: 3\n.gitignore\nsrc/lib.rs\nsrc/new/mod.rs"
     );
+    let leases_before = leases.0.lock().unwrap().len();
     assert_eq!(
         search.search_text(&json!({ "text": "new" })).unwrap(),
         "matching lines: 2\nsrc/lib.rs:1:pub mod new;\nsrc/new/mod.rs:1:pub fn new() {}"
+    );
+    assert_eq!(
+        &leases.0.lock().unwrap()[leases_before..],
+        ["acquire probe-task", "release 1"],
+        "search_text must run in a single Zone C console lease"
     );
     let status = Command::new("git")
         .args([
