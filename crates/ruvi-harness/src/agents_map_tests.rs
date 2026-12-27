@@ -7,6 +7,7 @@ use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::agents_map_cards::MAX_TEXT;
 use crate::other_ruvis::OtherRuvis;
 
 const FLOW: u64 = 4;
@@ -34,12 +35,13 @@ fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
                 held.push(stream);
                 continue;
             }
-            writeln!(
-                stream,
-                "{}",
-                json!({ "id": request["id"], "result": answer })
-            )
-            .unwrap();
+            let mut told = json!({ "id": request["id"] });
+            if let Some(message) = answer.get("error") {
+                told["error"] = json!({ "code": -1, "message": message });
+            } else {
+                told["result"] = answer;
+            }
+            writeln!(stream, "{told}").unwrap();
         }
         std::thread::park();
     });
@@ -231,4 +233,22 @@ async fn a_refused_map_goes_again_with_the_next_news() {
 fn goal() -> Value {
     json!({ "id": "g", "name": "G", "repoRoot": "/p", "state": "running", "done": 0,
         "place": 1, "chosen": true, "tasks": [{ "id": "t", "goal": "g", "state": "waiting" }] })
+}
+
+/// Ruvi refuses a map with a longer first line.
+#[tokio::test]
+async fn a_long_error_of_the_daemon_is_shown_cut() {
+    let mut rig = Rig::new(vec![
+        (Value::Null, json!({ "agents": one("idle"), "seen": 1 })),
+        (json!(1), json!({ "error": "e".repeat(300) })),
+    ]);
+    let opening = rig.open();
+    let opened = json!({ "result": { "flow": FLOW } });
+    rig.take(methods::UI_FLOW_OPEN, &opened).await;
+    opening.await.unwrap().unwrap();
+    let done = json!({ "result": null });
+    let map = rig.take(methods::UI_FLOW_UPDATE, &done).await;
+    let text = map["summary"][0]["text"].as_str().unwrap();
+    assert!(text.contains("eee"), "{text}");
+    assert_eq!(text.chars().count(), MAX_TEXT);
 }

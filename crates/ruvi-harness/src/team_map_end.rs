@@ -11,6 +11,9 @@ use crate::agents_map_cards::{Cards, DEFAULT, INFO, MUTED, SEPARATOR, WARN, card
 use crate::team_list::{Area, in_area};
 use crate::team_map_cards::need_you;
 
+/// Most lines over all the maps: Ruvi refuses more (`:help plugin-api`).
+const MAX_EDGES: usize = 1024;
+
 impl Drawing<'_, '_> {
     /// The map, with its first line and the card to start on.
     pub(super) fn finish(mut self, own: &Path) -> Cards {
@@ -33,6 +36,10 @@ impl Drawing<'_, '_> {
         if self.left_out > 0 {
             parts.push(span(&format!("{} not shown", self.left_out), WARN));
         }
+        let lines = self.keep_edges();
+        if lines > 0 {
+            parts.push(span(&format!("{lines} lines not shown"), WARN));
+        }
         for part in parts {
             if !self.map.summary.is_empty() {
                 self.map.summary.push(span(SEPARATOR, MUTED));
@@ -42,6 +49,12 @@ impl Drawing<'_, '_> {
         self.map.first = self.first(own);
         let shown = self.map.nodes.iter().filter_map(|node| node["id"].as_str());
         self.places.keep(&shown.collect());
+        self.map
+    }
+
+    /// Leaves only the lines between two cards that Ruvi takes: how many it
+    /// had to leave out. Those of this Ruvi's project come first.
+    fn keep_edges(&mut self) -> usize {
         let known: BTreeSet<&str> = self
             .map
             .nodes
@@ -53,8 +66,11 @@ impl Drawing<'_, '_> {
             has("from") && has("to")
         };
         let edges = std::mem::take(&mut self.map.edges);
-        self.map.edges = edges.into_iter().filter(whole).collect();
-        self.map
+        let mut edges: Vec<_> = edges.into_iter().filter(whole).collect();
+        let left_out = edges.len().saturating_sub(MAX_EDGES);
+        edges.truncate(MAX_EDGES);
+        self.map.edges = edges;
+        left_out
     }
 
     /// The first card of the outer map with something that waits for the

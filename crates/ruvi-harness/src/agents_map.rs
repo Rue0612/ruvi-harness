@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, cards};
+use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, WARN, cards, span};
 use crate::agents_map_changes::Shown;
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
@@ -370,9 +370,7 @@ impl AgentsMap {
         shown: &mut Shown,
     ) -> bool {
         let map = source.cards(running);
-        let summary = problem.map_or(map.summary, |problem| {
-            vec![json!({ "text": problem, "style": "warn" })]
-        });
+        let summary = problem.map_or(map.summary, |problem| vec![span(problem, WARN)]);
         let update = whole(flow, &map.nodes, &map.edges, &summary);
         {
             let mut open = self.lock();
