@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use crate::file_lock::{FileLock, FileLockError};
 use crate::shared::open_or_make;
-use crate::sign_in::{Account, SignIn};
+use crate::sign_in::{Account, SignIn, SignInError};
 use crate::sign_in_new::{NewLogin, waits};
 use crate::sign_in_run::{Ended, follow};
 
@@ -43,8 +43,19 @@ const FIRST_USER_PORT: u16 = 1024;
 pub enum StartError {
     /// The user cancelled, or started another sign-in.
     Cancelled,
+    /// The daemon ends. The next one does it.
+    Leaves,
     /// Anything else, in words for the user.
     Failed(String),
+}
+
+impl From<SignInError> for StartError {
+    fn from(err: SignInError) -> Self {
+        match err {
+            SignInError::Leaves => Self::Leaves,
+            SignInError::Failed(why) => Self::Failed(why),
+        }
+    }
 }
 
 /// The driver's line with the page to open.
@@ -99,10 +110,7 @@ impl SignIn {
         let _only = self.only_window().map_err(StartError::Failed)?;
         if waits(self.dir()) {
             // There is place for one.
-            drop(
-                self.change()
-                    .map_err(|err| StartError::Failed(err.to_string()))?,
-            );
+            drop(self.change()?);
         }
         let new = NewLogin::make(self.dir()).map_err(|err| failed(&err))?;
         let zone = self.zone(ZONE_DIR).map_err(|err| failed(&err))?;
@@ -165,8 +173,8 @@ impl SignIn {
         let file = open_or_make(&self.dir().join(LOCK_FILE)).map_err(failed)?;
         FileLock::take(file).map_err(|err| match err {
             FileLockError::Taken => self.problem(
-                "you are signing in to it, here or in the window of another \
-                 project; finish or cancel that first",
+                "somebody signs in to it or out of it, here or in the window of \
+                 another project; finish or cancel that first",
             ),
             FileLockError::Io(err) => failed(err),
         })

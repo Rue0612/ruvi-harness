@@ -136,6 +136,10 @@ impl Supervisor {
         let config = self.agent_config(&backend)?;
         let store = WorktreeStore::open(&root, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
+        // A place that is given back wakes every team, this one too.
+        if !self.life.takes_turns() {
+            return Ok(false);
+        }
         let Some(lease_id) = self.free_agent_lease(&backend)? else {
             return Ok(false);
         };

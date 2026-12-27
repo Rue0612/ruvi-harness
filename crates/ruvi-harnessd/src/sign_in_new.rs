@@ -5,13 +5,14 @@
 //! who changes the login next moves it to where the agents read it, also after
 //! a crash in the middle.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use crate::chats::remove_tree;
+use crate::shared::{open_plain, say};
 
 /// What the provider's program writes until the user is signed in.
 const NEW_DIR: &str = "new";
@@ -29,7 +30,7 @@ pub(crate) struct NewLogin {
 impl Drop for NewLogin {
     fn drop(&mut self) {
         if let Err(err) = clear(&self.dir) {
-            eprintln!("ruvi-harnessd: can't delete {}: {err}", self.dir.display());
+            say(format_args!("can't delete {}: {err}", self.dir.display()));
         }
     }
 }
@@ -60,7 +61,7 @@ impl NewLogin {
             return Err(io::Error::new(io::ErrorKind::NotFound, why));
         }
         for file in files(&self.dir)? {
-            File::open(file)?.sync_all()?;
+            open_plain(&file, OpenOptions::new().read(true))?.sync_all()?;
         }
         sync(&self.dir)?;
         fs::rename(&self.dir, &self.ready)?;
@@ -100,7 +101,11 @@ pub(crate) fn settle(dir: &Path, kept: &Path, file: &str) -> io::Result<()> {
         fs::rename(&from, &to)?;
     }
     sync(kept)?;
-    clear(&ready)
+    // The login is in its place, so the rest must not stop who needs it.
+    if let Err(err) = clear(&ready) {
+        say(format_args!("can't delete {}: {err}", ready.display()));
+    }
+    Ok(())
 }
 
 /// The plain files in `dir`.

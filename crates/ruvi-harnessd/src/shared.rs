@@ -162,7 +162,7 @@ pub(crate) fn open_or_make(path: &Path) -> io::Result<File> {
 
 /// Opens `path` only when it is a plain file itself, no link to one. A pipe
 /// there never makes the caller wait.
-fn open_plain(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+pub(crate) fn open_plain(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     let seen = fs::symlink_metadata(path)?;
     if !seen.is_file() {
         return Err(invalid("it is no plain file"));

@@ -61,6 +61,7 @@ impl Supervisor {
                     })
                     .map_err(|err| match err {
                         StartError::Cancelled => (CANCELLED, "cancelled".to_owned()),
+                        StartError::Leaves => restarting(),
                         StartError::Failed(problem) => fail(problem),
                     })?;
                 Ok(json!({ "account": account }))
