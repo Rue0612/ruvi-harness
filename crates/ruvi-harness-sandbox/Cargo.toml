@@ -16,6 +16,9 @@ serde_json.workspace = true
 thiserror.workspace = true
 webpki-roots.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+ruvi-plugin-sdk = { workspace = true, features = ["unix-socket"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock.workspace = true
 libc.workspace = true

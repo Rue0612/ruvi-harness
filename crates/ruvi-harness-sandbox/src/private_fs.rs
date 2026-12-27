@@ -1,48 +1,16 @@
-//! Owner-only private directory helpers.
+//! Owner-only private directory helpers, delegated to
+//! `ruvi_plugin_sdk::unix_socket`.
 
 #![cfg(unix)]
 
-use std::fs::{self, DirBuilder, Permissions};
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::Path;
-
-/// Owner-only (`0700`) permissions enforced on private directories.
-pub const PRIVATE_DIR_MODE: u32 = 0o700;
-
-/// Creates `dir` if missing and enforces [`PRIVATE_DIR_MODE`] (`0700`).
-///
-/// Refuses symlinks and non-directories with [`io::ErrorKind::InvalidInput`].
-pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing symlink or non-directory for private directory",
-                ));
-            }
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            let mut builder = DirBuilder::new();
-            builder.recursive(true).mode(PRIVATE_DIR_MODE);
-            builder.create(dir)?;
-            let meta = fs::symlink_metadata(dir)?;
-            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing symlink or non-directory for private directory",
-                ));
-            }
-        }
-        Err(err) => return Err(err),
-    }
-    fs::set_permissions(dir, Permissions::from_mode(PRIVATE_DIR_MODE))
-}
+pub use ruvi_plugin_sdk::unix_socket::{PRIVATE_DIR_MODE, ensure_private_dir};
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::fs::{self, Permissions};
+    use std::io;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::Path;
 
     use super::*;
 

@@ -1,5 +1,6 @@
 //! Tests for `ruvi-harnessd`'s `0700` Unix socket + `SO_PEERCRED` boundary.
 
+use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::thread;

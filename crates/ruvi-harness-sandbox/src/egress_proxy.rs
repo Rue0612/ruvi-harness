@@ -38,8 +38,6 @@ const KILLED_DRAIN_BUF_BYTES: usize = 4096;
 /// Maximum buffered client bytes drained before writing an early error reply.
 #[cfg(unix)]
 const MAX_ERROR_DRAIN_BYTES: usize = 64 * 1024;
-#[cfg(unix)]
-const SOCKET_FILE_MODE: u32 = 0o600;
 
 /// Callback invoked synchronously when the egress scanner triggers on a leak.
 pub type KillSwitchCallback = Arc<dyn Fn(&ScanVerdict) + Send + Sync>;
@@ -124,10 +122,20 @@ impl EgressProxyServer {
             crate::unix_socket::StaleSocketError::Io(io_err) => io_err,
         })?;
         let listener = crate::unix_socket::bind(&socket_path)?;
-        std::fs::set_permissions(
-            &socket_path,
-            std::os::unix::fs::PermissionsExt::from_mode(SOCKET_FILE_MODE),
-        )?;
+        let owner = match crate::unix_socket::harden_socket(&socket_path) {
+            Ok(owner) => owner,
+            Err(err) => {
+                let _ = std::fs::remove_file(&socket_path);
+                return Err(err);
+            }
+        };
+        let peer_verifier = match crate::unix_socket::PeerVerifier::new(owner) {
+            Ok(verifier) => verifier,
+            Err(err) => {
+                let _ = std::fs::remove_file(&socket_path);
+                return Err(err);
+            }
+        };
 
         let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let killed = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -142,7 +150,13 @@ impl EgressProxyServer {
         });
         let thread_shutdown = Arc::clone(&shutdown);
         let accept_thread = std::thread::spawn(move || {
-            accept_loop(&listener, &thread_shutdown, &active_conns, &ctx);
+            accept_loop(
+                &listener,
+                &peer_verifier,
+                &thread_shutdown,
+                &active_conns,
+                &ctx,
+            );
         });
         Ok(Self {
             socket_path,
@@ -180,6 +194,7 @@ impl EgressProxyServer {
 #[cfg(unix)]
 fn accept_loop(
     listener: &std::os::unix::net::UnixListener,
+    peer_verifier: &crate::unix_socket::PeerVerifier,
     shutdown: &std::sync::atomic::AtomicBool,
     active_conns: &Arc<std::sync::atomic::AtomicUsize>,
     ctx: &Arc<ServerContext>,
@@ -199,9 +214,9 @@ fn accept_loop(
         if shutdown.load(Ordering::Acquire) {
             break;
         }
-        if !verify_proxy_peer(&stream) {
+        let Ok((stream, _creds)) = peer_verifier.verify(stream) else {
             continue;
-        }
+        };
         let Some(conn_guard) = ActiveConnGuard::try_acquire(active_conns) else {
             continue;
         };
@@ -211,22 +226,6 @@ fn accept_loop(
             handle_client(stream, &worker_ctx);
         });
     }
-}
-
-/// Verifies same-UID peer credentials on Linux via `SO_PEERCRED`.
-#[cfg(target_os = "linux")]
-fn verify_proxy_peer(stream: &std::os::unix::net::UnixStream) -> bool {
-    let Ok(ucred) = rustix::net::sockopt::socket_peercred(stream) else {
-        return false;
-    };
-    ucred.uid == rustix::process::geteuid()
-}
-
-/// On non-Linux Unix systems (macOS), `0700` dir + `0600` socket permissions
-/// enforce same-user access.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn verify_proxy_peer(_stream: &std::os::unix::net::UnixStream) -> bool {
-    true
 }
 
 #[cfg(unix)]

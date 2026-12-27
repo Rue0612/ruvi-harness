@@ -1,33 +1,32 @@
-//! Local `0700` Unix domain socket listener with Linux `SO_PEERCRED` same-UID
-//! verification (Ruvi ADR 0015).
+//! Local `0700` Unix domain socket listener with cross-platform same-UID
+//! peer verification (Ruvi ADR 0015).
 //!
 //! By default `ruvi-harnessd` binds **zero** TCP ports and accepts only local
 //! Unix connections owned by the same user.
 
-use std::fs::{self, Permissions};
+use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
-use ruvi_harness_sandbox::private_fs;
-use ruvi_harness_sandbox::unix_socket::{self, StaleSocketError};
+use ruvi_plugin_sdk::unix_socket::{self, PeerVerifier, StaleSocketError};
 
 /// Default socket filename inside the daemon's private directory.
 pub const DEFAULT_SOCKET_NAME: &str = "daemon.sock";
 /// Owner-only directory permissions enforced on the socket parent directory.
-pub const SOCKET_DIR_MODE: u32 = 0o700;
+pub const SOCKET_DIR_MODE: u32 = unix_socket::PRIVATE_DIR_MODE;
 /// Owner-only permissions enforced on the bound Unix socket file.
-pub const SOCKET_FILE_MODE: u32 = 0o600;
+pub const SOCKET_FILE_MODE: u32 = unix_socket::SOCKET_MODE;
 
-/// Verified peer credentials obtained from the kernel (`SO_PEERCRED` on Linux).
+/// Verified peer credentials obtained from the kernel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PeerCredentials {
-    /// Peer process id (populated on Linux).
+    /// Peer process id, when exposed by the kernel or sandbox.
     pub pid: Option<i32>,
-    /// Peer user id (populated on Linux).
+    /// Peer user id.
     pub uid: Option<u32>,
-    /// Peer group id (populated on Linux).
+    /// Peer group id.
     pub gid: Option<u32>,
 }
 
@@ -46,7 +45,7 @@ pub enum SocketError {
     /// Connecting peer UID did not match the daemon's effective UID.
     #[error("rejected peer with uid {peer_uid} (expected {expected_uid})")]
     PeerUidMismatch {
-        /// UID reported by `SO_PEERCRED`.
+        /// UID reported by the kernel.
         peer_uid: u32,
         /// Effective UID of `ruvi-harnessd`.
         expected_uid: u32,
@@ -63,6 +62,7 @@ pub enum SocketError {
 pub struct DaemonSocket {
     path: PathBuf,
     listener: UnixListener,
+    verifier: PeerVerifier,
 }
 
 impl DaemonSocket {
@@ -76,15 +76,32 @@ impl DaemonSocket {
             .filter(|p| !p.as_os_str().is_empty())
             .ok_or_else(|| SocketError::InvalidPath(path.clone()))?;
         unix_socket::check_path(&path)?;
-        private_fs::ensure_private_dir(parent)?;
+        unix_socket::ensure_private_dir(parent)?;
         unix_socket::cleanup_stale_socket(&path).map_err(|err| match err {
             StaleSocketError::NotASocket => SocketError::NotASocket(path.clone()),
             StaleSocketError::AlreadyInUse => SocketError::AlreadyInUse(path.clone()),
             StaleSocketError::Io(io_err) => SocketError::Io(io_err),
         })?;
         let listener = unix_socket::bind(&path)?;
-        fs::set_permissions(&path, Permissions::from_mode(SOCKET_FILE_MODE))?;
-        Ok(Self { path, listener })
+        let owner = match unix_socket::harden_socket(&path) {
+            Ok(owner) => owner,
+            Err(err) => {
+                let _ = fs::remove_file(&path);
+                return Err(SocketError::Io(err));
+            }
+        };
+        let verifier = match PeerVerifier::new(owner) {
+            Ok(verifier) => verifier,
+            Err(err) => {
+                let _ = fs::remove_file(&path);
+                return Err(SocketError::Io(err));
+            }
+        };
+        Ok(Self {
+            path,
+            listener,
+            verifier,
+        })
     }
 
     /// Filesystem path of the bound socket.
@@ -97,8 +114,15 @@ impl DaemonSocket {
     /// returning the stream.
     pub fn accept_verified(&self) -> Result<(UnixStream, PeerCredentials), SocketError> {
         let (stream, _addr) = self.listener.accept()?;
-        let creds = verify_peer(&stream)?;
-        Ok((stream, creds))
+        let (stream, creds) = self.verifier.verify(stream)?;
+        Ok((
+            stream,
+            PeerCredentials {
+                pid: creds.pid,
+                uid: Some(creds.uid),
+                gid: Some(creds.gid),
+            },
+        ))
     }
 }
 
@@ -109,35 +133,33 @@ impl Drop for DaemonSocket {
 }
 
 /// Verifies that the peer connected to `stream` belongs to the same effective
-/// UID as this daemon (`SO_PEERCRED` on Linux).
+/// UID as the socket owner.
 pub fn verify_peer(stream: &UnixStream) -> Result<PeerCredentials, SocketError> {
+    let expected_uid = expected_peer_uid(stream)?;
+    let verifier = PeerVerifier::new(expected_uid)?;
+    let cloned = stream.try_clone()?;
+    let (_stream, creds) = verifier.verify(cloned)?;
+    Ok(PeerCredentials {
+        pid: creds.pid,
+        uid: Some(creds.uid),
+        gid: Some(creds.gid),
+    })
+}
+
+fn expected_peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    if let Some(path) = stream.local_addr()?.as_pathname() {
+        return Ok(fs::symlink_metadata(path)?.uid());
+    }
     #[cfg(target_os = "linux")]
     {
-        let ucred = rustix::net::sockopt::socket_peercred(stream).map_err(io::Error::from)?;
-        let expected_uid = rustix::process::geteuid().as_raw();
-        let peer_uid = ucred.uid.as_raw();
-        if peer_uid != expected_uid {
-            return Err(SocketError::PeerUidMismatch {
-                peer_uid,
-                expected_uid,
-            });
-        }
-        Ok(PeerCredentials {
-            pid: Some(ucred.pid.as_raw_nonzero().get()),
-            uid: Some(peer_uid),
-            gid: Some(ucred.gid.as_raw()),
-        })
+        Ok(rustix::process::geteuid().as_raw())
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = stream;
-        // Directory mode 0700 + socket mode 0600 enforce same-user access on
-        // non-Linux Unix systems (macOS).
-        Ok(PeerCredentials {
-            pid: None,
-            uid: None,
-            gid: None,
-        })
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "cannot determine expected owner UID for unnamed Unix socket",
+        ))
     }
 }
 

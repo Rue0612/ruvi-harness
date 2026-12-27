@@ -18,6 +18,9 @@ sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+ruvi-plugin-sdk = { workspace = true, features = ["unix-socket"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix.workspace = true
 

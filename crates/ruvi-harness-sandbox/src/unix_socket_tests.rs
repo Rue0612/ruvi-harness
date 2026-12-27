@@ -1,6 +1,9 @@
 //! Tests for Unix sockets at paths longer than a socket's address.
 
+use std::fs;
 use std::io::{ErrorKind, Read, Write};
+use std::os::unix::net::UnixListener;
+use std::path::Path;
 
 use super::*;
 
@@ -111,7 +114,7 @@ mod long_paths {
     fn the_socket_is_where_its_path_says() {
         let tmp = tempfile::tempdir().unwrap();
         let path = long_dir(&long_dir(tmp.path())).join(NAME);
-        assert!(!fits(&path));
+        assert!(std::os::unix::net::SocketAddr::from_pathname(&path).is_err());
         assert_eq!(connect(&path).unwrap_err().kind(), ErrorKind::NotFound);
         let listener = bind(&path).unwrap();
         assert!(fs::metadata(&path).unwrap().file_type().is_socket());
