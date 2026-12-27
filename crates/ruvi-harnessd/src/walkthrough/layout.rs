@@ -13,8 +13,8 @@ use super::hidden::HAS_HIDDEN;
 use super::runs::HAS_RUNS;
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
-    MAX_NODE_TITLE_CHARS, MUTATE_ACTION_ID, MUTATE_KEY, MUTATE_NODE_ID, STEP_MODE_MAX_NODES,
-    SUMMARY_NODE_ID, SYMBOLS_FIELD, Status, WalkthroughInput, clip, file_cohort, node_of,
+    MAX_NODE_TITLE_CHARS, MUTATE_ACTION_ID, MUTATE_KEY, MUTATE_NODE_ID, SUMMARY_NODE_ID,
+    SYMBOLS_FIELD, Status, WalkthroughInput, clip, file_cohort, node_of,
 };
 
 /// Whole-change facts for the summary node.
@@ -108,17 +108,12 @@ pub(crate) fn flow(
             ))
         })
         .collect();
-    let mode = if nodes.len() > STEP_MODE_MAX_NODES {
-        "map"
-    } else {
-        "step"
-    };
     json!({
         "title": FLOW_TITLE,
         "nodes": nodes,
         "edges": edges,
         "active": SUMMARY_NODE_ID,
-        "mode": mode,
+        "mode": "map",
         "filters": [
             { "id": Status::Added.tag(), "label": "Added", "style": "ok" },
             { "id": Status::Changed.tag(), "label": "Changed", "style": "info" },
@@ -145,6 +140,20 @@ fn mutate_node() -> Value {
 /// Filter tag of risk nodes.
 const RISK_TAG: &str = "risk";
 
+/// Where `item` is in the review. Ruvi finds its changes by its lines
+/// (0-based there), so that each node asks about its own.
+fn review_target(item: &Item) -> Value {
+    let mut target = json!({ "kind": "review", "file": item.path });
+    if let Some(lines) = item.lines {
+        target["line"] = json!(lines.start.saturating_sub(1));
+        target["endLine"] = json!(lines.end.saturating_sub(1));
+        if item.status == Status::Removed {
+            target["side"] = json!("old");
+        }
+    }
+    target
+}
+
 fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
     let kind = if item.risk {
         "risk"
@@ -159,7 +168,7 @@ fn node_json(item: &Item, held: &BTreeMap<&str, &str>) -> Value {
             let _ = write!(body, " Not in the review: {why}.");
             json!({ "kind": "none" })
         }
-        None => json!({ "kind": "review", "file": item.path }),
+        None => review_target(item),
     };
     let mut tags: Vec<&str> = std::iter::once(item.status)
         .chain(item.also.iter().copied())
@@ -246,7 +255,7 @@ fn merged(group: String, members: &[Item], dirs: bool) -> Item {
         status,
         also: statuses.collect(),
         path: group,
-        line: 0,
+        lines: None,
         node: None,
         key: None,
     }
@@ -322,7 +331,14 @@ fn order(items: &[Item], edges: &[FlowEdge]) -> Vec<usize> {
             next[e.from].push(e.to);
         }
     }
-    let rank = |i: usize| (items[i].cohort, items[i].path.clone(), items[i].line, i);
+    let rank = |i: usize| {
+        (
+            items[i].cohort,
+            items[i].path.clone(),
+            items[i].lines.map(|l| l.start),
+            i,
+        )
+    };
     let mut left: BTreeSet<_> = (0..items.len()).map(rank).collect();
     let mut ready: BTreeSet<_> = (0..items.len())
         .filter(|&i| blockers[i] == 0)

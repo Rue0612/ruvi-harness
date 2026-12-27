@@ -77,7 +77,7 @@ Start the daemon, then use `:harness` in Ruvi:
 ruvi-harnessd
 ```
 
-Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. To build it yourself, use Rust 1.89+: `cargo build --workspace --release --locked`.
+Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. Keep `ruvi-harnessd` and `ruvi-harness-indexer` in the same folder, without the platform in their names: the daemon looks for the indexer there, and without it a review has no map. To build it yourself, use Rust 1.89+: `cargo build --workspace --release --locked`.
 
 ## Commands
 
@@ -98,7 +98,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | `:harness open {id}` | Open the worktree in a tab |
 | `:harness checkpoint {id} [message]` | Commit everything in the worktree |
 | `:harness remove {id}` | Remove the worktree and branch, unless work would be lost |
-| `:harness discard {id}` | Remove them anyway |
+| `:harness discard {id}` | Remove them anyway. Neither command works while the agent runs or has a task of a goal that is not over ([decision 0069](./docs/decisions/0069-a-worktree-in-use-is-locked.md)) |
 
 `<Tab>` completes subcommands, ids and agent names.
 
@@ -107,7 +107,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 - **Spending limits:** `l` in the menu shows what was spent and changes the limit of all agents together and of each new agent. `<C-l>` in a chat, or `L` on a card of the map, also changes the limit of that agent. A change counts at once ([decision 0057](./docs/decisions/0057-spending-limits-are-changed-in-the-harness.md)).
 - **AI models:** `a` in the menu chooses one agent and model for everything, and another for chats, the orchestrator or the agents of a team. `<C-a>` in a chat changes that chat: another model of the same agent keeps its memory, and another agent reads the chat again, which costs tokens ([decision 0042](./docs/decisions/0042-choosing-the-ai-model.md)). Nothing starts an orchestrator yet. An agent that never ran is started to list its models, with no network and without your login. On the map, `a` on a card with an agent and `m` change that agent's model; an agent of a team stays the same agent.
 - **Saved chats:** `<leader>hc`, `<C-o>` on the start screen or `c` in its menu lists this project's chats. `<CR>` opens one, even if its agent ended or its worktree is gone; the agent starts again with your next message. `d` deletes it for good after a question that starts on Cancel, and stops its agent first if it runs. A chat not used for 30 days goes by itself ([decision 0024](./docs/decisions/0024-saved-chats.md)).
-- **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `q` goes back. Needs a Ruvi with decision 0042.
+- **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `m` goes back to the last chat (and `m` in a chat comes to the map), `q` goes back. Needs a Ruvi with decision 0042.
 - **Teams:** a team is a name and the folders and files it looks after. `:harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Once confirmed, each card says how many goals it has. A task that waits because another goal works on the same code says `Waits for:` and that goal. When works of two goals pass alone and fail together, both cards say `Fails with:` and the other goal ([decision 0048](./docs/decisions/0048-works-of-two-goals-that-fail-together.md)). The map of teams shows only teams with a goal; `t` on its project card opens this screen, and closing it goes back (`q`, or `-` with a Ruvi that has `back`). Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text and be a folder.
 - **Build and Plan:** in Plan the agent only reads. `<Tab>` switches them in a chat too, for your next message.
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. The `shell` tool always asks.
@@ -115,10 +115,10 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 - **Writing while it works:** a message sent during a turn waits in the chat and goes when the turn finishes. If the turn is cancelled or fails, or its agent is stopped, it isn't sent: the chat says so and the text goes back to the box.
 - **Marked messages:** press `v` on messages in the chat, then `i` to reply to them. The agent is told which ones they are, and reads their text with its `chat_read` tool. It can't read the rest of the chat.
 - **Reject reasons:** what you write when you reject a change goes to the agent with your next message.
-- **Review:** each chat turn ends in a Ruvi review with a map of the change. A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. Conflicts, deletions, and binary or large files are listed for `git merge`.
+- **Review:** each chat turn ends in a Ruvi review with a map of the change. The agent that did the work says there what each change does and why, after what the harness checked, and the chat shows how much that cost (`explain_reviews = false` turns it off). A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. Conflicts, deletions, and binary or large files are listed for `git merge`.
 - **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
 - **History:** an agent's `git log` starts at the version it started from ([why](./docs/decisions/0018-git-directory-per-agent.md)).
-- **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out.
+- **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out. The exceptions are `.env` and `.envrc`: in the `.env` at the top the agent sees only the names, with fake values and no comments, and the others (`.env.local`, or a `.env` in a folder) and every `.envrc` look empty ([decision 0066](./docs/decisions/0066-an-agent-sees-nothing-of-envrc.md)). Only those that end in `.example`, `.sample` or `.template` show as they are. The Git history the agent sees has no text of these files either ([decision 0067](./docs/decisions/0067-git-shows-no-env-text.md)). Tests the agent runs get the fake values too, even for a port, and may fail because of it. The agent is stopped if it sends out a value whose name says it is sensitive, or one that looks like a credential, such as an address with a password or long random text ([decision 0064](./docs/decisions/0064-an-agent-sees-no-env-value.md)).
 
 ## Configuration
 
@@ -138,10 +138,11 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_session_tokens` | `2000000` | Tokens for all agents until the daemon restarts, until you choose another limit in the harness |
 | `max_session_cost_micros` | `25000000` | Cost for all agents, in millionths of a dollar ($25), until you choose another limit in the harness |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository |
-| `saved_chats_days` | `30` | Days a chat is kept after its last message, and an idle team after its last change. `0` deletes a chat when its agent ends, and never writes a team to disk |
+| `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk |
+| `explain_reviews` | `true` | The agent explains each review once, when it opens, and the chat says how much that cost. `false` spends nothing: the map keeps what the harness checked ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)) |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
-| `max_env_secrets` | `1000` | Sensitive keys a worktree's `.env` may have. Above it the agent is not started |
+| `max_env_secrets` | `1000` | Sensitive values a worktree's `.env` may have, and its `.envrc` as many, counting each line of a value with several, values that look like credentials and those in comments. Above it the agent is not started, and neither when the `.env` can't be read with certainty ([decision 0062](./docs/decisions/0062-reading-env-files.md)). Nor is it when a password, key or token in either has under 6 characters ([decision 0063](./docs/decisions/0063-short-secrets-in-env.md)) |
 
 ### Start screen
 
@@ -169,7 +170,7 @@ chats = "c"
 models = "a"
 sign_ins = "s"
 limits = "l"
-map_model = "m"         # in the menu of a card of the map
+map_model = "M"         # on a card of the map; `m` goes back to the chat
 map_limit = "L"         # in the same menu; `l` moves on the map
 # The AI models.
 change_model = "<C-a>"  # in a chat, while you write

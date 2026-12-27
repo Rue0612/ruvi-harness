@@ -121,6 +121,7 @@ impl AgentBackend for AcpBackend {
         let resp: InitializeResponse = serde_json::from_value(raw)?;
         let _ = resp.agent_capabilities;
         Ok(BackendCapabilities {
+            supports_images: false,
             provider_id: self.provider_id().to_owned(),
             kind: BackendKind::Acp,
             models: Vec::new(),
@@ -158,8 +159,9 @@ impl AgentBackend for AcpBackend {
     ) -> Result<TurnReport, BackendError> {
         let mut full_prompt = String::new();
         // Informational context only; Plan-mode read-only enforcement lives in
-        // schema omission (`filter_tools_for_mode`), fail-closed
-        // `session/request_permission` denial, and Zone A/C OS confinement.
+        // daemon MCP tool omission (`is_offered()`) and Plan-mode handler
+        // refusals, fail-closed `session/request_permission` denial, and
+        // Zone A/C OS confinement.
         if req.mode == ExecutionMode::Plan {
             full_prompt.push_str("[Mode: READ-ONLY PLAN]\n");
         }

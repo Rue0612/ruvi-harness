@@ -77,6 +77,7 @@ mod review_rejoin;
 mod review_share;
 #[cfg(unix)]
 mod review_wire;
+mod review_words;
 #[cfg(unix)]
 mod sign_in_rows;
 #[cfg(unix)]

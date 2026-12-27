@@ -17,6 +17,8 @@ pub(crate) struct TurnOutcome {
     pub(crate) report: TurnReport,
     pub(crate) usage: TurnUsage,
     pub(crate) quota_problem: Option<String>,
+    /// The image files the turn made or changed.
+    pub(crate) images: Vec<std::path::PathBuf>,
 }
 
 impl Supervisor {

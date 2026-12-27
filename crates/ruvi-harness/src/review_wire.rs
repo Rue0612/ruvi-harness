@@ -8,8 +8,7 @@ use std::path::{Path, PathBuf};
 use ruvi_harnessd::join::MarkedSymbol;
 use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::walkthrough::{
-    FLOW_TITLE, MAX_NODE_BODY_CHARS, MAX_NODE_TITLE_CHARS, STEP_MODE_MAX_NODES, SUMMARY_NODE_ID,
-    clip,
+    FLOW_TITLE, MAX_NODE_BODY_CHARS, MAX_NODE_TITLE_CHARS, SUMMARY_NODE_ID, clip,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,6 +30,9 @@ pub(crate) struct Prepared {
     /// `None` when the daemon could not index the change.
     #[serde(default)]
     pub walkthrough: Option<Value>,
+    /// Whether the agent explains its work on the map, for tokens.
+    #[serde(default)]
+    pub explain: bool,
 }
 
 /// `review/propose`'s answer.
@@ -446,12 +448,7 @@ pub(crate) fn held_walkthrough(
         }
     }
     if flow.get("mode").is_none() {
-        let count = flow["nodes"].as_array().map_or(0, Vec::len);
-        flow["mode"] = json!(if count > STEP_MODE_MAX_NODES {
-            "map"
-        } else {
-            "step"
-        });
+        flow["mode"] = json!("map");
     }
     flow
 }

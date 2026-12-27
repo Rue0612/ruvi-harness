@@ -29,6 +29,8 @@ pub mod agent_file_create;
 pub mod agent_file_search;
 #[cfg(unix)]
 mod agent_home;
+#[cfg(unix)]
+mod agent_images;
 pub mod agent_mcp;
 pub mod agent_mcp_service;
 pub mod agent_output;
@@ -84,6 +86,8 @@ mod model_probe;
 #[cfg(unix)]
 pub mod models;
 pub mod mutation;
+#[cfg(unix)]
+mod optional_mode;
 pub mod peer;
 pub mod proofs;
 pub mod quotas;
@@ -111,6 +115,8 @@ mod supervisor_drafts;
 mod supervisor_explain;
 #[cfg(unix)]
 mod supervisor_handover;
+#[cfg(unix)]
+mod supervisor_images;
 mod supervisor_join;
 mod supervisor_joined;
 #[cfg(unix)]
@@ -147,6 +153,8 @@ mod supervisor_team_talk;
 mod supervisor_team_test;
 #[cfg(unix)]
 mod supervisor_team_together;
+#[cfg(unix)]
+mod supervisor_words;
 mod supervisor_worktree;
 #[cfg(unix)]
 mod team_areas;

@@ -8,25 +8,24 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
+use ruvi_harnessd::proofs::GATES_NODE_ID;
 use ruvi_plugin_sdk::protocol::{Level, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::sync::Mutex as Turn;
 
 use crate::review_heads::{Agent, lock};
+#[cfg(test)]
+use crate::review_proofs::AGAIN_TITLE;
 use crate::review_proofs::{
-    OpenedReview, PROOF_LOG_ACTION_ID, PROOF_RETRY_ACTION_ID, ProofResult, open_log_view, prove,
+    OpenedReview, PROOF_LOG_ACTION_ID, PROOF_RETRY_ACTION_ID, ProofResult, again_node,
+    open_log_view, proof_change, prove,
 };
 use crate::review_rejoin::{
     REJOIN_ACTION_ID, REJOIN_STALE_NODE_ID, RejoinOutcome, StaleReason, changed_nodes, rejoin,
     stale_chat_note, stale_node, stale_warning,
 };
-
-/// The checks' box while the tests run again.
-const AGAIN_TITLE: &str = "Testing again";
-const AGAIN_BODY: &str =
-    "The code this review joins changed. The test results on this map are from before that.";
+use crate::review_words::{WRITING, ask};
 
 /// One open review.
 struct Waiting {
@@ -95,6 +94,25 @@ impl Tests {
             (opened.raw_nodes, opened.nodes) = (raw_nodes, nodes);
         }
         self.test(host, review);
+    }
+
+    /// Has the agent of `review` explain its work on its map, or with
+    /// `kept_only` shows what it explained before.
+    pub(crate) fn explain(&self, host: &Host, review: u64, kept_only: bool) {
+        let Some(opened) = self.waiting(review) else {
+            return;
+        };
+        if !kept_only {
+            opened.outcomes.explained(review, Some(WRITING.to_owned()));
+        }
+        let (tests, host) = (self.clone(), host.clone());
+        tokio::spawn(async move {
+            let words = ask(&opened, kept_only).await;
+            opened.outcomes.explained(review, words.note.clone());
+            tests
+                .show_nodes(&host, review, false, |now| words.add_to(&mut now.raw_nodes))
+                .await;
+        });
     }
 
     /// Takes the `review/resolved` of `agent`'s `review` and returns the
@@ -258,22 +276,41 @@ impl Tests {
     }
 
     /// Ruvi shows `joined` now: its map and its chat follow.
-    async fn joined(&self, host: &Host, mut joined: OpenedReview) {
+    async fn joined(&self, host: &Host, joined: OpenedReview) {
         let review = joined.review;
+        self.show_nodes(host, review, true, |now| {
+            let raw_nodes = std::mem::take(&mut now.raw_nodes);
+            *now = joined;
+            now.raw_nodes = raw_nodes;
+        })
+        .await;
+    }
+
+    /// Lets `change` change `review` as it is now, and shows the nodes that
+    /// differ then.
+    async fn show_nodes(
+        &self,
+        host: &Host,
+        review: u64,
+        clear_stale: bool,
+        change: impl FnOnce(&mut OpenedReview) + Send,
+    ) {
         let (opened, flow, nodes, was_stale) = {
             let mut state = lock(&self.0);
             let Some(waiting) = state.open.get_mut(&review) else {
                 return;
             };
-            let raw_nodes = waiting.opened.raw_nodes.clone();
-            let mut nodes = changed_nodes(&mut joined, raw_nodes, &waiting.opened.nodes);
-            // The tests that run next put these there.
+            let before = waiting.opened.nodes.clone();
+            let opened = Arc::make_mut(&mut waiting.opened);
+            change(opened);
+            let raw_nodes = std::mem::take(&mut opened.raw_nodes);
+            let mut nodes = changed_nodes(opened, raw_nodes, &before);
+            // The tests put these there.
             nodes.retain(|node| {
                 let id = node["id"].as_str();
                 !id.is_some_and(|id| waiting.shown.contains(id))
             });
-            let was_stale = std::mem::replace(&mut waiting.stale, false);
-            waiting.opened = Arc::new(joined);
+            let was_stale = clear_stale && std::mem::replace(&mut waiting.stale, false);
             (
                 Arc::clone(&waiting.opened),
                 waiting.flow.clone(),
@@ -375,11 +412,12 @@ impl Tests {
                 groups,
                 errors,
             } = prove(host, &opened).await;
-            if self.current(review).is_some_and(|(_, now)| now == wanted) {
+            // Read again: the agent may have explained the nodes since.
+            if let Some((opened, _)) = self.current(review).filter(|(_, now)| *now == wanted) {
                 let Some(gone) = self.show(review, &nodes, errors) else {
                     return;
                 };
-                let change = change(&opened, nodes, &groups, gone);
+                let change = proof_change(&opened, nodes, &groups, gone);
                 update(host, &flow, &change).await;
             }
             if self.tested(review, wanted) {
@@ -444,44 +482,6 @@ impl Tests {
 /// `agent` with its project's folder without symbolic links.
 fn resolve((root, id): Agent) -> Agent {
     (root.canonicalize().unwrap_or(root), id)
-}
-
-/// The `ui/flow/update` that shows `nodes` and takes `gone` off the map. A
-/// test that the walkthrough had before any proof goes back to how it was.
-fn change(
-    opened: &OpenedReview,
-    mut nodes: Vec<Value>,
-    groups: &[Value],
-    gone: BTreeSet<String>,
-) -> Value {
-    let mut remove = Vec::new();
-    let again = !gone.is_empty();
-    for id in gone {
-        match opened.nodes.iter().find(|node| node["id"] == *id) {
-            Some(node) => nodes.push(node.clone()),
-            None => remove.push(id),
-        }
-    }
-    let mut change = json!({ "upsertNodes": nodes });
-    if !remove.is_empty() {
-        change["removeNodes"] = json!(remove);
-    }
-    if again || !groups.is_empty() {
-        // Ruvi counts and colors the tests group from its nodes.
-        change["groups"] = json!(groups);
-    }
-    change
-}
-
-fn again_node() -> Value {
-    json!({
-        "id": GATES_NODE_ID,
-        "title": AGAIN_TITLE,
-        "body": AGAIN_BODY,
-        "kind": "explain",
-        "target": { "kind": "none" },
-        "tags": [PROOFS_TAG],
-    })
 }
 
 async fn update(host: &Host, flow: &Value, change: &Value) {

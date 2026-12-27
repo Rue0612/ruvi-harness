@@ -44,7 +44,7 @@ struct ReviewPrepareParams {
 
 impl Supervisor {
     /// Commits what the agent left uncommitted, then answers
-    /// `{ base, head, plan }` for the agent's work from `since` (or the fork
+    /// `{ base, head, plan, walkthrough, explain }` for the agent's work from `since` (or the fork
     /// point) to its branch tip. `base` has the accepted code the agent got
     /// on the way, so the review holds only its own work. When the work is a
     /// task's that waits for the user, `head` also has the test that judged
@@ -91,6 +91,7 @@ impl Supervisor {
             "head": head.as_str(),
             "plan": plan.to_json(),
             "walkthrough": null,
+            "explain": self.config.explain_reviews,
         });
         if let Some(test) = judged_by {
             answer["plan"][JUDGING_TEST_FIELD] = json!(test.file.path());

@@ -263,7 +263,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
         async move {
             let (tx, rx) = std::sync::mpsc::channel();
             let opened = move |review, note| tx.send((review, note)).unwrap();
-            let rest = after_turn(&host, &target, &reviews, opened).await;
+            let rest = after_turn(&host, &target, &reviews, opened, false).await;
             (rest, rx.recv())
         }
     });
@@ -316,7 +316,7 @@ async fn other_write_policies_emit_a_visible_notice_and_open_no_review() {
     let (tx, _rx) = mpsc::unbounded_channel();
     let (host, reviews) = (Host::new(tx), Reviews::default());
     let target = target(sock.path(), root.path());
-    let notice = after_turn(&host, &target, &reviews, |_, _| ())
+    let notice = after_turn(&host, &target, &reviews, |_, _| (), false)
         .await
         .unwrap()
         .expect("non-review writePolicy must surface a visible notice");
@@ -359,7 +359,16 @@ async fn deleted_file_only_turn_opens_walkthrough_with_risk_nodes() {
     );
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
-        async move { after_turn(&host, &target, &reviews, |_, _| panic!("no review tab")).await }
+        async move {
+            after_turn(
+                &host,
+                &target,
+                &reviews,
+                |_, _| panic!("no review tab"),
+                false,
+            )
+            .await
+        }
     });
     let state = expect(&mut rx, methods::EDITOR_STATE).await;
     answer(&host, &state, &json!({ "buffers": [] }));
@@ -404,7 +413,16 @@ async fn held_only_turn_without_daemon_walkthrough_still_opens_risk_map() {
     );
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
-        async move { after_turn(&host, &target, &reviews, |_, _| panic!("no review tab")).await }
+        async move {
+            after_turn(
+                &host,
+                &target,
+                &reviews,
+                |_, _| panic!("no review tab"),
+                false,
+            )
+            .await
+        }
     });
     let state = expect(&mut rx, methods::EDITOR_STATE).await;
     answer(&host, &state, &json!({ "buffers": [] }));

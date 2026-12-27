@@ -290,14 +290,16 @@ impl Plugin {
         }));
     }
 
-    /// Takes a `chat/map`: shows the card of the chat's agent.
+    /// Takes a `chat/map`: shows the map, on the card of the chat's agent
+    /// when it has one.
     pub(super) fn chat_map(&self, params: Value) {
         let Ok(ChatMapParams { tab }) = serde_json::from_value(params) else {
             return;
         };
         let agent = self.chats.in_tab(tab.0);
-        if let Some(about) = agent.and_then(|agent| self.waits.about(&agent)) {
-            self.show_card(about);
+        match agent.and_then(|agent| self.waits.about(&agent)) {
+            Some(about) => self.show_card(about),
+            None => self.open_map(),
         }
     }
 

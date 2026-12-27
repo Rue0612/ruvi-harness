@@ -46,7 +46,8 @@ const JUDGED_THIS_WORK: &str = "is the test of the plan that judged this work. \
 
 /// Runs the review of `target`'s last turn. `opened` gets the review's id
 /// and note as soon as Ruvi opened it, before its map: the user may end it
-/// from then on. Returns what else the chat shows, if anything.
+/// from then on. The agent explains its work on the map, unless `again`: a
+/// review from before shows only what it wrote then. Returns what else the chat shows, if anything.
 ///
 /// # Errors
 /// When the daemon or Ruvi refuses a call. The agent's work stays on its
@@ -56,6 +57,7 @@ pub async fn after_turn(
     target: &Target,
     reviews: &Reviews,
     opened: impl FnOnce(u64, String) + Send,
+    again: bool,
 ) -> Result<Option<String>, String> {
     let since = reviews.since(target);
     let prepared = {
@@ -69,8 +71,9 @@ pub async fn after_turn(
         head,
         plan,
         walkthrough,
+        explain,
     } = match prepared {
-        PrepareOutcome::Prepared(prepared) => prepared,
+        PrepareOutcome::Prepared(prepared) => *prepared,
         PrepareOutcome::UnsupportedPolicy(policy) => {
             let branch = format!("{BRANCH_PREFIX}{}", target.id);
             return Ok(Some(format!(
@@ -91,21 +94,7 @@ pub async fn after_turn(
     });
     let review = assemble_review(host, &work).await?;
     if review.proposed.is_empty() {
-        let summary = work.summary(&review);
-        let notice = if !review.held.is_empty() || work.plan.skipped.total() > 0 {
-            let branch = format!("{BRANCH_PREFIX}{}", target.id);
-            let flow = held_walkthrough(walkthrough, &branch, &review, &work.plan.skipped);
-            match host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
-                Ok(_) => summary,
-                Err(err) => Some(match summary {
-                    Some(text) => format!("{text}\nno walkthrough: {}", err.message),
-                    None => format!("no walkthrough: {}", err.message),
-                }),
-            }
-        } else {
-            summary
-        };
-        reviews.reviewed(target, work.head.clone()).await;
+        let notice = finish_held_only(host, target, reviews, &work, &review, walkthrough).await;
         return Ok(notice);
     }
     let shown: Opened = host
@@ -148,10 +137,41 @@ pub async fn after_turn(
                 .opened(id, target, &work.base, &work.head, &flow["nodes"]);
             let nodes = (raw_nodes, nodes_of(&flow));
             reviews.tests.mapped(host, shown.review, id, nodes);
+            if explain {
+                reviews.tests.explain(host, shown.review, again);
+            }
             Ok(None)
         }
         Err(err) => Ok(Some(format!("no walkthrough: {}", err.message))),
     }
+}
+
+/// Opens a held-only walkthrough when nothing could be proposed and marks the
+/// turn reviewed.
+async fn finish_held_only(
+    host: &Host,
+    target: &Target,
+    reviews: &Reviews,
+    work: &Work,
+    review: &Review,
+    walkthrough: Option<Value>,
+) -> Option<String> {
+    let summary = work.summary(review);
+    let notice = if !review.held.is_empty() || work.plan.skipped.total() > 0 {
+        let branch = format!("{BRANCH_PREFIX}{}", target.id);
+        let flow = held_walkthrough(walkthrough, &branch, review, &work.plan.skipped);
+        match host.request::<_, Value>(methods::UI_FLOW_OPEN, &flow).await {
+            Ok(_) => summary,
+            Err(err) => Some(match summary {
+                Some(text) => format!("{text}\nno walkthrough: {}", err.message),
+                None => format!("no walkthrough: {}", err.message),
+            }),
+        }
+    } else {
+        summary
+    };
+    reviews.reviewed(target, work.head.clone()).await;
+    notice
 }
 
 /// The agent's commits a review is about, and what they changed.
@@ -337,7 +357,7 @@ fn mark_both_sides(node: &mut Value, file: &str, symbols: &[MarkedSymbol]) {
 
 /// Result of checking `daemon/status` and calling `review/prepare`.
 enum PrepareOutcome {
-    Prepared(Prepared),
+    Prepared(Box<Prepared>),
     UnsupportedPolicy(String),
 }
 
@@ -360,7 +380,7 @@ fn prepare(target: &Target, since: Option<String>) -> Result<PrepareOutcome, Str
         .call("review/prepare", &params)
         .map_err(|err| err.to_string())?;
     serde_json::from_value(prepared)
-        .map(PrepareOutcome::Prepared)
+        .map(|prepared| PrepareOutcome::Prepared(Box::new(prepared)))
         .map_err(|err| err.to_string())
 }
 

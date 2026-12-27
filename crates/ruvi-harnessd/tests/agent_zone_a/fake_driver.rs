@@ -30,6 +30,7 @@ use super::sign_in::ENDED_PROMPT;
 use super::stop::{DEAF_PROMPT, LONG_COMMAND, LONG_COMMAND_PROMPT, go_deaf};
 use super::team::{is_team_prompt, work};
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
+use super::words::{WORDS_PROMPT_START, answer as words_answer};
 use super::{
     ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_ANSWER, EXPLAIN_PROMPT_START, FAIL_PROMPT,
     FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET,
@@ -67,13 +68,9 @@ pub fn run_fake_driver() {
             "driver/prompt" if msg["params"]["prompt"] == PROBE_PROMPT => {
                 (waiting, probe_turn, probing) = (id, true, true);
             }
-            "driver/prompt"
-                if msg["params"]["prompt"]
-                    .as_str()
-                    .is_some_and(|p| p.starts_with(EXPLAIN_PROMPT_START)) =>
-            {
-                let text = format!("mode={} {EXPLAIN_ANSWER}", msg["params"]["mode"]);
-                say(&mut out, &id.unwrap(), &text);
+            "driver/prompt" if explanation(&msg).is_some() => {
+                emit(&mut out, &usage());
+                say(&mut out, &id.unwrap(), &explanation(&msg).unwrap());
             }
             "driver/prompt" if msg["params"]["prompt"] == STREAM_PROMPT => {
                 for event in stream_events() {
@@ -219,6 +216,17 @@ fn say(out: &mut std::io::Stdout, id: &Value, text: &str) {
     let resp = json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
     writeln!(out, "{resp}").unwrap();
     out.flush().unwrap();
+}
+
+/// The answer to a question of the daemon about the agent's own work.
+fn explanation(msg: &Value) -> Option<String> {
+    let (prompt, mode) = (msg["params"]["prompt"].as_str()?, &msg["params"]["mode"]);
+    if prompt.starts_with(WORDS_PROMPT_START) {
+        return Some(words_answer(mode));
+    }
+    prompt
+        .starts_with(EXPLAIN_PROMPT_START)
+        .then(|| format!("mode={mode} {EXPLAIN_ANSWER}"))
 }
 
 fn usage() -> Value {

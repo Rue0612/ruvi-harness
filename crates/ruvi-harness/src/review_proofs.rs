@@ -5,10 +5,11 @@
 //! The first run builds the workspace from nothing and can take minutes, so
 //! it runs in the background and never holds the editor or the chat.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use ruvi_harnessd::client::DaemonClient;
-use ruvi_harnessd::proofs::PROOFS_TAG;
+use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_plugin_sdk::protocol::{Level, Span, Style, View, ViewKind, ViewRef, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -36,6 +37,10 @@ const PROOF_LOG_KEY: &str = "l";
 const PROOF_RETRY_KEY: &str = "r";
 /// Filter tag of risk nodes.
 const RISK_TAG: &str = "risk";
+/// The checks' box while the tests run again.
+pub(crate) const AGAIN_TITLE: &str = "Testing again";
+const AGAIN_BODY: &str =
+    "The code this review joins changed. The test results on this map are from before that.";
 /// Size of the proof log window, in percent of the screen.
 const LOG_WIDTH: u8 = 80;
 const LOG_HEIGHT: u8 = 70;
@@ -216,6 +221,45 @@ pub(crate) async fn open_log_view(host: &Host, review: u64, errors: &[String]) {
     if let Err(err) = host.request::<_, ViewRef>(methods::UI_OPEN, &view).await {
         crate::plugin::show(host, true, Level::Error, err.message).await;
     }
+}
+
+/// The `ui/flow/update` that shows `nodes` and takes `gone` off the map. A
+/// test that the walkthrough had before any proof goes back to how it was.
+pub(crate) fn proof_change(
+    opened: &OpenedReview,
+    mut nodes: Vec<Value>,
+    groups: &[Value],
+    gone: BTreeSet<String>,
+) -> Value {
+    let mut remove = Vec::new();
+    let again = !gone.is_empty();
+    for id in gone {
+        match opened.nodes.iter().find(|node| node["id"] == *id) {
+            Some(node) => nodes.push(node.clone()),
+            None => remove.push(id),
+        }
+    }
+    let mut change = json!({ "upsertNodes": nodes });
+    if !remove.is_empty() {
+        change["removeNodes"] = json!(remove);
+    }
+    if again || !groups.is_empty() {
+        // Ruvi counts and colors the tests group from its nodes.
+        change["groups"] = json!(groups);
+    }
+    change
+}
+
+/// The placeholder node shown while proofs re-run after an accepted change.
+pub(crate) fn again_node() -> Value {
+    json!({
+        "id": GATES_NODE_ID,
+        "title": AGAIN_TITLE,
+        "body": AGAIN_BODY,
+        "kind": "explain",
+        "target": { "kind": "none" },
+        "tags": [PROOFS_TAG],
+    })
 }
 
 #[cfg(test)]

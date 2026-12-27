@@ -125,6 +125,7 @@ fn acp_outcome(options: &str, decision: PermissionDecision) -> String {
     let report = backend
         .send_prompt_asking(
             &PromptRequest {
+                images: Vec::new(),
                 session_id: session.session_id,
                 prompt: options.to_owned(),
                 mode: ExecutionMode::Build,
@@ -164,6 +165,7 @@ fn open_request() -> SessionOpenRequest {
 
 fn prompt(text: &str) -> PromptRequest {
     PromptRequest {
+        images: Vec::new(),
         session_id: SESSION.to_owned(),
         prompt: text.to_owned(),
         mode: ExecutionMode::Build,

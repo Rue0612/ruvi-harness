@@ -296,6 +296,7 @@ impl Supervisor {
             "review/proofs" => self.handle_review_proofs(params),
             "review/mutants" => self.handle_review_mutants(params),
             "review/explain" => self.handle_review_explain(params),
+            "review/words" => self.handle_review_words(params),
             "review/explain_cancel" => self.handle_review_explain_cancel(&params),
             "agent/start" => self.handle_agent_start(params),
             "agent/prompt" => self.handle_agent_prompt(params, peer),
