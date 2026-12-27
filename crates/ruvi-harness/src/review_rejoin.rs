@@ -1,41 +1,67 @@
 //! An open review joined again with the user's files, after they changed
 //! (`docs/collective-design.md` §8, Ruvi's decision 0050).
 
+use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
+use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use ruvi_plugin_sdk::protocol::{STALE_VERSION, methods};
 
-use crate::review::{assemble_review, nodes_of, point_into};
+use crate::review::{Review, assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
 
 /// How often a join starts over because the user was typing in the file.
 const MAX_TRIES: usize = 3;
+/// Id of the walkthrough node shown when rejoining a live review fails or holds
+/// all proposed files.
+pub(crate) const REJOIN_STALE_NODE_ID: &str = "rejoin-stale";
+/// Id of the flow action that retries rejoining a stale review.
+pub(crate) const REJOIN_ACTION_ID: &str = "rejoin";
+/// Key bound to [`REJOIN_ACTION_ID`] on the stale-review node.
+const REJOIN_KEY: &str = "r";
+/// Filter tag of risk nodes.
+const RISK_TAG: &str = "risk";
+
+/// Outcome of rejoining an open review against the user's current files.
+pub(crate) enum RejoinOutcome {
+    /// The review was rejoined and updated in Ruvi.
+    Updated(Box<OpenedReview>),
+    /// Proposed edits did not change; the existing review is still current.
+    Unchanged,
+    /// Concurrent edits left no files eligible for `review/update`.
+    AllHeld(Review),
+    /// Reading, joining, or updating the review failed.
+    Failed(String),
+}
+
+/// Why an open review is stale and cannot run proofs until rejoined.
+pub(crate) enum StaleReason {
+    /// Concurrent edits left all files held on the agent branch.
+    AllHeld(Review),
+    /// Reading, joining, or updating the review failed.
+    Failed(String),
+}
 
 /// Joins the work of `opened` with the user's files as they are now, and
-/// updates the review in Ruvi and in its chat. Returns it as it is now, or
-/// `None` when that changes nothing or nothing can be joined.
-///
-/// # Errors
-/// When a file can't be read or joined, or Ruvi refuses the update. The
-/// review is as it was then.
-pub(crate) async fn rejoin(
-    host: &Host,
-    opened: &OpenedReview,
-) -> Result<Option<OpenedReview>, String> {
+/// updates the review in Ruvi and in its chat.
+pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome {
     let mut tries = 1;
     loop {
-        let files = assemble_review(host, &opened.work).await?;
+        let files = match assemble_review(host, &opened.work).await {
+            Ok(files) => files,
+            Err(err) => return RejoinOutcome::Failed(err),
+        };
         if let Some(err) = files.join_failed {
             // Without the join the agent's changes would vanish from the tab.
-            return Err(err);
-        }
-        if files.proposed == opened.files.proposed {
-            return Ok(None);
+            return RejoinOutcome::Failed(err);
         }
         if files.proposed.is_empty() {
-            // Ruvi can't show a review of nothing; its map says why.
-            return Ok(None);
+            // Ruvi can't show a review of nothing; surface stale state instead.
+            return RejoinOutcome::AllHeld(files);
+        }
+        if files.proposed == opened.files.proposed {
+            return RejoinOutcome::Unchanged;
         }
         let update = json!({
             "review": opened.review,
@@ -49,14 +75,90 @@ pub(crate) async fn rejoin(
             Ok(_) => {
                 let note = opened.work.note(opened.review, &files);
                 opened.outcomes.updated(opened.review, note);
-                return Ok(Some(OpenedReview {
+                return RejoinOutcome::Updated(Box::new(OpenedReview {
                     files,
                     ..opened.clone()
                 }));
             }
             Err(err) if err.code == STALE_VERSION && tries < MAX_TRIES => tries += 1,
-            Err(err) => return Err(err.message),
+            Err(err) => return RejoinOutcome::Failed(err.message),
         }
+    }
+}
+
+/// Walkthrough risk node shown when rejoining `opened` fails or holds all files.
+pub(crate) fn stale_node(opened: &OpenedReview, reason: &StaleReason) -> Value {
+    let branch = format!("{BRANCH_PREFIX}{}", opened.work.target.id);
+    let (title, body) = match reason {
+        StaleReason::Failed(err) => (
+            "Review stale: rejoin failed",
+            format!(
+                "Could not rejoin this review with current files: {err}. \
+                 Proofs are paused until rejoin succeeds. Press {REJOIN_KEY} to rejoin."
+            ),
+        ),
+        StaleReason::AllHeld(files) => {
+            let held: Vec<String> = files
+                .held
+                .iter()
+                .map(|(path, why)| format!("{path} ({why})"))
+                .collect();
+            let detail = if held.is_empty() {
+                format!("All proposed files are now held on {branch} for git merge.")
+            } else {
+                format!(
+                    "All proposed files are now held on {branch} for git merge: {}.",
+                    held.join(", ")
+                )
+            };
+            (
+                "Review stale: all files held",
+                format!("{detail} Proofs are paused. Press {REJOIN_KEY} to rejoin."),
+            )
+        }
+    };
+    json!({
+        "id": REJOIN_STALE_NODE_ID,
+        "title": title,
+        "body": clip(&body, MAX_NODE_BODY_CHARS),
+        "kind": "risk",
+        "target": { "kind": "none" },
+        "tags": [RISK_TAG],
+        "actions": [{ "id": REJOIN_ACTION_ID, "label": "Rejoin", "key": REJOIN_KEY }],
+    })
+}
+
+/// Updated chat review block text when rejoining `opened` fails or holds all files.
+pub(crate) fn stale_chat_note(opened: &OpenedReview, reason: &StaleReason) -> String {
+    let branch = format!("{BRANCH_PREFIX}{}", opened.work.target.id);
+    match reason {
+        StaleReason::Failed(err) => {
+            format!("Review {} · stale (rejoin failed: {err})", opened.review)
+        }
+        StaleReason::AllHeld(files) => match opened.work.summary(files) {
+            Some(summary) => format!(
+                "Review {} · stale (all files held)\n{summary}",
+                opened.review
+            ),
+            None => format!(
+                "Review {} · stale (all files held on {branch})",
+                opened.review
+            ),
+        },
+    }
+}
+
+/// Warning shown via `ui/notify` when `opened` becomes stale while its map is closed.
+pub(crate) fn stale_warning(opened: &OpenedReview, reason: &StaleReason) -> String {
+    let branch = format!("{BRANCH_PREFIX}{}", opened.work.target.id);
+    match reason {
+        StaleReason::Failed(err) => {
+            format!("review {} is stale: rejoin failed ({err})", opened.review)
+        }
+        StaleReason::AllHeld(_) => format!(
+            "review {} is stale: all proposed files are now held on {branch}",
+            opened.review
+        ),
     }
 }
 

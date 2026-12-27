@@ -44,16 +44,24 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
                 let request: Value = serde_json::from_str(&line).unwrap();
                 let head = request["params"]["head"].as_str().unwrap().to_owned();
                 if request["method"] == "review/join" {
-                    if request["params"]["files"][0]["current"] == UNJOINABLE {
+                    let current = &request["params"]["files"][0]["current"];
+                    if *current == UNJOINABLE {
                         // Dies before it answers.
                         return;
                     }
-                    // Both changed the file: `MOVED` with the agent's line.
-                    assert_eq!(request["params"]["files"][0]["current"], MOVED);
-                    let joined = json!({
-                        "path": "a.rs", "outcome": "joined", "text": JOINED,
-                        "bothSides": [{ "qualname": "b", "kind": "fn" }],
-                    });
+                    let joined = if *current == CONFLICT {
+                        json!({
+                            "path": "a.rs", "outcome": "held",
+                            "detail": "conflict in a.rs",
+                        })
+                    } else {
+                        // Both changed the file: `MOVED` with the agent's line.
+                        assert_eq!(*current, MOVED);
+                        json!({
+                            "path": "a.rs", "outcome": "joined", "text": JOINED,
+                            "bothSides": [{ "qualname": "b", "kind": "fn" }],
+                        })
+                    };
                     let result = json!({ "results": [joined] });
                     let reply = json!({ "jsonrpc": "2.0", "id": request["id"], "result": result });
                     let _ = writeln!(writer, "{reply}");
@@ -83,6 +91,8 @@ const MOVED: &str = "top\na\nb\n";
 const JOINED: &str = "top\na\nB\n";
 /// The user's file when the daemon can't answer a join.
 const UNJOINABLE: &str = "the daemon dies\n";
+/// The user's file when `review/join` holds the only file due to conflict.
+const CONFLICT: &str = "conflict on both sides\n";
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -171,6 +181,25 @@ impl Fixture {
             .mapped(&self.host, review, &json!(review), nodes);
     }
 
+    /// Answers `review`'s proof run with `green()` and consumes its map update.
+    async fn prove_green(&mut self, review: u64) -> Value {
+        self.asked(review).await.answer.send(green()).unwrap();
+        self.updated(review).await
+    }
+
+    /// Opens and proves `reviews` in order.
+    async fn open_ready(&mut self, reviews: &[(&str, u64)]) {
+        for &(agent, review) in reviews {
+            self.open(agent, review).await;
+            self.prove_green(review).await;
+        }
+    }
+
+    fn reply_ok(&self, msg: &Value) {
+        self.host
+            .complete(&json!({ "jsonrpc": "2.0", "id": msg["id"], "result": null }));
+    }
+
     /// The next `review/update`, which must be of `review`.
     async fn joined(&mut self, review: u64) -> Value {
         let update = self.ruvi.recv().await.unwrap();
@@ -223,6 +252,14 @@ impl Fixture {
     }
 }
 
+fn assert_stale_node(params: &Value) -> &str {
+    let node = &params["upsertNodes"][0];
+    assert_eq!(node["id"], REJOIN_STALE_NODE_ID);
+    assert_eq!(node["kind"], "risk");
+    assert_eq!(node["actions"][0]["id"], REJOIN_ACTION_ID);
+    node["body"].as_str().unwrap()
+}
+
 /// An answer with the checks and one proven test.
 fn green() -> Value {
     json!({
@@ -250,12 +287,9 @@ fn untested() -> Value {
 #[tokio::test]
 async fn accepting_one_review_tests_the_other_again() {
     let mut fx = Fixture::new();
-    fx.open("a", 1).await;
-    fx.asked(1).await.answer.send(green()).unwrap();
-    fx.updated(1).await;
+    fx.open_ready(&[("a", 1)]).await;
     fx.open("b", 2).await;
-    fx.asked(2).await.answer.send(green()).unwrap();
-    let first = fx.updated(2).await;
+    let first = fx.prove_green(2).await;
     assert_eq!(first["upsertNodes"].as_array().unwrap().len(), 3);
     assert!(first.get("removeNodes").is_none());
 
@@ -279,15 +313,10 @@ async fn accepting_one_review_tests_the_other_again() {
 #[tokio::test]
 async fn a_rejection_tests_only_the_agents_later_reviews_again() {
     let mut fx = Fixture::new();
-    for (agent, review) in [("a", 1), ("b", 2), ("a", 3)] {
-        fx.open(agent, review).await;
-        fx.asked(review).await.answer.send(green()).unwrap();
-        fx.updated(review).await;
-    }
+    fx.open_ready(&[("a", 1), ("b", 2), ("a", 3)]).await;
     fx.end(1, 0);
     fx.updated(3).await;
-    fx.asked(3).await.answer.send(green()).unwrap();
-    fx.updated(3).await;
+    fx.prove_green(3).await;
     fx.quiet().await;
     fx.end(3, 0);
     fx.quiet().await;
@@ -300,17 +329,7 @@ async fn an_out_of_date_run_is_not_shown() {
     let mut fx = Fixture::new();
     fx.open("b", 1).await;
     let old = fx.asked(1).await;
-    for review in [2, 3] {
-        fx.open("a", review).await;
-        // The agent's second review waits for its first one's run.
-        if review == 2 {
-            fx.asked(2).await.answer.send(green()).unwrap();
-            fx.updated(2).await;
-        } else {
-            fx.asked(3).await.answer.send(green()).unwrap();
-            fx.updated(3).await;
-        }
-    }
+    fx.open_ready(&[("a", 2), ("a", 3)]).await;
     fx.end(3, 1);
     fx.updated(2).await;
     let two = fx.asked(2).await;
@@ -318,8 +337,7 @@ async fn an_out_of_date_run_is_not_shown() {
     two.answer.send(green()).unwrap();
     tokio::time::sleep(QUIET).await;
     old.answer.send(untested()).unwrap();
-    fx.asked(1).await.answer.send(green()).unwrap();
-    let shown = fx.updated(1).await;
+    let shown = fx.prove_green(1).await;
     assert_eq!(shown["upsertNodes"].as_array().unwrap().len(), 3);
     fx.quiet().await;
 }
@@ -330,11 +348,7 @@ async fn an_out_of_date_run_is_not_shown() {
 #[tokio::test]
 async fn an_accepted_change_to_the_same_file_joins_the_open_review_again() {
     let mut fx = Fixture::new();
-    for (agent, review) in [("a", 1), ("b", 2)] {
-        fx.open(agent, review).await;
-        fx.asked(review).await.answer.send(green()).unwrap();
-        fx.updated(review).await;
-    }
+    fx.open_ready(&[("a", 1), ("b", 2)]).await;
     std::fs::write(fx.dir.path().join("a.rs"), MOVED).unwrap();
     fx.end(1, 1);
     // The user typed meanwhile: it is joined again.
@@ -351,8 +365,7 @@ async fn an_accepted_change_to_the_same_file_joins_the_open_review_again() {
         description.contains("Edited on both sides"),
         "{description}"
     );
-    fx.host
-        .complete(&json!({ "jsonrpc": "2.0", "id": update["id"], "result": null }));
+    fx.reply_ok(&update);
 
     let map = fx.updated(2).await;
     let nodes = map["upsertNodes"].as_array().unwrap();
@@ -360,34 +373,82 @@ async fn an_accepted_change_to_the_same_file_joins_the_open_review_again() {
     assert_eq!(nodes[0]["kind"], "risk");
     assert_eq!(nodes[0]["target"]["review"], 2);
     assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
-    fx.asked(2).await.answer.send(green()).unwrap();
-    fx.updated(2).await;
+    fx.prove_green(2).await;
     // Accepted again with nothing changed: tested, not joined.
-    fx.open("c", 3).await;
-    fx.asked(3).await.answer.send(green()).unwrap();
-    fx.updated(3).await;
+    fx.open_ready(&[("c", 3)]).await;
     fx.end(3, 1);
     assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
 }
 
-/// Regression: a join that failed took the agent's changes out of the open
-/// review. It stays as it was, and Ruvi refuses to apply what is out of date.
+/// A failed join leaves the open review alone, skips stale proofs, upserts a
+/// stale risk node with a Rejoin action, and updates the chat review block.
 #[tokio::test]
 async fn a_failed_join_leaves_the_open_review_alone() {
     let mut fx = Fixture::new();
     // With another file in it, the review could still be updated.
     fx.more = vec![json!({ "path": "new.rs", "text": "new\n" })];
-    for (agent, review) in [("a", 1), ("b", 2)] {
-        fx.open(agent, review).await;
-        fx.asked(review).await.answer.send(green()).unwrap();
-        fx.updated(review).await;
+    fx.open_ready(&[("a", 1), ("b", 2)]).await;
+    let target_b = fx.reviews.tests.waiting(2).unwrap().work.target.clone();
+    let feed = crate::chat_feed::Feed::new(fx.host.clone(), 9, crate::news::News::default());
+    fx.reviews
+        .outcomes
+        .opened(2, &target_b, &feed, "Review 2 · 2 files".to_owned());
+    for method in [methods::CHAT_APPEND, methods::CHAT_PENDING] {
+        let msg = fx.ruvi.recv().await.unwrap();
+        assert_eq!(msg["method"], method);
+        fx.reply_ok(&msg);
     }
     std::fs::write(fx.dir.path().join("a.rs"), UNJOINABLE).unwrap();
     fx.end(1, 1);
-    // No `review/update` comes before the map's.
+    let (mut saw_node, mut saw_chat) = (false, false);
+    while !saw_node || !saw_chat {
+        let msg = fx.ruvi.recv().await.unwrap();
+        fx.reply_ok(&msg);
+        match msg["method"].as_str().unwrap() {
+            methods::UI_FLOW_UPDATE => {
+                assert_stale_node(&msg["params"]);
+                saw_node = true;
+            }
+            methods::CHAT_UPDATE => {
+                assert!(msg["params"]["text"].as_str().unwrap().contains("stale"));
+                saw_chat = true;
+            }
+            other => panic!("unexpected call {other}: {msg}"),
+        }
+    }
+    fx.quiet().await;
+}
+
+/// An all-held rejoin skips proofs, surfaces a stale risk node with a Rejoin
+/// action, recovers when Rejoin is triggered after fixing the file, and emits a
+/// `ui/notify` warning when the walkthrough map is closed.
+#[tokio::test]
+async fn an_all_held_rejoin_skips_proofs_surfaces_risk_and_recovers_on_rejoin() {
+    let mut fx = Fixture::new();
+    fx.open_ready(&[("a", 1), ("b", 2)]).await;
+    std::fs::write(fx.dir.path().join("a.rs"), CONFLICT).unwrap();
+    fx.end(1, 1);
+    let stale = fx.updated(2).await;
+    assert!(assert_stale_node(&stale).contains("conflict in a.rs"));
+    fx.quiet().await;
+
+    std::fs::write(fx.dir.path().join("a.rs"), OLD).unwrap();
+    let act = json!({ "flow": 2, "action": REJOIN_ACTION_ID });
+    fx.reviews.tests.action(&fx.host, &act);
+    let cleared = fx.updated(2).await;
+    assert_eq!(cleared["removeNodes"], json!([REJOIN_STALE_NODE_ID]));
     assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
-    fx.asked(2).await.answer.send(green()).unwrap();
-    fx.updated(2).await;
+    fx.prove_green(2).await;
+
+    fx.reviews.tests.closed(&json!({ "flow": 2 }));
+    std::fs::write(fx.dir.path().join("a.rs"), CONFLICT).unwrap();
+    fx.reviews.tests.again(&fx.host, &[2]);
+    let notify = fx.ruvi.recv().await.unwrap();
+    assert_eq!(notify["method"], methods::UI_NOTIFY);
+    assert_eq!(notify["params"]["level"], "warn");
+    let msg = notify["params"]["message"].as_str().unwrap();
+    assert!(msg.contains("stale"), "{msg}");
+    fx.reply_ok(&notify);
     fx.quiet().await;
 }
 
@@ -396,21 +457,15 @@ async fn a_failed_join_leaves_the_open_review_alone() {
 #[tokio::test]
 async fn undoing_accepted_code_tests_the_open_reviews_again() {
     let mut fx = Fixture::new();
-    for (agent, review) in [("a", 1), ("b", 2), ("c", 3)] {
-        fx.open(agent, review).await;
-        fx.asked(review).await.answer.send(green()).unwrap();
-        fx.updated(review).await;
-    }
+    fx.open_ready(&[("a", 1), ("b", 2), ("c", 3)]).await;
     fx.end(3, 0);
     fx.end(1, 1);
     fx.updated(2).await;
-    fx.asked(2).await.answer.send(green()).unwrap();
-    fx.updated(2).await;
+    fx.prove_green(2).await;
     for undone in [true, false] {
         fx.undo(1, undone);
         assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
-        fx.asked(2).await.answer.send(green()).unwrap();
-        fx.updated(2).await;
+        fx.prove_green(2).await;
     }
     fx.undo(3, true);
     fx.quiet().await;
@@ -426,8 +481,7 @@ async fn an_agents_reviews_take_turns() {
     fx.quiet().await;
     first.answer.send(green()).unwrap();
     fx.updated(1).await;
-    fx.asked(2).await.answer.send(green()).unwrap();
-    fx.updated(2).await;
+    fx.prove_green(2).await;
 }
 
 /// Closing the map stops the tests of that review, not what its end does to
@@ -435,16 +489,11 @@ async fn an_agents_reviews_take_turns() {
 #[tokio::test]
 async fn a_closed_map_is_not_tested_and_still_counts_when_accepted() {
     let mut fx = Fixture::new();
-    for (agent, review) in [("a", 1), ("b", 2), ("c", 3)] {
-        fx.open(agent, review).await;
-        fx.asked(review).await.answer.send(green()).unwrap();
-        fx.updated(review).await;
-    }
+    fx.open_ready(&[("a", 1), ("b", 2), ("c", 3)]).await;
     fx.reviews.tests.closed(&json!({ "flow": 1 }));
     fx.reviews.tests.closed(&json!({ "flow": 3 }));
     fx.end(1, 1);
     fx.updated(2).await;
-    fx.asked(2).await.answer.send(green()).unwrap();
-    fx.updated(2).await;
+    fx.prove_green(2).await;
     fx.quiet().await;
 }
