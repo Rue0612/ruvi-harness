@@ -5,12 +5,13 @@
 //! Ruvi draws it and moves in it. While it is open, one call at a time waits
 //! in the daemon for something to change, so an idle map costs nothing.
 
+use crate::daemon::Daemon;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{INVALID_PARAMS, Level, methods};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
@@ -52,7 +53,7 @@ struct Open {
     teams: HashMap<String, OnTeam>,
     /// The project's map, to tidy it, and the daemon that keeps its places.
     tidy: Option<Tidy>,
-    socket: PathBuf,
+    socket: Daemon,
 }
 
 /// What the user chose on the map.
@@ -173,7 +174,7 @@ impl Source {
 
 /// Asks the daemon for the agents, or for the next change after `seen`.
 /// A thread of its own waits, so that it never keeps the plugin running.
-pub async fn running(socket: &Path, seen: Option<u64>) -> Result<Running, String> {
+pub async fn running(socket: &Daemon, seen: Option<u64>) -> Result<Running, String> {
     let client = DaemonClient::new(socket);
     let (tx, rx) = oneshot::channel();
     std::thread::spawn(move || {
@@ -283,6 +284,9 @@ impl AgentsMap {
 
     /// Shows every change until map `flow` closes.
     async fn follow(self, source: Source, flow: u64, mut running: Running, mut shown: Shown) {
+        // What the map shows by itself must not start a daemon.
+        let mut source = source;
+        source.place.socket = source.place.socket.passive();
         let mut problem = None;
         let mut heard = source.chats.news().listen();
         loop {

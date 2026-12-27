@@ -125,12 +125,12 @@ async fn two_agents_and_unsaved_edit_in_open_buffer_all_survive() {
     let target_a = Target {
         id: "a-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     let target_b = Target {
         id: "b-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
 
     // Turn A: open buffer holds user's unsaved edit (version 1); disk still has BASE_LIB.
@@ -233,7 +233,7 @@ async fn dual_edited_symbol_is_marked_in_summary_and_walkthrough() {
     let target = Target {
         id: "a-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
@@ -301,7 +301,7 @@ async fn held_join_and_rpc_error_fail_closed() {
     let target = Target {
         id: "a-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());

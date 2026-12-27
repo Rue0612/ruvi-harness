@@ -11,6 +11,7 @@
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
+use crate::daemon::Daemon;
 use std::path::{Path, PathBuf};
 
 use ruvi_harnessd::config::HarnessConfig;
@@ -215,11 +216,11 @@ fn list_text(list: &[AgentWorktree]) -> String {
 pub fn run_via_daemon(
     sub: &Subcommand,
     project_root: &Path,
-    socket_path: &Path,
+    socket_path: &Daemon,
     confirm: Option<&mut ConfirmAsk<'_>>,
     diagnostics: Option<serde_json::Value>,
 ) -> Outcome {
-    let client = ruvi_harnessd::client::DaemonClient::new(socket_path);
+    let client = crate::daemon::DaemonClient::new(socket_path);
     run_via_client(&client, sub, project_root, confirm, diagnostics).unwrap_or_else(Outcome::warn)
 }
 
@@ -242,7 +243,7 @@ fn decode_field<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Res
 
 #[cfg(unix)]
 fn run_via_client(
-    client: &ruvi_harnessd::client::DaemonClient,
+    client: &crate::daemon::DaemonClient,
     sub: &Subcommand,
     project_root: &Path,
     confirm: Option<&mut ConfirmAsk<'_>>,
@@ -363,7 +364,7 @@ struct Prompt<'a> {
 /// `confirm` when there is one; without it the daemon denies every tool.
 #[cfg(unix)]
 fn send_prompt(
-    client: &ruvi_harnessd::client::DaemonClient,
+    client: &crate::daemon::DaemonClient,
     project_root: &Path,
     prompt: Prompt<'_>,
     confirm: Option<&mut ConfirmAsk<'_>>,

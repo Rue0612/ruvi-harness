@@ -129,7 +129,7 @@ impl Rig {
             place: Place {
                 root: Some(dir.to_owned()),
                 data_dir: dir.to_owned(),
-                socket: dir.join(DEFAULT_SOCKET_NAME),
+                socket: dir.join(DEFAULT_SOCKET_NAME).into(),
             },
         };
         let (home, host, place) = (rig.home.clone(), rig.host.clone(), rig.place.clone());

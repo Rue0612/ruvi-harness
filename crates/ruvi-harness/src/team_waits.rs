@@ -2,6 +2,7 @@
 //! chats of their agents (harness decision `0049`). It follows the daemon
 //! while Ruvi runs, with one call at a time that waits for a change.
 
+use crate::daemon::Daemon;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -47,7 +48,7 @@ impl TeamWaits {
     }
 
     /// Shows what the teams of the project `root` want, until Ruvi closes.
-    pub async fn follow(self, host: Host, chats: Chats, root: PathBuf, socket: PathBuf) {
+    pub async fn follow(self, host: Host, chats: Chats, root: PathBuf, socket: Daemon) {
         let root = root.canonicalize().unwrap_or(root);
         let mut heard = chats.news().listen();
         let mut seen = None;
@@ -114,7 +115,7 @@ impl TeamWaits {
     }
 
     /// Asks the daemon now, and shows what it says in the open chats.
-    pub async fn refresh(&self, host: &Host, chats: &Chats, socket: &Path) {
+    pub async fn refresh(&self, host: &Host, chats: &Chats, socket: &Daemon) {
         if let Ok(now) = running(socket, None).await {
             self.lock().teams = now.teams;
         }

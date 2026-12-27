@@ -72,7 +72,7 @@ fn review(dir: &Path) -> Arc<OpenedReview> {
     Arc::new(OpenedReview {
         work: Arc::new(Work {
             target: Target {
-                socket: dir.join(DEFAULT_SOCKET_NAME),
+                socket: dir.join(DEFAULT_SOCKET_NAME).into(),
                 project_root: dir.to_path_buf(),
                 id: "a-1".to_owned(),
             },

@@ -26,6 +26,12 @@ pub(super) fn initialize(
         "granted": granted, "dataDir": data, "root": root,
         "config": { "checkpoint_message": "Saved" } } }),
     );
+    // These tests have their own daemon, or none: how one is started is
+    // tested in `daemon_tests.rs`.
+    #[cfg(unix)]
+    if let Some(session) = &mut plugin.session {
+        session.daemon = session.daemon.passive();
+    }
 }
 
 #[tokio::test]

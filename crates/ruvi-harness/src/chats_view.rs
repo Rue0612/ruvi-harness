@@ -1,13 +1,16 @@
 //! The list of the project's saved chats in a window (harness decision
 //! `0024`): `<CR>` goes on with one, and a key deletes one after confirmation.
 
+use crate::daemon::Daemon;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
 use ruvi_harnessd::backend::permission::cut_chars;
-use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::client::ClientError;
+
+use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
     ConfirmChoice, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams,
     UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
@@ -65,7 +68,7 @@ pub struct Source {
     /// The project.
     pub root: PathBuf,
     /// `daemon.sock`.
-    pub socket: PathBuf,
+    pub socket: Daemon,
     /// The key that deletes a chat.
     pub delete_key: String,
 }

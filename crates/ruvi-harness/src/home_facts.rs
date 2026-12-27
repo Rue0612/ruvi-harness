@@ -1,9 +1,12 @@
 //! What the home asks the daemon: the agents, the one started last, how many
 //! run and how many worktrees and saved chats the project has.
 
+use crate::daemon::Daemon;
 use std::path::PathBuf;
 
-use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::client::ClientError;
+
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::spend_format::format_usd;
 use serde_json::{Value, json};
 
@@ -23,7 +26,7 @@ pub struct Place {
     /// The plugin's data directory.
     pub data_dir: PathBuf,
     /// `daemon.sock`.
-    pub socket: PathBuf,
+    pub socket: Daemon,
 }
 
 /// What the daemon says about the project.
