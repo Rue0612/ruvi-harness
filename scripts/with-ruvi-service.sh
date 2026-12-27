@@ -34,7 +34,9 @@ service=""
 finish() {
   if [ -n "$service" ]; then kill "$service" 2>/dev/null || true; fi
   chmod -R u+w "$work" 2>/dev/null || true
-  rm -rf "$work"
+  # Some tests leave folders that are too deep or closed for it, and that says
+  # nothing about the command.
+  rm -rf "$work" 2>/dev/null || true
 }
 trap finish EXIT
 # No sandbox gets the folder of the socket. The tests' own folders stand for

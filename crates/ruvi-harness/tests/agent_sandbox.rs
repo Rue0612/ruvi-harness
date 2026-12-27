@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ruvi_harness::sandbox::{
-    DEFAULT_CONSOLE_TIMEOUT, ResourceLimits, RunOutcome, Sandboxes, ZoneCSpec,
+    DEFAULT_CONSOLE_TIMEOUT, ResourceLimits, RunOutcome, RunStop, Sandboxes, ZoneCSpec,
 };
 use ruvi_harness::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
@@ -80,6 +80,11 @@ fn fixture() -> Fixture {
 /// Runs `script` with `sh` in a sandbox of the harness. `None` without Ruvi's
 /// service to make it.
 fn as_agent(f: &Fixture, script: &str) -> Option<RunOutcome> {
+    as_agent_until(f, script, &RunStop::default())
+}
+
+/// Like [`as_agent`], until `stop` ends it.
+fn as_agent_until(f: &Fixture, script: &str, stop: &RunStop) -> Option<RunOutcome> {
     let sandboxes = Sandboxes::new(PathBuf::from(HARNESS));
     if !sandboxes.available() {
         let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
@@ -101,7 +106,11 @@ fn as_agent(f: &Fixture, script: &str) -> Option<RunOutcome> {
         extra_env: &[("LC_ALL", "C")],
     };
     let args = [OsString::from("-c"), OsString::from(script)];
-    Some(sandboxes.run_zone_c(&spec, "sh".as_ref(), &args).unwrap())
+    Some(
+        sandboxes
+            .run_zone_c_until(&spec, "sh".as_ref(), &args, None, stop)
+            .unwrap(),
+    )
 }
 
 #[test]
@@ -185,4 +194,21 @@ fn the_harness_checkpoints_what_the_agent_did() {
         &["show", "--name-only", "--format=", &f.agent.branch],
     );
     assert_eq!(files.trim(), "work.txt");
+}
+
+/// Why: whoever reads the outcome takes a code for the program's own answer.
+#[test]
+fn a_command_that_was_stopped_has_no_exit_code() {
+    let f = fixture();
+    let stop = RunStop::default();
+    let stopper = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        stopper.stop();
+    });
+    let Some(out) = as_agent_until(&f, "sleep 600", &stop) else {
+        return;
+    };
+    assert_eq!(out.exit_code, None);
+    assert!(!out.timed_out);
 }

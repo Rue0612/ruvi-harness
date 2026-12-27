@@ -14,7 +14,7 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::collections::BTreeMap;
-    use std::ffi::OsString;
+    use std::ffi::{OsStr, OsString};
     use std::fs;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -63,6 +63,8 @@ mod linux {
         };
         a_daemon_in_a_sandbox_answers_programs_of_others(&service);
         println!("test a_daemon_in_a_sandbox_answers_programs_of_others ... ok");
+        a_sign_in_never_changes_where_its_answer_goes();
+        println!("test a_sign_in_never_changes_where_its_answer_goes ... ok");
         an_agent_never_reaches_the_sockets_of_another();
         println!("test an_agent_never_reaches_the_sockets_of_another ... ok");
     }
@@ -141,10 +143,23 @@ mod linux {
 
         /// What this agent says when it knocks at each of `sockets`.
         fn knocks(&self, sockets: &[PathBuf]) -> String {
+            let place = Sandboxes::new(std::env::current_exe().unwrap());
+            let mut args = vec![OsString::from(KNOCK_ARG)];
+            args.extend(sockets.iter().map(OsString::from));
+            self.says(&place, None, place.own_program().as_os_str(), &args)
+        }
+
+        /// What `program` says in this agent's sandbox.
+        fn says(
+            &self,
+            place: &Sandboxes,
+            callback_dir: Option<&Path>,
+            program: &OsStr,
+            args: &[OsString],
+        ) -> String {
             let dir = |name: &str| self.root.join(name);
             let (worktree, git, tmp) = (dir("worktree"), dir("git"), dir("tmp"));
             let (proxy, mcp) = (dir("proxy"), dir("mcp"));
-            let place = Sandboxes::new(std::env::current_exe().unwrap());
             let programs = place.own_program().parent().unwrap().to_path_buf();
             let spec = ZoneASpec {
                 worktree: &worktree,
@@ -155,7 +170,7 @@ mod linux {
                 tmp_dir: &tmp,
                 proxy_socket_dir: &proxy,
                 mcp_socket_dir: Some(&mcp),
-                callback_dir: None,
+                callback_dir,
                 path_var: Some(programs.as_os_str()),
                 home: None,
                 limits: ResourceLimits::console_defaults(),
@@ -167,10 +182,7 @@ mod linux {
                 hidden_dirs: &[],
                 canary_env_file: None,
             };
-            let mut args = vec![OsString::from(KNOCK_ARG)];
-            args.extend(sockets.iter().map(OsString::from));
-            let program = place.own_program().as_os_str();
-            let (mut sandbox, _guard) = place.zone_a(&spec, program, &args).unwrap();
+            let (mut sandbox, _guard) = place.zone_a(&spec, program, args).unwrap();
             let mut running = sandbox
                 .launch(Pipes {
                     stdin: false,
@@ -184,6 +196,28 @@ mod linux {
             assert!(running.wait().unwrap().success(), "{said}");
             said
         }
+    }
+
+    /// Why: the daemon connects to that socket and follows links. A program
+    /// that could replace it would choose what the daemon talks to.
+    fn a_sign_in_never_changes_where_its_answer_goes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let agent = Agent::new(tmp.path(), "one");
+        let callback = tmp.path().join("callback");
+        fs::create_dir(&callback).unwrap();
+        let place = Sandboxes::new(std::env::current_exe().unwrap());
+        let tries = "cd /run/ruvi-harness/callback || exit 1
+            test -S callback.sock && echo there
+            for try in 'echo > file' 'rm callback.sock' 'mv callback.sock other' \
+                'ln -sf /run/ruvi-harness/mcp/mcp.sock callback.sock' 'mkdir folder'; do
+                sh -c \"$try\" 2> /dev/null && echo \"could: $try\"
+            done
+            echo done";
+        let args = ["-c", tries].map(OsString::from);
+        let said = agent.says(&place, Some(&callback), "/bin/sh".as_ref(), &args);
+        assert_eq!(said, "there\ndone\n");
+        let left: Vec<_> = fs::read_dir(&callback).unwrap().collect();
+        assert_eq!(left.len(), 1, "{left:?}");
     }
 
     /// Why: every agent runs as the same user, so nothing but its sandbox

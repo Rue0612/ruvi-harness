@@ -37,7 +37,6 @@
 --write $ROOT/browser-data/sign-in/agent-fake/zone-start/work
 --write $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
 --write $ROOT/browser-data/shared/sign-in/agent-fake/kept
---write /run/ruvi-harness/callback
 --execute /lib
 --execute /lib32
 --execute /lib64

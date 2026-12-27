@@ -112,12 +112,15 @@ enum Program {
 }
 
 /// How the program of a sandbox ended with `code`. A signal that ended it is
-/// 128 plus its number there.
+/// 128 plus its number there. No program ends with a code that needs more than
+/// a byte, and cut to one it could look like success.
 #[cfg(target_os = "linux")]
-fn status_of(code: i32) -> ExitStatus {
+fn status_of(code: i32) -> io::Result<ExitStatus> {
     /// Where the exit code is in what the system says of an end.
     const CODE_SHIFT: i32 = 8;
-    ExitStatus::from_raw((code & 0xff) << CODE_SHIFT)
+    let code = u8::try_from(code)
+        .map_err(|_| io::Error::other(format!("Ruvi's service gave no exit code: {code}")))?;
+    Ok(ExitStatus::from_raw(i32::from(code) << CODE_SHIFT))
 }
 
 impl Running {
@@ -160,7 +163,7 @@ impl Running {
         match &mut self.program {
             Program::Child(child) => child.try_wait(),
             #[cfg(target_os = "linux")]
-            Program::Asked(sandbox) => Ok(sandbox.try_wait()?.map(status_of)),
+            Program::Asked(sandbox) => sandbox.try_wait()?.map(status_of).transpose(),
         }
     }
 
@@ -173,7 +176,7 @@ impl Running {
         match &mut self.program {
             Program::Child(child) => child.wait(),
             #[cfg(target_os = "linux")]
-            Program::Asked(sandbox) => sandbox.wait().map(status_of),
+            Program::Asked(sandbox) => sandbox.wait().and_then(status_of),
         }
     }
 
@@ -229,6 +232,17 @@ mod tests {
         drop(running);
         output.read_to_end(&mut Vec::new()).unwrap();
         assert!(started.elapsed() < SOON);
+    }
+
+    /// Why: cut to a byte, 256 would read as success.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_real_exit_code_is_an_end() {
+        assert!(status_of(0).unwrap().success());
+        assert_eq!(status_of(255).unwrap().code(), Some(255));
+        for code in [-1, 256, i32::MIN, i32::MAX] {
+            assert!(status_of(code).is_err(), "{code}");
+        }
     }
 
     #[test]

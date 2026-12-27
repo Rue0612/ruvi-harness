@@ -24,7 +24,6 @@ pub(crate) fn wire(
     let mut program = request.program.as_os_str();
     let mut execute = request.execute.clone();
     let mut read = request.read.clone();
-    let mut write = request.write.clone();
     let mut sockets = Vec::new();
     if let Network::Proxy { socket, callback } = &request.network {
         program = own_program.as_os_str();
@@ -38,9 +37,9 @@ pub(crate) fn wire(
         if let Some(callback) = callback {
             args.extend([CALLBACK_SOCKET_FLAG.into(), callback.into()]);
             // The relay makes it, and lets nothing after it make another.
-            let dir = callback.parent().unwrap_or(callback).to_path_buf();
-            write.push(dir.clone());
-            sockets.push(dir);
+            // No right to write there: the program could put another file in
+            // its place, and the daemon connects to it.
+            sockets.push(callback.parent().unwrap_or(callback).to_path_buf());
         }
         args.extend([PROGRAM_SEPARATOR.into(), request.program.clone()]);
     }
@@ -54,7 +53,7 @@ pub(crate) fn wire(
             .collect::<io::Result<_>>()?,
         working_dir: request.working_dir.clone(),
         read,
-        write,
+        write: request.write.clone(),
         execute,
         sockets,
         mounts: request.mounts.iter().map(mount).collect(),
