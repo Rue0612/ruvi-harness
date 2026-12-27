@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 
 use super::{Chats, Target};
 use crate::chat_output::TurnEnd;
+use crate::chat_queue::give_back_left;
 use crate::chat_showing::Showing;
 use crate::daemon::DaemonClient;
 use crate::mode::Mode;
@@ -142,7 +143,8 @@ impl Chats {
         watch(target).await
     }
 
-    /// Shows what the chat `input` `missed`, or else the review of work from
+    /// Gives back what waited in a Ruvi that closed. Then shows what the chat
+    /// `input` `missed`, or else the review of work from
     /// before, if there was `earlier` work.
     pub(super) fn catch_up(
         &self,
@@ -151,6 +153,9 @@ impl Chats {
         missed: Option<Watching>,
         earlier: bool,
     ) {
+        if let Some(chat) = self.lock().get(&input) {
+            give_back_left(host, input, &chat.feed);
+        }
         if let Some(missed) = missed {
             self.follow(host, input, missed);
         } else if earlier {

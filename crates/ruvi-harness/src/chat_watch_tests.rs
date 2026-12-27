@@ -215,6 +215,32 @@ async fn a_message_waits_for_the_turn_that_runs() {
     assert_eq!(live.called("agent/prompt")[0]["prompt"], "And b.rs");
 }
 
+/// Only the Ruvi that closed had it, so nothing sends it any more: the chat
+/// says so, and its text is back in the box.
+#[tokio::test]
+async fn a_message_that_waited_in_a_closed_ruvi_goes_back_to_the_box() {
+    let blocks = json!([
+        { "writer": "w", "block": 1, "kind": "user", "text": "waiting: is my text" },
+        { "writer": "w", "block": 2, "kind": "notice", "text": "waiting: Add a test" },
+        { "writer": "w", "block": 3, "kind": "notice", "text": "waiting: And b.rs" },
+    ]);
+    let (mut live, mut ruvi) = (Live::new(&blocks), Ruvi::new());
+    live.kept(true, 0);
+    live.end();
+    live.open(&ruvi);
+    let calls = calls(&mut ruvi).await;
+    let shown = chat(&calls);
+    let expected = [
+        "waiting: is my text",
+        "not sent, Ruvi was closed: Add a test",
+        "not sent, Ruvi was closed: And b.rs",
+    ];
+    assert_eq!(shown[..3], expected);
+    let restored = calls.iter().find(|(m, _)| m == methods::UI_INPUT_RESTORE);
+    assert_eq!(restored.unwrap().1["text"], "Add a test\nAnd b.rs");
+    assert_eq!(live.called("agent/prompt").len(), 0);
+}
+
 /// What was asked while nobody was there is only told: no dialog opens, and
 /// nothing waits for the user.
 #[tokio::test]

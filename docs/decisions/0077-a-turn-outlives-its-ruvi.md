@@ -21,4 +21,4 @@ Accepted, 2026-12-27. Lifts a limit of [0024](./0024-saved-chats.md): an answer 
 - Take the lines from the agent's own files: each agent has its own format.
 - Keep every turn, also those the chat has: the same text would be on disk twice.
 
-**Limits:** a message that waited for the turn is lost with its Ruvi. A Ruvi whose chat is already open doesn't see the turns that another one starts. If two Ruvis watch the same turn end, each opens its review, and the agent may explain it twice. A daemon that crashes loses the turn that ran, except what a Ruvi had saved.
+**Limits:** a message that waited for the turn is not sent once its Ruvi closed. The chat says so when you open it, and puts its text back in the box, without its images. A Ruvi that opens the chat while another one still has the message says the same, until that one sends it. A Ruvi whose chat is already open doesn't see the turns that another one starts. If two Ruvis watch the same turn end, each opens its review, and the agent may explain it twice. A daemon that crashes loses the turn that ran, except what a Ruvi had saved.

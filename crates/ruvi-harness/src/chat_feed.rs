@@ -227,6 +227,17 @@ impl Feed {
             .collect()
     }
 
+    /// The notices that start with `tag`, and what follows it.
+    #[must_use]
+    pub fn notices(&self, tag: &str) -> Vec<(u64, String)> {
+        let state = self.lock();
+        let notices = state.shown.iter().filter_map(|(id, (kind, text))| {
+            let rest = text.strip_prefix(tag)?;
+            (*kind == ChatBlockKind::Notice).then(|| (*id, rest.to_owned()))
+        });
+        notices.collect()
+    }
+
     /// The tab the chat is in.
     #[must_use]
     pub const fn tab(&self) -> u64 {
