@@ -170,11 +170,14 @@ async fn work_refused_by_a_restart_is_sent_to_the_next_daemon() {
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
     // Work looks first whether the daemon should be replaced.
     fx.ruvi.take("service/start", &answer(RUNNING, false)).await;
-    let (tx, rx) = channel();
-    wait_for(&played, "agent/prompt", tx);
-    tokio::task::spawn_blocking(move || rx.recv().unwrap())
-        .await
-        .unwrap();
+    // Both, as `cut` misses a connection the daemon has not taken yet.
+    for method in ["daemon/attach", "agent/prompt"] {
+        let (tx, rx) = channel();
+        wait_for(&played, method, tx);
+        tokio::task::spawn_blocking(move || rx.recv().unwrap())
+            .await
+            .unwrap();
+    }
 
     *played.restarting.lock().unwrap() = false;
     played.cut();
