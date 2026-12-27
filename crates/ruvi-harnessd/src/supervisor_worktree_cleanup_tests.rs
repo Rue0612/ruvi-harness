@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::chats::ChatKey;
 use crate::config::HarnessConfig;
 use crate::supervisor::Supervisor;
+use crate::supervisor_proofs::PROOFS_DIR;
 use crate::team_goals::NewGoal;
 use crate::worktrees::WorktreeStore;
 
@@ -244,4 +245,60 @@ fn ignored_files_keep_a_worktree_with_no_chat() {
     let mut cleaned = fx.clean();
     cleaned.sort();
     assert_eq!(cleaned, [mine.id, agent.id]);
+}
+
+/// The limit counts the test builds too, which are most of it.
+#[test]
+fn room_is_made_from_finished_worktrees_only() {
+    const LIMIT: u64 = 1 << 20;
+    let mut fx = Fixture::new();
+    let limited = HarnessConfig {
+        max_disk_bytes: LIMIT,
+        ..HarnessConfig::default()
+    };
+    fx.sup = Supervisor::with_config(fx.sup.collective.data_dir(), limited);
+    let (newer, older, working) = (fx.agent(20), fx.agent(10), fx.agent(1));
+    working.work();
+    fx.sup.make_room(&fx.store).unwrap();
+    assert!(older.path.exists(), "there is room");
+
+    let agents = fx.sup.agents_dir(&fx.store);
+    let build = |agent: &Made| {
+        let dir = agents.join(&agent.id).join(PROOFS_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("build"), vec![1; usize::try_from(LIMIT).unwrap()]).unwrap();
+    };
+    build(&older);
+    fx.sup.make_room(&fx.store).unwrap();
+    assert!(!older.path.exists() && newer.path.exists());
+
+    build(&working);
+    let (_, why) = fx.sup.make_room(&fx.store).unwrap_err();
+    assert!(why.contains("the limit is 0.0 GiB"), "{why}");
+    assert!(!newer.path.exists() && working.path.exists());
+}
+
+/// Neither a new agent nor an old chat whose worktree is gone gets one, and
+/// the refusal says what to do.
+#[test]
+fn no_worktree_is_made_above_the_disk_limit() {
+    let mut fx = Fixture::new();
+    let (config, problem) = HarnessConfig::from_value(&json!({
+        "max_disk_bytes": 0,
+        "agents": { "claude": { "kind": "driver", "command": ["/bin/true"] } },
+    }));
+    assert_eq!(problem, None);
+    fx.sup = Supervisor::with_config(fx.sup.collective.data_dir(), config);
+    let old = fx.agent(1);
+    fx.store.remove(&old.id, false).unwrap();
+
+    let repo = fx.store.repo_root();
+    let new = json!({ "repoPath": repo, "backend": "claude" });
+    let (_, why) = fx.sup.handle_agent_start(new).unwrap_err();
+    assert!(why.contains("raise `max_disk_bytes`"), "{why}");
+    let again = json!({ "repoPath": repo, "id": old.id });
+    let (_, why) = fx.sup.handle_chat_continue(again).unwrap_err();
+    assert!(why.contains("raise `max_disk_bytes`"), "{why}");
+    assert_eq!(fx.store.list().unwrap().len(), 0);
+    assert!(fx.sup.chats.load(&fx.key(&old)).is_ok(), "the chat stays");
 }

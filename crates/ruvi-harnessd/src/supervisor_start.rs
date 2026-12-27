@@ -82,6 +82,7 @@ impl Supervisor {
         lease_id: u64,
         prepare: impl FnOnce(&AgentWorktree) -> Result<(), RpcError>,
     ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
+        self.make_room(store)?;
         let start = self.saved_start(store).map_err(err_code(WORKTREE_ERROR))?;
         // No cleanup sees the worktree before its agent has it.
         let alone = self.chats.alone();
@@ -143,6 +144,12 @@ impl Supervisor {
         hold: Hold,
         chat: &mut Chat,
     ) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
+        if store
+            .get(&chat.id)
+            .map_or(true, |worktree| worktree.missing)
+        {
+            self.make_room(store)?;
+        }
         // Git keeps the record of a locked worktree whose directory is gone,
         // and then refuses to make it again.
         let (worktree, remade) = store
