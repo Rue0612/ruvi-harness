@@ -240,7 +240,7 @@ A key you write replaces the driver's default completely.
 
 New `sites` count once the harness restarts: by itself when no agent works, or with `:Harness restart`, which stops the agents at work. A site you remove closes at once.
 
-Agents and the harness see none of your files outside the project, so an agent that needs them doesn't work: `home_files` and `tool_paths` stop it with a message ([decision 0083](./docs/decisions/0083-ruvi-makes-every-sandbox.md)).
+Agents and the harness see none of your files outside the project, so an agent that needs them doesn't work: `home_files` and `tool_paths` stop it with a message ([decision 0085](./docs/decisions/0085-ruvi-makes-every-sandbox.md)).
 
 A driver can also fix files in the agent's home, such as the settings that turn the agent's own tools off. They are the same for every agent. Neither the agent nor your config can change them ([decision 0028](./docs/decisions/0028-files-the-driver-fixes.md)).
 

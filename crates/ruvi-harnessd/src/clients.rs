@@ -1,6 +1,6 @@
 //! The daemon's clients: Ruvi's service opens and checks each connection
 //! outside the daemon's sandbox, and passes it in (decision `0082`). The
-//! daemon itself never listens (decision `0083`).
+//! daemon itself never listens (decision `0085`).
 
 use std::ffi::OsStr;
 use std::os::unix::net::UnixStream;

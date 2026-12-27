@@ -1,6 +1,6 @@
 # 0079. One place asks for every sandbox
 
-Accepted, 2026-12-27. Since [0083](./0083-ruvi-makes-every-sandbox.md) `Sandboxes` asks Ruvi's service, so what it says about `bwrap` is history.
+Accepted, 2026-12-27. Since [0085](./0085-ruvi-makes-every-sandbox.md) `Sandboxes` asks Ruvi's service, so what it says about `bwrap` is history.
 
 **Decision:** everything the daemon confines (agents, commands, sign-in, the model check, the indexer, proofs, file merges and the Git reader) is a `SandboxRequest`, and only `Sandboxes` knows how a sandbox is made.
 

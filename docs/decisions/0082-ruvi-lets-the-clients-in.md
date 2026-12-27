@@ -1,6 +1,6 @@
 # 0082. Ruvi's service lets the clients in
 
-Accepted, 2026-12-27. Decision [0083](./0083-ruvi-makes-every-sandbox.md) removes the daemon that is started by hand. Changes how clients reach the daemon in [0074](./0074-one-daemon-that-ends-cleanly.md). Rue decided that services run only in a sandbox.
+Accepted, 2026-12-27. Decision [0085](./0085-ruvi-makes-every-sandbox.md) removes the daemon that is started by hand. Changes how clients reach the daemon in [0074](./0074-one-daemon-that-ends-cleanly.md). Rue decided that services run only in a sandbox.
 
 **Decision:**
 - **The daemon doesn't listen** when Ruvi's service (`ruvi-services`) runs it. Ruvi's service listens outside the sandbox, checks that the client is the same user (`SO_PEERCRED`), and passes the open connection in.

@@ -1,6 +1,6 @@
 # 0006. Agents are `agents.<id>` tables, and Ruvi installs their drivers
 
-Accepted, 2026-12-16. Decision 0083 removes `tool_paths` and `home_files`. [0087](./0087-only-the-sites-you-list.md) renames `egress_hosts` to `sites`, which has no driver default.
+Accepted, 2026-12-16. Decision 0085 removes `tool_paths` and `home_files`. [0087](./0087-only-the-sites-you-list.md) renames `egress_hosts` to `sites`, which has no driver default.
 
 **Decision:**
 - `backends` becomes `[plugin.ruvi-harness.config.agents.<id>]`. The old name is refused with an error that names the new one.

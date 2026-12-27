@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a command beside Ruvi's side of a service's sandboxes, so the tests
-# that need a real sandbox get one. Only Ruvi makes sandboxes (decision 0083).
+# that need a real sandbox get one. Only Ruvi makes sandboxes (decision 0085).
 #
 # It builds Ruvi from the commit pinned in Cargo.toml. Linux only: needs a
 # bubblewrap that Ruvi accepts, and unprivileged user namespaces.
