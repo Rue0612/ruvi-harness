@@ -4,16 +4,17 @@
 //! Every word and count comes from the daemon's `agent/list` and from what
 //! waits for the user in this Ruvi; nothing is guessed.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::config::KeysConfig;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::chat_output::{ChatOut, tool};
+use crate::other_ruvis_said;
 use crate::outcome::Agent;
 use crate::team_list::{OnTeam, Teams};
 use crate::team_map::{self, Born, Scene};
@@ -24,6 +25,8 @@ use crate::team_tidy::Tidy;
 /// What the cards send for `<CR>` on an agent, and for a new one.
 pub const OPEN: &str = "open";
 pub const NEW: &str = "new";
+/// What `<CR>` does on an agent of another Ruvi.
+const WHERE: &str = "where it is";
 /// What a card with an agent sends to change its model.
 pub const MODEL: &str = "model";
 /// The action of a card that changes the spending limits of its agent.
@@ -43,9 +46,9 @@ pub const WARN: &str = "warn";
 pub const OK: &str = "ok";
 
 /// What an agent does, as `agent/list` says it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum State {
+pub enum State {
     Idle,
     Working,
     Waiting,
@@ -85,9 +88,58 @@ pub struct OnMap {
     state: State,
     task: Option<String>,
     now: Option<String>,
+    /// It is in the project of another Ruvi, where everything about it
+    /// happens.
+    #[serde(skip)]
+    pub elsewhere: bool,
 }
 
 impl OnMap {
+    /// An agent that another Ruvi has in its `project`.
+    pub fn elsewhere(project: &Path, agent: other_ruvis_said::Agent) -> Self {
+        Self {
+            id: agent.id,
+            repo_root: project.to_owned(),
+            // Its own Ruvi knows that.
+            worktree: PathBuf::new(),
+            backend: String::new(),
+            model: None,
+            state: agent.state,
+            task: agent.task,
+            now: agent.now,
+            elsewhere: true,
+        }
+    }
+
+    /// The id of its card. A worktree belongs to one agent, whatever its id.
+    pub fn card_id(&self) -> String {
+        if self.elsewhere {
+            // Such an id is one plain name, so no two are the same path.
+            card_id("e", &self.repo_root.join(&self.id))
+        } else {
+            card_id("a", &self.worktree)
+        }
+    }
+
+    /// What the other Ruvis are told about it.
+    pub fn said(&self) -> other_ruvis_said::Agent {
+        other_ruvis_said::Agent {
+            id: self.id.clone(),
+            state: self.state,
+            task: self.task.clone(),
+            now: self.shown_now(),
+        }
+    }
+
+    /// What it does now, with paths from its worktree.
+    fn shown_now(&self) -> Option<String> {
+        let worktree = format!("{}/", self.worktree.display());
+        self.now.as_deref().map(|now| match tool(now, &worktree) {
+            ChatOut::Tool { text, .. } => text,
+            ChatOut::Block(..) | ChatOut::Stream(_) => String::new(),
+        })
+    }
+
     /// Whether it waits for the user.
     pub fn waits(&self) -> bool {
         self.state == State::Waiting
@@ -101,6 +153,9 @@ pub struct Running {
     pub seen: u64,
     #[serde(flatten)]
     pub teams: Teams,
+    /// The projects of the other Ruvis, also those without agents.
+    #[serde(skip)]
+    pub elsewhere: BTreeSet<PathBuf>,
 }
 
 /// A map, ready to send.
@@ -113,6 +168,8 @@ pub struct Cards {
     pub first: Option<String>,
     /// The agent of each card.
     pub agents: HashMap<String, OnMap>,
+    /// The card of each project of another Ruvi.
+    pub elsewhere: HashMap<PathBuf, String>,
     /// The goal or the task of each card of a team.
     pub teams: HashMap<String, OnTeam>,
     /// Every card says its map and its place, so changes go one by one.
@@ -221,6 +278,7 @@ pub fn cards(
         let scene = Scene {
             agents: &agents,
             teams,
+            elsewhere: &running.elsewhere,
             needs,
             own,
             keys,
@@ -232,6 +290,13 @@ pub fn cards(
     for agent in &agents {
         projects.entry(&agent.repo_root).or_default().push(agent);
     }
+    for root in &running.elsewhere {
+        projects.entry(root).or_default();
+    }
+    // The open project is there also before it has an agent.
+    if let Some(own) = own.filter(|_| !running.elsewhere.is_empty()) {
+        projects.entry(own).or_default();
+    }
     if projects.is_empty() {
         projects.insert(own.unwrap_or(Path::new("")), Vec::new());
     }
@@ -241,6 +306,7 @@ pub fn cards(
         summary: summary(projects.len(), Counts::of(&agents)),
         first: None,
         agents: HashMap::new(),
+        elsewhere: HashMap::new(),
         teams: HashMap::new(),
         placed: false,
         born: Vec::new(),
@@ -255,15 +321,24 @@ pub fn cards(
             continue;
         }
         let project = card_id("p", root);
-        map.nodes.push(project_card(&project, root, agents, &new));
+        // An agent starts only in the project of this Ruvi.
+        let new = (!running.elsewhere.contains(*root)).then_some(&new);
+        map.nodes.push(project_card(&project, root, agents, new));
+        if new.is_none() {
+            map.elsewhere.insert(root.to_path_buf(), project.clone());
+        }
         for agent in agents {
             if map.nodes.len() == MAX_CARDS {
                 left_out += 1;
                 continue;
             }
-            // A worktree belongs to one agent, whatever its id.
-            let id = card_id("a", &agent.worktree);
-            map.nodes.push(agent_card(&id, agent, &new, keys));
+            let id = agent.card_id();
+            // Ruvi refuses a map with a card that is there twice.
+            if map.agents.contains_key(&id) {
+                left_out += 1;
+                continue;
+            }
+            map.nodes.push(agent_card(&id, agent, new, keys));
             // A Ruvi without this layout doesn't know this style and refuses
             // the map, instead of showing it as a review's.
             map.edges
@@ -307,7 +382,7 @@ pub fn project_name(root: &Path) -> String {
     )
 }
 
-fn project_card(id: &str, root: &Path, agents: &[&OnMap], new: &Value) -> Value {
+fn project_card(id: &str, root: &Path, agents: &[&OnMap], new: Option<&Value>) -> Value {
     let name = project_name(root);
     let lines = if agents.is_empty() {
         vec![vec![span("no agents yet", MUTED)]]
@@ -320,19 +395,14 @@ fn project_card(id: &str, root: &Path, agents: &[&OnMap], new: &Value) -> Value 
     json!({
         "id": id,
         "title": cut_chars(&name, MAX_TEXT),
-        "actions": [new],
+        "actions": new.into_iter().collect::<Vec<_>>(),
         "card": { "label": "PROJECT", "border": "double", "style": INFO, "lines": lines },
     })
 }
 
 /// What an agent does now, or needs from the user.
 pub fn doing(agent: &OnMap) -> Value {
-    let worktree = format!("{}/", agent.worktree.display());
-    let now = agent.now.as_deref().map(|now| match tool(now, &worktree) {
-        ChatOut::Tool { text, .. } => text,
-        ChatOut::Block(..) | ChatOut::Stream(_) => String::new(),
-    });
-    match (agent.state, now) {
+    match (agent.state, agent.shown_now()) {
         (State::Waiting, now) => span(&format!("Needs you: {}", now.unwrap_or_default()), WARN),
         (State::Working, Some(now)) => span(&format!("Now: {now}"), MUTED),
         (State::Working, None) => span("Turn started", MUTED),
@@ -359,16 +429,20 @@ pub fn agent_actions(agent: &OnMap, keys: &KeysConfig) -> impl Iterator<Item = V
     model_action(agent, keys).into_iter().chain([limit])
 }
 
-pub fn agent_card(id: &str, agent: &OnMap, new: &Value, keys: &KeysConfig) -> Value {
+/// The card of `agent`. One of another Ruvi only says where it is.
+pub fn agent_card(id: &str, agent: &OnMap, new: Option<&Value>, keys: &KeysConfig) -> Value {
     let task = match &agent.task {
         Some(task) => vec![span("Task: ", MUTED), span(task, DEFAULT)],
         None => vec![span("No message yet", MUTED)],
     };
     let now = doing(agent);
     let style = agent.state.style();
-    let mut actions = vec![json!({ "id": OPEN, "label": "open" })];
-    actions.push(new.clone());
-    actions.extend(agent_actions(agent, keys));
+    let open = if agent.elsewhere { WHERE } else { "open" };
+    let mut actions = vec![json!({ "id": OPEN, "label": open })];
+    actions.extend(new.cloned());
+    if !agent.elsewhere {
+        actions.extend(agent_actions(agent, keys));
+    }
     json!({
         "id": id,
         "title": cut_chars(&agent.id, MAX_TEXT),

@@ -7,6 +7,7 @@ use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::other_ruvis::OtherRuvis;
 
 const FLOW: u64 = 4;
 
@@ -70,6 +71,7 @@ impl Rig {
             root: Some("/p".into()),
             data_dir: self.dir.path().to_owned(),
             socket: self.dir.path().join(DEFAULT_SOCKET_NAME).into(),
+            others: OtherRuvis::default(),
         };
         tokio::spawn(async move {
             map.open(&host, Chats::default(), place, &KeysConfig::default())
@@ -158,6 +160,7 @@ async fn without_a_daemon_the_user_reads_why() {
         root: None,
         data_dir: dir.path().to_owned(),
         socket: dir.path().join(DEFAULT_SOCKET_NAME).into(),
+        others: OtherRuvis::default(),
     };
     let map = AgentsMap::default();
     let opened = map
