@@ -264,7 +264,7 @@ fn an_env_file_with_too_many_sensitive_keys_is_refused() {
     let (src, dst) = (dir.path().join(".env"), dir.path().join("canary.env"));
     std::fs::write(
         &src,
-        "# A_KEY=x\nA_KEY=one\nexport B_TOKEN=two\nPORT=80\nC_SECRET=\n",
+        "# A_KEY=x\nA_KEY=first-one\nexport B_TOKEN=second-one\nPORT=80\nC_SECRET=\n",
     )
     .unwrap();
     let mut reg = CanaryRegistry::new();

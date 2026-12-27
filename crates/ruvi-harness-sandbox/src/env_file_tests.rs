@@ -4,7 +4,8 @@ use std::fs;
 use std::io;
 
 use crate::canary::{
-    CANARY_PREFIX, CanaryRegistry, ScanVerdict, SecretScanner, write_canary_env_file,
+    CANARY_PREFIX, CanaryRegistry, ScanVerdict, SecretScanner, build_canary_env,
+    write_canary_env_file,
 };
 
 /// Room for every value of the small files below.
@@ -88,8 +89,8 @@ fn a_hash_inside_quotes_belongs_to_the_value() {
 #[test]
 fn an_unquoted_hash_is_read_both_ways() {
     assert_read("API_KEY=abcdefgh#12345", &["abcdefgh", "abcdefgh#12345"]);
-    assert_read("API_KEY=ab#cdefgh", &["ab#cdefgh"]);
-    assert_read("API_KEY=ab #cdefgh", &["ab #cdefgh"]);
+    assert_read("SERVICE_AUTH=ab#cdefgh", &["ab#cdefgh"]);
+    assert_read("SERVICE_AUTH=ab #cdefgh", &["ab #cdefgh"]);
     assert_read("API_KEY=#abcdefgh", &["#abcdefgh"]);
 }
 
@@ -189,4 +190,78 @@ fn each_line_of_a_value_counts_towards_the_limit() {
     let err = overlay(original, 2).map(|(text, _)| text).unwrap_err();
     assert!(err.to_string().contains("max_env_secrets"), "{err}");
     overlay(original, 3).unwrap();
+}
+
+#[test]
+fn a_short_password_key_or_token_refuses_the_file() {
+    for assignment in [
+        "DB_PASSWORD=abc12",
+        "PGPASSWORD=12345",
+        "MYSQL_PWD='abc'",
+        "SMTP_PASS=abc",
+        "API_KEY=\"abc12\"",
+        "apiKey=abc12",
+        "sshKey=abc12",
+        "export GITHUB_TOKEN=abc12",
+        "JWT_SECRET_DEV=abc12",
+        "TOKEN_2=abc12",
+        "AWS_CREDENTIALS=abc",
+        "API_KEY=abc # for local runs",
+        "API_KEY=ab#cdefgh",
+        "API_KEY=#ab12",
+        r#"API_KEY="ab\"cd""#,
+        "API_KEY=ab''''cd",
+    ] {
+        let original = format!("PORT=80\n# note\n{assignment}\n");
+        assert_refused(&original, 3, "too short");
+        let err = overlay(&original, LIMIT).map(|(text, _)| text).unwrap_err();
+        let value = assignment.split_once('=').unwrap().1;
+        assert!(!err.to_string().contains(value), "{err}");
+        let mut registry = CanaryRegistry::new();
+        assert!(
+            build_canary_env(&original, &mut registry).is_err(),
+            "{assignment}"
+        );
+        assert!(registry.tokens().is_empty());
+    }
+}
+
+/// A name that can refuse a short value protects a longer one.
+#[test]
+fn a_longer_pwd_is_protected() {
+    assert_read("MYSQL_PWD=abcdefgh", &["abcdefgh"]);
+}
+
+#[test]
+fn a_refusal_names_the_key_and_the_first_line_of_the_value() {
+    assert_refused("A=\"x\ny\"\r\nDB_PASSWORD='ab'\r\n", 3, "sets DB_PASSWORD ");
+}
+
+#[test]
+fn short_ordinary_values_do_not_refuse_the_file() {
+    for assignment in [
+        "API_PORT=3000",
+        "API_PROVIDER=aws",
+        "AUTH_MODE=jwt",
+        "MAX_TOKENS=4000",
+        "TOKEN_TTL=3600",
+        "tokenTtl=3600",
+        "TOKEN_EXPIRES_IN=1h",
+        "PASSWORD_MIN_LENGTH=8",
+        "SSH_KEY_TYPE=rsa",
+        "KEY_ID=7",
+        "USE_TOKEN=true",
+        "PASS_THROUGH=off",
+        "BYPASS=abc",
+        "COISA=abc12",
+        "DB_PASSWORD=",
+        "DB_PASSWORD=\"\"",
+        "DB_PASSWORD= # set me",
+        "DB_PASSWORD=abc123",
+    ] {
+        assert!(
+            overlay(&format!("{assignment}\n"), LIMIT).is_ok(),
+            "{assignment}"
+        );
+    }
 }
