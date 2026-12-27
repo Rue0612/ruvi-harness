@@ -103,7 +103,7 @@ pub fn run_fake_driver() {
                 );
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
-            "driver/prompt" if team_asks::needs_a_yes(&msg["params"]["prompt"]) => {
+            "driver/prompt" if needs_a_command(&msg["params"]["prompt"]) => {
                 let prompt = msg["params"]["prompt"].as_str().unwrap_or_default();
                 team_asks::work(prompt, &mut || ask_permission(&mut out, &mut lines));
                 say(&mut out, &id.unwrap(), "done");
@@ -144,6 +144,12 @@ pub fn run_fake_driver() {
             _ => {}
         }
     }
+}
+
+/// Whether `prompt` is for [`team_asks::work`]. An agent that talks in forms
+/// hears the user's answer too, and that one is not for a command.
+fn needs_a_command(prompt: &Value) -> bool {
+    team_asks::needs_a_yes(prompt) && !is_form_prompt(prompt.as_str().unwrap_or_default())
 }
 
 /// Asks the daemon to let a command run, as a driver does, and answers with
