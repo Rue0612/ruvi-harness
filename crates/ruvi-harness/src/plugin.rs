@@ -58,7 +58,6 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
     Capability::EditorRead,
     Capability::ProjectRead,
     Capability::ListenLocal,
-    Capability::Service,
 ];
 
 #[cfg(unix)]
