@@ -16,11 +16,12 @@
 //! keeps running; `:harness chat` lists the chats, and opening one starts its
 //! agent again if it ended (harness decision `0024`).
 
+use crate::daemon::Daemon;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
     ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
     UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams,
@@ -64,7 +65,7 @@ pub struct Target {
     /// The project the agent works on.
     pub project_root: PathBuf,
     /// `daemon.sock`.
-    pub socket: PathBuf,
+    pub socket: Daemon,
 }
 
 /// One open chat tab.
@@ -333,7 +334,7 @@ impl Chats {
         if chat.outbox.close() {
             let target = chat.target;
             tokio::task::spawn_blocking(move || {
-                if let Err(err) = DaemonClient::new(&target.socket).call(
+                if let Err(err) = DaemonClient::new(&target.socket).quiet().call(
                     "agent/cancel",
                     &json!({ "repoPath": target.project_root, "id": target.id }),
                 ) {

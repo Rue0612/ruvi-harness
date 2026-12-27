@@ -37,6 +37,8 @@ mod chats_view;
 pub mod commands;
 pub mod complete;
 pub mod confirm;
+#[cfg(unix)]
+pub mod daemon;
 mod diagnostics;
 #[cfg(unix)]
 mod home;

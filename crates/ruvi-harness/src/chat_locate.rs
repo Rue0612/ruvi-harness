@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::worktrees::{AgentWorktree, WorktreeError};
 use serde_json::{Value, json};
 

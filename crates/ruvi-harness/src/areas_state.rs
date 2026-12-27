@@ -1,11 +1,14 @@
 //! What the screen of a project's teams holds, and what it asks the daemon
 //! and the user (harness decision `0044`).
 
+use crate::daemon::Daemon;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use ruvi_harnessd::backend::permission::cut_chars;
-use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::client::ClientError;
+
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::config::TeamKeys;
 use ruvi_plugin_sdk::protocol::{ConfirmChoice, INVALID_PARAMS, Level, UiConfirmParams};
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -35,7 +38,7 @@ pub struct Source {
     /// The project.
     pub root: PathBuf,
     /// `daemon.sock`.
-    pub socket: PathBuf,
+    pub socket: Daemon,
     pub keys: TeamKeys,
 }
 

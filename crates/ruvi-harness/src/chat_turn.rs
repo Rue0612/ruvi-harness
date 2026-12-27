@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::agent_team::{AGENT_TEAM, CHOICE, TeamChoice};
-use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
 use ruvi_plugin_sdk::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND, TabRef};
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -214,7 +214,9 @@ impl Turn {
 /// Whether the agent of `target` still runs. A daemon that doesn't answer
 /// says nothing about it.
 fn is_at_work(target: &Target, worktree: &Path) -> bool {
-    let listed = DaemonClient::new(&target.socket).call("agent/list", &Value::Null);
+    let listed = DaemonClient::new(&target.socket)
+        .quiet()
+        .call("agent/list", &Value::Null);
     listed.map_or(true, |list| is_running(&list, &target.id, worktree))
 }
 

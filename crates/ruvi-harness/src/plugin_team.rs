@@ -2,13 +2,14 @@
 //! one is a key of theirs: the daemon takes these calls only from its
 //! socket, which no agent has.
 
+use crate::daemon::Daemon;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::backend::permission::cut_chars;
-use ruvi_harnessd::client::DaemonClient;
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::protocol::{
     ChatMapParams, ConfirmChoice, Level, UiConfirmParams, UiPendingOpenParams,
@@ -44,7 +45,7 @@ struct Doing {
     host: Host,
     chats: Chats,
     about: OnTeam,
-    socket: PathBuf,
+    socket: Daemon,
     start: Start,
     map: AgentsMap,
     waits: TeamWaits,
@@ -256,7 +257,7 @@ impl Plugin {
         tokio::spawn(
             self.waits
                 .clone()
-                .follow(host, chats, root, session.socket()),
+                .follow(host, chats, root, session.socket().passive()),
         );
     }
 

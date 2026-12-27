@@ -72,9 +72,12 @@ async fn the_list_goes_once_and_not_to_an_older_ruvi() {
     fake(dir.path(), &[("agent/list", running())]);
     let waits = TeamWaits::default();
     let socket = dir.path().join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
-    let follow = waits
-        .clone()
-        .follow(ruvi.host.clone(), Chats::default(), "/p".into(), socket);
+    let follow = waits.clone().follow(
+        ruvi.host.clone(),
+        Chats::default(),
+        "/p".into(),
+        socket.into(),
+    );
     let following = tokio::spawn(follow);
     let sent = ruvi.call().await;
     assert_eq!(sent["method"], methods::UI_PENDING);

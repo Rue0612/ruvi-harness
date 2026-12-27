@@ -33,6 +33,8 @@ use crate::commands::{
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
+#[cfg(unix)]
+use crate::daemon::Daemon;
 use crate::diagnostics;
 #[cfg(unix)]
 use crate::home::{Home, Place};
@@ -56,6 +58,18 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
     Capability::EditorRead,
     Capability::ProjectRead,
     Capability::ListenLocal,
+    Capability::Service,
+];
+
+/// The notifications that the user's own keys send.
+#[cfg(unix)]
+const USER_ACTS: &[&str] = &[
+    methods::UI_INPUT_SUBMIT,
+    methods::HOME_SHOW,
+    methods::HOME_ACTION,
+    methods::UI_KEY,
+    methods::UI_PENDING_OPEN,
+    methods::CHAT_OPEN,
 ];
 
 #[cfg(unix)]
@@ -112,12 +126,14 @@ struct Session {
     root: Option<PathBuf>,
     data_dir: PathBuf,
     config: Arc<HarnessConfig>,
+    #[cfg(unix)]
+    daemon: Daemon,
 }
 
 impl Session {
-    fn socket(&self) -> PathBuf {
-        self.data_dir
-            .join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME)
+    #[cfg(unix)]
+    fn socket(&self) -> Daemon {
+        self.daemon.clone()
     }
 
     #[cfg(unix)]
@@ -231,6 +247,11 @@ impl Plugin {
             }
             methods::SHUTDOWN => Ok(Value::Null),
             methods::COMMAND_RUN => {
+                #[cfg(unix)]
+                {
+                    self.new_action();
+                    self.check_daemon();
+                }
                 let run: CommandRunParams = serde_json::from_value(params).map_err(invalid)?;
                 self.tell_problems();
                 self.command(&run);
@@ -244,6 +265,11 @@ impl Plugin {
     }
 
     fn notification(&mut self, method: &str, params: Value) -> Flow {
+        #[cfg(unix)]
+        if USER_ACTS.contains(&method) {
+            self.new_action();
+            self.check_daemon();
+        }
         match method {
             #[cfg(unix)]
             methods::UI_INPUT_SUBMIT => self.submit(params),
@@ -307,7 +333,16 @@ impl Plugin {
         let (config, problem) = HarnessConfig::from_value(&params.config);
         self.problems.extend(problem);
         self.granted = params.granted;
+        #[cfg(unix)]
+        let daemon = Daemon::started_by(
+            self.host.clone(),
+            params
+                .data_dir
+                .join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME),
+        );
         self.session = Some(Session {
+            #[cfg(unix)]
+            daemon,
             root: params.root,
             data_dir: params.data_dir,
             config: Arc::new(config),

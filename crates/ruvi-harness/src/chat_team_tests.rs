@@ -63,7 +63,7 @@ async fn team_turn(choice: Value, count: usize) -> (Vec<Value>, Vec<Value>) {
     let target = Target {
         id: "a-1".to_owned(),
         project_root: PathBuf::from("/p"),
-        socket: dir.path().join(DEFAULT_SOCKET_NAME),
+        socket: dir.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     let start = Start {
         mode: Mode::Plan,
