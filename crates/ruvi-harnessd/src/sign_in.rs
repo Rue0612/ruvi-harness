@@ -5,12 +5,14 @@
 //! Agents see it read-only, so none of them can renew it. The driver does,
 //! run here without an agent, before each start and while an agent runs.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
+use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -45,9 +47,50 @@ const RENEW_EVERY: Duration = Duration::from_secs(120);
 /// Most characters shown of what the driver says.
 const MAX_SHOWN: usize = 300;
 
+/// Per-agent locks keyed by canonical agent sign-in directory (`sign-in/agent-<id>`).
 /// Two programs must not renew the same login at once: the second would use
-/// what the first already spent.
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+/// what the first already spent. Different agents use isolated directories and
+/// must not block each other.
+static SIGN_IN_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+
+/// Returns a stable canonical key for `path`, resolving the deepest existing
+/// ancestor when `path` has not been created yet.
+fn lock_key(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    let mut missing = Vec::new();
+    let mut current = path;
+    while let Some(parent) = current.parent() {
+        if let Some(name) = current.file_name() {
+            missing.push(name.to_os_string());
+        }
+        let probe = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        if let Ok(mut canon) = fs::canonicalize(probe) {
+            for part in missing.into_iter().rev() {
+                canon.push(part);
+            }
+            return canon;
+        }
+        current = parent;
+    }
+    path.to_path_buf()
+}
+
+/// Returns the per-agent mutex for `dir`, holding the outer table lock only
+/// during lookup or insertion.
+fn lock_for(dir: &Path) -> Arc<Mutex<()>> {
+    let key = lock_key(dir);
+    let mut locks = SIGN_IN_LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(locks.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
+}
 
 /// Who is signed in, as the driver says.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -136,9 +179,17 @@ impl SignIn {
     }
 
     fn step(&self, step: &str) -> Result<Option<Account>, String> {
+        self.step_with(|| self.run(step))
+    }
+
+    fn step_with<F>(&self, run: F) -> Result<Option<Account>, String>
+    where
+        F: FnOnce() -> Result<Ended, LaunchError>,
+    {
         self.check_hosts()?;
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-        let ended = self.run(step).map_err(|err| self.problem(&err.to_string()));
+        let lock = lock_for(&self.dir);
+        let _one = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let ended = run().map_err(|err| self.problem(&err.to_string()));
         self.answer(ended?)
     }
 
@@ -291,28 +342,5 @@ fn dir_name(agent: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::path::Component;
-
-    use super::*;
-
-    #[test]
-    fn an_account_is_read_whatever_its_date_looks_like() {
-        for (date, ends_at) in [(r#""2027-01-01""#, Some("2027-01-01")), ("17", None)] {
-            let line = format!(r#"{{"account":{{"name":"me","endsAt":{date}}}}}"#);
-            let account = serde_json::from_str::<Answer>(&line).unwrap().account;
-            assert_eq!(account.unwrap().ends_at.as_deref(), ends_at);
-        }
-    }
-
-    #[test]
-    fn no_agent_name_leaves_the_directory() {
-        for name in ["claude", "", ".", "..", "../x", "/etc", "a/b"] {
-            let dir = dir_name(name);
-            let mut parts = Path::new(&dir).components();
-            assert!(matches!(parts.next(), Some(Component::Normal(_))), "{name}");
-            assert_eq!(parts.next(), None, "{name}");
-        }
-        assert_ne!(dir_name("a/b"), dir_name("a%2Fb"));
-    }
-}
+#[path = "sign_in_tests.rs"]
+mod tests;
