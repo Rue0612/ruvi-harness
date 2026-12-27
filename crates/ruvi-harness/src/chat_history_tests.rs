@@ -113,7 +113,7 @@ async fn a_chat_that_cannot_be_saved_says_so_once() {
     let target = Target {
         id: ID.to_owned(),
         project_root: "/p".into(),
-        socket: dir.path().join("daemon.sock"),
+        socket: dir.path().join("daemon.sock").into(),
     };
     let saver = Saver::new(ruvi.host.clone());
     let feed = Feed::new(ruvi.host.clone(), 1, News::default());
@@ -193,7 +193,7 @@ fn concurrent_compaction_reset_restarts_read_cleanly() {
     let target = Target {
         id: ID.to_owned(),
         project_root: "/p".into(),
-        socket,
+        socket: socket.into(),
     };
     let blocks = read(&target).unwrap();
     server.join().unwrap();

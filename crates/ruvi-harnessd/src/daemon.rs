@@ -13,6 +13,8 @@ use crate::client::{ClientError, DaemonClient};
 use crate::connection::{ConnectionLimiter, MAX_DAEMON_CONNECTIONS, serve_connection};
 use crate::daemon_lock::DaemonLock;
 use crate::lifetime::UNUSED_GRACE;
+use crate::service_dirs::ServiceDirs;
+use crate::shared::SharedDir;
 use crate::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use crate::supervisor::{METHOD_NOT_FOUND, Supervisor};
 use crate::trusted_config::load_trusted_config;
@@ -30,12 +32,10 @@ const SOCKET_EVERY: Duration = Duration::from_secs(1);
 /// What the daemon starts with.
 #[derive(Debug)]
 pub struct Options {
-    /// Where everything is kept.
-    pub data_dir: PathBuf,
+    /// Its folders and the user's config.
+    pub dirs: ServiceDirs,
     /// The socket, or none for the one in `data_dir`.
     pub socket: Option<PathBuf>,
-    /// The user's config.
-    pub config: PathBuf,
     /// Ends once no Ruvi is open and nothing is at work.
     pub exit_when_unused: bool,
 }
@@ -51,9 +51,13 @@ fn socket_of(data_dir: &Path, socket: Option<PathBuf>) -> PathBuf {
 /// Why it can't start, for the user.
 pub fn serve(options: Options) -> Result<(), String> {
     let Options {
-        data_dir,
+        dirs:
+            ServiceDirs {
+                data: data_dir,
+                shared,
+                config,
+            },
         socket,
-        config,
         exit_when_unused,
     } = options;
     // Fail closed: this file is trusted policy, so a malformed one must
@@ -68,9 +72,12 @@ pub fn serve(options: Options) -> Result<(), String> {
     let listener =
         DaemonSocket::bind(&socket_path).map_err(|err| format!("cannot bind socket: {err}"))?;
     let listener = Arc::new(listener);
-    let supervisor = Supervisor::with_config(data_dir, trusted).with_config_file(config);
+    let supervisor = Supervisor::with_shared(data_dir, SharedDir::new(&shared), trusted)
+        .with_config_file(config);
     // Before any client can ask: only now this daemon has the socket.
     supervisor.bring_teams_back();
+    let telling = supervisor.clone();
+    thread::spawn(move || telling.keep_telling());
     let tidying = supervisor.clone();
     thread::spawn(move || {
         loop {

@@ -12,7 +12,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use ruvi_harnessd::chats::messages::Block;
-use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::client::ClientError;
+
+use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{Level, MessageParams, methods};
 use serde::Deserialize;
 use serde_json::{Value, json};

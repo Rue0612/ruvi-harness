@@ -6,6 +6,7 @@
 //! the sign-in lasts and passes it into the zone.
 
 use std::fs;
+use std::io;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -13,6 +14,8 @@ use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{CALLBACK_SOCKET_NAME, LoopbackNetBridge, RunStop};
 use serde::Deserialize;
 
+use crate::file_lock::{FileLock, FileLockError};
+use crate::shared::open_or_make;
 use crate::sign_in::{Account, SignIn};
 use crate::sign_in_run::{Ended, follow};
 
@@ -21,6 +24,8 @@ const START: &str = "start";
 /// be renewed meanwhile, and the directory of its callback socket.
 const ZONE_DIR: &str = "zone-start";
 const CALLBACK_DIR: &str = "callback";
+/// Locked in the shared directory of the login while the user signs in.
+const LOCK_FILE: &str = "signing-in";
 /// Longest the user may take in the browser.
 const START_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Longest address of a page to open.
@@ -89,8 +94,9 @@ impl SignIn {
         let fail = |why: &str| StartError::Failed(self.problem(why));
         let failed = |err: &dyn std::fmt::Display| fail(&err.to_string());
 
+        let _only = self.only_window()?;
         let zone = self.zone(ZONE_DIR).map_err(|err| failed(&err))?;
-        let callback = self.dir().join(CALLBACK_DIR);
+        let callback = self.zones().join(CALLBACK_DIR);
         let _ = fs::remove_dir_all(&callback);
         ensure_private_dir(&callback).map_err(|err| failed(&err))?;
         let (command, _guard) = self
@@ -132,6 +138,23 @@ impl SignIn {
     }
 }
 
+impl SignIn {
+    /// Held while the user signs in: two windows of other projects would
+    /// write the same login.
+    fn only_window(&self) -> Result<FileLock, StartError> {
+        let failed = |err: io::Error| StartError::Failed(self.problem(&err.to_string()));
+        self.make_dirs().map_err(failed)?;
+        let file = open_or_make(&self.dir().join(LOCK_FILE)).map_err(failed)?;
+        FileLock::take(file).map_err(|err| match err {
+            FileLockError::Taken => StartError::Failed(self.problem(
+                "you are signing in to it in the window of another project; \
+                 finish or cancel that first",
+            )),
+            FileLockError::Io(err) => failed(err),
+        })
+    }
+}
+
 /// The page that a line of the driver asks to open.
 fn page_of(line: &str) -> Option<String> {
     let page = serde_json::from_str::<Page>(line).ok()?.open;
@@ -154,7 +177,13 @@ fn callback_port(page: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use serde_json::json;
+
     use super::*;
+    use crate::config_backends::BackendConfig;
+    use crate::shared::SharedDir;
 
     #[test]
     fn the_answer_comes_to_the_port_that_the_page_names() {
@@ -196,5 +225,34 @@ mod tests {
         assert!(first.is_stopped() && !second.is_stopped());
         signing_in.cancel();
         assert!(second.is_stopped());
+    }
+
+    /// The services of two projects have one login.
+    #[test]
+    fn only_one_window_signs_in_to_an_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config: BackendConfig = serde_json::from_value(json!({
+            "kind": "driver", "command": ["/opt/driver"],
+            "sign_in": {
+                "name": "Tool", "program": "Tool CLI",
+                "dir_env": "TOOL_DIR", "file": "login", "target": ".tool/login",
+                "hosts": ["login.example.com"],
+            },
+        }))
+        .unwrap();
+        let shared = SharedDir::new(&tmp.path().join("shared"));
+        let of = |project: &str, agent: &str| {
+            let data = tmp.path().join(project);
+            SignIn::new(&shared, &data, agent, &config, Path::new("/d")).unwrap()
+        };
+        let first = of("one", "tool").only_window().unwrap();
+        let Err(StartError::Failed(why)) = of("other", "tool").only_window() else {
+            panic!("two sign in at once");
+        };
+        assert!(why.contains("another project"), "{why}");
+        // Another agent has another login.
+        of("other", "tool-2").only_window().unwrap();
+        drop(first);
+        of("other", "tool").only_window().unwrap();
     }
 }
