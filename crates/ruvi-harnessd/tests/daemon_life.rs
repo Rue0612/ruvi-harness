@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use ruvi_harness_sandbox::private_fs;
 use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::daemon_lock::DaemonLock;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -122,6 +123,16 @@ impl Home {
         stream
     }
 
+    /// Deletes every file that the daemon has there.
+    fn delete_files(&self) {
+        for entry in std::fs::read_dir(self.data()).unwrap() {
+            let entry = entry.unwrap();
+            if !entry.file_type().unwrap().is_dir() {
+                std::fs::remove_file(entry.path()).unwrap();
+            }
+        }
+    }
+
     fn stop(&self) -> bool {
         self.command(&["stop"]).status().unwrap().success()
     }
@@ -199,7 +210,8 @@ fn stop_also_ends_a_daemon_that_is_starting() {
         let home = Home::new();
         let mut daemon = home.spawn(&[]);
         wait_until("no lock", || {
-            home.data().join("daemon.lock").exists().then_some(())
+            let free = DaemonLock::is_free(&home.data()).unwrap();
+            (!free).then_some(())
         });
         assert!(home.stop());
         // It took the lock before or after the stop looked, never between.
@@ -209,6 +221,38 @@ fn stop_also_ends_a_daemon_that_is_starting() {
         }
         daemon.wait();
     }
+}
+
+/// The plugin can write in the data directory, so what it deletes there must
+/// not hide a daemon that runs.
+#[test]
+fn no_deleted_file_hides_the_daemon() {
+    let home = Home::new();
+    let mut daemon = home.start(&[]);
+    home.delete_files();
+    assert!(home.stop());
+    assert!(!daemon.runs(), "stop said that it ended");
+}
+
+/// Nobody can reach it any more, so it must not stay behind.
+#[test]
+fn a_daemon_whose_socket_was_replaced_ends() {
+    let home = Home::new();
+    let mut daemon = home.start(&[]);
+    std::fs::remove_file(home.socket()).unwrap();
+    let _other = UnixListener::bind(home.socket()).unwrap();
+    assert!(daemon.wait().success());
+    assert!(home.socket().exists(), "it is not the daemon's to delete");
+}
+
+/// Only one has the data, also when the files of the first are gone.
+#[test]
+fn a_second_daemon_waits_for_one_whose_files_are_gone() {
+    let home = Home::new();
+    let mut first = home.start(&[]);
+    home.delete_files();
+    let _second = home.start(&[]);
+    assert!(!first.runs(), "both have the data");
 }
 
 #[test]
