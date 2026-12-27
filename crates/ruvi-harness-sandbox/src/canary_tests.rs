@@ -96,23 +96,74 @@ fn canary_env_replaces_sensitive_keys_and_preserves_non_sensitive_ones() {
     ));
 }
 
-/// An address, a name or a number under a sensitive key is hidden from the
-/// agent, but seeing it in a request does not mean a secret leaked.
-#[test]
-fn everyday_values_are_masked_without_counting_as_secrets() {
+/// Builds the overlay for `KEY="value"` and checks that the agent can't see
+/// the value and that a request carrying it counts as a leak.
+fn assert_protected(key: &str, value: &str) {
     let mut reg = CanaryRegistry::new();
-    let rewritten = build_canary_env(
-        "API_URL=http://localhost:3000\nAUTHOR_NAME=\"Ada Lovelace\"\nTOKEN_TTL=86400\nDB_PASSWORD=hunter22-9f3a\n",
-        &mut reg,
-    );
-    let scanner = SecretScanner::new(&reg);
-    for value in ["http://localhost:3000", "Ada Lovelace", "86400"] {
-        assert!(!rewritten.contains(value), "{rewritten}");
-        assert_eq!(scanner.scan_str(value), ScanVerdict::Clean, "{value}");
-    }
+    let rewritten = build_canary_env(&format!("{key}=\"{value}\"\n"), &mut reg);
+    assert!(!rewritten.contains(value), "{rewritten}");
+    let request = format!(r#"{{"content":"see {value} here"}}"#);
     assert_eq!(
-        scanner.scan_str("hunter22-9f3a"),
-        ScanVerdict::RegisteredSecret
+        SecretScanner::new(&reg).scan_str(&request),
+        ScanVerdict::RegisteredSecret,
+        "{value}"
+    );
+}
+
+#[test]
+fn protected_addresses_count_as_secrets() {
+    for value in [
+        "http://localhost:3000",
+        "https://api.example.com/v1/users",
+        "localhost",
+        "127.0.0.1:5432",
+        "ada@example.com",
+    ] {
+        assert_protected("API_URL", value);
+    }
+}
+
+#[test]
+fn protected_names_count_as_secrets() {
+    for value in [
+        "Ada Lovelace",
+        "José Álvarez",
+        "development",
+        "PRODUCTION",
+        "us-east-1",
+        "postgres16",
+    ] {
+        assert_protected("AUTHOR_NAME", value);
+    }
+}
+
+#[test]
+fn protected_numbers_count_as_secrets() {
+    for value in ["86400000", "2026-12-23", "1234567890"] {
+        assert_protected("TOKEN_TTL", value);
+    }
+}
+
+#[test]
+fn protected_credentials_count_as_secrets() {
+    for value in [
+        "hunter22-9f3a",
+        "correct-horse-battery-staple",
+        "postgres://app:sunshine@db.example.com/app",
+    ] {
+        assert_protected("DB_PASSWORD", value);
+    }
+}
+
+/// A value this short is hidden too, but appears in too much ordinary text.
+#[test]
+fn values_under_six_characters_are_masked_without_counting() {
+    let mut reg = CanaryRegistry::new();
+    let rewritten = build_canary_env("API_PORT=3000\n", &mut reg);
+    assert!(!rewritten.contains("3000"), "{rewritten}");
+    assert_eq!(
+        SecretScanner::new(&reg).scan_str("3000"),
+        ScanVerdict::Clean
     );
 }
 
