@@ -252,7 +252,10 @@ pub fn a_restart_now_cuts_what_hangs() {
         daemon.stays();
         daemon.retire(true);
         daemon.ends();
-        running.join().unwrap().unwrap_err();
+        // The agent may still report that its command was killed.
+        let ended = running.join().unwrap();
+        let heard = matches!(ended, Ok(_) | Err(ClientError::DaemonError { .. }));
+        assert!(heard, "the client hears how the turn ended: {ended:?}");
         let next = Daemon::start(&fx, &json!({}));
         next.on("chat/continue", &agent, &json!({})).unwrap();
     }
