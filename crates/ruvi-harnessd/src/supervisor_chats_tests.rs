@@ -2,15 +2,14 @@
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::AtomicBool, atomic::AtomicU64};
 use std::time::Duration;
 
 use ruvi_harness_sandbox::{CanaryRegistry, EgressPolicy, EgressProxyServer, RunStop, StubGuard};
 
 use super::*;
 use crate::agent_accepted::{AcceptedCode, AcceptedFile, Deliver, Delivered};
-use crate::agent_activity::{Activity, Changes};
+use crate::agent_activity::Activity;
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
@@ -18,9 +17,8 @@ use crate::agent_mcp_service::{AgentToolService, McpCaller};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AgentInfo, AgentSlot, ZoneResources};
-use crate::backend::AgentBackend;
-use crate::backend::driver::DriverBackend;
+use crate::agents::{AgentInfo, AgentSlot, Claim, ZoneResources};
+use crate::backend::{AgentBackend, driver::DriverBackend};
 use crate::chats::{Chat, WorksFor};
 use crate::config::HarnessConfig;
 use crate::spend::{AgentSpend, SpendCap};
@@ -29,6 +27,7 @@ use crate::supervisor_models::RunningModel;
 use crate::worktrees::{AgentGit, BRANCH_PREFIX};
 
 const ID: &str = "claude-1";
+const TITLE: &str = "Fix the counter";
 
 #[derive(Debug)]
 struct NoopTools;
@@ -75,7 +74,7 @@ fn fixture_with_config(config: HarnessConfig) -> Fixture {
         id: ID.to_owned(),
         backend: "claude".to_owned(),
         session_id: "s-1".to_owned(),
-        title: Some("Fix the counter".to_owned()),
+        title: Some(TITLE.to_owned()),
         last_used: now(),
         remade: false,
         reviewed: None,
@@ -112,7 +111,7 @@ impl Fixture {
             .unwrap();
         let lease_id = lease["leaseId"].as_u64().unwrap();
         let key = ChatKey::new(&self.repo, ID).unwrap();
-        let hold = Arc::new(self.sup.chats.hold(&key).unwrap());
+        let claim = Arc::new(Claim::of_chat(self.sup.chats.hold(&key).unwrap()));
         let agent_dir = self.tmp.path().join("agent-run");
         std::fs::create_dir_all(&agent_dir).unwrap();
         let secrets = Arc::new(CanaryRegistry::default());
@@ -130,6 +129,7 @@ impl Fixture {
         let mut backend = DriverBackend::from_command("claude", command);
         let cancel = backend.cancel_handle("s-1").unwrap();
         let slot = AgentSlot {
+            images_dir: None,
             info: AgentInfo {
                 id: ID.to_owned(),
                 backend: "claude".to_owned(),
@@ -151,10 +151,7 @@ impl Fixture {
             marked: Arc::new(MarkedMessages::default()),
             accepted: Arc::new(AcceptedCode::new(Box::new(NoopTools))),
             stats: Arc::new(AgentStats::disabled()),
-            activity: Activity::new(
-                Arc::new(Changes::default()),
-                Some("Fix the counter".to_owned()),
-            ),
+            activity: Activity::new(Arc::default(), Some(TITLE.to_owned())),
             chat: key,
             secrets,
             stopped: AtomicBool::new(false),
@@ -167,7 +164,7 @@ impl Fixture {
                 _guard: StubGuard::default(),
                 agent_dir,
                 _renewal: None,
-                _hold: hold,
+                _claim: claim,
             })),
         };
         self.sup.agents.insert(slot)
@@ -497,3 +494,6 @@ fn tampering_with_worktree_dot_git_invalidates_cache() {
     );
     assert_eq!(fx.sup.repo_cache.open_count(), 2);
 }
+
+#[path = "supervisor_team_turn_tests.rs"]
+mod team_turn;

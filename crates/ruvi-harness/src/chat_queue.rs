@@ -28,6 +28,8 @@ const CLOSED: &str = "the chat was closed";
 #[derive(Clone)]
 pub struct Message {
     pub text: String,
+    /// Image files that go with the text.
+    pub images: Vec<String>,
     /// The mode the box showed when it was sent.
     pub mode: Mode,
     /// How many blocks the user marked, and those the chat still had.

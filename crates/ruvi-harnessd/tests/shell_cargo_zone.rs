@@ -42,6 +42,7 @@ fn cargo_check_runs_in_zone_c() {
         target_dir: tmp.path().join("agent/target"),
         home: std::env::var_os("HOME").map(PathBuf::from),
         timeout: DEFAULT_CONSOLE_TIMEOUT,
+        incremental: false,
     };
     let mode = Arc::new(TurnMode::default());
     mode.set(ExecutionMode::Build);
@@ -124,6 +125,7 @@ fn build_scripts_cannot_read_cargo_credentials() {
         target_dir: tmp.path().join("agent/target"),
         home: Some(home),
         timeout: DEFAULT_CONSOLE_TIMEOUT,
+        incremental: false,
     };
     let mode = Arc::new(TurnMode::default());
     mode.set(ExecutionMode::Build);

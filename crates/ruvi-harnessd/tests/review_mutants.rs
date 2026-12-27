@@ -58,6 +58,21 @@ fn call(supervisor: &Supervisor, method: &str, params: &Value) -> Value {
     supervisor.handle_request(&request).expect("an answer")
 }
 
+/// The build directories of a review (`target-*`), anywhere under `dir`.
+fn builds(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with("target-") {
+            found.push(path);
+        } else if entry.file_type().unwrap().is_dir() {
+            found.extend(builds(&path));
+        }
+    }
+    found
+}
+
 #[test]
 fn the_function_whose_test_is_weak_is_the_one_reported() {
     if !zone_c_available() {
@@ -108,4 +123,5 @@ fn the_function_whose_test_is_weak_is_the_one_reported() {
         result["summary"].as_str().unwrap().contains("is_small"),
         "{answer}"
     );
+    assert_eq!(builds(data_dir.path()), [] as [PathBuf; 0]);
 }

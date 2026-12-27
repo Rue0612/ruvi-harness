@@ -176,16 +176,19 @@ fn reads_trees_blobs_and_diffs() {
             path: "run.sh".into(),
             old: Some(repo.id("HEAD~1:run.sh")),
             new: None,
+            replaced: false,
         },
         TreeChange {
             path: "src/lib.rs".into(),
             old: Some(lib),
             new: Some(repo.id("HEAD:src/lib.rs")),
+            replaced: false,
         },
         TreeChange {
             path: "src/new.rs".into(),
             old: None,
             new: Some(repo.id("HEAD:src/new.rs")),
+            replaced: false,
         },
     ];
     assert_eq!(changes, expected);

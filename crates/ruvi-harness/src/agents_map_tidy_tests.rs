@@ -63,7 +63,7 @@ fn open_map(flow: u64, tidy: Option<Tidy>, socket: PathBuf) -> AgentsMap {
         agents: HashMap::new(),
         teams: HashMap::new(),
         tidy,
-        socket,
+        socket: socket.into(),
     });
     map
 }

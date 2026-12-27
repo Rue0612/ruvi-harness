@@ -2,10 +2,10 @@
 //! The daemon keeps the places, so the map redraws from what it says. What
 //! can be put back is kept only while this Ruvi runs.
 
-use std::path::{Path, PathBuf};
+use crate::daemon::Daemon;
 use std::sync::PoisonError;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::Level;
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -40,14 +40,14 @@ pub fn keys_on(map: &mut Cards, keys: &KeysConfig, can_undo: bool) {
 }
 
 /// Has the daemon keep the places `born` says, all of them or none.
-pub fn set_places(socket: &Path, born: &Born) -> Result<(), String> {
+pub fn set_places(socket: &Daemon, born: &Born) -> Result<(), String> {
     let params = json!({ "repoPath": born.root, "teams": born.teams, "goals": born.goals });
     let answer = DaemonClient::new(socket).call("team/set_places", &params);
     answer.map(drop).map_err(|err| told(&err))
 }
 
 /// The same, on a thread of its own, so that the plugin never waits.
-async fn move_cards(socket: PathBuf, born: Born) -> Result<(), String> {
+async fn move_cards(socket: Daemon, born: Born) -> Result<(), String> {
     let (tx, rx) = oneshot::channel();
     std::thread::spawn(move || {
         let _ = tx.send(set_places(&socket, &born));
@@ -58,7 +58,7 @@ async fn move_cards(socket: PathBuf, born: Born) -> Result<(), String> {
 impl AgentsMap {
     /// The project's map as drawn now, its flow, and the daemon's socket.
     /// Taken, so that a second press waits for the map to be drawn again.
-    fn drawn(&self) -> Option<(u64, Tidy, PathBuf)> {
+    fn drawn(&self) -> Option<(u64, Tidy, Daemon)> {
         let mut open = self.lock();
         let open = open.as_mut()?;
         Some((open.flow, open.tidy.take()?, open.socket.clone()))

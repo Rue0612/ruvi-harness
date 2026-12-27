@@ -56,6 +56,8 @@ fn initialize_on_short_lived_thread(mut backend: DriverBackend) -> DriverBackend
 
 fn prompt(backend: &mut DriverBackend) -> Result<String, BackendError> {
     let report = backend.send_prompt(&PromptRequest {
+        extra_usage: false,
+        images: Vec::new(),
         session_id: SESSION_ID.to_owned(),
         prompt: "are you there?".to_owned(),
         mode: ExecutionMode::Plan,

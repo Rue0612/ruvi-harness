@@ -59,6 +59,21 @@ fn call(supervisor: &Supervisor, method: &str, params: &Value) -> Value {
     supervisor.handle_request(&request).expect("an answer")
 }
 
+/// The build directories of a review (`target-*`), anywhere under `dir`.
+fn builds(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with("target-") {
+            found.push(path);
+        } else if entry.file_type().unwrap().is_dir() {
+            found.extend(builds(&path));
+        }
+    }
+    found
+}
+
 fn node<'a>(nodes: &'a [Value], id: &str) -> &'a Value {
     nodes
         .iter()
@@ -127,4 +142,5 @@ fn proofs_and_gates_of_an_agents_change() {
             .iter()
             .any(|r| r["qualname"] == "answers" && r["result"] == "red_green")
     );
+    assert_eq!(builds(data_dir.path()), [] as [PathBuf; 0]);
 }

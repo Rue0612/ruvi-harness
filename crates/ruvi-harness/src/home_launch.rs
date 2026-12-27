@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::client::ClientError;
+
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::supervisor::NOT_SIGNED_IN;
 use ruvi_plugin_sdk::protocol::{InputRef, Level, UiInputRestoreParams, methods};
 use serde_json::{Value, json};

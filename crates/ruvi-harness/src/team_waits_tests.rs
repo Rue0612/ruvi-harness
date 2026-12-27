@@ -66,15 +66,47 @@ fn everything_the_teams_want_is_in_the_list() {
     assert_eq!(ids.len(), all.len(), "each call has its own");
 }
 
+/// Two goals that stopped for one plan are one question.
+#[test]
+fn a_plan_that_ran_out_is_asked_once() {
+    let mut told = running();
+    told["plans"] = json!([{ "agent": "claude", "name": "Claude", "renews": "at 15:24",
+        "renewed": false, "reason": "r", "extraUsage": false, "answer": null,
+        "goals": ["g-1", "g-3"] }]);
+    let now: Running = serde_json::from_value(told.clone()).unwrap();
+    let all = list(&now.teams, Path::new("/p"), &Chats::default());
+    assert_eq!(all[0].item.kind, "limit");
+    let text = "Your Claude plan ran out: 2 goals wait";
+    assert_eq!(all[0].item.text, text);
+    assert_eq!(all.iter().filter(|w| w.plan.is_some()).count(), 1);
+    let waits = TeamWaits::default();
+    waits.lock().teams = now.teams.clone();
+    let found = waits.find(&all[0].item.id).unwrap();
+    let plan = found.plan.unwrap();
+    assert_eq!(waits.goals_of(&plan), "Languages · Other");
+
+    // Nothing to ask once the user answered, or when no team stopped.
+    for (key, value) in [("answer", json!("wait")), ("goals", json!([]))] {
+        let mut told = told.clone();
+        told["plans"][0][key] = value;
+        let now: Running = serde_json::from_value(told).unwrap();
+        let all = list(&now.teams, Path::new("/p"), &Chats::default());
+        assert!(all.iter().all(|waits| waits.plan.is_none()));
+    }
+}
+
 #[tokio::test]
 async fn the_list_goes_once_and_not_to_an_older_ruvi() {
     let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
     fake(dir.path(), &[("agent/list", running())]);
     let waits = TeamWaits::default();
     let socket = dir.path().join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
-    let follow = waits
-        .clone()
-        .follow(ruvi.host.clone(), Chats::default(), "/p".into(), socket);
+    let follow = waits.clone().follow(
+        ruvi.host.clone(),
+        Chats::default(),
+        "/p".into(),
+        socket.into(),
+    );
     let following = tokio::spawn(follow);
     let sent = ruvi.call().await;
     assert_eq!(sent["method"], methods::UI_PENDING);
