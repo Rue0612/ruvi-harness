@@ -21,7 +21,7 @@ use crate::canary_matcher::CompiledMatcher;
 use crate::canary_patterns::{
     base64_canary_variants, json_unescape_if_present, percent_decode_if_present,
 };
-use crate::plain_value::is_plain_value;
+use crate::env_file::{EnvEntry, parse_env_file};
 
 /// Prefix of every generated canary token.
 pub const CANARY_PREFIX: &str = "RUVI_CANARY_";
@@ -30,9 +30,6 @@ pub const CANARY_PREFIX: &str = "RUVI_CANARY_";
 pub const MAX_ENV_FILE_BYTES: u64 = 1024 * 1024;
 /// Number of random bytes encoded as lowercase hex in each canary token.
 const CANARY_RANDOM_BYTES: usize = 16;
-/// Minimum length of an auto-registered `.env` secret value to avoid false
-/// positives on trivial values like `0` or `false`.
-const MIN_AUTO_REGISTER_SECRET_LEN: usize = 6;
 /// Maximum attempts to allocate an exclusive temporary file name.
 const MAX_TEMP_ATTEMPTS: usize = 32;
 /// Read-only permissions on generated canary `.env` overlay files.
@@ -242,64 +239,68 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
 /// Rewrites `.env` contents replacing sensitive variable values with freshly
 /// generated canary tokens while preserving comments, blank lines, and
 /// non-sensitive configuration keys. Real secret values are registered in
-/// `registry` for leak detection, except addresses, names and numbers, which
-/// appear in ordinary requests too.
-pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> String {
-    let mut out = String::with_capacity(original.len());
-    for line in original.lines() {
-        let Some((prefix, key, unquoted)) = parse_env_line(line) else {
-            out.push_str(line);
-            out.push('\n');
-            continue;
-        };
-        if is_sensitive_env_key(key) && !unquoted.is_empty() {
-            if unquoted.len() >= MIN_AUTO_REGISTER_SECRET_LEN
-                && !unquoted.starts_with(CANARY_PREFIX)
-                && !is_plain_value(unquoted)
-            {
-                registry.register_secret(unquoted);
+/// `registry` for leak detection, whatever they look like: an address, a name
+/// or a number stops the agent too.
+///
+/// # Errors
+///
+/// Registers nothing and names the line when the file can't be read with
+/// certainty.
+pub fn build_canary_env(original: &str, registry: &mut CanaryRegistry) -> io::Result<String> {
+    Ok(replace_sensitive(&parse_env_file(original)?, registry))
+}
+
+fn replace_sensitive(entries: &[EnvEntry<'_>], registry: &mut CanaryRegistry) -> String {
+    let mut out = String::new();
+    for entry in entries {
+        let assignment = match entry {
+            EnvEntry::Other(source) => {
+                out.push_str(source);
+                continue;
             }
-            let canary = registry.generate_token();
-            let _ = writeln!(out, "{prefix}{key}={canary}");
-        } else {
-            out.push_str(line);
-            out.push('\n');
+            EnvEntry::Assignment(assignment) => assignment,
+        };
+        if !is_sensitive_env_key(assignment.key) {
+            out.push_str(assignment.source);
+            continue;
         }
+        let canary = if assignment.is_empty() {
+            String::new()
+        } else {
+            for text in assignment.watched_texts() {
+                if !text.starts_with(CANARY_PREFIX) {
+                    registry.register_secret(text);
+                }
+            }
+            registry.generate_token()
+        };
+        let _ = writeln!(out, "{}{}={canary}", assignment.prefix, assignment.key);
     }
     out
 }
 
-/// The `export ` prefix or indent, the key and the unquoted value of an
-/// assignment; `None` for a comment or any other line.
-fn parse_env_line(line: &str) -> Option<(&str, &str, &str)> {
-    let trimmed = line.trim_start();
-    if trimmed.starts_with('#') {
-        return None;
-    }
-    let indent_len = line.len() - trimmed.len();
-    let (prefix, rest) = match trimmed.strip_prefix("export ") {
-        Some(after_export) => (&line[..indent_len + "export ".len()], after_export),
-        None => (&line[..indent_len], trimmed),
-    };
-    let (key, value) = rest.split_once('=')?;
-    Some((prefix, key.trim(), unquote_env_value(value.trim())))
-}
-
-fn check_secret_limit(original: &str, max_secrets: usize) -> io::Result<()> {
-    let found = original
-        .lines()
-        .filter_map(parse_env_line)
-        .filter(|(_, key, value)| is_sensitive_env_key(key) && !value.is_empty())
-        .count();
+/// Refuses a file with more to look for than `max_secrets`: a sensitive value
+/// counts once for each text that gives it away, and at least once.
+fn check_secret_limit(entries: &[EnvEntry<'_>], max_secrets: usize) -> io::Result<()> {
+    let found: usize = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            EnvEntry::Assignment(found) if is_sensitive_env_key(found.key) => Some(found),
+            _ => None,
+        })
+        .filter(|assignment| !assignment.is_empty())
+        .map(|assignment| assignment.watched_texts().len().max(1))
+        .sum();
     if found <= max_secrets {
         return Ok(());
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
-            "the agent was not started: the worktree's .env has {found} sensitive keys and the \
-             secret check takes {max_secrets}. Remove keys from .env, or raise \
-             [plugin.ruvi-harness.config] max_env_secrets in config.toml and restart the daemon."
+            "the agent was not started: the worktree's .env has {found} sensitive values, counting \
+             each line of a long one, and the secret check takes {max_secrets}. Remove keys from \
+             .env, or raise [plugin.ruvi-harness.config] max_env_secrets in config.toml and \
+             restart the daemon."
         ),
     ))
 }
@@ -308,8 +309,9 @@ fn check_secret_limit(original: &str, max_secrets: usize) -> io::Result<()> {
 /// [`MAX_ENV_FILE_BYTES`]), replaces sensitive values with canary tokens via
 /// [`build_canary_env`], and atomically writes `dest_file` (`0400` on Unix).
 ///
-/// Fails, registering nothing, when there are more than `max_secrets`
-/// sensitive keys: the secret check's memory grows with each one.
+/// Fails, registering nothing, when the file can't be read with certainty or
+/// has more than `max_secrets` sensitive values, counting each line of a long
+/// one: the secret check's memory grows with each.
 pub fn write_canary_env_file(
     source_env: &Path,
     dest_file: &Path,
@@ -317,8 +319,9 @@ pub fn write_canary_env_file(
     max_secrets: usize,
 ) -> io::Result<()> {
     let original = read_regular_env_file(source_env)?;
-    check_secret_limit(&original, max_secrets)?;
-    let sanitized = build_canary_env(&original, registry);
+    let entries = parse_env_file(&original)?;
+    check_secret_limit(&entries, max_secrets)?;
+    let sanitized = replace_sensitive(&entries, registry);
     let parent = dest_file.parent().unwrap_or_else(|| Path::new("."));
     let file_name = dest_file.file_name().map_or_else(
         || "canary.env".to_owned(),
@@ -357,17 +360,6 @@ fn read_regular_env_file(source_env: &Path) -> io::Result<String> {
         ));
     }
     String::from_utf8(raw).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
-}
-
-fn unquote_env_value(raw: &str) -> &str {
-    if raw.len() >= 2
-        && ((raw.starts_with('"') && raw.ends_with('"'))
-            || (raw.starts_with('\'') && raw.ends_with('\'')))
-    {
-        &raw[1..raw.len() - 1]
-    } else {
-        raw
-    }
 }
 
 fn write_exclusive_readonly_temp(
