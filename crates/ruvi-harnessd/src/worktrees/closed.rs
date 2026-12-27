@@ -28,8 +28,10 @@ const FILE_RIGHTS: Mode = Mode::RUSR;
 const MAX_DEPTH: usize = 128;
 /// How git starts a line about a directory it passes over.
 const PASSED_OVER: &str = "could not open directory";
-/// How git starts a line about a file of rules it does without. That hides no
-/// file: it only shows more of them.
+/// The longest path the system takes, in bytes, with the zero at its end.
+const MAX_PATH: usize = 4096;
+/// How git starts a line about a file of rules it does without: in the
+/// worktree, one that is a link.
 const NO_RULES: &str = "warning: unable to access '";
 /// The highest error number of the systems this runs on.
 const LAST_ERROR: i32 = 133;
@@ -58,20 +60,21 @@ pub(super) fn reading_all(
     match run() {
         Ok((printed, said)) if errors(&said).next().is_none() => return Ok(printed),
         Err(err @ WorktreeError::Git(GitError::Refused(_))) => return Err(err),
-        _ => {}
+        _ => open(root)?,
     }
-    let opened = open(root);
+    // Names of the agent's are in what git says. So nothing there is excused
+    // before all of the tree was seen to be readable.
     let (printed, said) = run()?;
-    let Some(line) = errors(&said).find(|line| !line.starts_with(NO_RULES)) else {
-        return Ok(printed);
-    };
-    opened?;
-    Err(io::Error::other(format!("git could not read all files: {line}")).into())
+    let gone = io::Error::from(Errno::NOENT).to_string();
+    let gone = gone.split(ERROR_NUMBER).next().unwrap_or_default();
+    match errors(&said).find(|line| !line.starts_with(NO_RULES) && !line.ends_with(gone)) {
+        Some(line) => Err(io::Error::other(format!("git could not read all files: {line}")).into()),
+        None => Ok(printed),
+    }
 }
 
 /// The lines of what git `said` that are about an error of the system. Git
-/// goes on after one, and leaves out what it could not read. What is gone
-/// meanwhile is no error.
+/// goes on after one, and leaves out what it could not read.
 pub(super) fn errors(said: &str) -> impl Iterator<Item = &str> {
     said.lines().filter(|line| {
         let is_error = |number| {
@@ -80,8 +83,7 @@ pub(super) fn errors(said: &str) -> impl Iterator<Item = &str> {
             line.strip_suffix(text)
                 .is_some_and(|rest| rest.ends_with(": "))
         };
-        !is_error(Errno::NOENT.raw_os_error())
-            && (line.contains(PASSED_OVER) || (1..=LAST_ERROR).any(is_error))
+        line.contains(PASSED_OVER) || (1..=LAST_ERROR).any(is_error)
     })
 }
 
@@ -95,11 +97,14 @@ pub(crate) fn delete(path: &Path) -> io::Result<()> {
     }
     // Not `fs::remove_dir_all`: it keeps a file open and calls itself again for
     // each directory inside another, and an agent can make any number.
-    let top = enter(CWD, path)?;
+    let Some(top) = if_there(enter(CWD, path))? else {
+        return Ok(());
+    };
     let mut moved = 0;
     // Each turn deletes what the one before moved up.
     while !delete_inside(&top, top.fd()?, 0, &mut moved)? {}
-    fs::remove_dir(path)
+    if_there(fs::remove_dir(path))?;
+    Ok(())
 }
 
 /// `None` when what `done` was about is not there.
@@ -121,21 +126,27 @@ fn delete_inside(
     let parent = dir.fd()?;
     let mut all = true;
     for name in names(parent)? {
-        let found = statat(parent, &name, AtFlags::SYMLINK_NOFOLLOW)?;
-        if FileType::from_raw_mode(found.st_mode) != FileType::Directory {
-            unlinkat(parent, &name, AtFlags::empty())?;
-            continue;
-        }
-        let inside = enter(parent, &name)?;
+        // Somebody else can delete any of them meanwhile.
+        let inside = if_there(enter_or_unlink(parent, &name))?.flatten();
+        let Some(inside) = inside else { continue };
         if depth == MAX_DEPTH {
-            move_up(parent, &name, top, moved)?;
-            all = false;
+            all &= if_there(move_up(parent, &name, top, moved))?.is_none();
             continue;
         }
         all &= delete_inside(&inside, top, depth + 1, moved)?;
-        unlinkat(parent, &name, AtFlags::REMOVEDIR)?;
+        if_there(unlinkat(parent, &name, AtFlags::REMOVEDIR).map_err(Into::into))?;
     }
     Ok(all)
+}
+
+/// Opens `name` if it is a directory, and otherwise deletes it.
+fn enter_or_unlink(parent: BorrowedFd<'_>, name: &CStr) -> io::Result<Option<Dir>> {
+    let found = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    if FileType::from_raw_mode(found.st_mode) == FileType::Directory {
+        return enter(parent, name).map(Some);
+    }
+    unlinkat(parent, name, AtFlags::empty())?;
+    Ok(None)
 }
 
 /// Moves the directory `name` to `top`, under a name that is free there.
@@ -158,17 +169,23 @@ fn move_up(
 /// Does nothing to a link.
 fn open(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path)?.is_dir() {
-        open_inside(&enter(CWD, path)?, 0)?;
+        open_inside(&enter(CWD, path)?, 0, 0)?;
     }
     Ok(())
 }
 
-fn open_inside(dir: &Dir, depth: usize) -> io::Result<()> {
+/// `length` is that of the path of `dir`.
+fn open_inside(dir: &Dir, depth: usize, length: usize) -> io::Result<()> {
     if depth > MAX_DEPTH {
         return Err(io::Error::other("directories are too deep"));
     }
     let parent = dir.fd()?;
     for name in names(parent)? {
+        // With what comes after the name: the next one, or the end.
+        let length = length + name.count_bytes() + 1;
+        if length > MAX_PATH {
+            return Err(io::Error::other("a path is too long"));
+        }
         // A program that runs can delete any of them meanwhile.
         let Some(kind) = if_there(open_file(parent, &name))? else {
             continue;
@@ -176,7 +193,7 @@ fn open_inside(dir: &Dir, depth: usize) -> io::Result<()> {
         if kind == FileType::Directory
             && let Some(inside) = if_there(enter(parent, &name))?
         {
-            open_inside(&inside, depth + 1)?;
+            open_inside(&inside, depth + 1, length)?;
         }
     }
     Ok(())

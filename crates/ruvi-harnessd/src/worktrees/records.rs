@@ -28,6 +28,10 @@ static RECORDS: RwLock<()> = RwLock::new(());
 pub(super) const MAKING: &str = "ruvi-harness: being made";
 /// The file of a record that locks its worktree, and holds the reason.
 const LOCKED_FILE: &str = "locked";
+/// The file of a record that says where the project's git directory is.
+const COMMON_DIR_FILE: &str = "commondir";
+/// What git writes there.
+const COMMON_DIR_TEXT: &str = "../..\n";
 /// Start of the name a worktree gets for as long as its files are deleted.
 /// No agent has such an id.
 pub(super) const REMOVING_PREFIX: &str = ".removing-";
@@ -95,6 +99,29 @@ impl WorktreeStore {
             is_gone(path).is_ok_and(|gone| !gone)
                 && lock_reason(record).is_ok_and(|reason| reason.as_deref() != Some(MAKING))
         })
+    }
+
+    /// Writes what a git that was killed at that moment did not, in the record
+    /// of a worktree it was making. While that file is empty, most git commands
+    /// fail in all of the project. A git that still runs writes the same.
+    pub(super) fn mend_records(&self) -> io::Result<()> {
+        let records = match fs::read_dir(self.records_dir()) {
+            // Making a worktree says so.
+            Err(err) if [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&err.kind()) => {
+                return Ok(());
+            }
+            records => records?,
+        };
+        for record in records {
+            let record = record?.path();
+            let file = record.join(COMMON_DIR_FILE);
+            if fs::symlink_metadata(&file).is_ok_and(|found| found.is_file() && found.len() == 0)
+                && lock_reason(&record)?.as_deref() == Some(MAKING)
+            {
+                fs::write(file, COMMON_DIR_TEXT)?;
+            }
+        }
+        Ok(())
     }
 
     fn records_dir(&self) -> PathBuf {

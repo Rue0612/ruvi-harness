@@ -194,7 +194,7 @@ fn only_errors_of_the_system_are_errors() {
         warning: in the working copy of 'a', LF will be replaced by CRLF\n\
         x is not a valid attribute name: .gitattributes:1\n";
     let found: Vec<_> = errors(said).collect();
-    assert_eq!(found, said.lines().take(3).collect::<Vec<_>>());
+    assert_eq!(found, said.lines().take(4).collect::<Vec<_>>());
 }
 
 /// Git never looks into a repository inside the worktree, nor says so.
@@ -237,14 +237,65 @@ fn a_scratch_worktree_keeps_no_file_in_a_closed_directory() {
     }
 }
 
-/// The tree is too deep to be opened, and needs not be.
+/// What git says of a directory has its name, which the agent chose.
 #[test]
-fn a_link_named_as_a_file_of_rules_stops_no_deep_tree() {
-    let (_fx, store, agent) = closed_agent(0o700);
-    deep(&agent.path, "d", MAX_DEPTH + 10);
-    symlink("nowhere", agent.path.join(".gitignore")).unwrap();
-    let made = store.checkpoint(&agent.id, "m", &identity()).unwrap();
-    assert!(made.is_some() && !store.is_dirty(&agent).unwrap());
+fn no_name_hides_work() {
+    let gone = "a: No such file or directory\nx";
+    let rules = "a: No such file or directory\nwarning: unable to access 'x";
+    let long = "d".repeat(250);
+    for (top, name, count) in [(gone, &*long, 18), (rules, "d", MAX_DEPTH + 10)] {
+        let fx = fixture();
+        let store = WorktreeStore::open(&fx.repo, &fx.data).unwrap();
+        let agent = store.create("claude").unwrap();
+        let top = agent.path.join(top);
+        fs::create_dir(&top).unwrap();
+        deep(&top, name, count);
+        if count > MAX_DEPTH {
+            set(&top.join(vec!["d"; count].join("/")), 0o000);
+        }
+        assert!(store.remove(&agent.id, false).is_err());
+        assert!(top.exists());
+        // Only root can read all of it.
+        let made = store.checkpoint(&agent.id, "m", &identity());
+        assert!(!matches!(made, Ok(None)));
+    }
+}
+
+/// Its rules can be what makes a file count.
+#[test]
+fn work_that_only_a_closed_file_of_rules_shows_is_not_removed() {
+    for count in [1, MAX_DEPTH + 10] {
+        let (_fx, store, agent) = closed_agent(0o700);
+        let rules = "*.log\n.gitignore\n!/.gitignore\n";
+        fs::write(agent.path.join(".gitignore"), rules).unwrap();
+        store.checkpoint(&agent.id, "m", &identity()).unwrap();
+        run_git(&store.repo_root, &["merge", "--quiet", &agent.branch]);
+        deep(&agent.path, "d", count);
+        let last = agent.path.join(vec!["d"; count].join("/"));
+        fs::remove_file(last.join("file")).unwrap();
+        fs::write(last.join("keep.log"), "work").unwrap();
+        fs::write(last.join(".gitignore"), "!keep.log").unwrap();
+        set(&last.join(".gitignore"), 0o000);
+        assert!(store.remove(&agent.id, false).is_err());
+        assert!(last.join("keep.log").exists());
+    }
+}
+
+#[test]
+fn two_can_delete_the_same_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("dir");
+    for number in 0..200 {
+        fs::create_dir_all(dir.join(format!("{number}/a/b"))).unwrap();
+        fs::write(dir.join(format!("{number}/a/file")), "x").unwrap();
+    }
+    std::thread::scope(|scope| {
+        let all = [(); 4].map(|()| scope.spawn(|| delete(&dir)));
+        for one in all {
+            one.join().unwrap().unwrap();
+        }
+    });
+    assert!(!dir.exists());
 }
 
 /// A build can still run there.

@@ -20,13 +20,16 @@
 //! runtime's threads.
 
 use std::fmt::Write as _;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::chats::{CHATS_DIR, DELETING_PREFIX};
+use crate::file_lock::FileLock;
 use crate::git::{Git, GitError};
 
 mod accepted;
@@ -39,6 +42,7 @@ pub mod include;
 mod judging;
 mod leftovers;
 mod listing;
+mod live;
 pub mod locks;
 pub mod photo;
 mod porcelain;
@@ -82,6 +86,13 @@ const MAX_PROJECT_KEY_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * PROJECT_KEY_HA
 const GIT_WORKTREES_DIR: &str = "worktrees";
 /// File in a worktree's git directory that names the worktree's `.git` file.
 const GITDIR_FILE: &str = "gitdir";
+/// File in a worktree's git directory while a merge is not finished.
+const MERGE_FILE: &str = "MERGE_HEAD";
+const MERGING: &str =
+    "a merge is not finished in the agent's worktree: finish it there or use `git merge --abort`";
+const NO_MESSAGE: &str = "a checkpoint needs a message";
+/// Longest a checkpoint waits for another one of the same agent.
+const LONGEST_CHECKPOINT: Duration = Duration::from_secs(30);
 /// Name of the `.git` file at the top of a linked worktree.
 const DOT_GIT: &str = ".git";
 
@@ -272,12 +283,14 @@ impl WorktreeStore {
         .ok_or_else(|| WorktreeError::NoProject(project.to_path_buf()))?;
         let key = project_key(&repo_root);
         let base = data_dir.join(WORKTREES_DIR).join(&key);
-        Ok(Self {
+        let store = Self {
             repo_root,
             common_dir,
             base,
             chats: data_dir.join(CHATS_DIR).join(key),
-        })
+        };
+        store.mend_records()?;
+        Ok(store)
     }
 
     /// The main worktree of the repository.
@@ -369,8 +382,20 @@ impl WorktreeStore {
         message: &str,
         identity: &Identity,
     ) -> Result<Option<String>, WorktreeError> {
+        if message.trim().is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, NO_MESSAGE).into());
+        }
         let worktree = self.get(id)?;
         let git = self.worktree_git(&worktree)?;
+        // One at a time, in any process: another one can add a repository
+        // inside the worktree, which this one would then look into.
+        let record = self.git_dir_of(&worktree)?;
+        let _only = FileLock::wait(File::open(&record)?, LONGEST_CHECKPOINT)
+            .map_err(|err| io::Error::other(format!("another checkpoint of `{id}`: {err}")))?;
+        // It has two parents, which only Git's own commit brings together.
+        if record.join(MERGE_FILE).exists() {
+            return Err(io::Error::other(MERGING).into());
+        }
         if !changes::changes(&git, &worktree.path)?.dirty {
             return Ok(None);
         }

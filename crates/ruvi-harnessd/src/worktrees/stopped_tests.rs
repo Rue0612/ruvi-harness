@@ -319,6 +319,33 @@ fn a_kill_in_the_middle_of_a_checkout_does_not_stop_the_agent_for_good() {
     assert!(removed.branch_kept.is_none());
 }
 
+/// Git writes them one by one, and can be killed before the text is there.
+#[test]
+fn a_record_with_an_empty_file_stops_no_git() {
+    for file in ["commondir", "gitdir", "HEAD"] {
+        let fx = fixture();
+        let made = store(&fx).create("claude").unwrap();
+        let record = store(&fx).git_dir_of(&made).unwrap();
+        let path = made.path.to_string_lossy();
+        let lock = ["worktree", "lock", "--reason", MAKING, &path];
+        run_git(&fx.repo, &lock);
+        fs::write(record.join(file), "").unwrap();
+        // The project's files come last.
+        fs::remove_dir_all(&made.path).unwrap();
+        fs::create_dir(&made.path).unwrap();
+        if file != "gitdir" {
+            let link = format!("gitdir: {}\n", record.display());
+            fs::write(made.path.join(".git"), link).unwrap();
+        }
+        let again = store(&fx);
+        assert!(again.get(&made.id).unwrap().missing, "{file}");
+        run_git(&fx.repo, &["branch", "other"]);
+        let (whole, _) = again.get_or_remake(&made.id, || again.head()).unwrap();
+        assert!(!whole.missing && whole.path.join(".git").exists());
+        run_git(&fx.repo, &["fsck"]);
+    }
+}
+
 /// From here on, it can be of a git the user runs.
 #[test]
 fn a_new_lock_on_a_branch_is_respected() {

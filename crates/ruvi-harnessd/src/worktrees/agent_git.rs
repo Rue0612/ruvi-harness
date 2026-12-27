@@ -166,7 +166,7 @@ impl WorktreeStore {
         let mut whole = git.is_whole()?;
         before_first_use(&git.dir, || {
             whole = whole && !git.has_lock()?;
-            Ok(())
+            Ok(true)
         })?;
         if !whole {
             self.create_agent_git(&real, branch, git)?;

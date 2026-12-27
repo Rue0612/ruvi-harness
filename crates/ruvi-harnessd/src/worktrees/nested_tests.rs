@@ -94,6 +94,39 @@ fn checkpoints_never_look_into_a_nested_repository() {
     assert!(!f.marker.exists(), "remove ran its program");
 }
 
+/// One of them adds the repository while the others look for what to leave out.
+#[test]
+fn checkpoints_at_once_never_look_into_a_nested_repository() {
+    let f = fixture();
+    let root = &f.worktree.path;
+    for number in 0..5 {
+        let nested = root.join(format!("nested-{number}"));
+        trapped_repository(&nested, &f.marker);
+        std::thread::scope(|scope| {
+            let save = || f.store.checkpoint(&f.worktree.id, "m", &f.identity);
+            for one in [(); 4].map(|()| scope.spawn(save)) {
+                one.join().unwrap().unwrap();
+            }
+        });
+        std::fs::write(nested.join("file.txt"), "more\n").unwrap();
+    }
+    assert!(!f.marker.exists());
+}
+
+#[test]
+fn a_checkpoint_needs_a_message_and_no_open_merge() {
+    let f = fixture();
+    let id = &f.worktree.id;
+    std::fs::write(f.worktree.path.join("file.txt"), "agent\n").unwrap();
+    assert!(f.store.checkpoint(id, " ", &f.identity).is_err());
+    let tip = f.store.tip(&f.worktree.path).unwrap();
+    let merge = f.store.git_dir_of(&f.worktree).unwrap().join(MERGE_FILE);
+    std::fs::write(&merge, format!("{tip}\n")).unwrap();
+    assert!(f.store.checkpoint(id, "m", &f.identity).is_err());
+    std::fs::remove_file(merge).unwrap();
+    assert!(f.store.checkpoint(id, "m", &f.identity).unwrap().is_some());
+}
+
 /// The agent took its changes back after they were added.
 #[test]
 fn a_checkpoint_of_nothing_never_looks_into_a_nested_repository() {
