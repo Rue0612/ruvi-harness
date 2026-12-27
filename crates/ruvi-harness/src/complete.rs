@@ -49,7 +49,7 @@ pub fn source(args: &str) -> Option<Source> {
     match words.first()?.to_ascii_lowercase().as_str() {
         "open" | "checkpoint" | "remove" | "discard" => Some(Source::Worktrees),
         "prompt" | "cancel" | "stop" => Some(Source::Running),
-        "start" => Some(Source::Backends),
+        "start" | "sign-in" => Some(Source::Backends),
         _ => None,
     }
 }

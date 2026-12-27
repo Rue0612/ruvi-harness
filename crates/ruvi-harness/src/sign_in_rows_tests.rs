@@ -62,6 +62,45 @@ fn an_account_shows_who_where_and_the_way_out() {
     }
     assert!(!lines.contains('\u{1b}') && !lines.contains("Sign-in ends"));
     assert!(shown.rows.contains(&Row::SignOut(0)));
+    assert!(shown.rows.contains(&Row::Close));
+    assert!(!shown.rows.contains(&Row::Back));
+}
+
+#[test]
+fn multiple_agents_show_back_on_agent_pages() {
+    let mut signed = claude();
+    signed.account = Some(Account {
+        name: Some("me".to_owned()),
+        ..Account::default()
+    });
+    let mut missing = claude();
+    missing.agent = "codex".to_owned();
+    missing.missing = Some(vec!["login.example.com".to_owned()]);
+    let plain = claude();
+
+    let pair = [signed, missing];
+    let on_signed = screen(&pair, &Page::Agent(0), None);
+    assert!(on_signed.rows.contains(&Row::Back));
+    assert!(on_signed.rows.contains(&Row::Close));
+    assert!(text(&on_signed).contains("Back") && text(&on_signed).contains("Close"));
+
+    let on_missing = screen(&pair, &Page::Agent(1), None);
+    assert!(on_missing.rows.contains(&Row::Back));
+    assert!(on_missing.rows.contains(&Row::Close));
+
+    let on_plain = screen(&[plain, claude()], &Page::Agent(0), None);
+    assert!(on_plain.rows.contains(&Row::Back));
+    assert!(on_plain.rows.contains(&Row::Close));
+}
+
+#[test]
+fn signing_out_page_shows_loading_message_without_action_rows() {
+    let shown = screen(&[claude()], &Page::SigningOut(0), None);
+    assert_eq!(shown.title, "Sign out of Claude");
+    let lines = text(&shown);
+    assert!(lines.contains("Signing out of Claude"), "{lines}");
+    assert!(lines.contains("Waiting for Claude Code"), "{lines}");
+    assert!(shown.rows.iter().all(|row| *row == Row::Text));
 }
 
 #[test]

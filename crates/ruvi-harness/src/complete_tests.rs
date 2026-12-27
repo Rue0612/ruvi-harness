@@ -16,6 +16,8 @@ fn each_subcommand_completes_the_values_it_takes() {
         ("cancel c", Some(Source::Running)),
         ("stop ", Some(Source::Running)),
         ("start ", Some(Source::Backends)),
+        ("sign-in ", Some(Source::Backends)),
+        ("sign-in cl", Some(Source::Backends)),
         ("  open  cl", Some(Source::Worktrees)),
     ];
     for (args, expected) in cases {

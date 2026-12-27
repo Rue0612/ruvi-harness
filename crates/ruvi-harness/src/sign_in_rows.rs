@@ -88,6 +88,8 @@ pub enum Page {
     Agent(usize),
     /// Waiting for the user to sign in with that one.
     Waiting(usize, Browser),
+    /// Waiting for the provider's program to sign out that one.
+    SigningOut(usize),
 }
 
 /// What `<CR>` on a line does.
@@ -98,6 +100,8 @@ pub enum Row {
     Show(usize),
     Start(usize),
     OpenAgain,
+    /// Returns to the list of agents.
+    Back,
     /// Closes the window, which also cancels.
     Close,
     SignOut(usize),
@@ -155,10 +159,12 @@ impl Screen {
 #[must_use]
 pub fn screen(agents: &[SignIn], page: &Page, problem: Option<&str>) -> Screen {
     let one = |at: usize| agents.get(at);
+    let many = agents.len() > 1;
     let shown = match page {
         Page::Agents => None,
-        Page::Agent(at) => one(*at).map(|one| agent(one, *at, problem)),
+        Page::Agent(at) => one(*at).map(|one| agent(one, *at, many, problem)),
         Page::Waiting(at, browser) => one(*at).map(|one| waiting(one, browser)),
+        Page::SigningOut(at) => one(*at).map(signing_out),
     };
     shown.unwrap_or_else(|| list(agents))
 }
@@ -175,11 +181,11 @@ fn list(agents: &[SignIn]) -> Screen {
     screen
 }
 
-fn agent(one: &SignIn, at: usize, problem: Option<&str>) -> Screen {
+fn agent(one: &SignIn, at: usize, many: bool, problem: Option<&str>) -> Screen {
     let name = clean(&one.name);
     let problem = problem.or(one.problem.as_deref());
     if let Some(account) = &one.account {
-        return signed_in(one, account, at, problem);
+        return signed_in(one, account, at, many, problem);
     }
     let mut screen = Screen::new(format!("Set up {name} for the agents"));
     if let Some(problem) = problem {
@@ -191,11 +197,17 @@ fn agent(one: &SignIn, at: usize, problem: Option<&str>) -> Screen {
     screen.blank();
     if let Some(sites) = &one.missing {
         missing(&mut screen, one, sites);
+        if many {
+            screen.choice("Back", Row::Back);
+        }
         screen.choice("Close", Row::Close);
         return screen;
     }
     never_sees(&mut screen, one);
     screen.choice(format!("Sign in with your {name} plan"), Row::Start(at));
+    if many {
+        screen.choice("Back", Row::Back);
+    }
     screen.choice("Not now", Row::Close);
     screen
 }
@@ -262,7 +274,22 @@ fn waiting(one: &SignIn, browser: &Browser) -> Screen {
     screen
 }
 
-fn signed_in(one: &SignIn, account: &Account, at: usize, problem: Option<&str>) -> Screen {
+fn signing_out(one: &SignIn) -> Screen {
+    let (name, program) = (clean(&one.name), clean(&one.program));
+    let mut screen = Screen::new(format!("Sign out of {name}"));
+    screen.text(format!("Signing out of {name}…"), Style::Warn);
+    screen.blank();
+    screen.text(format!("Waiting for {program} to finish."), Style::Muted);
+    screen
+}
+
+fn signed_in(
+    one: &SignIn,
+    account: &Account,
+    at: usize,
+    many: bool,
+    problem: Option<&str>,
+) -> Screen {
     let (name, program) = (clean(&one.name), clean(&one.program));
     let mut screen = Screen::new(format!("{name} sign-in"));
     if let Some(problem) = problem {
@@ -281,6 +308,10 @@ fn signed_in(one: &SignIn, account: &Account, at: usize, problem: Option<&str>) 
     screen.blank();
     screen.choice("Sign in with another account", Row::Start(at));
     screen.choice("Sign out", Row::SignOut(at));
+    if many {
+        screen.choice("Back", Row::Back);
+    }
+    screen.choice("Close", Row::Close);
     screen
 }
 

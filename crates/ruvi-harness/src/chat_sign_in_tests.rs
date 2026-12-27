@@ -171,3 +171,99 @@ async fn an_agent_cut_midway_goes_on_after_a_sign_in_elsewhere() {
     elsewhere.await.unwrap();
     served.join().unwrap();
 }
+
+fn missing_hosts(request: &Value, writer: &mut UnixStream) {
+    let one = json!({
+        "agent": "claude", "name": "Claude", "program": "Claude Code",
+        "account": null, "missing": ["login.example.com"], "keptIn": "/kept"
+    });
+    reply(writer, request, &json!({ "signIns": [one] }));
+}
+
+fn sign_in_fails(request: &Value, writer: &mut UnixStream) {
+    let error = json!({ "code": -32000, "message": "provider unreachable" });
+    let answer = json!({ "jsonrpc": "2.0", "id": request["id"], "error": error });
+    writeln!(writer, "{answer}").unwrap();
+}
+
+/// Failed sign-in keeps the error float visible without stacking `UI_CONFIRM`;
+/// closing the float re-prompts, and choosing Not now restores the message.
+#[tokio::test]
+async fn failed_sign_in_waits_for_float_dismissal_before_reprompting() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = daemon(
+        dir.path(),
+        vec![
+            ("agent/prompt", signed_out("")),
+            ("agent/list", Box::new(has_agent)),
+            ("sign_in/list", Box::new(has_sign_in)),
+            ("sign_in/list", Box::new(has_sign_in)),
+            ("sign_in/start", Box::new(sign_in_fails)),
+        ],
+    );
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(&host, json!({ "input": INPUT, "text": "go" }));
+    let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    answer(&host, &card, &json!({ "choice": "again" }));
+
+    // Wait for the error float to finish updating after `sign_in/start` fails.
+    let mut saw_error = false;
+    while !saw_error {
+        let (update, _) = until(&host, &mut rx, methods::UI_UPDATE).await;
+        answer(&host, &update, &Value::Null);
+        saw_error = update["params"]
+            .to_string()
+            .contains("provider unreachable");
+    }
+    // No second UI_CONFIRM may be opened while the error float is open.
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert!(
+        rx.try_recv().is_err(),
+        "must not stack UI_CONFIRM over open error float"
+    );
+
+    // Dismissing the float unblocks `ask_to_sign_in` to show UI_CONFIRM again.
+    chats.sign_ins.closed(&json!({ "view": VIEW }));
+    let (second_card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    answer(&host, &second_card, &json!({ "choice": "later" }));
+    let (back, _) = until(&host, &mut rx, methods::UI_INPUT_RESTORE).await;
+    assert_eq!(back["params"]["text"], "go");
+    served.join().unwrap();
+}
+
+/// Missing `egress_hosts` keeps the instructions float visible without
+/// stacking `UI_CONFIRM` until the user closes it.
+#[tokio::test]
+async fn missing_egress_hosts_waits_for_float_dismissal() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = daemon(
+        dir.path(),
+        vec![
+            ("agent/prompt", signed_out("")),
+            ("agent/list", Box::new(has_agent)),
+            ("sign_in/list", Box::new(missing_hosts)),
+            ("sign_in/list", Box::new(missing_hosts)),
+        ],
+    );
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(&host, json!({ "input": INPUT, "text": "go" }));
+    let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    answer(&host, &card, &json!({ "choice": "again" }));
+
+    let (opened, _) = until(&host, &mut rx, methods::UI_OPEN).await;
+    assert!(opened["params"].to_string().contains("egress_hosts"));
+    answer(&host, &opened, &json!({ "view": VIEW }));
+
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert!(
+        rx.try_recv().is_err(),
+        "must not stack UI_CONFIRM over missing egress_hosts float"
+    );
+
+    chats.sign_ins.closed(&json!({ "view": VIEW }));
+    let (second_card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    answer(&host, &second_card, &json!({ "choice": "later" }));
+    let (back, _) = until(&host, &mut rx, methods::UI_INPUT_RESTORE).await;
+    assert_eq!(back["params"]["text"], "go");
+    served.join().unwrap();
+}
