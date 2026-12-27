@@ -72,6 +72,20 @@ impl Played {
         let _ = writeln!(stream, "{answer}");
     }
 
+    /// Waits until the plugin attached `times` times. It doesn't wait for the
+    /// answer, so what it asks next may be seen here first.
+    fn wait_for_attach(&self, times: usize) {
+        let start = std::time::Instant::now();
+        while self.count("daemon/attach") < times {
+            assert!(start.elapsed() < LONGEST, "it did not attach");
+            std::thread::yield_now();
+        }
+    }
+
+    fn count(&self, method: &str) -> usize {
+        self.asked().iter().filter(|m| *m == method).count()
+    }
+
     fn cut(&self) {
         for streams in [&self.attached, &self.refused] {
             for stream in streams.lock().unwrap().drain(..) {
@@ -189,6 +203,7 @@ async fn work_refused_by_a_restart_is_sent_to_the_next_daemon() {
     tokio::task::spawn_blocking(move || rx.recv().unwrap())
         .await
         .unwrap();
+    played.wait_for_attach(1);
 
     *played.restarting.lock().unwrap() = false;
     played.cut();
@@ -196,12 +211,7 @@ async fn work_refused_by_a_restart_is_sent_to_the_next_daemon() {
         .take("service/start", &answer("started", false))
         .await;
     called.await.unwrap().unwrap();
-    let prompts = played
-        .asked()
-        .iter()
-        .filter(|m| *m == "agent/prompt")
-        .count();
-    assert_eq!(prompts, 2);
+    assert_eq!(played.count("agent/prompt"), 2);
 }
 
 /// Tells `tx` once `played` was asked for `method`.
@@ -275,6 +285,7 @@ async fn a_window_that_opens_while_the_daemon_leaves_gets_the_next_one() {
     tokio::task::spawn_blocking(move || rx.recv().unwrap())
         .await
         .unwrap();
+    played.wait_for_attach(1);
 
     *played.restarting.lock().unwrap() = false;
     *played.leaving.lock().unwrap() = false;
@@ -287,5 +298,6 @@ async fn a_window_that_opens_while_the_daemon_leaves_gets_the_next_one() {
         .expect("the message waits forever")
         .unwrap()
         .unwrap();
+    played.wait_for_attach(2);
     assert_eq!(played.attached.lock().unwrap().len(), 1);
 }

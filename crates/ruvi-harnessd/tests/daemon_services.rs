@@ -253,10 +253,8 @@ fn a_retire_answers_who_comes_late_and_leaves_the_data_free() {
 fn it_goes_on_when_the_system_has_no_room_for_a_client() {
     let home = Home::new();
     let mut daemon = home.start(&[]);
-    // Once it answers, it has read what it needs. Kept open, so that nothing
-    // closes while its files are counted.
-    let first = daemon.connect();
-    ask(&first, "daemon/ping");
+    // Once it answers, it has read what it needs.
+    daemon.call("daemon/ping");
     let pid = Pid::from_child(&daemon.process);
     let full = |limit, soft| {
         let before = getrlimit(limit);
@@ -267,10 +265,10 @@ fn it_goes_on_when_the_system_has_no_room_for_a_client() {
         prlimit(Some(pid), limit, tight).unwrap();
         let answered = answers(&daemon.connect());
         prlimit(Some(pid), limit, before).unwrap();
-        assert!(!answered, "the limit was not reached");
+        assert!(!answered, "{limit:?} was not reached");
     };
-    let open = fs::read_dir(format!("/proc/{}/fd", daemon.process.id())).unwrap();
-    full(Resource::Nofile, open.count() as u64);
+    // What is open stays open, and nothing more can be opened.
+    full(Resource::Nofile, 0);
 
     // A new thread needs a stack: first the ones left over are used up.
     let _held: Vec<_> = (0..HELD_CLIENTS)

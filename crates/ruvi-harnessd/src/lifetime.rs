@@ -243,6 +243,12 @@ impl Lifetime {
         state.retiring.then(|| state.at_work() + teams.only_here())
     }
 
+    /// Whether something of `kind` runs.
+    #[must_use]
+    pub fn runs(&self, kind: Kind) -> bool {
+        self.0.lock().count(kind) > 0
+    }
+
     /// Waits until the daemon has to leave. One that `ends_unused` also
     /// leaves after `grace` without an open Ruvi and without work.
     pub fn wait_for_end(&self, teams: &impl Teams, ends_unused: bool, grace: Duration) -> Leaving {

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
+use collective::private_fs::process_tag;
 use serde::{Deserialize, Serialize};
 
 /// Answers kept per repository; the least recently used go first.
@@ -108,7 +109,7 @@ impl ExplanationStore {
         let text = toml::to_string(entry).map_err(io::Error::other)?;
         let temp = self.dir.join(format!(
             ".{key}.{}.{}",
-            std::process::id(),
+            process_tag(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let mut file = fs::File::create(&temp)?;
