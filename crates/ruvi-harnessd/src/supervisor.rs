@@ -286,7 +286,6 @@ impl Supervisor {
             "worktree/get" => self.handle_worktree_get(params),
             "worktree/checkpoint" => self.handle_worktree_checkpoint(params),
             "worktree/remove" => self.handle_worktree_remove(params),
-            "worktree/unlock_stale" => self.handle_unlock_stale(params),
             "worktree/prune_finished" => self.handle_prune_finished(params),
             "review/prepare" => self.handle_review_prepare(params),
             "review/join" => self.handle_review_join(params),

@@ -3,6 +3,7 @@
 //! What git says about a worktree that may go, and the removal. The daemon
 //! picks which ones (`supervisor_worktree_cleanup`).
 
+use super::locks::while_unused;
 use super::{AgentWorktree, DOT_GIT, WorktreeError, WorktreeStore};
 
 /// Default maximum number of finished worktrees kept per repository before
@@ -51,8 +52,7 @@ impl WorktreeStore {
         }
         // Once `--force` skips the sandbox's own files; a lock needs it twice.
         let path = worktree.path.to_string_lossy();
-        self.repo()
-            .run(&["worktree", "remove", "--force", "--", &path])?;
-        Ok(())
+        let remove = ["worktree", "remove", "--force", "--", &path];
+        while_unused(worktree, || Ok(self.repo().run(&remove).map(drop)?))
     }
 }
