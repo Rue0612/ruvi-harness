@@ -24,7 +24,7 @@ const RESTART_FILE: &str = "restart.json";
 /// Longest between the two, in seconds. Later, the user may have left, and
 /// teams cost tokens.
 const RESTART_WITHIN: u64 = 5 * 60;
-/// Longest a request that may write has to end.
+/// Longest a request that may write, or a step on a login, has to end.
 const QUICK_WAIT: Duration = Duration::from_secs(30);
 /// Longest the turns that were cut have to end.
 const TURN_WAIT: Duration = Duration::from_secs(5);
@@ -165,7 +165,7 @@ impl Supervisor {
     pub fn leave(&self, why: Leaving) {
         // Who waits for news hears it and goes.
         self.agents.changes().tell();
-        self.life.drain(&[Kind::Quick], QUICK_WAIT);
+        self.life.drain(&[Kind::Quick, Kind::Login], QUICK_WAIT);
         // From here on nothing of what is cut counts as an agent's failure.
         self.goals.freeze();
         self.signing_in.cancel();

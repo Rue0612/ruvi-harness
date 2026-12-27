@@ -23,7 +23,7 @@ bwrap starts in: /
 --ro-bind-try $ROOT/driver $ROOT/driver
 --ro-bind-try $ROOT/tools $ROOT/tools
 --ro-bind-try $ROOT/daemon/ruvi-harnessd $ROOT/daemon/ruvi-harnessd
---bind $ROOT/browser-data/shared/sign-in/agent-fake/kept $ROOT/browser-data/shared/sign-in/agent-fake/kept
+--bind $ROOT/browser-data/shared/sign-in/agent-fake/new $ROOT/browser-data/shared/sign-in/agent-fake/kept
 --ro-bind-try $ROOT/browser-data/sign-in/agent-fake/zone-start/git $ROOT/browser-data/sign-in/agent-fake/zone-start/git
 --bind-try $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
 --bind-try $ROOT/browser-data/sign-in/agent-fake/zone-start/work $ROOT/browser-data/sign-in/agent-fake/zone-start/work

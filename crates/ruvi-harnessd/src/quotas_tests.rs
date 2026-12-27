@@ -105,6 +105,7 @@ fn disk_token_and_cost_circuit_breakers_fail_closed() {
         Err(QuotaError::TokenBudgetExceeded {
             used: 500,
             limit: 500,
+            day_ahead: None,
         })
     );
     assert!(matches!(
@@ -127,6 +128,7 @@ fn disk_token_and_cost_circuit_breakers_fail_closed() {
         Err(QuotaError::CostBudgetExceeded {
             used_micros: 2_500,
             limit_micros: 2_000,
+            day_ahead: None,
         })
     );
     assert!(matches!(
@@ -174,6 +176,7 @@ fn lockout_errors_use_plain_language_usd_and_recovery_steps() {
     let cost_err = QuotaError::CostBudgetExceeded {
         used_micros: 25_000_000,
         limit_micros: 25_000_000,
+        day_ahead: None,
     }
     .to_string();
     assert!(cost_err.contains("$25.00 of $25.00"), "{cost_err}");
@@ -183,6 +186,7 @@ fn lockout_errors_use_plain_language_usd_and_recovery_steps() {
     let token_err = QuotaError::TokenBudgetExceeded {
         used: 2_000_000,
         limit: 2_000_000,
+        day_ahead: None,
     }
     .to_string();
     assert!(token_err.contains("2M of 2M tokens"), "{token_err}");
@@ -295,4 +299,36 @@ fn nothing_starts_when_a_count_or_a_limit_is_not_known() {
         std::fs::remove_file(&file).unwrap();
         new().acquire_agent("a").unwrap();
     }
+}
+
+/// The clock was wrong once. Only the user can go on: a count that dated
+/// itself back would clear a limit whenever the clock jumps.
+#[test]
+fn a_count_of_a_day_to_come_says_why_it_stays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let quotas = GlobalQuotas {
+        max_session_tokens: 10,
+        ..GlobalQuotas::default()
+    };
+    let one = service(quotas, tmp.path(), "/one");
+    one.start_day("9999-12-31");
+    one.record_usage(10, 0).unwrap_err();
+    one.start_day(&crate::day_spend::today());
+    let why = one.acquire_agent("a").unwrap_err().to_string();
+    assert!(
+        why.contains("9999-12-31") && why.contains("raise the limit"),
+        "{why}"
+    );
+    let raise = |saved: &mut crate::limits::Saved| saved.all.tokens = Some(11);
+    Limits::of(&SharedDir::new(tmp.path()))
+        .change(raise)
+        .unwrap();
+    one.acquire_agent("a").unwrap();
+
+    // A day that is not ahead says nothing of it.
+    let tmp = tempfile::tempdir().unwrap();
+    let one = service(quotas, tmp.path(), "/one");
+    one.start_day(&crate::day_spend::today());
+    let why = one.record_usage(10, 0).unwrap_err().to_string();
+    assert!(!why.contains("clock"), "{why}");
 }

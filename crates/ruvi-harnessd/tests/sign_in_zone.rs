@@ -196,7 +196,7 @@ fn a_site_the_user_did_not_list_is_named() {
     let tmp = tempfile::tempdir().unwrap();
     let config = config(Path::new("/opt/driver"), tmp.path(), &[]);
     let sign_in = sign_in(tmp.path(), &config);
-    let problem = sign_in.account().unwrap_err();
+    let problem = sign_in.account().unwrap_err().to_string();
     assert!(problem.contains(LOGIN_HOST), "{problem}");
     assert!(problem.contains("egress_hosts"), "{problem}");
 }
