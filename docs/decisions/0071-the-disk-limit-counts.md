@@ -15,6 +15,7 @@ Nothing else is ever removed. Agents that already have a worktree go on, and so 
 - Measure in the background and use the last figure: it may be old, and measuring takes under a second.
 
 **Limits:**
+- Each project measures its own files and reads what the others wrote down ([0081](./0081-one-service-for-each-project.md)).
 - An agent that already runs can go above the limit.
 - Finished worktrees of other projects count, but only go when an agent starts there.
 - An agent that builds and tests all of Ruvi takes about 1.8 GB ([0072](./0072-small-builds.md)), so about five fit at once. A larger project fits fewer.

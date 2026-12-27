@@ -16,14 +16,15 @@
 //! keeps running; `:harness chat` lists the chats, and opening one starts its
 //! agent again if it ended (harness decision `0024`).
 
+use crate::daemon::Daemon;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
-    ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
+    ChatBlockKind, ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
     UiInputKeyParams, UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams,
     methods,
 };
@@ -66,7 +67,7 @@ pub struct Target {
     /// The project the agent works on.
     pub project_root: PathBuf,
     /// `daemon.sock`.
-    pub socket: PathBuf,
+    pub socket: Daemon,
 }
 
 /// One open chat tab.
@@ -79,6 +80,8 @@ struct Chat {
     outbox: Outbox,
     /// What the next message is sent in.
     mode: Mode,
+    /// How many daemons had gone away when it opened.
+    daemons_gone: u64,
     /// The agent and model it talks to, when the daemon said.
     ai: Option<Choice>,
     /// The keys that its warnings and windows name.
@@ -233,7 +236,8 @@ impl Chats {
     fn run(&self, host: &Host, input: u64, chat: &Chat, message: Message) {
         let (host, chats, outbox) = (host.clone(), self.clone(), chat.outbox.clone());
         let (target, worktree) = (chat.target.clone(), chat.worktree.clone());
-        let (feed, wakes) = (chat.feed.clone(), chat.team.asleep);
+        let feed = chat.feed.clone();
+        let wakes = chat.team.asleep || target.socket.generation() != chat.daemons_gone;
         let limit_key = chat.keys.change_limit.clone();
         // Shown here, so it comes before anything else the chat is sent.
         show_sent(&feed, &message.text);
@@ -241,6 +245,12 @@ impl Chats {
             let mut message = message;
             loop {
                 let sent = message.clone();
+                if let Some(why) = target.socket.unavailable().await {
+                    feed.wait(ChatBlockKind::Notice, &why, Some(Opens::FailedTurn));
+                    outbox.take_back(sent);
+                    outbox.next(TurnEnd::Failed, &host, input, &feed);
+                    break;
+                }
                 let turn = Turn {
                     host: host.clone(),
                     target: target.clone(),
@@ -338,7 +348,7 @@ impl Chats {
         if chat.outbox.close() {
             let target = chat.target;
             tokio::task::spawn_blocking(move || {
-                if let Err(err) = DaemonClient::new(&target.socket).call(
+                if let Err(err) = DaemonClient::new(&target.socket).quiet().call(
                     "agent/cancel",
                     &json!({ "repoPath": target.project_root, "id": target.id }),
                 ) {
@@ -438,6 +448,7 @@ pub async fn open(
     };
     let shown = ai.clone();
     let chat = Chat {
+        daemons_gone: target.socket.generation(),
         target,
         worktree,
         feed,

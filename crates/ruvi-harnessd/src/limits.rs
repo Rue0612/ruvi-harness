@@ -1,19 +1,16 @@
 //! The spending limits the user chose inside the harness (decision `0057`):
 //! one for all agents together, and one for each agent that starts.
 //!
-//! `<data dir>/limits.json` holds them. A figure the user never chose keeps
-//! the value of `config.toml`. No sandbox sees the file.
-
-use std::io;
-use std::path::Path;
+//! `<shared dir>/limits.json` holds them for all projects. A figure the user
+//! never chose keeps the value of `config.toml`. No sandbox sees the file.
 
 use serde::{Deserialize, Serialize};
 
-use crate::private_store::JsonStore;
 use crate::quotas::GlobalQuotas;
+use crate::shared::{SharedDir, SharedValue};
 use crate::spend::SpendCap;
 
-/// The file, under the data directory.
+/// The file, in the shared folder.
 const LIMITS_FILE: &str = "limits.json";
 
 /// What is limited.
@@ -80,35 +77,15 @@ impl Saved {
     }
 }
 
-/// The choices, kept on disk.
-#[derive(Clone, Debug)]
-pub struct Limits {
-    store: JsonStore<Saved>,
-}
+/// The choices on disk, for the services of all projects. A change in one
+/// counts at once in all.
+pub type Limits = SharedValue<Saved>;
 
 impl Limits {
-    /// The choices under `data_dir`. A damaged file counts as none, so the
-    /// limits of the config hold.
+    /// The choices in `dir`.
     #[must_use]
-    pub fn new(data_dir: &Path) -> Self {
-        let store = JsonStore::new(data_dir, LIMITS_FILE, |err| {
-            eprintln!("ruvi-harnessd: the chosen limits are lost: {err}");
-        });
-        Self { store }
-    }
-
-    #[must_use]
-    pub fn saved(&self) -> Saved {
-        *self.store.lock()
-    }
-
-    /// Keeps what `change` does to the choices.
-    ///
-    /// # Errors
-    ///
-    /// When it can't be written, and then nothing changes.
-    pub fn change(&self, change: impl FnOnce(&mut Saved)) -> io::Result<()> {
-        self.store.change(change)
+    pub fn of(dir: &SharedDir) -> Self {
+        Self::new(dir, LIMITS_FILE)
     }
 }
 

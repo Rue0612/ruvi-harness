@@ -1,9 +1,12 @@
 //! What the home asks the daemon: the agents, the one started last, how many
 //! run and how many worktrees and saved chats the project has.
 
+use crate::daemon::Daemon;
 use std::path::PathBuf;
 
-use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::client::ClientError;
+
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::spend_format::format_usd;
 use serde_json::{Value, json};
 
@@ -13,7 +16,7 @@ use crate::models_rows::{Choice, Choices};
 /// The kind of agent that never starts (harness decision `0017`).
 const ACP: &str = "acp";
 /// Why the home has no agents while the daemon is off.
-const DAEMON_OFF: &str = "ruvi-harnessd is not running. Start it in a terminal.";
+const DAEMON_OFF: &str = "The harness's service is not running.";
 
 /// Where the home's agents work and where the daemon listens.
 #[derive(Clone, Debug)]
@@ -23,7 +26,7 @@ pub struct Place {
     /// The plugin's data directory.
     pub data_dir: PathBuf,
     /// `daemon.sock`.
-    pub socket: PathBuf,
+    pub socket: Daemon,
 }
 
 /// What the daemon says about the project.

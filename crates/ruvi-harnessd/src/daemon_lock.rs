@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
+use crate::file_lock::{FileLock, FileLockError};
+
 /// How long a new daemon waits for one that leaves, or that starts too and
 /// doesn't answer yet.
 const LONGEST_WAIT: Duration = Duration::from_secs(10);
@@ -31,7 +33,7 @@ pub enum LockError {
 /// The right to use a data directory, until it is dropped.
 #[derive(Debug)]
 pub struct DaemonLock {
-    _dir: File,
+    _dir: FileLock,
 }
 
 impl DaemonLock {
@@ -42,15 +44,19 @@ impl DaemonLock {
     /// Another daemon keeps it, or the lock can't be used.
     pub fn take(data_dir: &Path, answers: impl Fn() -> bool) -> Result<Self, LockError> {
         ensure_private_dir(data_dir)?;
-        let dir = File::open(data_dir)?;
         let start = Instant::now();
-        while !try_lock(&dir)? {
-            if answers() || start.elapsed() >= LONGEST_WAIT {
-                return Err(LockError::Taken);
+        loop {
+            match FileLock::take(File::open(data_dir)?) {
+                Ok(dir) => return Ok(Self { _dir: dir }),
+                Err(FileLockError::Io(err)) => return Err(err.into()),
+                Err(FileLockError::Taken) => {
+                    if answers() || start.elapsed() >= LONGEST_WAIT {
+                        return Err(LockError::Taken);
+                    }
+                }
             }
             thread::sleep(LOOK_EVERY);
         }
-        Ok(Self { _dir: dir })
     }
 
     /// Whether no daemon has `data_dir`. Makes nothing.
@@ -66,14 +72,6 @@ impl DaemonLock {
                 Err(TryLockError::Error(err)) => Err(err),
             },
         }
-    }
-}
-
-fn try_lock(dir: &File) -> io::Result<bool> {
-    match dir.try_lock() {
-        Ok(()) => Ok(true),
-        Err(TryLockError::WouldBlock) => Ok(false),
-        Err(TryLockError::Error(err)) => Err(err),
     }
 }
 

@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use super::*;
 use crate::config::HarnessConfig;
 use crate::day_spend::DaySpend;
+use crate::places::{Place, Places};
+use crate::quotas::LeaseKind;
+use crate::shared::SharedDir;
 use crate::team_goals::{Goal, NewGoal};
 
 fn daemon(dir: &std::path::Path) -> Supervisor {
@@ -17,7 +20,7 @@ fn call(sup: &Supervisor, method: &str, params: &Value) -> Value {
 }
 
 fn tokens(sup: &Supervisor) -> u64 {
-    sup.quota_snapshot().unwrap().usage.tokens_used
+    sup.quota_snapshot().usage.tokens_used
 }
 
 fn restart_at(dir: &std::path::Path, at: u64) {
@@ -61,8 +64,8 @@ fn what_was_spent_stays_until_the_user_asks_on_a_new_day() {
     call(&daemon(dir), "quota/record_usage", &spend);
     assert_eq!(tokens(&daemon(dir)), 40, "also after a crash");
 
-    let old = DaySpend::new(dir);
-    assert!(!old.starts("2000-01-01"));
+    let old = DaySpend::new(&SharedDir::new(dir));
+    assert!(!old.starts("2000-01-01").unwrap());
     let sup = daemon(dir);
     call(&sup, "agent/list", &json!({}));
     call(&sup, "daemon/status", &json!({}));
@@ -141,7 +144,7 @@ fn ends_with(prepare: impl FnOnce(&Supervisor, &str)) -> bool {
         .status();
     assert!(made.unwrap().success());
     let agent = json!({ "kind": "driver", "command": ["/nonexistent"] });
-    let table = json!({ "max_global_agents": 1, "agents": { "claude": agent } });
+    let table = json!({ "max_global_agents": 2, "agents": { "claude": agent } });
     let (config, problem) = HarnessConfig::from_value(&table);
     assert_eq!(problem, None);
     let sup = Supervisor::with_config(tmp.path().join("data"), config);
@@ -192,6 +195,35 @@ fn a_team_that_waits_for_the_user_keeps_no_daemon() {
 fn a_team_with_no_place_for_its_agent_keeps_no_daemon() {
     let full = |sup: &Supervisor, _: &str| {
         sup.acquire_agent_lease("claude").unwrap();
+        sup.acquire_agent_lease("claude").unwrap();
     };
     assert!(ends_with(full));
+}
+
+/// That project's service gives them back when it ends, and then nothing
+/// would start this one again.
+#[test]
+fn a_team_waits_for_a_place_that_another_project_has() {
+    let mut held = Vec::new();
+    let taken = |sup: &Supervisor, _: &str| held.extend(places(sup, 2));
+    assert!(!ends_with(taken));
+}
+
+/// Two such services would wait for each other forever. The one that ends
+/// gives the other its place.
+#[test]
+fn a_team_does_not_wait_for_others_while_its_project_has_a_place() {
+    let mut held = Vec::new();
+    let shared = |sup: &Supervisor, _: &str| {
+        sup.acquire_agent_lease("claude").unwrap();
+        held.extend(places(sup, 1));
+    };
+    assert!(ends_with(shared));
+}
+
+/// `count` places that another service has.
+fn places(sup: &Supervisor, count: usize) -> Vec<Place> {
+    let other = Places::new(&sup.shared);
+    let take = |_| other.take(LeaseKind::Agent, usize::MAX).unwrap();
+    (0..count).map(take).collect()
 }

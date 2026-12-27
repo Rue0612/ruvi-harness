@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use serde_json::{Value, json};
 
 use super::{Chats, Target};

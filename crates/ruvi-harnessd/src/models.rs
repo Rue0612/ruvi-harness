@@ -2,19 +2,18 @@
 //! for everything, and one of its own for each kind of agent that should
 //! differ.
 //!
-//! `<data dir>/models.json` holds the choices, and the models each agent
+//! `<shared dir>/models.json` holds the choices for all projects, and the models each agent
 //! said it has when it started last. No sandbox sees the file.
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use crate::private_store::JsonStore;
+use crate::shared::{SharedDir, SharedValue};
 
-/// The file, under the data directory.
+/// The file, in the shared folder.
 const MODELS_FILE: &str = "models.json";
 /// Longest name of a model, in bytes.
 const MAX_MODEL_BYTES: usize = 128;
@@ -87,20 +86,17 @@ pub fn is_model_name(name: &str) -> bool {
 /// The choices, kept on disk.
 #[derive(Clone, Debug)]
 pub struct Models {
-    store: JsonStore<Saved>,
+    saved: SharedValue<Saved>,
     /// Held while a driver is asked for its models: they share a directory.
     probing: Arc<Mutex<()>>,
 }
 
 impl Models {
-    /// The choices under `data_dir`. A damaged file counts as none.
+    /// The choices in `dir`. A damaged file counts as none.
     #[must_use]
-    pub fn new(data_dir: &Path) -> Self {
-        let store = JsonStore::new(data_dir, MODELS_FILE, |err| {
-            eprintln!("ruvi-harnessd: the chosen models are lost: {err}");
-        });
+    pub fn new(dir: &SharedDir) -> Self {
         Self {
-            store,
+            saved: SharedValue::new(dir, MODELS_FILE),
             probing: Arc::default(),
         }
     }
@@ -108,7 +104,9 @@ impl Models {
     /// What the user chose for `for_what` itself.
     #[must_use]
     pub fn own(&self, for_what: ModelUse) -> Option<ModelChoice> {
-        self.store.lock().of(for_what).clone()
+        let choice = self.saved.get().of(for_what).take();
+        // Another service wrote it, and it gets into a command line.
+        choice.filter(|choice| choice.model.as_deref().is_none_or(is_model_name))
     }
 
     /// What an agent started for `for_what` runs: its own choice, or else
@@ -123,18 +121,16 @@ impl Models {
     /// The models `agent` said it has.
     #[must_use]
     pub fn seen(&self, agent: &str) -> Vec<String> {
-        self.store
-            .lock()
-            .seen
-            .get(agent)
-            .cloned()
-            .unwrap_or_default()
+        let mut models = self.saved.get().seen.remove(agent).unwrap_or_default();
+        models.retain(|name| is_model_name(name));
+        models.truncate(MAX_MODELS);
+        models
     }
 
     /// Whether `agent` ever said which models it has, also none.
     #[must_use]
     pub fn has_seen(&self, agent: &str) -> bool {
-        self.store.lock().seen.contains_key(agent)
+        self.saved.get().seen.contains_key(agent)
     }
 
     /// Held by who asks a driver for its models, one at a time.
@@ -148,7 +144,7 @@ impl Models {
     ///
     /// When it can't be written, and then nothing changes.
     pub fn choose(&self, for_what: ModelUse, choice: Option<ModelChoice>) -> io::Result<()> {
-        self.store.change(|saved| *saved.of(for_what) = choice)
+        self.saved.change(|saved| *saved.of(for_what) = choice)
     }
 
     /// Keeps the models that `agent`, which just started, says it has.
@@ -163,7 +159,7 @@ impl Models {
     ) -> io::Result<()> {
         let names = models.into_iter().filter(|name| is_model_name(name));
         let names: Vec<String> = names.take(MAX_MODELS).map(str::to_owned).collect();
-        self.store.change(|saved| {
+        self.saved.change(|saved| {
             saved.seen.insert(agent.to_owned(), names);
         })
     }

@@ -468,3 +468,18 @@ fn dropped_per_chat_locks_are_pruned() {
     }
     assert!(lock(&fx.chats.locks).len() <= 1);
 }
+
+/// In a sandbox every start has the same process number.
+#[test]
+fn what_a_crash_left_does_not_block_a_delete() {
+    let fx = fixture();
+    let key = fx.chat("claude-1", 0);
+    let project_dir = fx.chats.root.join(project_key(Path::new(REPO)));
+    for nonce in 0..64 {
+        let left = format!(".deleting-claude-1-{}-{nonce}", std::process::id());
+        fs::create_dir_all(project_dir.join(left).join("memory")).unwrap();
+    }
+    let hold = fx.chats.hold(&key).unwrap();
+    fx.chats.delete(&hold).unwrap();
+    assert!(!fx.chats.dir(&key).exists());
+}

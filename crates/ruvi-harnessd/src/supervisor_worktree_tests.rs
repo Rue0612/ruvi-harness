@@ -12,7 +12,7 @@ use crate::chats::ChatKey;
 use crate::config::HarnessConfig;
 use crate::supervisor::Supervisor;
 use crate::team_goals::{Goal, NewGoal};
-use crate::worktrees::{WorktreeStore, format_pid_lock_reason};
+use crate::worktrees::{AGENT_LOCK_REASON, WorktreeStore};
 
 const TASK: &str = "edit";
 const PLAN: &str = r#"
@@ -27,8 +27,6 @@ file = "tests/edit.rs"
 name = "it_works"
 code = "fn it_works() {}"
 "#;
-/// More than any process id Linux gives out.
-const DEAD_PID: u32 = 2_000_000_000;
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -157,7 +155,7 @@ fn the_worktree_of_a_closed_agent_with_a_task_stays() {
 #[test]
 fn a_lock_left_by_a_daemon_that_died_does_not_keep_the_worktree() {
     let fx = Fixture::new();
-    fx.lock(&format_pid_lock_reason(DEAD_PID));
+    fx.lock(AGENT_LOCK_REASON);
     fx.remove(false).unwrap();
 }
 
