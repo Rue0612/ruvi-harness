@@ -30,9 +30,9 @@ impl Live {
     /// Its saved chat has `blocks`.
     fn new(blocks: &Value) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let (says, said) = channel::<Value>();
-        let (hears, heard) = channel();
-        let (said, hears) = (Mutex::new(said), Mutex::new(hears));
+        let (says, script) = channel::<Value>();
+        let (answered, heard) = channel();
+        let (script, hears) = (Mutex::new(script), Mutex::new(answered));
         let calls = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&calls);
         let read = json!({ "blocks": blocks, "next": null });
@@ -41,7 +41,7 @@ impl Live {
             seen.lock().unwrap().push(request.clone());
             let result = match request["method"].as_str().unwrap() {
                 "turn/watch" => {
-                    for message in said.lock().unwrap().iter() {
+                    for message in script.lock().unwrap().iter() {
                         writeln!(out, "{message}").unwrap();
                         if message["id"].is_number() {
                             let mut line = String::new();
@@ -186,7 +186,7 @@ async fn a_chat_opened_during_a_turn_goes_on_live() {
     let mut all = calls(&mut ruvi).await;
     assert_eq!(chat(&all), ["Fix it", "I look"]);
     assert_eq!(count(&all, methods::REVIEW_PROPOSE), 0);
-    assert!(live.called("turn/saved").is_empty());
+    assert_eq!(live.called("turn/saved").len(), 0);
 
     live.text(" at it.");
     live.end();
@@ -209,7 +209,7 @@ async fn a_message_waits_for_the_turn_that_runs() {
     calls(&mut ruvi).await;
     chats.submit(&ruvi.host, json!({ "input": 3, "text": "And b.rs" }));
     calls(&mut ruvi).await;
-    assert!(live.called("agent/prompt").is_empty());
+    assert_eq!(live.called("agent/prompt").len(), 0);
     live.end();
     calls(&mut ruvi).await;
     assert_eq!(live.called("agent/prompt")[0]["prompt"], "And b.rs");
@@ -291,7 +291,7 @@ async fn a_daemon_that_goes_during_the_turn_is_told() {
     let shown = chat(&all);
     assert_eq!(shown[0], "half");
     assert!(shown[1].starts_with("error: "), "{shown:?}");
-    assert!(live.called("turn/saved").is_empty());
+    assert_eq!(live.called("turn/saved").len(), 0);
 }
 
 /// Its tab was closed and opened again while the turn ends: what follows the

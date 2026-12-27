@@ -262,20 +262,20 @@ fn a_turn_that_ended_without_a_ruvi_is_told_whole_until_it_was_saved() {
 /// for the Ruvi that sent the message too.
 #[test]
 fn a_ruvi_that_opens_during_the_turn_misses_nothing_and_gets_nothing_twice() {
-    const WORDS: usize = 2000;
+    let words = || (0..2000).map(|word: usize| word.to_string() + " ");
     let fx = fixture();
     let script = agent(&fx);
     let sent = prompt(&fx);
     sent.started();
     let talking = std::thread::spawn(move || {
-        for word in 0..WORDS {
-            say(&script, &format!("{word} "));
+        for word in words() {
+            say(&script, &word);
         }
         script.send(Do::End).unwrap();
         script
     });
     let watchers: Vec<Asked> = (0..3).map(|_| watch(&fx).0).collect();
-    let whole: String = (0..WORDS).map(|word| format!("{word} ")).collect();
+    let whole: String = words().collect();
     let _script = talking.join().unwrap();
     for asked in watchers.into_iter().chain([sent]) {
         asked.result.join().unwrap();

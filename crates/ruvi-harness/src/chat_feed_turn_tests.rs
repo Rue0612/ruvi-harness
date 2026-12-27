@@ -80,8 +80,8 @@ async fn a_turn_shown_again_adds_nothing() {
     first.show(crate::chat_output::user_text("Fix it"));
     show_turn(&first, 3);
     calls(&mut ruvi, &first).await;
-    let saved = saver.read(&target).await.unwrap();
-    assert_eq!(saved.len(), 6);
+    let before = saver.read(&target).await.unwrap();
+    assert_eq!(before.len(), 6);
 
     let again = open(&ruvi, &saver, &target, 2).await;
     assert_eq!(calls(&mut ruvi, &again).await.len(), 1);
@@ -91,7 +91,7 @@ async fn a_turn_shown_again_adds_nothing() {
     // The question was answered, and asked again it says so until it is.
     let changed: Vec<_> = shown.iter().filter(is_new).collect();
     assert_eq!(changed, ["update: Run?", "update: Run?\nallowed once"]);
-    assert_eq!(saver.read(&target).await.unwrap(), saved);
+    assert_eq!(saver.read(&target).await.unwrap(), before);
 }
 
 /// The Ruvi that showed the turn was killed in the middle of a sentence.
@@ -204,13 +204,13 @@ async fn a_turn_that_could_not_be_saved_is_not_confirmed() {
     };
     std::fs::create_dir(dir.path().join("full")).unwrap();
     std::fs::create_dir(dir.path().join("fine")).unwrap();
-    let saves = [("chat/save", json!({})), ("turn/saved", json!({}))];
-    let full = fake_calls(&dir.path().join("full"), &saves[1..]);
-    let fine = fake_calls(&dir.path().join("fine"), &saves);
+    let calls = [("chat/save", json!({})), ("turn/saved", json!({}))];
+    let full = fake_calls(&dir.path().join("full"), &calls[1..]);
+    let fine = fake_calls(&dir.path().join("fine"), &calls);
     let saver = Saver::new(ruvi.host.clone());
-    for socket in ["full", "fine"] {
+    for dir in ["full", "fine"] {
         let feed = Feed::new(ruvi.host.clone(), 1, News::default());
-        let feed = feed.saved(saver.clone(), target(socket), Vec::new());
+        let feed = feed.saved(saver.clone(), target(dir), Vec::new());
         let turn = feed.of_turn(KEY);
         stream(&turn, "Hi");
         turn.confirm();

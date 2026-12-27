@@ -56,7 +56,7 @@ pub use self::locks::{
     AgentLock, LOCK_REASON_PREFIX, format_pid_lock_reason, is_pid_alive, parse_pid_lock_reason,
 };
 pub use self::remake::is_agent_id;
-pub use self::retention::{DEFAULT_MAX_FINISHED_WORKTREES, RetentionPolicy};
+pub use self::retention::DEFAULT_MAX_FINISHED_WORKTREES;
 pub use self::review_range::ReviewRange;
 
 use self::porcelain::{agent_worktrees, parse_porcelain};
