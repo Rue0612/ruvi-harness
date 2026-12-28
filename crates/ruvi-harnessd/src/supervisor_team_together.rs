@@ -11,6 +11,7 @@ use collective::plan::{Plan, Task};
 use collective::team::{Code, Failure, Together};
 use ruvi_harness_sandbox::RunStop;
 
+use crate::chats::remove_tree;
 use crate::lifetime::Kind;
 use crate::supervisor::Supervisor;
 use crate::supervisor_joined::{Held, join_into};
@@ -179,7 +180,7 @@ impl Supervisor {
                 .remove_scratch(&tests.dir.join(&task.id).join(TREE_DIR))
                 .map_err(|err| err.to_string())?;
         }
-        std::fs::remove_dir_all(&tests.dir).map_err(|err| err.to_string())
+        remove_tree(&tests.dir).map_err(|err| err.to_string())
     }
 }
 

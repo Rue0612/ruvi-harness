@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 

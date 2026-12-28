@@ -1,8 +1,12 @@
 //! `ruvi-harnessd`: user-level zero-trust supervisor daemon for `ruvi-harness`.
 //!
-//! - `ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH]`: binds
-//!   the `0700` Unix socket (`SO_PEERCRED` verified) after loading trusted user
-//!   policy directly from `~/.config/ruvi/config.toml`.
+//! - `ruvi-harnessd [--data-dir PATH] [--shared-dir PATH] [--socket PATH]
+//!   [--config PATH]`: binds the `0700` Unix socket (`SO_PEERCRED` verified)
+//!   after loading trusted user policy directly from
+//!   `~/.config/ruvi/config.toml`, or from what Ruvi names when it starts the
+//!   daemon as the service of one project (`service_dirs`).
+//!   With `RUVI_SERVICES` set it binds none, and takes the connections that
+//!   Ruvi's service opened and checked.
 //!   With `--exit-when-unused` it ends once no Ruvi is open and nothing is at
 //!   work.
 //! - `ruvi-harnessd stop [--data-dir PATH] [--socket PATH]`: ends the daemon
@@ -15,6 +19,8 @@
 //!   `shell_cargo` tool; started as another Rust toolchain program, one line
 //!   naming the `cargo` command to use.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -22,19 +28,26 @@ use ruvi_harness_sandbox::SANDBOX_EXEC_ARG;
 #[cfg(unix)]
 use ruvi_harness_sandbox::mcp_bridge::{self, MCP_BRIDGE_ARG};
 #[cfg(unix)]
+use ruvi_harnessd::clients::SERVICES_ENV;
+#[cfg(unix)]
 use ruvi_harnessd::daemon;
+use ruvi_harnessd::service_dirs::{Named, ServiceDirs};
 #[cfg(unix)]
 use ruvi_harnessd::shim;
-use ruvi_harnessd::trusted_config::{default_harness_data_dir, default_ruvi_config_path};
 
 const USAGE: &str = "\
 ruvi-harnessd: user-level zero-trust supervisor daemon for ruvi-harness.
 
 Usage:
-  ruvi-harnessd [--data-dir PATH] [--socket PATH] [--config PATH] [--exit-when-unused]
+  ruvi-harnessd [--data-dir PATH] [--shared-dir PATH] [--socket PATH] [--config PATH]
+                [--exit-when-unused]
                                    bind the local 0700 Unix socket and serve requests;
+                                   --shared-dir holds the limits, what was spent and the
+                                   sign-in that several daemons share (default: --data-dir);
                                    with --exit-when-unused, end once no Ruvi is open
-                                   and nothing is at work
+                                   and nothing is at work; with RUVI_SERVICES set,
+                                   bind no socket and take the connections that
+                                   Ruvi's service passes there
   ruvi-harnessd stop [--data-dir PATH] [--socket PATH]
                                    end the daemon that runs and wait for it
   ruvi-harnessd sandbox-exec [--read P] [--write P] [--execute P] [--network] -- PROGRAM [ARGS]
@@ -56,9 +69,8 @@ enum Mode {
 /// What a daemon is started or found with.
 #[derive(Default)]
 struct Args {
-    data_dir: Option<PathBuf>,
+    dirs: Named,
     socket: Option<PathBuf>,
-    config: Option<PathBuf>,
     exit_when_unused: bool,
 }
 
@@ -131,9 +143,10 @@ fn parse_args(args: Vec<String>) -> Result<Mode, String> {
         match arg.as_str() {
             "--version" | "-V" => return Ok(Mode::Version),
             "--help" | "-h" => return Ok(Mode::Help),
-            "--data-dir" => parsed.data_dir = Some(path()?),
+            "--data-dir" => parsed.dirs.data = Some(path()?),
+            "--shared-dir" if !stops => parsed.dirs.shared = Some(path()?),
             "--socket" => parsed.socket = Some(path()?),
-            "--config" if !stops => parsed.config = Some(path()?),
+            "--config" if !stops => parsed.dirs.config = Some(path()?),
             "--exit-when-unused" if !stops => parsed.exit_when_unused = true,
             other => return Err(format!("unknown argument `{other}`")),
         }
@@ -148,16 +161,19 @@ fn parse_args(args: Vec<String>) -> Result<Mode, String> {
 #[cfg(unix)]
 fn serve(args: Args) -> Result<(), String> {
     daemon::serve(daemon::Options {
-        data_dir: args.data_dir.unwrap_or_else(default_harness_data_dir),
+        dirs: ServiceDirs::find(args.dirs)?,
         socket: args.socket,
-        config: args.config.unwrap_or_else(default_ruvi_config_path),
+        services: std::env::var_os(SERVICES_ENV),
         exit_when_unused: args.exit_when_unused,
     })
 }
 
 #[cfg(unix)]
 fn stop(args: Args) -> Result<(), String> {
-    let data_dir = args.data_dir.unwrap_or_else(default_harness_data_dir);
+    let data_dir = match args.dirs.data {
+        Some(data_dir) => data_dir,
+        None => ServiceDirs::find(args.dirs)?.data,
+    };
     daemon::stop(&data_dir, args.socket)
 }
 

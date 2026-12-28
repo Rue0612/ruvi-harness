@@ -22,6 +22,7 @@ impl Supervisor {
         std::thread::spawn(move || {
             supervisor.clean_worktrees(&store, supervisor.config.max_finished_worktrees);
             supervisor.clean_builds(&store);
+            supervisor.tell_disk();
         });
     }
 

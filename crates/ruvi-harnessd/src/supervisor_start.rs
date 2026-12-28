@@ -1,7 +1,6 @@
 //! Starting an agent on [`Supervisor`]: a new one, or the one a saved chat
 //! goes on with (harness ADR `0003`, decision `0024`).
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -19,10 +18,12 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENTS_DIR, AgentInfo, Claim, LaunchInputs, launch};
 use crate::agents_launch::LaunchError;
 use crate::backend::BackendCapabilities;
-use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
+use crate::chats::{Chat, ChatKey, Hold, WorksFor, now, remove_tree};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
+use crate::sign_in::SignInError;
+use crate::supervisor::end::restarting;
 use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
     err_code, parse_params,
@@ -285,7 +286,7 @@ impl Supervisor {
         let claim = Arc::new(claim(store, worktree, start.hold)?);
         let sign_in = self.sign_in_of(backend, start.config);
         let launched = launch(&LaunchInputs {
-            limits: self.limits.saved(),
+            limits: self.limits.get(),
             backend_id: backend,
             config: start.config,
             worktree,
@@ -328,12 +329,12 @@ impl Supervisor {
                 }
             });
         let (slot, capabilities) = kept.inspect_err(|_| {
-            let _ = fs::remove_dir_all(&agent_dir);
+            let _ = remove_tree(&agent_dir);
         })?;
         let slot = self.agents.insert(slot);
         self.clean_worktrees_later(store);
         // The home only offers another agent first without it.
-        let _ = last_agent::save(data_dir, backend);
+        let _ = last_agent::save(&self.shared, backend);
         // The list to choose from only misses them.
         let models = capabilities.models.iter().map(|model| model.id.as_str());
         let _ = self.models.learn(backend, models);
@@ -345,7 +346,7 @@ impl Supervisor {
 fn claim(store: &WorktreeStore, worktree: &AgentWorktree, chat: Hold) -> Result<Claim, RpcError> {
     let lock = store.lock_for_agent(&worktree.id);
     Ok(Claim {
-        _worktree: lock.map_err(err_code(WORKTREE_ERROR))?,
+        _worktree: Some(lock.map_err(err_code(WORKTREE_ERROR))?),
         chat,
     })
 }
@@ -370,8 +371,23 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
 
 fn launch_error(err: &LaunchError) -> RpcError {
     let code = match err {
+        LaunchError::SignIn(SignInError::Leaves) => return restarting(),
         LaunchError::NotSignedIn(_) => NOT_SIGNED_IN,
         _ => AGENT_ERROR,
     };
     (code, err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::supervisor::RESTARTING;
+
+    /// The client sends it again, and a team isn't paused for it.
+    #[test]
+    fn a_start_that_the_end_of_the_daemon_cut_is_no_failure() {
+        let code = |err| launch_error(&LaunchError::SignIn(err)).0;
+        assert_eq!(code(SignInError::Leaves), RESTARTING);
+        assert_eq!(code(SignInError::Failed(String::new())), AGENT_ERROR);
+    }
 }

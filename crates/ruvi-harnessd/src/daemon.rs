@@ -1,8 +1,9 @@
 //! The daemon's process: takes the data, serves its socket and leaves
 //! cleanly (decision `0074`). Also `ruvi-harnessd stop`.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,10 +11,12 @@ use ruvi_harness_sandbox::unix_socket;
 use serde_json::json;
 
 use crate::client::{ClientError, DaemonClient};
-use crate::connection::{ConnectionLimiter, MAX_DAEMON_CONNECTIONS, serve_connection};
+use crate::clients::Source;
 use crate::daemon_lock::DaemonLock;
 use crate::lifetime::UNUSED_GRACE;
-use crate::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+use crate::service_dirs::ServiceDirs;
+use crate::shared::SharedDir;
+use crate::socket::DEFAULT_SOCKET_NAME;
 use crate::supervisor::{METHOD_NOT_FOUND, Supervisor};
 use crate::trusted_config::load_trusted_config;
 
@@ -24,18 +27,17 @@ const STOP_WAIT: Duration = Duration::from_secs(60);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 /// Longest `stop` waits for one answer. What listens there may be no daemon.
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
-/// How often the daemon looks whether clients still find its socket.
-const SOCKET_EVERY: Duration = Duration::from_secs(1);
 
 /// What the daemon starts with.
 #[derive(Debug)]
 pub struct Options {
-    /// Where everything is kept.
-    pub data_dir: PathBuf,
+    /// Its folders and the user's config.
+    pub dirs: ServiceDirs,
     /// The socket, or none for the one in `data_dir`.
     pub socket: Option<PathBuf>,
-    /// The user's config.
-    pub config: PathBuf,
+    /// The socket of Ruvi's service, which then lets the clients in
+    /// (decision `0082`).
+    pub services: Option<OsString>,
     /// Ends once no Ruvi is open and nothing is at work.
     pub exit_when_unused: bool,
 }
@@ -51,26 +53,31 @@ fn socket_of(data_dir: &Path, socket: Option<PathBuf>) -> PathBuf {
 /// Why it can't start, for the user.
 pub fn serve(options: Options) -> Result<(), String> {
     let Options {
-        data_dir,
+        dirs:
+            ServiceDirs {
+                data: data_dir,
+                shared,
+                config,
+            },
         socket,
-        config,
+        services,
         exit_when_unused,
     } = options;
     // Fail closed: this file is trusted policy, so a malformed one must
     // never silently become default policy.
     let trusted =
         load_trusted_config(&config).map_err(|err| format!("{err} (in {})", config.display()))?;
-    let socket_path = socket_of(&data_dir, socket);
-    let answers = || unix_socket::connect(&socket_path).is_ok();
+    let source = Source::new(services, socket, socket_of(&data_dir, None))?;
     // Held until the process ends, so nothing of this daemon still writes
     // when the next one reads.
-    let lock = DaemonLock::take(&data_dir, answers).map_err(|err| err.to_string())?;
-    let listener =
-        DaemonSocket::bind(&socket_path).map_err(|err| format!("cannot bind socket: {err}"))?;
-    let listener = Arc::new(listener);
-    let supervisor = Supervisor::with_config(data_dir, trusted).with_config_file(config);
-    // Before any client can ask: only now this daemon has the socket.
+    let lock = DaemonLock::take(&data_dir, || source.answers()).map_err(|err| err.to_string())?;
+    let clients = source.open()?;
+    let supervisor = Supervisor::with_shared(data_dir, SharedDir::new(&shared), trusted)
+        .with_config_file(config);
+    // Before any client is answered: only now this daemon has the data.
     supervisor.bring_teams_back();
+    let telling = supervisor.clone();
+    thread::spawn(move || telling.keep_telling());
     let tidying = supervisor.clone();
     thread::spawn(move || {
         loop {
@@ -79,46 +86,14 @@ pub fn serve(options: Options) -> Result<(), String> {
             thread::sleep(TIDY_EVERY);
         }
     });
-    eprintln!("ruvi-harnessd: listening on {}", listener.path().display());
-    let (accepting, serving) = (Arc::clone(&listener), supervisor.clone());
-    thread::spawn(move || accept(&accepting, &serving));
-    let (watched, watching) = (Arc::clone(&listener), supervisor.clone());
-    thread::spawn(move || {
-        while watched.is_in_place() {
-            thread::sleep(SOCKET_EVERY);
-        }
-        // Nobody can reach it any more, not even to stop it.
-        eprintln!("ruvi-harnessd: its socket is gone, so it ends");
-        watching.life.stop();
-    });
+    let close = clients.serve(&supervisor);
     let why = supervisor.wait_for_end(exit_when_unused, UNUSED_GRACE);
     supervisor.leave(why);
-    listener.remove();
+    close();
     // The process ends here with threads that still hold what they use, so
     // the kernel gives the lock back, never this function.
     std::mem::forget(lock);
     Ok(())
-}
-
-fn accept(listener: &DaemonSocket, supervisor: &Supervisor) {
-    let limiter = ConnectionLimiter::new(MAX_DAEMON_CONNECTIONS);
-    loop {
-        let (stream, _creds) = match listener.accept_verified() {
-            Ok(pair) => pair,
-            Err(err) => {
-                eprintln!("ruvi-harnessd: connection rejected: {err}");
-                continue;
-            }
-        };
-        let Some(place) = limiter.try_acquire() else {
-            eprintln!(
-                "ruvi-harnessd: connection rejected: reached {MAX_DAEMON_CONNECTIONS} active connections"
-            );
-            continue;
-        };
-        let client_sup = supervisor.clone();
-        thread::spawn(move || serve_connection(&client_sup, stream, Some(place)));
-    }
 }
 
 /// Stops the daemon of `data_dir` and waits until its process is done with

@@ -2,7 +2,6 @@
 //! `[plugin.ruvi-harness.config.agents.<id>]` table in Zone A, send it prompts, cancel a
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,9 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::{
-    Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, RunStop, ZoneLauncher,
-};
+use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, RunStop, Sandboxes};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -37,12 +34,11 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
-use crate::backend::{AgentBackend, AgentEvent, PromptRequest, TurnHooks, TurnReport};
+use crate::backend::{AgentBackend, PromptRequest, TurnHooks, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
-use crate::spend_format::TurnSpendSummary;
 use crate::supervisor::end::restarting;
 use crate::supervisor::leases::TurnOutcome;
 use crate::supervisor::{
@@ -90,6 +86,10 @@ pub(crate) struct AgentPromptParams {
     /// (harness ADR `0004`); without it every such tool is denied.
     #[serde(default)]
     pub(crate) confirm: bool,
+    /// Keep the turn for `turn/watch` until the client says with
+    /// `turn/saved` that its blocks are saved (decision 0077).
+    #[serde(default)]
+    pub(crate) keep: bool,
     /// Set to drop the prompt if it is still waiting for the turn before it.
     #[serde(skip)]
     pub(crate) cancelled: Option<Arc<AtomicBool>>,
@@ -161,9 +161,9 @@ impl Supervisor {
             commands,
         } = place;
         let path_var = std::env::var_os(PATH_ENV);
-        let indexer = indexer_sandbox(trampoline, path_var.as_deref());
+        let indexer = indexer_sandbox(trampoline);
         let zone = Arc::new(ZoneCCommand {
-            launcher: ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref()),
+            sandboxes: Sandboxes::new(trampoline.to_path_buf()),
             leases: Arc::new(self.clone()),
             task_id: worktree.id.clone(),
             worktree: worktree.path.clone(),
@@ -252,20 +252,11 @@ impl Supervisor {
     ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
-        let turn = self.run_turn(&slot, req, peer);
-        self.close_if_idle(&slot);
-        let out = turn?;
-        let turn_usage: TurnSpendSummary = out.usage.summary();
-        Ok(json!({
-            "report": out.report,
-            "text": turn_text(&out.report),
-            "images": out.images,
-            "proxyKilled": slot.proxy_killed(),
-            "quotaProblem": out.quota_problem,
-            "quotaWarnings": self.take_soft_warnings(&slot),
-            "turnUsage": turn_usage,
-            "budgetRemaining": self.budget_remaining(),
-        }))
+        if req.keep {
+            self.prompt_kept(&slot, req, peer)
+        } else {
+            self.prompt(&slot, req, peer)
+        }
     }
 
     /// Runs one turn, unless a spend cap refuses it, and returns its report,
@@ -310,6 +301,10 @@ impl Supervisor {
         if let Some(refusal) = slot.spend().refusal() {
             return Err((QUOTA_EXHAUSTED, refusal));
         }
+        let paid = match self.may_start(slot) {
+            Ok(paid) => paid,
+            Err(plan_is_out) => return Ok(*plan_is_out),
+        };
         // Before anything of the turn changes, so a refused image only
         // refuses this message.
         let images = copies_of(slot, &req.images)?;
@@ -342,6 +337,7 @@ impl Supervisor {
             },
             mode,
             images,
+            extra_usage: paid.agreed(),
         };
         let before = self.images_of(slot);
         // The agent's tools ask from their own threads while the turn runs.
@@ -373,11 +369,13 @@ impl Supervisor {
             }
         })?;
         let quota_problem = self.turn_quota_problem(agent_problem);
+        let plan_is_out = self.note_plan(slot, &report, &paid);
         Ok(TurnOutcome {
             images: agent_images::made(&before, self.images_of(slot)),
             report,
             usage,
             quota_problem,
+            plan_is_out,
         })
     }
 
@@ -433,8 +431,9 @@ impl Supervisor {
         let seen = changes.count();
         json!({
             "agents": self.agents.list(),
-            "goals": self.goals.list(),
+            "goals": self.list_goals(),
             "areas": self.goals.list_areas(),
+            "plans": self.list_plans(),
             "seen": seen,
         })
     }
@@ -460,26 +459,15 @@ fn ended_normally(report: &TurnReport) -> bool {
     report.quota_exhausted.is_none() && report.stop_reason.as_deref() != Some(STOP_CANCELLED)
 }
 
-/// The assistant's text for one turn, joined from its text deltas.
-pub(crate) fn turn_text(report: &TurnReport) -> String {
-    report
-        .events
-        .iter()
-        .filter_map(|ev| match ev {
-            AgentEvent::TextDelta { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The confined parser helper for the syntax step: `bwrap` from `path_var`
-/// and the helper installed next to the daemon (`trampoline`).
-fn indexer_sandbox(trampoline: &Path, path_var: Option<&OsStr>) -> Option<IndexerSandbox> {
-    Some(IndexerSandbox {
-        bubblewrap: Bubblewrap::find(path_var)?,
-        trampoline: trampoline.to_path_buf(),
-        helper: find_indexer(trampoline)?,
-    })
+/// The confined parser helper for the syntax step, with the helper installed
+/// next to the daemon (`trampoline`).
+fn indexer_sandbox(trampoline: &Path) -> Option<IndexerSandbox> {
+    let sandboxes = Sandboxes::new(trampoline.to_path_buf());
+    if !sandboxes.available() {
+        return None;
+    }
+    let helper = find_indexer(trampoline)?;
+    Some(IndexerSandbox { sandboxes, helper })
 }
 
 fn killed_agent(id: &str) -> RpcError {

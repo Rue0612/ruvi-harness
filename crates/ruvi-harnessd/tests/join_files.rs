@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use collective::cartography::symbol::{FileSymbols, SymbolError};
-use ruvi_harness_sandbox::{Bubblewrap, NO_GLOBAL_CONFIG};
+use ruvi_harness_sandbox::{NO_GLOBAL_CONFIG, Network, Sandboxes};
 use ruvi_harnessd::cartography::{
     BlobIndex, DEFAULT_BLOB_TIMEOUT, INDEXER_PROGRAM_NAME, find_indexer, index_blobs,
 };
@@ -171,19 +171,15 @@ fn find_built_indexer() -> Option<PathBuf> {
 fn confined_merge_file_policy_and_args_always_confine() {
     let staging = PathBuf::from("/tmp/ruvi-join-policy-check");
     let sandbox = MergeFileSandbox {
-        bubblewrap: Bubblewrap::at(PathBuf::from("/usr/bin/bwrap")),
-        trampoline: PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
+        sandboxes: Sandboxes::new(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"))),
         git: PathBuf::from("/usr/bin/git"),
     };
-    let policy = sandbox.policy(&staging);
-    assert!(!policy.network);
+    let sandbox = sandbox.command(&staging);
+    let policy = sandbox.request();
+    assert_eq!(policy.network, Network::None);
     assert!(policy.read.contains(&staging));
     assert!(!policy.write.contains(&staging));
     assert_eq!(policy.limits.cpu_secs, Some(MERGE_CPU_SECS));
-
-    let cmd = sandbox.command(&staging);
-    assert_eq!(cmd.get_program(), "/usr/bin/bwrap");
-    assert_eq!(cmd.get_envs().len(), 0);
 }
 
 #[test]

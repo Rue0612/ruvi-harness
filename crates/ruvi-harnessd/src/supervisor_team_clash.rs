@@ -12,6 +12,7 @@ use collective::team::Code;
 use ruvi_harness_sandbox::RunStop;
 
 use crate::agent_accepted::AcceptedFile;
+use crate::chats::remove_tree;
 use crate::git_reader::{BlobRead, GitReadError, ObjectId, ObjectReader};
 use crate::lifetime::Kind;
 use crate::supervisor::Supervisor;
@@ -260,7 +261,7 @@ impl Bench {
                 .remove_scratch(tree)
                 .map_err(|err| err.to_string())?;
         }
-        std::fs::remove_dir_all(&self.dir).map_err(|err| err.to_string())
+        remove_tree(&self.dir).map_err(|err| err.to_string())
     }
 }
 

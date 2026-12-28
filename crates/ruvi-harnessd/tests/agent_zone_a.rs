@@ -37,6 +37,8 @@ mod home;
 mod leave;
 #[path = "agent_zone_a/models.rs"]
 mod models;
+#[path = "agent_zone_a/plan.rs"]
+mod plan;
 #[path = "agent_zone_a/saved_chats.rs"]
 mod saved_chats;
 #[path = "agent_zone_a/shell.rs"]
@@ -83,8 +85,6 @@ const SILENT_PROMPT: &str = "say nothing";
 const FAIL_PROMPT: &str = "spend and fail";
 /// How the daemon's explanation prompt starts.
 const EXPLAIN_PROMPT_START: &str = "You are explaining one change";
-/// What the fake driver answers to it, after `mode=<mode>`.
-const EXPLAIN_ANSWER: &str = "It now returns 43.";
 /// Prompt that makes the fake driver ask to run a tool.
 const ASK_PROMPT: &str = "ask to run a tool";
 /// Home file target and contents checked inside the zone.
@@ -148,6 +148,7 @@ fn main() {
     turn_mode::a_queued_prompt_does_not_change_the_running_turns_mode(&fx);
     fixed_files::the_agent_cannot_change_a_fixed_file(&fx);
     sign_in::agents_use_the_login_the_harness_keeps(&fx);
+    plan::nothing_is_paid_without_a_yes(&fx);
     git::the_agent_reads_only_its_own_git(&fx);
     saved_chats::a_stopped_agent_goes_on_with_its_memory(&fx);
     saved_chats::a_worktree_that_is_gone_is_made_again(&fx);
@@ -241,7 +242,7 @@ impl Fixture {
 
     /// The table of an agent that runs `command`.
     fn agent(&self, command: &Path) -> Value {
-        let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref())
+        let helpers = ruvi_harnessd::shim::git_helper_dir()
             .unwrap()
             .unwrap_or_default();
         json!({

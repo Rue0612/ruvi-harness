@@ -7,6 +7,8 @@ use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::agents_map_cards::MAX_TEXT;
+use crate::other_ruvis::OtherRuvis;
 
 const FLOW: u64 = 4;
 
@@ -33,12 +35,13 @@ fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
                 held.push(stream);
                 continue;
             }
-            writeln!(
-                stream,
-                "{}",
-                json!({ "id": request["id"], "result": answer })
-            )
-            .unwrap();
+            let mut told = json!({ "id": request["id"] });
+            if let Some(message) = answer.get("error") {
+                told["error"] = json!({ "code": -1, "message": message });
+            } else {
+                told["result"] = answer;
+            }
+            writeln!(stream, "{told}").unwrap();
         }
         std::thread::park();
     });
@@ -69,7 +72,8 @@ impl Rig {
         let place = Place {
             root: Some("/p".into()),
             data_dir: self.dir.path().to_owned(),
-            socket: self.dir.path().join(DEFAULT_SOCKET_NAME),
+            socket: self.dir.path().join(DEFAULT_SOCKET_NAME).into(),
+            others: OtherRuvis::default(),
         };
         tokio::spawn(async move {
             map.open(&host, Chats::default(), place, &KeysConfig::default())
@@ -157,7 +161,8 @@ async fn without_a_daemon_the_user_reads_why() {
     let place = Place {
         root: None,
         data_dir: dir.path().to_owned(),
-        socket: dir.path().join(DEFAULT_SOCKET_NAME),
+        socket: dir.path().join(DEFAULT_SOCKET_NAME).into(),
+        others: OtherRuvis::default(),
     };
     let map = AgentsMap::default();
     let opened = map
@@ -169,4 +174,81 @@ async fn without_a_daemon_the_user_reads_why() {
         )
         .await;
     assert!(opened.unwrap_err().1.contains("not running"));
+}
+
+fn refusal() -> Value {
+    json!({ "error": { "code": INVALID_PARAMS, "message": "no" } })
+}
+
+/// What changed may not fit what Ruvi has. The whole map does.
+#[tokio::test]
+async fn after_a_refused_change_the_whole_map_goes_at_once() {
+    let mut rig = Rig::new(vec![
+        (
+            Value::Null,
+            json!({ "agents": one("idle"), "seen": 1, "goals": [goal()] }),
+        ),
+        (
+            json!(1),
+            json!({ "agents": one("working"), "seen": 2, "goals": [goal()] }),
+        ),
+        (json!(2), Value::Null),
+    ]);
+    let opening = rig.open();
+    let opened = json!({ "result": { "flow": FLOW } });
+    rig.take(methods::UI_FLOW_OPEN, &opened).await;
+    opening.await.unwrap().unwrap();
+    let change = rig.take(methods::UI_FLOW_UPDATE, &refusal()).await;
+    assert!(change.get("nodes").is_none(), "{change}");
+    let done = json!({ "result": null });
+    let whole = rig.take(methods::UI_FLOW_UPDATE, &done);
+    let whole = tokio::time::timeout(RETRY, whole).await.expect("sent");
+    let mut nodes = whole["nodes"].as_array().unwrap().iter();
+    assert!(nodes.any(|node| node["title"] == "c-1"), "{whole}");
+}
+
+/// The next news sends it again, though the map is still the same.
+#[tokio::test]
+async fn a_refused_map_goes_again_with_the_next_news() {
+    let mut rig = Rig::new(vec![
+        (Value::Null, json!({ "agents": one("idle"), "seen": 1 })),
+        (json!(1), json!({ "agents": one("working"), "seen": 2 })),
+        (json!(2), json!({ "agents": one("working"), "seen": 3 })),
+        (json!(3), json!({ "agents": one("working"), "seen": 4 })),
+        (json!(4), Value::Null),
+    ]);
+    let opening = rig.open();
+    let opened = json!({ "result": { "flow": FLOW } });
+    rig.take(methods::UI_FLOW_OPEN, &opened).await;
+    opening.await.unwrap().unwrap();
+    let refused = rig.take(methods::UI_FLOW_UPDATE, &refusal()).await;
+    let done = json!({ "result": null });
+    let next = rig.take(methods::UI_FLOW_UPDATE, &done);
+    let again = tokio::time::timeout(RETRY, next).await;
+    assert_eq!(again.expect("sent again"), refused);
+    tokio::time::sleep(GROUPED * 3).await;
+    assert!(rig.calls.is_empty(), "Ruvi has it now");
+}
+
+fn goal() -> Value {
+    json!({ "id": "g", "name": "G", "repoRoot": "/p", "state": "running", "done": 0,
+        "place": 1, "chosen": true, "tasks": [{ "id": "t", "goal": "g", "state": "waiting" }] })
+}
+
+/// Ruvi refuses a map with a longer first line.
+#[tokio::test]
+async fn a_long_error_of_the_daemon_is_shown_cut() {
+    let mut rig = Rig::new(vec![
+        (Value::Null, json!({ "agents": one("idle"), "seen": 1 })),
+        (json!(1), json!({ "error": "e".repeat(300) })),
+    ]);
+    let opening = rig.open();
+    let opened = json!({ "result": { "flow": FLOW } });
+    rig.take(methods::UI_FLOW_OPEN, &opened).await;
+    opening.await.unwrap().unwrap();
+    let done = json!({ "result": null });
+    let map = rig.take(methods::UI_FLOW_UPDATE, &done).await;
+    let text = map["summary"][0]["text"].as_str().unwrap();
+    assert!(text.contains("eee"), "{text}");
+    assert_eq!(text.chars().count(), MAX_TEXT);
 }

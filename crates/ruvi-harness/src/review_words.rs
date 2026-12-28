@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::proofs::PROOFS_TAG;
 use ruvi_harnessd::spend_format::format_turn_spend;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, MUTATE_NODE_ID, SUMMARY_NODE_ID, clip};

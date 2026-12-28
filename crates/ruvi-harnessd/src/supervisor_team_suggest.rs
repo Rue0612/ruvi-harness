@@ -15,7 +15,8 @@ impl Supervisor {
     pub(crate) fn suggest_areas(&self, store: &WorktreeStore) -> Result<Suggestion, String> {
         let head = store.head().map_err(|err| err.to_string())?;
         let head = ObjectId::parse(&head).map_err(|err| err.to_string())?;
-        let mut reader = self.shared_store_reader(store);
+        let objects = [store.project_objects()];
+        let mut reader = self.shared_object_reader(&objects);
         let sandbox = self.indexer_sandbox()?;
 
         let tree = reader.tree_of(head).map_err(|err| err.to_string())?;
@@ -58,7 +59,8 @@ impl Supervisor {
         }
         let head = store.head().map_err(|err| err.to_string())?;
         let head = ObjectId::parse(&head).map_err(|err| err.to_string())?;
-        let mut reader = self.shared_store_reader(store);
+        let objects = [store.project_objects()];
+        let mut reader = self.shared_object_reader(&objects);
         let tree = reader.tree_of(head).map_err(|err| err.to_string())?;
         let files = reader.list_tree(tree).map_err(|err| err.to_string())?.files;
         Ok(count_files(

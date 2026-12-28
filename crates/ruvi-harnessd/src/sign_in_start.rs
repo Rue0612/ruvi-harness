@@ -6,6 +6,8 @@
 //! the sign-in lasts and passes it into the zone.
 
 use std::fs;
+use std::io;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -13,7 +15,10 @@ use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{CALLBACK_SOCKET_NAME, LoopbackNetBridge, RunStop};
 use serde::Deserialize;
 
-use crate::sign_in::{Account, SignIn};
+use crate::file_lock::{FileLock, FileLockError};
+use crate::shared::open_or_make;
+use crate::sign_in::{Account, SignIn, SignInError};
+use crate::sign_in_new::{NewLogin, waits};
 use crate::sign_in_run::{Ended, follow};
 
 const START: &str = "start";
@@ -21,6 +26,8 @@ const START: &str = "start";
 /// be renewed meanwhile, and the directory of its callback socket.
 const ZONE_DIR: &str = "zone-start";
 const CALLBACK_DIR: &str = "callback";
+/// Locked in the shared directory of the login while the user signs in.
+const LOCK_FILE: &str = "signing-in";
 /// Longest the user may take in the browser.
 const START_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Longest address of a page to open.
@@ -36,8 +43,19 @@ const FIRST_USER_PORT: u16 = 1024;
 pub enum StartError {
     /// The user cancelled, or started another sign-in.
     Cancelled,
+    /// The daemon ends. The next one does it.
+    Leaves,
     /// Anything else, in words for the user.
     Failed(String),
+}
+
+impl From<SignInError> for StartError {
+    fn from(err: SignInError) -> Self {
+        match err {
+            SignInError::Leaves => Self::Leaves,
+            SignInError::Failed(why) => Self::Failed(why),
+        }
+    }
 }
 
 /// The driver's line with the page to open.
@@ -89,12 +107,17 @@ impl SignIn {
         let fail = |why: &str| StartError::Failed(self.problem(why));
         let failed = |err: &dyn std::fmt::Display| fail(&err.to_string());
 
+        let _only = self.only_window().map_err(StartError::Failed)?;
+        if waits(self.dir()) {
+            // There is place for one.
+            drop(self.change()?);
+        }
+        let new = NewLogin::make(self.dir()).map_err(|err| failed(&err))?;
         let zone = self.zone(ZONE_DIR).map_err(|err| failed(&err))?;
-        let callback = self.dir().join(CALLBACK_DIR);
-        let _ = fs::remove_dir_all(&callback);
-        ensure_private_dir(&callback).map_err(|err| failed(&err))?;
+        let callback = self.zones().join(CALLBACK_DIR);
+        empty_dir(&callback).map_err(|err| failed(&err))?;
         let (command, _guard) = self
-            .command(START, &zone, Some(&callback))
+            .command(START, &zone, (new.dir(), Some(&callback)))
             .map_err(|err| failed(&err))?;
 
         let mut relay = None;
@@ -121,15 +144,50 @@ impl SignIn {
         if let Some(Err(problem)) = relay {
             return Err(fail(&problem));
         }
-        match ended.map_err(|err| failed(&err))? {
-            Ended::Cancelled => Err(StartError::Cancelled),
-            Ended::TimedOut => Err(fail("nobody signed in in time")),
+        let account = match ended.map_err(|err| failed(&err))? {
+            Ended::Cancelled => return Err(StartError::Cancelled),
+            Ended::TimedOut => return Err(fail("nobody signed in in time")),
             ended => self
                 .answer(ended)
                 .map_err(StartError::Failed)?
-                .ok_or_else(|| fail("it ended without an account")),
+                .ok_or_else(|| fail("it ended without an account"))?,
+        };
+        if stop.is_stopped() {
+            return Err(StartError::Cancelled);
         }
+        new.make_ready(self.login_file())
+            .map_err(|err| failed(&err))?;
+        // When this one can't, because it ends or another service is busy with
+        // the login, the next step does.
+        if let Ok(changing) = self.only_step() {
+            self.settle_new(&changing).map_err(StartError::Failed)?;
+        }
+        Ok(account)
     }
+
+    /// Held while the user signs in: two windows of other projects would
+    /// write the same login.
+    pub(crate) fn only_window(&self) -> Result<FileLock, String> {
+        let failed = |err: io::Error| self.problem(&err.to_string());
+        self.make_dirs().map_err(failed)?;
+        let file = open_or_make(&self.dir().join(LOCK_FILE)).map_err(failed)?;
+        FileLock::take(file).map_err(|err| match err {
+            FileLockError::Taken => self.problem(
+                "somebody signs in to it or out of it, here or in the window of \
+                 another project; finish or cancel that first",
+            ),
+            FileLockError::Io(err) => failed(err),
+        })
+    }
+}
+
+/// An empty private directory at `dir`.
+fn empty_dir(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    ensure_private_dir(dir)
 }
 
 /// The page that a line of the driver asks to open.
@@ -154,7 +212,11 @@ fn callback_port(page: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::config_backends::BackendConfig;
+    use crate::shared::SharedDir;
 
     #[test]
     fn the_answer_comes_to_the_port_that_the_page_names() {
@@ -196,5 +258,34 @@ mod tests {
         assert!(first.is_stopped() && !second.is_stopped());
         signing_in.cancel();
         assert!(second.is_stopped());
+    }
+
+    /// The services of two projects have one login.
+    #[test]
+    fn only_one_window_signs_in_to_an_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config: BackendConfig = serde_json::from_value(json!({
+            "kind": "driver", "command": ["/opt/driver"],
+            "sign_in": {
+                "name": "Tool", "program": "Tool CLI",
+                "dir_env": "TOOL_DIR", "file": "login", "target": ".tool/login",
+                "hosts": ["login.example.com"],
+            },
+        }))
+        .unwrap();
+        let shared = SharedDir::new(&tmp.path().join("shared"));
+        let of = |project: &str, agent: &str| {
+            let data = tmp.path().join(project);
+            SignIn::new(&shared, &data, agent, &config, Path::new("/d")).unwrap()
+        };
+        let first = of("one", "tool").only_window().unwrap();
+        let Err(why) = of("other", "tool").only_window() else {
+            panic!("two sign in at once");
+        };
+        assert!(why.contains("another project"), "{why}");
+        // Another agent has another login.
+        of("other", "tool-2").only_window().unwrap();
+        drop(first);
+        of("other", "tool").only_window().unwrap();
     }
 }

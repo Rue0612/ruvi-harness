@@ -2,8 +2,9 @@
 //! a wall-clock deadline.
 
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
 use std::time::Duration;
+
+use ruvi_harness_sandbox::{Launch, Output, Pipes};
 
 use super::error::GitReadError;
 use super::watchdog::Watchdog;
@@ -15,7 +16,7 @@ pub const MAX_STDERR_BYTES: usize = 1024;
 /// when it prints more than `max_stdout` bytes, exits unsuccessfully or runs
 /// past `timeout`.
 pub fn run(
-    command: Command,
+    command: impl Launch,
     name: &'static str,
     max_stdout: usize,
     timeout: Duration,
@@ -25,22 +26,18 @@ pub fn run(
 
 /// Like [`run`], with `input` as its stdin.
 pub fn run_with_input(
-    mut command: Command,
+    mut command: impl Launch,
     name: &'static str,
     input: Vec<u8>,
     max_stdout: usize,
     timeout: Duration,
 ) -> Result<Vec<u8>, GitReadError> {
-    let stdin = if input.is_empty() {
-        Stdio::null()
-    } else {
-        Stdio::piped()
-    };
     let mut child = command
-        .stdin(stdin)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .launch(Pipes {
+            stdin: !input.is_empty(),
+            stdout: Output::Pipe,
+            stderr: Output::Pipe,
+        })
         .map_err(|source| GitReadError::Spawn {
             command: name,
             source,

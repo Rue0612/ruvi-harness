@@ -35,6 +35,7 @@ const TARGET_DIR: &str = "target";
 const CODE_FILE: &str = "code.rs";
 /// Added to a worktree's id to name the empty file git copies into it.
 const EMPTY_SUFFIX: &str = ".empty";
+const NO_PLACE: &str = "the team stopped before there was a place to run the test";
 /// How long to wait before asking again for a place to run the test.
 const BUSY_WAIT: Duration = Duration::from_millis(500);
 
@@ -49,13 +50,11 @@ struct PatientLeases {
 impl CommandLeases for PatientLeases {
     fn acquire(&self, task_id: &str) -> Result<u64, String> {
         loop {
-            let taken = self.supervisor.acquire_command_lease(task_id);
-            let busy = self.supervisor.quota_snapshot().is_some_and(|quotas| {
-                quotas.usage.active_commands >= quotas.limits.max_global_commands
-            });
-            match taken {
-                Err(_) if busy && !self.stop.is_stopped() => thread::sleep(BUSY_WAIT),
-                taken => return taken.map_err(|(_, err)| err),
+            match self.supervisor.free_command_lease(task_id) {
+                Ok(None) if !self.stop.is_stopped() => thread::sleep(BUSY_WAIT),
+                Ok(Some(lease_id)) => return Ok(lease_id),
+                Ok(None) => return Err(NO_PLACE.to_owned()),
+                Err((_, why)) => return Err(why),
             }
         }
     }

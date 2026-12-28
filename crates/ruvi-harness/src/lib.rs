@@ -11,6 +11,8 @@ mod agents_map;
 mod agents_map_cards;
 #[cfg(unix)]
 mod agents_map_changes;
+#[cfg(unix)]
+mod ai_plan;
 mod areas_cards;
 #[cfg(unix)]
 mod areas_draft;
@@ -31,12 +33,15 @@ mod chat_marks;
 mod chat_output;
 mod chat_queue;
 #[cfg(unix)]
+mod chat_showing;
 mod chat_turn;
 #[cfg(unix)]
 mod chats_view;
 pub mod commands;
 pub mod complete;
 pub mod confirm;
+#[cfg(unix)]
+pub mod daemon;
 mod diagnostics;
 #[cfg(unix)]
 mod home;
@@ -57,6 +62,12 @@ mod models_rows;
 mod models_view;
 #[cfg(unix)]
 mod news;
+#[cfg(unix)]
+mod other_ruvis;
+#[cfg(unix)]
+mod other_ruvis_join;
+#[cfg(unix)]
+mod other_ruvis_said;
 #[cfg(unix)]
 mod outcome;
 #[cfg(unix)]
