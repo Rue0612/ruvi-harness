@@ -19,11 +19,8 @@ const AT: ChatBlockRef = ChatBlockRef {
 #[test]
 fn a_card_says_what_its_agent_wants_to_do() {
     let ask = |tool: &str| ask(tool, "", "");
-    let shell = || ask(TOOL_SHELL);
-    assert_eq!(asked(&[shell()]), "run a command");
-    assert_eq!(asked(&[shell(), shell()]), "run 2 commands");
     assert_eq!(asked(&[ask("WebFetch")]), "use a tool");
-    assert_eq!(asked(&[shell(), ask("WebFetch")]), "use 2 tools");
+    assert_eq!(asked(&[ask("Bash"), ask("WebFetch")]), "use 2 tools");
 }
 
 #[test]

@@ -22,9 +22,9 @@ use super::ignored::{in_a_sandbox, read_rules};
 use super::photo::EXCLUDE_FILE;
 use super::records::canonical;
 use super::{BRANCH_PREFIX, WORKTREES_DIR, WorktreeError, WorktreeStore, leftovers, project_key};
-use crate::chats::remove_tree;
 use crate::git::{Git, GitError};
 use crate::git_reader::{ALTERNATES_FILE, alternates_line, write_atomically};
+use crate::worktrees::closed::delete;
 
 /// Directory under the data directory with the repository of every project.
 pub const GIT_DIR: &str = "git";
@@ -212,7 +212,7 @@ fn make(project_dir: &Path, own: &Path) -> Result<(), WorktreeError> {
     let name = own.file_name().unwrap_or_default();
     let half = own.with_file_name(MAKING_DIR).join(name);
     if fs::symlink_metadata(&half).is_ok() {
-        remove_tree(&half)?;
+        delete(&half)?;
     }
     for dir in DIRS {
         create_private_dir(&half.join(dir))?;

@@ -24,7 +24,7 @@ pub const TOOL_LSP_DIAGNOSTICS: &str = "lsp_diagnostics";
 /// Said in the description and ahead of every answer.
 pub const NO_LANGUAGE_SERVER: &str = "No language server runs in your worktree, so an empty \
      list proves nothing: check the code with the project's build or tests through the \
-     `shell` tool (offered in Build turns).";
+     `shell_cargo` tool.";
 /// Answer when the last prompt carried no diagnostics.
 pub const NO_SNAPSHOT: &str = "editor diagnostics: not available for this turn \
      (the editor sent none; it may lack the editor-read grant)";

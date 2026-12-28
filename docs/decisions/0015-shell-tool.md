@@ -1,6 +1,6 @@
 # 0015. Agents run any command through `shell`, in Zone C
 
-Accepted, 2026-12-24
+Accepted, 2026-12-24. Replaced by [0089](./0089-no-shell-tool.md): there is no `shell` tool.
 
 **Decision:** a new MCP tool, `shell { command }`, runs one `bash` command line in the agent's Zone C.
 - **Reach:** no network and no login. It can change the agent's worktree and build directory; `.git` is read-only. 120 seconds at most.

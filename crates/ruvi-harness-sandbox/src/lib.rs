@@ -116,7 +116,7 @@ pub use self::run_stop::RunStop;
 pub use self::running::{Launch, Output, Pipes, Running};
 pub use self::sign_in_port::SignInPort;
 pub use self::zone_specs::{
-    DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
+    COMMAND_TMP, DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
     PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit,
     is_mount_placeholder,
 };
