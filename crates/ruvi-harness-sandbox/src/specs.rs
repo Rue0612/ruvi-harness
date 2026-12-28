@@ -13,6 +13,10 @@ use crate::policy::{
 };
 use crate::secret_index::WorktreeSecretIndex;
 
+/// Where a command that builds sees its private `TMPDIR`: short enough for the
+/// path of a socket, and where programs that ignore `TMPDIR` write.
+pub const COMMAND_TMP: &str = "/tmp";
+
 /// The git directory of one sandboxed worktree. It holds only what the
 /// sandbox may read: never the directory the repository's worktrees share.
 #[derive(Clone, Copy, Debug)]
@@ -117,9 +121,12 @@ pub struct ZoneCSpec<'a> {
     pub worktree: &'a Path,
     /// The worktree's own git directory.
     pub git: ZoneGit<'a>,
-    /// Per-command private `TMPDIR`.
+    /// Per-command private `TMPDIR`. A command that builds sees it at
+    /// [`COMMAND_TMP`].
     pub tmp_dir: &'a Path,
-    /// Optional isolated `CARGO_TARGET_DIR` mounted read-write.
+    /// Optional isolated `CARGO_TARGET_DIR` mounted read-write. A command with
+    /// one builds programs and runs them, tests above all, so it may also run
+    /// programs and create sockets in its `TMPDIR`, and use its own loopback.
     pub cargo_target_dir: Option<&'a Path>,
     /// Optional canary `.env` overlay mounted read-only over `<worktree>/.env`.
     pub canary_env_file: Option<&'a Path>,
@@ -138,6 +145,16 @@ pub struct ZoneCSpec<'a> {
 }
 
 impl ZoneCSpec<'_> {
+    /// Where the command sees [`Self::tmp_dir`].
+    #[must_use]
+    pub fn tmp_inside(&self) -> &Path {
+        if self.cargo_target_dir.is_some() {
+            Path::new(COMMAND_TMP)
+        } else {
+            self.tmp_dir
+        }
+    }
+
     /// Builds the [`SandboxPolicy`] for Zone C.
     #[must_use]
     pub fn policy(&self) -> SandboxPolicy {
@@ -145,8 +162,10 @@ impl ZoneCSpec<'_> {
             limits: self.limits,
             ..SandboxPolicy::default()
         };
-        populate_base_paths(&mut policy, self.worktree, self.git.dir, self.tmp_dir);
+        let tmp_dir = self.tmp_inside();
+        populate_base_paths(&mut policy, self.worktree, self.git.dir, tmp_dir);
         if let Some(target_dir) = self.cargo_target_dir {
+            policy.execute.push(tmp_dir.to_path_buf());
             policy.write.push(target_dir.to_path_buf());
             // Compiled test binaries, build scripts, and proc-macros run from
             // `CARGO_TARGET_DIR`; Landlock strips `AccessFs::Execute` from `write`.

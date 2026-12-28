@@ -371,7 +371,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
 /// preserving offline isolation.
 #[test]
 fn zone_c_cargo_target_dir_is_writable_and_executable() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir_in(COMMAND_TMP).unwrap();
     let wt = tmp.path().join("worktree");
     let git_dir = tmp.path().join("git");
     let cmd_tmp = tmp.path().join("tmp");
@@ -407,8 +407,18 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
 
     let (asked, _guard) = zone_c(&spec, &["test", "--offline"]);
     assert!(asked.write.contains(&target_dir) && asked.execute.contains(&target_dir));
-    assert_eq!(mounted(&asked, &target_dir), None);
+    // The mount over `/tmp` would hide it otherwise.
+    let there = Some((Some(target_dir.as_path()), true));
+    assert_eq!(mounted(&asked, &target_dir), there);
     let set = asked.env.get("CARGO_TARGET_DIR").map(String::as_str);
     assert_eq!(set, target_dir.to_str());
-    assert!(!asked.loopback);
+    // Its own `TMPDIR` is `/tmp`, where it runs programs and creates sockets.
+    let inside = Path::new(COMMAND_TMP);
+    let tmp_mount = mounted(&asked, inside);
+    assert_eq!(tmp_mount, Some((Some(cmd_tmp.as_path()), true)));
+    for list in [&asked.write, &asked.execute, &asked.sockets] {
+        assert!(list.iter().any(|path| path == inside));
+    }
+    assert_eq!(asked.sockets.len(), 1);
+    assert!(asked.loopback);
 }
