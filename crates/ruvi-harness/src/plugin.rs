@@ -57,6 +57,7 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
     Capability::Review,
     Capability::EditorRead,
     Capability::ProjectRead,
+    // For the other open Ruvis (`other_ruvis.rs`).
     Capability::ListenLocal,
 ];
 
@@ -98,6 +99,7 @@ pub async fn run() -> io::Result<()> {
     plugin.chats.finish().await;
     #[cfg(unix)]
     if let Some(session) = &plugin.session {
+        session.others.close();
         plugin.texts.finish(session.config.saved_chats_days);
     }
     host.close();
@@ -398,16 +400,10 @@ impl Plugin {
         let session = self.session.clone();
         tokio::spawn(async move {
             let items = match (source, session) {
-                (
-                    Some(source),
-                    Some(Session {
-                        root: Some(root),
-                        data_dir,
-                        ..
-                    }),
-                ) => tokio::task::spawn_blocking(move || complete::items(source, &root, &data_dir))
-                    .await
-                    .unwrap_or_default(),
+                (Some(source), Some(session)) => {
+                    let found = tokio::task::spawn_blocking(move || session.complete(source));
+                    found.await.unwrap_or_default()
+                }
                 _ => Vec::new(),
             };
             host.respond(&id, Ok(json!({ "items": items })));
@@ -460,3 +456,7 @@ pub(crate) async fn show(host: &Host, ui: bool, level: Level, message: String) {
 #[cfg(test)]
 #[path = "plugin_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "plugin_elsewhere_tests.rs"]
+mod elsewhere_tests;

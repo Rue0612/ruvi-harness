@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use crate::agent_shell_cargo::TOOL_SHELL_CARGO;
 use crate::agent_shell_git::TOOL_SHELL_GIT;
 use crate::agent_zone_c::EXIT_CODE_META;
+use crate::computer;
 
 /// The git program name.
 const GIT: &str = "git";
@@ -261,22 +262,24 @@ pub fn finish(answer: &ShimAnswer, stdout: &mut dyn Write, stderr: &mut dyn Writ
 }
 
 /// Git's helper directory on this host, hidden in Zone A because it holds a
-/// second copy of git; `None` when git is not on `path_var`.
+/// second copy of git; `None` when git is not on the daemon's `PATH`. Never
+/// asks a git of the agent's own `PATH`: it runs here without a sandbox.
 ///
 /// # Errors
-/// Git is on `path_var` but did not name its helper directory, so it could
-/// not be hidden (the agent must not start).
-pub fn git_helper_dir(path_var: Option<&OsStr>) -> io::Result<Option<PathBuf>> {
-    let mut command = Command::new(GIT);
-    command.arg(GIT_EXEC_PATH_ARG).env_clear();
-    if let Some(path) = path_var {
-        command.env("PATH", path);
+/// Git is there but did not name its helper directory, so it could not be
+/// hidden (the agent must not start).
+pub fn git_helper_dir() -> io::Result<Option<PathBuf>> {
+    match computer::program(GIT) {
+        Ok(git) => helper_dir_of(git),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
     }
-    let output = match command.output() {
-        Ok(output) => output,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err),
-    };
+}
+
+fn helper_dir_of(mut git: Command) -> io::Result<Option<PathBuf>> {
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    git.arg(GIT_EXEC_PATH_ARG).env_clear().env("PATH", path_var);
+    let output = git.output()?;
     let dir = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
     if !output.status.success() || !dir.is_absolute() {
         return Err(io::Error::other("git did not name its helper directory"));

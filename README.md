@@ -84,7 +84,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | Command | What it does |
 |---|---|
 | `:harness` | Start screen: write what you want, and a new agent starts on it |
-| `:harness map` | Map of the running agents, in every project, and of your teams with their goals |
+| `:harness map` | Map of the running agents, in every project with a Ruvi open, and of your teams with their goals |
 | `:harness teams` | All the project's teams: the harness suggests them from the code, and you change and confirm them |
 | `:harnessworktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:harness start {agent}` | Start an agent in a new worktree |
@@ -93,7 +93,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 | `:harness cancel {id}` | Stop the current turn |
 | `:harness stop {id}` | End the agent and its commands, even in the middle of a turn. Its worktree and chat stay |
 | `:harness running` | List running agents |
-| `:harness new {name}` | New worktree on `ruvi/agent/{name}-{n}`, from `HEAD`. Names use `a-z`, `0-9` and `-`, up to 32 characters |
+| `:harness new {name}` | New worktree on `ruvi/agent/{name}-{n}`, from `HEAD`. That branch is in the harness's own repository, not in your project ([decision 0084](./docs/decisions/0084-a-repository-of-the-harness.md)). Names use `a-z`, `0-9` and `-`, up to 32 characters |
 | `:harness list` | List worktrees in a message |
 | `:harness open {id}` | Open the worktree in a tab |
 | `:harness checkpoint {id} [message]` | Commit everything in the worktree |
@@ -116,7 +116,7 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 - **Writing while it works:** a message sent during a turn waits in the chat and goes when the turn finishes. If the turn is cancelled or fails, or its agent is stopped, it isn't sent: the chat says so and the text goes back to the box.
 - **Marked messages:** press `v` on messages in the chat, then `i` to reply to them. The agent is told which ones they are, and reads their text with its `chat_read` tool. It can't read the rest of the chat.
 - **Reject reasons:** what you write when you reject a change goes to the agent with your next message.
-- **Review:** each chat turn ends in a Ruvi review with a map of the change. The agent that did the work says there what each change does and why, after what the harness checked, and the chat shows how much that cost (`explain_reviews = false` turns it off). A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. A file the agent deleted has a card too, and goes to the trash only if you accept and finish ([decision 0076](./docs/decisions/0076-a-review-holds-deleted-files.md)). Conflicts, and binary or large files, are listed for `git merge`.
+- **Review:** each chat turn ends in a Ruvi review with a map of the change. The agent that did the work says there what each change does and why, after what the harness checked, and the chat shows how much that cost (`explain_reviews = false` turns it off). A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. A file the agent deleted has a card too, and goes to the trash only if you accept and finish ([decision 0076](./docs/decisions/0076-a-review-holds-deleted-files.md)). Conflicts, and binary or large files, are listed, for you to copy from the worktree.
 - **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
 - **History:** an agent's `git log` starts at the version it started from ([why](./docs/decisions/0018-git-directory-per-agent.md)).
 - **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out. The exceptions are `.env` and `.envrc`: in the `.env` at the top the agent sees only the names, with fake values and no comments, and the others (`.env.local`, or a `.env` in a folder) and every `.envrc` look empty ([decision 0066](./docs/decisions/0066-an-agent-sees-nothing-of-envrc.md)). Only those that end in `.example`, `.sample` or `.template` show as they are. The Git history the agent sees has no text of these files either ([decision 0067](./docs/decisions/0067-git-shows-no-env-text.md)). Tests the agent runs get the fake values too, even for a port, and may fail because of it. With an API key (`inject`), the agent is also stopped if it sends the model a value of the `.env` or `.envrc` at the top whose name says it is sensitive, or one that looks like a credential, such as an address with a password or long random text ([decision 0064](./docs/decisions/0064-an-agent-sees-no-env-value.md)). With a subscription those requests can't be checked: see [Secrets](#secrets).
@@ -139,7 +139,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_session_tokens` | `2000000` | Tokens for all agents in a day, until you choose another limit in the harness. The count survives closing Ruvi, and goes back to zero with the first thing you ask for on a new day ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)) |
 | `max_session_cost_micros` | `25000000` | Cost for all agents in a day, counted the same way, in millionths of a dollar ($25), until you choose another limit in the harness |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository: the agent does not run, no goal needs it and you reviewed all its work. Above it, the next agent to start removes the ones used longest ago. The chat stays, and so does a branch with commits your project lacks ([decision 0070](./docs/decisions/0070-finished-worktrees-are-cleaned.md)) |
-| `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk, so they are gone when the daemon ends |
+| `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk, so they are gone when the daemon ends. An answer that goes on after Ruvi closes is then kept in memory only |
 | `explain_reviews` | `true` | The agent explains each review once, when it opens, and the chat says how much that cost. `false` spends nothing: the map keeps what the harness checked ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)) |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
@@ -306,6 +306,8 @@ ruvi-harnessd stop [--data-dir PATH] [--socket PATH]
 Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. The daemon speaks JSON-RPC, one message per line, on `daemon.sock` there.
 
 When Ruvi starts the daemon, there is one for each project, with its own folder. All of them share one folder with the spending limits, what was spent today, the chosen models and the agents' login, so every limit counts for all projects together ([decision 0081](./docs/decisions/0081-one-service-for-each-project.md)).
+
+The open Ruvis tell each other what their agents do and what waits for you, over sockets in the plugin's data and only in memory. The map and the pending list show it. To answer an agent of another project, go to its Ruvi: `<CR>` says which one it is ([decision 0085](./docs/decisions/0085-open-ruvis-tell-each-other.md)). This is what the `listen-local` permission is for.
 
 ## Docs
 

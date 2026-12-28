@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
-use ruvi_harness_sandbox::{Bubblewrap, ExecutionMode};
+use ruvi_harness_sandbox::{ExecutionMode, Sandboxes};
 
 use super::*;
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
@@ -324,8 +324,7 @@ fn files_are_hashed_in_zone_c_after_an_options_end() {
 #[test]
 fn syntax_reads_ten_changed_rust_files_in_one_batch() {
     let dummy_indexer = IndexerSandbox {
-        bubblewrap: Bubblewrap::at(PathBuf::from("/nonexistent/bwrap")),
-        trampoline: PathBuf::from("/nonexistent/ruvi-harnessd"),
+        sandboxes: Sandboxes::new(PathBuf::from("/nonexistent/ruvi-harnessd")),
         helper: PathBuf::from("/nonexistent/ruvi-harness-indexer"),
     };
     let fx = Fixture::with_indexer(Some(dummy_indexer));

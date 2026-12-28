@@ -51,7 +51,13 @@ impl Daemon {
 
 #[test]
 fn a_retire_waits_for_what_runs_and_takes_no_new_turn() {
-    for kind in [Kind::Turn, Kind::SignIn, Kind::Proof, Kind::Quick] {
+    for kind in [
+        Kind::Turn,
+        Kind::SignIn,
+        Kind::Proof,
+        Kind::Quick,
+        Kind::Login,
+    ] {
         let daemon = Daemon::new(false);
         let _ruvi = daemon.life.attach().unwrap();
         let runs = daemon.life.enter(kind).unwrap();
@@ -210,6 +216,18 @@ fn who_looks_all_the_time_keeps_no_daemon() {
     while daemon.ended.try_recv().is_err() {
         drop(daemon.life.enter(Kind::Watch));
         assert!(start.elapsed() < LONGEST, "it stays");
+        thread::sleep(GRACE / 10);
+    }
+}
+
+/// Each open agent renews its login again and again.
+#[test]
+fn renewed_logins_keep_no_daemon() {
+    let daemon = Daemon::new(true);
+    let start = Instant::now();
+    while daemon.ended.try_recv().is_err() {
+        assert!(start.elapsed() < LONGEST, "it stays");
+        drop(daemon.life.enter(Kind::Login));
         thread::sleep(GRACE / 10);
     }
 }

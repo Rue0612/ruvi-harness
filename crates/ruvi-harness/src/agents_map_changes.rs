@@ -3,7 +3,64 @@
 
 use std::collections::HashMap;
 
+use ruvi_plugin_sdk::protocol::methods;
+use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
+
+/// What Ruvi shows.
+pub struct Shown {
+    /// The whole map, as an update.
+    update: Value,
+    /// Its cards say where they go.
+    placed: bool,
+    /// Ruvi did not take it, so it still shows an older one.
+    refused: bool,
+}
+
+impl Shown {
+    /// The map as it opened.
+    pub fn new(update: Value, placed: bool) -> Self {
+        Self {
+            update,
+            placed,
+            refused: false,
+        }
+    }
+
+    /// Sends the map `now`, unless Ruvi shows it already. One that Ruvi
+    /// refuses goes again with the next news.
+    pub async fn send(&mut self, host: &Host, now: Value, placed: bool) {
+        let known = now == self.update;
+        if known && !self.refused {
+            return;
+        }
+        // The cards of the older map have no place of their own, so it goes
+        // whole. So does one that doesn't fit what Ruvi has.
+        let part = self.placed && placed && !self.refused;
+        let mut sent = Ok(());
+        if part {
+            sent = update(host, &changes(&self.update, &now)).await;
+        }
+        if !part || sent.is_err() {
+            sent = update(host, &now).await;
+        }
+        if let Err(err) = &sent
+            && !known
+        {
+            eprintln!("ruvi-harness: cannot update the map: {err}");
+        }
+        *self = Self {
+            update: now,
+            placed,
+            refused: sent.is_err(),
+        };
+    }
+}
+
+async fn update(host: &Host, news: &Value) -> Result<(), HostError> {
+    let sent = host.request::<_, Value>(methods::UI_FLOW_UPDATE, news);
+    sent.await.map(drop)
+}
 
 type Key<'a> = (&'a str, &'a str);
 
@@ -31,7 +88,7 @@ fn differ<'a>(
 }
 
 /// The update that makes the map `was` into `now`, both whole.
-pub fn changes(was: &Value, now: &Value) -> Value {
+fn changes(was: &Value, now: &Value) -> Value {
     let (nodes, gone) = differ(&was["nodes"], &now["nodes"], |node| (word(node, "id"), ""));
     let ends = |edge| (word(edge, "from"), word(edge, "to"));
     let (edges, unlinked) = differ(&was["edges"], &now["edges"], ends);

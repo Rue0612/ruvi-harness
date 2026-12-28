@@ -147,6 +147,8 @@ fn the_agent_cannot_commit_or_touch_anything_else() {
     );
     assert_eq!(git(&f.repo, &["rev-list", "--all", "--count"]).trim(), "1");
     assert!(!git(&f.repo, &["branch", "--list", "escape"]).contains("escape"));
+    let harness = git(f.store.common_dir(), &["branch", "--list", "escape"]);
+    assert!(!harness.contains("escape"));
 }
 
 #[test]
@@ -162,7 +164,7 @@ fn the_harness_checkpoints_what_the_agent_did() {
         .unwrap();
     assert!(commit.is_some(), "the agent's change was committed");
     let files = git(
-        &f.repo,
+        f.store.common_dir(),
         &["show", "--name-only", "--format=", &f.agent.branch],
     );
     assert_eq!(files.trim(), "work.txt");

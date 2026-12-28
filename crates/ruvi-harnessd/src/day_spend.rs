@@ -10,12 +10,12 @@
 use std::cmp::Ordering;
 use std::io;
 use std::mem;
-use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::computer;
 use crate::shared::{Changing, SharedDir, say};
 
 /// The file, in the shared folder.
@@ -56,6 +56,16 @@ impl Spent {
                 day: self.day,
             },
         }
+    }
+
+    /// Its day, when that is still to come everywhere: the clock was wrong when
+    /// it began. It is never dated back by itself. A clock that jumps back and
+    /// is then put right would clear the limit.
+    #[must_use]
+    pub fn day_ahead(&self) -> Option<String> {
+        // Somewhere it is already tomorrow.
+        let latest = utc_day(days_since_1970() + 1);
+        (self.day > latest).then(|| self.day.clone())
     }
 
     const fn add(&mut self, (tokens, cost_micros): (u64, u64)) {
@@ -237,15 +247,18 @@ impl DaySpend {
 /// doesn't tell.
 #[must_use]
 pub fn today() -> String {
-    let told = Command::new(DATE_PROGRAM).arg(ISO_DAY).output().ok();
+    let told = computer::program(DATE_PROGRAM).ok();
+    let told = told.and_then(|mut date| date.arg(ISO_DAY).output().ok());
     let told = told.filter(|told| told.status.success());
     let day = told.and_then(|told| String::from_utf8(told.stdout).ok());
     day.map(|day| day.trim().to_owned())
         .filter(|day| is_day(day))
-        .unwrap_or_else(|| {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            utc_day(now.unwrap_or_default().as_secs() / DAY.as_secs())
-        })
+        .unwrap_or_else(|| utc_day(days_since_1970()))
+}
+
+fn days_since_1970() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default().as_secs() / DAY.as_secs()
 }
 
 fn is_day(text: &str) -> bool {

@@ -33,6 +33,7 @@ mod chat_marks;
 mod chat_output;
 mod chat_queue;
 #[cfg(unix)]
+mod chat_showing;
 mod chat_turn;
 #[cfg(unix)]
 mod chats_view;
@@ -61,6 +62,12 @@ mod models_rows;
 mod models_view;
 #[cfg(unix)]
 mod news;
+#[cfg(unix)]
+mod other_ruvis;
+#[cfg(unix)]
+mod other_ruvis_join;
+#[cfg(unix)]
+mod other_ruvis_said;
 #[cfg(unix)]
 mod outcome;
 #[cfg(unix)]

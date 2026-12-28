@@ -16,6 +16,8 @@
 //! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 /// The last number a card of the map can be put at.
 pub use collective::team::areas::MAX_PLACE;
 
@@ -66,6 +68,9 @@ pub mod cartography;
 pub mod chats;
 #[cfg(unix)]
 pub mod client;
+#[cfg(unix)]
+pub mod clients;
+mod computer;
 pub mod config;
 pub mod config_agents;
 pub mod config_backends;
@@ -86,14 +91,18 @@ pub mod file_lock;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
-mod hidden_chars;
+pub mod hidden_chars;
 pub mod join;
+#[cfg(unix)]
+mod kept_turn;
 #[cfg(unix)]
 mod last_agent;
 pub mod lifetime;
 pub mod limits;
-mod model_probe;
 #[cfg(unix)]
+#[cfg(unix)]
+mod log;
+mod model_probe;
 pub mod models;
 pub mod mutation;
 #[cfg(unix)]
@@ -108,11 +117,14 @@ pub mod registry;
 pub mod review;
 #[cfg(unix)]
 pub mod service_dirs;
+#[cfg(target_os = "linux")]
+pub mod services;
 #[cfg(unix)]
 pub mod shared;
 pub mod shim;
 #[cfg(unix)]
 pub mod sign_in;
+mod sign_in_new;
 mod sign_in_run;
 pub mod sign_in_start;
 #[cfg(unix)]
@@ -177,6 +189,8 @@ mod supervisor_team_test;
 mod supervisor_team_together;
 mod supervisor_team_wait;
 #[cfg(unix)]
+mod supervisor_turns;
+#[cfg(unix)]
 mod supervisor_words;
 mod supervisor_worktree;
 mod supervisor_worktree_cleanup;
@@ -191,6 +205,8 @@ mod team_files;
 #[cfg(unix)]
 mod team_goals;
 mod team_judge;
+#[cfg(all(test, unix))]
+mod test_agent;
 pub mod trusted_config;
 pub mod walkthrough;
 pub mod worktrees;

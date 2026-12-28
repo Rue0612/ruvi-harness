@@ -4,8 +4,10 @@
 //! with a trailer, so a review can tell the agent's work from it. An agent
 //! can't make one: it never writes to the repository.
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
+use super::checkpoint::{NextIndex, alone};
 use super::tree_draft::TreeDraft;
 use super::{Identity, WorktreeError, WorktreeStore};
 use crate::git::Git;
@@ -18,6 +20,11 @@ pub(super) const SAVED_MESSAGE: &str =
     "Start from the user's saved files\n\nRuvi-Harness-Accepted: yes";
 /// Finds them by the trailer's line.
 const GREP_TRAILER: &str = "--grep=^Ruvi-Harness-Accepted: yes$";
+/// Start of the line of a commit's text that names one it was made on.
+const PARENT_PREFIX: &str = "parent ";
+
+/// Why accepted code waits.
+const MOVED: &str = "the agent's branch moved meanwhile";
 
 /// A commit with code that is the user's already.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +36,20 @@ pub struct AcceptedCommit {
 }
 
 impl WorktreeStore {
+    /// The project's commit under `start`, when that holds the user's saved
+    /// files.
+    pub(super) fn under_saved(&self, start: &str) -> Result<Option<String>, WorktreeError> {
+        // Its own text, which also tells of a parent that git was told to leave
+        // out.
+        let text = self.repo().run(&["cat-file", "commit", start])?;
+        let (header, _) = text.split_once("\n\n").unwrap_or((&text, ""));
+        let parent = header
+            .lines()
+            .find_map(|line| line.strip_prefix(PARENT_PREFIX));
+        let saved = text.ends_with(SAVED_MESSAGE);
+        Ok(parent.filter(|_| saved).map(str::to_owned))
+    }
+
     /// The commit the worktree at `path` is on.
     ///
     /// # Errors
@@ -39,11 +60,13 @@ impl WorktreeStore {
             .run(&["rev-parse", "--verify", "HEAD^{commit}"])?)
     }
 
-    fn git_at(&self, path: &Path) -> Result<Git, WorktreeError> {
-        let record = self
-            .record_of(path)
-            .ok_or_else(|| WorktreeError::Gone(path.to_string_lossy().into_owned()))?;
-        Ok(Git::in_worktree(&record, path))
+    pub(super) fn git_at(&self, path: &Path) -> Result<Git, WorktreeError> {
+        self.git_of(&self.record_at(path)?, path)
+    }
+
+    fn record_at(&self, path: &Path) -> Result<PathBuf, WorktreeError> {
+        self.record_of(path)
+            .ok_or_else(|| WorktreeError::Gone(path.to_string_lossy().into_owned()))
     }
 
     /// Commits `draft`, which is `parent` with accepted code, on no branch.
@@ -62,16 +85,27 @@ impl WorktreeStore {
     /// touching a file: what the agent did not commit stays uncommitted.
     ///
     /// # Errors
-    /// When the branch is not at `old` any more, or git fails.
+    /// When the branch is not at `old` any more, a checkpoint takes too long, or
+    /// git fails.
     pub fn advance(
         &self,
         path: &Path,
         branch: &str,
         (old, new): (&str, &str),
     ) -> Result<(), WorktreeError> {
-        let git = self.git_at(path)?;
-        git.run(&["update-ref", &format!("refs/heads/{branch}"), new, old])?;
-        git.run(&["reset", "--quiet"])?;
+        let record = self.record_at(path)?;
+        let git = self.git_of(&record, path)?;
+        let _only = alone(&record)?;
+        let next = NextIndex::of(&record, path, old)?;
+        let name = format!("refs/heads/{branch}");
+        if git.run(&["rev-parse", "--verify", &name])? != old {
+            return Err(io::Error::other(MOVED).into());
+        }
+        self.keep(branch, new)?;
+        // With a path it leaves the branch, and it notes the times of the files.
+        next.git.run(&["reset", "--quiet", new, "--", "."])?;
+        next.put()?;
+        git.run(&["update-ref", &name, new, old])?;
         Ok(())
     }
 

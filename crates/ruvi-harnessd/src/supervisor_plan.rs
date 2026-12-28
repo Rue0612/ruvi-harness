@@ -2,8 +2,6 @@
 //! turn stops where it is, the user is asked once for all agents that use
 //! the plan, and only their answer lets anything go on.
 
-use std::path::Path;
-use std::process::Command;
 use std::thread;
 
 use serde::Deserialize;
@@ -12,6 +10,7 @@ use serde_json::{Value, json};
 use crate::agents::AgentSlot;
 use crate::backend::{QuotaExhaustedEvent, TurnReport};
 use crate::chats::now;
+use crate::computer;
 use crate::lifetime::Kind;
 use crate::plan_limits::Answer;
 use crate::spend::TurnUsage;
@@ -253,7 +252,7 @@ fn was_cut(event: &QuotaExhaustedEvent, stop: Option<&str>) -> bool {
 /// The time `secs` after `now` in the user's zone.
 fn renews(now: u64, secs: u64) -> String {
     let format = if secs < DAY_SECS { TODAY } else { ANOTHER_DAY };
-    local_time(Path::new(DATE_PROGRAM), now.saturating_add(secs), format).unwrap_or_else(|| {
+    local_time(DATE_PROGRAM, now.saturating_add(secs), format).unwrap_or_else(|| {
         let hours = secs.div_ceil(HOUR_SECS);
         format!("in about {hours} h")
     })
@@ -261,8 +260,8 @@ fn renews(now: u64, secs: u64) -> String {
 
 /// The time `at`, in seconds since 1970, as `date` writes it. The standard
 /// library doesn't know the user's zone.
-fn local_time(date: &Path, at: u64, format: &str) -> Option<String> {
-    let mut command = Command::new(date);
+fn local_time(date: &str, at: u64, format: &str) -> Option<String> {
+    let mut command = computer::program(date).ok()?;
     if cfg!(target_os = "linux") {
         command.arg("-d").arg(format!("@{at}"));
     } else {

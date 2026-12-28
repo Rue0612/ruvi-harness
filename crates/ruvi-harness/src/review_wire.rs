@@ -10,6 +10,7 @@ use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::walkthrough::{
     FLOW_TITLE, MAX_NODE_BODY_CHARS, MAX_NODE_TITLE_CHARS, SUMMARY_NODE_ID, clip,
 };
+use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -322,7 +323,10 @@ impl Review {
     pub fn summary(&self, branch: &str, skipped: &Skipped) -> Option<String> {
         let mut sections = Vec::new();
         if !self.held.is_empty() || skipped.total() > 0 {
-            let mut text = format!("Left on {branch} for git merge:");
+            let id = branch.strip_prefix(BRANCH_PREFIX).unwrap_or(branch);
+            let mut text = format!(
+                "Not in the review. Copy them by hand from the worktree (`:harness open {id}`):"
+            );
             for (path, why) in &self.held {
                 let _ = write!(text, "\n- {path}: {why}");
             }
