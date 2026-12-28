@@ -9,11 +9,11 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 ## v1, in progress
 
 **1.C The Collective: teams of agents on one map** ([design](./docs/collective-design.md), [decision 0013](./docs/decisions/0013-collective.md)). After the open chat work and fixes, and before what is left of 1.1 to 1.4.
-- [ ] A. Joined reviews: join with your text and accepted work, prove the joined tree, test again when it moves
-- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map
+- [x] A. Joined reviews: join with your text and accepted work, prove the joined tree, test again when it moves
+- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model. Missing: notifications; for a stuck piece, changing it in the plan or leaving it out; on the map, pausing or stopping one agent, giving its piece to another and writing to all of them
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
-- [ ] C. Direct talk in fixed forms; accepted work reaches running agents
-- [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it
+- [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree, which waits for the benchmark
+- [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. Missing: the tester and reviewer roles, the orchestrator and the benchmark
 - [ ] E. Teams across two projects: both new versions tested together, provider merges first
 - [ ] After the Collective: send a message to an agent in the middle of its turn. Until then it waits for the turn to finish ([decision 0027](./docs/decisions/0027-messages-wait-for-the-turn.md))
 
@@ -35,7 +35,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Diagnostics from Ruvi's LSP
 - [x] Walkthrough of each review
 - [x] Explanations and their cache, in the daemon
-- [ ] Ask for explanations from the map
+- [ ] Ask for explanations from the map. The agent already explains every node when a review opens ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)). Missing: asking for one; the service answers, but nothing asks it
 
 **1.2 Tools and checks**
 - [x] `verify` tool, with the line and column of a syntax error ([design](./docs/verification-design.md))
@@ -67,7 +67,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 ## v2: agents working together
 
-- [ ] 2.3 Many tasks on one screen, as part of the team map
+- [x] 2.3 Many tasks on one screen, as part of the team map (with `teams` on)
 - [ ] 2.4 AI reviewer on demand, after the Collective ([design](./docs/reviewer-design.md))
 - [ ] README and demo GIF for v2
 
