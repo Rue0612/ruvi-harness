@@ -60,6 +60,7 @@ pub(crate) fn models_of(
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,
+        secret_index: None,
     };
     let sandboxes = Sandboxes::new(own_program.to_path_buf());
     let (program, args) = program_of(config)?;

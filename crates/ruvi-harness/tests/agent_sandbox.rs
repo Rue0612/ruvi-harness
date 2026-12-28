@@ -104,6 +104,7 @@ fn as_agent_until(f: &Fixture, script: &str, stop: &RunStop) -> Option<RunOutcom
         limits: ResourceLimits::console_defaults(),
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[("LC_ALL", "C")],
+        secret_index: None,
     };
     let args = [OsString::from("-c"), OsString::from(script)];
     Some(

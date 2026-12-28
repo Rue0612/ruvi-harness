@@ -9,7 +9,9 @@ use std::thread;
 use std::time::Duration;
 
 use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, RunStop, Sandboxes};
+use ruvi_harness_sandbox::{
+    DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, RunStop, Sandboxes, WorktreeSecretIndex,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -125,6 +127,8 @@ pub(crate) struct ConsolePlace<'a> {
     pub(crate) own_program: &'a Path,
     /// Ends the commands when the agent is stopped.
     pub(crate) commands: RunStop,
+    /// Per-worktree secret-file index shared with Zone A.
+    pub(crate) secret_index: Arc<WorktreeSecretIndex>,
 }
 
 impl CommandLeases for Supervisor {
@@ -159,6 +163,7 @@ impl Supervisor {
             agent_dir,
             own_program,
             commands,
+            secret_index,
         } = place;
         let path_var = std::env::var_os(PATH_ENV);
         let indexer = indexer_sandbox(own_program);
@@ -173,6 +178,7 @@ impl Supervisor {
             path_var,
             seq: AtomicU64::new(0),
             stop: commands,
+            secret_index: Some(secret_index),
         });
         let cargo = ZoneCCargo {
             zone: Arc::clone(&zone),

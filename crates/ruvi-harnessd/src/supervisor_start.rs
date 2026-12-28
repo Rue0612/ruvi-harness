@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ruvi_harness_sandbox::RunStop;
+use ruvi_harness_sandbox::{RunStop, WorktreeSecretIndex};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -237,12 +237,7 @@ impl Supervisor {
     /// Starts the agent in its worktree and keeps its chat. Leaves nothing
     /// of its own behind when it fails.
     fn start(&self, start: Start<'_>) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
-        let Start {
-            backend,
-            worktree,
-            store,
-            ..
-        } = start;
+        let (backend, worktree, store) = (start.backend, start.worktree, start.store);
         let own_program = self.own_program.clone().ok_or_else(|| {
             let problem = "cannot find the ruvi-harnessd executable";
             (AGENT_ERROR, problem.to_owned())
@@ -259,6 +254,7 @@ impl Supervisor {
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let marked = Arc::new(MarkedMessages::default());
         let stats = Arc::new(AgentStats::open(data_dir, &worktree.id));
+        let secret_index = Arc::new(WorktreeSecretIndex::new(worktree.path.clone()));
         let place = ConsolePlace {
             repo_root: store.repo_root(),
             backend,
@@ -270,6 +266,7 @@ impl Supervisor {
             agent_dir: &agent_dir,
             own_program: &own_program,
             commands: commands.clone(),
+            secret_index: Arc::clone(&secret_index),
         };
         let (tools, accepted) = self.console_tools(place, &turn_mode, &asks);
         let accepted = Arc::new(accepted);
@@ -311,6 +308,7 @@ impl Supervisor {
             told_first,
             sign_in: sign_in.as_ref(),
             max_env_secrets: self.config.max_env_secrets,
+            secret_index: Some(&secret_index),
         });
         let kept = launched
             .map_err(|err| launch_error(&err))

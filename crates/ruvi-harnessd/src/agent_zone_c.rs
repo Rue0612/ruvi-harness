@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use collective::compact::clean_line;
 use ruvi_harness_sandbox::{
-    DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, Sandboxes, ZoneCSpec,
+    DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, Sandboxes, WorktreeSecretIndex, ZoneCSpec,
 };
 
 use crate::chats::remove_tree;
@@ -120,6 +120,8 @@ pub struct ZoneCCommand {
     pub seq: AtomicU64,
     /// Ends the agent's commands when the agent is stopped.
     pub stop: RunStop,
+    /// Optional per-worktree secret-file index shared with Zone A.
+    pub secret_index: Option<Arc<WorktreeSecretIndex>>,
 }
 
 /// What differs between the programs a [`ZoneCCommand`] runs.
@@ -248,6 +250,7 @@ impl ZoneCCommand {
             limits: ResourceLimits::console_defaults(),
             timeout: setup.timeout,
             extra_env: &env,
+            secret_index: self.secret_index.as_deref(),
         };
         let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let program_name = OsStr::new(program);

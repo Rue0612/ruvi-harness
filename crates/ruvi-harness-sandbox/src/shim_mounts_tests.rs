@@ -49,6 +49,7 @@ fn spec<'a>(
         shimmed_programs: shims,
         hidden_dirs: hidden,
         canary_env_file: None,
+        secret_index: None,
     }
 }
 

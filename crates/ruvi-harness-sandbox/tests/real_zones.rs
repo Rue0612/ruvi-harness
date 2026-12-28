@@ -334,6 +334,7 @@ mod linux {
                 limits: ResourceLimits::console_defaults(),
                 timeout,
                 extra_env: &[("LC_ALL", "C")],
+                secret_index: None,
             }
         }
     }
@@ -454,6 +455,7 @@ mod linux {
                 shimmed_programs: &[],
                 hidden_dirs: &[],
                 canary_env_file: None,
+                secret_index: None,
             };
             let (mut sandbox, guard) = place
                 .zone_a(

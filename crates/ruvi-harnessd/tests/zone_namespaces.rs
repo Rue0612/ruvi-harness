@@ -106,6 +106,7 @@ fn console_command(args: &[OsString]) -> Ran {
         limits: ResourceLimits::console_defaults(),
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
+        secret_index: None,
     };
     let outcome = sandboxes.run_zone_c(&spec, OsStr::new("sh"), args).unwrap();
     (outcome.stdout, outcome.stderr)
@@ -138,6 +139,7 @@ fn agent(args: &[OsString]) -> Ran {
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,
+        secret_index: None,
     };
     let (sandbox, _guard) = sandboxes.zone_a(&spec, OsStr::new("sh"), args).unwrap();
     let output = ran::to_the_end(sandbox);

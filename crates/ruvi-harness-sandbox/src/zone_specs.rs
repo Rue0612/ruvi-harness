@@ -168,6 +168,7 @@ impl Sandboxes {
             spec.worktree,
             spec.git.link,
             spec.canary_env_file,
+            spec.secret_index,
         )?;
         for dir in spec.hidden_dirs {
             mounts.insert(dir.to_path_buf(), Mount::nothing());
@@ -214,6 +215,7 @@ pub(crate) fn zone_c_request(
         spec.worktree,
         spec.git.link,
         spec.canary_env_file,
+        spec.secret_index,
     )?;
     let target_dir = spec.cargo_target_dir;
     let env = zone_env(spec.path_var, spec.tmp_dir, target_dir, spec.extra_env);

@@ -81,6 +81,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 limits: ResourceLimits::console_defaults(),
                 timeout: DEFAULT_CONSOLE_TIMEOUT,
                 extra_env: &[],
+                secret_index: None,
             };
             let outcome = sandboxes
                 .run_zone_c(&spec, OsStr::new(PYTHON), &args)
@@ -112,6 +113,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 writable_dirs: &[],
                 shimmed_programs: &[],
                 hidden_dirs: &[],
+                secret_index: None,
             };
             let (sandbox, _guard) = sandboxes.zone_a(&spec, OsStr::new(PYTHON), &args).unwrap();
             let output = ran::to_the_end(sandbox);

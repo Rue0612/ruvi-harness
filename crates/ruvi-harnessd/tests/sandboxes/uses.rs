@@ -88,6 +88,7 @@ fn console(place: &Place, name: &str) -> ZoneCCommand {
         path_var,
         seq: AtomicU64::new(0),
         stop: RunStop::default(),
+        secret_index: None,
     }
 }
 

@@ -11,6 +11,7 @@ use crate::policy::{
     ResourceLimits, SandboxPolicy, append_search_and_toolchain_paths, dedup_policy,
     populate_base_paths,
 };
+use crate::secret_index::WorktreeSecretIndex;
 
 /// The git directory of one sandboxed worktree. It holds only what the
 /// sandbox may read: never the directory the repository's worktrees share.
@@ -68,6 +69,8 @@ pub struct ZoneASpec<'a> {
     pub hidden_dirs: &'a [&'a Path],
     /// Optional canary `.env` overlay mounted read-only over `<worktree>/.env`.
     pub canary_env_file: Option<&'a Path>,
+    /// Optional per-worktree secret-file index shared across launches.
+    pub secret_index: Option<&'a WorktreeSecretIndex>,
 }
 
 impl ZoneASpec<'_> {
@@ -130,6 +133,8 @@ pub struct ZoneCSpec<'a> {
     pub timeout: Duration,
     /// Explicit environment variables of its environment.
     pub extra_env: &'a [(&'a str, &'a str)],
+    /// Optional per-worktree secret-file index shared across launches.
+    pub secret_index: Option<&'a WorktreeSecretIndex>,
 }
 
 impl ZoneCSpec<'_> {

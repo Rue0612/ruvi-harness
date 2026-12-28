@@ -181,6 +181,7 @@ mod linux {
                 shimmed_programs: &[],
                 hidden_dirs: &[],
                 canary_env_file: None,
+                secret_index: None,
             };
             let (mut sandbox, _guard) = place.zone_a(&spec, program, args).unwrap();
             let mut running = sandbox

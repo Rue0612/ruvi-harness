@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::env_guards::collect_dot_env_guards;
 use crate::path_guard::PathEscapeError;
 use crate::request::Mount;
+use crate::secret_index::WorktreeSecretIndex;
 use crate::zone_specs::{
     PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES, SandboxError, StubGuard, WORKTREE_DOT_GIT,
 };
@@ -20,6 +21,7 @@ pub(crate) fn collect_worktree_guards(
     worktree: &Path,
     git_link: &Path,
     canary_env_file: Option<&Path>,
+    secret_index: Option<&WorktreeSecretIndex>,
 ) -> Result<StubGuard, SandboxError> {
     let mut guard = StubGuard::default();
     let dot_git = worktree.join(WORKTREE_DOT_GIT);
@@ -45,7 +47,7 @@ pub(crate) fn collect_worktree_guards(
             mounts.insert(dest, Mount::read_only(DEV_NULL));
         }
     }
-    collect_dot_env_guards(mounts, &mut guard, worktree, canary_env_file)?;
+    collect_dot_env_guards(mounts, &mut guard, worktree, canary_env_file, secret_index)?;
     Ok(guard)
 }
 
@@ -69,5 +71,11 @@ pub(crate) fn collect_worktree_guards_for_test(
     git_link: &Path,
     canary_env_file: Option<&Path>,
 ) -> Result<StubGuard, SandboxError> {
-    collect_worktree_guards(&mut BTreeMap::new(), worktree, git_link, canary_env_file)
+    collect_worktree_guards(
+        &mut BTreeMap::new(),
+        worktree,
+        git_link,
+        canary_env_file,
+        None,
+    )
 }

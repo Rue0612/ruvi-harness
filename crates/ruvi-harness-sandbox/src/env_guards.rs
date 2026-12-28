@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::path_guard::PathEscapeError;
 use crate::request::Mount;
+use crate::secret_index::WorktreeSecretIndex;
 use crate::worktree_guards::{DEV_NULL, check_not_symlink};
 use crate::zone_specs::{
     SandboxError, StubGuard, WORKTREE_DOT_ENV, WORKTREE_DOT_ENVRC, WORKTREE_DOT_GIT,
@@ -26,8 +27,23 @@ pub(crate) fn collect_dot_env_guards(
     guard: &mut StubGuard,
     worktree: &Path,
     canary_env_file: Option<&Path>,
+    secret_index: Option<&WorktreeSecretIndex>,
 ) -> Result<(), SandboxError> {
-    for (path, is_dir) in secret_env_files(worktree)? {
+    let secrets = match secret_index {
+        Some(index) => index.secret_env_files(worktree)?,
+        None => secret_env_files(worktree)?,
+    };
+    for (path, is_dir) in secrets {
+        if !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(is_secret_env_name)
+        {
+            continue;
+        }
+        if path.parent() == Some(worktree) && !check_not_symlink(worktree, &path)? {
+            continue;
+        }
         let mask = if is_dir {
             Mount::nothing()
         } else {
@@ -37,6 +53,8 @@ pub(crate) fn collect_dot_env_guards(
     }
     let dot_env = worktree.join(WORKTREE_DOT_ENV);
     let exists = check_not_symlink(worktree, &dot_env)?;
+    let dot_envrc = worktree.join(WORKTREE_DOT_ENVRC);
+    let _ = check_not_symlink(worktree, &dot_envrc)?;
     if let Some(canary) = canary_env_file {
         if !exists {
             guard.push_absent_file(dot_env.clone());
@@ -68,7 +86,7 @@ pub fn is_secret_env_name(name: &str) -> bool {
 /// Links are never followed. One below the top level needs no mask: its target
 /// is either masked itself, outside the sandbox, or readable anyway. A
 /// directory that cannot be read is an error, because it could hide a file.
-fn secret_env_files(worktree: &Path) -> Result<Vec<(PathBuf, bool)>, SandboxError> {
+pub(crate) fn secret_env_files(worktree: &Path) -> Result<Vec<(PathBuf, bool)>, SandboxError> {
     let mut found = Vec::new();
     let mut pending = vec![worktree.to_path_buf()];
     while let Some(dir) = pending.pop() {

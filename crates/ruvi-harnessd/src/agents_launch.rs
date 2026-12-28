@@ -13,7 +13,7 @@ use std::time::Duration;
 use ruvi_harness_sandbox::{
     CanaryRegistry, DEFAULT_CONSOLE_FSIZE_BYTES, DEFAULT_CONSOLE_NOFILE, DEFAULT_PROXY_SOCKET_NAME,
     EgressHost, EgressPolicy, EgressProxyServer, MCP_SOCKET_NAME, ResourceLimits, RunStop, Sandbox,
-    Sandboxes, ZoneASpec, watch_envrc,
+    Sandboxes, WorktreeSecretIndex, ZoneASpec, watch_envrc,
 };
 
 use crate::agent_accepted::AcceptedCode;
@@ -111,6 +111,8 @@ pub struct LaunchInputs<'a> {
     pub sign_in: Option<&'a SignIn>,
     /// Most sensitive values the worktree's `.env` may have.
     pub max_env_secrets: usize,
+    /// Optional per-worktree secret-file index shared with Zone C.
+    pub secret_index: Option<&'a WorktreeSecretIndex>,
 }
 
 /// Why an agent could not start.
@@ -196,12 +198,7 @@ pub(crate) fn program_of(config: &BackendConfig) -> Result<(PathBuf, Vec<OsStrin
 /// session in the worktree. Fails closed: without its proxy or its MCP socket
 /// the agent does not start.
 pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilities), LaunchError> {
-    let LaunchInputs {
-        backend_id,
-        config,
-        worktree,
-        ..
-    } = *input;
+    let (backend_id, config, worktree) = (input.backend_id, input.config, input.worktree);
     let agent_dir = input.agent_dir.clone();
     let _ = remove_tree(&agent_dir);
     let dirs = prepare_agent_dirs(input, &agent_dir)?;
@@ -237,6 +234,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         shimmed_programs: shim::SHIMMED_PROGRAMS,
         hidden_dirs: &helper_dir.as_deref().into_iter().collect::<Vec<_>>(),
         canary_env_file: canary_env.as_deref(),
+        secret_index: input.secret_index,
     };
     let sandboxes = Sandboxes::new(input.own_program.to_path_buf());
     let (program, args) = program_of(config)?;

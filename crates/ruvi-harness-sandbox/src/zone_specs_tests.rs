@@ -60,7 +60,7 @@ fn the_worktrees_git_file_is_replaced() {
     fs::create_dir(&wt).unwrap();
     fs::write(wt.join(".git"), "gitdir: /shared\n").unwrap();
     let mut mounts = BTreeMap::new();
-    let guard = collect_worktree_guards(&mut mounts, &wt, &link, None).unwrap();
+    let guard = collect_worktree_guards(&mut mounts, &wt, &link, None, None).unwrap();
     assert_eq!(mounts.get(&wt.join(".git")), Some(&Mount::read_only(link)));
     assert!(!guard.absent_files().contains(&wt.join(".git")));
 }
@@ -96,6 +96,7 @@ fn an_agent_reaches_only_its_proxy_and_a_command_nothing() {
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,
+        secret_index: None,
     };
     let (asked, a_guard) = zone_a(&spec_a, "agent");
     let relayed = Path::new(crate::ZONE_A_PROXY_DIR).join(crate::DEFAULT_PROXY_SOCKET_NAME);
@@ -134,6 +135,7 @@ fn an_agent_reaches_only_its_proxy_and_a_command_nothing() {
         limits: ResourceLimits::console_defaults(),
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
+        secret_index: None,
     };
     let (asked, _guard) = zone_c(&spec_c, &["test"]);
     assert_eq!((asked.program.as_str(), asked.loopback), ("cargo", false));
@@ -223,6 +225,7 @@ fn run_zone_c_fails_closed_with_nobody_to_ask() {
         limits: ResourceLimits::console_defaults(),
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
+        secret_index: None,
     };
     let err = place()
         .run_zone_c(&spec, OsStr::new("true"), &[])
@@ -262,6 +265,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,
+        secret_index: None,
     };
     let policy = spec.policy();
     assert!(policy.execute.contains(&tool) && policy.read.contains(&tool));
@@ -302,6 +306,7 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,
+        secret_index: None,
     };
     let (asked, _guard) = zone_a(&spec, "agent");
     assert!(asked.write.contains(&agent_tmp));
@@ -345,6 +350,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
         shimmed_programs: &[],
         hidden_dirs: &[],
         canary_env_file: None,
+        secret_index: None,
     };
     let (asked, _guard) = zone_a(&spec, "agent");
     let mount = mounted(&asked, crate::ZONE_A_MCP_DIR);
@@ -387,6 +393,7 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
         limits: ResourceLimits::console_defaults(),
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
+        secret_index: None,
     };
 
     let policy = spec.policy();

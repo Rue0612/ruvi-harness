@@ -300,6 +300,7 @@ impl Supervisor {
                 path_var,
                 seq: AtomicU64::new(0),
                 stop: RunStop::default(),
+                secret_index: None,
             }),
             target_dir: dir.join(target),
             home,

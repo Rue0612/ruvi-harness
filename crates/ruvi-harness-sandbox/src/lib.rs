@@ -69,6 +69,7 @@ mod request;
 mod run_capped;
 mod run_stop;
 mod running;
+mod secret_index;
 mod shim_mounts;
 mod short_secret;
 mod specs;
@@ -109,6 +110,7 @@ pub use self::policy::{
 pub use self::request::{Mount, Network, SandboxRequest};
 pub use self::run_stop::RunStop;
 pub use self::running::{Launch, Output, Pipes, Running};
+pub use self::secret_index::WorktreeSecretIndex;
 pub use self::zone_specs::{
     DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
     PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit,

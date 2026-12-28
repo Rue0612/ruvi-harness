@@ -47,5 +47,6 @@ pub fn zone(
         path_var,
         seq: AtomicU64::new(0),
         stop: RunStop::default(),
+        secret_index: None,
     })
 }

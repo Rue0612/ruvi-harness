@@ -322,6 +322,7 @@ impl SignIn {
             shimmed_programs: &[],
             hidden_dirs: &[],
             canary_env_file: None,
+            secret_index: None,
         };
         let sandboxes = Sandboxes::new(self.own_program.clone());
         let (program, mut args) = program_of(&self.config)?;

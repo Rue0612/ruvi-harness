@@ -51,6 +51,7 @@ fn writer_with_path(
             path_var,
             seq: AtomicU64::new(0),
             stop: RunStop::default(),
+            secret_index: None,
         }),
     }
 }

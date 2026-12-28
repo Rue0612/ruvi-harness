@@ -20,6 +20,7 @@ fn agent() -> SandboxPolicy {
         limits: ResourceLimits::default(),
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
+        secret_index: None,
     }
     .policy()
 }
