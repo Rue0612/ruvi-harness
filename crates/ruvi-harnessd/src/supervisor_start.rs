@@ -66,9 +66,7 @@ impl Supervisor {
         let config = self.agent_config(&req.backend)?;
         let chosen = || self.model_of(ModelUse::Chats, &req.backend);
         let model = req.model.clone().or_else(chosen);
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
-        self.repo_cache.insert(&req.repo_path, &store);
+        let store = self.open_store(&req.repo_path)?;
         let lease_id = self.acquire_agent_lease(&req.backend)?;
         let started = self.start_new(&store, (&req.backend, &config, model), lease_id, |_| Ok(()));
         self.answer(lease_id, started)
@@ -121,9 +119,7 @@ impl Supervisor {
     /// worktree. One that is gone is made again, which `remade` tells.
     pub(crate) fn handle_chat_continue(&self, params: Value) -> RpcResult {
         let req: AgentIdParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
-        self.repo_cache.insert(&req.repo_path, &store);
+        let store = self.open_store(&req.repo_path)?;
         let key = ChatKey::new(store.repo_root(), &req.id).map_err(err_code(CHAT_ERROR))?;
         let hold = self.chats.hold(&key).map_err(err_code(CHAT_ERROR))?;
         let mut chat = self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;

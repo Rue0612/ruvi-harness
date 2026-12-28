@@ -75,8 +75,10 @@ impl WorktreeMap {
         if let Some(objects) = self.objects.get() {
             return Ok(objects);
         }
-        let store = WorktreeStore::open(&self.worktree, self.supervisor.collective.data_dir())
-            .map_err(|err| err.to_string())?;
+        let store = self
+            .supervisor
+            .open_store(&self.worktree)
+            .map_err(|(_, why)| why)?;
         Ok(self.objects.get_or_init(|| store.objects()))
     }
 }

@@ -48,7 +48,7 @@ use crate::supervisor::{
 use crate::supervisor_accepted::Delivery;
 use crate::supervisor_images::copies_of;
 use crate::supervisor_surgical_map::WorktreeMap;
-use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
+use crate::worktrees::{AgentGit, AgentWorktree};
 
 /// Directory under an agent's own directory holding its console commands'
 /// private temporary directories.
@@ -384,8 +384,8 @@ impl Supervisor {
     fn make_ready(&self, slot: &AgentSlot, backend: &mut dyn AgentBackend) -> Result<(), RpcError> {
         self.switch_model(slot, backend)?;
         let info = &slot.info;
-        WorktreeStore::open(&info.repo_root, self.collective.data_dir())
-            .and_then(|store| store.sync_agent_git(&info.worktree, &info.branch, &slot.git))
+        self.open_store(&info.repo_root)?
+            .sync_agent_git(&info.worktree, &info.branch, &slot.git)
             .map_err(err_code(WORKTREE_ERROR))
     }
 
@@ -448,9 +448,8 @@ impl Supervisor {
     }
 
     pub(crate) fn repo_root_of(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
-        WorktreeStore::open(repo_path, self.collective.data_dir())
+        self.open_store(repo_path)
             .map(|store| store.repo_root().to_path_buf())
-            .map_err(err_code(WORKTREE_ERROR))
     }
 }
 

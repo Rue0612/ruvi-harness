@@ -20,9 +20,7 @@ use crate::chats::ChatKey;
 use crate::lifetime::{Busy, Kind};
 use crate::models::ModelUse;
 use crate::shared::say;
-use crate::supervisor::{
-    NOT_NOW, NOT_SIGNED_IN, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR, err_code,
-};
+use crate::supervisor::{NOT_NOW, NOT_SIGNED_IN, RESTARTING, RpcError, Supervisor};
 use crate::supervisor_agent::{AgentPromptParams, STOP_CANCELLED};
 use crate::supervisor_team_ask::KeptForUser;
 use crate::supervisor_team_contracts::Starting;
@@ -134,8 +132,7 @@ impl Supervisor {
             .chosen_model(ModelUse::Team)
             .map_or((backend, None), |choice| (choice.agent, choice.model));
         let config = self.agent_config(&backend)?;
-        let store = WorktreeStore::open(&root, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&root)?;
         // A place that is given back wakes every team, this one too.
         if !self.life.takes_turns() {
             return Ok(false);

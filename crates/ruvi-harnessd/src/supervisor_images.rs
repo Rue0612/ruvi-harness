@@ -6,15 +6,16 @@ use std::path::PathBuf;
 use crate::agent_images;
 use crate::agents::AgentSlot;
 use crate::supervisor::{AGENT_ERROR, RpcError, Supervisor, err_code};
-use crate::worktrees::WorktreeStore;
 
 impl Supervisor {
     /// The image files the worktree of `slot` has changed. None when git
     /// cannot say: a missing card costs less than a failed turn.
     pub(crate) fn images_of(&self, slot: &AgentSlot) -> BTreeSet<agent_images::Seen> {
         let info = &slot.info;
-        let changed = WorktreeStore::open(&info.repo_root, self.collective.data_dir())
-            .and_then(|store| store.changed_paths(&info.id))
+        let changed = self
+            .open_store(&info.repo_root)
+            .ok()
+            .and_then(|store| store.changed_paths(&info.id).ok())
             .unwrap_or_default();
         agent_images::images_among(&info.worktree, &changed)
     }

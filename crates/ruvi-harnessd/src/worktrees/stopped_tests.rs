@@ -338,6 +338,7 @@ fn a_record_with_an_empty_file_stops_no_git() {
             let link = format!("gitdir: {}\n", record.display());
             fs::write(made.path.join(".git"), link).unwrap();
         }
+        leftovers::start_again(&fx.data);
         let again = store(&fx);
         assert!(again.get(&made.id).unwrap().missing, "{file}");
         run_git(&fx.own(), &["branch", "other", &made.branch]);

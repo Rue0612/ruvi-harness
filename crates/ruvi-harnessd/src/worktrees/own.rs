@@ -6,11 +6,12 @@
 //! whole, and so is every commit made on top, before a branch names it: what the
 //! project deletes later is only history from before.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
 use collective::private_fs::create_private_dir;
 use rustix::fs::{Access, access};
@@ -68,11 +69,26 @@ const UNREADABLE: &str =
     "its Git configuration names a file or a format of object ids that can't be read here";
 const OPEN: &str = "its Git data can be written from the sandbox of the harness";
 
-/// One at a time changes the files of a repository here.
-static CHANGING: Mutex<()> = Mutex::new(());
+/// One at a time changes the files of each repository here, keyed by
+/// canonical `common_dir`.
+static CHANGING: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn alone() -> MutexGuard<'static, ()> {
-    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+fn repo_lock(common_dir: &Path) -> Arc<Mutex<()>> {
+    let key = canonical(common_dir);
+    let mut table = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(lock) = table.get(&key).and_then(Weak::upgrade) {
+        return lock;
+    }
+    table.retain(|_, weak| weak.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    table.insert(key, Arc::downgrade(&lock));
+    lock
+}
+
+#[cfg(test)]
+pub(crate) fn repo_lock_for_test(common_dir: &Path) -> Arc<Mutex<()>> {
+    repo_lock(common_dir)
 }
 
 /// Where the repository for the project at `repo_root` is.
@@ -106,7 +122,7 @@ pub fn project_of(path: &Path, data_dir: &Path) -> io::Result<Option<PathBuf>> {
 
 /// Refuses a project whose Git data at `project_dir` can be written from the
 /// `sandbox` of a service: there, it must be closed.
-fn check_closed(project_dir: &Path, sandbox: bool) -> Result<(), WorktreeError> {
+pub(crate) fn check_closed(project_dir: &Path, sandbox: bool) -> Result<(), WorktreeError> {
     if !sandbox {
         return Ok(());
     }
@@ -194,7 +210,8 @@ pub(super) fn prepare(project: &Git, project_dir: &Path, own: &Path) -> Result<(
         .map(|file| Ok((file, read_rules(&project_dir.join(file))?)));
     let rules = rules.into_iter().collect::<io::Result<Vec<_>>>()?;
     let cut = read_rules(&project_dir.join(SHALLOW_FILE))?;
-    let _alone = alone();
+    let lock = repo_lock(own);
+    let _alone = lock.lock().unwrap_or_else(PoisonError::into_inner);
     if fs::symlink_metadata(own).is_err() {
         make(project_dir, own)?;
     }
@@ -288,7 +305,8 @@ impl WorktreeStore {
     /// it is on when it holds the user's saved files. Notes that agent `id`
     /// starts there. Runs before the agent's branch is made.
     pub(super) fn copy_start(&self, id: &str, start: &str) -> Result<(), WorktreeError> {
-        let _alone = alone();
+        let lock = repo_lock(&self.common_dir);
+        let _alone = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let latest = self.commit_at(LATEST_REF);
         if latest.as_deref() != Some(start) {
             let theirs = self.under_saved(start)?;
@@ -311,7 +329,8 @@ impl WorktreeStore {
         let Some(id) = branch.strip_prefix(BRANCH_PREFIX) else {
             return Ok(());
         };
-        let _alone = alone();
+        let lock = repo_lock(&self.common_dir);
+        let _alone = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let name = format!("{KEPT_REFS}{id}");
         let kept = self.commit_at(&name);
         if kept.as_deref() != Some(commit) {

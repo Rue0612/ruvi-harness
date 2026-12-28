@@ -14,11 +14,8 @@ use crate::explain::{ExplanationStore, StoredExplanation};
 use crate::registry::RepoIdentity;
 use crate::review::hex;
 use crate::supervisor::leases::turn_text;
-use crate::supervisor::{
-    REVIEW_ERROR, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
-};
+use crate::supervisor::{REVIEW_ERROR, RpcResult, Supervisor, err_code, parse_params};
 use crate::supervisor_agent::AgentPromptParams;
-use crate::worktrees::WorktreeStore;
 
 /// Versions the cache key: raised when what is stored under it changes.
 const CACHE_SCHEME: &str = "words1";
@@ -45,8 +42,7 @@ impl Supervisor {
     /// every ask denied.
     pub(crate) fn handle_review_words(&self, params: Value) -> RpcResult {
         let mut req: WordsParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         // The agent must not learn of the test that judged its work. A node
         // without a file may still have its path in the id.
         if let Some(test) = self.goals.judged_by(store.repo_root(), &req.id) {

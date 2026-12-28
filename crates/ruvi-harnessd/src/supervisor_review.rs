@@ -58,8 +58,7 @@ impl Supervisor {
             .map(ObjectId::parse)
             .transpose()
             .map_err(|e| (INVALID_PARAMS, format!("since: {e}")))?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         // Of a worktree that is gone, the branch has all there is.
         if !store
             .get(&req.id)

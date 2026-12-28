@@ -2,7 +2,7 @@
 //! N:N `Task <-> Repo` orchestration, worktree maintenance, and JSON-RPC
 //! dispatcher for `ruvi-harnessd` (Ruvi ADR 0015).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use collective::store::CollectiveStore;
@@ -34,6 +34,7 @@ use crate::supervisor_turns::TURN_METHODS;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 use crate::team_goals::Goals;
+use crate::worktrees::WorktreeStore;
 
 /// JSON-RPC version string.
 const JSONRPC_VERSION: &str = "2.0";
@@ -96,7 +97,7 @@ pub struct Supervisor {
     pub(crate) explains: PendingExplains,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
-    /// Bounded cache of verified `repo_path -> repo_root` resolutions.
+    /// Bounded cache of verified `repo_path -> WorktreeStore` resolutions.
     pub(crate) repo_cache: RepoRootCache,
     /// What teams of agents work on.
     pub(crate) goals: Goals,
@@ -313,6 +314,27 @@ impl Supervisor {
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
+        }
+    }
+
+    /// Opens the [`WorktreeStore`] for `repo_path`, returning a validated
+    /// cached store when possible and evicting stale or rejected entries on
+    /// error.
+    pub(crate) fn open_store(&self, repo_path: &Path) -> Result<WorktreeStore, RpcError> {
+        if let Some(store) = self.repo_cache.get(repo_path) {
+            return Ok(store);
+        }
+        #[cfg(test)]
+        self.repo_cache.record_open();
+        match WorktreeStore::open(repo_path, self.collective.data_dir()) {
+            Ok(store) => {
+                self.repo_cache.insert(repo_path, &store);
+                Ok(store)
+            }
+            Err(err) => {
+                self.repo_cache.evict(repo_path);
+                Err(err_code(WORKTREE_ERROR)(err))
+            }
         }
     }
 

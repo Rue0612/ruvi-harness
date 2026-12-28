@@ -129,23 +129,28 @@ impl WorktreeStore {
     /// of a worktree it was making. While that file is empty, most git commands
     /// fail in all of the project. A git that still runs writes the same.
     pub(super) fn mend_records(&self) -> io::Result<()> {
-        let records = match fs::read_dir(self.records_dir()) {
-            // Making a worktree says so.
-            Err(err) if [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&err.kind()) => {
-                return Ok(());
+        leftovers::before_first_use(&self.records_dir(), || {
+            let records = match fs::read_dir(self.records_dir()) {
+                // Making a worktree says so.
+                Err(err)
+                    if [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&err.kind()) =>
+                {
+                    return Ok(true);
+                }
+                records => records?,
+            };
+            for record in records {
+                let record = record?.path();
+                let file = record.join(COMMON_DIR_FILE);
+                if fs::symlink_metadata(&file)
+                    .is_ok_and(|found| found.is_file() && found.len() == 0)
+                    && lock_reason(&record)?.as_deref() == Some(MAKING)
+                {
+                    fs::write(file, COMMON_DIR_TEXT)?;
+                }
             }
-            records => records?,
-        };
-        for record in records {
-            let record = record?.path();
-            let file = record.join(COMMON_DIR_FILE);
-            if fs::symlink_metadata(&file).is_ok_and(|found| found.is_file() && found.len() == 0)
-                && lock_reason(&record)?.as_deref() == Some(MAKING)
-            {
-                fs::write(file, COMMON_DIR_TEXT)?;
-            }
-        }
-        Ok(())
+            Ok(true)
+        })
     }
 
     fn records_dir(&self) -> PathBuf {

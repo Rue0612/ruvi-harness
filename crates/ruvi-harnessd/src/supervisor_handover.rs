@@ -53,8 +53,7 @@ impl Supervisor {
         if matches!(slot.backend.try_lock(), Err(TryLockError::WouldBlock)) {
             return Err((INVALID_PARAMS, BUSY.to_owned()));
         }
-        let store = WorktreeStore::open(&root, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&root)?;
         let before = self.chats.load(&slot.chat).map_err(err_code(CHAT_ERROR))?;
         // Known before anything ends.
         self.agent_config(&choice.agent)?;

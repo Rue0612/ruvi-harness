@@ -36,7 +36,7 @@ mod checkpoint;
 pub(crate) mod closed;
 mod error;
 mod ids;
-mod ignored;
+pub(crate) mod ignored;
 pub mod include;
 mod judging;
 mod leftovers;

@@ -19,12 +19,10 @@ use crate::hidden_chars::{show_hidden, show_hidden_lines};
 use crate::lifetime::Kind;
 use crate::supervisor::end::restarting;
 use crate::supervisor::{
-    INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
-    parse_params,
+    INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, parse_params,
 };
 use crate::team_areas::areas_json;
 use crate::team_goals::{Goal, NewGoal};
-use crate::worktrees::WorktreeStore;
 
 /// How every method here starts.
 pub(crate) const TEAM_METHODS: &str = "team/";
@@ -135,8 +133,7 @@ impl Supervisor {
             refuse(lines.join("\n"))
         })?;
         self.agent_config(&req.backend)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         self.check_new_tests(&store, team.plan())?;
         self.check_stubs(&store, team.plan())?;
         let goal = self.goals.add(NewGoal {
@@ -171,8 +168,7 @@ impl Supervisor {
     /// those they want.
     fn handle_team_suggest_areas(&self, params: Value) -> RpcResult {
         let req: AreasParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         let suggestion = self.suggest_areas(&store);
         let suggestion = suggestion.map_err(|why| (WORKTREE_ERROR, show_hidden_lines(&why)))?;
         Ok(json!(suggestion))
@@ -182,8 +178,7 @@ impl Supervisor {
     /// Nothing changes.
     fn handle_team_count_files(&self, params: Value) -> RpcResult {
         let req: SetAreasParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         let counts = self.count_area_files(&store, &req.areas);
         let counts = counts.map_err(|why| (WORKTREE_ERROR, show_hidden_lines(&why)))?;
         let counts =

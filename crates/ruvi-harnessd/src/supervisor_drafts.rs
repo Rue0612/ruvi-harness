@@ -17,11 +17,8 @@ use crate::agent_shell_cargo::TurnMode;
 use crate::agent_team::{PlanDrafts, TeamProposals};
 use crate::agent_turn_asks::TurnAsks;
 use crate::hidden_chars::{show_hidden, show_hidden_lines};
-use crate::supervisor::{
-    INVALID_PARAMS, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
-};
+use crate::supervisor::{INVALID_PARAMS, RpcError, RpcResult, Supervisor, parse_params};
 use crate::team_goals::{DraftError, NewDraft};
-use crate::worktrees::WorktreeStore;
 
 #[derive(Deserialize)]
 struct PlanParams {
@@ -58,8 +55,9 @@ struct AgentDrafts {
 impl PlanDrafts for AgentDrafts {
     fn keep(&self, text: &str, plan: &Plan, replaces: Option<&str>) -> Result<String, String> {
         let supervisor = &self.supervisor;
-        let store = WorktreeStore::open(&self.repo_root, supervisor.collective.data_dir())
-            .map_err(|err| err.to_string())?;
+        let store = supervisor
+            .open_store(&self.repo_root)
+            .map_err(|(_, why)| why)?;
         let new_tests = supervisor.check_new_tests(&store, plan);
         new_tests.map_err(|(_, why)| why)?;
         let stubs = supervisor.check_stubs(&store, plan);
@@ -118,8 +116,7 @@ impl Supervisor {
         let (root, backend, plan) = known.map_err(|err| refused(&err))?;
         // Checked again: the config and the project may be others now.
         self.agent_config(&backend)?;
-        let store = WorktreeStore::open(&root, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&root)?;
         self.check_new_tests(&store, &plan)?;
         self.check_stubs(&store, &plan)?;
         let approved = self.goals.approve(&req.goal, &req.hash, req.max_tokens);

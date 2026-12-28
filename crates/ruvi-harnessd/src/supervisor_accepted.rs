@@ -21,9 +21,7 @@ use crate::cartography::RUST_SOURCE_SUFFIX;
 use crate::git_reader::ObjectId;
 use crate::join::JoinOutcome;
 use crate::review::MAX_REVIEW_FILES;
-use crate::supervisor::{
-    INVALID_PARAMS, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
-};
+use crate::supervisor::{INVALID_PARAMS, RpcError, RpcResult, Supervisor, parse_params};
 use crate::supervisor_join::{BlobSide, Joiner};
 use crate::walkthrough::{Runs, runs_by_path};
 use crate::worktrees::tree_draft::TreeDraft;
@@ -57,9 +55,8 @@ impl Supervisor {
             return Err((INVALID_PARAMS, problem));
         }
         req.files.retain(|file| !waits_for_a_start(&file.path));
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
-        let others = self.agents.others(store.repo_root(), &req.id);
+        let root = self.repo_root_of(&req.repo_path)?;
+        let others = self.agents.others(&root, &req.id);
         for slot in &others {
             slot.accepted.add(&req.files);
         }
@@ -219,8 +216,7 @@ impl Delivery {
         let text = |(_, why): RpcError| why;
         let git = |err: WorktreeError| err.to_string();
         let AgentWorktree { path, branch, .. } = &self.worktree;
-        let store =
-            WorktreeStore::open(path, self.supervisor.collective.data_dir()).map_err(git)?;
+        let store = self.supervisor.open_store(path).map_err(text)?;
         let index = format!("{}{INDEX_SUFFIX}", self.worktree.id);
         let index = self.supervisor.agents_dir(&store).join(index);
         let reader = self.supervisor.object_reader(&store).map_err(text)?;

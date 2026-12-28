@@ -27,7 +27,7 @@ const USER_SCOPES: &[&[u8]] = &[b"system", b"global"];
 const MAX_RULES: u64 = 4 << 20;
 
 /// Whether the daemon runs in a sandbox of Ruvi's, as the service of a project.
-pub(super) fn in_a_sandbox() -> bool {
+pub(crate) fn in_a_sandbox() -> bool {
     std::env::var_os(SERVICE_DATA_ENV).is_some()
 }
 

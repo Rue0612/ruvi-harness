@@ -14,10 +14,8 @@ use crate::join::{
 };
 use crate::review::MAX_REVIEW_FILES;
 use crate::supervisor::{
-    INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
-    parse_params,
+    INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, err_code, parse_params,
 };
-use crate::worktrees::WorktreeStore;
 
 /// Directory under the daemon data dir holding temporary staging directories
 /// for confined `git merge-file` runs.
@@ -68,8 +66,7 @@ impl Supervisor {
         if req.files.is_empty() {
             return Ok(json!({ "results": [] }));
         }
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         let mut reader = self.object_reader(&store)?;
         let diff_map = load_diff_map(&mut reader, base, head)?;
         for file in &req.files {

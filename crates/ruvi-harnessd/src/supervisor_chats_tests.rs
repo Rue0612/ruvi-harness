@@ -7,6 +7,7 @@ use crate::config::HarnessConfig;
 use crate::supervisor::{AGENT_ERROR, INVALID_PARAMS};
 use crate::test_agent::{Fixture, ID, fixture, fixture_with_config, git};
 use crate::worktrees::BRANCH_PREFIX;
+use crate::worktrees::WorktreeStore;
 
 #[test]
 fn a_chat_is_saved_listed_read_and_deleted() {
@@ -255,8 +256,9 @@ fn chat_continue_prepopulates_repo_root_cache() {
     let fx = fixture();
     assert_eq!(fx.sup.repo_cache.open_count(), 0);
     // `claude` is not configured in default HarnessConfig, so `chat/continue`
-    // fails after `WorktreeStore::open` succeeds and pre-populates the cache.
+    // fails after `open_store` succeeds and pre-populates the cache.
     assert_eq!(fx.call("chat/continue", &Value::Null), Err(AGENT_ERROR));
+    assert_eq!(fx.sup.repo_cache.open_count(), 1);
     let blocks = json!([{ "writer": "a", "block": 1, "kind": "user", "text": "hi" }]);
     assert_eq!(
         fx.call("chat/save", &json!({ "blocks": blocks })),
@@ -264,7 +266,7 @@ fn chat_continue_prepopulates_repo_root_cache() {
     );
     assert_eq!(
         fx.sup.repo_cache.open_count(),
-        0,
+        1,
         "first chat/save after chat/continue must hit the pre-populated cache"
     );
 }

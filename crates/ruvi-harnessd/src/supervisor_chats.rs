@@ -16,7 +16,7 @@ use crate::supervisor::{
     err_code, parse_params,
 };
 use crate::supervisor_agent::AgentIdParams;
-use crate::worktrees::{WORKTREES_DIR, WorktreeStore, project_key};
+use crate::worktrees::{WORKTREES_DIR, project_key};
 
 /// How every method here starts.
 pub(crate) const CHAT_METHODS: &str = "chat/";
@@ -78,21 +78,7 @@ impl Supervisor {
     }
 
     fn chat_root(&self, repo_path: &std::path::Path) -> Result<PathBuf, RpcError> {
-        if let Some(root) = self.repo_cache.get(repo_path) {
-            return Ok(root);
-        }
-        #[cfg(test)]
-        self.repo_cache.record_open();
-        match WorktreeStore::open(repo_path, self.collective.data_dir()) {
-            Ok(store) => {
-                self.repo_cache.insert(repo_path, &store);
-                Ok(store.repo_root().to_path_buf())
-            }
-            Err(err) => {
-                self.repo_cache.evict(repo_path);
-                Err(err_code(WORKTREE_ERROR)(err))
-            }
-        }
+        self.repo_root_of(repo_path)
     }
 
     pub(crate) fn chat_key(&self, params: &AgentIdParams) -> Result<ChatKey, RpcError> {
@@ -117,8 +103,7 @@ impl Supervisor {
         let req: ChatReviewedParams = parse_params(params)?;
         let head =
             ObjectId::parse(&req.head).map_err(|err| (INVALID_PARAMS, format!("head: {err}")))?;
-        let store = WorktreeStore::open(&req.chat.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.chat.repo_path)?;
         let test = self.shows_test(&store, &req.chat.id, head.as_str());
         // A review can start at a commit that is on no branch, made of the
         // agent's work, accepted code and a judging test. Git deletes those in time.
@@ -159,8 +144,7 @@ impl Supervisor {
     /// on. So a chat can be read without its agent.
     fn handle_chat_place(&self, params: Value) -> RpcResult {
         let req: AgentIdParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         let key = ChatKey::new(store.repo_root(), &req.id).map_err(err_code(CHAT_ERROR))?;
         if !store.get(&req.id).is_ok_and(|worktree| !worktree.missing) {
             self.chats.load(&key).map_err(err_code(CHAT_ERROR))?;

@@ -1,13 +1,18 @@
-//! Bounded cache of verified `repo_path -> repo_root` resolutions for
-//! `chat/*` RPCs on [`crate::supervisor::Supervisor`].
+//! Bounded cache of verified `repo_path -> WorktreeStore` resolutions for
+//! RPC handlers on [`crate::supervisor::Supervisor`].
 //!
 //! Every entry originates from [`WorktreeStore::open`] (which runs
-//! `Git::check_config()`). Before returning a cached `repo_root`, the cache
-//! verifies that `<common_dir>` still exists and that the stat fingerprint
-//! `(mtime, len, ino, dev, mode)` of `<common_dir>/config`, any worktree
-//! config file, and any `.git` marker up to the enclosing worktree or
-//! repository root still matches. Any mismatch or missing path evicts the
-//! entry and falls back to a fresh [`WorktreeStore::open`].
+//! `Git::check_config()` and `own::prepare()`). Before returning a cached
+//! [`WorktreeStore`], the cache verifies that `<common_dir>` still exists and
+//! that the stat fingerprint `(mtime, len, ino, dev, mode)` of
+//! `<project_dir>`, `<project_dir>/config`, `<common_dir>/config`, any
+//! worktree config file, `<project_dir>/info/exclude`,
+//! `<project_dir>/info/attributes`, `<project_dir>/shallow`,
+//! `<project_dir>/objects/info/alternates` absence, and any `.git` marker up
+//! to the enclosing worktree or repository root still matches. When running in
+//! a sandbox, writability protection via `own::check_closed` is also preserved.
+//! Any mismatch or missing path evicts the entry and falls back to a fresh
+//! [`WorktreeStore::open`].
 
 use std::collections::HashMap;
 use std::fs;
@@ -17,18 +22,26 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::worktrees::WorktreeStore;
+use crate::worktrees::{WorktreeStore, ignored::in_a_sandbox, own};
 
 /// Maximum number of canonical repository paths held in [`RepoRootCache`].
 const MAX_ENTRIES: usize = 128;
-/// Repository Git config file name inside `<common_dir>`.
+/// Repository Git config file name inside `<project_dir>` and `<common_dir>`.
 const CONFIG_FILE: &str = "config";
 /// Worktree-specific Git config file name.
 const WORKTREE_CONFIG_FILE: &str = "config.worktree";
 /// Git marker name at the top of a repository or linked worktree.
 const DOT_GIT: &str = ".git";
+/// Repository-local ignore rules synced by `own::prepare`.
+const EXCLUDE_FILE: &str = "info/exclude";
+/// Repository-local attributes synced by `own::prepare`.
+const ATTRIBUTES_FILE: &str = "info/attributes";
+/// Shallow clone boundary file synced by `own::prepare`.
+const SHALLOW_FILE: &str = "shallow";
+/// Alternates file whose presence `own::prepare` refuses.
+const ALTERNATES_FILE: &str = "objects/info/alternates";
 
-/// Stat fingerprint of one file or `.git` marker.
+/// Stat fingerprint of one file, directory, or `.git` marker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileStamp {
     mtime: i64,
@@ -57,7 +70,13 @@ impl FileStamp {
         meta.is_file().then(|| Self::from_metadata(&meta))
     }
 
-    /// Stamps a `.git` entry without following symlinks, so replacing a `.git`
+    /// Stamps a directory without following symlinks.
+    fn of_dir(path: &Path) -> Option<Self> {
+        let meta = fs::symlink_metadata(path).ok()?;
+        meta.is_dir().then(|| Self::from_metadata(&meta))
+    }
+
+    /// Stamps a path entry without following symlinks, so replacing a `.git`
     /// file with a symlink or modifying it invalidates the cache.
     fn of_link(path: &Path) -> Option<Self> {
         let meta = fs::symlink_metadata(path).ok()?;
@@ -65,29 +84,80 @@ impl FileStamp {
     }
 }
 
-/// Stat stamps of all config files and `.git` markers that must stay unchanged
-/// for a cached [`WorktreeStore::open`] result to remain valid.
+/// Stat fingerprint of a path entry and, when it is a symlink, its target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PathStamp {
+    link: FileStamp,
+    target: Option<FileStamp>,
+}
+
+impl PathStamp {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = fs::symlink_metadata(path).ok()?;
+        let target = if meta.file_type().is_symlink() {
+            fs::metadata(path)
+                .ok()
+                .map(|target_meta| FileStamp::from_metadata(&target_meta))
+        } else {
+            None
+        };
+        Some(Self {
+            link: FileStamp::from_metadata(&meta),
+            target,
+        })
+    }
+}
+
+/// Stat stamps of all config files, rule files, directories, and `.git`
+/// markers that must stay unchanged for a cached [`WorktreeStore::open`]
+/// result to remain valid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ConfigStamp {
+    project_dir: (PathBuf, FileStamp),
+    project_config: (PathBuf, FileStamp),
     common_config: (PathBuf, FileStamp),
+    alternates: PathBuf,
     extra_configs: Vec<(PathBuf, Option<FileStamp>)>,
+    synced_files: Vec<(PathBuf, Option<PathStamp>)>,
     dot_git_markers: Vec<(PathBuf, Option<FileStamp>)>,
+    in_sandbox: bool,
 }
 
 impl ConfigStamp {
     fn capture(canonical_repo_path: &Path, store: &WorktreeStore) -> Option<Self> {
-        let common_dir = store.project_dir();
-        let common_config_path = common_dir.join(CONFIG_FILE);
+        let project_dir_path = store.project_dir();
+        let project_dir = (
+            project_dir_path.to_path_buf(),
+            FileStamp::of_dir(project_dir_path)?,
+        );
+        let project_config_path = project_dir_path.join(CONFIG_FILE);
+        let project_config = (
+            project_config_path.clone(),
+            FileStamp::of_file(&project_config_path)?,
+        );
+        let common_config_path = store.common_dir().join(CONFIG_FILE);
         let common_config = (
             common_config_path.clone(),
             FileStamp::of_file(&common_config_path)?,
         );
+        let alternates = project_dir_path.join(ALTERNATES_FILE);
+        if FileStamp::of_link(&alternates).is_some() {
+            return None;
+        }
 
-        let common_wt_config = common_dir.join(WORKTREE_CONFIG_FILE);
+        let project_wt_config = project_dir_path.join(WORKTREE_CONFIG_FILE);
         let mut extra_configs = vec![(
-            common_wt_config.clone(),
-            FileStamp::of_file(&common_wt_config),
+            project_wt_config.clone(),
+            FileStamp::of_file(&project_wt_config),
         )];
+        let synced_files = [EXCLUDE_FILE, ATTRIBUTES_FILE, SHALLOW_FILE]
+            .into_iter()
+            .map(|rel| {
+                let path = project_dir_path.join(rel);
+                let stamp = PathStamp::of(&path);
+                (path, stamp)
+            })
+            .collect();
         let mut dot_git_markers = Vec::new();
         let mut found_boundary = false;
 
@@ -114,29 +184,43 @@ impl ConfigStamp {
         }
 
         Some(Self {
+            project_dir,
+            project_config,
             common_config,
+            alternates,
             extra_configs,
+            synced_files,
             dot_git_markers,
+            in_sandbox: in_a_sandbox(),
         })
     }
 
     fn matches(&self) -> bool {
-        FileStamp::of_file(&self.common_config.0) == Some(self.common_config.1)
+        let sandbox = in_a_sandbox();
+        sandbox == self.in_sandbox
+            && FileStamp::of_dir(&self.project_dir.0) == Some(self.project_dir.1)
+            && FileStamp::of_file(&self.project_config.0) == Some(self.project_config.1)
+            && FileStamp::of_file(&self.common_config.0) == Some(self.common_config.1)
+            && FileStamp::of_link(&self.alternates).is_none()
             && self
                 .extra_configs
                 .iter()
                 .all(|(path, expected)| FileStamp::of_file(path) == *expected)
             && self
+                .synced_files
+                .iter()
+                .all(|(path, expected)| PathStamp::of(path) == *expected)
+            && self
                 .dot_git_markers
                 .iter()
                 .all(|(path, expected)| FileStamp::of_link(path) == *expected)
+            && (!sandbox || own::check_closed(&self.project_dir.0, true).is_ok())
     }
 }
 
 #[derive(Clone, Debug)]
 struct CachedRepo {
-    repo_root: PathBuf,
-    common_dir: PathBuf,
+    store: WorktreeStore,
     stamp: ConfigStamp,
     last_used: u64,
 }
@@ -147,7 +231,7 @@ struct CacheInner {
     clock: u64,
 }
 
-/// Bounded cache mapping canonicalized `repo_path` to verified `repo_root`.
+/// Bounded cache mapping canonicalized `repo_path` to verified [`WorktreeStore`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RepoRootCache {
     inner: Arc<Mutex<CacheInner>>,
@@ -156,15 +240,15 @@ pub(crate) struct RepoRootCache {
 }
 
 impl RepoRootCache {
-    /// Returns the cached `repo_root` for `repo_path` when `common_dir` still
-    /// exists and all stamped config and `.git` metadata match.
-    pub(crate) fn get(&self, repo_path: &Path) -> Option<PathBuf> {
+    /// Returns the cached [`WorktreeStore`] for `repo_path` when `common_dir`
+    /// still exists and all stamped config, rule, and `.git` metadata match.
+    pub(crate) fn get(&self, repo_path: &Path) -> Option<WorktreeStore> {
         let key = fs::canonicalize(repo_path).ok()?;
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let valid = inner
             .entries
             .get(&key)
-            .is_some_and(|entry| entry.common_dir.is_dir() && entry.stamp.matches());
+            .is_some_and(|entry| entry.store.common_dir().is_dir() && entry.stamp.matches());
         if !valid {
             inner.entries.remove(&key);
             return None;
@@ -173,7 +257,7 @@ impl RepoRootCache {
         let clock = inner.clock;
         let entry = inner.entries.get_mut(&key)?;
         entry.last_used = clock;
-        Some(entry.repo_root.clone())
+        Some(entry.store.clone())
     }
 
     /// Inserts or refreshes a verified [`WorktreeStore`] resolution for
@@ -201,8 +285,7 @@ impl RepoRootCache {
         inner.entries.insert(
             key,
             CachedRepo {
-                repo_root: store.repo_root().to_path_buf(),
-                common_dir: store.project_dir().to_path_buf(),
+                store: store.clone(),
                 stamp,
                 last_used,
             },
@@ -224,7 +307,8 @@ impl RepoRootCache {
         self.opens.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Number of times `chat_root` fell through to [`WorktreeStore::open`].
+    /// Number of times [`crate::supervisor::Supervisor::open_store`] fell
+    /// through to [`WorktreeStore::open`].
     #[cfg(test)]
     pub(crate) fn open_count(&self) -> u64 {
         self.opens.load(Ordering::Relaxed)
@@ -240,3 +324,7 @@ impl RepoRootCache {
             .len()
     }
 }
+
+#[cfg(test)]
+#[path = "supervisor_repo_cache_tests.rs"]
+mod tests;

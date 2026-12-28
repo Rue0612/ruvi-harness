@@ -29,8 +29,7 @@ use crate::registry::RepoIdentity;
 use crate::review::hex;
 use crate::supervisor::leases::turn_text;
 use crate::supervisor::{
-    INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
-    parse_params,
+    INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, err_code, parse_params,
 };
 use crate::supervisor_agent::AgentPromptParams;
 use crate::walkthrough::node_of;
@@ -79,8 +78,7 @@ impl Supervisor {
         // Registered before the slow preparation (Zone C reads, indexing), so
         // a cancel that arrives during it is not lost.
         let pending = self.explains.register(&req.request);
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         let judged_by = self.goals.judged_by(store.repo_root(), &req.id);
         if judged_by.is_some_and(|test| test.file.path() == req.path) {
             return Err((REVIEW_ERROR, HIDDEN_TEST.to_owned()));

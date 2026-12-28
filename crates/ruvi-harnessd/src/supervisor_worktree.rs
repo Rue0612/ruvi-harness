@@ -8,7 +8,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chats::ChatKey;
-use crate::worktrees::WorktreeStore;
 
 use crate::supervisor::{RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params};
 
@@ -61,8 +60,7 @@ struct PruneFinishedParams {
 impl Supervisor {
     pub(crate) fn handle_worktree_new(&self, params: Value) -> RpcResult {
         let req: WorktreeNewParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         let worktree = store.create(&req.agent).map_err(err_code(WORKTREE_ERROR))?;
         self.tell_disk_later();
         Ok(json!({ "worktree": worktree }))
@@ -70,24 +68,21 @@ impl Supervisor {
 
     pub(crate) fn handle_worktree_list(&self, params: Value) -> RpcResult {
         let req: RepoOnlyParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         let worktrees = store.list().map_err(err_code(WORKTREE_ERROR))?;
         Ok(json!({ "worktrees": worktrees }))
     }
 
     pub(crate) fn handle_worktree_get(&self, params: Value) -> RpcResult {
         let req: WorktreeIdParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         let worktree = store.get(&req.id).map_err(err_code(WORKTREE_ERROR))?;
         Ok(json!({ "worktree": worktree }))
     }
 
     pub(crate) fn handle_worktree_checkpoint(&self, params: Value) -> RpcResult {
         let req: WorktreeCheckpointParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         let message = req
             .message
             .as_deref()
@@ -100,8 +95,7 @@ impl Supervisor {
 
     pub(crate) fn handle_worktree_remove(&self, params: Value) -> RpcResult {
         let req: WorktreeRemoveParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         // Nothing starts the agent while the worktree goes.
         let _hold = ChatKey::new(store.repo_root(), &req.id)
             .and_then(|key| self.chats.hold(&key))
@@ -130,8 +124,7 @@ impl Supervisor {
 
     pub(crate) fn handle_prune_finished(&self, params: Value) -> RpcResult {
         let req: PruneFinishedParams = parse_params(params)?;
-        let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-            .map_err(err_code(WORKTREE_ERROR))?;
+        let store = self.open_store(&req.repo_path)?;
         let kept = req
             .max_finished
             .unwrap_or(self.config.max_finished_worktrees);
