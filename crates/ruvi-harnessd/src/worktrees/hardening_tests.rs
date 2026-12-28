@@ -1,15 +1,12 @@
-//! ADR 0008 worktree hardening tests: PID crash locks, `.worktreeinclude`
-//! confinement and rules, and finished-worktree retention caps.
+//! ADR 0008 worktree hardening tests: `.worktreeinclude` confinement and rules.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::thread;
-use std::time::Duration;
 
 use super::include::{MAX_WORKTREEINCLUDE_BYTES, copy_worktree_includes};
 use super::*;
 
-fn run_git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn run_git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -29,13 +26,19 @@ fn run_git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     tmp: tempfile::TempDir,
-    repo: PathBuf,
-    data: PathBuf,
+    pub(super) repo: PathBuf,
+    pub(super) data: PathBuf,
 }
 
-fn fixture() -> Fixture {
+impl Fixture {
+    pub(super) fn own(&self) -> PathBuf {
+        own::own_dir(&self.data, &self.repo)
+    }
+}
+
+pub(super) fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("project");
     let data = tmp.path().join("data");
@@ -46,79 +49,6 @@ fn fixture() -> Fixture {
     run_git(&repo, &["commit", "--quiet", "-m", "init"]);
     let repo = repo.canonicalize().unwrap();
     Fixture { tmp, repo, data }
-}
-
-#[test]
-fn crash_locks_protect_from_remove_and_unlock_only_dead_daemon_pids() {
-    let f = fixture();
-    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
-    let dead_wt = store.create("claude").unwrap();
-    let live_wt = store.create("claude").unwrap();
-    let manual_wt = store.create("claude").unwrap();
-
-    store.lock_for_pid(&dead_wt.id, 999_001).unwrap();
-    store.lock_for_pid(&live_wt.id, std::process::id()).unwrap();
-    // Manual lock without the daemon prefix must stay locked.
-    run_git(
-        &f.repo,
-        &[
-            "worktree",
-            "lock",
-            "--reason",
-            "manual-hold",
-            "--",
-            manual_wt.path.to_str().unwrap(),
-        ],
-    );
-
-    assert_eq!(
-        store.get(&dead_wt.id).unwrap().locked_reason.as_deref(),
-        Some("ruvi-harness:pid:999001")
-    );
-
-    // Both regular and discard removal must refuse a locked worktree.
-    assert!(matches!(
-        store.remove(&dead_wt.id, false),
-        Err(WorktreeError::Locked { .. })
-    ));
-    assert!(matches!(
-        store.remove(&dead_wt.id, true),
-        Err(WorktreeError::Locked { .. })
-    ));
-
-    let unlocked = store.unlock_stale_locks_with(|pid| pid != 999_001).unwrap();
-    assert_eq!(unlocked, vec![dead_wt.id.clone()]);
-    assert!(store.get(&dead_wt.id).unwrap().locked_reason.is_none());
-    assert!(store.get(&live_wt.id).unwrap().locked_reason.is_some());
-    assert_eq!(
-        store.get(&manual_wt.id).unwrap().locked_reason.as_deref(),
-        Some("manual-hold")
-    );
-
-    store.unlock(&live_wt.id).unwrap();
-    store.unlock(&manual_wt.id).unwrap();
-    store.remove(&dead_wt.id, false).unwrap();
-    store.remove(&live_wt.id, false).unwrap();
-    store.remove(&manual_wt.id, false).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn real_dead_child_pid_is_detected_and_unlocked() {
-    let f = fixture();
-    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
-    let wt = store.create("claude").unwrap();
-
-    let mut child = Command::new("true").spawn().unwrap();
-    let dead_pid = child.id();
-    let _ = child.wait().unwrap();
-
-    assert!(is_pid_alive(std::process::id()));
-    assert!(!is_pid_alive(dead_pid));
-
-    store.lock_for_pid(&wt.id, dead_pid).unwrap();
-    assert_eq!(store.unlock_stale_locks().unwrap(), vec![wt.id.clone()]);
-    assert!(store.get(&wt.id).unwrap().locked_reason.is_none());
 }
 
 #[test]
@@ -210,50 +140,6 @@ fn worktreeinclude_rejects_symlinks_and_enforces_byte_budget() {
 }
 
 #[test]
-fn retention_prunes_oldest_finished_while_protecting_dirty_unmerged_and_locked() {
-    let f = fixture();
-    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
-
-    let finished_1 = store.create("claude").unwrap();
-    thread::sleep(Duration::from_millis(20));
-    let finished_2 = store.create("claude").unwrap();
-    thread::sleep(Duration::from_millis(20));
-    let finished_3 = store.create("claude").unwrap();
-
-    let dirty = store.create("claude").unwrap();
-    std::fs::write(dirty.path.join("tracked.txt"), "dirty\n").unwrap();
-
-    let unmerged = store.create("claude").unwrap();
-    std::fs::write(unmerged.path.join("feature.txt"), "work\n").unwrap();
-    run_git(&unmerged.path, &["add", "feature.txt"]);
-    run_git(&unmerged.path, &["commit", "--quiet", "-m", "unmerged"]);
-
-    let locked = store.create("claude").unwrap();
-    store.lock_for_pid(&locked.id, std::process::id()).unwrap();
-
-    let removed = store
-        .prune_finished(RetentionPolicy {
-            max_finished_worktrees: 1,
-        })
-        .unwrap();
-    let removed_ids: Vec<_> = removed.iter().map(|r| r.worktree.id.as_str()).collect();
-    assert_eq!(
-        removed_ids,
-        [finished_1.id.as_str(), finished_2.id.as_str()]
-    );
-
-    let remaining: Vec<_> = store.list().unwrap().into_iter().map(|w| w.id).collect();
-    assert!(remaining.contains(&finished_3.id));
-    assert!(remaining.contains(&dirty.id));
-    assert!(remaining.contains(&unmerged.id));
-    assert!(remaining.contains(&locked.id));
-    assert!(!remaining.contains(&finished_1.id));
-    assert!(!remaining.contains(&finished_2.id));
-
-    store.unlock(&locked.id).unwrap();
-}
-
-#[test]
 fn worktreeinclude_fails_closed_when_file_or_rules_exceed_limits() {
     use std::fmt::Write as _;
 
@@ -284,4 +170,18 @@ fn worktreeinclude_fails_closed_when_file_or_rules_exceed_limits() {
     let report = copy_worktree_includes(&f.repo, &wt.path, &Git::in_dir(&f.repo)).unwrap();
     assert_eq!(report.copied, Vec::<PathBuf>::new());
     assert_eq!(report.skipped, vec![PathBuf::from(".worktreeinclude")]);
+}
+
+/// Looking at the worktrees never breaks one that is being made: its record
+/// starts as an empty directory, which a prune would remove.
+#[test]
+fn a_look_leaves_the_record_of_a_worktree_being_made() {
+    let f = fixture();
+    let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
+    let agent = store.create("claude").unwrap();
+    let making = store.common_dir().join("worktrees/claude-2");
+    std::fs::create_dir(&making).unwrap();
+    store.list().unwrap();
+    store.lock_for_agent(&agent.id).unwrap();
+    assert!(making.exists());
 }

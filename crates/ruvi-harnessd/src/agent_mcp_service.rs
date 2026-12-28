@@ -15,7 +15,6 @@ use crate::agent_diagnostics::{self, DiagnosticsAnswer, EditorDiagnostics, TOOL_
 use crate::agent_file_create::{self, FileCreates, TOOL_CREATE_FILE};
 use crate::agent_file_search::{self, FileSearch, TOOL_LIST_FILES, TOOL_SEARCH_TEXT};
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
-use crate::agent_shell::{self, Shell, TOOL_SHELL};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
 use crate::agent_stats::AgentStats;
@@ -39,7 +38,6 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_OUTPUT_READ,
     TOOL_SHELL_CARGO,
     TOOL_SHELL_GIT,
-    TOOL_SHELL,
     TOOL_VERIFY,
     TOOL_LSP_DIAGNOSTICS,
     TOOL_CHAT_READ,
@@ -53,6 +51,8 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_CREATE_FILE,
     TOOL_PROPOSE_TEAM,
 ];
+/// File-editing tools in [`AGENT_TOOLS`].
+pub const AGENT_EDIT_TOOLS: &[&str] = &[TOOL_EDIT_SLICE, TOOL_EDIT_SYMBOL, TOOL_CREATE_FILE];
 /// Line after a compact answer naming where the full output is.
 pub(crate) const FULL_OUTPUT_PREFIX: &str = "full output: output_read ";
 
@@ -86,7 +86,7 @@ pub trait AgentToolService: Send + Sync {
 
 /// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`], and
 /// only its own task capsule; plus `output_read` over this agent's own
-/// command outputs, and `shell_cargo`, `shell_git`, `shell`, `verify`,
+/// command outputs, and `shell_cargo`, `shell_git`, `verify`,
 /// `lsp_diagnostics`, `chat_read` and `propose_team` when given. One instance serves one agent.
 #[derive(Debug)]
 pub struct AgentCapsuleTools {
@@ -94,7 +94,6 @@ pub struct AgentCapsuleTools {
     outputs: Mutex<OutputStore>,
     shell_cargo: Option<Arc<ShellCargo>>,
     shell_git: Option<Arc<ShellGit>>,
-    shell: Option<Shell>,
     verify: Option<Arc<Verifier>>,
     stats: Option<Arc<AgentStats>>,
     diagnostics: Option<Arc<EditorDiagnostics>>,
@@ -117,7 +116,6 @@ impl AgentCapsuleTools {
             outputs: Mutex::default(),
             shell_cargo: None,
             shell_git: None,
-            shell: None,
             verify: None,
             stats: None,
             diagnostics: None,
@@ -149,13 +147,6 @@ impl AgentCapsuleTools {
     #[must_use]
     pub fn with_shell_git(mut self, tool: impl Into<Arc<ShellGit>>) -> Self {
         self.shell_git = Some(tool.into());
-        self
-    }
-
-    /// Also serves `shell` through `tool`, in Build turns.
-    #[must_use]
-    pub fn with_shell(mut self, tool: Shell) -> Self {
-        self.shell = Some(tool);
         self
     }
 
@@ -309,10 +300,6 @@ impl AgentCapsuleTools {
                 || tool_error("shell_git is not available to this agent"),
                 |tool| self.shell_result(tool.execute(arguments)),
             )),
-            TOOL_SHELL => Some(self.shell.as_ref().map_or_else(
-                || tool_error("shell is not available to this agent"),
-                |tool| self.shell_result(tool.execute(arguments)),
-            )),
             TOOL_VERIFY => Some(self.verify.as_ref().map_or_else(
                 || tool_error("verify is not available to this agent"),
                 |verifier| self.shell_result(Ok(verifier.run())),
@@ -401,9 +388,6 @@ impl AgentToolService for AgentCapsuleTools {
                     }
                     if self.shell_git.is_some() {
                         tools.push(agent_shell_git::definition());
-                    }
-                    if self.shell.as_ref().is_some_and(Shell::is_offered) {
-                        tools.push(agent_shell::definition());
                     }
                     if self.verify.is_some() {
                         tools.push(agent_verify::definition());

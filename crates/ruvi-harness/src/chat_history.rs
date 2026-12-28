@@ -4,15 +4,18 @@
 //! One thread does both, in order: a chat opened again shows all that the
 //! tab before it did.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, RandomState};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ruvi_harnessd::chats::messages::Block;
-use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::client::ClientError;
+
+use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{Level, MessageParams, methods};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,6 +37,8 @@ const MAX_READ_RETRIES: usize = 5;
 
 enum Job {
     Save(Target, Block),
+    /// All blocks of the turn with this key were sent before.
+    TurnSaved(Target, String),
     Read(Target, oneshot::Sender<Result<Vec<Block>, String>>),
     /// Tells that everything before it is done.
     Done(oneshot::Sender<()>),
@@ -43,6 +48,8 @@ enum Job {
 #[derive(Clone)]
 pub struct Saver {
     jobs: Sender<Job>,
+    /// The keys of the turns whose message this Ruvi sent.
+    sent: Arc<Mutex<HashSet<String>>>,
 }
 
 #[derive(Deserialize)]
@@ -60,12 +67,37 @@ impl Saver {
     pub fn new(host: Host) -> Self {
         let (jobs, todo) = channel();
         std::thread::spawn(move || work(&todo, &host));
-        Self { jobs }
+        Self {
+            jobs,
+            sent: Arc::default(),
+        }
+    }
+
+    /// This Ruvi sent the message of turn `key`.
+    pub fn mark_sent(&self, key: &str) {
+        self.sent().insert(key.to_owned());
+    }
+
+    /// Whether it did.
+    #[must_use]
+    pub fn was_sent(&self, key: &str) -> bool {
+        self.sent().contains(key)
+    }
+
+    fn sent(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.sent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Saves `block` of `target`'s chat, or changes it.
     pub fn save(&self, target: &Target, block: Block) {
         let _ = self.jobs.send(Job::Save(target.clone(), block));
+    }
+
+    /// Has the daemon forget turn `key` of `target`'s chat, unless one of the
+    /// chat's blocks before this was not saved.
+    pub fn turn_saved(&self, target: &Target, key: &str) {
+        let job = Job::TurnSaved(target.clone(), key.to_owned());
+        let _ = self.jobs.send(job);
     }
 
     /// What `target`'s chat showed, oldest first.
@@ -86,6 +118,8 @@ impl Saver {
 /// Does each job until every [`Saver`] is gone.
 fn work(todo: &Receiver<Job>, host: &Host) {
     let (mut next, mut told) = (None, false);
+    // The chats with a block that was not saved since their last turn.
+    let mut unsaved: Vec<Target> = Vec::new();
     while let Some(job) = next.take().or_else(|| todo.recv().ok()) {
         match job {
             Job::Save(target, block) => {
@@ -97,18 +131,30 @@ fn work(todo: &Receiver<Job>, host: &Host) {
                         Err(_) => break,
                     }
                 }
-                match call(&target, "chat/save", json!({ "blocks": blocks })) {
-                    // The turn already says that the daemon is gone.
-                    Ok(_) | Err(ClientError::NotRunning(_)) => {}
-                    Err(err) if !told => {
-                        told = true;
-                        let params = MessageParams {
-                            message: format!("chats are not saved: {err}"),
-                            level: Level::Warn,
-                        };
-                        let _ = host.start_request(methods::UI_NOTIFY, &params);
-                    }
-                    Err(_) => {}
+                let saved = call(&target, "chat/save", json!({ "blocks": blocks }));
+                let Err(err) = saved else {
+                    continue;
+                };
+                if !unsaved.contains(&target) {
+                    unsaved.push(target);
+                }
+                // The turn already says that the daemon is gone.
+                if !told && !matches!(err, ClientError::NotRunning(_)) {
+                    told = true;
+                    let params = MessageParams {
+                        message: format!("chats are not saved: {err}"),
+                        level: Level::Warn,
+                    };
+                    let _ = host.start_request(methods::UI_NOTIFY, &params);
+                }
+            }
+            Job::TurnSaved(target, key) => {
+                if let Some(at) = unsaved.iter().position(|chat| *chat == target) {
+                    // The daemon keeps the turn, and the chat opened again
+                    // shows and saves it.
+                    unsaved.swap_remove(at);
+                } else if let Err(err) = call(&target, "turn/saved", json!({ "key": key })) {
+                    eprintln!("ruvi-harness: a turn is shown again: {err}");
                 }
             }
             Job::Read(target, answer) => {
@@ -183,14 +229,6 @@ fn latest(blocks: Vec<Block>) -> Vec<Block> {
 pub const REMADE: &str =
     "this chat's worktree was gone, so the agent goes on in a new one; files may differ";
 
-/// The agent of a saved chat, running again.
-pub struct GoesOn {
-    /// Where it works.
-    pub worktree: PathBuf,
-    /// Its worktree was gone, so it works in a new one.
-    pub remade: bool,
-}
-
 /// The worktree of `target`'s agent if it runs, or nothing if it ended and
 /// left a saved chat. Blocks on the daemon.
 pub fn find(target: &Target) -> Result<Option<PathBuf>, String> {
@@ -207,18 +245,21 @@ pub fn find(target: &Target) -> Result<Option<PathBuf>, String> {
     }
 }
 
-/// Starts the agent of `target`'s saved chat again. Blocks on the daemon.
-pub fn go_on(target: &Target) -> Result<GoesOn, String> {
-    start_again(target).map_err(|err| err.to_string())
+/// Where the saved chat of `target` opens, also when its worktree is gone:
+/// its agent makes that again once it starts. Blocks on the daemon.
+pub fn place(target: &Target) -> Result<PathBuf, String> {
+    let found = call(target, "chat/place", json!({})).map_err(|err| err.to_string())?;
+    let place = found["worktree"].as_str();
+    place
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("{}: the daemon does not say where its chat is", target.id))
 }
 
-/// Like [`go_on`], with the daemon's own error.
-pub fn start_again(target: &Target) -> Result<GoesOn, ClientError> {
+/// Starts the agent of `target`'s saved chat again. `true` when its worktree
+/// was gone, so it works in a new one. Blocks on the daemon.
+pub fn start_again(target: &Target) -> Result<bool, ClientError> {
     let started = call(target, "chat/continue", json!({}))?;
-    Ok(GoesOn {
-        worktree: PathBuf::from(started["agent"]["worktree"].as_str().unwrap_or_default()),
-        remade: started["remade"] == true,
-    })
+    Ok(started["remade"] == true)
 }
 
 /// A name no other tab has, for the blocks it saves.

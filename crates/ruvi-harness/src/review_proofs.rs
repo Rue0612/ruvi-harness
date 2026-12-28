@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::proofs::PROOFS_TAG;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_plugin_sdk::tokio::host::Host;
@@ -100,7 +100,7 @@ pub(crate) fn problems_node(lines: &[String]) -> Value {
     json!({
         "id": PROOF_PROBLEMS_NODE_ID,
         "title": PROOF_PROBLEMS_TITLE,
-        "body": clip(&lines.join(" "), MAX_NODE_BODY_CHARS),
+        "body": clip(&lines.join("\n"), MAX_NODE_BODY_CHARS),
         "kind": "explain",
         "target": { "kind": "none" },
         "tags": [PROOFS_TAG],

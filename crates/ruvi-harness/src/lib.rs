@@ -2,8 +2,7 @@
 //! ecosystem (Ruvi ADRs 0008, 0013, and 0015).
 //!
 //! Speaks Ruvi's Plugin API v1 over `Content-Length`-framed JSON-RPC on
-//! stdin/stdout, bridges `:harness` worktree commands to `ruvi-harnessd`, and
-//! exposes the `sandbox-exec` trampoline from `ruvi-harness-sandbox`.
+//! stdin/stdout, and bridges `:harness` worktree commands to `ruvi-harnessd`.
 
 #[cfg(unix)]
 mod agents_map;
@@ -11,6 +10,8 @@ mod agents_map;
 mod agents_map_cards;
 #[cfg(unix)]
 mod agents_map_changes;
+#[cfg(unix)]
+mod ai_plan;
 mod areas_cards;
 #[cfg(unix)]
 mod areas_draft;
@@ -31,12 +32,15 @@ mod chat_marks;
 mod chat_output;
 mod chat_queue;
 #[cfg(unix)]
+mod chat_showing;
 mod chat_turn;
 #[cfg(unix)]
 mod chats_view;
 pub mod commands;
 pub mod complete;
 pub mod confirm;
+#[cfg(unix)]
+pub mod daemon;
 mod diagnostics;
 #[cfg(unix)]
 mod home;
@@ -58,6 +62,12 @@ mod models_view;
 #[cfg(unix)]
 mod news;
 #[cfg(unix)]
+mod other_ruvis;
+#[cfg(unix)]
+mod other_ruvis_join;
+#[cfg(unix)]
+mod other_ruvis_said;
+#[cfg(unix)]
 mod outcome;
 #[cfg(unix)]
 mod plan_pages;
@@ -70,6 +80,7 @@ pub mod plugin;
 mod review;
 mod review_accepted;
 mod review_again;
+mod review_delete;
 mod review_heads;
 mod review_mutants;
 mod review_proofs;
@@ -77,6 +88,7 @@ mod review_rejoin;
 mod review_share;
 #[cfg(unix)]
 mod review_wire;
+mod review_words;
 #[cfg(unix)]
 mod sign_in_rows;
 #[cfg(unix)]

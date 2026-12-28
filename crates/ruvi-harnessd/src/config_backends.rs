@@ -37,25 +37,21 @@ pub struct BackendConfig {
     /// Program and arguments, run inside Zone A. A leading `~/` means the
     /// home directory.
     pub command: Vec<String>,
-    /// Hosts the agent may reach through the egress proxy (port 443).
+    /// Sites the user lets the agent and its sign-in reach (port 443).
     #[serde(default)]
-    pub egress_hosts: Vec<String>,
+    pub sites: Vec<String>,
+    /// Sites the driver says the agent can't work without. They open nothing.
+    #[serde(skip)]
+    pub needed_sites: Vec<String>,
     /// Plain environment variables for the agent. The agent can read them, so
     /// they never hold secrets (use `inject`).
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    /// Extra host paths the agent may read and execute, such as the
-    /// directory of a tool that lives outside `$PATH`.
-    #[serde(default)]
-    pub tool_paths: Vec<String>,
     /// Directory of the provider's program that Ruvi installed (harness ADR
     /// `0059`). Never written by the user.
     #[serde(skip)]
     pub program_dir: Option<PathBuf>,
-    /// Files mounted read-only in the agent's private home directory.
-    #[serde(default)]
-    pub home_files: Vec<HomeFile>,
-    /// Files the driver fixes in that home, read-only and the same for every
+    /// Files the driver fixes in the agent's private home, read-only and the same for every
     /// agent (harness ADR `0028`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub home_fixed: Vec<FixedFile>,
@@ -68,7 +64,7 @@ pub struct BackendConfig {
     #[serde(default)]
     pub home_writable: Vec<String>,
     /// Headers the proxy adds for a host, read from a file at start. Each
-    /// `host` must also be in `egress_hosts`.
+    /// `host` must also be in `sites`.
     #[serde(default)]
     pub inject: Vec<InjectHeader>,
     /// Wall-clock limit of one prompt turn, in seconds.
@@ -84,20 +80,6 @@ pub struct BackendConfig {
     /// Most one running agent may spend, in USD microdollars.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_session_cost_micros: Option<u64>,
-}
-
-/// A host file placed in the agent's private home.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeFile {
-    /// File on the host (a leading `~/` means the home directory).
-    pub source: String,
-    /// Path inside the agent's home, relative and without `..`.
-    pub target: String,
-    /// Refused when `true`: it used to give the agent a copy it could change
-    /// (harness ADR `0016`).
-    #[serde(default)]
-    pub copy: bool,
 }
 
 /// A file the daemon writes in the agent's private home, with the text the
@@ -138,8 +120,8 @@ pub enum BackendConfigError {
     /// `command` is empty.
     #[error("agent `{0}`: `command` is empty")]
     EmptyCommand(String),
-    /// An egress host is not a valid public host name.
-    #[error("agent `{id}`: egress host `{host}`: {reason}")]
+    /// A site is not a valid public host name.
+    #[error("agent `{id}`: site `{host}`: {reason}")]
     BadHost {
         /// Backend id.
         id: String,
@@ -148,8 +130,8 @@ pub enum BackendConfigError {
         /// Parser explanation.
         reason: String,
     },
-    /// An injected header names a host missing from `egress_hosts`.
-    #[error("agent `{id}`: inject host `{host}` is not in `egress_hosts`")]
+    /// An injected header names a host missing from `sites`.
+    #[error("agent `{id}`: inject host `{host}` is not in `sites`")]
     InjectHostNotAllowed {
         /// Backend id.
         id: String,
@@ -165,15 +147,7 @@ pub enum BackendConfigError {
         /// Offending path.
         target: String,
     },
-    /// A home file asks for a copy the agent could change.
-    #[error("agent `{id}`: home file `{target}` is read-only now; remove `copy`")]
-    CopiedHomeFile {
-        /// Backend id.
-        id: String,
-        /// Offending target.
-        target: String,
-    },
-    /// A home file or another fixed file is where the driver fixes one.
+    /// The login or another fixed file is where the driver fixes one.
     #[error("agent `{id}`: home file `{target}` would replace one its driver fixes")]
     ReplacedFixedFile {
         /// Backend id.
@@ -231,12 +205,9 @@ impl BackendConfig {
                 "permission_timeout_secs",
             ));
         }
-        self.parsed_hosts(id)?;
-        if let Some(inject) = self
-            .inject
-            .iter()
-            .find(|i| !self.egress_hosts.contains(&i.host))
-        {
+        self.parsed_sites(id)?;
+        parse_hosts(id, &self.needed_sites)?;
+        if let Some(inject) = self.inject.iter().find(|i| !self.sites.contains(&i.host)) {
             return Err(BackendConfigError::InjectHostNotAllowed {
                 id: id.to_owned(),
                 host: inject.host.clone(),
@@ -257,10 +228,9 @@ impl BackendConfig {
     /// no home file.
     fn validate_home(&self, id: &str) -> Result<(), BackendConfigError> {
         let login = self.sign_in.as_ref().map(|sign_in| &sign_in.target);
-        let files = || self.home_files.iter().map(|file| &file.target);
-        let placed = || files().chain(login);
         let fixed = || self.home_fixed.iter().map(|file| &file.target);
-        if let Some(target) = placed()
+        if let Some(target) = login
+            .into_iter()
             .chain(fixed())
             .chain(&self.home_writable)
             .find(|path| !is_plain_relative(path))
@@ -270,13 +240,7 @@ impl BackendConfig {
                 target: target.clone(),
             });
         }
-        if let Some(file) = self.home_files.iter().find(|file| file.copy) {
-            return Err(BackendConfigError::CopiedHomeFile {
-                id: id.to_owned(),
-                target: file.target.clone(),
-            });
-        }
-        for target in placed().chain(fixed()) {
+        for target in login.into_iter().chain(fixed()) {
             if let Some(dir) = self.home_writable.iter().find(|dir| overlap(dir, target)) {
                 return Err(BackendConfigError::WritableHomeFile {
                     id: id.to_owned(),
@@ -286,7 +250,7 @@ impl BackendConfig {
             }
         }
         for (index, file) in fixed().enumerate() {
-            let mut others = placed().chain(fixed().skip(index + 1));
+            let mut others = login.into_iter().chain(fixed().skip(index + 1));
             if let Some(target) = others.find(|other| overlap(other, file)) {
                 return Err(BackendConfigError::ReplacedFixedFile {
                     id: id.to_owned(),
@@ -297,9 +261,9 @@ impl BackendConfig {
         Ok(())
     }
 
-    /// The egress hosts, parsed.
-    pub fn parsed_hosts(&self, id: &str) -> Result<Vec<EgressHost>, BackendConfigError> {
-        parse_hosts(id, &self.egress_hosts)
+    /// The sites, parsed.
+    pub fn parsed_sites(&self, id: &str) -> Result<Vec<EgressHost>, BackendConfigError> {
+        parse_hosts(id, &self.sites)
     }
 }
 

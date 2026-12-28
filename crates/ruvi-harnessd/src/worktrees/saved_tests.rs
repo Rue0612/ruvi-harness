@@ -38,7 +38,7 @@ fn a_new_agent_has_the_saved_files() {
     fs::write(fx.repo.join("a.txt"), "saved\n").unwrap();
     fs::create_dir(fx.repo.join("dir")).unwrap();
     fs::write(fx.repo.join("dir/new.txt"), "new\n").unwrap();
-    let git = store(&fx).repo();
+    let git = store(&fx).project();
     let status = || git.run(&["status", "--porcelain", "-uall"]).unwrap();
     let before = status();
 
@@ -52,7 +52,7 @@ fn a_new_agent_has_the_saved_files() {
 
     // None of it is the agent's work.
     let store = store(&fx);
-    assert!(!store.has_own_work(&agent.branch).unwrap());
+    assert!(!store.has_work_after(&start, &agent.branch).unwrap());
     let head = store.head().unwrap();
     let marked = store.accepted_between(&head, &start).unwrap();
     assert_eq!(marked.len(), 1);
@@ -78,7 +78,7 @@ fn the_disk_wins_over_the_index() {
     let agent = store(&fx).create_at("claude", &saved(&fx)).unwrap();
     let text = fs::read_to_string(agent.path.join("a.txt")).unwrap();
     assert_eq!(text, "on disk\n");
-    let staged = store(&fx).repo().run(&["show", ":a.txt"]).unwrap();
+    let staged = store(&fx).project().run(&["show", ":a.txt"]).unwrap();
     assert_eq!(staged, "staged");
 }
 
@@ -128,4 +128,31 @@ fn a_chat_still_being_deleted_keeps_its_id() {
     let store = store(&fx);
     fs::create_dir_all(store.chats.join(".deleting-claude-1-4242-0")).unwrap();
     assert_eq!(store.create("claude").unwrap().id, "claude-2");
+}
+
+#[test]
+fn a_file_is_read_from_the_version_alone() {
+    const NAME: &str = "RULES.md";
+    let fx = fixture();
+    let read = |commit: &str, most| store(&fx).text_at(commit, NAME, most).unwrap();
+    assert_eq!(read(&saved(&fx), 9), SavedText::None);
+
+    let path = fx.repo.join(NAME);
+    fs::write(&path, " one\n").unwrap();
+    let first = saved(&fx);
+    fs::write(&path, "another\n").unwrap();
+    assert_eq!(read(&first, 5), SavedText::Text(" one\n".to_owned()));
+    assert_eq!(
+        read(&first, 4),
+        SavedText::NotShown,
+        "longer than asked for"
+    );
+
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", &path).unwrap();
+    assert_eq!(read(&saved(&fx), 99), SavedText::NotShown);
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("inside"), "x").unwrap();
+    assert_eq!(read(&saved(&fx), 99), SavedText::None);
 }

@@ -35,7 +35,7 @@ fn join_daemon(dir: &Path, turns: Vec<JoinDaemonTurn>) -> JoinHandle<Vec<Value>>
         let mut seen_joins = Vec::new();
         for turn in turns {
             for _ in 0..CALLS_PER_TURN {
-                let (stream, _) = listener.accept_verified().unwrap();
+                let stream = listener.accept().unwrap();
                 let mut writer = stream.try_clone().unwrap();
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
@@ -125,18 +125,18 @@ async fn two_agents_and_unsaved_edit_in_open_buffer_all_survive() {
     let target_a = Target {
         id: "a-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     let target_b = Target {
         id: "b-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
 
     // Turn A: open buffer holds user's unsaved edit (version 1); disk still has BASE_LIB.
     let run_a = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target_a.clone());
-        async move { after_turn(&host, &target, &reviews, |_, _| ()).await }
+        async move { after_turn(&host, &target, &reviews, |_, _| (), false).await }
     });
     let state = expect_req(&mut rx, methods::EDITOR_STATE).await;
     reply(
@@ -163,7 +163,7 @@ async fn two_agents_and_unsaved_edit_in_open_buffer_all_survive() {
     // Turn B: buffer now holds JOINED_A (version 2); disk still has BASE_LIB.
     let run_b = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target_b.clone());
-        async move { after_turn(&host, &target, &reviews, |_, _| ()).await }
+        async move { after_turn(&host, &target, &reviews, |_, _| (), false).await }
     });
     let state = expect_req(&mut rx, methods::EDITOR_STATE).await;
     reply(
@@ -233,11 +233,11 @@ async fn dual_edited_symbol_is_marked_in_summary_and_walkthrough() {
     let target = Target {
         id: "a-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
-        async move { after_turn(&host, &target, &reviews, |_, _| ()).await }
+        async move { after_turn(&host, &target, &reviews, |_, _| (), false).await }
     });
     let state = expect_req(&mut rx, methods::EDITOR_STATE).await;
     reply(&host, &state, &json!({ "buffers": [] }));
@@ -301,11 +301,11 @@ async fn held_join_and_rpc_error_fail_closed() {
     let target = Target {
         id: "a-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
-        async move { after_turn(&host, &target, &reviews, |_, _| ()).await }
+        async move { after_turn(&host, &target, &reviews, |_, _| (), false).await }
     });
     let state = expect_req(&mut rx, methods::EDITOR_STATE).await;
     reply(&host, &state, &json!({ "buffers": [] }));

@@ -1,42 +1,16 @@
 //! Finished-worktree retention caps (Ruvi ADR 0008).
 //!
-//! Keeps disk usage bounded by pruning the oldest clean, merged, unlocked
-//! worktrees above [`RetentionPolicy::max_finished_worktrees`], while never
-//! deleting dirty, unmerged, or locked worktrees.
+//! What git says about a worktree that may go, and the removal. The daemon
+//! picks which ones (`supervisor_worktree_cleanup`).
 
-use std::path::Path;
-use std::time::SystemTime;
+use super::changes::{changes, has_nested_files};
+use super::closed::run_reading_all;
+use super::locks::keep_unused;
+use super::{AgentWorktree, WorktreeError, WorktreeStore};
 
-use serde::{Deserialize, Serialize};
-
-use super::{AgentWorktree, DOT_GIT, Removed, WorktreeError, WorktreeStore};
-
-/// Default maximum number of finished (clean, merged, unlocked) worktrees kept
-/// per repository before pruning oldest entries.
+/// Default maximum number of finished worktrees kept per repository before
+/// the ones used longest ago go.
 pub const DEFAULT_MAX_FINISHED_WORKTREES: usize = 8;
-
-/// Policy controlling how many finished worktrees are retained per repository.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RetentionPolicy {
-    /// Maximum clean, merged, unlocked worktrees to retain (`0` removes all
-    /// finished worktrees immediately).
-    pub max_finished_worktrees: usize,
-}
-
-impl Default for RetentionPolicy {
-    fn default() -> Self {
-        Self {
-            max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
-        }
-    }
-}
-
-fn path_mtime_or_epoch(path: &Path) -> SystemTime {
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .unwrap_or(SystemTime::UNIX_EPOCH)
-}
 
 impl WorktreeStore {
     /// Returns `true` when `worktree` exists on disk and has uncommitted or
@@ -46,45 +20,45 @@ impl WorktreeStore {
             return Ok(false);
         }
         let git = self.worktree_git(worktree)?;
-        // The files of a repository inside the worktree are in no commit.
-        let nested = super::changes::nested_repositories(&git)?
-            .iter()
-            .any(|path| worktree.path.join(path).join(DOT_GIT).exists());
-        Ok(nested || super::changes::changes(&git, &worktree.path)?.dirty)
+        Ok(has_nested_files(&git, &worktree.path)? || changes(&git, &worktree.path)?.dirty)
     }
 
-    /// Returns `true` when `HEAD` in the main repository has all the work of
-    /// `worktree.branch`. Accepted code brought there does not count.
+    /// Returns `true` when `worktree.branch` has no work of its own, or the
+    /// project's `HEAD` has it all. Accepted code brought there does not count.
     #[must_use]
     pub fn is_merged(&self, worktree: &AgentWorktree) -> bool {
-        self.has_own_work(&worktree.branch).is_ok_and(|own| !own)
+        self.review_range(&worktree.id)
+            .and_then(|range| self.has_work_after(&range.fork, &worktree.branch))
+            .is_ok_and(|own| !own)
     }
 
-    /// Removes the oldest finished (unlocked, clean, and merged into `HEAD`)
-    /// worktrees exceeding `policy.max_finished_worktrees`. Dirty, unmerged, and
-    /// locked worktrees are always preserved.
-    pub fn prune_finished(&self, policy: RetentionPolicy) -> Result<Vec<Removed>, WorktreeError> {
-        let mut eligible = Vec::new();
-        for wt in self.list()? {
-            if wt.locked_reason.is_some() || self.is_dirty(&wt)? || !self.is_merged(&wt) {
-                continue;
+    /// Whether `worktree` has files git ignores, which no commit keeps.
+    pub fn has_ignored_files(&self, worktree: &AgentWorktree) -> Result<bool, WorktreeError> {
+        let git = self.worktree_git(worktree)?;
+        let ignored = ["--others", "--ignored", "--exclude-standard", "--directory"];
+        let args = [&["ls-files"], &ignored[..]].concat();
+        Ok(!run_reading_all(&git, &worktree.path, &args)?.is_empty())
+    }
+
+    /// Removes the directory of `worktree`, and its branch only when that has
+    /// no work that the project lacks. Refuses one that is locked or has
+    /// something in no commit.
+    pub fn clean(&self, worktree: &AgentWorktree) -> Result<(), WorktreeError> {
+        if self.is_merged(worktree) {
+            let removed = self.remove(&worktree.id, false)?;
+            if let Some(err) = removed.branch_kept {
+                eprintln!("ruvi-harnessd: branch `{}` stays: {err}", worktree.branch);
             }
-            eligible.push((path_mtime_or_epoch(&wt.path), wt));
+            return Ok(());
         }
-
-        let excess = eligible.len().saturating_sub(policy.max_finished_worktrees);
-        if excess == 0 {
-            return Ok(Vec::new());
+        let _unused = keep_unused(worktree)?;
+        if self.is_dirty(worktree)? {
+            return Err(WorktreeError::Dirty(worktree.id.clone()));
         }
-
-        eligible.sort_by(|(a_time, a_wt), (b_time, b_wt)| {
-            a_time.cmp(b_time).then_with(|| a_wt.id.cmp(&b_wt.id))
-        });
-
-        let mut removed = Vec::with_capacity(excess);
-        for (_, wt) in eligible.into_iter().take(excess) {
-            removed.push(self.remove(&wt.id, false)?);
+        if !worktree.missing {
+            // It can be one made by hand, and the branch is all that stays.
+            self.keep(&worktree.branch, &self.tip(&worktree.path)?)?;
         }
-        Ok(removed)
+        self.take_away(worktree)
     }
 }

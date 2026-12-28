@@ -56,7 +56,7 @@ impl BackendConfig {
     /// The hosts an agent reaches: the listed ones, without those that only
     /// the sign-in uses.
     pub(crate) fn agent_hosts(&self, id: &str) -> Result<Vec<EgressHost>, BackendConfigError> {
-        let mut hosts = self.parsed_hosts(id)?;
+        let mut hosts = self.parsed_sites(id)?;
         if let Some(sign_in) = &self.sign_in {
             let kept = parse_hosts(id, &sign_in.hosts)?;
             hosts.retain(|host| !kept.contains(host));
@@ -64,20 +64,65 @@ impl BackendConfig {
         Ok(hosts)
     }
 
-    /// The value of `egress_hosts` that lets the user sign in, when the one in
-    /// the config doesn't.
-    pub(crate) fn sign_in_hosts_to_list(&self) -> Option<Vec<&String>> {
-        self.missing_sign_in_host()?;
-        let needed = &self.sign_in.as_ref()?.hosts;
-        let missing = needed.iter().filter(|h| !self.egress_hosts.contains(h));
-        Some(self.egress_hosts.iter().chain(missing).collect())
+    /// Why the agent can't start, when the user doesn't list a site that its
+    /// driver says it needs.
+    pub(crate) fn check_agent_sites(&self, id: &str) -> Result<(), String> {
+        match self.missing(&self.needed_sites).first() {
+            Some(site) => Err(format!(
+                "agent `{id}` can't work without the site `{site}`. {}",
+                self.how_to_open(id, &self.missing(&self.needed_sites))
+            )),
+            None => Ok(()),
+        }
     }
 
-    /// A host the sign-in needs and the user didn't list.
-    pub(crate) fn missing_sign_in_host(&self) -> Option<&str> {
-        let needed = &self.sign_in.as_ref()?.hosts;
-        let missing = needed.iter().find(|host| !self.egress_hosts.contains(host));
-        missing.map(String::as_str)
+    /// Why nobody can sign in, when the user doesn't list a site for that.
+    pub(crate) fn check_sign_in_sites(&self, id: &str) -> Result<(), String> {
+        match self.missing(self.sign_in_sites()).first() {
+            Some(site) => Err(format!(
+                "agent `{id}` signs in at `{site}`. {}",
+                self.how_to_open(id, &self.missing_sites())
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// The value of `sites` that lets the user sign in and the agent work,
+    /// when the one in the config doesn't.
+    pub(crate) fn sites_to_list(&self) -> Option<Vec<&String>> {
+        let missing = self.missing_sites();
+        (!missing.is_empty()).then(|| self.sites.iter().chain(missing).collect())
+    }
+
+    fn sign_in_sites(&self) -> &[String] {
+        self.sign_in.as_ref().map_or(&[], |sign_in| &sign_in.hosts)
+    }
+
+    fn missing_sites(&self) -> Vec<&String> {
+        let mut missing = self.missing(&self.needed_sites);
+        for site in self.missing(self.sign_in_sites()) {
+            if !missing.contains(&site) {
+                missing.push(site);
+            }
+        }
+        missing
+    }
+
+    fn missing<'a>(&self, needed: &'a [String]) -> Vec<&'a String> {
+        let missing = needed.iter().filter(|site| !self.sites.contains(site));
+        missing.collect()
+    }
+
+    /// Ruvi reads the list only when it starts the harness.
+    fn how_to_open(&self, id: &str, missing: &[&String]) -> String {
+        let sites = self.sites.iter().chain(missing.iter().copied());
+        let sites: Vec<String> = sites.map(|site| format!("\"{site}\"")).collect();
+        format!(
+            "To open it, write `sites = [{}]` in [plugin.ruvi-harness.config.agents.{id}] of \
+             config.toml. The harness restarts by itself once no agent works; `:Harness restart` \
+             does it now, and stops the agents at work",
+            sites.join(", ")
+        )
     }
 }
 

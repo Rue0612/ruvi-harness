@@ -25,7 +25,7 @@ Usage: ./scripts/check.sh [OPTIONS]
 Options:
   --fast                 Run fast checks only (fmt, 500-line file-size, clippy)
   --full                 Run all local-capable CI checks (default)
-  --strict               Fail if optional tools (Rust MSRV, cargo-deny) are missing (default)
+  --strict               Fail if optional tools (bwrap, Rust MSRV, cargo-deny) are missing (default)
   --allow-missing-tools  Warn and continue when optional tools are missing
   -h, --help             Show this help message
 EOF
@@ -62,16 +62,39 @@ step() {
   printf '\n==> %s\n' "$1"
 }
 
+record_missing_tool() {
+  if [ -z "$missing_tools" ]; then
+    missing_tools="$1"
+  else
+    missing_tools="$missing_tools, $1"
+  fi
+}
+
 note_missing_tool() {
   tool_name="$1"
   install_hint="$2"
   printf 'warning: %s is not installed.\n' "$tool_name" >&2
   printf '  Install hint: %s\n' "$install_hint" >&2
-  if [ -z "$missing_tools" ]; then
-    missing_tools="$tool_name"
-  else
-    missing_tools="$missing_tools, $tool_name"
+  record_missing_tool "$tool_name"
+}
+
+# The tests, with real sandboxes where this system can have them.
+workspace_tests() {
+  if [ "$(uname -s)" = "Linux" ]; then
+    if ! command -v bwrap >/dev/null 2>&1; then
+      note_missing_tool \
+        "bwrap" \
+        "Install bubblewrap 0.12 or newer; without it sandbox tests are skipped"
+    elif ! bwrap --unshare-all --ro-bind / / true >/dev/null 2>&1; then
+      printf 'warning: bwrap cannot create unprivileged user namespaces; sandbox tests will be skipped.\n' >&2
+      printf '  Hint: on Ubuntu 24.04+, run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n' >&2
+      record_missing_tool "bwrap (unprivileged user namespaces)"
+    else
+      ./scripts/with-ruvi-service.sh cargo test --workspace --locked
+      return
+    fi
   fi
+  cargo test --workspace --locked
 }
 
 check_file_sizes() {
@@ -114,7 +137,7 @@ if printf '%s\n' "$linked" | grep -E '^(syn|ruvi-harness-indexer) '; then
 fi
 
 step "Workspace tests"
-cargo test --workspace --locked
+workspace_tests
 
 step "Standalone collective tests"
 cargo test -p collective --locked

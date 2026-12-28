@@ -46,7 +46,7 @@ fn cursor_of(view: &Value) -> usize {
 async fn open(dir: &Path, ruvi: &mut Ruvi) -> (LimitsView, Value) {
     let view = LimitsView::default();
     let (shown, host) = (view.clone(), ruvi.host.clone());
-    let socket = dir.join("daemon.sock");
+    let socket = dir.join("daemon.sock").into();
     let opening =
         tokio::spawn(async move { shown.show(&host, socket, KeysConfig::default(), None).await });
     let opened = ruvi

@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
 use ruvi_harnessd::agent_chat_read::TOOL_CHAT_READ;
-use ruvi_harnessd::agent_shell::TOOL_SHELL;
+use ruvi_harnessd::agent_shell_cargo::TOOL_SHELL_CARGO;
 use serde_json::{Value, json};
 
 use std::path::Path;
@@ -19,21 +19,26 @@ use super::accepted::{is_accepted_prompt, read_code};
 use super::chat::CHAT_PROMPT;
 use super::contracts::{is_shared_prompt, work_on_shared};
 use super::draft::{PROPOSE_PROMPT, propose};
+use super::explain::EXPLAIN_ANSWER;
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::forms::{is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
+use super::plan::{self, PLAN_PROMPT};
+use super::rules::{TOLD_PROMPT, told};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::sign_in::ENDED_PROMPT;
-use super::stop::{DEAF_PROMPT, LONG_COMMAND, LONG_COMMAND_PROMPT, go_deaf};
+use super::stop::{DEAF_PROMPT, LONG_BUILD, LONG_COMMAND_PROMPT, go_deaf};
 use super::team::{is_team_prompt, work};
+use super::team_asks;
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
+use super::words::{WORDS_PROMPT_START, answer as words_answer};
 use super::{
-    ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_ANSWER, EXPLAIN_PROMPT_START, FAIL_PROMPT,
-    FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET,
-    LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
+    ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_PROMPT_START, FAIL_PROMPT, FLOOD_DELTA_BYTES,
+    FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET, LOGIN_TEXT,
+    OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
 };
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
@@ -67,13 +72,13 @@ pub fn run_fake_driver() {
             "driver/prompt" if msg["params"]["prompt"] == PROBE_PROMPT => {
                 (waiting, probe_turn, probing) = (id, true, true);
             }
-            "driver/prompt"
-                if msg["params"]["prompt"]
-                    .as_str()
-                    .is_some_and(|p| p.starts_with(EXPLAIN_PROMPT_START)) =>
-            {
-                let text = format!("mode={} {EXPLAIN_ANSWER}", msg["params"]["mode"]);
-                say(&mut out, &id.unwrap(), &text);
+            "driver/prompt" if explanation(&msg).is_some() => {
+                emit(&mut out, &usage());
+                say(&mut out, &id.unwrap(), &explanation(&msg).unwrap());
+            }
+            "driver/prompt" if msg["params"]["prompt"] == PLAN_PROMPT => {
+                let stop = plan::turn(&msg, &mut |event| emit(&mut out, &event));
+                reply(&mut out, &id.unwrap(), json!({ "stopReason": stop }));
             }
             "driver/prompt" if msg["params"]["prompt"] == STREAM_PROMPT => {
                 for event in stream_events() {
@@ -82,11 +87,7 @@ pub fn run_fake_driver() {
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
             "driver/prompt" if msg["params"]["prompt"] == FLOOD_PROMPT => {
-                let delta = "x".repeat(FLOOD_DELTA_BYTES);
-                for _ in 0..FLOOD_DELTAS {
-                    emit(&mut out, &json!({ "type": "text_delta", "text": delta }));
-                }
-                reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
+                flood(&mut out, &id.unwrap());
             }
             "driver/prompt" if msg["params"]["prompt"] == ASK_PROMPT => {
                 let ask = json!({ "jsonrpc": "2.0", "id": "driver-1",
@@ -103,11 +104,16 @@ pub fn run_fake_driver() {
                 );
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
+            "driver/prompt" if needs_a_command(&msg["params"]["prompt"]) => {
+                let prompt = msg["params"]["prompt"].as_str().unwrap_or_default();
+                team_asks::work(prompt, &mut || ask_permission(&mut out, &mut lines));
+                say(&mut out, &id.unwrap(), "done");
+            }
             "driver/prompt" if msg["params"]["prompt"] == SHELL_PROMPT => {
                 say(
                     &mut out,
                     &id.unwrap(),
-                    &tool_answer(TOOL_SHELL, &json!({ "command": SHELL_COMMAND })),
+                    &tool_answer("shell", &json!({ "command": SHELL_COMMAND })),
                 );
             }
             "driver/prompt" if msg["params"]["prompt"] == CHAT_PROMPT => {
@@ -141,6 +147,26 @@ pub fn run_fake_driver() {
     }
 }
 
+/// Whether `prompt` is for [`team_asks::work`]. An agent that talks in forms
+/// hears the user's answer too, and that one is not for a command.
+fn needs_a_command(prompt: &Value) -> bool {
+    team_asks::needs_a_yes(prompt) && !is_form_prompt(prompt.as_str().unwrap_or_default())
+}
+
+/// Asks the daemon to let a command run, as a driver does, and answers with
+/// the decision and its message.
+fn ask_permission(out: &mut std::io::Stdout, lines: &mut impl Iterator<Item = String>) -> String {
+    let ask = json!({ "jsonrpc": "2.0", "id": "driver-2",
+        "method": "driver/request_permission", "params": {
+            "sessionId": "s-1", "tool": team_asks::TOOL, "summary": "Run a command",
+            "input": { "command": team_asks::COMMAND }, "toolUseId": "t-2" } });
+    writeln!(out, "{ask}").unwrap();
+    out.flush().unwrap();
+    let answer: Value = serde_json::from_str(&lines.next().unwrap()).unwrap();
+    let text = |field| answer["result"][field].as_str().unwrap_or_default();
+    format!("{} {}", text("decision"), text("message"))
+}
+
 /// The answer to a prompt that needs no steps of its own, in the session
 /// `opened` with.
 fn answer(msg: &Value, opened: &Value) -> String {
@@ -149,13 +175,24 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(TAMPER_PROMPT) => tamper(),
         Some(PROPOSE_PROMPT) => propose(),
         Some(REMEMBER_PROMPT) => remember(opened),
+        Some(TOLD_PROMPT) => told(opened),
         Some(prompt) if is_form_prompt(prompt) => talk(prompt),
         Some(prompt) if is_shared_prompt(prompt) => work_on_shared(prompt),
         Some(prompt) if is_accepted_prompt(prompt) => read_code(prompt),
         Some(prompt) if is_team_prompt(prompt) => work(prompt),
-        Some(LONG_COMMAND_PROMPT) => tool_answer(TOOL_SHELL, &json!({ "command": LONG_COMMAND })),
+        Some(LONG_COMMAND_PROMPT) => long_command(),
         _ => observations(&opened["mcp_servers"][0]),
     }
+}
+
+/// Runs a `cargo` command that does not end: a build script says that it
+/// runs, then sleeps longer than any command may.
+fn long_command() -> String {
+    std::fs::create_dir_all("src").unwrap();
+    std::fs::write("Cargo.toml", super::team::MANIFEST).unwrap();
+    std::fs::write("src/lib.rs", "").unwrap();
+    std::fs::write("build.rs", LONG_BUILD).unwrap();
+    tool_answer(TOOL_SHELL_CARGO, &json!({ "args": ["check"] }))
 }
 
 /// What `tool` answers when called straight on the MCP socket.
@@ -173,6 +210,17 @@ pub fn tool_answer(tool: &str, arguments: &Value) -> String {
     };
     let texts = content.iter().filter_map(|part| part["text"].as_str());
     texts.collect::<Vec<_>>().join("\n")
+}
+
+/// Sends more text than the daemon keeps and ends the turn `id`.
+fn flood(out: &mut std::io::Stdout, id: &Value) {
+    let delta = "x".repeat(FLOOD_DELTA_BYTES);
+    for _ in 0..FLOOD_DELTAS {
+        emit(out, &json!({ "type": "text_delta", "text": delta }));
+    }
+    let resp = json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
+    writeln!(out, "{resp}").unwrap();
+    out.flush().unwrap();
 }
 
 /// One of each kind of output.
@@ -219,6 +267,17 @@ fn say(out: &mut std::io::Stdout, id: &Value, text: &str) {
     let resp = json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
     writeln!(out, "{resp}").unwrap();
     out.flush().unwrap();
+}
+
+/// The answer to a question of the daemon about the agent's own work.
+fn explanation(msg: &Value) -> Option<String> {
+    let (prompt, mode) = (msg["params"]["prompt"].as_str()?, &msg["params"]["mode"]);
+    if prompt.starts_with(WORDS_PROMPT_START) {
+        return Some(words_answer(mode));
+    }
+    prompt
+        .starts_with(EXPLAIN_PROMPT_START)
+        .then(|| format!("mode={mode} {EXPLAIN_ANSWER}"))
 }
 
 fn usage() -> Value {

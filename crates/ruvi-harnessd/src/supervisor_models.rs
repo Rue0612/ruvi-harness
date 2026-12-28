@@ -99,7 +99,7 @@ impl Supervisor {
             .chosen_model(ModelUse::Chats)
             .map(|chosen| chosen.agent);
         let last = chosen
-            .or_else(|| last_agent::load(self.collective.data_dir()))
+            .or_else(|| last_agent::load(&self.shared))
             .filter(|id| self.config.agents.contains_key(id));
         json!({ "backends": backends, "last": last })
     }
@@ -144,10 +144,10 @@ impl Supervisor {
 
     fn ask_driver(&self, id: &str) -> Result<Vec<String>, String> {
         let config = self.agent_config(id).map_err(|(_, problem)| problem)?;
-        let trampoline = self.trampoline.as_deref();
-        let trampoline = trampoline.ok_or("there is no sandbox to start it in")?;
+        let own_program = self.own_program.as_deref();
+        let own_program = own_program.ok_or("there is no sandbox to start it in")?;
         let data_dir = self.collective.data_dir();
-        model_probe::models_of(id, &config, data_dir, trampoline).map_err(|err| err.to_string())
+        model_probe::models_of(id, &config, data_dir, own_program).map_err(|err| err.to_string())
     }
 
     fn list_models(&self, problems: &BTreeMap<&str, String>) -> Value {
@@ -236,14 +236,14 @@ impl Supervisor {
         if wanted.next == wanted.now {
             return Ok(());
         }
-        let trampoline = self.trampoline.as_deref();
+        let own_program = self.own_program.as_deref();
         let opened = backend.open_session(&SessionOpenRequest {
             task_id: slot.info.id.clone(),
             cwd: slot.info.worktree.clone(),
             model: wanted.next.clone(),
             resume_session_id: Some(slot.info.session_id.clone()),
             capsule_context: None,
-            mcp_servers: trampoline.map(harness_mcp_servers).unwrap_or_default(),
+            mcp_servers: own_program.map(harness_mcp_servers).unwrap_or_default(),
         });
         let problem = match opened {
             Ok(session) if session.session_id == slot.info.session_id => {
