@@ -88,6 +88,20 @@ fn the_first_action_is_what_enter_does() {
     assert_eq!(asking, [RENAME, ADD, NEW]);
 }
 
+/// Ruvi refuses the whole screen for a longer hint in a card's menu.
+#[test]
+fn a_long_team_name_stays_within_what_a_menu_takes() {
+    let told = json!([{ "name": "n".repeat(60), "paths": ["src"] }]);
+    let mut draft = Draft::new(Vec::new());
+    draft.replace(serde_json::from_value(told).unwrap());
+    let map = map(&draft, None);
+    let mut actions = map["nodes"][1]["actions"].as_array().unwrap().iter();
+    let rename = actions.find(|action| action["id"] == RENAME).unwrap();
+    let hint = rename["placeholder"].as_str().unwrap();
+    assert!(hint.starts_with("nnn"), "{hint}");
+    assert_eq!(hint.chars().count(), 48);
+}
+
 #[test]
 fn while_choosing_a_team_nothing_else_works() {
     let draft = draft();

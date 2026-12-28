@@ -43,7 +43,7 @@ config = "agents"
 
 [activation]
 commands = [{ name = "Harness", desc = "Start and manage coding agents, with their map", complete = true, args = [
-  { name = "map", desc = "Map of the running agents in every project" },
+  { name = "map", desc = "Map of the running agents in every open project" },
   { name = "teams", desc = "Name, join, split and confirm the project's teams" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
@@ -60,7 +60,7 @@ commands = [{ name = "Harness", desc = "Start and manage coding agents, with the
   { name = "usage", desc = "Show session token and cost usage against limits" },
   { name = "restart", desc = "Restart the harness now, stopping what agents do" },
 ] },
-{ name = "HarnessMap", desc = "Map of the running agents in every project" },
+{ name = "HarnessMap", desc = "Map of the running agents in every open project" },
 { name = "HarnessWorktrees", desc = "List the agent worktrees and open one" },
 { name = "HarnessChat", desc = "List the chats and go on with one" }]
 keys = [{ mode = "n", lhs = "<leader>hn", command = "Harness", desc = "[H]arness [N]ew agent" },
@@ -74,8 +74,8 @@ startup  = true
 
 [permissions]
 # What the plugin itself needs in the editor (ADR 0015). It runs no programs,
-# reaches no site and writes nothing in the project. `listen-local` lets the
-# plugins of the open Ruvis tell each other which agents run, for the map of
-# every project. `open-links` lets it ask Ruvi to open the page where you sign
-# in: Ruvi shows the address and asks every time.
+# reaches no site and writes nothing in the project. `listen-local`: the open
+# Ruvis tell each other, over sockets in the plugin's data, what their agents do
+# and what waits for you (harness decision 0085). `open-links` lets it ask Ruvi
+# to open the page where you sign in: Ruvi shows the address and asks every time.
 request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links"]

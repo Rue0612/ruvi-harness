@@ -6,6 +6,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ruvi_harnessd::worktrees::own::own_dir;
 use serde_json::{Value, json};
 
 use super::{
@@ -89,7 +90,7 @@ pub fn a_running_agents_worktree_stays(fx: &Fixture) {
     }
     let by_hand = Command::new("git")
         .arg("-C")
-        .arg(&fx.repo)
+        .arg(own_dir(&fx.data, &fx.repo))
         .args(["worktree", "remove", "--force", "--", worktree])
         .output()
         .unwrap();

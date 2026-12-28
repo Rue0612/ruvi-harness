@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun, ZoneCCommand};
 use crate::agents::AGENTS_DIR;
+use crate::chats::remove_tree;
 use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeListing};
 use crate::proofs::run::{CrateInfo, ProofConsole, ProofReport, Side, package_name, run_proofs};
 use crate::proofs::{
@@ -97,7 +98,7 @@ pub(crate) struct Builds(pub(crate) Vec<PathBuf>);
 impl Drop for Builds {
     fn drop(&mut self) {
         for dir in &self.0 {
-            match std::fs::remove_dir_all(dir) {
+            match remove_tree(dir) {
                 Err(err) if err.kind() != ErrorKind::NotFound => {
                     let dir = dir.display();
                     eprintln!("ruvi-harnessd: the build in {dir} is not removed: {err}");
