@@ -254,7 +254,7 @@ Each agent is a `[plugin.ruvi-harness.config.agents.<id>]` table. Ruvi downloads
 | `sites` | `[]` | Sites it can reach, on port 443, and the one where you sign in. Nothing opens a site but this list ([decision 0087](./docs/decisions/0087-only-the-sites-you-list.md)). If its driver needs one that isn't here, the agent doesn't start and the message has the line to write |
 | `env` | driver's, or `{}` | Variables. The agent can read them, so no secrets. `HOME`, `PATH`, `TMPDIR`, `GIT_CONFIG_GLOBAL` and the proxy variables are reserved |
 | `download` | `true` | Uses the newest version of the driver's program, such as Claude Code, that Ruvi installs and checks ([decision 0059](./docs/decisions/0059-the-program-ruvi-installed-comes-first.md)). `false`: you install it, in a directory of your `PATH` |
-| `home_writable` | driver's, or `[]` | Directories in that home it can write, such as `[".agent/sessions"]`. The rest is read-only ([decision 0016](./docs/decisions/0016-read-only-agent-home.md)) |
+| `home_writable` | driver's, or `[]` | Directories in that home it can write, such as `[".agent/sessions"]`. The rest is read-only ([decision 0016](./docs/decisions/0016-read-only-agent-home.md)), and so is a file the driver fixes right inside one ([decision 0093](./docs/decisions/0093-a-fixed-file-in-a-writable-directory.md)) |
 | `inject` | `[]` | `{ host, header, value_file }`: a header the proxy adds. `host` must be in `sites` and speak the Anthropic Messages API. `value_file` can't be in your home: the harness sees nothing of it |
 | `turn_timeout_secs` | `1800` | Time limit of a turn |
 | `permission_timeout_secs` | `300` | How long a tool question waits before it counts as no |
