@@ -16,12 +16,11 @@
 //! keeps running; `:harness chat` lists the chats, and opening one starts its
 //! agent again if it ended (harness decision `0024`).
 
-use crate::daemon::Daemon;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::daemon::DaemonClient;
+use crate::daemon::{Daemon, DaemonClient};
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
     ChatBlockKind, ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
@@ -88,6 +87,8 @@ struct Chat {
     keys: KeysConfig,
     /// What it shows of the team its agent is in.
     team: InTeam,
+    /// Signals an active plan-wait loop on block open and tab close.
+    plan_wait: ai_plan::PlanWait,
 }
 
 /// The open chats, by input box.
@@ -317,9 +318,8 @@ impl Chats {
         let (host, worktree) = (host.clone(), chat.worktree.clone());
         match opens {
             Opens::FailedTurn => chat.feed.settle(p.block),
-            Opens::Reasons => {
-                tokio::spawn(async move { tell(&host, REASONS_HINT).await });
-            }
+            Opens::PlanWait => chat.plan_wait.open(p.block),
+            Opens::Reasons => drop(tokio::spawn(async move { tell(&host, REASONS_HINT).await })),
             Opens::Review(review) => {
                 tokio::spawn(async move {
                     let focus = json!({ "review": review });
@@ -329,9 +329,9 @@ impl Chats {
                     }
                 });
             }
-            Opens::File(words) => {
-                tokio::spawn(async move { open_file(&host, &worktree, &words).await });
-            }
+            Opens::File(words) => drop(tokio::spawn(async move {
+                open_file(&host, &worktree, &words).await;
+            })),
         }
     }
 
@@ -344,6 +344,7 @@ impl Chats {
         let Some(chat) = self.lock().remove(&p.input.0) else {
             return;
         };
+        chat.plan_wait.close();
         self.news.tell();
         if chat.outbox.close() {
             let target = chat.target;
@@ -459,6 +460,7 @@ pub async fn open(
         ai,
         keys: start.keys,
         team: InTeam::new(start.asleep),
+        plan_wait: ai_plan::PlanWait::default(),
     };
     chats.lock().insert(input, chat);
     chats.news.tell();
