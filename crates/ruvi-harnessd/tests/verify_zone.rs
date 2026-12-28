@@ -2,6 +2,7 @@
 //! read inside the agent's Zone C, so a symlink that points out of the
 //! worktree reads nothing and the daemon never opens a worktree file.
 
+mod service;
 mod zone_c;
 
 use std::fs;
@@ -13,7 +14,7 @@ use ruvi_harnessd::agent_surgical::{FileReader, ZoneCReader};
 use ruvi_harnessd::agent_verify::{HASH_PROGRAM, READ_PROGRAM, ZoneCProgram};
 use ruvi_harnessd::agent_zone_c::CommandConsole;
 use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
-use zone_c::{Leases, zone, zone_c_available};
+use zone_c::{Leases, zone};
 
 fn host_git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
@@ -29,21 +30,19 @@ fn host_git(dir: &Path, args: &[&str]) {
 /// outside it is neither, because Zone C does not mount that file.
 #[test]
 fn files_are_read_in_zone_c_and_outside_links_fail() {
-    if !zone_c_available("verify_zone") {
+    if !service::is_there("verify_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
-    let worktree = tmp.path().join("worktree");
     fs::create_dir_all(&repo).unwrap();
     host_git(&repo, &["init", "-q", "-b", "main"]);
     fs::write(repo.join("README"), "r\n").unwrap();
     host_git(&repo, &["add", "."]);
     host_git(&repo, &["commit", "-q", "-m", "first"]);
-    host_git(
-        &repo,
-        &["worktree", "add", "-q", "-b", "agent", "../worktree"],
-    );
+    let store = WorktreeStore::open(&repo, &tmp.path().join("data")).unwrap();
+    let agent = store.create("agent").unwrap();
+    let worktree = agent.path;
     fs::write(worktree.join("main.rs"), "fn main() {}\n").unwrap();
     let secret = tmp.path().join("secret.rs");
     fs::write(&secret, "SECRET\n").unwrap();
@@ -51,8 +50,8 @@ fn files_are_read_in_zone_c_and_outside_links_fail() {
 
     let leases = std::sync::Arc::new(Leases::default());
     let git = AgentGit::new(tmp.path().join("git"));
-    WorktreeStore::open(&repo, &tmp.path().join("data"))
-        .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
+    store
+        .sync_agent_git(&worktree, &agent.branch, &git)
         .unwrap();
     let zone = zone(&worktree, &git, &tmp.path().join("agent"), &leases);
     let program = |program| ZoneCProgram {

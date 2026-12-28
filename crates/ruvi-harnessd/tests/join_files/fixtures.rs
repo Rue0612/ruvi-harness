@@ -1,5 +1,5 @@
 //! Realistic conflict and symbol-check fixture suite shared by the local and
-//! confined `bwrap` integration tests in `tests/join_files.rs`.
+//! confined integration tests in `tests/join_files.rs`.
 
 use std::fmt::Write as _;
 

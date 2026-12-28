@@ -19,11 +19,13 @@ use super::accepted::{is_accepted_prompt, read_code};
 use super::chat::CHAT_PROMPT;
 use super::contracts::{is_shared_prompt, work_on_shared};
 use super::draft::{PROPOSE_PROMPT, propose};
+use super::explain::EXPLAIN_ANSWER;
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::forms::{is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
+use super::plan::{self, PLAN_PROMPT};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::sign_in::ENDED_PROMPT;
@@ -32,9 +34,9 @@ use super::team::{is_team_prompt, work};
 use super::turn_mode::{IDLE_PROBE_FILE, PROBE_PROMPT, probe_mode};
 use super::words::{WORDS_PROMPT_START, answer as words_answer};
 use super::{
-    ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_ANSWER, EXPLAIN_PROMPT_START, FAIL_PROMPT,
-    FLOOD_DELTA_BYTES, FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET,
-    LOGIN_TEXT, OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
+    ASK_PROMPT, BACKEND, COST_MICROS, EXPLAIN_PROMPT_START, FAIL_PROMPT, FLOOD_DELTA_BYTES,
+    FLOOD_DELTAS, FLOOD_PROMPT, GIT_HELPERS_ENV, INPUT_TOKENS, LOGIN_TARGET, LOGIN_TEXT,
+    OUTPUT_TOKENS, PRIVATE_ENV, SILENT_PROMPT, STREAM_PROMPT, WAIT_PROMPT,
 };
 
 /// The fake driver: speaks driver protocol v1 and reports what it sees.
@@ -71,6 +73,10 @@ pub fn run_fake_driver() {
             "driver/prompt" if explanation(&msg).is_some() => {
                 emit(&mut out, &usage());
                 say(&mut out, &id.unwrap(), &explanation(&msg).unwrap());
+            }
+            "driver/prompt" if msg["params"]["prompt"] == PLAN_PROMPT => {
+                let stop = plan::turn(&msg, &mut |event| emit(&mut out, &event));
+                reply(&mut out, &id.unwrap(), json!({ "stopReason": stop }));
             }
             "driver/prompt" if msg["params"]["prompt"] == STREAM_PROMPT => {
                 for event in stream_events() {

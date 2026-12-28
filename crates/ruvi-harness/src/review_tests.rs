@@ -99,7 +99,7 @@ fn the_users_own_changes_are_held() {
     };
     assert_eq!(
         review.summary("ruvi/agent/a-1", &skipped).unwrap(),
-        "Left on ruvi/agent/a-1 for git merge:\n\
+        "Not in the review. Copy them by hand from the worktree (`:harness open a-1`):\n\
          - a.rs: changed on both sides\n\
          - b.rs: changed on both sides\n\
          - c.rs: changed on both sides\n\
@@ -163,7 +163,7 @@ fn daemon(
         let mut seen = None;
         let mut answered = 0;
         while answered < calls {
-            let (stream, _) = listener.accept_verified().unwrap();
+            let stream = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
             let mut reader = BufReader::new(stream);
             let mut line = String::new();
@@ -200,7 +200,7 @@ fn target(dir: &Path, root: &Path) -> Target {
     Target {
         id: "a-1".to_owned(),
         project_root: root.to_path_buf(),
-        socket: dir.join(DEFAULT_SOCKET_NAME),
+        socket: dir.join(DEFAULT_SOCKET_NAME).into(),
     }
 }
 
@@ -297,7 +297,7 @@ async fn a_turn_ends_in_one_review_and_the_next_starts_after_it() {
     let (id, note) = opened.unwrap();
     assert_eq!(id, 5);
     assert!(
-        note.starts_with("Review 5 · 2 files\nLeft on ruvi/agent/a-1"),
+        note.starts_with("Review 5 · 2 files\nNot in the review."),
         "{note}"
     );
     assert!(note.contains("kept.rs: deleted"), "{note}");

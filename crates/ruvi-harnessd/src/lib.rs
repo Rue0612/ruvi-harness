@@ -8,13 +8,15 @@
 //! harness configuration ([`config`]) loaded directly from trusted user TOML
 //! ([`trusted_config`]), global cross-project quotas ([`quotas`]), the
 //! many-to-many `Task <-> Repository` registry ([`registry`]), the `0700` +
-//! `SO_PEERCRED` local Unix socket boundary ([`socket`]), the daemon client
+//! Unix sockets for this user only ([`socket`]), the daemon client
 //! ([`client`]), per-connection serving with asks back to the client
 //! ([`connection`], [`peer`]), the process and its end ([`daemon`],
-//! [`lifetime`], [`daemon_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
+//! [`lifetime`], [`daemon_lock`], [`file_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
 //! [`collective`] and [`ruvi_harness_sandbox`]. Also hosts the unified agent
 //! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
 //! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
+
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
 /// The last number a card of the map can be put at.
 pub use collective::team::areas::MAX_PLACE;
@@ -66,6 +68,9 @@ pub mod cartography;
 pub mod chats;
 #[cfg(unix)]
 pub mod client;
+#[cfg(target_os = "linux")]
+pub mod clients;
+mod computer;
 pub mod config;
 pub mod config_agents;
 pub mod config_backends;
@@ -74,7 +79,7 @@ mod config_program;
 pub mod config_sign_in;
 #[cfg(unix)]
 pub mod connection;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub mod daemon;
 #[cfg(unix)]
 pub mod daemon_lock;
@@ -82,29 +87,44 @@ pub mod daemon_lock;
 mod day_spend;
 pub mod disk;
 pub mod explain;
+pub mod file_lock;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
-mod hidden_chars;
+pub mod hidden_chars;
 pub mod join;
+#[cfg(unix)]
+mod kept_turn;
 #[cfg(unix)]
 mod last_agent;
 pub mod lifetime;
 pub mod limits;
-mod model_probe;
 #[cfg(unix)]
+#[cfg(unix)]
+mod log;
+mod model_probe;
 pub mod models;
 pub mod mutation;
 #[cfg(unix)]
 mod optional_mode;
 pub mod peer;
+#[cfg(unix)]
+pub mod places;
+pub mod plan_limits;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;
 pub mod review;
+#[cfg(unix)]
+pub mod service_dirs;
+#[cfg(target_os = "linux")]
+pub mod services;
+#[cfg(unix)]
+pub mod shared;
 pub mod shim;
 #[cfg(unix)]
 pub mod sign_in;
+mod sign_in_new;
 mod sign_in_run;
 pub mod sign_in_start;
 #[cfg(unix)]
@@ -133,12 +153,15 @@ mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
 #[cfg(unix)]
+mod supervisor_plan;
+#[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
 #[cfg(unix)]
 mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
+mod supervisor_shared;
 #[cfg(unix)]
 pub mod supervisor_sign_in;
 #[cfg(unix)]
@@ -148,6 +171,8 @@ pub mod supervisor_surgical_map;
 mod supervisor_team;
 #[cfg(unix)]
 mod supervisor_team_ask;
+#[cfg(unix)]
+mod supervisor_team_back;
 #[cfg(unix)]
 mod supervisor_team_clash;
 mod supervisor_team_contracts;
@@ -164,6 +189,8 @@ mod supervisor_team_test;
 mod supervisor_team_together;
 mod supervisor_team_wait;
 #[cfg(unix)]
+mod supervisor_turns;
+#[cfg(unix)]
 mod supervisor_words;
 mod supervisor_worktree;
 mod supervisor_worktree_cleanup;
@@ -178,6 +205,8 @@ mod team_files;
 #[cfg(unix)]
 mod team_goals;
 mod team_judge;
+#[cfg(all(test, unix))]
+mod test_agent;
 pub mod trusted_config;
 pub mod walkthrough;
 pub mod worktrees;

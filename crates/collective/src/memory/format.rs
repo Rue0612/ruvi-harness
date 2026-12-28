@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 use crate::private_fs::PRIVATE_DIR_MODE;
-use crate::private_fs::{create_private_dir, private_options};
+use crate::private_fs::{create_private_dir, private_options, process_tag};
 
 /// Value of the `format` field identifying a memory directory.
 pub const MEMORY_FORMAT_NAME: &str = "collective-memory";
@@ -173,7 +173,7 @@ fn write_version(memory_dir: &Path, version: u32) -> Result<(), FormatError> {
         format: MEMORY_FORMAT_NAME.to_owned(),
         version,
     };
-    let tmp = memory_dir.join(format!(".{FORMAT_FILE}.{}.tmp", std::process::id()));
+    let tmp = memory_dir.join(format!(".{FORMAT_FILE}.{}.tmp", process_tag()));
     let mut out = private_options()
         .write(true)
         .create(true)

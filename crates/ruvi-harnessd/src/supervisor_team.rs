@@ -208,6 +208,7 @@ impl Supervisor {
             Ok(goals) => goals.iter().for_each(|goal| self.run_goal(goal)),
             Err(err) => eprintln!("ruvi-harnessd: the saved teams are not read: {err}"),
         }
+        self.await_plans();
     }
 
     /// Deletes the teams that did not change for `saved_chats_days`.

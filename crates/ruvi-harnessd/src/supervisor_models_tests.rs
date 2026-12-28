@@ -109,7 +109,7 @@ fn the_agent_chosen_for_chats_is_offered_first() {
 fn last_agent_started(fx: &Fixture, id: &str) {
     let data = fx.tmp.path().join("data");
     std::fs::create_dir_all(&data).unwrap();
-    crate::last_agent::save(&data, id).unwrap();
+    crate::last_agent::save(&crate::shared::SharedDir::new(&data), id).unwrap();
 }
 
 /// The model of one agent never goes to another.

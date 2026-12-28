@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
+use collective::private_fs::process_tag;
 use serde::{Deserialize, Serialize};
+
+use crate::chats::remove_tree;
 
 /// Answers kept per repository; the least recently used go first.
 pub const MAX_CACHED_EXPLANATIONS: usize = 2048;
@@ -108,7 +111,7 @@ impl ExplanationStore {
         let text = toml::to_string(entry).map_err(io::Error::other)?;
         let temp = self.dir.join(format!(
             ".{key}.{}.{}",
-            std::process::id(),
+            process_tag(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let mut file = fs::File::create(&temp)?;
@@ -142,7 +145,7 @@ impl ExplanationStore {
     /// # Errors
     /// When the directory exists but cannot be removed.
     pub fn purge(&self) -> io::Result<()> {
-        match fs::remove_dir_all(&self.dir) {
+        match remove_tree(&self.dir) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
             other => other,
         }

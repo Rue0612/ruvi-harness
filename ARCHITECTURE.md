@@ -15,9 +15,9 @@ Local decisions are in [`docs/decisions/`](./docs/decisions/README.md). These [R
 | Crate | Does | Limits |
 |---|---|---|
 | `collective` | Task capsules, memory, code graph, output compaction, standalone CLI and MCP server | No Ruvi, no LLM SDK, no Git, no parser. Can move to its own repository later |
-| `ruvi-harness-sandbox` | bubblewrap and Landlock, egress proxy, secret scanner, canaries, console policy | Security only |
+| `ruvi-harness-sandbox` | Requests to Ruvi's service for sandboxes, egress proxy, secret scanner, canaries, console policy | Security only |
 | `ruvi-harnessd` | The daemon, one per user: quotas, worktrees, agents, reviews, cartography | Trusted. Reads only `~/.config/ruvi/config.toml` |
-| `ruvi-harness` | The Ruvi plugin: turns `:harness` into daemon requests | No `exec`, `network` or `git-write` |
+| `ruvi-harness` | The Ruvi plugin: turns `:harness` into daemon requests, and tells the other open Ruvis what its agents do ([0085](./docs/decisions/0085-open-ruvis-tell-each-other.md)) | No `exec`, `network` or `git-write` |
 | `ruvi-harness-indexer` | Parses Rust in a sandbox, stdin to stdout | The only crate that links `syn`. CI checks it |
 
 ```mermaid
@@ -35,16 +35,17 @@ flowchart LR
 | Zone | Runs | Can reach |
 |---|---|---|
 | **A** | Agents and drivers | Its worktree, a read-only private home ([0016](./docs/decisions/0016-read-only-agent-home.md)) with the settings its driver fixes ([0028](./docs/decisions/0028-files-the-driver-fixes.md)), a temp directory, and the egress proxy |
-| **B** | `ruvi-harnessd`, trusted | A Unix socket only (`0700` directory, `0600` socket, same user by `SO_PEERCRED`). No TCP port |
+| **B** | `ruvi-harnessd`, trusted | No TCP port. Clients come through Ruvi's service, which checks that they are the same user and passes the open connection ([0082](./docs/decisions/0082-ruvi-lets-the-clients-in.md)). Only Ruvi starts it, in a sandbox of its own |
 | **C** | One console command | Its worktree and build directory. No network, no API key or login, and the values of `.env` and `.envrc` hidden |
 
-- Zones A and C start with `bwrap --unshare-all`, then Landlock and a system call filter ([0011](./docs/decisions/0011-zone-system-call-filter.md)). If any can't be enforced, nothing runs.
+- Ruvi's service makes zones A and C, and every other sandbox, when the harness asks for it: bubblewrap, Landlock and a system call filter ([0011](./docs/decisions/0011-zone-system-call-filter.md), [0083](./docs/decisions/0083-ruvi-makes-every-sandbox.md)). None has more than the harness itself. If any can't be enforced, nothing runs.
+- Every sandbox, the helpers' too, is a plain request to one place in `ruvi-harness-sandbox`, and tests record exactly what each one lets through ([0079](./docs/decisions/0079-one-place-asks-for-sandboxes.md)).
 - **Egress:** the proxy allows only the listed hosts, and adds API keys itself ([decision 0002](./docs/decisions/0002-credential-hosts-tls-origination.md)). A request that gets a key must be a plain model conversation ([decision 0014](./docs/decisions/0014-credential-host-request-rules.md)).
 - **Secrets going out:** the proxy checks the requests it can read, and one that carries a secret stops the agent or cancels its turn. It reads every request to a host with an API key in `inject`, because it opens the TLS connection itself, and any request that isn't encrypted. An agent with its own login, such as a Claude subscription, opens an encrypted tunnel to its provider. There, as with any other listed host over HTTPS, the proxy sees the host and not the content, so the check doesn't apply. What protects you then is that the values of `.env` and `.envrc` are hidden ([0064](./docs/decisions/0064-an-agent-sees-no-env-value.md), [0066](./docs/decisions/0066-an-agent-sees-nothing-of-envrc.md)), that only the listed hosts can be reached, and that commands have no network.
-- **Git:** in zones A and C a worktree's `.git` is read-only and holds only the version the agent started from and its checkpoints ([0018](./docs/decisions/0018-git-directory-per-agent.md)).
+- **Git:** in zones A and C a worktree's `.git` is read-only and holds only the version the agent started from and its checkpoints ([0018](./docs/decisions/0018-git-directory-per-agent.md)). The agents' branches and commits are in a repository of the harness's own, one for each project, and the daemon writes nothing in the project's `.git` ([0084](./docs/decisions/0084-a-repository-of-the-harness.md)). A Git that is killed halfway leaves no worktree that looks whole ([0080](./docs/decisions/0080-git-writes-only-its-data.md)).
 - **Sockets** work at paths of any length, in the same private directories ([0025](./docs/decisions/0025-sockets-at-long-paths.md)).
 - **Zone C:** missing config and hook paths are covered by empty read-only files, and CPU, memory and time are limited. A timeout kills the whole process tree.
-- **Quotas** (agents, commands, disk, tokens, cost) count across all projects. Tokens and cost count for each day, on disk.
+- **Quotas** (agents, commands, disk, tokens, cost) count across all projects, also with one daemon for each project ([0081](./docs/decisions/0081-one-service-for-each-project.md)). Tokens and cost count for each day, on disk.
 - **One daemon** runs for each data directory. It ends without cutting an agent when another version takes its place, and by itself, with `--exit-when-unused`, once no Ruvi is open and nothing is at work ([0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)).
 
 Console commands have three tiers:
@@ -61,7 +62,7 @@ Plan mode is read-only because the daemon refuses to write, not because a prompt
 - Agents on the same repository will share its code graph, test cache and notes, keyed by the repository (v2). Chats stay separate.
 - `:harness` opens the start screen: the text you write starts an agent and is its first message ([0022](./docs/decisions/0022-start-screen.md)).
 - Each chat is a tab with an input box, never a side panel ([0005](./docs/decisions/0005-v1-agent-chat-tab.md), [0020](./docs/decisions/0020-chat-blocks-and-pending.md)). The daemon streams `agent/output { id, turn, kind, text }`: untrusted text with a size limit. The messages you mark reach the agent by name, never quoted ([0021](./docs/decisions/0021-marked-messages-by-name.md)).
-- The daemon saves each chat and its agent's memory, and starts the agent again when you open it from `:harness chat` ([0024](./docs/decisions/0024-saved-chats.md)).
+- The daemon saves each chat and its agent's memory, and starts the agent again when you open it from `:harness chat` ([0024](./docs/decisions/0024-saved-chats.md)). A turn goes on when Ruvi closes: the daemon keeps what it says until a Ruvi has shown and saved it ([0077](./docs/decisions/0077-a-turn-outlives-its-ruvi.md)).
 - A team works on an approved plan: `team/start` opens an agent for each ready task, and a hidden test judges it ([0032](./docs/decisions/0032-permanent-teams-and-stuck-agents.md)). An agent can propose a plan, which waits as a draft until you approve its exact text ([0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Tasks that share a contract start on stubs and are then tested together ([0036](./docs/decisions/0036-tasks-tested-together.md)). Its agents talk only with forms, never with text ([0043](./docs/decisions/0043-forms-between-agents.md)). `:harness map` shows the teams, their goals and who works on what ([0039](./docs/decisions/0039-the-map-of-teams.md)), keeps each team and goal where it first stood, partners near each other ([0050](./docs/decisions/0050-a-new-card-picks-its-place.md), [0055](./docs/decisions/0055-a-goal-and-its-teams-are-placed-together.md)) until you press the key that tidies it ([0056](./docs/decisions/0056-a-key-tidies-the-map.md)), and is where you read and answer a draft ([0045](./docs/decisions/0045-reading-and-answering-a-plan.md)) or edit it as text ([0046](./docs/decisions/0046-editing-a-plan-as-text.md)).
 - Code you accept from one agent reaches the others that run, between their steps ([0041](./docs/decisions/0041-accepted-code-reaches-running-agents.md)).
 - Later: one screen with every task, and a drawer to switch between them.
@@ -72,7 +73,7 @@ Built in the daemon, but agents don't use it yet: no turn writes a capsule, and 
 
 - A capsule is written after each turn at 0 tokens: goal, limits, Git trees, changed symbols, checklist, test results and each provider's session id.
 - The prompt prefix never changes during a session, so going back to the same provider keeps its cache.
-- When a provider runs out, the worktree and capsule freeze, then `on_quota_exhausted` decides: `ask` (default), `wait` or `fallback`. The harness never spends on another provider by itself.
+- When the plan of a provider runs out, its agents stop where they are and the user is asked once for all of them (`on_quota_exhausted = "ask"`; `wait` and `fallback` are reserved). Nothing uses paid extra usage or another provider without a yes ([decision 0075](./docs/decisions/0075-a-plan-that-ran-out-asks-once.md)).
 - Other tools read capsules over MCP (`collective mcp`).
 
 ## 6. Memory
@@ -84,7 +85,7 @@ See [`docs/memory-design.md`](./docs/memory-design.md), with its sources in §1.
 | Tool | Problem | Our defense |
 |---|---|---|
 | Claude Code | A null byte bypassed the SOCKS5 host allowlist (2.0.24 to 2.1.89) | One strict ASCII host parser. It refuses control characters, IPs, user info and local hosts |
-| Claude Code | CVE-2026-25725: a missing `.claude/settings.json` could be created inside `bwrap` | Empty read-only files cover missing config and hook paths |
+| Claude Code | CVE-2026-25725: a missing `.claude/settings.json` could be created inside bubblewrap | Empty read-only files cover missing config and hook paths |
 | Claude Code | CVE-2025-59536 and CVE-2026-21852: repository hooks and MCP ran code and poisoned memory | Repository config is never trusted. Notes keep their origin and can be quarantined |
 | Codex CLI | "Overpatch": path checks opened writes to `/` (fixed in 0.149.0) | Paths are checked part by part, and the kernel sandbox is the real limit |
 | Codex CLI | "Heapjack": tokens leaked through a shared V8 heap | No JavaScript, no `unsafe`, separate processes |

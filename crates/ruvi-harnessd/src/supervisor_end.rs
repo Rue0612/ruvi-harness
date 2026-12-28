@@ -24,7 +24,7 @@ const RESTART_FILE: &str = "restart.json";
 /// Longest between the two, in seconds. Later, the user may have left, and
 /// teams cost tokens.
 const RESTART_WITHIN: u64 = 5 * 60;
-/// Longest a request that may write has to end.
+/// Longest a request that may write, or a step on a login, has to end.
 const QUICK_WAIT: Duration = Duration::from_secs(30);
 /// Longest the turns that were cut have to end.
 const TURN_WAIT: Duration = Duration::from_secs(5);
@@ -33,8 +33,9 @@ const LEAVES: &str = "the harness's service restarts: send it again in a moment"
 
 /// The methods with which the user asks agents for work. The first of a day
 /// starts a new count of what they spend.
-const ASKS_FOR_WORK: [&str; 9] = [
+const ASKS_FOR_WORK: [&str; 10] = [
     "agent/prompt",
+    "plan/answer",
     "review/explain",
     "team/start",
     "team/approve",
@@ -65,7 +66,7 @@ fn kind_of(method: &str) -> Kind {
         | "team/answer" => Kind::Turn,
         "sign_in/start" => Kind::SignIn,
         "review/proofs" | "review/mutants" => Kind::Proof,
-        "agent/list" => Kind::Watch,
+        "agent/list" | "turn/watch" => Kind::Watch,
         _ if method.starts_with("daemon/") => Kind::Watch,
         _ => Kind::Quick,
     }
@@ -73,7 +74,7 @@ fn kind_of(method: &str) -> Kind {
 
 impl Teams for Supervisor {
     fn can_go_on(&self) -> bool {
-        self.goals.can_go_on(self.has_free_place())
+        self.goals.can_go_on(self.quotas.may_get_a_place())
     }
 
     fn only_here(&self) -> usize {
@@ -85,12 +86,6 @@ impl Teams for Supervisor {
 }
 
 impl Supervisor {
-    /// Whether one more agent may run.
-    pub(crate) fn has_free_place(&self) -> bool {
-        let snapshot = self.quota_snapshot();
-        snapshot.is_some_and(|quotas| quotas.usage.active_agents < quotas.limits.max_global_agents)
-    }
-
     /// The request `method` runs until this is dropped.
     ///
     /// # Errors
@@ -111,20 +106,9 @@ impl Supervisor {
     /// The user asks for something with `method`: the first one of a day
     /// starts a new count.
     pub(super) fn note_use(&self, method: &str) {
-        if ASKS_FOR_WORK.contains(&method) && self.day_spend.starts(&today()) {
-            if let Ok(mut state) = self.lock_state() {
-                state.quotas.set_usage(0, 0);
-            }
-            self.keep_day_spend();
+        if ASKS_FOR_WORK.contains(&method) {
+            self.quotas.start_day(&today());
         }
-    }
-
-    /// Writes down what was spent, so the next daemon counts on.
-    pub(crate) fn keep_day_spend(&self) {
-        self.day_spend.keep(|| {
-            let usage = self.quota_snapshot()?.usage;
-            Some((usage.tokens_used, usage.cost_micros_used))
-        });
     }
 
     pub(super) fn handle_retire(&self, params: Value) -> RpcResult {
@@ -137,8 +121,18 @@ impl Supervisor {
         Ok(json!({ "waitingFor": waiting.unwrap_or_default() }))
     }
 
-    pub(super) fn handle_stop(&self) -> Value {
+    /// Whether it was decided to leave.
+    pub(crate) fn leaves(&self) -> bool {
+        self.life.leaves()
+    }
+
+    /// Leaves at once.
+    pub(crate) fn stop(&self) {
         self.life.stop();
+    }
+
+    pub(super) fn handle_stop(&self) -> Value {
+        self.stop();
         json!({})
     }
 
@@ -152,7 +146,7 @@ impl Supervisor {
             Some(Err(err)) => (false, Some(err.to_string())),
             None => (false, None),
         };
-        let indexer = self.trampoline.as_deref().and_then(find_indexer);
+        let indexer = self.own_program.as_deref().and_then(find_indexer);
         status["retiring"] = json!(waiting.is_some());
         status["waitingFor"] = json!(waiting);
         status["configChanged"] = json!(changed);
@@ -171,18 +165,22 @@ impl Supervisor {
     pub fn leave(&self, why: Leaving) {
         // Who waits for news hears it and goes.
         self.agents.changes().tell();
-        self.life.drain(&[Kind::Quick, Kind::Watch], QUICK_WAIT);
+        self.life.drain(&[Kind::Quick, Kind::Login], QUICK_WAIT);
         // From here on nothing of what is cut counts as an agent's failure.
         self.goals.freeze();
         self.signing_in.cancel();
         self.close_all_agents();
-        self.life.drain(&[Kind::Turn, Kind::SignIn], TURN_WAIT);
+        // Who watches a turn hears how it ended.
+        let rest = [Kind::Turn, Kind::SignIn, Kind::Watch];
+        self.life.drain(&rest, TURN_WAIT);
         // One that was just opening.
         self.close_all_agents();
         if why == Leaving::Retired {
             self.write_restart();
         }
-        self.keep_day_spend();
+        self.quotas.keep_spend();
+        // Nobody can measure this project's files while it is closed.
+        self.tell_disk();
     }
 
     fn close_all_agents(&self) {

@@ -13,10 +13,11 @@ use crate::explain::words::{Node, question, words_of};
 use crate::explain::{ExplanationStore, StoredExplanation};
 use crate::registry::RepoIdentity;
 use crate::review::hex;
+use crate::supervisor::leases::turn_text;
 use crate::supervisor::{
     REVIEW_ERROR, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
 };
-use crate::supervisor_agent::{AgentPromptParams, turn_text};
+use crate::supervisor_agent::AgentPromptParams;
 use crate::worktrees::WorktreeStore;
 
 /// Versions the cache key: raised when what is stored under it changes.
@@ -78,6 +79,7 @@ impl Supervisor {
                 prompt,
                 mode: Some(ExecutionMode::Plan),
                 confirm: false,
+                keep: false,
                 cancelled: None,
                 diagnostics: None,
                 marked: Vec::new(),
@@ -87,6 +89,7 @@ impl Supervisor {
         );
         self.close_if_idle(&slot);
         let turn = turn?;
+        self.refuse_cut(&slot, &turn)?;
         let words = words_of(&turn_text(&turn.report), &req.nodes, &slot.secrets);
         if !words.is_empty() && self.config.saved_chats_days > 0 {
             let entry = StoredExplanation {

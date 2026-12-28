@@ -4,18 +4,17 @@
 //! it runs. A crash gives it back too. No file in it would do: the plugin can
 //! delete every one, and a deleted lock would hide a daemon that runs.
 
-use std::fs::{File, TryLockError};
+use std::fs::File;
 use std::io;
 use std::path::Path;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
-/// How long a new daemon waits for one that leaves, or that starts too and
-/// doesn't answer yet.
+use crate::file_lock::{FileLock, FileLockError};
+
+/// How long a new daemon waits for one that leaves.
 const LONGEST_WAIT: Duration = Duration::from_secs(10);
-const LOOK_EVERY: Duration = Duration::from_millis(20);
 
 /// Why this daemon can't have the data.
 #[derive(Debug, thiserror::Error)]
@@ -31,69 +30,40 @@ pub enum LockError {
 /// The right to use a data directory, until it is dropped.
 #[derive(Debug)]
 pub struct DaemonLock {
-    _dir: File,
+    _dir: FileLock,
 }
 
 impl DaemonLock {
-    /// Takes `data_dir`. While another daemon has it, waits for its end,
-    /// unless it `answers`.
+    /// Takes `data_dir`. While another daemon has it, waits for its end.
     ///
     /// # Errors
     /// Another daemon keeps it, or the lock can't be used.
-    pub fn take(data_dir: &Path, answers: impl Fn() -> bool) -> Result<Self, LockError> {
+    pub fn take(data_dir: &Path) -> Result<Self, LockError> {
         ensure_private_dir(data_dir)?;
-        let dir = File::open(data_dir)?;
-        let start = Instant::now();
-        while !try_lock(&dir)? {
-            if answers() || start.elapsed() >= LONGEST_WAIT {
-                return Err(LockError::Taken);
-            }
-            thread::sleep(LOOK_EVERY);
+        match FileLock::wait(File::open(data_dir)?, LONGEST_WAIT) {
+            Ok(dir) => Ok(Self { _dir: dir }),
+            Err(FileLockError::Io(err)) => Err(err.into()),
+            Err(FileLockError::Taken) => Err(LockError::Taken),
         }
-        Ok(Self { _dir: dir })
-    }
-
-    /// Whether no daemon has `data_dir`. Makes nothing.
-    ///
-    /// # Errors
-    /// When that can't be known.
-    pub fn is_free(data_dir: &Path) -> io::Result<bool> {
-        match File::open(data_dir) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(true),
-            dir => match dir?.try_lock_shared() {
-                Ok(()) => Ok(true),
-                Err(TryLockError::WouldBlock) => Ok(false),
-                Err(TryLockError::Error(err)) => Err(err),
-            },
-        }
-    }
-}
-
-fn try_lock(dir: &File) -> io::Result<bool> {
-    match dir.try_lock() {
-        Ok(()) => Ok(true),
-        Err(TryLockError::WouldBlock) => Ok(false),
-        Err(TryLockError::Error(err)) => Err(err),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
 
+    const A_MOMENT: Duration = Duration::from_millis(60);
+
     #[test]
-    fn only_one_has_the_data_until_it_lets_go() {
+    fn the_next_one_waits_until_the_first_lets_go() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("data");
-        assert!(DaemonLock::is_free(&dir).unwrap());
-        assert!(!dir.exists(), "looking makes nothing");
-        let lock = DaemonLock::take(&dir, || true).unwrap();
-        assert!(!DaemonLock::is_free(&dir).unwrap());
-        let second = DaemonLock::take(&dir, || true);
-        assert!(matches!(second, Err(LockError::Taken)));
-
-        let waits = thread::spawn(move || DaemonLock::take(&dir, || false).map(drop));
-        thread::sleep(LOOK_EVERY * 3);
+        let lock = DaemonLock::take(&dir).unwrap();
+        let waits = thread::spawn(move || DaemonLock::take(&dir).map(drop));
+        thread::sleep(A_MOMENT);
+        assert!(!waits.is_finished());
         drop(lock);
         waits.join().unwrap().unwrap();
     }
@@ -102,11 +72,11 @@ mod tests {
     #[test]
     fn the_lock_outlives_every_file_of_the_directory() {
         let tmp = tempfile::tempdir().unwrap();
-        let _lock = DaemonLock::take(tmp.path(), || false).unwrap();
+        let _lock = DaemonLock::take(tmp.path()).unwrap();
         for entry in std::fs::read_dir(tmp.path()).unwrap() {
             std::fs::remove_file(entry.unwrap().path()).unwrap();
         }
-        assert!(!DaemonLock::is_free(tmp.path()).unwrap());
+        assert!(FileLock::take(File::open(tmp.path()).unwrap()).is_err());
     }
 
     /// Without a lock nobody knows, so no daemon starts.
@@ -115,7 +85,6 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("data");
         std::fs::write(&file, "").unwrap();
-        let taken = DaemonLock::take(&file, || false);
-        assert!(matches!(taken, Err(LockError::Io(_))));
+        assert!(matches!(DaemonLock::take(&file), Err(LockError::Io(_))));
     }
 }

@@ -44,18 +44,11 @@ pub struct BackendConfig {
     /// they never hold secrets (use `inject`).
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    /// Extra host paths the agent may read and execute, such as the
-    /// directory of a tool that lives outside `$PATH`.
-    #[serde(default)]
-    pub tool_paths: Vec<String>,
     /// Directory of the provider's program that Ruvi installed (harness ADR
     /// `0059`). Never written by the user.
     #[serde(skip)]
     pub program_dir: Option<PathBuf>,
-    /// Files mounted read-only in the agent's private home directory.
-    #[serde(default)]
-    pub home_files: Vec<HomeFile>,
-    /// Files the driver fixes in that home, read-only and the same for every
+    /// Files the driver fixes in the agent's private home, read-only and the same for every
     /// agent (harness ADR `0028`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub home_fixed: Vec<FixedFile>,
@@ -84,20 +77,6 @@ pub struct BackendConfig {
     /// Most one running agent may spend, in USD microdollars.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_session_cost_micros: Option<u64>,
-}
-
-/// A host file placed in the agent's private home.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeFile {
-    /// File on the host (a leading `~/` means the home directory).
-    pub source: String,
-    /// Path inside the agent's home, relative and without `..`.
-    pub target: String,
-    /// Refused when `true`: it used to give the agent a copy it could change
-    /// (harness ADR `0016`).
-    #[serde(default)]
-    pub copy: bool,
 }
 
 /// A file the daemon writes in the agent's private home, with the text the
@@ -165,15 +144,7 @@ pub enum BackendConfigError {
         /// Offending path.
         target: String,
     },
-    /// A home file asks for a copy the agent could change.
-    #[error("agent `{id}`: home file `{target}` is read-only now; remove `copy`")]
-    CopiedHomeFile {
-        /// Backend id.
-        id: String,
-        /// Offending target.
-        target: String,
-    },
-    /// A home file or another fixed file is where the driver fixes one.
+    /// The login or another fixed file is where the driver fixes one.
     #[error("agent `{id}`: home file `{target}` would replace one its driver fixes")]
     ReplacedFixedFile {
         /// Backend id.
@@ -257,10 +228,9 @@ impl BackendConfig {
     /// no home file.
     fn validate_home(&self, id: &str) -> Result<(), BackendConfigError> {
         let login = self.sign_in.as_ref().map(|sign_in| &sign_in.target);
-        let files = || self.home_files.iter().map(|file| &file.target);
-        let placed = || files().chain(login);
         let fixed = || self.home_fixed.iter().map(|file| &file.target);
-        if let Some(target) = placed()
+        if let Some(target) = login
+            .into_iter()
             .chain(fixed())
             .chain(&self.home_writable)
             .find(|path| !is_plain_relative(path))
@@ -270,13 +240,7 @@ impl BackendConfig {
                 target: target.clone(),
             });
         }
-        if let Some(file) = self.home_files.iter().find(|file| file.copy) {
-            return Err(BackendConfigError::CopiedHomeFile {
-                id: id.to_owned(),
-                target: file.target.clone(),
-            });
-        }
-        for target in placed().chain(fixed()) {
+        for target in login.into_iter().chain(fixed()) {
             if let Some(dir) = self.home_writable.iter().find(|dir| overlap(dir, target)) {
                 return Err(BackendConfigError::WritableHomeFile {
                     id: id.to_owned(),
@@ -286,7 +250,7 @@ impl BackendConfig {
             }
         }
         for (index, file) in fixed().enumerate() {
-            let mut others = placed().chain(fixed().skip(index + 1));
+            let mut others = login.into_iter().chain(fixed().skip(index + 1));
             if let Some(target) = others.find(|other| overlap(other, file)) {
                 return Err(BackendConfigError::ReplacedFixedFile {
                     id: id.to_owned(),

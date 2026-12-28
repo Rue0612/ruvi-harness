@@ -10,16 +10,13 @@ use crate::git_reader::{GitReadError, ObjectId};
 use crate::supervisor::Supervisor;
 use crate::worktrees::WorktreeStore;
 
-/// Objects directory inside a repository's common git directory.
-const OBJECTS_DIR: &str = "objects";
-
 impl Supervisor {
     /// The areas that the last commit of the project suggests.
     pub(crate) fn suggest_areas(&self, store: &WorktreeStore) -> Result<Suggestion, String> {
         let head = store.head().map_err(|err| err.to_string())?;
         let head = ObjectId::parse(&head).map_err(|err| err.to_string())?;
-        let objects_dir = store.common_dir().join(OBJECTS_DIR);
-        let mut reader = self.shared_object_reader(&objects_dir);
+        let objects = [store.project_objects()];
+        let mut reader = self.shared_object_reader(&objects);
         let sandbox = self.indexer_sandbox()?;
 
         let tree = reader.request(|reader| reader.tree_of(head));
@@ -63,8 +60,8 @@ impl Supervisor {
         }
         let head = store.head().map_err(|err| err.to_string())?;
         let head = ObjectId::parse(&head).map_err(|err| err.to_string())?;
-        let objects_dir = store.common_dir().join(OBJECTS_DIR);
-        let reader = self.shared_object_reader(&objects_dir);
+        let objects = [store.project_objects()];
+        let reader = self.shared_object_reader(&objects);
         let files = reader.request(|reader| {
             let tree = reader.tree_of(head)?;
             reader.list_tree(tree)

@@ -1,6 +1,7 @@
 //! `shell` for real: bash runs in Zone C with the agent's worktree writable
 //! and no network, login or `.git` to change, and leaves no process behind.
 
+mod service;
 mod zone_c;
 
 use std::fs;
@@ -14,7 +15,7 @@ use ruvi_harnessd::agent_shell::ZoneCShell;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_zone_c::{CommandConsole, ConsoleRun, answer_with};
 use ruvi_harnessd::worktrees::AgentGit;
-use zone_c::{Leases, zone, zone_c_available};
+use zone_c::{Leases, zone};
 
 /// How long the background program of the test would run.
 const BACKGROUND_SECS: u64 = 60;
@@ -68,7 +69,7 @@ impl Fixture {
 /// command starts at its root again, without the first one's variables.
 #[test]
 fn a_command_line_changes_the_worktree_and_starts_fresh() {
-    if !zone_c_available("shell_zone") {
+    if !service::is_there("shell_zone") {
         return;
     }
     let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
@@ -88,7 +89,7 @@ fn a_command_line_changes_the_worktree_and_starts_fresh() {
 /// of the user's home and nothing it could change in `.git`.
 #[test]
 fn a_command_reaches_nothing_else() {
-    if !zone_c_available("shell_zone") {
+    if !service::is_there("shell_zone") {
         return;
     }
     let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
@@ -118,7 +119,7 @@ fn a_command_reaches_nothing_else() {
 /// a file that is still too big is named as the reason.
 #[test]
 fn builds_are_small_and_the_file_limit_is_told() {
-    if !zone_c_available("shell_zone") {
+    if !service::is_there("shell_zone") {
         return;
     }
     let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
@@ -133,7 +134,7 @@ fn builds_are_small_and_the_file_limit_is_told() {
 /// that runs too long is stopped.
 #[test]
 fn nothing_outlives_the_command() {
-    if !zone_c_available("shell_zone") {
+    if !service::is_there("shell_zone") {
         return;
     }
     let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
@@ -152,7 +153,7 @@ fn nothing_outlives_the_command() {
 /// can write to and which is gone, with what it holds, once the command ends.
 #[test]
 fn a_command_has_an_empty_cache_that_goes_with_it() {
-    if !zone_c_available("shell_zone") {
+    if !service::is_there("shell_zone") {
         return;
     }
     let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
@@ -176,7 +177,7 @@ fn a_command_has_an_empty_cache_that_goes_with_it() {
 /// seconds of CPU, as before.
 #[test]
 fn the_limits_are_the_same() {
-    if !zone_c_available("shell_zone") {
+    if !service::is_there("shell_zone") {
         return;
     }
     let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
