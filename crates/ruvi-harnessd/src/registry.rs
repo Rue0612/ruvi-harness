@@ -14,7 +14,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use collective::capsule::{AttachedRepo, CapsuleError, validate_task_id};
-use ruvi_harness_sandbox::{PathEscapeError, confine_path};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -124,13 +123,6 @@ pub struct TaskAttachment {
 }
 
 impl TaskAttachment {
-    /// Effective filesystem confinement root for this attachment (worktree when
-    /// assigned, otherwise the repository root).
-    #[must_use]
-    pub fn effective_root(&self) -> &Path {
-        self.worktree_path.as_deref().unwrap_or(&self.repo_root)
-    }
-
     /// Converts this attachment into its portable [`AttachedRepo`] capsule
     /// representation.
     #[must_use]
@@ -176,17 +168,6 @@ pub enum RegistryError {
     /// The repository's config names a program, so no git command runs there.
     #[error(transparent)]
     Refused(ProgramSetting),
-    /// Path is outside every repository explicitly attached to `task_id`.
-    #[error("task `{task_id}` is not attached to `{candidate}`")]
-    UnattachedRepo {
-        /// Task identifier.
-        task_id: String,
-        /// Denied path candidate.
-        candidate: PathBuf,
-    },
-    /// Symlink or `..` traversal attempted to escape an attached root.
-    #[error(transparent)]
-    PathEscape(#[from] PathEscapeError),
 }
 
 /// In-memory M:N `Task <-> Repository` & `RepoCollective` coordinator.
@@ -312,12 +293,6 @@ impl TaskRepoRegistry {
         Ok(removed)
     }
 
-    /// Returns the `RepoCollective` entry for `repo_id`, if any task attaches it.
-    #[must_use]
-    pub fn repo_collective(&self, repo_id: &str) -> Option<&RepoCollectiveEntry> {
-        self.repos.get(repo_id)
-    }
-
     /// Returns all active repositories in the registry.
     #[must_use]
     pub fn list_repos(&self) -> Vec<&RepoCollectiveEntry> {
@@ -329,71 +304,6 @@ impl TaskRepoRegistry {
     pub fn shared_repos(&self) -> Vec<&RepoCollectiveEntry> {
         self.repos.values().filter(|r| r.is_shared()).collect()
     }
-
-    /// Returns all tasks attached to `repo_id`.
-    #[must_use]
-    pub fn tasks_for_repo(&self, repo_id: &str) -> Vec<&TaskRecord> {
-        let Some(entry) = self.repos.get(repo_id) else {
-            return Vec::new();
-        };
-        entry
-            .attached_tasks
-            .iter()
-            .filter_map(|id| self.tasks.get(id))
-            .collect()
-    }
-
-    /// Verifies that `candidate` stays confined inside an explicitly attached
-    /// repository or worktree of `task_id`. Never discovers or allows access to
-    /// unattached repositories or symlink escapes.
-    pub fn authorize_path(
-        &self,
-        task_id: &str,
-        candidate: &Path,
-    ) -> Result<&TaskAttachment, RegistryError> {
-        let task = self
-            .tasks
-            .get(task_id)
-            .ok_or_else(|| RegistryError::TaskNotFound(task_id.to_owned()))?;
-        let mut rooted_escape = None;
-
-        for attachment in task.attached_repos.values() {
-            let root = attachment.effective_root();
-            match confine_path(root, candidate) {
-                Ok(_) => return Ok(attachment),
-                Err(err @ (PathEscapeError::NullByte | PathEscapeError::SymlinkLoop(_))) => {
-                    return Err(RegistryError::PathEscape(err));
-                }
-                Err(err) => {
-                    if targets_root(candidate, root) {
-                        rooted_escape = Some(err);
-                    }
-                }
-            }
-        }
-
-        if let Some(err) = rooted_escape {
-            return Err(RegistryError::PathEscape(err));
-        }
-        Err(RegistryError::UnattachedRepo {
-            task_id: task_id.to_owned(),
-            candidate: candidate.to_path_buf(),
-        })
-    }
-}
-
-fn targets_root(candidate: &Path, root: &Path) -> bool {
-    if candidate.is_relative() || candidate.starts_with(root) {
-        return true;
-    }
-    let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if candidate.starts_with(&canon_root) {
-        return true;
-    }
-    candidate.ancestors().skip(1).any(|ancestor| {
-        !fs::symlink_metadata(ancestor).is_ok_and(|meta| meta.file_type().is_symlink())
-            && fs::canonicalize(ancestor).is_ok_and(|resolved| resolved.starts_with(&canon_root))
-    })
 }
 
 #[cfg(test)]

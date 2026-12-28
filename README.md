@@ -82,7 +82,7 @@ On macOS, agents don't start yet, because there's no sandbox for them. The plugi
 
 Agents don't work in Git LFS projects yet, or where the project's own `.git/config` names a program, like `core.sshCommand` or `gpg.program`. Move those settings to `~/.gitconfig` ([why](./docs/decisions/0012-git-config-that-names-programs.md)).
 
-Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. To build it yourself, use Rust 1.89+: pin a commit with `rev` instead of `version`, and run `cargo build --workspace --release --locked` in `~/.local/share/ruvi/plugins/ruvi-harness/source`.
+Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`. Only Linux is checked and released for now. To build it yourself, use Rust 1.89+: pin a commit with `rev` instead of `version`, and run `cargo build --workspace --release --locked` in `~/.local/share/ruvi/plugins/ruvi-harness/source`.
 
 ## Commands
 
@@ -147,8 +147,26 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk, so they are gone when the daemon ends. An answer that goes on after Ruvi closes is then kept in memory only |
 | `explain_reviews` | `true` | The agent explains each review once, when it opens, and the chat says how much that cost. `false` spends nothing: the map keeps what the harness checked ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)) |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
+| `rules` | `""` | Your own rules for every agent, in all projects, up to 32 KiB (see [Rules for agents](#rules-for-agents)) |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
 | `max_env_secrets` | `1000` | Sensitive values a worktree's `.env` may have, and its `.envrc` as many, counting each line of a value with several, values that look like credentials and those in comments. Above it the agent is not started, and neither when the `.env` can't be read with certainty ([decision 0062](./docs/decisions/0062-reading-env-files.md)). Nor is it when a password, key or token in either has under 6 characters ([decision 0063](./docs/decisions/0063-short-secrets-in-env.md)) |
+
+### Rules for agents
+
+Every new conversation starts with two texts, so you don't have to paste them:
+
+1. **Your own rules,** from `rules` in your config. They count in every project. A change counts the next time the daemon starts: once every Ruvi is closed and no agent works, open one again.
+2. **The project's `AGENTS.md`,** the one at the top of the project, as you last saved it. A file that Git ignores doesn't count. When it is a link or longer than 32 KiB, the agent is told to read it instead.
+
+```toml
+[plugin.ruvi-harness.config]
+rules = """
+Talk to me in Portuguese, short and simple. Write code in English.
+Fix the cause of a problem, never around it.
+"""
+```
+
+No agent can change what another one is told: your config is outside its sandbox, and its own edit of `AGENTS.md` counts only after you accept it. Both texts go to the agent's AI provider and use tokens once in each conversation, so leave secrets out. A conversation that already started keeps the rules it began with ([decision 0090](./docs/decisions/0090-every-conversation-starts-with-the-rules.md)).
 
 ### Start screen
 

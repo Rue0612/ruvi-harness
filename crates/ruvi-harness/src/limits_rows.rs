@@ -2,11 +2,12 @@
 //! was spent and may be, and the values to pick from. Only lines;
 //! `limits_view` asks the daemon and takes the keys.
 
-use ruvi_harnessd::spend_format::{format_tokens, format_usd};
+use ruvi_harnessd::spend_format::{format_tokens, format_usd, reached_soft_warning};
 use ruvi_plugin_sdk::protocol::{Span, Style};
 use serde::{Deserialize, Serialize};
 
 use crate::chat_output::clean;
+use crate::fit;
 use crate::mode::span;
 
 /// The smallest limit offered, in USD microdollars ($1) and in tokens.
@@ -17,9 +18,15 @@ const STEPS: [u64; 3] = [1, 2, 5];
 /// How many limits above the one there is are offered.
 const HIGHER: usize = 3;
 const NO_LIMIT: &str = "no limit";
+const NEAR_LIMIT: &str = "near limit";
+const LIMIT_REACHED: &str = "limit reached";
 /// Columns of the parts of a line.
 const NAME_COLUMNS: usize = 21;
 const ABOUT_COLUMNS: usize = 20;
+/// Narrower than this, what a line is about says too little to be shown.
+const LEAST_ABOUT_COLUMNS: usize = 12;
+/// A name is never cut to less.
+const LEAST_NAME_COLUMNS: usize = 12;
 
 /// A figure of one agent, or of all together.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
@@ -117,17 +124,37 @@ impl Screen {
     }
 }
 
-fn line(name: &str, about: &str, value: String, style: Style) -> Vec<Span> {
-    vec![
-        span(format!("{name:NAME_COLUMNS$}"), Style::Normal),
-        span(format!("{about:ABOUT_COLUMNS$}"), Style::Muted),
-        span(value, style),
-    ]
+/// One line of the list of limits, before its columns are known.
+struct Entry {
+    name: &'static str,
+    about: String,
+    value: String,
+    style: Style,
+    row: Row,
 }
 
-/// `$0.81 of $1.00`, or what was used when there is no limit.
+/// The columns of the names and of what each is about, in a window of `cols`
+/// columns whose longest value takes `value`. `None` for what each is about
+/// when there is no room for it.
+fn columns(cols: Option<u16>, value: usize) -> (usize, Option<usize>) {
+    let Some(cols) = cols.map(usize::from) else {
+        return (NAME_COLUMNS, Some(ABOUT_COLUMNS));
+    };
+    let about = cols.saturating_sub(NAME_COLUMNS + value);
+    if about >= LEAST_ABOUT_COLUMNS {
+        return (NAME_COLUMNS, Some(about.min(ABOUT_COLUMNS)));
+    }
+    let name = cols.saturating_sub(value);
+    (name.clamp(LEAST_NAME_COLUMNS, NAME_COLUMNS), None)
+}
+
+/// `$0.81 of $1.00, near limit`, or what was used when there is no limit.
 fn spent(figure: Figure, used: Used) -> (String, Style) {
-    let value = match used.cap {
+    let over = used.cap.is_some_and(|cap| used.used >= cap);
+    let near = used
+        .cap
+        .is_some_and(|cap| reached_soft_warning(used.used, cap));
+    let mut value = match used.cap {
         Some(cap) => {
             let used = match figure {
                 Figure::Cost => format_usd(used.used),
@@ -137,11 +164,13 @@ fn spent(figure: Figure, used: Used) -> (String, Style) {
         }
         None => format!("{}, {NO_LIMIT}", figure.show(used.used)),
     };
-    let near = used
-        .cap
-        .is_some_and(|cap| ruvi_harnessd::spend_format::reached_soft_warning(used.used, cap));
-    let over = used.cap.is_some_and(|cap| used.used >= cap);
-    let style = if near || over {
+    let style = if over {
+        value.push_str(", ");
+        value.push_str(LIMIT_REACHED);
+        Style::Warn
+    } else if near {
+        value.push_str(", ");
+        value.push_str(NEAR_LIMIT);
         Style::Warn
     } else {
         Style::Normal
@@ -158,42 +187,73 @@ fn new_agents(figure: Figure, new: New) -> String {
 }
 
 /// The two lines of one who spends: money and tokens.
-fn spender(screen: &mut Screen, name: &str, about: &str, whose: Whose, figures: Both<Used>) {
-    let (value, style) = spent(Figure::Cost, figures.cost);
-    screen.add(line(name, about, value, style), Row::Open(whose));
-    let (value, style) = spent(Figure::Tokens, figures.tokens);
-    screen.add(line("", "", value, style), Row::Open(whose));
-    screen.text("", Style::Normal);
+fn spender(name: &'static str, about: &str, whose: Whose, figures: Both<Used>) -> [Entry; 2] {
+    let row = Row::Open(whose);
+    let entry = |name, about: &str, figure, used| {
+        let (value, style) = spent(figure, used);
+        Entry {
+            name,
+            about: about.to_owned(),
+            value,
+            style,
+            row,
+        }
+    };
+    [
+        entry(name, about, Figure::Cost, figures.cost),
+        entry("", "", Figure::Tokens, figures.tokens),
+    ]
 }
 
-/// Every limit, and what was spent of it.
+fn each_new(each: Both<New>) -> [Entry; 2] {
+    let entry = |name, about: &str, figure, new| Entry {
+        name,
+        about: about.to_owned(),
+        value: new_agents(figure, new),
+        style: Style::Muted,
+        row: Row::Open(Whose::Each),
+    };
+    [
+        entry(
+            "Each new agent",
+            "one limit for each",
+            Figure::Cost,
+            each.cost,
+        ),
+        entry("", "", Figure::Tokens, each.tokens),
+    ]
+}
+
+/// Every limit, and what was spent of it, in a window of `cols` columns, when
+/// Ruvi says how many it has.
 #[must_use]
-pub fn limits(of: &Limits) -> Screen {
-    let mut screen = Screen::default();
+pub fn limits(of: &Limits, cols: Option<u16>) -> Screen {
+    let mut groups = Vec::new();
     if let Some(agent) = &of.agent {
-        let id = clean(&agent.id);
         let figures = Both {
             cost: agent.cost,
             tokens: agent.tokens,
         };
-        spender(&mut screen, "This agent", &id, Whose::Agent, figures);
+        let id = clean(&agent.id);
+        groups.push(spender("This agent", &id, Whose::Agent, figures));
     }
-    spender(
-        &mut screen,
-        "All agents together",
-        "since it started",
-        Whose::All,
-        of.all,
-    );
-    let cost = new_agents(Figure::Cost, of.each.cost);
-    let tokens = new_agents(Figure::Tokens, of.each.tokens);
-    let row = Row::Open(Whose::Each);
-    screen.add(
-        line("Each new agent", "one limit for each", cost, Style::Muted),
-        row,
-    );
-    screen.add(line("", "", tokens, Style::Muted), row);
-    screen.text("", Style::Normal);
+    let all = "All agents together";
+    groups.push(spender(all, "since it started", Whose::All, of.all));
+    groups.push(each_new(of.each));
+    let values = groups.iter().flatten().map(|e| fit::width(&e.value));
+    let (name, about) = columns(cols, values.max().unwrap_or(0));
+    let mut screen = Screen::default();
+    for group in groups {
+        for entry in group {
+            let mut line = vec![span(fit::column(entry.name, name), Style::Normal)];
+            if let Some(columns) = about {
+                line.push(span(fit::column(&entry.about, columns), Style::Muted));
+            }
+            line.push(span(entry.value, entry.style));
+            screen.add(line, entry.row);
+        }
+        screen.text("", Style::Normal);
+    }
     screen.text("Only you can change these. An agent can't.", Style::Muted);
     screen
 }

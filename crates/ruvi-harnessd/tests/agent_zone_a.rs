@@ -39,6 +39,8 @@ mod leave;
 mod models;
 #[path = "agent_zone_a/plan.rs"]
 mod plan;
+#[path = "agent_zone_a/rules.rs"]
+mod rules;
 #[cfg(target_os = "linux")]
 #[path = "agent_zone_a/ruvi.rs"]
 mod ruvi;
@@ -157,6 +159,7 @@ fn main() {
     models::a_driver_is_asked_for_its_models(&fx);
     models::an_agent_runs_the_model_chosen_for_it(&fx);
     models::another_agent_takes_over(&fx);
+    rules::every_conversation_starts_with_the_rules();
     // No name of a project or a home may keep its agents from starting.
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
@@ -183,7 +186,7 @@ fn main() {
         leave::a_restart_now_cuts_what_hangs();
         leave::a_team_goes_on_by_itself_only_after_a_retire();
     }
-    println!("agent_zone_a: all 47 checks passed");
+    println!("agent_zone_a: all 48 checks passed");
 }
 
 struct Fixture {
