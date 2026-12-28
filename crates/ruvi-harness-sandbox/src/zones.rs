@@ -100,7 +100,12 @@ impl EgressHost {
         }
         // Require at least two labels (a bare single-label host is local/intranet)
         // and block reserved local/internal TLDs.
-        if label_count < 2 || matches!(last_label, "localhost" | "local" | "internal") {
+        if label_count < 2
+            || matches!(
+                last_label,
+                "localhost" | "localdomain" | "local" | "internal"
+            )
+        {
             return Err(EgressHostError::LocalTarget);
         }
         Ok(Self(normalized))
@@ -113,13 +118,14 @@ impl EgressHost {
     }
 }
 
+/// A `0x` alone is a zero for a browser.
 fn is_numeric_label(label: &str) -> bool {
     if label.bytes().all(|b| b.is_ascii_digit()) {
         return true;
     }
     label
         .strip_prefix("0x")
-        .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 impl fmt::Display for EgressHost {

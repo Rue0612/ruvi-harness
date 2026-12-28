@@ -6,7 +6,7 @@ fn config(sign_in: &serde_json::Value) -> BackendConfig {
     serde_json::from_value(json!({
         "kind": "driver",
         "command": ["/opt/driver"],
-        "egress_hosts": ["api.example.com", "login.example.com"],
+        "sites": ["api.example.com", "login.example.com"],
         "home_writable": [".tool/chats"],
         "sign_in": sign_in,
     }))
@@ -35,12 +35,29 @@ fn an_agent_never_reaches_the_hosts_of_the_sign_in() {
 #[test]
 fn a_host_of_the_sign_in_opens_nothing_by_itself() {
     let mut config = config(&table());
-    assert_eq!(config.missing_sign_in_host(), None);
-    assert_eq!(config.sign_in_hosts_to_list(), None);
-    config.egress_hosts.pop();
-    assert_eq!(config.missing_sign_in_host(), Some("login.example.com"));
-    let all = config.sign_in_hosts_to_list().unwrap();
+    assert_eq!(config.check_sign_in_sites("a"), Ok(()));
+    assert_eq!(config.sites_to_list(), None);
+    config.sites.pop();
+    let why = config.check_sign_in_sites("a").unwrap_err();
+    assert!(why.contains("signs in at `login.example.com`"), "{why}");
+    let all = config.sites_to_list().unwrap();
     assert_eq!(all, ["api.example.com", "login.example.com"]);
+    // An agent that is signed in goes on without it.
+    assert_eq!(config.check_agent_sites("a"), Ok(()));
+}
+
+#[test]
+fn every_missing_site_is_asked_for_at_once() {
+    let mut config = config(&table());
+    config.sites.clear();
+    config.needed_sites = vec!["api.example.com".to_owned()];
+    let all = config.sites_to_list().unwrap();
+    assert_eq!(all, ["api.example.com", "login.example.com"]);
+    let why = config.check_sign_in_sites("a").unwrap_err();
+    assert!(
+        why.contains(r#"["api.example.com", "login.example.com"]"#),
+        "{why}"
+    );
 }
 
 #[test]

@@ -39,6 +39,8 @@ mod leave;
 mod models;
 #[path = "agent_zone_a/plan.rs"]
 mod plan;
+#[path = "agent_zone_a/rules.rs"]
+mod rules;
 #[cfg(target_os = "linux")]
 #[path = "agent_zone_a/ruvi.rs"]
 mod ruvi;
@@ -130,7 +132,7 @@ fn main() {
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
     asks::tool_asks_reach_the_client(&fx);
-    shell::shell_commands_wait_for_the_client(&fx);
+    shell::there_is_no_shell(&fx);
     chat::an_agent_reads_only_its_own_marks(&fx);
     stream::output_streams_before_the_response(&fx);
     stream::a_closed_client_does_not_stall_the_agent(&fx);
@@ -157,6 +159,7 @@ fn main() {
     models::a_driver_is_asked_for_its_models(&fx);
     models::an_agent_runs_the_model_chosen_for_it(&fx);
     models::another_agent_takes_over(&fx);
+    rules::every_conversation_starts_with_the_rules();
     // No name of a project or a home may keep its agents from starting.
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
@@ -183,7 +186,7 @@ fn main() {
         leave::a_restart_now_cuts_what_hangs();
         leave::a_team_goes_on_by_itself_only_after_a_retire();
     }
-    println!("agent_zone_a: all 47 checks passed");
+    println!("agent_zone_a: all 48 checks passed");
 }
 
 struct Fixture {

@@ -1,3 +1,4 @@
+--mount-writable $ROOT/command/console/cmd-0 /tmp
 --hide $ROOT/command/worktree/.cargo
 --hide $ROOT/command/worktree/.claude
 --mount $ROOT/command/canary.env $ROOT/command/worktree/.env
@@ -16,8 +17,8 @@
 --setenv GIT_CONFIG_GLOBAL /dev/null
 --setenv HOME $ROOT/home
 --setenv PATH $ROOT/bin
---setenv TMPDIR $ROOT/command/console/cmd-0
---setenv XDG_CACHE_HOME $ROOT/command/console/cmd-0/cache
+--setenv TMPDIR /tmp
+--setenv XDG_CACHE_HOME /tmp/cache
 --read /usr
 --read /lib
 --read /lib32
@@ -40,7 +41,7 @@
 --read $ROOT/home/.rustup
 --write /dev/null
 --write $ROOT/command/worktree
---write $ROOT/command/console/cmd-0
+--write /tmp
 --write $ROOT/command/target
 --execute /lib
 --execute /lib32
@@ -53,6 +54,7 @@
 --execute /bin
 --execute /sbin
 --execute /opt
+--execute /tmp
 --execute $ROOT/command/target
 --execute $ROOT/command/worktree
 --execute $ROOT/bin
@@ -60,6 +62,8 @@
 --execute $ROOT/home/.cargo/registry
 --execute $ROOT/home/.cargo/git
 --execute $ROOT/home/.rustup
+--listen-local /tmp
+--loopback
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024

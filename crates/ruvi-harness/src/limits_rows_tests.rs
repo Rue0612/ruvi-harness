@@ -45,3 +45,100 @@ fn all_agents_always_have_a_limit() {
     assert!(pick(&of, Whose::Agent).rows.contains(&unlimited));
     assert!(!pick(&of, Whose::All).rows.contains(&unlimited));
 }
+
+#[test]
+fn spent_labels_warning_and_normal_states_for_cost() {
+    assert_eq!(
+        spent(Figure::Cost, used(790_000, Some(DOLLAR))),
+        ("$0.79 of $1.00".to_owned(), Style::Normal)
+    );
+    assert_eq!(
+        spent(Figure::Cost, used(800_000, Some(DOLLAR))),
+        ("$0.80 of $1.00, near limit".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Cost, used(990_000, Some(DOLLAR))),
+        ("$0.99 of $1.00, near limit".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Cost, used(DOLLAR, Some(DOLLAR))),
+        ("$1.00 of $1.00, limit reached".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Cost, used(1_250_000, Some(DOLLAR))),
+        ("$1.25 of $1.00, limit reached".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Cost, used(0, Some(0))),
+        ("$0.00 of $0.00, limit reached".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Cost, used(50_000, Some(0))),
+        ("$0.05 of $0.00, limit reached".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Cost, used(500_000, None)),
+        ("$0.50, no limit".to_owned(), Style::Normal)
+    );
+}
+
+#[test]
+fn spent_labels_warning_and_normal_states_for_tokens() {
+    let cap = 100_000;
+    assert_eq!(
+        spent(Figure::Tokens, used(79_000, Some(cap))),
+        ("79k of 100k tokens".to_owned(), Style::Normal)
+    );
+    assert_eq!(
+        spent(Figure::Tokens, used(80_000, Some(cap))),
+        ("80k of 100k tokens, near limit".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Tokens, used(99_000, Some(cap))),
+        ("99k of 100k tokens, near limit".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Tokens, used(cap, Some(cap))),
+        ("100k of 100k tokens, limit reached".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Tokens, used(120_000, Some(cap))),
+        ("120k of 100k tokens, limit reached".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Tokens, used(0, Some(0))),
+        ("0 of 0 tokens, limit reached".to_owned(), Style::Warn)
+    );
+    assert_eq!(
+        spent(Figure::Tokens, used(3_200, None)),
+        ("3.2k tokens, no limit".to_owned(), Style::Normal)
+    );
+}
+
+#[test]
+fn limits_screen_includes_warning_labels_and_styles() {
+    let of = Limits {
+        agent: Some(Running {
+            id: "claude-1".to_owned(),
+            cost: used(810_000, Some(DOLLAR)),
+            tokens: used(100_000, Some(100_000)),
+        }),
+        all: Both {
+            cost: used(500_000, Some(5 * DOLLAR)),
+            tokens: used(0, Some(0)),
+        },
+        ..Limits::default()
+    };
+    let screen = limits(&of);
+    let value_span = |row: usize| {
+        let span = screen.lines[row].last().expect("value span");
+        (span.text.as_str(), span.style)
+    };
+    assert_eq!(value_span(0), ("$0.81 of $1.00, near limit", Style::Warn));
+    assert_eq!(
+        value_span(1),
+        ("100k of 100k tokens, limit reached", Style::Warn)
+    );
+    assert_eq!(value_span(3), ("$0.50 of $5.00", Style::Normal));
+    assert_eq!(value_span(4), ("0 of 0 tokens, limit reached", Style::Warn));
+}

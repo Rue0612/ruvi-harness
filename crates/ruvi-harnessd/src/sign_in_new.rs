@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
-use crate::chats::remove_tree;
 use crate::shared::{open_plain, say};
+use crate::worktrees::closed::delete;
 
 /// What the provider's program writes until the user is signed in.
 const NEW_DIR: &str = "new";
@@ -29,7 +29,7 @@ pub(crate) struct NewLogin {
 
 impl Drop for NewLogin {
     fn drop(&mut self) {
-        if let Err(err) = clear(&self.dir) {
+        if let Err(err) = delete(&self.dir) {
             say(format_args!("can't delete {}: {err}", self.dir.display()));
         }
     }
@@ -71,7 +71,7 @@ impl NewLogin {
 
 /// Deletes in `dir` what a daemon left that died during a sign-in.
 pub(crate) fn clear_new(dir: &Path) -> io::Result<()> {
-    clear(&dir.join(NEW_DIR))
+    delete(&dir.join(NEW_DIR))
 }
 
 /// Whether a login in `dir` still has to be moved.
@@ -96,13 +96,13 @@ pub(crate) fn settle(dir: &Path, kept: &Path, file: &str) -> io::Result<()> {
         };
         let to = kept.join(name);
         if fs::symlink_metadata(&to).is_ok_and(|there| there.is_dir()) {
-            remove_tree(&to)?;
+            delete(&to)?;
         }
         fs::rename(&from, &to)?;
     }
     sync(kept)?;
     // The login is in its place, so the rest must not stop who needs it.
-    if let Err(err) = clear(&ready) {
+    if let Err(err) = delete(&ready) {
         say(format_args!("can't delete {}: {err}", ready.display()));
     }
     Ok(())
@@ -122,11 +122,4 @@ fn is_file(path: &Path) -> bool {
 
 fn sync(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
-}
-
-fn clear(dir: &Path) -> io::Result<()> {
-    match remove_tree(dir) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        cleared => cleared,
-    }
 }
