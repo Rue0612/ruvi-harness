@@ -9,7 +9,7 @@ use std::path::Path;
 use ruvi_harnessd::review::text_sha256;
 use serde_json::json;
 
-use crate::review_wire::{Before, Change, Current, OpenBuffer, Review};
+use crate::review_wire::{Before, Change, Current, OpenBuffer, Review, base};
 
 /// Why the user's copy of a file the agent deleted stays.
 const LINKED: &str = "deleted; yours is behind a link";
@@ -23,6 +23,31 @@ const ALREADY: &str = "you don't have this file anymore";
 pub(crate) const GOES: &str = "If you accept, it goes to the trash when you finish the review.";
 
 impl Review {
+    /// Adds the deletion `change` of a file that the chat's pull request has
+    /// as `text`: proposed when that is the text the agent deleted.
+    pub fn add_deletion_on_pull(&mut self, root: &Path, change: Change, text: Option<&str>) {
+        let path = change.path;
+        let Some(text) = text else {
+            self.gone.push((path, ALREADY.to_owned()));
+            return;
+        };
+        if change.base_sha256.as_deref() != Some(text_sha256(text).as_str()) {
+            self.hold(path, CHANGED);
+            return;
+        }
+        let before = Before {
+            path: path.clone(),
+            buffer: None,
+            text: Some(text.to_owned()),
+        };
+        self.befores.push(before);
+        let proposal =
+            json!({ "path": root.join(&path), "delete": true, "base": base(Some(text)) });
+        if self.push(path.clone(), proposal) {
+            self.deletions.insert(path);
+        }
+    }
+
     /// Adds the deletion `change`: proposed when the user's file is the text
     /// the agent started from, on disk and in `buffers`, held otherwise.
     pub fn add_deletion(&mut self, root: &Path, buffers: &[OpenBuffer], change: Change) {

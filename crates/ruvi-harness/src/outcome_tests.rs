@@ -250,3 +250,27 @@ fn a_deleted_file_is_named_as_deleted() {
         format!("Review 5 ended: accepted\nsrc/old.rs: {DELETED}")
     );
 }
+
+/// The chat says where the code is when it is not in the user's files.
+#[tokio::test]
+async fn a_review_that_went_to_a_pull_request_says_where_the_code_is() {
+    let (outcomes, (mut tab, feed)) = (Outcomes::default(), Tab::open());
+    outcomes.opened(REVIEW, &target(), &feed, "Review 5 · 2 files".to_owned());
+    tab.take(2).await;
+    outcomes.resolved(json!({
+        "review": REVIEW,
+        "decision": "accepted",
+        "applied": [
+            { "path": "/project/a.rs", "acceptedHunks": 1, "rejectedHunks": 0, "text": "a\n" },
+            { "path": "/project/b.rs", "acceptedHunks": 1, "rejectedHunks": 0, "deleted": true },
+        ],
+        "pullRequest": { "repository": "o/n", "base": "main", "branch": "ruvi/louder",
+            "commit": "c-1", "ticket": "t-1" },
+    }));
+    assert_eq!(
+        tab.take(2).await.blocks[&2],
+        "Review 5 ended: accepted\na.rs: 1 accepted, 0 rejected\nb.rs: deleted\n\
+         The accepted code is in the branch ruvi/louder of o/n, for a pull request. \
+         Your files did not change."
+    );
+}

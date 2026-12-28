@@ -1,0 +1,94 @@
+//! What Ruvi is told of a review's pull request.
+
+use super::*;
+use crate::chat::Target;
+use crate::review::Plan;
+
+fn work(of_team: bool) -> Work {
+    Work {
+        target: Target {
+            socket: std::path::PathBuf::from("/nowhere.sock").into(),
+            project_root: "/project".into(),
+            id: "a-1".to_owned(),
+        },
+        base: "b".repeat(40),
+        head: "h".repeat(40),
+        plan: Plan::default(),
+        title: Some("conserte o contador".to_owned()),
+        of_team,
+    }
+}
+
+fn nodes() -> Vec<Value> {
+    let review = |file: &str| json!({ "kind": "review", "review": 5, "file": file });
+    let mut lines = review("src/a.rs");
+    (lines["line"], lines["endLine"]) = (json!(2), json!(4));
+    vec![
+        json!({ "id": "summary", "title": "Walkthrough", "target": { "kind": "none" } }),
+        json!({ "id": "sym:a", "title": "save · L3–5", "target": lines, "tags": ["changed"] }),
+        json!({ "id": "file:b", "title": "b.md", "target": review("b.md") }),
+        json!({ "id": "sym:t", "title": "t", "target": review("t.rs"), "tags": [PROOFS_TAG] }),
+        json!({ "id": "held", "title": "held.rs", "target": { "kind": "none" } }),
+    ]
+}
+
+/// A line about a change or a test says where it is, so that Ruvi can leave
+/// it out when the user rejects that change.
+#[test]
+fn the_text_has_the_agents_words_and_then_the_facts() {
+    let gates = json!({ "id": GATES_NODE_ID, "title": "Checks", "body": "fmt: passed.",
+        "target": { "kind": "none" }, "tags": [PROOFS_TAG] });
+    let proof = json!({ "id": "sym:t", "title": "saves · Red→Green",
+        "target": { "kind": "review", "review": 5, "file": "t.rs" }, "tags": [PROOFS_TAG] });
+    let pull = Pull {
+        title: Some("Save on exit".to_owned()),
+        text: Some("Saves the file on exit.".to_owned()),
+        tests: vec![proof, gates],
+        ..Pull::default()
+    };
+    let expected = json!({
+        "title": "Save on exit",
+        "body": [
+            { "text": "Saves the file on exit." },
+            { "text": "## Changes" },
+            { "text": "- `save · L3–5` in `src/a.rs`",
+                "target": { "file": "src/a.rs", "line": 2, "endLine": 4 } },
+            { "text": "- `b.md`", "target": { "file": "b.md" } },
+            { "text": "## Checked with all of the proposed changes" },
+            { "text": "- `saves · Red→Green`", "target": { "file": "t.rs" } },
+            { "text": "- fmt: passed." },
+        ],
+    });
+    assert_eq!(pull.wire(&work(false), &nodes()), expected);
+}
+
+/// Until the agent wrote its own, the title is what the user asked for.
+#[test]
+fn without_the_agents_title_the_chats_is_used() {
+    let wire = Pull::default().wire(&work(false), &[]);
+    assert_eq!(wire, json!({ "title": "conserte o contador", "body": [] }));
+}
+
+#[test]
+fn the_work_of_a_team_is_never_offered() {
+    let wire = Pull::default().wire(&work(true), &nodes());
+    assert_eq!(wire, json!({ "offer": false }));
+}
+
+/// The agent's text and names can't tell anyone, close an issue or link.
+#[test]
+fn nothing_in_the_text_refers_to_others() {
+    let pull = Pull {
+        text: Some(
+            "Closes #12, gh-13 and a/b#14.\n\n# Hi @rue: see https://x.example [a](b)".to_owned(),
+        ),
+        ..Pull::default()
+    };
+    let nodes = [json!({ "title": "a`@rue`", "target": { "kind": "review", "file": "a.rs" } })];
+    let wire = pull.wire(&work(false), &nodes);
+    assert_eq!(
+        wire["body"][0]["text"],
+        "Closes `#12,` `gh-13` and `a/b#14.` # Hi `@rue:` see `https://x.example` `[a](b)`"
+    );
+    assert_eq!(wire["body"][2]["text"], "- `a'@rue'` in `a.rs`");
+}

@@ -44,6 +44,8 @@ fn opened(dir: &Path) -> OpenedReview {
             base: "b".repeat(40),
             head: "h".repeat(40),
             plan: Plan::default(),
+            title: None,
+            of_team: false,
         }),
         review: 5,
         files,
@@ -52,6 +54,7 @@ fn opened(dir: &Path) -> OpenedReview {
         accepted: Accepted::default(),
         outcomes: Outcomes::default(),
         mutations: Mutations::default(),
+        pull: crate::review_pull_text::Pull::default(),
     }
 }
 

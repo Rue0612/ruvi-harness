@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::daemon::DaemonClient;
+use ruvi_harnessd::chats::sent::SentCode;
 use ruvi_harnessd::join::MarkedSymbol;
 #[cfg(test)]
 use ruvi_harnessd::review::text_sha256;
@@ -28,6 +29,7 @@ use crate::chat::Target;
 use crate::review_delete::GOES;
 pub use crate::review_heads::Reviews;
 use crate::review_proofs::OpenedReview;
+use crate::review_pull_text::Pull;
 pub(crate) use crate::review_wire::{
     Change, Current, JoinFileResult, JoinResponse, OpenBuffer, Opened, Plan, Prepared, Review,
     needs_join,
@@ -37,7 +39,7 @@ pub(crate) use crate::review_wire::{LeftOut, PROPOSE_BUDGET_BYTES, Skipped, end_
 use crate::review_words::with_line;
 #[cfg(test)]
 use ruvi_plugin_sdk::protocol::Position;
-use ruvi_plugin_sdk::protocol::methods;
+use ruvi_plugin_sdk::protocol::{PULL_REQUEST_REFUSED, methods};
 
 /// The daemon's `writePolicy` under which a turn ends in a review.
 pub(crate) const REVIEW_POLICY: &str = "review";
@@ -62,7 +64,7 @@ pub async fn after_turn(
     opened: impl FnOnce(u64, String) + Send,
     again: bool,
 ) -> Result<Option<String>, String> {
-    let since = reviews.since(target);
+    let (since, added) = (reviews.since(target), reviews.sent.added(target));
     let prepared = {
         let target = target.clone();
         tokio::task::spawn_blocking(move || prepare(&target, since))
@@ -75,6 +77,9 @@ pub async fn after_turn(
         plan,
         walkthrough,
         explain,
+        title,
+        of_team,
+        pull_request,
     } = match prepared {
         PrepareOutcome::Prepared(prepared) => *prepared,
         PrepareOutcome::UnsupportedPolicy(policy) => {
@@ -85,6 +90,7 @@ pub async fn after_turn(
             )));
         }
     };
+    reviews.sent.prepared(target, added, pull_request);
     if plan.is_empty() {
         reviews.reviewed(target, head).await;
         return Ok(None);
@@ -94,23 +100,29 @@ pub async fn after_turn(
         base,
         head,
         plan,
+        title,
+        of_team,
     });
-    let review = assemble_review(host, &work).await?;
+    let mut pull = Pull {
+        on: reviews.sent.of(target),
+        sent: reviews.sent.clone(),
+        ..Pull::default()
+    };
+    let mut review = assemble_review(host, &work, pull.on.as_ref()).await?;
     if review.proposed.is_empty() {
         reviews.reviewed(target, work.head.clone()).await;
         return Ok(work.summary(&review));
     }
-    let shown: Opened = host
-        .request(
-            methods::REVIEW_PROPOSE,
-            &json!({
-                "title": format!("{REVIEW_TITLE_PREFIX} {}", target.id),
-                "description": work.summary(&review),
-                "changes": review.proposed,
-            }),
-        )
-        .await
-        .map_err(|err| err.message)?;
+    let shown = match propose(host, &work, &review, &mut pull).await {
+        Err(err) if err.code == PULL_REQUEST_REFUSED && pull.on.is_some() => {
+            // The review is on the user's files then, as without one.
+            pull.on = None;
+            review = assemble_review(host, &work, None).await?;
+            propose(host, &work, &review, &mut pull).await
+        }
+        shown => shown,
+    }
+    .map_err(|err| err.message)?;
     let note = work.note(shown.review, &review);
     reviews.tests.opened(OpenedReview {
         work: Arc::clone(&work),
@@ -121,6 +133,7 @@ pub async fn after_turn(
         accepted: reviews.accepted.clone(),
         outcomes: reviews.outcomes.clone(),
         mutations: reviews.mutations.clone(),
+        pull,
     });
     let head = work.head.clone();
     reviews
@@ -149,6 +162,23 @@ pub async fn after_turn(
     }
 }
 
+/// Opens `review` in Ruvi, on what `pull` has.
+async fn propose(
+    host: &Host,
+    work: &Work,
+    review: &Review,
+    pull: &mut Pull,
+) -> Result<Opened, HostError> {
+    pull.told = pull.wire(work, &[]);
+    let params = json!({
+        "title": format!("{REVIEW_TITLE_PREFIX} {}", work.target.id),
+        "description": work.summary(review),
+        "changes": review.proposed,
+        "pullRequest": pull.told,
+    });
+    host.request(methods::REVIEW_PROPOSE, &params).await
+}
+
 /// The agent's commits a review is about, and what they changed.
 pub(crate) struct Work {
     pub target: Target,
@@ -156,6 +186,10 @@ pub(crate) struct Work {
     pub base: String,
     pub head: String,
     pub plan: Plan,
+    /// What the user asked the agent's chat for first.
+    pub title: Option<String>,
+    /// Whether the agent does a task of a team.
+    pub of_team: bool,
 }
 
 impl Work {
@@ -187,19 +221,34 @@ pub(crate) fn nodes_of(flow: &Value) -> Vec<Value> {
     flow["nodes"].as_array().cloned().unwrap_or_default()
 }
 
-/// What `work` proposes on the user's files as they are now: inspects open
+/// What `work` proposes on the user's files as they are now, or for the files
+/// in `sent` on what the chat's pull request has: inspects open
 /// buffers/disk for each changed file, sends diverged files through `review/join`, and returns the populated [`Review`].
-pub(crate) async fn assemble_review(host: &Host, work: &Work) -> Result<Review, String> {
+pub(crate) async fn assemble_review(
+    host: &Host,
+    work: &Work,
+    sent: Option<&SentCode>,
+) -> Result<Review, String> {
     let target = &work.target;
     let buffers = open_buffers(host).await.map_err(|err| err.message)?;
     let mut review = Review::default();
     let mut diverged = Vec::new();
     for change in work.plan.changes.iter().cloned() {
+        let sent = sent.and_then(|sent| sent.file(&change.path));
+        if let (true, Some(file)) = (change.delete, sent) {
+            review.add_deletion_on_pull(&target.project_root, change, file.after.as_deref());
+            continue;
+        }
         if change.delete {
             review.add_deletion(&target.project_root, &buffers, change);
             continue;
         }
-        let current = current(host, &target.project_root, &buffers, &change.path).await;
+        let current = if let Some(file) = sent {
+            review.from_pull.insert(change.path.clone());
+            Current::of(file.after.clone())
+        } else {
+            current(host, &target.project_root, &buffers, &change.path).await
+        };
         if needs_join(&change, &current) {
             diverged.push((change, current));
         } else {

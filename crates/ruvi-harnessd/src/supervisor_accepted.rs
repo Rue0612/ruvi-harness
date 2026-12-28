@@ -116,7 +116,7 @@ impl AgentFiles for ZoneFiles {
 
 /// Why one file did not get its change.
 #[derive(Debug, PartialEq, Eq)]
-enum Miss {
+pub(crate) enum Miss {
     /// It never will.
     Held,
     /// It may work later.
@@ -134,13 +134,17 @@ fn miss(why: String) -> Miss {
 }
 
 /// A file's text, or none without a file.
-type Text = Option<String>;
+pub(crate) type Text = Option<String>;
 /// Joins the change from the first text to the third into the second. The
 /// inner error is a file that can't be joined.
-type Join<'a> = dyn FnMut(&str, [Option<&str>; 3]) -> Result<Text, Miss> + 'a;
+pub(crate) type Join<'a> = dyn FnMut(&str, [Option<&str>; 3]) -> Result<Text, Miss> + 'a;
 
 /// `current` with the change of `file`.
-fn settle(join: &mut Join<'_>, file: &AcceptedFile, current: Option<&str>) -> Result<Text, Miss> {
+pub(crate) fn settle(
+    join: &mut Join<'_>,
+    file: &AcceptedFile,
+    current: Option<&str>,
+) -> Result<Text, Miss> {
     let (before, after) = (file.before.as_deref(), file.after.as_deref());
     if current == before || current == after {
         return Ok(file.after.clone());
@@ -251,7 +255,7 @@ impl Deliver for Delivery {
 }
 
 /// Reads blobs and joins texts.
-trait JoinWork {
+pub(crate) trait JoinWork {
     fn blob(&mut self, blob: ObjectId) -> Result<String, Miss>;
     fn join(&mut self, path: &str, sides: [Option<&str>; 3]) -> Result<Text, Miss>;
 }

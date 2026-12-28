@@ -17,7 +17,9 @@ use ruvi_plugin_sdk::protocol::methods;
 
 use crate::review_heads::{Agent, lock};
 use crate::review_proofs::{OpenedReview, prove};
+use crate::review_pull_text::Pull;
 use crate::review_rejoin::{changed_nodes, rejoin};
+use crate::review_sent::went_to_pull_request;
 use crate::review_words::{WRITING, ask};
 
 /// The checks' box while the tests run again.
@@ -85,6 +87,7 @@ impl Tests {
             let opened = Arc::make_mut(&mut waiting.opened);
             (opened.raw_nodes, opened.nodes) = (raw_nodes, nodes);
         }
+        self.tell_pull_request(host, review);
         self.test(host, review);
     }
 
@@ -102,14 +105,42 @@ impl Tests {
             let words = ask(&opened, kept_only).await;
             opened.outcomes.explained(review, words.note.clone());
             tests
-                .show_nodes(&host, review, |now| words.add_to(&mut now.raw_nodes))
+                .show_nodes(&host, review, |now| {
+                    words.add_to(&mut now.raw_nodes);
+                    (now.pull.title, now.pull.text) = (words.pull_title, words.pull_text);
+                })
                 .await;
+            tests.tell_pull_request(&host, review);
+        });
+    }
+
+    /// Tells Ruvi what the pull request of `review` says now, unless it knows.
+    fn tell_pull_request(&self, host: &Host, review: u64) {
+        let mut state = lock(&self.0);
+        let Some(waiting) = state.open.get_mut(&review) else {
+            return;
+        };
+        let opened = Arc::make_mut(&mut waiting.opened);
+        let now = opened.pull.wire(&opened.work, &opened.nodes);
+        if now == opened.pull.told {
+            return;
+        }
+        opened.pull.told = now.clone();
+        let host = host.clone();
+        tokio::spawn(async move {
+            let params = json!({ "review": review, "changes": [], "pullRequest": now });
+            let told = host.request::<_, Value>(methods::REVIEW_UPDATE, &params);
+            if let Err(err) = told.await {
+                let why = err.message;
+                eprintln!("ruvi-harness: review {review} has no text for its pull request: {why}");
+            }
         });
     }
 
     /// Takes the `review/resolved` of `agent`'s `review` and returns the
-    /// reviews it touches: all of the project when code was accepted, and
-    /// otherwise the agent's later ones, which counted on this one.
+    /// reviews it touches: all of the project when code was accepted, all of
+    /// the agent's when that went to a pull request, and otherwise the
+    /// agent's later ones, which counted on this one.
     pub(crate) fn ended(&self, agent: Agent, review: u64, params: &Value) -> Vec<u64> {
         let agent = resolve(agent);
         let mut state = lock(&self.0);
@@ -119,11 +150,14 @@ impl Tests {
             .into_iter()
             .flatten()
             .any(|file| file["acceptedHunks"].as_u64().is_some_and(|n| n > 0));
+        let sent = went_to_pull_request(params);
+        let accepted = accepted && !sent;
         if accepted {
             state.accepted.insert(review, agent.0.clone());
         }
         let touched = state.open.iter().filter(|(id, other)| {
-            (accepted && other.agent.0 == agent.0) || (other.agent == agent && **id > review)
+            (accepted && other.agent.0 == agent.0)
+                || (other.agent == agent && (sent || **id > review))
         });
         touched.map(|(id, _)| *id).collect()
     }
@@ -198,11 +232,19 @@ impl Tests {
     async fn joined(&self, host: &Host, joined: OpenedReview) {
         let review = joined.review;
         self.show_nodes(host, review, |now| {
+            // The agent may have explained the review since it was read.
             let raw_nodes = std::mem::take(&mut now.raw_nodes);
+            let before = std::mem::take(&mut now.pull);
             *now = joined;
             now.raw_nodes = raw_nodes;
+            now.pull = Pull {
+                on: now.pull.on.take(),
+                told: now.pull.told.take(),
+                ..before
+            };
         })
         .await;
+        self.tell_pull_request(host, review);
     }
 
     /// Lets `change` change `review` as it is now, and shows the nodes that
@@ -266,12 +308,22 @@ impl Tests {
                 let Some(gone) = self.show(review, &nodes) else {
                     return;
                 };
+                self.tested_with(review, &nodes);
                 let change = change(&opened, nodes, &groups, gone);
                 update(host, &flow, &change).await;
+                self.tell_pull_request(host, review);
             }
             if self.tested(review, wanted) {
                 return;
             }
+        }
+    }
+
+    /// The last tests of `review` gave `nodes`.
+    fn tested_with(&self, review: u64, nodes: &[Value]) {
+        if let Some(waiting) = lock(&self.0).open.get_mut(&review) {
+            let opened = Arc::make_mut(&mut waiting.opened);
+            nodes.clone_into(&mut opened.pull.tests);
         }
     }
 

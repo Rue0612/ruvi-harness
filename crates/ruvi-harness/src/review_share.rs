@@ -144,18 +144,8 @@ async fn change(
     befores: &[Before],
     file: &Value,
 ) -> Result<Change, String> {
-    let path = PathBuf::from(file["path"].as_str().unwrap_or_default());
-    let buffer = file["buffer"].as_u64();
+    let before = before_of(root, befores, file).ok_or("it is not known")?;
     let deleted = file["deleted"].as_bool().unwrap_or_default();
-    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let is_it = |before: &&Before| {
-        let own = root.join(&before.path);
-        (before.buffer.is_some() && before.buffer == buffer)
-            || own == path
-            || (deleted && real_root.join(&before.path) == path)
-            || matches!((own.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b)
-    };
-    let before = befores.iter().find(is_it).ok_or("it is not known")?;
     Ok(Change {
         path: before.path.clone(),
         before: before.text.clone(),
@@ -166,6 +156,27 @@ async fn change(
         },
         undone: false,
     })
+}
+
+/// The one of `befores`, the files of a review, that `file` is about, one of
+/// `applied` in its `review/resolved`.
+pub(crate) fn before_of<'a>(
+    root: &Path,
+    befores: &'a [Before],
+    file: &Value,
+) -> Option<&'a Before> {
+    let path = PathBuf::from(file["path"].as_str().unwrap_or_default());
+    let buffer = file["buffer"].as_u64();
+    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let is_it = |before: &&Before| {
+        let own = root.join(&before.path);
+        (before.buffer.is_some() && before.buffer == buffer)
+            || own == path
+            // Also of a file that isn't there.
+            || real_root.join(&before.path) == path
+            || matches!((own.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    };
+    befores.iter().find(is_it)
 }
 
 /// The text of `file` right after the review ended. What the user typed

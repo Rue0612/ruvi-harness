@@ -2,6 +2,7 @@
 //! the agent's work joined in (`docs/collective-design.md` §8, decision
 //! 0029).
 
+use crate::agent_accepted::AcceptedFile;
 use crate::join::{JoinOutcome, describe_hold_reason};
 use crate::supervisor::{RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_join::Joiner;
@@ -36,13 +37,15 @@ pub(crate) type Held = (String, String);
 
 impl Supervisor {
     /// Copies the user's files into `photo`, with `open` in place of what is
-    /// on disk, and joins `work` to them. When a file can't be joined there
+    /// on disk and with `sent`, which a pull request of the agent's chat has,
+    /// and joins `work` to them. When a file can't be joined there
     /// is nothing whole to test: answers those files instead.
     pub(crate) fn join_with_files(
         &self,
         photo: &Photo<'_>,
         joiner: &mut Joiner,
         open: &[OpenText],
+        sent: &[AcceptedFile],
         work: &Work<'_>,
     ) -> Result<Result<Joined, Vec<Held>>, RpcError> {
         let ignored = photo
@@ -52,6 +55,10 @@ impl Supervisor {
         let files = photo
             .take(open, &ignored, &self.config.identity())
             .map_err(err_code(WORKTREE_ERROR))?;
+        let files = match self.with_sent(photo, joiner, files, sent)? {
+            Ok(files) => files,
+            Err(held) => return Ok(Err(held)),
+        };
         let before = if work.done == work.base {
             files.clone()
         } else {

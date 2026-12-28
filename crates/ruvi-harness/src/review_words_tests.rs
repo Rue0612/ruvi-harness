@@ -8,6 +8,8 @@ fn words(note: Option<&str>) -> Words {
     Words {
         by_node: BTreeMap::from([("sym:a".to_owned(), "Saves on exit.".to_owned())]),
         note: note.map(str::to_owned),
+        pull_title: None,
+        pull_text: None,
     }
 }
 

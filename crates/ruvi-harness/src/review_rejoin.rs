@@ -8,6 +8,7 @@ use ruvi_plugin_sdk::protocol::{STALE_VERSION, methods};
 
 use crate::review::{assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
+use crate::review_pull_text::Pull;
 
 /// How often a join starts over because the user was typing in the file.
 const MAX_TRIES: usize = 3;
@@ -25,22 +26,29 @@ pub(crate) async fn rejoin(
 ) -> Result<Option<OpenedReview>, String> {
     let mut tries = 1;
     loop {
-        let files = assemble_review(host, &opened.work).await?;
+        let on = opened.pull.sent.of(&opened.work.target);
+        let files = assemble_review(host, &opened.work, on.as_ref()).await?;
         if let Some(err) = files.join_failed {
             // Without the join the agent's changes would vanish from the tab.
             return Err(err);
         }
-        if files.proposed == opened.files.proposed {
+        if files.proposed == opened.files.proposed && on == opened.pull.on {
             return Ok(None);
         }
         if files.proposed.is_empty() {
             // Ruvi can't show a review of nothing; its map says why.
             return Ok(None);
         }
+        let mut pull = Pull {
+            on,
+            ..opened.pull.clone()
+        };
+        pull.told = pull.wire(&opened.work, &opened.nodes);
         let update = json!({
             "review": opened.review,
             "description": opened.work.summary(&files).unwrap_or_default(),
             "changes": files.proposed,
+            "pullRequest": pull.told,
         });
         match host
             .request::<_, Value>(methods::REVIEW_UPDATE, &update)
@@ -51,6 +59,7 @@ pub(crate) async fn rejoin(
                 opened.outcomes.updated(opened.review, note);
                 return Ok(Some(OpenedReview {
                     files,
+                    pull,
                     ..opened.clone()
                 }));
             }

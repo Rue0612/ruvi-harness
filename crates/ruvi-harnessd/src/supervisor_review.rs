@@ -12,7 +12,7 @@ use ruvi_harness_sandbox::{SandboxError, Sandboxes};
 use crate::cartography::{
     DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, TreeIndex, find_indexer, index_tree,
 };
-use crate::chats::ChatKey;
+use crate::chats::{Chat, ChatKey, WorksFor};
 use crate::git_reader::{
     GitReadError, GitReader, GitReaderSpec, ObjectId, SharedReader, TreeChange, TreeDiff,
 };
@@ -50,6 +50,9 @@ impl Supervisor {
     /// on the way, so the review holds only its own work. When the work is a
     /// task's that waits for the user, `head` also has the test that judged
     /// it, and the plan names it.
+    ///
+    /// Also `title` and `ofTeam` of the agent's chat, if it has one, and
+    /// `pullRequest`, the accepted code that is not in the user's files.
     pub(crate) fn handle_review_prepare(&self, params: serde_json::Value) -> RpcResult {
         let req: ReviewPrepareParams = parse_params(params)?;
         let since = req
@@ -100,7 +103,12 @@ impl Supervisor {
             "plan": plan.to_json(),
             "walkthrough": null,
             "explain": self.config.explain_reviews,
+            "pullRequest": self.sent_not_here(&store, &req.id),
         });
+        if let Some(chat) = self.chat_of(&store, &req.id) {
+            answer["title"] = json!(chat.title);
+            answer["ofTeam"] = json!(chat.works_for == WorksFor::Team);
+        }
         if let Some(test) = judged_by {
             answer["plan"][JUDGING_TEST_FIELD] = json!(test.file.path());
         }
@@ -120,6 +128,11 @@ impl Supervisor {
         Ok(answer)
     }
 
+    fn chat_of(&self, store: &WorktreeStore, id: &str) -> Option<Chat> {
+        let key = ChatKey::new(store.repo_root(), id).ok()?;
+        self.chats.load(&key).ok()
+    }
+
     /// Where a review of agent `id` starts when the client names no commit:
     /// the one its chat kept, while that is still part of the agent's work,
     /// else the fork point.
@@ -129,9 +142,8 @@ impl Supervisor {
         id: &str,
         range: &ReviewRange,
     ) -> Result<ObjectId, RpcError> {
-        let reviewed = ChatKey::new(store.repo_root(), id)
-            .and_then(|key| self.chats.load(&key))
-            .ok()
+        let reviewed = self
+            .chat_of(store, id)
             .and_then(|chat| chat.reviewed)
             .filter(|commit| ObjectId::parse(commit).is_ok())
             .filter(|commit| store.is_in_range(commit, range));

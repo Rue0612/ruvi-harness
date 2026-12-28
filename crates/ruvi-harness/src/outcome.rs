@@ -35,11 +35,21 @@ const SEND_REASONS: &str = "send your reasons";
 
 /// `review/resolved` parameters, as in Ruvi's `:help plugin-api`.
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Resolved {
     review: u64,
     decision: String,
     #[serde(default)]
     applied: Vec<Applied>,
+    /// Where the accepted code went, when it is not in the user's files.
+    #[serde(default)]
+    pull_request: Option<PullRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PullRequest {
+    repository: String,
+    branch: String,
 }
 
 /// One file's outcome in `review/resolved`.
@@ -289,6 +299,8 @@ fn shown_path(path: Option<&str>, root: &Path) -> String {
 
 /// What the chat says of a file the user let go.
 const DELETED: &str = "deleted (it is in the trash)";
+/// The same when only the pull request has that.
+const DELETED_THERE: &str = "deleted";
 
 /// What the user kept of the review, one line per file.
 fn summary(resolved: &Resolved, root: &Path) -> String {
@@ -299,7 +311,11 @@ fn summary(resolved: &Resolved, root: &Path) -> String {
     for file in &resolved.applied {
         let path = shown_path(file.path.as_deref(), root);
         if file.deleted {
-            let _ = write!(text, "\n{path}: {DELETED}");
+            let deleted = match resolved.pull_request {
+                Some(_) => DELETED_THERE,
+                None => DELETED,
+            };
+            let _ = write!(text, "\n{path}: {deleted}");
             continue;
         }
         let _ = write!(
@@ -310,6 +326,13 @@ fn summary(resolved: &Resolved, root: &Path) -> String {
         for reason in &file.rejection_reasons {
             let _ = write!(text, "\n  line {}: {}", reason.base_line, reason.reason);
         }
+    }
+    if let Some(PullRequest { repository, branch }) = &resolved.pull_request {
+        let _ = write!(
+            text,
+            "\nThe accepted code is in the branch {branch} of {repository}, for a pull request. \
+             Your files did not change."
+        );
     }
     text
 }

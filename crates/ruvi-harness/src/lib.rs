@@ -84,7 +84,9 @@ mod review_delete;
 mod review_heads;
 mod review_mutants;
 mod review_proofs;
+mod review_pull_text;
 mod review_rejoin;
+mod review_sent;
 mod review_share;
 #[cfg(unix)]
 mod review_wire;

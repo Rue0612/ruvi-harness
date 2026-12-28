@@ -21,9 +21,11 @@ use ruvi_harness_sandbox::{RunStop, Sandboxes};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent_accepted::AcceptedFile;
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun, ZoneCCommand};
 use crate::agents::AGENTS_DIR;
+use crate::chats::ChatKey;
 use crate::git_reader::{BlobRead, GitReader, ObjectId, TreeListing};
 use crate::proofs::run::{CrateInfo, ProofConsole, ProofReport, Side, package_name, run_proofs};
 use crate::proofs::{
@@ -31,8 +33,8 @@ use crate::proofs::{
 };
 use crate::review::MAX_REVIEW_FILES;
 use crate::supervisor::{
-    INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
-    parse_params,
+    CHAT_ERROR, INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
+    err_code, parse_params,
 };
 use crate::supervisor_joined::{Held, Work};
 use crate::supervisor_proofs_cleanup::remove_proofs;
@@ -181,7 +183,9 @@ impl Supervisor {
                 base: base.as_str(),
                 head: head.as_str(),
             };
-            self.prove(&agent.id, &photo, &req.open, &work)
+            let key = ChatKey::new(store.repo_root(), &agent.id).map_err(err_code(CHAT_ERROR))?;
+            let sent = self.sent(&key).map(|sent| sent.files).unwrap_or_default();
+            self.prove(&agent.id, &photo, (&req.open, &sent), &work)
         };
         if store.get(&agent.id).is_err() {
             // The worktree was removed while the proofs ran, and its sweep
@@ -192,9 +196,16 @@ impl Supervisor {
     }
 
     /// Runs the proofs and gates of `work` on the user's files in `photo`.
-    fn prove(&self, id: &str, photo: &Photo<'_>, open: &[OpenText], work: &Work<'_>) -> RpcResult {
+    /// `open` and `sent` count on top of them.
+    fn prove(
+        &self,
+        id: &str,
+        photo: &Photo<'_>,
+        (open, sent): (&[OpenText], &[AcceptedFile]),
+        work: &Work<'_>,
+    ) -> RpcResult {
         let mut joiner = self.joiner(self.photo_reader(photo)?)?;
-        let sides = match self.join_with_files(photo, &mut joiner, open, work)? {
+        let sides = match self.join_with_files(photo, &mut joiner, open, sent, work)? {
             Ok(sides) => sides,
             Err(held) => return Ok(untested(&held)),
         };

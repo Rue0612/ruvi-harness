@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ruvi_harnessd::chats::{ChatKey, Chats};
 use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
 use serde_json::{Value, json};
 
@@ -76,6 +77,19 @@ impl Fixture {
         worktree["id"].as_str().expect("id").clone_into(&mut fx.id);
         fx.worktree = PathBuf::from(worktree["path"].as_str().expect("path"));
         fx
+    }
+
+    /// Keeps a chat for the agent, as one that a chat started has.
+    fn save_chat(&self) {
+        let repo = self.repo.path().canonicalize().expect("repo");
+        let key = ChatKey::new(&repo, &self.id).expect("key");
+        let chat = json!({
+            "id": self.id, "backend": "test", "sessionId": "s-1", "lastUsed": 0,
+        });
+        let chat = serde_json::from_value(chat).expect("a chat");
+        let chats = Chats::new(self.data.path());
+        let hold = chats.hold(&key).expect("hold");
+        chats.store(&hold, &chat).expect("chat");
     }
 
     fn call(&self, method: &str, params: &Value) -> Value {
@@ -201,4 +215,50 @@ fn earlier_reviews_count_and_conflicts_stop_the_proof() {
     assert_eq!(gates["kind"], "risk", "{gates}");
     assert!(body(&gates).contains("src/lib.rs: "), "{gates}");
     assert!(fx.data.path().exists());
+}
+
+/// Harness #55 went to a pull request, so the project's folder lacks it. The
+/// next work of the same chat uses it, and is proven with it. Once the folder
+/// has it, after a merge and a pull, it doesn't count twice.
+#[test]
+fn code_in_the_chats_pull_request_counts() {
+    if !service::is_there("review_proofs_joined") {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.save_chat();
+    write(&fx.worktree, "src/lib.rs", SANDBOX_55);
+    let first = fx.prepare(None);
+    assert_eq!(first["pullRequest"], Value::Null);
+    let sent = json!({
+        "branch": "ruvi/bubblewrap", "commit": "c".repeat(40), "ticket": "t-1",
+        "files": [{ "path": "src/lib.rs", "before": SANDBOX_BEFORE, "after": SANDBOX_55 }],
+    });
+    let params = json!({
+        "repoPath": fx.repo.path(), "id": fx.id, "head": first["head"], "pullRequest": sent,
+    });
+    fx.call("chat/reviewed", &params);
+    let bench = BENCH_58.replace(
+        "IndexerSandbox {\n",
+        "IndexerSandbox {\n        bubblewrap: String::new(),\n",
+    );
+    write(&fx.worktree, "benches/cartography.rs", &bench);
+    let second = fx.prepare(None);
+    assert_eq!(second["pullRequest"], sent);
+    let gates = fx.gates(&second, &json!([]));
+    assert_eq!(gates["kind"], "tip", "{gates}");
+
+    // The user's own edit elsewhere in that file stays theirs.
+    let mine = format!("{SANDBOX_BEFORE}\n/// Mine.\npub struct Mine;\n");
+    fx.user_writes("src/lib.rs", &mine);
+    assert_eq!(fx.prepare(None)["pullRequest"], sent);
+    let gates = fx.gates(&second, &json!([]));
+    assert_eq!(gates["kind"], "tip", "{gates}");
+
+    let merged = format!("{SANDBOX_55}\n/// Mine.\npub struct Mine;\n");
+    fx.user_writes("src/lib.rs", &merged);
+    let gates = fx.gates(&second, &json!([]));
+    assert_eq!(gates["kind"], "tip", "{gates}");
+    assert_eq!(fx.prepare(None)["pullRequest"]["files"], json!([]));
+    assert_eq!(fx.prepare(None)["pullRequest"], Value::Null);
 }

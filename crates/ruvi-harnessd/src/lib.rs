@@ -163,6 +163,7 @@ mod supervisor_proofs_cleanup;
 mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
+mod supervisor_sent;
 mod supervisor_shared;
 #[cfg(unix)]
 pub mod supervisor_sign_in;

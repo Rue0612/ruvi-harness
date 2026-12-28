@@ -17,6 +17,7 @@ use crate::outcome::Outcomes;
 use crate::review::{Review, Work, point_into};
 use crate::review_accepted::Accepted;
 use crate::review_mutants::Mutations;
+use crate::review_pull_text::Pull;
 
 /// Daemon method that runs the proofs.
 const REVIEW_PROOFS: &str = "review/proofs";
@@ -44,6 +45,8 @@ pub(crate) struct OpenedReview {
     pub outcomes: Outcomes,
     /// The maps that can test their tests.
     pub mutations: Mutations,
+    /// Its pull request.
+    pub pull: Pull,
 }
 
 /// Runs the proofs of `opened`: the nodes to add to its walkthrough, and the

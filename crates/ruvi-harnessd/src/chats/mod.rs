@@ -32,6 +32,7 @@ mod fs_ops;
 mod handover;
 pub mod messages;
 mod record;
+pub mod sent;
 pub mod turns;
 
 use fs_ops::names;

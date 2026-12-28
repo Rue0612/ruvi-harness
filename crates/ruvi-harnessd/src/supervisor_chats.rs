@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::agents::AgentSlot;
 use crate::chats::messages::Block;
+use crate::chats::sent::SentCode;
 use crate::chats::{ChatError, ChatKey, DAY, WorksFor, now};
 use crate::explain::forget_unused;
 use crate::git_reader::ObjectId;
@@ -35,10 +36,15 @@ struct ChatSaveParams {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ChatReviewedParams {
     #[serde(flatten)]
     chat: AgentIdParams,
     head: String,
+    /// The accepted code that went to a pull request, all of the chat's.
+    /// Without it what is kept stays.
+    #[serde(default)]
+    pull_request: Option<SentCode>,
 }
 
 #[derive(Deserialize)]
@@ -127,6 +133,12 @@ impl Supervisor {
             .and_then(|range| store.on_the_way(head.as_str(), &range.tip))
             .unwrap_or_else(|_| head.as_str().to_owned());
         let key = ChatKey::new(store.repo_root(), &req.chat.id).map_err(err_code(CHAT_ERROR))?;
+        // First: work counts as reviewed only once it is known where it went.
+        if let Some(sent) = &req.pull_request {
+            self.chats
+                .keep_sent(&key, sent)
+                .map_err(err_code(CHAT_ERROR))?;
+        }
         self.chats
             .change(&key, |chat| {
                 chat.reviewed = Some(head);

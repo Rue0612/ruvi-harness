@@ -94,3 +94,22 @@ fn a_file_the_user_deleted_too_is_only_said_on_the_map() {
     assert_eq!(held(&review), [""; 0]);
     assert_eq!(review.proposed, [Value::Null; 0]);
 }
+
+/// What the chat's pull request has counts, and not what is in the folder.
+#[test]
+fn a_file_of_the_pull_request_is_deleted_there() {
+    let dir = project(&[]);
+    let mut review = Review::default();
+    review.add_deletion_on_pull(dir.path(), deletion("a.rs"), Some(OLD));
+    let path = dir.path().join("a.rs");
+    let wanted = json!({ "path": path, "delete": true, "base": { "text": OLD } });
+    assert_eq!(review.proposed, [wanted]);
+    assert!(review.deletions.contains("a.rs"));
+
+    let mut review = Review::default();
+    review.add_deletion_on_pull(dir.path(), deletion("a.rs"), Some("other\n"));
+    assert_eq!(held(&review), [CHANGED]);
+    review.add_deletion_on_pull(dir.path(), deletion("b.rs"), None);
+    assert_eq!(review.gone, [("b.rs".to_owned(), ALREADY.to_owned())]);
+    assert_eq!(review.proposed, [] as [Value; 0]);
+}
