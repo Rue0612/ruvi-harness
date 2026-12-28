@@ -1,15 +1,14 @@
 //! `ruvi-harnessd`: user-level zero-trust supervisor daemon for `ruvi-harness`.
 //!
-//! - `ruvi-harnessd [--data-dir PATH] [--shared-dir PATH] [--socket PATH]
-//!   [--config PATH]`: binds the `0700` Unix socket (`SO_PEERCRED` verified)
-//!   after loading trusted user policy directly from
-//!   `~/.config/ruvi/config.toml`, or from what Ruvi names when it starts the
-//!   daemon as the service of one project (`service_dirs`).
+//! - `ruvi-harnessd [--data-dir PATH] [--shared-dir PATH] [--config PATH]`:
+//!   loads trusted user policy from what Ruvi names when it starts the daemon
+//!   as the service of one project (`service_dirs`), and takes the
+//!   connections that Ruvi's service opened and checked, on the socket in
+//!   `RUVI_SERVICES`. It never listens itself.
 //!   With `--exit-when-unused` it ends once no Ruvi is open and nothing is at
 //!   work.
-//! - `ruvi-harnessd stop [--data-dir PATH] [--socket PATH]`: ends the daemon
-//!   that runs, and waits for it.
-//! - `ruvi-harnessd sandbox-exec ...`: runs the Landlock sandbox trampoline.
+//! - `ruvi-harnessd zone-relay ...`: inside Zone A, stands between the agent
+//!   and its proxy.
 //! - `ruvi-harnessd mcp-bridge`: inside Zone A, joins stdio to the agent's MCP
 //!   socket.
 //! - started as `git` or `cargo` (mounted over them in Zone A): the command
@@ -22,10 +21,11 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use ruvi_harness_sandbox::SANDBOX_EXEC_ARG;
 #[cfg(unix)]
 use ruvi_harness_sandbox::mcp_bridge::{self, MCP_BRIDGE_ARG};
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+use ruvi_harness_sandbox::{SERVICES_ENV, ZONE_RELAY_ARG};
+#[cfg(target_os = "linux")]
 use ruvi_harnessd::daemon;
 use ruvi_harnessd::service_dirs::{Named, ServiceDirs};
 #[cfg(unix)]
@@ -35,36 +35,29 @@ const USAGE: &str = "\
 ruvi-harnessd: user-level zero-trust supervisor daemon for ruvi-harness.
 
 Usage:
-  ruvi-harnessd [--data-dir PATH] [--shared-dir PATH] [--socket PATH] [--config PATH]
-                [--exit-when-unused]
-                                   bind the local 0700 Unix socket and serve requests;
+  ruvi-harnessd [--data-dir PATH] [--shared-dir PATH] [--config PATH] [--exit-when-unused]
+                                   serve one project; Ruvi starts it, and passes it the
+                                   connections on the socket in RUVI_SERVICES;
                                    --shared-dir holds the limits, what was spent and the
                                    sign-in that several daemons share (default: --data-dir);
                                    with --exit-when-unused, end once no Ruvi is open
                                    and nothing is at work
-  ruvi-harnessd stop [--data-dir PATH] [--socket PATH]
-                                   end the daemon that runs and wait for it
-  ruvi-harnessd sandbox-exec [--read P] [--write P] [--execute P] [--network] -- PROGRAM [ARGS]
-                                   run PROGRAM confined by the sandbox trampoline
+  ruvi-harnessd zone-relay --proxy-socket PATH [--callback-socket PATH] -- PROGRAM [ARGS]
+                                   inside Zone A, run PROGRAM with its proxy
   ruvi-harnessd mcp-bridge         inside Zone A, join stdio to the agent's MCP socket
   ruvi-harnessd --version | --help
 ";
 
-/// The word that ends a daemon.
-const STOP: &str = "stop";
-
 enum Mode {
     Serve(Args),
-    Stop(Args),
     Version,
     Help,
 }
 
-/// What a daemon is started or found with.
+/// What a daemon is started with.
 #[derive(Default)]
 struct Args {
     dirs: Named,
-    socket: Option<PathBuf>,
     exit_when_unused: bool,
 }
 
@@ -81,8 +74,9 @@ fn main() -> ExitCode {
     }
     let mut raw_args = std::env::args_os().skip(1);
     let first = raw_args.next();
-    if first.as_ref().and_then(|a| a.to_str()) == Some(SANDBOX_EXEC_ARG) {
-        let code = ruvi_harness_sandbox::exec::run(raw_args);
+    #[cfg(target_os = "linux")]
+    if first.as_ref().and_then(|a| a.to_str()) == Some(ZONE_RELAY_ARG) {
+        let code = ruvi_harness_sandbox::zone_relay::run(raw_args);
         return ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX));
     }
     #[cfg(unix)]
@@ -110,25 +104,19 @@ fn main() -> ExitCode {
             print!("{USAGE}");
             ExitCode::SUCCESS
         }
-        Mode::Serve(args) => ended(serve(args)),
-        Mode::Stop(args) => ended(stop(args)),
-    }
-}
-
-fn ended(result: Result<(), String>) -> ExitCode {
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(why) => {
-            eprintln!("ruvi-harnessd: {why}");
-            ExitCode::FAILURE
-        }
+        Mode::Serve(args) => match serve(args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(why) => {
+                eprintln!("ruvi-harnessd: {why}");
+                ExitCode::FAILURE
+            }
+        },
     }
 }
 
 fn parse_args(args: Vec<String>) -> Result<Mode, String> {
     let mut parsed = Args::default();
-    let mut iter = args.into_iter().peekable();
-    let stops = iter.next_if(|arg| arg == STOP).is_some();
+    let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         let mut path = || {
             let value = iter.next().map(PathBuf::from);
@@ -138,47 +126,25 @@ fn parse_args(args: Vec<String>) -> Result<Mode, String> {
             "--version" | "-V" => return Ok(Mode::Version),
             "--help" | "-h" => return Ok(Mode::Help),
             "--data-dir" => parsed.dirs.data = Some(path()?),
-            "--shared-dir" if !stops => parsed.dirs.shared = Some(path()?),
-            "--socket" => parsed.socket = Some(path()?),
-            "--config" if !stops => parsed.dirs.config = Some(path()?),
-            "--exit-when-unused" if !stops => parsed.exit_when_unused = true,
+            "--shared-dir" => parsed.dirs.shared = Some(path()?),
+            "--config" => parsed.dirs.config = Some(path()?),
+            "--exit-when-unused" => parsed.exit_when_unused = true,
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    Ok(if stops {
-        Mode::Stop(parsed)
-    } else {
-        Mode::Serve(parsed)
-    })
+    Ok(Mode::Serve(parsed))
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn serve(args: Args) -> Result<(), String> {
     daemon::serve(daemon::Options {
         dirs: ServiceDirs::find(args.dirs)?,
-        socket: args.socket,
+        services: std::env::var_os(SERVICES_ENV),
         exit_when_unused: args.exit_when_unused,
     })
 }
 
-#[cfg(unix)]
-fn stop(args: Args) -> Result<(), String> {
-    let data_dir = match args.dirs.data {
-        Some(data_dir) => data_dir,
-        None => ServiceDirs::find(args.dirs)?.data,
-    };
-    daemon::stop(&data_dir, args.socket)
-}
-
-#[cfg(not(unix))]
-const NEEDS_UNIX: &str = "local Unix daemon socket requires Unix (use WSL on Windows)";
-
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 fn serve(_args: Args) -> Result<(), String> {
-    Err(NEEDS_UNIX.to_owned())
-}
-
-#[cfg(not(unix))]
-fn stop(_args: Args) -> Result<(), String> {
-    Err(NEEDS_UNIX.to_owned())
+    Err("needs Linux: only there Ruvi can start it in a sandbox".to_owned())
 }

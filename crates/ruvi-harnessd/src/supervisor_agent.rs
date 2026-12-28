@@ -39,9 +39,8 @@ use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
-use crate::spend_format::TurnSpendSummary;
 use crate::supervisor::end::restarting;
-use crate::supervisor::leases::{TurnOutcome, turn_text};
+use crate::supervisor::leases::TurnOutcome;
 use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
@@ -87,6 +86,10 @@ pub(crate) struct AgentPromptParams {
     /// (harness ADR `0004`); without it every such tool is denied.
     #[serde(default)]
     pub(crate) confirm: bool,
+    /// Keep the turn for `turn/watch` until the client says with
+    /// `turn/saved` that its blocks are saved (decision 0077).
+    #[serde(default)]
+    pub(crate) keep: bool,
     /// Set to drop the prompt if it is still waiting for the turn before it.
     #[serde(skip)]
     pub(crate) cancelled: Option<Arc<AtomicBool>>,
@@ -119,7 +122,7 @@ pub(crate) struct ConsolePlace<'a> {
     /// The agent's own directory.
     pub(crate) agent_dir: &'a Path,
     /// The daemon's executable.
-    pub(crate) trampoline: &'a Path,
+    pub(crate) own_program: &'a Path,
     /// Ends the commands when the agent is stopped.
     pub(crate) commands: RunStop,
 }
@@ -154,13 +157,13 @@ impl Supervisor {
             git,
             own_git,
             agent_dir,
-            trampoline,
+            own_program,
             commands,
         } = place;
         let path_var = std::env::var_os(PATH_ENV);
-        let indexer = indexer_sandbox(trampoline);
+        let indexer = indexer_sandbox(own_program);
         let zone = Arc::new(ZoneCCommand {
-            sandboxes: Sandboxes::new(trampoline.to_path_buf()),
+            sandboxes: Sandboxes::new(own_program.to_path_buf()),
             leases: Arc::new(self.clone()),
             task_id: worktree.id.clone(),
             worktree: worktree.path.clone(),
@@ -249,21 +252,11 @@ impl Supervisor {
     ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
-        let turn = self.run_turn(&slot, req, peer);
-        self.close_if_idle(&slot);
-        let out = turn?;
-        let turn_usage: TurnSpendSummary = out.usage.summary();
-        Ok(json!({
-            "report": out.report,
-            "text": turn_text(&out.report),
-            "images": out.images,
-            "planIsOut": out.plan_is_out,
-            "proxyKilled": slot.proxy_killed(),
-            "quotaProblem": out.quota_problem,
-            "quotaWarnings": self.take_soft_warnings(&slot),
-            "turnUsage": turn_usage,
-            "budgetRemaining": self.budget_remaining(),
-        }))
+        if req.keep {
+            self.prompt_kept(&slot, req, peer)
+        } else {
+            self.prompt(&slot, req, peer)
+        }
     }
 
     /// Runs one turn, unless a spend cap refuses it, and returns its report,
@@ -467,13 +460,13 @@ fn ended_normally(report: &TurnReport) -> bool {
 }
 
 /// The confined parser helper for the syntax step, with the helper installed
-/// next to the daemon (`trampoline`).
-fn indexer_sandbox(trampoline: &Path) -> Option<IndexerSandbox> {
-    let sandboxes = Sandboxes::new(trampoline.to_path_buf());
+/// next to the daemon (`own_program`).
+fn indexer_sandbox(own_program: &Path) -> Option<IndexerSandbox> {
+    let sandboxes = Sandboxes::new(own_program.to_path_buf());
     if !sandboxes.available() {
         return None;
     }
-    let helper = find_indexer(trampoline)?;
+    let helper = find_indexer(own_program)?;
     Some(IndexerSandbox { sandboxes, helper })
 }
 

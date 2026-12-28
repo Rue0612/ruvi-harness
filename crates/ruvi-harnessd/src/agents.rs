@@ -2,7 +2,6 @@
 //! worktree, behind its own egress proxy (harness ADR `0003`).
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -23,7 +22,7 @@ use crate::agent_turn_asks::TurnAsks;
 pub(crate) use crate::agents_launch::harness_mcp_servers;
 pub use crate::agents_launch::{LaunchError, LaunchInputs, launch};
 use crate::backend::CancelHandle;
-use crate::chats::{ChatKey, Hold};
+use crate::chats::{ChatKey, Hold, remove_tree};
 use crate::sign_in::Renewal;
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
@@ -191,7 +190,7 @@ impl AgentSlot {
         if let Some(mut res) = taken {
             res.proxy.shutdown();
             res.mcp.shutdown();
-            let _ = fs::remove_dir_all(&res.agent_dir);
+            let _ = remove_tree(&res.agent_dir);
         }
     }
 }

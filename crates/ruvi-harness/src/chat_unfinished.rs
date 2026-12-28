@@ -58,7 +58,7 @@ impl Chats {
         chat.outbox.hold();
         let (host, this) = (host.clone(), self.clone());
         tokio::spawn(async move {
-            this.open_unfinished(&host, input, &reviews).await;
+            this.open_unfinished(&host, input, &reviews, true).await;
             let chats = this.lock();
             let Some(chat) = chats.get(&input) else {
                 return;
@@ -72,7 +72,14 @@ impl Chats {
         });
     }
 
-    async fn open_unfinished(&self, host: &Host, input: u64, reviews: &Reviews) {
+    /// Opens that review. The agent explains its work, unless it is `old`.
+    pub(super) async fn open_unfinished(
+        &self,
+        host: &Host,
+        input: u64,
+        reviews: &Reviews,
+        old: bool,
+    ) {
         let Some((target, worktree, feed)) = self.lock().get(&input).map(|chat| {
             (
                 chat.target.clone(),
@@ -90,7 +97,7 @@ impl Chats {
         let opened = |review, note| {
             self.outcomes.opened_again(review, &target, &feed, note);
         };
-        let note = match review::after_turn(host, &target, reviews, opened, true).await {
+        let note = match review::after_turn(host, &target, reviews, opened, old).await {
             Ok(note) => note,
             Err(err) => Some(format!("the unfinished review did not open: {err}")),
         };

@@ -41,7 +41,7 @@ fn scripted_daemon(
     let listener = DaemonSocket::bind(&socket).unwrap();
     let handler = Arc::new(handler);
     std::thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept_verified() {
+        while let Ok(mut stream) = listener.accept() {
             let handler = Arc::clone(&handler);
             std::thread::spawn(move || {
                 let mut line = String::new();

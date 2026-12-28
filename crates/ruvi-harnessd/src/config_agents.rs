@@ -11,12 +11,14 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::backend::BackendKind;
 use crate::config_backends::{
-    BackendConfig, BackendConfigError, FixedFile, HomeFile, InjectHeader,
-    default_permission_timeout_secs, default_turn_timeout_secs,
+    BackendConfig, BackendConfigError, FixedFile, InjectHeader, default_permission_timeout_secs,
+    default_turn_timeout_secs,
 };
 use crate::config_program::installed_program;
 use crate::config_sign_in::SignInConfig;
@@ -38,6 +40,13 @@ const MAX_MANIFEST_LEN: u64 = 64 * 1024;
 const DRIVER_MARK: &str = "{driver}";
 /// What to run to install or fix a driver.
 const SYNC_HINT: &str = "run `ruvi --sync`";
+
+/// Why an agent with `tool_paths` doesn't start.
+const NO_TOOL_PATHS: &str = "`tool_paths` doesn't work: agents run only the programs in PATH and \
+     the ones Ruvi installs; remove it";
+/// Why an agent with `home_files` doesn't start.
+const NO_HOME_FILES: &str =
+    "`home_files` doesn't work: the harness sees none of your files outside the project; remove it";
 
 /// One agent the daemon can start, as the user wrote it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,18 +74,16 @@ pub struct AgentConfig {
     /// Plain environment variables; replaces the driver's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<BTreeMap<String, String>>,
-    /// Extra host paths the agent may read and execute; replaces the
-    /// driver's default.
+    /// Refused: it named programs outside `PATH` (harness ADR `0083`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_paths: Option<Vec<String>>,
+    pub tool_paths: Option<Value>,
     /// `false` leaves the provider's program to the user, instead of the one
     /// that Ruvi installs (harness ADR `0059`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<bool>,
-    /// Files placed in the agent's private home; replaces the driver's
-    /// default.
+    /// Refused: it named your files outside the project (harness ADR `0083`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home_files: Option<Vec<HomeFile>>,
+    pub home_files: Option<Value>,
     /// Directories in that home the agent may write; replaces the driver's
     /// default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,10 +114,10 @@ struct DriverDefaults {
     egress_hosts: Vec<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
-    #[serde(default)]
-    tool_paths: Vec<String>,
-    #[serde(default)]
-    home_files: Vec<HomeFile>,
+    /// Where the provider's own installer puts its program. Out of reach, so
+    /// it isn't used: Ruvi installs the program.
+    #[serde(default, rename = "tool_paths")]
+    _tool_paths: IgnoredAny,
     #[serde(default)]
     home_writable: Vec<String>,
     /// Only the driver sets these: they are what keeps the agent to the
@@ -198,6 +205,12 @@ impl AgentConfig {
             id: id.to_owned(),
             message,
         };
+        if self.tool_paths.is_some() {
+            return Err(shape(NO_TOOL_PATHS));
+        }
+        if self.home_files.is_some() {
+            return Err(shape(NO_HOME_FILES));
+        }
         let (command, defaults) = match (&self.command, &self.url) {
             (Some(_), Some(_)) => return Err(shape("set `command` or `url`, not both")),
             (None, None) => {
@@ -222,11 +235,8 @@ impl AgentConfig {
             command,
             egress_hosts: self.egress_hosts.clone().unwrap_or(defaults.egress_hosts),
             env: self.env.clone().unwrap_or(defaults.env),
-            tool_paths: self.tool_paths.clone().unwrap_or(defaults.tool_paths),
-            home_files: self.home_files.clone().unwrap_or(defaults.home_files),
             home_fixed: defaults.home_fixed,
-            // Files the user placed are their own choice of login.
-            sign_in: defaults.sign_in.filter(|_| self.home_files.is_none()),
+            sign_in: defaults.sign_in,
             home_writable: self.home_writable.clone().unwrap_or(defaults.home_writable),
             inject: self.inject.clone(),
             turn_timeout_secs: self.turn_timeout_secs,

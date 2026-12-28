@@ -1,5 +1,5 @@
 //! Runs an agent's console commands (`shell_cargo`, `shell_git`) for real:
-//! offline in Zone C (`bwrap --unshare-all` + Landlock), one global console
+//! offline in Zone C (a sandbox of Ruvi's service), one global console
 //! lease per command and a fresh private `TMPDIR` each time.
 
 use std::ffi::{OsStr, OsString};
@@ -15,6 +15,7 @@ use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, Sandboxes, ZoneCSpec,
 };
 
+use crate::chats::remove_tree;
 use crate::worktrees::AgentGit;
 
 /// Where programs keep what they can make again, and its directory in the
@@ -224,7 +225,7 @@ impl ZoneCCommand {
         let tmp_dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
         let cache_dir = tmp_dir.join(CACHE_DIR);
         // A daemon that died mid-command left its numbers to be used again.
-        let _ = fs::remove_dir_all(&cache_dir);
+        let _ = remove_tree(&cache_dir);
         let prepared = create_private_dir(&self.console_dir)
             .and_then(|()| create_private_dir(&tmp_dir))
             .and_then(|()| create_private_dir(&cache_dir))
@@ -253,7 +254,7 @@ impl ZoneCCommand {
         let outcome = self
             .sandboxes
             .run_zone_c_until(&spec, program_name, &os_args, input, stop);
-        let _ = fs::remove_dir_all(&tmp_dir);
+        let _ = remove_tree(&tmp_dir);
         let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         Ok(RawRun {
             exit_code: outcome.exit_code,

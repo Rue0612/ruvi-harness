@@ -1,7 +1,7 @@
 //! Lets the daemon reach a program that listens on the loopback of its zone,
 //! for a sign-in whose answer comes from the user's browser.
 //!
-//! The zone shares no network with the computer, so the trampoline leaves a
+//! The zone shares no network with the computer, so the relay leaves a
 //! Unix socket. A connection to it starts with the port, in two bytes.
 
 use std::io::{self, Read, Write};

@@ -1,15 +1,23 @@
-//! Where the daemon runs in these tests, and what was asked of `bwrap` there.
+//! Where the daemon runs in these tests, and what it asked for there.
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ruvi_harnessd::cartography::find_indexer;
 use ruvi_harnessd::git_reader::find_git;
 
-use super::fake_bwrap::{ASKED_DIR, DAEMON_ENV, SPLIT};
+use ruvi_plugin_sdk::services::SERVICES_ENV;
+
+use super::service::{self, SPLIT};
+
+/// Set for the daemon's side of the test, to the directory it all happens in.
+pub const DAEMON_ENV: &str = "RUVI_SANDBOXES_TEST_DAEMON";
+/// Holds a file for each sandbox.
+const ASKED_DIR: &str = "asked";
+const SOCKET: &str = "services";
 
 /// The proofs also read Git and parse, which have files of their own.
 pub const PROOFS: &str = "proofs";
@@ -24,17 +32,16 @@ const HOME_DIR: &str = "home";
 /// Where Git says its helpers are. The real place differs between computers,
 /// and so would the order of the mounts.
 const GIT_HELPERS_DIR: &str = "git-core";
-/// The same depth and beginning on every computer: mounts are sorted by both.
+/// The same beginning on every computer: mounts are sorted by it.
 const PARENT: &str = "/tmp";
 /// Length of a shim's name, which is a hash of the project's path.
 const SHIM_NAME_LEN: usize = 32;
 /// Names with a number or a random part, and what is written for them.
-const NAMES: [(&str, &str); 7] = [
+const NAMES: [(&str, &str); 6] = [
     ("agent-project-", "agent-project-N"),
     ("proofs-project-", "proofs-project-N"),
     ("lent-project-", "lent-project-N"),
     ("reader-project-", "reader-project-N"),
-    ("ruvi-ro-empty-", "ruvi-ro-empty-N"),
     ("merge-", "merge-N"),
     ("fake-", "fake-N"),
 ];
@@ -65,9 +72,9 @@ pub fn run_again() {
     for dir in &dirs {
         fs::create_dir(dir).unwrap();
     }
-    let [bin, daemon, home, _] = dirs;
-    let me = std::env::current_exe().unwrap();
-    symlink(&me, bin.join("bwrap")).unwrap();
+    let [bin, daemon, home, asked] = dirs;
+    let socket = root.join(SOCKET);
+    service::serve(&socket, asked);
     let helpers = root.join(GIT_HELPERS_DIR);
     fs::create_dir(&helpers).unwrap();
     let git = format!(
@@ -79,13 +86,14 @@ pub fn run_again() {
     script(&bin.join("cargo"), "");
     fs::copy(real, daemon.join(DAEMON_NAME)).unwrap();
     fs::copy(&indexer, daemon.join(indexer.file_name().unwrap())).unwrap();
-    let mut daemon = Command::new(me);
+    let mut daemon = Command::new(std::env::current_exe().unwrap());
     daemon
         .current_dir(&root)
         .env("PATH", &bin)
         .env("HOME", &home)
         .env("TMPDIR", &root)
         .env_remove("XDG_RUNTIME_DIR")
+        .env(SERVICES_ENV, &socket)
         .env(DAEMON_ENV, &root);
     let status = daemon.status().unwrap();
     assert!(status.success(), "{status}");
@@ -182,11 +190,7 @@ impl Place {
             let part = part.replace(self.root.to_str().unwrap(), "$ROOT");
             let part = part.split('/').map(plain).collect::<Vec<_>>().join("/");
             if at > 0 {
-                text.push(if at < 3 || part.starts_with("--") {
-                    '\n'
-                } else {
-                    ' '
-                });
+                text.push(if part.starts_with("--") { '\n' } else { ' ' });
             }
             text.push_str(&part.replace('\n', "\\n"));
         }

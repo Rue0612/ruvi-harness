@@ -35,7 +35,7 @@ fn join_daemon(dir: &Path, turns: Vec<JoinDaemonTurn>) -> JoinHandle<Vec<Value>>
         let mut seen_joins = Vec::new();
         for turn in turns {
             for _ in 0..CALLS_PER_TURN {
-                let (stream, _) = listener.accept_verified().unwrap();
+                let stream = listener.accept().unwrap();
                 let mut writer = stream.try_clone().unwrap();
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();

@@ -47,14 +47,14 @@ impl Agent {
     fn lock_in_git(&self, reason: &str) {
         let path = self.path.to_str().unwrap();
         run_git(
-            &self.fx.repo,
+            &self.fx.own(),
             &["worktree", "lock", "--reason", reason, "--", path],
         );
     }
 
     fn unlock_in_git(&self) {
         let path = self.path.to_str().unwrap();
-        run_git(&self.fx.repo, &["worktree", "unlock", "--", path]);
+        run_git(&self.fx.own(), &["worktree", "unlock", "--", path]);
     }
 
     /// Neither the cleaning nor `:harness discard` takes the files.
@@ -194,7 +194,7 @@ fn a_lock_of_an_older_version_stays_and_says_how_to_end_it() {
         let command = format!("git worktree unlock {}", agent.id);
         assert!(problem.contains(&command), "{problem}");
         let command: Vec<&str> = command.split(' ').skip(1).collect();
-        run_git(&agent.fx.repo, &command);
+        run_git(&agent.fx.own(), &command);
         agent.assert_can_go();
     }
 }

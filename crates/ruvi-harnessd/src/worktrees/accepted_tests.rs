@@ -101,7 +101,9 @@ fn the_branch_moves_and_the_agents_changes_stay() {
         format!("{new}\n{old}\n")
     );
     let late = fx.store.advance(path, &fx.agent.branch, (&old, &new));
-    assert!(matches!(late, Err(WorktreeError::Git(_))), "{late:?}");
+    assert!(late.is_err(), "{late:?}");
+    assert_eq!(fx.store.tip(path).unwrap(), new);
+    assert_eq!(git(path, &["status", "--porcelain"]), " M b.txt");
 }
 
 /// Only the marked commits are found, each with the one it is on.
@@ -136,9 +138,18 @@ fn accepted_code_is_no_unmerged_work() {
     assert!(!fx.store.is_merged(&fx.agent));
     let refused = fx.store.remove(&fx.agent.id, false);
     assert!(matches!(refused, Err(WorktreeError::Unmerged(_))));
+    // The user can bring it in by hand.
+    let own = fx.store.common_dir().to_string_lossy();
     git(
         &fx.repo,
-        &["merge", "--quiet", "--no-edit", &fx.agent.branch],
+        &[
+            "pull",
+            "--quiet",
+            "--no-rebase",
+            "--no-edit",
+            &own,
+            &fx.agent.branch,
+        ],
     );
     assert!(fx.store.is_merged(&fx.agent));
     fx.store.remove(&fx.agent.id, false).unwrap();
