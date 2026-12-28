@@ -258,6 +258,8 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_CLOSED => self.view_closed(params),
             #[cfg(unix)]
+            methods::UI_RESIZED => self.windows.models.resized(&self.host, &params),
+            #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
             methods::CHAT_MAP => self.chat_map(params),

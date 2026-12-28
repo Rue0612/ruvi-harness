@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agents::{AgentSlot, harness_mcp_servers};
-use crate::backend::{AgentBackend, BackendKind, SessionOpenRequest};
+use crate::backend::{AgentBackend, BackendKind, ModelDescriptor, SessionOpenRequest};
 use crate::chats::ChatKey;
 use crate::hidden_chars::show_hidden;
 use crate::last_agent;
@@ -129,9 +129,9 @@ impl Supervisor {
                 continue;
             }
             let asked = self.ask_driver(id);
-            let kept = asked.and_then(|models| {
-                let models = models.iter().map(String::as_str);
-                self.models.learn(id, models).map_err(|err| err.to_string())
+            let kept = asked.and_then(|models: Vec<ModelDescriptor>| {
+                let kept = self.models.learn(id, &models);
+                kept.map_err(|err| err.to_string())
             });
             if let Err(problem) = kept {
                 // The driver wrote it, so it isn't trusted.
@@ -142,7 +142,7 @@ impl Supervisor {
         problems
     }
 
-    fn ask_driver(&self, id: &str) -> Result<Vec<String>, String> {
+    fn ask_driver(&self, id: &str) -> Result<Vec<ModelDescriptor>, String> {
         let config = self.agent_config(id).map_err(|(_, problem)| problem)?;
         let own_program = self.own_program.as_deref();
         let own_program = own_program.ok_or("there is no sandbox to start it in")?;
@@ -153,7 +153,11 @@ impl Supervisor {
     fn list_models(&self, problems: &BTreeMap<&str, String>) -> Value {
         let known = self.config.agents.keys().filter(|id| self.can_start(id));
         let agents = known.map(|id| {
-            let mut agent = json!({ "id": id, "models": self.models.seen(id) });
+            let mut agent = json!({
+                "id": id,
+                "models": self.models.seen(id),
+                "resolved": self.models.resolved(id),
+            });
             if let Some(problem) = problems.get(id.as_str()) {
                 agent["problem"] = json!(problem);
             }

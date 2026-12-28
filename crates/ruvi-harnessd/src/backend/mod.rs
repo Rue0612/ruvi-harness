@@ -48,6 +48,9 @@ pub struct ModelDescriptor {
     /// Context window capacity in tokens, if reported.
     #[serde(default)]
     pub context_window: Option<u64>,
+    /// The exact model behind `id`, when the driver knows it.
+    #[serde(default)]
+    pub resolved_model: Option<String>,
 }
 
 /// Capabilities reported during backend initialization.
