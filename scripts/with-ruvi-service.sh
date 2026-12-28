@@ -88,4 +88,4 @@ until grep -q '^ready$' "$work/said"; do
   sleep 0.1
 done
 
-RUVI_SERVICES="$socket" "$@"
+RUVI_SERVICES="$socket" RUVI_HARNESS_TEST_RUVI="$built/debug/ruvi" "$@"
