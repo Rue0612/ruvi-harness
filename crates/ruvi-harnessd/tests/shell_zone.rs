@@ -157,7 +157,8 @@ fn a_command_has_an_empty_cache_that_goes_with_it() {
         return;
     }
     let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
-    // What a command of a daemon that died left, under the first number.
+    // What a command of a daemon that died left, under the first number. No
+    // other command gets it.
     let left = fx.path("agent/console/cmd-0/cache");
     fs::create_dir_all(&left).unwrap();
     fs::write(left.join("old"), "").unwrap();
@@ -171,6 +172,7 @@ fn a_command_has_an_empty_cache_that_goes_with_it() {
         assert!(cache.starts_with(fx.path("agent")), "{cache:?}");
         assert!(!cache.exists(), "{cache:?}");
     }
+    assert!(left.join("old").exists());
 }
 
 /// The cache comes with no new limit: a file takes 256 MiB and a command 300
