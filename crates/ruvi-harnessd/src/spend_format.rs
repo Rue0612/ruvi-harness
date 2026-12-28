@@ -1,7 +1,7 @@
 //! Human-readable formatting for token counts, disk space, USD spend, and soft budget
 //! warning thresholds shared across `ruvi-harnessd` and `ruvi-harness`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Percentage of a configured cap at which a one-time soft warning is emitted.
 pub const SOFT_WARNING_PERCENT: u64 = 80;
@@ -14,12 +14,16 @@ const GIB: u128 = 1 << 30;
 const HALF_CENT_MICROS: u128 = 5_000;
 
 /// Per-turn spend summary included in `agent/prompt` JSON-RPC responses.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnSpendSummary {
-    /// Tokens reported during this turn, if the agent reported token counts.
+    /// Tokens reported during this turn, if the agent reported token counts,
+    /// without those read again from a cache.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
+    /// Those read again from a cache, when there were any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_tokens: Option<u64>,
     /// Cost reported during this turn in USD microdollars, if reported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_micros: Option<u64>,
@@ -81,16 +85,19 @@ pub fn format_tokens(tokens: u64) -> String {
     format_tenths(b_tenths, 'B')
 }
 
-/// Formats a compact turn spend segment (for example, `4.2k tok · $0.08`), or
-/// `None` when neither tokens nor cost were reported.
+/// Formats a compact turn spend segment (for example, `4.2k tok · 90k cached ·
+/// $0.08`) with what was reported, or `None` when nothing was.
 #[must_use]
-pub fn format_turn_spend(tokens: Option<u64>, cost_micros: Option<u64>) -> Option<String> {
-    match (tokens, cost_micros) {
-        (Some(t), Some(c)) => Some(format!("{} tok · {}", format_tokens(t), format_usd(c))),
-        (Some(t), None) => Some(format!("{} tok", format_tokens(t))),
-        (None, Some(c)) => Some(format_usd(c)),
-        (None, None) => None,
-    }
+pub fn format_turn_spend(spent: &TurnSpendSummary) -> Option<String> {
+    let parts = [
+        spent.tokens.map(|n| format!("{} tok", format_tokens(n))),
+        spent
+            .cached_tokens
+            .map(|n| format!("{} cached", format_tokens(n))),
+        spent.cost_micros.map(format_usd),
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// Returns `true` when `used` has reached at least [`SOFT_WARNING_PERCENT`]% of
