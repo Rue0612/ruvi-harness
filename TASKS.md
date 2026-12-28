@@ -17,6 +17,17 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] E. Teams across two projects: both new versions tested together, provider merges first
 - [ ] After the Collective: send a message to an agent in the middle of its turn. Until then it waits for the turn to finish ([decision 0027](./docs/decisions/0027-messages-wait-for-the-turn.md))
 
+**Approved since, now**
+- [ ] A chat's next accepted review goes on the same pull request (Ruvi `T8.1`)
+- [ ] "Just make the pull request": a tool for the agent, and the secret check on what would be pushed (Ruvi `T8.3`)
+- [ ] The chat shows the number and address of the pull request (Ruvi `T8.2`)
+- [x] Each new chat is told your own rules and the project's `AGENTS.md` ([decision 0090](./docs/decisions/0090-the-rules-an-agent-is-told.md))
+- [ ] Your own rules in a separate file, named in `config.toml` (Ruvi `T8.7`)
+- [ ] Agents answer how to use Ruvi
+- [ ] The daily limit counts tokens read again from the cache apart
+- [ ] The Antigravity driver, brought forward from 3.2
+- [ ] A page for every screen and each choice on it (Ruvi `T8.5`)
+
 **1.0 Agent chat tab:** done.
 
 **1.1 Code maps** ([cartography](./docs/cartography-design.md), [walkthrough](./docs/walkthrough-design.md))
@@ -63,7 +74,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 ## v3: remote, routing and proofs
 
 - [ ] 3.1 Opt-in remote access (Tailscale, SSH or mTLS, no TCP port by default) and a queue that survives restarts
-- [ ] 3.2 Choosing a model by task, local models, more drivers, and an optional native mode
+- [ ] 3.2 Choosing a model by task, local models, more drivers (Antigravity moved to v1), and an optional native mode
 - [ ] 3.3 CI attack suite: null byte in a host, symlink escape, CVE-2026-25725, UDP and DNS from Zone C, canary, quotas across projects
 - [ ] 3.3 CI token benchmarks, and a decision on moving `collective` to its own repository
 - [ ] README and demo GIF for v3
@@ -77,3 +88,5 @@ No version yet.
 - [ ] `:harnessteach`: skip what you already know
 - [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
+- [ ] The map of the plan inside Ruvi, next to the architecture map: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. No design yet
+- [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet
