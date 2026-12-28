@@ -1,4 +1,4 @@
-# 0094. The daemon tells Ruvi when an agent is at work
+# 0095. The daemon tells Ruvi when an agent is at work
 
 Accepted, 2026-12-28.
 
