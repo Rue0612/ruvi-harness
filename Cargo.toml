@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.89"
@@ -35,9 +35,9 @@ allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
 
 [workspace.dependencies]
-collective = { version = "0.1.5", path = "crates/collective" }
-ruvi-harness-sandbox = { version = "0.1.5", path = "crates/ruvi-harness-sandbox" }
-ruvi-harnessd = { version = "0.1.5", path = "crates/ruvi-harnessd" }
+collective = { version = "0.1.6", path = "crates/collective" }
+ruvi-harness-sandbox = { version = "0.1.6", path = "crates/ruvi-harness-sandbox" }
+ruvi-harnessd = { version = "0.1.6", path = "crates/ruvi-harnessd" }
 # Pinned to a commit on Ruvi's main, so it only moves when this line changes.
 ruvi-plugin-sdk = { version = "0.3.0", git = "https://github.com/Rue0612/ruvi", rev = "cf156ba633d38d50ffa76e454943609eb0f807f9", features = ["tokio", "services"] }
 serde = { version = "1.0", features = ["derive"] }
