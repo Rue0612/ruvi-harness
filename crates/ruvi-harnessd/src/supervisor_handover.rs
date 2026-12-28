@@ -8,7 +8,8 @@ use crate::agents::AgentSlot;
 use crate::chats::{Chat, ChatKey};
 use crate::models::ModelChoice;
 use crate::supervisor::{
-    AGENT_ERROR, CHAT_ERROR, INVALID_PARAMS, RpcError, Supervisor, WORKTREE_ERROR, err_code,
+    AGENT_ERROR, CHAT_ERROR, INVALID_PARAMS, RESTARTING, RpcError, Supervisor, WORKTREE_ERROR,
+    err_code,
 };
 use crate::worktrees::WorktreeStore;
 
@@ -64,41 +65,54 @@ impl Supervisor {
         chat.unread = chat.title.is_some();
         (chat.backend, chat.model) = (choice.agent, choice.model);
 
-        if self.end_agent(&root, &id).is_none() {
+        // Its place stays taken, or another project could have it meanwhile.
+        let Some(ended) = self.agents.remove(&root, &id) else {
             return Err((INVALID_PARAMS, ENDED.to_owned()));
-        }
-        let changed = self.take_place(&store, &chat);
-        let (_, why) = match changed {
+        };
+        ended.stop();
+        let lease_id = ended.lease_id;
+        let changed = self
+            .check_session_budgets()
+            .and_then(|()| self.take_place(&store, &chat, lease_id));
+        let (code, why) = match changed {
             Ok(()) => return Ok(()),
             Err(err) => err,
         };
         let name = &chat.backend;
-        let back = self.take_place(&store, &before);
+        let back = self.take_place(&store, &before, lease_id);
         let then = match back {
             Ok(()) => format!("`{}` goes on", before.backend),
             Err((_, why)) => {
+                self.release_lease(lease_id);
                 self.tidy_chat(&slot.chat);
                 format!("`{}` did not come back: {why}", before.backend)
             }
         };
-        Err((
-            AGENT_ERROR,
-            format!("`{name}` can't take over: {why}. {then}"),
-        ))
+        // The next daemon can do it.
+        let code = if code == RESTARTING {
+            code
+        } else {
+            AGENT_ERROR
+        };
+        Err((code, format!("`{name}` can't take over: {why}. {then}")))
     }
 
-    /// Starts the agent of `chat`, which is kept only once it runs, and
+    /// Starts the agent of `chat` at the place `lease_id`, which stays the
+    /// caller's when it fails. The chat is kept only once it runs, and
     /// deletes the memory of any other.
-    fn take_place(&self, store: &WorktreeStore, chat: &Chat) -> Result<(), RpcError> {
+    fn take_place(
+        &self,
+        store: &WorktreeStore,
+        chat: &Chat,
+        lease_id: u64,
+    ) -> Result<(), RpcError> {
         let key = ChatKey::new(store.repo_root(), &chat.id).map_err(err_code(CHAT_ERROR))?;
         let config = self.agent_config(&chat.backend)?;
         let hold = self.chats.hold(&key).map_err(err_code(CHAT_ERROR))?;
         let (worktree, _) = store
             .get_or_remake(&chat.id, || self.saved_start(store))
             .map_err(err_code(WORKTREE_ERROR))?;
-        let lease_id = self.acquire_agent_lease(&chat.backend)?;
-        self.start_again(store, &worktree, &config, lease_id, hold, chat)
-            .inspect_err(|_| self.release_lease(lease_id))?;
+        self.start_again(store, &worktree, &config, lease_id, hold, chat)?;
         if let Err(err) = self.chats.forget_other_memories(&key, chat.memory) {
             eprintln!(
                 "ruvi-harnessd: chat `{}` keeps an old memory: {err}",

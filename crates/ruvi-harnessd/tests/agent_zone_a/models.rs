@@ -15,6 +15,9 @@ pub const REFUSED: &str = "refused";
 /// Set for a driver that must be asked without the user's files.
 pub const BARE_ENV: &str = "RUVI_AGENT_TEST_BARE";
 
+/// The exact model the fake driver names behind `SMALL`.
+const SMALL_EXACT: &str = "small-1";
+
 /// A driver that never ran says its models when asked, confined and without
 /// the user's login.
 pub fn a_driver_is_asked_for_its_models(fx: &Fixture) {
@@ -30,14 +33,17 @@ pub fn a_driver_is_asked_for_its_models(fx: &Fixture) {
         .iter()
         .find(|agent| agent["id"] == NEVER_RAN)
         .unwrap();
-    let expected = json!({ "id": NEVER_RAN, "models": [SMALL, LARGE, REFUSED] });
+    let resolved = json!({ SMALL: SMALL_EXACT });
+    let expected =
+        json!({ "id": NEVER_RAN, "models": [SMALL, LARGE, REFUSED], "resolved": resolved });
     assert_eq!(asked, &expected);
     println!("test a_driver_is_asked_for_its_models ... ok");
 }
 
 /// What the fake driver says it can do.
 pub fn capabilities() -> Value {
-    let models = [SMALL, LARGE, REFUSED].map(|id| json!({ "id": id, "label": id }));
+    let mut models = [SMALL, LARGE, REFUSED].map(|id| json!({ "id": id, "label": id }));
+    models[0]["resolved_model"] = json!(SMALL_EXACT);
     json!({ "protocolVersion": 1, "models": models })
 }
 

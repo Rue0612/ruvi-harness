@@ -13,10 +13,11 @@ use crate::explain::words::{Node, question, words_of};
 use crate::explain::{ExplanationStore, StoredExplanation};
 use crate::registry::RepoIdentity;
 use crate::review::hex;
+use crate::supervisor::leases::turn_text;
 use crate::supervisor::{
     REVIEW_ERROR, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
 };
-use crate::supervisor_agent::{AgentPromptParams, turn_text};
+use crate::supervisor_agent::AgentPromptParams;
 use crate::worktrees::WorktreeStore;
 
 /// Versions the cache key: raised when what is stored under it changes.
@@ -26,8 +27,8 @@ const CACHE_SCHEME: &str = "words1";
 #[serde(rename_all = "camelCase")]
 struct WordsParams {
     repo_path: PathBuf,
-    /// The agent that did the work. It must be running: only its session
-    /// knows why it changed what it did.
+    /// The agent that did the work: only its session knows why it changed
+    /// what it did, so a saved chat goes on for this.
     id: String,
     /// The commits of the review.
     base: String,
@@ -69,7 +70,7 @@ impl Supervisor {
         if req.kept_only || req.nodes.is_empty() {
             return Ok(json!({ "words": {}, "turnUsage": null }));
         }
-        let slot = self.agent_slot(&req.repo_path, &req.id)?;
+        let (slot, _) = self.slot_to_explain(&store, &req.repo_path, &req.id)?;
         let turn = self.run_turn(
             &slot,
             AgentPromptParams {
@@ -78,6 +79,7 @@ impl Supervisor {
                 prompt,
                 mode: Some(ExecutionMode::Plan),
                 confirm: false,
+                keep: false,
                 cancelled: None,
                 diagnostics: None,
                 marked: Vec::new(),
@@ -87,6 +89,7 @@ impl Supervisor {
         );
         self.close_if_idle(&slot);
         let turn = turn?;
+        self.refuse_cut(&slot, &turn)?;
         let words = words_of(&turn_text(&turn.report), &req.nodes, &slot.secrets);
         if !words.is_empty() && self.config.saved_chats_days > 0 {
             let entry = StoredExplanation {

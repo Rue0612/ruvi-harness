@@ -5,12 +5,13 @@
 //! Ruvi draws it and moves in it. While it is open, one call at a time waits
 //! in the daemon for something to change, so an idle map costs nothing.
 
+use crate::daemon::Daemon;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{INVALID_PARAMS, Level, methods};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
@@ -19,11 +20,12 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
 
 pub use crate::agents_map_cards::OnMap;
-use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, cards};
-use crate::agents_map_changes::changes;
+use crate::agents_map_cards::{Cards, LIMIT, MODEL, MUTED, NEW, OPEN, Running, WARN, cards, span};
+use crate::agents_map_changes::Shown;
 use crate::chat::Chats;
 use crate::home_facts::{Place, told};
 use crate::limits_view::Agent;
+use crate::other_ruvis_join::{Elsewhere, join};
 use crate::plan_view::PlanView;
 use crate::team_list::OnTeam;
 use crate::team_map::Born;
@@ -40,19 +42,20 @@ pub const RETRY: Duration = Duration::from_secs(5);
 /// Why no map opens in a Ruvi without its layout.
 const OLD_RUVI: &str = "this Ruvi has no map of agents (Ruvi decision 0042); update it";
 /// Why there is no map with a daemon that doesn't say what agents do.
-const OLD_DAEMON: &str =
-    "this ruvi-harnessd doesn't say what agents do; update it and start it again";
+const OLD_DAEMON: &str = "the harness's service is older than this plugin: run :Harness restart";
 
 /// The open map.
 struct Open {
     flow: u64,
     /// The agent of each card.
     agents: HashMap<String, OnMap>,
+    /// The card of each project of another Ruvi.
+    elsewhere: HashMap<PathBuf, String>,
     /// The goal or the task of each card of a team.
     teams: HashMap<String, OnTeam>,
     /// The project's map, to tidy it, and the daemon that keeps its places.
     tidy: Option<Tidy>,
-    socket: PathBuf,
+    socket: Daemon,
 }
 
 /// What the user chose on the map.
@@ -68,6 +71,8 @@ pub enum Chosen {
     Untidy,
     /// Open this one's chat.
     Agent(OnMap),
+    /// Say in which Ruvi this is.
+    Elsewhere(Elsewhere),
     /// Change the model of an agent.
     Model(OnModel),
     /// Change the spending limits of an agent.
@@ -125,14 +130,6 @@ struct Source {
     undo: Arc<Mutex<Vec<Born>>>,
 }
 
-/// What Ruvi shows.
-struct Shown {
-    /// The whole map, as an update.
-    update: Value,
-    /// Its cards say where they go.
-    placed: bool,
-}
-
 /// An update with the whole map.
 fn whole(flow: u64, nodes: &[Value], edges: &[Value], summary: &[Value]) -> Value {
     json!({ "flow": flow, "nodes": nodes, "edges": edges, "summary": summary })
@@ -146,6 +143,8 @@ impl Source {
         let needs = self.chats.needs();
         let mut running = running.clone();
         self.plans.mark(&mut running.teams);
+        let others = self.place.others.projects(own.as_deref());
+        join(&mut running, others);
         let mut map = cards(&running, &needs, own.as_deref(), &self.keys, &mut places);
         self.keep(&map.born);
         let undo = self.undo.lock().unwrap_or_else(PoisonError::into_inner);
@@ -166,14 +165,14 @@ impl Source {
         }
     }
 
-    async fn ask(&self, seen: Option<u64>) -> Result<Running, String> {
-        running(&self.place.socket, seen).await
+    async fn ask(&self, pause: Duration, seen: Option<u64>) -> Result<Running, String> {
+        running_after(pause, &self.place.socket, seen).await
     }
 }
 
 /// Asks the daemon for the agents, or for the next change after `seen`.
 /// A thread of its own waits, so that it never keeps the plugin running.
-pub async fn running(socket: &Path, seen: Option<u64>) -> Result<Running, String> {
+pub async fn running(socket: &Daemon, seen: Option<u64>) -> Result<Running, String> {
     let client = DaemonClient::new(socket);
     let (tx, rx) = oneshot::channel();
     std::thread::spawn(move || {
@@ -185,6 +184,24 @@ pub async fn running(socket: &Path, seen: Option<u64>) -> Result<Running, String
         let _ = tx.send(running);
     });
     rx.await.unwrap_or_else(|err| Err(err.to_string()))
+}
+
+async fn go_to_card(host: &Host, params: &Value) {
+    let went = host.request::<_, Value>(methods::UI_FLOW_FOCUS, params);
+    if let Err(err) = went.await {
+        eprintln!("ruvi-harness: cannot go to the card: {}", err.message);
+    }
+}
+
+/// Like [`running`], after a `pause`. Meanwhile the caller can go on showing
+/// what it hears from elsewhere.
+pub async fn running_after(
+    pause: Duration,
+    socket: &Daemon,
+    seen: Option<u64>,
+) -> Result<Running, String> {
+    tokio::time::sleep(pause).await;
+    running(socket, seen).await
 }
 
 impl AgentsMap {
@@ -220,11 +237,26 @@ impl AgentsMap {
             };
             json!({ "flow": open.flow, "node": card })
         };
-        if let Err(err) = host
-            .request::<_, Value>(methods::UI_FLOW_FOCUS, &params)
-            .await
-        {
-            eprintln!("ruvi-harness: cannot go to the card: {}", err.message);
+        go_to_card(host, &params).await;
+    }
+
+    /// Goes to the card of what is in another Ruvi, or to its project's.
+    pub async fn go_elsewhere(&self, host: &Host, to: &Elsewhere) {
+        let params = {
+            let open = self.lock();
+            let Some(open) = open.as_ref() else {
+                return;
+            };
+            let (project, id) = to.card();
+            let mut agents = open.agents.iter();
+            let its = |on: &OnMap| on.repo_root == project && Some(&*on.id) == id;
+            let agent = agents.find(|(_, on)| on.elsewhere && its(on));
+            let card = agent.map(|(card, _)| card.clone());
+            let card = card.or_else(|| open.elsewhere.get(project).cloned());
+            json!({ "flow": open.flow, "node": card })
+        };
+        if !params["node"].is_null() {
+            go_to_card(host, &params).await;
         }
     }
 
@@ -249,7 +281,10 @@ impl AgentsMap {
             plans: self.plans.clone(),
             undo: Arc::clone(&self.undo),
         };
-        let running = source.ask(None).await.map_err(|err| (Level::Warn, err))?;
+        let running = source
+            .ask(Duration::ZERO, None)
+            .await
+            .map_err(|err| (Level::Warn, err))?;
         let map = source.cards(&running);
         let params = json!({
             "title": TITLE,
@@ -266,13 +301,14 @@ impl AgentsMap {
                 _ => (Level::Error, format!("cannot open the map: {message}")),
             },
         )?;
-        let shown = Shown {
-            update: whole(flow, &map.nodes, &map.edges, &map.summary),
-            placed: map.placed,
-        };
+        let shown = Shown::new(
+            whole(flow, &map.nodes, &map.edges, &map.summary),
+            map.placed,
+        );
         *self.lock() = Some(Open {
             flow,
             agents: map.agents,
+            elsewhere: map.elsewhere,
             teams: map.teams,
             tidy: map.tidy,
             socket: source.place.socket.clone(),
@@ -283,11 +319,19 @@ impl AgentsMap {
 
     /// Shows every change until map `flow` closes.
     async fn follow(self, source: Source, flow: u64, mut running: Running, mut shown: Shown) {
+        // What the map shows by itself must not start a daemon.
+        let mut source = source;
+        source.place.socket = source.place.socket.passive();
         let mut problem = None;
         let mut heard = source.chats.news().listen();
         loop {
             {
-                let next = source.ask(problem.is_none().then_some(running.seen));
+                let late = if problem.is_some() {
+                    RETRY
+                } else {
+                    Duration::ZERO
+                };
+                let next = source.ask(late, problem.is_none().then_some(running.seen));
                 tokio::pin!(next);
                 // Shows what this Ruvi knows while the daemon has no news.
                 loop {
@@ -309,8 +353,9 @@ impl AgentsMap {
                     break;
                 }
             }
-            let pause = if problem.is_some() { RETRY } else { GROUPED };
-            tokio::time::sleep(pause).await;
+            if problem.is_none() {
+                tokio::time::sleep(GROUPED).await;
+            }
         }
     }
 
@@ -325,9 +370,7 @@ impl AgentsMap {
         shown: &mut Shown,
     ) -> bool {
         let map = source.cards(running);
-        let summary = problem.map_or(map.summary, |problem| {
-            vec![json!({ "text": problem, "style": "warn" })]
-        });
+        let summary = problem.map_or(map.summary, |problem| vec![span(problem, WARN)]);
         let update = whole(flow, &map.nodes, &map.edges, &summary);
         {
             let mut open = self.lock();
@@ -335,29 +378,9 @@ impl AgentsMap {
                 return false;
             };
             (open.agents, open.teams, open.tidy) = (map.agents, map.teams, map.tidy);
+            open.elsewhere = map.elsewhere;
         }
-        if update == shown.update {
-            return true;
-        }
-        // The cards of the older map have no place of their own, so it goes
-        // whole.
-        let news = if shown.placed && map.placed {
-            changes(&shown.update, &update)
-        } else {
-            update.clone()
-        };
-        let sent = source
-            .host
-            .request::<_, Value>(methods::UI_FLOW_UPDATE, &news);
-        let sent = sent.await;
-        if let Err(err) = &sent {
-            eprintln!("ruvi-harness: cannot update the map: {err}");
-        }
-        *shown = Shown {
-            update,
-            // Whole the next time, whatever Ruvi has now.
-            placed: map.placed && sent.is_ok(),
-        };
+        shown.send(&source.host, update, map.placed).await;
         true
     }
 
@@ -375,6 +398,13 @@ impl AgentsMap {
         let open = open.as_ref().filter(|open| params["flow"] == open.flow)?;
         let node = params["node"].as_str().unwrap_or_default();
         let action = params["action"].as_str().unwrap_or_default();
+        let elsewhere = open.agents.get(node).and_then(Elsewhere::of);
+        if let Some(elsewhere) = elsewhere.filter(|_| action != TIDY && action != UNTIDY) {
+            return Some(match action {
+                OPEN => Chosen::Elsewhere(elsewhere),
+                _ => Chosen::Nothing,
+            });
+        }
         Some(
             match (action, open.agents.get(node), open.teams.get(node)) {
                 (NEW, ..) => Chosen::New,

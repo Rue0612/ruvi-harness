@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -18,22 +19,33 @@ use ruvi_plugin_sdk::tokio::host::Host;
 /// Answers every request to `socket` with `answer`, or with each of an array
 /// of them, until the test ends.
 pub fn serve(socket: PathBuf, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
+    serve_live(socket, move |request, stream, _| {
+        if let Some(answer) = answer(request) {
+            let one = std::slice::from_ref(&answer);
+            for line in answer.as_array().map_or(one, Vec::as_slice) {
+                let _ = writeln!(stream, "{line}");
+            }
+        }
+    });
+}
+
+/// Gives every request to `socket` to `handle`, with what it writes to and
+/// what the client says next.
+pub fn serve_live(
+    socket: PathBuf,
+    handle: impl Fn(&Value, &mut UnixStream, &mut BufReader<UnixStream>) + Send + Sync + 'static,
+) {
     let listener = DaemonSocket::bind(socket).unwrap();
-    let answer = Arc::new(answer);
+    let handle = Arc::new(handle);
     std::thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept_verified() {
-            let answer = Arc::clone(&answer);
+        while let Ok(mut stream) = listener.accept() {
+            let handle = Arc::clone(&handle);
             std::thread::spawn(move || {
                 let mut line = String::new();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 reader.read_line(&mut line).unwrap();
-                if let Ok(request) = serde_json::from_str(&line)
-                    && let Some(answer) = answer(&request)
-                {
-                    let one = std::slice::from_ref(&answer);
-                    for line in answer.as_array().map_or(one, Vec::as_slice) {
-                        let _ = writeln!(stream, "{line}");
-                    }
+                if let Ok(request) = serde_json::from_str(&line) {
+                    handle(&request, &mut stream, &mut reader);
                 }
             });
         }
@@ -93,7 +105,7 @@ impl Daemon {
         Target {
             id: id.to_owned(),
             project_root: self.root(),
-            socket: self.socket(),
+            socket: self.socket().into(),
         }
     }
 }
@@ -170,6 +182,15 @@ impl Ruvi {
     pub fn answer(&self, call: &Value, result: &Value) {
         self.host
             .complete(&json!({ "id": call["id"], "result": result }));
+    }
+
+    /// Refuses the next call, which must be a `method`.
+    pub async fn refuse(&mut self, method: &str) {
+        let call = self.call().await;
+        assert_eq!(call["method"], method);
+        let error = json!({ "code": -32000, "message": "refused" });
+        self.host
+            .complete(&json!({ "id": call["id"], "error": error }));
     }
 
     /// Skips an answer to one of Ruvi's own requests.

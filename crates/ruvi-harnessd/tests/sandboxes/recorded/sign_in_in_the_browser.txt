@@ -1,0 +1,63 @@
+--mount-writable $ROOT/browser-data/sign-in/agent-fake/callback /run/ruvi-harness/callback
+--mount $ROOT/browser-data/sign-in/agent-fake/zone-start/proxy /run/ruvi-harness/proxy
+--mount-writable $ROOT/browser-data/shared/sign-in/agent-fake/new $ROOT/browser-data/shared/sign-in/agent-fake/kept
+--hide $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.cargo
+--hide $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.claude
+--mount /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.envrc
+--mount /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.git
+--mount /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.gitattributes
+--mount /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.gitmodules
+--mount /dev/null $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.mcp.json
+--hide $ROOT/browser-data/sign-in/agent-fake/zone-start/work/.ruvi
+--chdir $ROOT/browser-data/sign-in/agent-fake/zone-start/work
+--setenv DRIVER_MODE test
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv HOME $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp/home
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
+--setenv TOOL_DIR $ROOT/browser-data/shared/sign-in/agent-fake/kept
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/browser-data/sign-in/agent-fake/zone-start/git
+--read $ROOT/bin
+--read $ROOT/driver
+--read $ROOT/daemon/ruvi-harnessd
+--write /dev/null
+--write $ROOT/browser-data/sign-in/agent-fake/zone-start/work
+--write $ROOT/browser-data/sign-in/agent-fake/zone-start/tmp
+--write $ROOT/browser-data/shared/sign-in/agent-fake/kept
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/browser-data/sign-in/agent-fake/zone-start/work
+--execute $ROOT/bin
+--execute $ROOT/driver
+--execute $ROOT/daemon/ruvi-harnessd
+--listen-local /run/ruvi-harness/callback
+--loopback
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- $ROOT/daemon/ruvi-harnessd zone-relay
+--proxy-socket /run/ruvi-harness/proxy/proxy.sock
+--callback-socket /run/ruvi-harness/callback/callback.sock
+-- $ROOT/driver/driver
+--serve sign-in start

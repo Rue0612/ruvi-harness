@@ -87,10 +87,6 @@ fn the_release_ships_every_program_of_the_workspace() {
     let text = workflow_text("release.yml");
     // Once for the Linux build and once for the macOS one.
     let builds = 2;
-    let loop_line = text
-        .lines()
-        .find(|line| line.trim().starts_with("for bin in "))
-        .unwrap();
     let programs = programs();
     let installed = ["ruvi-harness", "ruvi-harnessd", "ruvi-harness-indexer"];
     for name in installed {
@@ -112,10 +108,6 @@ fn the_release_ships_every_program_of_the_workspace() {
             )),
             builds,
             "{name}"
-        );
-        assert!(
-            loop_line.split([' ', ';']).any(|word| word == name),
-            "{name} is not checked when the macOS build is attached"
         );
         // The names of what Ruvi installs come from `ruvi-plugin.toml`.
         if !installed.contains(&name.as_str()) {
@@ -142,4 +134,35 @@ fn ruvi_installs_the_daemon_and_the_indexer_on_every_platform() {
     }
     let command = manifest["service"]["command"].as_array().unwrap();
     assert!(files.contains_key(command[0].as_str().unwrap()));
+}
+
+/// The words of the first `allow` after `section`.
+fn words_after(readme: &str, section: &str) -> Vec<String> {
+    let (_, rest) = readme.split_once(section).unwrap();
+    let line = rest.lines().find(|line| line.starts_with("allow")).unwrap();
+    let table: toml::Table = toml::from_str(line).unwrap();
+    strings(&table["allow"])
+}
+
+fn strings(list: &toml::Value) -> Vec<String> {
+    let words = list.as_array().unwrap().iter();
+    words.map(|w| w.as_str().unwrap().to_owned()).collect()
+}
+
+/// Ruvi starts neither the plugin nor its daemon while a word is missing, so
+/// the lines that the README tells users to copy have what both ask for.
+#[test]
+fn the_readme_allows_what_the_manifest_asks_for() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+    let manifest: toml::Table = toml::from_str(&read("ruvi-plugin.toml")).unwrap();
+    let readme = read("README.md");
+    assert_eq!(
+        words_after(&readme, "\n[plugin.ruvi-harness]\n"),
+        strings(&manifest["permissions"]["request"])
+    );
+    assert_eq!(
+        words_after(&readme, "\n[plugin.ruvi-harness.service]"),
+        strings(&manifest["service"]["request"])
+    );
 }

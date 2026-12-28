@@ -1,18 +1,21 @@
 //! `review/prepare`: what an agent's work since a commit holds for Ruvi's
 //! `review/propose` (`docs/walkthrough-design.md` §2).
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_json::json;
 
-use ruvi_harness_sandbox::Bubblewrap;
+use ruvi_harness_sandbox::{SandboxError, Sandboxes};
 
 use crate::cartography::{
     DEFAULT_BLOB_TIMEOUT, Indexer, IndexerSandbox, TreeIndex, find_indexer, index_tree,
 };
 use crate::chats::ChatKey;
-use crate::git_reader::{GitReadError, GitReader, GitReaderSpec, ObjectId, SharedReader, TreeDiff};
+use crate::git_reader::{
+    GitReadError, GitReader, GitReaderSpec, ObjectId, SharedReader, TreeChange, TreeDiff,
+};
 use crate::review::{ReviewPlan, build_plan};
 use crate::supervisor::{
     INVALID_PARAMS, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
@@ -28,8 +31,6 @@ use collective::cartography::graph::SymbolGraph;
 const GIT_SHIMS_DIR: &str = "git-shims";
 /// In the answer's plan, the path of the test that judged the work.
 const JUDGING_TEST_FIELD: &str = "judgingTest";
-/// Objects directory inside a repository's common git directory.
-const OBJECTS_DIR: &str = "objects";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,54 +141,50 @@ impl Supervisor {
 
     /// The confined reader of the repository's objects.
     pub(crate) fn object_reader(&self, store: &WorktreeStore) -> Result<GitReader, RpcError> {
-        self.reader_spec(&store.common_dir().join(OBJECTS_DIR))
+        self.reader_spec(store.objects())
             .and_then(GitReader::open)
             .map_err(err_code(REVIEW_ERROR))
     }
 
     /// The confined reader of a copy's objects and of those it borrows.
     pub(crate) fn photo_reader(&self, photo: &Photo<'_>) -> Result<GitReader, RpcError> {
-        self.reader_spec(&photo.store().common_dir().join(OBJECTS_DIR))
-            .map(|spec| GitReaderSpec {
-                lender: Some(photo.lender()),
-                ..spec
-            })
+        self.reader_spec(photo.objects())
             .and_then(GitReader::open)
             .map_err(err_code(REVIEW_ERROR))
     }
 
-    /// The shared confined reader of `objects_dir`, which stays open across
-    /// calls and is opened again after a process failure or timeout.
+    /// The shared confined reader of `objects`, one directory and those it
+    /// borrows from. It stays open across calls and is opened again after a process failure or timeout.
     pub(crate) fn shared_object_reader<'a>(
         &'a self,
-        objects_dir: &'a Path,
+        objects: &'a [PathBuf],
     ) -> SharedReader<GitReader, impl Fn() -> Result<GitReader, GitReadError> + 'a> {
-        self.cartography.readers.reader(objects_dir, move || {
-            GitReader::open(self.reader_spec(objects_dir)?)
+        self.cartography.readers.reader(&objects[0], move || {
+            GitReader::open(self.reader_spec(objects.to_vec())?)
         })
     }
 
-    fn reader_spec(&self, objects_dir: &Path) -> Result<GitReaderSpec, GitReadError> {
-        let trampoline = self.trampoline.clone().ok_or(GitReadError::NoTrampoline)?;
-        GitReaderSpec::new(
-            trampoline,
-            self.collective.data_dir().join(GIT_SHIMS_DIR),
-            objects_dir.to_path_buf(),
-        )
+    fn reader_spec(&self, mut objects: Vec<PathBuf>) -> Result<GitReaderSpec, GitReadError> {
+        let own_program = self.own_program.clone().ok_or(GitReadError::NoTrampoline)?;
+        let shims = self.collective.data_dir().join(GIT_SHIMS_DIR);
+        let lenders = objects.split_off(1);
+        let spec = GitReaderSpec::new(own_program, shims, objects.remove(0))?;
+        Ok(GitReaderSpec { lenders, ..spec })
     }
 
     /// Where the indexer helper runs, or why it cannot.
     pub(crate) fn indexer_sandbox(&self) -> Result<IndexerSandbox, String> {
-        let trampoline = self.trampoline.clone().ok_or("no sandbox trampoline")?;
-        let helper = find_indexer(&trampoline)
+        let own_program = self
+            .own_program
+            .clone()
+            .ok_or("the harness cannot find its own program")?;
+        let helper = find_indexer(&own_program)
             .ok_or("the indexer helper is not installed next to the daemon")?;
-        let bubblewrap =
-            Bubblewrap::find(std::env::var_os("PATH").as_deref()).ok_or("bwrap is not in PATH")?;
-        Ok(IndexerSandbox {
-            bubblewrap,
-            trampoline,
-            helper,
-        })
+        let sandboxes = Sandboxes::new(own_program);
+        if !sandboxes.available() {
+            return Err(SandboxError::NoService.to_string());
+        }
+        Ok(IndexerSandbox { sandboxes, helper })
     }
 
     /// The symbol graphs of `trees`, parsing only blobs the shared cache
@@ -249,6 +246,25 @@ impl Supervisor {
 
 /// The changed paths of `diff` and how each changed.
 fn changed_files(diff: &TreeDiff) -> Vec<ChangedFile> {
+    // The files that went and came with each text.
+    let mut ends: BTreeMap<ObjectId, [Vec<&str>; 2]> = BTreeMap::new();
+    for change in &diff.changes {
+        let (blob, end) = match (change.old, change.new) {
+            (Some(old), None) => (old, 0),
+            (None, Some(new)) => (new, 1),
+            _ => continue,
+        };
+        ends.entry(blob).or_default()[end].push(&change.path);
+    }
+    // Where a text went is known only when there is one place it can be.
+    let same_text = |change: &TreeChange| {
+        let [old, new] = ends.get(&change.old.xor(change.new)?)?;
+        let ([old], [new]) = (old.as_slice(), new.as_slice()) else {
+            return None;
+        };
+        let other = if change.new.is_some() { old } else { new };
+        Some((*other).to_owned())
+    };
     diff.changes
         .iter()
         .filter_map(|change| {
@@ -264,7 +280,42 @@ fn changed_files(diff: &TreeDiff) -> Vec<ChangedFile> {
                 hidden: Vec::new(),
                 build_code: false,
                 script: false,
+                same_text: same_text(change),
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rename is known by its text, unless it could be more than one.
+    #[test]
+    fn a_text_in_one_new_place_is_a_rename() {
+        let blob = |digit: &str| ObjectId::parse(&digit.repeat(40)).ok();
+        let change = |path: &str, old: Option<ObjectId>, new: Option<ObjectId>| TreeChange {
+            path: path.to_owned(),
+            old,
+            new,
+            replaced: false,
+        };
+        let diff = TreeDiff {
+            changes: vec![
+                change("old.toml", blob("a"), None),
+                change("new.toml", None, blob("a")),
+                change("edited.toml", blob("a"), blob("b")),
+                change("empty.txt", blob("c"), None),
+                change("one.txt", None, blob("c")),
+                change("two.txt", None, blob("c")),
+            ],
+            ..TreeDiff::default()
+        };
+        let ends = changed_files(&diff).into_iter().map(|file| file.same_text);
+        let some = |path: &str| Some(path.to_owned());
+        assert_eq!(
+            ends.collect::<Vec<_>>(),
+            [some("new.toml"), some("old.toml"), None, None, None, None]
+        );
+    }
 }

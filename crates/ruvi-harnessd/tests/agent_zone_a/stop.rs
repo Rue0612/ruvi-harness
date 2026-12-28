@@ -6,6 +6,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ruvi_harnessd::worktrees::own::own_dir;
 use serde_json::{Value, json};
 
 use super::{
@@ -15,10 +16,15 @@ use super::{
 /// Prompt that makes the fake driver read nothing more and never answer.
 pub const DEAF_PROMPT: &str = "ignore the cancel";
 
-/// Prompt that makes the fake driver run [`LONG_COMMAND`].
+/// Prompt that makes the fake driver build a crate with [`LONG_BUILD`].
 pub const LONG_COMMAND_PROMPT: &str = "run a long command";
-/// Says that it runs, then takes longer than any command may.
-pub const LONG_COMMAND: &str = "touch running.txt; sleep 600";
+/// A build script that says that it runs, then takes longer than any command
+/// may.
+pub const LONG_BUILD: &str = r#"fn main() {
+    std::fs::write("running.txt", "").unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(600));
+}
+"#;
 /// The file it makes in the worktree.
 pub const RUNNING_FILE: &str = "running.txt";
 /// Time between two looks at something that is about to happen.
@@ -89,7 +95,7 @@ pub fn a_running_agents_worktree_stays(fx: &Fixture) {
     }
     let by_hand = Command::new("git")
         .arg("-C")
-        .arg(&fx.repo)
+        .arg(own_dir(&fx.data, &fx.repo))
         .args(["worktree", "remove", "--force", "--", worktree])
         .output()
         .unwrap();

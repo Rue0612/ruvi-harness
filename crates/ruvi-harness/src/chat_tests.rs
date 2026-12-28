@@ -21,7 +21,7 @@ fn target(dir: &Path) -> Target {
     Target {
         id: ID.to_owned(),
         project_root: PathBuf::from("/p"),
-        socket: dir.join(DEFAULT_SOCKET_NAME),
+        socket: dir.join(DEFAULT_SOCKET_NAME).into(),
     }
 }
 
@@ -98,7 +98,7 @@ fn daemon(dir: &Path, handlers: Vec<(&'static str, Handler)>) -> JoinHandle<()> 
         let count = handlers.lock().unwrap().len();
         let served: Vec<JoinHandle<()>> = (0..count)
             .map(|_| {
-                let (stream, _) = listener.accept_verified().unwrap();
+                let stream = listener.accept().unwrap();
                 let handlers = Arc::clone(&handlers);
                 std::thread::spawn(move || {
                     let mut writer = stream.try_clone().unwrap();
@@ -126,9 +126,14 @@ fn reply(writer: &mut UnixStream, request: &Value, result: &Value) {
     writeln!(writer, "{message}").unwrap();
 }
 
-fn start() -> Start {
+pub(super) fn start() -> Start {
     Start {
-        mode_key: "<Tab>".to_owned(),
+        keys: crate::config::KeysConfig {
+            switch_mode: "<Tab>".to_owned(),
+            change_model: String::new(),
+            change_limit: String::new(),
+            ..Default::default()
+        },
         ..Start::default()
     }
 }
@@ -210,7 +215,7 @@ async fn submit_prompts_the_agent_and_streams_its_output() {
                 assert_eq!(request["method"], "agent/prompt");
                 assert_eq!(
                     request["params"],
-                    json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "mode": "build", "confirm": true,
+                    json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "mode": "build", "confirm": true, "keep": true,
                         "diagnostics": [{ "message": "m" }], "help": null })
                 );
                 for (id, text) in [(ID, "Hel"), ("b-2", "not mine"), (ID, "lo")] {
@@ -314,7 +319,10 @@ async fn a_tool_question_waits_until_answered() {
                     .read_line(&mut line)
                     .unwrap();
                 let said: Value = serde_json::from_str(&line).unwrap();
-                assert_eq!(said["result"], json!({ "allow": true }));
+                assert_eq!(
+                    said["result"],
+                    json!({ "allow": true, "said": "allowed once" })
+                );
                 reply(writer, request, &json!({ "text": "ok" }));
             }),
         )],
@@ -391,6 +399,8 @@ async fn closing_an_idle_chat_calls_nobody() {
     assert!(chats.lock().is_empty());
 }
 
+#[path = "chat_ai_plan_tests.rs"]
+mod ai_plans;
 #[path = "chat_locate_tests.rs"]
 mod locating;
 #[path = "chat_marked_tests.rs"]

@@ -1,5 +1,5 @@
 //! Runs an agent's console commands (`shell_cargo`, `shell_git`) for real:
-//! offline in Zone C (`bwrap --unshare-all` + Landlock), one global console
+//! offline in Zone C (a sandbox of Ruvi's service), one global console
 //! lease per command and a fresh private `TMPDIR` each time.
 
 use std::ffi::{OsStr, OsString};
@@ -12,10 +12,11 @@ use std::time::Duration;
 
 use collective::compact::clean_line;
 use ruvi_harness_sandbox::{
-    DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, ZoneCSpec, ZoneLauncher,
+    DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, Sandboxes, ZoneCSpec,
 };
 
 use crate::worktrees::AgentGit;
+use crate::worktrees::closed::delete;
 
 /// Where programs keep what they can make again, and its directory in the
 /// command's `TMPDIR` (decision `0073`). The user's own is out of reach, and
@@ -100,7 +101,7 @@ pub struct ShellAnswer {
 #[derive(Debug)]
 pub struct ZoneCCommand {
     /// Builds and runs the sandbox.
-    pub launcher: ZoneLauncher,
+    pub sandboxes: Sandboxes,
     /// Console quota.
     pub leases: Arc<dyn CommandLeases>,
     /// The agent's task id, which holds the leases.
@@ -204,6 +205,22 @@ impl ZoneCCommand {
         self.run_until(setup, args, input, &RunStop::default())
     }
 
+    /// A temporary directory that no other command has or had: another
+    /// console may use the same parent at the same time, and a daemon that
+    /// died left some there.
+    fn new_tmp_dir(&self) -> std::io::Result<PathBuf> {
+        create_private_dir(&self.console_dir)?;
+        loop {
+            let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+            let dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
+            match fs::create_dir(&dir) {
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err),
+                Ok(()) => return create_private_dir(&dir).map(|()| dir),
+            }
+        }
+    }
+
     fn run_until(
         &self,
         setup: &CommandSetup<'_>,
@@ -220,23 +237,17 @@ impl ZoneCCommand {
             leases: self.leases.as_ref(),
             lease_id,
         };
-        let seq = self.seq.fetch_add(1, Ordering::Relaxed);
-        let tmp_dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
-        let cache_dir = tmp_dir.join(CACHE_DIR);
-        // A daemon that died mid-command left its numbers to be used again.
-        let _ = fs::remove_dir_all(&cache_dir);
-        let prepared = create_private_dir(&self.console_dir)
-            .and_then(|()| create_private_dir(&tmp_dir))
-            .and_then(|()| create_private_dir(&cache_dir))
-            .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir));
-        prepared.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
+        let not_started = |err| format!("{program}{NOT_STARTED}{err}");
+        let tmp_dir = self.new_tmp_dir().map_err(not_started)?;
+        create_private_dir(&tmp_dir.join(CACHE_DIR))
+            .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir))
+            .map_err(not_started)?;
         let canary_env_file = self
             .canary_env_file
             .as_deref()
             .filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()));
         let mut env = setup.env.to_vec();
-        env.extend(cache_dir.to_str().map(|dir| (CACHE_ENV, dir)));
-        let spec = ZoneCSpec {
+        let mut spec = ZoneCSpec {
             worktree: &self.worktree,
             git: self.git.zone(),
             tmp_dir: &tmp_dir,
@@ -246,14 +257,17 @@ impl ZoneCCommand {
             home: setup.home,
             limits: ResourceLimits::console_defaults(),
             timeout: setup.timeout,
-            extra_env: &env,
+            extra_env: &[],
         };
+        let cache_inside = spec.tmp_inside().join(CACHE_DIR);
+        env.extend(cache_inside.to_str().map(|dir| (CACHE_ENV, dir)));
+        spec.extra_env = &env;
         let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let program_name = OsStr::new(program);
         let outcome = self
-            .launcher
+            .sandboxes
             .run_zone_c_until(&spec, program_name, &os_args, input, stop);
-        let _ = fs::remove_dir_all(&tmp_dir);
+        let _ = delete(&tmp_dir);
         let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         Ok(RawRun {
             exit_code: outcome.exit_code,

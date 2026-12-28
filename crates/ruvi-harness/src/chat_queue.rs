@@ -17,12 +17,15 @@ use crate::chat_output::{TurnEnd, clean};
 use crate::mode::Mode;
 use ruvi_plugin_sdk::tokio::host::Host;
 
+/// Starts the block of a message that waits.
+const WAITS: &str = "waiting: ";
 /// Put in a waiting message's block once it is sent.
 const SENT: &str = "queued message, sent below";
 /// Why a message stays unsent.
 const CANCELLED: &str = "the turn was cancelled";
 const FAILED: &str = "the turn failed";
 const CLOSED: &str = "the chat was closed";
+const RUVI_CLOSED: &str = "Ruvi was closed";
 
 /// A message as the user sent it.
 #[derive(Clone)]
@@ -75,7 +78,7 @@ impl Outbox {
             state.running = true;
             return Some(message);
         }
-        let words = format!("waiting: {}", clean(&message.text));
+        let words = format!("{WAITS}{}", clean(&message.text));
         let block = feed.put(ChatBlockKind::Notice, &words);
         state.waiting.push_back((Some(block), message));
         None
@@ -117,7 +120,7 @@ impl Outbox {
         let mut back = Vec::new();
         for (block, message) in state.waiting.drain(..) {
             if let Some(block) = block {
-                feed.update(block, &format!("not sent, {why}: {}", clean(&message.text)));
+                feed.update(block, &not_sent(why, &clean(&message.text)));
             }
             back.push(message.text);
         }
@@ -125,6 +128,23 @@ impl Outbox {
             give_back(host.clone(), input, back.join("\n"));
         }
         None
+    }
+}
+
+fn not_sent(why: &str, text: &str) -> String {
+    format!("not sent, {why}: {text}")
+}
+
+/// The messages that `feed` read from the saved chat and that still wait: the
+/// Ruvi that had them is closed. They say so, and go back to the box `input`.
+pub fn give_back_left(host: &Host, input: u64, feed: &Feed) {
+    let mut back = Vec::new();
+    for (block, text) in feed.notices(WAITS) {
+        feed.update(block, &not_sent(RUVI_CLOSED, &text));
+        back.push(text);
+    }
+    if !back.is_empty() {
+        give_back(host.clone(), input, back.join("\n"));
     }
 }
 

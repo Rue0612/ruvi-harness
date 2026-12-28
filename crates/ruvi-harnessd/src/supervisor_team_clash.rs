@@ -20,6 +20,7 @@ use crate::supervisor_team_run::LONGEST_WAIT;
 use crate::supervisor_team_test::{TREE_DIR, TestPlace, open};
 use crate::team_goals::{ClashWhy, Reviewed, Side};
 use crate::team_judge::failure_together;
+use crate::worktrees::closed::delete;
 use crate::worktrees::{WorktreeStore, project_key};
 
 /// Directory under the daemon's data directory for these tests: one for each
@@ -260,7 +261,7 @@ impl Bench {
                 .remove_scratch(tree)
                 .map_err(|err| err.to_string())?;
         }
-        std::fs::remove_dir_all(&self.dir).map_err(|err| err.to_string())
+        delete(&self.dir).map_err(|err| err.to_string())
     }
 }
 

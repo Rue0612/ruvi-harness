@@ -8,11 +8,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::bwrap::{
+use crate::path_guard::PathEscapeError;
+use crate::request::Mount;
+use crate::worktree_guards::{DEV_NULL, check_not_symlink};
+use crate::zone_specs::{
     SandboxError, StubGuard, WORKTREE_DOT_ENV, WORKTREE_DOT_ENVRC, WORKTREE_DOT_GIT,
 };
-use crate::bwrap_args::{BindSource, DEV_NULL, check_not_symlink};
-use crate::path_guard::PathEscapeError;
 
 /// Files that hold secrets, also with a suffix (`.env.local`, `.envrc.private`).
 const SECRET_ENV_NAMES: [&str; 2] = [WORKTREE_DOT_ENV, WORKTREE_DOT_ENVRC];
@@ -21,19 +22,18 @@ const ALLOWED_ENV_TEMPLATE_SUFFIXES: &[&str] = &["example", "sample", "template"
 
 /// Mounts a mask over every `.env` secret file of `worktree`.
 pub(crate) fn collect_dot_env_guards(
-    binds: &mut BTreeMap<PathBuf, BindSource>,
+    mounts: &mut BTreeMap<PathBuf, Mount>,
     guard: &mut StubGuard,
     worktree: &Path,
-    empty_ro_dir: &Path,
     canary_env_file: Option<&Path>,
 ) -> Result<(), SandboxError> {
     for (path, is_dir) in secret_env_files(worktree)? {
-        let source = if is_dir {
-            empty_ro_dir.to_path_buf()
+        let mask = if is_dir {
+            Mount::nothing()
         } else {
-            PathBuf::from(DEV_NULL)
+            Mount::read_only(DEV_NULL)
         };
-        binds.insert(path, BindSource::ExactReadOnly(source));
+        mounts.insert(path, mask);
     }
     let dot_env = worktree.join(WORKTREE_DOT_ENV);
     let exists = check_not_symlink(worktree, &dot_env)?;
@@ -41,7 +41,7 @@ pub(crate) fn collect_dot_env_guards(
         if !exists {
             guard.push_absent_file(dot_env.clone());
         }
-        binds.insert(dot_env, BindSource::ExactReadOnly(canary.to_path_buf()));
+        mounts.insert(dot_env, Mount::read_only(canary));
     }
     Ok(())
 }

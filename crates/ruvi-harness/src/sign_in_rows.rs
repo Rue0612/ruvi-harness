@@ -7,6 +7,7 @@ use ruvi_plugin_sdk::protocol::{Span, Style};
 use serde::Deserialize;
 
 use crate::chat_output::clean;
+use crate::fit;
 use crate::mode::span;
 
 /// Columns of the names of an account's facts, and of an agent's.
@@ -33,7 +34,7 @@ pub struct SignIn {
     /// Why the program could not say who is signed in.
     #[serde(default)]
     pub problem: Option<String>,
-    /// What `egress_hosts` must say first, when it doesn't.
+    /// What `sites` must say first, when it doesn't.
     #[serde(default)]
     pub missing: Option<Vec<String>>,
     pub kept_in: PathBuf,
@@ -109,12 +110,15 @@ pub struct Screen {
     pub title: String,
     pub lines: Vec<Vec<Span>>,
     pub rows: Vec<Row>,
+    /// The columns of the window, when Ruvi says them.
+    cols: Option<u16>,
 }
 
 impl Screen {
-    fn new(title: String) -> Self {
+    fn new(title: String, cols: Option<u16>) -> Self {
         let mut screen = Self {
             title,
+            cols,
             ..Self::default()
         };
         screen.blank();
@@ -138,8 +142,15 @@ impl Screen {
         self.add(vec![span(text, Style::Normal)], row);
     }
 
-    fn fact(&mut self, name: &str, value: impl Into<String>) {
-        let name = span(format!("{name:NAME_COLUMNS$}"), Style::Muted);
+    /// The columns left after `used` ones.
+    fn room(&self, used: usize) -> usize {
+        self.cols
+            .map_or(usize::MAX, |cols| usize::from(cols).saturating_sub(used))
+    }
+
+    fn fact(&mut self, name: &str, value: &str) {
+        let name = span(fit::pad(name, NAME_COLUMNS), Style::Muted);
+        let value = fit::cut_end(value, self.room(NAME_COLUMNS));
         self.add(vec![name, span(value, Style::Normal)], Row::Text);
     }
 
@@ -151,23 +162,26 @@ impl Screen {
     }
 }
 
-/// The lines of `page`. `problem` is what went wrong last.
+/// The lines of `page`, in a window of `cols` columns when Ruvi says them.
+/// `problem` is what went wrong last.
 #[must_use]
-pub fn screen(agents: &[SignIn], page: &Page, problem: Option<&str>) -> Screen {
+pub fn screen(agents: &[SignIn], page: &Page, problem: Option<&str>, cols: Option<u16>) -> Screen {
     let one = |at: usize| agents.get(at);
     let shown = match page {
         Page::Agents => None,
-        Page::Agent(at) => one(*at).map(|one| agent(one, *at, problem)),
-        Page::Waiting(at, browser) => one(*at).map(|one| waiting(one, browser)),
+        Page::Agent(at) => one(*at).map(|one| agent(one, *at, problem, cols)),
+        Page::Waiting(at, browser) => one(*at).map(|one| waiting(one, browser, cols)),
     };
-    shown.unwrap_or_else(|| list(agents))
+    shown.unwrap_or_else(|| list(agents, cols))
 }
 
-fn list(agents: &[SignIn]) -> Screen {
-    let mut screen = Screen::new("Sign-ins".to_owned());
+fn list(agents: &[SignIn], cols: Option<u16>) -> Screen {
+    let mut screen = Screen::new("Sign-ins".to_owned(), cols);
     for (at, one) in agents.iter().enumerate() {
-        let name = format!("{:NAME_COLUMNS$}", clean(&one.agent));
-        screen.add(vec![span(name, Style::Normal), one.who()], Row::Show(at));
+        let name = fit::column(&clean(&one.agent), NAME_COLUMNS);
+        let mut who = one.who();
+        who.text = fit::cut_end(&who.text, screen.room(NAME_COLUMNS));
+        screen.add(vec![span(name, Style::Normal), who], Row::Show(at));
     }
     if agents.is_empty() {
         screen.text("No agent keeps a sign-in in the harness.", Style::Muted);
@@ -175,25 +189,25 @@ fn list(agents: &[SignIn]) -> Screen {
     screen
 }
 
-fn agent(one: &SignIn, at: usize, problem: Option<&str>) -> Screen {
+fn agent(one: &SignIn, at: usize, problem: Option<&str>, cols: Option<u16>) -> Screen {
     let name = clean(&one.name);
     let problem = problem.or(one.problem.as_deref());
     if let Some(account) = &one.account {
-        return signed_in(one, account, at, problem);
+        return signed_in(one, account, at, problem, cols);
     }
-    let mut screen = Screen::new(format!("Set up {name} for the agents"));
+    let mut screen = Screen::new(format!("Set up {name} for the agents"), cols);
     if let Some(problem) = problem {
         screen.problem(problem);
     }
-    screen.text("The agents get a sign-in of their own.", Style::Normal);
-    let untouched = format!("The {name} you already use on this computer is not touched.");
-    screen.text(untouched, Style::Normal);
-    screen.blank();
     if let Some(sites) = &one.missing {
         missing(&mut screen, one, sites);
         screen.choice("Close", Row::Close);
         return screen;
     }
+    screen.text("The agents get a sign-in of their own.", Style::Normal);
+    let untouched = format!("The {name} you already use on this computer is not touched.");
+    screen.text(untouched, Style::Normal);
+    screen.blank();
     never_sees(&mut screen, one);
     screen.choice(format!("Sign in with your {name} plan"), Row::Start(at));
     screen.choice("Not now", Row::Close);
@@ -203,19 +217,25 @@ fn agent(one: &SignIn, at: usize, problem: Option<&str>) -> Screen {
 /// The user opens every site by hand, so this only says what to write.
 fn missing(screen: &mut Screen, one: &SignIn, sites: &[String]) {
     let program = clean(&one.program);
-    let why = format!("{program} signs in at a site that config.toml doesn't open yet.");
+    let why = format!("{program} needs a site that config.toml doesn't open yet.");
     screen.text(why, Style::Warn);
-    screen.text(
-        "Write this there, and start ruvi-harnessd again:",
-        Style::Normal,
-    );
+    screen.text("Write this there and save:", Style::Normal);
     screen.blank();
     let table = clean(&one.agent);
     let table = format!("[plugin.ruvi-harness.config.agents.{table}]");
     screen.text(table, Style::Accent);
     let sites: Vec<String> = sites.iter().map(|s| format!("\"{}\"", clean(s))).collect();
-    let line = format!("egress_hosts = [{}]", sites.join(", "));
+    let line = format!("sites = [{}]", sites.join(", "));
     screen.text(line, Style::Accent);
+    screen.blank();
+    screen.text(
+        "The harness restarts by itself once no agent works.",
+        Style::Normal,
+    );
+    screen.text(
+        ":Harness restart does it now, and stops the agents at work.",
+        Style::Normal,
+    );
     screen.blank();
 }
 
@@ -226,9 +246,9 @@ fn never_sees(screen: &mut Screen, one: &SignIn) {
     screen.blank();
 }
 
-fn waiting(one: &SignIn, browser: &Browser) -> Screen {
+fn waiting(one: &SignIn, browser: &Browser, cols: Option<u16>) -> Screen {
     let (name, program) = (clean(&one.name), clean(&one.program));
-    let mut screen = Screen::new(format!("Sign in to {name}"));
+    let mut screen = Screen::new(format!("Sign in to {name}"), cols);
     let says = match browser {
         Browser::NoPage => format!("{program} is getting its page ready."),
         Browser::Asking => format!("Ruvi asks if it may open the page of {program}."),
@@ -243,7 +263,8 @@ fn waiting(one: &SignIn, browser: &Browser) -> Screen {
     if let Browser::Failed(_, address) = browser {
         screen.text("Open this address yourself, as one line:", Style::Normal);
         let address: Vec<char> = clean(address).chars().collect();
-        for part in address.chunks(ADDRESS_COLUMNS) {
+        let columns = screen.room(0).clamp(1, ADDRESS_COLUMNS);
+        for part in address.chunks(columns) {
             screen.text(part.iter().collect::<String>(), Style::Accent);
         }
         screen.blank();
@@ -262,22 +283,31 @@ fn waiting(one: &SignIn, browser: &Browser) -> Screen {
     screen
 }
 
-fn signed_in(one: &SignIn, account: &Account, at: usize, problem: Option<&str>) -> Screen {
+fn signed_in(
+    one: &SignIn,
+    account: &Account,
+    at: usize,
+    problem: Option<&str>,
+    cols: Option<u16>,
+) -> Screen {
     let (name, program) = (clean(&one.name), clean(&one.program));
-    let mut screen = Screen::new(format!("{name} sign-in"));
+    let mut screen = Screen::new(format!("{name} sign-in"), cols);
     if let Some(problem) = problem {
         screen.problem(problem);
     }
-    screen.fact("Account", account.shown());
+    screen.fact("Account", &account.shown());
     if let Some(plan) = &account.plan {
-        screen.fact("Plan", format!("{name} {}", capitalized(&clean(plan))));
+        screen.fact("Plan", &format!("{name} {}", capitalized(&clean(plan))));
     }
     if let Some(ends) = &account.ends_at {
-        screen.fact("Sign-in ends", clean(ends));
+        screen.fact("Sign-in ends", &clean(ends));
     }
     screen.fact("Used by", "the agents of Ruvi only");
-    screen.fact("Kept by", program);
-    screen.fact("Kept in", clean(&short(&one.kept_in)));
+    screen.fact("Kept by", &program);
+    let room = screen.room(NAME_COLUMNS);
+    let kept_in = clean(&short(&one.kept_in, room.min(PATH_COLUMNS)));
+    // A folder name alone may still be too long.
+    screen.fact("Kept in", &fit::cut_start(&kept_in, room));
     screen.blank();
     screen.choice("Sign in with another account", Row::Start(at));
     screen.choice("Sign out", Row::SignOut(at));
@@ -291,15 +321,15 @@ fn capitalized(text: &str) -> String {
 }
 
 /// `path` with `~` for the home directory, and without its middle when it
-/// doesn't fit in a line.
-fn short(path: &Path) -> String {
+/// doesn't fit in `columns`.
+fn short(path: &Path, columns: usize) -> String {
     let inside = std::env::home_dir().and_then(|home| path.strip_prefix(home).ok());
     let whole = inside.map_or_else(
         || path.display().to_string(),
         |rest| format!("~/{}", rest.display()),
     );
     let parts: Vec<&str> = whole.split('/').collect();
-    if whole.chars().count() <= PATH_COLUMNS || parts.len() <= PATH_START + PATH_END {
+    if fit::width(&whole) <= columns || parts.len() <= PATH_START + PATH_END {
         return whole;
     }
     let (start, end) = (&parts[..PATH_START], &parts[parts.len() - PATH_END..]);

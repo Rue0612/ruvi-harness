@@ -1,7 +1,6 @@
 //! Starting an agent on [`Supervisor`]: a new one, or the one a saved chat
 //! goes on with (harness ADR `0003`, decision `0024`).
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,6 +13,7 @@ use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_help::WithHelp;
 use crate::agent_mcp_service::AgentToolService;
+use crate::agent_rules::{self, MAX_PROJECT_RULES_BYTES, PROJECT_RULES_FILE};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
@@ -25,6 +25,8 @@ use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
+use crate::sign_in::SignInError;
+use crate::supervisor::end::restarting;
 use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
     err_code, parse_params,
@@ -32,6 +34,7 @@ use crate::supervisor::{
 use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
 use crate::supervisor_models::check_name;
 use crate::supervisor_team_talk::AgentTalk;
+use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
 
 /// The agent's own git directory, inside its directory.
@@ -58,6 +61,8 @@ struct Start<'a> {
     hold: Hold,
     /// The chat to go on with.
     resume: Option<&'a Chat>,
+    /// The user's saved files, when they were just looked up.
+    saved: Option<&'a str>,
 }
 
 impl Supervisor {
@@ -107,6 +112,7 @@ impl Supervisor {
                             lease_id,
                             hold,
                             resume: None,
+                            saved: Some(&start),
                         })
                     });
                 started.inspect_err(|_| {
@@ -186,6 +192,7 @@ impl Supervisor {
             lease_id,
             hold,
             resume: Some(chat),
+            saved: None,
         })
     }
 
@@ -227,12 +234,31 @@ impl Supervisor {
         }
     }
 
-    /// What the agent of a chat that goes on hears before anything else.
+    /// What the agent hears before anything else: the rules, when its
+    /// conversation starts, and what happened to a chat that goes on.
     fn told_at_start(&self, start: &Start<'_>) -> Result<Option<String>, RpcError> {
-        match start.resume {
-            Some(chat) => self.told_first(chat, start.hold.key()),
-            None => Ok(None),
+        let mut told = Vec::new();
+        if !start.resume.is_some_and(Chat::has_session) {
+            told.extend(self.rules(start.store, start.saved)?);
         }
+        if let Some(chat) = start.resume {
+            told.extend(self.told_first(chat, start.hold.key())?);
+        }
+        Ok((!told.is_empty()).then(|| told.join("\n\n")))
+    }
+
+    /// The user's rules and the project's, from the user's `saved` files and
+    /// never from an agent's (decision 0090).
+    fn rules(
+        &self,
+        store: &WorktreeStore,
+        saved: Option<&str>,
+    ) -> Result<Option<String>, RpcError> {
+        let project = saved
+            .map_or_else(|| self.saved_start(store), |saved| Ok(saved.to_owned()))
+            .and_then(|saved| store.text_at(&saved, PROJECT_RULES_FILE, MAX_PROJECT_RULES_BYTES))
+            .map_err(err_code(WORKTREE_ERROR))?;
+        Ok(agent_rules::tell(&self.config.rules, &project))
     }
 
     /// An agent's own `tools`, with what it shares with others: accepted
@@ -258,7 +284,7 @@ impl Supervisor {
             store,
             ..
         } = start;
-        let trampoline = self.trampoline.clone().ok_or_else(|| {
+        let own_program = self.own_program.clone().ok_or_else(|| {
             let problem = "cannot find the ruvi-harnessd executable";
             (AGENT_ERROR, problem.to_owned())
         })?;
@@ -283,7 +309,7 @@ impl Supervisor {
                 .worktree_git(worktree)
                 .map_err(err_code(WORKTREE_ERROR))?,
             agent_dir: &agent_dir,
-            trampoline: &trampoline,
+            own_program: &own_program,
             commands: commands.clone(),
         };
         let (tools, accepted) = self.console_tools(place, &turn_mode, &asks);
@@ -300,14 +326,14 @@ impl Supervisor {
         let claim = Arc::new(claim(store, worktree, start.hold)?);
         let sign_in = self.sign_in_of(backend, start.config);
         let launched = launch(&LaunchInputs {
-            limits: self.limits.saved(),
+            limits: self.limits.get(),
             backend_id: backend,
             config: start.config,
             worktree,
             store,
             git,
             agent_dir: agent_dir.clone(),
-            trampoline: &trampoline,
+            own_program: &own_program,
             lease_id: start.lease_id,
             mcp_service: tools,
             turn_mode,
@@ -343,15 +369,14 @@ impl Supervisor {
                 }
             });
         let (slot, capabilities) = kept.inspect_err(|_| {
-            let _ = fs::remove_dir_all(&agent_dir);
+            let _ = delete(&agent_dir);
         })?;
         let slot = self.agents.insert(slot);
         self.clean_worktrees_later(store);
         // The home only offers another agent first without it.
-        let _ = last_agent::save(data_dir, backend);
+        let _ = last_agent::save(&self.shared, backend);
         // The list to choose from only misses them.
-        let models = capabilities.models.iter().map(|model| model.id.as_str());
-        let _ = self.models.learn(backend, models);
+        let _ = self.models.learn(backend, &capabilities.models);
         Ok((slot.info.clone(), capabilities))
     }
 }
@@ -360,7 +385,7 @@ impl Supervisor {
 fn claim(store: &WorktreeStore, worktree: &AgentWorktree, chat: Hold) -> Result<Claim, RpcError> {
     let lock = store.lock_for_agent(&worktree.id);
     Ok(Claim {
-        _worktree: lock.map_err(err_code(WORKTREE_ERROR))?,
+        _worktree: Some(lock.map_err(err_code(WORKTREE_ERROR))?),
         chat,
     })
 }
@@ -385,8 +410,23 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
 
 fn launch_error(err: &LaunchError) -> RpcError {
     let code = match err {
+        LaunchError::SignIn(SignInError::Leaves) => return restarting(),
         LaunchError::NotSignedIn(_) => NOT_SIGNED_IN,
         _ => AGENT_ERROR,
     };
     (code, err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::supervisor::RESTARTING;
+
+    /// The client sends it again, and a team isn't paused for it.
+    #[test]
+    fn a_start_that_the_end_of_the_daemon_cut_is_no_failure() {
+        let code = |err| launch_error(&LaunchError::SignIn(err)).0;
+        assert_eq!(code(SignInError::Leaves), RESTARTING);
+        assert_eq!(code(SignInError::Failed(String::new())), AGENT_ERROR);
+    }
 }

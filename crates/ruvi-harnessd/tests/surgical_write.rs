@@ -1,38 +1,22 @@
 //! The edit tools' writer in a real Zone C: it replaces a worktree file in
 //! one rename, keeps its mode, leaves it unchanged when a write stops
 //! partway, and a link inside the worktree cannot carry the write outside
-//! it, because the kernel confines Zone C's writes. Needs bwrap, so it runs
+//! it, because the kernel confines Zone C's writes. Needs Ruvi's service, so it runs
 //! in Linux CI and is skipped elsewhere.
 #![cfg(target_os = "linux")]
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, RunStop, ZoneLauncher};
+use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, RunStop, Sandboxes};
 use ruvi_harnessd::agent_file_create::FileCreator;
 use ruvi_harnessd::agent_surgical_edit::{FileWriter, ZoneCWriter};
 use ruvi_harnessd::agent_zone_c::{CommandLeases, CommandSetup, ZoneCCommand};
 use ruvi_harnessd::worktrees::AgentGit;
 
-/// Whether Zone C can run here; Linux CI must be able to, so there a
-/// missing `bwrap` fails the test instead of skipping it.
-fn zone_c_available() -> bool {
-    let works = Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "true"])
-        .status()
-        .is_ok_and(|s| s.success());
-    if !works {
-        assert!(
-            std::env::var_os("GITHUB_ACTIONS").is_none(),
-            "bwrap must work in CI"
-        );
-        println!("skipped surgical_write: bwrap is missing or not permitted");
-    }
-    works
-}
+mod service;
 
 /// Grants every lease.
 #[derive(Debug)]
@@ -57,10 +41,7 @@ fn writer_with_path(
 ) -> ZoneCWriter {
     ZoneCWriter {
         zone: Arc::new(ZoneCCommand {
-            launcher: ZoneLauncher::new(
-                PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
-                path_var.as_deref(),
-            ),
+            sandboxes: Sandboxes::new(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"))),
             leases: Arc::new(NoQuota),
             task_id: "probe-1".to_owned(),
             worktree: worktree.to_path_buf(),
@@ -78,7 +59,7 @@ fn writer_with_path(
 /// still takes all its steps, so no temporary file stays in the worktree.
 #[test]
 fn an_edit_finishes_when_the_agent_is_stopped() {
-    if !zone_c_available() {
+    if !service::is_there("surgical_write") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -103,7 +84,7 @@ fn an_edit_finishes_when_the_agent_is_stopped() {
 /// The writer replaces a worktree file with exactly the bytes it is given.
 #[test]
 fn writes_a_worktree_file() {
-    if !zone_c_available() {
+    if !service::is_there("surgical_write") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -133,7 +114,7 @@ fn writes_a_worktree_file() {
 /// A link in the worktree pointing outside it cannot take the write there.
 #[test]
 fn a_link_out_of_the_worktree_is_not_written_through() {
-    if !zone_c_available() {
+    if !service::is_there("surgical_write") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -154,7 +135,7 @@ fn a_link_out_of_the_worktree_is_not_written_through() {
 #[test]
 fn a_write_that_stops_partway_leaves_the_file_unchanged() {
     use std::os::unix::fs::PermissionsExt;
-    if !zone_c_available() {
+    if !service::is_there("surgical_write") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -188,7 +169,7 @@ fn a_write_that_stops_partway_leaves_the_file_unchanged() {
 #[test]
 fn a_write_keeps_the_file_mode() {
     use std::os::unix::fs::PermissionsExt;
-    if !zone_c_available() {
+    if !service::is_there("surgical_write") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -210,7 +191,7 @@ fn a_write_keeps_the_file_mode() {
 #[test]
 fn creates_a_file_and_its_directories() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    if !zone_c_available() {
+    if !service::is_there("surgical_write") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -232,7 +213,7 @@ fn creates_a_file_and_its_directories() {
 /// was, and so is everything outside the worktree.
 #[test]
 fn a_taken_name_is_never_overwritten() {
-    if !zone_c_available() {
+    if !service::is_there("surgical_write") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

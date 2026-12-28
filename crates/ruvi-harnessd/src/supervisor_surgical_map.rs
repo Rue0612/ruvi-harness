@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use collective::cartography::symbol::FileSymbols;
@@ -31,12 +31,10 @@ use crate::worktrees::WorktreeStore;
 
 /// The exit code of a run that succeeded.
 const EXIT_OK: i32 = 0;
-/// Objects directory inside a repository's common git directory.
-const OBJECTS_DIR: &str = "objects";
 
 /// Internal backend seam so [`WorktreeMap`]'s caching, range-slicing, and
 /// query-scoped dirty-file filtering are regression-tested and benchmarked
-/// without requiring `bwrap`.
+/// without a sandbox.
 pub(crate) trait MapBackend {
     fn status(&self) -> Result<WorktreeStatus, String>;
     fn committed(&self, head: &str) -> Result<Arc<TreeSymbols>, String>;
@@ -51,7 +49,7 @@ pub struct WorktreeMap {
     worktree: PathBuf,
     git: Arc<ShellGit>,
     reads: Arc<SurgicalReads>,
-    objects_dir: OnceLock<PathBuf>,
+    objects: OnceLock<Vec<PathBuf>>,
 }
 
 impl WorktreeMap {
@@ -69,18 +67,17 @@ impl WorktreeMap {
             worktree,
             git,
             reads,
-            objects_dir: OnceLock::new(),
+            objects: OnceLock::new(),
         }
     }
 
-    fn objects_dir(&self) -> Result<&Path, String> {
-        if let Some(dir) = self.objects_dir.get() {
-            return Ok(dir.as_path());
+    fn objects(&self) -> Result<&[PathBuf], String> {
+        if let Some(objects) = self.objects.get() {
+            return Ok(objects);
         }
         let store = WorktreeStore::open(&self.worktree, self.supervisor.collective.data_dir())
             .map_err(|err| err.to_string())?;
-        let dir = store.common_dir().join(OBJECTS_DIR);
-        Ok(self.objects_dir.get_or_init(|| dir).as_path())
+        Ok(self.objects.get_or_init(|| store.objects()))
     }
 }
 
@@ -96,9 +93,9 @@ impl MapBackend for WorktreeMap {
     }
 
     fn committed(&self, head: &str) -> Result<Arc<TreeSymbols>, String> {
-        let objects_dir = self.objects_dir()?;
+        let objects = self.objects()?;
         let commit = ObjectId::parse(head).map_err(|err| err.to_string())?;
-        self.supervisor.symbols_at(objects_dir, commit)
+        self.supervisor.symbols_at(objects, commit)
     }
 
     fn read_dirty(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
@@ -118,12 +115,16 @@ impl Supervisor {
     ///
     /// # Errors
     /// When git or the parser helper can't read them.
-    fn symbols_at(&self, objects_dir: &Path, commit: ObjectId) -> Result<Arc<TreeSymbols>, String> {
-        let tree_cache = self.cartography.trees.for_repo(objects_dir);
+    fn symbols_at(
+        &self,
+        objects: &[PathBuf],
+        commit: ObjectId,
+    ) -> Result<Arc<TreeSymbols>, String> {
+        let tree_cache = self.cartography.trees.for_repo(&objects[0]);
         if let Some(cached) = tree_cache.get_by_commit(&commit) {
             return Ok(cached);
         }
-        let mut reader = self.shared_object_reader(objects_dir);
+        let mut reader = self.shared_object_reader(objects);
         let tree = reader
             .request(|reader| reader.tree_of(commit))
             .map_err(|err| err.to_string())?;
@@ -155,7 +156,7 @@ impl Supervisor {
     ) -> Result<Arc<TreeSymbols>, String> {
         let head = store.review_range(id).map_err(|err| err.to_string())?.tip;
         let commit = ObjectId::parse(&head).map_err(|err| err.to_string())?;
-        self.symbols_at(&store.common_dir().join(OBJECTS_DIR), commit)
+        self.symbols_at(&store.objects(), commit)
     }
 }
 
@@ -394,7 +395,7 @@ mod batch_tests {
         let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default());
         let map = WorktreeMap::new(supervisor, wt, git, reads);
 
-        // `indexer_sandbox()` may fail when `bwrap` is absent, after the batch read runs.
+        // `indexer_sandbox()` may fail without Ruvi's service, after the batch read runs.
         let _ = map.files(MapQuery::default());
 
         assert_eq!(*single_calls.lock().unwrap(), 0);

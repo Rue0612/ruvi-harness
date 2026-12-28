@@ -1,13 +1,15 @@
-//! An agent confined by `ruvi-harness sandbox-exec` to its own worktree:
+//! An agent confined to its own worktree:
 //! it can change its worktree and read the repository, and nothing else.
 
 #![cfg(target_os = "linux")]
 
 use std::ffi::OsString;
-use std::path::Path;
-use std::process::{Command, Output};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use ruvi_harness::sandbox::{AgentSandbox, SANDBOX_FAILURE_EXIT};
+use ruvi_harness::sandbox::{
+    DEFAULT_CONSOLE_TIMEOUT, ResourceLimits, RunOutcome, RunStop, Sandboxes, ZoneCSpec,
+};
 use ruvi_harness::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
 const HARNESS: &str = env!("CARGO_BIN_EXE_ruvi-harness");
@@ -28,14 +30,23 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// What a program says of a file it may not touch, or that the sandbox hides.
+const REFUSALS: [&str; 5] = [
+    "Permission denied",
+    "Operation not permitted",
+    "Read-only",
+    "No such file",
+    "Directory nonexistent",
+];
+
 struct Fixture {
     _tmp: tempfile::TempDir,
-    repo: std::path::PathBuf,
+    repo: PathBuf,
     store: WorktreeStore,
     agent: AgentWorktree,
     agent_git: AgentGit,
     other: AgentWorktree,
-    tmp_dir: std::path::PathBuf,
+    tmp_dir: PathBuf,
 }
 
 fn fixture() -> Fixture {
@@ -66,31 +77,40 @@ fn fixture() -> Fixture {
     }
 }
 
-/// Runs `script` with `sh` as the confined agent. `None` when this kernel has
-/// no Landlock (the trampoline refuses to run, which is tested here too).
-fn as_agent(f: &Fixture, script: &str) -> Option<Output> {
-    let path = std::env::var_os("PATH");
-    let sandbox = AgentSandbox {
-        worktree: &f.agent.path,
-        git_dir: f.agent_git.zone().dir,
-        tmp_dir: &f.tmp_dir,
-        path_var: path.as_deref(),
-        home: None,
-        network: false,
-    };
-    let args = [OsString::from("-c"), OsString::from(script)];
-    let out = sandbox
-        .command(Path::new(HARNESS), "sh".as_ref(), &args)
-        .env("LC_ALL", "C")
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if out.status.code() == Some(SANDBOX_FAILURE_EXIT) && stderr.contains("Landlock is not") {
-        eprintln!("skipped: {stderr}");
+/// Runs `script` with `sh` in a sandbox of the harness. `None` without Ruvi's
+/// service to make it.
+fn as_agent(f: &Fixture, script: &str) -> Option<RunOutcome> {
+    as_agent_until(f, script, &RunStop::default())
+}
+
+/// Like [`as_agent`], until `stop` ends it.
+fn as_agent_until(f: &Fixture, script: &str, stop: &RunStop) -> Option<RunOutcome> {
+    let sandboxes = Sandboxes::new(PathBuf::from(HARNESS));
+    if !sandboxes.available() {
+        let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
+        assert!(!in_ci, "Ruvi's service must run in CI");
+        eprintln!("skipped: no service of Ruvi");
         return None;
     }
-    assert!(stderr.contains("landlock abi"), "{stderr}");
-    Some(out)
+    let path = std::env::var_os("PATH");
+    let spec = ZoneCSpec {
+        worktree: &f.agent.path,
+        git: f.agent_git.zone(),
+        tmp_dir: &f.tmp_dir,
+        cargo_target_dir: None,
+        canary_env_file: None,
+        path_var: path.as_deref(),
+        home: None,
+        limits: ResourceLimits::console_defaults(),
+        timeout: DEFAULT_CONSOLE_TIMEOUT,
+        extra_env: &[("LC_ALL", "C")],
+    };
+    let args = [OsString::from("-c"), OsString::from(script)];
+    Some(
+        sandboxes
+            .run_zone_c_until(&spec, "sh".as_ref(), &args, None, stop)
+            .unwrap(),
+    )
 }
 
 #[test]
@@ -103,7 +123,7 @@ fn the_agent_changes_its_worktree_and_reads_the_repository() {
         return;
     };
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.exit_code, Some(0), "{out:?}");
     assert!(
         stdout.contains(" M README") && stdout.contains("?? notes.txt"),
         "{stdout}"
@@ -117,26 +137,34 @@ fn the_agent_changes_its_worktree_and_reads_the_repository() {
 #[test]
 fn the_agent_cannot_commit_or_touch_anything_else() {
     let f = fixture();
+    let targets = [
+        f.repo.join("README"),
+        f.other.path.join("README"),
+        f.agent_git.zone().dir.join("config"),
+        f.store.common_dir().join("config"),
+    ];
+    // They are there, so a program that finds none was kept from them.
+    assert!(targets.iter().all(|path| path.is_file()), "{targets:?}");
+    let [project, other, own_config, project_config] =
+        targets.map(|path| path.display().to_string());
     let attempts = [
-        format!("echo x > {}/README", f.repo.display()),
-        format!("echo x > {}/README", f.other.path.display()),
-        format!("echo x > {}/config", f.agent_git.zone().dir.display()),
-        format!("cat {}/config", f.store.common_dir().display()),
+        format!("echo x > {project}"),
+        format!("echo x > {other}"),
+        format!("echo x > {own_config}"),
+        format!("cat {project_config}"),
         "git -c user.name=a -c user.email=a@b commit --allow-empty -m escape".to_owned(),
         "git branch escape".to_owned(),
-        format!("cat {}", Path::new(HARNESS).display()),
+        format!("cat {HARNESS}"),
     ];
     for attempt in attempts {
         let Some(out) = as_agent(&f, &attempt) else {
             return;
         };
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "should be refused: {attempt}");
+        assert_ne!(out.exit_code, Some(0), "should be refused: {attempt}");
         // Refused by the sandbox, not by some other failure on the way.
         assert!(
-            ["Permission denied", "Operation not permitted", "Read-only"]
-                .iter()
-                .any(|denied| stderr.contains(denied)),
+            REFUSALS.iter().any(|refusal| stderr.contains(refusal)),
             "{attempt}: {stderr}"
         );
         assert!(!stderr.contains(".gitconfig"), "{attempt}: {stderr}");
@@ -147,6 +175,8 @@ fn the_agent_cannot_commit_or_touch_anything_else() {
     );
     assert_eq!(git(&f.repo, &["rev-list", "--all", "--count"]).trim(), "1");
     assert!(!git(&f.repo, &["branch", "--list", "escape"]).contains("escape"));
+    let harness = git(f.store.common_dir(), &["branch", "--list", "escape"]);
+    assert!(!harness.contains("escape"));
 }
 
 #[test]
@@ -162,8 +192,25 @@ fn the_harness_checkpoints_what_the_agent_did() {
         .unwrap();
     assert!(commit.is_some(), "the agent's change was committed");
     let files = git(
-        &f.repo,
+        f.store.common_dir(),
         &["show", "--name-only", "--format=", &f.agent.branch],
     );
     assert_eq!(files.trim(), "work.txt");
+}
+
+/// Why: whoever reads the outcome takes a code for the program's own answer.
+#[test]
+fn a_command_that_was_stopped_has_no_exit_code() {
+    let f = fixture();
+    let stop = RunStop::default();
+    let stopper = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        stopper.stop();
+    });
+    let Some(out) = as_agent_until(&f, "sleep 600", &stop) else {
+        return;
+    };
+    assert_eq!(out.exit_code, None);
+    assert!(!out.timed_out);
 }

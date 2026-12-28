@@ -2,7 +2,7 @@
 //! set (decision `0078`).
 //!
 //! Ruvi gives its help to the plugin (`help-read`), and the plugin sends it
-//! with each prompt. The daemon keeps the last one in memory, for every agent.
+//! with each prompt. The daemon keeps the last one in memory, for every agent of the project.
 
 use std::fmt::Write as _;
 use std::sync::{Arc, PoisonError, RwLock};

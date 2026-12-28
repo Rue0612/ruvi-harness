@@ -7,8 +7,8 @@ fn a_choice_replaces_the_config_and_is_kept() {
         tokens: Some(10),
         cost_micros: Some(20),
     };
-    let limits = Limits::new(dir.path());
-    assert_eq!(limits.saved().cap(config), config);
+    let limits = Limits::of(&SharedDir::new(dir.path()));
+    assert_eq!(limits.get().cap(config), config);
     limits
         .change(|saved| {
             saved.all.cost = Some(7);
@@ -16,7 +16,7 @@ fn a_choice_replaces_the_config_and_is_kept() {
         })
         .unwrap();
 
-    let again = Limits::new(dir.path()).saved();
+    let again = Limits::of(&SharedDir::new(dir.path())).get();
     let quotas = again.over(GlobalQuotas::default());
     assert_eq!(quotas.max_session_cost_micros, 7);
     assert_eq!(
@@ -36,5 +36,8 @@ fn a_choice_replaces_the_config_and_is_kept() {
 fn a_damaged_file_leaves_the_config() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(LIMITS_FILE), "{").unwrap();
-    assert_eq!(Limits::new(dir.path()).saved(), Saved::default());
+    assert_eq!(
+        Limits::of(&SharedDir::new(dir.path())).get(),
+        Saved::default()
+    );
 }

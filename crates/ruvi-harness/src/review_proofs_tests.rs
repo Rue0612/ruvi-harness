@@ -15,14 +15,14 @@ use crate::review_wire::Plan;
 fn daemon(dir: &Path, answer: Value) -> JoinHandle<Value> {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept_verified().unwrap();
+        let stream = listener.accept().unwrap();
         let mut writer = stream.try_clone().unwrap();
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).unwrap();
         let request: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(request["method"], REVIEW_PROOFS);
         let reply = if answer.is_null() {
-            json!({ "jsonrpc": "2.0", "id": request["id"], "error": { "code": -1, "message": "no bwrap" } })
+            json!({ "jsonrpc": "2.0", "id": request["id"], "error": { "code": -1, "message": "no sandbox" } })
         } else {
             json!({ "jsonrpc": "2.0", "id": request["id"], "result": answer })
         };
@@ -39,7 +39,7 @@ fn opened(dir: &Path) -> OpenedReview {
             target: Target {
                 id: "a-1".to_owned(),
                 project_root: dir.to_path_buf(),
-                socket: dir.join(DEFAULT_SOCKET_NAME),
+                socket: dir.join(DEFAULT_SOCKET_NAME).into(),
             },
             base: "b".repeat(40),
             head: "h".repeat(40),
@@ -94,6 +94,6 @@ async fn a_refused_run_shows_why() {
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0]["id"], PROOF_PROBLEMS_NODE_ID);
     assert_eq!(groups, Vec::<Value>::new());
-    assert!(nodes[0]["body"].as_str().unwrap().contains("no bwrap"));
+    assert!(nodes[0]["body"].as_str().unwrap().contains("no sandbox"));
     served.join().unwrap();
 }

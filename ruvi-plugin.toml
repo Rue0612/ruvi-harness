@@ -3,7 +3,7 @@
 
 [plugin]
 name        = "ruvi-harness"
-version     = "0.1.5"
+version     = "0.1.6"
 protocol    = 1
 description = "Zero-trust AI coding harness for Ruvi: isolated worktrees, supervisor daemon, and bio-temporal collective memory"
 
@@ -17,12 +17,13 @@ aarch64-macos = "ruvi-harness-aarch64-macos"
 
 # The daemon and, beside it, the program that reads code for the map. Ruvi
 # installs both with the plugin and starts the daemon when it is first needed
-# (`:help plugin-service`). It ends by itself once every Ruvi has closed and no
-# agent works (harness decision 0074).
+# (`:help plugin-service`), once for each project, in a sandbox. `request` is
+# what that sandbox may give it: the user allows it in
+# `[plugin.ruvi-harness.service]`. The daemon ends by itself once every Ruvi of
+# its project has closed and no agent works (harness decision 0074).
 [service]
 command = ["ruvi-harnessd", "--exit-when-unused"]
-stop    = ["ruvi-harnessd", "stop"]
-socket  = "daemon.sock"
+request = ["project-read", "exec", "listen-local"]
 
 [service.files.ruvi-harnessd]
 x86_64-linux  = "ruvi-harnessd-x86_64-linux"
@@ -42,7 +43,7 @@ config = "agents"
 
 [activation]
 commands = [{ name = "Harness", desc = "Start and manage coding agents, with their map", complete = true, args = [
-  { name = "map", desc = "Map of the running agents in every project" },
+  { name = "map", desc = "Map of the running agents in every open project" },
   { name = "teams", desc = "Name, join, split and confirm the project's teams" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
@@ -57,8 +58,9 @@ commands = [{ name = "Harness", desc = "Start and manage coding agents, with the
   { name = "stop", desc = "End a running agent, keeping its worktree" },
   { name = "running", desc = "Show the running agents" },
   { name = "usage", desc = "Show session token and cost usage against limits" },
+  { name = "restart", desc = "Restart the harness now, stopping what agents do" },
 ] },
-{ name = "HarnessMap", desc = "Map of the running agents in every project" },
+{ name = "HarnessMap", desc = "Map of the running agents in every open project" },
 { name = "HarnessWorktrees", desc = "List the agent worktrees and open one" },
 { name = "HarnessChat", desc = "List the chats and go on with one" }]
 keys = [{ mode = "n", lhs = "<leader>hn", command = "Harness", desc = "[H]arness [N]ew agent" },
@@ -71,10 +73,11 @@ keys = [{ mode = "n", lhs = "<leader>hn", command = "Harness", desc = "[H]arness
 startup  = true
 
 [permissions]
-# Narrowed zero-trust thin-plugin grants (ADR 0015):
-# `:harness` forwards requests over `daemon.sock` inside Ruvi's plugin data dir
-# (`listen-local`) to `ruvi-harnessd`; no `exec`, `network`, or `git-write` in the editor sandbox.
-# `open-links` lets it ask Ruvi to open the page where you sign in: Ruvi shows
-# the address and asks every time. `service` lets it ask Ruvi to start the
-# daemon above, which runs outside the sandbox: Ruvi asks the first time.
-request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "service", "help-read"]
+# What the plugin itself needs in the editor (ADR 0015). It runs no programs,
+# reaches no site and writes nothing in the project. `listen-local`: the open
+# Ruvis tell each other, over sockets in the plugin's data, what their agents do
+# and what waits for you (harness decision 0085). `open-links` lets it ask Ruvi
+# to open the page where you sign in: Ruvi shows the address and asks every time.
+# `help-read` lets it read Ruvi's `:help`, the keys in effect and the commands of
+# plugins, for the agents' `ruvi_help` tool (harness decision 0078).
+request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "help-read"]
