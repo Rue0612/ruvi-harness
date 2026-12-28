@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use collective::compact::clean_line;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, Sandboxes, ZoneCSpec,
 };
@@ -149,19 +150,6 @@ impl Drop for LeaseGuard<'_> {
     }
 }
 
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    collective::private_fs::create_private_dir(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            dir,
-            fs::Permissions::from_mode(collective::private_fs::PRIVATE_DIR_MODE),
-        )?;
-    }
-    Ok(())
-}
-
 impl ZoneCCommand {
     /// Runs `setup.program` with `args` under one console lease, in a fresh
     /// temporary directory that is removed afterwards.
@@ -226,10 +214,10 @@ impl ZoneCCommand {
         let cache_dir = tmp_dir.join(CACHE_DIR);
         // A daemon that died mid-command left its numbers to be used again.
         let _ = remove_tree(&cache_dir);
-        let prepared = create_private_dir(&self.console_dir)
-            .and_then(|()| create_private_dir(&tmp_dir))
-            .and_then(|()| create_private_dir(&cache_dir))
-            .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir));
+        let prepared = ensure_private_dir(&self.console_dir)
+            .and_then(|()| ensure_private_dir(&tmp_dir))
+            .and_then(|()| ensure_private_dir(&cache_dir))
+            .and_then(|()| setup.target_dir.map_or(Ok(()), ensure_private_dir));
         prepared.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         let canary_env_file = self
             .canary_env_file

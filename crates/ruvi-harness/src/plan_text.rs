@@ -5,12 +5,13 @@
 use crate::daemon::Daemon;
 use std::collections::HashMap;
 use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::daemon::DaemonClient;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_plugin_sdk::protocol::{
     BufferRef, DiagnosticSeverity, EditorDiagnosticsSetParams, SetDiagnostic,
 };
@@ -26,7 +27,6 @@ pub(crate) const WRITTEN: &str = "BufWritePost";
 /// The folder of these files, in the plugin's data directory.
 pub const PLANS_DIR: &str = "plans";
 /// Only the user reads them: they have the tests that no agent may see.
-const DIR_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Characters of the hash in a file's name.
@@ -88,8 +88,7 @@ fn file(dir: &Path, edit: &Edit) -> PathBuf {
 /// Makes `dir`. Ruvi names files in its events without links in the path, so
 /// this does too.
 fn place(dir: &Path) -> io::Result<PathBuf> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true).mode(DIR_MODE).create(dir)?;
+    ensure_private_dir(dir)?;
     dir.canonicalize()
 }
 

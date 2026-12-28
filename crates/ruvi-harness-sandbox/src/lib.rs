@@ -75,7 +75,6 @@ pub mod mcp_bridge;
 pub mod path_guard;
 mod place;
 mod policy;
-#[cfg(unix)]
 pub mod private_fs;
 mod request;
 mod run_stop;
