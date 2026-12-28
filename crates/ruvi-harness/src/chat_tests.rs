@@ -200,7 +200,8 @@ async fn open_fails_without_the_chat_view() {
 }
 
 /// A submitted line is shown, sent as one `agent/prompt` with tool asks on
-/// and the editor's diagnostics read just before, and the turn's own output
+/// and the editor's diagnostics read just before, no help without the grant,
+/// and the turn's own output
 /// is streamed in order; another agent's output on the same connection is
 /// dropped.
 #[tokio::test]
@@ -215,7 +216,7 @@ async fn submit_prompts_the_agent_and_streams_its_output() {
                 assert_eq!(
                     request["params"],
                     json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "mode": "build", "confirm": true, "keep": true,
-                        "diagnostics": [{ "message": "m" }] })
+                        "diagnostics": [{ "message": "m" }], "help": null })
                 );
                 for (id, text) in [(ID, "Hel"), ("b-2", "not mine"), (ID, "lo")] {
                     let note = json!({ "jsonrpc": "2.0", "method": "agent/output",

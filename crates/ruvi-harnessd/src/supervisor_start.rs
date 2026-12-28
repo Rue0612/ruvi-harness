@@ -8,9 +8,12 @@ use ruvi_harness_sandbox::RunStop;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent_accepted::WithAcceptedCode;
+use crate::agent_accepted::{AcceptedCode, WithAcceptedCode};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
+use crate::agent_help::WithHelp;
+use crate::agent_mcp_service::AgentToolService;
+use crate::agent_rules::{self, MAX_PROJECT_RULES_BYTES, PROJECT_RULES_FILE};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
@@ -18,7 +21,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENTS_DIR, AgentInfo, Claim, LaunchInputs, launch};
 use crate::agents_launch::LaunchError;
 use crate::backend::BackendCapabilities;
-use crate::chats::{Chat, ChatKey, Hold, WorksFor, now, remove_tree};
+use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
@@ -31,6 +34,7 @@ use crate::supervisor::{
 use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
 use crate::supervisor_models::check_name;
 use crate::supervisor_team_talk::AgentTalk;
+use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
 
 /// The agent's own git directory, inside its directory.
@@ -57,6 +61,8 @@ struct Start<'a> {
     hold: Hold,
     /// The chat to go on with.
     resume: Option<&'a Chat>,
+    /// The user's saved files, when they were just looked up.
+    saved: Option<&'a str>,
 }
 
 impl Supervisor {
@@ -106,6 +112,7 @@ impl Supervisor {
                             lease_id,
                             hold,
                             resume: None,
+                            saved: Some(&start),
                         })
                     });
                 started.inspect_err(|_| {
@@ -185,6 +192,7 @@ impl Supervisor {
             lease_id,
             hold,
             resume: Some(chat),
+            saved: None,
         })
     }
 
@@ -226,12 +234,45 @@ impl Supervisor {
         }
     }
 
-    /// What the agent of a chat that goes on hears before anything else.
+    /// What the agent hears before anything else: the rules, when its
+    /// conversation starts, and what happened to a chat that goes on.
     fn told_at_start(&self, start: &Start<'_>) -> Result<Option<String>, RpcError> {
-        match start.resume {
-            Some(chat) => self.told_first(chat, start.hold.key()),
-            None => Ok(None),
+        let mut told = Vec::new();
+        if !start.resume.is_some_and(Chat::has_session) {
+            told.extend(self.rules(start.store, start.saved)?);
         }
+        if let Some(chat) = start.resume {
+            told.extend(self.told_first(chat, start.hold.key())?);
+        }
+        Ok((!told.is_empty()).then(|| told.join("\n\n")))
+    }
+
+    /// The user's rules and the project's, from the user's `saved` files and
+    /// never from an agent's (decision 0090).
+    fn rules(
+        &self,
+        store: &WorktreeStore,
+        saved: Option<&str>,
+    ) -> Result<Option<String>, RpcError> {
+        let project = saved
+            .map_or_else(|| self.saved_start(store), |saved| Ok(saved.to_owned()))
+            .and_then(|saved| store.text_at(&saved, PROJECT_RULES_FILE, MAX_PROJECT_RULES_BYTES))
+            .map_err(err_code(WORKTREE_ERROR))?;
+        Ok(agent_rules::tell(&self.config.rules, &project))
+    }
+
+    /// An agent's own `tools`, with what it shares with others: accepted
+    /// code, the talk of its team and Ruvi's help.
+    fn shared_tools(
+        &self,
+        tools: Arc<dyn AgentToolService>,
+        accepted: &Arc<AcceptedCode>,
+        talk: AgentTalk,
+        stats: &Arc<AgentStats>,
+    ) -> Arc<dyn AgentToolService> {
+        let tools = Arc::new(WithAcceptedCode::new(tools, Arc::clone(accepted)));
+        let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
+        Arc::new(WithHelp::new(tools, self.help.clone(), Arc::clone(stats)))
     }
 
     /// Starts the agent in its worktree and keeps its chat. Leaves nothing
@@ -277,9 +318,8 @@ impl Supervisor {
             .with_stats(Arc::clone(&stats))
             .with_diagnostics(Arc::clone(&diagnostics))
             .with_marked(Arc::clone(&marked));
-        let tools = WithAcceptedCode::new(Arc::new(tools), Arc::clone(&accepted));
         let talk = self.agent_talk(store, worktree);
-        let tools = WithTeamForms::new(Arc::new(tools), Box::new(talk), Arc::clone(&stats));
+        let tools = self.shared_tools(Arc::new(tools), &accepted, talk, &stats);
         let number = start.resume.map_or(0, |chat| chat.memory);
         let memory = self.chats.memory_dir(start.hold.key(), number);
         let told_first = self.told_at_start(&start)?;
@@ -295,7 +335,7 @@ impl Supervisor {
             agent_dir: agent_dir.clone(),
             own_program: &own_program,
             lease_id: start.lease_id,
-            mcp_service: Arc::new(tools),
+            mcp_service: tools,
             turn_mode,
             asks,
             commands,
@@ -329,15 +369,14 @@ impl Supervisor {
                 }
             });
         let (slot, capabilities) = kept.inspect_err(|_| {
-            let _ = remove_tree(&agent_dir);
+            let _ = delete(&agent_dir);
         })?;
         let slot = self.agents.insert(slot);
         self.clean_worktrees_later(store);
         // The home only offers another agent first without it.
         let _ = last_agent::save(&self.shared, backend);
         // The list to choose from only misses them.
-        let models = capabilities.models.iter().map(|model| model.id.as_str());
-        let _ = self.models.learn(backend, models);
+        let _ = self.models.learn(backend, &capabilities.models);
         Ok((slot.info.clone(), capabilities))
     }
 }

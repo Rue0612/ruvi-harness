@@ -44,6 +44,8 @@ const SYNC_HINT: &str = "run `ruvi --sync`";
 /// Why an agent with `tool_paths` doesn't start.
 const NO_TOOL_PATHS: &str = "`tool_paths` doesn't work: agents run only the programs in PATH and \
      the ones Ruvi installs; remove it";
+/// Why an agent with `egress_hosts` doesn't start.
+const NO_EGRESS_HOSTS: &str = "`egress_hosts` is now `sites`: rename it in config.toml";
 /// Why an agent with `home_files` doesn't start.
 const NO_HOME_FILES: &str =
     "`home_files` doesn't work: the harness sees none of your files outside the project; remove it";
@@ -68,9 +70,13 @@ pub struct AgentConfig {
     /// Arguments after the installed driver's executable (with `url` only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
-    /// Hosts the agent may reach; replaces the driver's default.
+    /// Sites the agent and its sign-in may reach. Ruvi opens these same ones
+    /// to the harness, and nothing else (harness ADR `0087`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<String>,
+    /// Refused: the name of `sites` until harness ADR `0087`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub egress_hosts: Option<Vec<String>>,
+    pub egress_hosts: Option<Value>,
     /// Plain environment variables; replaces the driver's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<BTreeMap<String, String>>,
@@ -110,8 +116,10 @@ pub struct AgentConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DriverDefaults {
-    #[serde(default)]
-    egress_hosts: Vec<String>,
+    /// Sites the agent can't work without. They open nothing by themselves:
+    /// the user lists them. Older drivers call them `egress_hosts`.
+    #[serde(default, alias = "egress_hosts")]
+    sites: Vec<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
     /// Where the provider's own installer puts its program. Out of reach, so
@@ -208,6 +216,9 @@ impl AgentConfig {
         if self.tool_paths.is_some() {
             return Err(shape(NO_TOOL_PATHS));
         }
+        if self.egress_hosts.is_some() {
+            return Err(shape(NO_EGRESS_HOSTS));
+        }
         if self.home_files.is_some() {
             return Err(shape(NO_HOME_FILES));
         }
@@ -233,7 +244,8 @@ impl AgentConfig {
             program_dir: program_dir.transpose()?.flatten(),
             kind: self.kind,
             command,
-            egress_hosts: self.egress_hosts.clone().unwrap_or(defaults.egress_hosts),
+            sites: self.sites.clone(),
+            needed_sites: defaults.sites,
             env: self.env.clone().unwrap_or(defaults.env),
             home_fixed: defaults.home_fixed,
             sign_in: defaults.sign_in,

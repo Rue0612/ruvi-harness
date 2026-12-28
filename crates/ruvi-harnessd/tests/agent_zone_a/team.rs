@@ -49,7 +49,7 @@ pub fn is_team_prompt(prompt: &str) -> bool {
 /// Does the task as told. Runs in the agent.
 pub fn work(prompt: &str) -> String {
     let done = super::team_queue::work(prompt).or_else(|| super::team_clash::work(prompt));
-    if let Some(done) = done.or_else(|| super::team_asks::work(prompt)) {
+    if let Some(done) = done {
         return done;
     }
     if prompt.starts_with(TEAM_PROMPT_START) {
@@ -328,8 +328,14 @@ pub fn a_team_keeps_its_limits() {
     let sup = fx.supervisor(&exe);
     let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan() });
     call(&sup, "team/start", &start).unwrap();
-    let working = |goal: &Value, task| task_now(goal, task)["state"] == "working";
-    wait_until(&sup, |goal| working(goal, FIRST) && working(goal, NEVER));
+    // Working is not enough: a pause also holds an agent's first turn.
+    let heard = |goal: &Value, task| {
+        let agent = task_now(goal, task)["agent"].clone();
+        let list = call(&sup, "agent/list", &Value::Null).unwrap();
+        let mut agents = list["agents"].as_array().unwrap().iter();
+        agents.any(|its| its["id"] == agent && !its["task"].is_null())
+    };
+    wait_until(&sup, |goal| heard(goal, FIRST) && heard(goal, NEVER));
     on(&sup, "team/pause", &json!({})).unwrap();
     let tried = |goal: &Value, task| task_now(goal, task)["tries"] == 1;
     let goal = wait_until(&sup, |goal| tried(goal, FIRST) && tried(goal, NEVER));

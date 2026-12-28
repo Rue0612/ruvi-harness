@@ -63,7 +63,7 @@ fn warns_that_an_empty_list_proves_nothing() {
         assert!(answer.starts_with(NO_LANGUAGE_SERVER), "{answer}");
         assert!(answer.contains("0 errors"), "{answer}");
     }
-    assert!(NO_LANGUAGE_SERVER.contains("`shell`"));
+    assert!(NO_LANGUAGE_SERVER.contains("`shell_cargo`"));
 }
 
 /// A prompt's diagnostics are served for the worktree only, and a later

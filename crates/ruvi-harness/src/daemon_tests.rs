@@ -239,7 +239,22 @@ async fn check(fx: &mut Fx, update_pending: bool) -> tokio::task::JoinHandle<()>
     checked
 }
 
-const WAITING: &str = "Update ready: waiting for 2 agents. :Harness restart restarts now";
+const UPDATE: &str = "Update ready: the harness restarts once its work ends. \
+                      :Harness restart stops the agents and does it now";
+
+/// Why: Ruvi has the same word for an update and for a changed config.toml,
+/// such as a new site.
+#[tokio::test]
+async fn a_changed_config_is_not_called_an_update() {
+    let mut fx = fx();
+    let played = Played::default();
+    *played.status.lock().unwrap() = json!({ "configChanged": true });
+    played.serve(fx.socket.clone());
+    check(&mut fx, true).await.await.unwrap();
+    let waiting = fx.ruvi.take("ui/notify", &Value::Null).await;
+    let said = waiting["message"].as_str().unwrap();
+    assert!(said.starts_with("config.toml changed: "), "{said}");
+}
 
 #[tokio::test]
 async fn a_screen_that_opens_first_finds_the_update() {
@@ -253,7 +268,7 @@ async fn a_screen_that_opens_first_finds_the_update() {
     let missing = fx.ruvi.take("ui/notify", &Value::Null).await;
     assert!(missing["message"].as_str().unwrap().contains("ruvi --sync"));
     let waiting = fx.ruvi.take("ui/notify", &Value::Null).await;
-    assert_eq!(waiting["message"], WAITING);
+    assert_eq!(waiting["message"], UPDATE);
     assert!(played.asked().contains(&"daemon/retire".to_owned()));
 }
 
@@ -268,7 +283,7 @@ async fn an_update_installed_later_is_found_too() {
     check(&mut fx, true).await.await.unwrap();
 
     let waiting = fx.ruvi.take("ui/notify", &Value::Null).await;
-    assert_eq!(waiting["message"], WAITING);
+    assert_eq!(waiting["message"], UPDATE);
 }
 
 /// A window that opens while the daemon leaves attaches to the next one,

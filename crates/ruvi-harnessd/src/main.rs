@@ -27,7 +27,9 @@ use ruvi_harness_sandbox::mcp_bridge::{self, MCP_BRIDGE_ARG};
 use ruvi_harness_sandbox::{SERVICES_ENV, ZONE_RELAY_ARG};
 #[cfg(target_os = "linux")]
 use ruvi_harnessd::daemon;
-use ruvi_harnessd::service_dirs::{Named, ServiceDirs};
+use ruvi_harnessd::service_dirs::Named;
+#[cfg(target_os = "linux")]
+use ruvi_harnessd::service_dirs::ServiceDirs;
 #[cfg(unix)]
 use ruvi_harnessd::shim;
 

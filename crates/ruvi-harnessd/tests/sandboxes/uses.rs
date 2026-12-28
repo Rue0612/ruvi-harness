@@ -280,7 +280,7 @@ fn agent_table(place: &Place) -> Value {
     json!({
         "kind": "driver",
         "command": [driver, "--serve"],
-        "egress_hosts": ["login.example.com"],
+        "sites": ["login.example.com"],
         "env": { "DRIVER_MODE": "test" },
         "home_writable": [".tool/projects"],
     })

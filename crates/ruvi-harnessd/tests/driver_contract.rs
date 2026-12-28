@@ -55,6 +55,7 @@ fn initialize_contract_matches_model_descriptor() {
             id: "sonnet".to_owned(),
             label: "Sonnet".to_owned(),
             context_window: None,
+            resolved_model: Some("claude-sonnet-5".to_owned()),
         }]
     );
     assert_eq!(

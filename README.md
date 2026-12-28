@@ -31,7 +31,7 @@ AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blaz
 - **Your files stay yours.** Each agent works on its own branch, outside your project. Nothing changes until you accept it in Ruvi.
 - **Your API keys stay out.** A proxy adds them outside the sandbox, and only reaches the hosts you allow.
 - **You're asked first.** When an agent asks to run a tool, Ruvi asks you. No answer means no.
-- **Commands are locked down too.** `cargo`, `git` and the `shell` tool run in a second sandbox with no network, and a repository's Git hooks never run.
+- **No free terminal.** Agents run only `cargo check`, `test`, `clippy` and `fmt --check`, and read-only `git`, in a second sandbox with no network. They can't run any other command line, and a repository's Git hooks never run.
 - **Built against real attacks.** We studied what went wrong in other agent tools, and [how to stop it here](./ARCHITECTURE.md#7-threats-seen-in-other-tools).
 
 **Run a swarm, keep the bill small**
@@ -52,28 +52,37 @@ The full plan is in [`TASKS.md`](./TASKS.md).
 
 ## Install
 
-You need Linux 5.13+ with Landlock, bubblewrap 0.12 or newer, and a Git with the fix for [CVE-2026-111760](./docs/cartography-git-access.md): 2.56.1, or the latest patch of 2.50 to 2.55. Add this to `~/.config/ruvi/config.toml`, then run `ruvi --sync`:
+You need Linux 5.13+ with Landlock, bubblewrap 0.12 or newer, and a Git with the fix for [CVE-2026-111760](./docs/cartography-git-access.md): 2.56.1, or the latest patch of 2.50 to 2.55. Add this to `~/.config/ruvi/config.toml`:
 
 ```toml
 [plugin.ruvi-harness]
 url     = "https://github.com/Rue0612/ruvi-harness"
 version = "0.1"
-allow   = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links"]
+allow   = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "help-read"]
 
-# Claude Code must be installed already.
+[plugin.ruvi-harness.service] # the daemon, which runs the agents
+allow = ["project-read", "exec", "listen-local"]
+
 [plugin.ruvi-harness.config.agents.claude]
 kind    = "driver"
 url     = "https://github.com/Rue0612/ruvi-harness-claude-driver"
 version = "0.1"
+sites   = ["api.anthropic.com", "platform.claude.com"] # the second is for the sign-in
 ```
 
-On macOS the harness doesn't start yet, because there's no sandbox for it. The plugin itself needs `allow_unsandboxed = true` there (`:help allow_unsandboxed`).
+Then open `ruvi` in a project and type `:harness`. Ruvi downloads the rest in the background: the plugin, its daemon, the driver, and Claude Code, once Anthropic's signature on it checks out. Press `<Esc>` and `s` to sign in.
+
+- **The daemon** (`ruvi-harnessd`) runs in a sandbox that Ruvi makes, one for each project. It reads that project and never writes in it. Of the rest of your files it sees only the programs you can run, and it reaches only the `sites` above. Each agent runs in a smaller sandbox inside those limits. Without the `service` section nothing starts, and Ruvi shows the lines to add.
+- **Closing:** when every Ruvi of the project has closed, the daemon lets the agents finish and ends ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)).
+- **Updates:** `ruvi --update-plugin ruvi-harness`, or `u` in `:packages`. Agents at work finish first, then the new version takes over and the chats go on.
+- **Removing:** delete the lines above from `config.toml`, or Ruvi installs it again when it opens. Then `ruvi --remove-plugin ruvi-harness` ends the daemon and deletes the programs. Chats, worktrees and the agents' login stay in `~/.local/share/ruvi/plugin-data/ruvi-harness`.
+- **On Windows,** use it in WSL. WSL stops when its last terminal closes, and the agents at work with it, unless you turn off its [idle timeouts](https://github.com/microsoft/WSL/issues/13291).
+
+On macOS, agents don't start yet, because there's no sandbox for them. The plugin itself needs `allow_unsandboxed = true` there (`:help allow_unsandboxed`).
 
 Agents don't work in Git LFS projects yet, or where the project's own `.git/config` names a program, like `core.sshCommand` or `gpg.program`. Move those settings to `~/.gitconfig` ([why](./docs/decisions/0012-git-config-that-names-programs.md)).
 
-Ruvi starts the harness's service when you use `:harness`, one for each project, and ends it when no window of that project is open and no agent works.
-
-Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. Keep `ruvi-harnessd` and `ruvi-harness-indexer` in the same folder, without the platform in their names: the daemon looks for the indexer there, and without it a review has no map. To build it yourself, use Rust 1.89+: `cargo build --workspace --release --locked`.
+Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`. Only Linux is checked and released for now. To build it yourself, use Rust 1.89+: pin a commit with `rev` instead of `version`, and run `cargo build --workspace --release --locked` in `~/.local/share/ruvi/plugins/ruvi-harness/source`.
 
 ## Commands
 
@@ -107,10 +116,11 @@ Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (
 - **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `m` goes back to the last chat (and `m` in a chat comes to the map), `q` goes back. Needs a Ruvi with decision 0042.
 - **Teams:** a team is a name and the folders and files it looks after. `:harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Once confirmed, each card says how many goals it has. A task that waits because another goal works on the same code says `Waits for:` and that goal. When works of two goals pass alone and fail together, both cards say `Fails with:` and the other goal ([decision 0048](./docs/decisions/0048-works-of-two-goals-that-fail-together.md)). The map of teams shows only teams with a goal; `t` on its project card opens this screen, and closing it goes back (`q`, or `-` with a Ruvi that has `back`). Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text and be a folder.
 - **Build and Plan:** in Plan the agent only reads. `<Tab>` switches them in a chat too, for your next message.
-- **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. The `shell` tool always asks.
+- **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. There is no tool that runs any command line ([decision 0089](./docs/decisions/0089-no-shell-tool.md)).
 - **Chat:** each one is a tab, and closing it stops the current turn. `<CR>` on a review opens it, and on a tool's line the file it names. Open reviews, questions, reject reasons not sent yet and failed turns wait in the pending list (`<leader>hp`). A review you did not finish before closing Ruvi opens again with its chat.
 - **Writing while it works:** a message sent during a turn waits in the chat and goes when the turn finishes. If the turn is cancelled or fails, or its agent is stopped, it isn't sent: the chat says so and the text goes back to the box.
 - **Marked messages:** press `v` on messages in the chat, then `i` to reply to them. The agent is told which ones they are, and reads their text with its `chat_read` tool. It can't read the rest of the chat.
+- **Questions about Ruvi:** ask any agent how to do something in Ruvi. Its `ruvi_help` tool answers from the `:help` of the version you have, with the keys you set and the commands of your plugins. It needs the `help-read` permission, which gives nothing else: without it the agent says how to allow it. What the tool answers goes to the agent's AI provider, but never text you wrote in `config.toml` ([decision 0078](./docs/decisions/0078-an-agent-asks-ruvis-help.md)). Needs Ruvi 0.3.0 or later.
 - **Reject reasons:** what you write when you reject a change goes to the agent with your next message.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. The agent that did the work says there what each change does and why, after what the harness checked, and the chat shows how much that cost (`explain_reviews = false` turns it off). A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. A file the agent deleted has a card too, and goes to the trash only if you accept and finish ([decision 0076](./docs/decisions/0076-a-review-holds-deleted-files.md)). Conflicts, and binary or large files, are listed, for you to copy from the worktree.
 - **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
@@ -138,8 +148,26 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk, so they are gone when the daemon ends. An answer that goes on after Ruvi closes is then kept in memory only |
 | `explain_reviews` | `true` | The agent explains each review once, when it opens, and the chat says how much that cost. `false` spends nothing: the map keeps what the harness checked ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)) |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
+| `rules` | `""` | Your own rules for every agent, in all projects, up to 32 KiB (see [Rules for agents](#rules-for-agents)) |
 | `max_mutated_functions` | `10` | Changed functions one mutation run breaks |
 | `max_env_secrets` | `1000` | Sensitive values a worktree's `.env` may have, and its `.envrc` as many, counting each line of a value with several, values that look like credentials and those in comments. Above it the agent is not started, and neither when the `.env` can't be read with certainty ([decision 0062](./docs/decisions/0062-reading-env-files.md)). Nor is it when a password, key or token in either has under 6 characters ([decision 0063](./docs/decisions/0063-short-secrets-in-env.md)) |
+
+### Rules for agents
+
+Every new conversation starts with two texts, so you don't have to paste them:
+
+1. **Your own rules,** from `rules` in your config. They count in every project. A change counts the next time the daemon starts: once every Ruvi is closed and no agent works, open one again.
+2. **The project's `AGENTS.md`,** the one at the top of the project, as you last saved it. A file that Git ignores doesn't count. When it is a link or longer than 32 KiB, the agent is told to read it instead.
+
+```toml
+[plugin.ruvi-harness.config]
+rules = """
+Talk to me in Portuguese, short and simple. Write code in English.
+Fix the cause of a problem, never around it.
+"""
+```
+
+No agent can change what another one is told: your config is outside its sandbox, and its own edit of `AGENTS.md` counts only after you accept it. Both texts go to the agent's AI provider and use tokens once in each conversation, so leave secrets out. A conversation that already started keeps the rules it began with ([decision 0090](./docs/decisions/0090-every-conversation-starts-with-the-rules.md)).
 
 ### Start screen
 
@@ -224,17 +252,19 @@ Each agent is a `[plugin.ruvi-harness.config.agents.<id>]` table. Ruvi downloads
 | `url`, `version` | none | A driver Ruvi installs from its releases |
 | `args` | `[]` | Arguments for that driver |
 | `command` | none | Program and arguments of a driver you installed yourself, instead of `url`. It must be in a directory of your `PATH` |
-| `egress_hosts` | driver's, or `[]` | Hosts it can reach, on port 443 |
+| `sites` | `[]` | Sites it can reach, on port 443, and the one where you sign in. Nothing opens a site but this list ([decision 0087](./docs/decisions/0087-only-the-sites-you-list.md)). If its driver needs one that isn't here, the agent doesn't start and the message has the line to write |
 | `env` | driver's, or `{}` | Variables. The agent can read them, so no secrets. `HOME`, `PATH`, `TMPDIR`, `GIT_CONFIG_GLOBAL` and the proxy variables are reserved |
 | `download` | `true` | Uses the newest version of the driver's program, such as Claude Code, that Ruvi installs and checks ([decision 0059](./docs/decisions/0059-the-program-ruvi-installed-comes-first.md)). `false`: you install it, in a directory of your `PATH` |
-| `home_writable` | driver's, or `[]` | Directories in that home it can write, such as `[".agent/sessions"]`. The rest is read-only ([decision 0016](./docs/decisions/0016-read-only-agent-home.md)) |
-| `inject` | `[]` | `{ host, header, value_file }`: a header the proxy adds. `host` must be in `egress_hosts` and speak the Anthropic Messages API. `value_file` can't be in your home: the harness sees nothing of it |
+| `home_writable` | driver's, or `[]` | Directories in that home it can write, such as `[".agent/sessions"]`. The rest is read-only ([decision 0016](./docs/decisions/0016-read-only-agent-home.md)), and so is a file the driver fixes right inside one ([decision 0093](./docs/decisions/0093-a-fixed-file-in-a-writable-directory.md)) |
+| `inject` | `[]` | `{ host, header, value_file }`: a header the proxy adds. `host` must be in `sites` and speak the Anthropic Messages API. `value_file` can't be in your home: the harness sees nothing of it |
 | `turn_timeout_secs` | `1800` | Time limit of a turn |
 | `permission_timeout_secs` | `300` | How long a tool question waits before it counts as no |
 | `max_session_cost_micros` | no cap | Cost cap for each running agent. `5000000` is $5 |
 | `max_session_tokens` | no cap | Token cap for each running agent |
 
 A key you write replaces the driver's default completely.
+
+New `sites` count once the harness restarts: by itself when no agent works, or with `:Harness restart`, which stops the agents at work. A site you remove from every agent closes at once, and one that another agent still lists with that restart.
 
 Agents and the harness see none of your files outside the project, so an agent that needs them doesn't work: `home_files` and `tool_paths` stop it with a message ([decision 0083](./docs/decisions/0083-ruvi-makes-every-sandbox.md)).
 
@@ -246,14 +276,15 @@ A driver can also fix files in the agent's home, such as the settings that turn 
 kind       = "driver"
 url        = "https://github.com/Rue0612/ruvi-harness-claude-driver"
 version    = "0.1"
+sites      = ["api.anthropic.com"]
 env        = { ANTHROPIC_BASE_URL = "http://api.anthropic.com", ANTHROPIC_API_KEY = "placeholder" }
 inject     = [{ host = "api.anthropic.com", header = "x-api-key", value_file = "/etc/ruvi/anthropic-key" }]
 
 # A driver you built yourself.
 [plugin.ruvi-harness.config.agents.my-agent]
-kind         = "driver"
-command      = ["my-agent-driver"]
-egress_hosts = ["api.example.com"]
+kind    = "driver"
+command = ["my-agent-driver"]
+sites   = ["api.example.com"]
 ```
 
 ### Spend caps
@@ -266,18 +297,18 @@ egress_hosts = ["api.example.com"]
 
 ## Security
 
-- **Agents** see only their worktree, a private home they can't change and the proxy. The proxy allows listed hosts, and refuses IP addresses and local networks.
+- **Agents** see only their worktree, a private home they can't change and the proxy. The proxy allows the `sites` of that agent, and goes out through Ruvi, which opens the same sites to the harness and refuses IP addresses and local networks.
 - **API keys** stay in the daemon. The proxy adds yours only to model conversations, and refuses the ones that use server tools such as web search, or content given by link ([decision 0014](./docs/decisions/0014-credential-host-request-rules.md)). A subscription is different: its own program signs in, in a sandbox only for that, and agents read that login without being able to change it ([decision 0058](./docs/decisions/0058-a-login-only-for-the-agents.md)).
 - **Saved chats** are plain files that only your user can read. An agent sees its own memory, never a chat's files or another agent's.
 - **Commands** such as `cargo test` run with no network, without the agent's API key or login, and with the same hidden `.env` and `.envrc`. Cargo builds without debug info, so an agent takes less of your disk. One file can have up to 256 MiB: a project whose binaries are larger even so can't be built by an agent ([decision 0072](./docs/decisions/0072-small-builds.md)).
-- **The harness's service** runs in a sandbox of its own, and only Ruvi opens connections to it. While you sign in, it listens on one port of `127.0.0.1` for your browser's answer. It never runs a repository's Git hooks.
+- **The harness's service** runs in a sandbox of its own, and only Ruvi opens connections to it. It reaches only the `sites` you list. While you sign in, Ruvi listens on one port of `127.0.0.1` for your browser's answer, and the harness takes only the answer to the page it opened ([decision 0087](./docs/decisions/0087-only-the-sites-you-list.md)). It never runs a repository's Git hooks.
 
 ### Secrets
 
 Whatever an agent reads, it can send to its model. These always apply:
 
 - The values in `.env` and `.envrc` files are hidden from it, in the worktree and in Git, except in templates such as `.env.example`.
-- It reaches only the hosts in its `egress_hosts`, and its commands have no network.
+- It reaches only its `sites`, and its commands have no network.
 
 There is also a check for secrets going out. It only works on requests the proxy can read, so it depends on how the agent signs in:
 
@@ -285,7 +316,7 @@ There is also a check for secrets going out. It only works on requests the proxy
 |---|---|---|
 | To the model, with an API key (`inject`) | Yes, each one in full | A sensitive value of the `.env` or `.envrc` at the top of the worktree, or your API key, stops the agent. Text in a known key format, such as a GitHub token, cancels the turn |
 | To the model, with a subscription or any other login of the agent's own | No. They are encrypted between the agent's program and its provider | It isn't noticed |
-| To any other host in `egress_hosts` | Only what isn't encrypted, and almost everything is | It isn't noticed when encrypted |
+| To any other of its `sites` | Only what isn't encrypted, and almost everything is | It isn't noticed when encrypted |
 
 Either way, a secret in an ordinary file, such as a password written in the code, is readable by the agent. Keep secrets in `.env` or `.envrc`, and use an API key if you want each request to the model checked. The check doesn't read text inside images ([decision 0065](./docs/decisions/0065-images-go-to-the-agent.md)).
 

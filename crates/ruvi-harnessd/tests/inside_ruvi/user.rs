@@ -18,20 +18,6 @@ pub const AGENT: &str = "standin";
 /// What [`EDITED_FILE`] holds in the project.
 pub const FIRST_TEXT: &str = "hello\n";
 const DRIVER: &str = "standin-driver";
-/// The daemon's part of the plugin's manifest, until the manifest itself has it.
-const SERVICE: &str = r#"
-[service]
-command = ["ruvi-harnessd", "--exit-when-unused"]
-request = ["project-read", "exec", "listen-local"]
-
-[service.files.ruvi-harnessd]
-x86_64-linux  = "ruvi-harnessd-x86_64-linux"
-aarch64-linux = "ruvi-harnessd-aarch64-linux"
-
-[service.files.ruvi-harness-indexer]
-x86_64-linux  = "ruvi-harness-indexer-x86_64-linux"
-aarch64-linux = "ruvi-harness-indexer-aarch64-linux"
-"#;
 /// Longest one step may take on a busy machine.
 const LONGEST: Duration = Duration::from_secs(60);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
@@ -102,9 +88,8 @@ impl User {
     /// checkout's manifest and programs.
     fn install(&self) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let manifest = fs::read_to_string(root.join("ruvi-plugin.toml")).unwrap();
-        let manifest = format!("{manifest}\n{SERVICE}");
-        let mut files = vec![("ruvi-plugin.toml".to_owned(), manifest.into_bytes())];
+        let manifest = fs::read(root.join("ruvi-plugin.toml")).unwrap();
+        let mut files = vec![("ruvi-plugin.toml".to_owned(), manifest)];
         let built = Path::new(env!("CARGO_BIN_EXE_ruvi-harnessd"))
             .parent()
             .unwrap();

@@ -19,6 +19,8 @@ use ruvi_harnessd::worktrees::{AgentWorktree, BRANCH_PREFIX, WorktreeError, Work
 
 use ruvi_plugin_sdk::protocol::{Level, METHOD_NOT_FOUND};
 
+use crate::prompt_context::PromptContext;
+
 /// Name of the command this plugin adds.
 pub const COMMAND_NAME: &str = "Harness";
 /// The command that lists the worktrees in a window, which a key can run.
@@ -214,7 +216,7 @@ fn list_text(list: &[AgentWorktree]) -> String {
 
 /// Runs `sub` over `daemon.sock` against `ruvi-harnessd`, using the daemon's
 /// trusted `~/.config/ruvi/config.toml` settings. A prompt carries
-/// `diagnostics`, the editor's `editor/diagnostics` entries, when given.
+/// `context`, what Ruvi knows.
 #[cfg(unix)]
 #[must_use]
 pub fn run_via_daemon(
@@ -222,10 +224,10 @@ pub fn run_via_daemon(
     project_root: &Path,
     socket_path: &Daemon,
     confirm: Option<&mut ConfirmAsk<'_>>,
-    diagnostics: Option<serde_json::Value>,
+    context: PromptContext,
 ) -> Outcome {
     let client = crate::daemon::DaemonClient::new(socket_path);
-    run_via_client(&client, sub, project_root, confirm, diagnostics).unwrap_or_else(Outcome::warn)
+    run_via_client(&client, sub, project_root, confirm, context).unwrap_or_else(Outcome::warn)
 }
 
 #[cfg(not(unix))]
@@ -235,7 +237,7 @@ pub fn run_via_daemon(
     _project_root: &Path,
     _socket_path: &Path,
     _confirm: Option<&mut ConfirmAsk<'_>>,
-    _diagnostics: Option<serde_json::Value>,
+    _context: PromptContext,
 ) -> Outcome {
     Outcome::warn("ruvi-harnessd local Unix socket requires Unix (use WSL on Windows)".to_owned())
 }
@@ -251,7 +253,7 @@ fn run_via_client(
     sub: &Subcommand,
     project_root: &Path,
     confirm: Option<&mut ConfirmAsk<'_>>,
-    diagnostics: Option<serde_json::Value>,
+    context: PromptContext,
 ) -> Result<Outcome, String> {
     use serde_json::{Value, json};
 
@@ -321,11 +323,7 @@ fn run_via_client(
             Outcome::info(format!("{id}: {backend} started on branch {branch}"))
         }
         Subcommand::Prompt(id, text) => {
-            let prompt = Prompt {
-                id,
-                text,
-                diagnostics,
-            };
+            let prompt = Prompt { id, text, context };
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
         Subcommand::Home
@@ -365,12 +363,12 @@ fn end(
     Ok(Outcome::info(format!("{id}: {done}")))
 }
 
-/// One `agent/prompt`: the agent, the text, and the editor's diagnostics.
+/// One `agent/prompt`: the agent, the text, and what Ruvi knows.
 #[cfg(unix)]
 struct Prompt<'a> {
     id: &'a str,
     text: &'a str,
-    diagnostics: Option<serde_json::Value>,
+    context: PromptContext,
 }
 
 /// Sends `agent/prompt`, answering the daemon's `agent/confirm` asks with
@@ -390,7 +388,7 @@ fn send_prompt(
         "prompt": prompt.text,
         "confirm": confirm.is_some(),
     });
-    crate::diagnostics::attach(&mut params, prompt.diagnostics);
+    prompt.context.attach(&mut params);
     match confirm {
         Some(ask_user) => client.call_answering("agent/prompt", &params, &mut |method, ask| {
             if method == AGENT_CONFIRM {

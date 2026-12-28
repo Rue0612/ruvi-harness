@@ -1,6 +1,6 @@
 # 0073. Each command has an empty cache
 
-Accepted, 2026-12-27
+Accepted, 2026-12-27. [0088](./0088-a-command-has-its-own-tmp.md) shows that temporary directory at `/tmp`, and never gives a number to two commands.
 
 **Decision:** in Zone C, where an agent's commands run, `XDG_CACHE_HOME` is an empty directory inside the temporary directory that each command already has. It goes with the rest when the command ends.
 

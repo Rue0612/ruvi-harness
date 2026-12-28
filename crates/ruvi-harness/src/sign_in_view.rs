@@ -13,7 +13,8 @@ use ruvi_harnessd::supervisor::CANCELLED;
 use ruvi_harnessd::supervisor_sign_in::SIGN_IN_OPEN;
 use ruvi_plugin_sdk::protocol::{
     BrowserOpenParams, BrowserOpenResult, Capability, Level, METHOD_NOT_FOUND, PERMISSION_DENIED,
-    UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef,
+    methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -33,6 +34,8 @@ const HEIGHT: u8 = 60;
 
 struct Open {
     view: u64,
+    /// The columns of the window, when Ruvi says them.
+    cols: Option<u16>,
     socket: Daemon,
     agents: Vec<SignIn>,
     page: Page,
@@ -43,9 +46,15 @@ struct Open {
 }
 
 impl Open {
+    fn screen(&self) -> Screen {
+        let problem = self.problem.as_deref();
+        screen(&self.agents, &self.page, problem, self.cols)
+    }
+
     fn view(&mut self) -> View {
-        let Screen { title, lines, rows } =
-            screen(&self.agents, &self.page, self.problem.as_deref());
+        let Screen {
+            title, lines, rows, ..
+        } = self.screen();
         self.rows = rows;
         View {
             kind: ViewKind::Float,
@@ -92,6 +101,7 @@ impl SignInView {
         let only = (agents.len() == 1).then_some(0);
         let mut open = Open {
             view: 0,
+            cols: None,
             socket,
             agents,
             page: wanted.or(only).map_or(Page::Agents, Page::Agent),
@@ -100,13 +110,57 @@ impl SignInView {
             rows: Vec::new(),
         };
         let view = open.view();
-        match host.request::<_, ViewRef>(methods::UI_OPEN, &view).await {
-            Ok(ViewRef { view: ViewId(view) }) => {
+        match host
+            .request::<_, UiOpenResult>(methods::UI_OPEN, &view)
+            .await
+        {
+            Ok(UiOpenResult {
+                view: ViewId(view),
+                cols,
+                ..
+            }) => {
                 open.view = view;
                 *self.lock() = Some(open);
+                if let Some(cols) = cols {
+                    self.lay_out(host, view, cols);
+                }
             }
             Err(err) => crate::plugin::show(host, true, Level::Error, err.message).await,
         }
+    }
+
+    /// Takes a `ui/resized`.
+    pub fn resized(&self, host: &Host, params: &Value) {
+        if let Ok(params) = serde_json::from_value::<UiResizedParams>(params.clone()) {
+            self.lay_out(host, params.view.0, params.cols);
+        }
+    }
+
+    /// Draws the window again for `cols` columns, when `view` is its own and
+    /// that changes a line.
+    fn lay_out(&self, host: &Host, view: u64, cols: u16) {
+        let update = {
+            let mut open = self.lock();
+            let Some(shown) = open.as_mut().filter(|o| o.view == view) else {
+                return;
+            };
+            let before = shown.screen().lines;
+            shown.cols = Some(cols);
+            if shown.screen().lines == before {
+                return;
+            }
+            let mut content = shown.view();
+            // The user's line stays theirs.
+            content.cursor = None;
+            UiUpdateParams {
+                view: ViewId(view),
+                content,
+            }
+        };
+        let host = host.clone();
+        tokio::spawn(async move {
+            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
+        });
     }
 
     /// Follows how many times each agent was signed in, from any window.

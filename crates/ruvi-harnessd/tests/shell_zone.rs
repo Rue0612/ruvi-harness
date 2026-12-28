@@ -1,4 +1,4 @@
-//! `shell` for real: bash runs in Zone C with the agent's worktree writable
+//! Zone C for real: bash runs there with the agent's worktree writable
 //! and no network, login or `.git` to change, and leaves no process behind.
 
 mod service;
@@ -11,9 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ruvi_harness_sandbox::DEFAULT_CONSOLE_TIMEOUT;
-use ruvi_harnessd::agent_shell::ZoneCShell;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
-use ruvi_harnessd::agent_zone_c::{CommandConsole, ConsoleRun, answer_with};
+use ruvi_harnessd::agent_zone_c::{ConsoleRun, answer_with};
 use ruvi_harnessd::worktrees::AgentGit;
 use zone_c::{Leases, zone};
 
@@ -25,7 +24,7 @@ const SHORT_TIMEOUT: Duration = Duration::from_secs(2);
 struct Fixture {
     tmp: tempfile::TempDir,
     leases: Arc<Leases>,
-    shell: ZoneCShell,
+    zone: ZoneCCargo,
 }
 
 fn fixture(timeout: Duration) -> Fixture {
@@ -38,7 +37,7 @@ fn fixture(timeout: Duration) -> Fixture {
     fs::write(tmp.path().join("home/.cache/kept"), "secret\n").unwrap();
     let leases = Arc::new(Leases::default());
     let agent_dir = tmp.path().join("agent");
-    let shell = ZoneCShell(ZoneCCargo {
+    let zone = ZoneCCargo {
         zone: zone(
             &tmp.path().join("worktree"),
             &AgentGit::new(tmp.path().join("git")),
@@ -49,8 +48,8 @@ fn fixture(timeout: Duration) -> Fixture {
         home: Some(tmp.path().join("home")),
         timeout,
         incremental: false,
-    });
-    Fixture { tmp, leases, shell }
+    };
+    Fixture { tmp, leases, zone }
 }
 
 impl Fixture {
@@ -59,8 +58,8 @@ impl Fixture {
     }
 
     fn run(&self, command: &str) -> ConsoleRun {
-        self.shell
-            .run(&["-c".to_owned(), command.to_owned()])
+        self.zone
+            .run_program("bash", &["-c".to_owned(), command.to_owned()], &[])
             .unwrap()
     }
 }
@@ -126,7 +125,7 @@ fn builds_are_small_and_the_file_limit_is_told() {
     let run = fx.run("echo $CARGO_INCREMENTAL $CARGO_PROFILE_DEV_DEBUG $CARGO_PROFILE_TEST_DEBUG");
     assert_eq!(run.stdout, "0 0 0\n");
     let run = fx.run("head -c 300M /dev/zero > big; test $? = 0");
-    let told = answer_with("shell", "", &run).compact;
+    let told = answer_with("bash", "", &run).compact;
     assert!(told.contains("limit of 256 MiB"), "{told}\n{run:?}");
 }
 
@@ -157,7 +156,8 @@ fn a_command_has_an_empty_cache_that_goes_with_it() {
         return;
     }
     let fx = fixture(DEFAULT_CONSOLE_TIMEOUT);
-    // What a command of a daemon that died left, under the first number.
+    // What a command of a daemon that died left, under the first number. No
+    // other command gets it.
     let left = fx.path("agent/console/cmd-0/cache");
     fs::create_dir_all(&left).unwrap();
     fs::write(left.join("old"), "").unwrap();
@@ -167,10 +167,11 @@ fn a_command_has_an_empty_cache_that_goes_with_it() {
              && touch \"$XDG_CACHE_HOME/x\" && echo \"$XDG_CACHE_HOME\"",
         );
         assert_eq!(run.exit_code, Some(0), "{run:?}");
-        let cache = PathBuf::from(run.stdout.trim_end());
-        assert!(cache.starts_with(fx.path("agent")), "{cache:?}");
-        assert!(!cache.exists(), "{cache:?}");
+        assert_eq!(run.stdout, "/tmp/cache\n");
+        let kept = fs::read_dir(fx.path("agent/console")).unwrap().count();
+        assert_eq!(kept, 1, "gone with the command");
     }
+    assert!(left.join("old").exists());
 }
 
 /// The cache comes with no new limit: a file takes 256 MiB and a command 300

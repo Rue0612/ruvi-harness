@@ -163,6 +163,27 @@ async fn enter_on_another_team_joins_them() {
 }
 
 #[tokio::test]
+async fn a_narrow_window_cuts_the_start_of_a_path() {
+    let long = "crates/ruvi-harness/src/windows";
+    let mut answers = answers();
+    answers[1].1["areas"][0]["paths"] = json!([long, "src/config"]);
+    let mut rig = Rig::new();
+    let _asked = fake(rig.dir.path(), &answers);
+    let _ = rig.open().await;
+    rig.press("team-1", OPEN, "");
+    let view = json!({ "view": VIEW });
+    let window = rig.ruvi.take(methods::UI_OPEN, &view).await;
+    let paths = |window: &Value| window["lines"].to_string();
+    assert!(paths(&window).contains(long));
+    drop(rig.screen.turn.lock().await);
+    let size = json!({ "view": VIEW, "cols": 30, "rows": 20 });
+    rig.screen.resized(&rig.ruvi.host, &size);
+    let window = rig.ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    assert!(paths(&window).contains("…"), "{window}");
+    assert!(!paths(&window).contains(long), "{window}");
+}
+
+#[tokio::test]
 async fn marked_paths_make_a_new_team() {
     let mut rig = Rig::new();
     let _asked = fake(rig.dir.path(), &answers());
