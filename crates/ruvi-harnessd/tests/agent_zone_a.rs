@@ -130,7 +130,7 @@ fn main() {
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
     asks::tool_asks_reach_the_client(&fx);
-    shell::shell_commands_wait_for_the_client(&fx);
+    shell::there_is_no_shell(&fx);
     chat::an_agent_reads_only_its_own_marks(&fx);
     stream::output_streams_before_the_response(&fx);
     stream::a_closed_client_does_not_stall_the_agent(&fx);

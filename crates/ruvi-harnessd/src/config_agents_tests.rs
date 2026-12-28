@@ -63,7 +63,9 @@ fn a_release_driver_runs_the_installed_executable_with_its_defaults() {
         config.command,
         [program.to_str().unwrap().to_owned(), "--verbose".to_owned()]
     );
-    assert_eq!(config.egress_hosts, ["api.anthropic.com"]);
+    // Opened by nobody yet.
+    assert_eq!(config.needed_sites, ["api.anthropic.com"]);
+    assert_eq!(config.sites, Vec::<String>::new());
     assert_eq!(config.home_writable, [".claude/projects"]);
 }
 
@@ -73,9 +75,40 @@ fn a_key_the_user_writes_replaces_the_driver_default() {
     install(tmp.path(), "claude", URL, DEFAULTS);
     let mut entry = by_release();
     entry.home_writable = Some(Vec::new());
-    entry.egress_hosts = Some(vec!["api.example.com".to_owned()]);
     let config = entry.resolve("claude", tmp.path()).unwrap();
-    assert_eq!(config.egress_hosts, ["api.example.com"]);
+    assert_eq!(config.home_writable, Vec::<String>::new());
+}
+
+/// Why: only what the user writes opens a site, or a driver could.
+#[test]
+fn an_agent_does_not_start_without_a_site_that_its_driver_needs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut entry = by_release();
+    entry.sites = vec!["api.example.com".to_owned()];
+    for key in ["sites", "egress_hosts"] {
+        let driver = format!("[driver]\n{key} = [\"api.anthropic.com\"]\n");
+        install(tmp.path(), "claude", URL, &driver);
+        let mut config = entry.resolve("claude", tmp.path()).unwrap();
+        assert_eq!(config.sites, ["api.example.com"]);
+        let why = config.check_agent_sites("claude").unwrap_err();
+        for part in [
+            r#"`sites = ["api.example.com", "api.anthropic.com"]`"#,
+            "[plugin.ruvi-harness.config.agents.claude]",
+            ":Harness restart",
+        ] {
+            assert!(why.contains(part), "{why}");
+        }
+        config.sites.push("api.anthropic.com".to_owned());
+        assert_eq!(config.check_agent_sites("claude"), Ok(()));
+    }
+}
+
+#[test]
+fn the_old_name_of_sites_is_refused_and_names_the_new_one() {
+    let mut table = json!({ "kind": "driver", "command": ["/opt/driver"] });
+    table["egress_hosts"] = json!(["api.example.com"]);
+    let err = agent(table).resolve("a", Path::new("/")).unwrap_err();
+    assert!(err.to_string().contains("is now `sites`"), "{err}");
 }
 
 #[test]
@@ -83,7 +116,7 @@ fn a_driver_without_defaults_starts_with_none() {
     let tmp = tempfile::tempdir().unwrap();
     install(tmp.path(), "claude", URL, "");
     let config = by_release().resolve("claude", tmp.path()).unwrap();
-    assert_eq!(config.egress_hosts, Vec::<String>::new());
+    assert!(config.needed_sites.is_empty() && config.sites.is_empty());
 }
 
 /// Nothing of these is in reach of the harness (harness ADR `0083`).

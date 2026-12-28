@@ -193,10 +193,14 @@ impl SignIn {
     }
 
     fn step(&self, step: &str) -> Result<Option<Account>, SignInError> {
-        self.check_hosts()?;
         let _changing = self.change()?;
         let ended = self.run(step).map_err(|err| self.problem(&err.to_string()));
-        Ok(self.answer(ended?)?)
+        // A renewal may need a site that only the sign-in uses.
+        let answer = self.answer(ended?).map_err(|why| match self.check_sites() {
+            Ok(()) => why,
+            Err(missing) => format!("{why}\n{missing}"),
+        });
+        Ok(answer?)
     }
 
     /// Two programs must not renew the same login at once: the second would use
@@ -237,16 +241,10 @@ impl SignIn {
         ensure_private_dir(&self.kept())
     }
 
-    /// Fails with what to write in the config when a site is missing there.
-    pub(crate) fn check_hosts(&self) -> Result<(), String> {
-        let Some(host) = self.config.missing_sign_in_host() else {
-            return Ok(());
-        };
-        Err(format!(
-            "agent `{0}` signs in at `{host}`; add it to `egress_hosts` of \
-             [plugin.ruvi-harness.config.agents.{0}]",
-            self.agent
-        ))
+    /// Fails with what to write in the config when a site of the sign-in is
+    /// missing there.
+    pub(crate) fn check_sites(&self) -> Result<(), String> {
+        self.config.check_sign_in_sites(&self.agent)
     }
 
     /// `why`, which may come from the driver and so isn't trusted, for the user.
@@ -283,7 +281,7 @@ impl SignIn {
     pub(crate) fn zone(&self, name: &str) -> Result<BareZone, LaunchError> {
         self.make_dirs()?;
         ensure_private_dir(&self.zones)?;
-        let hosts = self.config.parsed_hosts(&self.agent);
+        let hosts = self.config.parsed_sites(&self.agent);
         let hosts = hosts.map_err(|err| LaunchError::SignIn(err.to_string().into()))?;
         BareZone::new(&self.zones.join(name), EgressPolicy::new(hosts))
     }
