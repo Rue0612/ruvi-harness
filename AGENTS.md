@@ -29,6 +29,7 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
 - Fix bugs by testing hypotheses, and add a regression test.
 - Show a screenshot of every UI change before opening its PR, and include those screenshots in the PR description. Screenshots in a PR, captions included, are always in English.
 - When needed, record a video or a GIF for the PR, whichever costs fewer tokens, for example to show an animation.
+- A PR that changes a screen updates its page in `docs/screens/` and the pictures that changed (`docs/screens/README.md`).
 - Each milestone updates `README.md` and records `docs/demo.gif` again from a real run.
 - Sign every commit. Hand over a PR only when CI is green. A PR that depends on another targets its branch.
 
