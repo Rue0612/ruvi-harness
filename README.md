@@ -52,7 +52,7 @@ The full plan is in [`TASKS.md`](./TASKS.md).
 
 ## Install
 
-You need Linux 5.13+ with Landlock, bubblewrap 0.12 or newer, and a Git with the fix for [CVE-2026-111760](./docs/cartography-git-access.md): 2.56.1, or the latest patch of 2.50 to 2.55. Add this to `~/.config/ruvi/config.toml`, then run `ruvi --sync`:
+You need Linux 5.13+ with Landlock, bubblewrap 0.12 or newer, and a Git with the fix for [CVE-2026-111760](./docs/cartography-git-access.md): 2.56.1, or the latest patch of 2.50 to 2.55. Add this to `~/.config/ruvi/config.toml`:
 
 ```toml
 [plugin.ruvi-harness]
@@ -60,22 +60,29 @@ url     = "https://github.com/Rue0612/ruvi-harness"
 version = "0.1"
 allow   = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links"]
 
-# Claude Code must be installed already.
+[plugin.ruvi-harness.service] # the daemon, which runs the agents
+allow = ["project-read", "exec", "listen-local"]
+
 [plugin.ruvi-harness.config.agents.claude]
 kind    = "driver"
 url     = "https://github.com/Rue0612/ruvi-harness-claude-driver"
 version = "0.1"
-# The only sites it reaches. You sign in at the second.
-sites   = ["api.anthropic.com", "platform.claude.com"]
+sites   = ["api.anthropic.com", "platform.claude.com"] # the second is for the sign-in
 ```
 
-On macOS the harness doesn't start yet, because there's no sandbox for it. The plugin itself needs `allow_unsandboxed = true` there (`:help allow_unsandboxed`).
+Then open `ruvi` in a project and type `:harness`. Ruvi downloads the rest in the background: the plugin, its daemon, the driver, and Claude Code, once Anthropic's signature on it checks out. Press `<Esc>` and `s` to sign in.
+
+- **The daemon** (`ruvi-harnessd`) runs in a sandbox that Ruvi makes, one for each project. It reads that project and never writes in it. Of the rest of your files it sees only the programs you can run, and it reaches only the `sites` above. Each agent runs in a smaller sandbox inside those limits. Without the `service` section nothing starts, and Ruvi shows the lines to add.
+- **Closing:** when every Ruvi of the project has closed, the daemon lets the agents finish and ends ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)).
+- **Updates:** `ruvi --update-plugin ruvi-harness`, or `u` in `:packages`. Agents at work finish first, then the new version takes over and the chats go on.
+- **Removing:** delete the lines above from `config.toml`, or Ruvi installs it again when it opens. Then `ruvi --remove-plugin ruvi-harness` ends the daemon and deletes the programs. Chats, worktrees and the agents' login stay in `~/.local/share/ruvi/plugin-data/ruvi-harness`.
+- **On Windows,** use it in WSL. WSL stops when its last terminal closes, and the agents at work with it, unless you turn off its [idle timeouts](https://github.com/microsoft/WSL/issues/13291).
+
+On macOS, agents don't start yet, because there's no sandbox for them. The plugin itself needs `allow_unsandboxed = true` there (`:help allow_unsandboxed`).
 
 Agents don't work in Git LFS projects yet, or where the project's own `.git/config` names a program, like `core.sshCommand` or `gpg.program`. Move those settings to `~/.gitconfig` ([why](./docs/decisions/0012-git-config-that-names-programs.md)).
 
-Ruvi starts the harness's service when you use `:harness`, one for each project, and ends it when no window of that project is open and no agent works.
-
-Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. Keep `ruvi-harnessd` and `ruvi-harness-indexer` in the same folder, without the platform in their names: the daemon looks for the indexer there, and without it a review has no map. To build it yourself, use Rust 1.89+: `cargo build --workspace --release --locked`.
+Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. To build it yourself, use Rust 1.89+: pin a commit with `rev` instead of `version`, and run `cargo build --workspace --release --locked` in `~/.local/share/ruvi/plugins/ruvi-harness/source`.
 
 ## Commands
 
