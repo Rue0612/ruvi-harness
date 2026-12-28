@@ -3,6 +3,7 @@
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
+use std::time::Instant;
 
 use super::super::tests::{Fixture, fixture, run_git};
 use super::super::{AgentWorktree, Identity, WorktreeError, WorktreeStore};
@@ -391,4 +392,88 @@ fn files_that_come_and_go_stop_nothing() {
         stop.store(true, Ordering::Relaxed);
         assert!(failed.is_empty(), "{failed:?}");
     });
+}
+
+#[test]
+fn what_a_link_names_stays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (tree, other) = (tmp.path().join("tree"), tmp.path().join("other"));
+    fs::create_dir_all(tree.join("in")).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("file"), "x").unwrap();
+    symlink(&other, tree.join("in/link")).unwrap();
+    symlink(&other, tmp.path().join("link")).unwrap();
+    for path in ["tree", "link", "missing"] {
+        delete(&tmp.path().join(path)).unwrap();
+        assert!(!tmp.path().join(path).exists());
+    }
+    delete(&other.join("file")).unwrap();
+    assert!(other.exists() && !other.join("file").exists());
+}
+
+/// An agent that is stopped has programs that still end while its directory
+/// goes. This one swaps a directory for a link all the time.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_program_puts_there_meanwhile_is_not_followed() {
+    use rustix::fs::{RenameFlags, renameat_with};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const FILES: usize = 50;
+    let tmp = tempfile::tempdir().unwrap();
+    let [tree, spare, other] = ["tree", "spare", "other"].map(|name| tmp.path().join(name));
+    let place = tree.join("in");
+    fs::create_dir(&other).unwrap();
+    for file in 0..FILES {
+        fs::write(other.join(file.to_string()), "x").unwrap();
+    }
+    symlink(&other, &spare).unwrap();
+    let ended = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !ended.load(Ordering::Relaxed) {
+                let _ = renameat_with(CWD, &spare, CWD, &place, RenameFlags::EXCHANGE);
+            }
+        });
+        for _ in 0..5_000 {
+            let _ = fs::create_dir_all(&place);
+            let _ = delete(&tree);
+        }
+        ended.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(fs::read_dir(&other).unwrap().count(), FILES);
+}
+
+/// Whatever is found first, opening or giving rights never goes through a link.
+#[test]
+fn a_link_is_never_entered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (other, link) = (tmp.path().join("other"), tmp.path().join("link"));
+    fs::create_dir(&other).unwrap();
+    set(&other, 0o500);
+    symlink(&other, &link).unwrap();
+    assert!(enter(CWD, &link).is_err());
+    let _ = give(CWD, &link, FileType::Directory, DIR_RIGHTS);
+    assert_eq!(mode_of(&other), 0o500);
+}
+
+/// A program that is about to end still writes, deep in the directory.
+#[test]
+fn what_is_written_late_goes_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("dir");
+    let deep = dir.join("a/b/c");
+    fs::create_dir_all(&deep).unwrap();
+    let inside = fs::File::open(&deep).unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            let ends = Instant::now() + LATE_PAUSE * 5;
+            while Instant::now() < ends {
+                let _ = rustix::fs::mkdirat(&inside, "late", DIR_RIGHTS);
+            }
+        });
+        delete(&dir).unwrap();
+        writer.join().unwrap();
+    });
+    assert!(!dir.exists());
 }
