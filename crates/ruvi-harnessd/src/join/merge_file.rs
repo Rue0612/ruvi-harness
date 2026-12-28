@@ -18,8 +18,8 @@ use std::time::Duration;
 use collective::private_fs::{create_private_dir, private_options, process_tag};
 use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_NOFILE, DEVICE_READ_PATHS, DEVICE_WRITE_PATHS, LOADER_DIRS, Launch,
-    NO_GLOBAL_CONFIG, Network, Output, Pipes, REPORT_PREFIX, ResourceLimits, SYSTEM_READ_DIRS,
-    Sandbox, SandboxRequest, Sandboxes,
+    NO_GLOBAL_CONFIG, Network, Output, Pipes, ResourceLimits, SYSTEM_READ_DIRS, Sandbox,
+    SandboxError, SandboxRequest, Sandboxes,
 };
 
 use super::{DEFAULT_MAX_JOIN_BYTES, JoinError, LineMergeOutcome, LineMerger};
@@ -143,12 +143,12 @@ pub struct ConfinedMergeFile {
 
 impl ConfinedMergeFile {
     /// Looks up `git` and what makes a sandbox in `$PATH` and uses default size and time caps.
-    pub fn new(trampoline: PathBuf, staging_root: PathBuf) -> Result<Self, JoinError> {
+    pub fn new(own_program: PathBuf, staging_root: PathBuf) -> Result<Self, JoinError> {
         let path_var = std::env::var_os("PATH");
         let git = find_git(path_var.as_deref()).ok_or(JoinError::GitNotFound)?;
-        let sandboxes = Sandboxes::new(trampoline);
+        let sandboxes = Sandboxes::new(own_program);
         if !sandboxes.available() {
-            return Err(JoinError::BubblewrapNotFound);
+            return Err(JoinError::NoSandbox(SandboxError::NoService));
         }
         let sandbox = MergeFileSandbox { sandboxes, git };
         Ok(Self::from_sandbox(sandbox, staging_root))
@@ -264,8 +264,7 @@ fn run_merge_command(
 /// fail-closed [`LineMergeOutcome`].
 ///
 /// `git merge-file` encodes conflict counts in exit codes `1..=127` (including
-/// `125`). Sandbox trampoline errors (`ruvi-harness sandbox: error:`), `bwrap`
-/// failures (empty stdout), and any non-conflict output lacking a
+/// `125`). A sandbox that failed (`125` too, with an empty stdout), and any non-conflict output lacking a
 /// `<<<<<<< current` marker line are always reported as
 /// [`JoinError::MergeFailed`] rather than misclassified as benign line
 /// conflicts.
@@ -274,12 +273,6 @@ pub(crate) fn classify_exit_code(
     stdout: Vec<u8>,
     stderr: &str,
 ) -> Result<LineMergeOutcome, JoinError> {
-    let sandbox_err = format!("{REPORT_PREFIX} error:");
-    if stderr.contains(&sandbox_err) {
-        return Err(JoinError::MergeFailed {
-            detail: format!("exit {code:?}: {}", stderr.trim()),
-        });
-    }
     match code {
         Some(0) => Ok(LineMergeOutcome::Clean(stdout)),
         Some(c) if (1..=MAX_CONFLICT_EXIT).contains(&c) && has_conflict_marker(&stdout) => {

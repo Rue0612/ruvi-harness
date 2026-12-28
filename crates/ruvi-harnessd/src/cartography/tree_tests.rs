@@ -46,7 +46,7 @@ fn sample_symbols(name: &str) -> BlobIndex {
     }
 }
 
-/// In-memory [`TreeReader`] so concurrency tests run without `bwrap`.
+/// In-memory [`TreeReader`] so concurrency tests run without sandboxes.
 struct MockReader {
     trees: HashMap<ObjectId, Vec<TreeFile>>,
     blobs: HashMap<ObjectId, BlobRead>,

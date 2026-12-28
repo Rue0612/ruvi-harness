@@ -1,5 +1,5 @@
 //! Runs an agent's console commands (`shell_cargo`, `shell_git`) for real:
-//! offline in Zone C (`bwrap --unshare-all` + Landlock), one global console
+//! offline in Zone C (a sandbox of Ruvi's service), one global console
 //! lease per command and a fresh private `TMPDIR` each time.
 
 use std::ffi::{OsStr, OsString};

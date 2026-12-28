@@ -32,7 +32,7 @@ impl LoopbackNetBridge {
     }
 
     /// Relays every connection accepted on an already bound `listener` to
-    /// `proxy_socket`. The Zone A trampoline binds before it applies Landlock
+    /// `proxy_socket`. The relay binds before it applies Landlock
     /// (which then forbids binding) and starts the relay afterwards, so the
     /// relay threads run confined.
     pub fn from_listener(

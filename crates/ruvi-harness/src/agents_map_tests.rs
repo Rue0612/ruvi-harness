@@ -24,7 +24,7 @@ fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
     std::thread::spawn(move || {
         let mut held = Vec::new();
         for (seen, answer) in answers {
-            let (mut stream, _) = listener.accept_verified().unwrap();
+            let mut stream = listener.accept().unwrap();
             let mut line = String::new();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             reader.read_line(&mut line).unwrap();
