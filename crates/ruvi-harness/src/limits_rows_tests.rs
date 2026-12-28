@@ -33,6 +33,7 @@ fn all_agents_always_have_a_limit() {
             id: "claude-1".to_owned(),
             cost: used(810_000, Some(DOLLAR)),
             tokens: used(3_200, None),
+            cached: 0,
         }),
         ..Limits::default()
     };
@@ -122,10 +123,12 @@ fn limits_screen_includes_warning_labels_and_styles() {
             id: "claude-1".to_owned(),
             cost: used(810_000, Some(DOLLAR)),
             tokens: used(100_000, Some(100_000)),
+            cached: 0,
         }),
         all: Both {
             cost: used(500_000, Some(5 * DOLLAR)),
             tokens: used(0, Some(0)),
+            cached: 0,
         },
         ..Limits::default()
     };
@@ -150,10 +153,12 @@ fn a_narrow_window_keeps_every_limit_on_one_line() {
             id: "claude-1".to_owned(),
             cost: used(810_000, Some(DOLLAR)),
             tokens: used(3_200, None),
+            cached: 0,
         }),
         all: Both {
             cost: used(21 * DOLLAR, Some(25 * DOLLAR)),
             tokens: used(3_200, None),
+            cached: 0,
         },
         ..Limits::default()
     };
@@ -172,6 +177,22 @@ fn a_narrow_window_keeps_every_limit_on_one_line() {
     let wide = text(&limits(&of, Some(90)));
     assert_eq!(wide, text(&limits(&of, None)));
     let narrow = text(&limits(&of, Some(55)));
-    assert!(!narrow.contains("since it started"), "{narrow}");
+    assert!(!narrow.contains("today"), "{narrow}");
     assert!(narrow.contains("$21.00 of $25.00, near limit"), "{narrow}");
+}
+
+/// What came from a cache has a line of its own under the tokens, with no
+/// limit, and none when there was nothing.
+#[test]
+fn cached_tokens_are_shown_beside_the_limit() {
+    let mut of = Limits::default();
+    of.all.tokens = used(180_000, Some(2_000_000));
+    assert!(!text(&limits(&of, None)).contains("cached"));
+    of.all.cached = 4_000_000;
+    let screen = limits(&of, None);
+    let line = |at: usize| screen.lines[at].last().expect("a value");
+    assert_eq!(line(1).text, "180k of 2M tokens");
+    assert_eq!(line(2).text, "4M cached, not counted");
+    assert_eq!(line(2).style, Style::Muted);
+    assert_eq!(screen.rows[2], Row::Open(Whose::All));
 }

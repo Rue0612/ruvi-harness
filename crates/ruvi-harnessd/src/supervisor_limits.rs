@@ -127,11 +127,12 @@ impl Supervisor {
         };
         let agent = slot.map(|slot| {
             let spend = slot.spend();
-            let cap = spend.cap();
+            let (used, cap) = (spend.spent(), spend.cap());
             json!({
                 "id": slot.info.id,
-                "cost": { "used": spend.cost_micros(), "cap": cap.cost_micros },
-                "tokens": { "used": spend.tokens(), "cap": cap.tokens },
+                "cost": { "used": used.cost_micros, "cap": cap.cost_micros },
+                "tokens": { "used": used.tokens, "cap": cap.tokens },
+                "cached": used.cached_tokens,
             })
         });
         json!({
@@ -141,6 +142,7 @@ impl Supervisor {
                     "cap": limits.max_session_cost_micros,
                 },
                 "tokens": { "used": usage.tokens_used, "cap": limits.max_session_tokens },
+                "cached": usage.cached_tokens_used,
             },
             "each": {
                 "cost": each_of(each.cost, config_cost),
