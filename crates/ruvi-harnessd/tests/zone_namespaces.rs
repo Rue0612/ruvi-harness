@@ -1,9 +1,10 @@
 //! No zone lets its program create a user namespace, or look into another
-//! process of its sandbox, with the real daemon as the trampoline: agents
+//! process of its sandbox, with the real daemon as the relay: agents
 //! (Zone A), console commands (Zone C) and helpers.
 #![cfg(target_os = "linux")]
 
 mod ran;
+mod service;
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -19,23 +20,11 @@ const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
 /// run, or a broken zone would look like a safe one.
 const CREATES_ONE: &str = "unshare --version >/dev/null || exit 9; \
     if unshare --user true 2>/dev/null; then echo allowed; else echo refused; fi";
-/// Reports whether it can read what the first process of its sandbox, which is
-/// `bwrap`, was started with.
-const LOOKS_AT_BWRAP: &str = "cat /dev/null && test -d /proc/1 || exit 9; \
+/// Reports whether it can read what the first process of its sandbox was
+/// started with.
+const LOOKS_AT_THE_FIRST: &str = "cat /dev/null && test -d /proc/1 || exit 9; \
     if cat /proc/1/environ >/dev/null 2>&1; then echo allowed; else echo refused; fi";
-const PROBES: [&str; 2] = [CREATES_ONE, LOOKS_AT_BWRAP];
-
-/// Linux CI must be able to run these tests; elsewhere they are skipped when
-/// `bwrap` is missing or not permitted.
-fn bwrap_works() -> bool {
-    let works = std::process::Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "true"])
-        .status()
-        .is_ok_and(|status| status.success());
-    let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
-    assert!(works || !in_ci, "bwrap must work in CI");
-    works
-}
+const PROBES: [&str; 2] = [CREATES_ONE, LOOKS_AT_THE_FIRST];
 
 struct Dirs {
     _tmp: tempfile::TempDir,
@@ -70,7 +59,7 @@ fn sh(script: &str) -> [OsString; 2] {
 
 /// Tries the probes with `run`, which runs a script in a zone.
 fn assert_refused(run: fn(&[OsString]) -> Ran) {
-    if !bwrap_works() {
+    if !service::is_there("zone_namespaces") {
         return;
     }
     for probe in PROBES {
@@ -126,7 +115,7 @@ fn agent(args: &[OsString]) -> Ran {
     let dirs = dirs();
     let path_var = std::env::var_os("PATH");
     let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
-    // The trampoline connects to it before it starts the agent.
+    // The relay connects to it before it starts the agent.
     let _proxy =
         std::os::unix::net::UnixListener::bind(dirs.proxy.join(DEFAULT_PROXY_SOCKET_NAME)).unwrap();
     let spec = ZoneASpec {

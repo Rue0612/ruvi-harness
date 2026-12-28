@@ -106,7 +106,7 @@ impl Fixture {
     }
 
     /// Inserts a live running `AgentSlot` holding the chat's `Hold` and a
-    /// real quota lease, without needing `bwrap`.
+    /// real quota lease, without needing a sandbox.
     pub fn attach_running_agent(&self) -> Arc<AgentSlot> {
         self.attach(&self.repo, None)
     }

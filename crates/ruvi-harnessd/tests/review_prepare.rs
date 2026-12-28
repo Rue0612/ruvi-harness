@@ -12,6 +12,8 @@ use ruvi_harnessd::review::text_sha256;
 use ruvi_harnessd::supervisor::{GlobalQuotas, INVALID_PARAMS, REVIEW_ERROR, Supervisor};
 use serde_json::{Value, json};
 
+mod service;
+
 const OLD_RS: &str = "pub fn answer() -> u32 { 42 }\n";
 const NEW_RS: &str = "pub fn answer() -> u32 { 43 }\n";
 const ADDED_MD: &str = "# Notes\n";
@@ -61,7 +63,7 @@ impl Fixture {
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "--no-verify", "-m", "base"]);
         let supervisor = Supervisor::new(data_dir.path(), GlobalQuotas::default())
-            .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+            .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
         Self {
             _repo: repo_dir,
             data: data_dir,
@@ -97,6 +99,9 @@ impl Fixture {
 
 /// The plan of `answer`, or `None` when the reader refused this git.
 fn plan_or_skip(answer: &Value) -> Option<&Value> {
+    if !service::is_there("review_prepare") {
+        return None;
+    }
     if let Some(error) = answer.get("error") {
         let message = error["message"].as_str().unwrap_or_default();
         assert_eq!(error["code"], REVIEW_ERROR, "{answer}");
@@ -152,7 +157,7 @@ fn the_agents_changes_become_a_plan() {
 }
 
 /// The walkthrough of [`the_agents_changes_become_a_plan`], or why there is
-/// none (the indexer helper or bwrap missing where the test runs).
+/// none (the indexer helper missing where the test runs).
 fn check_walkthrough(result: &Value) {
     if let Some(why) = result.get("walkthroughError") {
         eprintln!("no walkthrough: {why}");

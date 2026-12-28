@@ -44,7 +44,7 @@ fn daemon(dir: &Path, answers: Vec<(&'static str, Result<Value, &'static str>)>)
     let mut answers = answers;
     std::thread::spawn(move || {
         while !answers.is_empty() {
-            let (stream, _) = listener.accept_verified().unwrap();
+            let stream = listener.accept().unwrap();
             let mut line = String::new();
             BufReader::new(stream.try_clone().unwrap())
                 .read_line(&mut line)

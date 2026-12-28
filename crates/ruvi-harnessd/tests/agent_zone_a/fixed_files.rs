@@ -107,7 +107,7 @@ pub fn supervisor(fx: &Fixture, sidecars: &Path) -> Supervisor {
     let (config, problem) = HarnessConfig::from_value(&json!({ "agents": { BACKEND: agent } }));
     assert_eq!(problem, None);
     Supervisor::with_config(&fx.data, config)
-        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
+        .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
         .with_sidecars_dir(sidecars.to_path_buf())
 }
 

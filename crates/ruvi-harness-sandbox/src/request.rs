@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use crate::policy::{ResourceLimits, SandboxPolicy};
+use crate::policy::ResourceLimits;
 
 /// One sandbox. What isn't listed is denied.
 ///
@@ -42,18 +42,27 @@ pub struct SandboxRequest {
 /// What stands at a path of a sandbox.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mount {
-    /// The path outside.
-    pub source: PathBuf,
+    /// The path outside. `None` for an empty directory.
+    pub source: Option<PathBuf>,
     /// Whether the sandbox can change it.
     pub writable: bool,
 }
 
 impl Mount {
+    /// An empty directory, which hides what is there.
+    #[must_use]
+    pub const fn nothing() -> Self {
+        Self {
+            source: None,
+            writable: false,
+        }
+    }
+
     /// `source`, which the sandbox can't change.
     #[must_use]
     pub fn read_only(source: impl Into<PathBuf>) -> Self {
         Self {
-            source: source.into(),
+            source: Some(source.into()),
             writable: false,
         }
     }
@@ -62,7 +71,7 @@ impl Mount {
     #[must_use]
     pub fn writable(source: impl Into<PathBuf>) -> Self {
         Self {
-            source: source.into(),
+            source: Some(source.into()),
             writable: true,
         }
     }
@@ -74,6 +83,12 @@ pub enum Network {
     /// Nothing.
     #[default]
     None,
+    /// Its own processes: over the sandbox's loopback, and through Unix sockets
+    /// it creates in a directory.
+    Own {
+        /// The directory, a path of the sandbox that it may write to.
+        sockets: PathBuf,
+    },
     /// The proxy behind a socket, and no other address.
     Proxy {
         /// The proxy's socket, a path of the sandbox.
@@ -82,23 +97,4 @@ pub enum Network {
         /// a sign-in. The program may then listen inside the sandbox.
         callback: Option<PathBuf>,
     },
-}
-
-impl SandboxRequest {
-    /// The rules for the trampoline.
-    pub(crate) fn policy(&self) -> SandboxPolicy {
-        let (proxy_socket, callback_socket) = match &self.network {
-            Network::None => (None, None),
-            Network::Proxy { socket, callback } => (Some(socket.clone()), callback.clone()),
-        };
-        SandboxPolicy {
-            read: self.read.clone(),
-            write: self.write.clone(),
-            execute: self.execute.clone(),
-            network: false,
-            proxy_socket,
-            callback_socket,
-            limits: self.limits,
-        }
-    }
 }

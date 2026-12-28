@@ -190,7 +190,7 @@ impl OtherRuvis {
 
     fn listen(&self, socket: &DaemonSocket) {
         loop {
-            let accepted = socket.accept_unverified();
+            let accepted = socket.accept();
             if self.lock().closed {
                 socket.remove();
                 return;

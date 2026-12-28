@@ -4,8 +4,8 @@
 //! Runs the full suite of realistic conflict fixtures through:
 //! 1. Real `git merge-file -p -q` + real `ruvi-harness-indexer` (locally and in
 //!    CI), verifying real 3-way line merges and `sha256-ast1` hashes end to end.
-//! 2. Full `bwrap --unshare-all` + `sandbox-exec` confinement
-//!    (`ConfinedMergeFile` + `IndexerSymbolParser`) whenever `bwrap` is
+//! 2. Full confinement by Ruvi's service
+//!    (`ConfinedMergeFile` + `IndexerSymbolParser`) whenever it is
 //!    available, and unconditionally required when `CI` or `GITHUB_ACTIONS` is
 //!    set.
 
@@ -27,6 +27,8 @@ use ruvi_harnessd::join::{
     JoinError, LineMergeOutcome, LineMerger, MERGE_CPU_SECS, MergeFileSandbox, SymbolParser,
 };
 
+mod service;
+
 fn in_ci() -> bool {
     std::env::var_os("CI").is_some() || std::env::var_os("GITHUB_ACTIONS").is_some()
 }
@@ -38,7 +40,7 @@ fn has_conflict_marker(stdout: &[u8]) -> bool {
 }
 
 /// Test-only `LineMerger` backed by real `git merge-file -p -q` in a fresh
-/// temporary directory, used locally when `bwrap` is absent. Production code
+/// temporary directory, used where Ruvi's service doesn't run. Production code
 /// always uses `ConfinedMergeFile`.
 struct TestGitMergeFile {
     git: PathBuf,
@@ -104,7 +106,7 @@ impl LineMerger for TestGitMergeFile {
 }
 
 /// Test-only `SymbolParser` backed by the real built `ruvi-harness-indexer`
-/// binary, used locally when `bwrap` is absent. Production code always uses
+/// binary, used where Ruvi's service doesn't run. Production code always uses
 /// `IndexerSymbolParser`.
 struct TestDirectIndexer {
     helper: PathBuf,
@@ -155,8 +157,8 @@ impl TestDirectIndexer {
 }
 
 fn find_built_indexer() -> Option<PathBuf> {
-    let trampoline = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
-    if let Some(helper) = find_indexer(&trampoline) {
+    let own_program = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
+    if let Some(helper) = find_indexer(&own_program) {
         return Some(helper);
     }
     let fallback = std::env::current_exe()
@@ -202,17 +204,11 @@ fn local_real_git_and_indexer_fixtures() {
 #[cfg(target_os = "linux")]
 #[test]
 fn confined_join_real_fixtures() {
-    let bwrap_works = Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "true"])
-        .status()
-        .is_ok_and(|s| s.success());
-    if !bwrap_works {
-        assert!(!in_ci(), "bwrap must work in CI");
-        eprintln!("skipping confined_join_real_fixtures: bwrap is missing or not permitted");
+    if !service::is_there("join_files") {
         return;
     }
-    let trampoline = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
-    let Some(_helper) = find_indexer(&trampoline) else {
+    let own_program = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
+    let Some(_helper) = find_indexer(&own_program) else {
         assert!(
             !in_ci(),
             "ruvi-harness-indexer missing next to ruvi-harnessd"
@@ -222,11 +218,11 @@ fn confined_join_real_fixtures() {
     };
     let staging = tempfile::tempdir().expect("staging dir");
     let merger = ruvi_harnessd::join::ConfinedMergeFile::new(
-        trampoline.clone(),
+        own_program.clone(),
         staging.path().to_path_buf(),
     )
     .expect("ConfinedMergeFile::new");
-    let parser = ruvi_harnessd::join::IndexerSymbolParser::new(trampoline)
+    let parser = ruvi_harnessd::join::IndexerSymbolParser::new(own_program)
         .expect("IndexerSymbolParser::new");
     join_files::fixtures::run_fixture_suite(&merger, &parser);
 }
