@@ -1,0 +1,128 @@
+# Prunes superseded GitHub Actions caches on `main` and deletes caches scoped
+# to closed pull requests so repository cache usage stays well below the 10 GiB
+# quota and warm caches are not evicted early.
+#
+# Runs with `actions: write` only and never checks out pull request code: all
+# work is performed via `gh api` on `ubuntu-24.04`.
+
+name: Cache cleanup
+
+on:
+  workflow_run:
+    workflows: [CI, macOS Tests]
+    types: [completed]
+    branches: [main]
+  pull_request:
+    types: [closed]
+  schedule:
+    # Daily after the 06:00 UTC macOS Tests run.
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # Serialize overlapping completion events so concurrent runs do not race.
+  group: cache-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Prune Actions caches
+    # Fork pull_request events receive a read-only token; scheduled and manual
+    # runs on main sweep any remaining closed PR caches.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Prune superseded and closed PR caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          repo="repos/$GITHUB_REPOSITORY"
+          deleted_count=0
+          reclaimed_bytes=0
+
+          delete_cache() {
+            local id="$1"
+            local size="$2"
+            local key="$3"
+            local out
+            if out="$(gh api -X DELETE "$repo/actions/caches/$id" 2>&1)"; then
+              deleted_count=$((deleted_count + 1))
+              reclaimed_bytes=$((reclaimed_bytes + size))
+              echo "Deleted cache $id ($size bytes): $key"
+            elif [[ "$out" == *"HTTP 404"* || "$out" == *"404 Not Found"* ]]; then
+              echo "Cache $id already deleted (404), skipping: $key"
+            else
+              echo "::error::Failed to delete cache $id ($key): $out"
+              return 1
+            fi
+          }
+
+          delete_ref_caches() {
+            local ref="$1"
+            local id size key
+            while IFS=$'\t' read -r id size key; do
+              [ -n "$id" ] || continue
+              delete_cache "$id" "$size" "$key"
+            done < <(
+              gh api --paginate "$repo/actions/caches?ref=$ref&per_page=100" \
+                | jq -rs '[.[].actions_caches[]?] | .[] | "\(.id)\t\(.size_in_bytes // 0)\t\(.key)"'
+            )
+          }
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid pull request number: $PR_NUMBER"
+              exit 1
+            fi
+            echo "Pruning caches for closed pull request #$PR_NUMBER"
+            delete_ref_caches "refs/pull/$PR_NUMBER/merge"
+          else
+            echo "Pruning superseded refs/heads/main cache generations"
+            # Swatinem/rust-cache keys end with -<8-hex-env-hash>-<8-hex-lock-hash>.
+            # Strip both trailing hash segments to group by job and runner prefix,
+            # keeping the newest entry per prefix and deleting older generations.
+            while IFS=$'\t' read -r id size key; do
+              [ -n "$id" ] || continue
+              delete_cache "$id" "$size" "$key"
+            done < <(
+              gh api --paginate "$repo/actions/caches?ref=refs/heads/main&per_page=100" \
+                | jq -rs '
+                    [.[].actions_caches[]?]
+                    | group_by(.key | sub("-[0-9a-f]{8}-[0-9a-f]{8}$"; ""))
+                    | map(sort_by(.created_at, .id) | .[:-1][])
+                    | .[]
+                    | "\(.id)\t\(.size_in_bytes // 0)\t\(.key)"
+                  '
+            )
+
+            if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              echo "Sweeping caches for closed pull requests"
+              while IFS= read -r pr; do
+                [ -n "$pr" ] || continue
+                if state="$(gh api "$repo/pulls/$pr" --jq '.state' 2>/dev/null)" && [ "$state" = "closed" ]; then
+                  echo "Pull request #$pr is closed; pruning refs/pull/$pr/merge"
+                  delete_ref_caches "refs/pull/$pr/merge"
+                fi
+              done < <(
+                gh api --paginate "$repo/actions/caches?per_page=100" \
+                  | jq -rs '
+                      [.[].actions_caches[]? | .ref | capture("^refs/pull/(?<n>[0-9]+)/merge$") | .n]
+                      | unique[]
+                    '
+              )
+            fi
+          fi
+
+          reclaimed_mib="$(awk -v b="$reclaimed_bytes" 'BEGIN { printf "%.2f", b / 1048576 }')"
+          echo "Cache cleanup complete: deleted $deleted_count entries ($reclaimed_mib MiB reclaimed)."
