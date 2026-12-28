@@ -380,14 +380,19 @@ impl Chats {
         Ok(())
     }
 
-    /// Deletes the chat when nobody has it and it has no message or was not
-    /// used for `days`.
-    pub fn tidy(&self, key: &ChatKey, days: u32) -> Result<(), ChatError> {
+    /// Deletes the chat when nobody has it and it was not used for `days`, or
+    /// has no message and is not `awaited`: a team goes on with its agent.
+    pub fn tidy(
+        &self,
+        key: &ChatKey,
+        days: u32,
+        awaited: impl FnOnce(&ChatKey) -> bool,
+    ) -> Result<(), ChatError> {
         let Ok(hold) = self.hold(key) else {
             return Ok(());
         };
         let last_used = match self.load(key) {
-            Ok(chat) => chat.title.and(Some(chat.last_used)),
+            Ok(chat) => (chat.title.is_some() || awaited(key)).then_some(chat.last_used),
             // What a start that stopped halfway left.
             Err(ChatError::NotFound(_)) => None,
             // Nobody can list a damaged one, but its time still counts.
@@ -405,7 +410,7 @@ impl Chats {
 
     /// Does [`Self::tidy`] on every chat of every project and sweeps leftover
     /// staged delete directories.
-    pub fn tidy_all(&self, days: u32) -> Result<(), ChatError> {
+    pub fn tidy_all(&self, days: u32, awaited: impl Fn(&ChatKey) -> bool) -> Result<(), ChatError> {
         for project in names(&self.root)? {
             let project_dir = self.root.join(&project);
             for id in names(&project_dir)? {
@@ -417,7 +422,7 @@ impl Chats {
                     project: project.clone(),
                     id,
                 };
-                if let Err(err) = self.tidy(&key, days) {
+                if let Err(err) = self.tidy(&key, days, &awaited) {
                     eprintln!("ruvi-harnessd: chat `{}` is not deleted: {err}", key.id);
                 }
             }
