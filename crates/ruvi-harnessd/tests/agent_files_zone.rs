@@ -46,16 +46,17 @@ fn a_created_file_is_listed_found_and_seen_by_git() {
     fs::write(repo.join("src/lib.rs"), "pub mod new;\n").unwrap();
     host_git(&repo, &["add", "."]);
     host_git(&repo, &["commit", "-q", "-m", "first"]);
-    host_git(
-        &repo,
-        &["worktree", "add", "-q", "-b", "agent", "../worktree"],
-    );
-    let worktree = tmp.path().join("worktree").canonicalize().unwrap();
     fs::write(repo.join(".git/info/exclude"), "/private.txt\n").unwrap();
-    let own_git = Git::in_worktree(&repo.join(".git/worktrees/worktree"), &worktree);
+    let store = WorktreeStore::open(&repo, &tmp.path().join("data")).unwrap();
+    let agent = store.create("agent").unwrap();
+    let worktree = agent.path;
+    let own_git = Git::in_worktree(
+        &store.common_dir().join("worktrees").join(&agent.id),
+        &worktree,
+    );
     let git = AgentGit::new(tmp.path().join("git"));
-    WorktreeStore::open(&repo, &tmp.path().join("data"))
-        .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
+    store
+        .sync_agent_git(&worktree, &agent.branch, &git)
         .unwrap();
     let leases = Arc::new(Leases::default());
     let zone = zone(&worktree, &git, &tmp.path().join("agent"), &leases);

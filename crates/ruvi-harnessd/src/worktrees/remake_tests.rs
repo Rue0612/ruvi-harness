@@ -68,7 +68,7 @@ fn a_branch_that_is_left_keeps_its_work() {
         email: "t@example.invalid".to_owned(),
     };
     store(&fx).checkpoint(&made.id, "work", &identity).unwrap();
-    let tip = run_git(&fx.repo, &["rev-parse", &made.branch]);
+    let tip = run_git(&fx.own(), &["rev-parse", &made.branch]);
     fs::remove_dir_all(&made.path).unwrap();
     let (again, remade) = store(&fx)
         .get_or_remake(&made.id, || store(&fx).head())
@@ -76,7 +76,7 @@ fn a_branch_that_is_left_keeps_its_work() {
     assert!(remade);
     let text = fs::read_to_string(again.path.join("a.txt")).unwrap();
     assert_eq!(text, "work\n");
-    assert_eq!(run_git(&fx.repo, &["rev-parse", &made.branch]), tip);
+    assert_eq!(run_git(&fx.own(), &["rev-parse", &made.branch]), tip);
 }
 
 #[test]
@@ -85,5 +85,5 @@ fn a_new_agent_never_takes_the_id_of_a_saved_chat() {
     let chats = fx.data.join(CHATS_DIR).join(project_key(&fx.repo));
     fs::create_dir_all(chats.join("claude-1")).unwrap();
     assert_eq!(store(&fx).create("claude").unwrap().id, "claude-2");
-    assert_eq!(agent_refs(&fx.repo), "ruvi/agent/claude-2");
+    assert_eq!(agent_refs(&fx.own()), "ruvi/agent/claude-2");
 }

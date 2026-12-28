@@ -76,7 +76,7 @@ struct ConfigStamp {
 
 impl ConfigStamp {
     fn capture(canonical_repo_path: &Path, store: &WorktreeStore) -> Option<Self> {
-        let common_dir = store.common_dir();
+        let common_dir = store.project_dir();
         let common_config_path = common_dir.join(CONFIG_FILE);
         let common_config = (
             common_config_path.clone(),
@@ -101,7 +101,7 @@ impl ConfigStamp {
                 if ancestor != store.repo_root() {
                     // Resolve the linked worktree's gitdir from the repository's
                     // own records, never by trusting the worktree `.git` file.
-                    let wt_git_dir = store.record_of(ancestor)?;
+                    let wt_git_dir = store.user_record_of(ancestor)?;
                     let wt_config = wt_git_dir.join(WORKTREE_CONFIG_FILE);
                     extra_configs.push((wt_config.clone(), FileStamp::of_file(&wt_config)));
                 }
@@ -202,7 +202,7 @@ impl RepoRootCache {
             key,
             CachedRepo {
                 repo_root: store.repo_root().to_path_buf(),
-                common_dir: store.common_dir().to_path_buf(),
+                common_dir: store.project_dir().to_path_buf(),
                 stamp,
                 last_used,
             },

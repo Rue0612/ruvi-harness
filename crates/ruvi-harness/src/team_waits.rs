@@ -42,6 +42,8 @@ struct State {
     /// The agents that run.
     agents: Vec<OnMap>,
     sent: Vec<UiPendingItem>,
+    /// Ruvi did not take what was `sent`.
+    refused: bool,
     /// What the list has of the other Ruvis, by id.
     elsewhere: HashMap<String, Elsewhere>,
     /// This Ruvi lists only what is in the chats.
@@ -112,22 +114,27 @@ impl TeamWaits {
             .chain(elsewhere)
             .collect();
         items.truncate(MAX_ITEMS);
-        let params = {
+        let (params, known) = {
             let mut state = self.lock();
             state.elsewhere = whose;
-            if state.old_ruvi || state.sent == items {
+            let known = state.sent == items;
+            if state.old_ruvi || (known && !state.refused) {
                 return;
             }
             let params = UiPendingParams {
                 items: items.clone(),
             };
             state.sent = items;
-            params
+            (params, known)
         };
         let sent = host.request::<_, Value>(methods::UI_PENDING, &params).await;
+        // A refused list goes again with the next news.
+        self.lock().refused = sent.is_err();
         if let Err(err) = sent {
             self.lock().old_ruvi = err.code == METHOD_NOT_FOUND;
-            eprintln!("ruvi-harness: cannot list what waits: {}", err.message);
+            if !known {
+                eprintln!("ruvi-harness: cannot list what waits: {}", err.message);
+            }
         }
     }
 
