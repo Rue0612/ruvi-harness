@@ -1,4 +1,4 @@
-//! There is no `shell` tool (harness decision `0088`): an agent that calls it
+//! There is no `shell` tool (harness decision `0089`): an agent that calls it
 //! anyway is refused, nothing runs and the user is not asked.
 
 use std::path::PathBuf;
