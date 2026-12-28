@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::agent_rules::MAX_OWN_RULES_BYTES;
 use crate::config::{HarnessConfig, OnQuotaExhausted, WritePolicy};
 
 /// Name of the harness plugin inside Ruvi's `config.toml`: the
@@ -90,6 +91,10 @@ pub enum TrustedConfigError {
         /// Supported value to use instead.
         supported: &'static str,
     },
+    /// The user's own rules are longer than every conversation should start
+    /// with. Refused rather than cut, so no rule is lost unseen.
+    #[error("invalid trusted config: `rules` is longer than {MAX_OWN_RULES_BYTES} bytes")]
+    RulesTooLong,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -285,7 +290,7 @@ fn config_from(
 }
 
 /// Rejects policy values that are reserved in [`HarnessConfig`] but not wired
-/// to live agent turns yet.
+/// to live agent turns yet, and rules that are too long.
 const fn validate_policies(config: &HarnessConfig) -> Result<(), TrustedConfigError> {
     match config.write_policy {
         WritePolicy::Review => {}
@@ -320,6 +325,9 @@ const fn validate_policies(config: &HarnessConfig) -> Result<(), TrustedConfigEr
                 supported: "ask",
             });
         }
+    }
+    if config.rules.len() > MAX_OWN_RULES_BYTES {
+        return Err(TrustedConfigError::RulesTooLong);
     }
     Ok(())
 }

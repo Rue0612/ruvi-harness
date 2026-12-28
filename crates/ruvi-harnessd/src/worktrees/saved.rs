@@ -46,6 +46,49 @@ impl WorktreeStore {
     }
 }
 
+/// A file of a saved version, for an agent to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SavedText {
+    /// There is no such file.
+    None,
+    /// It is a link, or longer than asked for.
+    NotShown,
+    /// Its whole text.
+    Text(String),
+}
+
+/// How git lists a link and a file.
+const LINK_MODE: &str = "120000";
+const BLOB: &str = "blob";
+
+impl WorktreeStore {
+    /// The file `name` at the top of `commit`, up to `most` bytes. A link is
+    /// not followed.
+    ///
+    /// # Errors
+    /// When git fails.
+    pub(crate) fn text_at(
+        &self,
+        commit: &str,
+        name: &str,
+        most: u64,
+    ) -> Result<SavedText, WorktreeError> {
+        let list = ["ls-tree", "--long", "--full-tree", commit, "--", name];
+        let entry = self.repo().run(&list)?;
+        let mut fields = entry.split_whitespace();
+        let (mode, kind) = (fields.next(), fields.next());
+        let (Some(mode), Some(BLOB), Some(id)) = (mode, kind, fields.next()) else {
+            return Ok(SavedText::None);
+        };
+        let size = fields.next().and_then(|size| size.parse::<u64>().ok());
+        if mode == LINK_MODE || size.is_none_or(|size| size > most) {
+            return Ok(SavedText::NotShown);
+        }
+        let text = self.repo().run_raw_bytes(&["cat-file", BLOB, id])?;
+        Ok(SavedText::Text(String::from_utf8_lossy(&text).into_owned()))
+    }
+}
+
 #[cfg(test)]
 #[path = "saved_tests.rs"]
 mod tests;
