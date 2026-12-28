@@ -40,11 +40,17 @@ impl Service {
     /// Runs `command`, a daemon, and waits until it takes connections.
     pub fn start(&self, command: &mut Command) -> Daemon {
         let process = command.env(SERVICES_ENV, &self.path).spawn().unwrap();
-        let (service, _) = self.listener.accept().unwrap();
-        service.set_read_timeout(Some(LONGEST)).unwrap();
-        let mut line = String::new();
-        BufReader::new(&service).read_line(&mut line).unwrap();
-        assert_eq!(line, "{\"method\":\"connections/take\"}\n");
+        // A daemon that ran here before may have said that it works.
+        let service = loop {
+            let (service, _) = self.listener.accept().unwrap();
+            service.set_read_timeout(Some(LONGEST)).unwrap();
+            let mut line = String::new();
+            BufReader::new(&service).read_line(&mut line).unwrap();
+            if line != "{\"method\":\"service/work\",\"params\":{}}\n" {
+                assert_eq!(line, "{\"method\":\"connections/take\"}\n");
+                break service;
+            }
+        };
         Daemon { process, service }
     }
 }
