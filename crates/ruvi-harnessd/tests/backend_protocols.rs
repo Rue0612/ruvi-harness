@@ -2,9 +2,9 @@
 //! hardened `StdioJsonRpc` framing/timeout invariants (`harness = false` so
 //! libtest stdout banners do not corrupt child stdio probes).
 
-use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
 
 use agent_client_protocol_schema::ProtocolVersion;
@@ -40,13 +40,15 @@ fn main() {
     println!("backend_protocols: all 6 integration checks passed");
 }
 
+/// This test binary, playing `role`.
+fn in_role(role: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().expect("test executable path"));
+    command.env(ROLE_ENV, role);
+    command
+}
+
 fn test_acp_happy_path_and_fail_closed_permission() {
-    let mut backend = AcpBackend::new(
-        "claude-acp",
-        std::env::current_exe().expect("exe"),
-        Vec::new(),
-    )
-    .with_env(vec![(OsString::from(ROLE_ENV), OsString::from("acp_ok"))]);
+    let mut backend = AcpBackend::new("claude-acp", in_role("acp_ok"));
 
     let caps = backend.initialize().expect("acp initialize");
     assert_eq!(caps.kind, BackendKind::Acp);
@@ -98,15 +100,7 @@ fn test_acp_happy_path_and_fail_closed_permission() {
 }
 
 fn test_acp_maps_429_error_to_quota_exhausted() {
-    let mut backend = AcpBackend::new(
-        "claude-acp",
-        std::env::current_exe().expect("exe"),
-        Vec::new(),
-    )
-    .with_env(vec![(
-        OsString::from(ROLE_ENV),
-        OsString::from("acp_quota"),
-    )]);
+    let mut backend = AcpBackend::new("claude-acp", in_role("acp_quota"));
 
     backend.initialize().expect("acp init");
     let session = backend
@@ -134,15 +128,7 @@ fn test_acp_maps_429_error_to_quota_exhausted() {
 }
 
 fn test_driver_protocol_fork_and_quota_exhausted() {
-    let mut backend = DriverBackend::new(
-        "ruvi-claude",
-        std::env::current_exe().expect("exe"),
-        Vec::new(),
-    )
-    .with_env(vec![(
-        OsString::from(ROLE_ENV),
-        OsString::from("driver_ok"),
-    )]);
+    let mut backend = DriverBackend::new("ruvi-claude", in_role("driver_ok"));
 
     let caps = backend.initialize().expect("driver initialize");
     assert_eq!(caps.kind, BackendKind::Driver);
@@ -184,15 +170,7 @@ fn test_driver_protocol_fork_and_quota_exhausted() {
 }
 
 fn test_stdio_rejects_oversized_frame() {
-    let mut backend = DriverBackend::new(
-        "oversized",
-        std::env::current_exe().expect("exe"),
-        Vec::new(),
-    )
-    .with_env(vec![(
-        OsString::from(ROLE_ENV),
-        OsString::from("oversized"),
-    )]);
+    let mut backend = DriverBackend::new("oversized", in_role("oversized"));
     let err = backend
         .initialize()
         .expect_err("oversized line must fail closed");
@@ -206,9 +184,8 @@ fn test_stdio_rejects_oversized_frame() {
 }
 
 fn test_stdio_times_out_on_hung_backend() {
-    let mut backend = DriverBackend::new("hung", std::env::current_exe().expect("exe"), Vec::new())
-        .with_env(vec![(OsString::from(ROLE_ENV), OsString::from("hang"))])
-        .with_timeout(Duration::from_millis(80));
+    let mut backend =
+        DriverBackend::new("hung", in_role("hang")).with_timeout(Duration::from_millis(80));
     let err = backend.initialize().expect_err("hung RPC must time out");
     assert!(
         matches!(
@@ -220,9 +197,7 @@ fn test_stdio_times_out_on_hung_backend() {
 }
 
 fn test_stdio_rejects_batch_array() {
-    let mut backend =
-        DriverBackend::new("batch", std::env::current_exe().expect("exe"), Vec::new())
-            .with_env(vec![(OsString::from(ROLE_ENV), OsString::from("batch"))]);
+    let mut backend = DriverBackend::new("batch", in_role("batch"));
     let err = backend
         .initialize()
         .expect_err("JSON-RPC batch arrays must be rejected");

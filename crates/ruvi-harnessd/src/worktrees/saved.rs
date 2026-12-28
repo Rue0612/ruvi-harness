@@ -5,12 +5,11 @@ use std::path::Path;
 
 use super::accepted::SAVED_MESSAGE;
 use super::changes::{exclude, nested_repositories};
-use super::photo::global_ignore_file;
-use super::tree_draft::{INDEX_ENV, TreeDraft};
-use super::{Identity, WorktreeError, WorktreeStore};
+use super::ignored::EXCLUDES_FILE;
+use super::tree_draft::TreeDraft;
+use crate::git::{Git, INDEX_ENV};
 
-/// Git's setting that names a file with more ignore rules.
-const EXCLUDES_FILE: &str = "core.excludesFile";
+use super::{Identity, WorktreeError, WorktreeStore};
 
 impl WorktreeStore {
     /// The commit with the project's files as they are on disk, new ones
@@ -22,21 +21,18 @@ impl WorktreeStore {
     /// When git or the file system fails, or a file can't be read.
     pub fn saved_files(&self, index: &Path, identity: &Identity) -> Result<String, WorktreeError> {
         let head = self.head()?;
-        let project = self.repo();
+        let project = self.project();
+        let own = Git::in_worktree(&self.common_dir, &self.repo_root);
         let index_text = index.to_string_lossy().into_owned();
         let draft = TreeDraft::new(self, index.to_path_buf())?;
-        let git = |args: &[&str]| project.run_with_env(args, &[(INDEX_ENV, &index_text)]);
+        let git = |args: &[&str]| own.run_with_env(args, &[(INDEX_ENV, &index_text)]);
         self.copy_index_to(index, &head, git)?;
         let mut add = Vec::new();
-        // The user's rules for every project, which the daemon's git doesn't
-        // read, unless this one names its own.
-        if project.run(&["config", "--get", EXCLUDES_FILE]).is_err()
-            && let Some(file) = global_ignore_file()?
-        {
-            add.extend([
-                "-c".to_owned(),
-                format!("{EXCLUDES_FILE}={}", file.display()),
-            ]);
+        if let Some(file) = self.ignore_file()? {
+            let Some(named) = file.to_str() else {
+                return Err(WorktreeError::NoIgnoreRules(Some(file)));
+            };
+            add.extend(["-c".to_owned(), format!("{EXCLUDES_FILE}={named}")]);
         }
         add.extend(["add", "--all", "--", "."].map(str::to_owned));
         add.extend(nested_repositories(&project)?.iter().map(|p| exclude(p)));

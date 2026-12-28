@@ -37,6 +37,7 @@ fn draw_with(agents: &[OnMap], teams: &Teams, places: &mut Places) -> Cards {
     let scene = Scene {
         agents,
         teams,
+        elsewhere: &BTreeSet::new(),
         needs: &HashMap::new(),
         own: Some(Path::new("/p/ruvi")),
         keys: &KeysConfig::default(),
@@ -270,4 +271,36 @@ fn every_place_a_goal_can_take_has_a_number() {
         let number = number_of(place).unwrap();
         assert_eq!(slot(number), place);
     }
+}
+
+/// Ruvi refuses a map with a card that is there twice.
+#[test]
+fn two_agents_in_one_worktree_share_a_card() {
+    let agent = |id: &str| {
+        serde_json::from_value(json!({ "id": id, "repoRoot": "/p/ruvi", "worktree": "/wt",
+            "state": "working", "task": "t", "now": null }))
+        .unwrap()
+    };
+    let agents = [agent("c-1"), agent("c-2")];
+    let teams = teams_of(1, &[(0, vec![0])]);
+    let map = draw_with(&agents, &teams, &mut Places::default());
+    let card = agents[0].card_id();
+    let shown: Vec<_> = map.nodes.iter().filter(|n| n["id"] == *card).collect();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0]["title"], "c-1");
+    assert_eq!(map.agents[&card].id, "c-1", "its menu is about that one");
+    assert_eq!(map.edges.iter().filter(|e| e["to"] == *card).count(), 1);
+    assert_eq!(map.summary.last().unwrap()["text"], "1 not shown");
+}
+
+/// Ruvi refuses a map with more lines, also when all its cards fit.
+#[test]
+fn many_goals_of_many_teams_stay_within_the_lines_ruvi_takes() {
+    let goals: Vec<_> = (0..5).map(|n| (n, (0..15).collect())).collect();
+    let teams = teams_of(15, &goals);
+    let map = draw(&teams, &mut Places::default());
+    assert!(map.nodes.len() < MAX_CARDS);
+    assert_eq!(map.edges.len(), 1024);
+    let last = map.summary.last().unwrap()["text"].as_str().unwrap();
+    assert!(last.ends_with(" lines not shown"), "{last}");
 }

@@ -1,14 +1,17 @@
-//! The system calls a zone refuses, with the real daemon as the trampoline.
+//! The system calls a zone refuses, with the real daemon as the relay.
 //! A Python program inside the zone makes each call and reports the error.
 #![cfg(target_os = "linux")]
+
+mod ran;
+mod service;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ruvi_harness_sandbox::{
-    DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, ResourceLimits, ZoneASpec, ZoneCSpec,
-    ZoneGit, ZoneLauncher,
+    DEFAULT_CONSOLE_TIMEOUT, DEFAULT_PROXY_SOCKET_NAME, ResourceLimits, Sandboxes, ZoneASpec,
+    ZoneCSpec, ZoneGit,
 };
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_ruvi-harnessd");
@@ -35,17 +38,14 @@ def attempt(label, action):
 /// Linux CI must be able to run these tests; elsewhere they are skipped when
 /// something they need is missing.
 fn can_run() -> bool {
-    let works = |program: &str, args: &[&str]| {
-        Command::new(program)
-            .args(args)
-            .output()
-            .is_ok_and(|output| output.status.success())
-    };
-    let ready = works("bwrap", &["--unshare-all", "--ro-bind", "/", "/", "true"])
-        && works(PYTHON, &["-c", "import ctypes"]);
+    if !service::is_there("zone_syscalls") {
+        return false;
+    }
+    let python = Command::new(PYTHON).args(["-c", "import ctypes"]).output();
+    let works = python.is_ok_and(|output| output.status.success());
     let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
-    assert!(ready || !in_ci, "bwrap and Python must work in CI");
-    ready
+    assert!(works || !in_ci, "Python must work in CI");
+    works
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +63,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
         dir
     });
     let path_var = std::env::var_os("PATH");
-    let launcher = ZoneLauncher::new(PathBuf::from(DAEMON), path_var.as_deref());
+    let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
     let args = [OsString::from("-c"), format!("{PRELUDE}{script}").into()];
     let (stdout, stderr) = match zone {
         Zone::Console => {
@@ -82,13 +82,13 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 timeout: DEFAULT_CONSOLE_TIMEOUT,
                 extra_env: &[],
             };
-            let outcome = launcher
+            let outcome = sandboxes
                 .run_zone_c(&spec, OsStr::new(PYTHON), &args)
                 .unwrap();
             (outcome.stdout, outcome.stderr)
         }
         Zone::Agent => {
-            // The trampoline connects to it before it starts the agent.
+            // The relay connects to it before it starts the agent.
             let _proxy =
                 std::os::unix::net::UnixListener::bind(proxy.join(DEFAULT_PROXY_SOCKET_NAME))
                     .unwrap();
@@ -113,10 +113,8 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 shimmed_programs: &[],
                 hidden_dirs: &[],
             };
-            let (mut command, _guard) = launcher
-                .zone_a_command(&spec, OsStr::new(PYTHON), &args)
-                .unwrap();
-            let output = command.output().unwrap();
+            let (sandbox, _guard) = sandboxes.zone_a(&spec, OsStr::new(PYTHON), &args).unwrap();
+            let output = ran::to_the_end(sandbox);
             (output.stdout, output.stderr)
         }
     };

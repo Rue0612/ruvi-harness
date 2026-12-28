@@ -1,8 +1,8 @@
 //! The plugin's one way to `ruvi-harnessd`. Ruvi starts the daemon
 //! (`service/start`): on the first use, and when a call finds it gone.
 //!
-//! A failed or declined start holds until the user does something again, so
-//! the many calls of one action never ask the user twice.
+//! A failed start holds until the user does something again, so the many
+//! calls of one action never try twice.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +20,9 @@ use start::Starter;
 /// The code of the error of a call that found no daemon and could not start
 /// one. The daemon never sends it.
 const NOT_STARTED: i64 = -32099;
+/// What the user reads while the daemon can't be replaced yet.
+const WAITS: &str =
+    "the harness restarts once its work ends. :Harness restart stops the agents and does it now";
 /// The daemon's code for a call it did not take because it restarts.
 const RESTARTING: i64 = -32009;
 /// The calls that put an agent to work.
@@ -33,18 +36,20 @@ const WORK: &[&str] = &[
 ];
 const NO_CODE_MAP: &str = "Agents have no code map: run `ruvi --sync`";
 
-/// Where the daemon listens, and how it is started.
+/// Where the daemon answers, and how it is started.
 #[derive(Clone)]
 pub struct Daemon {
-    socket: PathBuf,
+    /// `None` when Ruvi doesn't run the harness's service: nobody answers.
+    socket: Option<PathBuf>,
     /// `None` without Ruvi, as in tests: nothing is started then.
     starter: Option<Arc<Starter>>,
 }
 
 impl Daemon {
-    /// The daemon on `socket`, which Ruvi starts when a call needs it.
+    /// The daemon on the `socket` that Ruvi names, which starts it when a
+    /// call needs it.
     #[must_use]
-    pub fn started_by(host: Host, socket: PathBuf) -> Self {
+    pub fn started_by(host: Host, socket: Option<PathBuf>) -> Self {
         let starter = Arc::new(Starter::new(host, socket.clone()));
         Self {
             socket,
@@ -55,7 +60,10 @@ impl Daemon {
     /// The same daemon, for what runs by itself: it is never started.
     #[must_use]
     pub fn passive(&self) -> Self {
-        self.socket.clone().into()
+        Self {
+            socket: self.socket.clone(),
+            starter: None,
+        }
     }
 
     /// Ruvi started: says so to a daemon that already runs, without
@@ -67,8 +75,8 @@ impl Daemon {
     }
 
     #[must_use]
-    pub fn socket(&self) -> &Path {
-        &self.socket
+    pub fn socket(&self) -> Option<&Path> {
+        self.socket.as_deref()
     }
 
     /// The user did something: a start that failed may be tried again.
@@ -102,10 +110,10 @@ impl Daemon {
     /// retire: it ends once its agents are done, and the next one starts.
     /// Blocks on the daemon.
     pub fn check(&self) {
-        let Some(starter) = &self.starter else {
+        let (Some(starter), Some(socket)) = (&self.starter, self.socket()) else {
             return;
         };
-        let client = client::DaemonClient::new(self.socket());
+        let client = client::DaemonClient::new(socket);
         let Ok(status) = client.call("daemon/status", &Value::Null) else {
             return;
         };
@@ -129,19 +137,14 @@ impl Daemon {
         let Ok(retiring) = client.call("daemon/retire", &json!({ "now": false })) else {
             return;
         };
-        let what = if update {
-            "Update ready"
-        } else {
+        // Ruvi says "update" for both.
+        let what = if changed {
             "config.toml changed"
+        } else {
+            "Update ready"
         };
-        if let Some(agents @ 1..) = retiring["waitingFor"].as_u64() {
-            let plural = if agents == 1 { "" } else { "s" };
-            starter.tell(
-                Level::Info,
-                &format!(
-                    "{what}: waiting for {agents} agent{plural}. :Harness restart restarts now"
-                ),
-            );
+        if matches!(retiring["waitingFor"].as_u64(), Some(1..)) {
+            starter.tell(Level::Info, &format!("{what}: {WAITS}"));
         }
     }
 }
@@ -163,7 +166,7 @@ impl Eq for Daemon {}
 impl From<PathBuf> for Daemon {
     fn from(socket: PathBuf) -> Self {
         Self {
-            socket,
+            socket: Some(socket),
             starter: None,
         }
     }
@@ -240,6 +243,14 @@ impl DaemonClient {
         })
     }
 
+    /// Why nobody answers when Ruvi named no socket. Asking for the start
+    /// makes Ruvi tell the user what is missing.
+    fn nobody(&self) -> String {
+        let starter = self.daemon.starter.as_ref().filter(|_| !self.quiet);
+        let refused = starter.and_then(|starter| starter.start().err());
+        refused.unwrap_or_else(|| start::NOT_STARTED_HERE.to_owned())
+    }
+
     /// Makes the call, starting the daemon when none listens and waiting when
     /// it restarts: in both cases nothing of the call was done.
     fn made(
@@ -247,7 +258,10 @@ impl DaemonClient {
         method: &str,
         mut call: impl FnMut(&client::DaemonClient) -> Result<Value, ClientError>,
     ) -> Result<Value, ClientError> {
-        let client = client::DaemonClient::new(self.daemon.socket());
+        let Some(socket) = self.daemon.socket() else {
+            return Err(not_started(self.nobody()));
+        };
+        let client = client::DaemonClient::new(socket);
         let Some(starter) = &self.daemon.starter else {
             return call(&client);
         };

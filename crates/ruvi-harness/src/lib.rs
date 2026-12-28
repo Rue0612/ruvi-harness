@@ -2,8 +2,7 @@
 //! ecosystem (Ruvi ADRs 0008, 0013, and 0015).
 //!
 //! Speaks Ruvi's Plugin API v1 over `Content-Length`-framed JSON-RPC on
-//! stdin/stdout, bridges `:harness` worktree commands to `ruvi-harnessd`, and
-//! exposes the `sandbox-exec` trampoline from `ruvi-harness-sandbox`.
+//! stdin/stdout, and bridges `:harness` worktree commands to `ruvi-harnessd`.
 
 #[cfg(unix)]
 mod agents_map;
@@ -33,6 +32,7 @@ mod chat_marks;
 mod chat_output;
 mod chat_queue;
 #[cfg(unix)]
+mod chat_showing;
 mod chat_turn;
 #[cfg(unix)]
 mod chats_view;
@@ -61,6 +61,12 @@ mod models_rows;
 mod models_view;
 #[cfg(unix)]
 mod news;
+#[cfg(unix)]
+mod other_ruvis;
+#[cfg(unix)]
+mod other_ruvis_join;
+#[cfg(unix)]
+mod other_ruvis_said;
 #[cfg(unix)]
 mod outcome;
 #[cfg(unix)]

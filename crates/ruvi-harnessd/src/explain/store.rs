@@ -12,6 +12,8 @@ use std::time::{Duration, SystemTime};
 use collective::private_fs::process_tag;
 use serde::{Deserialize, Serialize};
 
+use crate::worktrees::closed::delete;
+
 /// Answers kept per repository; the least recently used go first.
 pub const MAX_CACHED_EXPLANATIONS: usize = 2048;
 /// Directory of per-repository data under the daemon's data dir.
@@ -143,7 +145,7 @@ impl ExplanationStore {
     /// # Errors
     /// When the directory exists but cannot be removed.
     pub fn purge(&self) -> io::Result<()> {
-        match fs::remove_dir_all(&self.dir) {
+        match delete(&self.dir) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
             other => other,
         }

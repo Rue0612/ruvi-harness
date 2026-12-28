@@ -17,6 +17,7 @@ use crate::supervisor_joined::{Held, join_into};
 use crate::supervisor_team_run::LONGEST_WAIT;
 use crate::supervisor_team_test::{TREE_DIR, TestPlace, files_of, no_crate, open};
 use crate::team_judge::failure_together;
+use crate::worktrees::closed::delete;
 use crate::worktrees::tree_draft::TreeDraft;
 use crate::worktrees::{WorktreeStore, project_key};
 
@@ -179,7 +180,7 @@ impl Supervisor {
                 .remove_scratch(&tests.dir.join(&task.id).join(TREE_DIR))
                 .map_err(|err| err.to_string())?;
         }
-        std::fs::remove_dir_all(&tests.dir).map_err(|err| err.to_string())
+        delete(&tests.dir).map_err(|err| err.to_string())
     }
 }
 

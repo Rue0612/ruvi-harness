@@ -5,12 +5,12 @@
 //! text that was sent.
 
 use std::io::{BufReader, Write};
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use collective::cartography::contracts::{self, ContractsAsk, Finding};
 use collective::cartography::stubs::{FnStubs, validate_stubs};
 use collective::cartography::wire::{self, Hello, MAX_RESULT_BYTES};
+use ruvi_harness_sandbox::{Launch, Output, Pipes};
 use serde::Deserialize;
 
 use crate::git_reader::Watchdog;
@@ -18,7 +18,7 @@ use crate::git_reader::Watchdog;
 /// The bodies that can be broken in `blob`; none when the helper fails or
 /// answers something else.
 #[must_use]
-pub fn file_stubs(command: Command, blob: &str, timeout: Duration) -> Vec<FnStubs> {
+pub fn file_stubs(command: impl Launch, blob: &str, timeout: Duration) -> Vec<FnStubs> {
     ask(command, blob.as_bytes(), timeout)
         .map_or_else(Vec::new, |result| validate_stubs(result, blob))
 }
@@ -27,7 +27,7 @@ pub fn file_stubs(command: Command, blob: &str, timeout: Duration) -> Vec<FnStub
 /// or answers something else.
 #[must_use]
 pub fn contract_findings(
-    command: Command,
+    command: impl Launch,
     question: &ContractsAsk,
     timeout: Duration,
 ) -> Option<Vec<Finding>> {
@@ -37,15 +37,16 @@ pub fn contract_findings(
 
 /// Sends `blob` as the only frame and reads its answer.
 fn ask<T: for<'de> Deserialize<'de>>(
-    mut command: Command,
+    mut command: impl Launch,
     blob: &[u8],
     timeout: Duration,
 ) -> Option<T> {
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = command.spawn().ok()?;
+    let pipes = Pipes {
+        stdin: true,
+        stdout: Output::Pipe,
+        stderr: Output::Discard,
+    };
+    let mut child = command.launch(pipes).ok()?;
     let pipes = (child.stdin.take(), child.stdout.take());
     let watchdog = Watchdog::spawn(child);
     let (Some(mut stdin), Some(stdout)) = pipes else {

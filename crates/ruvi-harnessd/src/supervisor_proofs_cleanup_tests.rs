@@ -88,7 +88,7 @@ impl Fixture {
         let dir = self.sup.agents_dir(&store).join(&id).join(PROOFS_DIR);
         for side in [RED_DIR, HEAD_DIR] {
             store
-                .prepare_scratch(&dir.join(side), "HEAD", None)
+                .prepare_scratch(&dir.join(side), &store.head().unwrap(), None)
                 .unwrap();
         }
         std::fs::create_dir_all(dir.join(TARGET_DIR)).unwrap();
@@ -105,7 +105,10 @@ impl Fixture {
 
     /// The paths git still records as worktrees.
     fn recorded(&self) -> String {
-        git(&self.repo, &["worktree", "list", "--porcelain"])
+        git(
+            self.store().common_dir(),
+            &["worktree", "list", "--porcelain"],
+        )
     }
 }
 

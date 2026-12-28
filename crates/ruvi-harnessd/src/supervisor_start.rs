@@ -1,7 +1,6 @@
 //! Starting an agent on [`Supervisor`]: a new one, or the one a saved chat
 //! goes on with (harness ADR `0003`, decision `0024`).
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -23,6 +22,8 @@ use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
+use crate::sign_in::SignInError;
+use crate::supervisor::end::restarting;
 use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
     err_code, parse_params,
@@ -30,6 +31,7 @@ use crate::supervisor::{
 use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
 use crate::supervisor_models::check_name;
 use crate::supervisor_team_talk::AgentTalk;
+use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
 
 /// The agent's own git directory, inside its directory.
@@ -242,7 +244,7 @@ impl Supervisor {
             store,
             ..
         } = start;
-        let trampoline = self.trampoline.clone().ok_or_else(|| {
+        let own_program = self.own_program.clone().ok_or_else(|| {
             let problem = "cannot find the ruvi-harnessd executable";
             (AGENT_ERROR, problem.to_owned())
         })?;
@@ -267,7 +269,7 @@ impl Supervisor {
                 .worktree_git(worktree)
                 .map_err(err_code(WORKTREE_ERROR))?,
             agent_dir: &agent_dir,
-            trampoline: &trampoline,
+            own_program: &own_program,
             commands: commands.clone(),
         };
         let (tools, accepted) = self.console_tools(place, &turn_mode, &asks);
@@ -292,7 +294,7 @@ impl Supervisor {
             store,
             git,
             agent_dir: agent_dir.clone(),
-            trampoline: &trampoline,
+            own_program: &own_program,
             lease_id: start.lease_id,
             mcp_service: Arc::new(tools),
             turn_mode,
@@ -328,7 +330,7 @@ impl Supervisor {
                 }
             });
         let (slot, capabilities) = kept.inspect_err(|_| {
-            let _ = fs::remove_dir_all(&agent_dir);
+            let _ = delete(&agent_dir);
         })?;
         let slot = self.agents.insert(slot);
         self.clean_worktrees_later(store);
@@ -370,8 +372,23 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
 
 fn launch_error(err: &LaunchError) -> RpcError {
     let code = match err {
+        LaunchError::SignIn(SignInError::Leaves) => return restarting(),
         LaunchError::NotSignedIn(_) => NOT_SIGNED_IN,
         _ => AGENT_ERROR,
     };
     (code, err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::supervisor::RESTARTING;
+
+    /// The client sends it again, and a team isn't paused for it.
+    #[test]
+    fn a_start_that_the_end_of_the_daemon_cut_is_no_failure() {
+        let code = |err| launch_error(&LaunchError::SignIn(err)).0;
+        assert_eq!(code(SignInError::Leaves), RESTARTING);
+        assert_eq!(code(SignInError::Failed(String::new())), AGENT_ERROR);
+    }
 }

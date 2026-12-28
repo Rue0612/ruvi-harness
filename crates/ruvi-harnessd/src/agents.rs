@@ -2,7 +2,6 @@
 //! worktree, behind its own egress proxy (harness ADR `0003`).
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,6 +26,7 @@ use crate::chats::{ChatKey, Hold};
 use crate::sign_in::Renewal;
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
+use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentLock};
 
 /// Directory under the daemon data dir holding one directory per agent.
@@ -191,7 +191,10 @@ impl AgentSlot {
         if let Some(mut res) = taken {
             res.proxy.shutdown();
             res.mcp.shutdown();
-            let _ = fs::remove_dir_all(&res.agent_dir);
+            if let Err(err) = delete(&res.agent_dir) {
+                let dir = res.agent_dir.display();
+                eprintln!("ruvi-harnessd: the agent's directory {dir} is not removed: {err}");
+            }
         }
     }
 }

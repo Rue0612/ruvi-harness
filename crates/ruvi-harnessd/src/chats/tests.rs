@@ -405,7 +405,7 @@ fn saving_an_unrelated_chat_does_not_wait_for_staged_delete() {
         })
         .unwrap();
 
-    // Release chat A's remove_tree and verify cleanup completes cleanly.
+    // Release chat A's deletion and verify cleanup completes cleanly.
     release_tx.send(()).unwrap();
     deleter.join().unwrap().unwrap();
     fx.chats.set_before_remove(None);

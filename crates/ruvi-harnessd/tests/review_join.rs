@@ -1,6 +1,6 @@
 //! `review/join` end to end: two agents and a user's unsaved edit in one file
 //! all survive when joined through the confined `git merge-file` and
-//! `ruvi-harness-indexer` helpers. Skipped without `bwrap`, the indexer or the
+//! `ruvi-harness-indexer` helpers. Skipped without Ruvi's service, the indexer or the
 //! minimum git version, except in CI, where they are required.
 #![cfg(target_os = "linux")]
 
@@ -10,6 +10,8 @@ use std::process::Command;
 
 use ruvi_harnessd::supervisor::{GlobalQuotas, INVALID_PARAMS, REVIEW_ERROR, Supervisor};
 use serde_json::{Value, json};
+
+mod service;
 
 const BASE_LIB: &str = "\
 pub fn alpha() -> u32 {
@@ -173,7 +175,7 @@ impl Fixture {
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "--no-verify", "-m", "base"]);
         let supervisor = Supervisor::new(data_dir.path(), GlobalQuotas::default())
-            .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+            .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
         Self {
             _repo: repo_dir,
             _data: data_dir,
@@ -227,16 +229,15 @@ impl Fixture {
 }
 
 /// Returns `results` from a `review/join` response, or `None` when sandbox
-/// prerequisites (`bwrap`, indexer helper, git floor) are missing.
+/// prerequisites (Ruvi's service, indexer helper, git floor) are missing.
 fn results_or_skip(answer: &Value) -> Option<&[Value]> {
+    if !service::is_there("review_join") {
+        return None;
+    }
     if let Some(error) = answer.get("error") {
         let message = error["message"].as_str().unwrap_or_default();
         assert_eq!(error["code"], REVIEW_ERROR, "{answer}");
-        if message.contains("bwrap")
-            || message.contains("bubblewrap")
-            || message.contains("indexer")
-            || message.contains("version floor")
-        {
+        if message.contains("indexer") || message.contains("version floor") {
             skip(&error["message"]);
             return None;
         }

@@ -4,9 +4,10 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use super::shim_mounts;
-use crate::bubblewrap::Bubblewrap;
-use crate::bwrap::{SandboxError, ZoneASpec, ZoneGit, ZoneLauncher};
+use crate::place::Sandboxes;
 use crate::policy::ResourceLimits;
+use crate::request::{Mount, Network};
+use crate::zone_specs::{SandboxError, ZoneASpec, ZoneGit};
 
 /// Mode of a file anyone may run.
 const EXECUTABLE: u32 = 0o755;
@@ -129,8 +130,8 @@ fn copies_in_hidden_dirs_are_left_to_the_empty_dir() {
     assert_eq!(shim_mounts(&spec, &[]).unwrap(), Vec::<PathBuf>::new());
 }
 
-/// The launch mounts the trampoline read-only over each copy and the empty
-/// directory over each hidden one, so running `git` in Zone A starts the shim
+/// The launch mounts the harness's program read-only over each copy and an
+/// empty directory over each hidden one, so running `git` in Zone A starts the shim
 /// and git's helper copy is not there to run instead.
 #[test]
 fn the_launch_mounts_the_shim_and_hides_the_helper_dir() {
@@ -138,14 +139,13 @@ fn the_launch_mounts_the_shim_and_hides_the_helper_dir() {
     let git = fs::canonicalize(program(&root.path().join("bin"), "git", EXECUTABLE)).unwrap();
     let helpers = root.path().join("git-core");
     fs::create_dir_all(&helpers).unwrap();
-    let (worktree, tmp, proxy, mcp, empty) = (
+    let (worktree, tmp, proxy, mcp) = (
         root.path().join("worktree"),
         root.path().join("tmp"),
         root.path().join("proxy"),
         root.path().join("mcp"),
-        root.path().join("empty"),
     );
-    for dir in [&worktree, &tmp, &proxy, &mcp, &empty] {
+    for dir in [&worktree, &tmp, &proxy, &mcp] {
         fs::create_dir_all(dir).unwrap();
     }
     let path_var = OsString::from(root.path().join("bin"));
@@ -156,22 +156,16 @@ fn the_launch_mounts_the_shim_and_hides_the_helper_dir() {
         proxy_socket_dir: &proxy,
         ..spec(root.path(), &path_var, &["git"], &hidden, Some(&mcp))
     };
-    let launcher = crate::ZoneLauncher {
-        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: Some(Bubblewrap::at(PathBuf::from("/usr/bin/bwrap"))),
+    let place = Sandboxes {
+        own_program: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        service: None,
     };
-    let (args, _guard) = launcher
-        .build_zone_a_args(&spec, &empty, std::ffi::OsStr::new("agent"), &[])
+    let (request, _guard) = place
+        .zone_a_request(&spec, std::ffi::OsStr::new("agent"), &[])
         .unwrap();
-    let bound = |source: &Path, dest: &Path| {
-        args.windows(3)
-            .any(|w| w[0] == "--ro-bind" && w[1] == source.as_os_str() && w[2] == dest.as_os_str())
-    };
-    assert!(bound(&launcher.trampoline, &git), "shim over git: {args:?}");
-    assert!(
-        bound(&empty, &helpers),
-        "empty dir over the helpers: {args:?}"
-    );
+    let shown = |source: &Path, dest: &Path| request.mounts[dest] == Mount::read_only(source);
+    assert!(shown(place.own_program(), &git), "shim over git");
+    assert_eq!(request.mounts[&helpers], Mount::nothing());
 }
 
 /// A `cargo` that is a link to rustup puts the mount on rustup itself, so
@@ -211,7 +205,7 @@ fn shims_refuse_a_mounted_toolchain_home() {
     assert!(matches!(err, SandboxError::ShimWithToolchainHome), "{err}");
 }
 
-/// A sign-in's callback directory: only the trampoline writes there, and the
+/// A sign-in's callback directory: only the relay writes there, and the
 /// zone still shares no network.
 #[test]
 fn the_callback_directory_is_not_the_programs_to_write() {
@@ -220,17 +214,15 @@ fn the_callback_directory_is_not_the_programs_to_write() {
     let callback = root.path().join("callback");
     let mut spec = spec(root.path(), &path_var, &[], &[], None);
     spec.callback_dir = Some(&callback);
-    let launcher = ZoneLauncher {
-        trampoline: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: None,
+    let place = Sandboxes {
+        own_program: PathBuf::from("/usr/bin/ruvi-harnessd"),
+        service: None,
     };
-    let (args, _guard) = launcher
-        .build_zone_a_args(&spec, root.path(), OsStr::new("agent"), &[])
+    let (request, _guard) = place
+        .zone_a_request(&spec, OsStr::new("agent"), &[])
         .unwrap();
     let inside = Path::new(crate::ZONE_A_CALLBACK_DIR);
-    let bind = |w: &[OsString]| w[0] == "--bind" && w[1] == callback && w[2] == inside;
-    assert!(args.windows(3).any(bind), "{args:?}");
-    assert!(args.iter().any(|arg| arg == "--unshare-all"), "{args:?}");
-    let policy = spec.policy();
-    assert!(!policy.network && !policy.write.iter().any(|path| path == inside));
+    assert_eq!(request.mounts[inside], Mount::writable(&callback));
+    assert!(matches!(request.network, Network::Proxy { .. }));
+    assert!(!request.write.iter().any(|path| path == inside));
 }
