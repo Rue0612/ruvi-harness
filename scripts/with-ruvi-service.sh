@@ -35,7 +35,9 @@ cargo build --manifest-path "$ruvi/Cargo.toml" --target-dir "$built" --locked \
 # The service has to find it when it starts.
 mkdir -p "$target"
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/rh.XXXXXX")"
+# Not in /tmp: a command has a /tmp of its own, and a real service's data is
+# never there.
+work="$(mktemp -d /var/tmp/rh.XXXXXX)"
 service=""
 finish() {
   if [ -n "$service" ]; then kill "$service" 2>/dev/null || true; fi

@@ -83,6 +83,12 @@ pub enum Network {
     /// Nothing.
     #[default]
     None,
+    /// Its own processes: over the sandbox's loopback, and through Unix sockets
+    /// it creates in a directory.
+    Own {
+        /// The directory, a path of the sandbox that it may write to.
+        sockets: PathBuf,
+    },
     /// The proxy behind a socket, and no other address.
     Proxy {
         /// The proxy's socket, a path of the sandbox.

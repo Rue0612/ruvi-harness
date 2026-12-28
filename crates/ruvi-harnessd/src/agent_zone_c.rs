@@ -239,8 +239,7 @@ impl ZoneCCommand {
         };
         let not_started = |err| format!("{program}{NOT_STARTED}{err}");
         let tmp_dir = self.new_tmp_dir().map_err(not_started)?;
-        let cache_dir = tmp_dir.join(CACHE_DIR);
-        create_private_dir(&cache_dir)
+        create_private_dir(&tmp_dir.join(CACHE_DIR))
             .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir))
             .map_err(not_started)?;
         let canary_env_file = self
@@ -248,8 +247,7 @@ impl ZoneCCommand {
             .as_deref()
             .filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()));
         let mut env = setup.env.to_vec();
-        env.extend(cache_dir.to_str().map(|dir| (CACHE_ENV, dir)));
-        let spec = ZoneCSpec {
+        let mut spec = ZoneCSpec {
             worktree: &self.worktree,
             git: self.git.zone(),
             tmp_dir: &tmp_dir,
@@ -259,8 +257,11 @@ impl ZoneCCommand {
             home: setup.home,
             limits: ResourceLimits::console_defaults(),
             timeout: setup.timeout,
-            extra_env: &env,
+            extra_env: &[],
         };
+        let cache_inside = spec.tmp_inside().join(CACHE_DIR);
+        env.extend(cache_inside.to_str().map(|dir| (CACHE_ENV, dir)));
+        spec.extra_env = &env;
         let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let program_name = OsStr::new(program);
         let outcome = self

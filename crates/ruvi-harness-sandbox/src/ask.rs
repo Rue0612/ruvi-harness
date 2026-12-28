@@ -43,6 +43,9 @@ pub(crate) fn wire(
         }
         args.extend([PROGRAM_SEPARATOR.into(), request.program.clone()]);
     }
+    if let Network::Own { sockets: dir } = &request.network {
+        sockets.push(dir.clone());
+    }
     args.extend(request.args.iter().cloned());
     let env = request.env.iter();
     Ok(services::SandboxRequest {
@@ -57,7 +60,7 @@ pub(crate) fn wire(
         execute,
         sockets,
         mounts: request.mounts.iter().map(mount).collect(),
-        loopback: matches!(request.network, Network::Proxy { .. }),
+        loopback: request.network != Network::None,
         limits: limits(request.limits),
         ..services::SandboxRequest::default()
     })
