@@ -243,7 +243,7 @@ impl Supervisor {
             store,
             ..
         } = start;
-        let trampoline = self.trampoline.clone().ok_or_else(|| {
+        let own_program = self.own_program.clone().ok_or_else(|| {
             let problem = "cannot find the ruvi-harnessd executable";
             (AGENT_ERROR, problem.to_owned())
         })?;
@@ -268,7 +268,7 @@ impl Supervisor {
                 .worktree_git(worktree)
                 .map_err(err_code(WORKTREE_ERROR))?,
             agent_dir: &agent_dir,
-            trampoline: &trampoline,
+            own_program: &own_program,
             commands: commands.clone(),
         };
         let (tools, accepted) = self.console_tools(place, &turn_mode, &asks);
@@ -293,7 +293,7 @@ impl Supervisor {
             store,
             git,
             agent_dir: agent_dir.clone(),
-            trampoline: &trampoline,
+            own_program: &own_program,
             lease_id: start.lease_id,
             mcp_service: Arc::new(tools),
             turn_mode,

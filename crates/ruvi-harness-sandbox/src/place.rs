@@ -1,43 +1,40 @@
-//! The one place that makes sandboxes. Everything the daemon confines is asked
-//! for here, as a [`SandboxRequest`]; nobody else knows how one is made.
+//! The one place that gets sandboxes. Everything the daemon confines is asked
+//! for here, as a [`SandboxRequest`], and Ruvi's service makes it.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ruvi_plugin_sdk::services::SERVICES_ENV;
+
 use crate::SandboxError;
-use crate::bubblewrap::Bubblewrap;
 use crate::request::SandboxRequest;
 use crate::running::{Launch, Pipes, Running};
 
-const PATH_ENV: &str = "PATH";
-
-/// Makes sandboxes.
+/// Asks Ruvi's service for sandboxes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sandboxes {
-    /// The harness's program, which confines itself in a sandbox before it
-    /// becomes the program asked for. Agents also run it, for their tools.
+    /// The harness's program, which stands between an agent and its proxy.
+    /// Agents also run it, for their tools.
     pub(crate) own_program: PathBuf,
-    pub(crate) bubblewrap: Option<Bubblewrap>,
+    /// The socket of Ruvi's service.
+    pub(crate) service: Option<PathBuf>,
 }
 
 impl Sandboxes {
-    /// Looks for what makes them in the `$PATH` of this process, and nowhere
-    /// else: an agent's own `$PATH` also has directories that Ruvi fills with
-    /// downloaded programs. `own_program` is the harness's program.
+    /// `own_program` is the harness's program. Ruvi names its service to the
+    /// services it starts, in [`SERVICES_ENV`].
     #[must_use]
     pub fn new(own_program: PathBuf) -> Self {
-        let path_var = std::env::var_os(PATH_ENV);
         Self {
             own_program,
-            bubblewrap: Bubblewrap::find(path_var.as_deref()),
+            service: std::env::var_os(SERVICES_ENV).map(PathBuf::from),
         }
     }
 
-    /// Whether this computer has what makes a sandbox. Without it, nothing
-    /// starts.
+    /// Whether there is someone to ask. Without it, nothing starts.
     #[must_use]
     pub const fn available(&self) -> bool {
-        self.bubblewrap.is_some()
+        self.service.is_some()
     }
 
     /// The harness's program.
@@ -61,12 +58,11 @@ impl Sandboxes {
     /// The sandbox can't be made. Nothing runs without one.
     #[cfg(target_os = "linux")]
     pub fn start(&self, request: &SandboxRequest, pipes: Pipes) -> io::Result<Running> {
-        let Some(bubblewrap) = &self.bubblewrap else {
-            return Err(io::Error::other(SandboxError::BubblewrapMissing));
+        let Some(service) = &self.service else {
+            return Err(io::Error::other(SandboxError::NoService));
         };
-        let mut command = bubblewrap.command();
-        command.args(crate::bwrap_args::bwrap_args(&self.own_program, request));
-        command.launch(pipes)
+        let request = crate::ask::wire(&self.own_program, request)?;
+        Running::ask(service, request, pipes)
     }
 
     /// Fail-closed on non-Linux hosts until platform parity exists (ADR 0006).
@@ -113,7 +109,7 @@ mod tests {
         let ran = tmp.path().join("ran");
         let place = Sandboxes {
             own_program: PathBuf::from("/bin/sh"),
-            bubblewrap: None,
+            service: None,
         };
         assert!(!place.available());
         let request = SandboxRequest {

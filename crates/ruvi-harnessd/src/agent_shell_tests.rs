@@ -24,7 +24,7 @@ impl CommandConsole for FakeConsole {
         Ok(ConsoleRun {
             exit_code: Some(0),
             stdout: self.stdout.clone(),
-            stderr: format!("{REPORT_PREFIX} landlock abi 8\n"),
+            stderr: String::new(),
             timed_out: false,
         })
     }

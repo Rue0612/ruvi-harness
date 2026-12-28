@@ -27,7 +27,7 @@ AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blaz
 
 **Safe even if the agent isn't**
 
-- **Real sandboxing.** Agents run under bubblewrap and Landlock. If the system can't enforce it, nothing runs.
+- **Real sandboxing.** Agents and the harness itself run under bubblewrap and Landlock. If the system can't enforce it, nothing runs.
 - **Your files stay yours.** Each agent works on its own branch, outside your project. Nothing changes until you accept it in Ruvi.
 - **Your API keys stay out.** A proxy adds them outside the sandbox, and only reaches the hosts you allow.
 - **You're asked first.** When an agent asks to run a tool, Ruvi asks you. No answer means no.
@@ -232,20 +232,22 @@ Each agent is a `[plugin.ruvi-harness.config.agents.<id>]` table. Ruvi downloads
 | `kind` | required | `"driver"`. ACP agents (`"acp"`) don't start: the harness can't check the commands they run ([decision 0017](./docs/decisions/0017-no-acp-agents.md)) |
 | `url`, `version` | none | A driver Ruvi installs from its releases |
 | `args` | `[]` | Arguments for that driver |
-| `command` | none | Program and arguments of a driver you installed yourself, instead of `url` |
-| `egress_hosts` | driver's, or `[]` | Hosts it can reach, on port 443 |
+| `command` | none | Program and arguments of a driver you installed yourself, instead of `url`. It must be in a directory of your `PATH` |
+| `sites` | `[]` | Sites it can reach, on port 443, and the one where you sign in. Nothing opens a site but this list ([decision 0087](./docs/decisions/0087-only-the-sites-you-list.md)). If its driver needs one that isn't here, the agent doesn't start and the message has the line to write |
 | `env` | driver's, or `{}` | Variables. The agent can read them, so no secrets. `HOME`, `PATH`, `TMPDIR`, `GIT_CONFIG_GLOBAL` and the proxy variables are reserved |
-| `tool_paths` | driver's, or `[]` | Extra directories it can read and execute |
-| `download` | `true` | Uses the newest version of the driver's program, such as Claude Code, that Ruvi installs and checks ([decision 0059](./docs/decisions/0059-the-program-ruvi-installed-comes-first.md)). `false`: you install it |
-| `home_files` | driver's, or `[]` | `{ source, target }`: your files in its private home, read-only |
+| `download` | `true` | Uses the newest version of the driver's program, such as Claude Code, that Ruvi installs and checks ([decision 0059](./docs/decisions/0059-the-program-ruvi-installed-comes-first.md)). `false`: you install it, in a directory of your `PATH` |
 | `home_writable` | driver's, or `[]` | Directories in that home it can write, such as `[".agent/sessions"]`. The rest is read-only ([decision 0016](./docs/decisions/0016-read-only-agent-home.md)) |
-| `inject` | `[]` | `{ host, header, value_file }`: a header the proxy adds. `host` must be in `egress_hosts` and speak the Anthropic Messages API |
+| `inject` | `[]` | `{ host, header, value_file }`: a header the proxy adds. `host` must be in `sites` and speak the Anthropic Messages API. `value_file` can't be in your home: the harness sees nothing of it |
 | `turn_timeout_secs` | `1800` | Time limit of a turn |
 | `permission_timeout_secs` | `300` | How long a tool question waits before it counts as no |
 | `max_session_cost_micros` | no cap | Cost cap for each running agent. `5000000` is $5 |
 | `max_session_tokens` | no cap | Token cap for each running agent |
 
 A key you write replaces the driver's default completely.
+
+New `sites` count once the harness restarts: by itself when no agent works, or with `:Harness restart`, which stops the agents at work. A site you remove from every agent closes at once, and one that another agent still lists with that restart.
+
+Agents and the harness see none of your files outside the project, so an agent that needs them doesn't work: `home_files` and `tool_paths` stop it with a message ([decision 0083](./docs/decisions/0083-ruvi-makes-every-sandbox.md)).
 
 A driver can also fix files in the agent's home, such as the settings that turn the agent's own tools off. They are the same for every agent. Neither the agent nor your config can change them ([decision 0028](./docs/decisions/0028-files-the-driver-fixes.md)).
 
@@ -255,15 +257,15 @@ A driver can also fix files in the agent's home, such as the settings that turn 
 kind       = "driver"
 url        = "https://github.com/Rue0612/ruvi-harness-claude-driver"
 version    = "0.1"
-home_files = []
+sites      = ["api.anthropic.com"]
 env        = { ANTHROPIC_BASE_URL = "http://api.anthropic.com", ANTHROPIC_API_KEY = "placeholder" }
-inject     = [{ host = "api.anthropic.com", header = "x-api-key", value_file = "~/.config/ruvi/anthropic-key" }]
+inject     = [{ host = "api.anthropic.com", header = "x-api-key", value_file = "/etc/ruvi/anthropic-key" }]
 
 # A driver you built yourself.
 [plugin.ruvi-harness.config.agents.my-agent]
-kind         = "driver"
-command      = ["~/.local/bin/my-agent-driver"]
-egress_hosts = ["api.example.com"]
+kind    = "driver"
+command = ["my-agent-driver"]
+sites   = ["api.example.com"]
 ```
 
 ### Spend caps
@@ -276,18 +278,18 @@ egress_hosts = ["api.example.com"]
 
 ## Security
 
-- **Agents** see only their worktree, a private home they can't change and the proxy. The proxy allows listed hosts, and refuses IP addresses and local networks.
+- **Agents** see only their worktree, a private home they can't change and the proxy. The proxy allows the `sites` of that agent, and goes out through Ruvi, which opens the same sites to the harness and refuses IP addresses and local networks.
 - **API keys** stay in the daemon. The proxy adds yours only to model conversations, and refuses the ones that use server tools such as web search, or content given by link ([decision 0014](./docs/decisions/0014-credential-host-request-rules.md)). A subscription is different: its own program signs in, in a sandbox only for that, and agents read that login without being able to change it ([decision 0058](./docs/decisions/0058-a-login-only-for-the-agents.md)).
 - **Saved chats** are plain files that only your user can read. An agent sees its own memory, never a chat's files or another agent's.
 - **Commands** such as `cargo test` run with no network, without the agent's API key or login, and with the same hidden `.env` and `.envrc`. Cargo builds without debug info, so an agent takes less of your disk. One file can have up to 256 MiB: a project whose binaries are larger even so can't be built by an agent ([decision 0072](./docs/decisions/0072-small-builds.md)).
-- **The daemon** opens only a Unix socket for your user. While you sign in, it also listens on one port of `127.0.0.1` for your browser's answer. It never runs a repository's Git hooks.
+- **The harness's service** runs in a sandbox of its own, and only Ruvi opens connections to it. It reaches only the `sites` you list. While you sign in, Ruvi listens on one port of `127.0.0.1` for your browser's answer, and the harness takes only the answer to the page it opened ([decision 0087](./docs/decisions/0087-only-the-sites-you-list.md)). It never runs a repository's Git hooks.
 
 ### Secrets
 
 Whatever an agent reads, it can send to its model. These always apply:
 
 - The values in `.env` and `.envrc` files are hidden from it, in the worktree and in Git, except in templates such as `.env.example`.
-- It reaches only the hosts in its `egress_hosts`, and its commands have no network.
+- It reaches only its `sites`, and its commands have no network.
 
 There is also a check for secrets going out. It only works on requests the proxy can read, so it depends on how the agent signs in:
 
@@ -295,7 +297,7 @@ There is also a check for secrets going out. It only works on requests the proxy
 |---|---|---|
 | To the model, with an API key (`inject`) | Yes, each one in full | A sensitive value of the `.env` or `.envrc` at the top of the worktree, or your API key, stops the agent. Text in a known key format, such as a GitHub token, cancels the turn |
 | To the model, with a subscription or any other login of the agent's own | No. They are encrypted between the agent's program and its provider | It isn't noticed |
-| To any other host in `egress_hosts` | Only what isn't encrypted, and almost everything is | It isn't noticed when encrypted |
+| To any other of its `sites` | Only what isn't encrypted, and almost everything is | It isn't noticed when encrypted |
 
 Either way, a secret in an ordinary file, such as a password written in the code, is readable by the agent. Keep secrets in `.env` or `.envrc`, and use an API key if you want each request to the model checked. The check doesn't read text inside images ([decision 0065](./docs/decisions/0065-images-go-to-the-agent.md)).
 
@@ -304,13 +306,12 @@ More in [`ARCHITECTURE.md`](./ARCHITECTURE.md) §3 and §7.
 ## Command line
 
 ```sh
-ruvi-harnessd [--data-dir PATH] [--shared-dir PATH] [--socket PATH] [--config PATH] [--exit-when-unused]
-ruvi-harnessd stop [--data-dir PATH] [--socket PATH]
+ruvi-harnessd [--data-dir PATH] [--shared-dir PATH] [--config PATH] [--exit-when-unused]
 ```
 
-Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. The daemon speaks JSON-RPC, one message per line, on `daemon.sock` there.
+Data is in `~/.local/share/ruvi/plugin-data/ruvi-harness`. Only Ruvi can start the daemon, because Ruvi makes its sandboxes and opens its connections. It speaks JSON-RPC, one message per line.
 
-When Ruvi starts the daemon, there is one for each project, with its own folder. All of them share one folder with the spending limits, what was spent today, the chosen models and the agents' login, so every limit counts for all projects together ([decision 0081](./docs/decisions/0081-one-service-for-each-project.md)).
+There is one daemon for each project, with its own folder. All of them share one folder with the spending limits, what was spent today, the chosen models and the agents' login, so every limit counts for all projects together ([decision 0081](./docs/decisions/0081-one-service-for-each-project.md)).
 
 The open Ruvis tell each other what their agents do and what waits for you, over sockets in the plugin's data and only in memory. The map and the pending list show it. To answer an agent of another project, go to its Ruvi: `<CR>` says which one it is ([decision 0085](./docs/decisions/0085-open-ruvis-tell-each-other.md)). This is what the `listen-local` permission is for.
 

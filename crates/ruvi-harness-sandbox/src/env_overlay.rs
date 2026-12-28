@@ -9,10 +9,10 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io;
 
-use crate::bwrap::WORKTREE_DOT_ENV;
 use crate::canary::{CANARY_PREFIX, CanaryRegistry, is_sensitive_env_key};
 use crate::credential_shape::looks_like_credential;
 use crate::env_file::{EnvAssignment, EnvEntry, MIN_WATCHED_LEN, parse_env_file};
+use crate::zone_specs::WORKTREE_DOT_ENV;
 
 /// What an agent sees in place of a comment or an ordinary value.
 pub const HIDDEN_VALUE: &str = "hidden-by-ruvi-harness";

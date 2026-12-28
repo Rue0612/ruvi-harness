@@ -1,7 +1,8 @@
-//! `shell_cargo` for real: cargo runs offline in Zone C (bwrap + Landlock)
+//! `shell_cargo` for real: cargo runs offline in Zone C (a sandbox of Ruvi's service)
 //! with the daemon's toolchain, the agent's own target dir and a console
 //! lease that is always returned.
 
+mod service;
 mod zone_c;
 
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use ruvi_harnessd::agent_shell_cargo::{ShellCargo, TurnMode};
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::worktrees::AgentGit;
 use serde_json::json;
-use zone_c::{Leases, zone, zone_c_available};
+use zone_c::{Leases, zone};
 
 fn write_crate(root: &Path, lib: &str) {
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -29,7 +30,7 @@ fn write_crate(root: &Path, lib: &str) {
 /// Each run takes one console lease and returns it.
 #[test]
 fn cargo_check_runs_in_zone_c() {
-    if !zone_c_available("shell_cargo_zone") {
+    if !service::is_there("shell_cargo_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -96,7 +97,7 @@ const HOME_PROBE: &str = r#"fn main() {
 /// home that can hold registry tokens.
 #[test]
 fn build_scripts_cannot_read_cargo_credentials() {
-    if !zone_c_available("shell_cargo_zone") {
+    if !service::is_there("shell_cargo_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

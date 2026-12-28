@@ -2,26 +2,24 @@
 //! written in `sandboxes/recorded`. A change in one of those files is a change
 //! in what a sandbox lets through.
 //!
-//! The daemon runs for real, with this binary in the place of `bwrap`, so no
-//! `bwrap` is needed. `RUVI_SANDBOXES_RECORD=1` writes the files again.
+//! The daemon runs for real, with this test in the place of Ruvi's service.
+//! `RUVI_SANDBOXES_RECORD=1` writes the files again.
 
-#[cfg(target_os = "linux")]
-#[path = "sandboxes/fake_bwrap.rs"]
-mod fake_bwrap;
 #[cfg(target_os = "linux")]
 #[path = "sandboxes/place.rs"]
 mod place;
+#[cfg(target_os = "linux")]
+mod plain_service;
+#[cfg(target_os = "linux")]
+#[path = "sandboxes/service.rs"]
+mod service;
 #[cfg(target_os = "linux")]
 #[path = "sandboxes/uses.rs"]
 mod uses;
 
 #[cfg(target_os = "linux")]
 fn main() {
-    let me = std::path::PathBuf::from(std::env::args_os().next().unwrap());
-    if me.file_name().is_some_and(|name| name == "bwrap") {
-        fake_bwrap::run(&me);
-    }
-    if std::env::var_os(fake_bwrap::DAEMON_ENV).is_none() {
+    if std::env::var_os(place::DAEMON_ENV).is_none() {
         place::run_again();
         return;
     }
