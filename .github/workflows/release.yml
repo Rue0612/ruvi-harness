@@ -6,9 +6,9 @@
 # bundle without publishing a release.
 #
 # The macOS jobs run only by hand (Actions, Release, Run workflow), because
-# only Linux is released for now (Ruvi decision 0080). Run on a version tag
-# that is already published, they attach the macOS executables to its release
-# and add them to SHA256SUMS. The macOS tests gate the macOS build.
+# only Linux is released for now (Ruvi decision 0080). A run by hand publishes
+# nothing: the macOS executables stay in the run. The macOS tests gate their
+# build.
 
 name: Release
 
@@ -194,6 +194,9 @@ jobs:
   package:
     name: Generate SHA256SUMS bundle (Linux)
     needs: build
+    # On a pull request `ci` is skipped, and GitHub then skips every later job
+    # that doesn't say when it runs.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -276,7 +279,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: package
-    # A run by hand on a tag only attaches the macOS executables.
+    # A run by hand never publishes, on a tag either.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -310,55 +313,3 @@ jobs:
             --verify-tag \
             --generate-notes \
             dist/*
-
-  attach-macos:
-    name: Attach macOS executables to the release
-    needs: build-macos
-    # The release must exist already: the download below fails without it.
-    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dist-aarch64-macos
-          path: macos
-      # The published Linux lines stay as they are: a sum made again from a
-      # download would also approve a file that somebody changed since then.
-      - name: Stage macOS executables and add them to SHA256SUMS
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir dist
-          gh release download "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --pattern SHA256SUMS \
-            --dir dist
-          cp macos/* dist/
-          for bin in ruvi-harness ruvi-harnessd collective ruvi-harness-indexer; do
-            test -f "dist/${bin}-aarch64-macos"
-          done
-          (
-            cd dist
-            # Without the macOS lines of an earlier run.
-            sed -i '/-aarch64-macos$/d' SHA256SUMS
-            sha256sum -- *-aarch64-macos >> SHA256SUMS
-            sha256sum -c --ignore-missing SHA256SUMS
-          )
-      # Before publishing, so a release never exists without its provenance.
-      - name: Attest macOS build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/*-aarch64-macos
-      - name: Upload macOS executables and refreshed SHA256SUMS
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release upload "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --clobber \
-            dist/*-aarch64-macos dist/SHA256SUMS
