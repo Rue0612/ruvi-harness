@@ -4,8 +4,9 @@
 //! Inside its sandbox the daemon can't tell who connects, so it doesn't
 //! listen: Ruvi's service does that outside and passes each connection that
 //! belongs to the user. The two speak one line of JSON at a time, on the
-//! socket [`SERVICES_ENV`](crate::clients::SERVICES_ENV) names. A line and its connection always travel
-//! together, and anything else ends the daemon.
+//! socket [`SERVICES_ENV`](ruvi_harness_sandbox::SERVICES_ENV) names. A line
+//! and its connection always travel together, and anything else ends the
+//! daemon.
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
@@ -46,7 +47,7 @@ struct Message {
 pub struct Services(Arc<UnixStream>);
 
 impl Services {
-    /// Connects to the socket at `path`, the value of [`SERVICES_ENV`](crate::clients::SERVICES_ENV).
+    /// Connects to the socket at `path`, the value of [`SERVICES_ENV`](ruvi_harness_sandbox::SERVICES_ENV).
     ///
     /// # Errors
     /// When nobody listens there.

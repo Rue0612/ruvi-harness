@@ -8,7 +8,9 @@
 
 use std::path::Path;
 
-use ruvi_harnessd::agent_output::{CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES};
+use ruvi_harnessd::agent_output::{
+    CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES, floor_char_boundary,
+};
 use ruvi_harnessd::spend_format::format_turn_spend;
 use serde_json::Value;
 
@@ -154,9 +156,9 @@ impl TurnOutput {
         }
         let kind = params["kind"].as_str()?;
         let raw = params["text"].as_str()?;
-        let chunk = &raw[..floor_boundary(raw, CHUNK_LIMIT_BYTES)];
+        let chunk = &raw[..floor_char_boundary(raw, CHUNK_LIMIT_BYTES)];
         let left = TURN_OUTPUT_LIMIT_BYTES - self.written;
-        let kept = &chunk[..floor_boundary(chunk, left)];
+        let kept = &chunk[..floor_char_boundary(chunk, left)];
         self.limited = kept.len() < chunk.len();
         self.written += kept.len();
         let mut out = vec![match kind {
@@ -191,7 +193,7 @@ impl TurnOutput {
         let mut out = Vec::new();
         if !self.wrote_any() {
             let text = res["text"].as_str().unwrap_or_default();
-            let text = clean(&text[..floor_boundary(text, TURN_OUTPUT_LIMIT_BYTES)]);
+            let text = clean(&text[..floor_char_boundary(text, TURN_OUTPUT_LIMIT_BYTES)]);
             if !text.is_empty() {
                 out.push(ChatOut::Stream(text));
             }
@@ -251,16 +253,6 @@ pub fn clean(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .collect()
-}
-
-/// The longest prefix length of `text`, at most `max`, that ends on a
-/// character boundary.
-fn floor_boundary(text: &str, max: usize) -> usize {
-    let mut end = max.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    end
 }
 
 #[cfg(test)]

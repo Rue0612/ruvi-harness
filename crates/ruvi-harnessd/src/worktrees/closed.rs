@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::fd::BorrowedFd;
 use std::path::Path;
+use std::time::Duration;
 
 use rustix::fs::{
     AtFlags, CWD, Dir, FileType, Mode, OFlags, RawMode, openat, renameat, statat, unlinkat,
@@ -29,8 +30,13 @@ const MAX_DEPTH: usize = 128;
 /// How often git runs before what it can't read is an error. A program that
 /// runs in the worktree can delete directories while git looks at them.
 const MOST_TRIES: usize = 10;
-/// How often a directory is emptied again because somebody else put something in.
-const MOST_REFILLS: usize = 10;
+/// How deep a deletion goes before it moves directories up. Many agents can end
+/// at once, and each deletion has this many directories open.
+const DELETE_DEPTH: usize = 16;
+/// How often a directory is emptied again because somebody else put something
+/// in, and how long to wait for that to end.
+const MOST_LATE: usize = 50;
+const LATE_PAUSE: Duration = Duration::from_millis(10);
 /// How git starts a line about a directory it passes over.
 const PASSED_OVER: &str = "could not open directory";
 /// The longest path the system takes, in bytes, with the zero at its end.
@@ -127,12 +133,13 @@ pub(super) fn errors(said: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// Deletes `path` and what is in it, if it is there. A link is not followed.
+/// Deletes `path` and what is in it, if it is there. A link is not followed,
+/// also when a program that still runs puts it there meanwhile.
 pub(crate) fn delete(path: &Path) -> io::Result<()> {
     let Some(found) = if_there(fs::symlink_metadata(path))? else {
         return Ok(());
     };
-    if found.is_symlink() {
+    if !found.is_dir() {
         return fs::remove_file(path);
     }
     // Not `fs::remove_dir_all`: it keeps a file open and calls itself again for
@@ -140,17 +147,28 @@ pub(crate) fn delete(path: &Path) -> io::Result<()> {
     let Some(top) = if_there(enter(CWD, path))? else {
         return Ok(());
     };
-    let mut moved = 0;
+    let top = top.fd()?;
+    let mut deletion = Deletion {
+        top,
+        moved: 0,
+        late: false,
+    };
     // Each turn deletes what the one before moved up.
-    let mut refills = 0;
+    let mut late = 0;
     loop {
-        while !delete_inside(&top, top.fd()?, 0, &mut moved)? {}
-        match if_there(fs::remove_dir(path)) {
-            // Another one that deletes it moved something up.
-            Err(err) if err.kind() == ErrorKind::DirectoryNotEmpty && refills < MOST_REFILLS => {
-                refills += 1;
+        deletion.late = false;
+        if deletion.of_all_in(top, 0)? {
+            match if_there(fs::remove_dir(path)) {
+                Err(err) if err.kind() == ErrorKind::DirectoryNotEmpty => deletion.late = true,
+                done => return done.map(drop),
             }
-            done => return done.map(drop),
+        }
+        if deletion.late {
+            late += 1;
+            if late > MOST_LATE {
+                return Err(ErrorKind::DirectoryNotEmpty.into());
+            }
+            std::thread::sleep(LATE_PAUSE);
         }
     }
 }
@@ -163,28 +181,55 @@ fn if_there<T>(done: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
-/// Deletes all that is in `dir`. What is too deep is moved up to `top`: then it
-/// answers `false`, since that is still there.
-fn delete_inside(
-    dir: &Dir,
-    top: BorrowedFd<'_>,
-    depth: usize,
-    moved: &mut usize,
-) -> io::Result<bool> {
-    let parent = dir.fd()?;
-    let mut all = true;
-    for name in names(parent)? {
-        // Somebody else can delete any of them meanwhile.
-        let inside = if_there(enter_or_unlink(parent, &name))?.flatten();
-        let Some(inside) = inside else { continue };
-        if depth == MAX_DEPTH {
-            all &= if_there(move_up(parent, &name, top, moved))?.is_none();
-            continue;
+/// How the deletion of the directory `top` goes.
+struct Deletion<'a> {
+    top: BorrowedFd<'a>,
+    /// How many directories moved up to `top`.
+    moved: usize,
+    /// Whether something changed meanwhile: another one that deletes it moved
+    /// something up, or a program that is about to end still wrote there.
+    late: bool,
+}
+
+impl Deletion<'_> {
+    /// Deletes all that is in `parent`. What is too deep is moved up to the
+    /// top: then it answers `false`, as for what came late, since that is
+    /// still there.
+    fn of_all_in(&mut self, parent: BorrowedFd<'_>, depth: usize) -> io::Result<bool> {
+        let mut all = true;
+        for name in names(parent)? {
+            // Somebody else can delete any of them meanwhile, or put another
+            // kind of file in its place.
+            let inside = match if_there(enter_or_unlink(parent, &name)) {
+                Err(err) if is_replaced(&err) => {
+                    (all, self.late) = (false, true);
+                    continue;
+                }
+                inside => inside?.flatten(),
+            };
+            let Some(inside) = inside else { continue };
+            if depth == DELETE_DEPTH {
+                all &= if_there(move_up(parent, &name, self.top, &mut self.moved))?.is_none();
+                continue;
+            }
+            all &= self.of_all_in(inside.fd()?, depth + 1)?;
+            match unlinkat(parent, &name, AtFlags::REMOVEDIR) {
+                Err(Errno::NOTEMPTY | Errno::EXIST | Errno::NOTDIR) => {
+                    (all, self.late) = (false, true);
+                }
+                done => {
+                    if_there(done.map_err(Into::into))?;
+                }
+            }
         }
-        all &= delete_inside(&inside, top, depth + 1, moved)?;
-        if_there(unlinkat(parent, &name, AtFlags::REMOVEDIR).map_err(Into::into))?;
+        Ok(all)
     }
-    Ok(all)
+}
+
+/// Whether something is no longer of the kind it was a moment ago.
+fn is_replaced(err: &io::Error) -> bool {
+    let kinds = [ErrorKind::NotADirectory, ErrorKind::IsADirectory];
+    kinds.contains(&err.kind())
 }
 
 /// Opens `name` if it is a directory, and otherwise deletes it.

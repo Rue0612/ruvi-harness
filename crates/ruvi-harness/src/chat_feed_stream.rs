@@ -3,8 +3,11 @@
 use std::sync::Arc;
 
 use ruvi_plugin_sdk::protocol::{ChatBlockKind, ChatWriteParams, TabRef, methods};
+use ruvi_plugin_sdk::tokio::host::Host;
+use serde_json::Value;
+use tokio::sync::mpsc;
 
-use super::{BLOCK_CHARS, Feed, State, TurnBlocks};
+use super::{BLOCK_CHARS, Call, Feed, State, TurnBlocks};
 
 /// The agent's open block.
 pub(super) struct Stream {
@@ -67,8 +70,11 @@ impl Feed {
             && !text.is_empty()
         {
             shown.push_str(text);
-            let (tab, text) = (TabRef(self.tab), text.to_owned());
-            self.call(methods::CHAT_WRITE, &ChatWriteParams { tab, block, text });
+            let _ = self.calls.send(Call::Write {
+                tab: self.tab,
+                block,
+                text: text.to_owned(),
+            });
         }
     }
 
@@ -93,4 +99,50 @@ impl Feed {
 fn split_chars(text: &str, chars: usize) -> (&str, &str) {
     let end = text.char_indices().nth(chars);
     text.split_at(end.map_or(text.len(), |(at, _)| at))
+}
+
+/// Sends queued feed calls to Ruvi in strict FIFO order, merging consecutive
+/// queued `chat/write` deltas for the same tab and block.
+pub(super) async fn drain(host: Host, mut rx: mpsc::UnboundedReceiver<Call>) {
+    let mut pending: Option<Call> = None;
+    while let Some(call) = match pending.take() {
+        Some(call) => Some(call),
+        None => rx.recv().await,
+    } {
+        match call {
+            Call::Host(method, params) => {
+                let _ = host.request::<_, Value>(method, &params).await;
+            }
+            Call::Write {
+                tab,
+                block,
+                mut text,
+            } => {
+                while let Ok(next) = rx.try_recv() {
+                    match next {
+                        Call::Write {
+                            tab: next_tab,
+                            block: next_block,
+                            text: next_text,
+                        } if next_tab == tab && next_block == block => {
+                            text.push_str(&next_text);
+                        }
+                        other => {
+                            pending = Some(other);
+                            break;
+                        }
+                    }
+                }
+                let params = ChatWriteParams {
+                    tab: TabRef(tab),
+                    block,
+                    text,
+                };
+                let _ = host.request::<_, Value>(methods::CHAT_WRITE, &params).await;
+            }
+            Call::Reached(told) => {
+                let _ = told.send(());
+            }
+        }
+    }
 }

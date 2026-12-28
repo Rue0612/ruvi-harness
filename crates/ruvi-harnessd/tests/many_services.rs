@@ -1,6 +1,6 @@
 //! Several real `ruvi-harnessd` processes at once, one for each project, that
 //! share the user's limits (decision `0081`).
-#![cfg(unix)]
+#![cfg(target_os = "linux")]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,14 +8,14 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ruvi_harnessd::client::{ClientError, DaemonClient};
 use ruvi_harnessd::shared::SharedDir;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-/// Longest anything here may take on a busy machine.
-const LONGEST: Duration = Duration::from_secs(60);
-const LOOK_EVERY: Duration = Duration::from_millis(20);
+use played_service::{Daemon, LONGEST, ask, wait_until};
+
+mod played_service;
+
 const SERVICES: usize = 3;
 /// Names the shared folder to the test that locks it.
 const LOCKS_ENV: &str = "TEST_LOCKS_SHARED_DIR";
@@ -41,14 +41,6 @@ impl Drop for Running {
     }
 }
 
-fn wait_until(what: &str, mut look: impl FnMut() -> bool) {
-    let start = Instant::now();
-    while !look() {
-        assert!(start.elapsed() < LONGEST, "{what}");
-        thread::sleep(LOOK_EVERY);
-    }
-}
-
 /// The plugin's data directory, as Ruvi lays it out.
 struct Home(TempDir);
 
@@ -70,7 +62,7 @@ impl Home {
             .env("RUVI_SERVICE_DATA", self.data(project))
             .env("RUVI_SERVICE_SHARED", self.shared())
             .env("RUVI_SERVICE_CONFIG", self.config());
-        self.run(command, project)
+        self.run(command)
     }
 
     /// Starts the same by hand, where the project need not be closed to it as
@@ -80,7 +72,7 @@ impl Home {
         command.arg("--data-dir").arg(self.data(project));
         command.arg("--shared-dir").arg(self.shared());
         command.arg("--config").arg(self.config());
-        self.run(command, project)
+        self.run(command)
     }
 
     fn data(&self, project: &str) -> PathBuf {
@@ -91,16 +83,10 @@ impl Home {
         self.0.path().join("config.toml")
     }
 
-    fn run(&self, mut command: Command, project: &str) -> Service {
-        let command = command.stdin(Stdio::null()).stderr(Stdio::null()).spawn();
-        let service = Service {
-            process: Running(command.unwrap()),
-            data: self.data(project),
-        };
-        wait_until("the service never answers", || {
-            service.ask("daemon/ping", &json!({})).is_ok()
-        });
-        service
+    fn run(&self, mut command: Command) -> Service {
+        let sockets = tempfile::tempdir_in(self.0.path()).unwrap();
+        let ruvi = played_service::Service::new(sockets.path());
+        Service(ruvi.start(command.stdin(Stdio::null()).stderr(Stdio::null())))
     }
 
     /// A process that has the lock of the shared folder.
@@ -130,14 +116,15 @@ fn locks_the_shared_folder() {
     thread::sleep(LONGEST);
 }
 
-struct Service {
-    process: Running,
-    data: PathBuf,
-}
+struct Service(Daemon);
 
 impl Service {
-    fn ask(&self, method: &str, params: &Value) -> Result<Value, ClientError> {
-        DaemonClient::new(self.data.join("daemon.sock")).call(method, params)
+    fn ask(&self, method: &str, params: &Value) -> Result<Value, Value> {
+        let mut answer = ask(&self.0.connect(), method, params);
+        match answer["error"].take() {
+            Value::Null => Ok(answer["result"].take()),
+            error => Err(error),
+        }
     }
 
     fn spend(&self, tokens: u64) {
@@ -146,7 +133,7 @@ impl Service {
         let _ = self.ask("quota/record_usage", &spent);
     }
 
-    fn agent(&self) -> Result<Value, ClientError> {
+    fn agent(&self) -> Result<Value, Value> {
         let agent = json!({ "taskId": "task", "kind": "agent" });
         self.ask("quota/acquire", &agent)
     }
@@ -162,8 +149,8 @@ impl Service {
 
     /// Ends it as a crash does.
     fn crash(mut self) {
-        self.process.0.kill().unwrap();
-        self.process.0.wait().unwrap();
+        self.0.process.kill().unwrap();
+        self.0.process.wait().unwrap();
     }
 }
 
@@ -272,12 +259,13 @@ fn one_that_keeps_the_lock_lets_nobody_past_the_limit() {
 fn the_disk_limit_is_for_all_projects() {
     let home = Home::new();
     let one = home.start("one");
-    let files = one.data.join("worktrees");
+    let files = home.0.path().join("projects/one/worktrees");
     fs::create_dir_all(&files).unwrap();
     fs::write(files.join("build"), vec![1; 2_000_000]).unwrap();
     one.ask("daemon/stop", &json!({})).unwrap();
-    let mut one = one;
-    one.process.0.wait().unwrap();
+    let mut daemon = one.0;
+    daemon.wait_for_close();
+    daemon.assert_ends_well();
 
     let repo = home.0.path().join("repo");
     let git = |args: &[&str]| {

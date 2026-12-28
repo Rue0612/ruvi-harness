@@ -5,8 +5,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::bwrap::RunOutcome;
-use crate::bwrap_exec::wait_with_timeout;
+use crate::run_capped::wait_with_timeout;
+use crate::zone_specs::RunOutcome;
 
 /// Time limit of the runs, which none of them may reach.
 const RUN_LIMIT: Duration = Duration::from_secs(60);

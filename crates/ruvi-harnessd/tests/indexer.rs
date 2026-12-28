@@ -21,6 +21,8 @@ use ruvi_harnessd::cartography::{BlobIndex, IndexerError, SkipCause, index_blobs
 
 use indexer::probe::{self, ROLE_ENV, Role};
 
+mod service;
+
 /// Deadline of one answer in these checks (the hang check waits for it).
 const TEST_TIMEOUT: Duration = Duration::from_millis(500);
 /// The hang check must end well before this.

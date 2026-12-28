@@ -1,7 +1,7 @@
 //! End-to-end checks of the confined git reader against real repositories.
 //!
 //! Each test builds a repository with the system git, then reads it through
-//! the daemon's own `sandbox-exec` trampoline, as the daemon will. When the
+//! a sandbox of Ruvi's service, as the daemon will. When the
 //! installed git is below the reader's version floor, the reader must refuse
 //! it, and that refusal is what gets checked instead.
 #![cfg(target_os = "linux")]
@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 use ruvi_harnessd::git_reader::{
     BlobRead, GitReadError, GitReader, GitReaderSpec, MAX_BLOB_BYTES, ObjectId, TreeChange,
 };
+
+mod service;
 
 /// Deadline of one request in these tests (the FIFO test waits for it).
 const TEST_TIMEOUT: Duration = Duration::from_millis(800);
@@ -80,12 +82,15 @@ impl Repo {
 /// Opens a reader on `repo`, or answers `None` after checking that a git
 /// below the version floor is refused.
 fn open(repo: &Repo, shims: &Path) -> Option<GitReader> {
+    if !service::is_there("git_reader") {
+        return None;
+    }
     let mut spec = GitReaderSpec::new(
         PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")),
         shims.to_path_buf(),
         repo.objects(),
     )
-    .expect("git and bwrap in PATH");
+    .expect("git in PATH");
     spec.timeout = TEST_TIMEOUT;
     match GitReader::open(spec) {
         Ok(reader) => Some(reader),

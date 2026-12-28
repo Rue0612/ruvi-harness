@@ -2,7 +2,7 @@
 //! (`docs/collective-design.md` §8).
 //!
 //! Each file is joined from `(base, current, other)` by running `git merge-file`
-//! confined inside `bwrap --unshare-all` and Landlock, completely outside any
+//! confined in a sandbox, completely outside any
 //! Git repository ([`ConfinedMergeFile`]). For Rust files (`.rs`), all four
 //! sides `(base, current, other, joined)` are parsed by the confined
 //! `ruvi-harness-indexer` helper ([`IndexerSymbolParser`]) and verified with
@@ -24,6 +24,7 @@ pub use collective::cartography::join_check::{
     JoinSide, MarkedSymbol, SymbolCheckOutcome, SymbolHoldReason,
 };
 use collective::cartography::symbol::FileSymbols;
+use ruvi_harness_sandbox::SandboxError;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use self::describe::describe_hold_reason;
@@ -101,9 +102,9 @@ pub enum JoinError {
     /// `git` executable could not be found in `$PATH`.
     #[error("git executable not found in PATH")]
     GitNotFound,
-    /// `bwrap` executable could not be found in `$PATH`.
-    #[error("bubblewrap (bwrap) executable not found in PATH")]
-    BubblewrapNotFound,
+    /// Nobody to ask for a sandbox.
+    #[error(transparent)]
+    NoSandbox(SandboxError),
     /// `ruvi-harness-indexer` executable was not found next to the daemon.
     #[error("ruvi-harness-indexer executable not found next to daemon")]
     IndexerNotFound,
@@ -132,8 +133,8 @@ pub enum JoinError {
 
 /// Performs a 3-way line merge on `(base, current, other)` bytes.
 ///
-/// Production code always uses [`ConfinedMergeFile`] (confined `bwrap` +
-/// `git merge-file -p` outside any repository).
+/// Production code always uses [`ConfinedMergeFile`] (`git
+/// merge-file -p` in a sandbox, outside any repository).
 pub trait LineMerger {
     /// Runs a 3-way line merge of `current` and `other` against `base`.
     fn merge_3way(
