@@ -98,7 +98,7 @@ fn daemon(dir: &Path, handlers: Vec<(&'static str, Handler)>) -> JoinHandle<()> 
         let count = handlers.lock().unwrap().len();
         let served: Vec<JoinHandle<()>> = (0..count)
             .map(|_| {
-                let (stream, _) = listener.accept_verified().unwrap();
+                let stream = listener.accept().unwrap();
                 let handlers = Arc::clone(&handlers);
                 std::thread::spawn(move || {
                     let mut writer = stream.try_clone().unwrap();
@@ -214,7 +214,7 @@ async fn submit_prompts_the_agent_and_streams_its_output() {
                 assert_eq!(request["method"], "agent/prompt");
                 assert_eq!(
                     request["params"],
-                    json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "mode": "build", "confirm": true,
+                    json!({ "repoPath": "/p", "id": ID, "prompt": "hi there", "mode": "build", "confirm": true, "keep": true,
                         "diagnostics": [{ "message": "m" }] })
                 );
                 for (id, text) in [(ID, "Hel"), ("b-2", "not mine"), (ID, "lo")] {
@@ -318,7 +318,10 @@ async fn a_tool_question_waits_until_answered() {
                     .read_line(&mut line)
                     .unwrap();
                 let said: Value = serde_json::from_str(&line).unwrap();
-                assert_eq!(said["result"], json!({ "allow": true }));
+                assert_eq!(
+                    said["result"],
+                    json!({ "allow": true, "said": "allowed once" })
+                );
                 reply(writer, request, &json!({ "text": "ok" }));
             }),
         )],

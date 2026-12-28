@@ -96,6 +96,15 @@ impl Plugin {
         self.worktrees.closed(params);
     }
 
+    /// Takes a `ui/resized`: each window draws again only its own.
+    pub(super) fn view_resized(&self, params: &Value) {
+        self.windows.models.resized(&self.host, params);
+        self.windows.limits.resized(&self.host, params);
+        self.saved.resized(&self.host, params);
+        self.home.sign_ins.resized(&self.host, params);
+        self.teams.resized(&self.host, params);
+    }
+
     /// Takes a `ui/input/closed`.
     pub(super) fn input_closed(&self, params: Value) {
         self.home.closed(&params);
@@ -278,6 +287,7 @@ impl Plugin {
             Some(Chosen::Tidy) => self.tidy_map(false),
             Some(Chosen::Untidy) => self.tidy_map(true),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
+            Some(Chosen::Elsewhere(it)) => self.tell_user(Level::Info, &it.to_string()),
             Some(Chosen::Model(card)) => self.show_card_models(card),
             Some(Chosen::Limit(agent)) => self.show_limits(Some(agent)),
             Some(Chosen::Team(about, wish)) => self.team_action(*about, wish),

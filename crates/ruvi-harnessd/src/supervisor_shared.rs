@@ -2,20 +2,27 @@
 //! (decision `0081`). What they tell is read whenever it is needed.
 
 use std::thread;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 use crate::disk::bytes_in;
+#[cfg(target_os = "linux")]
 use crate::lifetime::Kind;
 use crate::shared::say;
 use crate::supervisor::Supervisor;
-use crate::{agents::AGENTS_DIR, worktrees::WORKTREES_DIR};
+use crate::{
+    agents::AGENTS_DIR,
+    worktrees::{WORKTREES_DIR, own::GIT_DIR},
+};
 
 /// How often the files of agents at work are measured.
+#[cfg(target_os = "linux")]
 const TELL_EVERY: Duration = Duration::from_secs(60);
 
 impl Supervisor {
     /// Tells the others about the files here: now, each minute while agents
     /// are open or a review builds, and once after that.
+    #[cfg(target_os = "linux")]
     pub(crate) fn keep_telling(&self) {
         let mut tells = true;
         loop {
@@ -51,7 +58,7 @@ impl Supervisor {
     /// Bytes that the files of the agents here take.
     pub(crate) fn own_disk(&self) -> u64 {
         let data_dir = self.collective.data_dir();
-        let dirs = [WORKTREES_DIR, AGENTS_DIR].map(|dir| data_dir.join(dir));
+        let dirs = [WORKTREES_DIR, AGENTS_DIR, GIT_DIR].map(|dir| data_dir.join(dir));
         bytes_in(dirs.to_vec())
     }
 }

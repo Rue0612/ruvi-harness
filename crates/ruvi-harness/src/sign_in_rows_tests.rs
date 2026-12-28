@@ -20,7 +20,7 @@ fn text(screen: &Screen) -> String {
 
 #[test]
 fn it_says_whose_login_it_is_before_signing_in() {
-    let shown = screen(&[claude()], &Page::Agent(0), None);
+    let shown = screen(&[claude()], &Page::Agent(0), None, None);
     assert_eq!(shown.title, "Set up Claude for the agents");
     let lines = text(&shown);
     assert!(lines.contains("The Claude you already use on this computer is not touched."));
@@ -34,10 +34,10 @@ fn a_missing_site_gives_the_line_to_write_and_no_sign_in() {
     let mut one = claude();
     let sites = ["api.anthropic.com", "platform.claude.com"];
     one.missing = Some(sites.map(str::to_owned).to_vec());
-    let shown = screen(&[one], &Page::Agent(0), None);
+    let shown = screen(&[one], &Page::Agent(0), None, None);
     let lines = text(&shown);
     assert!(lines.contains("[plugin.ruvi-harness.config.agents.claude]"));
-    let line = r#"egress_hosts = ["api.anthropic.com", "platform.claude.com"]"#;
+    let line = r#"sites = ["api.anthropic.com", "platform.claude.com"]"#;
     assert!(lines.contains(line), "{lines}");
     assert!(!shown.rows.contains(&Row::Start(0)));
 }
@@ -50,7 +50,7 @@ fn an_account_shows_who_where_and_the_way_out() {
         plan: Some("max".to_owned()),
         ends_at: None,
     });
-    let shown = screen(&[one], &Page::Agent(0), Some("still signed in"));
+    let shown = screen(&[one], &Page::Agent(0), Some("still signed in"), None);
     let lines = text(&shown);
     for part in [
         "you@example.com",
@@ -79,23 +79,23 @@ fn multiple_agents_show_back_on_agent_pages() {
     let plain = claude();
 
     let pair = [signed, missing];
-    let on_signed = screen(&pair, &Page::Agent(0), None);
+    let on_signed = screen(&pair, &Page::Agent(0), None, None);
     assert!(on_signed.rows.contains(&Row::Back));
     assert!(on_signed.rows.contains(&Row::Close));
     assert!(text(&on_signed).contains("Back") && text(&on_signed).contains("Close"));
 
-    let on_missing = screen(&pair, &Page::Agent(1), None);
+    let on_missing = screen(&pair, &Page::Agent(1), None, None);
     assert!(on_missing.rows.contains(&Row::Back));
     assert!(on_missing.rows.contains(&Row::Close));
 
-    let on_plain = screen(&[plain, claude()], &Page::Agent(0), None);
+    let on_plain = screen(&[plain, claude()], &Page::Agent(0), None, None);
     assert!(on_plain.rows.contains(&Row::Back));
     assert!(on_plain.rows.contains(&Row::Close));
 }
 
 #[test]
 fn signing_out_page_shows_loading_message_without_action_rows() {
-    let shown = screen(&[claude()], &Page::SigningOut(0), None);
+    let shown = screen(&[claude()], &Page::SigningOut(0), None, None);
     assert_eq!(shown.title, "Sign out of Claude");
     let lines = text(&shown);
     assert!(lines.contains("Signing out of Claude"), "{lines}");
@@ -107,14 +107,14 @@ fn signing_out_page_shows_loading_message_without_action_rows() {
 fn an_address_that_did_not_open_is_shown_whole() {
     let address = format!("https://claude.com/{}", "a".repeat(200));
     let browser = Browser::Failed("no browser".to_owned(), address.clone());
-    let shown = screen(&[claude()], &Page::Waiting(0, browser), None);
+    let shown = screen(&[claude()], &Page::Waiting(0, browser), None, None);
     let joined = text(&shown).replace('\n', "");
     assert!(joined.contains(&address), "{joined}");
 }
 
 #[test]
 fn several_agents_are_listed() {
-    let shown = screen(&[claude(), claude()], &Page::Agents, None);
+    let shown = screen(&[claude(), claude()], &Page::Agents, None, None);
     assert_eq!(&shown.rows[1..], [Row::Show(0), Row::Show(1)]);
     assert!(text(&shown).contains("not signed in"));
 }
@@ -122,6 +122,35 @@ fn several_agents_are_listed() {
 #[test]
 fn a_long_path_loses_its_middle() {
     let path = Path::new("/data/share/ruvi/plugin-data/ruvi-harness/sign-in/agent-claude/kept");
-    assert_eq!(short(path), "/data/share/ruvi/…/agent-claude/kept");
-    assert_eq!(short(Path::new("/data/kept")), "/data/kept");
+    assert_eq!(
+        short(path, PATH_COLUMNS),
+        "/data/share/ruvi/…/agent-claude/kept"
+    );
+    assert_eq!(short(Path::new("/data/kept"), PATH_COLUMNS), "/data/kept");
+}
+
+#[test]
+fn a_narrow_window_cuts_the_address_the_account_and_the_path() {
+    let address = format!("https://example.com/{}", "a".repeat(80));
+    let browser = Browser::Failed("no browser".to_owned(), address.clone());
+    let shown = screen(&[claude()], &Page::Waiting(0, browser), None, Some(30));
+    let lines = text(&shown);
+    let parts: String = lines
+        .lines()
+        .skip_while(|line| !line.starts_with("https"))
+        .take_while(|line| !line.is_empty())
+        .inspect(|line| assert!(line.len() <= 30, "{line}"))
+        .collect();
+    assert_eq!(parts, address);
+
+    let mut one = claude();
+    one.account = Some(Account {
+        name: Some("somebody.with.a.long.address@example.com".to_owned()),
+        ..Account::default()
+    });
+    let lines = text(&screen(&[one], &Page::Agent(0), None, Some(30)));
+    assert!(lines.contains("Account        somebody.with.…"), "{lines}");
+    assert!(lines.contains("Kept in        …"), "{lines}");
+    let facts = lines.lines().take_while(|line| !line.starts_with("Sign"));
+    assert!(facts.map(crate::fit::width).all(|columns| columns <= 30));
 }

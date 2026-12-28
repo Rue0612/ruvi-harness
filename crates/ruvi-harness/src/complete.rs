@@ -130,17 +130,12 @@ pub fn fetch(
     })
 }
 
-/// The values of `source` from the daemon of `data_dir`; none when it does not
-/// answer.
+/// The values of `source` from `daemon`; none when it does not answer. Never
+/// starts it.
 #[cfg(unix)]
-pub(crate) fn items(source: Source, root: &Path, data_dir: &Path) -> Vec<Item> {
-    let socket_path = data_dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME);
-    fetch(&crate::daemon::DaemonClient::new(socket_path), source, root).unwrap_or_default()
-}
-
-#[cfg(not(unix))]
-pub(crate) fn items(_source: Source, _root: &Path, _data_dir: &Path) -> Vec<Item> {
-    Vec::new()
+pub(crate) fn items(source: Source, root: &Path, daemon: &crate::daemon::Daemon) -> Vec<Item> {
+    let client = crate::daemon::DaemonClient::new(daemon.passive());
+    fetch(&client, source, root).unwrap_or_default()
 }
 
 #[cfg(test)]

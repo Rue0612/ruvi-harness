@@ -5,12 +5,11 @@ use std::path::Path;
 
 use super::accepted::SAVED_MESSAGE;
 use super::changes::{exclude, nested_repositories};
-use super::photo::global_ignore_file;
-use super::tree_draft::{INDEX_ENV, TreeDraft};
-use super::{Identity, WorktreeError, WorktreeStore};
+use super::ignored::EXCLUDES_FILE;
+use super::tree_draft::TreeDraft;
+use crate::git::{Git, INDEX_ENV};
 
-/// Git's setting that names a file with more ignore rules.
-const EXCLUDES_FILE: &str = "core.excludesFile";
+use super::{Identity, WorktreeError, WorktreeStore};
 
 impl WorktreeStore {
     /// The commit with the project's files as they are on disk, new ones
@@ -22,21 +21,18 @@ impl WorktreeStore {
     /// When git or the file system fails, or a file can't be read.
     pub fn saved_files(&self, index: &Path, identity: &Identity) -> Result<String, WorktreeError> {
         let head = self.head()?;
-        let project = self.repo();
+        let project = self.project();
+        let own = Git::in_worktree(&self.common_dir, &self.repo_root);
         let index_text = index.to_string_lossy().into_owned();
         let draft = TreeDraft::new(self, index.to_path_buf())?;
-        let git = |args: &[&str]| project.run_with_env(args, &[(INDEX_ENV, &index_text)]);
+        let git = |args: &[&str]| own.run_with_env(args, &[(INDEX_ENV, &index_text)]);
         self.copy_index_to(index, &head, git)?;
         let mut add = Vec::new();
-        // The user's rules for every project, which the daemon's git doesn't
-        // read, unless this one names its own.
-        if project.run(&["config", "--get", EXCLUDES_FILE]).is_err()
-            && let Some(file) = global_ignore_file()?
-        {
-            add.extend([
-                "-c".to_owned(),
-                format!("{EXCLUDES_FILE}={}", file.display()),
-            ]);
+        if let Some(file) = self.ignore_file()? {
+            let Some(named) = file.to_str() else {
+                return Err(WorktreeError::NoIgnoreRules(Some(file)));
+            };
+            add.extend(["-c".to_owned(), format!("{EXCLUDES_FILE}={named}")]);
         }
         add.extend(["add", "--all", "--", "."].map(str::to_owned));
         add.extend(nested_repositories(&project)?.iter().map(|p| exclude(p)));
@@ -47,6 +43,49 @@ impl WorktreeStore {
         } else {
             saved
         })
+    }
+}
+
+/// A file of a saved version, for an agent to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SavedText {
+    /// There is no such file.
+    None,
+    /// It is a link, or longer than asked for.
+    NotShown,
+    /// Its whole text.
+    Text(String),
+}
+
+/// How git lists a link and a file.
+const LINK_MODE: &str = "120000";
+const BLOB: &str = "blob";
+
+impl WorktreeStore {
+    /// The file `name` at the top of `commit`, up to `most` bytes. A link is
+    /// not followed.
+    ///
+    /// # Errors
+    /// When git fails.
+    pub(crate) fn text_at(
+        &self,
+        commit: &str,
+        name: &str,
+        most: u64,
+    ) -> Result<SavedText, WorktreeError> {
+        let list = ["ls-tree", "--long", "--full-tree", commit, "--", name];
+        let entry = self.repo().run(&list)?;
+        let mut fields = entry.split_whitespace();
+        let (mode, kind) = (fields.next(), fields.next());
+        let (Some(mode), Some(BLOB), Some(id)) = (mode, kind, fields.next()) else {
+            return Ok(SavedText::None);
+        };
+        let size = fields.next().and_then(|size| size.parse::<u64>().ok());
+        if mode == LINK_MODE || size.is_none_or(|size| size > most) {
+            return Ok(SavedText::NotShown);
+        }
+        let text = self.repo().run_raw_bytes(&["cat-file", BLOB, id])?;
+        Ok(SavedText::Text(String::from_utf8_lossy(&text).into_owned()))
     }
 }
 

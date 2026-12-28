@@ -1,0 +1,68 @@
+--mount $ROOT/agent-data/agents/agent-project-N/fake-N/mcp /run/ruvi-harness/mcp
+--mount $ROOT/agent-data/agents/agent-project-N/fake-N/proxy /run/ruvi-harness/proxy
+--mount $ROOT/agent-data/agents/agent-project-N/fake-N/tmp/home $ROOT/agent-data/agents/agent-project-N/fake-N/tmp/home
+--mount-writable $ROOT/agent-data/chats/agent-project-N/fake-N/memory/.tool%2Fprojects $ROOT/agent-data/agents/agent-project-N/fake-N/tmp/home/.tool/projects
+--hide $ROOT/agent-data/worktrees/agent-project-N/fake-N/.cargo
+--mount $ROOT/agent-data/worktrees/agent-project-N/fake-N/.claude $ROOT/agent-data/worktrees/agent-project-N/fake-N/.claude
+--mount $ROOT/agent-data/agents/agent-project-N/fake-N/canary.env $ROOT/agent-data/worktrees/agent-project-N/fake-N/.env
+--mount /dev/null $ROOT/agent-data/worktrees/agent-project-N/fake-N/.envrc
+--mount $ROOT/agent-data/agents/agent-project-N/fake-N/git/gitlink $ROOT/agent-data/worktrees/agent-project-N/fake-N/.git
+--mount /dev/null $ROOT/agent-data/worktrees/agent-project-N/fake-N/.gitattributes
+--mount /dev/null $ROOT/agent-data/worktrees/agent-project-N/fake-N/.gitmodules
+--mount /dev/null $ROOT/agent-data/worktrees/agent-project-N/fake-N/.mcp.json
+--hide $ROOT/agent-data/worktrees/agent-project-N/fake-N/.ruvi
+--mount /dev/null $ROOT/agent-data/worktrees/agent-project-N/fake-N/sub/.env.local
+--mount $ROOT/daemon/ruvi-harnessd $ROOT/bin/cargo
+--mount $ROOT/daemon/ruvi-harnessd $ROOT/bin/git
+--hide $ROOT/git-core
+--chdir $ROOT/agent-data/worktrees/agent-project-N/fake-N
+--setenv DRIVER_MODE test
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv HOME $ROOT/agent-data/agents/agent-project-N/fake-N/tmp/home
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/agent-data/agents/agent-project-N/fake-N/tmp
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/agent-data/agents/agent-project-N/fake-N/git/.git
+--read $ROOT/agent-data/agents/agent-project-N/fake-N/canary.env
+--read $ROOT/bin
+--read $ROOT/driver
+--read $ROOT/agent-data/agents/agent-project-N/fake-N/tmp/home
+--read $ROOT/daemon/ruvi-harnessd
+--write /dev/null
+--write $ROOT/agent-data/worktrees/agent-project-N/fake-N
+--write $ROOT/agent-data/agents/agent-project-N/fake-N/tmp
+--write $ROOT/agent-data/agents/agent-project-N/fake-N/tmp/home/.tool/projects
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/agent-data/worktrees/agent-project-N/fake-N
+--execute $ROOT/bin
+--execute $ROOT/driver
+--execute $ROOT/daemon/ruvi-harnessd
+--loopback
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- $ROOT/daemon/ruvi-harnessd zone-relay
+--proxy-socket /run/ruvi-harness/proxy/proxy.sock
+-- $ROOT/driver/driver
+--serve

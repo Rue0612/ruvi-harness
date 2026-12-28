@@ -87,11 +87,21 @@ fn scratch_takes_only_overlay_paths_and_is_reused() {
     store.prepare_scratch(&dir, &head, None).unwrap();
     assert_eq!(read("src/lib.rs").as_deref(), Some("new"));
     assert_eq!(read("leftover"), None);
-    assert_eq!(git(&repo, &["worktree", "list"]).lines().count(), 2);
+    assert_eq!(
+        git(store.common_dir(), &["worktree", "list"])
+            .lines()
+            .count(),
+        2
+    );
 
     store.remove_scratch(&dir).unwrap();
     assert!(!dir.exists());
-    assert_eq!(git(&repo, &["worktree", "list"]).lines().count(), 1);
+    assert_eq!(
+        git(store.common_dir(), &["worktree", "list"])
+            .lines()
+            .count(),
+        1
+    );
 }
 
 /// A scratch worktree has no branch, so it is never listed as an agent.

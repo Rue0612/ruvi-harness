@@ -78,8 +78,8 @@ jobs:
             exit 1
           fi
 
-  # macOS tests run separately in `.github/workflows/macos.yml` (daily
-  # off-peak + manual dispatch) so GitHub's hosted macOS arm64 runner capacity
+  # macOS tests run separately in `.github/workflows/macos.yml` (only by
+  # hand) so GitHub's hosted macOS arm64 runner capacity
   # timeouts cannot fail `main` CI or block Linux releases.
   test:
     name: Tests (ubuntu-24.04)
@@ -94,14 +94,19 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Only Ruvi makes sandboxes (decision 0083), so its service runs beside
+      # the tests, from the commit pinned in Cargo.toml. It needs a newer
+      # bubblewrap than Ubuntu 24.04 has, in a place that nobody but root can
+      # change, and user namespaces, which AppArmor refuses there.
       - name: Install bubblewrap
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q bubblewrap
+          sudo apt-get install -y -q meson pkg-config libcap-dev
+          sudo "$(./scripts/with-ruvi-service.sh --source)/scripts/install-bubblewrap.sh" /usr
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --version
       - name: Workspace tests
-        run: cargo test --workspace --locked
+        run: ./scripts/with-ruvi-service.sh cargo test --workspace --locked --no-fail-fast
       - name: Standalone collective tests
         run: cargo test -p collective --locked
 

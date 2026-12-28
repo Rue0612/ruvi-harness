@@ -141,8 +141,7 @@ fn a_turn_that_ended_well_was_not_cut() {
 #[test]
 fn the_time_is_told_in_words() {
     // 1970-01-02 is a Friday in every zone west and east of London but a few.
-    let told = local_time(Path::new(DATE_PROGRAM), 36 * HOUR, ANOTHER_DAY).unwrap();
+    let told = local_time(DATE_PROGRAM, 36 * HOUR, ANOTHER_DAY).unwrap();
     assert!(told.starts_with("on Fri 2 Jan at "), "{told}");
-    let missing = Path::new("/nonexistent/date");
-    assert_eq!(local_time(missing, 0, TODAY), None);
+    assert_eq!(local_time("no-such-date", 0, TODAY), None);
 }

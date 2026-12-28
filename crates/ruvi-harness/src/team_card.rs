@@ -65,15 +65,19 @@ pub fn card(ask: &Value, at: ChatBlockRef) -> UiConfirmParams {
     }
 }
 
-/// The card as the chat keeps it, with how it ended once it did.
+/// The card as the chat keeps it.
 #[must_use]
-pub fn words(ask: &Value, ended: Option<&Result<TeamChoice, AskOutcome>>) -> String {
-    let card = format!("{TITLE}\n{}", message(ask));
+pub fn words(ask: &Value) -> String {
+    format!("{TITLE}\n{}", message(ask))
+}
+
+/// How it ended, put under it.
+#[must_use]
+pub(crate) fn how(ended: &Result<TeamChoice, AskOutcome>) -> String {
     match ended {
-        None => card,
-        Some(Ok(choice)) => format!("{card}\nchosen: {}", label(*choice)),
-        Some(Err(AskOutcome::Denied)) => format!("{card}\n{NOT_CHOSEN}"),
-        Some(Err(why)) => format!("{card}\n{NOT_CHOSEN}: {}", why.status_text()),
+        Ok(choice) => format!("chosen: {}", label(*choice)),
+        Err(AskOutcome::Denied) => NOT_CHOSEN.to_owned(),
+        Err(why) => format!("{NOT_CHOSEN}: {}", why.status_text()),
     }
 }
 

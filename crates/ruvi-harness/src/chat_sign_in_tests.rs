@@ -256,7 +256,7 @@ async fn missing_egress_hosts_waits_for_float_dismissal() {
     answer(&host, &card, &json!({ "choice": "again" }));
 
     let (opened, _) = until(&host, &mut rx, methods::UI_OPEN).await;
-    assert!(opened["params"].to_string().contains("egress_hosts"));
+    assert!(opened["params"].to_string().contains("sites = ["));
     answer(&host, &opened, &json!({ "view": VIEW }));
 
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;

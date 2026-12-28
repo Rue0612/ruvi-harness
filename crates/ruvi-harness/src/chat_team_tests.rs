@@ -22,7 +22,7 @@ fn daemon(dir: &std::path::Path) -> mpsc::Receiver<Value> {
     let (tell, told) = mpsc::channel();
     std::thread::spawn(move || {
         let mut asked = false;
-        while let Ok((mut stream, _)) = listener.accept_verified() {
+        while let Ok(mut stream) = listener.accept() {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut read = || {
                 let mut line = String::new();
@@ -95,7 +95,10 @@ async fn team_turn(choice: Value, count: usize) -> (Vec<Value>, Vec<Value>) {
 async fn one_agent_goes_on_in_build() {
     let (told, modes) = team_turn(json!("one_agent"), 3).await;
     assert_eq!(told[0][0], "plan", "the planner only reads");
-    assert_eq!(told[1], json!({ "choice": "one_agent" }));
+    assert_eq!(
+        told[1],
+        json!({ "choice": "one_agent", "said": "chosen: One agent, start now" })
+    );
     assert_eq!(told[2], json!(["build", DO_IT_ALONE]));
     assert_eq!(modes, ["Plan", "Build"]);
 }
@@ -104,7 +107,7 @@ async fn one_agent_goes_on_in_build() {
 async fn another_answer_starts_nothing() {
     for (picked, answer) in [(json!("team"), json!("team")), (Value::Null, Value::Null)] {
         let (told, modes) = team_turn(picked, 2).await;
-        assert_eq!(told[1], json!({ "choice": answer }));
+        assert_eq!(told[1]["choice"], answer);
         assert_eq!(modes, ["Plan"]);
     }
 }
