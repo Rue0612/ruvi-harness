@@ -1,0 +1,61 @@
+--mount $ROOT/model-data/model-probe/proxy /run/ruvi-harness/proxy
+--mount $ROOT/model-data/model-probe/tmp/home $ROOT/model-data/model-probe/tmp/home
+--mount-writable $ROOT/model-data/model-probe/memory/.tool%2Fprojects $ROOT/model-data/model-probe/tmp/home/.tool/projects
+--hide $ROOT/model-data/model-probe/work/.cargo
+--hide $ROOT/model-data/model-probe/work/.claude
+--mount /dev/null $ROOT/model-data/model-probe/work/.envrc
+--mount /dev/null $ROOT/model-data/model-probe/work/.git
+--mount /dev/null $ROOT/model-data/model-probe/work/.gitattributes
+--mount /dev/null $ROOT/model-data/model-probe/work/.gitmodules
+--mount /dev/null $ROOT/model-data/model-probe/work/.mcp.json
+--hide $ROOT/model-data/model-probe/work/.ruvi
+--chdir $ROOT/model-data/model-probe/work
+--setenv DRIVER_MODE test
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv HOME $ROOT/model-data/model-probe/tmp/home
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/model-data/model-probe/tmp
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/model-data/model-probe/git
+--read $ROOT/bin
+--read $ROOT/driver
+--read $ROOT/model-data/model-probe/tmp/home
+--read $ROOT/daemon/ruvi-harnessd
+--write /dev/null
+--write $ROOT/model-data/model-probe/work
+--write $ROOT/model-data/model-probe/tmp
+--write $ROOT/model-data/model-probe/tmp/home/.tool/projects
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/model-data/model-probe/work
+--execute $ROOT/bin
+--execute $ROOT/driver
+--execute $ROOT/daemon/ruvi-harnessd
+--loopback
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- $ROOT/daemon/ruvi-harnessd zone-relay
+--proxy-socket /run/ruvi-harness/proxy/proxy.sock
+-- $ROOT/driver/driver
+--serve

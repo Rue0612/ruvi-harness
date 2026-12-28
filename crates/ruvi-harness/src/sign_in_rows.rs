@@ -33,7 +33,7 @@ pub struct SignIn {
     /// Why the program could not say who is signed in.
     #[serde(default)]
     pub problem: Option<String>,
-    /// What `egress_hosts` must say first, when it doesn't.
+    /// What `sites` must say first, when it doesn't.
     #[serde(default)]
     pub missing: Option<Vec<String>>,
     pub kept_in: PathBuf,
@@ -185,15 +185,15 @@ fn agent(one: &SignIn, at: usize, problem: Option<&str>) -> Screen {
     if let Some(problem) = problem {
         screen.problem(problem);
     }
-    screen.text("The agents get a sign-in of their own.", Style::Normal);
-    let untouched = format!("The {name} you already use on this computer is not touched.");
-    screen.text(untouched, Style::Normal);
-    screen.blank();
     if let Some(sites) = &one.missing {
         missing(&mut screen, one, sites);
         screen.choice("Close", Row::Close);
         return screen;
     }
+    screen.text("The agents get a sign-in of their own.", Style::Normal);
+    let untouched = format!("The {name} you already use on this computer is not touched.");
+    screen.text(untouched, Style::Normal);
+    screen.blank();
     never_sees(&mut screen, one);
     screen.choice(format!("Sign in with your {name} plan"), Row::Start(at));
     screen.choice("Not now", Row::Close);
@@ -203,19 +203,25 @@ fn agent(one: &SignIn, at: usize, problem: Option<&str>) -> Screen {
 /// The user opens every site by hand, so this only says what to write.
 fn missing(screen: &mut Screen, one: &SignIn, sites: &[String]) {
     let program = clean(&one.program);
-    let why = format!("{program} signs in at a site that config.toml doesn't open yet.");
+    let why = format!("{program} needs a site that config.toml doesn't open yet.");
     screen.text(why, Style::Warn);
-    screen.text(
-        "Write this there, and start ruvi-harnessd again:",
-        Style::Normal,
-    );
+    screen.text("Write this there and save:", Style::Normal);
     screen.blank();
     let table = clean(&one.agent);
     let table = format!("[plugin.ruvi-harness.config.agents.{table}]");
     screen.text(table, Style::Accent);
     let sites: Vec<String> = sites.iter().map(|s| format!("\"{}\"", clean(s))).collect();
-    let line = format!("egress_hosts = [{}]", sites.join(", "));
+    let line = format!("sites = [{}]", sites.join(", "));
     screen.text(line, Style::Accent);
+    screen.blank();
+    screen.text(
+        "The harness restarts by itself once no agent works.",
+        Style::Normal,
+    );
+    screen.text(
+        ":Harness restart does it now, and stops the agents at work.",
+        Style::Normal,
+    );
     screen.blank();
 }
 

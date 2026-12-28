@@ -171,8 +171,10 @@ impl TurnHooks for TurnRelay<'_, '_> {
             AgentEvent::ToolCall { tool, summary } => {
                 self.stream(OutputKind::Tool, &tool_line(tool, summary));
             }
-            AgentEvent::QuotaExhausted(quota) => self.stream(OutputKind::Status, &quota.reason),
-            AgentEvent::Usage { .. } | AgentEvent::Completed { .. } => {}
+            // Who asked for the turn tells that the plan ran out.
+            AgentEvent::QuotaExhausted(_)
+            | AgentEvent::Usage { .. }
+            | AgentEvent::Completed { .. } => {}
         }
     }
 }

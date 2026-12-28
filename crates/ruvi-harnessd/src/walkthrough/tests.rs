@@ -12,6 +12,8 @@ const LIB: &str = "src/lib.rs";
 const STORE: &str = "src/store.rs";
 const NOTES: &str = "src/notes.rs";
 
+#[path = "deleted_tests.rs"]
+mod deleted;
 #[path = "hidden_tests.rs"]
 mod hidden;
 #[path = "layout_tests.rs"]
@@ -73,6 +75,7 @@ fn changed(path: &str, status: Status) -> ChangedFile {
         hidden: Vec::new(),
         build_code: false,
         script: false,
+        same_text: None,
     }
 }
 
@@ -157,34 +160,51 @@ fn a_turn_becomes_cohorts_risks_and_links() {
     let disk = node(&flow, "sym:src/store.rs:Disk:struct");
     assert_eq!(disk["group"], "Data / Types");
     assert_eq!(disk["title"], "Disk · L1–3");
-    assert_eq!(disk["body"], "Added. Used by 1 symbols.");
-    assert_eq!(disk["target"], json!({ "kind": "review", "file": STORE }));
+    assert_eq!(disk["body"], "Used by 1 symbol.");
+    let line = |id: &str| node(&flow, id)["card"]["lines"][0][0].clone();
+    let shown = |text: &str, style: &str| json!({ "text": text, "style": style });
+    assert_eq!(
+        line("sym:src/store.rs:Disk:struct"),
+        shown("+ new struct", "ok")
+    );
+    let save = &node(&flow, "sym:src/store.rs:save:fn")["card"]["lines"][0];
+    assert_eq!(
+        *save,
+        json!([shown("~ changed", "warn"), shown(" · no test", "warn")])
+    );
+    assert_eq!(
+        line("sym:src/store.rs:old:fn"),
+        shown("− removed fn", "risk")
+    );
+    assert_eq!(line("summary")["style"], "muted");
+    assert_eq!(
+        disk["target"],
+        json!({ "kind": "review", "file": STORE, "line": 0, "endLine": 2 })
+    );
     let old = node(&flow, "sym:src/store.rs:old:fn");
     assert_eq!(old["kind"], "risk");
     assert_eq!(old["tags"], json!(["removed", "risk"]));
-    assert_eq!(
-        old["body"],
-        "Removed. 1 callers outside this change still name it."
-    );
+    assert_eq!(old["body"], "1 caller outside this change still names it.");
     let save = node(&flow, "sym:src/store.rs:save:fn");
     assert_eq!(
         save["body"],
-        "Changed. 1 callers, 0 of them in this change. 1 symbols depend on it (0 uncertain). No test found that reaches it."
+        "1 caller outside this change.\nNo test found that reaches it."
     );
-    assert_eq!(save["kind"], "risk");
+    assert_eq!(save["kind"], "explain");
+    assert_eq!(save["tags"], json!(["changed", "risk"]));
     assert_eq!(node(&flow, "file:src/notes.rs")["kind"], "tip");
     assert_eq!(node(&flow, "file:Cargo.toml")["kind"], "risk");
     assert_eq!(node(&flow, "file:Cargo.toml")["group"], "API / Contracts");
     let logo = node(&flow, "file:logo.png");
     assert_eq!(logo["target"], json!({ "kind": "none" }));
-    assert_eq!(logo["body"], "Changed file. Not in the review: binary.");
+    assert_eq!(logo["body"], "Not in the review: binary.");
     assert_eq!(
         flow["edges"],
         json!([{
             "from": "sym:src/store.rs:Disk:struct",
             "to": "sym:src/store.rs:save:fn",
             "label": "used by",
-            "style": "risk",
+            "style": "default",
         }])
     );
     let summary = node(&flow, SUMMARY_NODE_ID)["body"]
@@ -193,32 +213,10 @@ fn a_turn_becomes_cohorts_risks_and_links() {
         .to_owned();
     assert!(
         summary.starts_with(
-            "Can run on their own once accepted: Cargo.toml. 6 changes: Data / Types 1, Core Logic 4, API / Contracts 1."
+            "Can run on their own once accepted: Cargo.toml.\nNot in the review: logo.png (binary)."
         ),
         "{summary}"
     );
-    assert!(
-        summary.ends_with("Left for git merge: logo.png (binary)."),
-        "{summary}"
-    );
-}
-
-#[test]
-fn small_flows_open_as_steps_and_large_ones_as_maps() {
-    let (base, head, files) = turn();
-    let input = |files: &[ChangedFile]| {
-        build_flow(&WalkthroughInput {
-            base: &base,
-            head: &head,
-            files,
-            held: &[],
-        })
-    };
-    assert_eq!(input(&files)["mode"], "step");
-    let many: Vec<ChangedFile> = (0..STEP_MODE_MAX_NODES)
-        .map(|i| changed(&format!("docs/{i}.md"), Status::Added))
-        .collect();
-    assert_eq!(input(&many)["mode"], "map");
 }
 
 #[test]
@@ -334,7 +332,7 @@ fn a_function_no_test_reaches_is_a_risk() {
     let symbol = |path: &str, name: &str, kind: SymbolKind| {
         let found = node(&flow, &format!("sym:{path}:{name}:{kind}"));
         let body = found["body"].as_str().unwrap().to_owned();
-        (found["kind"] == "risk", body)
+        (found["tags"][1] == "risk", body)
     };
     let (risk, body) = symbol(STORE, "lonely", Fn);
     assert!(risk && body.ends_with(NO_TEST_FOUND), "{body}");
@@ -352,7 +350,7 @@ fn a_function_no_test_reaches_is_a_risk() {
         (TESTS, "Fake::unused", Method),
     ] {
         let (risk, body) = symbol(path, name, kind);
-        assert!(!risk && body.ends_with("symbols."), "{name}: {body}");
+        assert!(!risk && !body.ends_with(NO_TEST_FOUND), "{name}: {body}");
     }
 }
 
@@ -363,20 +361,27 @@ fn moved_symbols_say_where_and_are_no_risk() {
     use SymbolKind::Fn;
     let old = graph(&[file(
         STORE,
-        &[("save", Fn, "a", 1, &[]), ("tests::works", Fn, "t", 5, &[])],
-    )]);
-    let new = graph(&[file(
-        NOTES,
         &[
-            ("save", Fn, "a", 9, &[]),
-            ("tests::works", Fn, "t", 12, &[]),
+            ("save", Fn, "a", 1, &[]),
+            ("tests::works", Fn, "t", 5, &[]),
+            ("stays", Fn, "s", 9, &[]),
         ],
     )]);
+    let new = graph(&[
+        file(
+            NOTES,
+            &[
+                ("save", Fn, "a", 9, &[]),
+                ("tests::works", Fn, "t", 12, &[]),
+            ],
+        ),
+        file(STORE, &[("stays", Fn, "s", 1, &[])]),
+    ]);
     let flow = build_flow(&WalkthroughInput {
         base: &old,
         head: &new,
         files: &[
-            changed(STORE, Status::Removed),
+            changed(STORE, Status::Changed),
             changed(NOTES, Status::Added),
         ],
         held: &[],
@@ -389,7 +394,7 @@ fn moved_symbols_say_where_and_are_no_risk() {
         assert_eq!(before["kind"], "explain", "{before}");
         assert_eq!(
             before["body"],
-            "Moved to src/notes.rs. Nothing outside this change used it."
+            "Moved to src/notes.rs.\nNothing outside this change used it."
         );
     }
 }
@@ -424,13 +429,13 @@ fn new_access_outside_the_program_is_a_risk() {
     let save = node(&flow, "sym:src/store.rs:save:fn");
     let body = save["body"].as_str().unwrap();
     assert!(
-        body.ends_with(" New here: starts processes, uses the network."),
+        body.ends_with("New here: starts processes, uses the network."),
         "{body}"
     );
     assert_eq!(save["kind"], "risk");
     let check = node(&flow, "sym:src/store_tests.rs:check:fn");
     let body = check["body"].as_str().unwrap();
-    assert!(body.ends_with(" New here: starts processes."), "{body}");
+    assert!(body.ends_with("New here: starts processes."), "{body}");
     assert_eq!(check["kind"], "explain");
 }
 
@@ -463,7 +468,7 @@ fn a_moved_symbol_is_a_risk_when_a_caller_loses_it() {
             base: &graph(&old),
             head: &graph(new),
             files: &[
-                changed(STORE, Status::Removed),
+                changed(STORE, Status::Changed),
                 changed(NOTES, Status::Added),
                 changed(LOSES, Status::Changed),
             ],
@@ -479,13 +484,13 @@ fn a_moved_symbol_is_a_risk_when_a_caller_loses_it() {
     assert!(risk, "{body}");
     assert_eq!(
         body,
-        "Moved to src/notes.rs. 1 callers outside this change don't find it there."
+        "Moved to src/notes.rs.\n1 caller outside this change doesn't find it there."
     );
     // `lost` went away with its file, so only `kept` is left to ask.
     let (risk, body) = before(&[file(NOTES, &[("save", Fn, "a", 9, &[])]), keeps()]);
     assert!(!risk, "{body}");
     assert_eq!(
         body,
-        "Moved to src/notes.rs. Every caller outside this change finds it there."
+        "Moved to src/notes.rs.\nEvery caller outside this change finds it there."
     );
 }

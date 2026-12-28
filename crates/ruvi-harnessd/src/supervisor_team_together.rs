@@ -11,11 +11,13 @@ use collective::plan::{Plan, Task};
 use collective::team::{Code, Failure, Together};
 use ruvi_harness_sandbox::RunStop;
 
+use crate::lifetime::Kind;
 use crate::supervisor::Supervisor;
 use crate::supervisor_joined::{Held, join_into};
 use crate::supervisor_team_run::LONGEST_WAIT;
 use crate::supervisor_team_test::{TREE_DIR, TestPlace, files_of, no_crate, open};
 use crate::team_judge::failure_together;
+use crate::worktrees::closed::delete;
 use crate::worktrees::tree_draft::TreeDraft;
 use crate::worktrees::{WorktreeStore, project_key};
 
@@ -61,8 +63,17 @@ impl Supervisor {
                     (!goal.is_over()).then(|| goal.team.to_test_together())
                 });
                 match next.flatten() {
-                    Some(Some(together)) => supervisor.test_and_tell(&goal, &tests, &together),
-                    Some(None) => supervisor.agents.changes().wait(seen, LONGEST_WAIT),
+                    Some(together) => {
+                        // Entered only with a test to run: each entry keeps
+                        // the daemon a while longer.
+                        let runs = together
+                            .and_then(|test| Some((test, supervisor.life.enter(Kind::Turn)?)));
+                        if let Some((together, _busy)) = runs {
+                            supervisor.test_and_tell(&goal, &tests, &together);
+                        } else {
+                            supervisor.agents.changes().wait(seen, LONGEST_WAIT);
+                        }
+                    }
                     None => break,
                 }
             }
@@ -169,7 +180,7 @@ impl Supervisor {
                 .remove_scratch(&tests.dir.join(&task.id).join(TREE_DIR))
                 .map_err(|err| err.to_string())?;
         }
-        std::fs::remove_dir_all(&tests.dir).map_err(|err| err.to_string())
+        delete(&tests.dir).map_err(|err| err.to_string())
     }
 }
 

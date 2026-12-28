@@ -1,7 +1,8 @@
 # Spending limits are changed in the harness
 
 Changes [decision 0008](./0008-per-agent-spend-cap.md) on where a limit is
-set.
+set. Since [decision 0074](./0074-one-daemon-that-ends-cleanly.md) what all
+agents spent counts for each day, also after the daemon ended.
 
 ## Context
 
@@ -16,7 +17,8 @@ restarting the daemon, which also reset what was counted.
   that stopped at its limit.
 - Three things can be changed: the limit of all agents together, the limit of
   each agent that starts, and the limit of one running agent.
-- The first two are kept in `<data dir>/limits.json`. A figure the user never
+- The first two are kept in `<shared dir>/limits.json`, for all projects
+  ([0081](./0081-one-service-for-each-project.md)). A figure the user never
   chose keeps the value of `config.toml`. The third lasts while the agent
   runs, as its count does.
 - All agents together always have a limit.

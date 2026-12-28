@@ -1,6 +1,6 @@
 # 0018. Each agent has its own Git directory
 
-Accepted, 2026-12-24
+Accepted, 2026-12-24. The daemon now keeps the agents' commits in a repository of its own ([0084](./0084-a-repository-of-the-harness.md)).
 
 **Decision:** the sandbox shows an agent a small Git directory made for it, in place of the repository's.
 - **It holds** the version the agent started from, the checkpoints made since, one branch and an index. No older history, other branches, remotes or hooks. From the project's Git config it takes only the settings about how files compare, such as line endings.

@@ -1,7 +1,6 @@
 //! An empty Zone A, for a program of an agent that runs without the agent: no
 //! project, no tools of the harness and none of the user's files.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,6 +10,7 @@ use ruvi_harness_sandbox::{
 };
 
 use crate::agents_launch::LaunchError;
+use crate::worktrees::closed::delete;
 
 /// Its parts, each a private directory.
 const WORK_DIR: &str = "work";
@@ -34,7 +34,7 @@ pub(crate) struct BareZone {
 impl BareZone {
     /// Remakes the zone in `dir`. It reaches only what `policy` allows.
     pub(crate) fn new(dir: &Path, policy: EgressPolicy) -> Result<Self, LaunchError> {
-        let _ = fs::remove_dir_all(dir);
+        let _ = delete(dir);
         let [work, git, proxy_dir, tmp] =
             [WORK_DIR, GIT_DIR, PROXY_DIR, TMP_DIR].map(|name| dir.join(name));
         let home = tmp.join(HOME_DIR);

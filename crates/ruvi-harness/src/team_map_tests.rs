@@ -101,6 +101,7 @@ fn draw(teams: &Teams, agents: &[OnMap], places: &mut Places) -> Cards {
     let scene = Scene {
         agents,
         teams,
+        elsewhere: &BTreeSet::new(),
         needs: &HashMap::from([(((ROOT.into()), "c-2".to_owned()), "review 1".to_owned())]),
         own: Some(Path::new(ROOT)),
         keys: &KeysConfig::default(),

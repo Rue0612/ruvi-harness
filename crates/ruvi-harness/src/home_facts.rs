@@ -1,9 +1,13 @@
 //! What the home asks the daemon: the agents, the one started last, how many
 //! run and how many worktrees and saved chats the project has.
 
-use std::path::PathBuf;
+use crate::daemon::Daemon;
+use std::path::{Path, PathBuf};
 
-use ruvi_harnessd::client::{ClientError, DaemonClient};
+use ruvi_harnessd::client::ClientError;
+
+use crate::daemon::DaemonClient;
+use crate::other_ruvis::OtherRuvis;
 use ruvi_harnessd::spend_format::format_usd;
 use serde_json::{Value, json};
 
@@ -13,7 +17,7 @@ use crate::models_rows::{Choice, Choices};
 /// The kind of agent that never starts (harness decision `0017`).
 const ACP: &str = "acp";
 /// Why the home has no agents while the daemon is off.
-const DAEMON_OFF: &str = "ruvi-harnessd is not running. Start it in a terminal.";
+const DAEMON_OFF: &str = "The harness's service is not running.";
 
 /// Where the home's agents work and where the daemon listens.
 #[derive(Clone, Debug)]
@@ -23,7 +27,9 @@ pub struct Place {
     /// The plugin's data directory.
     pub data_dir: PathBuf,
     /// `daemon.sock`.
-    pub socket: PathBuf,
+    pub socket: Daemon,
+    /// What the other open Ruvis say.
+    pub others: OtherRuvis,
 }
 
 /// What the daemon says about the project.
@@ -64,7 +70,20 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
         let list = client.call(method, &json!({ "repoPath": place.root.as_ref()? }));
         Some(list.ok()?[of].as_array()?.len())
     };
-    let running = client.call("agent/list", &Value::Null);
+    let running = client.call("agent/list", &Value::Null).ok();
+    let own = place.root.as_ref();
+    let own = own.map(|root| root.canonicalize().unwrap_or_else(|_| root.clone()));
+    let others = place.others.projects(own.as_deref());
+    let there: usize = others.values().map(|there| there.agents.len()).sum();
+    // Only a project's own Ruvi speaks for it.
+    let theirs = |agent: &Value| {
+        let project = agent["repoRoot"].as_str();
+        project.is_some_and(|project| others.contains_key(Path::new(project)))
+    };
+    let running = running.and_then(|list| {
+        let agents = list["agents"].as_array()?.iter();
+        Some(agents.filter(|agent| !theirs(agent)).count())
+    });
     // A daemon from before the choice has no such method.
     let choices = client.call("model/list", &Value::Null).ok();
     let choices: Choices = choices
@@ -88,8 +107,6 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
         last: backends["last"].as_str().map(str::to_owned),
         worktrees: count("worktree/list", "worktrees"),
         chats: count("chat/list", "chats"),
-        running: running
-            .ok()
-            .and_then(|r| Some(r["agents"].as_array()?.len())),
+        running: running.map(|here| here + there),
     })
 }

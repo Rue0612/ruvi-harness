@@ -171,12 +171,12 @@ impl Chats {
 
 /// The keys of a chat's text box.
 pub(super) fn box_keys(start: &Start) -> Vec<ViewKey> {
-    let mut keys = vec![Mode::key(&start.mode_key)];
-    if !start.ai_key.is_empty() {
-        keys.push(view_key(&start.ai_key, CHANGE_AI, "AI"));
+    let mut keys = vec![Mode::key(&start.keys.switch_mode)];
+    if !start.keys.change_model.is_empty() {
+        keys.push(view_key(&start.keys.change_model, CHANGE_AI, "AI"));
     }
-    if !start.limit_key.is_empty() {
-        keys.push(view_key(&start.limit_key, CHANGE_LIMIT, "limits"));
+    if !start.keys.change_limit.is_empty() {
+        keys.push(view_key(&start.keys.change_limit, CHANGE_LIMIT, "limits"));
     }
     keys
 }

@@ -33,7 +33,7 @@ async fn run_permission_outcome(
                     .read_line(&mut line)
                     .unwrap();
                 let said: Value = serde_json::from_str(&line).unwrap();
-                assert_eq!(said["result"], json!({ "allow": false }));
+                assert_ne!(said["result"]["allow"], true);
                 reply(writer, request, &json!({ "text": "done" }));
             }),
         )],

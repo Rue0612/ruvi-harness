@@ -3,7 +3,7 @@
 use super::*;
 use crate::review::hidden_lines;
 
-const RLO: &str = "Invisible characters on line 4: U+202E. ";
+const RLO: &str = "Invisible characters on line 4: U+202E.\n";
 
 fn hiding(path: &str, text: &str) -> ChangedFile {
     ChangedFile {
@@ -34,7 +34,8 @@ fn a_symbol_with_an_invisible_character_is_a_risk() {
     assert_eq!(save["kind"], "risk");
     assert_eq!(save["tags"], json!(["changed", "risk"]));
     assert!(body(save).starts_with(RLO), "{save}");
-    assert!(body(save).contains("Changed."), "{save}");
+    let card = save["card"].to_string();
+    assert!(card.contains("· invisible characters"), "{card}");
     assert!(!ids(&flow).contains(&"file:src/store.rs".to_owned()));
 }
 
@@ -66,7 +67,7 @@ fn an_invisible_character_in_a_name_is_a_risk() {
     let named = node(&flow, &format!("file:{path}"));
     assert_eq!(named["kind"], "risk");
     assert!(
-        body(named).starts_with("Invisible characters in the name: U+200B. "),
+        body(named).starts_with("Invisible characters in the name: U+200B.\n"),
         "{named}"
     );
 }
@@ -78,7 +79,7 @@ fn long_lists_are_cut_and_counted() {
     let notes = node(&flow, "file:src/notes.rs");
     assert!(
         body(notes).starts_with(
-            "Invisible characters on lines 1, 2, 3 and 3 more: U+200B, U+200C, U+200E and 1 more. "
+            "Invisible characters on lines 1, 2, 3 and 3 more: U+200B, U+200C, U+200E and 1 more.\n"
         ),
         "{notes}"
     );
@@ -94,7 +95,7 @@ fn a_collapsed_node_still_says_it() {
     let docs = node(&flow, "dir:docs");
     assert_eq!(docs["kind"], "risk");
     assert!(
-        body(docs).starts_with("Has invisible characters. "),
+        body(docs).starts_with("Has invisible characters.\n"),
         "{docs}"
     );
 }

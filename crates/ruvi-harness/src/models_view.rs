@@ -2,10 +2,10 @@
 //! it lists the roles; opened from a chat, it has them on top. The daemon
 //! keeps the choices.
 
-use std::path::{Path, PathBuf};
+use crate::daemon::Daemon;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -134,7 +134,7 @@ pub struct ModelsView {
 
 /// Calls `method` with `params`, off the message loop.
 pub(crate) async fn ask(
-    socket: &Path,
+    socket: &Daemon,
     method: &'static str,
     params: Value,
 ) -> Result<Value, String> {
@@ -156,7 +156,7 @@ impl ModelsView {
     }
 
     /// Opens the window: on the roles, or on `one` agent's own models.
-    pub async fn show(&self, host: &Host, socket: PathBuf, keys: KeysConfig, one: Option<For>) {
+    pub async fn show(&self, host: &Host, socket: Daemon, keys: KeysConfig, one: Option<For>) {
         let choices = ask(&socket, "model/list", json!({ "ask": true })).await;
         let choices = match choices.and_then(parse) {
             Ok(choices) => choices,
@@ -234,7 +234,7 @@ impl ModelsView {
 
     /// Has the daemon keep `choice` for `role`. The home's window goes back
     /// to the roles; a chat's is closed, so a message says it was kept.
-    pub async fn set(&self, host: &Host, socket: &Path, role: Role, choice: Option<Choice>) {
+    pub async fn set(&self, host: &Host, socket: &Daemon, role: Role, choice: Option<Choice>) {
         let name = choice
             .as_ref()
             .map_or_else(|| "the default".to_owned(), Choice::name);

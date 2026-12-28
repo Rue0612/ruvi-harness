@@ -2,6 +2,7 @@
 //! Zone C in the agent's worktree, and the programs the repository configures
 //! (`fsmonitor`, pager, external diff, textconv) never run.
 
+mod service;
 mod zone_c;
 
 use std::fs;
@@ -13,7 +14,7 @@ use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_shell_git::{ShellGit, ZoneCGit};
 use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
 use serde_json::json;
-use zone_c::{Leases, zone, zone_c_available};
+use zone_c::{Leases, zone};
 
 /// Programs the hostile configuration names (hook name, config key); each
 /// would create a marker file.
@@ -25,6 +26,9 @@ const HOSTILE_HOOKS: &[(&str, &str)] = &[
 ];
 /// Prefix of the marker files a hostile hook would create.
 const MARKER_PREFIX: &str = "PWNED-";
+/// A tracked file that the sandbox hides, and its made-up text.
+const ENV_FILE: &str = ".env.local";
+const ENV_TEXT: &str = "MODE=made-up";
 
 /// Runs the host's git in `dir`, outside any sandbox, to build the fixture.
 fn host_git(dir: &Path, args: &[&str]) {
@@ -60,21 +64,20 @@ fn write_hook(dir: &Path, marker_dir: &Path, name: &str) -> String {
 /// that ran would leave its marker.
 fn hostile_repo(root: &Path) -> (AgentGit, std::path::PathBuf) {
     let repo = root.join("repo");
-    let worktree = root.join("worktree");
     fs::create_dir_all(&repo).unwrap();
     host_git(&repo, &["init", "-q", "-b", "main"]);
     fs::write(repo.join("a.txt"), "one\n").unwrap();
     fs::write(repo.join(".gitattributes"), "*.txt diff=evil\n").unwrap();
+    fs::write(repo.join(ENV_FILE), format!("{ENV_TEXT}\n")).unwrap();
     host_git(&repo, &["add", "."]);
     host_git(&repo, &["commit", "-q", "-m", "first"]);
-    host_git(
-        &repo,
-        &["worktree", "add", "-q", "-b", "agent", "../worktree"],
-    );
+    let store = WorktreeStore::open(&repo, &root.join("data")).unwrap();
+    let agent = store.create("agent").unwrap();
+    let worktree = agent.path;
     fs::write(worktree.join("a.txt"), "one\ntwo\n").unwrap();
     let git = AgentGit::new(root.join("git"));
-    WorktreeStore::open(&repo, &root.join("data"))
-        .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
+    store
+        .sync_agent_git(&worktree, &agent.branch, &git)
         .unwrap();
 
     let hooks = worktree.join(".hooks");
@@ -92,7 +95,7 @@ fn hostile_repo(root: &Path) -> (AgentGit, std::path::PathBuf) {
 /// command takes one console lease and returns it.
 #[test]
 fn git_reads_a_hostile_repository_without_running_its_programs() {
-    if !zone_c_available("shell_git_zone") {
+    if !service::is_there("shell_git_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -123,9 +126,12 @@ fn git_reads_a_hostile_repository_without_running_its_programs() {
             answer.full
         );
         assert!(!answer.full.contains('\u{1b}'), "{args:?} printed colour");
+        assert!(!answer.full.contains(ENV_TEXT), "{args:?}: {}", answer.full);
     }
     let diff = tool.execute(&json!({ "args": ["diff"] })).unwrap();
     assert!(diff.full.contains("+two"), "{}", diff.full);
+    // Hidden by the sandbox, not changed by the agent.
+    assert!(!diff.full.contains(ENV_FILE), "{}", diff.full);
 
     let markers: Vec<String> = fs::read_dir(&worktree)
         .unwrap()

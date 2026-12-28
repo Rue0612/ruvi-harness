@@ -12,7 +12,7 @@ fn mutable() -> Mutable {
         target: Target {
             id: "a-1".to_owned(),
             project_root: ".".into(),
-            socket: "daemon.sock".into(),
+            socket: std::path::Path::new("daemon.sock").into(),
         },
         base: String::new(),
         head: String::new(),
@@ -34,7 +34,7 @@ fn a_result_is_added_to_its_function_and_the_item_keeps_its_action() {
 
     let nodes = result_nodes(&mutable(), &answer);
 
-    assert_eq!(nodes[0]["body"], "Changed. No test notices.");
+    assert_eq!(nodes[0]["body"], "Changed.\nNo test notices.");
     assert_eq!(nodes[0]["kind"], "risk");
     assert_eq!(nodes[0]["tags"], json!(["changed", "risk"]));
     assert_eq!(nodes[1]["body"], "Broke 1. cargo could not start.");

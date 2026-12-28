@@ -87,17 +87,27 @@ impl Fixture {
 
     /// Whether `own` has the object `name` of the repository.
     fn has(&self, own: &AgentGit, name: &str) -> bool {
-        let id = git(&self.repo, &["rev-parse", name]);
+        let dir = if name.starts_with("ruvi/") {
+            self.store.common_dir()
+        } else {
+            &self.repo
+        };
+        let id = git(dir, &["rev-parse", name]);
         run(own.zone().dir, &["cat-file", "-e", &id]).0
     }
 }
 
 /// Git as the agent runs it: `own` in place of the worktree's `.git`.
-fn seen(agent: &AgentWorktree, own: &AgentGit, args: &[&str]) -> String {
+fn own_git(agent: &AgentWorktree, own: &AgentGit, args: &[&str]) -> String {
     let git_dir = format!("--git-dir={}", own.zone().dir.display());
     let work_tree = format!("--work-tree={}", agent.path.display());
     let all = [&[git_dir.as_str(), work_tree.as_str()], args].concat();
-    let text = git(&agent.path, &all);
+    git(&agent.path, &all)
+}
+
+/// [`own_git`], on a directory that has every object.
+fn seen(agent: &AgentWorktree, own: &AgentGit, args: &[&str]) -> String {
+    let text = own_git(agent, own, args);
     git(own.zone().dir, &["fsck", "--strict", "--no-dangling"]);
     text
 }
@@ -175,7 +185,8 @@ fn a_merge_or_rebase_starts_over() {
         fx.sync(&agent, &own);
         commit(&fx.repo, &[("b.txt", "between\n")]);
         commit(&fx.repo, &[("b.txt", "after\n")]);
-        git(&agent.path, &[join, "--quiet", "main"]);
+        let theirs = fx.store.head().unwrap();
+        git(&agent.path, &[join, "--quiet", &theirs]);
         fx.sync(&agent, &own);
 
         assert!(fx.has(&own, "HEAD:b.txt"), "{join}");
@@ -253,4 +264,236 @@ fn an_unfinished_directory_is_completed() {
     std::fs::remove_dir_all(own.zone().dir.join("refs")).unwrap();
     fx.sync(&agent, &own);
     assert_eq!(seen(&agent, &own, &["status", "--porcelain"]), "");
+}
+
+/// Texts of made-up files that an agent must not see.
+const HIDDEN_TEXTS: [&str; 5] = [
+    "MODE=top\n",
+    "MODE=local\n",
+    "export MODE=folder\n",
+    "MODE=inside\n",
+    "MODE=newer\n",
+];
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// Every object of `own`, as git prints them.
+fn all_objects(own: &AgentGit) -> String {
+    let args = ["cat-file", "--batch-all-objects", "--batch"];
+    git(own.zone().dir, &args)
+}
+
+/// `fixture` with a committed file of each kind that is hidden.
+fn env_fixture() -> Fixture {
+    let fx = fixture(&[]);
+    let [top, local, folder, inside, _] = HIDDEN_TEXTS;
+    write(&fx.repo, ".env", top);
+    write(&fx.repo, ".env.local", local);
+    write(&fx.repo, "api/é/.envrc", folder);
+    write(&fx.repo, "py/.env/settings", inside);
+    write(&fx.repo, ".env.example", "MODE=example\n");
+    commit(&fx.repo, &[]);
+    fx
+}
+
+/// Env files keep their names and ids, with no text, in the version the
+/// agent starts from, in checkpoints and after a new start.
+#[test]
+fn env_files_have_no_text() {
+    let fx = env_fixture();
+    let (agent, own) = fx.agent();
+    let check = |step: &str| {
+        let objects = all_objects(&own);
+        for text in HIDDEN_TEXTS {
+            assert!(!objects.contains(text.trim_end()), "{step}: {text}");
+        }
+        // What the sandbox shows in their place is not a change.
+        let real = std::fs::read(agent.path.join(".env")).unwrap();
+        for path in [".env", ".env.local", "api/é/.envrc", "py/.env/settings"] {
+            std::fs::write(agent.path.join(path), "").unwrap();
+        }
+        for args in [&["status", "--porcelain"][..], &["diff"], &["diff", "HEAD"]] {
+            assert_eq!(own_git(&agent, &own, args), "", "{step}: {args:?}");
+        }
+        git(&agent.path, &["checkout", "--quiet", "HEAD", "--", "."]);
+        assert_eq!(std::fs::read(agent.path.join(".env")).unwrap(), real);
+        for (args, shown) in [
+            (&["show", "HEAD:.env"][..], "hidden-by-ruvi-harness"),
+            (&["show", "HEAD:.env.example"], "MODE=example"),
+            (&["log", "-p"], "+MODE=example"),
+            (&["log", "-p"], "+hidden-by-ruvi-harness"),
+            (&["blame", "HEAD", "--", ".env"], "hidden-by-ruvi-harness"),
+        ] {
+            let text = own_git(&agent, &own, args);
+            assert!(text.contains(shown), "{step}: {args:?}: {text}");
+        }
+        assert_eq!(
+            own_git(&agent, &own, &["rev-parse", "HEAD:.env"]),
+            git(&agent.path, &["rev-parse", "HEAD:.env"])
+        );
+    };
+    check("start");
+
+    write(&agent.path, ".env", HIDDEN_TEXTS[4]);
+    write(&agent.path, "a.txt", "step\n");
+    fx.checkpoint(&agent);
+    fx.sync(&agent, &own);
+    check("checkpoint");
+    let step = own_git(&agent, &own, &["show", "HEAD", "--", "a.txt"]);
+    assert!(step.contains("-second\n+step"), "{step}");
+
+    commit(&fx.repo, &[("b.txt", "other\n")]);
+    let theirs = fx.store.head().unwrap();
+    git(&agent.path, &["merge", "--quiet", &theirs]);
+    fx.sync(&agent, &own);
+    check("merge");
+    // The daemon's own records keep the real text.
+    assert_eq!(
+        git(&agent.path, &["show", "HEAD:.env"]),
+        HIDDEN_TEXTS[4].trim_end()
+    );
+}
+
+/// A text that an ordinary file has too stays, and so does an empty one:
+/// hiding it would change what git shows of other files.
+#[test]
+fn a_text_of_an_ordinary_file_stays() {
+    let fx = fixture(&[]);
+    write(&fx.repo, ".env", "MODE=example\n");
+    write(&fx.repo, "api/.env", "");
+    write(&fx.repo, ".env.example", "MODE=example\n");
+    commit(&fx.repo, &[]);
+    let (agent, own) = fx.agent();
+    write(&agent.path, "empty", "");
+    fx.checkpoint(&agent);
+    fx.sync(&agent, &own);
+    assert_eq!(seen(&agent, &own, &["status", "--porcelain"]), "");
+    assert_eq!(
+        seen(&agent, &own, &["show", "HEAD:.env.example"]),
+        "MODE=example"
+    );
+    assert_eq!(seen(&agent, &own, &["show", "HEAD:empty"]), "");
+}
+
+/// A `git replace` of the repository doesn't change which files are hidden.
+#[test]
+fn a_replaced_version_is_hidden_too() {
+    let fx = env_fixture();
+    let real = git(&fx.repo, &["rev-parse", "HEAD"]);
+    let agent = fx.store.create("agent").unwrap();
+    git(&fx.repo, &["rm", "-rq", ".env", ".env.local", "api", "py"]);
+    let without = commit(&fx.repo, &[]);
+    git(&fx.repo, &["replace", &real, &without]);
+    let own = AgentGit::new(fx.tmp.path().join("own"));
+    fx.sync(&agent, &own);
+    let objects = all_objects(&own);
+    for text in HIDDEN_TEXTS {
+        assert!(!objects.contains(text.trim_end()), "{text}");
+    }
+}
+
+/// A directory made before env files were hidden is made again.
+#[test]
+fn an_older_directory_is_made_again() {
+    let fx = env_fixture();
+    let (agent, own) = fx.agent();
+    let id = git(&fx.repo, &["rev-parse", "HEAD:.env"]);
+    let file = agent.path.join(".env");
+    let copied = git(
+        own.zone().dir,
+        &["hash-object", "-w", &file.to_string_lossy()],
+    );
+    assert_eq!(copied, id);
+    std::fs::rename(own.zone().link, own.root.join("link")).unwrap();
+    fx.sync(&agent, &own);
+    assert!(!all_objects(&own).contains(HIDDEN_TEXTS[0].trim_end()));
+}
+
+/// The project's objects and this directory can be on different mounts, and
+/// what is left of a pack that was not finished must not add up.
+#[test]
+fn a_pack_is_only_ever_written_here() {
+    let fx = fixture(&[]);
+    let (agent, own) = fx.agent();
+    let packs = own.zone().dir.join(PACK_DIR);
+    let left = packs.join("tmp_pack_abc123");
+    std::fs::write(&left, "half").unwrap();
+    let theirs = fx.repo.join(".git/objects/pack");
+    let time = || std::fs::metadata(&theirs).unwrap().modified().unwrap();
+    let before = time();
+    std::fs::write(agent.path.join("a.txt"), "third\n").unwrap();
+    fx.checkpoint(&agent);
+    fx.sync(&agent, &own);
+    assert_eq!(
+        time(),
+        before,
+        "nothing was made there, not even for a while"
+    );
+    assert!(!left.exists());
+    assert_eq!(seen(&agent, &own, &["rev-list", "--count", "HEAD"]), "2");
+}
+
+/// Nothing but the daemon writes there. If something did, it could send the
+/// daemon's git to other files.
+#[cfg(unix)]
+#[test]
+fn a_directory_that_leads_elsewhere_is_made_again() {
+    let fx = fixture(&[]);
+    let (agent, own) = fx.agent();
+    let outside = fx.tmp.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let dir = own.zone().dir.to_path_buf();
+    let alternates = dir.join("objects/info/alternates");
+    let mut number = 0;
+    let mut again = || {
+        number += 1;
+        std::fs::write(agent.path.join("a.txt"), format!("{number}\n")).unwrap();
+        fx.checkpoint(&agent);
+        fx.sync(&agent, &own);
+        assert_eq!(seen(&agent, &own, &["status", "--short"]), "");
+    };
+
+    std::fs::create_dir_all(alternates.parent().unwrap()).unwrap();
+    std::fs::write(&alternates, format!("{}\n", outside.display())).unwrap();
+    again();
+    assert!(!alternates.exists());
+
+    std::fs::write(dir.join("commondir"), format!("{}\n", outside.display())).unwrap();
+    again();
+    assert!(!dir.join("commondir").exists());
+
+    // A full disk leaves it empty.
+    std::fs::write(own.zone().link, "").unwrap();
+    again();
+    assert_ne!(std::fs::read_to_string(own.zone().link).unwrap(), "");
+
+    for name in [PACK_DIR, "objects", "refs"] {
+        std::fs::remove_dir_all(dir.join(name)).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join(name)).unwrap();
+        again();
+        assert!(!dir.join(name).is_symlink(), "{name}");
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "{name}");
+    }
+
+    // The directory itself, and the one it is in, lead to the project.
+    let theirs = fx.repo.join(".git");
+    for (link, target) in [
+        (dir.as_path(), theirs.as_path()),
+        (dir.parent().unwrap(), &fx.repo),
+    ] {
+        let text = std::fs::read_to_string(own.zone().link).unwrap();
+        std::fs::remove_dir_all(link).unwrap();
+        std::os::unix::fs::symlink(target, link).unwrap();
+        if link != dir {
+            std::fs::write(own.zone().link, text).unwrap();
+        }
+        again();
+        assert!(!link.is_symlink(), "{}", link.display());
+        assert!(!theirs.join("shallow").exists());
+        git(&fx.repo, &["fsck", "--strict"]);
+    }
 }

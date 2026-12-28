@@ -1,0 +1,36 @@
+--chdir $ROOT/merges/merge-N
+--setenv GIT_ATTR_NOSYSTEM 1
+--setenv GIT_CEILING_DIRECTORIES $ROOT/merges
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv GIT_CONFIG_NOSYSTEM 1
+--setenv GIT_NO_REPLACE_OBJECTS 1
+--setenv GIT_TERMINAL_PROMPT 0
+--setenv LC_ALL C
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read $ROOT/merges/merge-N
+--write /dev/null
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute $ROOT/bin/git
+--rlimit-cpu 30
+--rlimit-nofile 1024
+-- $ROOT/bin/git
+--no-replace-objects
+--no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null -c merge.conflictStyle=merge merge-N -p -q
+-- current base other

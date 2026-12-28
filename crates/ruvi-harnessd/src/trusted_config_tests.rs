@@ -62,7 +62,6 @@ command = ["claude-driver"]
     assert_eq!(parsed.max_global_commands, 3);
     assert_eq!(parsed.max_finished_worktrees, 12);
     assert_eq!(parsed.global_quotas().max_global_agents, 6);
-    assert_eq!(parsed.retention_policy().max_finished_worktrees, 12);
     assert!(parsed.agents.contains_key("claude"));
 }
 

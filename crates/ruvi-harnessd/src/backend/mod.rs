@@ -21,7 +21,6 @@ mod error_text_tests;
 pub mod lifecycle;
 pub mod mcp_server;
 pub mod permission;
-pub mod spawner;
 pub mod stdio;
 mod transport;
 
@@ -53,6 +52,10 @@ pub struct ModelDescriptor {
 
 /// Capabilities reported during backend initialization.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag per optional feature of the driver protocol"
+)]
 pub struct BackendCapabilities {
     /// Canonical provider or driver identifier.
     pub provider_id: String,
@@ -70,6 +73,9 @@ pub struct BackendCapabilities {
     /// Whether structured quota/rate-limit events are emitted.
     #[serde(default)]
     pub supports_quota_signals: bool,
+    /// Whether a prompt may carry images.
+    #[serde(default)]
+    pub supports_images: bool,
 }
 
 /// Parameters for opening or resuming a provider session.
@@ -116,6 +122,13 @@ pub struct PromptRequest {
     /// Active execution mode (`plan` omits mutating tools).
     #[serde(with = "execution_mode_serde")]
     pub mode: ExecutionMode,
+    /// Copies of the images sent with it, where the agent can read them.
+    /// Only for a backend that `supports_images`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<PathBuf>,
+    /// The user agreed to usage that costs money after the plan runs out.
+    #[serde(default)]
+    pub extra_usage: bool,
 }
 
 pub(crate) mod execution_mode_serde {
@@ -169,6 +182,9 @@ pub struct QuotaExhaustedEvent {
     /// Whether waiting/retrying on the same provider can recover later.
     #[serde(default = "default_recoverable")]
     pub recoverable: bool,
+    /// The account can go on at once with usage that costs money.
+    #[serde(default)]
+    pub extra_usage: bool,
 }
 
 const fn default_recoverable() -> bool {

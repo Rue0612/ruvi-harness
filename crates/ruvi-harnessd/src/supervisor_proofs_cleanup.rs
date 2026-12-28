@@ -19,18 +19,22 @@ use std::path::Path;
 use crate::supervisor::Supervisor;
 use crate::supervisor_mutants::MUTANT_DIR;
 use crate::supervisor_proofs::{HEAD_DIR, PROOFS_DIR, RED_DIR, RunSlot};
+use crate::worktrees::closed::delete;
 use crate::worktrees::{WorktreeError, WorktreeStore, validate_agent_name};
 
 impl Supervisor {
     /// Removes the proof copies of every agent of `store`'s project that has
-    /// no worktree any more, also those left before this cleanup existed or
-    /// by a removal that stopped halfway. Agents whose proofs are running
+    /// no worktree any more, even if its branch is left. Also those left
+    /// before this cleanup existed or by a removal that stopped halfway. Agents whose proofs are running
     /// are skipped: their run removes the copies when it ends. Answers one
     /// line per agent whose copies could not be removed; a later sweep tries
     /// again.
     pub(crate) fn sweep_proofs(&self, store: &WorktreeStore) -> Vec<String> {
         let live: BTreeSet<String> = match store.list() {
-            Ok(worktrees) => worktrees.into_iter().map(|w| w.id).collect(),
+            Ok(worktrees) => {
+                let there = worktrees.into_iter().filter(|w| !w.missing);
+                there.map(|w| w.id).collect()
+            }
             Err(err) => return vec![err.to_string()],
         };
         let Ok(entries) = std::fs::read_dir(self.agents_dir(store)) else {
@@ -69,17 +73,20 @@ impl Supervisor {
 /// # Errors
 /// When git or the file system fails.
 pub(crate) fn remove_proofs(store: &WorktreeStore, dir: &Path) -> Result<(), WorktreeError> {
-    if !is_real_dir(dir)? {
-        return Ok(());
-    }
+    let there = is_real_dir(dir)?;
     for side in [RED_DIR, HEAD_DIR, MUTANT_DIR] {
         let side = dir.join(side);
-        if is_real_dir(&side)? {
-            store.remove_scratch(&side)?;
+        // A link goes here, so it is not followed there.
+        if there {
+            is_real_dir(&side)?;
         }
+        // Also the record of one that is gone, left by a removal that stopped.
+        store.remove_scratch(&side)?;
     }
-    // Does not follow symbolic links: a link inside is removed as a link.
-    std::fs::remove_dir_all(dir)?;
+    if there {
+        // Does not follow symbolic links: a link inside is removed as a link.
+        delete(dir)?;
+    }
     Ok(())
 }
 

@@ -2,12 +2,16 @@
 
 use std::path::Path;
 
-fn concurrency_group(workflow: &str) -> String {
+fn workflow_text(workflow: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.github/workflows")
         .join(workflow);
-    let text = std::fs::read_to_string(&path).unwrap();
-    text.lines()
+    std::fs::read_to_string(&path).unwrap()
+}
+
+fn concurrency_group(workflow: &str) -> String {
+    workflow_text(workflow)
+        .lines()
         .find_map(|line| line.trim().strip_prefix("group: "))
         .unwrap()
         .to_owned()
@@ -20,4 +24,96 @@ fn concurrency_group(workflow: &str) -> String {
 fn release_and_the_ci_it_calls_use_different_concurrency_groups() {
     assert!(concurrency_group("ci.yml").contains("github.workflow"));
     assert!(!concurrency_group("release.yml").contains("github.workflow"));
+}
+
+/// GitHub Actions isolates pull request caches from version tags and `main`,
+/// so saving caches on pull requests wastes quota while leaving tags cold.
+#[test]
+fn release_caches_save_on_main_and_tags_only() {
+    let text = workflow_text("release.yml");
+    let rust_cache_steps = text
+        .lines()
+        .filter(|line| {
+            line.trim()
+                .trim_start_matches("- ")
+                .starts_with("uses: Swatinem/rust-cache")
+        })
+        .count();
+    let save_ifs: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("save-if:"))
+        .map(str::trim)
+        .collect();
+
+    assert_ne!(rust_cache_steps, 0);
+    assert_eq!(save_ifs.len(), rust_cache_steps);
+    for expr in save_ifs {
+        assert!(
+            !expr.contains("pull_request"),
+            "release.yml must not save caches on pull requests: {expr}"
+        );
+        assert!(
+            !expr.eq_ignore_ascii_case("false"),
+            "release.yml must not disable cache saving: {expr}"
+        );
+        assert!(
+            expr.contains("refs/heads/main"),
+            "release.yml must allow saving caches on main: {expr}"
+        );
+        assert!(
+            expr.contains("refs/tags/"),
+            "release.yml must allow saving caches on tags: {expr}"
+        );
+    }
+}
+
+/// The name of every crate of the workspace that builds a program.
+fn programs() -> Vec<String> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut names: Vec<String> = std::fs::read_dir(crates)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.join("src/main.rs").is_file())
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// An install needs every program: the daemon runs the indexer from the
+/// folder it is in, and a release without it has no review map.
+#[test]
+fn the_release_ships_every_program_of_the_workspace() {
+    let text = workflow_text("release.yml");
+    // Once for the Linux build and once for the macOS one.
+    let builds = 2;
+    let loop_line = text
+        .lines()
+        .find(|line| line.trim().starts_with("for bin in "))
+        .unwrap();
+    let programs = programs();
+    assert!(programs.iter().any(|name| name == "ruvi-harness-indexer"));
+    for name in &programs {
+        let count = |part: String| text.matches(&part).count();
+        assert_eq!(
+            count(format!("./target/release/{name} --version")),
+            builds,
+            "{name}"
+        );
+        assert_eq!(
+            count(format!(
+                "install -m 0755 target/release/{name} \"dist/{name}-"
+            )),
+            builds,
+            "{name}"
+        );
+        assert!(
+            loop_line.split([' ', ';']).any(|word| word == name),
+            "{name} is not checked when the macOS build is attached"
+        );
+        // The plugin's own asset name comes from `ruvi-plugin.toml`.
+        if name != "ruvi-harness" {
+            assert_eq!(count(format!("f\"{name}-{{target}}\"")), builds, "{name}");
+        }
+    }
 }
