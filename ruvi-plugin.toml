@@ -79,4 +79,6 @@ startup  = true
 # Ruvis tell each other, over sockets in the plugin's data, what their agents do
 # and what waits for you (harness decision 0085). `open-links` lets it ask Ruvi
 # to open the page where you sign in: Ruvi shows the address and asks every time.
-request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links"]
+# `help-read` lets it read Ruvi's `:help`, the keys in effect and the commands of
+# plugins, for the agents' `ruvi_help` tool (harness decision 0078).
+request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "help-read"]

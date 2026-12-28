@@ -9,6 +9,7 @@ use collective::store::CollectiveStore;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent_help::HelpStore;
 use crate::agents::AgentTable;
 use crate::cartography::CartographyState;
 use crate::chats::Chats;
@@ -108,6 +109,8 @@ pub struct Supervisor {
     pub(crate) models: Models,
     /// The sign-in that waits for the user.
     pub(crate) signing_in: Arc<SigningIn>,
+    /// Ruvi's help, for every agent.
+    pub(crate) help: HelpStore,
     /// What keeps the daemon alive.
     pub(crate) life: Lifetime,
     /// What the services of all projects share.
@@ -178,6 +181,7 @@ impl Supervisor {
             cartography: CartographyState::default(),
             explains: PendingExplains::default(),
             signing_in: Arc::default(),
+            help: HelpStore::default(),
         }
     }
 
@@ -264,7 +268,12 @@ impl Supervisor {
         })
     }
 
-    fn dispatch(&self, method: &str, params: Value, peer: Option<&mut dyn PeerAsk>) -> RpcResult {
+    fn dispatch(
+        &self,
+        method: &str,
+        mut params: Value,
+        peer: Option<&mut dyn PeerAsk>,
+    ) -> RpcResult {
         self.note_use(method);
         match method {
             "daemon/retire" => self.handle_retire(params),
@@ -296,7 +305,10 @@ impl Supervisor {
             "review/words" => self.handle_review_words(params),
             "review/explain_cancel" => self.handle_review_explain_cancel(&params),
             "agent/start" => self.handle_agent_start(params),
-            "agent/prompt" => self.handle_agent_prompt(params, peer),
+            "agent/prompt" => {
+                self.help.take(&mut params);
+                self.handle_agent_prompt(params, peer)
+            }
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
             "agent/accepted" => self.handle_agent_accepted(params),
