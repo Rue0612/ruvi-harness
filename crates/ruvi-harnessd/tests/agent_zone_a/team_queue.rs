@@ -8,6 +8,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use ruvi_harnessd::supervisor::Supervisor;
+use ruvi_harnessd::worktrees::own::own_dir;
 use serde_json::{Value, json};
 
 use super::git::git;
@@ -107,11 +108,11 @@ fn wait_for_review(
     }
 }
 
-/// The busy file as `commit` has it.
-fn busy_file_at(repo: &Path, commit: &str) -> String {
+/// The busy file as `commit`, which an agent made, has it.
+fn busy_file_at(fx: &Fixture, commit: &str) -> String {
     let mut show = Command::new("git");
     show.env("GIT_CONFIG_GLOBAL", "/dev/null");
-    show.arg("-C").arg(repo).arg("show");
+    show.arg("-C").arg(own_dir(&fx.data, &fx.repo)).arg("show");
     let shown = show.arg(format!("{commit}:{BUSY}")).output().unwrap();
     assert!(shown.status.success(), "{shown:?}");
     String::from_utf8(shown.stdout).unwrap()
@@ -203,7 +204,7 @@ pub fn two_tasks_of_a_plan_change_one_file_in_turn() {
     let review = json!({ "repoPath": fx.repo, "id": second["agent"] });
     let review = call(&sup, "review/prepare", &review).unwrap();
     let head = review["head"].as_str().unwrap();
-    assert_eq!(busy_file_at(&fx.repo, head), with_both());
+    assert_eq!(busy_file_at(&fx, head), with_both());
     assert_eq!(joined(&sup, &fx.repo, &second, &mine), with_both());
     println!("test two_tasks_of_a_plan_change_one_file_in_turn ... ok");
 }

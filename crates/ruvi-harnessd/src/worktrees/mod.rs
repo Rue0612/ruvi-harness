@@ -20,30 +20,30 @@
 //! runtime's threads.
 
 use std::fmt::Write as _;
-use std::fs::File;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::chats::{CHATS_DIR, DELETING_PREFIX};
-use crate::file_lock::FileLock;
 use crate::git::{Git, GitError};
 
 mod accepted;
 mod agent_git;
 mod agent_git_hidden;
 mod changes;
+mod checkpoint;
 pub(crate) mod closed;
+mod error;
 mod ids;
+mod ignored;
 pub mod include;
 mod judging;
 mod leftovers;
 mod listing;
 mod live;
 pub mod locks;
+pub mod own;
 pub mod photo;
 mod porcelain;
 mod records;
@@ -57,6 +57,7 @@ pub mod tree_draft;
 
 pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;
+pub use self::error::WorktreeError;
 pub use self::ids::next_id;
 pub use self::include::{IncludeReport, WORKTREE_INCLUDE_FILE};
 pub use self::locks::{AGENT_LOCK_REASON, AgentLock};
@@ -65,6 +66,7 @@ pub use self::removal::Removed;
 pub use self::retention::DEFAULT_MAX_FINISHED_WORKTREES;
 pub use self::review_range::ReviewRange;
 
+use self::listing::agent_branches_in;
 use self::records::Checkout;
 
 /// Prefix of every agent branch: `ruvi/agent/<id>`.
@@ -86,85 +88,8 @@ const MAX_PROJECT_KEY_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * PROJECT_KEY_HA
 const GIT_WORKTREES_DIR: &str = "worktrees";
 /// File in a worktree's git directory that names the worktree's `.git` file.
 const GITDIR_FILE: &str = "gitdir";
-/// File in a worktree's git directory while a merge is not finished.
-const MERGE_FILE: &str = "MERGE_HEAD";
-const MERGING: &str =
-    "a merge is not finished in the agent's worktree: finish it there or use `git merge --abort`";
-const NO_MESSAGE: &str = "a checkpoint needs a message";
-/// Longest a checkpoint waits for another one of the same agent.
-const LONGEST_CHECKPOINT: Duration = Duration::from_secs(30);
 /// Name of the `.git` file at the top of a linked worktree.
 const DOT_GIT: &str = ".git";
-
-/// Why a worktree operation failed.
-#[derive(Debug, thiserror::Error)]
-pub enum WorktreeError {
-    /// The project is not inside a git repository.
-    #[error("not a git repository: {0}")]
-    NotARepo(PathBuf),
-    /// The project's Git data is not in a `.git` directory of its own.
-    #[error(
-        "agents don't work in `{}`: its Git data is not in a `.git` folder of its own, as in a submodule or a bare repository",
-        .0.display()
-    )]
-    NoProject(PathBuf),
-    /// The agent name is empty, too long or has characters other than
-    /// `a-z`, `0-9` and `-`.
-    #[error(
-        "invalid agent name `{0}`: use 1 to {MAX_AGENT_NAME_LEN} of a-z, 0-9 and -, starting with a letter or digit"
-    )]
-    InvalidName(String),
-    /// No agent worktree has this id.
-    #[error("no agent worktree `{0}`")]
-    NotFound(String),
-    /// The worktree directory is gone; only its branch is left.
-    #[error("the worktree of agent `{0}` is gone (only its branch is left)")]
-    Gone(String),
-    /// The worktree is under another data directory. It may be there or not,
-    /// and is never touched.
-    #[error("agent `{id}` is not kept here: its files are in `{}`", path.display())]
-    Elsewhere {
-        /// Worktree identifier.
-        id: String,
-        /// Where Git says it is.
-        path: PathBuf,
-    },
-    /// The directory of Git's records is gone. A sandbox can't make it again.
-    #[error("no agent can start until Ruvi is closed and opened again: `{}` is gone", .0.display())]
-    NoRecords(PathBuf),
-    /// The worktree has uncommitted or untracked changes.
-    #[error(
-        "agent `{0}` has uncommitted changes (use `:harness checkpoint {0}` to keep them or `:harness discard {0}` to throw them away)"
-    )]
-    Dirty(String),
-    /// The agent branch has commits that the current branch does not have.
-    #[error(
-        "agent `{0}` has commits that are not merged (use `:harness discard {0}` to throw them away)"
-    )]
-    Unmerged(String),
-    /// The worktree is locked by a running agent or by the user.
-    #[error("agent `{id}` worktree is locked{}", locks::describe(.id, .reason))]
-    Locked {
-        /// Worktree identifier.
-        id: String,
-        /// Lock reason reported by Git.
-        reason: String,
-    },
-    /// Its directory can't be locked, so nobody knows whether it is in use.
-    #[error("cannot tell whether an agent works in `{id}`, so it stays as it is: {source}")]
-    NoLocks {
-        /// Worktree identifier.
-        id: String,
-        /// Why.
-        source: io::Error,
-    },
-    /// `git` failed.
-    #[error(transparent)]
-    Git(#[from] GitError),
-    /// A filesystem operation failed.
-    #[error(transparent)]
-    Io(#[from] io::Error),
-}
 
 /// One agent worktree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,7 +135,10 @@ impl Identity {
 pub struct WorktreeStore {
     /// The main worktree, where agent branches are merged.
     pub(super) repo_root: PathBuf,
-    /// The git directory shared by every worktree (`<repo_root>/.git`).
+    /// The project's git directory (`<repo_root>/.git`), which is only read.
+    project_dir: PathBuf,
+    /// The git directory with the agents' work, shared by their worktrees
+    /// ([`own`]).
     common_dir: PathBuf,
     /// `<data_dir>/worktrees/<project key>`.
     base: PathBuf,
@@ -267,24 +195,30 @@ impl WorktreeStore {
     /// the same repository share one store, even when `project` is itself an
     /// agent worktree.
     pub fn open(project: &Path, data_dir: &Path) -> Result<Self, WorktreeError> {
+        // Of an agent's worktree, git would believe what the agent wrote there.
+        let around = own::project_of(project, data_dir)?;
+        let project = around.as_deref().unwrap_or(project);
         let common = Git::in_dir(project)
             .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
             .map_err(|err| match err {
                 GitError::Failed { .. } => WorktreeError::NotARepo(project.to_path_buf()),
                 refused @ GitError::Refused(_) => refused.into(),
             })?;
-        let common_dir = PathBuf::from(common);
+        let project_dir = PathBuf::from(common);
         // The main worktree is the parent of the common `.git` directory; a
         // bare repository has none.
-        let repo_root = match common_dir.file_name() {
-            Some(name) if name == DOT_GIT => common_dir.parent().map(Path::to_path_buf),
+        let repo_root = match project_dir.file_name() {
+            Some(name) if name == DOT_GIT => project_dir.parent().map(Path::to_path_buf),
             _ => None,
         }
         .ok_or_else(|| WorktreeError::NoProject(project.to_path_buf()))?;
         let key = project_key(&repo_root);
         let base = data_dir.join(WORKTREES_DIR).join(&key);
+        let common_dir = own::own_dir(data_dir, &repo_root);
+        own::prepare(&Git::in_dir(&repo_root), &project_dir, &common_dir)?;
         let store = Self {
             repo_root,
+            project_dir,
             common_dir,
             base,
             chats: data_dir.join(CHATS_DIR).join(key),
@@ -293,13 +227,33 @@ impl WorktreeStore {
         Ok(store)
     }
 
-    /// The main worktree of the repository.
+    /// The store of the repository at `root`, which the daemon made. It holds
+    /// its own worktrees, and has no agents.
+    fn alone(root: PathBuf, dir: &Path) -> Self {
+        let common_dir = root.join(DOT_GIT);
+        Self {
+            repo_root: root,
+            project_dir: common_dir.clone(),
+            common_dir,
+            base: dir.join(WORKTREES_DIR),
+            chats: dir.join(CHATS_DIR),
+        }
+    }
+
+    /// The main worktree of the project.
     #[must_use]
     pub fn repo_root(&self) -> &Path {
         &self.repo_root
     }
 
-    /// The git directory every worktree of the repository shares.
+    /// The project's git directory. Nothing is written there.
+    #[must_use]
+    pub fn project_dir(&self) -> &Path {
+        &self.project_dir
+    }
+
+    /// The git directory every agent's worktree shares, which is not the
+    /// project's.
     #[must_use]
     pub fn common_dir(&self) -> &Path {
         &self.common_dir
@@ -311,7 +265,13 @@ impl WorktreeStore {
         &self.base
     }
 
+    /// Git run in the repository with the agents' work.
     pub(super) fn repo(&self) -> Git {
+        Git::in_dir(&self.common_dir)
+    }
+
+    /// Git run in the project, only to read.
+    pub(super) fn project(&self) -> Git {
         Git::in_dir(&self.repo_root)
     }
 
@@ -319,7 +279,7 @@ impl WorktreeStore {
     /// starts at the current `HEAD` of the main worktree, copying any matching
     /// `.worktreeinclude` files safely.
     pub fn create(&self, agent: &str) -> Result<AgentWorktree, WorktreeError> {
-        self.create_at(agent, "HEAD")
+        self.create_at(agent, &self.head()?)
     }
 
     /// Like [`Self::create`], starting at the commit `start`.
@@ -327,6 +287,7 @@ impl WorktreeStore {
         validate_agent_name(agent)?;
         let _claim = ids::claim();
         let mut taken = self.agent_branches()?;
+        taken.extend(agent_branches_in(&self.project())?);
         // A leftover directory (a worktree removed by hand) or a saved chat blocks
         // a name too: never write into a directory the harness did not just create.
         for dir in [&self.base, &self.chats].map(std::fs::read_dir) {
@@ -339,7 +300,7 @@ impl WorktreeStore {
         let branch = format!("{BRANCH_PREFIX}{id}");
         self.create_base()?;
         self.add_worktree(&path, Checkout::NewBranch(&branch, start), || {
-            include::copy_worktree_includes(&self.repo_root, &path, &self.repo()).map(drop)
+            include::copy_worktree_includes(&self.repo_root, &path, &self.project()).map(drop)
         })?;
         Ok(AgentWorktree {
             id,
@@ -371,55 +332,6 @@ impl WorktreeStore {
             return Err(WorktreeError::Gone(worktree.id.clone()));
         }
         self.git_of(&self.git_dir_of(worktree)?, &worktree.path)
-    }
-
-    /// Commits everything in the worktree `id` (new, changed and deleted
-    /// files) to its branch as `identity`. Answers the short id of the new
-    /// commit, or `None` when there was nothing to commit.
-    pub fn checkpoint(
-        &self,
-        id: &str,
-        message: &str,
-        identity: &Identity,
-    ) -> Result<Option<String>, WorktreeError> {
-        if message.trim().is_empty() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, NO_MESSAGE).into());
-        }
-        let worktree = self.get(id)?;
-        let git = self.worktree_git(&worktree)?;
-        // One at a time, in any process: another one can add a repository
-        // inside the worktree, which this one would then look into.
-        let record = self.git_dir_of(&worktree)?;
-        let _only = FileLock::wait(File::open(&record)?, LONGEST_CHECKPOINT)
-            .map_err(|err| io::Error::other(format!("another checkpoint of `{id}`: {err}")))?;
-        // It has two parents, which only Git's own commit brings together.
-        if record.join(MERGE_FILE).exists() {
-            return Err(io::Error::other(MERGING).into());
-        }
-        if !changes::changes(&git, &worktree.path)?.dirty {
-            return Ok(None);
-        }
-        closed::reading_all(&worktree.path, || {
-            // Read each time: once `add` took a repository inside the worktree,
-            // the next one would look into it.
-            let changes = changes::changes(&git, &worktree.path)?;
-            let mut add = vec!["add", "--all", "--", "."];
-            add.extend(changes.excludes.iter().map(String::as_str));
-            Ok(git.run_with_warnings(&add)?)
-        })?;
-        // Not `git commit`: with nothing to commit, it looks into repositories
-        // inside the worktree.
-        let old = git.run(&["rev-parse", "HEAD"])?;
-        let tree = git.run(&["write-tree"])?;
-        if tree == git.run(&["rev-parse", &format!("{old}^{{tree}}")])? {
-            return Ok(None);
-        }
-        let env = identity.env();
-        let commit = ["commit-tree", "-p", &old, "-m", message, &tree];
-        let new = git.run_with_env(&commit, &env)?;
-        let reason = format!("commit: {message}");
-        git.run_with_env(&["update-ref", "-m", &reason, "HEAD", &new, &old], &env)?;
-        Ok(Some(git.run(&["rev-parse", "--short", &new])?))
     }
 }
 

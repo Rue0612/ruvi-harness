@@ -87,7 +87,12 @@ impl Fixture {
 
     /// Whether `own` has the object `name` of the repository.
     fn has(&self, own: &AgentGit, name: &str) -> bool {
-        let id = git(&self.repo, &["rev-parse", name]);
+        let dir = if name.starts_with("ruvi/") {
+            self.store.common_dir()
+        } else {
+            &self.repo
+        };
+        let id = git(dir, &["rev-parse", name]);
         run(own.zone().dir, &["cat-file", "-e", &id]).0
     }
 }
@@ -180,7 +185,8 @@ fn a_merge_or_rebase_starts_over() {
         fx.sync(&agent, &own);
         commit(&fx.repo, &[("b.txt", "between\n")]);
         commit(&fx.repo, &[("b.txt", "after\n")]);
-        git(&agent.path, &[join, "--quiet", "main"]);
+        let theirs = fx.store.head().unwrap();
+        git(&agent.path, &[join, "--quiet", &theirs]);
         fx.sync(&agent, &own);
 
         assert!(fx.has(&own, "HEAD:b.txt"), "{join}");
@@ -341,7 +347,8 @@ fn env_files_have_no_text() {
     assert!(step.contains("-second\n+step"), "{step}");
 
     commit(&fx.repo, &[("b.txt", "other\n")]);
-    git(&agent.path, &["merge", "--quiet", "main"]);
+    let theirs = fx.store.head().unwrap();
+    git(&agent.path, &["merge", "--quiet", &theirs]);
     fx.sync(&agent, &own);
     check("merge");
     // The daemon's own records keep the real text.

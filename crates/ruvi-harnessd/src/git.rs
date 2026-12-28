@@ -51,6 +51,8 @@ const NO_RECURSE: &str = "submodule.recurse=false";
 const EXIT_IGNORED: i32 = 0;
 /// Exit status of `git check-ignore` for a path that is not ignored.
 const EXIT_NOT_IGNORED: i32 = 1;
+/// Names the index git uses in place of its own.
+pub(crate) const INDEX_ENV: &str = "GIT_INDEX_FILE";
 /// Start of a path given to `git check-ignore`, so that it never reads one
 /// as a pattern.
 const HERE: &str = "./";
@@ -82,6 +84,8 @@ pub enum Git {
         git_dir: PathBuf,
         /// The worktree's files.
         work_tree: PathBuf,
+        /// Used in place of the index in `git_dir`.
+        index: Option<PathBuf>,
     },
 }
 
@@ -99,6 +103,16 @@ impl Git {
         Self::Worktree {
             git_dir: git_dir.to_path_buf(),
             work_tree: work_tree.to_path_buf(),
+            index: None,
+        }
+    }
+
+    /// Like [`Self::in_worktree`], with the index at `index`.
+    pub(crate) fn with_index(git_dir: &Path, work_tree: &Path, index: &Path) -> Self {
+        Self::Worktree {
+            git_dir: git_dir.to_path_buf(),
+            work_tree: work_tree.to_path_buf(),
+            index: Some(index.to_path_buf()),
         }
     }
 
@@ -186,8 +200,14 @@ impl Git {
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
-            .envs(env.iter().copied());
+            .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG);
+        if let Self::Worktree {
+            index: Some(index), ..
+        } = self
+        {
+            command.env(INDEX_ENV, index);
+        }
+        command.envs(env.iter().copied());
         output_with(&mut command, input).map_err(|e| could_not_run(args, &e))
     }
 
@@ -243,7 +263,9 @@ impl Git {
     fn location_args(&self) -> Vec<OsString> {
         match self {
             Self::In(dir) => vec!["-C".into(), dir.into()],
-            Self::Worktree { git_dir, work_tree } => {
+            Self::Worktree {
+                git_dir, work_tree, ..
+            } => {
                 let mut git_dir_arg = OsString::from("--git-dir=");
                 git_dir_arg.push(git_dir);
                 let mut work_tree_arg = OsString::from("--work-tree=");
