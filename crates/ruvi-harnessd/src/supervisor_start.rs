@@ -18,7 +18,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AGENTS_DIR, AgentInfo, Claim, LaunchInputs, launch};
 use crate::agents_launch::LaunchError;
 use crate::backend::BackendCapabilities;
-use crate::chats::{Chat, ChatKey, Hold, WorksFor, now, remove_tree};
+use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
@@ -31,6 +31,7 @@ use crate::supervisor::{
 use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
 use crate::supervisor_models::check_name;
 use crate::supervisor_team_talk::AgentTalk;
+use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
 
 /// The agent's own git directory, inside its directory.
@@ -243,7 +244,7 @@ impl Supervisor {
             store,
             ..
         } = start;
-        let trampoline = self.trampoline.clone().ok_or_else(|| {
+        let own_program = self.own_program.clone().ok_or_else(|| {
             let problem = "cannot find the ruvi-harnessd executable";
             (AGENT_ERROR, problem.to_owned())
         })?;
@@ -268,7 +269,7 @@ impl Supervisor {
                 .worktree_git(worktree)
                 .map_err(err_code(WORKTREE_ERROR))?,
             agent_dir: &agent_dir,
-            trampoline: &trampoline,
+            own_program: &own_program,
             commands: commands.clone(),
         };
         let (tools, accepted) = self.console_tools(place, &turn_mode, &asks);
@@ -293,7 +294,7 @@ impl Supervisor {
             store,
             git,
             agent_dir: agent_dir.clone(),
-            trampoline: &trampoline,
+            own_program: &own_program,
             lease_id: start.lease_id,
             mcp_service: Arc::new(tools),
             turn_mode,
@@ -329,7 +330,7 @@ impl Supervisor {
                 }
             });
         let (slot, capabilities) = kept.inspect_err(|_| {
-            let _ = remove_tree(&agent_dir);
+            let _ = delete(&agent_dir);
         })?;
         let slot = self.agents.insert(slot);
         self.clean_worktrees_later(store);

@@ -97,7 +97,7 @@ pub enum ConsoleDecision {
         /// Tier 0 native tool identifier.
         tool: String,
     },
-    /// Execute offline inside Zone C `bwrap + Landlock` (Tier 1).
+    /// Execute offline inside Zone C (Tier 1).
     AllowOfflineSandbox {
         /// Canonicalized `cwd` inside the agent's worktree.
         cwd: PathBuf,

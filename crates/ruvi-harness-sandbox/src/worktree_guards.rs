@@ -6,12 +6,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::bwrap::{
-    PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES, SandboxError, StubGuard, WORKTREE_DOT_GIT,
-};
 use crate::env_guards::collect_dot_env_guards;
 use crate::path_guard::PathEscapeError;
 use crate::request::Mount;
+use crate::zone_specs::{
+    PROTECTED_WORKTREE_DIRS, PROTECTED_WORKTREE_FILES, SandboxError, StubGuard, WORKTREE_DOT_GIT,
+};
 
 pub(crate) const DEV_NULL: &str = "/dev/null";
 
@@ -19,7 +19,6 @@ pub(crate) fn collect_worktree_guards(
     mounts: &mut BTreeMap<PathBuf, Mount>,
     worktree: &Path,
     git_link: &Path,
-    empty_ro_dir: &Path,
     canary_env_file: Option<&Path>,
 ) -> Result<StubGuard, SandboxError> {
     let mut guard = StubGuard::default();
@@ -34,7 +33,7 @@ pub(crate) fn collect_worktree_guards(
             mounts.insert(dest.clone(), Mount::read_only(dest));
         } else {
             guard.push_absent_dir(dest.clone());
-            mounts.insert(dest, Mount::read_only(empty_ro_dir));
+            mounts.insert(dest, Mount::nothing());
         }
     }
     for rel in PROTECTED_WORKTREE_FILES {
@@ -46,7 +45,7 @@ pub(crate) fn collect_worktree_guards(
             mounts.insert(dest, Mount::read_only(DEV_NULL));
         }
     }
-    collect_dot_env_guards(mounts, &mut guard, worktree, empty_ro_dir, canary_env_file)?;
+    collect_dot_env_guards(mounts, &mut guard, worktree, canary_env_file)?;
     Ok(guard)
 }
 
@@ -68,14 +67,7 @@ pub(crate) fn check_not_symlink(worktree: &Path, candidate: &Path) -> Result<boo
 pub(crate) fn collect_worktree_guards_for_test(
     worktree: &Path,
     git_link: &Path,
-    empty_ro_dir: &Path,
     canary_env_file: Option<&Path>,
 ) -> Result<StubGuard, SandboxError> {
-    collect_worktree_guards(
-        &mut BTreeMap::new(),
-        worktree,
-        git_link,
-        empty_ro_dir,
-        canary_env_file,
-    )
+    collect_worktree_guards(&mut BTreeMap::new(), worktree, git_link, canary_env_file)
 }

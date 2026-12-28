@@ -49,7 +49,7 @@ pub fn is_team_prompt(prompt: &str) -> bool {
 /// Does the task as told. Runs in the agent.
 pub fn work(prompt: &str) -> String {
     let done = super::team_queue::work(prompt).or_else(|| super::team_clash::work(prompt));
-    if let Some(done) = done.or_else(|| super::team_asks::work(prompt)) {
+    if let Some(done) = done {
         return done;
     }
     if prompt.starts_with(TEAM_PROMPT_START) {

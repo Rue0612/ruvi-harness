@@ -168,7 +168,9 @@ jobs:
 
           target = os.environ["TARGET"]
           with open("ruvi-plugin.toml", "rb") as f:
-              assets = tomllib.load(f)["release"]["assets"]
+              manifest = tomllib.load(f)
+          assets = manifest["release"]["assets"]
+          service = manifest["service"]["files"]
 
           if target not in assets:
               print(f"::error::ruvi-plugin.toml [release].assets does not list {target}")
@@ -176,10 +178,8 @@ jobs:
 
           expected = {
               assets[target],
-              f"ruvi-harnessd-{target}",
               f"collective-{target}",
-              f"ruvi-harness-indexer-{target}",
-          }
+          } | {files.get(target, f"{name} for {target}") for name, files in service.items()}
           built = set(os.listdir("dist"))
           for name in sorted(expected - built):
               print(f"::error::expected release asset {name} was not built")
@@ -215,7 +215,9 @@ jobs:
           import os, sys, tomllib
 
           with open("ruvi-plugin.toml", "rb") as f:
-              assets = tomllib.load(f)["release"]["assets"]
+              manifest = tomllib.load(f)
+          assets = manifest["release"]["assets"]
+          service = manifest["service"]["files"]
 
           linux_assets = {
               target: name for target, name in assets.items() if target.endswith("-linux")
@@ -227,9 +229,9 @@ jobs:
           expected = set()
           for target, name in linux_assets.items():
               expected.add(name)
-              expected.add(f"ruvi-harnessd-{target}")
               expected.add(f"collective-{target}")
-              expected.add(f"ruvi-harness-indexer-{target}")
+              for file, files in service.items():
+                  expected.add(files.get(target, f"{file} for {target}"))
 
           built = set(os.listdir("dist"))
           for name in sorted(expected - built):
