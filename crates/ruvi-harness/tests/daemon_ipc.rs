@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ruvi_harness::commands::{Subcommand, run_via_daemon};
 use ruvi_harness::git::NO_GLOBAL_CONFIG;
+use ruvi_harness::prompt_context::PromptContext;
 use ruvi_harness_sandbox::unix_socket;
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use ruvi_harnessd::supervisor::Supervisor;
@@ -120,7 +121,10 @@ write_policy = "review"
     .unwrap();
 
     let server = ServerHandle::start(&data, &config_path);
-    let run = |sub| run_via_daemon(&sub, &repo, &server.socket_path.clone().into(), None, None);
+    let run = |sub| {
+        let daemon = server.socket_path.clone().into();
+        run_via_daemon(&sub, &repo, &daemon, None, PromptContext::default())
+    };
 
     let created = run(Subcommand::New("claude".into()));
     assert_eq!(created.level, Level::Info, "{}", created.message);

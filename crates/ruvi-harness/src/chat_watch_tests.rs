@@ -123,6 +123,7 @@ impl Live {
             ruvi.host.clone(),
             &SignInView::default(),
             &ModelsView::default(),
+            &crate::help::HelpAccess::default(),
         );
         let target = Target {
             id: ID.to_owned(),
