@@ -16,9 +16,11 @@ use crate::chat_history::{REMADE, find, start_again};
 use crate::chat_marks::{Mark, Marked};
 use crate::chat_output::{self, TurnEnd};
 use crate::chat_showing::{Showing, plan_is_out};
+use crate::help::HelpAccess;
 use crate::home_launch::signed_out;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
+use crate::prompt_context::PromptContext;
 use crate::review::{self, Reviews};
 
 /// Follows the number of marked messages the agent does not get.
@@ -57,6 +59,7 @@ pub enum Reached {
 /// One message to the agent and what comes of it.
 pub struct Turn {
     pub host: Host,
+    pub help: HelpAccess,
     pub target: Target,
     pub worktree: PathBuf,
     pub feed: Feed,
@@ -96,7 +99,7 @@ impl Turn {
                 held,
             };
         }
-        let diagnostics = crate::diagnostics::fetch(&self.host).await;
+        let context = PromptContext::fetch(&self.host, &self.help).await;
         let (host, target, feed) = (self.host.clone(), self.target.clone(), self.feed.clone());
         let showing = Showing::new(
             host,
@@ -129,7 +132,7 @@ impl Turn {
             if !images.is_empty() {
                 params["images"] = json!(images);
             }
-            crate::diagnostics::attach(&mut params, diagnostics);
+            context.attach(&mut params);
             marked.attach(&mut params);
             run_turn(&target, &params, showing)
         })

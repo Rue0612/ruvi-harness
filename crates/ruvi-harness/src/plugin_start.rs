@@ -72,6 +72,7 @@ pub(super) const USER_ACTS: &[&str] = &[
 ];
 
 impl Plugin {
+    /// Takes `initialize`.
     pub(super) fn initialize(&mut self, params: InitializeParams) {
         if params.protocol_version != PROTOCOL_VERSION {
             eprintln!(
@@ -93,6 +94,7 @@ impl Plugin {
         }
         let (config, problem) = HarnessConfig::from_value(&params.config);
         self.problems.extend(problem);
+        self.help.set(&params.granted);
         self.granted = params.granted;
         #[cfg(unix)]
         let daemon = Daemon::started_by(self.host.clone(), params.service_socket);
