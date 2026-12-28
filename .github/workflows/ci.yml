@@ -78,8 +78,8 @@ jobs:
             exit 1
           fi
 
-  # macOS tests run separately in `.github/workflows/macos.yml` (daily
-  # off-peak + manual dispatch) so GitHub's hosted macOS arm64 runner capacity
+  # macOS tests run separately in `.github/workflows/macos.yml` (only by
+  # hand) so GitHub's hosted macOS arm64 runner capacity
   # timeouts cannot fail `main` CI or block Linux releases.
   test:
     name: Tests (ubuntu-24.04)

@@ -1,16 +1,14 @@
-# Builds prebuilt release executables across Linux and macOS and publishes them
+# Builds prebuilt release executables for Linux and publishes them
 # with SHA256SUMS on version tags (Ruvi ADR 0014).
 #
 # The Linux CI runs first, so a tag never ships an unverified commit. A pull
 # request touching the release setup or a manual run builds and validates the
-# bundle without publishing a release. The macOS tests run in their own job
-# (`test-macos`) and gate only the macOS build.
+# bundle without publishing a release.
 #
-# The release is published as soon as the Linux builds pass. The macOS build
-# runs in parallel on a runner that can be slow or unavailable, so it never
-# blocks publishing: when it passes, its executables are attached to the same
-# release and SHA256SUMS is regenerated over every asset. A failed or cancelled
-# macOS build leaves the release Linux-only.
+# The macOS jobs run only by hand (Actions, Release, Run workflow), because
+# only Linux is released for now (Ruvi decision 0080). Run on a version tag
+# that is already published, they attach the macOS executables to its release
+# and add them to SHA256SUMS. The macOS tests gate the macOS build.
 
 name: Release
 
@@ -100,8 +98,7 @@ jobs:
   test-macos:
     name: Tests (macos-latest)
     needs: ci
-    # A pull request already runs macOS tests in CI.
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -121,7 +118,7 @@ jobs:
   build-macos:
     name: Build release executables (${{ matrix.target }})
     needs: [ci, test-macos]
-    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.ci.result == 'skipped') && (needs.test-macos.result == 'success' || needs.test-macos.result == 'skipped') }}
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -279,7 +276,8 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v')
+    # A run by hand on a tag only attaches the macOS executables.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -315,10 +313,9 @@ jobs:
 
   attach-macos:
     name: Attach macOS executables to the release
-    needs: [publish, build-macos]
-    # Runs only when the release exists and the macOS build passed; a failed or
-    # cancelled macOS build is ignored and the release stays Linux-only.
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.build-macos.result == 'success' }}
+    needs: build-macos
+    # The release must exist already: the download below fails without it.
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -330,24 +327,27 @@ jobs:
         with:
           name: dist-aarch64-macos
           path: macos
-      - name: Stage macOS executables and refresh SHA256SUMS
+      # The published Linux lines stay as they are: a sum made again from a
+      # download would also approve a file that somebody changed since then.
+      - name: Stage macOS executables and add them to SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
           gh release download "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
+            --pattern SHA256SUMS \
             --dir dist
           cp macos/* dist/
-          chmod 0755 dist/ruvi-harness-* dist/ruvi-harnessd-* dist/collective-*
           for bin in ruvi-harness ruvi-harnessd collective ruvi-harness-indexer; do
             test -f "dist/${bin}-aarch64-macos"
           done
           (
             cd dist
-            rm SHA256SUMS
-            LC_ALL=C sha256sum ruvi-harness-* ruvi-harnessd-* collective-* > SHA256SUMS
-            sha256sum -c SHA256SUMS
+            # Without the macOS lines of an earlier run.
+            sed -i '/-aarch64-macos$/d' SHA256SUMS
+            sha256sum -- *-aarch64-macos >> SHA256SUMS
+            sha256sum -c --ignore-missing SHA256SUMS
           )
       # Before publishing, so a release never exists without its provenance.
       - name: Attest macOS build provenance
