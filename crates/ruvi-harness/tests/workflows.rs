@@ -117,3 +117,37 @@ fn the_release_ships_every_program_of_the_workspace() {
         }
     }
 }
+
+/// `ci` skips pull requests and `build` explicitly accepts
+/// `needs.ci.result == 'skipped'`. Without an explicit `if:` on `package`,
+/// GitHub Actions applies implicit `success()` and skips `package` whenever
+/// ancestor `ci` is skipped.
+#[test]
+fn release_package_job_guards_condition_for_pull_requests() {
+    let text = workflow_text("release.yml");
+    let mut lines = text.lines();
+    assert!(
+        lines.any(|line| line.trim_end() == "  package:"),
+        "release.yml must define a `package` job"
+    );
+
+    let package_if = lines
+        .take_while(|line| {
+            let is_next_job = line.starts_with("  ")
+                && !line.starts_with("   ")
+                && !line.trim_start().starts_with('#');
+            let is_top_level = !line.is_empty() && !line.starts_with(' ');
+            !is_next_job && !is_top_level
+        })
+        .find_map(|line| line.strip_prefix("    if:").map(str::trim));
+
+    let expr = package_if.expect("`package` job in release.yml must define an explicit `if:`");
+    assert!(
+        expr.contains("needs.build.result == 'success'"),
+        "`package` job `if:` must check `needs.build.result == 'success'`: {expr}"
+    );
+    assert!(
+        expr.contains("!cancelled()") || expr.contains("always()"),
+        "`package` job `if:` must guard with `!cancelled()` or `always()`: {expr}"
+    );
+}
