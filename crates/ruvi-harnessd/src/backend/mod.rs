@@ -21,7 +21,6 @@ mod error_text_tests;
 pub mod lifecycle;
 pub mod mcp_server;
 pub mod permission;
-pub mod spawner;
 pub mod stdio;
 mod transport;
 
@@ -49,6 +48,9 @@ pub struct ModelDescriptor {
     /// Context window capacity in tokens, if reported.
     #[serde(default)]
     pub context_window: Option<u64>,
+    /// The exact model behind `id`, when the driver knows it.
+    #[serde(default)]
+    pub resolved_model: Option<String>,
 }
 
 /// Capabilities reported during backend initialization.

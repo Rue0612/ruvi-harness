@@ -17,7 +17,7 @@
 //! `n` processes.
 
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::ChildStdin;
 use std::time::Duration;
 
 use collective::cartography::refs::{FileRefs, validate_refs};
@@ -25,6 +25,7 @@ use collective::cartography::symbol::{SymbolRecord, validate_records};
 use collective::cartography::wire::{
     self, BlobResult, Hello, MAX_RESULT_BYTES, SkipReason, SourcePosition, WireError,
 };
+use ruvi_harness_sandbox::{Launch, Output, Pipes};
 
 use crate::git_reader::Watchdog;
 
@@ -97,8 +98,8 @@ pub enum IndexerError {
 /// # Errors
 ///
 /// An [`IndexerError`] when a helper cannot start or is incompatible.
-pub fn index_blobs(
-    launch: &dyn Fn() -> Command,
+pub fn index_blobs<L: Launch>(
+    launch: &dyn Fn() -> L,
     blobs: &[&[u8]],
     timeout: Duration,
 ) -> Result<Vec<BlobIndex>, IndexerError> {
@@ -112,15 +113,16 @@ pub fn index_blobs(
 
 /// One helper process over `blobs`: settles a non-empty prefix of them.
 fn run_once(
-    mut command: Command,
+    mut command: impl Launch,
     blobs: &[&[u8]],
     timeout: Duration,
 ) -> Result<Vec<BlobIndex>, IndexerError> {
     let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+        .launch(Pipes {
+            stdin: true,
+            stdout: Output::Pipe,
+            stderr: Output::Discard,
+        })
         .map_err(IndexerError::Spawn)?;
     let pipes = (child.stdin.take(), child.stdout.take());
     // From here the watchdog owns the child: dropping it kills the process,

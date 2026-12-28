@@ -20,7 +20,8 @@
         {
           "id": "sonnet",
           "label": "Sonnet",
-          "context_window": null
+          "context_window": null,
+          "resolved_model": "claude-sonnet-5"
         }
       ],
       "supportsFork": false,
@@ -45,7 +46,6 @@
             "output_read",
             "shell_cargo",
             "shell_git",
-            "shell",
             "verify",
             "lsp_diagnostics",
             "chat_read",

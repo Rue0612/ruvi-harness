@@ -1,14 +1,12 @@
-//! Single-parse HTTP/1.x proxy request parser and public-IP validator.
+//! Single-parse HTTP/1.x proxy request parser.
 //!
 //! Ensures the Egress Proxy parses `CONNECT` authorities, `http://` forward
-//! URLs, and `Host` headers exactly once using [`EgressHost::parse`], rejects
+//! URLs, and `Host` headers exactly once using [`EgressHost::parse`], and rejects
 //! bare newlines / obs-fold / conflicting `Host` or `Content-Length` headers
-//! (closing HTTP smuggling), and blocks all non-public IP addresses (closing
-//! DNS rebinding and cloud metadata SSRF).
+//! (closing HTTP smuggling). [`EgressHost`] takes no IP address.
 
 use std::collections::BTreeSet;
 use std::io::{self, Read};
-use std::net::IpAddr;
 
 use crate::zones::{EgressHost, EgressHostError};
 
@@ -22,79 +20,6 @@ pub const DEFAULT_HTTP_PORT: u16 = 80;
 const MAX_CONTENT_LENGTH_BYTES: usize = 4 * 1024 * 1024;
 /// Chunk size used when incrementally reading proxy request headers.
 const READ_CHUNK_BYTES: usize = 2048;
-
-/// Returns `true` only if `ip` is a globally routable public IP address.
-///
-/// Rejects loopback, RFC1918 private networks, link-local / cloud metadata
-/// (`169.254.0.0/16`), CGNAT (`100.64.0.0/10`), 6to4 relay (`192.88.99.0/24`),
-/// multicast, documentation, benchmarking, reserved ranges, IPv6 ULA
-/// (`fc00::/7`), NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`),
-/// Teredo (`2001::/32`), IPv6 benchmarking (`2001:2::/48`), `ORCHIDv2`
-/// (`2001:20::/28`), deprecated site-local (`fec0::/10`), and IPv4-mapped IPv6
-/// addresses wrapping non-public IPv4 addresses.
-#[must_use]
-pub fn is_public_routable_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            let cgnat = o[0] == 100 && (o[1] & 0b1100_0000) == 64;
-            let bench = o[0] == 198 && (o[1] & 0xfe) == 18;
-            let ietf = o[0] == 192 && o[1] == 0 && o[2] == 0;
-            let relay_6to4 = o[0] == 192 && o[1] == 88 && o[2] == 99;
-            let reserved = o[0] == 0 || o[0] >= 240;
-            !(v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_multicast()
-                || v4.is_documentation()
-                || cgnat
-                || bench
-                || ietf
-                || relay_6to4
-                || reserved)
-        }
-        IpAddr::V6(v6) => {
-            if let Some(mapped) = v6.to_ipv4_mapped() {
-                return is_public_routable_ip(IpAddr::V4(mapped));
-            }
-            let segs = v6.segments();
-            let ula = (segs[0] & 0xfe00) == 0xfc00;
-            let link_local = (segs[0] & 0xffc0) == 0xfe80;
-            let site_local = (segs[0] & 0xffc0) == 0xfec0;
-            let doc = segs[0] == 0x2001 && segs[1] == 0x0db8;
-            let teredo = segs[0] == 0x2001 && segs[1] == 0x0000;
-            let bench = segs[0] == 0x2001 && segs[1] == 0x0002 && segs[2] == 0x0000;
-            let orchid = segs[0] == 0x2001 && (segs[1] & 0xfff0) == 0x0020;
-            let six_to_four = segs[0] == 0x2002;
-            let nat64_well_known = segs[0] == 0x0064
-                && segs[1] == 0xff9b
-                && segs[2] == 0
-                && segs[3] == 0
-                && segs[4] == 0
-                && segs[5] == 0;
-            let nat64_local = segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001;
-            let discard = segs[0] == 0x0100 && segs[1] == 0;
-            let reserved_zero = segs[0] == 0;
-            !(v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || ula
-                || link_local
-                || site_local
-                || doc
-                || teredo
-                || bench
-                || orchid
-                || six_to_four
-                || nat64_well_known
-                || nat64_local
-                || discard
-                || reserved_zero)
-        }
-    }
-}
 
 /// Parsed request target and metadata produced by [`read_proxy_request`].
 #[derive(Clone, Debug, PartialEq, Eq)]

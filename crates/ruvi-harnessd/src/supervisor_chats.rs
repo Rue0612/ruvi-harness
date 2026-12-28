@@ -95,7 +95,7 @@ impl Supervisor {
         }
     }
 
-    fn chat_key(&self, params: &AgentIdParams) -> Result<ChatKey, RpcError> {
+    pub(crate) fn chat_key(&self, params: &AgentIdParams) -> Result<ChatKey, RpcError> {
         let root = self.chat_root(&params.repo_path)?;
         ChatKey::new(&root, &params.id).map_err(err_code(CHAT_ERROR))
     }

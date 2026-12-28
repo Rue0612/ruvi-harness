@@ -39,7 +39,6 @@ impl RunStop {
 
     /// Wakes the waiter of `run` on a stop. The waiter must look at
     /// [`Self::is_stopped`] after this and before it sleeps.
-    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn watch(&self, run: &Arc<PipesClosed>) {
         let mut runs = self.0.runs.lock().unwrap_or_else(PoisonError::into_inner);
         runs.retain(|run| run.strong_count() > 0);

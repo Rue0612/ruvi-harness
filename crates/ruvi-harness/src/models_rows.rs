@@ -2,6 +2,8 @@
 //! and the models to pick from for one of them. Only lines; `models_view`
 //! asks the daemon and takes the keys.
 
+use std::collections::BTreeMap;
+
 use ruvi_plugin_sdk::protocol::{Span, Style};
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +25,11 @@ const USE_DEFAULT: &str = "Use the default";
 /// Columns of the parts of a role's line.
 const NAME_COLUMNS: usize = 14;
 const ABOUT_COLUMNS: usize = 34;
+/// Narrower than this, what a role is about says too little to be shown.
+const LEAST_ABOUT_COLUMNS: usize = 12;
+/// Between what a role is about and its model, when the text was cut.
+const ABOUT_GAP: usize = 2;
+const CUT: char = '…';
 
 /// An agent, and the model it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +58,9 @@ pub struct AgentModels {
     pub id: String,
     #[serde(default)]
     pub models: Vec<String>,
+    /// The exact model behind a name of `models`, when the agent told it.
+    #[serde(default)]
+    pub resolved: BTreeMap<String, String>,
     /// Why it could not say them.
     #[serde(default)]
     pub problem: Option<String>,
@@ -75,6 +85,22 @@ impl Choices {
             Role::Default => self.default.as_ref(),
             Role::Chats => self.chats.as_ref(),
             Role::Team => self.team.as_ref(),
+        }
+    }
+
+    /// The exact model behind `choice`, when it isn't its name already.
+    fn exact(&self, choice: &Choice) -> Option<&str> {
+        let model = choice.model.as_ref()?;
+        let agent = self.agents.iter().find(|a| a.id == choice.agent)?;
+        let exact = agent.resolved.get(model)?;
+        (exact != model).then_some(exact.as_str())
+    }
+
+    /// `choice` by its exact model, when the agent told it.
+    fn shown(&self, choice: &Choice) -> String {
+        match self.exact(choice) {
+            Some(exact) => clean(&format!("{}{SEPARATOR}{exact}", choice.agent)),
+            None => choice.name(),
         }
     }
 }
@@ -190,21 +216,45 @@ impl Screen {
     }
 }
 
-/// Every role, and what is chosen for it.
+/// The column of what each role is about, in a window of `cols` columns
+/// whose longest model takes `value`. `None` when there is no room for it.
+fn about_columns(cols: Option<u16>, value: usize) -> Option<usize> {
+    let Some(cols) = cols else {
+        return Some(ABOUT_COLUMNS);
+    };
+    let room = usize::from(cols).saturating_sub(NAME_COLUMNS + value);
+    (room >= LEAST_ABOUT_COLUMNS).then(|| room.min(ABOUT_COLUMNS))
+}
+
+/// `text` padded to `columns`, or cut to leave a gap after it.
+fn column(text: &str, columns: usize) -> String {
+    let most = columns.saturating_sub(ABOUT_GAP);
+    if text.chars().count() <= most {
+        return format!("{text:columns$}");
+    }
+    let kept: String = text.chars().take(most.saturating_sub(1)).collect();
+    format!("{:columns$}", format!("{}{CUT}", kept.trim_end()))
+}
+
+/// Every role, and what is chosen for it, in a window of `cols` columns,
+/// when Ruvi says how many it has.
 #[must_use]
-pub fn roles(choices: &Choices, probing: bool) -> Screen {
+pub fn roles(choices: &Choices, cols: Option<u16>, probing: bool) -> Screen {
     let mut screen = Screen::default();
-    for role in HOME_ROLES {
-        let value = match choices.own(role) {
-            Some(choice) => span(choice.name(), Style::Ok),
-            None if role == Role::Default => span("not chosen", Style::Muted),
-            None => span("default", Style::Muted),
-        };
-        let line = vec![
-            span(format!("{:NAME_COLUMNS$}", role.name()), Style::Normal),
-            span(format!("{:ABOUT_COLUMNS$}", role.about()), Style::Muted),
-            value,
-        ];
+    let values = HOME_ROLES.map(|role| match choices.own(role) {
+        Some(choice) => span(choices.shown(choice), Style::Ok),
+        None if role == Role::Default => span("not chosen", Style::Muted),
+        None => span("default", Style::Muted),
+    });
+    let longest = values.iter().map(|value| value.text.chars().count()).max();
+    let about = about_columns(cols, longest.unwrap_or_default());
+    for (role, value) in HOME_ROLES.into_iter().zip(values) {
+        let name = span(format!("{:NAME_COLUMNS$}", role.name()), Style::Normal);
+        let mut line = vec![name];
+        if let Some(columns) = about {
+            line.push(span(column(role.about(), columns), Style::Muted));
+        }
+        line.push(value);
         screen.add(line, Row::Role(role));
     }
     screen.text("", Style::Normal);
@@ -251,7 +301,7 @@ pub fn models(
     };
     if !matches!(role, Role::ThisChat | Role::Default) {
         let default = choices.default.as_ref();
-        let default = default.map_or_else(|| "not chosen".to_owned(), Choice::name);
+        let default = default.map_or_else(|| "not chosen".to_owned(), |c| choices.shown(c));
         let mut line = vec![
             span(USE_DEFAULT, Style::Normal),
             span(format!("  {default}"), Style::Muted),
@@ -277,9 +327,15 @@ pub fn models(
         if offered.is_empty() || now == Some(&choice(None)) {
             offered.insert(0, choice(None));
         }
+        let names = agent.models.iter().map(|m| m.chars().count());
+        let column = names.max().unwrap_or_default();
         for choice in offered {
             let model = choice.model.as_deref().unwrap_or(BY_ITSELF);
             let mut line = vec![span(format!("  {}", clean(model)), Style::Normal)];
+            if let Some(exact) = choices.exact(&choice) {
+                let gap = column.saturating_sub(model.chars().count()) + 2;
+                line.push(span(format!("{:gap$}{}", "", clean(exact)), Style::Muted));
+            }
             marked(&mut line, Some(&choice));
             screen.add(line, Row::Pick(Some(choice)));
         }

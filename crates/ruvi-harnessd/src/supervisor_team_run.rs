@@ -96,7 +96,8 @@ impl Supervisor {
                     };
                     match opened {
                         Ok(true) => {}
-                        Ok(false) => break,
+                        // The next daemon goes on with it.
+                        Ok(false) | Err((RESTARTING, _)) => break,
                         // It tries again after the wait.
                         Err((NOT_NOW, why)) => {
                             say(why);
@@ -135,6 +136,10 @@ impl Supervisor {
         let config = self.agent_config(&backend)?;
         let store = WorktreeStore::open(&root, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
+        // A place that is given back wakes every team, this one too.
+        if !self.life.takes_turns() {
+            return Ok(false);
+        }
         let Some(lease_id) = self.free_agent_lease(&backend)? else {
             return Ok(false);
         };
@@ -309,6 +314,7 @@ impl Supervisor {
             prompt,
             mode: Some(ExecutionMode::Build),
             confirm: true,
+            keep: false,
             cancelled: None,
             diagnostics: None,
             marked: Vec::new(),

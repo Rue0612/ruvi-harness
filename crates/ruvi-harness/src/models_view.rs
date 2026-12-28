@@ -11,7 +11,8 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use ruvi_plugin_sdk::protocol::{
-    Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    Level, UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind,
+    ViewRef, methods,
 };
 
 use crate::agents_map::OnModel;
@@ -59,6 +60,8 @@ pub enum Asked {
 
 struct Open {
     view: u64,
+    /// The columns of the window, when Ruvi says them.
+    cols: Option<u16>,
     keys: KeysConfig,
     choices: Choices,
     one: Option<For>,
@@ -87,7 +90,7 @@ impl Open {
 
     fn screen(&self) -> Screen {
         let Some(role) = self.at else {
-            return roles(&self.choices, self.probing);
+            return roles(&self.choices, self.cols, self.probing);
         };
         let now = self.now(role);
         let top = match &self.one {
@@ -187,6 +190,7 @@ impl ModelsView {
         let probing = needs_probe(&choices);
         let mut open = Open {
             view: 0,
+            cols: None,
             at: one.as_ref().map(|_| Role::ThisChat),
             keys,
             choices,
@@ -195,12 +199,22 @@ impl ModelsView {
             rows: Vec::new(),
         };
         let list = open.list();
-        match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
-            Ok(ViewRef { view: ViewId(view) }) => {
+        match host
+            .request::<_, UiOpenResult>(methods::UI_OPEN, &list)
+            .await
+        {
+            Ok(UiOpenResult {
+                view: ViewId(view),
+                cols,
+                ..
+            }) => {
                 open.view = view;
                 let replaced = self.lock().replace(open);
                 if let Some(replaced) = replaced {
                     close(host, replaced.view).await;
+                }
+                if let Some(cols) = cols {
+                    self.lay_out(host, view, cols);
                 }
                 if probing {
                     let (this, host) = (self.clone(), host.clone());
@@ -312,6 +326,37 @@ impl ModelsView {
             }
             None => tell(host, Level::Info, format!("{}: {name}", role.name())).await,
         }
+    }
+
+    /// Takes a `ui/resized`.
+    pub fn resized(&self, host: &Host, params: &Value) {
+        if let Ok(params) = serde_json::from_value::<UiResizedParams>(params.clone()) {
+            self.lay_out(host, params.view.0, params.cols);
+        }
+    }
+
+    /// Draws the window again for `cols` columns, when `view` is its own and
+    /// that changes a line.
+    fn lay_out(&self, host: &Host, view: u64, cols: u16) {
+        let update = {
+            let mut open = self.lock();
+            let Some(shown) = open.as_mut().filter(|o| o.view == view) else {
+                return;
+            };
+            let before = shown.screen().lines;
+            shown.cols = Some(cols);
+            if shown.screen().lines == before {
+                return;
+            }
+            UiUpdateParams {
+                view: ViewId(view),
+                content: shown.list(),
+            }
+        };
+        let host = host.clone();
+        tokio::spawn(async move {
+            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
+        });
     }
 
     /// Takes a `ui/closed`.

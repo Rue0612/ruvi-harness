@@ -1,6 +1,5 @@
 //! What an agent of a team asks the user for (harness decision `0049`).
 
-use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use ruvi_harnessd::agent_team_forms::TOOL_TEAM_FORM;
 use ruvi_plugin_sdk::protocol::{ChatBlockRef, UiConfirmParams};
 use serde_json::{Value, json};
@@ -44,7 +43,7 @@ pub fn listed(ask: &Ask) -> String {
     format!("Allow {tool}? {summary}")
 }
 
-/// `run a command`, `use 2 tools`: what the calls of `asks` would do.
+/// `use a tool`, `use 2 tools`: what the calls of `asks` would do.
 pub fn asked(asks: &[Ask]) -> String {
     if !asks.is_empty() && asks.iter().all(is_new_name) {
         return match asks.len() {
@@ -52,18 +51,13 @@ pub fn asked(asks: &[Ask]) -> String {
             many => format!("add {many} new names"),
         };
     }
-    let (does, what) = if asks.iter().all(|ask| ask.tool == TOOL_SHELL) {
-        ("run", "command")
-    } else {
-        ("use", "tool")
-    };
     match asks.len() {
-        0 | 1 => format!("{does} a {what}"),
-        many => format!("{does} {many} {what}s"),
+        0 | 1 => "use a tool".to_owned(),
+        many => format!("use {many} tools"),
     }
 }
 
-/// `Allow shell? ls`, when that fits in the title of a question.
+/// `Allow WebFetch? url`, when that fits in the title of a question.
 fn one_line(ask: &Ask) -> Option<String> {
     let Ask { tool, summary, .. } = ask;
     let line = format!("Allow {tool}? {summary}");

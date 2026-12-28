@@ -78,19 +78,23 @@ note_missing_tool() {
   record_missing_tool "$tool_name"
 }
 
-check_bwrap() {
-  if [ "$(uname -s)" != "Linux" ]; then
-    return 0
+# The tests, with real sandboxes where this system can have them.
+workspace_tests() {
+  if [ "$(uname -s)" = "Linux" ]; then
+    if ! command -v bwrap >/dev/null 2>&1; then
+      note_missing_tool \
+        "bwrap" \
+        "Install bubblewrap 0.12 or newer; without it sandbox tests are skipped"
+    elif ! bwrap --unshare-all --ro-bind / / true >/dev/null 2>&1; then
+      printf 'warning: bwrap cannot create unprivileged user namespaces; sandbox tests will be skipped.\n' >&2
+      printf '  Hint: on Ubuntu 24.04+, run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n' >&2
+      record_missing_tool "bwrap (unprivileged user namespaces)"
+    else
+      ./scripts/with-ruvi-service.sh cargo test --workspace --locked
+      return
+    fi
   fi
-  if ! command -v bwrap >/dev/null 2>&1; then
-    note_missing_tool \
-      "bwrap" \
-      "Install bubblewrap; without it sandbox tests are skipped"
-  elif ! bwrap --unshare-all --ro-bind / / true >/dev/null 2>&1; then
-    printf 'warning: bwrap cannot create unprivileged user namespaces; sandbox tests will be skipped.\n' >&2
-    printf '  Hint: on Ubuntu 24.04+, run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n' >&2
-    record_missing_tool "bwrap (unprivileged user namespaces)"
-  fi
+  cargo test --workspace --locked
 }
 
 check_file_sizes() {
@@ -133,8 +137,7 @@ if printf '%s\n' "$linked" | grep -E '^(syn|ruvi-harness-indexer) '; then
 fi
 
 step "Workspace tests"
-check_bwrap
-cargo test --workspace --locked
+workspace_tests
 
 step "Standalone collective tests"
 cargo test -p collective --locked

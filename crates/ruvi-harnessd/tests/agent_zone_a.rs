@@ -1,9 +1,8 @@
 //! `agent/*` end to end: the daemon starts a fake driver (this test binary) in
-//! a real Zone A (`bwrap` + Landlock), prompts it, forwards its tool asks to
+//! a real Zone A (a sandbox of Ruvi's service), prompts it, forwards its tool asks to
 //! the client, cancels a turn and stops it. `harness = false`: the driver uses stdout.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use ruvi_harness_sandbox::MCP_SOCKET_NAME;
@@ -33,14 +32,21 @@ mod forms;
 mod git;
 #[path = "agent_zone_a/home.rs"]
 mod home;
+#[cfg(target_os = "linux")]
 #[path = "agent_zone_a/leave.rs"]
 mod leave;
 #[path = "agent_zone_a/models.rs"]
 mod models;
 #[path = "agent_zone_a/plan.rs"]
 mod plan;
+#[path = "agent_zone_a/rules.rs"]
+mod rules;
+#[cfg(target_os = "linux")]
+#[path = "agent_zone_a/ruvi.rs"]
+mod ruvi;
 #[path = "agent_zone_a/saved_chats.rs"]
 mod saved_chats;
+mod service;
 #[path = "agent_zone_a/shell.rs"]
 mod shell;
 #[path = "agent_zone_a/sign_in.rs"]
@@ -87,7 +93,7 @@ const FAIL_PROMPT: &str = "spend and fail";
 const EXPLAIN_PROMPT_START: &str = "You are explaining one change";
 /// Prompt that makes the fake driver ask to run a tool.
 const ASK_PROMPT: &str = "ask to run a tool";
-/// Home file target and contents checked inside the zone.
+/// Where an agent has its login, and what that is.
 const LOGIN_TARGET: &str = ".fake/login.json";
 const LOGIN_TEXT: &str = "{\"token\":\"user-owned\"}";
 /// Time the cancel test waits before cancelling.
@@ -114,14 +120,11 @@ fn main() {
         }
         return;
     }
-    let in_ci = std::env::var_os("GITHUB_ACTIONS").is_some();
     if !cfg!(target_os = "linux") {
         println!("skipped agent_zone_a: Zone A needs Linux");
         return;
     }
-    if !bwrap_works() {
-        assert!(!in_ci, "bwrap must work in CI");
-        println!("skipped agent_zone_a: bwrap is missing or not permitted");
+    if !service::is_there("agent_zone_a") {
         return;
     }
     let fx = Fixture::new();
@@ -129,7 +132,7 @@ fn main() {
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
     asks::tool_asks_reach_the_client(&fx);
-    shell::shell_commands_wait_for_the_client(&fx);
+    shell::there_is_no_shell(&fx);
     chat::an_agent_reads_only_its_own_marks(&fx);
     stream::output_streams_before_the_response(&fx);
     stream::a_closed_client_does_not_stall_the_agent(&fx);
@@ -156,6 +159,7 @@ fn main() {
     models::a_driver_is_asked_for_its_models(&fx);
     models::an_agent_runs_the_model_chosen_for_it(&fx);
     models::another_agent_takes_over(&fx);
+    rules::every_conversation_starts_with_the_rules();
     // No name of a project or a home may keep its agents from starting.
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
@@ -175,25 +179,20 @@ fn main() {
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
     draft::a_proposed_plan_waits_for_the_user();
-    leave::a_retire_waits_for_the_turn_and_loses_no_message();
-    leave::a_retire_waits_for_the_answer_to_a_question();
-    leave::a_restart_now_cuts_what_hangs();
-    leave::a_team_goes_on_by_itself_only_after_a_retire();
-    println!("agent_zone_a: all 47 checks passed");
-}
-
-fn bwrap_works() -> bool {
-    Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "true"])
-        .status()
-        .is_ok_and(|s| s.success())
+    #[cfg(target_os = "linux")]
+    {
+        leave::a_retire_waits_for_the_turn_and_loses_no_message();
+        leave::a_retire_waits_for_the_answer_to_a_question();
+        leave::a_restart_now_cuts_what_hangs();
+        leave::a_team_goes_on_by_itself_only_after_a_retire();
+    }
+    println!("agent_zone_a: all 48 checks passed");
 }
 
 struct Fixture {
     _tmp: tempfile::TempDir,
     repo: PathBuf,
     data: PathBuf,
-    login: PathBuf,
 }
 
 impl Fixture {
@@ -211,13 +210,10 @@ impl Fixture {
         std::fs::write(repo.join("README.md"), "hi\n").unwrap();
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-q", "-m", "init"]);
-        let login = tmp.path().join("login.json");
-        std::fs::write(&login, LOGIN_TEXT).unwrap();
         Self {
             _tmp: tmp,
             repo,
             data,
-            login,
         }
     }
 
@@ -237,12 +233,12 @@ impl Fixture {
         // and what one spent must not reach the limits of another.
         let _ = std::fs::remove_file(self.data.join("day-spend.json"));
         Supervisor::with_config(&self.data, config)
-            .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
+            .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
     }
 
     /// The table of an agent that runs `command`.
     fn agent(&self, command: &Path) -> Value {
-        let helpers = ruvi_harnessd::shim::git_helper_dir(std::env::var_os("PATH").as_deref())
+        let helpers = ruvi_harnessd::shim::git_helper_dir()
             .unwrap()
             .unwrap_or_default();
         json!({
@@ -250,7 +246,6 @@ impl Fixture {
             "command": [command],
             "env": { ROLE_ENV: DRIVER_ROLE, PRIVATE_ENV: self.repo,
                 git::SHARED_GIT_ENV: self.repo.join(".git"), GIT_HELPERS_ENV: helpers },
-            "home_files": [{ "source": self.login, "target": LOGIN_TARGET }],
             "home_writable": [home::WRITABLE_DIR],
         })
     }
@@ -341,8 +336,8 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
         text.contains(&format!("cwd={}", canonical.display())),
         "{text}"
     );
-    assert!(text.contains("login=ok"), "{text}");
-    assert!(text.contains("login_write=denied home=ok"), "{text}");
+    assert!(text.contains("login=missing"), "{text}");
+    assert!(text.contains(" home=ok"), "{text}");
     assert!(text.contains("proxy=http://127.0.0.1:"), "{text}");
     assert!(text.contains("host_file=denied"), "{text}");
     // `propose_team` is off by default.
@@ -374,12 +369,6 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     );
     // The refused `git push` and `cargo install` the fake driver ran.
     assert_eq!(stats.stats.wasted_calls(), 2);
-    let logged = std::fs::read_to_string(&log).unwrap();
-    assert!(
-        logged.contains("landlock abi"),
-        "ran in the sandbox: {logged}"
-    );
-    assert!(logged.contains("proxy relay 127.0.0.1:"), "{logged}");
 
     let prompting = {
         let (sup, repo, id) = (sup.clone(), fx.repo.clone(), id.clone());

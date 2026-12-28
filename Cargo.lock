@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "collective"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -763,7 +763,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ruvi-harness"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "ruvi-harness-sandbox",
  "ruvi-harnessd",
@@ -772,11 +772,12 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "toml",
 ]
 
 [[package]]
 name = "ruvi-harness-indexer"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "collective",
  "proc-macro2",
@@ -786,14 +787,13 @@ dependencies = [
 
 [[package]]
 name = "ruvi-harness-sandbox"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "aho-corasick",
  "landlock",
- "libc",
  "rustix",
  "rustls",
- "seccompiler",
+ "ruvi-plugin-sdk",
  "serde",
  "serde_json",
  "tempfile",
@@ -803,13 +803,14 @@ dependencies = [
 
 [[package]]
 name = "ruvi-harnessd"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "agent-client-protocol-schema",
  "collective",
  "libc",
  "rustix",
  "ruvi-harness-sandbox",
+ "ruvi-plugin-sdk",
  "serde",
  "serde_json",
  "sha2",
@@ -821,8 +822,9 @@ dependencies = [
 [[package]]
 name = "ruvi-plugin-sdk"
 version = "0.3.0"
-source = "git+https://github.com/Rue0612/ruvi?rev=b1b7a034caee7584ea079ace7b6c6883cced7a03#b1b7a034caee7584ea079ace7b6c6883cced7a03"
+source = "git+https://github.com/Rue0612/ruvi?rev=db81a43a187edb420f3368cbf19ebe909d5202f2#db81a43a187edb420f3368cbf19ebe909d5202f2"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "tokio",
@@ -850,15 +852,6 @@ dependencies = [
  "ref-cast",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "seccompiler"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
-dependencies = [
- "libc",
 ]
 
 [[package]]

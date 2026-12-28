@@ -2,21 +2,25 @@
 //!
 //! The provider's program runs in the sign-in's zone and gives the page to
 //! open. After it, the browser answers at a port of this computer, where that
-//! program would listen without a sandbox. The daemon takes that port while
-//! the sign-in lasts and passes it into the zone.
+//! program would listen without a sandbox. Ruvi opens that port while the
+//! sign-in lasts, and the daemon passes the answer into the zone
+//! (`sign_in_answer`).
 
 use std::fs;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
-use ruvi_harness_sandbox::{CALLBACK_SOCKET_NAME, LoopbackNetBridge, RunStop};
+use ruvi_harness_sandbox::{CALLBACK_SOCKET_NAME, RunStop, SERVICES_ENV};
 use serde::Deserialize;
 
 use crate::file_lock::{FileLock, FileLockError};
 use crate::shared::open_or_make;
-use crate::sign_in::{Account, SignIn};
+use crate::sign_in::{Account, SignIn, SignInError};
+use crate::sign_in_answer::{Answers, Expected};
+use crate::sign_in_new::{NewLogin, waits};
 use crate::sign_in_run::{Ended, follow};
 
 const START: &str = "start";
@@ -30,19 +34,24 @@ const LOCK_FILE: &str = "signing-in";
 const START_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Longest address of a page to open.
 const MAX_PAGE_BYTES: usize = 4096;
-/// Where the provider sends the browser at the end (RFC 8252, section 7.3).
-const REDIRECT: &str = "redirect_uri=";
-const LOOPBACK_URLS: [&str; 2] = ["http://localhost:", "http://127.0.0.1:"];
-/// Lower ports belong to the system.
-const FIRST_USER_PORT: u16 = 1024;
-
 /// Why nobody signed in.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StartError {
     /// The user cancelled, or started another sign-in.
     Cancelled,
+    /// The daemon ends. The next one does it.
+    Leaves,
     /// Anything else, in words for the user.
     Failed(String),
+}
+
+impl From<SignInError> for StartError {
+    fn from(err: SignInError) -> Self {
+        match err {
+            SignInError::Leaves => Self::Leaves,
+            SignInError::Failed(why) => Self::Failed(why),
+        }
+    }
 }
 
 /// The driver's line with the page to open.
@@ -89,70 +98,100 @@ impl SignIn {
         signing_in: &SigningIn,
         open: &mut dyn FnMut(&str),
     ) -> Result<Account, StartError> {
-        self.check_hosts().map_err(StartError::Failed)?;
+        self.check_sites().map_err(StartError::Failed)?;
         let (stop, _turn) = signing_in.next();
         let fail = |why: &str| StartError::Failed(self.problem(why));
         let failed = |err: &dyn std::fmt::Display| fail(&err.to_string());
 
-        let _only = self.only_window()?;
+        let _only = self.only_window().map_err(StartError::Failed)?;
+        if waits(self.dir()) {
+            // There is place for one.
+            drop(self.change()?);
+        }
+        let new = NewLogin::make(self.dir()).map_err(|err| failed(&err))?;
         let zone = self.zone(ZONE_DIR).map_err(|err| failed(&err))?;
         let callback = self.zones().join(CALLBACK_DIR);
-        let _ = fs::remove_dir_all(&callback);
-        ensure_private_dir(&callback).map_err(|err| failed(&err))?;
+        empty_dir(&callback).map_err(|err| failed(&err))?;
         let (command, _guard) = self
-            .command(START, &zone, Some(&callback))
+            .command(START, &zone, (new.dir(), Some(&callback)))
             .map_err(|err| failed(&err))?;
 
-        let mut relay = None;
+        let mut answers = None;
         let mut on_line = |line: &str| {
             // One page for each sign-in.
-            if relay.is_some() {
+            if answers.is_some() {
                 return;
             }
             let Some(page) = page_of(line) else { return };
-            let bridge = callback_port(&page).map(|port| {
-                let socket = callback.join(CALLBACK_SOCKET_NAME);
-                LoopbackNetBridge::to_zone_port(port, socket)
-                    .map_err(|err| format!("the browser can't answer at port {port}: {err}"))
-            });
-            let bridge = bridge.transpose();
-            if bridge.is_ok() {
+            let waits = answers_of(&page, callback.join(CALLBACK_SOCKET_NAME), &stop);
+            if waits.is_ok() {
                 open(&page);
             } else {
                 stop.stop();
             }
-            relay = Some(bridge);
+            answers = Some(waits);
         };
         let ended = follow(command, START_TIMEOUT, &stop, &mut on_line);
-        if let Some(Err(problem)) = relay {
-            return Err(fail(&problem));
-        }
-        match ended.map_err(|err| failed(&err))? {
-            Ended::Cancelled => Err(StartError::Cancelled),
-            Ended::TimedOut => Err(fail("nobody signed in in time")),
+        let answers = answers.transpose().map_err(|err| fail(&err))?.flatten();
+        answers
+            .map_or(Ok(()), Answers::end)
+            .map_err(|err| fail(&err))?;
+        let account = match ended.map_err(|err| failed(&err))? {
+            Ended::Cancelled => return Err(StartError::Cancelled),
+            Ended::TimedOut => return Err(fail("nobody signed in in time")),
             ended => self
                 .answer(ended)
                 .map_err(StartError::Failed)?
-                .ok_or_else(|| fail("it ended without an account")),
+                .ok_or_else(|| fail("it ended without an account"))?,
+        };
+        if stop.is_stopped() {
+            return Err(StartError::Cancelled);
         }
+        new.make_ready(self.login_file())
+            .map_err(|err| failed(&err))?;
+        // When this one can't, because it ends or another service is busy with
+        // the login, the next step does.
+        if let Ok(changing) = self.only_step() {
+            self.settle_new(&changing).map_err(StartError::Failed)?;
+        }
+        Ok(account)
     }
-}
 
-impl SignIn {
     /// Held while the user signs in: two windows of other projects would
     /// write the same login.
-    fn only_window(&self) -> Result<FileLock, StartError> {
-        let failed = |err: io::Error| StartError::Failed(self.problem(&err.to_string()));
+    pub(crate) fn only_window(&self) -> Result<FileLock, String> {
+        let failed = |err: io::Error| self.problem(&err.to_string());
         self.make_dirs().map_err(failed)?;
         let file = open_or_make(&self.dir().join(LOCK_FILE)).map_err(failed)?;
         FileLock::take(file).map_err(|err| match err {
-            FileLockError::Taken => StartError::Failed(self.problem(
-                "you are signing in to it in the window of another project; \
-                 finish or cancel that first",
-            )),
+            FileLockError::Taken => self.problem(
+                "somebody signs in to it or out of it, here or in the window of \
+                 another project; finish or cancel that first",
+            ),
             FileLockError::Io(err) => failed(err),
         })
     }
+}
+
+/// An empty private directory at `dir`.
+fn empty_dir(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    ensure_private_dir(dir)
+}
+
+/// Waits for the browser's answer to `page`, for the program behind `zone`,
+/// when it comes to this computer.
+fn answers_of(page: &str, zone: PathBuf, stop: &RunStop) -> Result<Option<Answers>, String> {
+    let Some(expected) = Expected::of(page)? else {
+        return Ok(None);
+    };
+    let ruvi = std::env::var_os(SERVICES_ENV).ok_or("Ruvi's service isn't there")?;
+    expected
+        .wait(Path::new(&ruvi), zone, stop.clone())
+        .map(Some)
 }
 
 /// The page that a line of the driver asks to open.
@@ -162,44 +201,13 @@ fn page_of(line: &str) -> Option<String> {
     (plain && page.len() <= MAX_PAGE_BYTES && page.starts_with("https://")).then_some(page)
 }
 
-/// The port of this computer where `page` sends the browser at the end.
-fn callback_port(page: &str) -> Option<u16> {
-    let (_, query) = page.split_once('?')?;
-    let redirect = query.split('&').find_map(|p| p.strip_prefix(REDIRECT))?;
-    let redirect = redirect.to_ascii_lowercase();
-    let redirect = redirect.replace("%3a", ":").replace("%2f", "/");
-    let rest = LOOPBACK_URLS
-        .iter()
-        .find_map(|url| redirect.strip_prefix(url))?;
-    let port = rest.split('/').next()?.parse().ok()?;
-    (port >= FIRST_USER_PORT).then_some(port)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use serde_json::json;
 
     use super::*;
     use crate::config_backends::BackendConfig;
     use crate::shared::SharedDir;
-
-    #[test]
-    fn the_answer_comes_to_the_port_that_the_page_names() {
-        let page = |to: &str| format!("https://claude.com/authorize?code=true&{REDIRECT}{to}&s=1");
-        for (redirect, port) in [
-            ("http%3A%2F%2Flocalhost%3A45123%2Fcallback", Some(45123)),
-            ("http://127.0.0.1:45123", Some(45123)),
-            ("http%3A%2F%2Flocalhost%3A22%2Fcallback", None),
-            ("http%3A%2F%2Flocalhost%3A99999%2Fcallback", None),
-            ("https%3A%2F%2Fplatform.claude.com%2Fcallback", None),
-            ("http%3A%2F%2Flocalhost.evil.com%3A45123%2F", None),
-        ] {
-            assert_eq!(callback_port(&page(redirect)), port, "{redirect}");
-        }
-        assert_eq!(callback_port("https://claude.com/authorize"), None);
-    }
 
     #[test]
     fn only_a_plain_https_address_is_a_page() {
@@ -246,7 +254,7 @@ mod tests {
             SignIn::new(&shared, &data, agent, &config, Path::new("/d")).unwrap()
         };
         let first = of("one", "tool").only_window().unwrap();
-        let Err(StartError::Failed(why)) = of("other", "tool").only_window() else {
+        let Err(why) = of("other", "tool").only_window() else {
             panic!("two sign in at once");
         };
         assert!(why.contains("another project"), "{why}");

@@ -2,7 +2,7 @@
 //! was spent and may be, and the values to pick from. Only lines;
 //! `limits_view` asks the daemon and takes the keys.
 
-use ruvi_harnessd::spend_format::{format_tokens, format_usd};
+use ruvi_harnessd::spend_format::{format_tokens, format_usd, reached_soft_warning};
 use ruvi_plugin_sdk::protocol::{Span, Style};
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,8 @@ const STEPS: [u64; 3] = [1, 2, 5];
 /// How many limits above the one there is are offered.
 const HIGHER: usize = 3;
 const NO_LIMIT: &str = "no limit";
+const NEAR_LIMIT: &str = "near limit";
+const LIMIT_REACHED: &str = "limit reached";
 /// Columns of the parts of a line.
 const NAME_COLUMNS: usize = 21;
 const ABOUT_COLUMNS: usize = 20;
@@ -125,9 +127,13 @@ fn line(name: &str, about: &str, value: String, style: Style) -> Vec<Span> {
     ]
 }
 
-/// `$0.81 of $1.00`, or what was used when there is no limit.
+/// `$0.81 of $1.00, near limit`, or what was used when there is no limit.
 fn spent(figure: Figure, used: Used) -> (String, Style) {
-    let value = match used.cap {
+    let over = used.cap.is_some_and(|cap| used.used >= cap);
+    let near = used
+        .cap
+        .is_some_and(|cap| reached_soft_warning(used.used, cap));
+    let mut value = match used.cap {
         Some(cap) => {
             let used = match figure {
                 Figure::Cost => format_usd(used.used),
@@ -137,11 +143,13 @@ fn spent(figure: Figure, used: Used) -> (String, Style) {
         }
         None => format!("{}, {NO_LIMIT}", figure.show(used.used)),
     };
-    let near = used
-        .cap
-        .is_some_and(|cap| ruvi_harnessd::spend_format::reached_soft_warning(used.used, cap));
-    let over = used.cap.is_some_and(|cap| used.used >= cap);
-    let style = if near || over {
+    let style = if over {
+        value.push_str(", ");
+        value.push_str(LIMIT_REACHED);
+        Style::Warn
+    } else if near {
+        value.push_str(", ");
+        value.push_str(NEAR_LIMIT);
         Style::Warn
     } else {
         Style::Normal

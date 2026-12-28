@@ -6,12 +6,13 @@
 use std::path::Path;
 
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
-use ruvi_harness_sandbox::{EgressPolicy, ZoneASpec, ZoneLauncher};
+use ruvi_harness_sandbox::{EgressPolicy, Sandboxes, ZoneASpec};
 
 use crate::agent_home;
 use crate::agents_launch::{
     HOME_ENV, LaunchError, agent_limits, path_pairs, program_of, start_backend, tool_paths,
 };
+use crate::backend::ModelDescriptor;
 use crate::bare_zone::BareZone;
 use crate::config_backends::BackendConfig;
 
@@ -27,17 +28,15 @@ pub(crate) fn models_of(
     backend_id: &str,
     config: &BackendConfig,
     data_dir: &Path,
-    trampoline: &Path,
-) -> Result<Vec<String>, LaunchError> {
+    own_program: &Path,
+) -> Result<Vec<ModelDescriptor>, LaunchError> {
     let dir = data_dir.join(PROBE_DIR);
     // The sandbox wants a proxy. This one lets nothing through.
     let zone = BareZone::new(&dir, EgressPolicy::new([]))?;
     let memory = dir.join(MEMORY_DIR);
     ensure_private_dir(&memory)?;
-    // Its login and every other file of the user stay out.
-    let mut bare = config.clone();
-    bare.home_files.clear();
-    let home_of = agent_home::prepare(&bare, &zone.home, &memory)?;
+    // Its login stays out.
+    let home_of = agent_home::prepare(config, &zone.home, &memory)?;
 
     let path_var = config.search_path();
     let tools = tool_paths(config);
@@ -63,12 +62,12 @@ pub(crate) fn models_of(
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let launcher = ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref());
-    let (program, args) = program_of(config);
-    let (command, _guard) = launcher.zone_a_command(&spec, program.as_os_str(), &args)?;
+    let sandboxes = Sandboxes::new(own_program.to_path_buf());
+    let (program, args) = program_of(config)?;
+    let (sandbox, _guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 
-    let mut backend = start_backend(backend_id, config, command, &dir.join(LOG));
+    let mut backend = start_backend(backend_id, config, sandbox, &dir.join(LOG));
     let answered = backend.initialize();
     let _ = backend.shutdown();
-    Ok(answered?.models.into_iter().map(|model| model.id).collect())
+    Ok(answered?.models)
 }

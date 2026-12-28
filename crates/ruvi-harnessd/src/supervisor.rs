@@ -30,6 +30,7 @@ use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
+use crate::supervisor_turns::TURN_METHODS;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 use crate::team_goals::Goals;
@@ -86,7 +87,7 @@ pub struct Supervisor {
     pub(crate) quotas: Arc<QuotaEnforcer>,
     state: Arc<Mutex<SupervisorState>>,
     pub(crate) agents: AgentTable,
-    pub(crate) trampoline: Option<PathBuf>,
+    pub(crate) own_program: Option<PathBuf>,
     /// Ruvi's plugin sidecar directory, where agent drivers are installed.
     pub(crate) sidecars_dir: PathBuf,
     /// Shared blob/tree symbol caches and per-repository git readers.
@@ -172,7 +173,7 @@ impl Supervisor {
             quotas: Arc::new(quotas),
             state: Arc::new(Mutex::new(state)),
             agents,
-            trampoline: std::env::current_exe().ok(),
+            own_program: std::env::current_exe().ok(),
             sidecars_dir: default_sidecars_dir(),
             cartography: CartographyState::default(),
             explains: PendingExplains::default(),
@@ -180,11 +181,11 @@ impl Supervisor {
         }
     }
 
-    /// Uses `trampoline` as the `sandbox-exec` executable for agents
-    /// (default: this process's own executable).
+    /// Uses `own_program` as this program, for what sandboxes run of it
+    /// (default: the executable of this process).
     #[must_use]
-    pub fn with_trampoline(mut self, trampoline: PathBuf) -> Self {
-        self.trampoline = Some(trampoline);
+    pub fn with_own_program(mut self, own_program: PathBuf) -> Self {
+        self.own_program = Some(own_program);
         self
     }
 
@@ -236,7 +237,8 @@ impl Supervisor {
 
     /// Like [`Self::handle_request`], with the client end of the connection
     /// so a request can ask the client a question while it runs (harness ADR
-    /// `0004`). Only `agent/prompt` with `confirm: true` does.
+    /// `0004`). Only `agent/prompt` with `confirm: true` does, and the
+    /// `turn/watch` that shows its turn.
     pub fn handle_request_with(
         &self,
         message: &Value,
@@ -307,6 +309,7 @@ impl Supervisor {
             "limit/list" => self.handle_limit_list(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
+            _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
