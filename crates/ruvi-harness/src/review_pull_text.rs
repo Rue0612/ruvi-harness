@@ -7,6 +7,7 @@ use ruvi_harnessd::proofs::{GATES_NODE_ID, PROOFS_TAG};
 use serde_json::{Value, json};
 
 use crate::review::Work;
+use crate::review_proofs::PROOF_PROBLEMS_NODE_ID;
 use crate::review_sent::Sent;
 
 /// Over the changes, and over the tests. The tests ran before the user chose.
@@ -89,8 +90,12 @@ fn change(node: &Value) -> Option<Value> {
     Some(json!({ "text": text, "target": target }))
 }
 
-/// The line about the test or the checks of `node`.
+/// The line about the test or the checks of `node`. What stopped a test is
+/// only for the user.
 fn test(node: &Value) -> Option<Value> {
+    if node["id"] == PROOF_PROBLEMS_NODE_ID {
+        return None;
+    }
     if node["id"] == GATES_NODE_ID {
         let checks = node["body"].as_str()?;
         return Some(json!({ "text": format!("- {}", without_references(checks)) }));

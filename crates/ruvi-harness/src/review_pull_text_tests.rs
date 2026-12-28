@@ -3,6 +3,7 @@
 use super::*;
 use crate::chat::Target;
 use crate::review::Plan;
+use crate::review_proofs::problems_node;
 
 fn work(of_team: bool) -> Work {
     Work {
@@ -33,7 +34,8 @@ fn nodes() -> Vec<Value> {
 }
 
 /// A line about a change or a test says where it is, so that Ruvi can leave
-/// it out when the user rejects that change.
+/// it out when the user rejects that change. Why a test could not run is only
+/// for the user.
 #[test]
 fn the_text_has_the_agents_words_and_then_the_facts() {
     let gates = json!({ "id": GATES_NODE_ID, "title": "Checks", "body": "fmt: passed.",
@@ -43,7 +45,7 @@ fn the_text_has_the_agents_words_and_then_the_facts() {
     let pull = Pull {
         title: Some("Save on exit".to_owned()),
         text: Some("Saves the file on exit.".to_owned()),
-        tests: vec![proof, gates],
+        tests: vec![proof, gates, problems_node(&["a test timed out".to_owned()])],
         ..Pull::default()
     };
     let expected = json!({
