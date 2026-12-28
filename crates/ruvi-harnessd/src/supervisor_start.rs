@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::agent_accepted::WithAcceptedCode;
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
+use crate::agent_rules::{self, MAX_PROJECT_RULES_BYTES, PROJECT_RULES_FILE};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
@@ -58,6 +59,8 @@ struct Start<'a> {
     hold: Hold,
     /// The chat to go on with.
     resume: Option<&'a Chat>,
+    /// The user's saved files, when they were just looked up.
+    saved: Option<&'a str>,
 }
 
 impl Supervisor {
@@ -107,6 +110,7 @@ impl Supervisor {
                             lease_id,
                             hold,
                             resume: None,
+                            saved: Some(&start),
                         })
                     });
                 started.inspect_err(|_| {
@@ -186,6 +190,7 @@ impl Supervisor {
             lease_id,
             hold,
             resume: Some(chat),
+            saved: None,
         })
     }
 
@@ -227,12 +232,31 @@ impl Supervisor {
         }
     }
 
-    /// What the agent of a chat that goes on hears before anything else.
+    /// What the agent hears before anything else: the rules, when its
+    /// conversation starts, and what happened to a chat that goes on.
     fn told_at_start(&self, start: &Start<'_>) -> Result<Option<String>, RpcError> {
-        match start.resume {
-            Some(chat) => self.told_first(chat, start.hold.key()),
-            None => Ok(None),
+        let mut told = Vec::new();
+        if !start.resume.is_some_and(Chat::has_session) {
+            told.extend(self.rules(start.store, start.saved)?);
         }
+        if let Some(chat) = start.resume {
+            told.extend(self.told_first(chat, start.hold.key())?);
+        }
+        Ok((!told.is_empty()).then(|| told.join("\n\n")))
+    }
+
+    /// The user's rules and the project's, from the user's `saved` files and
+    /// never from an agent's (decision 0090).
+    fn rules(
+        &self,
+        store: &WorktreeStore,
+        saved: Option<&str>,
+    ) -> Result<Option<String>, RpcError> {
+        let project = saved
+            .map_or_else(|| self.saved_start(store), |saved| Ok(saved.to_owned()))
+            .and_then(|saved| store.text_at(&saved, PROJECT_RULES_FILE, MAX_PROJECT_RULES_BYTES))
+            .map_err(err_code(WORKTREE_ERROR))?;
+        Ok(agent_rules::tell(&self.config.rules, &project))
     }
 
     /// Starts the agent in its worktree and keeps its chat. Leaves nothing

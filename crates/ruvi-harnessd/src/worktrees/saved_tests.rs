@@ -129,3 +129,30 @@ fn a_chat_still_being_deleted_keeps_its_id() {
     fs::create_dir_all(store.chats.join(".deleting-claude-1-4242-0")).unwrap();
     assert_eq!(store.create("claude").unwrap().id, "claude-2");
 }
+
+#[test]
+fn a_file_is_read_from_the_version_alone() {
+    const NAME: &str = "RULES.md";
+    let fx = fixture();
+    let read = |commit: &str, most| store(&fx).text_at(commit, NAME, most).unwrap();
+    assert_eq!(read(&saved(&fx), 9), SavedText::None);
+
+    let path = fx.repo.join(NAME);
+    fs::write(&path, " one\n").unwrap();
+    let first = saved(&fx);
+    fs::write(&path, "another\n").unwrap();
+    assert_eq!(read(&first, 5), SavedText::Text(" one\n".to_owned()));
+    assert_eq!(
+        read(&first, 4),
+        SavedText::NotShown,
+        "longer than asked for"
+    );
+
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", &path).unwrap();
+    assert_eq!(read(&saved(&fx), 99), SavedText::NotShown);
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("inside"), "x").unwrap();
+    assert_eq!(read(&saved(&fx), 99), SavedText::None);
+}
