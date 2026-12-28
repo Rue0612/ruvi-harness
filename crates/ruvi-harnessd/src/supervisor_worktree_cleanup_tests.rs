@@ -251,7 +251,7 @@ fn a_worktree_the_user_locked_stays() {
     let fx = Fixture::new();
     let agent = fx.agent(1);
     let path = agent.path.to_str().unwrap();
-    git(fx.store.repo_root(), &["worktree", "lock", "--", path]);
+    git(fx.store.common_dir(), &["worktree", "lock", "--", path]);
     fx.assert_stays(&agent);
 }
 

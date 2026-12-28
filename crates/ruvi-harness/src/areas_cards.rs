@@ -9,7 +9,9 @@ use ruvi_harnessd::config::TeamKeys;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agents_map_cards::{DEFAULT, INFO, MAX_TEXT, MUTED, WARN, card_key, count, span};
+use crate::agents_map_cards::{
+    DEFAULT, INFO, MAX_MENU_TEXT, MAX_TEXT, MUTED, WARN, card_key, count, span,
+};
 use crate::areas_draft::{Draft, Team};
 use crate::areas_state::Goals;
 use crate::team_map_cards::FOLDER;
@@ -102,7 +104,7 @@ fn action(id: &str, label: &str, key: &str) -> Value {
 fn asking(id: &str, label: &str, key: &str, hint: &str) -> Value {
     let mut asks = action(id, label, key);
     asks["input"] = json!(true);
-    asks["placeholder"] = json!(cut_chars(hint, MAX_TEXT));
+    asks["placeholder"] = json!(cut_chars(hint, MAX_MENU_TEXT));
     asks
 }
 

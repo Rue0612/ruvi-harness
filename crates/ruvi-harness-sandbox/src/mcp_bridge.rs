@@ -1,7 +1,7 @@
 //! `mcp-bridge`: joins an agent's stdio MCP client to its MCP socket.
 //!
 //! ACP v1 requires agents to support only stdio MCP servers, so the daemon
-//! hands agents `<trampoline> mcp-bridge` as their MCP server. The bridge
+//! hands agents `<own program> mcp-bridge` as their MCP server. The bridge
 //! connects to the fixed in-zone socket ([`crate::ZONE_A_MCP_DIR`] /
 //! [`crate::MCP_SOCKET_NAME`]), takes no arguments, and only copies
 //! newline-delimited messages both ways, each at most
@@ -16,7 +16,7 @@ use std::thread;
 
 use crate::bounded_line::{BoundedLine, read_bounded_bytes};
 
-/// First argument selecting the bridge mode of the trampoline binaries.
+/// First argument selecting the bridge mode of the harness's programs.
 pub const MCP_BRIDGE_ARG: &str = "mcp-bridge";
 /// Largest MCP message, newline excluded, carried in either direction.
 pub const MAX_MCP_MESSAGE_BYTES: usize = 1024 * 1024;

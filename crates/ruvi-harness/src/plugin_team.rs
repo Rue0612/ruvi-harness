@@ -18,7 +18,7 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::tabs::{open_asking, open_chat};
-use super::{Plugin, show};
+use super::{Plugin, Session, show};
 use crate::agents_map::{AgentsMap, Wish};
 use crate::agents_map_cards::{MAX_TEXT, OPEN};
 use crate::ai_plan::{AiPlan, answer_of};
@@ -265,20 +265,15 @@ impl Doing {
 }
 
 impl Plugin {
-    /// Follows what the teams want from the user, where there may be teams.
-    pub(super) fn follow_teams(&self) {
-        let Some(session) = self.session.as_ref().filter(|_| self.has_ui()) else {
-            return;
-        };
-        let Some(root) = session.root.clone().filter(|_| session.config.teams) else {
-            return;
-        };
+    /// Follows what waits for the user: what the teams want, where there may
+    /// be teams, and what waits in the other Ruvis.
+    pub(super) fn follow_waits(&self, session: &Session) {
         let (host, chats) = (self.host.clone(), self.chats.clone());
-        tokio::spawn(
-            self.waits
-                .clone()
-                .follow(host, chats, root, session.socket().passive()),
-        );
+        let mut place = session.place();
+        // It runs by itself, so it must not start a daemon.
+        place.socket = place.socket.passive();
+        let waits = self.waits.clone();
+        tokio::spawn(waits.follow(host, chats, place, session.config.teams));
     }
 
     /// Takes a `ui/pending/open`: opens what the user answers there, or its
@@ -287,6 +282,14 @@ impl Plugin {
         let Ok(UiPendingOpenParams { id, map }) = serde_json::from_value(params) else {
             return;
         };
+        if let Some(it) = self.waits.find_elsewhere(&id) {
+            if map {
+                self.show_map(|map, host| async move { map.go_elsewhere(&host, &it).await });
+            } else {
+                self.tell_user(Level::Info, &it.to_string());
+            }
+            return;
+        }
         let Some(waits) = self.waits.find(&id) else {
             return self.tell_user(Level::Info, NOT_WAITING);
         };
@@ -329,6 +332,14 @@ impl Plugin {
     }
 
     fn show_card(&self, about: OnTeam) {
+        self.show_map(|map, host| async move { map.go_to(&host, &about).await });
+    }
+
+    /// Opens the map, or goes to the open one, and then does `after`.
+    fn show_map<T>(&self, after: impl FnOnce(AgentsMap, Host) -> T + Send + 'static)
+    where
+        T: Future<Output = ()> + Send,
+    {
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -336,7 +347,7 @@ impl Plugin {
         let keys = session.config.keys.clone();
         tokio::spawn(async move {
             match map.open(&host, chats, session.place(), &keys).await {
-                Ok(()) => map.go_to(&host, &about).await,
+                Ok(()) => after(map, host).await,
                 Err((level, problem)) => show(&host, true, level, problem).await,
             }
         });

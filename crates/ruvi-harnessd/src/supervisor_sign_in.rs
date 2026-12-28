@@ -104,13 +104,18 @@ impl Supervisor {
             .into_iter()
             .zip(accounts)
             .map(|(entry, account)| {
+                // Who is signed in needs no new site to look at the account. The
+                // sites come first otherwise: without them the driver fails too.
+                let signed_in = matches!(account, Ok(Some(_)));
+                let missing = entry.missing.filter(|_| !signed_in);
+                let problem = account.as_ref().err().filter(|_| missing.is_none());
                 json!({
                     "agent": entry.id,
                     "name": entry.name,
                     "program": entry.program,
                     "account": account.as_ref().ok(),
-                    "problem": account.as_ref().err().map(ToString::to_string),
-                    "missing": entry.missing,
+                    "problem": problem.map(ToString::to_string),
+                    "missing": missing,
                     "keptIn": entry.sign_in.kept(),
                 })
             })
@@ -122,8 +127,8 @@ impl Supervisor {
         let place = config.sign_in.as_ref()?;
         let sign_in = self.sign_in_of(id, &config)?;
         let missing = config
-            .sign_in_hosts_to_list()
-            .map(|hosts| hosts.into_iter().cloned().collect());
+            .sites_to_list()
+            .map(|sites| sites.into_iter().cloned().collect());
         Some(SignInEntry {
             id,
             name: place.name.clone(),
@@ -151,9 +156,9 @@ impl Supervisor {
 
     /// The login that the harness keeps for `agent`, if it keeps one.
     pub(crate) fn sign_in_of(&self, agent: &str, config: &BackendConfig) -> Option<SignIn> {
-        let trampoline = self.trampoline.as_deref()?;
+        let own_program = self.own_program.as_deref()?;
         let data_dir = self.collective.data_dir();
-        let sign_in = SignIn::new(&self.shared, data_dir, agent, config, trampoline)?;
+        let sign_in = SignIn::new(&self.shared, data_dir, agent, config, own_program)?;
         Some(sign_in.kept_alive_by(&self.life))
     }
 }
@@ -176,24 +181,16 @@ struct SignInEntry<'a> {
 type ProbeResult = Result<Option<Account>, SignInError>;
 
 /// Probes resolved sign-in entries in parallel up to [`MAX_CONCURRENT_SIGN_IN_PROBES`],
-/// skipping entries with missing egress hosts and preserving input order.
+/// preserving input order.
 fn probe_entries<F>(entries: &[SignInEntry<'_>], probe: &F) -> Vec<ProbeResult>
 where
     F: Fn(&SignIn) -> ProbeResult + Sync,
 {
-    let mut accounts: Vec<ProbeResult> = (0..entries.len()).map(|_| Ok(None)).collect();
-    let to_probe: Vec<usize> = entries
-        .iter()
-        .enumerate()
-        .filter_map(|(index, entry)| entry.missing.is_none().then_some(index))
-        .collect();
-    if to_probe.len() <= 1 {
-        for index in to_probe {
-            accounts[index] = probe(&entries[index].sign_in);
-        }
-        return accounts;
+    if entries.len() <= 1 {
+        return entries.iter().map(|entry| probe(&entry.sign_in)).collect();
     }
-    let workers = to_probe.len().min(MAX_CONCURRENT_SIGN_IN_PROBES);
+    let mut accounts: Vec<ProbeResult> = (0..entries.len()).map(|_| Ok(None)).collect();
+    let workers = entries.len().min(MAX_CONCURRENT_SIGN_IN_PROBES);
     let next = AtomicUsize::new(0);
     let batches: Vec<Vec<(usize, ProbeResult)>> = thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
@@ -201,11 +198,11 @@ where
                 scope.spawn(|| {
                     let mut done = Vec::new();
                     loop {
-                        let pos = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(&index) = to_probe.get(pos) else {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(entry) = entries.get(index) else {
                             break;
                         };
-                        done.push((index, probe(&entries[index].sign_in)));
+                        done.push((index, probe(&entry.sign_in)));
                     }
                     done
                 })
@@ -277,7 +274,7 @@ mod tests {
                 "kind": "driver",
                 "url": url,
                 "version": "0.1",
-                "egress_hosts": hosts,
+                "sites": hosts,
             }))
             .unwrap();
             config.agents.insert(id.to_owned(), agent);
@@ -286,14 +283,14 @@ mod tests {
     }
 
     #[test]
-    fn sign_ins_probes_in_parallel_preserves_order_and_skips_missing_hosts() {
+    fn sign_ins_probes_in_parallel_preserves_order_and_reports_missing_sites() {
         let tmp = tempfile::tempdir().unwrap();
         let supervisor = supervisor_with_agents(
             tmp.path(),
             &[
                 ("gamma", true),
                 ("alpha", true),
-                ("missing-host", false),
+                ("missing-site", false),
                 ("beta", true),
             ],
         );
@@ -308,6 +305,9 @@ mod tests {
                 .and_then(|n| n.to_str())
                 .unwrap_or("")
                 .to_owned();
+            if name == "agent-missing-site" {
+                return Err(SignInError::Failed("site not allowed".to_owned()));
+            }
             Ok(Some(Account {
                 name: Some(name),
                 plan: Some("pro".to_owned()),
@@ -316,7 +316,7 @@ mod tests {
         });
         let elapsed = start.elapsed();
 
-        assert_eq!(probed.load(Ordering::SeqCst), 3);
+        assert_eq!(probed.load(Ordering::SeqCst), 4);
         assert!(
             elapsed < Duration::from_millis(500),
             "expected parallel probes (~200ms), got {elapsed:?}"
@@ -326,11 +326,12 @@ mod tests {
             .iter()
             .map(|item| item["agent"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["alpha", "beta", "gamma", "missing-host"]);
+        assert_eq!(ids, ["alpha", "beta", "gamma", "missing-site"]);
         assert_eq!(list[0]["account"]["name"], "agent-alpha");
         assert_eq!(list[1]["account"]["name"], "agent-beta");
         assert_eq!(list[2]["account"]["name"], "agent-gamma");
         assert!(list[3]["account"].is_null());
+        assert!(list[3]["problem"].is_null());
         assert_eq!(list[3]["missing"], json!([LOGIN_HOST]));
     }
 

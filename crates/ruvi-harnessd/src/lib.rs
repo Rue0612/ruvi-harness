@@ -7,8 +7,8 @@
 //! ([`cartography`]),
 //! harness configuration ([`config`]) loaded directly from trusted user TOML
 //! ([`trusted_config`]), global cross-project quotas ([`quotas`]), the
-//! many-to-many `Task <-> Repository` registry ([`registry`]), the `0700` +
-//! `SO_PEERCRED` local Unix socket boundary ([`socket`]), the daemon client
+//! many-to-many `Task <-> Repository` registry ([`registry`]), the
+//! Unix sockets for this user only ([`socket`]), the daemon client
 //! ([`client`]), per-connection serving with asks back to the client
 //! ([`connection`], [`peer`]), the process and its end ([`daemon`],
 //! [`lifetime`], [`daemon_lock`], [`file_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
@@ -68,7 +68,7 @@ pub mod cartography;
 pub mod chats;
 #[cfg(unix)]
 pub mod client;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub mod clients;
 mod computer;
 pub mod config;
@@ -79,7 +79,7 @@ mod config_program;
 pub mod config_sign_in;
 #[cfg(unix)]
 pub mod connection;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub mod daemon;
 #[cfg(unix)]
 pub mod daemon_lock;
@@ -91,7 +91,7 @@ pub mod file_lock;
 pub mod git;
 pub mod git_config;
 pub mod git_reader;
-mod hidden_chars;
+pub mod hidden_chars;
 pub mod join;
 #[cfg(unix)]
 mod kept_turn;
@@ -124,6 +124,7 @@ pub mod shared;
 pub mod shim;
 #[cfg(unix)]
 pub mod sign_in;
+mod sign_in_answer;
 mod sign_in_new;
 mod sign_in_run;
 pub mod sign_in_start;

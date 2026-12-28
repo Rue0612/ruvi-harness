@@ -31,6 +31,7 @@ fn map(teams: &Teams) -> Cards {
     let scene = Scene {
         agents: &[],
         teams,
+        elsewhere: &std::collections::BTreeSet::new(),
         needs: &HashMap::new(),
         own: Some(Path::new("/p")),
         keys: &KeysConfig::default(),

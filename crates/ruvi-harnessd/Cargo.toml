@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "User-level zero-trust supervisor daemon for ruvi-harness (0700 Unix socket, SO_PEERCRED, worktrees, global quotas)"
+description = "User-level zero-trust supervisor daemon for ruvi-harness (private Unix sockets, worktrees, global quotas)"
 publish = false
 
 [dependencies]
@@ -18,13 +18,14 @@ sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+ruvi-plugin-sdk.workspace = true
 libc.workspace = true
 
 [[test]]
@@ -40,7 +41,7 @@ name = "backend_permissions"
 harness = false
 
 [[test]]
-name = "agent_spawn_thread"
+name = "agent_exit"
 harness = false
 
 [[test]]
@@ -48,7 +49,15 @@ name = "indexer"
 harness = false
 
 [[test]]
+name = "asked_sandboxes"
+harness = false
+
+[[test]]
 name = "sandboxes"
+harness = false
+
+[[test]]
+name = "inside_ruvi"
 harness = false
 
 [lints]

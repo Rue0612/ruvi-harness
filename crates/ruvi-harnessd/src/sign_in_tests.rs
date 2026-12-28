@@ -9,7 +9,7 @@ fn test_sign_in(data_dir: &Path, agent: &str) -> SignIn {
     let config: BackendConfig = serde_json::from_value(json!({
         "kind": "driver",
         "command": ["/opt/driver"],
-        "egress_hosts": ["login.example.com"],
+        "sites": ["login.example.com"],
         "sign_in": {
             "name": "Tool",
             "program": "Tool CLI",

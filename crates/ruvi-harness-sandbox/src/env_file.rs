@@ -7,8 +7,8 @@
 use std::collections::BTreeSet;
 use std::io;
 
-use crate::bwrap::WORKTREE_DOT_ENV;
 use crate::canary::is_sensitive_env_key;
+use crate::zone_specs::WORKTREE_DOT_ENV;
 
 /// Minimum length of a value the secret check looks for, to avoid false
 /// positives on trivial values like `0` or `false`.

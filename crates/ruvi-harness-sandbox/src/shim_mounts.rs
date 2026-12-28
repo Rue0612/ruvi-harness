@@ -1,7 +1,7 @@
 //! Where the command shims go in Zone A (command shims design §2.4).
 //!
 //! Every copy of a shimmed program on the agent's `PATH` is covered by a
-//! read-only mount of the trampoline, which answers as the shim when started
+//! read-only mount of the harness's program, which answers as the shim when started
 //! under that name. A copy the agent could write to cannot be covered that
 //! way, so the agent does not start (fail closed, like the worktree guards).
 //!
@@ -15,8 +15,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::bwrap::{SandboxError, ZoneASpec};
-use crate::bwrap_exec::is_executable_file;
+use crate::run_capped::is_executable_file;
+use crate::zone_specs::{SandboxError, ZoneASpec};
 
 /// The in-zone files to cover with the shim, canonical and sorted. Copies
 /// inside a hidden directory are left out: that directory is replaced whole.

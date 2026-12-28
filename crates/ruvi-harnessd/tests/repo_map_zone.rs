@@ -1,9 +1,10 @@
 //! `repo_map` over a real worktree: the committed files come from git's
 //! objects through the confined reader and parser helper, and the files the
 //! agent changed are read again in its Zone C, so the map shows the
-//! worktree as it is now. Needs bwrap, so it runs in Linux CI and is
+//! worktree as it is now. Needs Ruvi's service, so it runs in Linux CI and is
 //! skipped elsewhere.
 
+mod service;
 mod zone_c;
 
 use std::fs;
@@ -20,7 +21,7 @@ use ruvi_harnessd::supervisor::Supervisor;
 use ruvi_harnessd::supervisor_surgical_map::WorktreeMap;
 use ruvi_harnessd::worktrees::{AgentGit, WorktreeStore};
 use serde_json::json;
-use zone_c::{Leases, zone, zone_c_available};
+use zone_c::{Leases, zone};
 
 fn host_git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
@@ -37,22 +38,20 @@ fn host_git(dir: &Path, args: &[&str]) {
 /// show in the map as they are now, before any commit.
 #[test]
 fn the_map_shows_the_worktree_as_it_is_now() {
-    if !zone_c_available("repo_map_zone") {
+    if !service::is_there("repo_map_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
-    let worktree = tmp.path().join("worktree");
     fs::create_dir_all(repo.join("src")).unwrap();
     host_git(&repo, &["init", "-q", "-b", "main"]);
     fs::write(repo.join("src/lib.rs"), "pub fn kept() {}\n").unwrap();
     fs::write(repo.join("src/old.rs"), "pub fn gone() {}\n").unwrap();
     host_git(&repo, &["add", "."]);
     host_git(&repo, &["commit", "-q", "-m", "first"]);
-    host_git(
-        &repo,
-        &["worktree", "add", "-q", "-b", "agent", "../worktree"],
-    );
+    let store = WorktreeStore::open(&repo, &tmp.path().join("data")).unwrap();
+    let agent = store.create("agent").unwrap();
+    let worktree = agent.path;
     fs::write(
         worktree.join("src/lib.rs"),
         "pub fn kept() {}\n\npub fn added() {}\n",
@@ -64,8 +63,8 @@ fn the_map_shows_the_worktree_as_it_is_now() {
 
     let leases = Arc::new(Leases::default());
     let git = AgentGit::new(tmp.path().join("git"));
-    WorktreeStore::open(&repo, &tmp.path().join("data"))
-        .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
+    store
+        .sync_agent_git(&worktree, &agent.branch, &git)
         .unwrap();
     let zone = zone(&worktree, &git, &tmp.path().join("agent"), &leases);
     // Plan mode, the default: a map only reads.
@@ -83,7 +82,7 @@ fn the_map_shows_the_worktree_as_it_is_now() {
         None,
     ));
     let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default())
-        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+        .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
     let map = SurgicalMap::new(Box::new(WorktreeMap::new(supervisor, worktree, git, reads)));
 
     let text = map.repo_map(&json!({})).unwrap();
@@ -106,12 +105,11 @@ fn the_map_shows_the_worktree_as_it_is_now() {
 /// deleted in the worktree all produce exact `repo_map` output.
 #[test]
 fn multi_page_prefix_and_unindexed_worktree_walks() {
-    if !zone_c_available("repo_map_zone") {
+    if !service::is_there("repo_map_zone") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
-    let worktree = tmp.path().join("worktree");
     fs::create_dir_all(repo.join("crates/a/src")).unwrap();
     fs::create_dir_all(repo.join("crates/b/src")).unwrap();
     host_git(&repo, &["init", "-q", "-b", "main"]);
@@ -122,10 +120,9 @@ fn multi_page_prefix_and_unindexed_worktree_walks() {
     fs::write(repo.join("crates/b/src/b1.rs"), "pub fn beta_one() {}\n").unwrap();
     host_git(&repo, &["add", "."]);
     host_git(&repo, &["commit", "-q", "-m", "first"]);
-    host_git(
-        &repo,
-        &["worktree", "add", "-q", "-b", "agent", "../worktree"],
-    );
+    let store = WorktreeStore::open(&repo, &tmp.path().join("data")).unwrap();
+    let agent = store.create("agent").unwrap();
+    let worktree = agent.path;
     // Dirty file outside `crates/a/` prefix.
     fs::write(
         worktree.join("crates/b/src/b1.rs"),
@@ -136,8 +133,8 @@ fn multi_page_prefix_and_unindexed_worktree_walks() {
 
     let leases = Arc::new(Leases::default());
     let git = AgentGit::new(tmp.path().join("git"));
-    WorktreeStore::open(&repo, &tmp.path().join("data"))
-        .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
+    store
+        .sync_agent_git(&worktree, &agent.branch, &git)
         .unwrap();
     let zone = zone(&worktree, &git, &tmp.path().join("agent"), &leases);
     let mode = Arc::new(TurnMode::default());
@@ -154,7 +151,7 @@ fn multi_page_prefix_and_unindexed_worktree_walks() {
         None,
     ));
     let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default())
-        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+        .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
     let map = SurgicalMap::new(Box::new(WorktreeMap::new(
         supervisor,
         worktree.clone(),

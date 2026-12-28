@@ -160,3 +160,15 @@ fn a_card_offers_to_change_its_model() {
         &json!({ "id": MODEL, "label": "Change its model  sonnet", "key": "M" })
     );
 }
+
+/// Ruvi takes shorter texts in a card's menu than on the card, and refuses
+/// the whole map for one that is longer.
+#[test]
+fn a_long_model_name_stays_within_what_a_menu_takes() {
+    let mut listed = agent("/p", "c-1", "idle", None, None);
+    listed["model"] = json!("m".repeat(60));
+    let map = plain(&running(&[listed]), &HashMap::new(), None, "n");
+    let label = map.nodes[1]["actions"][2]["label"].as_str().unwrap();
+    assert!(label.starts_with("Change its model  mmm"), "{label}");
+    assert_eq!(label.chars().count(), 48);
+}
