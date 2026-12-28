@@ -38,7 +38,6 @@ pub mod agent_mcp;
 pub mod agent_mcp_service;
 pub mod agent_output;
 pub mod agent_output_read;
-pub mod agent_shell;
 pub mod agent_shell_cargo;
 pub mod agent_shell_cargo_zone;
 pub mod agent_shell_git;

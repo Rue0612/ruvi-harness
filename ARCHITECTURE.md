@@ -52,7 +52,7 @@ Console commands have three tiers:
 
 - **Tier 0:** built into the daemon, no shell. For example diagnostics.
 - **Tier 1:** allowlisted offline commands, in Zone C: `cargo check`, `test`, `clippy`, `fmt`, read-only Git, `pytest`.
-- **Tier 2:** anything else, including the network. It needs your approval, which shows the exact command. Agents get here with the `shell` tool, always in Zone C with no network ([0015](./docs/decisions/0015-shell-tool.md)).
+- **Tier 2:** anything else, including the network. It needs your approval, which shows the exact command. No tool of an agent gets here ([0089](./docs/decisions/0089-no-shell-tool.md)).
 
 Plan mode is read-only because the daemon refuses to write, not because a prompt says so.
 

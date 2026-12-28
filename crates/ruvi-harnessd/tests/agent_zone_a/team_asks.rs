@@ -2,11 +2,9 @@
 //! the call waits while its agent is closed, also after the daemon started
 //! again, and a yes runs that call once.
 
-use ruvi_harnessd::agent_shell::TOOL_SHELL;
 use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
-use super::fake_driver::tool_answer;
 use super::git::git;
 use super::team::{
     MANIFEST, goal_now, on, read, started_again, task_now, wait_for_no_agent, wait_until,
@@ -18,8 +16,10 @@ const TASK: &str = "ask";
 /// How the harness starts to tell an agent each answer.
 const ALLOWED: &str = "The user allowed this call, once.";
 const REFUSED: &str = "The user did not allow this call.";
-/// Counts how often it ran.
-const COMMAND: &str = "echo ran >> runs";
+/// The tool the driver asks for.
+pub const TOOL: &str = "Bash";
+/// Its input. The driver counts how often it ran it.
+pub const COMMAND: &str = "echo ran >> runs";
 const RUNS: &str = "runs";
 /// Where the agent keeps what its calls answered.
 const HEARD: &str = "heard";
@@ -29,20 +29,32 @@ pub fn is_answer(prompt: &str) -> bool {
     prompt.contains(ALLOWED) || prompt.contains(REFUSED)
 }
 
-/// Does the task as told, when it is this one. Runs in the agent.
-pub fn work(prompt: &str) -> Option<String> {
-    let ask = || tool_answer(TOOL_SHELL, &json!({ "command": COMMAND }));
+/// Whether `prompt` is for [`work`].
+pub fn needs_a_yes(prompt: &Value) -> bool {
+    let prompt = prompt.as_str().unwrap_or_default();
+    is_answer(prompt) || prompt.contains(&format!("Your task, `{TASK}`"))
+}
+
+/// Does the task as told. Runs in the driver: `ask` asks for the command, and
+/// the driver runs it on a yes.
+pub fn work(prompt: &str, ask: &mut dyn FnMut() -> String) {
+    let mut call = || {
+        let answer = ask();
+        if answer.starts_with("allow") {
+            let runs = std::fs::read_to_string(RUNS).unwrap_or_default();
+            std::fs::write(RUNS, format!("{runs}ran\n")).unwrap();
+        }
+        answer
+    };
     if prompt.contains(REFUSED) {
         std::fs::write("src/lib.rs", "pub fn ask() -> u32 {\n    1\n}\n").unwrap();
     } else if prompt.contains(ALLOWED) {
-        std::fs::write(HEARD, format!("{}\n---\n{}", ask(), ask())).unwrap();
-    } else if prompt.contains(&format!("Your task, `{TASK}`")) {
-        std::fs::write(RUNS, "").unwrap();
-        std::fs::write(HEARD, ask()).unwrap();
+        let first = call();
+        std::fs::write(HEARD, format!("{first}\n---\n{}", call())).unwrap();
     } else {
-        return None;
+        std::fs::write(RUNS, "").unwrap();
+        std::fs::write(HEARD, call()).unwrap();
     }
-    Some("done".to_owned())
 }
 
 fn plan() -> String {
@@ -84,7 +96,7 @@ fn waiting(sup: &Supervisor) -> Value {
     let task = task_now(&goal, TASK);
     let asks = task["asks"].as_array().unwrap();
     assert_eq!(asks.len(), 1, "{task}");
-    assert_eq!(asks[0]["tool"], TOOL_SHELL);
+    assert_eq!(asks[0]["tool"], TOOL);
     let input = json!({ "command": COMMAND }).to_string();
     assert_eq!(asks[0]["input"], input);
     task
@@ -130,7 +142,7 @@ pub fn a_call_waits_for_the_user() {
     assert_eq!(&again["agent"], agent, "the same agent goes on");
     let heard = read(&sup, &fx, agent, HEARD);
     let (first, second) = heard.split_once("---").unwrap();
-    assert!(first.contains("exited with status 0"), "{heard}");
+    assert!(first.starts_with("allow"), "{heard}");
     assert!(second.contains("they were asked"), "{heard}");
 
     answer(&sup, &again, false).unwrap();
