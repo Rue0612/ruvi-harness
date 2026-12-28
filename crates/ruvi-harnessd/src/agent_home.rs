@@ -1,5 +1,5 @@
 //! An agent's private home (harness ADR `0016`): read-only, with the files
-//! the user placed in it and the few directories the agent may write.
+//! its driver fixes and the few directories the agent may write.
 
 use std::fs;
 use std::io::{self, Write};
@@ -9,10 +9,7 @@ use std::path::{Path, PathBuf};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use crate::agents_launch::LaunchError;
-use crate::config_backends::{BackendConfig, expand_home};
-
-/// Owner-only permissions for the mount points of home files.
-pub(crate) const PRIVATE_FILE_MODE: u32 = 0o600;
+use crate::config_backends::BackendConfig;
 
 /// Permissions of the files a driver fixes. The read-only mount is what keeps
 /// the agent from changing them.
@@ -21,15 +18,15 @@ const FIXED_FILE_MODE: u32 = 0o400;
 /// How the sandbox mounts an agent's home.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct AgentHome {
-    /// The home itself, then each home file, as `(source, destination)`.
+    /// The home itself, then its login's directory, as `(source, destination)`.
     pub read_only: Vec<(PathBuf, PathBuf)>,
     /// Directories in the home that stay writable, as `(source,
     /// destination)`: what the agent keeps there outlives its home.
     pub writable: Vec<(PathBuf, PathBuf)>,
 }
 
-/// Fills `home`, an empty private directory, with the files the driver fixes,
-/// a mount point for each home file and the writable directories, which are kept in `memory`.
+/// Fills `home`, an empty private directory, with the files the driver fixes
+/// and the writable directories, which are kept in `memory`.
 pub(crate) fn prepare(
     config: &BackendConfig,
     home: &Path,
@@ -39,13 +36,7 @@ pub(crate) fn prepare(
         let dest = home.join(&file.target);
         write_fixed(&dest, &file.text).map_err(|err| LaunchError::HomeFile(dest.clone(), err))?;
     }
-    let mut read_only = vec![(home.to_path_buf(), home.to_path_buf())];
-    for file in &config.home_files {
-        let source = expand_home(&file.source);
-        let dest = home.join(&file.target);
-        mount_point(&source, &dest).map_err(|err| LaunchError::HomeFile(source.clone(), err))?;
-        read_only.push((source, dest));
-    }
+    let read_only = vec![(home.to_path_buf(), home.to_path_buf())];
     let mut writable = Vec::new();
     for dir in &config.home_writable {
         let (source, dest) = (memory.join(kept_name(dir)), home.join(dir));
@@ -75,20 +66,6 @@ fn write_fixed(dest: &Path, text: &str) -> io::Result<()> {
         .mode(FIXED_FILE_MODE)
         .open(dest)?
         .write_all(text.as_bytes())
-}
-
-/// An empty file at `dest`, which must exist before `bwrap` binds `source`
-/// over it. Fails when `source` cannot be found.
-fn mount_point(source: &Path, dest: &Path) -> io::Result<()> {
-    dest.parent().map_or(Ok(()), ensure_private_dir)?;
-    fs::metadata(source)?;
-    fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(PRIVATE_FILE_MODE)
-        .open(dest)
-        .map(drop)
 }
 
 #[cfg(test)]

@@ -1,13 +1,15 @@
 //! The steps of a sign-in that run at the same time, with a driver and a
-//! login that are made up. Nothing is confined here: a script stands for
-//! `bwrap` and only gives the driver its directory.
+//! login that are made up. Nothing is confined here: the test stands for
+//! Ruvi's service, and a script for the driver.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ruvi_plugin_sdk::services::{SERVICES_ENV, SandboxRequest};
 use serde_json::json;
 
 use super::*;
@@ -16,33 +18,28 @@ use crate::lifetime::Leaving;
 use crate::sign_in_start::{SigningIn, StartError};
 use crate::supervisor::Supervisor;
 
+#[path = "../tests/plain_service/mod.rs"]
+mod plain_service;
+
 const LONGEST: Duration = Duration::from_secs(20);
 /// `status` reads the login and writes it again once it may go on. `start`
 /// writes a new one.
 const PROGRAM: &str = r#"#!/bin/sh
-[ "$1" = --args ] && shift
-HOME=${0%/*/*}
-KEPT=$HOME/data/sign-in/agent-tool/kept
-dir=$KEPT
-while [ $# -gt 2 ]; do
-  [ "$1" = --bind ] && [ "$3" = "$KEPT" ] && dir=$2
-  shift
-done
 [ "$1" = sign-in ] || exit 0
 case "$2" in
   status)
-    login=$(cat "$dir/login")
+    login=$(cat "$TOOL_DIR/login")
     : > "$HOME"/renewing
     while [ ! -f "$HOME"/go ]; do sleep 0.02; done
-    echo "$login, renewed" > "$dir/login" ;;
+    echo "$login, renewed" > "$TOOL_DIR/login" ;;
   start)
-    echo new > "$dir/login"
-    echo of-new > "$dir/account"
+    echo new > "$TOOL_DIR/login"
+    echo of-new > "$TOOL_DIR/account"
     : > "$HOME"/started
     while [ -f "$HOME"/hold ]; do sleep 0.02; done
     [ ! -f "$HOME"/fails ] || exit 1 ;;
   end)
-    rm -f "$dir/login"
+    rm -f "$TOOL_DIR/login"
     echo '{"account":null}'
     exit 0 ;;
 esac
@@ -52,24 +49,40 @@ echo '{"account":{"name":"me","plan":null}}'
 /// Where a test runs, in a process of its own.
 const PLACE_ENV: &str = "RUVI_TEST_SIGN_IN_PLACE";
 
-/// Runs `test`, the one named `name`, in a process whose `PATH` starts with
-/// the script: `bwrap` comes from there and from nowhere else.
+/// What the script runs with, for a request of the driver: the login's
+/// directory is what is mounted there.
+fn script(place: &Path, request: &SandboxRequest) -> std::process::Command {
+    let kept = &request.env["TOOL_DIR"];
+    let mount = request.mounts.iter().find(|m| m.dest == Path::new(kept));
+    let dir = mount.and_then(|m| m.source.as_ref()).unwrap();
+    let step = request.args.len() - 2;
+    let mut asked = request.clone();
+    let script = place.join("script");
+    script.to_str().unwrap().clone_into(&mut asked.program);
+    asked.args.drain(..step);
+    let mut command = plain_service::plain(&asked);
+    command.env("TOOL_DIR", dir).env("HOME", place);
+    command
+}
+
+/// Runs `test`, the one named `name`, in a process that finds this one in the
+/// place of Ruvi's service.
 fn with_program(name: &str, test: impl FnOnce(&Fixture)) {
     if let Some(place) = std::env::var_os(PLACE_ENV) {
         test(&Fixture::new(PathBuf::from(place)));
         return;
     }
     let place = tempfile::tempdir().unwrap();
-    let programs = place.path().join("programs");
-    fs::create_dir(&programs).unwrap();
-    let bwrap = programs.join("bwrap");
-    fs::write(&bwrap, PROGRAM).unwrap();
-    fs::set_permissions(&bwrap, fs::Permissions::from_mode(0o755)).unwrap();
-    let path = std::env::var_os("PATH").unwrap();
-    let paths = std::iter::once(programs).chain(std::env::split_paths(&path));
+    let path = place.path().join("script");
+    fs::write(&path, PROGRAM).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let socket = place.path().join("ruvi.sock");
+    let folder = place.path().to_path_buf();
+    let listener = UnixListener::bind(&socket).unwrap();
+    plain_service::serve(listener, move |request| Ok(script(&folder, request)));
     let ran = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &format!("sign_in::race_tests::{name}")])
-        .env("PATH", std::env::join_paths(paths).unwrap())
+        .env(SERVICES_ENV, &socket)
         .env(PLACE_ENV, place.path())
         .output()
         .unwrap();

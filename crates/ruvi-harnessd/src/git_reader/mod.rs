@@ -32,7 +32,7 @@ mod watchdog;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ruvi_harness_sandbox::Sandboxes;
+use ruvi_harness_sandbox::{SandboxError, Sandboxes};
 
 use self::batch::{BatchProcess, Query};
 pub use self::confine::{GIT_PROGRAM_NAME, READER_CPU_SECS, ReaderSandbox, find_git};
@@ -101,15 +101,15 @@ impl GitReaderSpec {
     /// A spec with git and what makes a sandbox looked up in the daemon's `$PATH` and the
     /// default deadline.
     pub fn new(
-        trampoline: PathBuf,
+        own_program: PathBuf,
         shim_root: PathBuf,
         objects_dir: PathBuf,
     ) -> Result<Self, GitReadError> {
         let path_var = std::env::var_os("PATH");
         let git = find_git(path_var.as_deref()).ok_or(GitReadError::GitNotFound)?;
-        let sandboxes = Sandboxes::new(trampoline);
+        let sandboxes = Sandboxes::new(own_program);
         if !sandboxes.available() {
-            return Err(GitReadError::BubblewrapNotFound);
+            return Err(GitReadError::NoSandbox(SandboxError::NoService));
         }
         Ok(Self {
             sandboxes,

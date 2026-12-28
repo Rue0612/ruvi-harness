@@ -20,7 +20,7 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Value> {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     let (tx, calls) = unbounded_channel();
     std::thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept_verified() {
+        while let Ok(mut stream) = listener.accept() {
             let mut line = String::new();
             BufReader::new(stream.try_clone().unwrap())
                 .read_line(&mut line)

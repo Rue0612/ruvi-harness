@@ -56,7 +56,8 @@ impl Plugin {
         let mut plugin = Self { child, stdin, said };
         plugin.send(&json!({ "id": 1, "method": "initialize", "params": {
             "protocolVersion": 1, "ruviVersion": "0.1.0", "name": "ruvi-harness",
-            "granted": ["ui", "listen-local"], "dataDir": data, "root": project, "config": {} } }));
+            "granted": ["ui", "listen-local"], "dataDir": data, "root": project, "config": {},
+            "serviceSocket": data.join(DEFAULT_SOCKET_NAME) } }));
         plugin.send(&json!({ "method": "initialized" }));
         plugin
     }
@@ -110,7 +111,7 @@ fn read(out: &mut impl BufRead) -> Option<Value> {
 fn daemon(data: &Path) {
     let socket = DaemonSocket::bind(data.join(DEFAULT_SOCKET_NAME)).unwrap();
     std::thread::spawn(move || {
-        while let Ok((mut stream, _)) = socket.accept_verified() {
+        while let Ok(mut stream) = socket.accept() {
             let mut line = String::new();
             let mut input = BufReader::new(stream.try_clone().unwrap());
             input.read_line(&mut line).unwrap();

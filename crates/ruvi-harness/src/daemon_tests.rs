@@ -33,7 +33,7 @@ impl Played {
         let listener = DaemonSocket::bind(socket).unwrap();
         let played = self.clone();
         std::thread::spawn(move || {
-            while let Ok((mut stream, _)) = listener.accept_verified() {
+            while let Ok(mut stream) = listener.accept() {
                 let played = played.clone();
                 std::thread::spawn(move || played.answer(&mut stream));
             }
@@ -100,7 +100,7 @@ fn fx() -> Fx {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("daemon.sock");
     let ruvi = Ruvi::new();
-    let daemon = Daemon::started_by(ruvi.host.clone(), socket.clone());
+    let daemon = Daemon::started_by(ruvi.host.clone(), Some(socket.clone()));
     Fx {
         _dir: dir,
         socket,
@@ -142,31 +142,37 @@ async fn the_first_call_asks_ruvi_to_start_the_daemon() {
 }
 
 #[tokio::test]
-async fn a_failed_start_is_not_asked_again_until_the_user_does_something() {
+async fn a_failed_start_is_not_tried_again_until_the_user_does_something() {
     let mut fx = fx();
     let called = call(&fx.daemon, "agent/list");
-    let asked = fx.ruvi.call().await;
-    assert_eq!(asked["method"], "service/start");
-    fx.ruvi.host.complete(&json!({
-        "id": asked["id"],
-        "error": { "code": -32000, "message": "start failed" }
-    }));
+    fx.ruvi.refuse("service/start").await;
     let why = called.await.unwrap().unwrap_err();
-    assert!(why.contains("service did not start"), "{why}");
+    assert!(why.contains(start::NOT_STARTED_HERE), "{why}");
 
     let again = call(&fx.daemon, "agent/list").await.unwrap();
-    assert!(again.unwrap_err().contains("service did not start"));
-    assert!(fx.ruvi.is_quiet(), "not asked in a loop");
+    assert!(again.unwrap_err().contains(start::NOT_STARTED_HERE));
+    assert!(fx.ruvi.is_quiet(), "not tried in a loop");
 
     fx.daemon.new_action();
     let called = call(&fx.daemon, "agent/list");
-    let asked = fx.ruvi.call().await;
-    assert_eq!(asked["method"], "service/start");
-    fx.ruvi.host.complete(&json!({
-        "id": asked["id"],
-        "error": { "code": -32000, "message": "start failed" }
-    }));
+    fx.ruvi.refuse("service/start").await;
     called.await.unwrap().unwrap_err();
+}
+
+/// Then Ruvi tells the user what is missing, so it is asked anyway.
+#[tokio::test]
+async fn without_a_service_of_ruvi_nothing_is_looked_for() {
+    let mut ruvi = Ruvi::new();
+    let daemon = Daemon::started_by(ruvi.host.clone(), None);
+    let called = call(&daemon, "agent/list");
+    ruvi.refuse("service/start").await;
+    let why = called.await.unwrap().unwrap_err();
+    assert!(why.contains(start::NOT_STARTED_HERE), "{why}");
+
+    let quiet = DaemonClient::new(&daemon).quiet();
+    let asked = tokio::task::spawn_blocking(move || quiet.call("agent/list", &Value::Null));
+    asked.await.unwrap().unwrap_err();
+    assert!(ruvi.is_quiet());
 }
 
 #[tokio::test]

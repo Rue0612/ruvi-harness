@@ -150,16 +150,18 @@ pub(crate) struct Joiner {
 impl Supervisor {
     /// A joiner over the objects `reader` reads.
     pub(crate) fn joiner(&self, reader: GitReader) -> Result<Joiner, RpcError> {
-        let trampoline = self
-            .trampoline
-            .clone()
-            .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
+        let own_program = self.own_program.clone().ok_or_else(|| {
+            (
+                REVIEW_ERROR,
+                "the harness cannot find its own program".to_owned(),
+            )
+        })?;
         let staging_root = self.collective.data_dir().join(MERGE_STAGING_DIR);
         Ok(Joiner {
             reader,
-            merger: ConfinedMergeFile::new(trampoline.clone(), staging_root)
+            merger: ConfinedMergeFile::new(own_program.clone(), staging_root)
                 .map_err(err_code(REVIEW_ERROR))?,
-            parser: IndexerSymbolParser::new(trampoline).map_err(err_code(REVIEW_ERROR))?,
+            parser: IndexerSymbolParser::new(own_program).map_err(err_code(REVIEW_ERROR))?,
         })
     }
 }

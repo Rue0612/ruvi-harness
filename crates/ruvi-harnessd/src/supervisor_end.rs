@@ -146,7 +146,7 @@ impl Supervisor {
             Some(Err(err)) => (false, Some(err.to_string())),
             None => (false, None),
         };
-        let indexer = self.trampoline.as_deref().and_then(find_indexer);
+        let indexer = self.own_program.as_deref().and_then(find_indexer);
         status["retiring"] = json!(waiting.is_some());
         status["waitingFor"] = json!(waiting);
         status["configChanged"] = json!(changed);

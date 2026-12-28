@@ -122,7 +122,7 @@ pub(crate) struct ConsolePlace<'a> {
     /// The agent's own directory.
     pub(crate) agent_dir: &'a Path,
     /// The daemon's executable.
-    pub(crate) trampoline: &'a Path,
+    pub(crate) own_program: &'a Path,
     /// Ends the commands when the agent is stopped.
     pub(crate) commands: RunStop,
 }
@@ -157,13 +157,13 @@ impl Supervisor {
             git,
             own_git,
             agent_dir,
-            trampoline,
+            own_program,
             commands,
         } = place;
         let path_var = std::env::var_os(PATH_ENV);
-        let indexer = indexer_sandbox(trampoline);
+        let indexer = indexer_sandbox(own_program);
         let zone = Arc::new(ZoneCCommand {
-            sandboxes: Sandboxes::new(trampoline.to_path_buf()),
+            sandboxes: Sandboxes::new(own_program.to_path_buf()),
             leases: Arc::new(self.clone()),
             task_id: worktree.id.clone(),
             worktree: worktree.path.clone(),
@@ -460,13 +460,13 @@ fn ended_normally(report: &TurnReport) -> bool {
 }
 
 /// The confined parser helper for the syntax step, with the helper installed
-/// next to the daemon (`trampoline`).
-fn indexer_sandbox(trampoline: &Path) -> Option<IndexerSandbox> {
-    let sandboxes = Sandboxes::new(trampoline.to_path_buf());
+/// next to the daemon (`own_program`).
+fn indexer_sandbox(own_program: &Path) -> Option<IndexerSandbox> {
+    let sandboxes = Sandboxes::new(own_program.to_path_buf());
     if !sandboxes.available() {
         return None;
     }
-    let helper = find_indexer(trampoline)?;
+    let helper = find_indexer(own_program)?;
     Some(IndexerSandbox { sandboxes, helper })
 }
 
