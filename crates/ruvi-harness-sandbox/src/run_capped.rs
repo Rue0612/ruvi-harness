@@ -116,8 +116,7 @@ fn wait_child_until(
         let count = done.0.lock().unwrap_or_else(PoisonError::into_inner);
         if timed_out || stop.is_stopped() {
             drop(count);
-            let _ = child.kill();
-            child.wait()?;
+            end(child);
             return Ok((None, timed_out));
         }
         if *count < PIPE_READER_COUNT {
@@ -136,12 +135,18 @@ fn wait_child_until(
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            let _ = child.kill();
-            child.wait()?;
+            end(child);
             return Ok((None, true));
         }
         std::thread::sleep(remaining.min(POST_EOF_REAP_POLL));
     }
+}
+
+/// Ends the program and waits until it is gone. Whether it had started by then
+/// doesn't matter.
+fn end(child: &mut Running) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// The first executable file `name` in the absolute directories of `path_var`.
