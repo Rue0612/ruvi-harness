@@ -37,7 +37,7 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     let (tx, rx) = unbounded_channel();
     std::thread::spawn(move || {
-        while let Ok((stream, _)) = listener.accept_verified() {
+        while let Ok(stream) = listener.accept() {
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let mut writer = stream.try_clone().unwrap();

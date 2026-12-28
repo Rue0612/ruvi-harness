@@ -15,14 +15,14 @@ use crate::review_wire::Plan;
 fn daemon(dir: &Path, answer: Value) -> JoinHandle<Value> {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept_verified().unwrap();
+        let stream = listener.accept().unwrap();
         let mut writer = stream.try_clone().unwrap();
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).unwrap();
         let request: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(request["method"], REVIEW_PROOFS);
         let reply = if answer.is_null() {
-            json!({ "jsonrpc": "2.0", "id": request["id"], "error": { "code": -1, "message": "no bwrap" } })
+            json!({ "jsonrpc": "2.0", "id": request["id"], "error": { "code": -1, "message": "no sandbox" } })
         } else {
             json!({ "jsonrpc": "2.0", "id": request["id"], "result": answer })
         };
@@ -107,9 +107,9 @@ async fn a_refused_run_shows_why() {
     assert_eq!(nodes[0]["id"], PROOF_PROBLEMS_NODE_ID);
     assert_eq!(nodes[0]["kind"], "risk");
     assert_eq!(groups, Vec::<Value>::new());
-    assert!(nodes[0]["body"].as_str().unwrap().contains("no bwrap"));
+    assert!(nodes[0]["body"].as_str().unwrap().contains("no sandbox"));
     assert_eq!(errors.len(), 1);
-    assert!(errors[0].contains("no bwrap"));
+    assert!(errors[0].contains("no sandbox"));
     served.join().unwrap();
 }
 
@@ -161,7 +161,7 @@ async fn proof_log_and_retry_flow_actions_work_end_to_end() {
     let listener = DaemonSocket::bind(dir.path().join(DEFAULT_SOCKET_NAME)).unwrap();
     let served = std::thread::spawn(move || {
         for attempt in 0..2 {
-            let (stream, _) = listener.accept_verified().unwrap();
+            let stream = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
             let mut line = String::new();
             BufReader::new(stream).read_line(&mut line).unwrap();

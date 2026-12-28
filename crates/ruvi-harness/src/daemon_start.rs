@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use ruvi_harness_sandbox::bounded_line::{BoundedLine, read_bounded_line};
 use ruvi_harness_sandbox::unix_socket;
 use ruvi_plugin_sdk::protocol::{
-    Level, METHOD_NOT_FOUND, MessageParams, ServiceStartResult, ServiceState, methods,
+    Level, METHOD_NOT_FOUND, MessageParams, ServiceStartResult, methods,
 };
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
@@ -22,10 +22,8 @@ use super::RESTARTING;
 const ATTACH: &str = "daemon/attach";
 /// Most bytes of a line on the attached connection, which carries little.
 const ATTACH_LINE_BYTES: usize = 4096;
-const DECLINED: &str = "the harness's service was not started, because you said no. \
-                        Try again to be asked again";
 /// Ruvi itself shows the reason, with the log's path.
-const NOT_STARTED_HERE: &str = "the harness's service did not start";
+pub(super) const NOT_STARTED_HERE: &str = "the harness's service did not start";
 const OLD_RUVI: &str = "this Ruvi can't start the harness's service: update it";
 
 #[derive(Default)]
@@ -51,7 +49,7 @@ struct State {
 pub(super) struct Starter {
     host: Host,
     runtime: Handle,
-    socket: PathBuf,
+    socket: Option<PathBuf>,
     state: Mutex<State>,
     /// Told when a daemon that went away was replaced, or could not be.
     back: Condvar,
@@ -60,7 +58,7 @@ pub(super) struct Starter {
 }
 
 impl Starter {
-    pub(super) fn new(host: Host, socket: PathBuf) -> Self {
+    pub(super) fn new(host: Host, socket: Option<PathBuf>) -> Self {
         Self {
             host,
             runtime: Handle::current(),
@@ -128,7 +126,8 @@ impl Starter {
         if state.attached {
             return;
         }
-        let Ok(mut stream) = unix_socket::connect(&self.socket) else {
+        let socket = self.socket.as_deref();
+        let Some(mut stream) = socket.and_then(|path| unix_socket::connect(path).ok()) else {
             return;
         };
         let request = json!({ "jsonrpc": "2.0", "id": 1, "method": ATTACH });
@@ -220,10 +219,6 @@ fn why(err: &HostError) -> String {
 }
 
 fn read(answer: Value) -> Result<ServiceStartResult, String> {
-    let answer: ServiceStartResult = serde_json::from_value(answer)
-        .map_err(|err| format!("Ruvi's answer about the service is not understood: {err}"))?;
-    match answer.state {
-        ServiceState::Declined => Err(DECLINED.to_owned()),
-        ServiceState::Started | ServiceState::Running => Ok(answer),
-    }
+    serde_json::from_value(answer)
+        .map_err(|err| format!("Ruvi's answer about the service is not understood: {err}"))
 }

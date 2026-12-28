@@ -12,8 +12,8 @@ pub const MAX_LABEL_LEN: usize = 63;
 /// Isolation zone in the three-zone zero-trust model (ADR 0015).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Zone {
-    /// Zone A: agents and drivers under top-level `bwrap --unshare-all`
-    /// (without `--share-net`) + Landlock, bridged only to `proxy.sock`.
+    /// Zone A: agents and drivers, in a sandbox of Ruvi's service whose only
+    /// way out is `proxy.sock`.
     Agent,
     /// Zone B: `ruvi-harnessd` user supervisor daemon (Trusted Computing Base).
     Supervisor,

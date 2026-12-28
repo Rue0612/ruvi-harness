@@ -9,12 +9,12 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
-use crate::bwrap::WORKTREE_DOT_ENVRC;
 use crate::canary::{CanaryRegistry, is_sensitive_env_key, read_regular_env_file};
 use crate::env_file::{MIN_WATCHED_LEN, QUOTES, refused_in, watched_lines};
 use crate::env_overlay::{credential_word, too_many_values};
 use crate::envrc_word::{ShellWord, read_word};
 use crate::short_secret::{is_short, names_a_secret};
+use crate::zone_specs::WORKTREE_DOT_ENVRC;
 
 /// Starts of the public checksums that scripts pin downloads with.
 const CHECKSUM_PREFIXES: [&str; 3] = ["sha256-", "sha384-", "sha512-"];

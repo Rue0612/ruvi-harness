@@ -1,8 +1,10 @@
-//! Unit tests for Zone A / Zone C bubblewrap argument generation and guards.
+//! Unit tests for what Zones A and C ask of Ruvi's service, and their guards.
 
 use std::fs;
 
-use crate::bwrap_args::bwrap_args;
+use ruvi_plugin_sdk::services;
+
+use crate::ask::wire;
 use crate::policy::ResourceLimits;
 use crate::worktree_guards::{DEV_NULL, collect_worktree_guards_for_test};
 
@@ -19,24 +21,34 @@ fn no_link(dir: &Path) -> ZoneGit<'_> {
 fn place() -> Sandboxes {
     Sandboxes {
         own_program: PathBuf::from("/usr/bin/ruvi-harnessd"),
-        bubblewrap: None,
+        service: None,
     }
 }
 
-/// The arguments of `bwrap` for `program` in Zone A.
-fn zone_a_args(spec: &ZoneASpec<'_>, empty: &Path, program: &str) -> (Vec<OsString>, StubGuard) {
+/// What is asked for `program` in Zone A.
+fn zone_a(spec: &ZoneASpec<'_>, program: &str) -> (services::SandboxRequest, StubGuard) {
     let place = place();
     let (request, guard) = place
-        .zone_a_request(spec, empty, OsStr::new(program), &[])
+        .zone_a_request(spec, OsStr::new(program), &[])
         .unwrap();
-    (bwrap_args(&place.own_program, &request), guard)
+    (wire(&place.own_program, &request).unwrap(), guard)
 }
 
-/// The arguments of `bwrap` for `cargo` in Zone C.
-fn zone_c_args(spec: &ZoneCSpec<'_>, empty: &Path, args: &[&str]) -> (Vec<OsString>, StubGuard) {
+/// What is asked for `cargo` in Zone C.
+fn zone_c(spec: &ZoneCSpec<'_>, args: &[&str]) -> (services::SandboxRequest, StubGuard) {
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-    let (request, guard) = zone_c_request(spec, empty, OsStr::new("cargo"), &args).unwrap();
-    (bwrap_args(&place().own_program, &request), guard)
+    let (request, guard) = zone_c_request(spec, OsStr::new("cargo"), &args).unwrap();
+    (wire(&place().own_program, &request).unwrap(), guard)
+}
+
+/// What stands at `dest`: its source, and whether it can be changed.
+fn mounted(
+    asked: &services::SandboxRequest,
+    dest: impl AsRef<Path>,
+) -> Option<(Option<&Path>, bool)> {
+    let mut mounts = asked.mounts.iter();
+    let mount = mounts.find(|mount| mount.dest == dest.as_ref())?;
+    Some((mount.source.as_deref(), mount.write))
 }
 
 /// Both zones mount the link they are given over the worktree's `.git`,
@@ -48,27 +60,26 @@ fn the_worktrees_git_file_is_replaced() {
     fs::create_dir(&wt).unwrap();
     fs::write(wt.join(".git"), "gitdir: /shared\n").unwrap();
     let mut mounts = BTreeMap::new();
-    let guard = collect_worktree_guards(&mut mounts, &wt, &link, tmp.path(), None).unwrap();
+    let guard = collect_worktree_guards(&mut mounts, &wt, &link, None).unwrap();
     assert_eq!(mounts.get(&wt.join(".git")), Some(&Mount::read_only(link)));
     assert!(!guard.absent_files().contains(&wt.join(".git")));
 }
 
 #[test]
-fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
+fn an_agent_reaches_only_its_proxy_and_a_command_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let wt = tmp.path().join("worktree");
     let git_dir = tmp.path().join("git");
     let agent_tmp = tmp.path().join("tmp");
     let proxy_dir = tmp.path().join("proxy");
-    let empty_ro = tmp.path().join("empty");
     let canary_env = tmp.path().join("canary.env");
-    for d in [&wt, &git_dir, &agent_tmp, &proxy_dir, &empty_ro] {
+    for d in [&wt, &git_dir, &agent_tmp, &proxy_dir] {
         fs::create_dir_all(d).unwrap();
     }
     fs::write(wt.join(".env"), "SECRET=real\n").unwrap();
     fs::write(&canary_env, "SECRET=RUVI_CANARY_deadbeef\n").unwrap();
 
-    let zone_a = ZoneASpec {
+    let spec_a = ZoneASpec {
         worktree: &wt,
         git: no_link(&git_dir),
         tmp_dir: &agent_tmp,
@@ -86,30 +97,24 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let (a_args, a_guard) = zone_a_args(&zone_a, &empty_ro, "claude");
-    assert!(!a_args.iter().any(|a| a == "--share-net"));
-    assert!(a_args.iter().any(|a| a == "--unshare-all"));
-    assert!(a_args.iter().any(|a| a == "--clearenv"));
+    let (asked, a_guard) = zone_a(&spec_a, "agent");
     let relayed = Path::new(crate::ZONE_A_PROXY_DIR).join(crate::DEFAULT_PROXY_SOCKET_NAME);
-    assert!(
-        a_args
-            .windows(2)
-            .any(|w| w[0] == crate::PROXY_SOCKET_FLAG && w[1] == relayed.as_os_str()),
-        "Zone A relays its proxy socket: {a_args:?}"
-    );
-    let mount = [
-        OsStr::new("--ro-bind"),
-        proxy_dir.as_os_str(),
-        OsStr::new(crate::ZONE_A_PROXY_DIR),
-    ];
-    assert!(a_args.windows(mount.len()).any(|w| w == mount));
+    assert_eq!(asked.program, "/usr/bin/ruvi-harnessd");
+    let through = [crate::ZONE_RELAY_ARG, crate::PROXY_SOCKET_FLAG];
+    assert_eq!(asked.args[..2], through);
     assert_eq!(
-        a_args
-            .iter()
-            .filter(|a| *a == proxy_dir.as_os_str())
-            .count(),
+        asked.args[2..],
+        [relayed.to_str().unwrap(), "--", "agent"],
+        "Zone A relays its proxy socket"
+    );
+    assert!(asked.loopback && asked.sockets.is_empty());
+    let mount = mounted(&asked, crate::ZONE_A_PROXY_DIR);
+    assert_eq!(mount, Some((Some(proxy_dir.as_path()), false)));
+    let text = serde_json::to_string(&asked).unwrap();
+    assert_eq!(
+        text.matches(proxy_dir.to_str().unwrap()).count(),
         1,
-        "the zone never sees where it is on the host: {a_args:?}"
+        "the zone never sees where it is on the host: {text}"
     );
     assert_eq!(a_guard.absent_dirs().len(), PROTECTED_WORKTREE_DIRS.len());
     // Absent `.git` is guarded alongside every entry in `PROTECTED_WORKTREE_FILES`.
@@ -118,7 +123,7 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         PROTECTED_WORKTREE_FILES.len() + 1
     );
 
-    let zone_c = ZoneCSpec {
+    let spec_c = ZoneCSpec {
         worktree: &wt,
         git: no_link(&git_dir),
         tmp_dir: &agent_tmp,
@@ -130,33 +135,23 @@ fn zone_a_and_c_never_emit_share_net_and_always_isolate_namespaces() {
         timeout: DEFAULT_CONSOLE_TIMEOUT,
         extra_env: &[],
     };
-    let (c_args, _c_guard) = zone_c_args(&zone_c, &empty_ro, &["test"]);
-    assert!(!c_args.iter().any(|a| a == "--share-net"));
-    assert!(!c_args.iter().any(|a| a == "--network"));
-
-    // Canary .env overlay must appear after the worktree RW bind.
-    let wt_pos = c_args.iter().position(|a| a == wt.as_os_str()).unwrap();
-    let env_pos = c_args
-        .iter()
-        .position(|a| a == wt.join(".env").as_os_str())
-        .unwrap();
-    assert!(env_pos > wt_pos);
+    let (asked, _guard) = zone_c(&spec_c, &["test"]);
+    assert_eq!((asked.program.as_str(), asked.loopback), ("cargo", false));
+    let env = mounted(&asked, wt.join(".env"));
+    assert_eq!(env, Some((Some(canary_env.as_path()), false)));
 }
 
 #[test]
 fn stub_guard_removes_only_empty_absent_stubs() {
     let tmp = tempfile::tempdir().unwrap();
     let wt = tmp.path().join("wt");
-    let empty_dir = tmp.path().join("empty_guard");
     fs::create_dir_all(&wt).unwrap();
-    fs::create_dir_all(&empty_dir).unwrap();
 
     // Pre-existing config dir must NOT be touched by StubGuard.
     fs::create_dir_all(wt.join(".claude")).unwrap();
     fs::write(wt.join(".claude/keep.json"), "{}").unwrap();
 
-    let guard =
-        collect_worktree_guards_for_test(&wt, Path::new(DEV_NULL), &empty_dir, None).unwrap();
+    let guard = collect_worktree_guards_for_test(&wt, Path::new(DEV_NULL), None).unwrap();
     assert_eq!(guard.absent_dirs(), &[wt.join(".ruvi"), wt.join(".cargo")]);
     assert_eq!(
         guard.absent_files(),
@@ -169,7 +164,7 @@ fn stub_guard_removes_only_empty_absent_stubs() {
         ]
     );
 
-    // Simulate mount-point stubs created by bwrap on the host.
+    // Simulate mount-point stubs created by a sandbox on the host.
     fs::create_dir_all(wt.join(".ruvi")).unwrap();
     fs::create_dir_all(wt.join(".cargo")).unwrap();
     for file in [
@@ -205,19 +200,17 @@ fn symlinked_protected_path_in_worktree_is_rejected() {
     let tmp = tempfile::tempdir().unwrap();
     let wt = tmp.path().join("wt");
     let outside = tmp.path().join("outside");
-    let empty_dir = tmp.path().join("empty");
-    for d in [&wt, &outside, &empty_dir] {
+    for d in [&wt, &outside] {
         fs::create_dir_all(d).unwrap();
     }
     symlink(&outside, wt.join(".claude")).unwrap();
 
-    let err =
-        collect_worktree_guards_for_test(&wt, Path::new(DEV_NULL), &empty_dir, None).unwrap_err();
+    let err = collect_worktree_guards_for_test(&wt, Path::new(DEV_NULL), None).unwrap_err();
     assert!(matches!(err, SandboxError::PathEscape(_)));
 }
 
 #[test]
-fn run_zone_c_fails_closed_when_bwrap_missing_on_linux() {
+fn run_zone_c_fails_closed_with_nobody_to_ask() {
     let tmp = tempfile::tempdir().unwrap();
     let spec = ZoneCSpec {
         worktree: tmp.path(),
@@ -235,7 +228,7 @@ fn run_zone_c_fails_closed_when_bwrap_missing_on_linux() {
         .run_zone_c(&spec, OsStr::new("true"), &[])
         .unwrap_err();
     #[cfg(target_os = "linux")]
-    assert!(matches!(err, SandboxError::BubblewrapMissing));
+    assert!(matches!(err, SandboxError::NoService));
     #[cfg(not(target_os = "linux"))]
     assert!(matches!(err, SandboxError::UnsupportedPlatform));
 }
@@ -246,8 +239,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
     let wt = tmp.path().join("worktree");
     let agent_tmp = tmp.path().join("tmp");
     let proxy_dir = tmp.path().join("proxy");
-    let empty_ro = tmp.path().join("empty");
-    for d in [&wt, &agent_tmp, &proxy_dir, &empty_ro] {
+    for d in [&wt, &agent_tmp, &proxy_dir] {
         fs::create_dir_all(d).unwrap();
     }
     let tool = tmp.path().join("tools");
@@ -274,32 +266,21 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
     let policy = spec.policy();
     assert!(policy.execute.contains(&tool) && policy.read.contains(&tool));
     assert!(policy.read.contains(&placed) && !policy.write.contains(&placed));
-    let (args, _guard) = zone_a_args(&spec, &empty_ro, "agent");
-    assert!(
-        args.windows(3).any(|w| w[0] == "--ro-bind"
-            && w[1] == login.as_os_str()
-            && w[2] == placed.as_os_str()),
-        "read-only file bind: {args:?}"
-    );
-    let bind_at = |dest: &Path| args.iter().position(|a| a == dest.as_os_str()).unwrap();
-    assert!(
-        bind_at(&agent_tmp) < bind_at(&placed),
-        "the file is mounted over its writable parent: {args:?}"
-    );
+    let (asked, _guard) = zone_a(&spec, "agent");
+    let file = mounted(&asked, &placed);
+    assert_eq!(file, Some((Some(login.as_path()), false)));
 }
 
 /// A read-only home inside the writable temporary directory, a file placed in
-/// it, and the one directory of it that stays writable: each is mounted after
-/// the directory around it.
+/// it, and the one directory of it that stays writable.
 #[test]
 fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
     let tmp = tempfile::tempdir().unwrap();
     let wt = tmp.path().join("worktree");
     let agent_tmp = tmp.path().join("tmp");
-    let empty_ro = tmp.path().join("empty");
     let home = agent_tmp.join("home");
     let sessions = home.join(".agent/sessions");
-    for d in [&wt, &sessions, &empty_ro] {
+    for d in [&wt, &sessions] {
         fs::create_dir_all(d).unwrap();
     }
     let (login, placed) = (tmp.path().join("login"), home.join(".agent/login"));
@@ -322,29 +303,21 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let (args, _guard) = zone_a_args(&spec, &empty_ro, "agent");
-    let mount = |flag: &str, dest: &Path| {
-        args.windows(3)
-            .position(|w| w[0] == flag && w[2] == dest.as_os_str())
-            .unwrap_or_else(|| panic!("no {flag} at {}: {args:?}", dest.display()))
-    };
-    let around = mount("--bind-try", &agent_tmp);
-    let read_only = mount("--ro-bind", &home);
-    assert!(around < read_only, "{args:?}");
-    assert!(read_only < mount("--ro-bind", &placed), "{args:?}");
-    let writable = mount("--bind", &sessions);
-    assert!(read_only < writable, "{args:?}");
-    assert_eq!(
-        args[writable + 1],
-        kept.as_os_str(),
-        "kept outside the home"
-    );
+    let (asked, _guard) = zone_a(&spec, "agent");
+    assert!(asked.write.contains(&agent_tmp));
+    for (source, dest, write) in [
+        (&home, &home, false),
+        (&login, &placed, false),
+        (&kept, &sessions, true),
+    ] {
+        let mount = mounted(&asked, dest);
+        assert_eq!(mount, Some((Some(source.as_path()), write)), "{dest:?}");
+    }
 }
 
 /// The agent's MCP directory is mounted read-only at the fixed in-zone path,
 /// so its MCP config can name one constant socket and the agent cannot unlink
 /// or replace the daemon's socket. Without a directory nothing is mounted.
-/// With one, the trampoline is executable for the `mcp-bridge`.
 #[test]
 fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
     let tmp = tempfile::tempdir().unwrap();
@@ -352,8 +325,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
     let agent_tmp = tmp.path().join("tmp");
     let proxy_dir = tmp.path().join("proxy");
     let mcp_dir = tmp.path().join("mcp");
-    let empty_ro = tmp.path().join("empty");
-    for d in [&wt, &agent_tmp, &proxy_dir, &mcp_dir, &empty_ro] {
+    for d in [&wt, &agent_tmp, &proxy_dir, &mcp_dir] {
         fs::create_dir_all(d).unwrap();
     }
     let mut spec = ZoneASpec {
@@ -374,33 +346,21 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let (args, _guard) = zone_a_args(&spec, &empty_ro, "agent");
-    assert!(
-        args.windows(3).any(|w| w[0] == "--ro-bind"
-            && w[1] == mcp_dir.as_os_str()
-            && w[2] == crate::ZONE_A_MCP_DIR),
-        "MCP dir bind: {args:?}"
-    );
+    let (asked, _guard) = zone_a(&spec, "agent");
+    let mount = mounted(&asked, crate::ZONE_A_MCP_DIR);
+    assert_eq!(mount, Some((Some(mcp_dir.as_path()), false)));
     assert!(
         !spec.policy().write.iter().any(|p| p == &mcp_dir),
         "the agent gets no write right on its MCP directory"
     );
-    // The agent runs `<trampoline> mcp-bridge` as its MCP server, so Landlock
-    // must let it execute the trampoline, and only when it has an MCP socket.
-    let executes_trampoline = |args: &[std::ffi::OsString]| {
-        args.windows(2)
-            .any(|w| w[0] == crate::EXECUTE_FLAG && w[1] == place().own_program.as_os_str())
-    };
-    assert!(executes_trampoline(&args), "{args:?}");
 
     spec.mcp_socket_dir = None;
-    let (args, _guard) = zone_a_args(&spec, &empty_ro, "agent");
-    assert!(!args.iter().any(|a| a == crate::ZONE_A_MCP_DIR), "{args:?}");
-    assert!(!executes_trampoline(&args), "{args:?}");
+    let (asked, _guard) = zone_a(&spec, "agent");
+    assert_eq!(mounted(&asked, crate::ZONE_A_MCP_DIR), None);
 }
 
 /// Zone C must allow both writing and executing inside an isolated
-/// `CARGO_TARGET_DIR` (Landlock strips `Execute` from `write`), while keeping
+/// `CARGO_TARGET_DIR` (the write right alone runs nothing), while keeping
 /// `tmp_dir`, `git_common_dir`, and `canary_env_file` non-executable and
 /// preserving offline isolation.
 #[test]
@@ -410,9 +370,8 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
     let git_dir = tmp.path().join("git");
     let cmd_tmp = tmp.path().join("tmp");
     let target_dir = tmp.path().join("target-head");
-    let empty_ro = tmp.path().join("empty");
     let canary_env = tmp.path().join("canary.env");
-    for d in [&wt, &git_dir, &cmd_tmp, &target_dir, &empty_ro] {
+    for d in [&wt, &git_dir, &cmd_tmp, &target_dir] {
         fs::create_dir_all(d).unwrap();
     }
     fs::write(&canary_env, "SECRET=RUVI_CANARY_deadbeef\n").unwrap();
@@ -439,35 +398,10 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
     assert!(!policy.write.contains(&git_dir), "{policy:?}");
     assert!(!policy.write.contains(&canary_env), "{policy:?}");
 
-    let (args, _guard) = zone_c_args(&spec, &empty_ro, &["test", "--offline"]);
-    assert!(
-        args.windows(3).any(|w| w[0] == "--bind-try"
-            && w[1] == target_dir.as_os_str()
-            && w[2] == target_dir.as_os_str()),
-        "CARGO_TARGET_DIR must stay mounted RW: {args:?}"
-    );
-    assert!(
-        !args.windows(3).any(|w| w[0] == "--ro-bind-try"
-            && w[1] == target_dir.as_os_str()
-            && w[2] == target_dir.as_os_str()),
-        "CARGO_TARGET_DIR must not be downgraded to RO: {args:?}"
-    );
-    assert!(
-        args.windows(3).any(|w| w[0] == "--setenv"
-            && w[1] == "CARGO_TARGET_DIR"
-            && w[2] == target_dir.as_os_str()),
-        "CARGO_TARGET_DIR env var missing: {args:?}"
-    );
-    assert!(
-        args.windows(2)
-            .any(|w| w[0] == crate::WRITE_FLAG && w[1] == target_dir.as_os_str()),
-        "trampoline --write for CARGO_TARGET_DIR missing: {args:?}"
-    );
-    assert!(
-        args.windows(2)
-            .any(|w| w[0] == crate::EXECUTE_FLAG && w[1] == target_dir.as_os_str()),
-        "trampoline --execute for CARGO_TARGET_DIR missing: {args:?}"
-    );
-    assert!(!args.iter().any(|a| a == "--share-net"), "{args:?}");
-    assert!(!args.iter().any(|a| a == crate::NETWORK_FLAG), "{args:?}");
+    let (asked, _guard) = zone_c(&spec, &["test", "--offline"]);
+    assert!(asked.write.contains(&target_dir) && asked.execute.contains(&target_dir));
+    assert_eq!(mounted(&asked, &target_dir), None);
+    let set = asked.env.get("CARGO_TARGET_DIR").map(String::as_str);
+    assert_eq!(set, target_dir.to_str());
+    assert!(!asked.loopback);
 }

@@ -387,7 +387,7 @@ fn git_dir_of_comes_from_the_repository_records() {
     );
 }
 
-/// Creates the empty mode-0444 mount points `bwrap` leaves on the host.
+/// Creates the empty mode-0444 mount points bubblewrap leaves on the host.
 #[cfg(unix)]
 fn plant_placeholders(worktree: &Path) {
     use std::os::unix::fs::PermissionsExt;

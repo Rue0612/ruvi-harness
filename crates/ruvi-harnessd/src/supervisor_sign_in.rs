@@ -121,9 +121,9 @@ impl Supervisor {
 
     /// The login that the harness keeps for `agent`, if it keeps one.
     pub(crate) fn sign_in_of(&self, agent: &str, config: &BackendConfig) -> Option<SignIn> {
-        let trampoline = self.trampoline.as_deref()?;
+        let own_program = self.own_program.as_deref()?;
         let data_dir = self.collective.data_dir();
-        let sign_in = SignIn::new(&self.shared, data_dir, agent, config, trampoline)?;
+        let sign_in = SignIn::new(&self.shared, data_dir, agent, config, own_program)?;
         Some(sign_in.kept_alive_by(&self.life))
     }
 }

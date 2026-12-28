@@ -1,146 +1,118 @@
-//! Where the daemon's clients come from: its own socket, or Ruvi's service,
-//! which checks them outside the daemon's sandbox (decision `0082`). Never
-//! both, and never the first because the second doesn't work.
+//! The daemon's clients: Ruvi's service opens and checks each connection
+//! outside the daemon's sandbox, and passes it in (decision `0082`). The
+//! daemon itself never listens (decision `0083`).
 
-use std::ffi::OsString;
+use std::ffi::OsStr;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use ruvi_harness_sandbox::unix_socket;
+use ruvi_harness_sandbox::SERVICES_ENV;
 
 use crate::connection::{ConnectionLimiter, MAX_DAEMON_CONNECTIONS, serve_connection};
 use crate::log::say;
-use crate::socket::DaemonSocket;
+use crate::services::{Connections, Services};
 use crate::supervisor::Supervisor;
 
-#[cfg(target_os = "linux")]
-#[path = "clients_passed.rs"]
-mod passed;
+/// Longest a daemon that left waits for Ruvi's service to close too, and for
+/// its last clients to hear that it left.
+const LAST_CLIENTS_WAIT: Duration = Duration::from_secs(5);
+const LOOK_EVERY: Duration = Duration::from_millis(20);
 
-/// Names the socket of Ruvi's service. Set, the daemon never listens itself.
-pub const SERVICES_ENV: &str = "RUVI_SERVICES";
+/// Lets in no client any more. For a daemon that left.
+pub type Close = Box<dyn FnOnce()>;
 
-/// How often the daemon looks whether clients still find its own socket.
-const SOCKET_EVERY: Duration = Duration::from_secs(1);
-
-/// Where clients come from, before any is let in.
+/// The clients of a daemon, before any is let in.
 #[derive(Debug)]
-pub enum Source {
-    /// The daemon's own socket, at this path.
-    Own(PathBuf),
-    /// Ruvi's service.
-    #[cfg(target_os = "linux")]
-    Ruvi(crate::services::Services),
+pub struct Clients {
+    services: Services,
+    connections: Connections,
 }
 
-impl Source {
-    /// Ruvi's service at `services`, if it is named. Else the daemon's own
-    /// socket: `own`, or the `usual` one.
+/// Ruvi's service at `services`, the value of [`SERVICES_ENV`].
+///
+/// # Errors
+/// When it isn't named or nobody answers there.
+pub fn connect(services: Option<&OsStr>) -> Result<Services, String> {
+    let Some(services) = services else {
+        return Err("only Ruvi starts it: open a project in Ruvi".to_owned());
+    };
+    Services::connect(services).map_err(|err| {
+        let path = services.display();
+        format!("cannot reach Ruvi's service, {SERVICES_ENV}=`{path}`: {err}")
+    })
+}
+
+impl Clients {
+    /// Asks Ruvi's service for the clients. Those who come wait until
+    /// [`Clients::serve`].
     ///
     /// # Errors
-    /// When Ruvi's service is named but can't be used.
-    pub fn new(
-        services: Option<OsString>,
-        own: Option<PathBuf>,
-        usual: PathBuf,
-    ) -> Result<Self, String> {
-        let Some(services) = services else {
-            return Ok(Self::Own(own.unwrap_or(usual)));
+    /// When Ruvi's service is gone.
+    pub fn take(services: Services) -> Result<Self, String> {
+        let connections = services
+            .take()
+            .map_err(|err| format!("Ruvi's service is gone: {err}"))?;
+        Ok(Self {
+            services,
+            connections,
+        })
+    }
+
+    /// Lets clients in, each on its own thread.
+    pub fn serve(self, supervisor: &Supervisor) -> Close {
+        say("taking connections from Ruvi's service");
+        let Self {
+            services,
+            connections,
+        } = self;
+        let limiter = ConnectionLimiter::new(MAX_DAEMON_CONNECTIONS);
+        let desk = Desk {
+            supervisor: supervisor.clone(),
+            limiter: limiter.clone(),
         };
-        if own.is_some() {
-            return Err(format!("`--socket` can't be used with {SERVICES_ENV}"));
-        }
-        #[cfg(target_os = "linux")]
-        return passed::connect(&services).map(Self::Ruvi);
-        #[cfg(not(target_os = "linux"))]
-        return Err(format!("{SERVICES_ENV}={} needs Linux", services.display()));
-    }
-
-    /// Whether another daemon answers here. One of Ruvi's service can't be
-    /// asked.
-    #[must_use]
-    pub fn answers(&self) -> bool {
-        match self {
-            Self::Own(path) => unix_socket::connect(path).is_ok(),
-            #[cfg(target_os = "linux")]
-            Self::Ruvi(_) => false,
-        }
-    }
-
-    /// Takes the own socket, or asks Ruvi's service for the clients. Those
-    /// who come wait until [`Clients::serve`].
-    ///
-    /// # Errors
-    /// Why it can't, for the user.
-    pub fn open(self) -> Result<Clients, String> {
-        Ok(match self {
-            Self::Own(path) => {
-                let socket = DaemonSocket::bind(&path);
-                let socket = socket.map_err(|err| format!("cannot bind socket: {err}"))?;
-                Clients::Own(Arc::new(socket))
-            }
-            #[cfg(target_os = "linux")]
-            Self::Ruvi(services) => {
-                let connections = services
-                    .take()
-                    .map_err(|err| format!("Ruvi's service is gone: {err}"))?;
-                Clients::Ruvi(services, connections)
+        // Says nothing: its end is dropped with the last connection taken.
+        let (taking, taken) = mpsc::channel::<()>();
+        thread::spawn(move || {
+            take(connections, &desk);
+            drop(taking);
+        });
+        Box::new(move || {
+            let end = Instant::now() + LAST_CLIENTS_WAIT;
+            services.close();
+            // Those passed until now hear that nothing of theirs was done, so
+            // they ask the next daemon.
+            let _ = taken.recv_timeout(LAST_CLIENTS_WAIT);
+            while limiter.waiting() > 0 && Instant::now() < end {
+                thread::sleep(LOOK_EVERY);
             }
         })
     }
 }
 
-/// Where clients come from, with nothing left to ask of anybody.
-#[derive(Debug)]
-pub enum Clients {
-    /// The daemon's own socket.
-    Own(Arc<DaemonSocket>),
-    /// Ruvi's service.
-    #[cfg(target_os = "linux")]
-    Ruvi(crate::services::Services, crate::services::Connections),
-}
-
-/// Lets in no client any more. For a daemon that left.
-pub type Close = Box<dyn FnOnce()>;
-
-impl Clients {
-    /// Lets clients in, each on its own thread.
-    pub fn serve(self, supervisor: &Supervisor) -> Close {
-        let desk = Desk {
-            supervisor: supervisor.clone(),
-            limiter: ConnectionLimiter::new(MAX_DAEMON_CONNECTIONS),
-        };
-        match self {
-            Self::Own(socket) => {
-                say(&format!("listening on {}", socket.path().display()));
-                let accepting = Arc::clone(&socket);
-                let (watched, watching) = (Arc::clone(&socket), supervisor.clone());
-                thread::spawn(move || accept(&accepting, &desk));
-                thread::spawn(move || {
-                    while watched.is_in_place() {
-                        thread::sleep(SOCKET_EVERY);
-                    }
-                    // Nobody can reach it any more, not even to stop it.
-                    say("its socket is gone, so it ends");
-                    watching.stop();
-                });
-                Box::new(move || socket.remove())
+/// Serves connections until Ruvi's service closes. Nobody can reach the
+/// daemon after that, so it stops.
+fn take(mut connections: Connections, desk: &Desk) {
+    // Also when this thread panics: the daemon would stay, and hear nobody.
+    let _stops = StopsAtTheEnd(desk);
+    loop {
+        match connections.wait_for_next() {
+            Ok(Some(stream)) => desk.serve(stream),
+            Ok(None) => break,
+            Err(err) => {
+                say(&err.to_string());
+                break;
             }
-            #[cfg(target_os = "linux")]
-            Self::Ruvi(services, connections) => passed::serve(services, connections, desk),
         }
     }
 }
 
-fn accept(socket: &DaemonSocket, desk: &Desk) {
-    loop {
-        match socket.accept_verified() {
-            Ok((stream, _creds)) => desk.serve(stream),
-            Err(err) => say(&format!("connection rejected: {err}")),
-        }
+struct StopsAtTheEnd<'a>(&'a Desk);
+
+impl Drop for StopsAtTheEnd<'_> {
+    fn drop(&mut self) {
+        self.0.supervisor.stop();
     }
 }
 
