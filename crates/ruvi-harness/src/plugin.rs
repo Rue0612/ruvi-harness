@@ -32,11 +32,12 @@ use crate::commands::{
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
-use crate::diagnostics;
+use crate::help::HelpAccess;
 #[cfg(unix)]
 use crate::home::Home;
 #[cfg(unix)]
 use crate::plan_text::{PlanTexts, WRITTEN};
+use crate::prompt_context::PromptContext;
 #[cfg(unix)]
 use crate::team_waits::TeamWaits;
 #[cfg(unix)]
@@ -117,6 +118,7 @@ struct Plugin {
     host: Host,
     session: Option<Session>,
     granted: Vec<Capability>,
+    help: HelpAccess,
     /// Problems found in `initialize`, not yet shown (see `plugin_start.rs`).
     problems: Vec<String>,
     /// Ruvi said `initialized`: it may be called.
@@ -150,9 +152,11 @@ impl Plugin {
     fn new(host: Host) -> Self {
         #[cfg(unix)]
         let (home, windows) = (Home::default(), Windows::default());
+        let help = HelpAccess::default();
         Self {
             #[cfg(unix)]
-            chats: Chats::new(host.clone(), &home.sign_ins, &windows.models),
+            chats: Chats::new(host.clone(), &home.sign_ins, &windows.models, &help),
+            help,
             host,
             session: None,
             granted: Vec::new(),
@@ -258,7 +262,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_CLOSED => self.view_closed(params),
             #[cfg(unix)]
-            methods::UI_RESIZED => self.windows.models.resized(&self.host, &params),
+            methods::UI_RESIZED => self.view_resized(&params),
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
@@ -321,17 +325,18 @@ impl Plugin {
         }
         let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
         let (asker, runtime) = (self.host.clone(), tokio::runtime::Handle::current());
+        let help = self.help.clone();
         tokio::spawn(async move {
-            let diagnostics = match sub {
-                Subcommand::Prompt(..) => diagnostics::fetch(&plugin_host).await,
-                _ => None,
+            let context = match sub {
+                Subcommand::Prompt(..) => PromptContext::fetch(&plugin_host, &help).await,
+                _ => PromptContext::default(),
             };
             let outcome = tokio::task::spawn_blocking(move || {
                 let mut ask =
                     |params: &Value| ask_user(&runtime, &asker, params, None).is_allowed();
                 // Without the ui grant there is no dialog, so tools are denied.
                 let confirm: Option<&mut ConfirmAsk<'_>> = ui.then_some(&mut ask);
-                commands::run_via_daemon(&sub, &root, &socket_path, confirm, diagnostics)
+                commands::run_via_daemon(&sub, &root, &socket_path, confirm, context)
             })
             .await
             .unwrap_or_else(|err| Outcome {

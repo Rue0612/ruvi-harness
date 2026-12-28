@@ -1,5 +1,5 @@
 //! The code of a chat that the user accepted and that went to a pull request
-//! instead of their files (decision 0092).
+//! instead of their files (decision 0095).
 //!
 //! It is a file in the chat's directory, with the same rights and gone with
 //! the chat.

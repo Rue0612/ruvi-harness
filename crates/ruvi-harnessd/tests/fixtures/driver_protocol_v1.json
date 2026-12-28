@@ -54,7 +54,8 @@
             "repo_map",
             "list_files",
             "search_text",
-            "propose_team"
+            "propose_team",
+            "ruvi_help"
           ]
         }
       ]

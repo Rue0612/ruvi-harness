@@ -68,3 +68,41 @@ fn a_fixed_file_is_written_in_the_read_only_home() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "{}");
     assert_eq!(mode(&file), READ_ONLY);
 }
+
+/// The writable directory is mounted over the home's, so a file fixed in it
+/// is mounted again, on top, at a place that is really a file.
+#[test]
+fn a_fixed_file_in_a_writable_directory_is_mounted_over_it() {
+    const TEXT: &str = "{}";
+    let tmp = tempfile::tempdir().unwrap();
+    let (memory, outside) = (tmp.path().join("memory"), tmp.path().join("outside"));
+    let kept = memory.join(".agent%2Fsessions/locked.json");
+    let mut config = config();
+    config.home_fixed = vec![FixedFile {
+        target: ".agent/sessions/locked.json".to_owned(),
+        text: TEXT.to_owned(),
+    }];
+    fs::write(&outside, "").unwrap();
+    // What an earlier agent may have left there, before the file was fixed.
+    let left: [&dyn Fn(); 4] = [
+        &|| {},
+        &|| std::os::unix::fs::symlink(&outside, &kept).unwrap(),
+        &|| fs::create_dir_all(kept.join("in")).unwrap(),
+        &|| fs::write(&kept, "old").unwrap(),
+    ];
+    for (number, leave) in left.iter().enumerate() {
+        let _ = crate::worktrees::closed::delete(&kept);
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        leave();
+        let home = tmp.path().join(format!("home-{number}"));
+        let mounts = prepare(&config, &home, &memory).unwrap();
+        let file = home.join(".agent/sessions/locked.json");
+        assert_eq!(
+            mounts.read_only,
+            [(home.clone(), home.clone()), (file.clone(), file.clone())]
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), TEXT);
+        assert!(fs::symlink_metadata(&kept).unwrap().is_file(), "{number}");
+    }
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "");
+}

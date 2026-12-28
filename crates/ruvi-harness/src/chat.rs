@@ -36,6 +36,7 @@ use crate::chat_history::Saver;
 use crate::chat_output::{self, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
+use crate::help::HelpAccess;
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::models_rows::Choice;
 use crate::models_view::ModelsView;
@@ -104,6 +105,8 @@ pub struct Chats {
     saver: Option<Saver>,
     /// Signs an agent in again when its sign-in ends.
     sign_ins: SignInView,
+    /// Whether prompts carry Ruvi's help.
+    help: HelpAccess,
     /// Where the user chooses another AI when a plan ran out.
     models: ModelsView,
 }
@@ -111,7 +114,7 @@ pub struct Chats {
 impl Chats {
     /// Chats that are saved, and whose turns end in a review when the
     /// daemon's write policy is `review`.
-    pub fn new(host: Host, sign_ins: &SignInView, models: &ModelsView) -> Self {
+    pub fn new(host: Host, sign_ins: &SignInView, models: &ModelsView, help: &HelpAccess) -> Self {
         let outcomes = Outcomes::default();
         Self {
             reviews: Some(Reviews::new(outcomes.clone())),
@@ -119,6 +122,7 @@ impl Chats {
             saver: Some(Saver::new(host)),
             sign_ins: sign_ins.clone(),
             models: models.clone(),
+            help: help.clone(),
             ..Self::default()
         }
     }
@@ -130,21 +134,6 @@ impl Chats {
         }
         if let Some(saver) = &self.saver {
             saver.finish().await;
-        }
-    }
-
-    /// Takes a `ui/flow/action` of a review's walkthrough.
-    pub fn flow_action(&self, host: &Host, params: &Value) {
-        if let Some(reviews) = &self.reviews {
-            reviews.mutations.action(host, params);
-        }
-    }
-
-    /// Takes a `ui/flow/closed`.
-    pub fn flow_closed(&self, params: &Value) {
-        if let Some(reviews) = &self.reviews {
-            reviews.mutations.closed(params);
-            reviews.tests.closed(params);
         }
     }
 
@@ -179,22 +168,6 @@ impl Chats {
         let chats = self.lock();
         let chat = chats.values().find(|chat| chat.worktree == worktree)?;
         Some(chat.feed.clone())
-    }
-
-    /// Takes a `review/resolved`. Returns the agent whose work the user
-    /// accepted whole.
-    pub fn review_resolved(&self, host: &Host, params: Value) -> Option<Agent> {
-        if let Some(reviews) = &self.reviews {
-            reviews.resolved(host, &params);
-        }
-        self.outcomes.resolved(params)
-    }
-
-    /// Takes a `review/undone`.
-    pub fn review_undone(&self, host: &Host, params: &Value) {
-        if let Some(reviews) = &self.reviews {
-            reviews.undone(host, params);
-        }
     }
 
     /// `ui/input/submit`: a new turn, after those the chat still waits for.
@@ -253,6 +226,7 @@ impl Chats {
                 }
                 let turn = Turn {
                     host: host.clone(),
+                    help: chats.help.clone(),
                     target: target.clone(),
                     worktree: worktree.clone(),
                     feed: feed.clone(),
@@ -478,6 +452,8 @@ mod asks;
 mod held;
 #[path = "chat_locate.rs"]
 mod locate;
+#[path = "chat_reviews.rs"]
+mod reviews;
 #[path = "chat_sign_in.rs"]
 mod sign_in;
 #[path = "chat_team.rs"]

@@ -8,9 +8,11 @@ use ruvi_harness_sandbox::RunStop;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent_accepted::WithAcceptedCode;
+use crate::agent_accepted::{AcceptedCode, WithAcceptedCode};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
+use crate::agent_help::WithHelp;
+use crate::agent_mcp_service::AgentToolService;
 use crate::agent_rules::{self, MAX_PROJECT_RULES_BYTES, PROJECT_RULES_FILE};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
@@ -259,6 +261,20 @@ impl Supervisor {
         Ok(agent_rules::tell(&self.config.rules, &project))
     }
 
+    /// An agent's own `tools`, with what it shares with others: accepted
+    /// code, the talk of its team and Ruvi's help.
+    fn shared_tools(
+        &self,
+        tools: Arc<dyn AgentToolService>,
+        accepted: &Arc<AcceptedCode>,
+        talk: AgentTalk,
+        stats: &Arc<AgentStats>,
+    ) -> Arc<dyn AgentToolService> {
+        let tools = Arc::new(WithAcceptedCode::new(tools, Arc::clone(accepted)));
+        let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
+        Arc::new(WithHelp::new(tools, self.help.clone(), Arc::clone(stats)))
+    }
+
     /// Starts the agent in its worktree and keeps its chat. Leaves nothing
     /// of its own behind when it fails.
     fn start(&self, start: Start<'_>) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
@@ -302,9 +318,8 @@ impl Supervisor {
             .with_stats(Arc::clone(&stats))
             .with_diagnostics(Arc::clone(&diagnostics))
             .with_marked(Arc::clone(&marked));
-        let tools = WithAcceptedCode::new(Arc::new(tools), Arc::clone(&accepted));
         let talk = self.agent_talk(store, worktree);
-        let tools = WithTeamForms::new(Arc::new(tools), Box::new(talk), Arc::clone(&stats));
+        let tools = self.shared_tools(Arc::new(tools), &accepted, talk, &stats);
         let number = start.resume.map_or(0, |chat| chat.memory);
         let memory = self.chats.memory_dir(start.hold.key(), number);
         let told_first = self.told_at_start(&start)?;
@@ -320,7 +335,7 @@ impl Supervisor {
             agent_dir: agent_dir.clone(),
             own_program: &own_program,
             lease_id: start.lease_id,
-            mcp_service: Arc::new(tools),
+            mcp_service: tools,
             turn_mode,
             asks,
             commands,

@@ -42,6 +42,8 @@ pub mod confirm;
 #[cfg(unix)]
 pub mod daemon;
 mod diagnostics;
+mod fit;
+mod help;
 #[cfg(unix)]
 mod home;
 mod home_facts;
@@ -76,6 +78,7 @@ mod plan_text;
 #[cfg(unix)]
 mod plan_view;
 pub mod plugin;
+pub mod prompt_context;
 #[cfg(unix)]
 mod review;
 mod review_accepted;

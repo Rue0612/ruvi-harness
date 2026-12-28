@@ -96,6 +96,15 @@ impl Plugin {
         self.worktrees.closed(params);
     }
 
+    /// Takes a `ui/resized`: each window draws again only its own.
+    pub(super) fn view_resized(&self, params: &Value) {
+        self.windows.models.resized(&self.host, params);
+        self.windows.limits.resized(&self.host, params);
+        self.saved.resized(&self.host, params);
+        self.home.sign_ins.resized(&self.host, params);
+        self.teams.resized(&self.host, params);
+    }
+
     /// Takes a `ui/input/closed`.
     pub(super) fn input_closed(&self, params: Value) {
         self.home.closed(&params);
