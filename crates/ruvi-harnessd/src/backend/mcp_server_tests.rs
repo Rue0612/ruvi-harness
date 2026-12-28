@@ -78,10 +78,10 @@ fn mcp_config_bytes_are_stable() {
     assert_eq!(first, second);
 }
 
-/// Verifies a relative trampoline yields no server, so an agent is never
+/// Verifies a relative path yields no server, so an agent is never
 /// told to run a command looked up through its own `PATH`.
 #[test]
-fn relative_trampoline_gives_no_server() {
+fn relative_own_program_gives_no_server() {
     assert_eq!(
         McpServerSpec::harness_bridge(Path::new("ruvi-harnessd")),
         None

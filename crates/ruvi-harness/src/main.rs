@@ -1,8 +1,6 @@
 //! `ruvi-harness`: thin external Ruvi plugin for the AI harness.
 //!
 //! - `ruvi-harness` (no arguments): plugin mode, started by Ruvi.
-//! - `ruvi-harness sandbox-exec ...`: applies an agent's sandbox, then runs
-//!   the agent (delegating to `ruvi-harness-sandbox`).
 //! - `ruvi-harness mcp-bridge`: inside Zone A, joins stdio to the agent's MCP
 //!   socket.
 
@@ -15,8 +13,6 @@ ruvi-harness: thin Ruvi plugin for isolated AI agent worktrees and sandboxes.
 
 Usage:
   ruvi-harness                     plugin mode (Ruvi starts this)
-  ruvi-harness sandbox-exec [--read P] [--write P] [--execute P] [--network] -- PROGRAM [ARGS]
-                                   run PROGRAM confined to the given paths
   ruvi-harness mcp-bridge          inside Zone A, join stdio to the agent's MCP socket
   ruvi-harness --version | --help
 ";
@@ -29,10 +25,6 @@ fn main() -> ExitCode {
             let code = plugin_mode();
             // Exit at once: a blocked read of stdin must not keep the process alive.
             std::process::exit(i32::from(code != ExitCode::SUCCESS));
-        }
-        Some(sandbox::SANDBOX_EXEC_ARG) => {
-            let code = sandbox::exec::run(args);
-            ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX))
         }
         #[cfg(unix)]
         Some(sandbox::mcp_bridge::MCP_BRIDGE_ARG) => {

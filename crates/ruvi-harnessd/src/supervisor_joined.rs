@@ -5,7 +5,7 @@
 use crate::join::{JoinOutcome, describe_hold_reason};
 use crate::supervisor::{RpcError, Supervisor, WORKTREE_ERROR, err_code};
 use crate::supervisor_join::Joiner;
-use crate::worktrees::photo::{OpenText, Photo, global_ignore_rules};
+use crate::worktrees::photo::{OpenText, Photo};
 use crate::worktrees::tree_draft::{Contested, TreeDraft};
 use crate::worktrees::{WorktreeError, WorktreeStore};
 
@@ -45,7 +45,10 @@ impl Supervisor {
         open: &[OpenText],
         work: &Work<'_>,
     ) -> Result<Result<Joined, Vec<Held>>, RpcError> {
-        let ignored = global_ignore_rules().map_err(err_code(WORKTREE_ERROR))?;
+        let ignored = photo
+            .project()
+            .ignore_rules()
+            .map_err(err_code(WORKTREE_ERROR))?;
         let files = photo
             .take(open, &ignored, &self.config.identity())
             .map_err(err_code(WORKTREE_ERROR))?;

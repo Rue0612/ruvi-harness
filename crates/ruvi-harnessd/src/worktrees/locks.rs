@@ -61,7 +61,7 @@ pub(super) fn describe(id: &str, reason: &str) -> String {
         String::new()
     } else if reason.starts_with(OLD_LOCK_PREFIX) {
         format!(
-            " by an older ruvi-harness; if none runs any more, use `git worktree unlock {id}` in the project"
+            " by an older ruvi-harness; if none runs any more, use `git worktree unlock {id}` in its worktree"
         )
     } else {
         format!(": {reason}")

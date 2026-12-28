@@ -66,7 +66,7 @@ impl WorktreeStore {
         };
         self.create_base()?;
         self.add_worktree(&path, checkout, || {
-            include::copy_worktree_includes(&self.repo_root, &path, &self.repo()).map(drop)
+            include::copy_worktree_includes(&self.repo_root, &path, &self.project()).map(drop)
         })?;
         let made = AgentWorktree {
             id: id.to_owned(),

@@ -44,7 +44,6 @@ fn install(root: &Path, id: &str, url: &str, driver: &str) {
 
 const DEFAULTS: &str = "[driver]\negress_hosts = [\"api.anthropic.com\"]\n\
                         tool_paths = [\"~/.local/share/claude\"]\n\
-                        home_files = [{ source = \"~/.claude/.credentials.json\", target = \".claude/.credentials.json\" }]\n\
                         home_writable = [\".claude/projects\"]\n";
 
 #[test]
@@ -65,8 +64,6 @@ fn a_release_driver_runs_the_installed_executable_with_its_defaults() {
         [program.to_str().unwrap().to_owned(), "--verbose".to_owned()]
     );
     assert_eq!(config.egress_hosts, ["api.anthropic.com"]);
-    assert_eq!(config.tool_paths, ["~/.local/share/claude"]);
-    assert_eq!(config.home_files[0].target, ".claude/.credentials.json");
     assert_eq!(config.home_writable, [".claude/projects"]);
 }
 
@@ -75,13 +72,10 @@ fn a_key_the_user_writes_replaces_the_driver_default() {
     let tmp = tempfile::tempdir().unwrap();
     install(tmp.path(), "claude", URL, DEFAULTS);
     let mut entry = by_release();
-    entry.home_files = Some(Vec::new());
     entry.home_writable = Some(Vec::new());
     entry.egress_hosts = Some(vec!["api.example.com".to_owned()]);
     let config = entry.resolve("claude", tmp.path()).unwrap();
-    assert_eq!(config.home_files, Vec::new());
     assert_eq!(config.egress_hosts, ["api.example.com"]);
-    assert_eq!(config.tool_paths, ["~/.local/share/claude"]);
 }
 
 #[test]
@@ -90,7 +84,29 @@ fn a_driver_without_defaults_starts_with_none() {
     install(tmp.path(), "claude", URL, "");
     let config = by_release().resolve("claude", tmp.path()).unwrap();
     assert_eq!(config.egress_hosts, Vec::<String>::new());
-    assert_eq!(config.home_files, Vec::new());
+}
+
+/// Nothing of these is in reach of the harness (harness ADR `0083`).
+#[test]
+fn an_agent_with_files_or_programs_of_the_user_says_that_it_does_not_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    install(tmp.path(), "claude", URL, DEFAULTS);
+    for (key, value) in [
+        ("tool_paths", json!(["~/tools"])),
+        (
+            "home_files",
+            json!([{ "source": "~/key", "target": "key" }]),
+        ),
+    ] {
+        let mut table = json!({ "kind": "driver", "url": URL, "version": "0.1" });
+        table[key] = value;
+        let err = agent(table).resolve("claude", tmp.path()).unwrap_err();
+        assert!(matches!(err, AgentConfigError::Shape { .. }));
+        assert!(
+            err.to_string().contains(&format!("`{key}` doesn't work")),
+            "{err}"
+        );
+    }
 }
 
 #[test]
@@ -217,7 +233,6 @@ fn a_driver_fixes_files_in_the_home_and_can_name_itself_in_them() {
     install(tmp.path(), "claude", URL, &fixed(".agent/hooks.json", text));
     let mut entry = by_release();
     // What the user replaces does not touch them.
-    entry.home_files = Some(Vec::new());
     entry.home_writable = Some(Vec::new());
     let config = entry.resolve("claude", tmp.path()).unwrap();
     assert_eq!(config.home_fixed.len(), 1);

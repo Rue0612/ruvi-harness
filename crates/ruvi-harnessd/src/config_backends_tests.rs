@@ -15,7 +15,6 @@ fn claude() -> BackendConfig {
         "command": ["~/bin/ruvi-harness-claude-driver"],
         "egress_hosts": ["api.anthropic.com"],
         "env": { "ANTHROPIC_BASE_URL": "http://api.anthropic.com" },
-        "home_files": [{ "source": "~/.claude/.credentials.json", "target": ".claude/.credentials.json" }],
         "inject": [{ "host": "api.anthropic.com", "header": "x-api-key", "value_file": "~/key" }],
     }))
     .unwrap()
@@ -36,7 +35,6 @@ fn a_backend_table_reads_with_defaults() {
         backend.permission_timeout_secs,
         DEFAULT_PERMISSION_TIMEOUT.as_secs()
     );
-    assert!(!backend.home_files[0].copy);
     assert_eq!(backend.validate("claude"), Ok(()));
 }
 
@@ -72,16 +70,7 @@ fn validation_rejects_unsafe_tables() {
         Err(BackendConfigError::BadHost { .. })
     ));
 
-    for target in ["/etc/passwd", "../escape", ".claude/../../x", ""] {
-        let mut bad = claude();
-        bad.home_files[0].target = target.to_owned();
-        assert!(
-            matches!(bad.validate("c"), Err(BackendConfigError::BadTarget { .. })),
-            "{target}"
-        );
-    }
-
-    for dir in ["/etc", "../escape", ".", ""] {
+    for dir in ["/etc", "../escape", ".claude/../../x", ".", ""] {
         let mut bad = claude();
         bad.home_writable = vec![dir.to_owned()];
         assert!(
@@ -163,34 +152,6 @@ fn config_errors_call_the_table_an_agent() {
     }
 }
 
-/// A home file stays as the user placed it: no writable directory may hold
-/// it, and it is never a copy the agent can change.
-#[test]
-fn home_files_are_never_writable() {
-    let mut agent = claude();
-    agent.home_writable = vec![".claude/projects".to_owned()];
-    assert_eq!(agent.validate("c"), Ok(()));
-    for dir in [
-        ".claude",
-        ".claude/.credentials.json",
-        ".claude/.credentials.json/x",
-    ] {
-        agent.home_writable = vec![dir.to_owned()];
-        assert!(
-            matches!(
-                agent.validate("c"),
-                Err(BackendConfigError::WritableHomeFile { .. })
-            ),
-            "{dir}"
-        );
-    }
-
-    let mut copied = claude();
-    copied.home_files[0].copy = true;
-    let err = copied.validate("c").unwrap_err();
-    assert!(err.to_string().contains("remove `copy`"), "{err}");
-}
-
 /// Nothing the user lists may replace a file the driver fixes, or let the
 /// agent write it.
 #[test]
@@ -216,13 +177,6 @@ fn fixed_files_cannot_be_replaced_or_writable() {
         let err = fixed(target).validate("c");
         assert!(
             matches!(err, Err(BackendConfigError::WritableHomeFile { .. })),
-            "{target}"
-        );
-    }
-    for target in [".claude/.credentials.json", ".claude/.credentials.json/x"] {
-        let err = fixed(target).validate("c");
-        assert!(
-            matches!(err, Err(BackendConfigError::ReplacedFixedFile { .. })),
             "{target}"
         );
     }

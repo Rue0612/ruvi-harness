@@ -64,14 +64,14 @@ mod linux {
             .nth(1)
             .filter(|arg| !arg.starts_with('-'))
             .map_or_else(workspace_root, PathBuf::from);
-        let trampoline = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
-        let Some(helper) = find_indexer(&trampoline) else {
+        let own_program = PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd"));
+        let Some(helper) = find_indexer(&own_program) else {
             eprintln!("build the helper first: cargo build --release -p ruvi-harness-indexer");
             return ExitCode::FAILURE;
         };
-        let sandboxes = Sandboxes::new(trampoline);
+        let sandboxes = Sandboxes::new(own_program);
         if !sandboxes.available() {
-            eprintln!("bwrap not found in PATH: the helper runs inside it");
+            eprintln!("the helper needs a sandbox: run this with scripts/with-ruvi-service.sh");
             return ExitCode::FAILURE;
         }
         let sandbox = IndexerSandbox { sandboxes, helper };

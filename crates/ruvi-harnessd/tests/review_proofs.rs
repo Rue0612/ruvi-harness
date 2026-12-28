@@ -1,6 +1,6 @@
 //! `review/proofs` end to end: an agent changes a function and its test,
 //! and the daemon proves the test on scratch worktrees in Zone C, then runs
-//! the three gates (`docs/test-proofs-design.md`). Needs bwrap, cargo,
+//! the three gates (`docs/test-proofs-design.md`). Needs Ruvi's service, cargo,
 //! clippy and rustfmt, so it runs in Linux CI and is skipped elsewhere.
 #![cfg(target_os = "linux")]
 
@@ -11,6 +11,8 @@ use std::process::Command;
 use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
 use serde_json::{Value, json};
 
+mod service;
+
 const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 const LIB_OLD: &str = "pub fn answer() -> u32 {\n    42\n}\n\n#[cfg(test)]\nmod lib_tests;\n";
 const LIB_NEW: &str = "pub fn answer() -> u32 {\n    43\n}\n\n#[cfg(test)]\nmod lib_tests;\n";
@@ -18,23 +20,6 @@ const TESTS_OLD: &str =
     "use super::answer;\n\n#[test]\nfn answers() {\n    assert_eq!(answer(), 42);\n}\n";
 /// `answers` now fails on the old code; `stays_positive` passes on both.
 const TESTS_NEW: &str = "use super::answer;\n\n#[test]\nfn answers() {\n    assert_eq!(answer(), 43);\n}\n\n#[test]\nfn stays_positive() {\n    assert!(answer() > 0);\n}\n";
-
-/// Whether Zone C can run here; Linux CI must be able to, so there a
-/// missing `bwrap` fails the test instead of skipping it.
-fn zone_c_available() -> bool {
-    let works = Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "true"])
-        .status()
-        .is_ok_and(|s| s.success());
-    if !works {
-        assert!(
-            std::env::var_os("GITHUB_ACTIONS").is_none(),
-            "bwrap must work in CI"
-        );
-        println!("skipped review_proofs: bwrap is missing or not permitted");
-    }
-    works
-}
 
 fn git(dir: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -85,7 +70,7 @@ fn node<'a>(nodes: &'a [Value], id: &str) -> &'a Value {
 /// one that passes on both is a risk ("No proof"), and the gates pass.
 #[test]
 fn proofs_and_gates_of_an_agents_change() {
-    if !zone_c_available() {
+    if !service::is_there("review_proofs") {
         return;
     }
     let repo_dir = tempfile::tempdir().expect("repo dir");
@@ -98,7 +83,7 @@ fn proofs_and_gates_of_an_agents_change() {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "--no-verify", "-m", "base"]);
     let supervisor = Supervisor::new(data_dir.path(), GlobalQuotas::default())
-        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+        .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
     let created = call(
         &supervisor,
         "worktree/new",

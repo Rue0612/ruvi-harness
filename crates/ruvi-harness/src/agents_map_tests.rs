@@ -26,7 +26,7 @@ fn daemon(dir: &Path, answers: Vec<(Value, Value)>) {
         let mut held = Vec::new();
         let mut iter = answers.into_iter().peekable();
         while iter.peek().is_some() {
-            let (mut stream, _) = listener.accept_verified().unwrap();
+            let mut stream = listener.accept().unwrap();
             let mut line = String::new();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             reader.read_line(&mut line).unwrap();

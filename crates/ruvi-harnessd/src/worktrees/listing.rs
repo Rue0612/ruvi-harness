@@ -1,8 +1,11 @@
 //! The agents of a repository, as Git has them.
 
+use std::fs;
+
 use super::porcelain::{agent_worktrees, parse_porcelain};
 use super::records::{MAKING, canonical};
-use super::{AgentWorktree, BRANCH_PREFIX, WorktreeError, WorktreeStore};
+use super::{AgentWorktree, BRANCH_PREFIX, DOT_GIT, WorktreeError, WorktreeStore};
+use crate::git::Git;
 
 impl WorktreeStore {
     /// Every agent of the repository: its worktrees, then agent branches whose
@@ -31,13 +34,19 @@ impl WorktreeStore {
             return Ok(found);
         }
         let elsewhere = self.worktrees()?.1.into_iter().find(|w| w.id == id);
-        Err(elsewhere.map_or_else(
-            || WorktreeError::NotFound(id.to_owned()),
-            |w| WorktreeError::Elsewhere {
-                id: w.id,
-                path: w.path,
-            },
-        ))
+        // Or it is of an agent from before the harness had its own repository.
+        let before = self.base.join(id);
+        let path = elsewhere.map(|w| w.path).or_else(|| {
+            fs::symlink_metadata(before.join(DOT_GIT))
+                .is_ok()
+                .then_some(before)
+        });
+        let id = id.to_owned();
+        Err(match path {
+            Some(path) => WorktreeError::Elsewhere { id, path },
+            None if agent_branches_in(&self.project())?.contains(&id) => WorktreeError::Before(id),
+            None => WorktreeError::NotFound(id),
+        })
     }
 
     /// The worktrees on an agent's branch: those of this store, and others.
@@ -56,18 +65,23 @@ impl WorktreeStore {
 
     /// Ids of every `ruvi/agent/*` branch.
     pub(super) fn agent_branches(&self) -> Result<Vec<String>, WorktreeError> {
-        let refs = self.repo().run(&[
-            "for-each-ref",
-            "--format=%(refname)",
-            &format!("refs/heads/{BRANCH_PREFIX}"),
-        ])?;
-        Ok(refs
-            .lines()
-            // Whole names: git changes the short one when a tag has it too.
-            .filter_map(|r| r.strip_prefix("refs/heads/")?.strip_prefix(BRANCH_PREFIX))
-            .map(str::to_owned)
-            .collect())
+        agent_branches_in(&self.repo())
     }
+}
+
+/// Ids of the agents with a branch in the repository of `git`.
+pub(super) fn agent_branches_in(git: &Git) -> Result<Vec<String>, WorktreeError> {
+    let refs = git.run(&[
+        "for-each-ref",
+        "--format=%(refname)",
+        &format!("refs/heads/{BRANCH_PREFIX}"),
+    ])?;
+    Ok(refs
+        .lines()
+        // Whole names: git changes the short one when a tag has it too.
+        .filter_map(|r| r.strip_prefix("refs/heads/")?.strip_prefix(BRANCH_PREFIX))
+        .map(str::to_owned)
+        .collect())
 }
 
 fn is_half_made(worktree: &AgentWorktree) -> bool {

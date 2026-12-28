@@ -10,6 +10,9 @@ use super::*;
 
 pub(super) fn run_git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
+        // Newer versions of git go on with it after the command, and its lock
+        // would come and go during a test.
+        .args(["-c", "maintenance.auto=false"])
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -45,6 +48,13 @@ pub(super) struct Fixture {
     _tmp: tempfile::TempDir,
     pub(super) repo: PathBuf,
     pub(super) data: PathBuf,
+}
+
+impl Fixture {
+    /// The repository with the agents' work.
+    pub(super) fn own(&self) -> PathBuf {
+        own::own_dir(&self.data, &self.repo)
+    }
 }
 
 pub(super) fn fixture() -> Fixture {
@@ -215,7 +225,7 @@ fn remove_refuses_to_lose_uncommitted_or_unmerged_work() {
     assert!(removed.branch_kept.is_none(), "{:?}", removed.branch_kept);
     assert!(!wt.path.exists());
     assert_eq!(store.list().unwrap(), [] as [_; 0]);
-    assert_eq!(agent_refs(&f.repo), "");
+    assert_eq!(agent_refs(&f.own()), "");
 }
 
 #[test]
@@ -245,7 +255,7 @@ fn a_worktree_deleted_by_hand_is_listed_as_missing_then_cleaned() {
     assert_eq!(store.create("claude").unwrap().id, "claude-2");
     // Removing it deletes just the branch.
     store.remove("claude-1", false).unwrap();
-    assert_eq!(agent_refs(&f.repo), "ruvi/agent/claude-2");
+    assert_eq!(agent_refs(&f.own()), "ruvi/agent/claude-2");
 }
 
 /// A `core.fsmonitor` program in the repository's config (a plugin with
@@ -347,7 +357,7 @@ fn checkpoint_ignores_a_rewritten_dot_git_file() {
 
     store.checkpoint(&wt.id, "real", &identity()).unwrap();
     let subject = run_git(
-        &f.repo,
+        &f.own(),
         &["log", "-1", "--format=%s", "ruvi/agent/claude-1"],
     );
     assert_eq!(subject, "real", "committed on the real agent branch");
@@ -377,7 +387,7 @@ fn git_dir_of_comes_from_the_repository_records() {
     );
 }
 
-/// Creates the empty mode-0444 mount points `bwrap` leaves on the host.
+/// Creates the empty mode-0444 mount points bubblewrap leaves on the host.
 #[cfg(unix)]
 fn plant_placeholders(worktree: &Path) {
     use std::os::unix::fs::PermissionsExt;

@@ -90,7 +90,7 @@ fn tidy_does_not_stall_current_thread_runtime_timers() {
     let socket = dir.path().join(DEFAULT_SOCKET_NAME);
     let listener = DaemonSocket::bind(&socket).unwrap();
     std::thread::spawn(move || {
-        if let Ok((mut stream, _)) = listener.accept_verified() {
+        if let Ok(mut stream) = listener.accept() {
             let mut line = String::new();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let _ = reader.read_line(&mut line);
