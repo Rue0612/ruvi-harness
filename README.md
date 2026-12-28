@@ -82,7 +82,7 @@ On macOS, agents don't start yet, because there's no sandbox for them. The plugi
 
 Agents don't work in Git LFS projects yet, or where the project's own `.git/config` names a program, like `core.sshCommand` or `gpg.program`. Move those settings to `~/.gitconfig` ([why](./docs/decisions/0012-git-config-that-names-programs.md)).
 
-Releases have binaries for `x86_64-linux`, `aarch64-linux` and `aarch64-macos` (added later, when its build passes), with `SHA256SUMS`. To build it yourself, use Rust 1.89+: pin a commit with `rev` instead of `version`, and run `cargo build --workspace --release --locked` in `~/.local/share/ruvi/plugins/ruvi-harness/source`.
+Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`. Only Linux is checked and released for now. To build it yourself, use Rust 1.89+: pin a commit with `rev` instead of `version`, and run `cargo build --workspace --release --locked` in `~/.local/share/ruvi/plugins/ruvi-harness/source`.
 
 ## Commands
 

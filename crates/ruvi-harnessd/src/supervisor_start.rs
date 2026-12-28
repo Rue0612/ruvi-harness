@@ -361,8 +361,7 @@ impl Supervisor {
         // The home only offers another agent first without it.
         let _ = last_agent::save(&self.shared, backend);
         // The list to choose from only misses them.
-        let models = capabilities.models.iter().map(|model| model.id.as_str());
-        let _ = self.models.learn(backend, models);
+        let _ = self.models.learn(backend, &capabilities.models);
         Ok((slot.info.clone(), capabilities))
     }
 }

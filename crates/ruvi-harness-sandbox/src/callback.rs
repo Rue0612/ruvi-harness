@@ -7,45 +7,13 @@
 //! [`send_answer`] asks the program for, as the browser would.
 
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::thread;
 use std::time::Duration;
 
-use crate::egress_bridge::relay_streams;
-
 /// Longest a connection may stay silent.
-const IO_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const IO_TIMEOUT: Duration = Duration::from_secs(30);
 /// Most of a page for the browser that is read before it is dropped.
 const MAX_ANSWER_BYTES: u64 = 1024 * 1024;
-
-/// Answers the connections to `listener` until the process ends.
-pub(crate) fn serve(listener: UnixListener) {
-    thread::spawn(move || {
-        for daemon in listener.incoming().flatten() {
-            thread::spawn(move || drop(relay(daemon)));
-        }
-    });
-}
-
-fn relay(mut daemon: UnixStream) -> io::Result<()> {
-    daemon.set_read_timeout(Some(IO_TIMEOUT))?;
-    daemon.set_write_timeout(Some(IO_TIMEOUT))?;
-    let mut port = [0; 2];
-    daemon.read_exact(&mut port)?;
-    let port = u16::from_be_bytes(port);
-    // A program that listens on `localhost` may take either.
-    let loopback: [SocketAddr; 2] = [
-        (Ipv4Addr::LOCALHOST, port).into(),
-        (Ipv6Addr::LOCALHOST, port).into(),
-    ];
-    let program = TcpStream::connect(&loopback[..])?;
-    program.set_read_timeout(Some(IO_TIMEOUT))?;
-    program.set_write_timeout(Some(IO_TIMEOUT))?;
-    relay_streams(daemon, program);
-    Ok(())
-}
 
 /// Asks the program at `port` of the zone that left `socket` for `target`, and
 /// waits until it answered. What it says is for a browser, so it is dropped.
@@ -68,8 +36,10 @@ pub fn send_answer(socket: &Path, port: u16, target: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
+    use std::thread;
 
     use super::*;
+    use crate::callback_zone::serve;
     use crate::egress_bridge::LOOPBACK_ANY_PORT;
 
     #[test]

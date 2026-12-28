@@ -167,7 +167,7 @@ fn widened_float_fits_widest_root_rows_on_80_column_terminal() {
 
     let limits_data: Limits =
         serde_json::from_value(list_payload(25_000_000, 2_000_000, false)).unwrap();
-    let screen = limits(&limits_data);
+    let screen = limits(&limits_data, Some(u16::try_from(text_width).unwrap()));
     for line in &screen.lines {
         let full: String = line.iter().map(|s| s.text.as_str()).collect();
         assert!(

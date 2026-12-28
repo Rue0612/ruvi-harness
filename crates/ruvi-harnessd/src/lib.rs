@@ -101,6 +101,7 @@ pub mod lifetime;
 pub mod limits;
 #[cfg(unix)]
 #[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod log;
 mod model_probe;
 pub mod models;
