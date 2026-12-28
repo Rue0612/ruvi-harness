@@ -105,6 +105,10 @@ impl std::fmt::Debug for EgressProxyServer {
 impl EgressProxyServer {
     /// Hardens the socket parent dir to `0700`, binds `socket_path` (`0600`),
     /// and starts serving requests until [`Self::shutdown`] or `Drop`.
+    ///
+    /// The kernel lets only this user connect to such a socket. `SO_PEERCRED`
+    /// can't say more: in its own sandbox the daemon has no process number for
+    /// a program of another one (harness ADR `0086`).
     pub fn start(
         socket_path: impl Into<std::path::PathBuf>,
         policy: EgressPolicy,
@@ -204,9 +208,6 @@ fn accept_loop(
         if shutdown.load(Ordering::Acquire) {
             break;
         }
-        if !verify_proxy_peer(&stream) {
-            continue;
-        }
         let Some(conn_guard) = ActiveConnGuard::try_acquire(active_conns) else {
             continue;
         };
@@ -216,22 +217,6 @@ fn accept_loop(
             handle_client(stream, &worker_ctx);
         });
     }
-}
-
-/// Verifies same-UID peer credentials on Linux via `SO_PEERCRED`.
-#[cfg(target_os = "linux")]
-fn verify_proxy_peer(stream: &std::os::unix::net::UnixStream) -> bool {
-    let Ok(ucred) = rustix::net::sockopt::socket_peercred(stream) else {
-        return false;
-    };
-    ucred.uid == rustix::process::geteuid()
-}
-
-/// On non-Linux Unix systems (macOS), `0700` dir + `0600` socket permissions
-/// enforce same-user access.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn verify_proxy_peer(_stream: &std::os::unix::net::UnixStream) -> bool {
-    true
 }
 
 #[cfg(unix)]

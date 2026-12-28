@@ -27,17 +27,15 @@ pub(crate) fn models_of(
     backend_id: &str,
     config: &BackendConfig,
     data_dir: &Path,
-    trampoline: &Path,
+    own_program: &Path,
 ) -> Result<Vec<String>, LaunchError> {
     let dir = data_dir.join(PROBE_DIR);
     // The sandbox wants a proxy. This one lets nothing through.
     let zone = BareZone::new(&dir, EgressPolicy::new([]))?;
     let memory = dir.join(MEMORY_DIR);
     ensure_private_dir(&memory)?;
-    // Its login and every other file of the user stay out.
-    let mut bare = config.clone();
-    bare.home_files.clear();
-    let home_of = agent_home::prepare(&bare, &zone.home, &memory)?;
+    // Its login stays out.
+    let home_of = agent_home::prepare(config, &zone.home, &memory)?;
 
     let path_var = config.search_path();
     let tools = tool_paths(config);
@@ -63,8 +61,8 @@ pub(crate) fn models_of(
         hidden_dirs: &[],
         canary_env_file: None,
     };
-    let sandboxes = Sandboxes::new(trampoline.to_path_buf());
-    let (program, args) = program_of(config);
+    let sandboxes = Sandboxes::new(own_program.to_path_buf());
+    let (program, args) = program_of(config)?;
     let (sandbox, _guard) = sandboxes.zone_a(&spec, program.as_os_str(), &args)?;
 
     let mut backend = start_backend(backend_id, config, sandbox, &dir.join(LOG));

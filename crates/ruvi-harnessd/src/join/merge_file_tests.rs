@@ -1,8 +1,6 @@
 use std::path::PathBuf;
 
-use ruvi_harness_sandbox::{
-    NO_GLOBAL_CONFIG, Network, REPORT_PREFIX, SANDBOX_FAILURE_EXIT, Sandboxes,
-};
+use ruvi_harness_sandbox::{NO_GLOBAL_CONFIG, Network, SANDBOX_FAILURE_EXIT, Sandboxes};
 
 use super::classify_exit_code;
 use crate::join::{
@@ -85,17 +83,17 @@ fn classify_exit_code_distinguishes_clean_conflict_and_sandbox_errors() {
         LineMergeOutcome::Conflict
     );
 
-    // Sandbox trampoline error (exit 125) MUST NOT be treated as LineConflict.
+    // A sandbox that failed (exit 125) MUST NOT be treated as LineConflict.
     let err = classify_exit_code(
         Some(SANDBOX_FAILURE_EXIT),
         Vec::new(),
-        &format!("{REPORT_PREFIX} error: landlock unsupported"),
+        "ruvi-sandbox: error: landlock unsupported",
     )
     .unwrap_err();
     assert!(matches!(err, JoinError::MergeFailed { .. }));
 
-    // bwrap failure (exit 1 with empty stdout) MUST NOT be treated as LineConflict.
-    let err = classify_exit_code(Some(1), Vec::new(), "bwrap: uid map failed").unwrap_err();
+    // A sandbox that failed (exit 1 with empty stdout) MUST NOT be treated as LineConflict.
+    let err = classify_exit_code(Some(1), Vec::new(), "sandbox: uid map failed").unwrap_err();
     assert!(matches!(err, JoinError::MergeFailed { .. }));
 
     // Non-conflict stdout with exit 1 MUST NOT be treated as LineConflict.
@@ -115,12 +113,12 @@ fn classify_exit_code_distinguishes_clean_conflict_and_sandbox_errors() {
 
 #[test]
 fn classify_exit_code_handles_125_conflicts_and_fails_closed_on_sandbox_errors() {
-    // Legitimate 125-conflict git merge-file run with normal Landlock ABI stderr.
+    // Legitimate 125-conflict git merge-file run with something harmless on stderr.
     assert_eq!(
         classify_exit_code(
             Some(SANDBOX_FAILURE_EXIT),
             b"<<<<<<< current\na\n=======\nb\n>>>>>>> other\n".to_vec(),
-            &format!("{REPORT_PREFIX} landlock abi 3\n"),
+            "warning: something harmless\n",
         )
         .unwrap(),
         LineMergeOutcome::Conflict
@@ -131,7 +129,7 @@ fn classify_exit_code_handles_125_conflicts_and_fails_closed_on_sandbox_errors()
         classify_exit_code(
             Some(SANDBOX_FAILURE_EXIT),
             b"line\r\n<<<<<<< current\r\na\r\n=======\r\nb\r\n>>>>>>> other\r\n".to_vec(),
-            &format!("{REPORT_PREFIX} landlock abi 3\n"),
+            "warning: something harmless\n",
         )
         .unwrap(),
         LineMergeOutcome::Conflict
@@ -143,22 +141,12 @@ fn classify_exit_code_handles_125_conflicts_and_fails_closed_on_sandbox_errors()
         Err(JoinError::MergeFailed { .. })
     ));
 
-    // Exit 125 with sandbox error stderr MUST fail closed even if stdout looks conflicted.
-    assert!(matches!(
-        classify_exit_code(
-            Some(SANDBOX_FAILURE_EXIT),
-            b"<<<<<<< current\na\n=======\nb\n>>>>>>> other\n".to_vec(),
-            &format!("{REPORT_PREFIX} error: landlock failed\n"),
-        ),
-        Err(JoinError::MergeFailed { .. })
-    ));
-
     // Exit 125 with non-conflict garbage stdout MUST fail closed.
     assert!(matches!(
         classify_exit_code(
             Some(SANDBOX_FAILURE_EXIT),
             b"not a conflict output\n".to_vec(),
-            &format!("{REPORT_PREFIX} landlock abi 3\n"),
+            "warning: something harmless\n",
         ),
         Err(JoinError::MergeFailed { .. })
     ));

@@ -1,5 +1,5 @@
 //! `review/proofs` on the user's files with the agent's work joined in
-//! (`docs/collective-design.md` §8, decision 0029). Needs bwrap, cargo,
+//! (`docs/collective-design.md` §8, decision 0029). Needs Ruvi's service, cargo,
 //! clippy and rustfmt, so it runs in Linux CI and is skipped elsewhere.
 #![cfg(target_os = "linux")]
 
@@ -9,6 +9,8 @@ use std::process::Command;
 
 use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
 use serde_json::{Value, json};
+
+mod service;
 
 /// The clash of harness #55 and #58, cut down: #55 gave `IndexerSandbox` a
 /// field, and #58, written beside it, added a benchmark that builds one
@@ -21,22 +23,6 @@ const BENCH_BEFORE: &str = "fn main() {}\n";
 const BENCH_58: &str = "use probe::IndexerSandbox;\n\nfn main() {\n    let sandbox = IndexerSandbox {\n        trampoline: String::new(),\n        helper: String::new(),\n    };\n    assert_eq!(sandbox.trampoline, sandbox.helper);\n}\n";
 /// The user's own code, half written.
 const HALF_WRITTEN: &str = "pub fn half( {\n";
-
-/// Whether Zone C can run here; Linux CI must be able to.
-fn zone_c_available() -> bool {
-    let works = Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "true"])
-        .status()
-        .is_ok_and(|s| s.success());
-    if !works {
-        assert!(
-            std::env::var_os("GITHUB_ACTIONS").is_none(),
-            "bwrap must work in CI"
-        );
-        println!("skipped review_proofs_joined: bwrap is missing or not permitted");
-    }
-    works
-}
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -76,7 +62,7 @@ impl Fixture {
         git(repo.path(), &["add", "-A"]);
         git(repo.path(), &["commit", "-q", "--no-verify", "-m", "base"]);
         let supervisor = Supervisor::new(data.path(), GlobalQuotas::default())
-            .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+            .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
         let mut fx = Self {
             repo,
             data,
@@ -140,7 +126,7 @@ fn body(node: &Value) -> &str {
 /// hand makes it green again.
 #[test]
 fn harness_55_and_58_replayed_show_red() {
-    if !zone_c_available() {
+    if !service::is_there("review_proofs_joined") {
         return;
     }
     let fx = Fixture::new();
@@ -174,7 +160,7 @@ fn harness_55_and_58_replayed_show_red() {
 /// A failure of the user's own code is not blamed on the agent.
 #[test]
 fn what_already_failed_is_not_blamed_on_the_agent() {
-    if !zone_c_available() {
+    if !service::is_there("review_proofs_joined") {
         return;
     }
     let fx = Fixture::new();
@@ -192,7 +178,7 @@ fn what_already_failed_is_not_blamed_on_the_agent() {
 /// work that can't be joined is not tested at all.
 #[test]
 fn earlier_reviews_count_and_conflicts_stop_the_proof() {
-    if !zone_c_available() {
+    if !service::is_there("review_proofs_joined") {
         return;
     }
     let fx = Fixture::new();

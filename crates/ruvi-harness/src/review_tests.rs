@@ -163,7 +163,7 @@ fn daemon(
         let mut seen = None;
         let mut answered = 0;
         while answered < calls {
-            let (stream, _) = listener.accept_verified().unwrap();
+            let stream = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
             let mut reader = BufReader::new(stream);
             let mut line = String::new();

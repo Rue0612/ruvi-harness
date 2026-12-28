@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::json;
 
-use ruvi_harness_sandbox::Sandboxes;
+use ruvi_harness_sandbox::{SandboxError, Sandboxes};
 
 use crate::cartography::{
     DEFAULT_BLOB_TIMEOUT, IndexerSandbox, TreeIndex, TreeReader, find_indexer, index_tree_with,
@@ -174,21 +174,24 @@ impl Supervisor {
     }
 
     fn reader_spec(&self, mut objects: Vec<PathBuf>) -> Result<GitReaderSpec, GitReadError> {
-        let trampoline = self.trampoline.clone().ok_or(GitReadError::NoTrampoline)?;
+        let own_program = self.own_program.clone().ok_or(GitReadError::NoTrampoline)?;
         let shims = self.collective.data_dir().join(GIT_SHIMS_DIR);
         let lenders = objects.split_off(1);
-        let spec = GitReaderSpec::new(trampoline, shims, objects.remove(0))?;
+        let spec = GitReaderSpec::new(own_program, shims, objects.remove(0))?;
         Ok(GitReaderSpec { lenders, ..spec })
     }
 
     /// Where the indexer helper runs, or why it cannot.
     pub(crate) fn indexer_sandbox(&self) -> Result<IndexerSandbox, String> {
-        let trampoline = self.trampoline.clone().ok_or("no sandbox trampoline")?;
-        let helper = find_indexer(&trampoline)
+        let own_program = self
+            .own_program
+            .clone()
+            .ok_or("the harness cannot find its own program")?;
+        let helper = find_indexer(&own_program)
             .ok_or("the indexer helper is not installed next to the daemon")?;
-        let sandboxes = Sandboxes::new(trampoline);
+        let sandboxes = Sandboxes::new(own_program);
         if !sandboxes.available() {
-            return Err("bwrap is not in PATH".to_owned());
+            return Err(SandboxError::NoService.to_string());
         }
         Ok(IndexerSandbox { sandboxes, helper })
     }

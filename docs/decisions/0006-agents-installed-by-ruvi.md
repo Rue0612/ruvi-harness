@@ -1,6 +1,6 @@
 # 0006. Agents are `agents.<id>` tables, and Ruvi installs their drivers
 
-Accepted, 2026-12-16
+Accepted, 2026-12-16. Decision 0083 removes `tool_paths` and `home_files`.
 
 **Decision:**
 - `backends` becomes `[plugin.ruvi-harness.config.agents.<id>]`. The old name is refused with an error that names the new one.

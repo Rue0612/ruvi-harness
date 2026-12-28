@@ -112,7 +112,7 @@ pub struct SignIn {
     dir: PathBuf,
     /// Where this service runs the steps.
     zones: PathBuf,
-    trampoline: PathBuf,
+    own_program: PathBuf,
     /// The daemon that waits for a step before it ends.
     life: Option<Lifetime>,
 }
@@ -137,7 +137,7 @@ impl SignIn {
         data_dir: &Path,
         agent: &str,
         config: &BackendConfig,
-        trampoline: &Path,
+        own_program: &Path,
     ) -> Option<Self> {
         Some(Self {
             agent: agent.to_owned(),
@@ -145,7 +145,7 @@ impl SignIn {
             place: config.sign_in.clone()?,
             dir: shared.path().join(SIGN_IN_DIR).join(dir_name(agent)),
             zones: data_dir.join(SIGN_IN_DIR).join(dir_name(agent)),
-            trampoline: trampoline.to_path_buf(),
+            own_program: own_program.to_path_buf(),
             life: None,
         })
     }
@@ -323,8 +323,8 @@ impl SignIn {
             hidden_dirs: &[],
             canary_env_file: None,
         };
-        let sandboxes = Sandboxes::new(self.trampoline.clone());
-        let (program, mut args) = program_of(&self.config);
+        let sandboxes = Sandboxes::new(self.own_program.clone());
+        let (program, mut args) = program_of(&self.config)?;
         args.extend([SIGN_IN_COMMAND, step].map(OsString::from));
         Ok(sandboxes.zone_a(&spec, program.as_os_str(), &args)?)
     }

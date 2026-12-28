@@ -3,7 +3,7 @@
 //!
 //! Keeps one open reader per repository so repeated `repo_map` or review
 //! reads reuse the persistent `cat-file --batch-command` process without
-//! spawning `bwrap git version` on every call. If a reader process fails or
+//! running `git version` in a sandbox on every call. If a reader process fails or
 //! times out, the broken reader is dropped so the next read reopens a fresh
 //! one.
 //!
@@ -21,7 +21,7 @@ use super::{BlobRead, GitReadError, GitReader, ObjectId, ObjectReader, TreeDiff,
 type ReaderSlot<R> = Arc<Mutex<Option<R>>>;
 
 /// Generic per-repository reader pool, parameterized on `R` so reuse and
-/// failure recovery are unit-tested without `bwrap`.
+/// failure recovery are unit-tested without sandboxes.
 pub(crate) struct ReaderPool<R> {
     repos: Arc<Mutex<HashMap<PathBuf, ReaderSlot<R>>>>,
 }
