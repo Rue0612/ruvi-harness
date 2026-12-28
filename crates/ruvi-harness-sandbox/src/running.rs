@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 
 #[cfg(target_os = "linux")]
-use ruvi_plugin_sdk::services::{Files, Sandbox, SandboxRequest, StartError};
+use ruvi_plugin_sdk::services::{Files, Sandbox, SandboxRequest, StartError, WaitError};
 
 /// What the standard streams of a program are.
 #[derive(Debug)]
@@ -123,6 +123,19 @@ fn status_of(code: i32) -> io::Result<ExitStatus> {
     Ok(ExitStatus::from_raw(i32::from(code) << CODE_SHIFT))
 }
 
+/// Why there is no exit code. The reason can hold text of whoever chose the
+/// program, so no control character stays in it.
+#[cfg(target_os = "linux")]
+fn no_end(err: WaitError) -> io::Error {
+    match err {
+        WaitError::Io(err) => err,
+        not_started @ WaitError::NotStarted(_) => {
+            let text = not_started.to_string();
+            io::Error::other(text.replace(|c: char| c.is_control(), " "))
+        }
+    }
+}
+
 impl Running {
     /// Asks Ruvi's service at `socket` for the sandbox of `request`.
     ///
@@ -158,25 +171,28 @@ impl Running {
     /// How it ended, if it did.
     ///
     /// # Errors
-    /// The system can't tell.
+    /// The program never started, or the system can't tell.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         match &mut self.program {
             Program::Child(child) => child.try_wait(),
             #[cfg(target_os = "linux")]
-            Program::Asked(sandbox) => sandbox.try_wait()?.map(status_of).transpose(),
+            Program::Asked(sandbox) => {
+                let code = sandbox.try_wait().map_err(no_end)?;
+                code.map(status_of).transpose()
+            }
         }
     }
 
     /// Closes its input and waits for its end.
     ///
     /// # Errors
-    /// The system can't tell.
+    /// The program never started, or the system can't tell.
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
         drop(self.stdin.take());
         match &mut self.program {
             Program::Child(child) => child.wait(),
             #[cfg(target_os = "linux")]
-            Program::Asked(sandbox) => sandbox.wait().and_then(status_of),
+            Program::Asked(sandbox) => sandbox.wait().map_err(no_end).and_then(status_of),
         }
     }
 
@@ -243,6 +259,16 @@ mod tests {
         for code in [-1, 256, i32::MIN, i32::MAX] {
             assert!(status_of(code).is_err(), "{code}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reason_can_not_control_a_terminal() {
+        let err = no_end(WaitError::NotStarted("no \u{1b}[2Jprogram\n".to_owned()));
+        assert_eq!(
+            err.to_string(),
+            "the program did not start: no  [2Jprogram "
+        );
     }
 
     #[test]

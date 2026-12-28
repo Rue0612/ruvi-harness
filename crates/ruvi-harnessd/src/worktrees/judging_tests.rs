@@ -42,8 +42,11 @@ fn files_with_test(left: &str) -> (String, String) {
     assert!(!store.has_text(&work, TEST.0, TEST.1));
     assert_eq!(store.head().unwrap(), work, "it is on no branch");
     assert_eq!(store.on_the_way(&with, &work).unwrap(), work);
-    let files = git(&repo, &["ls-tree", "-r", "--name-only", &with]);
-    (files, git(&repo, &["show", &format!("{with}:{}", TEST.0)]))
+    let files = git(store.common_dir(), &["ls-tree", "-r", "--name-only", &with]);
+    (
+        files,
+        git(store.common_dir(), &["show", &format!("{with}:{}", TEST.0)]),
+    )
 }
 
 #[test]

@@ -23,11 +23,12 @@ impl WorktreeStore {
         Ok(has_nested_files(&git, &worktree.path)? || changes(&git, &worktree.path)?.dirty)
     }
 
-    /// Returns `true` when `HEAD` in the main repository has all the work of
-    /// `worktree.branch`. Accepted code brought there does not count.
+    /// Returns `true` when `worktree.branch` has no work of its own, or the
+    /// project's `HEAD` has it all. Accepted code brought there does not count.
     #[must_use]
     pub fn is_merged(&self, worktree: &AgentWorktree) -> bool {
-        self.has_work_after("HEAD", &worktree.branch)
+        self.review_range(&worktree.id)
+            .and_then(|range| self.has_work_after(&range.fork, &worktree.branch))
             .is_ok_and(|own| !own)
     }
 
@@ -40,7 +41,7 @@ impl WorktreeStore {
     }
 
     /// Removes the directory of `worktree`, and its branch only when that has
-    /// no work the project's `HEAD` lacks. Refuses one that is locked or has
+    /// no work that the project lacks. Refuses one that is locked or has
     /// something in no commit.
     pub fn clean(&self, worktree: &AgentWorktree) -> Result<(), WorktreeError> {
         if self.is_merged(worktree) {
@@ -53,6 +54,10 @@ impl WorktreeStore {
         let _unused = keep_unused(worktree)?;
         if self.is_dirty(worktree)? {
             return Err(WorktreeError::Dirty(worktree.id.clone()));
+        }
+        if !worktree.missing {
+            // It can be one made by hand, and the branch is all that stays.
+            self.keep(&worktree.branch, &self.tip(&worktree.path)?)?;
         }
         self.take_away(worktree)
     }

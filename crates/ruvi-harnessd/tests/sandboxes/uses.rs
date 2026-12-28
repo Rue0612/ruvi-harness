@@ -153,7 +153,7 @@ pub fn git_reader_of_a_copy(place: &Place) {
 
 fn read_with(place: &Place, repo: &Path, objects: PathBuf, lender: Option<PathBuf>) {
     let mut spec = GitReaderSpec::new(place.daemon(), place.dir("shims"), objects).unwrap();
-    spec.lender = lender;
+    spec.lenders = lender.into_iter().collect();
     let mut reader = GitReader::open(spec).unwrap();
     let head = ObjectId::parse(&git(repo, &["rev-parse", "HEAD"])).unwrap();
     let tree = reader.tree_of(head).unwrap();

@@ -71,48 +71,38 @@ fn no_agent_starts_where_the_config_names_a_program() {
 }
 
 #[test]
-fn a_program_added_later_stops_checkpoints_and_removal() {
+fn a_program_added_later_never_runs() {
     let f = fixture();
     let store = f.open().unwrap();
     let worktree = store.create("claude").unwrap();
     std::fs::write(worktree.path.join("file.txt"), "text\n").unwrap();
     run_git(&f.repo, &["config", "filter.probe.clean", &f.program()]);
 
-    for message in [
-        store
-            .checkpoint(&worktree.id, "m", &identity())
-            .unwrap_err(),
-        store.remove(&worktree.id, true).unwrap_err(),
-        store.list().unwrap_err(),
-    ]
-    .map(|err| err.to_string())
-    {
+    // The harness opens the project for every request.
+    for project in [&f.repo, &worktree.path] {
+        let refused = WorktreeStore::open(project, &f.tmp.path().join("data"));
+        let message = refused.unwrap_err().to_string();
         assert!(message.contains("filter.probe.clean"), "{message}");
     }
-    assert!(!f.marker().exists());
-
-    run_git(&f.repo, &["config", "--unset", "filter.probe.clean"]);
+    // One that is open reads nothing of that configuration.
     assert!(
         store
             .checkpoint(&worktree.id, "m", &identity())
             .unwrap()
             .is_some()
     );
+    assert!(!f.marker().exists());
 }
 
 #[test]
 fn the_config_of_one_worktree_counts_too() {
     let f = fixture();
-    let store = f.open().unwrap();
-    let worktree = store.create("claude").unwrap();
-    std::fs::write(worktree.path.join("file.txt"), "text\n").unwrap();
     run_git(&f.repo, &["config", "extensions.worktreeConfig", "true"]);
     run_git(
-        &worktree.path,
+        &f.repo,
         &["config", "--worktree", "filter.probe.clean", &f.program()],
     );
-    let refused = store.checkpoint(&worktree.id, "m", &identity());
-    assert!(refused.unwrap_err().to_string().contains("filter.probe"));
+    assert!(f.open().unwrap_err().to_string().contains("filter.probe"));
     assert!(!f.marker().exists());
 }
 

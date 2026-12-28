@@ -8,18 +8,14 @@ use crate::git::GitError;
 pub struct Removed {
     /// The worktree that was removed.
     pub worktree: AgentWorktree,
-    /// Why the branch could not be deleted, when it was kept. Ruvi's sandbox
-    /// lets the harness create branches but not delete them
-    /// (`.git/packed-refs` and `.git/config` stay read-only), so the user
-    /// deletes it.
+    /// Why the branch could not be deleted, when it was kept.
     pub branch_kept: Option<GitError>,
 }
 
 impl WorktreeStore {
     /// Removes the worktree `id`, then tries to delete its branch. Refuses if
     /// locked. Unless `discard` is set, also refuses when the worktree has
-    /// uncommitted changes or the branch has commits the main worktree's `HEAD`
-    /// does not have, so no work is lost.
+    /// uncommitted changes or the branch has commits, so no work is lost.
     pub fn remove(&self, id: &str, discard: bool) -> Result<Removed, WorktreeError> {
         let entry = self.get(id)?;
         if let Some(reason) = entry.locked_reason {
@@ -48,6 +44,7 @@ impl WorktreeStore {
         let branch_kept = self
             .repo()
             .run(&["branch", "-D", "--", &entry.branch])
+            .and_then(|_| self.forget_start(&entry.id))
             .err();
         Ok(Removed {
             worktree: entry,

@@ -64,7 +64,6 @@ fn write_hook(dir: &Path, marker_dir: &Path, name: &str) -> String {
 /// that ran would leave its marker.
 fn hostile_repo(root: &Path) -> (AgentGit, std::path::PathBuf) {
     let repo = root.join("repo");
-    let worktree = root.join("worktree");
     fs::create_dir_all(&repo).unwrap();
     host_git(&repo, &["init", "-q", "-b", "main"]);
     fs::write(repo.join("a.txt"), "one\n").unwrap();
@@ -72,14 +71,13 @@ fn hostile_repo(root: &Path) -> (AgentGit, std::path::PathBuf) {
     fs::write(repo.join(ENV_FILE), format!("{ENV_TEXT}\n")).unwrap();
     host_git(&repo, &["add", "."]);
     host_git(&repo, &["commit", "-q", "-m", "first"]);
-    host_git(
-        &repo,
-        &["worktree", "add", "-q", "-b", "agent", "../worktree"],
-    );
+    let store = WorktreeStore::open(&repo, &root.join("data")).unwrap();
+    let agent = store.create("agent").unwrap();
+    let worktree = agent.path;
     fs::write(worktree.join("a.txt"), "one\ntwo\n").unwrap();
     let git = AgentGit::new(root.join("git"));
-    WorktreeStore::open(&repo, &root.join("data"))
-        .and_then(|store| store.sync_agent_git(&worktree, "agent", &git))
+    store
+        .sync_agent_git(&worktree, &agent.branch, &git)
         .unwrap();
 
     let hooks = worktree.join(".hooks");

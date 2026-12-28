@@ -11,7 +11,7 @@ use super::{
     INTERNAL_ERROR, REGISTRY_ERROR, RpcResult, Supervisor, WORKTREE_ERROR, err_code, parse_params,
 };
 use crate::registry::{TaskAttachment, TaskRecord};
-use crate::worktrees::WorktreeStore;
+use crate::worktrees::{WorktreeStore, own::project_of};
 
 /// Default agent name used when `task/attach_repo` provisions a worktree without
 /// an explicit agent label.
@@ -85,6 +85,10 @@ impl Supervisor {
                 return Err((REGISTRY_ERROR, format!("unknown task `{}`", req.task_id)));
             }
         }
+        // An agent's worktree is not in the project's own Git.
+        let project = project_of(&req.repo_path, self.collective.data_dir())
+            .map_err(err_code(WORKTREE_ERROR))?
+            .unwrap_or_else(|| req.repo_path.clone());
         let worktree = if req.create_worktree {
             let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
                 .map_err(err_code(WORKTREE_ERROR))?;
@@ -99,7 +103,7 @@ impl Supervisor {
             let mut state = self.lock_state()?;
             let (attachment, shared) = state
                 .registry
-                .attach_repo(&req.task_id, &req.repo_path, worktree)
+                .attach_repo(&req.task_id, &project, worktree)
                 .map_err(err_code(REGISTRY_ERROR))?;
             let task = state
                 .registry

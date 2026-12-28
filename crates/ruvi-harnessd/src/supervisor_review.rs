@@ -2,7 +2,7 @@
 //! `review/propose` (`docs/walkthrough-design.md` §2).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -31,8 +31,6 @@ use collective::cartography::graph::SymbolGraph;
 const GIT_SHIMS_DIR: &str = "git-shims";
 /// In the answer's plan, the path of the test that judged the work.
 const JUDGING_TEST_FIELD: &str = "judgingTest";
-/// Objects directory inside a repository's common git directory.
-const OBJECTS_DIR: &str = "objects";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -143,40 +141,35 @@ impl Supervisor {
 
     /// The confined reader of the repository's objects.
     pub(crate) fn object_reader(&self, store: &WorktreeStore) -> Result<GitReader, RpcError> {
-        self.reader_spec(&store.common_dir().join(OBJECTS_DIR))
+        self.reader_spec(store.objects())
             .and_then(GitReader::open)
             .map_err(err_code(REVIEW_ERROR))
     }
 
     /// The confined reader of a copy's objects and of those it borrows.
     pub(crate) fn photo_reader(&self, photo: &Photo<'_>) -> Result<GitReader, RpcError> {
-        self.reader_spec(&photo.store().common_dir().join(OBJECTS_DIR))
-            .map(|spec| GitReaderSpec {
-                lender: Some(photo.lender()),
-                ..spec
-            })
+        self.reader_spec(photo.objects())
             .and_then(GitReader::open)
             .map_err(err_code(REVIEW_ERROR))
     }
 
-    /// The shared confined reader of `objects_dir`, which stays open across
-    /// calls and is opened again after a process failure or timeout.
+    /// The shared confined reader of `objects`, one directory and those it
+    /// borrows from. It stays open across calls and is opened again after a process failure or timeout.
     pub(crate) fn shared_object_reader<'a>(
         &'a self,
-        objects_dir: &'a Path,
+        objects: &'a [PathBuf],
     ) -> SharedReader<GitReader, impl Fn() -> Result<GitReader, GitReadError> + 'a> {
-        self.cartography.readers.reader(objects_dir, move || {
-            GitReader::open(self.reader_spec(objects_dir)?)
+        self.cartography.readers.reader(&objects[0], move || {
+            GitReader::open(self.reader_spec(objects.to_vec())?)
         })
     }
 
-    fn reader_spec(&self, objects_dir: &Path) -> Result<GitReaderSpec, GitReadError> {
+    fn reader_spec(&self, mut objects: Vec<PathBuf>) -> Result<GitReaderSpec, GitReadError> {
         let own_program = self.own_program.clone().ok_or(GitReadError::NoTrampoline)?;
-        GitReaderSpec::new(
-            own_program,
-            self.collective.data_dir().join(GIT_SHIMS_DIR),
-            objects_dir.to_path_buf(),
-        )
+        let shims = self.collective.data_dir().join(GIT_SHIMS_DIR);
+        let lenders = objects.split_off(1);
+        let spec = GitReaderSpec::new(own_program, shims, objects.remove(0))?;
+        Ok(GitReaderSpec { lenders, ..spec })
     }
 
     /// Where the indexer helper runs, or why it cannot.

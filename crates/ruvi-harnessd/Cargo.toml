@@ -56,6 +56,10 @@ harness = false
 name = "sandboxes"
 harness = false
 
+[[test]]
+name = "inside_ruvi"
+harness = false
+
 [lints]
 workspace = true
 

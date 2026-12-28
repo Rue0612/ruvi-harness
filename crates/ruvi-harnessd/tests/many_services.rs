@@ -57,17 +57,36 @@ impl Home {
 
     /// Starts the service of `project` as Ruvi does.
     fn start(&self, project: &str) -> Service {
-        let data = self.0.path().join("projects").join(project);
-        let sockets = tempfile::tempdir_in(self.0.path()).unwrap();
-        let ruvi = played_service::Service::new(sockets.path());
         let mut command = Command::new(env!("CARGO_BIN_EXE_ruvi-harnessd"));
         command
-            .env("RUVI_SERVICE_DATA", data)
+            .env("RUVI_SERVICE_DATA", self.data(project))
             .env("RUVI_SERVICE_SHARED", self.shared())
-            .env("RUVI_SERVICE_CONFIG", self.0.path().join("config.toml"))
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
-        Service(ruvi.start(&mut command))
+            .env("RUVI_SERVICE_CONFIG", self.config());
+        self.run(command)
+    }
+
+    /// Starts the same by hand, where the project need not be closed to it as
+    /// in a sandbox of Ruvi's.
+    fn start_by_hand(&self, project: &str) -> Service {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ruvi-harnessd"));
+        command.arg("--data-dir").arg(self.data(project));
+        command.arg("--shared-dir").arg(self.shared());
+        command.arg("--config").arg(self.config());
+        self.run(command)
+    }
+
+    fn data(&self, project: &str) -> PathBuf {
+        self.0.path().join("projects").join(project)
+    }
+
+    fn config(&self) -> PathBuf {
+        self.0.path().join("config.toml")
+    }
+
+    fn run(&self, mut command: Command) -> Service {
+        let sockets = tempfile::tempdir_in(self.0.path()).unwrap();
+        let ruvi = played_service::Service::new(sockets.path());
+        Service(ruvi.start(command.stdin(Stdio::null()).stderr(Stdio::null())))
     }
 
     /// A process that has the lock of the shared folder.
@@ -268,7 +287,7 @@ fn the_disk_limit_is_for_all_projects() {
         "-m",
         "first",
     ]);
-    let other = home.start("other");
+    let other = home.start_by_hand("other");
     let start = json!({ "repoPath": repo, "backend": "tool" });
     let problem = other.ask("agent/start", &start).unwrap_err().to_string();
     assert!(problem.contains("other projects"), "{problem}");

@@ -107,8 +107,9 @@ impl Fixture {
 
     fn lock(&self, reason: &str) {
         let path = self.worktree.to_str().unwrap();
+        let store = WorktreeStore::open(&self.repo, self.sup.collective.data_dir()).unwrap();
         git(
-            &self.repo,
+            store.common_dir(),
             &["worktree", "lock", "--reason", reason, "--", path],
         );
     }
@@ -182,7 +183,7 @@ fn a_chat_has_a_place_without_its_worktree() {
     assert!(fx.worktree.read_dir().unwrap().next().is_none());
 
     let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
-    let head = || Ok("HEAD".to_owned());
+    let head = || store.head();
     let (made, remade) = store.get_or_remake(&fx.id, head).unwrap();
     assert!(remade && made.path == fx.worktree);
     assert!(fx.worktree.join("lib.rs").exists());

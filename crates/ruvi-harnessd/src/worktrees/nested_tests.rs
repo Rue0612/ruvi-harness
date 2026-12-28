@@ -120,7 +120,11 @@ fn a_checkpoint_needs_a_message_and_no_open_merge() {
     std::fs::write(f.worktree.path.join("file.txt"), "agent\n").unwrap();
     assert!(f.store.checkpoint(id, " ", &f.identity).is_err());
     let tip = f.store.tip(&f.worktree.path).unwrap();
-    let merge = f.store.git_dir_of(&f.worktree).unwrap().join(MERGE_FILE);
+    let merge = f
+        .store
+        .git_dir_of(&f.worktree)
+        .unwrap()
+        .join(super::checkpoint::MERGE_FILE);
     std::fs::write(&merge, format!("{tip}\n")).unwrap();
     assert!(f.store.checkpoint(id, "m", &f.identity).is_err());
     std::fs::remove_file(merge).unwrap();

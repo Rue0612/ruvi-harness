@@ -32,6 +32,12 @@ pub(super) struct Fixture {
     pub(super) data: PathBuf,
 }
 
+impl Fixture {
+    pub(super) fn own(&self) -> PathBuf {
+        own::own_dir(&self.data, &self.repo)
+    }
+}
+
 pub(super) fn fixture() -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("project");
@@ -173,7 +179,7 @@ fn a_look_leaves_the_record_of_a_worktree_being_made() {
     let f = fixture();
     let store = WorktreeStore::open(&f.repo, &f.data).unwrap();
     let agent = store.create("claude").unwrap();
-    let making = f.repo.join(".git/worktrees/claude-2");
+    let making = store.common_dir().join("worktrees/claude-2");
     std::fs::create_dir(&making).unwrap();
     store.list().unwrap();
     store.lock_for_agent(&agent.id).unwrap();

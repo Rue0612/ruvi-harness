@@ -66,7 +66,7 @@ fn work_in_a_closed_directory_is_committed() {
         );
         for file in ["src/t.txt", "new/file"] {
             let name = format!("{}:{file}", agent.branch);
-            assert_eq!(run_git(&fx.repo, &["show", &name]), "work", "{mode:o}");
+            assert_eq!(run_git(&fx.own(), &["show", &name]), "work", "{mode:o}");
         }
     }
 }
@@ -167,7 +167,7 @@ fn a_closed_file_is_committed() {
     store.checkpoint(&agent.id, "m", &identity()).unwrap();
     for file in ["src/t.txt", "new/file"] {
         let name = format!("{}:{file}", agent.branch);
-        assert_eq!(run_git(&fx.repo, &["show", &name]), "work");
+        assert_eq!(run_git(&fx.own(), &["show", &name]), "work");
     }
 }
 
@@ -228,10 +228,14 @@ fn a_scratch_worktree_keeps_no_file_in_a_closed_directory() {
     let (fx, store, _agent) = closed_agent(0o700);
     let dir = fx.data.join("scratch");
     for mode in [0o000, 0o300, 0o500] {
-        store.prepare_scratch(&dir, "HEAD", None).unwrap();
+        store
+            .prepare_scratch(&dir, &store.head().unwrap(), None)
+            .unwrap();
         fs::write(dir.join("src/planted"), "x").unwrap();
         set(&dir.join("src"), mode);
-        store.prepare_scratch(&dir, "HEAD", None).unwrap();
+        store
+            .prepare_scratch(&dir, &store.head().unwrap(), None)
+            .unwrap();
         assert!(!dir.join("src/planted").exists(), "{mode:o}");
         assert!(dir.join("src/t.txt").exists());
     }
@@ -269,7 +273,11 @@ fn work_that_only_a_closed_file_of_rules_shows_is_not_removed() {
         let rules = "*.log\n.gitignore\n!/.gitignore\n";
         fs::write(agent.path.join(".gitignore"), rules).unwrap();
         store.checkpoint(&agent.id, "m", &identity()).unwrap();
-        run_git(&store.repo_root, &["merge", "--quiet", &agent.branch]);
+        let own = store.common_dir().to_string_lossy();
+        run_git(
+            &store.repo_root,
+            &["pull", "--quiet", "--ff-only", &own, &agent.branch],
+        );
         deep(&agent.path, "d", count);
         let last = agent.path.join(vec!["d"; count].join("/"));
         fs::remove_file(last.join("file")).unwrap();

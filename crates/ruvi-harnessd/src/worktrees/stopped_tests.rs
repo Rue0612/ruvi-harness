@@ -24,7 +24,7 @@ fn identity() -> Identity {
 fn unfinish(fx: &Fixture, path: &Path) {
     let text = path.to_string_lossy();
     let lock = ["worktree", "lock", "--reason", MAKING, "--", &text];
-    run_git(&fx.repo, &lock);
+    run_git(&fx.own(), &lock);
     fs::remove_file(path.join("a.txt")).unwrap();
 }
 
@@ -51,23 +51,25 @@ fn a_worktree_that_can_not_be_seen_keeps_its_record() {
     store.get_or_remake(&made.id, || store.head()).unwrap();
     store.remove(&made.id, true).unwrap();
     let scratch = fx.data.join("scratch");
-    store.prepare_scratch(&scratch, "HEAD", None).unwrap();
+    store
+        .prepare_scratch(&scratch, &store.head().unwrap(), None)
+        .unwrap();
     store.remove_scratch(&scratch).unwrap();
 
     fs::rename(&hidden, &theirs).unwrap();
     assert_eq!(run_git(&theirs, &["status", "--short"]), "M  a.txt");
 }
 
-/// Copies kept by another data directory, such as one of an older version.
+/// The data directory got another name.
 #[test]
 fn an_agent_kept_elsewhere_is_not_touched() {
     let fx = fixture();
-    let old = WorktreeStore::open(&fx.repo, &fx.data.join("old")).unwrap();
-    let theirs = old.create("claude").unwrap();
-    let hidden = fx.data.join("hidden");
-    fs::rename(&theirs.path, &hidden).unwrap();
+    let theirs = store(&fx).create("claude").unwrap();
+    let hidden = fx.data.with_file_name("hidden");
+    fs::rename(&fx.data, &hidden).unwrap();
+    let old = WorktreeStore::open(&fx.repo, &hidden);
 
-    let store = store(&fx);
+    let store = old.unwrap();
     assert_eq!(store.list().unwrap(), []);
     let errors = [
         store.get("claude-1").map(drop),
@@ -83,9 +85,10 @@ fn an_agent_kept_elsewhere_is_not_touched() {
     }
     assert_eq!(store.create("claude").unwrap().id, "claude-2");
 
-    fs::rename(&hidden, &theirs.path).unwrap();
+    fs::rename(&hidden, &fx.data).unwrap();
     assert_eq!(run_git(&theirs.path, &["status", "--short"]), "");
-    assert_eq!(old.list().unwrap(), [theirs]);
+    let back = super::stopped_tests::store(&fx);
+    assert_eq!(back.get("claude-1").unwrap(), theirs);
 }
 
 /// Taken for a whole one, the next checkpoint would delete the files git had
@@ -115,7 +118,7 @@ fn a_half_made_worktree_can_be_removed() {
     store.remove(&made.id, false).unwrap();
     assert!(!made.path.exists());
     assert_eq!(store.list().unwrap(), []);
-    assert_eq!(agent_refs(&fx.repo), "");
+    assert_eq!(agent_refs(&fx.own()), "");
 }
 
 #[test]
@@ -123,9 +126,13 @@ fn a_half_made_scratch_worktree_is_made_again() {
     let fx = fixture();
     let store = store(&fx);
     let dir = fx.data.join("scratch");
-    store.prepare_scratch(&dir, "HEAD", None).unwrap();
+    store
+        .prepare_scratch(&dir, &store.head().unwrap(), None)
+        .unwrap();
     unfinish(&fx, &dir);
-    store.prepare_scratch(&dir, "HEAD", None).unwrap();
+    store
+        .prepare_scratch(&dir, &store.head().unwrap(), None)
+        .unwrap();
     assert_eq!(text_of(&dir.join("a.txt")), "one\n");
     unfinish(&fx, &dir);
     store.remove_scratch(&dir).unwrap();
@@ -160,7 +167,7 @@ fn a_locked_worktree_is_not_cleaned() {
     let store = store(&fx);
     let made = store.create("claude").unwrap();
     let path = made.path.to_string_lossy();
-    run_git(&fx.repo, &["worktree", "lock", "--", &path]);
+    run_git(&fx.own(), &["worktree", "lock", "--", &path]);
     assert!(matches!(
         store.clean(&made),
         Err(WorktreeError::Locked { .. })
@@ -216,17 +223,22 @@ fn a_lock_git_left_does_not_stop_the_proofs_for_good() {
     let fx = fixture();
     let store = store(&fx);
     let dir = fx.data.join("scratch");
-    let path = dir.to_string_lossy();
-    run_git(&fx.repo, &["worktree", "add", "--quiet", "--detach", &path]);
+    let head = store.head().unwrap();
+    store.prepare_scratch(&dir, &head, None).unwrap();
+    leftovers::start_again(&fx.data);
     plant(&store.record_of(&dir).unwrap().join("index.lock"));
-    store.prepare_scratch(&dir, "HEAD", None).unwrap();
+    store
+        .prepare_scratch(&dir, &store.head().unwrap(), None)
+        .unwrap();
     // The one the sandbox sees.
     let own = scratch_git(&dir);
     plant(&own.zone().dir.join("index.lock"));
     leftovers::start_again(&fx.data);
     fs::write(fx.repo.join("a.txt"), "two\n").unwrap();
     run_git(&fx.repo, &["commit", "--quiet", "-am", "two"]);
-    store.prepare_scratch(&dir, "HEAD", None).unwrap();
+    store
+        .prepare_scratch(&dir, &store.head().unwrap(), None)
+        .unwrap();
 }
 
 /// A full disk stops git after it made the branch.
@@ -241,7 +253,7 @@ fn a_worktree_that_could_not_be_made_leaves_nothing() {
     fs::rename(&object, &away).unwrap();
     assert!(store.create("claude").is_err());
     fs::rename(&away, &object).unwrap();
-    assert_eq!(agent_refs(&fx.repo), "");
+    assert_eq!(agent_refs(&fx.own()), "");
     assert_eq!(store.list().unwrap(), []);
     assert_eq!(store.create("claude").unwrap().id, "claude-1");
 }
@@ -273,30 +285,19 @@ fn no_setting_of_the_project_makes_git_write_elsewhere() {
     };
     let (config, before) = (text_of(&fx.repo.join(".git/config")), entries());
     let store = store(&fx);
-    let made = store.create_at("claude", "main").unwrap();
+    let made = store.create("claude").unwrap();
     fs::write(made.path.join("a.txt"), "work\n").unwrap();
     store.checkpoint(&made.id, "m", &identity()).unwrap();
     let scratch = fx.data.join("scratch");
-    store.prepare_scratch(&scratch, "main", None).unwrap();
+    store
+        .prepare_scratch(&scratch, &store.head().unwrap(), None)
+        .unwrap();
     assert_eq!(text_of(&fx.repo.join(".git/config")), config);
     assert_eq!(entries(), before);
     for name in ["gc.auto", "maintenance.auto"] {
         let off = store.repo().run(&["config", "--get", name]).unwrap();
         assert!(["0", "false"].contains(&off.as_str()), "{name} = {off}");
     }
-}
-
-/// Git deletes the directory with the user's last worktree. In the sandbox
-/// only Ruvi can make it again.
-#[test]
-fn missing_records_are_said() {
-    let fx = fixture();
-    fs::write(fx.repo.join(".git/worktrees"), "").unwrap();
-    assert!(matches!(
-        store(&fx).create("claude"),
-        Err(WorktreeError::NoRecords(_))
-    ));
-    assert_eq!(agent_refs(&fx.repo), "");
 }
 
 /// Git locks the branch while it checks the files out.
@@ -328,7 +329,7 @@ fn a_record_with_an_empty_file_stops_no_git() {
         let record = store(&fx).git_dir_of(&made).unwrap();
         let path = made.path.to_string_lossy();
         let lock = ["worktree", "lock", "--reason", MAKING, &path];
-        run_git(&fx.repo, &lock);
+        run_git(&fx.own(), &lock);
         fs::write(record.join(file), "").unwrap();
         // The project's files come last.
         fs::remove_dir_all(&made.path).unwrap();
@@ -339,10 +340,10 @@ fn a_record_with_an_empty_file_stops_no_git() {
         }
         let again = store(&fx);
         assert!(again.get(&made.id).unwrap().missing, "{file}");
-        run_git(&fx.repo, &["branch", "other"]);
+        run_git(&fx.own(), &["branch", "other", &made.branch]);
         let (whole, _) = again.get_or_remake(&made.id, || again.head()).unwrap();
         assert!(!whole.missing && whole.path.join(".git").exists());
-        run_git(&fx.repo, &["fsck"]);
+        run_git(&fx.own(), &["fsck"]);
     }
 }
 
@@ -376,12 +377,16 @@ fn a_scratch_worktree_with_a_closed_directory_is_used_again() {
     let fx = fixture();
     let store = store(&fx);
     let dir = fx.data.join("scratch");
-    store.prepare_scratch(&dir, "HEAD", None).unwrap();
+    store
+        .prepare_scratch(&dir, &store.head().unwrap(), None)
+        .unwrap();
     let closed = dir.join("closed");
     fs::create_dir(&closed).unwrap();
     fs::write(closed.join("file"), "x").unwrap();
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
-    store.prepare_scratch(&dir, "HEAD", None).unwrap();
+    store
+        .prepare_scratch(&dir, &store.head().unwrap(), None)
+        .unwrap();
     assert!(!closed.exists());
 }
 
@@ -391,9 +396,9 @@ fn a_record_with_a_relative_path_is_found() {
     let store = store(&fx);
     let made = store.create("claude").unwrap();
     let record = store.git_dir_of(&made).unwrap();
-    // `.git/worktrees/claude-1` is four levels below what both are in.
+    // `data/git/<key>/worktrees/claude-1` is five levels below what both are in.
     let path = made.path.strip_prefix(fx.repo.parent().unwrap()).unwrap();
-    let relative = format!("../../../../{}/.git\n", path.display());
+    let relative = format!("../../../../../{}/.git\n", path.display());
     fs::write(record.join("gitdir"), relative).unwrap();
     assert_eq!(store.git_dir_of(&made).unwrap(), record);
 }
@@ -446,9 +451,9 @@ fn a_tag_with_the_name_of_a_branch_hides_no_agent() {
     let fx = fixture();
     let store = store(&fx);
     let made = store.create("claude").unwrap();
-    run_git(&fx.repo, &["tag", &made.branch]);
+    run_git(&fx.own(), &["tag", &made.branch, &made.branch]);
     fs::remove_dir_all(&made.path).unwrap();
-    run_git(&fx.repo, &["worktree", "prune"]);
+    run_git(&fx.own(), &["worktree", "prune"]);
     assert!(store.get(&made.id).unwrap().missing);
     let (again, _) = store.get_or_remake(&made.id, || store.head()).unwrap();
     assert_eq!(again, made);
@@ -460,11 +465,12 @@ fn a_branch_that_was_there_is_not_undone() {
     let fx = fixture();
     let store = store(&fx);
     let branch = "ruvi/agent/claude-1";
-    run_git(&fx.repo, &["branch", branch]);
-    let new = Checkout::NewBranch(branch, "HEAD");
+    let head = store.head().unwrap();
+    run_git(&fx.own(), &["branch", branch, &head]);
+    let new = Checkout::NewBranch(branch, &head);
     let made = store.add_worktree(&store.base().join("claude-1"), new, || Ok(()));
     assert!(made.is_err());
-    assert_eq!(agent_refs(&fx.repo), branch);
+    assert_eq!(agent_refs(&fx.own()), branch);
 }
 
 /// Its Git data is inside the project around it, so nothing is made.
