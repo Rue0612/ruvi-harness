@@ -167,9 +167,9 @@ fn a_command_has_an_empty_cache_that_goes_with_it() {
              && touch \"$XDG_CACHE_HOME/x\" && echo \"$XDG_CACHE_HOME\"",
         );
         assert_eq!(run.exit_code, Some(0), "{run:?}");
-        let cache = PathBuf::from(run.stdout.trim_end());
-        assert!(cache.starts_with(fx.path("agent")), "{cache:?}");
-        assert!(!cache.exists(), "{cache:?}");
+        assert_eq!(run.stdout, "/tmp/cache\n");
+        let kept = fs::read_dir(fx.path("agent/console")).unwrap().count();
+        assert_eq!(kept, 1, "gone with the command");
     }
     assert!(left.join("old").exists());
 }
