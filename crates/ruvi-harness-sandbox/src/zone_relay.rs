@@ -97,7 +97,7 @@ impl Relay {
                 .map_err(|e| format!("cannot start the proxy relay: {e}"))?,
         );
         if let Some(listener) = callback {
-            crate::callback::serve(listener);
+            crate::callback_zone::serve(listener);
         }
         let url = format!("{PROXY_URL_SCHEME}{address}");
         #[expect(clippy::disallowed_methods, reason = "already inside the sandbox")]
