@@ -1,6 +1,6 @@
 # 0058. The agents have a login of their own
 
-Accepted, 2026-12-26. Changes [0003](./0003-agent-launch-and-login.md).
+Accepted, 2026-12-26. Changes [0003](./0003-agent-launch-and-login.md). [0087](./0087-only-the-sites-you-list.md) changes who listens for the browser.
 
 **Decision:**
 - **The harness keeps one login for each agent of the config,** apart from the user's. It is in a private directory under the shared directory ([0081](./0081-one-service-for-each-project.md)), and only the provider's own unmodified program writes it. The harness never reads the login.

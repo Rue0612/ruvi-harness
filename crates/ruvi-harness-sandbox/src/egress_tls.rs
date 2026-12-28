@@ -190,6 +190,9 @@ pub(crate) fn relay_over_tls(
     });
     match sent {
         Ok(tls) => {
+            let _ = tls
+                .sock
+                .set_read_timeout(Some(crate::egress_bridge::MAX_QUIET));
             // A peer that closes without `close_notify` ends the copy with an
             // error after every byte it sent was already relayed.
             let _ = io::copy(

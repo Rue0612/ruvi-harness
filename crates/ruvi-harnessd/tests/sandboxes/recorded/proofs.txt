@@ -1,3 +1,4 @@
+--mount-writable $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0 /tmp
 --hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.cargo
 --hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.claude
 --mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.envrc
@@ -15,8 +16,8 @@
 --setenv GIT_CONFIG_GLOBAL /dev/null
 --setenv HOME $ROOT/home
 --setenv PATH $ROOT/bin
---setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0
---setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0/cache
+--setenv TMPDIR /tmp
+--setenv XDG_CACHE_HOME /tmp/cache
 --read /usr
 --read /lib
 --read /lib32
@@ -38,7 +39,7 @@
 --read $ROOT/home/.rustup
 --write /dev/null
 --write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
---write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0
+--write /tmp
 --write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
 --execute /lib
 --execute /lib32
@@ -51,6 +52,7 @@
 --execute /bin
 --execute /sbin
 --execute /opt
+--execute /tmp
 --execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
 --execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
 --execute $ROOT/bin
@@ -58,6 +60,8 @@
 --execute $ROOT/home/.cargo/registry
 --execute $ROOT/home/.cargo/git
 --execute $ROOT/home/.rustup
+--listen-local /tmp
+--loopback
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
@@ -65,6 +69,78 @@
 --all
 --check
 
+--mount-writable $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0 /tmp
+--hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.cargo
+--hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.claude
+--mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.envrc
+--mount $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/gitlink $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.git
+--mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitattributes
+--mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitmodules
+--mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.mcp.json
+--hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.ruvi
+--chdir $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--setenv CARGO_INCREMENTAL 0
+--setenv CARGO_PROFILE_DEV_DEBUG 0
+--setenv CARGO_PROFILE_TEST_DEBUG 0
+--setenv CARGO_TARGET_DIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--setenv CARGO_TERM_COLOR never
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv HOME $ROOT/home
+--setenv PATH $ROOT/bin
+--setenv TMPDIR /tmp
+--setenv XDG_CACHE_HOME /tmp/cache
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git
+--read $ROOT/bin
+--read $ROOT/home/.cargo/bin
+--read $ROOT/home/.cargo/registry
+--read $ROOT/home/.cargo/git
+--read $ROOT/home/.rustup
+--write /dev/null
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--write /tmp
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute /tmp
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--execute $ROOT/bin
+--execute $ROOT/home/.cargo/bin
+--execute $ROOT/home/.cargo/registry
+--execute $ROOT/home/.cargo/git
+--execute $ROOT/home/.rustup
+--listen-local /tmp
+--loopback
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- cargo fmt
+--all
+--check
+
+--mount-writable $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1 /tmp
 --hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.cargo
 --hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.claude
 --mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.envrc
@@ -82,8 +158,8 @@
 --setenv GIT_CONFIG_GLOBAL /dev/null
 --setenv HOME $ROOT/home
 --setenv PATH $ROOT/bin
---setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1
---setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1/cache
+--setenv TMPDIR /tmp
+--setenv XDG_CACHE_HOME /tmp/cache
 --read /usr
 --read /lib
 --read /lib32
@@ -105,7 +181,7 @@
 --read $ROOT/home/.rustup
 --write /dev/null
 --write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
---write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1
+--write /tmp
 --write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
 --execute /lib
 --execute /lib32
@@ -118,6 +194,7 @@
 --execute /bin
 --execute /sbin
 --execute /opt
+--execute /tmp
 --execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
 --execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
 --execute $ROOT/bin
@@ -125,6 +202,8 @@
 --execute $ROOT/home/.cargo/registry
 --execute $ROOT/home/.cargo/git
 --execute $ROOT/home/.rustup
+--listen-local /tmp
+--loopback
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
@@ -135,6 +214,81 @@
 --all-targets
 -- -D warnings
 
+--mount-writable $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1 /tmp
+--hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.cargo
+--hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.claude
+--mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.envrc
+--mount $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/gitlink $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.git
+--mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitattributes
+--mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitmodules
+--mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.mcp.json
+--hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.ruvi
+--chdir $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--setenv CARGO_INCREMENTAL 0
+--setenv CARGO_PROFILE_DEV_DEBUG 0
+--setenv CARGO_PROFILE_TEST_DEBUG 0
+--setenv CARGO_TARGET_DIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--setenv CARGO_TERM_COLOR never
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv HOME $ROOT/home
+--setenv PATH $ROOT/bin
+--setenv TMPDIR /tmp
+--setenv XDG_CACHE_HOME /tmp/cache
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git
+--read $ROOT/bin
+--read $ROOT/home/.cargo/bin
+--read $ROOT/home/.cargo/registry
+--read $ROOT/home/.cargo/git
+--read $ROOT/home/.rustup
+--write /dev/null
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--write /tmp
+--write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute /tmp
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
+--execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
+--execute $ROOT/bin
+--execute $ROOT/home/.cargo/bin
+--execute $ROOT/home/.cargo/registry
+--execute $ROOT/home/.cargo/git
+--execute $ROOT/home/.rustup
+--listen-local /tmp
+--loopback
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- cargo clippy
+--offline
+--message-format=json
+--workspace
+--all-targets
+-- -D warnings
+
+--mount-writable $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2 /tmp
 --hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.cargo
 --hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.claude
 --mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head/.envrc
@@ -152,8 +306,8 @@
 --setenv GIT_CONFIG_GLOBAL /dev/null
 --setenv HOME $ROOT/home
 --setenv PATH $ROOT/bin
---setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2
---setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2/cache
+--setenv TMPDIR /tmp
+--setenv XDG_CACHE_HOME /tmp/cache
 --read /usr
 --read /lib
 --read /lib32
@@ -175,7 +329,7 @@
 --read $ROOT/home/.rustup
 --write /dev/null
 --write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
---write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2
+--write /tmp
 --write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
 --execute /lib
 --execute /lib32
@@ -188,6 +342,7 @@
 --execute /bin
 --execute /sbin
 --execute /opt
+--execute /tmp
 --execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-head
 --execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/head
 --execute $ROOT/bin
@@ -195,6 +350,8 @@
 --execute $ROOT/home/.cargo/registry
 --execute $ROOT/home/.cargo/git
 --execute $ROOT/home/.rustup
+--listen-local /tmp
+--loopback
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
@@ -202,6 +359,7 @@
 --offline
 --workspace
 
+--mount-writable $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2 /tmp
 --hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.cargo
 --hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.claude
 --mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.envrc
@@ -219,8 +377,8 @@
 --setenv GIT_CONFIG_GLOBAL /dev/null
 --setenv HOME $ROOT/home
 --setenv PATH $ROOT/bin
---setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0
---setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0/cache
+--setenv TMPDIR /tmp
+--setenv XDG_CACHE_HOME /tmp/cache
 --read /usr
 --read /lib
 --read /lib32
@@ -242,7 +400,7 @@
 --read $ROOT/home/.rustup
 --write /dev/null
 --write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
---write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-0
+--write /tmp
 --write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
 --execute /lib
 --execute /lib32
@@ -255,6 +413,7 @@
 --execute /bin
 --execute /sbin
 --execute /opt
+--execute /tmp
 --execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
 --execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
 --execute $ROOT/bin
@@ -262,143 +421,8 @@
 --execute $ROOT/home/.cargo/registry
 --execute $ROOT/home/.cargo/git
 --execute $ROOT/home/.rustup
---rlimit-cpu 300
---rlimit-fsize 268435456
---rlimit-nofile 1024
--- cargo fmt
---all
---check
-
---hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.cargo
---hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.claude
---mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.envrc
---mount $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/gitlink $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.git
---mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitattributes
---mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitmodules
---mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.mcp.json
---hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.ruvi
---chdir $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
---setenv CARGO_INCREMENTAL 0
---setenv CARGO_PROFILE_DEV_DEBUG 0
---setenv CARGO_PROFILE_TEST_DEBUG 0
---setenv CARGO_TARGET_DIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
---setenv CARGO_TERM_COLOR never
---setenv GIT_CONFIG_GLOBAL /dev/null
---setenv HOME $ROOT/home
---setenv PATH $ROOT/bin
---setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1
---setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1/cache
---read /usr
---read /lib
---read /lib32
---read /lib64
---read /bin
---read /sbin
---read /etc
---read /opt
---read /nix/store
---read /dev/urandom
---read /dev/random
---read /dev/zero
---read /proc/self
---read $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git
---read $ROOT/bin
---read $ROOT/home/.cargo/bin
---read $ROOT/home/.cargo/registry
---read $ROOT/home/.cargo/git
---read $ROOT/home/.rustup
---write /dev/null
---write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
---write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-1
---write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
---execute /lib
---execute /lib32
---execute /lib64
---execute /usr/lib
---execute /usr/lib32
---execute /usr/lib64
---execute /nix/store
---execute /usr
---execute /bin
---execute /sbin
---execute /opt
---execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
---execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
---execute $ROOT/bin
---execute $ROOT/home/.cargo/bin
---execute $ROOT/home/.cargo/registry
---execute $ROOT/home/.cargo/git
---execute $ROOT/home/.rustup
---rlimit-cpu 300
---rlimit-fsize 268435456
---rlimit-nofile 1024
--- cargo clippy
---offline
---message-format=json
---workspace
---all-targets
--- -D warnings
-
---hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.cargo
---hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.claude
---mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.envrc
---mount $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/gitlink $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.git
---mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitattributes
---mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.gitmodules
---mount /dev/null $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.mcp.json
---hide $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red/.ruvi
---chdir $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
---setenv CARGO_INCREMENTAL 0
---setenv CARGO_PROFILE_DEV_DEBUG 0
---setenv CARGO_PROFILE_TEST_DEBUG 0
---setenv CARGO_TARGET_DIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
---setenv CARGO_TERM_COLOR never
---setenv GIT_CONFIG_GLOBAL /dev/null
---setenv HOME $ROOT/home
---setenv PATH $ROOT/bin
---setenv TMPDIR $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2
---setenv XDG_CACHE_HOME $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2/cache
---read /usr
---read /lib
---read /lib32
---read /lib64
---read /bin
---read /sbin
---read /etc
---read /opt
---read /nix/store
---read /dev/urandom
---read /dev/random
---read /dev/zero
---read /proc/self
---read $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red-git/.git
---read $ROOT/bin
---read $ROOT/home/.cargo/bin
---read $ROOT/home/.cargo/registry
---read $ROOT/home/.cargo/git
---read $ROOT/home/.rustup
---write /dev/null
---write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
---write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/console/cmd-2
---write $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
---execute /lib
---execute /lib32
---execute /lib64
---execute /usr/lib
---execute /usr/lib32
---execute /usr/lib64
---execute /nix/store
---execute /usr
---execute /bin
---execute /sbin
---execute /opt
---execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/target-red
---execute $ROOT/proofs-data/agents/proofs-project-N/fake-N/proofs/red
---execute $ROOT/bin
---execute $ROOT/home/.cargo/bin
---execute $ROOT/home/.cargo/registry
---execute $ROOT/home/.cargo/git
---execute $ROOT/home/.rustup
+--listen-local /tmp
+--loopback
 --rlimit-cpu 300
 --rlimit-fsize 268435456
 --rlimit-nofile 1024
