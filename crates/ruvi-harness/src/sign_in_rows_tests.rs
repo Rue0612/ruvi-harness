@@ -37,7 +37,7 @@ fn a_missing_site_gives_the_line_to_write_and_no_sign_in() {
     let shown = screen(&[one], &Page::Agent(0), None);
     let lines = text(&shown);
     assert!(lines.contains("[plugin.ruvi-harness.config.agents.claude]"));
-    let line = r#"egress_hosts = ["api.anthropic.com", "platform.claude.com"]"#;
+    let line = r#"sites = ["api.anthropic.com", "platform.claude.com"]"#;
     assert!(lines.contains(line), "{lines}");
     assert!(!shown.rows.contains(&Row::Start(0)));
 }

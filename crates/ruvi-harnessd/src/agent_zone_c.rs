@@ -15,8 +15,8 @@ use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, Sandboxes, WorktreeSecretIndex, ZoneCSpec,
 };
 
-use crate::chats::remove_tree;
 use crate::worktrees::AgentGit;
+use crate::worktrees::closed::delete;
 
 /// Where programs keep what they can make again, and its directory in the
 /// command's `TMPDIR` (decision `0073`). The user's own is out of reach, and
@@ -207,6 +207,22 @@ impl ZoneCCommand {
         self.run_until(setup, args, input, &RunStop::default())
     }
 
+    /// A temporary directory that no other command has or had: another
+    /// console may use the same parent at the same time, and a daemon that
+    /// died left some there.
+    fn new_tmp_dir(&self) -> std::io::Result<PathBuf> {
+        create_private_dir(&self.console_dir)?;
+        loop {
+            let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+            let dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
+            match fs::create_dir(&dir) {
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err),
+                Ok(()) => return create_private_dir(&dir).map(|()| dir),
+            }
+        }
+    }
+
     fn run_until(
         &self,
         setup: &CommandSetup<'_>,
@@ -223,16 +239,12 @@ impl ZoneCCommand {
             leases: self.leases.as_ref(),
             lease_id,
         };
-        let seq = self.seq.fetch_add(1, Ordering::Relaxed);
-        let tmp_dir = self.console_dir.join(format!("{COMMAND_DIR_PREFIX}{seq}"));
+        let not_started = |err| format!("{program}{NOT_STARTED}{err}");
+        let tmp_dir = self.new_tmp_dir().map_err(not_started)?;
         let cache_dir = tmp_dir.join(CACHE_DIR);
-        // A daemon that died mid-command left its numbers to be used again.
-        let _ = remove_tree(&cache_dir);
-        let prepared = create_private_dir(&self.console_dir)
-            .and_then(|()| create_private_dir(&tmp_dir))
-            .and_then(|()| create_private_dir(&cache_dir))
-            .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir));
-        prepared.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
+        create_private_dir(&cache_dir)
+            .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir))
+            .map_err(not_started)?;
         let canary_env_file = self
             .canary_env_file
             .as_deref()
@@ -257,7 +269,7 @@ impl ZoneCCommand {
         let outcome = self
             .sandboxes
             .run_zone_c_until(&spec, program_name, &os_args, input, stop);
-        let _ = remove_tree(&tmp_dir);
+        let _ = delete(&tmp_dir);
         let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
         Ok(RawRun {
             exit_code: outcome.exit_code,

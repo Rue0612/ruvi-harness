@@ -10,7 +10,7 @@ use ruvi_harness_sandbox::{
 };
 
 use crate::agents_launch::LaunchError;
-use crate::chats::remove_tree;
+use crate::worktrees::closed::delete;
 
 /// Its parts, each a private directory.
 const WORK_DIR: &str = "work";
@@ -34,7 +34,7 @@ pub(crate) struct BareZone {
 impl BareZone {
     /// Remakes the zone in `dir`. It reaches only what `policy` allows.
     pub(crate) fn new(dir: &Path, policy: EgressPolicy) -> Result<Self, LaunchError> {
-        let _ = remove_tree(dir);
+        let _ = delete(dir);
         let [work, git, proxy_dir, tmp] =
             [WORK_DIR, GIT_DIR, PROXY_DIR, TMP_DIR].map(|name| dir.join(name));
         let home = tmp.join(HOME_DIR);

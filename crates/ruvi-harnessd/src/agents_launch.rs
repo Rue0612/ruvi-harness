@@ -35,13 +35,14 @@ use crate::backend::mcp_server::McpServerSpec;
 use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
-use crate::chats::{Chat, remove_tree};
+use crate::chats::Chat;
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::limits::Saved;
 use crate::shim;
 use crate::sign_in::{Renewal, SignIn, SignInError};
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
+use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeError, WorktreeStore};
 
 #[path = "agents_launch_dirs.rs"]
@@ -156,6 +157,9 @@ pub enum LaunchError {
     /// Nobody is signed in with the agents' own login.
     #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
     NotSignedIn(String),
+    /// The user doesn't list a site that the agent needs.
+    #[error("{0}")]
+    MissingSite(String),
     /// Filesystem or proxy failure.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -200,7 +204,7 @@ pub(crate) fn program_of(config: &BackendConfig) -> Result<(PathBuf, Vec<OsStrin
 pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilities), LaunchError> {
     let (backend_id, config, worktree) = (input.backend_id, input.config, input.worktree);
     let agent_dir = input.agent_dir.clone();
-    let _ = remove_tree(&agent_dir);
+    let _ = delete(&agent_dir);
     let dirs = prepare_agent_dirs(input, &agent_dir)?;
     let (home, renewal) = prepare_home(input, &dirs)?;
 
@@ -419,6 +423,8 @@ fn egress_policy(
     backend_id: &str,
     config: &BackendConfig,
 ) -> Result<(EgressPolicy, CanaryRegistry), LaunchError> {
+    let missing = config.check_agent_sites(backend_id);
+    missing.map_err(LaunchError::MissingSite)?;
     let hosts = config
         .agent_hosts(backend_id)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;

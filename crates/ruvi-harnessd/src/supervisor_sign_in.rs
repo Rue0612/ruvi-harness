@@ -85,17 +85,18 @@ impl Supervisor {
             let config = self.agent_config(id).ok()?;
             let place = config.sign_in.as_ref()?;
             let sign_in = self.sign_in_of(id, &config)?;
-            let missing = config.sign_in_hosts_to_list();
-            let account = match missing {
-                Some(_) => Ok(None),
-                None => sign_in.account(),
-            };
+            let account = sign_in.account();
+            // Who is signed in needs no new site to look at the account. The
+            // sites come first otherwise: without them the driver fails too.
+            let signed_in = matches!(account, Ok(Some(_)));
+            let missing = config.sites_to_list().filter(|_| !signed_in);
+            let problem = account.as_ref().err().filter(|_| missing.is_none());
             Some(json!({
                 "agent": id,
                 "name": place.name,
                 "program": place.program,
                 "account": account.as_ref().ok(),
-                "problem": account.as_ref().err().map(ToString::to_string),
+                "problem": problem.map(ToString::to_string),
                 "missing": missing,
                 "keptIn": sign_in.kept(),
             }))
