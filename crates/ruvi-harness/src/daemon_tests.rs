@@ -142,24 +142,30 @@ async fn the_first_call_asks_ruvi_to_start_the_daemon() {
 }
 
 #[tokio::test]
-async fn a_no_is_not_asked_again_until_the_user_does_something() {
+async fn a_failed_start_is_not_asked_again_until_the_user_does_something() {
     let mut fx = fx();
     let called = call(&fx.daemon, "agent/list");
-    fx.ruvi
-        .take("service/start", &answer("declined", false))
-        .await;
+    let asked = fx.ruvi.call().await;
+    assert_eq!(asked["method"], "service/start");
+    fx.ruvi.host.complete(&json!({
+        "id": asked["id"],
+        "error": { "code": -32000, "message": "start failed" }
+    }));
     let why = called.await.unwrap().unwrap_err();
-    assert!(why.contains("you said no"), "{why}");
+    assert!(why.contains("service did not start"), "{why}");
 
     let again = call(&fx.daemon, "agent/list").await.unwrap();
-    assert!(again.unwrap_err().contains("you said no"));
+    assert!(again.unwrap_err().contains("service did not start"));
     assert!(fx.ruvi.is_quiet(), "not asked in a loop");
 
     fx.daemon.new_action();
     let called = call(&fx.daemon, "agent/list");
-    fx.ruvi
-        .take("service/start", &answer("declined", false))
-        .await;
+    let asked = fx.ruvi.call().await;
+    assert_eq!(asked["method"], "service/start");
+    fx.ruvi.host.complete(&json!({
+        "id": asked["id"],
+        "error": { "code": -32000, "message": "start failed" }
+    }));
     called.await.unwrap().unwrap_err();
 }
 

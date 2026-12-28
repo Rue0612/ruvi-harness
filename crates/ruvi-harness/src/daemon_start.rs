@@ -22,8 +22,6 @@ use super::RESTARTING;
 const ATTACH: &str = "daemon/attach";
 /// Most bytes of a line on the attached connection, which carries little.
 const ATTACH_LINE_BYTES: usize = 4096;
-const DECLINED: &str = "the harness's service was not started, because you said no. \
-                        Try again to be asked again";
 /// Ruvi itself shows the reason, with the log's path.
 const NOT_STARTED_HERE: &str = "the harness's service did not start";
 const OLD_RUVI: &str = "this Ruvi can't start the harness's service: update it";
@@ -223,7 +221,6 @@ fn read(answer: Value) -> Result<ServiceStartResult, String> {
     let answer: ServiceStartResult = serde_json::from_value(answer)
         .map_err(|err| format!("Ruvi's answer about the service is not understood: {err}"))?;
     match answer.state {
-        ServiceState::Declined => Err(DECLINED.to_owned()),
         ServiceState::Started | ServiceState::Running => Ok(answer),
     }
 }

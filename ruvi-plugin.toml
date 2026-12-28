@@ -54,8 +54,8 @@ startup  = true
 
 [permissions]
 # Narrowed zero-trust thin-plugin grants (ADR 0015):
-# `:harness` forwards requests to `ruvi-harnessd` over its socket; no `exec`,
-# `network`, or `git-write` in the editor sandbox.
+# `:harness` forwards requests to `ruvi-harnessd` over its socket; no `exec`
+# in the editor sandbox.
 # `listen-local`: the open Ruvis tell each other, over sockets in the plugin's
 # data, what their agents do and what waits for you (harness decision 0085).
 # `open-links` lets it ask Ruvi to open the page where you sign in: Ruvi shows
