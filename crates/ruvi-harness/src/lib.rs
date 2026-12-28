@@ -42,6 +42,7 @@ pub mod confirm;
 #[cfg(unix)]
 pub mod daemon;
 mod diagnostics;
+mod fit;
 #[cfg(unix)]
 mod home;
 mod home_facts;
