@@ -8,7 +8,33 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 
 | Screen | Page |
 | --- | --- |
-| Chat with an agent | [chat.md](chat.md) |
+| Start screen | [start.md](start.md) |
+| Chat with an agent, and the saved chats | [chat.md](chat.md) |
+| Map of the agents | [agents-map.md](agents-map.md) |
+| AI models | [models.md](models.md) |
+| Spending limits | [limits.md](limits.md) |
+| Worktrees | [worktrees.md](worktrees.md) |
+| Questions | [questions.md](questions.md) |
+| Pending list | [pending.md](pending.md) |
+
+Sign-in, the map of teams and the pages of a plan have no page yet.
+
+## Differences between screens
+
+The same thing does not always look or behave the same. A new look starts from this list.
+
+| Thing | How it differs |
+| --- | --- |
+| Key hints | `<CR> open  q close` in windows, `Enter open · … · Esc close` in the pending list, `j/k move · Enter choose · Esc cancel` in dialogs |
+| Moving | Written `j k`, `jk`, `j/k`, `hjkl`, or not at all |
+| Closing | `q close`, `Esc close`, `Esc cancel`, `q back` |
+| Selected line | `❯` in windows, dialogs and cards; a bar on the left in the start screen's menu |
+| Shortcut letters | On the left in the start menu, on the right in the card menu and in dialogs, none in the pending list |
+| Titles | Dialogs start with `Plugin ruvi-harness:`, which says who asks; windows have only a name |
+| Window size | Fixed for each window, with much empty space when there are few lines |
+| State of an agent | `idle`, `waiting`, `working` on the map; only `running` in chats and worktrees |
+| Capitals | `open` and `new agent` beside `Change its model` on the map |
+| `<BS>` | In the AI models window, goes back on one level and drops a choice on the other |
 
 ## What a page holds
 
@@ -19,6 +45,8 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 5. **Idea or terminal.** What any front end must keep, and what only the terminal forces.
 6. **Choices:** what was decided, and what was rejected, with links.
 7. **Not built yet,** and known gaps.
+
+It also names its **kinds of box** (card, dialog, popup, menu, list, notice), before "Idea or terminal".
 
 ## Keeping a page current
 
