@@ -137,10 +137,15 @@ impl Supervisor {
     }
 
     /// Measures the files of the agents here, and adds what the services of
-    /// other projects told about theirs.
-    pub(crate) fn check_disk(&self) -> Result<(), QuotaError> {
-        let _one = self.quotas.disk().measuring();
-        self.quotas.check_disk(self.own_disk())
+    /// other projects told about theirs. Returns the single-pass breakdown on
+    /// failure so worktree eviction can avoid repeating full scans.
+    pub(crate) fn check_disk_breakdown(
+        &self,
+    ) -> Result<(), (QuotaError, crate::disk::MeasuredDisk)> {
+        let measured = self.measure_disk();
+        self.quotas
+            .check_disk(measured.breakdown.total_bytes)
+            .map_err(|err| (err, measured))
     }
 
     pub(crate) fn check_session_budgets(&self) -> Result<(), RpcError> {

@@ -4,10 +4,11 @@
 use std::thread;
 use std::time::Duration;
 
-use crate::disk::bytes_in;
+use crate::disk::{DiskBreakdown, MeasuredDisk, scan_workspace_dirs};
 use crate::lifetime::Kind;
 use crate::shared::say;
 use crate::supervisor::Supervisor;
+use crate::supervisor_proofs::PROOFS_DIR;
 use crate::{
     agents::AGENTS_DIR,
     worktrees::{WORKTREES_DIR, own::GIT_DIR},
@@ -36,9 +37,12 @@ impl Supervisor {
 
     /// Tells the services of other projects how much the files here take.
     pub(crate) fn tell_disk(&self) {
-        let disk = self.quotas.disk();
-        let _one = disk.measuring();
-        if let Err(err) = disk.tell(self.own_disk()) {
+        let measured = self.measure_disk();
+        if let Err(err) = self
+            .quotas
+            .disk()
+            .tell_measured(measured.generation, measured.breakdown.total_bytes)
+        {
             say(format_args!(
                 "other projects don't hear of the disk used here: {err}"
             ));
@@ -51,10 +55,28 @@ impl Supervisor {
         thread::spawn(move || supervisor.tell_disk());
     }
 
-    /// Bytes that the files of the agents here take.
-    pub(crate) fn own_disk(&self) -> u64 {
+    /// Measures the files of the agents here, coalescing with any scan already
+    /// in flight.
+    pub(crate) fn measure_disk(&self) -> MeasuredDisk {
+        self.quotas.disk().measure(|| self.own_disk_breakdown())
+    }
+
+    /// Like [`Self::measure_disk`], ensuring the scan started after
+    /// `after_gen`.
+    pub(crate) fn measure_disk_after(&self, after_gen: u64) -> MeasuredDisk {
+        self.quotas
+            .disk()
+            .measure_after(after_gen, || self.own_disk_breakdown())
+    }
+
+    /// Single-pass total and per-worktree bytes of the agents' files here.
+    pub(crate) fn own_disk_breakdown(&self) -> DiskBreakdown {
         let data_dir = self.collective.data_dir();
-        let dirs = [WORKTREES_DIR, AGENTS_DIR, GIT_DIR].map(|dir| data_dir.join(dir));
-        bytes_in(dirs.to_vec())
+        scan_workspace_dirs(
+            &data_dir.join(WORKTREES_DIR),
+            &data_dir.join(AGENTS_DIR),
+            &data_dir.join(GIT_DIR),
+            PROOFS_DIR,
+        )
     }
 }

@@ -86,6 +86,8 @@ pub mod daemon_lock;
 #[cfg(unix)]
 mod day_spend;
 pub mod disk;
+pub(crate) mod disk_accounting;
+pub(crate) mod disk_scan;
 pub mod explain;
 pub mod file_lock;
 pub mod git;

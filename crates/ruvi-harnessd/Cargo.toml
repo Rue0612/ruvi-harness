@@ -82,3 +82,7 @@ harness = false
 [[bench]]
 name = "chat_save_concurrent"
 harness = false
+
+[[bench]]
+name = "disk_quota_walk"
+harness = false
