@@ -75,7 +75,7 @@ Then open `ruvi` in a project and type `:harness`. Ruvi downloads the rest in th
 - **The daemon** (`ruvi-harnessd`) runs in a sandbox that Ruvi makes, one for each project. It reads that project and never writes in it. Of the rest of your files it sees only the programs you can run, and it reaches only the `sites` above. Each agent runs in a smaller sandbox inside those limits. Without the `service` section nothing starts, and Ruvi shows the lines to add.
 - **Closing:** when every Ruvi of the project has closed, the daemon lets the agents finish and ends ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)).
 - **Updates:** `ruvi --update-plugin ruvi-harness`, or `u` in `:packages`. Agents at work finish first, then the new version takes over and the chats go on.
-- **Removing:** `ruvi --remove-plugin ruvi-harness` ends the daemon and deletes the programs. Chats, worktrees and the agents' login stay in `~/.local/share/ruvi/plugin-data/ruvi-harness`.
+- **Removing:** delete the lines above from `config.toml`, or Ruvi installs it again when it opens. Then `ruvi --remove-plugin ruvi-harness` ends the daemon and deletes the programs. Chats, worktrees and the agents' login stay in `~/.local/share/ruvi/plugin-data/ruvi-harness`.
 - **On Windows,** use it in WSL. WSL stops when its last terminal closes, and the agents at work with it, unless you turn off its [idle timeouts](https://github.com/microsoft/WSL/issues/13291).
 
 On macOS, agents don't start yet, because there's no sandbox for them. The plugin itself needs `allow_unsandboxed = true` there (`:help allow_unsandboxed`).
