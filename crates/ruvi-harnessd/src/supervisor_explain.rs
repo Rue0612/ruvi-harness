@@ -151,7 +151,7 @@ impl Supervisor {
             after: after.as_ref().map(|s| s.hash.as_str()),
             neighbors: neighbors.iter().map(String::as_str).collect(),
         });
-        let repo = RepoIdentity::resolve(&req.repo_path).map_err(err_code(REVIEW_ERROR))?;
+        let repo = RepoIdentity::resolve(store.repo_root()).map_err(err_code(REVIEW_ERROR))?;
         let cache = ExplanationStore::new(self.collective.data_dir(), &repo.repo_id);
         if req.question.is_none()
             && let Some(hit) = cache.get(&key)

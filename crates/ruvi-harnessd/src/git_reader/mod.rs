@@ -32,7 +32,7 @@ mod watchdog;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ruvi_harness_sandbox::Sandboxes;
+use ruvi_harness_sandbox::{SandboxError, Sandboxes};
 
 use self::batch::{BatchProcess, Query};
 pub use self::confine::{GIT_PROGRAM_NAME, READER_CPU_SECS, ReaderSandbox, find_git};
@@ -42,7 +42,7 @@ pub use self::listing::{
 };
 pub use self::object_id::{InvalidObjectId, OBJECT_ID_HEX_LEN, ObjectId};
 pub use self::shim::ShimError;
-pub(crate) use self::shim::{ALTERNATES_FILE, alternates_line};
+pub(crate) use self::shim::{ALTERNATES_FILE, alternates_line, write_atomically};
 pub use self::version::{GitRelease, PATCHED_RELEASES, is_patched, parse_git_version};
 // Shared with the indexer runner (`crate::cartography`), which confines and
 // watches its helper process the same way.
@@ -91,8 +91,8 @@ pub struct GitReaderSpec {
     pub shim_root: PathBuf,
     /// The repository's real objects directory (`<common git dir>/objects`).
     pub objects_dir: PathBuf,
-    /// The objects directory it borrows from, when the daemon made it.
-    pub lender: Option<PathBuf>,
+    /// The objects directories it borrows from, when the daemon made it.
+    pub lenders: Vec<PathBuf>,
     /// Wall-clock deadline of each git request.
     pub timeout: Duration,
 }
@@ -101,22 +101,22 @@ impl GitReaderSpec {
     /// A spec with git and what makes a sandbox looked up in the daemon's `$PATH` and the
     /// default deadline.
     pub fn new(
-        trampoline: PathBuf,
+        own_program: PathBuf,
         shim_root: PathBuf,
         objects_dir: PathBuf,
     ) -> Result<Self, GitReadError> {
         let path_var = std::env::var_os("PATH");
         let git = find_git(path_var.as_deref()).ok_or(GitReadError::GitNotFound)?;
-        let sandboxes = Sandboxes::new(trampoline);
+        let sandboxes = Sandboxes::new(own_program);
         if !sandboxes.available() {
-            return Err(GitReadError::BubblewrapNotFound);
+            return Err(GitReadError::NoSandbox(SandboxError::NoService));
         }
         Ok(Self {
             sandboxes,
             git,
             shim_root,
             objects_dir,
-            lender: None,
+            lenders: Vec::new(),
             timeout: DEFAULT_REQUEST_TIMEOUT,
         })
     }
@@ -145,8 +145,7 @@ impl GitReader {
     /// Prepares the shim and checks git against the version floor. The batch
     /// process starts on the first read.
     pub fn open(spec: GitReaderSpec) -> Result<Self, GitReadError> {
-        let (shim, objects) =
-            shim::prepare(&spec.shim_root, &spec.objects_dir, spec.lender.as_deref())?;
+        let (shim, objects) = shim::prepare(&spec.shim_root, &spec.objects_dir, &spec.lenders)?;
         let sandbox = ReaderSandbox {
             sandboxes: spec.sandboxes,
             git: spec.git,

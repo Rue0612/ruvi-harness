@@ -51,7 +51,7 @@ fn the_worktree_and_its_branch_outlive_the_chat() {
     fx.sup.tidy_chats();
     assert!(worktree.path.exists());
     let branch = format!("refs/heads/{BRANCH_PREFIX}{ID}");
-    git(&fx.repo, &["rev-parse", "--verify", &branch]);
+    git(store.common_dir(), &["rev-parse", "--verify", &branch]);
 }
 
 #[test]
@@ -104,14 +104,12 @@ fn a_review_starts_where_the_last_one_the_user_ended_did() {
     assert_eq!(base(&fx, &store), first);
 
     // Merged since: the work before the fork point is the user's by now.
+    let own = store.common_dir().to_string_lossy();
+    let branch = format!("{BRANCH_PREFIX}{ID}");
+    let local = "protocol.file.allow=always";
     git(
         &fx.repo,
-        &[
-            "merge",
-            "--quiet",
-            "--ff-only",
-            &format!("{BRANCH_PREFIX}{ID}"),
-        ],
+        &["-c", local, "pull", "--quiet", "--ff-only", &own, &branch],
     );
     assert_eq!(base(&fx, &store), git(&fx.repo, &["rev-parse", "HEAD"]));
 }
@@ -309,7 +307,7 @@ fn disallowed_git_config_invalidates_cache_and_returns_worktree_error() {
 }
 
 #[test]
-fn tampering_with_worktree_dot_git_invalidates_cache() {
+fn a_project_is_found_again_without_the_git_file_of_a_worktree() {
     let fx = fixture();
     let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
     let (worktree, _) = store.get_or_remake(ID, || store.head()).unwrap();
@@ -325,11 +323,9 @@ fn tampering_with_worktree_dot_git_invalidates_cache() {
     assert_eq!(fx.sup.repo_cache.open_count(), 1);
 
     std::fs::write(worktree.path.join(".git"), "gitdir: /nonexistent/path\n").unwrap();
-    assert_eq!(
-        fx.call("chat/list", &json!({ "repoPath": worktree.path })),
-        Err(WORKTREE_ERROR)
-    );
-    assert_eq!(fx.sup.repo_cache.open_count(), 2);
+    let chats = fx.call("chat/list", &json!({ "repoPath": worktree.path }));
+    assert_eq!(chats, fx.call("chat/list", &json!({ "repoPath": fx.repo })));
+    assert_eq!(fx.sup.repo_cache.open_count(), 3);
 }
 
 #[path = "supervisor_team_turn_tests.rs"]

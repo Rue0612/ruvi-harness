@@ -58,6 +58,16 @@ impl Spent {
         }
     }
 
+    /// Its day, when that is still to come everywhere: the clock was wrong when
+    /// it began. It is never dated back by itself. A clock that jumps back and
+    /// is then put right would clear the limit.
+    #[must_use]
+    pub fn day_ahead(&self) -> Option<String> {
+        // Somewhere it is already tomorrow.
+        let latest = utc_day(days_since_1970() + 1);
+        (self.day > latest).then(|| self.day.clone())
+    }
+
     const fn add(&mut self, (tokens, cost_micros): (u64, u64)) {
         self.tokens = self.tokens.saturating_add(tokens);
         self.cost_micros = self.cost_micros.saturating_add(cost_micros);
@@ -243,10 +253,12 @@ pub fn today() -> String {
     let day = told.and_then(|told| String::from_utf8(told.stdout).ok());
     day.map(|day| day.trim().to_owned())
         .filter(|day| is_day(day))
-        .unwrap_or_else(|| {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            utc_day(now.unwrap_or_default().as_secs() / DAY.as_secs())
-        })
+        .unwrap_or_else(|| utc_day(days_since_1970()))
+}
+
+fn days_since_1970() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default().as_secs() / DAY.as_secs()
 }
 
 fn is_day(text: &str) -> bool {

@@ -13,6 +13,7 @@ use ruvi_harnessd::peer::AGENT_CONFIRM;
 use ruvi_harnessd::supervisor::RESTARTING;
 use serde_json::{Value, json};
 
+use super::ruvi;
 use super::saved_chats::{NOTE, REMEMBER_PROMPT};
 use super::stop::{DEAF_PROMPT, LONG_COMMAND_PROMPT, RUNNING_FILE};
 use super::team::{FAILED_PROMPT_START, FIRST, plan, project, task_now};
@@ -33,6 +34,7 @@ struct Daemon {
     repo: PathBuf,
     /// Its connection is open for as long as this is there.
     _ruvi: mpsc::Sender<()>,
+    _sockets: tempfile::TempDir,
 }
 
 impl Drop for Daemon {
@@ -84,17 +86,18 @@ impl Daemon {
             json!({ "agents": { BACKEND: fx.agent(&std::env::current_exe().unwrap()) } });
         extend(&mut table, top);
         let config = json!({ "plugin": { "ruvi-harness": { "config": table } } });
-        let file = fx.login.with_file_name("config.toml");
+        let file = fx.data.with_file_name("config.toml");
         std::fs::write(&file, toml::to_string(&config).unwrap()).unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_ruvi-harnessd"))
+        let sockets = tempfile::tempdir().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ruvi-harnessd"));
+        command
             .arg("--data-dir")
             .arg(&fx.data)
             .arg("--config")
             .arg(&file)
-            .stdin(Stdio::null())
-            .spawn()
-            .unwrap();
-        let client = DaemonClient::new(fx.data.join("daemon.sock"));
+            .stdin(Stdio::null());
+        let (child, windows) = ruvi::start(sockets.path(), &mut command);
+        let client = DaemonClient::new(windows);
         wait_until("the daemon never answers", || {
             client.call("daemon/ping", &json!({})).ok()
         });
@@ -103,6 +106,7 @@ impl Daemon {
             _ruvi: attach(&client),
             client,
             repo: fx.repo.clone(),
+            _sockets: sockets,
         }
     }
 

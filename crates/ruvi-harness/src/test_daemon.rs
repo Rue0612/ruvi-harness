@@ -38,7 +38,7 @@ pub fn serve_live(
     let listener = DaemonSocket::bind(socket).unwrap();
     let handle = Arc::new(handle);
     std::thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept_verified() {
+        while let Ok(mut stream) = listener.accept() {
             let handle = Arc::clone(&handle);
             std::thread::spawn(move || {
                 let mut line = String::new();
@@ -182,6 +182,15 @@ impl Ruvi {
     pub fn answer(&self, call: &Value, result: &Value) {
         self.host
             .complete(&json!({ "id": call["id"], "result": result }));
+    }
+
+    /// Refuses the next call, which must be a `method`.
+    pub async fn refuse(&mut self, method: &str) {
+        let call = self.call().await;
+        assert_eq!(call["method"], method);
+        let error = json!({ "code": -32000, "message": "refused" });
+        self.host
+            .complete(&json!({ "id": call["id"], "error": error }));
     }
 
     /// Skips an answer to one of Ruvi's own requests.

@@ -25,6 +25,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use collective::private_fs::{private_options, process_tag};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
+use crate::worktrees::closed::delete;
 use crate::worktrees::{is_agent_id, project_key};
 
 mod fs_ops;
@@ -33,7 +34,7 @@ pub mod messages;
 mod record;
 pub mod turns;
 
-use fs_ops::{names, remove_tree};
+use fs_ops::names;
 
 /// Directory under the data directory that holds every project's chats.
 pub const CHATS_DIR: &str = "chats";
@@ -195,7 +196,7 @@ pub struct Chats {
     turns: turns::KeptTurns,
     /// Staged delete directories currently being removed by this process.
     active_deletes: Arc<Mutex<BTreeSet<PathBuf>>>,
-    /// Optional test hook invoked just before `remove_tree` runs outside locks.
+    /// Optional test hook invoked just before the deletion runs outside locks.
     #[cfg(test)]
     before_remove: RemoveHookSlot,
 }
@@ -270,7 +271,7 @@ impl Chats {
         let (dir, kept) = (self.dir(key), memory_name(kept));
         for name in names(&dir)? {
             if name.starts_with(MEMORY_DIR) && name != kept {
-                remove_tree(&dir.join(name))?;
+                delete(&dir.join(name))?;
             }
         }
         Ok(())
@@ -375,7 +376,7 @@ impl Chats {
         }
         #[cfg(test)]
         self.run_before_remove(&staged);
-        remove_tree(&staged)?;
+        delete(&staged)?;
         Ok(())
     }
 
@@ -428,15 +429,11 @@ impl Chats {
         let Some(_active) = self.try_claim_delete(staged) else {
             return;
         };
-        match remove_tree(staged) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => {
-                eprintln!(
-                    "ruvi-harnessd: staged chat `{}` is not deleted: {err}",
-                    staged.display()
-                );
-            }
+        if let Err(err) = delete(staged) {
+            eprintln!(
+                "ruvi-harnessd: staged chat `{}` is not deleted: {err}",
+                staged.display()
+            );
         }
     }
 }

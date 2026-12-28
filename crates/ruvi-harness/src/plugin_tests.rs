@@ -5,6 +5,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::process::Command;
 
+use ruvi_harnessd::socket::DEFAULT_SOCKET_NAME;
 use serde_json::json;
 
 use super::*;
@@ -24,6 +25,7 @@ pub(super) fn initialize(
         &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": 1, "ruviVersion": "0.1.0", "name": "ruvi-harness",
         "granted": granted, "dataDir": data, "root": root,
+        "serviceSocket": data.join(DEFAULT_SOCKET_NAME),
         "config": { "checkpoint_message": "Saved" } } }),
     );
     // These tests have their own daemon, or none: how one is started is
@@ -56,6 +58,28 @@ async fn initialize_answers_protocol_1_and_subscribes_to_writes() {
     assert_eq!(plugin.problems, [] as [String; 0]);
 }
 
+/// The plugin can write in its data directory, so what lies there doesn't
+/// matter once Ruvi names the service.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_service_is_where_ruvi_says() {
+    for named in [true, false] {
+        let (mut plugin, _rx) = plugin();
+        let dir = tempfile::tempdir().unwrap();
+        let service = named.then(|| dir.path().join("service.sock"));
+        let mut params = json!({
+            "protocolVersion": 1, "ruviVersion": "0.1.0", "name": "ruvi-harness",
+            "granted": [], "dataDir": dir.path().join("data"),
+        });
+        if let Some(service) = &service {
+            params["serviceSocket"] = json!(service);
+        }
+        plugin.handle(&json!({ "id": 1, "method": "initialize", "params": params }));
+        let session = plugin.session.as_ref().unwrap();
+        assert_eq!(session.daemon.socket(), service.as_deref());
+    }
+}
+
 #[tokio::test]
 async fn unknown_requests_get_method_not_found() {
     let (mut plugin, mut rx) = plugin();
@@ -68,7 +92,7 @@ async fn unknown_requests_get_method_not_found() {
 async fn with_teams_off_the_start_says_and_does_nothing() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
-    initialize(&mut plugin, &["listen-local"], data.path(), &json!("/p"));
+    initialize(&mut plugin, &["project-read"], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "method": "initialized" }));
     assert!(rx.try_recv().is_err());
@@ -90,7 +114,7 @@ async fn with_teams_on_problems_are_told_at_the_start() {
 async fn missing_grants_are_logged_on_the_first_use() {
     let (mut plugin, mut rx) = plugin();
     let data = tempfile::tempdir().unwrap();
-    initialize(&mut plugin, &["listen-local"], data.path(), &json!("/p"));
+    initialize(&mut plugin, &[], data.path(), &json!("/p"));
     let _ = rx.recv().await;
     plugin.handle(&json!({ "method": "initialized" }));
     plugin.handle(&json!({ "id": 3, "method": "command/run",
@@ -178,7 +202,7 @@ async fn agent_warns_clearly_when_daemon_is_not_running() {
 #[cfg(unix)]
 #[tokio::test]
 async fn agent_new_creates_a_worktree_via_daemon_socket() {
-    use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+    use ruvi_harnessd::socket::DaemonSocket;
     use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
 
     let (mut plugin, mut rx) = plugin();
@@ -208,7 +232,7 @@ async fn agent_new_creates_a_worktree_via_daemon_socket() {
     let listener = DaemonSocket::bind(data.join(DEFAULT_SOCKET_NAME)).unwrap();
     let sup = Supervisor::new(&data, GlobalQuotas::default());
     let server = std::thread::spawn(move || {
-        let (stream, _) = listener.accept_verified().unwrap();
+        let stream = listener.accept().unwrap();
         let mut writer = stream.try_clone().unwrap();
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
             let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
@@ -239,13 +263,13 @@ async fn agent_new_creates_a_worktree_via_daemon_socket() {
 /// answers Ruvi's dialog with `choice`. Returns the shown message.
 #[cfg(unix)]
 async fn prompt_with_dialog_answer(choice: &str) -> String {
-    use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+    use ruvi_harnessd::socket::DaemonSocket;
 
     let (mut plugin, mut rx) = plugin();
     let tmp = tempfile::tempdir().unwrap();
     let listener = DaemonSocket::bind(tmp.path().join(DEFAULT_SOCKET_NAME)).unwrap();
     let daemon = std::thread::spawn(move || {
-        let (stream, _) = listener.accept_verified().unwrap();
+        let stream = listener.accept().unwrap();
         let mut writer = stream.try_clone().unwrap();
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
@@ -338,7 +362,7 @@ async fn completion_rejects_params_it_cannot_read() {
 #[tokio::test]
 async fn completion_asks_the_daemon_for_worktrees_and_backends() {
     use ruvi_harnessd::config::HarnessConfig;
-    use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
+    use ruvi_harnessd::socket::DaemonSocket;
     use ruvi_harnessd::supervisor::Supervisor;
 
     let (mut plugin, mut rx) = plugin();
@@ -379,7 +403,7 @@ async fn completion_asks_the_daemon_for_worktrees_and_backends() {
     // One connection per completion request, as `DaemonClient` opens them.
     let server = std::thread::spawn(move || {
         for _ in 0..3 {
-            let (stream, _) = listener.accept_verified().unwrap();
+            let stream = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
                 let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {

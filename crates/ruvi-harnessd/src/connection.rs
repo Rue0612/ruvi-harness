@@ -35,6 +35,8 @@ pub const MAX_DAEMON_CONNECTIONS: usize = 64;
 #[derive(Clone, Debug)]
 pub struct ConnectionLimiter {
     active: Arc<AtomicUsize>,
+    /// How many of the active ones may still wait for an answer.
+    waiting: Arc<AtomicUsize>,
     max: usize,
 }
 
@@ -43,7 +45,8 @@ impl ConnectionLimiter {
     #[must_use]
     pub fn new(max: usize) -> Self {
         Self {
-            active: Arc::new(AtomicUsize::new(0)),
+            active: Arc::default(),
+            waiting: Arc::default(),
             max,
         }
     }
@@ -63,7 +66,14 @@ impl ConnectionLimiter {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
-                Ok(_) => return Some(ConnGuard(Arc::clone(&self.active))),
+                Ok(_) => {
+                    self.waiting.fetch_add(1, Ordering::Release);
+                    return Some(ConnGuard {
+                        active: Arc::clone(&self.active),
+                        waiting: Arc::clone(&self.waiting),
+                        only_listens: false,
+                    });
+                }
                 Err(observed) => current = observed,
             }
         }
@@ -74,15 +84,35 @@ impl ConnectionLimiter {
     pub fn active(&self) -> usize {
         self.active.load(Ordering::Acquire)
     }
+
+    /// How many of them may still wait for an answer.
+    #[must_use]
+    pub fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::Acquire)
+    }
 }
 
 /// RAII guard decrementing the active connection counter on drop.
 #[derive(Debug)]
-pub struct ConnGuard(Arc<AtomicUsize>);
+pub struct ConnGuard {
+    active: Arc<AtomicUsize>,
+    waiting: Arc<AtomicUsize>,
+    only_listens: bool,
+}
+
+impl ConnGuard {
+    /// The client waits for no answer any more. It keeps its place.
+    fn only_listens(&mut self) {
+        if !std::mem::replace(&mut self.only_listens, true) {
+            self.waiting.fetch_sub(1, Ordering::Release);
+        }
+    }
+}
 
 impl Drop for ConnGuard {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Release);
+        self.only_listens();
+        self.active.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -116,11 +146,19 @@ pub fn serve_connection(supervisor: &Supervisor, stream: UnixStream, mut place: 
         if method == ATTACH {
             let answer = supervisor.attach().map(|(ruvi, answer)| {
                 attached.get_or_insert(ruvi);
-                place = None;
                 answer
             });
+            let late = answer.is_err() && supervisor.leaves();
+            if answer.is_ok() {
+                drop(place.take());
+            }
             if write_line(&mut writer, &answer_to(&msg, answer)).is_err() {
                 return;
+            }
+            // One that comes too late stays only to hear the end, which must
+            // not wait for it.
+            if late && let Some(place) = &mut place {
+                place.only_listens();
             }
             continue;
         }

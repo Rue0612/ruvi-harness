@@ -381,7 +381,7 @@ fn summary(level: Level, dropped: usize, facts: &Facts<'_>) -> String {
             .collect();
         add_line(
             &mut text,
-            &format!("Left for git merge: {}.", held.join(", ")),
+            &format!("Not in the review: {}.", held.join(", ")),
         );
     }
     if facts.blast > 0 {

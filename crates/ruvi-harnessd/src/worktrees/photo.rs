@@ -12,28 +12,27 @@ use std::path::{Path, PathBuf};
 
 use collective::private_fs::create_private_dir;
 
-use super::agent_git::{CONFIG_FILE, INDEX_FILE, settings_of};
+use super::agent_git::{CONFIG_FILE, INDEX_FILE, OBJECTS_DIR, settings_of};
 use super::changes::{exclude, nested_repositories};
+use super::ignored::read_rules;
+use super::leftovers::LOCK_SUFFIX;
 use super::scratch::scratch_git;
 use super::tree_draft::TreeDraft;
 use super::{DOT_GIT, Identity, WorktreeError, WorktreeStore};
-use crate::computer;
 use crate::git::{Git, GitError};
 use crate::git_reader::{ALTERNATES_FILE, alternates_line};
+use crate::worktrees::closed::delete;
 
 /// The repository's directory, next to its worktrees.
 const REPO_DIR: &str = "copy";
 /// The index of a [`TreeDraft`], next to it.
 const DRAFT_INDEX: &str = "draft-index";
-/// Objects, inside a git directory.
-const OBJECTS_DIR: &str = "objects";
 /// Directory of an objects directory that holds no object.
 const OBJECTS_INFO: &str = "info";
 /// The ignore rules of one repository alone, inside a git directory.
-const EXCLUDE_FILE: &str = "info/exclude";
-/// The user's own ignore rules when their Git config names no other file,
-/// under `$XDG_CONFIG_HOME` or `~/.config`.
-const DEFAULT_IGNORE_FILE: &str = "git/ignore";
+pub(super) const EXCLUDE_FILE: &str = "info/exclude";
+/// What some editors put at the start of a text.
+const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 /// Message of every commit here. No one sees them.
 const MESSAGE: &str = "copy";
 
@@ -81,14 +80,8 @@ impl<'a> Photo<'a> {
         worktrees: &'a [&'a str],
         rest: &'a str,
     ) -> Result<Self, WorktreeError> {
-        for name in worktrees {
-            // Older versions made them worktrees of the project itself.
-            if project.record_of(&dir.join(name)).is_some() {
-                project.remove_scratch(&dir.join(name))?;
-            }
-        }
         let root = dir.join(REPO_DIR);
-        if !is_clean(&root) {
+        if !is_clean(&root, &lender_line(project)?) {
             wipe(dir, worktrees)?;
         }
         if !root.exists() {
@@ -96,12 +89,17 @@ impl<'a> Photo<'a> {
         }
         Ok(Self {
             project,
-            // Its own agents would go under `dir`, but it never has any.
-            store: WorktreeStore::open(&root, dir)?,
+            store: WorktreeStore::alone(root, dir),
             dir: dir.to_path_buf(),
             worktrees,
             rest,
         })
+    }
+
+    /// The project it copies.
+    #[must_use]
+    pub const fn project(&self) -> &WorktreeStore {
+        self.project
     }
 
     /// The copy's repository, for its worktrees and objects.
@@ -116,10 +114,10 @@ impl<'a> Photo<'a> {
         &self.dir
     }
 
-    /// The objects directory the copy borrows from.
+    /// The copy's objects directory, and then those it reads too.
     #[must_use]
-    pub fn lender(&self) -> PathBuf {
-        self.project.common_dir.join(OBJECTS_DIR)
+    pub fn objects(&self) -> Vec<PathBuf> {
+        [self.store.objects(), self.project.objects()].concat()
     }
 
     /// A tree to put together in the copy.
@@ -139,15 +137,18 @@ impl<'a> Photo<'a> {
     pub fn take(
         &self,
         open: &[OpenText],
-        ignored: &str,
+        ignored: &[u8],
         identity: &Identity,
     ) -> Result<String, WorktreeError> {
         let head = self.project.head()?;
         let git_dir = self.store.common_dir();
         // The last rule that matches wins, and the project's come last.
-        let own = read_or_empty(&self.project.common_dir.join(EXCLUDE_FILE))?;
+        let own = read_rules(&self.project.project_dir.join(EXCLUDE_FILE))?;
+        // Git passes over this mark only at the start of a file.
+        let [ignored, own] =
+            [ignored, &own].map(|text| text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text));
         create_private_dir(&git_dir.join(OBJECTS_INFO))?;
-        fs::write(git_dir.join(EXCLUDE_FILE), format!("{ignored}\n{own}"))?;
+        fs::write(git_dir.join(EXCLUDE_FILE), [ignored, own].join(&b'\n'))?;
         let git = Git::in_worktree(git_dir, &self.project.repo_root);
         self.seed_index(&git, &head)?;
         let mut add = vec!["add".to_owned(), "--all".into(), "--".into(), ".".into()];
@@ -196,7 +197,7 @@ impl<'a> Photo<'a> {
             remove_file(&git_dir.join(file))?;
         }
         for entry in own_objects(&git_dir.join(OBJECTS_DIR))? {
-            fs::remove_dir_all(entry)?;
+            delete(&entry)?;
         }
         Ok(())
     }
@@ -206,7 +207,7 @@ impl<'a> Photo<'a> {
 /// and takes from its configuration only how files compare.
 fn create(project: &WorktreeStore, root: &Path) -> Result<(), WorktreeError> {
     create_private_dir(root)?;
-    let real = project.repo();
+    let real = project.project();
     let format = real.run(&["rev-parse", "--show-object-format"])?;
     let format = format!("--object-format={format}");
     let path = root.to_string_lossy();
@@ -215,18 +216,26 @@ fn create(project: &WorktreeStore, root: &Path) -> Result<(), WorktreeError> {
     let mut config = fs::read_to_string(git_dir.join(CONFIG_FILE))?;
     config.push_str(&settings_of(&real)?);
     fs::write(git_dir.join(CONFIG_FILE), config)?;
-    let lender = fs::canonicalize(project.common_dir.join(OBJECTS_DIR))?;
-    let line = alternates_line(&lender).map_err(std::io::Error::other)?;
+    let line = lender_line(project)?;
     fs::write(git_dir.join(OBJECTS_DIR).join(ALTERNATES_FILE), line)?;
     Ok(())
 }
 
-/// Whether the repository at `root` is missing, or whole and without objects
-/// of its own: a run that was stopped leaves some.
-fn is_clean(root: &Path) -> bool {
+/// What the copy's alternates file has: the repository with the agents' work,
+/// which leads git on to the project's.
+fn lender_line(project: &WorktreeStore) -> std::io::Result<Vec<u8>> {
+    let lender = fs::canonicalize(project.common_dir.join(OBJECTS_DIR))?;
+    alternates_line(&lender).map_err(std::io::Error::other)
+}
+
+/// Whether the repository at `root` is missing, or whole, reads from `lender`
+/// and has no objects of its own: a run that was stopped leaves some, or git's lock.
+fn is_clean(root: &Path, lender: &[u8]) -> bool {
     let objects = root.join(DOT_GIT).join(OBJECTS_DIR);
+    let index_lock = format!("{INDEX_FILE}{LOCK_SUFFIX}");
     !root.exists()
-        || (objects.join(ALTERNATES_FILE).is_file()
+        || (fs::read(objects.join(ALTERNATES_FILE)).is_ok_and(|line| line == lender)
+            && !root.join(DOT_GIT).join(index_lock).exists()
             && own_objects(&objects).is_ok_and(|own| own.is_empty()))
 }
 
@@ -251,7 +260,7 @@ fn wipe(dir: &Path, worktrees: &[&str]) -> std::io::Result<()> {
         scratch_git(&dir.join(name)).remove()?;
     }
     for name in worktrees.iter().chain([&REPO_DIR]) {
-        match fs::remove_dir_all(dir.join(name)) {
+        match delete(&dir.join(name)) {
             Err(err) if err.kind() != ErrorKind::NotFound => return Err(err),
             _ => {}
         }
@@ -266,15 +275,6 @@ fn remove_file(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The text at `path`, or none when there is no such file.
-fn read_or_empty(path: &Path) -> std::io::Result<String> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(err) => Err(err),
-    }
-}
-
 impl WorktreeStore {
     /// Copies the project's index to the file `index`, which `git` uses, or
     /// starts it from the files of `head`.
@@ -284,7 +284,7 @@ impl WorktreeStore {
         head: &str,
         git: impl Fn(&[&str]) -> Result<String, GitError>,
     ) -> Result<(), WorktreeError> {
-        if copy_with_time(&self.common_dir.join(INDEX_FILE), index).is_ok()
+        if copy_with_time(&self.project_dir.join(INDEX_FILE), index).is_ok()
             && git(&["ls-files", "--error-unmatch", "--", "."]).is_ok()
         {
             return Ok(());
@@ -298,7 +298,7 @@ impl WorktreeStore {
 
 /// Copies an index with its time. Git reads a file again when it is as new as
 /// the index: a newer copy would hide what was saved right after it.
-fn copy_with_time(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn copy_with_time(from: &Path, to: &Path) -> std::io::Result<()> {
     // First, so that an index replaced meanwhile only looks older.
     let time = fs::metadata(from)?.modified()?;
     fs::copy(from, to)?;
@@ -306,34 +306,6 @@ fn copy_with_time(from: &Path, to: &Path) -> std::io::Result<()> {
         .append(true)
         .open(to)?
         .set_modified(time)
-}
-
-/// The ignore rules the user keeps for every project. The daemon's git reads
-/// no global config, so without them a file the user never commits would get
-/// into the copy.
-///
-/// # Errors
-/// When the file is there and can't be read.
-pub fn global_ignore_rules() -> Result<String, WorktreeError> {
-    let file = global_ignore_file()?;
-    Ok(file.map_or(Ok(String::new()), |file| read_or_empty(&file))?)
-}
-
-/// The file with those rules, which may not exist.
-pub(super) fn global_ignore_file() -> Result<Option<PathBuf>, WorktreeError> {
-    let named = computer::program("git")?
-        .args(["config", "--global", "--includes", "--type=path"])
-        .args(["--get", "core.excludesFile"])
-        .output()?;
-    let named = String::from_utf8_lossy(&named.stdout).trim().to_owned();
-    if !named.is_empty() {
-        return Ok(Some(PathBuf::from(named)));
-    }
-    let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-    let config = var("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| var("HOME").map(|home| Path::new(&home).join(".config")));
-    Ok(config.map(|config| config.join(DEFAULT_IGNORE_FILE)))
 }
 
 #[cfg(test)]

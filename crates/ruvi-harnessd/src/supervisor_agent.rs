@@ -21,7 +21,6 @@ use crate::agent_file_search::FileSearch;
 use crate::agent_images;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
-use crate::agent_shell::{Shell, ZoneCShell};
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
@@ -34,7 +33,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
-use crate::backend::{AgentBackend, PromptRequest, TurnHooks, TurnReport};
+use crate::backend::{AgentBackend, PromptRequest, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
 use crate::peer::PeerAsk;
@@ -122,7 +121,7 @@ pub(crate) struct ConsolePlace<'a> {
     /// The agent's own directory.
     pub(crate) agent_dir: &'a Path,
     /// The daemon's executable.
-    pub(crate) trampoline: &'a Path,
+    pub(crate) own_program: &'a Path,
     /// Ends the commands when the agent is stopped.
     pub(crate) commands: RunStop,
 }
@@ -138,7 +137,7 @@ impl CommandLeases for Supervisor {
 }
 
 impl Supervisor {
-    /// The console tools (`shell_cargo`, `shell_git`, `shell`, `verify`, and the
+    /// The console tools (`shell_cargo`, `shell_git`, `verify`, and the
     /// surgical reads) of the agent
     /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
     /// with the agent's own target dir; `verify` hashes and reads changed
@@ -157,13 +156,13 @@ impl Supervisor {
             git,
             own_git,
             agent_dir,
-            trampoline,
+            own_program,
             commands,
         } = place;
         let path_var = std::env::var_os(PATH_ENV);
-        let indexer = indexer_sandbox(trampoline);
+        let indexer = indexer_sandbox(own_program);
         let zone = Arc::new(ZoneCCommand {
-            sandboxes: Sandboxes::new(trampoline.to_path_buf()),
+            sandboxes: Sandboxes::new(own_program.to_path_buf()),
             leases: Arc::new(self.clone()),
             task_id: worktree.id.clone(),
             worktree: worktree.path.clone(),
@@ -181,12 +180,6 @@ impl Supervisor {
             timeout: DEFAULT_CONSOLE_TIMEOUT,
             incremental: false,
         };
-        let shell = Shell::new(
-            Box::new(ZoneCShell(cargo.clone())),
-            worktree.path.clone(),
-            Arc::clone(turn_mode),
-            Arc::clone(asks),
-        );
         let hasher: Box<dyn CommandConsole> = Box::new(ZoneCProgram {
             zone: Arc::clone(&zone),
             program: HASH_PROGRAM,
@@ -235,7 +228,6 @@ impl Supervisor {
             .with_teams(teams)
             .with_shell_cargo(cargo)
             .with_shell_git(git)
-            .with_shell(shell)
             .with_verify(Arc::new(verifier))
             .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
             .with_surgical_reads(reads)
@@ -344,14 +336,13 @@ impl Supervisor {
         let result = thread::scope(|scope| {
             let (_open, incoming) = slot.asks.open();
             let relay = &relay;
-            let decide = |ask: &_| (&*relay).permission(ask);
             let choose = |question: &_| {
                 relay
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .choose(question)
             };
-            scope.spawn(move || incoming.answer_with(decide, choose));
+            scope.spawn(move || incoming.answer_with(choose));
             backend.send_prompt_hooked(&prompt, &mut recorded)
         });
         // Recorded whatever happened, so a failed turn still counts.
@@ -460,13 +451,13 @@ fn ended_normally(report: &TurnReport) -> bool {
 }
 
 /// The confined parser helper for the syntax step, with the helper installed
-/// next to the daemon (`trampoline`).
-fn indexer_sandbox(trampoline: &Path) -> Option<IndexerSandbox> {
-    let sandboxes = Sandboxes::new(trampoline.to_path_buf());
+/// next to the daemon (`own_program`).
+fn indexer_sandbox(own_program: &Path) -> Option<IndexerSandbox> {
+    let sandboxes = Sandboxes::new(own_program.to_path_buf());
     if !sandboxes.available() {
         return None;
     }
-    let helper = find_indexer(trampoline)?;
+    let helper = find_indexer(own_program)?;
     Some(IndexerSandbox { sandboxes, helper })
 }
 

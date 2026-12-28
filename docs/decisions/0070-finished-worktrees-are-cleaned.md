@@ -7,7 +7,7 @@ Accepted, 2026-12-27. Builds what Ruvi's decision 0008 planned.
 A worktree is finished only when all of this is true. What the harness can't find out counts as not finished.
 - Its agent does not run, and is not about to.
 - No goal that is not over has its agent.
-- You did not lock it with `git worktree lock`.
+- You did not lock it with `git worktree lock`, in that worktree.
 - Every file is in a commit, except those Git ignores.
 - You reviewed all its commits, accepted or not, or your project already has them.
 - If it has no chat, as after `:harness new`, there are no ignored files in it either.
