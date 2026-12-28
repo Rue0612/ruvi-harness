@@ -2,9 +2,11 @@
 //! (decision `0081`). What they tell is read whenever it is needed.
 
 use std::thread;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 use crate::disk::bytes_in;
+#[cfg(target_os = "linux")]
 use crate::lifetime::Kind;
 use crate::shared::say;
 use crate::supervisor::Supervisor;
@@ -14,11 +16,13 @@ use crate::{
 };
 
 /// How often the files of agents at work are measured.
+#[cfg(target_os = "linux")]
 const TELL_EVERY: Duration = Duration::from_secs(60);
 
 impl Supervisor {
     /// Tells the others about the files here: now, each minute while agents
     /// are open or a review builds, and once after that.
+    #[cfg(target_os = "linux")]
     pub(crate) fn keep_telling(&self) {
         let mut tells = true;
         loop {
