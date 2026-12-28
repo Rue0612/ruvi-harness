@@ -4,7 +4,7 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
 
 ## Rules
 
-1. **Permission first.** Explain and wait for approval before leaving the sandbox, or before installing or sending anything on the user's machine. Fetching locked dependencies and pushing your own branch need no approval.
+1. **Permission first.** Explain and wait for approval before leaving the sandbox, using the network or installing anything. The only exceptions are fetching locked dependencies and pushing your own branch.
 2. **No known CVEs.** Run `cargo deny check` after every dependency change.
 3. **Dependencies are a last resort.** Get approval first. Only well-known, maintained crates, never from git. `[advisories] ignore` stays empty.
 4. **Keep the crates apart.** The graph has no cycles, and `collective` never depends on Ruvi, on the other crates or on an LLM SDK. The daemon never links `syn`.
