@@ -141,7 +141,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `max_global_agents` | `4` | Agents at once, in all projects |
 | `max_global_commands` | `4` | Agent commands at once, in all projects |
 | `max_disk_bytes` | `10737418240` | Disk that the agents' worktrees and builds may take, in all projects (10 GiB). Above it, the project's finished worktrees go first, and if that is not enough no agent gets a new worktree; those that run go on. ([decision 0071](./docs/decisions/0071-the-disk-limit-counts.md)) |
-| `max_session_tokens` | `2000000` | Tokens for all agents in a day, until you choose another limit in the harness. The count survives closing Ruvi, and goes back to zero with the first thing you ask for on a new day ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)) |
+| `max_session_tokens` | `2000000` | Tokens for all agents in a day, without those the provider read again from its cache ([decision 0094](./docs/decisions/0094-cached-tokens-count-only-in-the-cost.md)), until you choose another limit in the harness. The count survives closing Ruvi, and goes back to zero with the first thing you ask for on a new day ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)) |
 | `max_session_cost_micros` | `25000000` | Cost for all agents in a day, counted the same way, in millionths of a dollar ($25), until you choose another limit in the harness |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository: the agent does not run, no goal needs it and you reviewed all its work. Above it, the next agent to start removes the ones used longest ago. The chat stays, and so does a branch with commits your project lacks ([decision 0070](./docs/decisions/0070-finished-worktrees-are-cleaned.md)) |
 | `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk, so they are gone when the daemon ends. An answer that goes on after Ruvi closes is then kept in memory only |
@@ -259,7 +259,7 @@ Each agent is a `[plugin.ruvi-harness.config.agents.<id>]` table. Ruvi downloads
 | `turn_timeout_secs` | `1800` | Time limit of a turn |
 | `permission_timeout_secs` | `300` | How long a tool question waits before it counts as no |
 | `max_session_cost_micros` | no cap | Cost cap for each running agent. `5000000` is $5 |
-| `max_session_tokens` | no cap | Token cap for each running agent |
+| `max_session_tokens` | no cap | Token cap for each running agent, without cached tokens |
 
 A key you write replaces the driver's default completely.
 
@@ -290,7 +290,7 @@ sites   = ["api.example.com"]
 
 - The turn that reaches a cap finishes, then the agent takes no more prompts. Start a new agent, or raise the limit in the harness.
 - A new agent gets a new budget, so only the global caps limit the total.
-- Prefer the cost cap: tokens include cache reads, which grow fast. Claude Code's cost is its own estimate and needs driver 0.1.2 or later.
+- Tokens read again from the provider's cache count only in the cost, when the driver tells them apart; otherwise all count. So keep the cost cap too. An AI that reports no cost has only the token cap. Claude Code's cost is its own estimate and needs driver 0.1.2 or later.
 - If a capped agent stops reporting its spend, it takes no more prompts.
 - Caps are **not a security limit**: they trust the agent's numbers, and one long turn can pass them. Set a hard limit with your provider too.
 

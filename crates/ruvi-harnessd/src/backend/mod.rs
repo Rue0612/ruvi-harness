@@ -213,9 +213,13 @@ pub enum AgentEvent {
     /// What this turn spent since the last such event: never a running total.
     /// An absent figure is unknown, not zero.
     Usage {
-        /// Input tokens consumed.
+        /// Input tokens consumed, with those read again from a cache.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_tokens: Option<u64>,
+        /// How many of the input tokens the provider read again from its
+        /// cache. Absent, all of them count as new.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cached_input_tokens: Option<u64>,
         /// Output tokens generated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output_tokens: Option<u64>,

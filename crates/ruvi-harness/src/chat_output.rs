@@ -11,7 +11,8 @@ use std::path::Path;
 use ruvi_harnessd::agent_output::{
     CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES, floor_char_boundary,
 };
-use ruvi_harnessd::spend_format::format_turn_spend;
+use ruvi_harnessd::spend_format::{TurnSpendSummary, format_turn_spend};
+use serde::Deserialize;
 use serde_json::Value;
 
 use ruvi_plugin_sdk::protocol::ChatBlockKind;
@@ -225,10 +226,7 @@ impl TurnOutput {
             .as_str()
             .unwrap_or(NORMAL_STOPS[0]);
         let normal = NORMAL_STOPS.contains(&reason);
-        let spend = format_turn_spend(
-            res["turnUsage"]["tokens"].as_u64(),
-            res["turnUsage"]["costMicros"].as_u64(),
-        );
+        let spend = turn_spend(&res["turnUsage"]);
         let base = if normal {
             format!("{} · turn ended", self.id)
         } else {
@@ -245,6 +243,11 @@ impl TurnOutput {
         };
         (out, (ChatBlockKind::TurnMeta, text), end)
     }
+}
+
+/// What a `turnUsage` says was spent, when it says something.
+pub fn turn_spend(usage: &Value) -> Option<String> {
+    format_turn_spend(&TurnSpendSummary::deserialize(usage).ok()?)
 }
 
 /// `text` without control characters, except newlines and tabs: no escape

@@ -108,6 +108,7 @@ pub struct Recorded<H> {
     agent: String,
     turn: u64,
     input: u64,
+    cached: u64,
     output: u64,
     usage_events: u64,
     partial: bool,
@@ -122,6 +123,7 @@ impl<H: TurnHooks> Recorded<H> {
             agent: agent.to_owned(),
             turn,
             input: 0,
+            cached: 0,
             output: 0,
             usage_events: 0,
             partial: false,
@@ -138,17 +140,17 @@ impl<H: TurnHooks> Recorded<H> {
     #[must_use]
     pub fn records(&self) -> Vec<StatsRecord> {
         let measured = self.usage_events > 0 && !self.partial;
-        let (input, output, source) = if measured {
-            (self.input, self.output, TokenSource::Driver)
+        let (input, cache_read, output, source) = if measured {
+            (self.input, self.cached, self.output, TokenSource::Driver)
         } else {
-            (0, 0, TokenSource::Unknown)
+            (0, 0, 0, TokenSource::Unknown)
         };
         let mut records = self.wasted.clone();
         records.push(StatsRecord::Turn {
             agent: self.agent.clone(),
             turn: self.turn,
             input,
-            cache_read: 0,
+            cache_read,
             cache_write: 0,
             output,
             source,
@@ -180,6 +182,7 @@ impl<H: TurnHooks> TurnHooks for Recorded<H> {
     fn event(&mut self, event: &AgentEvent) {
         if let AgentEvent::Usage {
             input_tokens,
+            cached_input_tokens,
             output_tokens,
             ..
         } = event
@@ -187,7 +190,9 @@ impl<H: TurnHooks> TurnHooks for Recorded<H> {
             self.usage_events += 1;
             match (input_tokens, output_tokens) {
                 (Some(input), Some(output)) => {
-                    self.input = self.input.saturating_add(*input);
+                    let cached = cached_input_tokens.unwrap_or(0).min(*input);
+                    self.input = self.input.saturating_add(input - cached);
+                    self.cached = self.cached.saturating_add(cached);
                     self.output = self.output.saturating_add(*output);
                 }
                 _ => self.partial = true,
