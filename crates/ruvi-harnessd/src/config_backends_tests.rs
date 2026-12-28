@@ -13,7 +13,7 @@ fn claude() -> BackendConfig {
     serde_json::from_value(json!({
         "kind": "driver",
         "command": ["~/bin/ruvi-harness-claude-driver"],
-        "egress_hosts": ["api.anthropic.com"],
+        "sites": ["api.anthropic.com"],
         "env": { "ANTHROPIC_BASE_URL": "http://api.anthropic.com" },
         "inject": [{ "host": "api.anthropic.com", "header": "x-api-key", "value_file": "~/key" }],
     }))
@@ -57,14 +57,14 @@ fn validation_rejects_unsafe_tables() {
     );
 
     let mut stray = claude();
-    stray.egress_hosts.clear();
+    stray.sites.clear();
     assert!(matches!(
         stray.validate("c"),
         Err(BackendConfigError::InjectHostNotAllowed { .. })
     ));
 
     let mut ip = claude();
-    ip.egress_hosts.push("127.0.0.1".to_owned());
+    ip.sites.push("127.0.0.1".to_owned());
     assert!(matches!(
         ip.validate("c"),
         Err(BackendConfigError::BadHost { .. })
