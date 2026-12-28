@@ -13,6 +13,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use super::agent_git::{HALF_PACK_PREFIX, PACK_DIR};
 use super::{BRANCH_PREFIX, WorktreeError, WorktreeStore, live, records};
 use crate::git::Git;
 
@@ -25,8 +26,8 @@ pub(super) const LOCK_SUFFIX: &str = ".lock";
 const HEAD_FILE: &str = "HEAD";
 /// Start of that file, when it is on an agent's branch.
 const HEAD_ON_BRANCH: &str = "ref: refs/heads/";
-/// Directory of a record's own refs, in a repository with git's newer format.
-const REFTABLE_DIR: &str = "reftable";
+/// Directories of the refs that say where agents started and got to.
+const OWN_REF_DIRS: &[&str] = &["refs/ruvi", "refs/ruvi/start", "refs/ruvi/kept"];
 /// Directory of the branches, inside the git directory.
 const BRANCHES_DIR: &str = "refs/heads";
 
@@ -36,11 +37,7 @@ impl WorktreeStore {
     pub(super) fn git_of(&self, record: &Path, path: &Path) -> Result<Git, WorktreeError> {
         let mut used = USED.lock().unwrap_or_else(PoisonError::into_inner);
         first_use(&mut used, record, |used| {
-            let mut clear = clear_dir(record, &self.common_dir, path)?;
-            let table = record.join(REFTABLE_DIR);
-            if table.is_dir() {
-                clear &= clear_dir(&table, &self.common_dir, path)?;
-            }
+            let mut clear = clear_dir(record, &self.common_dir, Some(path))?;
             let head = fs::read_to_string(record.join(HEAD_FILE))?;
             if let Some(branch) = head.trim_end().strip_prefix(HEAD_ON_BRANCH) {
                 clear &= clear_branch_of(used, &self.common_dir, branch, Some(path))?;
@@ -82,13 +79,38 @@ pub(super) fn start_again(dir: &Path) {
     used.retain(|path| !path.starts_with(dir));
 }
 
+/// Removes what a git that is gone left in the repository `common_dir` itself:
+/// its locks and the packs it did not finish.
+pub(super) fn clear_own(common_dir: &Path) -> io::Result<()> {
+    before_first_use(common_dir, || {
+        let mut clear = clear_dir(common_dir, common_dir, None)?;
+        for entry in fs::read_dir(common_dir.join(PACK_DIR))? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(HALF_PACK_PREFIX)
+            {
+                clear &= remove(&entry.path(), common_dir, None)?;
+            }
+        }
+        for dir in OWN_REF_DIRS {
+            match clear_dir(&common_dir.join(dir), common_dir, None) {
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                cleared => clear &= cleared?,
+            }
+        }
+        Ok(clear)
+    })
+}
+
 /// Answers whether no lock is left in `dir`, for the worktree at `path`.
-fn clear_dir(dir: &Path, common_dir: &Path, path: &Path) -> io::Result<bool> {
+fn clear_dir(dir: &Path, common_dir: &Path, path: Option<&Path>) -> io::Result<bool> {
     let mut clear = true;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         if entry.file_name().to_string_lossy().ends_with(LOCK_SUFFIX) {
-            clear &= remove(&entry.path(), common_dir, Some(path))?;
+            clear &= remove(&entry.path(), common_dir, path)?;
         }
     }
     Ok(clear)
@@ -121,8 +143,8 @@ fn clear_branch_of(
 }
 
 /// Removes `lock`, if it is there and no git works in the project or in a worktree
-/// of it, such as the one at `worktree`. Answers whether it is gone. With git's newer format of refs, the directory of the branches is
-/// a file.
+/// of it, such as the one at `worktree`. Answers whether it is gone. With git's
+/// newer format of refs, the directory of the branches is a file.
 fn remove(lock: &Path, common_dir: &Path, worktree: Option<&Path>) -> io::Result<bool> {
     let gone =
         |err: &io::Error| [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&err.kind());
@@ -132,7 +154,7 @@ fn remove(lock: &Path, common_dir: &Path, worktree: Option<&Path>) -> io::Result
     };
     // From any of them, git can lock what belongs to another one.
     let others = records::worktrees_of(common_dir);
-    let known = [Some(common_dir), common_dir.parent(), worktree];
+    let known = [Some(common_dir), worktree];
     let known = known.into_iter().flatten();
     let places: Vec<_> = known.chain(others.iter().map(PathBuf::as_path)).collect();
     if live::git_works_in(&places, owner) {

@@ -154,7 +154,7 @@ fn harness_55_and_58_replayed_show_red() {
     assert_eq!(after, before, "nothing was written to the project's Git");
     let worktrees = git(fx.repo.path(), &["worktree", "list", "--porcelain"]);
     let count = worktrees.matches("worktree ").count();
-    assert_eq!(count, 2, "only the user's and the agent's: {worktrees}");
+    assert_eq!(count, 1, "only the user's: {worktrees}");
 }
 
 /// A failure of the user's own code is not blamed on the agent.

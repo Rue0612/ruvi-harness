@@ -52,12 +52,12 @@ fn many_to_many_tasks_share_repo_collective_across_worktrees_and_isolate_same_na
     reg.create_task("task-2", "Independent work on repo_a")
         .unwrap();
 
-    // Task 1 attaches both repo_a (via worktree) and repo_b (same directory name,
+    // Task 1 attaches both repo_a (with a worktree) and repo_b (same directory name,
     // distinct repo_id).
     let (first_att, first_shared) = reg
         .attach_repo(
             "task-1",
-            &wt_a1.path,
+            &repo_a,
             Some((wt_a1.id.clone(), wt_a1.path.clone())),
         )
         .unwrap();

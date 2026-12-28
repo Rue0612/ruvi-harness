@@ -308,10 +308,7 @@ fn run_via_client(
             let w: AgentWorktree = decode_field(res["worktree"].clone())?;
             match res.get("branchKept").and_then(Value::as_str) {
                 None => Outcome::info(format!("{id}: removed")),
-                Some(_) => Outcome::warn(format!(
-                    "{id}: removed; delete its branch with `git branch -D {}`",
-                    w.branch
-                )),
+                Some(why) => Outcome::warn(branch_stays(id, &w.branch, why)),
             }
         }
         Subcommand::Start(backend) => {
@@ -407,6 +404,10 @@ fn send_prompt(
     .map_err(|err| err.to_string())
 }
 
+fn branch_stays(id: &str, branch: &str, why: &str) -> String {
+    format!("{id}: removed, but its branch `{branch}` stays: {why}")
+}
+
 /// Runs `sub` directly against the repository of `project_root`, with
 /// worktrees under `data_dir`. Blocks on git.
 #[must_use]
@@ -455,12 +456,10 @@ fn run_in(
             let removed = store.remove(id, matches!(sub, Subcommand::Discard(_)))?;
             match removed.branch_kept {
                 None => Outcome::info(format!("{id}: removed")),
-                // The plugin sandbox cannot delete branches (git rewrites
-                // `.git/packed-refs` for that); git's own message says why.
-                Some(_) => Outcome::warn(format!(
-                    "{id}: removed; delete its branch with `git branch -D {}`",
-                    removed.worktree.branch
-                )),
+                Some(why) => {
+                    let branch = &removed.worktree.branch;
+                    Outcome::warn(branch_stays(id, branch, &why.to_string()))
+                }
             }
         }
         Subcommand::Home

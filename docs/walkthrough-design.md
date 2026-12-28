@@ -18,8 +18,8 @@ A flow has up to 64 nodes, 128 edges, 12 filters and 8 tags. Texts: 512 characte
 
 Good to know:
 - A review has up to 200 files and 6 MiB of text (Ruvi's messages stop at 8 MiB). The rest is listed as "the review is full".
-- An open file with CRLF is listed for `git merge`: Ruvi uses `\n`, so every line counts as changed by you.
-- If you reject part of a file, its next changes are still reviewed, without the rejected part. Changes to the same lines are listed for `git merge`.
+- An open file with CRLF is listed, to be copied by hand: Ruvi uses `\n`, so every line counts as changed by you.
+- If you reject part of a file, its next changes are still reviewed, without the rejected part. Changes to the same lines are listed, to be copied by hand.
 - A deleted file goes to the trash when you finish, if you accepted it. A rename is a new file and a deleted one.
 
 **Rejected:**

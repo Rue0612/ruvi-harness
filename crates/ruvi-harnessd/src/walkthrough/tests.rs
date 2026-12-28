@@ -213,7 +213,7 @@ fn a_turn_becomes_cohorts_risks_and_links() {
         .to_owned();
     assert!(
         summary.starts_with(
-            "Can run on their own once accepted: Cargo.toml.\nLeft for git merge: logo.png (binary)."
+            "Can run on their own once accepted: Cargo.toml.\nNot in the review: logo.png (binary)."
         ),
         "{summary}"
     );

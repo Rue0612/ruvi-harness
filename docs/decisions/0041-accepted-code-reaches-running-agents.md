@@ -21,7 +21,7 @@ Accepted, 2026-12-26
 - If you edit a file before the plugin has read it, right after an accept, that file isn't sent.
 - What waits is in memory. After the daemon restarts, an agent gets the accepted code only if you open a new one.
 - An agent can read new files that you saved and never committed, and so can its model's provider. A file that must not leave your computer belongs in `.gitignore`.
-- A copy of those files stays in your repository's Git objects until the agent's branch is deleted and Git cleans up.
+- A copy of those files stays in the harness's own repository ([0084](./0084-a-repository-of-the-harness.md)).
 - Accepted code that you have not saved isn't in a new agent's files.
 - `:Harness new`, a worktree you use by hand, still starts from your last commit.
 
