@@ -20,6 +20,9 @@ use start::Starter;
 /// The code of the error of a call that found no daemon and could not start
 /// one. The daemon never sends it.
 const NOT_STARTED: i64 = -32099;
+/// What the user reads while the daemon can't be replaced yet.
+const WAITS: &str =
+    "the harness restarts once its work ends. :Harness restart stops the agents and does it now";
 /// The daemon's code for a call it did not take because it restarts.
 const RESTARTING: i64 = -32009;
 /// The calls that put an agent to work.
@@ -134,19 +137,14 @@ impl Daemon {
         let Ok(retiring) = client.call("daemon/retire", &json!({ "now": false })) else {
             return;
         };
-        let what = if update {
-            "Update ready"
-        } else {
+        // Ruvi says "update" for both.
+        let what = if changed {
             "config.toml changed"
+        } else {
+            "Update ready"
         };
-        if let Some(agents @ 1..) = retiring["waitingFor"].as_u64() {
-            let plural = if agents == 1 { "" } else { "s" };
-            starter.tell(
-                Level::Info,
-                &format!(
-                    "{what}: waiting for {agents} agent{plural}. :Harness restart restarts now"
-                ),
-            );
+        if matches!(retiring["waitingFor"].as_u64(), Some(1..)) {
+            starter.tell(Level::Info, &format!("{what}: {WAITS}"));
         }
     }
 }
