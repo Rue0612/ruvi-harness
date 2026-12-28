@@ -45,7 +45,11 @@ fn the_text_has_the_agents_words_and_then_the_facts() {
     let pull = Pull {
         title: Some("Save on exit".to_owned()),
         text: Some("Saves the file on exit.".to_owned()),
-        tests: vec![proof, gates, problems_node(&["a test timed out".to_owned()])],
+        tests: vec![
+            proof,
+            gates,
+            problems_node(&["a test timed out".to_owned()]),
+        ],
         ..Pull::default()
     };
     let expected = json!({
