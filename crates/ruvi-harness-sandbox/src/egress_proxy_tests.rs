@@ -2,41 +2,13 @@
 //! [`LoopbackNetBridge`].
 
 use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::canary::CanaryRegistry;
 
 use super::*;
-
-#[test]
-fn public_routable_ip_filter_blocks_private_loopback_imds_and_mapped_v6() {
-    let blocked: [IpAddr; 11] = [
-        IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
-        IpAddr::V4(Ipv4Addr::new(172, 16, 4, 2)),
-        IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
-        IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
-        IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
-        IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)),
-        IpAddr::V6(Ipv6Addr::LOCALHOST),
-        IpAddr::V6("fd00::1".parse().unwrap()),
-        IpAddr::V6("fe80::1".parse().unwrap()),
-        IpAddr::V6("::ffff:127.0.0.1".parse().unwrap()),
-    ];
-    for ip in blocked {
-        assert!(!is_public_routable_ip(ip), "must block {ip}");
-    }
-
-    let allowed: [IpAddr; 2] = [
-        IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
-        IpAddr::V6("2606:4700:4700::1111".parse().unwrap()),
-    ];
-    for ip in allowed {
-        assert!(is_public_routable_ip(ip), "must allow public {ip}");
-    }
-}
 
 #[test]
 fn null_byte_host_and_host_header_smuggling_are_rejected() {
@@ -393,4 +365,78 @@ fn the_raw_body_of_a_credential_host_request_is_scanned() {
         );
         assert!(proxy.is_killed(), "kill-switch must trip for: {body}");
     }
+}
+
+#[test]
+fn a_connection_too_many_is_told_so_and_works_once_one_ends() {
+    let site = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = site.local_addr().unwrap();
+    // It hangs up when the other side does.
+    std::thread::spawn(move || {
+        for mut stream in site.incoming().flatten() {
+            std::thread::spawn(move || stream.read(&mut [0]));
+        }
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let allowed = EgressHost::parse("api.example.com").unwrap();
+    let proxy = EgressProxyServer::start(
+        tmp.path().join(DEFAULT_PROXY_SOCKET_NAME),
+        EgressPolicy::new([allowed]).with_test_upstream(address),
+        Arc::new(CanaryRegistry::new()),
+        None,
+    )
+    .unwrap();
+    let open = || {
+        let mut stream = std::os::unix::net::UnixStream::connect(proxy.socket_path()).unwrap();
+        let ask = b"CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\n\r\n";
+        // A proxy that is full may hang up before it reads.
+        let _ = stream.write_all(ask);
+        let mut status = [0; 12];
+        stream.read_exact(&mut status).unwrap();
+        (stream, String::from_utf8(status.to_vec()).unwrap())
+    };
+
+    let mut crowd: Vec<_> = (0..MAX_PROXY_CONNECTIONS).map(|_| open()).collect();
+    assert!(crowd.iter().all(|(_, status)| status == "HTTP/1.1 200"));
+    let (mut refused, status) = open();
+    assert_eq!(status, "HTTP/1.1 503");
+    let mut rest = String::new();
+    refused.read_to_string(&mut rest).unwrap();
+    assert!(rest.ends_with(BUSY), "{rest}");
+
+    let (ended, _) = crowd.pop().unwrap();
+    ended.shutdown(std::net::Shutdown::Both).unwrap();
+    let again = std::iter::repeat_with(|| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        open().1
+    });
+    // Before the crowd is quiet for too long.
+    assert!(again.take(50).any(|status| status == "HTTP/1.1 200"));
+}
+
+#[test]
+fn a_tunnel_that_is_quiet_both_ways_ends() {
+    let site = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let allowed = EgressHost::parse("api.example.com").unwrap();
+    let proxy = EgressProxyServer::start(
+        tmp.path().join(DEFAULT_PROXY_SOCKET_NAME),
+        EgressPolicy::new([allowed]).with_test_upstream(site.local_addr().unwrap()),
+        Arc::new(CanaryRegistry::new()),
+        None,
+    )
+    .unwrap();
+    let mut client = std::os::unix::net::UnixStream::connect(proxy.socket_path()).unwrap();
+    client
+        .write_all(b"CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\n\r\n")
+        .unwrap();
+    // It stays, and says nothing.
+    let _held = site.accept().unwrap();
+    client.set_read_timeout(Some(MAX_QUIET * 10)).unwrap();
+    let start = std::time::Instant::now();
+    let mut answer = String::new();
+    client.read_to_string(&mut answer).unwrap();
+    // Some slack: the count began before `start`.
+    assert!(start.elapsed() > MAX_QUIET / 2);
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
 }

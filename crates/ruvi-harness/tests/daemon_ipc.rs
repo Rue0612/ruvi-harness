@@ -1,6 +1,5 @@
-//! End-to-end thin-plugin `:harness` IPC over `0700` `daemon.sock` (`SO_PEERCRED`),
-//! configured from trusted TOML, plus a real Linux Landlock narrowed-grant
-//! connectivity test (`sandbox-exec` with no `--network`).
+//! End-to-end thin-plugin `:harness` IPC over `0700` `daemon.sock`,
+//! configured from trusted TOML.
 
 #![cfg(unix)]
 
@@ -19,10 +18,6 @@ use ruvi_harnessd::trusted_config::load_trusted_config;
 use ruvi_plugin_sdk::protocol::Level;
 use serde_json::Value;
 
-#[cfg(target_os = "linux")]
-const PROBE_SOCK_ENV: &str = "RUVI_DAEMON_IPC_PROBE_SOCK";
-#[cfg(target_os = "linux")]
-const PROBE_FORBIDDEN_ENV: &str = "RUVI_DAEMON_IPC_PROBE_FORBIDDEN";
 /// The longest name a directory may have, in bytes.
 #[cfg(target_os = "linux")]
 const LONGEST_NAME: usize = 255;
@@ -60,7 +55,7 @@ impl ServerHandle {
 
         let join = std::thread::spawn(move || {
             while !stop_flag.load(Ordering::Acquire) {
-                let Ok((stream, _)) = listener.accept_verified() else {
+                let Ok(stream) = listener.accept() else {
                     break;
                 };
                 if stop_flag.load(Ordering::Acquire) {
@@ -170,72 +165,17 @@ write_policy = "review"
     );
 }
 
+/// A path longer than a socket's address, as in a long home.
 #[cfg(target_os = "linux")]
 #[test]
-fn landlock_probe() {
-    let Some(sock) = std::env::var_os(PROBE_SOCK_ENV) else {
-        return;
-    };
-    let forbidden = std::env::var_os(PROBE_FORBIDDEN_ENV).expect("forbidden path");
-    let err = std::fs::write(&forbidden, "escape").unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
-
-    let client = ruvi_harnessd::client::DaemonClient::new(sock);
-    let ping = client
-        .call("daemon/ping", &serde_json::Value::Null)
-        .expect("confined plugin can still reach daemon.sock inside data_dir");
-    assert_eq!(ping["ok"], true);
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn confined_landlock_plugin_can_talk_to_daemon_sock_without_network_grant() {
-    confined_plugin_talks_to_the_daemon("plugin-data");
-    // Longer than a socket's address, as in a long home.
-    confined_plugin_talks_to_the_daemon(&"d".repeat(LONGEST_NAME));
-}
-
-#[cfg(target_os = "linux")]
-fn confined_plugin_talks_to_the_daemon(plugin_data: &str) {
-    use ruvi_harness::sandbox::{
-        LOADER_DIRS, SANDBOX_EXEC_ARG, SANDBOX_FAILURE_EXIT, SYSTEM_READ_DIRS, SandboxPolicy,
-    };
-
+fn the_daemon_answers_in_a_directory_with_a_long_name() {
     let tmp = tempfile::tempdir().unwrap();
-    let data = tmp.path().join(plugin_data).join("ruvi-harness");
-    let forbidden = tmp.path().join("outside-forbidden.txt");
-    let config_path = tmp.path().join("missing.toml");
-
-    let server = ServerHandle::start(&data, &config_path);
-    let exe = std::env::current_exe().unwrap();
-    let exe_dir = exe.parent().unwrap().to_path_buf();
-
-    let mut policy = SandboxPolicy {
-        read: SYSTEM_READ_DIRS.iter().map(Into::into).collect(),
-        write: vec![data.clone()],
-        execute: LOADER_DIRS.iter().map(Into::into).collect(),
-        network: false,
-        proxy_socket: None,
-        callback_socket: None,
-        limits: ruvi_harness::sandbox::ResourceLimits::default(),
-    };
-    policy.read.push(exe_dir.clone());
-    policy.execute.push(exe_dir);
-
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ruvi-harness"));
-    cmd.arg(SANDBOX_EXEC_ARG)
-        .args(policy.to_args())
-        .arg(&exe)
-        .args(["--exact", "landlock_probe", "--nocapture"])
-        .env("LC_ALL", "C")
-        .env(PROBE_SOCK_ENV, &server.socket_path)
-        .env(PROBE_FORBIDDEN_ENV, &forbidden);
-    let out = cmd.output().unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if out.status.code() == Some(SANDBOX_FAILURE_EXIT) && stderr.contains("Landlock is not") {
-        eprintln!("skipped: {stderr}");
-        return;
-    }
-    assert!(out.status.success(), "{stderr}\n{out:?}");
-    assert!(!forbidden.exists());
+    let data = tmp
+        .path()
+        .join("d".repeat(LONGEST_NAME))
+        .join("ruvi-harness");
+    let server = ServerHandle::start(&data, &tmp.path().join("missing.toml"));
+    let client = ruvi_harnessd::client::DaemonClient::new(&server.socket_path);
+    let ping = client.call("daemon/ping", &serde_json::Value::Null);
+    assert_eq!(ping.unwrap()["ok"], true);
 }

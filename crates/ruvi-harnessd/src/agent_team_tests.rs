@@ -2,7 +2,6 @@ use std::sync::Mutex;
 use std::thread;
 
 use super::*;
-use crate::backend::permission::PermissionDecision;
 
 /// A plan for one agent: the second task waits for the first.
 fn in_a_row() -> String {
@@ -46,13 +45,10 @@ fn propose(
     thread::scope(|scope| {
         let user = scope.spawn(|| {
             let mut asked = Vec::new();
-            incoming.answer_with(
-                |_| PermissionDecision::Deny,
-                |question| {
-                    asked.push(question.clone());
-                    choice
-                },
-            );
+            incoming.answer_with(|question| {
+                asked.push(question.clone());
+                choice
+            });
             asked
         });
         let answer = tool.propose(&json!({ "plan": plan }));

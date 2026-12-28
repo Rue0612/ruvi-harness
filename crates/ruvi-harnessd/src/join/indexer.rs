@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use collective::cartography::symbol::{FileSymbols, SymbolError};
-use ruvi_harness_sandbox::{Launch, Sandboxes};
+use ruvi_harness_sandbox::{Launch, SandboxError, Sandboxes};
 
 use super::{JoinError, SymbolParser};
 use crate::cartography::{
@@ -24,13 +24,13 @@ pub struct IndexerSymbolParser {
 }
 
 impl IndexerSymbolParser {
-    /// Locates `ruvi-harness-indexer` next to `trampoline`, and what makes a
+    /// Locates `ruvi-harness-indexer` next to `own_program`, and what makes a
     /// sandbox in `$PATH`.
-    pub fn new(trampoline: PathBuf) -> Result<Self, JoinError> {
-        let helper = find_indexer(&trampoline).ok_or(JoinError::IndexerNotFound)?;
-        let sandboxes = Sandboxes::new(trampoline);
+    pub fn new(own_program: PathBuf) -> Result<Self, JoinError> {
+        let helper = find_indexer(&own_program).ok_or(JoinError::IndexerNotFound)?;
+        let sandboxes = Sandboxes::new(own_program);
         if !sandboxes.available() {
-            return Err(JoinError::BubblewrapNotFound);
+            return Err(JoinError::NoSandbox(SandboxError::NoService));
         }
         Ok(Self::from_sandbox(IndexerSandbox { sandboxes, helper }))
     }

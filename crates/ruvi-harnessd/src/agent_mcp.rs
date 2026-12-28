@@ -124,11 +124,11 @@ impl Drop for AgentMcpServer {
 fn accept_loop(socket: &DaemonSocket, stop: &AtomicBool, ctx: &Arc<ServeContext>) {
     let next_id = AtomicU64::new(0);
     loop {
-        let accepted = socket.accept_verified();
+        let accepted = socket.accept();
         if stop.load(Ordering::Acquire) {
             break;
         }
-        let Ok((stream, _peer)) = accepted else {
+        let Ok(stream) = accepted else {
             continue;
         };
         let id = next_id.fetch_add(1, Ordering::Relaxed);

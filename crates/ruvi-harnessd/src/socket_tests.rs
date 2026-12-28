@@ -1,4 +1,4 @@
-//! Tests for `ruvi-harnessd`'s `0700` Unix socket + `SO_PEERCRED` boundary.
+//! Tests for `ruvi-harnessd`'s Unix sockets, which only this user reaches.
 
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
@@ -10,7 +10,7 @@ use super::*;
 const LONGEST_NAME: usize = 255;
 
 #[test]
-fn bind_hardens_permissions_verifies_same_uid_and_cleans_up_on_drop() {
+fn bind_hardens_permissions_and_cleans_up_on_drop() {
     let tmp = tempfile::tempdir().unwrap();
     let sock_dir = tmp.path().join("run");
     fs::create_dir_all(&sock_dir).unwrap();
@@ -27,18 +27,8 @@ fn bind_hardens_permissions_verifies_same_uid_and_cleans_up_on_drop() {
 
     let client_path = sock_path.clone();
     let client = thread::spawn(move || UnixStream::connect(&client_path).unwrap());
-    let (_server_stream, creds) = socket.accept_verified().unwrap();
+    let _server_stream = socket.accept().unwrap();
     let _client_stream = client.join().unwrap();
-
-    #[cfg(target_os = "linux")]
-    {
-        assert_eq!(creds.uid, Some(rustix::process::geteuid().as_raw()));
-        assert_eq!(creds.pid, Some(i32::try_from(std::process::id()).unwrap()));
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = creds;
-    }
 
     // Binding again while active must fail instead of hijacking the socket.
     assert!(matches!(
@@ -83,7 +73,7 @@ fn a_long_path_is_as_safe_as_a_short_one() {
         let path = path.clone();
         move || unix_socket::connect(&path).unwrap()
     });
-    socket.accept_verified().unwrap();
+    socket.accept().unwrap();
     client.join().unwrap();
     drop(socket);
     assert!(!path.exists());
