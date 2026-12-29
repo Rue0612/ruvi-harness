@@ -85,6 +85,7 @@ pub fn dialog(ask: &Value) -> Option<UiConfirmParams> {
         return None;
     }
     Some(UiConfirmParams {
+        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         // The message names the whole tool, so the title may be cut.
         title: cut_chars(&format!("Agent {id}: allow {tool}?"), TITLE_LIMIT),
         message,

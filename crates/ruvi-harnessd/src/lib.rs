@@ -84,7 +84,9 @@ pub mod config_backends;
 mod config_home;
 pub mod config_memory;
 mod config_program;
+mod config_sidecar;
 pub mod config_sign_in;
+pub mod config_tools;
 #[cfg(unix)]
 pub mod connection;
 #[cfg(target_os = "linux")]
@@ -203,6 +205,8 @@ mod supervisor_team_test;
 mod supervisor_team_together;
 mod supervisor_team_wait;
 #[cfg(unix)]
+mod supervisor_tools;
+#[cfg(unix)]
 mod supervisor_turns;
 #[cfg(unix)]
 mod supervisor_words;
@@ -221,6 +225,7 @@ mod team_goals;
 mod team_judge;
 #[cfg(all(test, unix))]
 mod test_agent;
+pub mod tool_plugins;
 pub mod trusted_config;
 pub mod walkthrough;
 pub mod worktrees;

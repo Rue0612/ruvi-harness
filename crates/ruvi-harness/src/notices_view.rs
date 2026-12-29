@@ -145,6 +145,7 @@ struct Open {
 impl Open {
     fn list(&self) -> View {
         View {
+            copy: None,
             kind: ViewKind::Float,
             title: Some(TITLE.to_owned()),
             lines: lines(self.saved, &self.tries, self.cols),

@@ -81,6 +81,7 @@ fn question(listed: &Value) -> UiConfirmParams {
         shortcut,
     };
     UiConfirmParams {
+        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         title: ruvi_harnessd::backend::permission::cut_chars(
             "Restart the harness now?",
             TITLE_LIMIT,

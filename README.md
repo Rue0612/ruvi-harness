@@ -141,7 +141,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `on_quota_exhausted` | `"ask"` | When the plan of an AI runs out: `"ask"`. `"wait"` and `"fallback"` are reserved and rejected at startup until wired |
 | `fallback_agents` | `[]` | Agent ids to try, in order, with `"fallback"` |
 | `max_global_agents` | `4` | Agents at once, in all projects |
-| `max_global_commands` | `4` | Agent commands at once, in all projects |
+| `max_global_commands` | `4` | Agent commands at once, in all projects. An added tool counts while it is open |
 | `max_disk_bytes` | `10737418240` | Disk that the agents' worktrees and builds may take, in all projects (10 GiB). Above it, the project's finished worktrees go first, and if that is not enough no agent gets a new worktree; those that run go on. ([decision 0071](./docs/decisions/0071-the-disk-limit-counts.md)) |
 | `max_session_tokens` | `2000000` | Tokens for all agents in a day, without those the provider read again from its cache ([decision 0094](./docs/decisions/0094-cached-tokens-count-only-in-the-cost.md)), until you choose another limit in the harness. The count survives closing Ruvi, and goes back to zero with the first thing you ask for on a new day ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)) |
 | `max_session_cost_micros` | `25000000` | Cost for all agents in a day, counted the same way, in millionths of a dollar ($25), until you choose another limit in the harness |
@@ -290,6 +290,18 @@ kind    = "driver"
 command = ["my-agent-driver"]
 sites   = ["api.example.com"]
 ```
+
+### Tools for agents
+
+You can give every agent more tools. Each is a `[plugin.ruvi-harness.config.tools.<id>]` table, and a program that Ruvi installs from its releases as it does a driver ([decision 0114](./docs/decisions/0114-tools-you-add-speak-mcp.md)).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url`, `version` | required | The tool's repository, and which releases |
+| `allow` | `[]` | What it may have: `"terminal"` opens terminals inside its sandbox, and `"run-project"` runs what the agent built, as `cargo test` does |
+| `idle_secs` | `300` | Seconds without use after which it is closed |
+
+A tool runs in a sandbox like the agents' commands: the agent's worktree, no network, no key or login. If a version needs more than you allow, or the tool isn't installed, no agent starts and the message says what to do. In Plan no tool runs. To write one, see [`docs/tools.md`](./docs/tools.md).
 
 ### Spend caps
 

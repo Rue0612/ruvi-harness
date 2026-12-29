@@ -160,6 +160,7 @@ impl Fixture {
             git: AgentGit::new(agent_dir.join("git")),
             backend: Arc::new(Mutex::new(works.unwrap_or_else(|| Box::new(backend)))),
             cancel,
+            mcp_servers: Vec::new(),
             lease_id,
             permission_timeout: Duration::from_secs(30),
             turn_mode: Arc::new(TurnMode::default()),

@@ -53,6 +53,7 @@ fn card(one: &SignIn, when: Reached, at: ChatBlockRef) -> UiConfirmParams {
         shortcut: None,
     };
     UiConfirmParams {
+        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         title: title(one),
         message: asks(when).to_owned(),
         choices: vec![choice(AGAIN, "Sign in again"), choice(LATER, "Not now")],

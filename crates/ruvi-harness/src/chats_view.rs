@@ -176,6 +176,7 @@ fn now() -> u64 {
 
 fn list(chats: &[Saved], source: &Source, cols: Option<u16>) -> View {
     View {
+        copy: None,
         kind: ViewKind::Float,
         title: Some("Chats".to_owned()),
         width: Some(WIDTH),
@@ -219,6 +220,7 @@ fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str)
         DIALOG_MESSAGE_LIMIT,
     );
     let params = UiConfirmParams {
+        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         title: cut_chars(&title_text, DIALOG_TITLE_LIMIT),
         message,
         choices: vec![

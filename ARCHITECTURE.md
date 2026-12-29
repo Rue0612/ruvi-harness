@@ -36,7 +36,7 @@ flowchart LR
 |---|---|---|
 | **A** | Agents and drivers | Its worktree, a read-only private home ([0016](./docs/decisions/0016-read-only-agent-home.md)) with the settings its driver fixes ([0028](./docs/decisions/0028-files-the-driver-fixes.md)), a temp directory, and the egress proxy |
 | **B** | `ruvi-harnessd`, trusted | No TCP port. Clients come through Ruvi's service, which checks that they are the same user and passes the open connection ([0082](./docs/decisions/0082-ruvi-lets-the-clients-in.md)). Only Ruvi starts it, in a sandbox of its own |
-| **C** | One console command | Its worktree and build directory. No network, no API key or login, and the values of `.env` and `.envrc` hidden |
+| **C** | One console command, or a tool you added ([0114](./docs/decisions/0114-tools-you-add-speak-mcp.md)) | Its worktree and build directory. No network, no API key or login, and the values of `.env` and `.envrc` hidden |
 
 - Ruvi's service makes zones A and C, and every other sandbox, when the harness asks for it: bubblewrap, Landlock and a system call filter ([0011](./docs/decisions/0011-zone-system-call-filter.md), [0083](./docs/decisions/0083-ruvi-makes-every-sandbox.md)). None has more than the harness itself. If any can't be enforced, nothing runs.
 - Every sandbox, the helpers' too, is a plain request to one place in `ruvi-harness-sandbox`, and tests record exactly what each one lets through ([0079](./docs/decisions/0079-one-place-asks-for-sandboxes.md)).

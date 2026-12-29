@@ -49,6 +49,12 @@ impl Chat {
     pub const fn has_session(&self) -> bool {
         self.title.is_some() && !self.unread
     }
+
+    /// The provider's id of its conversation, once one started.
+    #[must_use]
+    pub fn session(&self) -> Option<String> {
+        self.has_session().then(|| self.session_id.clone())
+    }
 }
 
 /// A team's agent runs only while it is used.

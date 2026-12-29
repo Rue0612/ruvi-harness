@@ -107,6 +107,7 @@ pub fn list(
         ]
     };
     let view = View {
+        copy: None,
         kind: ViewKind::Float,
         title: Some(format!("Team {}", draft.teams[at].name)),
         lines: paths.iter().map(line).collect(),

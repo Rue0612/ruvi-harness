@@ -118,6 +118,7 @@ impl Open {
             }
         }
         View {
+            copy: None,
             kind: ViewKind::Float,
             title: Some(TITLE.to_owned()),
             lines,

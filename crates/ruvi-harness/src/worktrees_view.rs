@@ -86,6 +86,7 @@ impl WorktreesView {
             Err(problem) => return crate::plugin::show(host, true, Level::Warn, problem).await,
         };
         let view = View {
+            copy: None,
             kind: ViewKind::Float,
             title: Some("Worktrees".to_owned()),
             width: Some(WIDTH),

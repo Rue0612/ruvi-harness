@@ -27,6 +27,7 @@ use crate::agent_verify::{self, TOOL_VERIFY, Verifier};
 use crate::allowed::tool::{
     self as allowed_tool, AllowedAnswer, AllowedCommandTool, TOOL_ALLOWED_COMMAND,
 };
+use crate::tool_plugins::ToolPlugins;
 
 /// JSON-RPC version string.
 const JSONRPC_VERSION: &str = "2.0";
@@ -109,6 +110,7 @@ pub struct AgentCapsuleTools {
     search: Option<FileSearch>,
     creates: Option<FileCreates>,
     teams: Option<TeamProposals>,
+    plugins: Option<ToolPlugins>,
 }
 
 impl AgentCapsuleTools {
@@ -132,6 +134,7 @@ impl AgentCapsuleTools {
             search: None,
             creates: None,
             teams: None,
+            plugins: None,
         }
     }
 
@@ -231,6 +234,13 @@ impl AgentCapsuleTools {
         self
     }
 
+    /// Also serves the tools that the user added.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: ToolPlugins) -> Self {
+        self.plugins = Some(plugins);
+        self
+    }
+
     /// Keeps `text` as a full command output and returns the handle that
     /// `output_read` takes.
     pub fn store_output(&self, text: &str) -> String {
@@ -247,6 +257,27 @@ impl AgentCapsuleTools {
             let arguments = message.pointer("/params/arguments").unwrap_or(&Value::Null);
             stats.record_call(tool.unwrap_or_default(), arguments, result);
         }
+    }
+
+    /// Refuses another task's capsule and a tool outside [`AGENT_TOOLS`] that
+    /// the user didn't add. The capsule tool is not offered (decision 0106);
+    /// its check comes first so that offering it again never opens another
+    /// task's.
+    fn check_call(&self, caller: &McpCaller, message: &Value) -> Result<(), (i64, String)> {
+        let params = message.get("params").unwrap_or(&Value::Null);
+        let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+        let task = params.pointer("/arguments/task_id").and_then(Value::as_str);
+        if name == TOOL_READ_CAPSULE && task != Some(caller.agent_id()) {
+            return Err((
+                INVALID_PARAMS,
+                "an agent may read only its own task capsule".to_owned(),
+            ));
+        }
+        let added = self.plugins.as_ref().is_some_and(|tools| tools.has(name));
+        if !is_agent_tool(name) && !added {
+            return Err((METHOD_NOT_FOUND, format!("unknown tool `{name}`")));
+        }
+        Ok(())
     }
 
     /// Answers a call to a tool this service runs itself, or `None` for one
@@ -340,7 +371,10 @@ impl AgentCapsuleTools {
                     answer.map_or_else(|line| tool_error(&line), |text| tool_text(&text))
                 },
             )),
-            _ => None,
+            name => {
+                let answer = self.plugins.as_ref()?.call(name, arguments)?;
+                Some(self.plugin_result(answer))
+            }
         }
     }
 }
@@ -400,10 +434,12 @@ impl AgentToolService for AgentCapsuleTools {
                     if self.teams.is_some() {
                         tools.push(agent_team::definition());
                     }
+                    let plugins = self.plugins.iter();
+                    tools.extend(plugins.flat_map(ToolPlugins::definitions));
                 }
                 Some(response)
             }
-            Some(TOOLS_CALL) => match check_call(caller, message) {
+            Some(TOOLS_CALL) => match self.check_call(caller, message) {
                 Ok(()) => match self.own_tool(message) {
                     Some(result) => {
                         self.record(message, &result);
@@ -424,25 +460,6 @@ impl AgentToolService for AgentCapsuleTools {
 
 fn is_agent_tool(name: &str) -> bool {
     AGENT_TOOLS.contains(&name)
-}
-
-/// Refuses another task's capsule and a tool outside [`AGENT_TOOLS`]. The
-/// capsule tool is not offered (decision 0106); its check comes first so that
-/// offering it again never opens another task's.
-fn check_call(caller: &McpCaller, message: &Value) -> Result<(), (i64, String)> {
-    let params = message.get("params").unwrap_or(&Value::Null);
-    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-    let task = params.pointer("/arguments/task_id").and_then(Value::as_str);
-    if name == TOOL_READ_CAPSULE && task != Some(caller.agent_id()) {
-        return Err((
-            INVALID_PARAMS,
-            "an agent may read only its own task capsule".to_owned(),
-        ));
-    }
-    if !is_agent_tool(name) {
-        return Err((METHOD_NOT_FOUND, format!("unknown tool `{name}`")));
-    }
-    Ok(())
 }
 
 fn error_response(id: &Value, code: i64, message: &str) -> Value {

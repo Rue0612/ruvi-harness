@@ -207,6 +207,7 @@ pub fn question(state: &State) -> UiConfirmParams {
         shortcut: None,
     };
     UiConfirmParams {
+        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         title: cut_chars(&format!("Use {teams} in {project}?"), TITLE_CHARS),
         message: lines.join("\n"),
         choices: vec![choice(NOT_YET, "Not yet"), choice(USE, "Use them")],

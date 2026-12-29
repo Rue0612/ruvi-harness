@@ -18,11 +18,12 @@ use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AGENTS_DIR, AgentInfo, Claim, LaunchInputs, launch};
-use crate::agents_launch::LaunchError;
+use crate::agents::{AgentInfo, Claim, LaunchInputs, launch};
+use crate::agents_launch::{LaunchError, harness_mcp_servers};
 use crate::backend::BackendCapabilities;
 use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
 use crate::config_backends::BackendConfig;
+use crate::config_tools::{InstalledTool, resolve_all};
 use crate::last_agent;
 use crate::models::ModelUse;
 use crate::sign_in::SignInError;
@@ -31,11 +32,12 @@ use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
     err_code, parse_params,
 };
-use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
+use crate::supervisor_agent::AgentIdParams;
 use crate::supervisor_models::check_name;
 use crate::supervisor_team_talk::AgentTalk;
+use crate::supervisor_tools::ConsolePlace;
 use crate::worktrees::closed::delete;
-use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
+use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
 /// The agent's own git directory, inside its directory.
 const GIT_DIR: &str = "git";
@@ -225,6 +227,12 @@ impl Supervisor {
             .map_err(err_code(AGENT_ERROR))
     }
 
+    /// The tools that the user added. One that can't be used stops the agent, so
+    /// nobody finds out later that it worked without it.
+    fn installed_tools(&self) -> Result<Vec<InstalledTool>, RpcError> {
+        resolve_all(&self.config.tools, &self.sidecars_dir).map_err(err_code(AGENT_ERROR))
+    }
+
     /// The forms that the agent in `worktree` can send, once it is in a team.
     fn agent_talk(&self, store: &WorktreeStore, worktree: &AgentWorktree) -> AgentTalk {
         AgentTalk {
@@ -289,11 +297,10 @@ impl Supervisor {
             (AGENT_ERROR, problem.to_owned())
         })?;
         let data_dir = self.collective.data_dir();
-        let agent_dir = data_dir
-            .join(AGENTS_DIR)
-            .join(project_key(store.repo_root()))
-            .join(&worktree.id);
+        let agent_dir = self.agents_dir(store).join(&worktree.id);
         let git = AgentGit::new(agent_dir.join(GIT_DIR));
+        let plugins = self.installed_tools()?;
+        let mcp_servers = harness_mcp_servers(&own_program, &plugins);
         let turn_mode = Arc::new(TurnMode::default());
         let asks = Arc::new(TurnAsks::default());
         let commands = RunStop::default();
@@ -311,6 +318,7 @@ impl Supervisor {
             agent_dir: &agent_dir,
             own_program: &own_program,
             commands: commands.clone(),
+            plugins,
         };
         let (tools, accepted) = self.console_tools(place, &turn_mode, &asks);
         let accepted = Arc::new(accepted);
@@ -336,6 +344,7 @@ impl Supervisor {
             own_program: &own_program,
             lease_id: start.lease_id,
             mcp_service: tools,
+            mcp_servers,
             turn_mode,
             asks,
             commands,

@@ -142,6 +142,15 @@ pub struct ZoneCSpec<'a> {
     pub extra_env: &'a [(&'a str, &'a str)],
 }
 
+/// A program from outside the project that stays open in Zone C.
+#[derive(Clone, Copy, Debug)]
+pub struct ZoneTool<'a> {
+    /// The program, which the sandbox may read and run.
+    pub program: &'a Path,
+    /// Whether it may open terminals of its own.
+    pub terminals: bool,
+}
+
 impl ZoneCSpec<'_> {
     /// Where the command sees [`Self::tmp_dir`].
     #[must_use]

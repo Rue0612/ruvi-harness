@@ -55,6 +55,7 @@ pub fn card(ask: &Value, at: ChatBlockRef) -> UiConfirmParams {
         shortcut: None,
     };
     UiConfirmParams {
+        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         title: TITLE.to_owned(),
         message: message(ask),
         choices: TeamChoice::ALL.map(choice).to_vec(),

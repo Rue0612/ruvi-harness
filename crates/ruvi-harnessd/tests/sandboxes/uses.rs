@@ -17,12 +17,14 @@ use ruvi_harnessd::allowed::store::AllowedCommands;
 use ruvi_harnessd::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::config_backends::BackendConfig;
+use ruvi_harnessd::config_tools::{InstalledTool, ToolRight};
 use ruvi_harnessd::git_reader::{GitReader, GitReaderSpec, ObjectId};
 use ruvi_harnessd::join::{ConfinedMergeFile, IndexerSymbolParser, LineMerger, SymbolParser};
 use ruvi_harnessd::shared::SharedDir;
 use ruvi_harnessd::sign_in::SignIn;
 use ruvi_harnessd::sign_in_start::SigningIn;
 use ruvi_harnessd::supervisor::Supervisor;
+use ruvi_harnessd::tool_plugins::{ToolPlugins, ZoneCTools};
 use ruvi_harnessd::worktrees::AgentGit;
 use serde_json::{Value, json};
 
@@ -85,6 +87,40 @@ pub fn allowed_command(place: &Place) {
     AllowedCommandTool::new(project, Box::new(runner), mode)
         .execute(&json!({ "command": "./gen.sh --all" }))
         .unwrap();
+}
+
+/// A tool that the user added, with all that one can be allowed.
+pub fn added_tool(place: &Place) {
+    open_tool(place, "tool", &[ToolRight::Terminal, ToolRight::RunProject]);
+}
+
+pub fn added_tool_without_rights(place: &Place) {
+    open_tool(place, "bare-tool", &[]);
+}
+
+/// The tool only starts: it says nothing, so its call gets no answer.
+fn open_tool(place: &Place, name: &str, rights: &[ToolRight]) {
+    let program = place.dir(&format!("{name}/program")).join("tool");
+    script(&program, "");
+    let cargo = ZoneCCargo {
+        zone: Arc::new(console(place, name)),
+        target_dir: place.dir(name).join("target"),
+        home: std::env::var_os("HOME").map(PathBuf::from),
+        timeout: LIMIT,
+        incremental: true,
+    };
+    let tool = InstalledTool {
+        name: "tool".to_owned(),
+        definition: Value::Null,
+        program,
+        rights: rights.to_vec(),
+        idle: LIMIT,
+    };
+    let mode = Arc::new(TurnMode::default());
+    mode.set(ExecutionMode::Build);
+    let tools = ToolPlugins::new(vec![tool], Box::new(ZoneCTools(cargo)), mode);
+    let answer = tools.call("tool", &Value::Null).unwrap();
+    assert!(answer.unwrap_err().contains("gave no answer"));
 }
 
 /// Every other command: Git, searches and edits of files get nothing kept and

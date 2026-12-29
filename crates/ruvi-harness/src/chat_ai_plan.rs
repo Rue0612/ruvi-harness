@@ -350,6 +350,7 @@ async fn choose(host: &Host, tab: u64, block: u64, plan: &AiPlan) -> Option<Stri
         (first, None)
     };
     let card = UiConfirmParams {
+        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         title: plan.title(),
         message: asks_prompt(plan),
         default_id,

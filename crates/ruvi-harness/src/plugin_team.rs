@@ -64,6 +64,7 @@ fn question(title: &str, message: &str, choices: &[(&str, &str)]) -> UiConfirmPa
         shortcut: None,
     });
     UiConfirmParams {
+        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         title: cut_chars(title, MAX_TEXT),
         message: cut_chars(message, MESSAGE_LIMIT),
         choices: choices.collect(),
