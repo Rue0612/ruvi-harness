@@ -142,6 +142,7 @@ pub mod spend_format;
 pub mod supervisor;
 #[cfg(unix)]
 mod supervisor_accepted;
+mod supervisor_access;
 mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]

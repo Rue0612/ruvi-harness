@@ -33,6 +33,7 @@ mod end;
 #[path = "team_goals_list.rs"]
 mod list;
 
+pub use self::access::TeamRequest;
 use self::clash::Clash;
 pub use self::clash::{ClashWhy, Reviewed, Side};
 use self::drafts::Draft;
@@ -475,6 +476,8 @@ impl Goals {
 fn number(id: &str) -> Option<u64> {
     id.strip_prefix(ID_PREFIX)?.parse().ok()
 }
+#[path = "team_goals_access.rs"]
+mod access;
 #[path = "team_goals_places.rs"]
 mod places;
 #[path = "team_goals_queue.rs"]

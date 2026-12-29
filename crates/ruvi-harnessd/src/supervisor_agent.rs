@@ -33,6 +33,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
+use crate::allowed::requests::Who;
 use crate::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
 use crate::backend::{AgentBackend, PromptRequest, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
@@ -183,7 +184,8 @@ impl Supervisor {
         };
         let allowed_in = AllowedIn {
             store: self.allowed.clone(),
-            root: repo_root.to_path_buf(),
+            requests: self.requests.clone(),
+            who: Who::new(repo_root, &worktree.id),
             worktree: worktree.path.clone(),
         };
         let runner = ZoneCAllowed {
@@ -312,8 +314,9 @@ impl Supervisor {
         // Before anything of the turn changes, so a refused image only
         // refuses this message.
         let images = copies_of(slot, &req.images)?;
-        let news = slot.accepted.before_turn();
+        let accepted = slot.accepted.before_turn();
         self.make_ready(slot, &mut **backend)?;
+        let news = accepted.into_iter().chain(self.access_news(slot));
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         slot.marked.replace(req.marked);
@@ -335,10 +338,7 @@ impl Supervisor {
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
             session_id: slot.info.session_id.clone(),
-            prompt: match news {
-                Some(news) => format!("{news}\n{}", req.prompt),
-                None => req.prompt,
-            },
+            prompt: news.chain([req.prompt]).collect::<Vec<_>>().join("\n"),
             mode,
             images,
             extra_usage: paid.agreed(),
@@ -438,6 +438,7 @@ impl Supervisor {
             "goals": self.list_goals(),
             "areas": self.goals.list_areas(),
             "plans": self.list_plans(),
+            "access": self.list_access(),
             "seen": seen,
         })
     }

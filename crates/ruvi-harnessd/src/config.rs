@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use collective::team::AccessLimits;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -29,6 +30,11 @@ pub const DEFAULT_MAX_MUTATED_FUNCTIONS: usize = 10;
 
 /// Default most sensitive values of a worktree's `.env` an agent starts with.
 pub const DEFAULT_MAX_ENV_SECRETS: usize = 1000;
+
+/// Default most requests for access of one agent that wait at once.
+pub const DEFAULT_ACCESS_WAITING: usize = 1;
+/// Default most requests for access that reach the user for one task.
+pub const DEFAULT_ACCESS_EACH_TASK: usize = 3;
 
 /// Post-turn write application policy configured in trusted user config
 /// (`docs/decisions/0001-opt-in-write-policy.md`).
@@ -114,6 +120,12 @@ pub struct HarnessConfig {
     /// Most sensitive values a worktree's `.env` may have. Above it the agent
     /// is not started, as the secret check's memory grows with each one.
     pub max_env_secrets: usize,
+    /// Requests for access of one agent that may wait for the user at once
+    /// (harness decision `0102`). With `0` none reaches them.
+    pub access_waiting: usize,
+    /// Requests for access that may reach the user for one task of a team,
+    /// or for one message in a chat.
+    pub access_each_task: usize,
     /// Days a chat is kept after its last use. `0` deletes it when its agent
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
@@ -152,6 +164,8 @@ impl Default for HarnessConfig {
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
             max_env_secrets: DEFAULT_MAX_ENV_SECRETS,
+            access_waiting: DEFAULT_ACCESS_WAITING,
+            access_each_task: DEFAULT_ACCESS_EACH_TASK,
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
             explain_reviews: true,
             teams: false,
@@ -183,6 +197,15 @@ impl HarnessConfig {
         Identity {
             name: self.checkpoint_name.clone(),
             email: self.checkpoint_email.clone(),
+        }
+    }
+
+    /// How many requests for access reach the user.
+    #[must_use]
+    pub const fn access_limits(&self) -> AccessLimits {
+        AccessLimits {
+            waiting: self.access_waiting,
+            each_task: self.access_each_task,
         }
     }
 
@@ -225,6 +248,8 @@ mod tests {
             "max_global_agents": 8,
             "max_finished_worktrees": 3,
             "saved_chats_days": 7,
+            "access_waiting": 2,
+            "access_each_task": 5,
             "explain_reviews": false,
         }));
         assert_eq!(problem, None);
@@ -236,6 +261,8 @@ mod tests {
         assert_eq!(config.global_quotas().max_global_agents, 8);
         assert_eq!(config.max_finished_worktrees, 3);
         assert_eq!(config.saved_chats_days, 7);
+        let limits = config.access_limits();
+        assert_eq!((limits.waiting, limits.each_task), (2, 5));
         assert!(!config.explain_reviews);
     }
 

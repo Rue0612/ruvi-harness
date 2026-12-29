@@ -193,6 +193,9 @@ impl Supervisor {
             Err(ChatError::NotFound(_)) if stopped => {}
             Err(err) => return Err(err_code(CHAT_ERROR)(err)),
         }
+        if self.requests.forget(&root, &req.chat.id) {
+            self.agents.changes().tell();
+        }
         // Only an empty one goes: what `chat/place` made and no agent used.
         let _ = std::fs::remove_dir(self.place_of_chat(&root, &req.chat.id));
         Ok(json!({ "deleted": req.chat.id }))
