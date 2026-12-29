@@ -329,6 +329,7 @@ mod linux {
                 tmp_dir: &self.agent_tmp,
                 cargo_target_dir: None,
                 canary_env_file,
+                fixed_files: &[],
                 path_var,
                 home: None,
                 limits: ResourceLimits::console_defaults(),
