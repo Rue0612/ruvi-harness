@@ -96,5 +96,5 @@ No version yet.
 - [ ] `:harnessteach`: skip what you already know
 - [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
-- [ ] The map of the plan, next to the architecture map. It lives in this plugin and Ruvi only draws it: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. No design yet. It gets a second view, a board (kanban) beside the map, that shows what each agent is doing; drawings first
+- [ ] The map of the plan, next to the architecture map. Where it lives is not decided yet: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. No design yet. It gets a second view, a board (kanban) beside the map, that shows what each agent is doing; drawings first
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet
