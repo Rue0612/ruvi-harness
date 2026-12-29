@@ -153,7 +153,7 @@ pub enum LaunchError {
     #[error(transparent)]
     SignIn(#[from] SignInError),
     /// Nobody is signed in with the agents' own login.
-    #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
+    #[error("agent `{0}` is not signed in: run :Harness sign-in")]
     NotSignedIn(String),
     /// The user doesn't list a site that the agent needs.
     #[error("{0}")]
