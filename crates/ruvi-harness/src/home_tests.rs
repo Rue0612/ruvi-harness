@@ -115,6 +115,7 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
         ("chat/list", Ok(json!({ "chats": [{}, {}, {}, {}] }))),
         ("agent/list", Ok(json!({ "agents": [{}, {}, {}] }))),
         ("sign_in/list", Ok(sign_ins())),
+        ("notice/list", Ok(json!({ "done": false }))),
     ]
 }
 
@@ -207,7 +208,7 @@ async fn it_offers_the_last_agent_and_real_counts() {
     let keys = menu.as_array().unwrap().iter().map(|line| &line["key"]);
     assert_eq!(
         keys.collect::<Vec<_>>(),
-        ["n", "m", "p", "w", "c", "a", "l"]
+        ["n", "m", "p", "w", "c", "a", "l", "o"]
     );
     assert_eq!(
         (&menu[1]["note"], &menu[3]["note"], &menu[4]["note"]),
@@ -215,8 +216,9 @@ async fn it_offers_the_last_agent_and_real_counts() {
     );
     assert_eq!(menu[5]["note"], "claude · sonnet");
     assert_eq!(menu[6]["note"], "$3.10 of $25.00");
-    let update = rig.shows(|u| !u["menu"][7].is_null()).await;
-    let line = &update["menu"][7];
+    assert_eq!(menu[7]["note"], "3 of 4 on");
+    let update = rig.shows(|u| !u["menu"][8].is_null()).await;
+    let line = &update["menu"][8];
     assert_eq!(
         (&line["key"], &line["note"]),
         (&json!("s"), &json!("claude · me"))
