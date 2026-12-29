@@ -31,12 +31,13 @@ use crate::agent_mcp_service::FULL_OUTPUT_PREFIX;
 use crate::agent_shell_cargo::TOOL_SHELL_CARGO;
 use crate::agent_shell_git::TOOL_SHELL_GIT;
 use crate::agent_zone_c::{EXIT_CODE_META, NOT_STARTED};
+use crate::allowed::tool::TOOL_ALLOWED_COMMAND;
 
 /// Calls remembered per agent for repeat detection; past it new calls are
 /// not remembered, so the bound never yields a false repeat.
 pub const MAX_REMEMBERED_CALLS: usize = 4096;
 /// The console tools, whose results carry an exit status.
-const CONSOLE_TOOLS: &[&str] = &[TOOL_SHELL_CARGO, TOOL_SHELL_GIT];
+const CONSOLE_TOOLS: &[&str] = &[TOOL_SHELL_CARGO, TOOL_SHELL_GIT, TOOL_ALLOWED_COMMAND];
 /// Exit status of a command that succeeded.
 const EXIT_SUCCESS: i64 = 0;
 /// Exit status of a fatal git error.
@@ -80,7 +81,7 @@ pub fn call_record(
         return Some(wasted(reason, None, None));
     }
     if CONSOLE_TOOLS.contains(&tool) {
-        match result.pointer(&format!("/_meta/{}", EXIT_CODE_META.replace('/', "~1"))) {
+        match exit_code(result) {
             Some(Value::Null) => return Some(wasted(WastedReason::Failed, None, None)),
             Some(code) if tool == TOOL_SHELL_GIT && code.as_i64() == Some(GIT_FATAL_EXIT) => {
                 return Some(wasted(WastedReason::Failed, None, None));
@@ -113,6 +114,12 @@ pub fn call_record(
         seen.0.insert(key);
     }
     None
+}
+
+/// The exit code a command's `result` tells: null when it was stopped, and
+/// none when `result` is of no command.
+pub(crate) fn exit_code(result: &Value) -> Option<&Value> {
+    result.pointer(&format!("/_meta/{}", EXIT_CODE_META.replace('/', "~1")))
 }
 
 /// `text` without its `output_read` handle lines.

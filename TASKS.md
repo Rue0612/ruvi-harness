@@ -29,7 +29,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] A page for every screen and each choice on it (Ruvi `T8.5`)
 
 - [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Each new agent shows as one thin line under the reply. Approved. It includes the orchestrator of 1.C part D
-  1. A capsule of each chat, written after every turn (1.4)
+  1. A capsule of each chat, written after every turn (1.4). Done
   2. The project chat that answers and renews its conversation
   3. Agents opened from it, one line each
   4. Their questions in the chat
@@ -38,7 +38,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
   7. Measuring
 - [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
 
-- [ ] Plan mode shows the agent the editing tools and refuses each use, instead of leaving them out. The change updates rule 10 of `AGENTS.md` with it
+- [x] Plan mode shows the agent the editing tools and refuses each use, instead of leaving them out. Rule 10 of `AGENTS.md` says so ([decision 0104](./docs/decisions/0104-plan-mode-has-the-same-tools.md))
 
 **Being worked on since 2026-12-29:** memory (1.3, a proposal first; the most important of these), the rest of the Collective (1.C B and C, then the tester and reviewer), agents asking for access (1.2) and a proposal for tool plugins.
 
@@ -66,7 +66,8 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] LSP quickfix step in `verify`, once Ruvi's API can apply code actions
 
 **1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4. Always on; being built.
-- [ ] Notes, event log and single writer: the formats are done
+- [x] Notes, event log and single writer, on by default ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md))
+- [ ] The daemon opens each project's memory, with a switch for each project
 - [ ] A note with a command that worked, or a name that doesn't match the code, can pass to other tasks, each only after your yes. No note when the code map already answers
 - [ ] Trust set by the daemon, promotion, surprise and decay
 - [ ] Quarantine and purge
@@ -78,7 +79,8 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 **1.4 MCP**
 - [x] One MCP socket for each agent
 - [ ] Capsules, code graph, explanations and test results for outside tools
-- [ ] Offer agents `collective_read_capsule` again, with the change that writes capsules after each turn. Until then it would only fail, so no agent gets it
+- [x] Write each chat's capsule after every turn
+- [ ] Offer agents `collective_read_capsule` again, for their own chat only. Until then no agent gets it
 - [ ] README and demo GIF for v1
 
 ## v2: agents working together

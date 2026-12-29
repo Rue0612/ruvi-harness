@@ -7,14 +7,14 @@
 //! when the goal was used last.
 
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use collective::private_fs::private_options;
-use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use crate::private_store::{NEW_SUFFIX, write_whole};
 
 /// Directory under the data directory that holds the goals.
 const TEAMS_DIR: &str = "teams";
@@ -22,8 +22,6 @@ const TEAMS_DIR: &str = "teams";
 const DRAFTS_DIR: &str = "team-drafts";
 /// How the file of a goal ends.
 const FILE_SUFFIX: &str = ".json";
-/// What a new file adds to its name, before it takes the place of the old one.
-const NEW_SUFFIX: &str = ".new";
 /// One day.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -127,22 +125,4 @@ impl TeamFiles {
             entries => entries?.map(|entry| Ok(entry?.path())).collect(),
         }
     }
-}
-
-/// Writes the file `name` of the private directory `dir` whole or not at all.
-///
-/// # Errors
-///
-/// When it can't be written.
-pub fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    ensure_private_dir(dir)?;
-    let new = dir.join(format!("{name}{NEW_SUFFIX}"));
-    let mut file = private_options()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&new)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(new, dir.join(name))
 }

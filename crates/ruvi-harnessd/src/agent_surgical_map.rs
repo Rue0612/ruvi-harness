@@ -5,13 +5,16 @@
 //!
 //! Where the symbols come from is a [`MapSource`]; the tool itself only
 //! filters, pages and renders them, through `collective::surgical::map`.
-//! A page that does not hold every file names the `after` path that starts
-//! the next one.
+//! When the symbols of every file don't fit, it answers all of the project
+//! with less detail, and the agent asks again for the part it needs. Only a
+//! call with `after` gets a page of files, which names the `after` path that
+//! starts the next one.
 
 use std::fmt::{Debug, Write as _};
 
 use collective::cartography::symbol::FileSymbols;
 use collective::surgical::map::{DEFAULT_MAP_BYTES, MAX_MAP_BYTES, MapOptions, repo_map};
+use collective::surgical::outline::repo_outline;
 use serde_json::{Value, json};
 
 /// Tool name: the outline of the project's symbols.
@@ -103,8 +106,13 @@ impl SurgicalMap {
             max_bytes,
         };
         let map = repo_map(&files, options);
-        let mut text = map.text;
+        let outline = (map.files_omitted > 0 && after.is_none())
+            .then(|| repo_outline(&files, options))
+            .flatten();
+        let outlined = outline.is_some();
+        let mut text = outline.unwrap_or(map.text);
         if map.files_omitted > 0
+            && !outlined
             && let Some(last) = map
                 .files_shown
                 .checked_sub(1)
@@ -133,11 +141,12 @@ pub fn definition() -> Value {
     json!({
         "name": TOOL_REPO_MAP,
         "description": format!(
-            "Outline of the project's Rust symbols: one line per file, then one indented \
-             line per symbol with its kind, name and lines. `path_prefix` keeps only files \
-             under it; `max_bytes` sets the budget (default {DEFAULT_MAP_BYTES}, at most \
-             {MAX_MAP_BYTES}). When files are left out, the last line names the `after` \
-             path that starts the next page."
+            "Outline of the project's Rust symbols as they are now, to find what to read \
+             without opening whole files: one line per file, then one indented line per \
+             symbol with its kind, name and lines, for read_symbol. When that is over \
+             `max_bytes` (default {DEFAULT_MAP_BYTES}, at most {MAX_MAP_BYTES}), it names \
+             only the files or directories: call it again with the `path_prefix` of the \
+             part you need. `after` gives a page of the files after that path instead."
         ),
         "inputSchema": {
             "type": "object",

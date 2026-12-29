@@ -17,7 +17,7 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
     - Nothing runs unconfined.
     - Permissions and hooks never come from the repository. Never trust a worktree's `.git` file, or run Git hooks or `core.fsmonitor`.
     - Egress hosts pass one strict ASCII parser.
-    - Plan mode leaves write tools out of the schema.
+    - Plan mode refuses every write tool when it is called. The tools stay in the schema ([decision 0104](./docs/decisions/0104-plan-mode-has-the-same-tools.md)).
     - Only Ruvi lets anyone in to the daemon, and it checks `SO_PEERCRED`. The daemon's sockets for its agents are `0600` in `0700`, and each agent sees only its own.
 11. **Clippy pedantic, zero warnings.** Never use a bare `allow`.
 12. **Never merge, force-push or change repository settings** without explicit approval.
