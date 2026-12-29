@@ -20,7 +20,7 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
-use crate::mode::view_key;
+use crate::mode::{choices, view_key};
 use crate::models_view::ask;
 use crate::sign_in_rows::{Browser, Page, Row, Screen, SignIn, screen};
 
@@ -55,6 +55,7 @@ impl Open {
         let Screen {
             title, lines, rows, ..
         } = self.screen();
+        let selectable = choices(&rows, |row| *row == Row::Text);
         self.rows = rows;
         View {
             kind: ViewKind::Float,
@@ -63,7 +64,9 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
-            cursor: self.rows.iter().position(|row| *row != Row::Text),
+            cursor: selectable.first().copied(),
+            selectable: Some(selectable),
+            field: None,
             keys: vec![view_key(CHOOSE_KEY, CHOOSE, "choose")],
         }
     }

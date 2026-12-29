@@ -57,6 +57,10 @@ async fn open(dir: &Path, ruvi: &mut Ruvi) -> (SignInView, usize) {
         .take(host_methods::UI_OPEN, &json!({ "view": VIEW }))
         .await;
     assert_eq!(opened["title"], "Set up Claude for the agents");
+    // Only the lines that do something take the cursor.
+    let can = opened["selectable"].as_array().unwrap();
+    assert_eq!(can.first(), Some(&opened["cursor"]));
+    assert!(can.len() < opened["lines"].as_array().unwrap().len());
     opening.await.unwrap();
     let start = opened["cursor"].as_u64().unwrap();
     (view, usize::try_from(start).unwrap())
