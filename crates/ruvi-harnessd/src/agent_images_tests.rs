@@ -1,5 +1,8 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use super::*;
 
@@ -35,4 +38,43 @@ fn a_new_or_changed_image_was_made_and_a_link_was_not() {
     let names = ["old.png", "new.png", "note.txt", "link.png"].map(str::to_owned);
     let after = images_among(root, &names);
     assert_eq!(made(&before, after), [root.join("new.png")]);
+}
+
+/// The agent can still write in its worktree while its images are looked for.
+#[test]
+fn an_image_swapped_for_a_pipe_never_makes_the_turn_wait() {
+    const LOOKS: usize = 100_000;
+    const LIMIT: Duration = Duration::from_secs(30);
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let [image, pipe, shown] = ["image", "pipe", "a.png"].map(|name| root.join(name));
+    fs::write(&image, PNG).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    fs::hard_link(&image, &shown).unwrap();
+
+    let done = Arc::new(AtomicBool::new(false));
+    let swapping = std::thread::spawn({
+        let (done, next) = (Arc::clone(&done), root.join("next"));
+        move || {
+            while !done.load(Ordering::Relaxed) {
+                for file in [&pipe, &image] {
+                    fs::hard_link(file, &next).unwrap();
+                    fs::rename(&next, &shown).unwrap();
+                }
+            }
+        }
+    });
+    let (tx, looked) = mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in 0..LOOKS {
+            images_among(&root, &["a.png".to_owned()]);
+        }
+        tx.send(())
+    });
+    let looked = looked.recv_timeout(LIMIT);
+    done.store(true, Ordering::Relaxed);
+    swapping.join().unwrap();
+    looked.expect("a look waits for the pipe");
 }
