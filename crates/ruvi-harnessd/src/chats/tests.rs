@@ -1,6 +1,7 @@
 //! Tests for the saved chats.
 
 use std::fs::Permissions;
+use std::io::Write as _;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use collective::private_fs::{PRIVATE_DIR_MODE, PRIVATE_FILE_MODE};
@@ -11,26 +12,26 @@ use super::*;
 const REPO: &str = "/work/project";
 const PERMISSION_BITS: u32 = 0o777;
 /// Longer than any test takes, in days.
-const LONG: u32 = 30;
+pub(super) const LONG: u32 = 30;
 
-struct Fixture {
-    dir: tempfile::TempDir,
-    chats: Chats,
+pub(super) struct Fixture {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) chats: Chats,
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let chats = Chats::new(dir.path());
     Fixture { dir, chats }
 }
 
-fn key(id: &str) -> ChatKey {
+pub(super) fn key(id: &str) -> ChatKey {
     ChatKey::new(Path::new(REPO), id).unwrap()
 }
 
 impl Fixture {
     /// Keeps a chat used `days` ago, as an agent that ended leaves it.
-    fn chat(&self, id: &str, days: u64) -> ChatKey {
+    pub(super) fn chat(&self, id: &str, days: u64) -> ChatKey {
         let key = key(id);
         let chat = Chat {
             id: id.to_owned(),
@@ -232,10 +233,10 @@ fn chats_not_used_in_time_go_and_one_in_use_never_does() {
     fx.chat("claude-2", 30);
     let running = fx.chat("claude-3", 100);
     let hold = fx.chats.hold(&running).unwrap();
-    fx.chats.tidy_all(LONG).unwrap();
+    fx.chats.tidy_all(LONG, |_| false).unwrap();
     assert_eq!(fx.ids(), ["claude-1", "claude-3"]);
     drop(hold);
-    fx.chats.tidy_all(LONG).unwrap();
+    fx.chats.tidy_all(LONG, |_| false).unwrap();
     assert_eq!(fx.ids(), ["claude-1"]);
 }
 
@@ -247,11 +248,11 @@ fn nothing_is_kept_without_days_or_without_a_message() {
     let (new, empty) = (fx.chat("claude-1", 0), fx.chat("claude-2", 0));
     fx.chats.change(&empty, |chat| chat.title = None).unwrap();
     fs::create_dir_all(fx.chats.memory_dir(&key("claude-3"), 0)).unwrap();
-    fx.chats.tidy_all(LONG).unwrap();
+    fx.chats.tidy_all(LONG, |_| false).unwrap();
     assert!(fx.chats.dir(&new).exists());
     assert!(!fx.chats.dir(&empty).exists());
     assert!(!fx.chats.dir(&key("claude-3")).exists());
-    fx.chats.tidy_all(0).unwrap();
+    fx.chats.tidy_all(0, |_| false).unwrap();
     assert!(!fx.chats.dir(&new).exists());
 }
 
@@ -262,9 +263,9 @@ fn a_damaged_chat_goes_in_time() {
     let key = fx.chat("claude-1", 0);
     fs::write(fx.chats.dir(&key).join(CHAT_FILE), "{").unwrap();
     assert_eq!(fx.ids(), [] as [&str; 0]);
-    fx.chats.tidy_all(LONG).unwrap();
+    fx.chats.tidy_all(LONG, |_| false).unwrap();
     assert!(fx.chats.dir(&key).exists());
-    fx.chats.tidy_all(0).unwrap();
+    fx.chats.tidy_all(0, |_| false).unwrap();
     assert!(!fx.chats.dir(&key).exists());
 }
 
@@ -452,7 +453,7 @@ fn leftover_staged_delete_is_hidden_and_swept_without_following_symlinks() {
     fs::set_permissions(&closed, Permissions::from_mode(NO_RIGHTS)).unwrap();
 
     assert_eq!(fx.ids(), ["claude-1"]);
-    fx.chats.tidy_all(LONG).unwrap();
+    fx.chats.tidy_all(LONG, |_| false).unwrap();
     assert!(!leftover.exists());
     assert!(fx.chats.dir(&live).exists());
     assert_eq!(fs::read_to_string(outside.join("file")).unwrap(), "mine");

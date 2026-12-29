@@ -1,6 +1,6 @@
 //! The window of spending limits against a fake daemon and a fake Ruvi.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ruvi_plugin_sdk::protocol::methods as host_methods;
 
@@ -175,5 +175,29 @@ fn widened_float_fits_widest_root_rows_on_80_column_terminal() {
             "row clipped on 80-col terminal ({} > {text_width}): {full:?}",
             full.chars().count()
         );
+    }
+}
+
+/// Empty lines and the note at the end take no cursor.
+#[test]
+fn only_the_limits_take_the_cursor() {
+    let mut open = Open {
+        view: 0,
+        cols: None,
+        socket: PathBuf::from("daemon.sock").into(),
+        back: "<BS>".to_owned(),
+        agent: None,
+        limits: Limits::default(),
+        at: None,
+        focus: None,
+        rows: Vec::new(),
+    };
+    let view = open.list();
+    let can = view.selectable.unwrap();
+    assert_ne!(can, Vec::<usize>::new());
+    for (at, line) in view.lines.iter().enumerate() {
+        let text: String = line.iter().map(|span| span.text.as_str()).collect();
+        let note = text.is_empty() || text.starts_with("Only you");
+        assert_eq!(can.contains(&at), !note, "line {at}: {text:?}");
     }
 }

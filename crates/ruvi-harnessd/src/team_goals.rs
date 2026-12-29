@@ -20,7 +20,7 @@ use serde_json::Value;
 use ruvi_harness_sandbox::RunStop;
 
 use crate::agent_activity::Changes;
-use crate::chats::now;
+use crate::chats::{ChatKey, now};
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 
@@ -393,6 +393,19 @@ impl Goals {
         let kept = self.lock();
         let mut goals = kept.goals_of(root);
         goals.any(|goal| !goal.is_over() && goal.team.has_agent(agent))
+    }
+
+    /// Whether the agent of chat `key` has a task of a goal, so the goal goes
+    /// on with that chat, also when its agent had no turn yet.
+    #[must_use]
+    pub fn await_chat(&self, key: &ChatKey) -> bool {
+        let kept = self.lock();
+        let mut goals = kept.goals.values();
+        goals.any(|goal| {
+            !goal.is_over()
+                && goal.team.has_agent(key.id())
+                && ChatKey::new(&goal.repo_root, key.id()).is_ok_and(|its| its == *key)
+        })
     }
 
     /// The test that judged the work of `agent` of `root`, while that work

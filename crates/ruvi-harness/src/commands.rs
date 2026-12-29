@@ -19,6 +19,8 @@ use ruvi_harnessd::worktrees::{AgentWorktree, BRANCH_PREFIX, WorktreeError, Work
 
 use ruvi_plugin_sdk::protocol::{Level, METHOD_NOT_FOUND};
 
+use crate::prompt_context::PromptContext;
+
 /// Name of the command this plugin adds.
 pub const COMMAND_NAME: &str = "Harness";
 /// The command that lists the worktrees in a window, which a key can run.
@@ -30,7 +32,7 @@ pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, teams, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
+const SUBCOMMANDS: &str = "map, teams, sign-in, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -59,6 +61,8 @@ pub enum Subcommand {
     Map,
     /// Open the project's teams (harness decision `0044`).
     Teams,
+    /// Open the window of sign-ins, optionally on one configured agent.
+    SignIn(Option<String>),
     /// Create a worktree for this agent name.
     New(String),
     /// Show every agent worktree.
@@ -102,6 +106,7 @@ impl Subcommand {
             Self::Home
                 | Self::Map
                 | Self::Teams
+                | Self::SignIn(_)
                 | Self::Prompt(..)
                 | Self::Chat
                 | Self::Cancel(_)
@@ -158,6 +163,8 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         "" => Ok(Subcommand::Home),
         "map" if rest.is_empty() => Ok(Subcommand::Map),
         "teams" if rest.is_empty() => Ok(Subcommand::Teams),
+        "sign-in" if rest.is_empty() => Ok(Subcommand::SignIn(None)),
+        "sign-in" => one("an agent name").map(|agent| Subcommand::SignIn(Some(agent))),
         "new" => one("an agent name").map(Subcommand::New),
         "list" if rest.is_empty() => Ok(Subcommand::List),
         "open" => one("an agent id").map(Subcommand::Open),
@@ -214,7 +221,7 @@ fn list_text(list: &[AgentWorktree]) -> String {
 
 /// Runs `sub` over `daemon.sock` against `ruvi-harnessd`, using the daemon's
 /// trusted `~/.config/ruvi/config.toml` settings. A prompt carries
-/// `diagnostics`, the editor's `editor/diagnostics` entries, when given.
+/// `context`, what Ruvi knows.
 #[cfg(unix)]
 #[must_use]
 pub fn run_via_daemon(
@@ -222,10 +229,10 @@ pub fn run_via_daemon(
     project_root: &Path,
     socket_path: &Daemon,
     confirm: Option<&mut ConfirmAsk<'_>>,
-    diagnostics: Option<serde_json::Value>,
+    context: PromptContext,
 ) -> Outcome {
     let client = crate::daemon::DaemonClient::new(socket_path);
-    run_via_client(&client, sub, project_root, confirm, diagnostics).unwrap_or_else(Outcome::warn)
+    run_via_client(&client, sub, project_root, confirm, context).unwrap_or_else(Outcome::warn)
 }
 
 #[cfg(not(unix))]
@@ -235,7 +242,7 @@ pub fn run_via_daemon(
     _project_root: &Path,
     _socket_path: &Path,
     _confirm: Option<&mut ConfirmAsk<'_>>,
-    _diagnostics: Option<serde_json::Value>,
+    _context: PromptContext,
 ) -> Outcome {
     Outcome::warn("ruvi-harnessd local Unix socket requires Unix (use WSL on Windows)".to_owned())
 }
@@ -251,15 +258,16 @@ fn run_via_client(
     sub: &Subcommand,
     project_root: &Path,
     confirm: Option<&mut ConfirmAsk<'_>>,
-    diagnostics: Option<serde_json::Value>,
+    context: PromptContext,
 ) -> Result<Outcome, String> {
+    use Subcommand as S;
     use serde_json::{Value, json};
 
     let call =
         |method: &str, params: &Value| client.call(method, params).map_err(|err| err.to_string());
 
     Ok(match sub {
-        Subcommand::New(agent) => {
+        S::New(agent) => {
             let res = call(
                 "worktree/new",
                 &json!({ "repoPath": project_root, "agent": agent }),
@@ -267,12 +275,12 @@ fn run_via_client(
             let w: AgentWorktree = decode_field(res["worktree"].clone())?;
             Outcome::info(format!("{}: new worktree on branch {}", w.id, w.branch))
         }
-        Subcommand::List => {
+        S::List => {
             let res = call("worktree/list", &json!({ "repoPath": project_root }))?;
             let list: Vec<AgentWorktree> = decode_field(res["worktrees"].clone())?;
             Outcome::info(list_text(&list))
         }
-        Subcommand::Open(id) => {
+        S::Open(id) => {
             let res = call(
                 "worktree/get",
                 &json!({ "repoPath": project_root, "id": id }),
@@ -286,7 +294,7 @@ fn run_via_client(
                 ..Outcome::info(format!("{}: opened in a new tab", w.id))
             }
         }
-        Subcommand::Checkpoint(id, message) => {
+        S::Checkpoint(id, message) => {
             let params = match message {
                 Some(msg) => json!({ "repoPath": project_root, "id": id, "message": msg }),
                 None => json!({ "repoPath": project_root, "id": id }),
@@ -299,8 +307,8 @@ fn run_via_client(
                 None => Outcome::info(format!("{id}: nothing to commit")),
             }
         }
-        Subcommand::Remove(id) | Subcommand::Discard(id) => {
-            let discard = matches!(sub, Subcommand::Discard(_));
+        S::Remove(id) | S::Discard(id) => {
+            let discard = matches!(sub, S::Discard(_));
             let res = call(
                 "worktree/remove",
                 &json!({ "repoPath": project_root, "id": id, "discard": discard }),
@@ -311,7 +319,7 @@ fn run_via_client(
                 Some(why) => Outcome::warn(branch_stays(id, &w.branch, why)),
             }
         }
-        Subcommand::Start(backend) => {
+        S::Start(backend) => {
             let res = call(
                 "agent/start",
                 &json!({ "repoPath": project_root, "backend": backend }),
@@ -320,25 +328,19 @@ fn run_via_client(
             let branch = res["agent"]["branch"].as_str().unwrap_or_default();
             Outcome::info(format!("{id}: {backend} started on branch {branch}"))
         }
-        Subcommand::Prompt(id, text) => {
-            let prompt = Prompt {
-                id,
-                text,
-                diagnostics,
-            };
+        S::Prompt(id, text) => {
+            let prompt = Prompt { id, text, context };
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
-        Subcommand::Home
-        | Subcommand::Map
-        | Subcommand::Teams
-        | Subcommand::Chat
-        | Subcommand::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
-        Subcommand::Cancel(id) | Subcommand::Stop(id) => end(client, sub, project_root, id)?,
-        Subcommand::Running => {
+        S::Home | S::Map | S::Teams | S::SignIn(_) | S::Chat | S::Restart => {
+            Outcome::warn(TABS_NEED_RUVI.to_owned())
+        }
+        S::Cancel(id) | S::Stop(id) => end(client, sub, project_root, id)?,
+        S::Running => {
             let res = call("agent/list", &Value::Null)?;
             Outcome::info(crate::usage::running_text(&res))
         }
-        Subcommand::Usage => {
+        S::Usage => {
             let res = call("daemon/status", &Value::Null)?;
             Outcome::info(crate::usage::format_status(&res)?)
         }
@@ -365,12 +367,12 @@ fn end(
     Ok(Outcome::info(format!("{id}: {done}")))
 }
 
-/// One `agent/prompt`: the agent, the text, and the editor's diagnostics.
+/// One `agent/prompt`: the agent, the text, and what Ruvi knows.
 #[cfg(unix)]
 struct Prompt<'a> {
     id: &'a str,
     text: &'a str,
-    diagnostics: Option<serde_json::Value>,
+    context: PromptContext,
 }
 
 /// Sends `agent/prompt`, answering the daemon's `agent/confirm` asks with
@@ -390,7 +392,7 @@ fn send_prompt(
         "prompt": prompt.text,
         "confirm": confirm.is_some(),
     });
-    crate::diagnostics::attach(&mut params, prompt.diagnostics);
+    prompt.context.attach(&mut params);
     match confirm {
         Some(ask_user) => client.call_answering("agent/prompt", &params, &mut |method, ask| {
             if method == AGENT_CONFIRM {
@@ -465,6 +467,7 @@ fn run_in(
         Subcommand::Home
         | Subcommand::Map
         | Subcommand::Teams
+        | Subcommand::SignIn(_)
         | Subcommand::Chat
         | Subcommand::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         Subcommand::Start(_)

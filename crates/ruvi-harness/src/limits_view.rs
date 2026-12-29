@@ -14,7 +14,7 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use crate::limits_rows::{Figure, Limits, Row, Screen, Whose, current_row, limits, pick, title};
-use crate::mode::view_key;
+use crate::mode::{choices, view_key};
 use crate::models_view::ask;
 
 /// What the window sends for the key that takes a line.
@@ -82,6 +82,7 @@ impl Open {
     /// The window as it is now, keeping what each line does.
     fn list(&mut self) -> View {
         let Screen { lines, rows } = self.screen();
+        let selectable = choices(&rows, |row| *row == Row::Text);
         self.rows = rows;
         let cursor = self
             .current_cap_row()
@@ -98,6 +99,8 @@ impl Open {
             height: Some(HEIGHT),
             list: true,
             cursor,
+            selectable: Some(selectable),
+            field: None,
             keys,
         }
     }

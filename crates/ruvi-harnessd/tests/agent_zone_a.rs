@@ -30,6 +30,8 @@ mod fixed_files;
 mod forms;
 #[path = "agent_zone_a/git.rs"]
 mod git;
+#[path = "agent_zone_a/help.rs"]
+mod help;
 #[path = "agent_zone_a/home.rs"]
 mod home;
 #[cfg(target_os = "linux")]
@@ -134,6 +136,7 @@ fn main() {
     asks::tool_asks_reach_the_client(&fx);
     shell::there_is_no_shell(&fx);
     chat::an_agent_reads_only_its_own_marks(&fx);
+    help::an_agent_asks_ruvis_help(&fx);
     stream::output_streams_before_the_response(&fx);
     stream::a_closed_client_does_not_stall_the_agent(&fx);
     stop::a_stop_does_not_wait_for_the_turn(&fx);
@@ -340,8 +343,13 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     assert!(text.contains(" home=ok"), "{text}");
     assert!(text.contains("proxy=http://127.0.0.1:"), "{text}");
     assert!(text.contains("host_file=denied"), "{text}");
-    // `propose_team` is off by default.
-    let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS.len() - 1;
+    // `propose_team` is off by default, and an agent isn't told about
+    // `allowed_command` while the user has allowed none in the project.
+    let hidden = ["propose_team", "allowed_command"];
+    let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS
+        .iter()
+        .filter(|tool| !hidden.contains(tool))
+        .count();
     assert!(
         text.contains(&format!("mcp_tools={tools}")),
         "the agent reaches its MCP socket through the daemon-named bridge: {text}"

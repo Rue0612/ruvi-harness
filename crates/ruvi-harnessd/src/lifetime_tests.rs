@@ -231,3 +231,22 @@ fn renewed_logins_keep_no_daemon() {
         thread::sleep(GRACE / 10);
     }
 }
+
+#[test]
+fn a_turn_is_heard_when_it_starts_and_when_it_ends() {
+    let life = Lifetime::new(Arc::default());
+    let (tell, heard) = channel();
+    let waits = life.clone();
+    thread::spawn(move || {
+        for working in [true, false] {
+            waits.wait_until_working(working);
+            tell.send(working).unwrap();
+        }
+    });
+    assert!(heard.recv_timeout(WATCH).is_err(), "nothing runs yet");
+    let _quick = life.enter(Kind::Quick).unwrap();
+    let turn = life.enter(Kind::Turn).unwrap();
+    assert_eq!(heard.recv_timeout(LONGEST), Ok(true));
+    drop(turn);
+    assert_eq!(heard.recv_timeout(LONGEST), Ok(false));
+}

@@ -1,7 +1,7 @@
 //! Runs `shell_cargo` commands for real in the agent's Zone C, with the
 //! agent's own `CARGO_TARGET_DIR` kept between commands.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +23,15 @@ const NO_DEBUG_INFO_ENV: [(&str, &str); 2] = [
 /// Whether Cargo keeps what makes the next build faster, about as big as the
 /// build itself.
 const INCREMENTAL_ENV: &str = "CARGO_INCREMENTAL";
+
+/// What Cargo gets in its environment, wherever it runs.
+pub(crate) fn cargo_env(home: Option<&str>, incremental: bool) -> Vec<(&'static str, &str)> {
+    let incremental = if incremental { "1" } else { "0" };
+    let mut env = vec![CARGO_COLOR_ENV, (INCREMENTAL_ENV, incremental)];
+    env.extend_from_slice(&NO_DEBUG_INFO_ENV);
+    env.extend(home.map(|home| (HOME_ENV, home)));
+    env
+}
 
 /// Where and how one agent's cargo commands run.
 #[derive(Clone, Debug)]
@@ -52,21 +61,14 @@ impl ZoneCCargo {
         args: &[String],
         extra_env: &[(&str, &str)],
     ) -> Result<ConsoleRun, String> {
-        let home = self
-            .home
-            .as_ref()
-            .map(|home| home.to_string_lossy().into_owned());
-        let incremental = if self.incremental { "1" } else { "0" };
-        let mut env = vec![CARGO_COLOR_ENV, (INCREMENTAL_ENV, incremental)];
-        env.extend_from_slice(&NO_DEBUG_INFO_ENV);
-        if let Some(home) = &home {
-            env.push((HOME_ENV, home.as_str()));
-        }
+        let home = self.home.as_deref().map(Path::to_string_lossy);
+        let mut env = cargo_env(home.as_deref(), self.incremental);
         env.extend_from_slice(extra_env);
         let setup = CommandSetup {
             program,
             target_dir: Some(&self.target_dir),
             home: self.home.as_deref(),
+            fixed: &[],
             env: &env,
             timeout: self.timeout,
         };

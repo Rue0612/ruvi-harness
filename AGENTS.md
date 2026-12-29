@@ -4,7 +4,7 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
 
 ## Rules
 
-1. **Permission first.** Explain and wait for approval before leaving the sandbox, using the network or installing anything.
+1. **Permission first.** Explain and wait for approval before leaving the sandbox, using the network or installing anything. The only exceptions are fetching locked dependencies and pushing your own branch.
 2. **No known CVEs.** Run `cargo deny check` after every dependency change.
 3. **Dependencies are a last resort.** Get approval first. Only well-known, maintained crates, never from git. `[advisories] ignore` stays empty.
 4. **Keep the crates apart.** The graph has no cycles, and `collective` never depends on Ruvi, on the other crates or on an LLM SDK. The daemon never links `syn`.
@@ -17,18 +17,19 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
     - Nothing runs unconfined.
     - Permissions and hooks never come from the repository. Never trust a worktree's `.git` file, or run Git hooks or `core.fsmonitor`.
     - Egress hosts pass one strict ASCII parser.
-    - Plan mode leaves write tools out of the schema.
+    - Plan mode refuses every write tool when it is called. The tools stay in the schema ([decision 0104](./docs/decisions/0104-plan-mode-has-the-same-tools.md)).
     - Only Ruvi lets anyone in to the daemon, and it checks `SO_PEERCRED`. The daemon's sockets for its agents are `0600` in `0700`, and each agent sees only its own.
 11. **Clippy pedantic, zero warnings.** Never use a bare `allow`.
 12. **Never merge, force-push or change repository settings** without explicit approval.
 
 ## Workflow
 
-- Security comes first. For any other design decision, recommend an option and wait. Ask one question at a time.
+- Security comes first. For any other design decision that is hard to reverse, recommend an option and wait. When it is cheap to reverse, take your recommendation and say so. Ask one question at a time.
 - Record decisions in `docs/decisions/`.
 - Fix bugs by testing hypotheses, and add a regression test.
 - Show a screenshot of every UI change before opening its PR, and include those screenshots in the PR description. Screenshots in a PR, captions included, are always in English.
 - When needed, record a video or a GIF for the PR, whichever costs fewer tokens, for example to show an animation.
+- A PR that changes a screen updates its page in `docs/screens/` and the pictures that changed (`docs/screens/README.md`).
 - Each milestone updates `README.md` and records `docs/demo.gif` again from a real run.
 - Sign every commit. Hand over a PR only when CI is green. A PR that depends on another targets its branch.
 
