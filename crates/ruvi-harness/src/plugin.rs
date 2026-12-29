@@ -312,6 +312,7 @@ impl Plugin {
             Subcommand::Map => return self.open_map(),
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
+            Subcommand::SignIn(agent) => return self.show_sign_ins(agent),
             Subcommand::Restart => return self.restart(),
             _ => {}
         }
@@ -452,8 +453,7 @@ async fn report(host: &Host, ui: bool, outcome: Outcome) {
 pub(crate) async fn show(host: &Host, ui: bool, level: Level, message: String) {
     let params = MessageParams { message, level };
     if !ui {
-        host.notify(methods::LOG, &params);
-        return;
+        return host.notify(methods::LOG, &params);
     }
     if let Err(err) = host.request::<_, Value>(methods::UI_NOTIFY, &params).await {
         eprintln!("ruvi-harness: cannot show a message: {err}");

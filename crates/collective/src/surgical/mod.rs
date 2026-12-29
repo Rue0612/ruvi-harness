@@ -9,6 +9,7 @@
 //! parser, so the crate stays standalone (`AGENTS.md` rule 4).
 //!
 //! - [`map`]: `repo_map`, one line per symbol under a byte budget.
+//! - [`outline`]: the same tree with less detail, when that is too much.
 //! - [`read`]: `read_symbol` and `read_slice`, exact text plus its hash.
 //! - [`news`]: what changed in the symbols an agent read.
 //! - [`edit`]: anchored edits that refuse to touch text the agent has not
@@ -21,6 +22,7 @@
 pub mod edit;
 pub mod map;
 pub mod news;
+pub mod outline;
 pub mod read;
 
 use sha2::{Digest, Sha256};
@@ -45,6 +47,9 @@ mod edit_tests;
 #[cfg(test)]
 #[path = "map_tests.rs"]
 mod map_tests;
+#[cfg(test)]
+#[path = "outline_tests.rs"]
+mod outline_tests;
 #[cfg(test)]
 #[path = "read_tests.rs"]
 pub(crate) mod read_tests;

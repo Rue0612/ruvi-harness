@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::agent_help::HelpStore;
 use crate::agents::AgentTable;
+use crate::allowed::store::AllowedCommands;
 use crate::cartography::CartographyState;
 use crate::chats::Chats;
 use crate::config::HarnessConfig;
@@ -102,6 +103,8 @@ pub struct Supervisor {
     pub(crate) repo_cache: RepoRootCache,
     /// What teams of agents work on.
     pub(crate) goals: Goals,
+    /// The commands the user allowed in each project.
+    pub(crate) allowed: AllowedCommands,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
     /// The plans that ran out.
@@ -164,6 +167,7 @@ impl Supervisor {
             life: Lifetime::new(Arc::clone(agents.changes())),
             config_file: None,
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
+            allowed: AllowedCommands::new(collective.data_dir()),
             chats: Chats::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),

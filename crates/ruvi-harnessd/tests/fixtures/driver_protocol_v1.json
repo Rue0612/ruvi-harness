@@ -45,6 +45,7 @@
             "output_read",
             "shell_cargo",
             "shell_git",
+            "allowed_command",
             "verify",
             "lsp_diagnostics",
             "chat_read",

@@ -101,6 +101,7 @@ fn console_command(args: &[OsString]) -> Ran {
         tmp_dir: &dirs.tmp,
         cargo_target_dir: None,
         canary_env_file: None,
+        fixed_files: &[],
         path_var: path_var.as_deref(),
         home: None,
         limits: ResourceLimits::console_defaults(),

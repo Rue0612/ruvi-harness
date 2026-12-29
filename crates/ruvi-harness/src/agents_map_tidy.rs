@@ -73,7 +73,12 @@ impl AgentsMap {
         let Some((tidy, socket)) = self.drawn() else {
             return;
         };
-        let Some((moved, back)) = tidy.moves() else {
+        let found = match tokio::task::spawn_blocking(move || tidy.moves()).await {
+            Ok(found) => found,
+            Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+            Err(_) => return,
+        };
+        let Some((moved, back)) = found else {
             let message = "the map is tidy already".to_owned();
             return show(host, true, Level::Info, message).await;
         };

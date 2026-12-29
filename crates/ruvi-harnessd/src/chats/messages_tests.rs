@@ -91,7 +91,8 @@ fn a_failed_compaction_blocks_neither_saving_nor_opening() {
 #[test]
 fn a_compaction_without_its_note_still_opens() {
     let (_dir, chats, key) = chat();
-    fs::create_dir(chats.dir(&key).join(NEW_COMPACT_META_FILE)).unwrap();
+    let new_compact_meta = format!("{COMPACT_META_FILE}{}", crate::private_store::NEW_SUFFIX);
+    fs::create_dir(chats.dir(&key).join(new_compact_meta)).unwrap();
     chats
         .save(&key, &[block(1, "one"), block(1, "two")])
         .unwrap();
