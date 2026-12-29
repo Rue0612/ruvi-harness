@@ -10,8 +10,9 @@ use collective::verify::fingerprint::{Content, Fingerprint, parse_sha256sum};
 use collective::verify::status::{STATUS_ARGS, WorktreeStatus, parse_status};
 use collective::verify::{ChangesOutcome, Step, StepResult, StepRunner, StepStatus};
 
+use crate::agent_shell_git::ShellGit;
 use crate::agent_verify::Verifier;
-use crate::agent_zone_c::{ConsoleRun, plain_lines, status_line};
+use crate::agent_zone_c::{CommandConsole, ConsoleRun, plain_lines, status_line};
 use crate::cartography::{BlobIndex, DEFAULT_BLOB_TIMEOUT, SkipCause, index_blobs};
 
 /// Suffix of the files the syntax step parses.
@@ -52,8 +53,13 @@ impl Snapshot {
     /// Lists the changes of `verifier`'s worktree and hashes them, both in
     /// its Zone C.
     pub fn take(verifier: &Verifier) -> Self {
+        Self::of(&verifier.tools.git, verifier.tools.hasher.as_ref())
+    }
+
+    /// Lists the changes that `git` sees and hashes them with `hasher`.
+    pub fn of(git: &ShellGit, hasher: &dyn CommandConsole) -> Self {
         let args: Vec<String> = STATUS_ARGS.iter().map(|&arg| arg.to_owned()).collect();
-        let status = match verifier.tools.git.run(&args) {
+        let status = match git.run(&args) {
             Ok(run) if run.exit_code == Some(EXIT_OK) => Ok(parse_status(&run.stdout)),
             Ok(run) => Err(git_failure(&run)),
             Err(line) => Err(line),
@@ -61,7 +67,7 @@ impl Snapshot {
         let fingerprint = status
             .as_ref()
             .ok()
-            .and_then(|listed| fingerprint(verifier, listed));
+            .and_then(|listed| fingerprint(hasher, listed));
         Self {
             status,
             fingerprint,
@@ -70,7 +76,7 @@ impl Snapshot {
 }
 
 /// Hashes every present change in Zone C and combines the digests.
-fn fingerprint(verifier: &Verifier, status: &WorktreeStatus) -> Option<Fingerprint> {
+fn fingerprint(hasher: &dyn CommandConsole, status: &WorktreeStatus) -> Option<Fingerprint> {
     let present: Vec<&str> = status
         .changes
         .iter()
@@ -83,7 +89,7 @@ fn fingerprint(verifier: &Verifier, status: &WorktreeStatus) -> Option<Fingerpri
         args.extend(paths.iter().map(|&path| path.to_owned()));
         // A path that cannot be hashed (a directory, an unreadable file)
         // makes the run fail but still prints the others.
-        outputs.push(verifier.tools.hasher.run(&args).ok()?.stdout);
+        outputs.push(hasher.run(&args).ok()?.stdout);
     }
     let digests: BTreeMap<&str, &str> = outputs
         .iter()

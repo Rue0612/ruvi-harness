@@ -170,6 +170,21 @@ impl Replayed {
     }
 }
 
+/// The key of a command's observations: a hash of its `args`, so the log
+/// never holds what was typed.
+#[must_use]
+pub fn command_key(args: &[String]) -> String {
+    let mut hasher = Sha256::new();
+    for arg in args {
+        hasher.update(arg.as_bytes());
+        // Never part of an argument, so no two lists hash the same.
+        hasher.update(b"\0");
+    }
+    tagged_sha256(SHA256_ALGO, &hasher.finalize())
+        .as_str()
+        .to_owned()
+}
+
 fn note_id(seq: u64) -> String {
     format!("{NOTE_ID_PREFIX}{seq}")
 }

@@ -24,6 +24,7 @@ use crate::models::Models;
 use crate::notices::Notices;
 use crate::peer::PeerAsk;
 use crate::plan_limits::PlanLimits;
+use crate::project_memory::ProjectMemories;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::TaskRepoRegistry;
@@ -100,6 +101,8 @@ pub struct Supervisor {
     pub(crate) explains: PendingExplains,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
+    /// What agents found out about each project.
+    pub(crate) memories: ProjectMemories,
     /// Bounded cache of verified `repo_path -> repo_root` resolutions.
     pub(crate) repo_cache: RepoRootCache,
     /// What teams of agents work on.
@@ -172,6 +175,7 @@ impl Supervisor {
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             allowed: AllowedCommands::new(collective.data_dir()),
             chats: Chats::new(collective.data_dir()),
+            memories: ProjectMemories::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),
             notices: Notices::of(&shared),

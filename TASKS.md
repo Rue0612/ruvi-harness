@@ -59,7 +59,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 **1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4.
 - [x] Notes, event log and single writer, on by default ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md))
-- [ ] The daemon opens each project's memory, with a switch for each project
+- [x] The daemon opens each project's memory, with a switch for each project
 - [ ] Trust set by the daemon, promotion, surprise and decay
 - [ ] Quarantine and purge
 - [ ] Stable first-prompt block
