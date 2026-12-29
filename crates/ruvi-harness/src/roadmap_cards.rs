@@ -150,8 +150,11 @@ struct Counts {
 }
 
 impl Counts {
-    fn of<'a>(rows: impl Iterator<Item = &'a Row> + Clone) -> Self {
-        let at = Status::ALL.map(|status| rows.clone().filter(|r| r.status == status).count());
+    fn of<'a>(rows: impl Iterator<Item = &'a Row>) -> Self {
+        let mut at = [0; Status::ALL.len()];
+        for row in rows {
+            at[row.status as usize] += 1;
+        }
         Self {
             all: at.iter().sum(),
             at,
@@ -164,7 +167,7 @@ impl Counts {
 }
 
 /// What one card shows.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Card<'a> {
     title: &'a str,
     label: &'a str,
@@ -242,7 +245,7 @@ impl<'a> Drawing<'a> {
     }
 
     /// Adds a card on `map`. Without a slot, Ruvi finds room for it.
-    fn put(&mut self, id: &str, map: Option<&str>, card: Card<'_>) {
+    fn put(&mut self, id: &str, map: Option<&str>, card: &Card<'_>) {
         self.nodes.push(json!({
             "id": id,
             "title": cut_chars(card.title, MAX_TEXT),
@@ -283,7 +286,7 @@ impl<'a> Drawing<'a> {
             actions: vec![action(IMPORT, "copy the tasks of TASKS.md", "")],
             ..Card::default()
         };
-        self.put(PLAN, None, card);
+        self.put(PLAN, None, &card);
     }
 
     /// A stage: a card on the outer map, and the middle of its own.
@@ -313,9 +316,9 @@ impl<'a> Drawing<'a> {
             lines,
             ..Card::default()
         };
-        self.put(&map, Some(&map), card.clone());
+        self.put(&map, Some(&map), &card);
         let opens = Some(&*map);
-        self.put(&outer, None, Card { opens, ..card });
+        self.put(&outer, None, &Card { opens, ..card });
         self.link(PLAN, &outer, if busy { ACCENT } else { DEFAULT });
     }
 
@@ -351,7 +354,7 @@ impl<'a> Drawing<'a> {
                 slot: slots.get(&place).copied(),
                 ..self.task(place, row)
             };
-            self.put(&task_card(place, &row.task), Some(&map), card);
+            self.put(&task_card(place, &row.task), Some(&map), &card);
         }
         for (from, to) in links {
             self.link(&from, &to, ACCENT);
