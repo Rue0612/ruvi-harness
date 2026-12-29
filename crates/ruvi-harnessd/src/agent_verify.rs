@@ -65,6 +65,7 @@ impl CommandConsole for ZoneCProgram {
             program: self.program,
             target_dir: None,
             home: None,
+            fixed: &[],
             env: &[],
             timeout: DEFAULT_CONSOLE_TIMEOUT,
         };
@@ -80,7 +81,7 @@ pub struct VerifyTools {
     /// `cargo`, under the `shell_cargo` policy.
     pub cargo: Arc<ShellCargo>,
     /// [`HASH_PROGRAM`] in Zone C.
-    pub hasher: Box<dyn CommandConsole>,
+    pub hasher: Arc<dyn CommandConsole>,
     /// Reads changed Rust files in Zone C.
     pub reader: Box<dyn FileReader>,
     /// The confined parser helper; without it the syntax step reports itself

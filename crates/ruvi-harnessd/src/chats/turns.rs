@@ -126,7 +126,7 @@ impl Chats {
     }
 }
 
-fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = private_options();
     let mut file = options.create(true).write(true).truncate(true).open(path)?;
     file.write_all(bytes)?;

@@ -101,6 +101,7 @@ impl Goal {
             "place": self.task_places.get(&task.id),
             "agent": work.and_then(|work| work.its_agent().or_else(|| work.done_by())),
             "tries": work.map(collective::team::Work::tries),
+            "failed": work.map(collective::team::Work::failed),
             "tokens": work.map(collective::team::Work::tokens),
             "closed": closed,
             "asks": work.map(|work| work.asks().map(call_json).collect::<Vec<_>>()),

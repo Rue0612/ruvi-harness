@@ -69,6 +69,8 @@ async fn the_home_window_picks_a_model_for_a_role() {
     let (view, opened) = open(dir.path(), &mut ruvi, None).await;
     assert!(text(&opened, 0).starts_with("Default"));
     assert_eq!(cursor(&opened), Some(0));
+    // Lines: the three roles.
+    assert_eq!(opened["selectable"], json!([0, 1, 2]));
 
     // Team agents is the third line (Default, Chats, Team agents).
     assert_eq!(view.key(&ruvi.host, &press(CHOOSE, 2)), None);
@@ -77,6 +79,9 @@ async fn the_home_window_picks_a_model_for_a_role() {
     // Team has no own choice, so initial cursor lands on "Use the default".
     assert_eq!(cursor(&listed), Some(2));
     // Lines: title, blank, default, agent, opus.
+    let can = listed["selectable"].as_array().unwrap();
+    assert!(!can.contains(&json!(0)) && !can.contains(&json!(1)));
+    assert!(can.contains(&json!(4)));
     let asks = view.key(&ruvi.host, &press(CHOOSE, 4));
     let opus = Choice {
         agent: "claude".to_owned(),

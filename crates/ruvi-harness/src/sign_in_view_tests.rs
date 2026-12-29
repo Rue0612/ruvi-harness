@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::*;
 use crate::test_daemon::{Ruvi, serve};
-use ruvi_plugin_sdk::protocol::methods as host_methods;
+use ruvi_plugin_sdk::protocol::{PERMISSION_DENIED, methods as host_methods};
 
 const VIEW: u64 = 5;
 const PAGE: &str = "https://claude.com/authorize?code=true";
@@ -57,6 +57,10 @@ async fn open(dir: &Path, ruvi: &mut Ruvi) -> (SignInView, usize) {
         .take(host_methods::UI_OPEN, &json!({ "view": VIEW }))
         .await;
     assert_eq!(opened["title"], "Set up Claude for the agents");
+    // Only the lines that do something take the cursor.
+    let can = opened["selectable"].as_array().unwrap();
+    assert_eq!(can.first(), Some(&opened["cursor"]));
+    assert!(can.len() < opened["lines"].as_array().unwrap().len());
     opening.await.unwrap();
     let start = opened["cursor"].as_u64().unwrap();
     (view, usize::try_from(start).unwrap())
@@ -143,4 +147,172 @@ async fn a_page_that_can_not_open_is_shown_with_why() {
         shown.contains("open-links") && shown.contains(PAGE),
         "{shown}"
     );
+}
+
+/// A daemon with two agents, where `sign_in/end` blocks until released.
+fn two_agent_daemon(
+    dir: &Path,
+    release_end: Option<Arc<std::sync::Barrier>>,
+) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&asked);
+    serve(dir.join("daemon.sock"), move |request| {
+        let method = request["method"].as_str().unwrap();
+        seen.lock().unwrap().push(method.to_owned());
+        let result = match method {
+            "sign_in/list" => json!({ "signIns": [
+                {
+                    "agent": "claude", "name": "Claude", "program": "Claude Code",
+                    "account": { "name": "me", "plan": "max", "endsAt": null },
+                    "problem": null, "missing": null, "keptIn": "/data/kept",
+                },
+                {
+                    "agent": "codex", "name": "Codex", "program": "Codex CLI",
+                    "account": null, "problem": null, "missing": null, "keptIn": "/data/codex",
+                },
+            ] }),
+            "sign_in/end" => {
+                if let Some(barrier) = &release_end {
+                    barrier.wait();
+                }
+                json!({ "account": null })
+            }
+            _ => json!({ "account": null }),
+        };
+        Some(json!([{ "id": request["id"], "result": result }]))
+    });
+    asked
+}
+
+#[tokio::test]
+async fn showing_twice_reuses_the_existing_float_and_cancels_waiting_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = daemon(dir.path());
+    let mut ruvi = Ruvi::new();
+    let (view, _) = open(dir.path(), &mut ruvi).await;
+    view.lock().as_mut().unwrap().page = Page::Waiting(0, Browser::Opened);
+
+    let (shown, host, socket) = (
+        view.clone(),
+        ruvi.host.clone(),
+        dir.path().join("daemon.sock"),
+    );
+    let second = tokio::spawn(async move { shown.show(&host, socket.into(), None).await });
+    let updated = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], VIEW);
+    second.await.unwrap();
+    assert!(asked.lock().unwrap().iter().any(|m| m == "sign_in/cancel"));
+    assert_eq!(view.lock().as_ref().unwrap().view, VIEW);
+}
+
+#[tokio::test]
+async fn failed_ui_update_closes_stale_float_and_opens_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    daemon(dir.path());
+    let mut ruvi = Ruvi::new();
+    let (view, _) = open(dir.path(), &mut ruvi).await;
+
+    let (shown, host, socket) = (
+        view.clone(),
+        ruvi.host.clone(),
+        dir.path().join("daemon.sock"),
+    );
+    let second = tokio::spawn(async move { shown.show(&host, socket.into(), None).await });
+    let update = ruvi.call().await;
+    assert_eq!(update["method"], host_methods::UI_UPDATE);
+    ruvi.host.complete(&json!({
+        "id": update["id"],
+        "error": { "code": -32000, "message": "stale view" }
+    }));
+    let close = ruvi.take(host_methods::UI_CLOSE, &Value::Null).await;
+    assert_eq!(close["view"], VIEW);
+    let reopened = ruvi
+        .take(host_methods::UI_OPEN, &json!({ "view": 42 }))
+        .await;
+    assert_eq!(reopened["title"], "Set up Claude for the agents");
+    second.await.unwrap();
+    assert_eq!(view.lock().as_ref().unwrap().view, 42);
+}
+
+#[tokio::test]
+async fn multi_agent_back_key_and_row_return_to_agent_list() {
+    let dir = tempfile::tempdir().unwrap();
+    two_agent_daemon(dir.path(), None);
+    let mut ruvi = Ruvi::new();
+    let view = SignInView::default();
+    let (shown, host, socket) = (
+        view.clone(),
+        ruvi.host.clone(),
+        dir.path().join("daemon.sock"),
+    );
+    let opening =
+        tokio::spawn(async move { shown.show(&host, socket.into(), Some("claude")).await });
+    let opened = ruvi
+        .take(host_methods::UI_OPEN, &json!({ "view": VIEW }))
+        .await;
+    opening.await.unwrap();
+    let keys = opened["keys"].as_array().unwrap();
+    assert!(
+        keys.iter()
+            .any(|k| k["action"] == BACK && k["key"] == BACK_KEY),
+        "{keys:?}"
+    );
+    let row = view
+        .key(&json!({ "view": VIEW, "action": BACK, "line": 0 }))
+        .unwrap();
+    assert_eq!(row, Row::Back);
+    let (taking, host) = (view.clone(), ruvi.host.clone());
+    let taken = tokio::spawn(async move { taking.take(&host, row).await });
+    let back_screen = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(back_screen["title"], "Sign-ins");
+    assert!(!taken.await.unwrap());
+}
+
+#[tokio::test]
+async fn sign_out_shows_loading_state_before_daemon_responds() {
+    let dir = tempfile::tempdir().unwrap();
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    two_agent_daemon(dir.path(), Some(Arc::clone(&barrier)));
+    let mut ruvi = Ruvi::new();
+    let view = SignInView::default();
+    let (shown, host, socket) = (
+        view.clone(),
+        ruvi.host.clone(),
+        dir.path().join("daemon.sock"),
+    );
+    let opening =
+        tokio::spawn(async move { shown.show(&host, socket.into(), Some("claude")).await });
+    ruvi.take(host_methods::UI_OPEN, &json!({ "view": VIEW }))
+        .await;
+    opening.await.unwrap();
+
+    let (taking, host) = (view.clone(), ruvi.host.clone());
+    let signing_out = tokio::spawn(async move { taking.take(&host, Row::SignOut(0)).await });
+    let loading = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    assert!(
+        text(&loading).contains("Signing out of Claude"),
+        "{}",
+        text(&loading)
+    );
+    let release = tokio::task::spawn_blocking(move || barrier.wait());
+    let after = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    release.await.unwrap();
+    assert_eq!(after["title"], "Set up Claude for the agents");
+    assert!(signing_out.await.unwrap());
+}
+
+#[tokio::test]
+async fn wait_closed_unblocks_when_float_is_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    daemon(dir.path());
+    let mut ruvi = Ruvi::new();
+    let (view, _) = open(dir.path(), &mut ruvi).await;
+    let waiter = {
+        let view = view.clone();
+        tokio::spawn(async move { view.wait_closed().await })
+    };
+    tokio::task::yield_now().await;
+    assert!(!waiter.is_finished());
+    view.closed(&json!({ "view": VIEW }));
+    waiter.await.unwrap();
 }

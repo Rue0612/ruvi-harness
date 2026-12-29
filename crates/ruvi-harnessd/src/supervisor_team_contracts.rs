@@ -206,7 +206,7 @@ fn write_all(
     staging: &Path,
 ) -> Result<(), WorktreeError> {
     if let Some(parent) = staging.parent() {
-        collective::private_fs::create_private_dir(parent)?;
+        ruvi_harness_sandbox::private_fs::ensure_private_dir(parent)?;
     }
     files
         .iter()

@@ -21,19 +21,52 @@ pub(super) const CHANGE_AI: &str = "ai";
 /// What it sends for the key that opens the spending limits.
 const CHANGE_LIMIT: &str = "limit";
 
+/// What the agent of `target` runs and whether it accepts image attachments.
+pub(super) struct Running {
+    pub(super) choice: Option<Choice>,
+    pub(super) supports_images: bool,
+}
+
+/// What the agent of `target` runs, or ran last if it ended, along with
+/// whether its running backend accepts images (defaulting to `true` when
+/// unknown).
+pub(super) async fn running(target: &Target) -> Running {
+    if let Some(agent) = listed(target).await {
+        return Running {
+            choice: choice(&agent, "backend"),
+            supports_images: agent["supportsImages"].as_bool().unwrap_or(true),
+        };
+    }
+    let params = json!({ "repoPath": target.project_root });
+    let choice = ask(&target.socket, "chat/list", params)
+        .await
+        .ok()
+        .and_then(|list| {
+            let mut chats = list["chats"].as_array()?.iter();
+            choice(
+                chats.find(|c| c["id"].as_str() == Some(&target.id))?,
+                "backend",
+            )
+        });
+    Running {
+        choice,
+        supports_images: true,
+    }
+}
+
+/// Resolves the agent choice and image support for a newly opened chat.
+pub(super) async fn open_info(target: &Target, start: &Start) -> (Option<Choice>, bool) {
+    if start.keys.change_model.is_empty() {
+        return (None, true);
+    }
+    let info = running(target).await;
+    (info.choice, info.supports_images)
+}
+
 /// What the agent of `target` runs, or ran last if it ended, when the daemon
 /// says.
 pub(crate) async fn runs(target: &Target) -> Option<Choice> {
-    if let Some(agent) = listed(target).await {
-        return choice(&agent, "backend");
-    }
-    let params = json!({ "repoPath": target.project_root });
-    let list = ask(&target.socket, "chat/list", params).await.ok()?;
-    let mut chats = list["chats"].as_array()?.iter();
-    choice(
-        chats.find(|c| c["id"].as_str() == Some(&target.id))?,
-        "backend",
-    )
+    running(target).await.choice
 }
 
 /// The agent of `target` in `agent/list`, while it runs.

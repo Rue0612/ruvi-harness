@@ -25,16 +25,44 @@ pub fn process_tag() -> &'static str {
     &PROCESS_TAG
 }
 
-/// Creates `dir` and its missing parents, owner-only on Unix.
-pub fn create_private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
+/// Creates `dir` and its missing parents, enforcing owner-only (`0700`) permissions on Unix.
+///
+/// Refuses symlinks and non-directories with [`io::ErrorKind::InvalidInput`].
+pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory for private directory",
+                ));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(PRIVATE_DIR_MODE);
+            }
+            builder.create(dir)?;
+            let meta = fs::symlink_metadata(dir)?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-directory for private directory",
+                ));
+            }
+        }
+        Err(err) => return Err(err),
+    }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(PRIVATE_DIR_MODE);
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(PRIVATE_DIR_MODE))?;
     }
-    builder.create(dir)
+    Ok(())
 }
 
 /// Returns [`OpenOptions`] configured to create owner-only files on Unix.
@@ -108,5 +136,58 @@ mod tests {
         create_private_dir(&dir).unwrap();
         assert!(dir.is_dir());
         assert_eq!(fs::read_to_string(&marker).unwrap(), "ok");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_private_dir_tightens_existing_permissive_dir_to_0700() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("loose");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+
+        create_private_dir(&dir).unwrap();
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            PRIVATE_DIR_MODE
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_private_dir_rejects_symlink_with_invalid_input() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("target");
+        fs::create_dir(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = tmp.path().join("link");
+        symlink(&target, &link).unwrap();
+
+        let err = create_private_dir(&link).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        // Target directory permissions must remain untouched.
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+
+    #[test]
+    fn create_private_dir_rejects_regular_file_with_invalid_input() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("regular");
+        fs::write(&file, b"data").unwrap();
+
+        let err = create_private_dir(&file).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(fs::read(&file).unwrap(), b"data");
     }
 }

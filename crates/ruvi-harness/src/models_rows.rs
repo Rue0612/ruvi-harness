@@ -8,6 +8,7 @@ use ruvi_plugin_sdk::protocol::{Span, Style};
 use serde::{Deserialize, Serialize};
 
 use crate::chat_output::clean;
+use crate::fit;
 use crate::mode::span;
 
 /// Between an agent's name and its model.
@@ -27,9 +28,6 @@ const NAME_COLUMNS: usize = 14;
 const ABOUT_COLUMNS: usize = 34;
 /// Narrower than this, what a role is about says too little to be shown.
 const LEAST_ABOUT_COLUMNS: usize = 12;
-/// Between what a role is about and its model, when the text was cut.
-const ABOUT_GAP: usize = 2;
-const CUT: char = '…';
 
 /// An agent, and the model it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,16 +224,6 @@ fn about_columns(cols: Option<u16>, value: usize) -> Option<usize> {
     (room >= LEAST_ABOUT_COLUMNS).then(|| room.min(ABOUT_COLUMNS))
 }
 
-/// `text` padded to `columns`, or cut to leave a gap after it.
-fn column(text: &str, columns: usize) -> String {
-    let most = columns.saturating_sub(ABOUT_GAP);
-    if text.chars().count() <= most {
-        return format!("{text:columns$}");
-    }
-    let kept: String = text.chars().take(most.saturating_sub(1)).collect();
-    format!("{:columns$}", format!("{}{CUT}", kept.trim_end()))
-}
-
 /// Every role, and what is chosen for it, in a window of `cols` columns,
 /// when Ruvi says how many it has.
 #[must_use]
@@ -246,13 +234,13 @@ pub fn roles(choices: &Choices, cols: Option<u16>, probing: bool) -> Screen {
         None if role == Role::Default => span("not chosen", Style::Muted),
         None => span("default", Style::Muted),
     });
-    let longest = values.iter().map(|value| value.text.chars().count()).max();
+    let longest = values.iter().map(|value| fit::width(&value.text)).max();
     let about = about_columns(cols, longest.unwrap_or_default());
     for (role, value) in HOME_ROLES.into_iter().zip(values) {
         let name = span(format!("{:NAME_COLUMNS$}", role.name()), Style::Normal);
         let mut line = vec![name];
         if let Some(columns) = about {
-            line.push(span(column(role.about(), columns), Style::Muted));
+            line.push(span(fit::column(role.about(), columns), Style::Muted));
         }
         line.push(value);
         screen.add(line, Row::Role(role));

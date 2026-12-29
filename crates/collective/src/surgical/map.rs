@@ -36,6 +36,13 @@ pub struct MapOptions<'a> {
     pub max_bytes: usize,
 }
 
+impl MapOptions<'_> {
+    /// The byte budget, never past [`MAX_MAP_BYTES`].
+    pub(super) fn budget(&self) -> usize {
+        self.max_bytes.min(MAX_MAP_BYTES)
+    }
+}
+
 impl Default for MapOptions<'_> {
     fn default() -> Self {
         Self {
@@ -64,7 +71,7 @@ pub fn repo_map<'a>(
     files: impl IntoIterator<Item = &'a FileSymbols>,
     options: MapOptions<'_>,
 ) -> RepoMap {
-    let budget = options.max_bytes.min(MAX_MAP_BYTES);
+    let budget = options.budget();
     let mut selected: Vec<&FileSymbols> = files
         .into_iter()
         .filter(|file| file.path().starts_with(options.path_prefix))

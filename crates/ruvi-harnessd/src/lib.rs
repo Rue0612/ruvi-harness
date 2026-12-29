@@ -30,6 +30,8 @@ pub mod agent_confirm;
 pub mod agent_diagnostics;
 pub mod agent_file_create;
 pub mod agent_file_search;
+pub mod agent_help;
+mod agent_help_search;
 #[cfg(unix)]
 mod agent_home;
 #[cfg(unix)]
@@ -53,7 +55,10 @@ pub mod agent_surgical_edit;
 pub mod agent_surgical_map;
 pub mod agent_team;
 pub mod agent_team_forms;
+#[cfg(unix)]
+pub mod agent_test_record;
 pub mod agent_turn_asks;
+pub mod agent_turn_facts;
 pub mod agent_verify;
 mod agent_verify_steps;
 pub mod agent_zone_c;
@@ -61,6 +66,8 @@ pub mod agent_zone_c;
 pub mod agents;
 #[cfg(unix)]
 mod agents_launch;
+#[cfg(unix)]
+pub mod allowed;
 pub mod backend;
 mod bare_zone;
 pub mod cartography;
@@ -75,6 +82,7 @@ pub mod config;
 pub mod config_agents;
 pub mod config_backends;
 mod config_home;
+pub mod config_memory;
 mod config_program;
 pub mod config_sign_in;
 #[cfg(unix)]
@@ -100,18 +108,20 @@ mod last_agent;
 pub mod lifetime;
 pub mod limits;
 #[cfg(unix)]
-#[cfg(unix)]
-#[cfg(target_os = "linux")]
 mod log;
 mod model_probe;
 pub mod models;
 pub mod mutation;
+pub mod notices;
 #[cfg(unix)]
 mod optional_mode;
 pub mod peer;
 #[cfg(unix)]
 pub mod places;
 pub mod plan_limits;
+mod private_store;
+#[cfg(unix)]
+pub mod project_memory;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;
@@ -163,6 +173,8 @@ mod supervisor_proofs_cleanup;
 mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
+#[cfg(unix)]
+mod supervisor_roadmap;
 mod supervisor_shared;
 #[cfg(unix)]
 pub mod supervisor_sign_in;

@@ -155,7 +155,7 @@ impl AgentBackend for AcpBackend {
         let mut events = Vec::new();
         let turn_timeout = self.transport.turn_timeout();
         let mut cost = self.costs.remove(&req.session_id).unwrap_or_default();
-        let outcome = self.transport.ensure_transport()?.call_with_timeout(
+        let outcome = self.transport.ensure_transport()?.call_turn(
             AGENT_METHOD_NAMES.session_prompt,
             &params,
             turn_timeout,

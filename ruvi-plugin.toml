@@ -3,7 +3,7 @@
 
 [plugin]
 name        = "ruvi-harness"
-version     = "0.1.6"
+version     = "0.1.7"
 protocol    = 1
 description = "Zero-trust AI coding harness for Ruvi: isolated worktrees, supervisor daemon, and bio-temporal collective memory"
 
@@ -45,6 +45,7 @@ config = "agents"
 commands = [{ name = "Harness", desc = "Start and manage coding agents, with their map", complete = true, args = [
   { name = "map", desc = "Map of the running agents in every open project" },
   { name = "teams", desc = "Name, join, split and confirm the project's teams" },
+  { name = "sign-in", desc = "Show and manage agent sign-ins" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
   { name = "open", desc = "Open an agent's worktree in a tab" },
@@ -78,4 +79,6 @@ startup  = true
 # Ruvis tell each other, over sockets in the plugin's data, what their agents do
 # and what waits for you (harness decision 0085). `open-links` lets it ask Ruvi
 # to open the page where you sign in: Ruvi shows the address and asks every time.
-request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links"]
+# `help-read` lets it read Ruvi's `:help`, the keys in effect and the commands of
+# plugins, for the agents' `ruvi_help` tool (harness decision 0078).
+request = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "help-read"]

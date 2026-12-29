@@ -6,12 +6,9 @@
 //! the user's yes: until then the teams are only in this plugin. The daemon
 //! checks every change, so a name or path it refuses never shows.
 
-use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ruvi_plugin_sdk::protocol::{
-    Level, UiConfirmResult, UiKeyParams, UiUpdateParams, ViewId, ViewRef, methods,
-};
+use ruvi_plugin_sdk::protocol::{Level, UiConfirmResult, UiKeyParams, ViewId, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,7 +20,7 @@ use crate::areas_cards::{
 };
 use crate::areas_draft::Draft;
 use crate::areas_state::{Areas, Problem, Source, State, USE, question, start, suggested};
-use crate::areas_window::{self as window, MARK, SEND, SPLIT, TAKE_OUT, Window};
+use crate::areas_window::{MARK, SEND, SPLIT, TAKE_OUT, Window};
 use crate::plugin::show;
 
 /// The tab's title.
@@ -417,63 +414,6 @@ impl AreasScreen {
                 .await;
         }
     }
-
-    /// Opens the window of `team`.
-    async fn look_in(&self, host: &Host, team: u64) {
-        let marked = BTreeSet::new();
-        let listed =
-            self.with(|s| window::list(&s.draft, s.counts.as_ref(), team, &marked, &s.source.keys));
-        let Some((list, lines)) = listed.flatten() else {
-            return;
-        };
-        if lines.is_empty() {
-            let empty = "this team has no folder yet: add one on its card".to_owned();
-            return show(host, true, Level::Info, empty).await;
-        }
-        match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
-            Ok(ViewRef { view: ViewId(view) }) => {
-                self.with(|state| {
-                    state.window = Some(Window {
-                        view,
-                        team,
-                        marked,
-                        lines,
-                    });
-                });
-            }
-            Err(err) => show(host, true, Level::Error, err.message).await,
-        }
-    }
-
-    /// Shows the window as it is now, or closes it when its team is empty.
-    async fn draw_window(&self, host: &Host) {
-        let update = self.with(|state| {
-            let window = state.window.as_mut()?;
-            let counts = state.counts.as_ref();
-            let (team, marked) = (window.team, &window.marked);
-            let (list, lines) =
-                window::list(&state.draft, counts, team, marked, &state.source.keys)?;
-            let view = window.view;
-            window.lines = lines;
-            (!window.lines.is_empty()).then_some(UiUpdateParams {
-                view: ViewId(view),
-                content: list,
-            })
-        });
-        let Some(update) = update.flatten() else {
-            return self.close_window(host).await;
-        };
-        let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
-    }
-
-    async fn close_window(&self, host: &Host) {
-        if let Some(window) = self.with(|state| state.window.take()).flatten() {
-            let view = ViewRef {
-                view: ViewId(window.view),
-            };
-            let _ = host.request::<_, Value>(methods::UI_CLOSE, &view).await;
-        }
-    }
 }
 
 fn name_of(draft: &Draft, team: u64) -> String {
@@ -482,6 +422,9 @@ fn name_of(draft: &Draft, team: u64) -> String {
         .map(|team| team.name.clone())
         .unwrap_or_default()
 }
+
+#[path = "areas_screen_window.rs"]
+mod own_window;
 
 #[cfg(test)]
 #[path = "areas_screen_tests.rs"]

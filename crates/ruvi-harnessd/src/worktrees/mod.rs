@@ -54,6 +54,7 @@ mod review_range;
 mod saved;
 pub mod scratch;
 pub mod tree_draft;
+pub mod tree_now;
 
 pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;

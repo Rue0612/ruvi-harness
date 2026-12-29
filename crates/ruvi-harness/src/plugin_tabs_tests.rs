@@ -223,3 +223,27 @@ async fn both_keys_of_the_home_list_the_chats() {
         }
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sign_in_command_opens_list_and_targeted_agent() {
+    let sign_ins = json!([
+        { "agent": "claude", "name": "Claude", "program": "Claude Code", "keptIn": "/k1" },
+        { "agent": "codex", "name": "Codex", "program": "Codex CLI", "keptIn": "/k2" }
+    ]);
+    let mut rig = Rig::new(&[], &[("sign_in/list", json!({ "signIns": sign_ins }))]).await;
+    rig.plugin
+        .handle(&json!({ "id": 10, "method": "command/run",
+        "params": { "name": "Harness", "args": "sign-in" } }));
+    rig.ruvi.skip().await;
+    let opened = rig.take(home_methods::UI_OPEN, &json!({ "view": 7 })).await;
+    assert_eq!(opened["title"], "Sign-ins");
+
+    rig.plugin
+        .handle(&json!({ "id": 11, "method": "command/run",
+        "params": { "name": "Harness", "args": "sign-in codex" } }));
+    rig.ruvi.skip().await;
+    let updated = rig.take(home_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], 7);
+    assert_eq!(updated["title"], "Set up Codex for the agents");
+}
