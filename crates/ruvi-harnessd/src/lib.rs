@@ -56,6 +56,7 @@ pub mod agent_surgical_map;
 pub mod agent_team;
 pub mod agent_team_forms;
 pub mod agent_turn_asks;
+pub mod agent_turn_facts;
 pub mod agent_verify;
 mod agent_verify_steps;
 pub mod agent_zone_c;
@@ -63,6 +64,8 @@ pub mod agent_zone_c;
 pub mod agents;
 #[cfg(unix)]
 mod agents_launch;
+#[cfg(unix)]
+pub mod allowed;
 pub mod backend;
 mod bare_zone;
 pub mod cartography;
@@ -108,12 +111,14 @@ mod log;
 mod model_probe;
 pub mod models;
 pub mod mutation;
+pub mod notices;
 #[cfg(unix)]
 mod optional_mode;
 pub mod peer;
 #[cfg(unix)]
 pub mod places;
 pub mod plan_limits;
+mod private_store;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;

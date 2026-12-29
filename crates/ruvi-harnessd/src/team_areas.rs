@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::hidden_chars::show_hidden;
-use crate::team_files::write_whole;
+use crate::private_store::write_whole;
 use crate::worktrees::project_key;
 
 /// Directory under the data directory that holds the areas.

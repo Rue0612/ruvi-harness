@@ -4,7 +4,10 @@ use super::*;
 const ROLL_EVERY_APPEND: u64 = 1;
 
 fn note(id: &str) -> EventKind {
-    EventKind::NoteCreated { note_id: id.into() }
+    EventKind::NoteCreated {
+        note_id: id.into(),
+        evidence: None,
+    }
 }
 
 fn segments(dir: &Path) -> Vec<PathBuf> {
@@ -139,7 +142,12 @@ fn newer_version_errors() {
 #[test]
 fn segments_roll_over() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut log = EventLog::open_with_cap(tmp.path(), ROLL_EVERY_APPEND).unwrap();
+    let mut log = EventLog::open_with_cap(
+        tmp.path(),
+        ROLL_EVERY_APPEND,
+        WriterLock::take(tmp.path()).unwrap(),
+    )
+    .unwrap();
     for i in 0..3 {
         log.append(i, note("a")).unwrap();
     }
@@ -175,18 +183,41 @@ fn permissions_are_private() {
 /// Verifies the exact on-disk JSON shape, which is a wire format.
 #[test]
 fn json_shape_is_stable() {
-    let event = Event {
-        v: 1,
-        seq: 7,
-        at_ms: 9,
-        kind: EventKind::Observation {
-            key: "k".into(),
-            pass: true,
-            tree: "t".into(),
-        },
-    };
-    assert_eq!(
-        serde_json::to_string(&event).unwrap(),
-        r#"{"v":1,"seq":7,"at_ms":9,"kind":"observation","key":"k","pass":true,"tree":"t"}"#
-    );
+    let shapes = [
+        (
+            EventKind::Observation {
+                key: "k".into(),
+                pass: true,
+                tree: "t".into(),
+            },
+            r#""kind":"observation","key":"k","pass":true,"tree":"t""#,
+        ),
+        (
+            EventKind::NoteCreated {
+                note_id: "n7".into(),
+                evidence: Some(6),
+            },
+            r#""kind":"note_created","note_id":"n7","evidence":6"#,
+        ),
+        (note("n7"), r#""kind":"note_created","note_id":"n7""#),
+        (
+            EventKind::Tombstone {
+                target_seq: 6,
+                reason: PurgeReason::Forgotten,
+                content_hash: "sha256:0".into(),
+            },
+            r#""kind":"tombstone","target_seq":6,"reason":"forgotten","content_hash":"sha256:0""#,
+        ),
+    ];
+    for (kind, shape) in shapes {
+        let event = Event {
+            v: 1,
+            seq: 7,
+            at_ms: 9,
+            kind,
+        };
+        let line = serde_json::to_string(&event).unwrap();
+        assert_eq!(line, format!(r#"{{"v":1,"seq":7,"at_ms":9,{shape}}}"#));
+        assert_eq!(serde_json::from_str::<Event>(&line).unwrap(), event);
+    }
 }

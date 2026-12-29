@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::team_lines::{Link, seconds};
+use crate::team_lines::{Link, Scorer};
 use crate::team_places::{Slot, between, is_team_place, near_teams, team_candidates, tidy_places};
 
 /// The middle of a map.
@@ -55,24 +55,38 @@ impl Board {
     }
 
     /// The seconds to read the lines of the map as it is.
+    #[cfg(test)]
     pub fn seconds(&self) -> f64 {
-        let busy = self.teams.iter().filter(|(id, _)| self.busy.contains(*id));
-        let cards: BTreeSet<Slot> = busy
-            .map(|(_, at)| *at)
-            .chain(self.goals.iter().map(|goal| goal.1))
-            .chain(self.others.iter().copied())
-            .chain([MIDDLE])
-            .collect();
-        let mut links = Vec::new();
+        let mut scorer = Scorer::default();
+        let mut scratch = ScoreScratch::default();
+        self.seconds_within(&mut scorer, &mut scratch, f64::INFINITY)
+    }
+
+    fn seconds_within(&self, scorer: &mut Scorer, scratch: &mut ScoreScratch, cutoff: f64) -> f64 {
+        scratch.cards.clear();
+        scratch.cards.extend(
+            self.teams
+                .iter()
+                .filter(|(id, _)| self.busy.contains(*id))
+                .map(|(_, &at)| at),
+        );
+        scratch.cards.extend(self.goals.iter().map(|goal| goal.1));
+        scratch.cards.extend(self.others.iter().copied());
+        scratch.cards.push(MIDDLE);
+
+        scratch.links.clear();
         for (number, (teams, from)) in (1..).zip(&self.goals) {
-            let to = teams.iter().filter_map(|id| self.teams.get(id));
-            links.extend(to.map(|&to| Link {
-                goal: number,
-                from: *from,
-                to,
-            }));
+            for id in teams {
+                if let Some(&to) = self.teams.get(id) {
+                    scratch.links.push(Link {
+                        goal: number,
+                        from: *from,
+                        to,
+                    });
+                }
+            }
         }
-        seconds(&cards, &links)
+        scorer.seconds_within(&scratch.cards, &scratch.links, cutoff)
     }
 
     /// The map after the moves that make it read best: a card goes to a free
@@ -80,7 +94,10 @@ impl Board {
     /// goals stay, and so does the place of an idle team.
     #[must_use]
     pub fn tidied(&self) -> Self {
-        let mut best = (self.seconds(), self.clone());
+        let mut scorer = Scorer::default();
+        let mut scratch = ScoreScratch::default();
+        let mut best_cost = self.seconds_within(&mut scorer, &mut scratch, f64::INFINITY);
+        let mut best = self.clone();
         // No further out than the map reaches now: it would leave the screen.
         let rows = self
             .teams
@@ -88,27 +105,32 @@ impl Board {
             .chain(self.goals.iter().map(|goal| &goal.1));
         let reach = rows.chain(&self.others).map(|at| at.1.unsigned_abs()).max();
         let reach = reach.unwrap_or_default();
+        let places: Vec<Slot> = tidy_places()
+            .filter(|to| to.1.unsigned_abs() <= reach)
+            .collect();
         for _ in 0..TIDY_MOVES {
-            let current = best.1.clone();
-            let mut next = None;
-            let mut cost = best.0 - WORTH;
-            for from in current.movable() {
-                for to in tidy_places().filter(|to| to.1.unsigned_abs() <= reach) {
-                    let Some(moved) = current.swapped(from, to) else {
+            let mut best_swap = None;
+            let mut cost = best_cost - WORTH;
+            for from in best.movable() {
+                for &to in &places {
+                    if !best.can_swap(from, to) {
                         continue;
-                    };
-                    let seconds = moved.seconds();
+                    }
+                    best.apply_swap(from, to);
+                    let seconds = best.seconds_within(&mut scorer, &mut scratch, cost);
+                    best.apply_swap(from, to);
                     if seconds < cost {
-                        (cost, next) = (seconds, Some(moved));
+                        (cost, best_swap) = (seconds, Some((from, to)));
                     }
                 }
             }
-            let Some(next) = next else {
+            let Some((from, to)) = best_swap else {
                 break;
             };
-            best = (cost, next);
+            best.apply_swap(from, to);
+            best_cost = cost;
         }
-        best.1
+        best
     }
 
     /// The places of the cards that may move.
@@ -118,15 +140,33 @@ impl Board {
         teams.chain(self.goals.iter().map(|goal| goal.1)).collect()
     }
 
-    /// The map with the card at `from` at `to`, and the one that was there at
-    /// `from`. `None` when that can't be.
-    fn swapped(&self, from: Slot, to: Slot) -> Option<Self> {
+    /// Whether the card at `from` can swap with `to`.
+    fn can_swap(&self, from: Slot, to: Slot) -> bool {
         let idle = self.teams.iter().filter(|(id, _)| !self.busy.contains(*id));
         let kept = idle.map(|(_, at)| *at).chain(self.others.iter().copied());
         if from == to || kept.chain([MIDDLE]).any(|at| at == to) {
-            return None;
+            return false;
         }
-        let mut board = self.clone();
+        for (id, &at) in &self.teams {
+            if self.busy.contains(id) {
+                let next = if at == from {
+                    to
+                } else if at == to {
+                    from
+                } else {
+                    continue;
+                };
+                if !is_team_place(next) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Swaps the cards at `from` and `to` in place. Applying twice restores the
+    /// board.
+    fn apply_swap(&mut self, from: Slot, to: Slot) {
         let swap = |at: &mut Slot| {
             if *at == from {
                 *at = to;
@@ -134,28 +174,26 @@ impl Board {
                 *at = from;
             }
         };
-        for (id, at) in &mut board.teams {
+        for (id, at) in &mut self.teams {
             if self.busy.contains(id) {
                 swap(at);
-                if !is_team_place(*at) {
-                    return None;
-                }
             }
         }
-        board.goals.iter_mut().for_each(|goal| swap(&mut goal.1));
-        Some(board)
+        self.goals.iter_mut().for_each(|goal| swap(&mut goal.1));
     }
 
     /// Places a goal of `teams`, and those of them that have no place, and
     /// says where the goal is. `None` when the map is full.
     pub fn add_goal(&mut self, teams: &[String]) -> Option<Slot> {
         self.busy.extend(teams.iter().cloned());
-        let mut new: Vec<&String> = teams
+        let mut new: Vec<String> = teams
             .iter()
             .filter(|id| !self.teams.contains_key(*id))
+            .cloned()
             .collect();
         while new.len() > TOGETHER {
-            self.add_team(new.remove(0), &[]);
+            let first = new.remove(0);
+            self.add_team(&first, &[]);
         }
         let taken = self.taken();
         let free = team_candidates().filter(|at| !taken.contains(at));
@@ -176,31 +214,60 @@ impl Board {
         } else {
             GOAL_TRIES_OF_MANY
         };
-        let mut best: Option<(f64, Board, Slot)> = None;
+        let mut scorer = Scorer::default();
+        let mut scratch = ScoreScratch::default();
+        let base_cards: Vec<Slot> = self.teams.values().copied().chain([MIDDLE]).collect();
+        let mut cards = Vec::with_capacity(base_cards.len() + new.len());
+        let mut best: Option<(f64, Vec<Slot>, Slot)> = None;
         for set in sets {
-            let mut board = self.clone();
-            board
-                .teams
-                .extend(new.iter().map(|id| (*id).clone()).zip(set.iter().copied()));
+            let far_cost = far(&set);
+            if best.as_ref().is_some_and(|best| far_cost >= best.0) {
+                continue;
+            }
+            for (id, &at) in new.iter().zip(&set) {
+                self.teams.insert(id.clone(), at);
+            }
             let theirs: Vec<Slot> = teams
                 .iter()
-                .filter_map(|id| board.teams.get(id).copied())
+                .filter_map(|id| self.teams.get(id).copied())
                 .collect();
-            let cards: Vec<Slot> = board.teams.values().copied().chain([MIDDLE]).collect();
-            let taken = board.taken();
+            cards.clear();
+            cards.extend_from_slice(&base_cards);
+            cards.extend_from_slice(&set);
             let free = between(&theirs, &cards).into_iter();
-            let free = nearest_rows(free.filter(|at| !taken.contains(at)), 1);
+            let free = nearest_rows(
+                free.filter(|at| !taken.contains(at) && !set.contains(at)),
+                1,
+            );
+            self.goals.push((teams.to_vec(), MIDDLE));
             for at in free.into_iter().take(tries) {
-                board.goals.push((teams.to_vec(), at));
-                let cost = board.seconds() + far(&set);
-                if best.as_ref().is_none_or(|best| cost < best.0) {
-                    best = Some((cost, board.clone(), at));
+                if let Some(goal) = self.goals.last_mut() {
+                    goal.1 = at;
                 }
-                board.goals.pop();
+                let cutoff = match &best {
+                    Some((best_cost, _, _)) => {
+                        let budget = best_cost - far_cost;
+                        if budget <= 0.0 {
+                            break;
+                        }
+                        budget.next_up()
+                    }
+                    None => f64::INFINITY,
+                };
+                let seconds = self.seconds_within(&mut scorer, &mut scratch, cutoff);
+                let cost = seconds + far_cost;
+                if best.as_ref().is_none_or(|best| cost < best.0) {
+                    best = Some((cost, set.clone(), at));
+                }
+            }
+            self.goals.pop();
+            for id in &new {
+                self.teams.remove(id);
             }
         }
-        let (_, board, at) = best?;
-        *self = board;
+        let (_, best_set, at) = best?;
+        self.teams.extend(new.into_iter().zip(best_set));
+        self.goals.push((teams.to_vec(), at));
         Some(at)
     }
 
@@ -209,19 +276,39 @@ impl Board {
     pub fn add_team(&mut self, id: &str, mates: &[Slot]) -> Option<Slot> {
         self.busy.insert(id.to_owned());
         let near = nearest_rows(near_teams(mates, &self.taken()).into_iter(), 1);
-        let cost = |at: &Slot| {
-            let mut board = self.clone();
-            board.teams.insert(id.to_owned(), *at);
-            board.seconds() + far(&[*at])
-        };
-        let tried = near.into_iter().take(ALONE_TRIES);
-        let at = tried
-            .map(|at| (cost(&at), at))
-            .min_by(|a, b| a.0.total_cmp(&b.0))?
-            .1;
+        let mut scorer = Scorer::default();
+        let mut scratch = ScoreScratch::default();
+        let mut best: Option<(f64, Slot)> = None;
+        for at in near.into_iter().take(ALONE_TRIES) {
+            let far_cost = far(&[at]);
+            let cutoff = match best {
+                Some((best_cost, _)) => {
+                    let budget = best_cost - far_cost;
+                    if budget <= 0.0 {
+                        continue;
+                    }
+                    budget.next_up()
+                }
+                None => f64::INFINITY,
+            };
+            self.teams.insert(id.to_owned(), at);
+            let seconds = self.seconds_within(&mut scorer, &mut scratch, cutoff);
+            self.teams.remove(id);
+            let cost = seconds + far_cost;
+            if best.is_none_or(|(best_cost, _)| cost.total_cmp(&best_cost).is_lt()) {
+                best = Some((cost, at));
+            }
+        }
+        let (_, at) = best?;
         self.teams.insert(id.to_owned(), at);
         Some(at)
     }
+}
+
+#[derive(Default)]
+struct ScoreScratch {
+    cards: Vec<Slot>,
+    links: Vec<Link>,
 }
 
 /// The `places` within [`NEAR_ROWS`], in their order, and with fewer than

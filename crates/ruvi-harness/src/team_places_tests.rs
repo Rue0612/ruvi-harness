@@ -36,3 +36,17 @@ fn numbers_take_the_places_nearest_to_the_middle_first() {
     assert_eq!(places[..4], [(0, -1), (1, 0), (0, 1), (-1, 0)]);
     assert_eq!(places[8..], [(1, -2), (1, 2), (-1, -2), (-1, 2), (1, -3)]);
 }
+
+#[test]
+fn number_of_inverts_slot_for_every_place_and_matches_linear_scan() {
+    for number in 1..=MAX_PLACE {
+        assert_eq!(number_of(slot(number)), Some(number), "place {number}");
+    }
+    for column in -2..=2 {
+        for row in -70..=70 {
+            let place = (column, row);
+            let linear = (1..=MAX_PLACE).find(|&n| slot(n) == place);
+            assert_eq!(number_of(place), linear, "slot {place:?}");
+        }
+    }
+}

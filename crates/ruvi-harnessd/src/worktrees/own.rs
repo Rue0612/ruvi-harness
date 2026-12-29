@@ -12,8 +12,8 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use collective::private_fs::create_private_dir;
 use rustix::fs::{Access, access};
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use super::agent_git::{
     CONFIG_FILE, OBJECTS_DIR, PACK_DIR, PACK_PREFIX, SHALLOW_FILE, file_settings,
@@ -215,7 +215,7 @@ fn make(project_dir: &Path, own: &Path) -> Result<(), WorktreeError> {
         delete(&half)?;
     }
     for dir in DIRS {
-        create_private_dir(&half.join(dir))?;
+        ensure_private_dir(&half.join(dir))?;
     }
     let lender = alternates_line(&project_dir.join(OBJECTS_DIR)).map_err(io::Error::other)?;
     write_atomically(&half.join(OBJECTS_DIR).join(ALTERNATES_FILE), &lender)?;

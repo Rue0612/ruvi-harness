@@ -1,12 +1,65 @@
 use super::*;
+use crate::memory::anchor::TaggedHash;
 
 fn sample(id: &str) -> NoteFrontmatter {
     NoteFrontmatter {
         id: id.to_owned(),
         created_seq: 7,
-        provenance: "agent".to_owned(),
-        anchors: vec!["a".to_owned(), "b".to_owned()],
+        title: "The limit counts in day_spend.rs".to_owned(),
+        task: Some("task-1".to_owned()),
+        provenance: Provenance::Agent {
+            agent_id: "agent-1".to_owned(),
+            session_id: "session-1".to_owned(),
+        },
+        anchors: vec![
+            Anchor::File {
+                path: "src/day_spend.rs".to_owned(),
+                blob: TaggedHash::parse(&format!("sha1:{}", "a".repeat(40))).unwrap(),
+            },
+            Anchor::Repo {},
+        ],
     }
+}
+
+#[test]
+fn a_note_that_says_too_much_or_nothing_is_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let title = |title: &str| NoteFrontmatter {
+        title: title.to_owned(),
+        ..sample("n-1")
+    };
+    for wrong in ["", "  ", "two\nlines", "bell\u{7}"] {
+        let err = write_note(dir.path(), &title(wrong), "x").unwrap_err();
+        assert!(matches!(err, NoteError::InvalidTitle), "{wrong:?}");
+    }
+    let long = title(&"é".repeat(MAX_TITLE_CHARS + 1));
+    assert!(matches!(
+        write_note(dir.path(), &long, "x"),
+        Err(NoteError::InvalidTitle)
+    ));
+    assert!(matches!(
+        write_note(dir.path(), &sample("n-1"), &"x".repeat(MAX_BODY_BYTES + 1)),
+        Err(NoteError::BodyTooLong)
+    ));
+    let anchors = |anchors| NoteFrontmatter {
+        anchors,
+        ..sample("n-1")
+    };
+    for count in [0, MAX_ANCHORS + 1] {
+        let err = write_note(dir.path(), &anchors(vec![Anchor::Repo {}; count]), "x").unwrap_err();
+        assert!(matches!(err, NoteError::AnchorCount), "{count}");
+    }
+    let outside = Anchor::File {
+        path: "../x".to_owned(),
+        blob: TaggedHash::parse(&format!("sha1:{}", "a".repeat(40))).unwrap(),
+    };
+    assert!(matches!(
+        write_note(dir.path(), &anchors(vec![outside]), "x"),
+        Err(NoteError::Anchor(_))
+    ));
+    assert!(!dir.path().join(NOTES_DIR).exists());
+    let longest = title(&"é".repeat(MAX_TITLE_CHARS));
+    write_note(dir.path(), &longest, &"x".repeat(MAX_BODY_BYTES)).unwrap();
 }
 
 #[test]
@@ -60,11 +113,11 @@ fn malformed_files_are_errors() {
         ("no-open", "id = \"no-open\"\n"),
         (
             "no-close",
-            "+++\nid = \"no-close\"\ncreated_seq = 1\nprovenance = \"p\"\nanchors = []\n",
+            "+++\nid = \"no-close\"\ncreated_seq = 1\ntitle = \"t\"\nanchors = []\nprovenance = { source = \"user\" }\n",
         ),
         (
             "unknown",
-            "+++\nid = \"unknown\"\ncreated_seq = 1\nprovenance = \"p\"\nanchors = []\nextra = 1\n+++\nb",
+            "+++\nid = \"unknown\"\ncreated_seq = 1\ntitle = \"t\"\nanchors = []\nprovenance = { source = \"user\" }\nextra = 1\n+++\nb",
         ),
     ];
     for (id, text) in cases {
@@ -116,13 +169,30 @@ fn notes_are_private_to_the_owner() {
 fn file_text_is_exact() {
     // Verifies the on-disk layout (`+++`, TOML, `+++`, body) that other tools rely on.
     let dir = tempfile::tempdir().unwrap();
-    let fm = NoteFrontmatter {
-        anchors: vec![],
-        ..sample("n-1")
-    };
-    let path = write_note(dir.path(), &fm, "Body\n").unwrap();
-    assert_eq!(
-        fs::read_to_string(path).unwrap(),
-        "+++\nid = \"n-1\"\ncreated_seq = 7\nprovenance = \"agent\"\nanchors = []\n+++\nBody\n"
+    let path = write_note(dir.path(), &sample("n-1"), "Body\n").unwrap();
+    let hash = "a".repeat(40);
+    let expected = format!(
+        r#"+++
+id = "n-1"
+created_seq = 7
+title = "The limit counts in day_spend.rs"
+task = "task-1"
+
+[provenance]
+source = "agent"
+agent_id = "agent-1"
+session_id = "session-1"
+
+[[anchors]]
+kind = "file"
+path = "src/day_spend.rs"
+blob = "sha1:{hash}"
+
+[[anchors]]
+kind = "repo"
++++
+Body
+"#
     );
+    assert_eq!(fs::read_to_string(path).unwrap(), expected);
 }
