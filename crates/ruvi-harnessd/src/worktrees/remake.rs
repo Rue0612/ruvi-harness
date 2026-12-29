@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use collective::private_fs::create_private_dir;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use super::records::Checkout;
 use super::{
@@ -34,7 +34,7 @@ impl WorktreeStore {
             Ok(_) | Err(WorktreeError::NotFound(_)) => {
                 let path = self.base.join(id);
                 self.create_base()?;
-                create_private_dir(&path)?;
+                ensure_private_dir(&path)?;
                 Ok(path)
             }
             Err(err) => Err(err),
