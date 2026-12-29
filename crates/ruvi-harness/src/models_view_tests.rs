@@ -43,12 +43,17 @@ async fn the_home_window_picks_a_model_for_a_role() {
     let mut ruvi = Ruvi::new();
     let (view, opened) = open(dir.path(), &mut ruvi, None).await;
     assert!(text(&opened, 0).starts_with("Default"));
+    // Lines: the four roles.
+    assert_eq!(opened["selectable"], json!([0, 1, 2, 3]));
 
     // Team agents is the fourth line.
     assert_eq!(view.key(&ruvi.host, &press(CHOOSE, 3)), None);
     let listed = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
     assert_eq!(text(&listed, 0), "Model of: Team agents");
     // Lines: title, blank, default, agent, opus.
+    let can = listed["selectable"].as_array().unwrap();
+    assert!(!can.contains(&json!(0)) && !can.contains(&json!(1)));
+    assert!(can.contains(&json!(4)));
     let asks = view.key(&ruvi.host, &press(CHOOSE, 4));
     let opus = Choice {
         agent: "claude".to_owned(),

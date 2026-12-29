@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::config::{HarnessConfig, KeysConfig};
 use ruvi_plugin_sdk::protocol::{
-    HomeActionParams, HomeContent, HomeItem, HomeItemKind, HomeUpdateParams, InputRef,
-    METHOD_NOT_FOUND, Span, Style, TabOpenParams, TabOpenResult, TabRef, UiInputKeyParams,
-    UiInputOpenParams, UiInputOpenResult, UiInputRefParams, UiInputSubmitParams, methods,
+    HomeActionParams, HomeContent, HomeUpdateParams, InputRef, METHOD_NOT_FOUND, Span, Style,
+    TabOpenParams, TabOpenResult, TabRef, UiInputKeyParams, UiInputOpenParams, UiInputOpenResult,
+    UiInputRefParams, UiInputSubmitParams, methods,
 };
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::Value;
@@ -22,7 +22,6 @@ pub use crate::home_facts::Place;
 use crate::home_facts::{Facts, facts};
 use crate::home_launch::Launch;
 use crate::home_logo::{Frame, frames, logo};
-use crate::home_sign_ins::line;
 use crate::mode::{Mode, SWITCH_MODE, span, view_key};
 use crate::models_rows::Choice;
 use crate::sign_in_view::SignInView;
@@ -78,6 +77,8 @@ pub(crate) struct State {
     default_ai: Option<Choice>,
     /// What all agents spent, of their limit.
     spent: Option<String>,
+    /// How much of it the user is told of, with teams.
+    notices: Option<String>,
     chats_ai: Option<Choice>,
     /// Who the agents are signed in as, when the harness keeps a login.
     pub(crate) sign_ins: Option<Span>,
@@ -115,56 +116,6 @@ impl State {
         status
     }
 
-    fn menu(&self) -> Vec<HomeItem> {
-        let item = |key: &str, desc: &str, kind| HomeItem {
-            key: key.to_owned(),
-            desc: desc.to_owned(),
-            kind,
-            action: String::new(),
-            note: String::new(),
-            note_style: Style::Muted,
-        };
-        let open = self.running.map(|n| format!("{n} open"));
-        let count = |n: Option<usize>| n.map(|n| n.to_string()).unwrap_or_default();
-        let mut menu = vec![
-            item(&self.keys.new_agent, "New agent", HomeItemKind::Write),
-            HomeItem {
-                action: MAP.to_owned(),
-                note: open.unwrap_or_default(),
-                note_style: Style::Info,
-                ..item(&self.keys.map, "Map of the agents", HomeItemKind::Action)
-            },
-            item(&self.keys.pending, "Pending", HomeItemKind::Pending),
-            HomeItem {
-                action: WORKTREES.to_owned(),
-                note: count(self.worktrees),
-                ..item(&self.keys.worktrees, "Worktrees", HomeItemKind::Action)
-            },
-            HomeItem {
-                action: CHATS.to_owned(),
-                note: count(self.chats),
-                ..item(&self.keys.chats, "Chats", HomeItemKind::Action)
-            },
-            HomeItem {
-                action: MODELS.to_owned(),
-                note: self
-                    .default_ai
-                    .as_ref()
-                    .map(Choice::name)
-                    .unwrap_or_default(),
-                ..item(&self.keys.models, "AI models", HomeItemKind::Action)
-            },
-            HomeItem {
-                action: LIMITS.to_owned(),
-                note: self.spent.clone().unwrap_or_default(),
-                ..item(&self.keys.limits, "Spending limits", HomeItemKind::Action)
-            },
-        ];
-        let who = self.sign_ins.as_ref();
-        menu.extend(who.map(|who| line(&self.keys.sign_ins, who)));
-        menu
-    }
-
     fn shown(&self) -> HomeUpdateParams {
         HomeUpdateParams {
             tab: TabRef(self.tab),
@@ -191,6 +142,7 @@ impl State {
                 self.running = facts.running;
                 self.default_ai = facts.default_ai;
                 self.spent = facts.spent;
+                self.notices = facts.notices;
                 self.chats_ai = facts.chats_ai;
                 self.message.take_if(|m| m.style == Style::Warn);
             }
@@ -323,6 +275,7 @@ impl Home {
             running: None,
             default_ai: None,
             spent: None,
+            notices: None,
             chats_ai: None,
             sign_ins: None,
             message: None,
@@ -492,6 +445,9 @@ async fn send_updates(host: Host, mut updates: mpsc::UnboundedReceiver<HomeUpdat
             .await;
     }
 }
+
+#[path = "home_menu.rs"]
+mod menu;
 
 #[cfg(test)]
 #[path = "home_tests.rs"]

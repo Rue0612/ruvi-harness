@@ -10,7 +10,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 **1.C The Collective: teams of agents on one map** ([design](./docs/collective-design.md), [decision 0013](./docs/decisions/0013-collective.md)). After the open chat work and fixes, and before what is left of 1.1 to 1.4.
 - [x] A. Joined reviews: join with your text and accepted work, prove the joined tree, test again when it moves
-- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model. Missing: notifications; for a stuck piece, changing it in the plan or leaving it out; on the map, pausing or stopping one agent, giving its piece to another and writing to all of them
+- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model. Missing: for a stuck piece, changing it in the plan or leaving it out; on the map, pausing or stopping one agent, giving its piece to another and writing to all of them
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree, which waits for the benchmark
 - [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. Missing: the tester and reviewer roles, the orchestrator and the benchmark
@@ -49,6 +49,12 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Diagnostics from Ruvi's LSP
 - [x] Walkthrough of each review
 - [x] Explanations and their cache, in the daemon
+- [x] A call by a name that the standard library has too is not a sure link ([decision 0108](./docs/decisions/0108-a-common-name-proves-no-link.md))
+- [ ] The review map tells an unsure link from a sure one
+- [ ] Whose method a call is, from the types written in the code
+- [ ] Code map in levels: programs, then their parts, then functions. The drawing comes first
+- [ ] Follow an action step by step, for you and for agents
+- [ ] The map of all projects, and the messages between programs
 - [ ] Ask for explanations from the map. The agent already explains every node when a review opens ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)). Missing: asking for one; the service answers, but nothing asks it
 
 **1.2 Tools and checks**
@@ -67,7 +73,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 **1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4. Always on; being built.
 - [x] Notes, event log and single writer, on by default ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md))
-- [ ] The daemon opens each project's memory, with a switch for each project
+- [x] The daemon opens each project's memory, with a switch for each project
 - [ ] A note with a command that worked, or a name that doesn't match the code, can pass to other tasks, each only after your yes. No note when the code map already answers
 - [ ] Trust set by the daemon, promotion, surprise and decay
 - [ ] Quarantine and purge
@@ -107,10 +113,6 @@ No version yet.
 - [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs. Plugins speak MCP, and the terminal tool comes first, in five pull requests: two in Ruvi, two here and one in a new repository. Approved to start on 2026-12-29; the first pull request, in Ruvi, is being built. The screens are being redrawn: watching the agent opens a new terminal window. A live picture-in-picture inside Ruvi is for the graphical version only
 - [ ] Test a program together with the agent, smallest version, after the terminal tool: the agent takes it up to the point you ask, in a shared terminal; you use it; you give it back with a note
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
-- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. No design yet. It gets a second view, a board (kanban) beside the map, that shows what each agent is doing. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`). A task can carry an optional source and its id in an outside service
+- [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. No design yet. It gets a second view, a board (kanban) beside the map, that shows what each agent is doing. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`). A task can carry an optional source and its id in an outside service. The plan is already saved for each project; no screen uses it yet
 - [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
-- [ ] The architecture map is drawn from the code and zooms through levels, like a better C4. In order:
-  - [ ] Fix the call links that the code map shows as certain and are wrong. Approved, starting on 2026-12-29
-  - [ ] The map in levels taken from the code: projects, programs, parts and functions. Its drawing is being redone and waits for approval
-  - [ ] Follow an action across the levels. Its drawing is being redone and waits for approval
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet

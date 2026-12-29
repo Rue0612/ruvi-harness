@@ -48,7 +48,7 @@ struct LimitSetParams {
     id: Option<String>,
 }
 
-fn not_changed(err: &io::Error) -> RpcError {
+pub(super) fn not_changed(err: &io::Error) -> RpcError {
     let busy = err.kind() == io::ErrorKind::TimedOut;
     (if busy { NOT_NOW } else { AGENT_ERROR }, err.to_string())
 }
