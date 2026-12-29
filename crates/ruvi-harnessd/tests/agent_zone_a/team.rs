@@ -12,6 +12,7 @@ use super::explain::assert_unavailable;
 use super::git::git;
 use super::team_asks::is_answer;
 use super::team_clash::FIX_PROMPT;
+use super::team_decide::a_stuck_task_gets_the_users_text;
 use super::{BACKEND, Fixture, call};
 
 /// How the first message of a team's agent starts.
@@ -253,6 +254,7 @@ pub fn a_team_does_its_plan() {
         json!([])
     );
 
+    a_stuck_task_gets_the_users_text(&sup, NEVER);
     // One more agent for the stuck task, and the goal is stopped under it.
     on(&sup, "team/retry", &json!({ "task": NEVER })).unwrap();
     wait_for(&sup, NEVER, "working");

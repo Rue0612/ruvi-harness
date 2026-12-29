@@ -84,6 +84,7 @@ impl Open {
                 mask: None,
                 at: Some(at),
             }),
+            copy: None,
             cursor,
             selectable: Some(choices(&rows, |row| *row == Row::Text)),
             keys: self.keys(),

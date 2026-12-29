@@ -29,7 +29,6 @@ use crate::agent_stop::cancel_turn;
 use crate::agent_surgical::{SurgicalReads, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
-use crate::agent_test_record::TestRecord;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
@@ -209,8 +208,7 @@ impl Supervisor {
             worktree.path.clone(),
             Arc::clone(turn_mode),
         ));
-        let memory = self.memories.of(repo_root, &self.config.memory);
-        let tests = memory.map(|memory| TestRecord::new(memory, &git, &hasher));
+        let tests = self.test_record((repo_root, &worktree.id), &git, &hasher);
         let cargo = ShellCargo::new(
             Box::new(cargo),
             worktree.path.clone(),

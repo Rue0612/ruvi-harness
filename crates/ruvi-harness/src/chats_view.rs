@@ -12,8 +12,8 @@ use ruvi_harnessd::client::ClientError;
 
 use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
-    ConfirmChoice, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams, UiOpenResult,
-    UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    ConfirmChoice, ConfirmKind, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams,
+    UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -184,6 +184,7 @@ fn list(chats: &[Saved], source: &Source, cols: Option<u16>) -> View {
         cursor: None,
         selectable: None,
         field: None,
+        copy: None,
         lines: lines(chats, now(), cols),
         keys: vec![
             view_key(OPEN_KEY, OPEN, "continue"),
@@ -235,6 +236,7 @@ fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str)
                 shortcut: None,
             },
         ],
+        kind: ConfirmKind::Danger,
         cancel_id: Some(CANCEL_CHOICE.to_owned()),
         default_id: Some(CANCEL_CHOICE.to_owned()),
         // No key says yes to a delete: it takes `j` and `<CR>`.

@@ -11,6 +11,7 @@ pub mod areas;
 mod asks;
 mod brief;
 pub mod contracts;
+mod decide;
 pub mod names;
 mod queue;
 mod saved;
@@ -31,6 +32,8 @@ mod asks_tests;
 #[cfg(test)]
 mod brief_tests;
 #[cfg(test)]
+mod decide_tests;
+#[cfg(test)]
 mod queue_tests;
 #[cfg(test)]
 mod saved_tests;
@@ -49,6 +52,7 @@ use crate::plan::{Plan, Problem, Task};
 
 pub use self::asks::{AccessLimits, Asked, Call, MAX_ASKS, TOOL_REQUEST_ACCESS};
 pub use self::brief::{brief, keep_contracts, try_again};
+pub use self::decide::ChangeError;
 use self::saved::SavedTeam;
 pub use self::start_map::{START_MAP_BYTES, start_map};
 use self::talk::{Agreement, Mail, OPEN_LETTER};
@@ -81,6 +85,8 @@ pub enum TaskState {
     Stuck,
     /// The user accepted it.
     Done,
+    /// The user wants the goal without it.
+    LeftOut,
 }
 
 /// Where the whole goal is.
@@ -92,7 +98,7 @@ pub enum GoalState {
     Running,
     /// No new agent opens until the user goes on.
     Paused,
-    /// Every task is accepted.
+    /// Every task is accepted or left out.
     Done,
 }
 
@@ -194,6 +200,7 @@ impl Team {
             Stage::Review { .. } => TaskState::NeedsReview,
             Stage::Stuck => TaskState::Stuck,
             Stage::Done => TaskState::Done,
+            Stage::LeftOut => TaskState::LeftOut,
         })
     }
 
@@ -220,7 +227,7 @@ impl Team {
     #[must_use]
     pub fn goal_state(&self) -> GoalState {
         let mut works = self.work.values();
-        if works.clone().all(Work::is_done) {
+        if works.clone().all(Work::is_settled) {
             GoalState::Done
         } else if self.paused.is_some() {
             GoalState::Paused
@@ -329,6 +336,7 @@ impl Team {
         let work = self.work_mut(task)?;
         work.failures_of(agent)?;
         work.asks.clear();
+        work.counted = work.tokens;
         work.stage = Stage::Open;
         self.leave_talks(task);
         Ok(())
@@ -390,21 +398,5 @@ impl Team {
         self.doubt_users(task);
         let work = self.work(task).and_then(Work::agent);
         work.ok_or(TeamError::NotItsAgent)
-    }
-
-    /// The user wants one more agent on `task`.
-    ///
-    /// # Errors
-    ///
-    /// When it is not stuck.
-    pub fn retry(&mut self, task: &str) -> Result<(), TeamError> {
-        let work = self.work_mut(task)?;
-        if !matches!(work.stage, Stage::Stuck) {
-            return Err(TeamError::NotStuck);
-        }
-        work.stage = Stage::Open;
-        work.agents_left = 1;
-        work.failed = 0;
-        Ok(())
     }
 }

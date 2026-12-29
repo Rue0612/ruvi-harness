@@ -56,6 +56,8 @@ pub mod agent_surgical_map;
 pub mod agent_team;
 pub mod agent_team_forms;
 #[cfg(unix)]
+pub mod agent_test_note;
+#[cfg(unix)]
 pub mod agent_test_record;
 pub mod agent_turn_asks;
 pub mod agent_turn_facts;
@@ -164,6 +166,8 @@ mod supervisor_images;
 mod supervisor_join;
 mod supervisor_joined;
 #[cfg(unix)]
+mod supervisor_memory;
+#[cfg(unix)]
 mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
@@ -195,6 +199,7 @@ mod supervisor_team_back;
 #[cfg(unix)]
 mod supervisor_team_clash;
 mod supervisor_team_contracts;
+mod supervisor_team_decide;
 #[cfg(unix)]
 mod supervisor_team_review;
 mod supervisor_team_run;

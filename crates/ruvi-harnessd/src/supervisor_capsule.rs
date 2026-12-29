@@ -2,6 +2,7 @@
 //! deterministic [`collective::capsule::TaskCapsule`] turn updates and
 //! `QuotaExhausted` freeze/wait/fallback JSON-RPC handlers on [`Supervisor`].
 
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use collective::capsule::{AttachedRepo, TaskCapsule, TurnUpdate};
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 use crate::agents::AgentSlot;
 use crate::backend::lifecycle::{handle_quota_exhausted, record_turn, resume_task};
 use crate::backend::{QuotaExhaustedEvent, TurnReport};
+use crate::git_reader::ObjectId;
 use crate::supervisor::{
     INTERNAL_ERROR, REGISTRY_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
@@ -71,8 +73,12 @@ impl Supervisor {
     /// Writes what the turn that just ended changed in the capsule of its
     /// chat. Spends no tokens. `report` is `None` for a turn that failed.
     pub(crate) fn keep_capsule(&self, slot: &AgentSlot, report: Option<&TurnReport>) {
+        let info = &slot.info;
         // The project's chat changes no file, so git has nothing to say.
-        let files = (!is_project_chat(slot.chat.id())).then(|| self.work_files(slot));
+        let files = (!is_project_chat(slot.chat.id())).then(|| {
+            let files = self.work_files(&info.repo_root, &info.id);
+            files.map(|(_, base, work)| (base, work))
+        });
         let files = files.and_then(|files| files.inspect_err(|(_, err)| tell(slot, err)).ok());
         let facts = slot.stats.take_facts();
         let now = current_epoch_secs();
@@ -102,18 +108,21 @@ impl Supervisor {
         });
     }
 
-    /// The tree the agent's work is on, and that work. Accepted code is in both
-    /// trees, so it is not among the changed paths.
-    fn work_files(&self, slot: &AgentSlot) -> Result<(String, Work), RpcError> {
+    /// The commit and the tree that the work of agent `id` is on, and that
+    /// work. Accepted code is in both trees, so it is not among the changed
+    /// paths.
+    pub(crate) fn work_files(
+        &self,
+        repo_root: &Path,
+        id: &str,
+    ) -> Result<(ObjectId, String, Work), RpcError> {
         let problem = |err| err_code(WORKTREE_ERROR)(err);
-        let info = &slot.info;
-        let store =
-            WorktreeStore::open(&info.repo_root, self.collective.data_dir()).map_err(problem)?;
-        let range = store.review_range(&info.id).map_err(problem)?;
-        let base = self.with_accepted(&store, &range.fork, &range.tip)?;
-        let base = store.tree_of(base.as_str()).map_err(problem)?;
-        let work = store.work_since(&info.id, &base).map_err(problem)?;
-        Ok((base, work))
+        let store = WorktreeStore::open(repo_root, self.collective.data_dir()).map_err(problem)?;
+        let range = store.review_range(id).map_err(problem)?;
+        let commit = self.with_accepted(&store, &range.fork, &range.tip)?;
+        let base = store.tree_of(commit.as_str()).map_err(problem)?;
+        let work = store.work_since(id, &base).map_err(problem)?;
+        Ok((commit, base, work))
     }
 
     /// Keeps the task's capsule in step with the repositories it has.

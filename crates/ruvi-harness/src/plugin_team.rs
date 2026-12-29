@@ -3,7 +3,6 @@
 //! socket, which no agent has.
 
 use crate::daemon::Daemon;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +11,7 @@ use crate::daemon::DaemonClient;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::protocol::{
-    ChatMapParams, ConfirmChoice, Level, UiConfirmParams, UiPendingOpenParams,
+    ChatMapParams, ConfirmChoice, ConfirmKind, Level, UiConfirmParams, UiPendingOpenParams,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -67,32 +66,12 @@ fn question(title: &str, message: &str, choices: &[(&str, &str)]) -> UiConfirmPa
         title: cut_chars(title, MAX_TEXT),
         message: cut_chars(message, MESSAGE_LIMIT),
         choices: choices.collect(),
+        kind: ConfirmKind::Plain,
         cancel_id: Some(NOTHING.to_owned()),
         default_id: None,
         approve_id: None,
         chat: None,
     }
-}
-
-/// Why each agent gave up on `task`, and which test judged them.
-fn story(task: &Task) -> String {
-    let why = |why: &str| match why {
-        "same_failure" => "its test failed the same way too many times",
-        "limit" => "it reached its token limit",
-        "unsafe" => "its work could not be tested safely",
-        "stopped" => "you stopped it",
-        "asked_for_help" => "it asked for help",
-        "refused_work" => "it can't build on work that you accepted",
-        _ => "it ended before its work was done",
-    };
-    let mut text = format!("{}\n", task.goal);
-    for closed in task.closed() {
-        let _ = write!(text, "\n{}: {}", closed.agent, why(&closed.why));
-    }
-    if !task.test.is_empty() {
-        let _ = write!(text, "\n\nTest: {}", task.test);
-    }
-    text
 }
 
 impl Doing {
@@ -190,7 +169,7 @@ impl Doing {
     }
 
     async fn sure_to_stop(&self) -> bool {
-        let question = question(
+        let mut question = question(
             "Stop this goal?",
             &format!(
                 "{}\n\nIts agents end, and no other opens. What they did stays in their chats.",
@@ -198,6 +177,7 @@ impl Doing {
             ),
             &[(NOTHING, "Not now"), (STOP, "Stop the goal")],
         );
+        question.kind = ConfirmKind::Caution;
         self.ask(question).await.as_deref() == Some(STOP)
     }
 
@@ -241,26 +221,6 @@ impl Doing {
         let params = json!({ "agent": plan.agent, "answer": answer });
         let called = self.call("plan/answer", params).await;
         self.tell(called).await;
-    }
-
-    /// Asks what to do with a task that its agents gave up on.
-    async fn decide(self, task: Task, on_task: Value) {
-        let title = format!("{}: its agents gave up", task.id);
-        let last = task.closed().last().map(|closed| closed.agent.clone());
-        let mut choices = vec![(NOTHING, "Nothing now")];
-        if last.is_some() {
-            choices.push((OPEN, "Read what the last one did"));
-        }
-        choices.push((RETRY, "Try with a new agent"));
-        let question = question(&title, &story(&task), &choices);
-        match self.ask(question).await.as_deref() {
-            Some(OPEN) => self.open(last).await,
-            Some(RETRY) => {
-                let called = self.call("team/retry", on_task).await;
-                self.tell(called).await;
-            }
-            _ => {}
-        }
     }
 }
 
@@ -447,6 +407,8 @@ fn accept_task(client: &DaemonClient, root: &Path, agent: &str) -> Result<(), St
 
 #[path = "plugin_plan.rs"]
 mod plan;
+#[path = "plugin_stuck.rs"]
+mod stuck;
 
 #[cfg(test)]
 #[path = "plugin_team_tests.rs"]

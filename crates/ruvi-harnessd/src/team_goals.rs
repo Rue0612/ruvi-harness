@@ -26,6 +26,8 @@ use crate::team_files::TeamFiles;
 
 #[path = "team_goals_clash.rs"]
 mod clash;
+#[path = "team_goals_decide.rs"]
+mod decide;
 #[path = "team_drafts.rs"]
 mod drafts;
 #[path = "team_goals_end.rs"]

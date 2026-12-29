@@ -155,6 +155,7 @@ impl Open {
             // The rows; the notes under them take no cursor.
             selectable: Some((0..ROWS.len()).collect()),
             field: None,
+            copy: None,
             keys: vec![view_key(CHANGE_KEY, CHANGE, "change")],
         }
     }

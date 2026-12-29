@@ -116,6 +116,7 @@ pub fn list(
         cursor: None,
         selectable: None,
         field: None,
+        copy: None,
         keys: vec![
             view_key(&keys.mark, MARK, "mark"),
             view_key(&keys.split, SPLIT, "split"),
