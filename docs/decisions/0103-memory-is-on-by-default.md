@@ -7,11 +7,17 @@ Accepted, 2026-12-29. Changes §3 and §8 of the [memory design](../memory-desig
 - **Notes hold facts about the code, never conversations.** So they aren't a history of what you did, and they age by decay (§5), not by a number of days.
 - **A note has a title,** one line of up to 100 characters. A list can show titles alone, and an agent opens only the notes it needs.
 - **A note says which task found it,** because an agent's note is only for that task until it is promoted (§4).
+- **A place or a command can reach other tasks,** when you say yes to it. The design let a note pass only with a surprising result, which "the daily limit is counted in `day_spend.rs`" never has. It must name an exact place or a command that worked, never give an overview.
+- **A place that the code map already finds is no note.** The daemon checks it, never a model: it searches the map's file and symbol names for the words of the title, without the name of the place itself. When the place is among the first results, the note is refused. What stays is what names don't tell, such as "search is called `picker` here". The map holds symbols of Rust only, so in other files the check sees just file names. It also can't answer who calls what, since many links aren't resolved.
 - **Limits of a note:** 2 KiB of text and 1 to 8 anchors.
 
 **In the event log:** `note_created` can name the observation it is about, `confirmed` is your yes, and a `tombstone` says why. Nothing had written this format yet, so it is still version 1.
 
 **Order of the writes:** the event of a new note goes before its file, and the tombstone of a purge before the deletion. A crash in between leaves an event without a file, which is reported and ignored, or a purge that ends the next time the memory opens.
+
+**The switch** is `memory` in your config: `off_in` lists projects, or folders with projects, and `on = false` is for all. A path there that isn't whole is refused, or the memory would stay on where you turned it off. Off, nothing is written or read, and what was there stays until you delete it. It counts from the next start of the daemon, so a conversation never changes in the middle.
+
+**An agent never waits for its memory.** When it can't be opened or written, the daemon's log says so and the agent works without it.
 
 **Why:** Rue wants every agent to start with what the earlier ones found, without turning anything on.
 

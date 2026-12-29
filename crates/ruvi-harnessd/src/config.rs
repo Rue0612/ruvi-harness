@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::chats::DEFAULT_SAVED_CHATS_DAYS;
 use crate::config_agents::AgentConfig;
 pub use crate::config_home::{HomeConfig, KeysConfig, TeamKeys};
+pub use crate::config_memory::MemoryConfig;
 
 use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
@@ -121,6 +122,9 @@ pub struct HarnessConfig {
     /// Has the agent explain its work on the map of each review, for tokens
     /// (`docs/walkthrough-design.md` §5).
     pub explain_reviews: bool,
+    /// Whether agents keep what they find out about a project (decision
+    /// `0103`).
+    pub memory: MemoryConfig,
     /// Gives agents `propose_team` (harness decision `0031`). Off until a whole team was tried (`0038`).
     pub teams: bool,
     /// The user's own rules, told to every agent at the start of a
@@ -154,6 +158,7 @@ impl Default for HarnessConfig {
             max_env_secrets: DEFAULT_MAX_ENV_SECRETS,
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
             explain_reviews: true,
+            memory: MemoryConfig::default(),
             teams: false,
             rules: String::new(),
             agents: BTreeMap::new(),
@@ -226,6 +231,7 @@ mod tests {
             "max_finished_worktrees": 3,
             "saved_chats_days": 7,
             "explain_reviews": false,
+            "memory": { "off_in": ["/p/secret"] },
         }));
         assert_eq!(problem, None);
         assert_eq!(config.checkpoint_name, "Rue");
@@ -237,6 +243,8 @@ mod tests {
         assert_eq!(config.max_finished_worktrees, 3);
         assert_eq!(config.saved_chats_days, 7);
         assert!(!config.explain_reviews);
+        assert!(config.memory.on);
+        assert_eq!(config.memory.off_in, ["/p/secret"]);
     }
 
     #[test]
