@@ -164,6 +164,7 @@ impl Open {
                 at: Some(at),
             }),
             cursor: None,
+            copy: None,
             selectable: Some(choices(&rows, |row| *row == Row::Text)),
             keys,
         }
