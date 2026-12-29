@@ -116,6 +116,8 @@ pub struct KeysConfig {
     pub change_model: String,
     /// The home's menu: the spending limits.
     pub limits: String,
+    /// The home's menu: what the user is told of.
+    pub notifications: String,
     /// The map: changes the limit of the agent of the card, in its menu.
     pub map_limit: String,
     /// Changes the spending limits from a chat, while writing in it.
@@ -215,6 +217,7 @@ impl Default for KeysConfig {
             sign_ins: "s".to_owned(),
             change_model: "<C-a>".to_owned(),
             limits: "l".to_owned(),
+            notifications: "o".to_owned(),
             map_limit: "L".to_owned(),
             change_limit: "<C-l>".to_owned(),
             next_role: "<Tab>".to_owned(),
