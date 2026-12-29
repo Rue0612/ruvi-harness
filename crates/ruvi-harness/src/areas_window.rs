@@ -113,6 +113,7 @@ pub fn list(
         width: Some(WIDTH),
         height: Some(HEIGHT),
         list: true,
+        field: None,
         cursor: None,
         keys: vec![
             view_key(&keys.mark, MARK, "mark"),

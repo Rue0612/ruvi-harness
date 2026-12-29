@@ -64,6 +64,7 @@ impl Session {
 #[cfg(unix)]
 pub(super) const USER_ACTS: &[&str] = &[
     methods::UI_INPUT_SUBMIT,
+    methods::UI_FIELD_SUBMIT,
     methods::HOME_SHOW,
     methods::HOME_ACTION,
     methods::UI_KEY,

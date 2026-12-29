@@ -12,9 +12,9 @@ use crate::daemon::DaemonClient;
 use ruvi_harnessd::supervisor::CANCELLED;
 use ruvi_harnessd::supervisor_sign_in::SIGN_IN_OPEN;
 use ruvi_plugin_sdk::protocol::{
-    BrowserOpenParams, BrowserOpenResult, Capability, Level, METHOD_NOT_FOUND, PERMISSION_DENIED,
-    UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef,
-    methods,
+    BrowserOpenParams, BrowserOpenResult, Capability, FieldMask, Level, METHOD_NOT_FOUND,
+    PERMISSION_DENIED, UiFieldSubmitParams, UiKeyParams, UiOpenResult, UiResizedParams,
+    UiUpdateParams, View, ViewField, ViewId, ViewKind, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -28,6 +28,8 @@ use crate::sign_in_rows::{Browser, Page, Row, Screen, SignIn, screen};
 const CHOOSE: &str = "choose";
 /// The key that does.
 const CHOOSE_KEY: &str = "<CR>";
+/// What the field of a pasted code is called.
+const CODE_LABEL: &str = "Code";
 /// Size of the window, in percent of the screen.
 const WIDTH: u8 = 72;
 const HEIGHT: u8 = 60;
@@ -53,7 +55,11 @@ impl Open {
 
     fn view(&mut self) -> View {
         let Screen {
-            title, lines, rows, ..
+            title,
+            lines,
+            rows,
+            field,
+            ..
         } = self.screen();
         self.rows = rows;
         View {
@@ -63,6 +69,11 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
+            field: field.map(|at| ViewField {
+                label: CODE_LABEL.to_owned(),
+                mask: Some(FieldMask::AllButStart),
+                at: Some(at),
+            }),
             cursor: self.rows.iter().position(|row| *row != Row::Text),
             keys: vec![view_key(CHOOSE_KEY, CHOOSE, "choose")],
         }
@@ -177,7 +188,7 @@ impl SignInView {
             _ => None,
         });
         if let Some(at) = at
-            && self.start(host, at).await
+            && self.start(host, at, false).await
         {
             self.close(host).await;
         }
@@ -204,10 +215,15 @@ impl SignInView {
             Row::Text => {}
             Row::Show(at) => self.change(host, |open| open.page = Page::Agent(at)).await,
             Row::Start(at) => {
-                self.start(host, at).await;
+                self.start(host, at, false).await;
                 return true;
             }
             Row::OpenAgain => self.browse(host).await,
+            Row::PasteCode(at) => {
+                // Starting again ends the sign-in that waits for the browser.
+                self.start(host, at, true).await;
+                return true;
+            }
             Row::Close => self.close(host).await,
             Row::SignOut(at) => {
                 self.sign_out(host, at).await;
@@ -237,14 +253,65 @@ impl SignInView {
         Some((open.socket.clone(), open.agents.get(at)?.agent.clone()))
     }
 
-    /// Returns whether someone signed in.
-    async fn start(&self, host: &Host, at: usize) -> bool {
+    /// The code in a `ui/field/submit` of this window, for
+    /// [`Self::send_code`]. `None` when it isn't its own.
+    pub fn field(&self, params: &Value) -> Option<String> {
+        let UiFieldSubmitParams {
+            view: ViewId(view),
+            text,
+        } = serde_json::from_value(params.clone()).ok()?;
+        let open = self.lock();
+        let open = open.as_ref().filter(|o| o.view == view)?;
+        matches!(open.page, Page::Code(..)).then_some(text)
+    }
+
+    /// Gives the pasted `code` to the sign-in that waits for one.
+    pub async fn send_code(&self, host: &Host, code: String) {
+        let waits = self.lock().as_ref().and_then(|open| match &open.page {
+            Page::Code(at, browser) => Some((*at, browser.clone())),
+            _ => None,
+        });
+        let Some((at, browser)) = waits else { return };
+        let Some((socket, agent)) = self.place(at) else {
+            return;
+        };
+        self.change(host, |open| {
+            open.page = Page::Checking(at);
+            open.problem = None;
+        })
+        .await;
+        let sent = ask(
+            &socket,
+            "sign_in/code",
+            json!({ "agent": agent, "code": code }),
+        )
+        .await;
+        // How the sign-in ends comes from `sign_in/start`. A code that the
+        // daemon didn't take leaves it waiting.
+        if let Err(problem) = sent {
+            self.change(host, |open| {
+                if open.page == Page::Checking(at) {
+                    open.page = Page::Code(at, browser);
+                    open.problem = Some(problem);
+                }
+            })
+            .await;
+        }
+    }
+
+    /// Returns whether someone signed in. With `paste`, the user pastes the
+    /// code that the page shows.
+    async fn start(&self, host: &Host, at: usize, paste: bool) -> bool {
         let Some((socket, agent)) = self.place(at) else {
             return false;
         };
         let name = agent.clone();
         self.change(host, |open| {
-            open.page = Page::Waiting(at, Browser::NoPage);
+            open.page = if paste {
+                Page::Code(at, Browser::NoPage)
+            } else {
+                Page::Waiting(at, Browser::NoPage)
+            };
             open.address = None;
             open.problem = None;
         })
@@ -255,7 +322,7 @@ impl SignInView {
                 |ask: &str, _: &Value| Err((METHOD_NOT_FOUND, format!("unknown ask `{ask}`")));
             DaemonClient::new(socket).call_streaming(
                 "sign_in/start",
-                &json!({ "agent": agent }),
+                &json!({ "agent": agent, "paste": paste }),
                 &mut no_asks,
                 &mut |note, params| {
                     let url = params["url"].as_str().filter(|_| note == SIGN_IN_OPEN);
@@ -331,7 +398,7 @@ impl SignInView {
     /// Shows how the page got to the browser, while the sign-in still waits.
     async fn browser(&self, host: &Host, now: Browser) {
         self.change(host, |open| {
-            if let Page::Waiting(_, browser) = &mut open.page {
+            if let Page::Waiting(_, browser) | Page::Code(_, browser) = &mut open.page {
                 *browser = now;
             }
         })
@@ -369,7 +436,7 @@ impl SignInView {
 }
 
 async fn cancel(open: &Open) {
-    if let Page::Waiting(at, _) = open.page {
+    if let Page::Waiting(at, _) | Page::Code(at, _) | Page::Checking(at) = open.page {
         let agent = &open.agents[at].agent;
         // An error means that nothing waits.
         let _ = ask(&open.socket, "sign_in/cancel", json!({ "agent": agent })).await;

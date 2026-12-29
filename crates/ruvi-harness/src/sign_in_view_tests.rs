@@ -20,6 +20,7 @@ fn daemon(dir: &Path) -> Arc<Mutex<Vec<String>>> {
             "sign_in/list" => json!({ "signIns": [{
                 "agent": "claude", "name": "Claude", "program": "Claude Code",
                 "account": null, "problem": null, "missing": null, "keptIn": "/data/kept",
+                "pasteCode": true,
             }] }),
             "sign_in/start" => {
                 json!({ "account": { "name": "me", "plan": "max", "endsAt": null } })
@@ -143,4 +144,33 @@ async fn a_page_that_can_not_open_is_shown_with_why() {
         shown.contains("open-links") && shown.contains(PAGE),
         "{shown}"
     );
+}
+
+/// The window sends what the user pastes, and only for its own field.
+#[tokio::test]
+async fn a_pasted_code_goes_to_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = daemon(dir.path());
+    let mut ruvi = Ruvi::new();
+    let (view, _) = open(dir.path(), &mut ruvi).await;
+    view.lock().as_mut().unwrap().page = Page::Code(0, Browser::Opened);
+
+    let other = json!({ "view": 9, "text": "4/abc" });
+    assert_eq!(view.field(&other), None);
+    let code = view
+        .field(&json!({ "view": VIEW, "text": "4/abc" }))
+        .unwrap();
+    let (sending, host) = (view.clone(), ruvi.host.clone());
+    let sent = tokio::spawn(async move { sending.send_code(&host, code).await });
+    let shown = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    assert!(
+        text(&shown).contains("Checking the code"),
+        "{}",
+        text(&shown)
+    );
+    assert_eq!(shown["field"], Value::Null);
+    sent.await.unwrap();
+    assert!(asked.lock().unwrap().iter().any(|m| m == "sign_in/code"));
+    // A second Enter finds no field.
+    assert_eq!(view.field(&json!({ "view": VIEW, "text": "4/abc" })), None);
 }

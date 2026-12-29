@@ -37,6 +37,9 @@ pub struct SignIn {
     /// What `sites` must say first, when it doesn't.
     #[serde(default)]
     pub missing: Option<Vec<String>>,
+    /// Whether a code from the sign-in page can be pasted.
+    #[serde(default)]
+    pub paste_code: bool,
     pub kept_in: PathBuf,
 }
 
@@ -89,6 +92,10 @@ pub enum Page {
     Agent(usize),
     /// Waiting for the user to sign in with that one.
     Waiting(usize, Browser),
+    /// Waiting for the code that the sign-in page shows.
+    Code(usize, Browser),
+    /// The code was sent.
+    Checking(usize),
 }
 
 /// What `<CR>` on a line does.
@@ -99,6 +106,8 @@ pub enum Row {
     Show(usize),
     Start(usize),
     OpenAgain,
+    /// Signs in with a code in place of the browser's answer.
+    PasteCode(usize),
     /// Closes the window, which also cancels.
     Close,
     SignOut(usize),
@@ -110,6 +119,8 @@ pub struct Screen {
     pub title: String,
     pub lines: Vec<Vec<Span>>,
     pub rows: Vec<Row>,
+    /// How many lines go above the field to write in, when there is one.
+    pub field: Option<usize>,
     /// The columns of the window, when Ruvi says them.
     cols: Option<u16>,
 }
@@ -170,7 +181,9 @@ pub fn screen(agents: &[SignIn], page: &Page, problem: Option<&str>, cols: Optio
     let shown = match page {
         Page::Agents => None,
         Page::Agent(at) => one(*at).map(|one| agent(one, *at, problem, cols)),
-        Page::Waiting(at, browser) => one(*at).map(|one| waiting(one, browser, cols)),
+        Page::Waiting(at, browser) => one(*at).map(|one| waiting(one, *at, browser, cols)),
+        Page::Code(at, browser) => one(*at).map(|one| code(one, browser, problem, cols)),
+        Page::Checking(at) => one(*at).map(|one| checking(one, cols)),
     };
     shown.unwrap_or_else(|| list(agents, cols))
 }
@@ -246,29 +259,11 @@ fn never_sees(screen: &mut Screen, one: &SignIn) {
     screen.blank();
 }
 
-fn waiting(one: &SignIn, browser: &Browser, cols: Option<u16>) -> Screen {
-    let (name, program) = (clean(&one.name), clean(&one.program));
-    let mut screen = Screen::new(format!("Sign in to {name}"), cols);
-    let says = match browser {
-        Browser::NoPage => format!("{program} is getting its page ready."),
-        Browser::Asking => format!("Ruvi asks if it may open the page of {program}."),
-        Browser::Opened => {
-            format!("The page of {program} is open in your browser. Sign in there.")
-        }
-        Browser::Refused => "The browser was not opened.".to_owned(),
-        Browser::Failed(why, _) => format!("The browser did not open: {}", clean(why)),
-    };
-    screen.text(says, Style::Normal);
+fn waiting(one: &SignIn, at: usize, browser: &Browser, cols: Option<u16>) -> Screen {
+    let mut screen = Screen::new(format!("Sign in to {}", clean(&one.name)), cols);
+    screen.text(says(one, browser), Style::Normal);
     screen.blank();
-    if let Browser::Failed(_, address) = browser {
-        screen.text("Open this address yourself, as one line:", Style::Normal);
-        let address: Vec<char> = clean(address).chars().collect();
-        let columns = screen.room(0).clamp(1, ADDRESS_COLUMNS);
-        for part in address.chunks(columns) {
-            screen.text(part.iter().collect::<String>(), Style::Accent);
-        }
-        screen.blank();
-    }
+    by_hand(&mut screen, browser);
     if *browser == Browser::Refused {
         screen.text("Nobody is signed in yet.", Style::Warn);
     } else {
@@ -278,7 +273,77 @@ fn waiting(one: &SignIn, browser: &Browser, cols: Option<u16>) -> Screen {
     never_sees(&mut screen, one);
     if *browser != Browser::NoPage {
         screen.choice("Open the browser again", Row::OpenAgain);
+        if one.paste_code {
+            screen.choice("It did not work: paste a code instead", Row::PasteCode(at));
+        }
     }
+    screen.choice("Cancel", Row::Close);
+    screen
+}
+
+/// How the sign-in page got to the browser, in words.
+fn says(one: &SignIn, browser: &Browser) -> String {
+    let program = clean(&one.program);
+    match browser {
+        Browser::NoPage => format!("{program} is getting its page ready."),
+        Browser::Asking => format!("Ruvi asks if it may open the page of {program}."),
+        Browser::Opened => {
+            format!("The page of {program} is open in your browser. Sign in there.")
+        }
+        Browser::Refused => "The browser was not opened.".to_owned(),
+        Browser::Failed(why, _) => format!("The browser did not open: {}", clean(why)),
+    }
+}
+
+/// The address to open by hand, when the browser didn't open.
+fn by_hand(screen: &mut Screen, browser: &Browser) {
+    let Browser::Failed(_, address) = browser else {
+        return;
+    };
+    screen.text("Open this address yourself, as one line:", Style::Normal);
+    let address: Vec<char> = clean(address).chars().collect();
+    let columns = screen.room(0).clamp(1, ADDRESS_COLUMNS);
+    for part in address.chunks(columns) {
+        screen.text(part.iter().collect::<String>(), Style::Accent);
+    }
+    screen.blank();
+}
+
+fn code(one: &SignIn, browser: &Browser, problem: Option<&str>, cols: Option<u16>) -> Screen {
+    let title = format!("Sign in to {} with a code", clean(&one.name));
+    let mut screen = Screen::new(title, cols);
+    if let Some(problem) = problem {
+        screen.problem(problem);
+    }
+    let opened = *browser == Browser::Opened;
+    if !opened {
+        screen.text(says(one, browser), Style::Normal);
+        screen.blank();
+        by_hand(&mut screen, browser);
+    }
+    let page = if opened {
+        "that opened in your browser"
+    } else {
+        "in your browser"
+    };
+    screen.text(format!("1. Sign in on the page {page}."), Style::Normal);
+    screen.text("2. The page shows a code. Copy it.", Style::Normal);
+    screen.text("3. Paste it here and press Enter.", Style::Normal);
+    screen.blank();
+    screen.field = Some(screen.lines.len());
+    screen.blank();
+    if *browser != Browser::NoPage {
+        screen.choice("Open the browser again", Row::OpenAgain);
+    }
+    screen.choice("Cancel", Row::Close);
+    screen
+}
+
+fn checking(one: &SignIn, cols: Option<u16>) -> Screen {
+    let name = clean(&one.name);
+    let mut screen = Screen::new(format!("Sign in to {name} with a code"), cols);
+    screen.text("Checking the code…", Style::Warn);
+    screen.blank();
     screen.choice("Cancel", Row::Close);
     screen
 }

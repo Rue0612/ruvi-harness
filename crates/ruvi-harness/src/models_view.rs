@@ -123,6 +123,7 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
+            field: None,
             cursor: None,
             keys: view_keys,
         }

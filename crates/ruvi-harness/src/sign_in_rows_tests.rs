@@ -115,3 +115,36 @@ fn a_narrow_window_cuts_the_address_the_account_and_the_path() {
     let facts = lines.lines().take_while(|line| !line.starts_with("Sign"));
     assert!(facts.map(crate::fit::width).all(|columns| columns <= 30));
 }
+
+#[test]
+fn a_code_can_be_pasted_when_the_driver_takes_one() {
+    let mut one = claude();
+    let waiting = Page::Waiting(0, Browser::Opened);
+    let shown = screen(&[one.clone()], &waiting, None, None);
+    assert!(!shown.rows.contains(&Row::PasteCode(0)));
+
+    one.paste_code = true;
+    let shown = screen(&[one.clone()], &waiting, None, None);
+    assert!(shown.rows.contains(&Row::PasteCode(0)));
+    assert_eq!(shown.field, None);
+
+    let code = Page::Code(0, Browser::Opened);
+    let shown = screen(&[one.clone()], &code, None, None);
+    assert_eq!(shown.title, "Sign in to Claude with a code");
+    // The field goes under the three steps, above the choices.
+    let at = shown.field.unwrap();
+    let above: String = text(&shown).lines().take(at).collect::<Vec<_>>().join("\n");
+    assert!(
+        above.contains("3. Paste it here and press Enter."),
+        "{above}"
+    );
+    assert_eq!(&shown.rows[at..], [Row::Text, Row::OpenAgain, Row::Close]);
+
+    let shown = screen(&[one], &Page::Checking(0), None, None);
+    assert_eq!(shown.field, None);
+    assert!(
+        text(&shown).contains("Checking the code"),
+        "{}",
+        text(&shown)
+    );
+}

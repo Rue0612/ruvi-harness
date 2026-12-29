@@ -129,6 +129,14 @@ impl Plugin {
     }
 
     /// Takes a `ui/key`, of one of the lists.
+    /// The code that the user pasted in the window of sign-ins.
+    pub(super) fn field_submit(&self, params: &Value) {
+        if let Some(code) = self.home.sign_ins.field(params) {
+            let (view, host) = (self.home.sign_ins.clone(), self.host.clone());
+            tokio::spawn(async move { view.send_code(&host, code).await });
+        }
+    }
+
     pub(super) fn view_key(&self, params: Value) {
         if self.teams.key(&self.host, &params) {
             return;

@@ -62,6 +62,7 @@ impl Open {
             width: Some(WHOLE),
             height: Some(WHOLE),
             list: false,
+            field: None,
             cursor: None,
             keys,
         }
