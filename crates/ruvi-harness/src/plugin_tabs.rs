@@ -119,6 +119,7 @@ impl Plugin {
     /// Takes a `ui/flow/closed`, of whichever map it was.
     pub(super) fn flow_closed(&self, params: &Value) {
         self.map.closed(params);
+        self.roadmap.closed(params);
         if self.teams.flow_closed(params) {
             let (map, host) = (self.map.clone(), self.host.clone());
             tokio::spawn(async move { map.focus(&host).await });
@@ -302,7 +303,7 @@ impl Plugin {
 
     /// Takes a `ui/flow/action`, of a map or of a review's.
     pub(super) fn flow_action(&self, params: &Value) {
-        if self.teams.action(&self.host, params) {
+        if self.teams.action(&self.host, params) || self.roadmap.action(&self.host, params) {
             return;
         }
         match self.map.action(params) {

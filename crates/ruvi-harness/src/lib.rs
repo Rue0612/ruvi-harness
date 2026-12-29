@@ -97,6 +97,12 @@ mod review_share;
 mod review_wire;
 mod review_words;
 #[cfg(unix)]
+mod roadmap_cards;
+#[cfg(unix)]
+mod roadmap_places;
+#[cfg(unix)]
+mod roadmap_view;
+#[cfg(unix)]
 mod sign_in_rows;
 #[cfg(unix)]
 mod sign_in_view;
