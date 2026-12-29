@@ -23,6 +23,9 @@ use crate::prompt_context::PromptContext;
 
 /// Name of the command this plugin adds.
 pub const COMMAND_NAME: &str = "Harness";
+/// The command that opens the start screen for a separate agent, which a key
+/// can run.
+pub const NEW_COMMAND_NAME: &str = "HarnessNew";
 /// The command that lists the worktrees in a window, which a key can run.
 pub const WORKTREES_COMMAND_NAME: &str = "HarnessWorktrees";
 /// The command that opens the map of agents, which a key can run.
@@ -55,7 +58,7 @@ const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and <CR> o
 /// One `:harness` subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subcommand {
-    /// Open the home tab (harness decision `0022`).
+    /// Open the project's chat (harness decision `0110`).
     Home,
     /// Open the map of the running agents (harness decision `0023`).
     Map,
@@ -147,7 +150,8 @@ impl Outcome {
     }
 }
 
-/// Parses the text after `:harness`. No subcommand means the home.
+/// Parses the text after `:harness`. No subcommand means the
+/// project's chat.
 pub fn parse(args: &str) -> Result<Subcommand, String> {
     let args = args.trim();
     let (sub, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));

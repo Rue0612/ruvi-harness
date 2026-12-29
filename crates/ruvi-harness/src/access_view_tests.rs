@@ -1,0 +1,128 @@
+//! The window of a request against a fake Ruvi and a fake daemon.
+
+use std::path::Path;
+
+use tokio::task::JoinHandle;
+
+use super::*;
+use crate::access_rows::tests::access;
+use crate::test_daemon::{Ruvi, fake_calls};
+
+const VIEW: u64 = 5;
+const COMMAND: &str = "./gen.sh --all";
+
+type Asked = Arc<Mutex<Vec<Value>>>;
+
+fn daemon(dir: &Path, takes_it: bool) -> Asked {
+    let checked = json!({ "command": COMMAND, "seen": "abc", "differs": ["gen.sh"] });
+    let answers = [("access/check", checked), ("access/answer", json!({}))];
+    fake_calls(dir, &answers[..=usize::from(takes_it)])
+}
+
+fn answers(asked: &Asked) -> Vec<Value> {
+    let asked = asked.lock().unwrap();
+    let its = asked
+        .iter()
+        .filter(|call| call["method"] == "access/answer");
+    its.map(|call| call["params"].clone()).collect()
+}
+
+async fn open(dir: &Path, ruvi: &mut Ruvi) -> (AccessView, JoinHandle<Answer>) {
+    let view = AccessView::default();
+    let (shown, host, socket) = (view.clone(), ruvi.host.clone(), dir.join("daemon.sock"));
+    let asking = tokio::spawn(async move { shown.ask(&host, socket.into(), access()).await });
+    let opened = ruvi.take(methods::UI_OPEN, &json!({ "view": VIEW })).await;
+    assert_eq!(opened["field"]["label"], LABEL);
+    while view.lock().is_none() {
+        tokio::task::yield_now().await;
+    }
+    (view, asking)
+}
+
+fn key(action: &str, line: usize) -> Value {
+    json!({ "view": VIEW, "action": action, "line": line })
+}
+
+/// Writes the command, and returns the page that asks to allow it.
+async fn write(view: &AccessView, ruvi: &mut Ruvi) -> Value {
+    let text = json!({ "view": VIEW, "text": COMMAND });
+    assert!(view.submitted(&ruvi.host, &text));
+    let busy = ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(busy.get("field"), None);
+    assert_eq!(busy["keys"], json!([]));
+    ruvi.take(methods::UI_UPDATE, &Value::Null).await
+}
+
+#[tokio::test]
+async fn the_daemon_gets_what_the_user_wrote_and_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = daemon(dir.path(), true);
+    let mut ruvi = Ruvi::new();
+    let (view, asking) = open(dir.path(), &mut ruvi).await;
+    let page = write(&view, &mut ruvi).await;
+    assert_eq!(page.get("field"), None);
+    assert_eq!(answers(&asked).len(), 0, "nothing is allowed yet");
+
+    assert!(view.key(&ruvi.host, &key("always", 0)));
+    // A second key does nothing.
+    assert!(view.key(&ruvi.host, &key("once", 0)));
+    ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+    assert_eq!(asking.await.unwrap(), Answer::Always(COMMAND.to_owned()));
+    let allow = json!({ "command": COMMAND, "seen": "abc", "always": true });
+    let told = json!({
+        "repoPath": "/p", "id": "claude-1", "request": "request-1", "allow": allow
+    });
+    assert_eq!(answers(&asked), [told]);
+}
+
+/// A key of the first page that arrives late allows nothing.
+#[tokio::test]
+async fn a_key_of_another_page_chooses_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = daemon(dir.path(), true);
+    let mut ruvi = Ruvi::new();
+    let (view, _asking) = open(dir.path(), &mut ruvi).await;
+    view.key(&ruvi.host, &key("once", 0));
+    view.key(&ruvi.host, &key(ON_ALLOW, 7));
+    let page = write(&view, &mut ruvi).await;
+    let lines = page["lines"].as_array().unwrap().len();
+    for line in 0..lines {
+        assert!(view.key(&ruvi.host, &key(ON_WRITE, line)));
+    }
+    assert!(matches!(view.lock().as_ref().unwrap().page, Page::Allow(_)));
+    assert!(!view.key(&ruvi.host, &json!({ "view": 9, "action": "once" })));
+    assert_eq!(answers(&asked), [] as [Value; 0]);
+}
+
+#[tokio::test]
+async fn an_answer_that_the_daemon_refused_asks_again() {
+    let dir = tempfile::tempdir().unwrap();
+    daemon(dir.path(), false);
+    let mut ruvi = Ruvi::new();
+    let (view, asking) = open(dir.path(), &mut ruvi).await;
+    write(&view, &mut ruvi).await;
+    view.key(&ruvi.host, &key("once", 0));
+    ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    let page = ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(page["field"]["label"], LABEL);
+    assert!(page["lines"].to_string().contains(COMMAND));
+
+    // Closing it is no answer.
+    view.closed(&json!({ "view": VIEW }));
+    assert_eq!(asking.await.unwrap(), Answer::Back);
+}
+
+#[tokio::test]
+async fn denying_sends_a_no() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = daemon(dir.path(), true);
+    let mut ruvi = Ruvi::new();
+    let (view, asking) = open(dir.path(), &mut ruvi).await;
+    let line = view.lock().as_ref().unwrap().screen().cursor.unwrap();
+    view.key(&ruvi.host, &key(ON_WRITE, line));
+    ruvi.take(methods::UI_UPDATE, &Value::Null).await;
+    ruvi.take(methods::UI_CLOSE, &Value::Null).await;
+    assert_eq!(asking.await.unwrap(), Answer::Denied);
+    assert_eq!(answers(&asked)[0]["allow"], Value::Null);
+}

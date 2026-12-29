@@ -51,6 +51,10 @@ pub struct Block {
     /// The words of a tool call that may name a file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<String>,
+    /// When the daemon got it first, in seconds of Unix time. Only the
+    /// project's chat keeps it, where each message expires alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
 }
 
 /// Some blocks of a chat, in order.
@@ -259,7 +263,7 @@ impl Chats {
     /// [`Self::compact_locked`], whose failure stops nothing. It is tried
     /// again only after the log grew as much again.
     fn try_compact_locked(&self, key: &ChatKey) {
-        if let Err(err) = self.compact_locked(key) {
+        if let Err(err) = self.compact_locked(key, |_| true) {
             eprintln!("ruvi-harnessd: chat `{}` is not compacted: {err}", key.id());
             // What a full disk left half written.
             let _ = fs::remove_file(self.dir(key).join(NEW_MESSAGES_FILE));
@@ -270,11 +274,17 @@ impl Chats {
     }
 
     /// Atomically compacts `messages.jsonl` in exact first-appearance order,
-    /// keeping only the newest [`MAX_BLOCKS`] blocks. Caller holds this chat's lock.
-    fn compact_locked(&self, key: &ChatKey) -> Result<(), ChatError> {
+    /// keeping only the newest [`MAX_BLOCKS`] blocks, and of those only the
+    /// `kept` ones. Caller holds this chat's lock.
+    pub(super) fn compact_locked(
+        &self,
+        key: &ChatKey,
+        kept: impl Fn(&Block) -> bool,
+    ) -> Result<(), ChatError> {
         let dir = self.dir(key);
         let path = dir.join(MESSAGES_FILE);
-        let active = blocks(&path, &self.logs.read_bytes)?;
+        let mut active = blocks(&path, &self.logs.read_bytes)?;
+        active.retain(|_, block| kept(block));
         let new = dir.join(NEW_MESSAGES_FILE);
         let mut out = BufWriter::new(
             private_options()
@@ -464,7 +474,8 @@ fn blocks(path: &Path, read_bytes: &AtomicU64) -> io::Result<BTreeMap<usize, Blo
         if number == next {
             blocks.insert(number, block);
         } else if let Some(shown) = blocks.get_mut(&number) {
-            *shown = block;
+            let at = shown.at.or(block.at);
+            *shown = Block { at, ..block };
         }
         if blocks.len() > MAX_BLOCKS {
             blocks.pop_first();

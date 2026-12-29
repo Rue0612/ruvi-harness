@@ -30,6 +30,7 @@ fn spec<'a>(
     mcp: Option<&'a Path>,
 ) -> ZoneASpec<'a> {
     ZoneASpec {
+        read_only_worktree: false,
         worktree: root,
         git: ZoneGit {
             dir: root,
@@ -151,6 +152,7 @@ fn the_launch_mounts_the_shim_and_hides_the_helper_dir() {
     let path_var = OsString::from(root.path().join("bin"));
     let hidden = [helpers.as_path()];
     let spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &worktree,
         tmp_dir: &tmp,
         proxy_socket_dir: &proxy,

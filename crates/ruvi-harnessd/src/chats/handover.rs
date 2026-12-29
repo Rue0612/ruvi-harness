@@ -38,13 +38,7 @@ impl Chats {
     /// The conversation of `key`, for an agent that didn't have it. `None`
     /// when there is none.
     pub fn handover(&self, key: &ChatKey) -> Result<Option<String>, ChatError> {
-        let (mut blocks, mut from) = (Vec::new(), Some(0));
-        while let Some(start) = from {
-            let page = self.read(key, start)?;
-            blocks.extend(page.blocks);
-            from = page.next;
-        }
-        Ok(tell(&blocks))
+        Ok(tell(&self.all_blocks(key)?))
     }
 }
 
@@ -68,7 +62,9 @@ fn tell(blocks: &[Block]) -> Option<String> {
     Some(told.join("\n"))
 }
 
-fn line(block: &Block) -> Option<String> {
+/// `block` as a line that says who said what, when it is part of the
+/// conversation.
+pub(crate) fn line(block: &Block) -> Option<String> {
     let (_, from) = SPEAKERS.iter().find(|(kind, _)| *kind == block.kind)?;
     let text = block.text.trim();
     let end = floor_char_boundary(text, MESSAGE_BYTES);

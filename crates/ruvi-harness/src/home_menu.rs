@@ -20,7 +20,7 @@ impl State {
         let open = self.running.map(|n| format!("{n} open"));
         let count = |n: Option<usize>| n.map(|n| n.to_string()).unwrap_or_default();
         let mut menu = vec![
-            item(&self.keys.new_agent, "New agent", HomeItemKind::Write),
+            self.new_agent(item(&self.keys.new_agent, "New agent", HomeItemKind::Write)),
             HomeItem {
                 action: MAP.to_owned(),
                 note: open.unwrap_or_default(),
