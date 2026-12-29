@@ -195,6 +195,7 @@ mod supervisor_project_chat;
 mod supervisor_proof_runs;
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;
+mod supervisor_prove;
 #[cfg(unix)]
 mod supervisor_repo_cache;
 mod supervisor_review;

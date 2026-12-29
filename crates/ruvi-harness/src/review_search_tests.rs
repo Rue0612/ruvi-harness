@@ -89,7 +89,10 @@ fn a_problem_goes_to_its_box_or_its_file_or_the_first_one() {
     for id in ["sym:a", "file:b.toml"] {
         assert_eq!(shown[id]["body"], body);
         assert_eq!(shown[id]["tags"], json!(["changed", "ai"]));
-        assert_eq!(shown[id]["card"]["lines"][0][1]["text"], MAYBE.0);
+        assert_eq!(
+            shown[id]["card"]["lines"][0][1]["text"],
+            " · AI: maybe a problem"
+        );
     }
     let first = &shown[SUMMARY_NODE_ID];
     assert_eq!(
@@ -140,5 +143,68 @@ fn finding_nothing_is_no_proof_and_a_failure_says_why() {
     assert!(
         body.ends_with("No AI looked for problems: no usage left."),
         "{body}"
+    );
+}
+
+#[test]
+fn a_proof_says_what_the_harness_saw() {
+    let mut problems = Problems::default();
+    let with_test = |node: &str, text: &str| json!({ "node": node, "path": "a.rs", "line": 4, "text": text, "test": "x();" });
+    let findings = [
+        with_test("sym:a", "Now."),
+        with_test("sym:a", "Always."),
+        with_test("sym:a", "No."),
+        finding(&json!("sym:a"), "a.rs"),
+    ];
+    let answer = json!({ "findings": findings, "read": 1, "total": 1 });
+    problems.add(&reader(), &answer, &json!(0));
+    let tested = problems.untested();
+    assert_eq!(tested.len(), 3);
+    problems.proving = true;
+    assert_eq!(problems.hint(true), PROVING_HINT);
+
+    let results = json!([
+        { "outcome": "failsNow", "failed": "x(); (left: 2, right: 1)" },
+        { "outcome": "notFromChange", "failed": null },
+        { "outcome": "passes", "failed": null },
+    ]);
+    problems.proven(&tested, Ok(json!({ "results": results, "errors": [] })));
+    assert_eq!(problems.hint(true), RUNNING_HINT);
+    assert_eq!(problems.untested(), []);
+    let mut shown = Nodes::new();
+    problems.add_to(&nodes(), &mut shown);
+
+    let a = &shown["sym:a"];
+    assert_eq!(
+        a["body"],
+        "one · big found: Now.\none · big found: Always.\none · big found, not proven: Wrong.\n\n\
+         Checked, not from an AI:\nFact.\n\
+         The AI's test passed before this change and fails now: x(); (left: 2, right: 1). \
+         Only you know if that is wrong.\n\
+         The AI's test fails without this change too."
+    );
+    assert_eq!(a["card"]["lines"][0][1]["text"], " · AI: a test fails now");
+    assert_eq!(
+        (&a["kind"], &a["tags"]),
+        (&json!("risk"), &json!(["changed", "ai", "risk"]))
+    );
+    let first = shown[SUMMARY_NODE_ID]["body"].as_str().unwrap();
+    assert!(
+        first.ends_with("1 left out: the test that the AI wrote for it passes."),
+        "{first}"
+    );
+    assert_eq!(problems.filter().unwrap()["label"], "AI found 3");
+}
+
+#[test]
+fn tests_that_did_not_run_say_why_and_prove_nothing() {
+    let mut problems = Problems::example("sym:a");
+    problems.found[0].test = Some("x();".to_owned());
+    let tested = problems.untested();
+    problems.proven(&tested, Err("no sandbox.".to_owned()));
+    assert_eq!(problems.found[0].outcome(), Outcome::Unproven);
+    assert_eq!(
+        problems.notes,
+        ["Tests of problems did not run: no sandbox."]
     );
 }

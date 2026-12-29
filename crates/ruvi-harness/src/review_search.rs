@@ -14,18 +14,25 @@ use serde_json::{Value, json};
 use crate::chat_output::{clean, turn_spend};
 use crate::daemon::DaemonClient;
 use crate::review_checks::{Nodes, OpenMap, Reviewed, add_tag, add_to_line, box_of};
+use crate::review_findings::{Finding, Outcome, take_proofs};
 use crate::review_mutants::add_fact;
 use crate::review_words::with_found;
 
-/// Daemon methods: what a search would read, and the search.
+/// Daemon methods: what a search would read, the search, and running the
+/// tests of what it found.
 const SEARCH_PLAN: &str = "review/search_plan";
 const SEARCH: &str = "review/search";
+const PROVE: &str = "review/prove";
 /// What the bar says of the key while the AI reads.
 const RUNNING_HINT: &str = "looking for problems…";
+/// The same while the harness runs the tests of what was found.
+const PROVING_HINT: &str = "testing what the AI found…";
 /// The same after a search that failed, whose reason is on the first box.
 const FAILED_HINT: &str = "find problems (failed: see the first box)";
-/// What a box says when the AI found something in it, and its style.
-const MAYBE: (&str, &str) = (" · AI: maybe a problem", "warn");
+/// The style of what the first box says of problems in no box.
+const MORE_STYLE: &str = "warn";
+/// The kind and the tag of a box with a proven problem.
+const RISK: &str = "risk";
 /// Tag of those boxes, and the filter of the map that shows them.
 const AI_TAG: &str = "ai";
 /// The answer that spends nothing.
@@ -33,18 +40,6 @@ const NOT_NOW: &str = "no";
 /// Most answers a question of Ruvi takes, and the longest one, in characters.
 const MAX_CHOICES: usize = 9;
 const MAX_LABEL_CHARS: usize = 80;
-
-/// What the AI says may be wrong.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-struct Finding {
-    node: Option<String>,
-    path: String,
-    line: u32,
-    text: String,
-    /// Which AI says it.
-    #[serde(default)]
-    by: String,
-}
 
 /// What the searches on one map found.
 #[derive(Clone, Debug, Default)]
@@ -55,6 +50,8 @@ pub(crate) struct Problems {
     /// How many parts of the change were read, of how many.
     read: usize,
     total: usize,
+    /// The harness runs the tests of what was found.
+    proving: bool,
     /// Why the last search failed, if it did.
     failed: Option<String>,
 }
@@ -107,6 +104,22 @@ pub(crate) async fn run(map: &OpenMap, work: &Reviewed) {
         Err(why) => open.problems.fail(&why),
     })
     .await;
+    prove(map, work).await;
+}
+
+/// Runs the tests of what was found on `map`, and shows what they said.
+async fn prove(map: &OpenMap, work: &Reviewed) {
+    let untested = map.look(|open| open.problems.untested());
+    let Some(tested) = untested.filter(|tests| !tests.is_empty()) else {
+        return;
+    };
+    let mut params = work.params();
+    let test = |finding: &Finding| json!({ "path": finding.path, "test": finding.test });
+    params["run"] = json!(map.run);
+    params["tests"] = tested.iter().map(test).collect();
+    map.show(|open| open.problems.proving = true).await;
+    let answer = call(work, PROVE, params).await;
+    map.show(|open| open.problems.proven(&tested, answer)).await;
 }
 
 async fn call(work: &Reviewed, method: &'static str, params: Value) -> Result<Value, String> {
@@ -250,7 +263,7 @@ impl Problems {
                 by: by.clone(),
                 ..finding
             };
-            if !self.found.contains(&finding) {
+            if !self.found.iter().any(|other| other.same(&finding)) {
                 self.found.push(finding);
             }
         }
@@ -275,9 +288,38 @@ impl Problems {
         self.notes.push(note);
     }
 
+    /// The problems whose test did not run yet.
+    fn untested(&self) -> Vec<Finding> {
+        let untested = |f: &&Finding| f.test.is_some() && f.proof.is_none();
+        self.found.iter().filter(untested).cloned().collect()
+    }
+
+    /// Takes what the harness saw when it ran the tests of `tested`. One whose
+    /// own test passes shows no problem, so it goes, and is counted.
+    fn proven(&mut self, tested: &[Finding], answer: Result<Value, String>) {
+        self.proving = false;
+        let answer = answer.unwrap_or_else(|why| json!({ "errors": [why] }));
+        take_proofs(&mut self.found, tested, &answer);
+        let before = self.found.len();
+        self.found.retain(|f| f.outcome() != Outcome::Passes);
+        let gone = before - self.found.len();
+        if gone > 0 {
+            let note = "left out: the test that the AI wrote for it passes.";
+            self.notes.push(format!("{gone} {note}"));
+        }
+        if let Some(why) = answer["errors"][0].as_str() {
+            let why = clean(why);
+            let why = why.trim_end_matches('.');
+            self.notes
+                .push(format!("Tests of problems did not run: {why}."));
+        }
+    }
+
     /// What the bar says of the key, now or while it `runs`.
     pub(crate) fn hint(&self, runs: bool) -> String {
-        if runs {
+        if runs && self.proving {
+            PROVING_HINT.to_owned()
+        } else if runs {
             RUNNING_HINT.to_owned()
         } else if self.failed.is_some() {
             FAILED_HINT.to_owned()
@@ -324,28 +366,23 @@ impl Problems {
                 node["body"].as_str().unwrap_or_default(),
                 &lines
             ));
-            add_tag(node, AI_TAG);
-            if inside {
-                add_to_line(node, MAYBE.0, MAYBE.1);
-            } else {
-                add_to_line(node, &format!(" · AI: {} more", findings.len()), MAYBE.1);
+            for fact in findings.iter().filter_map(|finding| finding.fact()) {
+                add_fact(node, &fact);
             }
-        }
-    }
-}
-
-impl Finding {
-    /// As its box says it, with its place when that is `inside` no box.
-    fn said(&self, inside: bool) -> String {
-        let by = &self.by;
-        if inside {
-            format!("{by} found, not proven: {}", self.text)
-        } else {
-            let (path, line) = (&self.path, self.line);
-            format!(
-                "{by} found in {path}, line {line}, not proven: {}",
-                self.text
-            )
+            add_tag(node, AI_TAG);
+            let strongest = findings.iter().map(|finding| finding.outcome()).min();
+            let strongest = strongest.unwrap_or(Outcome::Unproven);
+            if inside {
+                let (mark, style) = strongest.mark();
+                add_to_line(node, mark, style);
+            } else {
+                let more = format!(" · AI: {} more", findings.len());
+                add_to_line(node, &more, MORE_STYLE);
+            }
+            if inside && strongest == Outcome::FailsNow {
+                node["kind"] = json!(RISK);
+                add_tag(node, RISK);
+            }
         }
     }
 }
@@ -360,6 +397,8 @@ impl Problems {
             line: 1,
             text: "Wrong.".to_owned(),
             by: "smart".to_owned(),
+            test: None,
+            proof: None,
         };
         Self {
             found: vec![finding],

@@ -149,7 +149,7 @@ impl Checks {
     pub(crate) fn closed(&self, params: &Value) {
         let closed = lock(&self.0).remove(&params["flow"].to_string());
         let Some(closed) = closed else { return };
-        for running in closed.running.iter().filter(|r| r.id == MUTATE_ACTION_ID) {
+        for running in &closed.running {
             stop(&closed.work.target, &running.run);
         }
     }

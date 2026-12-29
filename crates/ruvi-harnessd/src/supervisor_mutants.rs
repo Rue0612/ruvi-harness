@@ -36,7 +36,7 @@ const MUTANT_TARGET_DIR: &str = "target-mutant";
 const STAGING_FILE: &str = "mutant-staging";
 /// Wall-clock limit of one command on a broken body. Shorter than a proof's:
 /// the build is incremental and a broken body may loop.
-const MUTANT_RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+pub(crate) const MUTANT_RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// Deadline of the parser helper for one file's bodies.
 const STUBS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
