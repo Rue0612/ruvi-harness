@@ -19,7 +19,8 @@ const END: &str = "The rules end here.";
 
 /// What the agent is told, or `None` without any rules. Each text comes
 /// after its number of lines, so nothing in it can pass for what follows.
-pub(crate) fn tell(own: &str, project: &SavedText) -> Option<String> {
+#[must_use]
+pub fn tell(own: &str, project: &SavedText) -> Option<String> {
     let mut told = Vec::new();
     let own = own.trim();
     if !own.is_empty() {
