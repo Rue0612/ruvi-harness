@@ -48,6 +48,7 @@ use crate::supervisor::{
 };
 use crate::supervisor_accepted::Delivery;
 use crate::supervisor_images::copies_of;
+use crate::supervisor_project_chat::is_project_chat;
 use crate::supervisor_surgical_map::WorktreeMap;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
@@ -251,6 +252,9 @@ impl Supervisor {
         peer: Option<&mut dyn PeerAsk>,
     ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
+        if is_project_chat(&req.id) {
+            return self.answer_in_project_chat(req, peer);
+        }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         if req.keep {
             self.prompt_kept(&slot, req, peer)
@@ -391,6 +395,11 @@ impl Supervisor {
 
     pub(crate) fn handle_agent_cancel(&self, params: Value) -> RpcResult {
         let req: AgentIdParams = parse_params(params)?;
+        if is_project_chat(&req.id) {
+            let cancelled = self.project_chats.cancel(&self.chat_key(&req)?);
+            cancelled.map_err(err_code(AGENT_ERROR))?;
+            return Ok(json!({ "cancelled": req.id }));
+        }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         cancel_turn(&slot.cancel).map_err(err_code(AGENT_ERROR))?;
         Ok(json!({ "cancelled": req.id }))

@@ -16,6 +16,7 @@ use crate::supervisor::{
     INTERNAL_ERROR, REGISTRY_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
 };
+use crate::supervisor_project_chat::is_project_chat;
 use crate::worktrees::tree_now::Work;
 use crate::worktrees::{WorktreeStore, project_key};
 
@@ -70,8 +71,9 @@ impl Supervisor {
     /// Writes what the turn that just ended changed in the capsule of its
     /// chat. Spends no tokens. `report` is `None` for a turn that failed.
     pub(crate) fn keep_capsule(&self, slot: &AgentSlot, report: Option<&TurnReport>) {
-        let files = self.work_files(slot);
-        let files = files.inspect_err(|(_, err)| tell(slot, err)).ok();
+        // The project's chat changes no file, so git has nothing to say.
+        let files = (!is_project_chat(slot.chat.id())).then(|| self.work_files(slot));
+        let files = files.and_then(|files| files.inspect_err(|(_, err)| tell(slot, err)).ok());
         let facts = slot.stats.take_facts();
         let now = current_epoch_secs();
         let update = TurnUpdate {

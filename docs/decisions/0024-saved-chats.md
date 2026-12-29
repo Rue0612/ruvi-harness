@@ -1,6 +1,6 @@
 # 0024. Chats are saved, and go on after their agent ended
 
-Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message is now on disk, as the chat's title. Changes [0005](./0005-v1-agent-chat-tab.md): `:Harness chat` takes no id.
+Accepted, 2026-12-24. Changes [0023](./0023-map-of-agents.md): the first message is now on disk, as the chat's title. Changes [0005](./0005-v1-agent-chat-tab.md): `:Harness chat` takes no id. Changed by [0110](./0110-one-chat-for-each-project.md): in the project's chat each message expires alone, and the AI's conversation starts again.
 
 **Decision:**
 - **The daemon saves each chat** in `chats/` of its data directory: what the tab showed, and the agent's own memory (the `home_writable` directories of [0016](./0016-read-only-agent-home.md)). Only your user can read it. No sandbox sees it, except the memory, in the agent it belongs to.

@@ -170,6 +170,8 @@ impl Feed {
                 Some(Opens::File(names)) => Some(names.clone()),
                 _ => None,
             },
+            // The daemon says when.
+            at: None,
         };
         keep.saver.save(&keep.target, block);
     }

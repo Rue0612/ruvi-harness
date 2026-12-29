@@ -22,7 +22,7 @@ The agents of the config, each with the models it listed, and `now` on the one i
 
 ![The models to choose for the default role](https://raw.githubusercontent.com/Rue0612/ruvi-media/8980a0f755eff6431bed7e95a4a989840bc80f34/ruvi-harness/screens-other-2/models-ai.png)
 
-From a chat, the roles are tabs on top of the models and `This chat` comes first. From a card, the window is for that agent. A choice for a role counts for agents that start later.
+From a chat, the roles are tabs on top of the models and `This chat` comes first. From a card, the window is for that agent. A choice for a role counts for agents that start later. From the project's chat, the window opens on the models of `Orchestrator`, which answers there, and the choice counts from your next message.
 
 ## Actions
 
@@ -63,4 +63,4 @@ A popup window with a list, in two levels.
 
 ## Not built yet
 
-- Nothing starts an orchestrator yet; its choice is kept.
+- Nothing known.

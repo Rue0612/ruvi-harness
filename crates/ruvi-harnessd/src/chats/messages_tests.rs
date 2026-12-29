@@ -1,7 +1,7 @@
 //! Tests for reading a chat's log while it changes.
 
 use super::*;
-use crate::chats::{Chat, WorksFor, now};
+use crate::chats::{Chat, Talk, WorksFor, now};
 
 const PAGES_OF: u64 = 60;
 
@@ -12,6 +12,7 @@ fn block(number: u64, text: &str) -> Block {
         kind: "user".to_owned(),
         text: text.to_owned(),
         names: None,
+        at: None,
     }
 }
 
@@ -33,6 +34,7 @@ fn chat() -> (tempfile::TempDir, Chats, ChatKey) {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        talk: Talk::default(),
     };
     chats.store(&chats.hold(&key).unwrap(), &chat).unwrap();
     (dir, chats, key)
