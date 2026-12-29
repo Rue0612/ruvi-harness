@@ -51,7 +51,9 @@ async fn the_daemon_keeps_a_change_and_the_window_shows_it() {
     let socket: Daemon = dir.path().join(DEFAULT_SOCKET_NAME).into();
     let opening = view.clone();
     let opens = tokio::spawn(async move { opening.show(&host, socket, vec![1]).await });
-    ruvi.take(methods::UI_OPEN, &json!({ "view": 4 })).await;
+    let opened = ruvi.take(methods::UI_OPEN, &json!({ "view": 4 })).await;
+    // The notes under the rows take no cursor.
+    assert_eq!(opened["selectable"], json!([0, 1, 2, 3]));
     opens.await.unwrap();
 
     let key = |view: u64, line: usize| json!({ "view": view, "action": CHANGE, "line": line });
