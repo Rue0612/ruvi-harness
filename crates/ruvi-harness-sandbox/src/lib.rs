@@ -8,6 +8,8 @@
 //!   overlays, canary `.env` mounting, and hard timeout process-tree kill.
 //! - [`bounded_line`]: platform-independent bounded newline-delimited frame
 //!   reader shared across IPC and stdio boundaries.
+//! - [`slot_limit`]: platform-independent lock-free atomic slot limiter shared
+//!   across proxy and daemon connection caps.
 //! - [`mcp_bridge`]: `mcp-bridge`, the bounded stdio ↔ MCP-socket bridge an
 //!   agent in Zone A starts as its MCP server.
 //! - [`canary`]: canary token generation, `.env` honeypot substitution, and
@@ -80,6 +82,7 @@ mod running;
 mod shim_mounts;
 mod short_secret;
 mod sign_in_port;
+pub mod slot_limit;
 mod specs;
 #[cfg(unix)]
 pub mod unix_socket;

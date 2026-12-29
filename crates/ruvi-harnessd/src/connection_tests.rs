@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::SocketPeer;
+use super::{ConnectionLimiter, SocketPeer};
 use crate::peer::{AGENT_CONFIRM, AGENT_OUTPUT, PeerAsk};
 
 /// Long enough for a client thread to answer on a loaded CI machine.
@@ -146,4 +146,56 @@ fn a_notification_has_no_id() {
         note,
         json!({ "jsonrpc": "2.0", "method": AGENT_OUTPUT, "params": { "a": 1 } })
     );
+}
+
+#[test]
+fn connection_limiter_tracks_active_and_waiting_until_drop() {
+    let limiter = ConnectionLimiter::new(2);
+    assert_eq!(limiter.active(), 0);
+    assert_eq!(limiter.waiting(), 0);
+
+    let first = limiter.try_acquire().expect("first connection");
+    let second = limiter.try_acquire().expect("second connection");
+    assert_eq!(limiter.active(), 2);
+    assert_eq!(limiter.waiting(), 2);
+    assert!(limiter.try_acquire().is_none());
+
+    drop(first);
+    assert_eq!(limiter.active(), 1);
+    assert_eq!(limiter.waiting(), 1);
+
+    drop(second);
+    assert_eq!(limiter.active(), 0);
+    assert_eq!(limiter.waiting(), 0);
+}
+
+#[test]
+fn connection_limiter_only_listens_releases_waiting_without_releasing_slot() {
+    let limiter = ConnectionLimiter::new(1);
+    let mut guard = limiter.try_acquire().expect("connection slot");
+    assert_eq!(limiter.active(), 1);
+    assert_eq!(limiter.waiting(), 1);
+
+    guard.only_listens();
+    assert_eq!(limiter.active(), 1);
+    assert_eq!(limiter.waiting(), 0);
+    assert!(limiter.try_acquire().is_none());
+
+    // Calling only_listens again is idempotent and must not underflow waiting.
+    guard.only_listens();
+    assert_eq!(limiter.active(), 1);
+    assert_eq!(limiter.waiting(), 0);
+
+    drop(guard);
+    assert_eq!(limiter.active(), 0);
+    assert_eq!(limiter.waiting(), 0);
+    assert!(limiter.try_acquire().is_some());
+}
+
+#[test]
+fn connection_limiter_zero_cap_rejects() {
+    let limiter = ConnectionLimiter::new(0);
+    assert!(limiter.try_acquire().is_none());
+    assert_eq!(limiter.active(), 0);
+    assert_eq!(limiter.waiting(), 0);
 }
