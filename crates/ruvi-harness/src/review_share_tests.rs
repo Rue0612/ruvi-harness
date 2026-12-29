@@ -138,3 +138,14 @@ async fn accepted_and_undone_code_is_sent() {
     let again = json!([{ "path": "open.rs", "before": "old\n", "after": "accepted\n" }]);
     assert_eq!(next(&mut calls).await["files"], again);
 }
+
+/// Only a plain file of a size that a review can carry is read.
+#[tokio::test]
+async fn a_file_too_large_for_a_review_is_not_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.rs");
+    let large = std::fs::File::create(&path).unwrap();
+    large.set_len(MAX_REVIEW_BYTES as u64 + 1).unwrap();
+    let after = text_after(&ruvi(""), &path, &json!({})).await;
+    assert_eq!(after.err().as_deref(), Some("file too large"));
+}
