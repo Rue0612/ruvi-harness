@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 
 use ruvi_harness_sandbox::{MCP_SOCKET_NAME, ZONE_A_MCP_DIR};
 use ruvi_harnessd::agent_chat_read::TOOL_CHAT_READ;
+use ruvi_harnessd::agent_help::TOOL_RUVI_HELP;
 use ruvi_harnessd::agent_shell_cargo::TOOL_SHELL_CARGO;
 use serde_json::{Value, json};
 
@@ -23,9 +24,11 @@ use super::explain::EXPLAIN_ANSWER;
 use super::fixed_files::{TAMPER_PROMPT, tamper};
 use super::forms::{is_form_prompt, talk};
 use super::git::{GIT_PROMPT, look};
+use super::help::HELP_PROMPT;
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::plan::{self, PLAN_PROMPT};
+use super::rules::{TOLD_PROMPT, told};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
 use super::sign_in::ENDED_PROMPT;
@@ -108,16 +111,9 @@ pub fn run_fake_driver() {
                 team_asks::work(prompt, &mut || ask_permission(&mut out, &mut lines));
                 say(&mut out, &id.unwrap(), "done");
             }
-            "driver/prompt" if msg["params"]["prompt"] == SHELL_PROMPT => {
-                say(
-                    &mut out,
-                    &id.unwrap(),
-                    &tool_answer("shell", &json!({ "command": SHELL_COMMAND })),
-                );
-            }
-            "driver/prompt" if msg["params"]["prompt"] == CHAT_PROMPT => {
-                let answer = tool_answer(TOOL_CHAT_READ, &json!({ "message": 1 }));
-                say(&mut out, &id.unwrap(), &answer);
+            "driver/prompt" if one_call(&msg).is_some() => {
+                let (tool, arguments) = one_call(&msg).unwrap();
+                say(&mut out, &id.unwrap(), &tool_answer(tool, &arguments));
             }
             "driver/prompt" if msg["params"]["prompt"] == SILENT_PROMPT => {
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
@@ -144,6 +140,17 @@ pub fn run_fake_driver() {
             _ => {}
         }
     }
+}
+
+/// The tool and its arguments, for a prompt that only calls one.
+fn one_call(msg: &Value) -> Option<(&'static str, Value)> {
+    let call = match msg["params"]["prompt"].as_str()? {
+        SHELL_PROMPT => ("shell", json!({ "command": SHELL_COMMAND })),
+        HELP_PROMPT => (TOOL_RUVI_HELP, json!({ "query": "undo" })),
+        CHAT_PROMPT => (TOOL_CHAT_READ, json!({ "message": 1 })),
+        _ => return None,
+    };
+    Some(call)
 }
 
 /// Whether `prompt` is for [`team_asks::work`]. An agent that talks in forms
@@ -174,6 +181,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(TAMPER_PROMPT) => tamper(),
         Some(PROPOSE_PROMPT) => propose(),
         Some(REMEMBER_PROMPT) => remember(opened),
+        Some(TOLD_PROMPT) => told(opened),
         Some(prompt) if is_form_prompt(prompt) => talk(prompt),
         Some(prompt) if is_shared_prompt(prompt) => work_on_shared(prompt),
         Some(prompt) if is_accepted_prompt(prompt) => read_code(prompt),

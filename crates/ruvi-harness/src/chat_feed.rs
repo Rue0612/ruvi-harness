@@ -69,6 +69,9 @@ struct Keep {
 enum Call {
     /// Calls Ruvi, and waits for its answer.
     Host(&'static str, Value),
+    /// Appends streamed text to one open block; consecutive writes for the
+    /// same tab and block merge while an earlier call is in flight.
+    Write { tab: u64, block: u64, text: String },
     /// Says that every call before it was answered.
     Reached(std::sync::mpsc::Sender<()>),
 }
@@ -102,19 +105,8 @@ impl Feed {
     /// A feed for the chat in `tab`, which tells `news` when what waits for
     /// the user changes.
     pub fn new(host: Host, tab: u64, news: News) -> Self {
-        let (calls, mut rx) = mpsc::unbounded_channel::<Call>();
-        tokio::spawn(async move {
-            while let Some(call) = rx.recv().await {
-                match call {
-                    Call::Host(method, params) => {
-                        let _ = host.request::<_, Value>(method, &params).await;
-                    }
-                    Call::Reached(told) => {
-                        let _ = told.send(());
-                    }
-                }
-            }
-        });
+        let (calls, rx) = mpsc::unbounded_channel::<Call>();
+        tokio::spawn(stream::drain(host, rx));
         Self {
             tab,
             calls,

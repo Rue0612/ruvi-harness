@@ -316,9 +316,9 @@ impl Supervisor {
         slot.stats.set_turn(turn);
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
         let relay = Mutex::new(relay);
-        let metered = Metered::new(&relay, |tokens, cost| {
+        let metered = Metered::new(&relay, |amount| {
             // A tripped global cap is reported once the turn ends.
-            let _ = self.record_usage(tokens, cost);
+            let _ = self.record_usage(amount);
         });
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {

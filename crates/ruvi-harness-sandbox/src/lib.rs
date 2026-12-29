@@ -31,10 +31,14 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
+// Only on Linux does Ruvi make sandboxes to ask for.
+#[cfg(any(target_os = "linux", test))]
 mod ask;
 pub mod bounded_line;
 #[cfg(unix)]
 mod callback;
+#[cfg(any(target_os = "linux", all(unix, test)))]
+mod callback_zone;
 pub mod canary;
 mod canary_matcher;
 mod canary_patterns;
@@ -64,6 +68,8 @@ pub mod git_shim;
 pub mod mcp_bridge;
 pub mod path_guard;
 mod place;
+#[cfg(unix)]
+pub mod plain_file;
 mod policy;
 pub mod private_fs;
 mod request;

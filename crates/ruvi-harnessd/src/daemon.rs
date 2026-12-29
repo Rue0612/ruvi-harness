@@ -2,6 +2,7 @@
 //! cleanly (decision `0074`).
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -9,6 +10,7 @@ use crate::clients::{self, Clients};
 use crate::daemon_lock::DaemonLock;
 use crate::lifetime::UNUSED_GRACE;
 use crate::service_dirs::ServiceDirs;
+use crate::services::tell_work;
 use crate::shared::SharedDir;
 use crate::supervisor::Supervisor;
 use crate::trusted_config::load_trusted_config;
@@ -47,6 +49,7 @@ pub fn serve(options: Options) -> Result<(), String> {
     // never silently become default policy.
     let trusted =
         load_trusted_config(&config).map_err(|err| format!("{err} (in {})", config.display()))?;
+    let socket = services.as_deref().map(PathBuf::from);
     let services = clients::connect(services.as_deref())?;
     // Held until the process ends, so nothing of this daemon still writes
     // when the next one reads.
@@ -66,6 +69,10 @@ pub fn serve(options: Options) -> Result<(), String> {
             thread::sleep(TIDY_EVERY);
         }
     });
+    if let Some(socket) = socket {
+        let life = supervisor.life.clone();
+        thread::spawn(move || tell_work(&socket, &life));
+    }
     let close = clients.serve(&supervisor);
     let why = supervisor.wait_for_end(exit_when_unused, UNUSED_GRACE);
     supervisor.leave(why);

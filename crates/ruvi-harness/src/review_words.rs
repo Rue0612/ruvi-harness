@@ -6,11 +6,10 @@ use std::collections::BTreeMap;
 
 use crate::daemon::DaemonClient;
 use ruvi_harnessd::proofs::PROOFS_TAG;
-use ruvi_harnessd::spend_format::format_turn_spend;
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, MUTATE_NODE_ID, SUMMARY_NODE_ID, clip};
 use serde_json::{Value, json};
 
-use crate::chat_output::clean;
+use crate::chat_output::{clean, turn_spend};
 use crate::review_proofs::OpenedReview;
 
 /// Daemon method that asks the agent.
@@ -53,8 +52,7 @@ pub(crate) async fn ask(opened: &OpenedReview, kept_only: bool) -> Words {
     };
     let by_node: BTreeMap<String, String> =
         serde_json::from_value(answer["words"].clone()).unwrap_or_default();
-    let usage = &answer["turnUsage"];
-    let spend = format_turn_spend(usage["tokens"].as_u64(), usage["costMicros"].as_u64());
+    let spend = turn_spend(&answer["turnUsage"]);
     let note = match (by_node.is_empty(), spend) {
         (true, None) => None,
         (true, Some(spend)) => Some(format!("The agent explained nothing · {spend}")),
