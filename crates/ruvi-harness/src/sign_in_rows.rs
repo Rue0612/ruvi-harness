@@ -286,7 +286,7 @@ fn waiting(one: &SignIn, at: usize, browser: &Browser, cols: Option<u16>) -> Scr
     if *browser != Browser::NoPage {
         again(&mut screen, browser);
         if one.paste_code {
-            screen.choice("It did not work: paste a code instead", Row::PasteCode(at));
+            screen.choice("Paste a code instead", Row::PasteCode(at));
         }
     }
     screen.choice("Cancel", Row::Close);
