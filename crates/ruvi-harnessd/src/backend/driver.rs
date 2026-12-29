@@ -227,7 +227,7 @@ impl AgentBackend for DriverBackend {
         let mut events = Vec::new();
         let mut quota_exhausted: Option<QuotaExhaustedEvent> = None;
         let turn_timeout = self.transport.turn_timeout();
-        let raw = self.transport.ensure_transport()?.call_with_timeout(
+        let raw = self.transport.ensure_transport()?.call_turn(
             methods::PROMPT,
             &params,
             turn_timeout,

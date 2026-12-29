@@ -341,11 +341,16 @@ pub struct CancelHandle {
 }
 
 impl CancelHandle {
-    /// Asks the backend to stop the turn in flight.
+    /// Asks the backend to stop the turn in flight. In a turn that starts, it
+    /// goes right after the prompt.
     pub fn send(&self) -> Result<(), BackendError> {
-        self.writer
-            .clone()
-            .send_notification(self.method, &self.params)
+        self.writer.notify_turn(self.method, &self.params)
+    }
+
+    /// A turn starts, and lasts at most until this is dropped.
+    #[must_use]
+    pub fn turn_starts(&self) -> stdio::HeldBack {
+        self.writer.hold_back()
     }
 
     /// Closes the backend's stdin transport immediately (used by the egress

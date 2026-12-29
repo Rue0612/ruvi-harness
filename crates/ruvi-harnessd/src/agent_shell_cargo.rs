@@ -19,6 +19,7 @@ use ruvi_harness_sandbox::{
 };
 use serde_json::{Value, json};
 
+use crate::agent_test_record::TestRecord;
 use crate::agent_zone_c::{
     CommandConsole, ConsoleRun, ShellAnswer, answer_with, plain_lines, string_args,
 };
@@ -82,6 +83,7 @@ pub struct ShellCargo {
     console: Box<dyn CommandConsole>,
     worktree: PathBuf,
     mode: std::sync::Arc<TurnMode>,
+    tests: Option<TestRecord>,
 }
 
 impl ShellCargo {
@@ -97,7 +99,15 @@ impl ShellCargo {
             console,
             worktree,
             mode,
+            tests: None,
         }
+    }
+
+    /// Records how the agent's tests end, in the project's memory.
+    #[must_use]
+    pub fn with_test_record(mut self, tests: Option<TestRecord>) -> Self {
+        self.tests = tests;
+        self
     }
 
     /// Classifies and runs `arguments` (`{ "args": [...] }`).
@@ -136,7 +146,14 @@ impl ShellCargo {
         ) {
             return Err(DENY_BROKER.to_owned());
         }
-        Ok((self.console.run(&args)?, output))
+        let tests = self.tests.as_ref();
+        let tests = tests.filter(|_| output == CargoOutputKind::TestText);
+        let before = tests.and_then(TestRecord::files);
+        let run = self.console.run(&args)?;
+        if let Some(tests) = tests {
+            tests.ran(&args, before, &run);
+        }
+        Ok((run, output))
     }
 }
 

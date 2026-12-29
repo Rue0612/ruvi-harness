@@ -42,10 +42,10 @@
           "command": "/opt/ruvi/bin/ruvi-harnessd",
           "name": "ruvi-harness",
           "non_edit_tools": [
-            "collective_read_capsule",
             "output_read",
             "shell_cargo",
             "shell_git",
+            "allowed_command",
             "verify",
             "lsp_diagnostics",
             "chat_read",

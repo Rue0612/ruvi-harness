@@ -28,9 +28,10 @@ fn main() {
         uses::never_from_where_it_is(&place);
         return;
     }
-    let uses: [(&str, place::Ask); 11] = [
+    let uses: [(&str, place::Ask); 12] = [
         ("agent", uses::agent),
         ("command", uses::command),
+        ("allowed_command", uses::allowed_command),
         ("plain_command", uses::plain_command),
         ("sign_in", uses::sign_in),
         ("sign_in_in_the_browser", uses::sign_in_in_the_browser),

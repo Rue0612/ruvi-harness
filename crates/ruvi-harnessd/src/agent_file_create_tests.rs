@@ -140,13 +140,11 @@ fn paths_outside_the_worktree_and_in_git_are_refused() {
     assert!(!fx.tmp.path().join("new.rs").exists());
 }
 
-/// Plan mode neither offers nor runs the tool.
+/// Plan mode never runs the tool.
 #[test]
 fn plan_mode_creates_nothing() {
     let fx = Fixture::new();
-    assert!(fx.files(false).is_offered());
     fx.mode.set(ExecutionMode::Plan);
-    assert!(!fx.files(false).is_offered());
     assert!(fx.create("new.rs", "x\n").unwrap_err().contains("Plan"));
     assert!(!fx.root().join("new.rs").exists());
 }

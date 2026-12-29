@@ -13,6 +13,7 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | Map of the agents | [agents-map.md](agents-map.md) |
 | AI models | [models.md](models.md) |
 | Spending limits | [limits.md](limits.md) |
+| Notifications | [notifications.md](notifications.md) |
 | Worktrees | [worktrees.md](worktrees.md) |
 | Questions | [questions.md](questions.md) |
 | Pending list | [pending.md](pending.md) |

@@ -76,6 +76,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 tmp_dir: &own_tmp,
                 cargo_target_dir: None,
                 canary_env_file: None,
+                fixed_files: &[],
                 path_var: path_var.as_deref(),
                 home: None,
                 limits: ResourceLimits::console_defaults(),

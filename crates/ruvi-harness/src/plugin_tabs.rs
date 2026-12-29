@@ -21,6 +21,7 @@ use crate::home_sign_ins::SIGN_INS;
 use crate::limits_view::{Agent, LimitsView};
 use crate::models_rows::Choice;
 use crate::models_view::{Asked, For, ModelsView, Who, ask};
+use crate::notices_view::{NOTICES, NoticesView};
 use crate::team_waits::TeamWaits;
 
 /// The windows that change what the harness remembers.
@@ -28,6 +29,7 @@ use crate::team_waits::TeamWaits;
 pub(super) struct Windows {
     pub(super) models: ModelsView,
     limits: LimitsView,
+    notices: NoticesView,
 }
 
 impl Plugin {
@@ -66,8 +68,9 @@ impl Plugin {
             Some(home::WORKTREES) => self.list_worktrees(),
             Some(home::CHATS) => self.list_chats(),
             Some(home::MODELS) => self.show_models(None),
-            Some(SIGN_INS) => self.show_sign_ins(),
+            Some(SIGN_INS) => self.show_sign_ins(None),
             Some(home::LIMITS) => self.show_limits(None),
+            Some(NOTICES) => self.show_notices(),
             _ => {}
         }
     }
@@ -92,6 +95,7 @@ impl Plugin {
         self.home.sign_ins.closed(&params);
         self.windows.models.closed(&params);
         self.windows.limits.closed(&params);
+        self.windows.notices.closed(&params);
         self.teams.view_closed(&params);
         self.worktrees.closed(params);
     }
@@ -100,6 +104,7 @@ impl Plugin {
     pub(super) fn view_resized(&self, params: &Value) {
         self.windows.models.resized(&self.host, params);
         self.windows.limits.resized(&self.host, params);
+        self.windows.notices.resized(&self.host, params);
         self.saved.resized(&self.host, params);
         self.home.sign_ins.resized(&self.host, params);
         self.teams.resized(&self.host, params);
@@ -153,6 +158,16 @@ impl Plugin {
                     home.choice_changed(place).await;
                 }
             });
+        } else if let Some(choice) = self.windows.notices.key(&params) {
+            let (view, host) = (self.windows.notices.clone(), self.host.clone());
+            let home = self.home.clone();
+            let place = self.session.as_ref().map(super::Session::place);
+            tokio::spawn(async move {
+                view.set(&host, choice).await;
+                if let (Some(tab), Some(place)) = (home.tab(), place) {
+                    let _ = home.ask(tab, place).await;
+                }
+            });
         } else if let Some(id) = self.saved.key(&self.host, &params) {
             if let Some((root, session)) = self.project() {
                 self.chat(id, root, session.socket());
@@ -162,14 +177,14 @@ impl Plugin {
         }
     }
 
-    /// Opens the window of sign-ins.
-    fn show_sign_ins(&self) {
-        let Some(session) = self.session.as_ref().filter(|_| self.needs_ui("sign-ins")) else {
+    /// Opens the window of sign-ins, optionally on `agent`.
+    pub(super) fn show_sign_ins(&self, agent: Option<String>) {
+        let Some(session) = self.session.as_ref().filter(|_| self.needs_ui("sign-in")) else {
             return;
         };
         let (view, host) = (self.home.sign_ins.clone(), self.host.clone());
         let socket = session.socket();
-        tokio::spawn(async move { view.show(&host, socket, None).await });
+        tokio::spawn(async move { view.show(&host, socket, agent.as_deref()).await });
     }
 
     /// Opens the window of AI models, from the home or from a chat.
@@ -190,6 +205,16 @@ impl Plugin {
         let (view, host) = (self.windows.limits.clone(), self.host.clone());
         let (socket, keys) = (session.socket(), session.config.keys.clone());
         tokio::spawn(async move { view.show(&host, socket, keys, agent).await });
+    }
+
+    /// Opens the window of what the user is told of.
+    fn show_notices(&self) {
+        let Some(session) = self.session.clone().filter(|_| self.needs_ui("home")) else {
+            return;
+        };
+        let (view, host) = (self.windows.notices.clone(), self.host.clone());
+        let tries = session.config.notify_after_tries.clone();
+        tokio::spawn(async move { view.show(&host, session.socket(), tries).await });
     }
 
     /// Opens the window of AI models for the agent of a card.
