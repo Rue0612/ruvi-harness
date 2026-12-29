@@ -21,8 +21,10 @@ use crate::explain::PendingExplains;
 use crate::lifetime::Lifetime;
 use crate::limits::Limits;
 use crate::models::Models;
+use crate::notices::Notices;
 use crate::peer::PeerAsk;
 use crate::plan_limits::PlanLimits;
+use crate::project_memory::ProjectMemories;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::TaskRepoRegistry;
@@ -30,6 +32,7 @@ use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
+use crate::supervisor_roadmap::ROADMAP_METHODS;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
 use crate::supervisor_turns::TURN_METHODS;
@@ -98,6 +101,8 @@ pub struct Supervisor {
     pub(crate) explains: PendingExplains,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
+    /// What agents found out about each project.
+    pub(crate) memories: ProjectMemories,
     /// Bounded cache of verified `repo_path -> repo_root` resolutions.
     pub(crate) repo_cache: RepoRootCache,
     /// What teams of agents work on.
@@ -106,6 +111,8 @@ pub struct Supervisor {
     pub(crate) allowed: AllowedCommands,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
+    /// What the user wants to be told of.
+    pub(crate) notices: Notices,
     /// The plans that ran out.
     pub(crate) plans: PlanLimits,
     /// The AI models the user chose.
@@ -168,8 +175,10 @@ impl Supervisor {
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             allowed: AllowedCommands::new(collective.data_dir()),
             chats: Chats::new(collective.data_dir()),
+            memories: ProjectMemories::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),
+            notices: Notices::of(&shared),
             // Each project asks for itself, so a yes to pay never counts in another.
             plans: PlanLimits::new(collective.data_dir()),
             repo_cache: RepoRootCache::default(),
@@ -323,10 +332,13 @@ impl Supervisor {
             _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
             "plan/answer" => self.handle_plan_answer(params),
             "limit/list" => self.handle_limit_list(params),
+            "notice/list" => self.handle_notice_list(),
+            "notice/set" => self.handle_notice_set(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
             _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
+            _ if method.starts_with(ROADMAP_METHODS) => self.dispatch_roadmap(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
@@ -385,6 +397,8 @@ pub(crate) mod end;
 pub(crate) mod leases;
 #[path = "supervisor_limits.rs"]
 mod limits;
+#[path = "supervisor_notices.rs"]
+mod notices;
 #[path = "supervisor_tasks.rs"]
 mod tasks;
 
