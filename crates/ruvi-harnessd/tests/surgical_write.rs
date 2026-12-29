@@ -74,6 +74,7 @@ fn an_edit_finishes_when_the_agent_is_stopped() {
         program: "true",
         target_dir: None,
         home: None,
+        fixed: &[],
         env: &[],
         timeout: DEFAULT_CONSOLE_TIMEOUT,
     };

@@ -103,7 +103,7 @@ impl Fixture {
     fn new(place: PathBuf) -> Self {
         let table = json!({ "agents": { "tool": {
             "kind": "driver", "command": ["/bin/true"],
-            "egress_hosts": ["login.example.com"],
+            "sites": ["login.example.com"],
         } } });
         let (config, problem) = HarnessConfig::from_value(&table);
         assert_eq!(problem, None);

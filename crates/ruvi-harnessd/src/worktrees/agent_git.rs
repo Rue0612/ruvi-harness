@@ -13,15 +13,15 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use collective::private_fs::create_private_dir;
 use ruvi_harness_sandbox::ZoneGit;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use super::agent_git_hidden::HiddenFiles;
 use super::leftovers::{LOCK_SUFFIX, before_first_use};
 use super::{DOT_GIT, WorktreeError, WorktreeStore};
-use crate::chats::remove_tree;
 use crate::git::{Git, GitError};
 use crate::git_reader::ALTERNATES_FILE;
+use crate::worktrees::closed::delete;
 
 /// The file mounted over the worktree's `.git`. Directories without it are
 /// made again: `link` marks the ones from before env files were hidden.
@@ -93,7 +93,7 @@ impl AgentGit {
 
     /// Deletes it.
     pub(super) fn remove(&self) -> std::io::Result<()> {
-        match remove_tree(&self.root) {
+        match delete(&self.root) {
             Err(err) if err.kind() != ErrorKind::NotFound => Err(err),
             _ => Ok(()),
         }
@@ -228,7 +228,7 @@ impl WorktreeStore {
     ) -> Result<(), WorktreeError> {
         // What a creation that stopped halfway left was never used.
         git.remove()?;
-        create_private_dir(&git.root)?;
+        ensure_private_dir(&git.root)?;
         let format = real.run(&["rev-parse", "--show-object-format"])?;
         let format = format!("--object-format={format}");
         let root = git.root.to_string_lossy();

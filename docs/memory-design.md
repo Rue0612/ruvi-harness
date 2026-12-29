@@ -1,6 +1,6 @@
 # Memory design
 
-Accepted, 2026-12-17 (Ruvi decision 0027). It fixes what is hard to change once data is on disk. The file formats exist in `collective::memory`; the rest isn't built. Code cites the section numbers.
+Accepted, 2026-12-17 (Ruvi decision 0027), and on by default since 2026-12-29 ([decision 0103](./decisions/0103-memory-is-on-by-default.md)). It fixes what is hard to change once data is on disk. The daemon opens each project's memory and records test results in it; no agent reads it yet. Code cites the section numbers. The first text, with the source check and the options in full, is in Git: `git show 7035dfe^:docs/memory-design.md`.
 
 ## 1. Sources
 
@@ -32,14 +32,14 @@ None of them measured coding agents, so any gain has to be measured (§8).
 
 One text file per note, an append-only event log, and an index that can be rebuilt. In `<data-dir>/repos/<repo_id>/memory/`, shared by the repository's worktrees, never inside a repository or a sandbox. Directories are `0700`, files `0600`.
 
-- **`notes/<note_id>.md`**: Markdown with TOML frontmatter (`+++`): id, anchors, origin and created `seq`. Written once, never edited, only deleted.
+- **`notes/<note_id>.md`**: Markdown with TOML frontmatter (`+++`): id, title, task, anchors, origin and created `seq`. Written once, never edited, only deleted.
 - **`events/<segment>.jsonl`**: `{"v":1,"seq":N,"at":<unix ms>,"kind":"..."}`. Ids and hashes only, never text or output, so deleting a note never rewrites the log. Each append is `fsync`ed, and a broken last line is dropped.
 - **State comes from events:** `candidate`, `promoted`, `quarantined` or `invalidated`, and strength. One appended line changes it.
 - **One writer:** the daemon, or `collective` when no daemon runs, behind a lock file.
 - **The log orders, the note holds the text.** A note with no `created` event, or an event with no note, is reported and ignored.
 - **The index** is in memory and never migrated.
 
-Versions follow Ruvi decision 0026: `format.json`, one migrator per step, a backup in `memory.v<N>.bak/`, a newer version opens read-only, and unknown fields are refused. Hashes carry their type (`sha1:`, `sha256:`), so a new hash isn't a new format.
+Versions follow Ruvi decision 0026: `format.json`, one migrator per step, a backup in `memory.v<N>.bak/`, a newer version is refused and left as it is, and unknown fields are refused. A purge must also reach the backups, so the first migrator adds that. Hashes carry their type (`sha1:`, `sha256:`), so a new hash isn't a new format.
 
 **Sharing** is always your step:
 - Backup: copy the directory.
@@ -94,11 +94,11 @@ A purge really deletes. The log keeps only the `seq`, the reason and a hash.
 **Valid** means every anchor's hash matches in the tree being asked about. There's no time range, because Git history is a graph. A mismatch adds an `invalidated` event, and the note can be valid again on another branch.
 
 **Surprise** is how unlikely a result was: `-log2 P`, with `P = (same results + 1) / (all results + 2)`, over the last 32 for that key. The daemon measures it, never an agent:
-- A test: key `(cmd, anchors)`. After 20 passes, a failure is about 4.5 bits.
+- A test: key `(cmd, anchors)`. The log has the hash of the command and of the files (`HEAD` and every change). A run that tested nothing, didn't end or saw the files change isn't recorded. After 20 passes, a failure is about 4.5 bits.
 - An edit that breaks a test outside its blast radius.
 - You reject a proposal: always above the limit.
 
-**Promotion** to other tasks needs a linked event with 3 bits or more, and anchors that match now. An `agent` note also needs you to confirm it.
+**Promotion** to other tasks needs a linked event with 3 bits or more, and anchors that match now. An `agent` note also needs you to confirm it. One that gives an exact place or a command that worked needs only your yes and anchors that match, never the 3 bits ([decision 0103](./decisions/0103-memory-is-on-by-default.md)). An overview never passes this way, and neither does a place that the code map finds by name.
 
 **Decay** follows FadeMem: `v = v0·exp(-λ·t^β)`, `λ = λ_base·exp(-μ·I)`, and each use adds `Δv·(1 - v)`.
 - `v0 = min(1, surprise / 8 bits)`.
@@ -140,7 +140,7 @@ Priorities: security, then tokens, then speed.
 **Benchmark:** fixed commits, prompts and tests, some repeated in the same repository, several runs each. It compares a plain agent, the harness without memory, capsules only, and everything. A difference smaller than the normal variation proves nothing.
 
 1. **Security, no exceptions:** no note served for the wrong tree, no agent note in another task without promotion, purged text in no byte on disk, and an "ignore previous instructions" note never becomes `user`.
-2. **Tokens:** half the cost-weighted input tokens per solved task, solving just as many. Notes must also save something by themselves on repeated tasks, or they stay off by default.
+2. **Tokens:** half the cost-weighted input tokens per solved task, solving just as many. Notes must also save something by themselves on repeated tasks, or they are tuned until they do.
 3. **Speed:** with 100 simulated agents, tool calls answer in 50 ms at p99, and the index builds in 1 s.
 
 **Command shims** are in [`command-shims-design.md`](./command-shims-design.md). A forbidden command gets one fixed line, never a silent rewrite.

@@ -14,7 +14,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock, RwLockWriteGuard};
 
-use collective::private_fs::create_private_dir;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use super::closed::delete;
 use super::{
@@ -303,6 +303,6 @@ impl WorktreeStore {
 
     /// Makes the directory of this project's worktrees.
     pub(super) fn create_base(&self) -> Result<(), WorktreeError> {
-        Ok(create_private_dir(&self.base)?)
+        Ok(ensure_private_dir(&self.base)?)
     }
 }

@@ -12,13 +12,14 @@ use ruvi_harnessd::client::ClientError;
 
 use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
-    ConfirmChoice, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams,
-    UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    ConfirmChoice, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams, UiOpenResult,
+    UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chat_output::clean;
+use crate::fit;
 use crate::mode::{span, view_key};
 use ruvi_plugin_sdk::tokio::host::Host;
 
@@ -41,6 +42,8 @@ const WIDTH: u8 = 70;
 const HEIGHT: u8 = 50;
 /// Columns between the parts of a line.
 const GAP: usize = 2;
+/// A title is never cut to less.
+const LEAST_TITLE_COLUMNS: usize = 12;
 /// Told when there is nothing to list.
 const NONE: &str = "no saved chats";
 /// In the place of the first message while there is none.
@@ -76,6 +79,8 @@ pub struct Source {
 /// The open window.
 struct Open {
     view: ViewId,
+    /// The columns of the window, when Ruvi says them.
+    cols: Option<u16>,
     source: Source,
     /// The chat on each of its lines.
     chats: Vec<Saved>,
@@ -125,8 +130,8 @@ fn display_title(title: Option<&str>) -> String {
 }
 
 /// One line for each chat: its agent, when it was used, and its first
-/// message.
-fn lines(chats: &[Saved], now: u64) -> Vec<Vec<Span>> {
+/// message, cut to the `cols` columns of the window when Ruvi says them.
+fn lines(chats: &[Saved], now: u64, cols: Option<u16>) -> Vec<Vec<Span>> {
     let when = |chat: &Saved| {
         if chat.running {
             RUNNING.to_owned()
@@ -135,8 +140,12 @@ fn lines(chats: &[Saved], now: u64) -> Vec<Vec<Span>> {
         }
     };
     let widest = |of: &dyn Fn(&Saved) -> usize| chats.iter().map(of).max().unwrap_or(0) + GAP;
-    let ids = widest(&|chat| chat.id.chars().count());
-    let whens = widest(&|chat| when(chat).chars().count());
+    let ids = widest(&|chat| fit::width(&chat.id));
+    let whens = widest(&|chat| fit::width(&when(chat)));
+    let room = cols.map_or(usize::MAX, |cols| {
+        let room = usize::from(cols).saturating_sub(ids + whens);
+        room.max(LEAST_TITLE_COLUMNS)
+    });
     let line = |chat: &Saved| {
         let style = if chat.running {
             Style::Info
@@ -144,19 +153,28 @@ fn lines(chats: &[Saved], now: u64) -> Vec<Vec<Span>> {
             Style::Muted
         };
         vec![
-            span(format!("{:ids$}", chat.id), Style::Normal),
-            span(format!("{:whens$}", when(chat)), style),
-            match &chat.title {
-                Some(title) => span(clean(title).replace('\n', " "), Style::Normal),
-                None => span(NO_MESSAGE, Style::Muted),
-            },
+            span(fit::pad(&chat.id, ids), Style::Normal),
+            span(fit::pad(&when(chat), whens), style),
+            span(
+                fit::cut_end(&display_title(chat.title.as_deref()), room),
+                if chat.title.is_some() {
+                    Style::Normal
+                } else {
+                    Style::Muted
+                },
+            ),
         ]
     };
     chats.iter().map(line).collect()
 }
 
-fn list(chats: &[Saved], source: &Source) -> View {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+/// Seconds since 1970.
+fn now() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.unwrap_or_default().as_secs()
+}
+
+fn list(chats: &[Saved], source: &Source, cols: Option<u16>) -> View {
     View {
         kind: ViewKind::Float,
         title: Some("Chats".to_owned()),
@@ -164,7 +182,9 @@ fn list(chats: &[Saved], source: &Source) -> View {
         height: Some(HEIGHT),
         list: true,
         cursor: None,
-        lines: lines(chats, now.unwrap_or_default().as_secs()),
+        selectable: None,
+        field: None,
+        lines: lines(chats, now(), cols),
         keys: vec![
             view_key(OPEN_KEY, OPEN, "continue"),
             view_key(&source.delete_key, DELETE, "delete"),
@@ -300,18 +320,54 @@ impl ChatsView {
             Ok(chats) => chats,
             Err(problem) => return tell(host, Level::Warn, problem).await,
         };
-        let view = list(&chats, &source);
-        match host.request::<_, ViewRef>(methods::UI_OPEN, &view).await {
-            Ok(ViewRef { view }) => {
+        let shown = list(&chats, &source, None);
+        match host
+            .request::<_, UiOpenResult>(methods::UI_OPEN, &shown)
+            .await
+        {
+            Ok(UiOpenResult { view, cols, .. }) => {
                 *self.lock() = Some(Open {
                     view,
+                    cols: None,
                     source,
                     chats,
                     busy: false,
                 });
+                if let Some(cols) = cols {
+                    self.lay_out(host, view, cols);
+                }
             }
             Err(err) => tell(host, Level::Error, err.message).await,
         }
+    }
+
+    /// Takes a `ui/resized`.
+    pub fn resized(&self, host: &Host, params: &Value) {
+        if let Ok(params) = UiResizedParams::deserialize(params) {
+            self.lay_out(host, params.view, params.cols);
+        }
+    }
+
+    /// Draws the window again for `cols` columns, when `view` is its own and
+    /// that changes a line.
+    fn lay_out(&self, host: &Host, view: ViewId, cols: u16) {
+        let content = {
+            let mut open = self.lock();
+            let Some(shown) = open.as_mut().filter(|o| o.view == view) else {
+                return;
+            };
+            let now = now();
+            let before = lines(&shown.chats, now, shown.cols);
+            shown.cols = Some(cols);
+            if lines(&shown.chats, now, shown.cols) == before {
+                return;
+            }
+            list(&shown.chats, &shown.source, shown.cols)
+        };
+        let (host, update) = (host.clone(), UiUpdateParams { view, content });
+        tokio::spawn(async move {
+            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
+        });
     }
 
     /// Takes a `ui/key`: prompts to delete the chat, or closes the window and
@@ -386,7 +442,8 @@ impl ChatsView {
                 }
             }
             Ok(chats) => {
-                let content = list(&chats, source);
+                let cols = self.lock().as_ref().and_then(|open| open.cols);
+                let content = list(&chats, source, cols);
                 let update = UiUpdateParams { view, content };
                 let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
                 if let Some(open) = self.lock().as_mut().filter(|o| o.view == view) {

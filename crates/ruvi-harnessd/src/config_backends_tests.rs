@@ -13,7 +13,7 @@ fn claude() -> BackendConfig {
     serde_json::from_value(json!({
         "kind": "driver",
         "command": ["~/bin/ruvi-harness-claude-driver"],
-        "egress_hosts": ["api.anthropic.com"],
+        "sites": ["api.anthropic.com"],
         "env": { "ANTHROPIC_BASE_URL": "http://api.anthropic.com" },
         "inject": [{ "host": "api.anthropic.com", "header": "x-api-key", "value_file": "~/key" }],
     }))
@@ -57,14 +57,14 @@ fn validation_rejects_unsafe_tables() {
     );
 
     let mut stray = claude();
-    stray.egress_hosts.clear();
+    stray.sites.clear();
     assert!(matches!(
         stray.validate("c"),
         Err(BackendConfigError::InjectHostNotAllowed { .. })
     ));
 
     let mut ip = claude();
-    ip.egress_hosts.push("127.0.0.1".to_owned());
+    ip.sites.push("127.0.0.1".to_owned());
     assert!(matches!(
         ip.validate("c"),
         Err(BackendConfigError::BadHost { .. })
@@ -166,6 +166,8 @@ fn fixed_files_cannot_be_replaced_or_writable() {
         agent
     };
     assert_eq!(fixed(".claude/settings.json").validate("c"), Ok(()));
+    // Right in a writable directory, it is mounted read-only over it.
+    assert_eq!(fixed(".claude/projects/x.json").validate("c"), Ok(()));
     for target in ["/etc/passwd", "../escape", ".", ""] {
         let err = fixed(target).validate("c");
         assert!(
@@ -173,13 +175,20 @@ fn fixed_files_cannot_be_replaced_or_writable() {
             "{target}"
         );
     }
-    for target in [".claude", ".claude/projects", ".claude/projects/x.json"] {
+    // Deeper, the agent could move the directory between them.
+    for target in [".claude", ".claude/projects", ".claude/projects/a/x.json"] {
         let err = fixed(target).validate("c");
         assert!(
             matches!(err, Err(BackendConfigError::WritableHomeFile { .. })),
             "{target}"
         );
     }
+    let mut nested = fixed(".claude/projects/a/x.json");
+    nested.home_writable.push(".claude/projects/a".to_owned());
+    assert!(matches!(
+        nested.validate("c"),
+        Err(BackendConfigError::WritableHomeFile { .. })
+    ));
     let mut twice = fixed(".claude/settings.json");
     twice.home_fixed.push(twice.home_fixed[0].clone());
     assert!(matches!(

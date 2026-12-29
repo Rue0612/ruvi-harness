@@ -19,10 +19,12 @@ use crate::policy::SandboxPolicy;
 use crate::request::{Mount, Network, SandboxRequest};
 use crate::run_capped::wait_with_timeout;
 use crate::run_stop::RunStop;
-use crate::worktree_guards::collect_worktree_guards;
+use crate::worktree_guards::{collect_worktree_guards, fix_file};
 
 pub use crate::run_capped::MAX_ZONE_C_OUTPUT_BYTES;
-pub use crate::specs::{StubGuard, ZoneASpec, ZoneCSpec, ZoneGit, is_mount_placeholder};
+pub use crate::specs::{
+    COMMAND_TMP, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit, is_mount_placeholder,
+};
 
 /// Default wall-clock timeout for Zone C console commands.
 pub const DEFAULT_CONSOLE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -63,6 +65,10 @@ pub enum SandboxError {
     /// Command shims cannot hide the real toolchains in a mounted home.
     #[error("command shims cannot run with the toolchain home mounted")]
     ShimWithToolchainHome,
+    /// A fixed file would stand outside the worktree, or uncover what is hidden
+    /// or read-only in it.
+    #[error("cannot put a fixed file at `{}`", .0.display())]
+    FixedFile(PathBuf),
     /// A shimmed program sits where the agent can write, so no mount hides it.
     #[error("cannot cover `{program}` at {}: the agent can write there", path.display())]
     ShimUncoverable {
@@ -215,11 +221,40 @@ pub(crate) fn zone_c_request(
         spec.git.link,
         spec.canary_env_file,
     )?;
+    for (source, dest) in spec.fixed_files {
+        fix_file(&mut mounts, spec.worktree, source, dest)?;
+    }
     let target_dir = spec.cargo_target_dir;
-    let env = zone_env(spec.path_var, spec.tmp_dir, target_dir, spec.extra_env);
+    let tmp_dir = spec.tmp_inside();
+    let env = zone_env(spec.path_var, tmp_dir, target_dir, spec.extra_env);
     let program = (program, args);
-    let request = zone_request(spec.policy(), mounts, env, spec.worktree, program);
+    let policy = spec.policy();
+    if target_dir.is_some() {
+        keep_visible(&mut mounts, &policy, tmp_dir);
+        mounts.insert(tmp_dir.to_path_buf(), Mount::writable(spec.tmp_dir));
+    }
+    let mut request = zone_request(policy, mounts, env, spec.worktree, program);
+    if target_dir.is_some() {
+        request.network = Network::Own {
+            sockets: tmp_dir.to_path_buf(),
+        };
+    }
     Ok((request, guard))
+}
+
+/// Mounts what `policy` names inside `covered` where it is, so that the mount
+/// over `covered` doesn't hide it.
+fn keep_visible(mounts: &mut BTreeMap<PathBuf, Mount>, policy: &SandboxPolicy, covered: &Path) {
+    let inside = |path: &&PathBuf| *path != covered && path.starts_with(covered) && path.exists();
+    for path in policy.write.iter().filter(inside) {
+        let mount = || Mount::writable(path);
+        mounts.entry(path.clone()).or_insert_with(mount);
+    }
+    let read = policy.read.iter().chain(&policy.execute);
+    for path in read.filter(inside) {
+        let mount = || Mount::read_only(path);
+        mounts.entry(path.clone()).or_insert_with(mount);
+    }
 }
 
 /// The environment of both zones, with `extra` last.

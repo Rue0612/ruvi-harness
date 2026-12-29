@@ -32,8 +32,9 @@ const HOME_DIR: &str = "home";
 /// Where Git says its helpers are. The real place differs between computers,
 /// and so would the order of the mounts.
 const GIT_HELPERS_DIR: &str = "git-core";
-/// The same beginning on every computer: mounts are sorted by it.
-const PARENT: &str = "/tmp";
+/// The same beginning on every computer: mounts are sorted by it. Not `/tmp`:
+/// a command has one of its own, and a real service's data is never there.
+const PARENT: &str = "/var/tmp";
 /// Length of a shim's name, which is a hash of the project's path.
 const SHIM_NAME_LEN: usize = 32;
 /// Names with a number or a random part, and what is written for them.

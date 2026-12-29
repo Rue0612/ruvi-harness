@@ -21,11 +21,12 @@ use crate::agent_stop::{SharedBackend, end_backend};
 use crate::agent_turn_asks::TurnAsks;
 pub(crate) use crate::agents_launch::harness_mcp_servers;
 pub use crate::agents_launch::{LaunchError, LaunchInputs, launch};
-use crate::backend::CancelHandle;
-use crate::chats::{ChatKey, Hold, remove_tree};
+use crate::backend::{BackendKind, CancelHandle};
+use crate::chats::{ChatKey, Hold};
 use crate::sign_in::Renewal;
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
+use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentLock};
 
 /// Directory under the daemon data dir holding one directory per agent.
@@ -55,12 +56,15 @@ pub struct AgentInfo {
 
 /// An agent in `agent/list`, with what it does now.
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ListedAgent {
     /// What the agent is.
     #[serde(flatten)]
     pub info: AgentInfo,
     /// The model of its next turn, or `None` for the one it uses by itself.
     pub model: Option<String>,
+    /// Whether the agent's backend accepts image attachments.
+    pub supports_images: bool,
     /// What it does.
     #[serde(flatten)]
     pub doing: Doing,
@@ -103,6 +107,8 @@ impl Claim {
 pub struct AgentSlot {
     /// What the agent is.
     pub info: AgentInfo,
+    /// What kind of backend runs this agent.
+    pub kind: BackendKind,
     /// Where copies of the images sent to the agent go; `None` when its
     /// backend takes none.
     pub images_dir: Option<PathBuf>,
@@ -190,7 +196,10 @@ impl AgentSlot {
         if let Some(mut res) = taken {
             res.proxy.shutdown();
             res.mcp.shutdown();
-            let _ = remove_tree(&res.agent_dir);
+            if let Err(err) = delete(&res.agent_dir) {
+                let dir = res.agent_dir.display();
+                eprintln!("ruvi-harnessd: the agent's directory {dir} is not removed: {err}");
+            }
         }
     }
 }
@@ -267,6 +276,7 @@ impl AgentTable {
         let listed = |slot: &Arc<AgentSlot>| ListedAgent {
             info: slot.info.clone(),
             model: slot.model().next.clone(),
+            supports_images: slot.images_dir.is_some(),
             doing: slot.activity.doing(),
         };
         self.lock().values().map(listed).collect()

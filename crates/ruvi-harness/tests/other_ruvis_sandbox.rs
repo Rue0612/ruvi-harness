@@ -4,6 +4,7 @@
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -114,8 +115,11 @@ fn daemon(data: &Path) {
         while let Ok(mut stream) = socket.accept() {
             let mut line = String::new();
             let mut input = BufReader::new(stream.try_clone().unwrap());
-            input.read_line(&mut line).unwrap();
-            let request: Value = serde_json::from_str(&line).unwrap();
+            let _ = input.read_line(&mut line);
+            // A plugin that was killed may leave no request, or half of one.
+            let Ok(request) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
             let agent = json!({ "id": "c-1", "repoRoot": "/q", "worktree": "/wt",
                 "state": "waiting", "task": "t", "now": "Bash: ls" });
             let answer = json!({ "id": request["id"], "result": { "agents": [agent], "seen": 1 } });
@@ -134,6 +138,8 @@ fn plugins_in_their_own_sandboxes_tell_each_other() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().canonicalize().unwrap();
     daemon(&data);
+    // As one that is killed right after it connects, before it asks.
+    drop(UnixStream::connect(data.join(DEFAULT_SOCKET_NAME)).unwrap());
     let mut here = Plugin::start(&data, "/p");
     let there = Plugin::start(&data, "/q");
     assert_eq!(here.pending(), ["q · c-1"]);

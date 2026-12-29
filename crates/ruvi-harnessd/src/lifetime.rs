@@ -166,6 +166,7 @@ impl Lifetime {
 
     fn busy(&self, state: &mut State, kind: Kind) -> Busy {
         state.running[kind as usize] += 1;
+        self.0.changed.notify_all();
         Busy {
             shared: Arc::clone(&self.0),
             kind,
@@ -284,6 +285,13 @@ impl Lifetime {
                 waited.unwrap_or_else(PoisonError::into_inner)
             };
         }
+    }
+
+    /// Waits until a turn runs, or with `working` false until none does.
+    pub fn wait_until_working(&self, working: bool) {
+        let other = |state: &mut State| (state.count(Kind::Turn) > 0) != working;
+        let waited = self.0.changed.wait_while(self.0.lock(), other);
+        drop(waited);
     }
 
     /// Waits up to `longest` until nothing of `kinds` runs.

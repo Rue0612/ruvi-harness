@@ -13,8 +13,8 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
-use collective::private_fs::create_private_dir;
 use rustix::fs::{Access, access};
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use super::agent_git::{
     CONFIG_FILE, OBJECTS_DIR, PACK_DIR, PACK_PREFIX, SHALLOW_FILE, file_settings,
@@ -23,9 +23,9 @@ use super::ignored::{in_a_sandbox, read_rules};
 use super::photo::EXCLUDE_FILE;
 use super::records::canonical;
 use super::{BRANCH_PREFIX, WORKTREES_DIR, WorktreeError, WorktreeStore, leftovers, project_key};
-use crate::chats::remove_tree;
 use crate::git::{Git, GitError};
 use crate::git_reader::{ALTERNATES_FILE, alternates_line, write_atomically};
+use crate::worktrees::closed::delete;
 
 /// Directory under the data directory with the repository of every project.
 pub const GIT_DIR: &str = "git";
@@ -229,10 +229,10 @@ fn make(project_dir: &Path, own: &Path) -> Result<(), WorktreeError> {
     let name = own.file_name().unwrap_or_default();
     let half = own.with_file_name(MAKING_DIR).join(name);
     if fs::symlink_metadata(&half).is_ok() {
-        remove_tree(&half)?;
+        delete(&half)?;
     }
     for dir in DIRS {
-        create_private_dir(&half.join(dir))?;
+        ensure_private_dir(&half.join(dir))?;
     }
     let lender = alternates_line(&project_dir.join(OBJECTS_DIR)).map_err(io::Error::other)?;
     write_atomically(&half.join(OBJECTS_DIR).join(ALTERNATES_FILE), &lender)?;

@@ -10,7 +10,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use collective::private_fs::create_private_dir;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use super::agent_git::{CONFIG_FILE, INDEX_FILE, OBJECTS_DIR, settings_of};
 use super::changes::{exclude, nested_repositories};
@@ -19,9 +19,9 @@ use super::leftovers::LOCK_SUFFIX;
 use super::scratch::scratch_git;
 use super::tree_draft::TreeDraft;
 use super::{DOT_GIT, Identity, WorktreeError, WorktreeStore};
-use crate::chats::remove_tree;
 use crate::git::{Git, GitError};
 use crate::git_reader::{ALTERNATES_FILE, alternates_line};
+use crate::worktrees::closed::delete;
 
 /// The repository's directory, next to its worktrees.
 const REPO_DIR: &str = "copy";
@@ -147,7 +147,7 @@ impl<'a> Photo<'a> {
         // Git passes over this mark only at the start of a file.
         let [ignored, own] =
             [ignored, &own].map(|text| text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text));
-        create_private_dir(&git_dir.join(OBJECTS_INFO))?;
+        ensure_private_dir(&git_dir.join(OBJECTS_INFO))?;
         fs::write(git_dir.join(EXCLUDE_FILE), [ignored, own].join(&b'\n'))?;
         let git = Git::in_worktree(git_dir, &self.project.repo_root);
         self.seed_index(&git, &head)?;
@@ -197,7 +197,7 @@ impl<'a> Photo<'a> {
             remove_file(&git_dir.join(file))?;
         }
         for entry in own_objects(&git_dir.join(OBJECTS_DIR))? {
-            remove_tree(&entry)?;
+            delete(&entry)?;
         }
         Ok(())
     }
@@ -206,7 +206,7 @@ impl<'a> Photo<'a> {
 /// Makes the repository at `root`, which borrows the objects of `project`
 /// and takes from its configuration only how files compare.
 fn create(project: &WorktreeStore, root: &Path) -> Result<(), WorktreeError> {
-    create_private_dir(root)?;
+    ensure_private_dir(root)?;
     let real = project.project();
     let format = real.run(&["rev-parse", "--show-object-format"])?;
     let format = format!("--object-format={format}");
@@ -260,7 +260,7 @@ fn wipe(dir: &Path, worktrees: &[&str]) -> std::io::Result<()> {
         scratch_git(&dir.join(name)).remove()?;
     }
     for name in worktrees.iter().chain([&REPO_DIR]) {
-        match remove_tree(&dir.join(name)) {
+        match delete(&dir.join(name)) {
             Err(err) if err.kind() != ErrorKind::NotFound => return Err(err),
             _ => {}
         }

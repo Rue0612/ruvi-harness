@@ -20,7 +20,8 @@
         {
           "id": "sonnet",
           "label": "Sonnet",
-          "context_window": null
+          "context_window": null,
+          "resolved_model": "claude-sonnet-5"
         }
       ],
       "supportsFork": false,
@@ -41,11 +42,10 @@
           "command": "/opt/ruvi/bin/ruvi-harnessd",
           "name": "ruvi-harness",
           "non_edit_tools": [
-            "collective_read_capsule",
             "output_read",
             "shell_cargo",
             "shell_git",
-            "shell",
+            "allowed_command",
             "verify",
             "lsp_diagnostics",
             "chat_read",
@@ -54,7 +54,8 @@
             "repo_map",
             "list_files",
             "search_text",
-            "propose_team"
+            "propose_team",
+            "ruvi_help"
           ]
         }
       ]
@@ -124,6 +125,13 @@
     "usage_partial": {
       "type": "usage",
       "input_tokens": 42
+    },
+    "usage_cached": {
+      "type": "usage",
+      "input_tokens": 115,
+      "cached_input_tokens": 100,
+      "output_tokens": 7,
+      "cost_micros": 12346
     },
     "usage_cost_only": {
       "type": "usage",

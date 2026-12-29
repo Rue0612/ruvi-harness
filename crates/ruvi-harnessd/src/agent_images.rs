@@ -4,12 +4,13 @@
 //! only of files whose bytes say they are an image (harness decision 0065).
 
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use ruvi_harness_sandbox::plain_file::{LastLink, open_plain, read_small};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use crate::backend::BackendCapabilities;
@@ -17,7 +18,7 @@ use crate::backend::BackendCapabilities;
 /// The folder of the copies, in the agent's home.
 pub(crate) const IMAGES_DIR: &str = ".ruvi-images";
 /// Largest image sent, what the model APIs accept.
-const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 /// Most images of one message, and most shown from one turn.
 const MAX_IMAGES: usize = 8;
 /// Longest start of a file that says what it is.
@@ -52,17 +53,11 @@ fn refused(path: &Path, why: &str) -> io::Error {
 
 /// The bytes and extension of the image at `path`.
 fn read_image(path: &Path) -> io::Result<(Vec<u8>, &'static str)> {
-    // Looked at before opening: opening a pipe would block the turn.
-    if !fs::metadata(path)?.is_file() {
-        return Err(refused(path, "not a file"));
-    }
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_IMAGE_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(refused(path, "larger than 5 MB"));
-    }
+    let bytes = read_small(path, MAX_IMAGE_BYTES).map_err(|err| match err.kind() {
+        io::ErrorKind::InvalidInput => refused(path, "not a file"),
+        io::ErrorKind::FileTooLarge => refused(path, "larger than 5 MB"),
+        _ => err,
+    })?;
     let extension =
         extension_of(&bytes).ok_or_else(|| refused(path, "not a PNG, JPEG, GIF or WebP image"))?;
     Ok((bytes, extension))
@@ -103,12 +98,13 @@ pub(crate) fn images_among(root: &Path, changed: &[String]) -> BTreeSet<Seen> {
         .iter()
         .filter_map(|relative| {
             let path = root.join(relative);
-            let meta = fs::symlink_metadata(&path).ok()?;
-            if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES {
+            let mut file = open_plain(&path, LastLink::Refuse).ok()?;
+            let meta = file.metadata().ok()?;
+            if meta.len() > MAX_IMAGE_BYTES as u64 {
                 return None;
             }
             let mut head = [0; MAGIC_BYTES];
-            let read = File::open(&path).ok()?.read(&mut head).ok()?;
+            let read = file.read(&mut head).ok()?;
             extension_of(head.get(..read)?)?;
             Some((path, meta.modified().ok()?, meta.len()))
         })

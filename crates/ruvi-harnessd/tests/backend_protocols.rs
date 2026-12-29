@@ -90,6 +90,7 @@ fn test_acp_happy_path_and_fail_closed_permission() {
         report.events.get(2),
         Some(&AgentEvent::Usage {
             input_tokens: None,
+            cached_input_tokens: None,
             output_tokens: None,
             cost_micros: Some(45_000),
         })
@@ -424,6 +425,7 @@ fn emit_driver_prompt_events(writer: &mut std::io::StdoutLock<'_>, id: Option<&V
         },
         AgentEvent::Usage {
             input_tokens: Some(120),
+            cached_input_tokens: None,
             output_tokens: Some(45),
             cost_micros: Some(800),
         },

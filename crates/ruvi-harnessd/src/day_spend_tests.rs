@@ -16,6 +16,7 @@ fn spent(day: &str, tokens: u64, cost_micros: u64) -> Spent {
     Spent {
         day: day.to_owned(),
         tokens,
+        cached_tokens: 0,
         cost_micros,
     }
 }
@@ -24,12 +25,12 @@ fn spent(day: &str, tokens: u64, cost_micros: u64) -> Spent {
 fn closing_ruvi_keeps_the_count_and_a_new_day_clears_it() {
     let dir = tempfile::tempdir().unwrap();
     let first = service(dir.path());
-    first.add(2, 1);
+    first.add(Amount::new(2, 1));
     assert!(
         !first.starts(TODAY).unwrap(),
         "the first day clears nothing"
     );
-    first.add(5, 4);
+    first.add(Amount::new(5, 4));
 
     let again = service(dir.path());
     assert_eq!(again.now(), spent(TODAY, 7, 5));
@@ -50,7 +51,7 @@ fn what_all_services_spend_is_one_count() {
             scope.spawn(|| {
                 let own = service(dir.path());
                 for _ in 0..TURNS {
-                    own.add(3, 2);
+                    own.add(Amount::new(3, 2));
                 }
             });
         }
@@ -64,10 +65,10 @@ fn a_new_day_that_one_service_starts_is_new_for_all() {
     let dir = tempfile::tempdir().unwrap();
     let (one, other) = (service(dir.path()), service(dir.path()));
     one.starts(TODAY).unwrap();
-    other.add(9, 9);
+    other.add(Amount::new(9, 9));
     assert!(one.starts(TOMORROW).unwrap());
     assert!(!other.starts(TOMORROW).unwrap(), "once");
-    other.add(1, 0);
+    other.add(Amount::new(1, 0));
     assert_eq!(one.now(), spent(TOMORROW, 1, 0));
 }
 
@@ -79,7 +80,7 @@ fn a_count_that_is_deleted_or_damaged_never_goes_down() {
     let file = dir.path().join(SPEND_FILE);
     let own = service(dir.path());
     own.starts(TODAY).unwrap();
-    own.add(7, 5);
+    own.add(Amount::new(7, 5));
     fs::remove_file(&file).unwrap();
     assert_eq!(own.now(), spent(TODAY, 7, 5));
     assert_eq!(own.sure().unwrap(), spent(TODAY, 7, 5));
@@ -97,7 +98,7 @@ fn a_count_that_is_deleted_or_damaged_never_goes_down() {
         }
         assert_eq!(fs::read_to_string(&file).unwrap(), damaged, "it stays");
     }
-    own.add(1, 0);
+    own.add(Amount::new(1, 0));
     assert_eq!(own.now(), spent(TODAY, 8, 5));
     fs::remove_file(&file).unwrap();
     own.keep().unwrap();
@@ -110,12 +111,12 @@ fn what_can_not_be_written_counts_and_is_written_later() {
     let dir = tmp.path().join("shared");
     fs::write(&dir, "in the way").unwrap();
     let own = service(&dir);
-    own.add(7, 5);
+    own.add(Amount::new(7, 5));
     assert_eq!(own.now(), spent("", 7, 5));
     assert!(own.keep().is_err());
     assert!(own.starts(TODAY).is_err());
     fs::remove_file(&dir).unwrap();
-    service(&dir).add(1, 1);
+    service(&dir).add(Amount::new(1, 1));
     assert_eq!(own.now(), spent("", 8, 6));
     own.keep().unwrap();
     assert_eq!(service(&dir).now(), spent("", 8, 6));
@@ -130,7 +131,7 @@ fn what_the_others_can_not_hear_is_no_sure_count() {
     let in_the_way = dir.path().join(format!("{SPEND_FILE}.new"));
     fs::create_dir(&in_the_way).unwrap();
     let own = service(dir.path());
-    own.add(7, 5);
+    own.add(Amount::new(7, 5));
     assert_eq!(own.now(), spent("", 7, 5));
     assert!(own.sure().is_err());
     fs::remove_dir(&in_the_way).unwrap();
@@ -152,4 +153,27 @@ fn days_are_dates() {
     }
     assert!(is_day(&today()));
     assert!(!is_day("27/12/2026") && !is_day(""));
+}
+
+/// Tokens read again from a cache are kept apart, also on disk, and a file
+/// from before they were counted still reads.
+#[test]
+fn cached_tokens_are_counted_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let one = service(dir.path());
+    one.starts(TODAY).unwrap();
+    let old = format!(r#"{{"day":"{TODAY}","tokens":7,"costMicros":5}}"#);
+    fs::write(dir.path().join(SPEND_FILE), old).unwrap();
+    assert_eq!(one.now(), spent(TODAY, 7, 5));
+
+    let only_cached = Amount {
+        cached_tokens: 90,
+        ..Amount::default()
+    };
+    one.add(only_cached);
+    let expected = Spent {
+        cached_tokens: 90,
+        ..spent(TODAY, 7, 5)
+    };
+    assert_eq!(service(dir.path()).now(), expected);
 }

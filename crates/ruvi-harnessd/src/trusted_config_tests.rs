@@ -195,3 +195,16 @@ fn the_old_fallback_backends_key_names_fallback_agents() {
          is now fallback_agents"
     );
 }
+
+#[test]
+fn the_users_rules_are_read_whole_or_refused() {
+    let raw = |rules: &str| {
+        let text = format!("[plugin.ruvi-harness.config]\nrules = \"\"\"\n{rules}\"\"\"\n");
+        parse_trusted_config(&text)
+    };
+    assert_eq!(raw("One.\nTwo.\n").unwrap().rules, "One.\nTwo.\n");
+    let longest = "a".repeat(MAX_OWN_RULES_BYTES);
+    assert_eq!(raw(&longest).unwrap().rules, longest);
+    let err = raw(&format!("{longest}a")).unwrap_err();
+    assert!(matches!(err, TrustedConfigError::RulesTooLong), "{err}");
+}

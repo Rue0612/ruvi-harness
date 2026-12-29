@@ -199,6 +199,7 @@ impl Supervisor {
         if let Err(err) = kept {
             eprintln!("ruvi-harnessd: chat `{}`: {err}", slot.chat.id());
         }
+        self.start_capsule(slot);
     }
 
     /// Notes that the agent of `key` does a task of a team.
@@ -227,7 +228,9 @@ impl Supervisor {
 
     /// Deletes a chat that is not to be kept now that its agent ended.
     pub(crate) fn tidy_chat(&self, key: &ChatKey) {
-        if let Err(err) = self.chats.tidy(key, self.config.saved_chats_days) {
+        let awaited = |key: &_| self.goals.await_chat(key);
+        let days = self.config.saved_chats_days;
+        if let Err(err) = self.chats.tidy(key, days, awaited) {
             eprintln!("ruvi-harnessd: chat `{}` is not deleted: {err}", key.id());
         }
     }
@@ -235,11 +238,12 @@ impl Supervisor {
     /// Deletes the chats and the explanations of every project that were not
     /// used for `saved_chats_days`.
     pub fn tidy_chats(&self) {
-        if let Err(err) = self.chats.tidy_all(self.config.saved_chats_days) {
+        let awaited = |key: &_| self.goals.await_chat(key);
+        let days = self.config.saved_chats_days;
+        if let Err(err) = self.chats.tidy_all(days, awaited) {
             eprintln!("ruvi-harnessd: old chats are not deleted: {err}");
         }
-        let days = DAY * self.config.saved_chats_days;
-        forget_unused(self.collective.data_dir(), days);
+        forget_unused(self.collective.data_dir(), DAY * days);
     }
 }
 

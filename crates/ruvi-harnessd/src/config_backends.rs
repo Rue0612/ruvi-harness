@@ -15,7 +15,7 @@ use crate::spend::SpendCap;
 use crate::trusted_config::HOME_ENV;
 
 /// Prefix of a config path relative to the user's home directory.
-const HOME_PREFIX: &str = "~/";
+pub(crate) const HOME_PREFIX: &str = "~/";
 /// Environment variables the harness sets itself in Zone A.
 const RESERVED_ENV: &[&str] = &[
     "HOME",
@@ -37,9 +37,12 @@ pub struct BackendConfig {
     /// Program and arguments, run inside Zone A. A leading `~/` means the
     /// home directory.
     pub command: Vec<String>,
-    /// Hosts the agent may reach through the egress proxy (port 443).
+    /// Sites the user lets the agent and its sign-in reach (port 443).
     #[serde(default)]
-    pub egress_hosts: Vec<String>,
+    pub sites: Vec<String>,
+    /// Sites the driver says the agent can't work without. They open nothing.
+    #[serde(skip)]
+    pub needed_sites: Vec<String>,
     /// Plain environment variables for the agent. The agent can read them, so
     /// they never hold secrets (use `inject`).
     #[serde(default)]
@@ -61,7 +64,7 @@ pub struct BackendConfig {
     #[serde(default)]
     pub home_writable: Vec<String>,
     /// Headers the proxy adds for a host, read from a file at start. Each
-    /// `host` must also be in `egress_hosts`.
+    /// `host` must also be in `sites`.
     #[serde(default)]
     pub inject: Vec<InjectHeader>,
     /// Wall-clock limit of one prompt turn, in seconds.
@@ -117,8 +120,8 @@ pub enum BackendConfigError {
     /// `command` is empty.
     #[error("agent `{0}`: `command` is empty")]
     EmptyCommand(String),
-    /// An egress host is not a valid public host name.
-    #[error("agent `{id}`: egress host `{host}`: {reason}")]
+    /// A site is not a valid public host name.
+    #[error("agent `{id}`: site `{host}`: {reason}")]
     BadHost {
         /// Backend id.
         id: String,
@@ -127,8 +130,8 @@ pub enum BackendConfigError {
         /// Parser explanation.
         reason: String,
     },
-    /// An injected header names a host missing from `egress_hosts`.
-    #[error("agent `{id}`: inject host `{host}` is not in `egress_hosts`")]
+    /// An injected header names a host missing from `sites`.
+    #[error("agent `{id}`: inject host `{host}` is not in `sites`")]
     InjectHostNotAllowed {
         /// Backend id.
         id: String,
@@ -202,12 +205,9 @@ impl BackendConfig {
                 "permission_timeout_secs",
             ));
         }
-        self.parsed_hosts(id)?;
-        if let Some(inject) = self
-            .inject
-            .iter()
-            .find(|i| !self.egress_hosts.contains(&i.host))
-        {
+        self.parsed_sites(id)?;
+        parse_hosts(id, &self.needed_sites)?;
+        if let Some(inject) = self.inject.iter().find(|i| !self.sites.contains(&i.host)) {
             return Err(BackendConfigError::InjectHostNotAllowed {
                 id: id.to_owned(),
                 host: inject.host.clone(),
@@ -222,6 +222,14 @@ impl BackendConfig {
             });
         }
         Ok(())
+    }
+
+    /// The writable directory right around `target`, if any.
+    pub(crate) fn writable_dir_of(&self, target: &str) -> Option<&String> {
+        let parent = Path::new(target).parent()?;
+        self.home_writable
+            .iter()
+            .find(|dir| Path::new(dir) == parent)
     }
 
     /// Checks that the home's paths stay in it and that the agent can change
@@ -240,8 +248,13 @@ impl BackendConfig {
                 target: target.clone(),
             });
         }
-        for target in login.into_iter().chain(fixed()) {
-            if let Some(dir) = self.home_writable.iter().find(|dir| overlap(dir, target)) {
+        let held = login.map(|target| (target, None));
+        let covered = fixed().map(|target| (target, self.writable_dir_of(target)));
+        for (target, around) in held.into_iter().chain(covered) {
+            // A fixed file is mounted read-only over the directory around it.
+            // Further down, the agent could move what is between them.
+            let writable = |dir: &&String| overlap(dir, target) && Some(*dir) != around;
+            if let Some(dir) = self.home_writable.iter().find(writable) {
                 return Err(BackendConfigError::WritableHomeFile {
                     id: id.to_owned(),
                     dir: dir.clone(),
@@ -261,9 +274,9 @@ impl BackendConfig {
         Ok(())
     }
 
-    /// The egress hosts, parsed.
-    pub fn parsed_hosts(&self, id: &str) -> Result<Vec<EgressHost>, BackendConfigError> {
-        parse_hosts(id, &self.egress_hosts)
+    /// The sites, parsed.
+    pub fn parsed_sites(&self, id: &str) -> Result<Vec<EgressHost>, BackendConfigError> {
+        parse_hosts(id, &self.sites)
     }
 }
 

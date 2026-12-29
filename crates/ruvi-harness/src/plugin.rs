@@ -32,11 +32,12 @@ use crate::commands::{
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
-use crate::diagnostics;
+use crate::help::HelpAccess;
 #[cfg(unix)]
 use crate::home::Home;
 #[cfg(unix)]
 use crate::plan_text::{PlanTexts, WRITTEN};
+use crate::prompt_context::PromptContext;
 #[cfg(unix)]
 use crate::team_waits::TeamWaits;
 #[cfg(unix)]
@@ -117,6 +118,7 @@ struct Plugin {
     host: Host,
     session: Option<Session>,
     granted: Vec<Capability>,
+    help: HelpAccess,
     /// Problems found in `initialize`, not yet shown (see `plugin_start.rs`).
     problems: Vec<String>,
     /// Ruvi said `initialized`: it may be called.
@@ -150,9 +152,11 @@ impl Plugin {
     fn new(host: Host) -> Self {
         #[cfg(unix)]
         let (home, windows) = (Home::default(), Windows::default());
+        let help = HelpAccess::default();
         Self {
             #[cfg(unix)]
-            chats: Chats::new(host.clone(), &home.sign_ins, &windows.models),
+            chats: Chats::new(host.clone(), &home.sign_ins, &windows.models, &help),
+            help,
             host,
             session: None,
             granted: Vec::new(),
@@ -258,6 +262,8 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_CLOSED => self.view_closed(params),
             #[cfg(unix)]
+            methods::UI_RESIZED => self.view_resized(&params),
+            #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
             methods::CHAT_MAP => self.chat_map(params),
@@ -306,6 +312,7 @@ impl Plugin {
             Subcommand::Map => return self.open_map(),
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
+            Subcommand::SignIn(agent) => return self.show_sign_ins(agent),
             Subcommand::Restart => return self.restart(),
             _ => {}
         }
@@ -319,17 +326,18 @@ impl Plugin {
         }
         let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
         let (asker, runtime) = (self.host.clone(), tokio::runtime::Handle::current());
+        let help = self.help.clone();
         tokio::spawn(async move {
-            let diagnostics = match sub {
-                Subcommand::Prompt(..) => diagnostics::fetch(&plugin_host).await,
-                _ => None,
+            let context = match sub {
+                Subcommand::Prompt(..) => PromptContext::fetch(&plugin_host, &help).await,
+                _ => PromptContext::default(),
             };
             let outcome = tokio::task::spawn_blocking(move || {
                 let mut ask =
                     |params: &Value| ask_user(&runtime, &asker, params, None).is_allowed();
                 // Without the ui grant there is no dialog, so tools are denied.
                 let confirm: Option<&mut ConfirmAsk<'_>> = ui.then_some(&mut ask);
-                commands::run_via_daemon(&sub, &root, &socket_path, confirm, diagnostics)
+                commands::run_via_daemon(&sub, &root, &socket_path, confirm, context)
             })
             .await
             .unwrap_or_else(|err| Outcome {
@@ -445,8 +453,7 @@ async fn report(host: &Host, ui: bool, outcome: Outcome) {
 pub(crate) async fn show(host: &Host, ui: bool, level: Level, message: String) {
     let params = MessageParams { message, level };
     if !ui {
-        host.notify(methods::LOG, &params);
-        return;
+        return host.notify(methods::LOG, &params);
     }
     if let Err(err) = host.request::<_, Value>(methods::UI_NOTIFY, &params).await {
         eprintln!("ruvi-harness: cannot show a message: {err}");

@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 use crate::limits_rows::Limits;
 use crate::models_rows::{Choice, Choices};
+use crate::notices_view::count_on;
+use ruvi_harnessd::notices::Saved;
 
 /// The kind of agent that never starts (harness decision `0017`).
 const ACP: &str = "acp";
@@ -47,6 +49,8 @@ pub(crate) struct Facts {
     /// The AI chosen for all, and the one chosen for chats.
     /// What all agents spent, of their limit.
     pub(crate) spent: Option<String>,
+    /// How much of it the user is told of; `None` without teams.
+    pub(crate) notices: Option<String>,
     pub(crate) default_ai: Option<Choice>,
     pub(crate) chats_ai: Option<Choice>,
 }
@@ -96,7 +100,11 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
         let cap = cost.cap.map(format_usd).unwrap_or_default();
         format!("{} of {cap}", format_usd(cost.used))
     });
+    // Without teams, or in an older daemon, there is nothing to choose.
+    let notices = client.call("notice/list", &Value::Null).ok();
+    let notices: Option<Saved> = notices.and_then(|list| serde_json::from_value(list).ok());
     Ok(Facts {
+        notices: notices.map(count_on),
         spent,
         chats_ai: choices.chats.or_else(|| choices.default.clone()),
         default_ai: choices.default,

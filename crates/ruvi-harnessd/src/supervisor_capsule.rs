@@ -1,4 +1,5 @@
-//! Deterministic [`collective::capsule::TaskCapsule`] turn updates and
+//! The capsule of each chat, written after its turns (decision `0106`), and
+//! deterministic [`collective::capsule::TaskCapsule`] turn updates and
 //! `QuotaExhausted` freeze/wait/fallback JSON-RPC handlers on [`Supervisor`].
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -8,11 +9,15 @@ use collective::store::StoreError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::backend::QuotaExhaustedEvent;
+use crate::agents::AgentSlot;
 use crate::backend::lifecycle::{handle_quota_exhausted, record_turn, resume_task};
+use crate::backend::{QuotaExhaustedEvent, TurnReport};
 use crate::supervisor::{
-    INTERNAL_ERROR, REGISTRY_ERROR, RpcError, RpcResult, Supervisor, err_code, parse_params,
+    INTERNAL_ERROR, REGISTRY_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
+    parse_params,
 };
+use crate::worktrees::project_key;
+use crate::worktrees::tree_now::Work;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +43,76 @@ struct TaskResumeParams {
 }
 
 impl Supervisor {
+    /// Gives the chat its capsule when its first turn starts, so what the
+    /// agent leaves behind during that turn can name the task.
+    pub(crate) fn start_capsule(&self, slot: &AgentSlot) {
+        if self.chats.capsule(&slot.chat).is_none() {
+            self.change_capsule_of(slot, |_| {});
+        }
+    }
+
+    /// Changes the capsule of the agent's chat. A problem is told in the log
+    /// and never fails the turn.
+    fn change_capsule_of(&self, slot: &AgentSlot, change: impl FnOnce(&mut TaskCapsule)) {
+        // Every turn has a message, but one of spaces is no task.
+        let Some(goal) = slot.activity.doing().task else {
+            return;
+        };
+        let on_disk = self.config.saved_chats_days > 0;
+        if let Err(err) = self
+            .chats
+            .change_capsule(&slot.chat, &goal, on_disk, change)
+        {
+            tell(slot, &err);
+        }
+    }
+
+    /// Writes what the turn that just ended changed in the capsule of its
+    /// chat. Spends no tokens. `report` is `None` for a turn that failed.
+    pub(crate) fn keep_capsule(&self, slot: &AgentSlot, report: Option<&TurnReport>) {
+        let files = self.work_files(slot);
+        let files = files.inspect_err(|(_, err)| tell(slot, err)).ok();
+        let facts = slot.stats.take_facts();
+        let now = current_epoch_secs();
+        let update = TurnUpdate {
+            provider_id: Some(slot.info.backend.clone()),
+            provider_session_id: Some(slot.info.session_id.clone()),
+            touched_symbols: facts.symbols,
+            checks: facts.checks,
+            changed_files: files.as_ref().map(|(_, work)| work.changed.clone()),
+            updated_at_epoch_secs: now,
+            ..TurnUpdate::default()
+        };
+        let root = &slot.info.repo_root;
+        self.change_capsule_of(slot, |capsule| {
+            capsule.apply_turn_update(&update);
+            if let Some((base, work)) = files {
+                capsule.attached_repos = vec![AttachedRepo {
+                    repo_id: project_key(root),
+                    root: root.clone(),
+                    base_tree: Some(base),
+                    current_tree: Some(work.tree),
+                }];
+            }
+            if let Some(out) = report.and_then(|report| report.quota_exhausted.as_ref()) {
+                capsule.freeze_for_quota(&out.reason, now);
+            }
+        });
+    }
+
+    /// The tree the agent's work is on, and that work. Accepted code is in both
+    /// trees, so it is not among the changed paths.
+    fn work_files(&self, slot: &AgentSlot) -> Result<(String, Work), RpcError> {
+        let problem = |err| err_code(WORKTREE_ERROR)(err);
+        let info = &slot.info;
+        let store = self.open_store(&info.repo_root)?;
+        let range = store.review_range(&info.id).map_err(problem)?;
+        let base = self.with_accepted(&store, &range.fork, &range.tip)?;
+        let base = store.tree_of(base.as_str()).map_err(problem)?;
+        let work = store.work_since(&info.id, &base).map_err(problem)?;
+        Ok((base, work))
+    }
+
     /// Keeps the task's capsule in step with the repositories it has.
     pub(crate) fn sync_capsule_repos(
         &self,
@@ -95,6 +170,10 @@ impl Supervisor {
     }
 }
 
+fn tell(slot: &AgentSlot, err: &impl std::fmt::Display) {
+    eprintln!("ruvi-harnessd: capsule of `{}`: {err}", slot.chat.id());
+}
+
 fn current_epoch_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -107,3 +186,7 @@ fn map_store_error(err: &StoreError) -> RpcError {
         other => (INTERNAL_ERROR, other.to_string()),
     }
 }
+
+#[cfg(test)]
+#[path = "supervisor_capsule_tests.rs"]
+mod tests;

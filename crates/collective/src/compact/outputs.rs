@@ -14,6 +14,8 @@
 
 use std::collections::VecDeque;
 
+use super::floor_char_boundary;
+
 /// Most outputs kept per store; the oldest is dropped first.
 pub const MAX_OUTPUTS: usize = 64;
 /// Most bytes kept per store, summed over outputs; the oldest go first.
@@ -90,7 +92,7 @@ impl OutputStore {
     /// Stores `text` and returns its handle. Text past [`MAX_OUTPUT_BYTES`]
     /// is cut on a character boundary; older outputs are dropped as needed.
     pub fn insert(&mut self, text: &str) -> String {
-        let kept = prefix_within(text, MAX_OUTPUT_BYTES);
+        let kept = &text[..floor_char_boundary(text, MAX_OUTPUT_BYTES)];
         self.last_seq += 1;
         let entry = Entry {
             seq: self.last_seq,
@@ -165,7 +167,7 @@ fn slice(entry: &Entry, range: LineRange) -> OutputSlice {
             if text.is_empty() {
                 // One line longer than a whole read: return its start, so
                 // the read still makes progress.
-                text.push_str(prefix_within(line, MAX_READ_BYTES));
+                text.push_str(&line[..floor_char_boundary(line, MAX_READ_BYTES)]);
                 last_line = index + 1;
             }
             break;
@@ -183,15 +185,6 @@ fn slice(entry: &Entry, range: LineRange) -> OutputSlice {
         total_lines,
         cut_bytes: entry.cut_bytes,
     }
-}
-
-/// The longest prefix of `text` of at most `max` bytes, on a char boundary.
-fn prefix_within(text: &str, max: usize) -> &str {
-    let mut end = text.len().min(max);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 #[cfg(test)]

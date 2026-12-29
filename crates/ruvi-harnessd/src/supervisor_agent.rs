@@ -21,7 +21,6 @@ use crate::agent_file_search::FileSearch;
 use crate::agent_images;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
-use crate::agent_shell::{Shell, ZoneCShell};
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
@@ -30,11 +29,13 @@ use crate::agent_stop::cancel_turn;
 use crate::agent_surgical::{SurgicalReads, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
+use crate::agent_test_record::TestRecord;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
-use crate::backend::{AgentBackend, PromptRequest, TurnHooks, TurnReport};
+use crate::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
+use crate::backend::{AgentBackend, PromptRequest, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
 use crate::peer::PeerAsk;
@@ -138,7 +139,7 @@ impl CommandLeases for Supervisor {
 }
 
 impl Supervisor {
-    /// The console tools (`shell_cargo`, `shell_git`, `shell`, `verify`, and the
+    /// The console tools (`shell_cargo`, `shell_git`, `verify`, and the
     /// surgical reads) of the agent
     /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
     /// with the agent's own target dir; `verify` hashes and reads changed
@@ -181,13 +182,17 @@ impl Supervisor {
             timeout: DEFAULT_CONSOLE_TIMEOUT,
             incremental: false,
         };
-        let shell = Shell::new(
-            Box::new(ZoneCShell(cargo.clone())),
-            worktree.path.clone(),
-            Arc::clone(turn_mode),
-            Arc::clone(asks),
-        );
-        let hasher: Box<dyn CommandConsole> = Box::new(ZoneCProgram {
+        let allowed_in = AllowedIn {
+            store: self.allowed.clone(),
+            root: repo_root.to_path_buf(),
+            worktree: worktree.path.clone(),
+        };
+        let runner = ZoneCAllowed {
+            zone: Arc::clone(&zone),
+            home: cargo.home.clone(),
+        };
+        let allowed = AllowedCommandTool::new(allowed_in, Box::new(runner), Arc::clone(turn_mode));
+        let hasher: Arc<dyn CommandConsole> = Arc::new(ZoneCProgram {
             zone: Arc::clone(&zone),
             program: HASH_PROGRAM,
         });
@@ -206,16 +211,19 @@ impl Supervisor {
         let delivery = Delivery::new(self.clone(), worktree.clone(), git.clone(), &zone, &reads);
         let creates = FileCreates::in_zone(&zone, &reads, own_git, turn_mode);
         let git = ZoneCGit { zone };
-        let cargo = Arc::new(ShellCargo::new(
-            Box::new(cargo),
-            worktree.path.clone(),
-            Arc::clone(turn_mode),
-        ));
         let git = Arc::new(ShellGit::new(
             Box::new(git),
             worktree.path.clone(),
             Arc::clone(turn_mode),
         ));
+        let memory = self.memories.of(repo_root, &self.config.memory);
+        let tests = memory.map(|memory| TestRecord::new(memory, &git, &hasher));
+        let cargo = ShellCargo::new(
+            Box::new(cargo),
+            worktree.path.clone(),
+            Arc::clone(turn_mode),
+        );
+        let cargo = Arc::new(cargo.with_test_record(tests));
         let map = WorktreeMap::new(
             self.clone(),
             worktree.path.clone(),
@@ -235,7 +243,7 @@ impl Supervisor {
             .with_teams(teams)
             .with_shell_cargo(cargo)
             .with_shell_git(git)
-            .with_shell(shell)
+            .with_allowed(allowed)
             .with_verify(Arc::new(verifier))
             .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
             .with_surgical_reads(reads)
@@ -278,6 +286,8 @@ impl Supervisor {
             .backend
             .lock()
             .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+        // From here on, a cancel is for this turn.
+        let _starting = slot.cancel.turn_starts();
         // A prompt queued behind the last turn must not start the agent again.
         if slot.is_stopped() {
             return Err(stopped_agent(&req.id));
@@ -324,9 +334,9 @@ impl Supervisor {
         slot.stats.set_turn(turn);
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
         let relay = Mutex::new(relay);
-        let metered = Metered::new(&relay, |tokens, cost| {
+        let metered = Metered::new(&relay, |amount| {
             // A tripped global cap is reported once the turn ends.
-            let _ = self.record_usage(tokens, cost);
+            let _ = self.record_usage(amount);
         });
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
@@ -344,18 +354,18 @@ impl Supervisor {
         let result = thread::scope(|scope| {
             let (_open, incoming) = slot.asks.open();
             let relay = &relay;
-            let decide = |ask: &_| (&*relay).permission(ask);
             let choose = |question: &_| {
                 relay
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .choose(question)
             };
-            scope.spawn(move || incoming.answer_with(decide, choose));
+            scope.spawn(move || incoming.answer_with(choose));
             backend.send_prompt_hooked(&prompt, &mut recorded)
         });
         // Recorded whatever happened, so a failed turn still counts.
         slot.stats.record(recorded.records());
+        self.keep_capsule(slot, result.as_ref().ok());
         let usage = recorded.hooks().usage();
         let ended_normally = result.as_ref().is_ok_and(ended_normally);
         let agent_problem = slot.spend().record(&usage, ended_normally);

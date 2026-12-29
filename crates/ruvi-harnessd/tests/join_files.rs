@@ -27,6 +27,7 @@ use ruvi_harnessd::join::{
     JoinError, LineMergeOutcome, LineMerger, MERGE_CPU_SECS, MergeFileSandbox, SymbolParser,
 };
 
+#[cfg(target_os = "linux")]
 mod service;
 
 fn in_ci() -> bool {

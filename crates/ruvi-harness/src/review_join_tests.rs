@@ -355,3 +355,28 @@ async fn an_unsaved_edit_is_found_when_ruvi_opened_the_file_by_a_relative_path()
     };
     assert_eq!((text.as_str(), buffer), (USER_UNSAVED_LIB, Some((4, 2))));
 }
+
+/// Only a plain file of a size that a review can carry is read.
+#[tokio::test]
+async fn what_is_no_plain_file_or_too_large_is_unreadable() {
+    let root = tempfile::tempdir().unwrap();
+    let pipe = root.path().join("pipe.rs");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let large = std::fs::File::create(root.path().join("large.rs")).unwrap();
+    large.set_len(MAX_REVIEW_BYTES as u64 + 1).unwrap();
+    for path in ["pipe.rs", "large.rs"] {
+        let root = root.path().to_path_buf();
+        // On a thread of its own, so that one that waits fails the test.
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            let host = Host::new(mpsc::unbounded_channel().0);
+            let runtime = tokio::runtime::Builder::new_current_thread().build();
+            let read = runtime.unwrap().block_on(current(&host, &root, &[], path));
+            tx.send(read)
+        });
+        let read = tokio::time::timeout(ANSWER_LIMIT, rx.recv()).await;
+        let read = read.expect("the read waits").unwrap();
+        assert!(matches!(read, Current::Unreadable), "{path}");
+    }
+}

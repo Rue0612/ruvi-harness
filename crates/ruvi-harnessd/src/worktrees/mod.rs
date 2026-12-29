@@ -54,6 +54,7 @@ mod review_range;
 mod saved;
 pub mod scratch;
 pub mod tree_draft;
+pub mod tree_now;
 
 pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;
@@ -65,6 +66,7 @@ pub use self::remake::is_agent_id;
 pub use self::removal::Removed;
 pub use self::retention::DEFAULT_MAX_FINISHED_WORKTREES;
 pub use self::review_range::ReviewRange;
+pub use self::saved::SavedText;
 
 use self::listing::agent_branches_in;
 use self::records::Checkout;

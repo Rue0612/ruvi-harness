@@ -94,3 +94,20 @@ fn a_file_the_user_deleted_too_is_only_said_on_the_map() {
     assert_eq!(held(&review), [""; 0]);
     assert_eq!(review.proposed, [Value::Null; 0]);
 }
+
+/// A review can't carry it, so it is not read whole either.
+#[test]
+fn a_file_too_large_for_a_review_is_held() {
+    let dir = project(&["a.rs"]);
+    let text = " ".repeat(MAX_REVIEW_BYTES + 1);
+    std::fs::write(dir.path().join("a.rs"), &text).unwrap();
+    let mut review = Review::default();
+    let base_sha256 = Some(text_sha256(&text));
+    let change = Change {
+        base_sha256,
+        ..deletion("a.rs")
+    };
+    review.add_deletion(dir.path(), &[], change);
+    assert_eq!(held(&review), [UNREADABLE]);
+    assert_eq!(review.proposed, [Value::Null; 0]);
+}

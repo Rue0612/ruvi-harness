@@ -35,13 +35,14 @@ use crate::backend::mcp_server::McpServerSpec;
 use crate::backend::{
     AgentBackend, BackendCapabilities, BackendKind, CancelHandle, SessionOpenRequest,
 };
-use crate::chats::{Chat, remove_tree};
+use crate::chats::Chat;
 use crate::config_backends::{BackendConfig, expand_home};
 use crate::limits::Saved;
 use crate::shim;
 use crate::sign_in::{Renewal, SignIn, SignInError};
 use crate::spend::AgentSpend;
 use crate::supervisor_models::RunningModel;
+use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeError, WorktreeStore};
 
 #[path = "agents_launch_dirs.rs"]
@@ -152,8 +153,11 @@ pub enum LaunchError {
     #[error(transparent)]
     SignIn(#[from] SignInError),
     /// Nobody is signed in with the agents' own login.
-    #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
+    #[error("agent `{0}` is not signed in: run :Harness sign-in")]
     NotSignedIn(String),
+    /// The user doesn't list a site that the agent needs.
+    #[error("{0}")]
+    MissingSite(String),
     /// Filesystem or proxy failure.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -203,7 +207,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         ..
     } = *input;
     let agent_dir = input.agent_dir.clone();
-    let _ = remove_tree(&agent_dir);
+    let _ = delete(&agent_dir);
     let dirs = prepare_agent_dirs(input, &agent_dir)?;
     let (home, renewal) = prepare_home(input, &dirs)?;
 
@@ -214,8 +218,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let path_var = config.search_path();
     let tools: Vec<PathBuf> = tool_paths(config);
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
-    let ro_refs = path_pairs(&home.read_only);
-    let writable_refs = path_pairs(&home.writable);
+    let (ro_refs, writable_refs) = (path_pairs(&home.read_only), path_pairs(&home.writable));
     let helper_dir = shim::git_helper_dir()?;
     let home_str = dirs.home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
@@ -263,6 +266,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     }
     let slot = AgentSlot {
         info: agent_info(input, session.session_id, log),
+        kind: caps.kind,
         images_dir: agent_images::dir_in(&dirs.home, &caps),
         git: input.git.clone(),
         backend: Arc::new(Mutex::new(backend)),
@@ -421,6 +425,8 @@ fn egress_policy(
     backend_id: &str,
     config: &BackendConfig,
 ) -> Result<(EgressPolicy, CanaryRegistry), LaunchError> {
+    let missing = config.check_agent_sites(backend_id);
+    missing.map_err(LaunchError::MissingSite)?;
     let hosts = config
         .agent_hosts(backend_id)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;

@@ -193,10 +193,21 @@ impl SignIn {
     }
 
     fn step(&self, step: &str) -> Result<Option<Account>, SignInError> {
-        self.check_hosts()?;
+        self.step_with(|| self.run(step))
+    }
+
+    fn step_with<F>(&self, run: F) -> Result<Option<Account>, SignInError>
+    where
+        F: FnOnce() -> Result<Ended, LaunchError>,
+    {
         let _changing = self.change()?;
-        let ended = self.run(step).map_err(|err| self.problem(&err.to_string()));
-        Ok(self.answer(ended?)?)
+        let ended = run().map_err(|err| self.problem(&err.to_string()));
+        // A renewal may need a site that only the sign-in uses.
+        let answer = self.answer(ended?).map_err(|why| match self.check_sites() {
+            Ok(()) => why,
+            Err(missing) => format!("{why}\n{missing}"),
+        });
+        Ok(answer?)
     }
 
     /// Two programs must not renew the same login at once: the second would use
@@ -237,16 +248,10 @@ impl SignIn {
         ensure_private_dir(&self.kept())
     }
 
-    /// Fails with what to write in the config when a site is missing there.
-    pub(crate) fn check_hosts(&self) -> Result<(), String> {
-        let Some(host) = self.config.missing_sign_in_host() else {
-            return Ok(());
-        };
-        Err(format!(
-            "agent `{0}` signs in at `{host}`; add it to `egress_hosts` of \
-             [plugin.ruvi-harness.config.agents.{0}]",
-            self.agent
-        ))
+    /// Fails with what to write in the config when a site of the sign-in is
+    /// missing there.
+    pub(crate) fn check_sites(&self) -> Result<(), String> {
+        self.config.check_sign_in_sites(&self.agent)
     }
 
     /// `why`, which may come from the driver and so isn't trusted, for the user.
@@ -283,7 +288,7 @@ impl SignIn {
     pub(crate) fn zone(&self, name: &str) -> Result<BareZone, LaunchError> {
         self.make_dirs()?;
         ensure_private_dir(&self.zones)?;
-        let hosts = self.config.parsed_hosts(&self.agent);
+        let hosts = self.config.parsed_sites(&self.agent);
         let hosts = hosts.map_err(|err| LaunchError::SignIn(err.to_string().into()))?;
         BareZone::new(&self.zones.join(name), EgressPolicy::new(hosts))
     }
@@ -395,28 +400,5 @@ fn dir_name(agent: &str) -> String {
 mod race_tests;
 
 #[cfg(test)]
-mod tests {
-    use std::path::Component;
-
-    use super::*;
-
-    #[test]
-    fn an_account_is_read_whatever_its_date_looks_like() {
-        for (date, ends_at) in [(r#""2027-01-01""#, Some("2027-01-01")), ("17", None)] {
-            let line = format!(r#"{{"account":{{"name":"me","endsAt":{date}}}}}"#);
-            let account = serde_json::from_str::<Answer>(&line).unwrap().account;
-            assert_eq!(account.unwrap().ends_at.as_deref(), ends_at);
-        }
-    }
-
-    #[test]
-    fn no_agent_name_leaves_the_directory() {
-        for name in ["claude", "", ".", "..", "../x", "/etc", "a/b"] {
-            let dir = dir_name(name);
-            let mut parts = Path::new(&dir).components();
-            assert!(matches!(parts.next(), Some(Component::Normal(_))), "{name}");
-            assert_eq!(parts.next(), None, "{name}");
-        }
-        assert_ne!(dir_name("a/b"), dir_name("a%2Fb"));
-    }
-}
+#[path = "sign_in_tests.rs"]
+mod tests;

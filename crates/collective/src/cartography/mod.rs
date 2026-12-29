@@ -32,9 +32,11 @@ pub mod contracts;
 pub mod graph;
 mod index;
 pub mod join_check;
+mod lookup;
 pub mod names;
 pub mod reach;
 pub mod refs;
+mod std_names;
 pub mod stubs;
 pub mod symbol;
 pub mod wire;
@@ -52,9 +54,13 @@ mod index_tests;
 #[cfg(test)]
 mod join_check_tests;
 #[cfg(test)]
+mod lookup_tests;
+#[cfg(test)]
 mod names_tests;
 #[cfg(test)]
 mod refs_tests;
+#[cfg(test)]
+mod std_names_tests;
 #[cfg(test)]
 mod symbol_tests;
 #[cfg(test)]
