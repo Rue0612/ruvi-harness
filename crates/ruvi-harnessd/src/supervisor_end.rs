@@ -185,6 +185,7 @@ impl Supervisor {
 
     fn close_all_agents(&self) {
         thread::scope(|scope| {
+            scope.spawn(|| self.project_chats.stop_all());
             for agent in self.agents.list() {
                 let info = agent.info;
                 scope.spawn(move || self.close_agent(&info.repo_root, &info.id));

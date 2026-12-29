@@ -140,7 +140,7 @@ impl Role {
             Self::ThisChat => "the agent you are talking to",
             Self::Default => "used by all the others",
             Self::Chats => "the agents you talk to",
-            Self::Orchestrator => "splits the work into tasks",
+            Self::Orchestrator => "answers in the project's chat",
             Self::Team => "each does one task of a plan",
         }
     }
@@ -159,8 +159,9 @@ impl Role {
             ],
             Self::Chats | Self::Team => &["Agents that start from now on use it."],
             Self::Orchestrator => &[
-                "Nothing starts an orchestrator yet.",
-                "Your choice is kept for it.",
+                "It answers in the project's chat, from your next message.",
+                "Another agent gets the last messages,",
+                "so they go to that company too.",
             ],
         }
     }
@@ -257,10 +258,6 @@ pub fn roles(choices: &Choices, cols: Option<u16>) -> Screen {
     }
     screen.text("", Style::Normal);
     screen.text("Agents that already work keep their model.", Style::Muted);
-    screen.text(
-        "Nothing starts an orchestrator yet: its choice is kept.",
-        Style::Muted,
-    );
     screen
 }
 

@@ -189,15 +189,28 @@ fn json_shape_is_stable() {
                 key: "k".into(),
                 pass: true,
                 tree: "t".into(),
+                failed: vec![],
             },
             r#""kind":"observation","key":"k","pass":true,"tree":"t""#,
         ),
         (
+            EventKind::Observation {
+                key: "k".into(),
+                pass: false,
+                tree: "t".into(),
+                failed: vec!["f".into()],
+            },
+            r#""kind":"observation","key":"k","pass":false,"tree":"t","failed":["f"]"#,
+        ),
+        (
             EventKind::NoteCreated {
                 note_id: "n7".into(),
-                evidence: Some(6),
+                evidence: Some(Evidence {
+                    seq: 6,
+                    millibits: 4459,
+                }),
             },
-            r#""kind":"note_created","note_id":"n7","evidence":6"#,
+            r#""kind":"note_created","note_id":"n7","evidence":{"seq":6,"millibits":4459}"#,
         ),
         (note("n7"), r#""kind":"note_created","note_id":"n7""#),
         (

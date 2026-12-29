@@ -3,7 +3,6 @@
 //! socket, which no agent has.
 
 use crate::daemon::Daemon;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +25,7 @@ use crate::chat::{Chats, Start, Target};
 use crate::confirm::choose;
 use crate::outcome::Agent;
 use crate::plan_text::{PLANS_DIR, PlanTexts};
-use crate::team_list::{OnTeam, Task, TaskState, Teams};
+use crate::team_list::{Access, OnTeam, Task, TaskState, Teams};
 use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
 use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
 use crate::team_waits::TeamWaits;
@@ -72,27 +71,6 @@ fn question(title: &str, message: &str, choices: &[(&str, &str)]) -> UiConfirmPa
         approve_id: None,
         chat: None,
     }
-}
-
-/// Why each agent gave up on `task`, and which test judged them.
-fn story(task: &Task) -> String {
-    let why = |why: &str| match why {
-        "same_failure" => "its test failed the same way too many times",
-        "limit" => "it reached its token limit",
-        "unsafe" => "its work could not be tested safely",
-        "stopped" => "you stopped it",
-        "asked_for_help" => "it asked for help",
-        "refused_work" => "it can't build on work that you accepted",
-        _ => "it ended before its work was done",
-    };
-    let mut text = format!("{}\n", task.goal);
-    for closed in task.closed() {
-        let _ = write!(text, "\n{}: {}", closed.agent, why(&closed.why));
-    }
-    if !task.test.is_empty() {
-        let _ = write!(text, "\n\nTest: {}", task.test);
-    }
-    text
 }
 
 impl Doing {
@@ -242,26 +220,6 @@ impl Doing {
         let called = self.call("plan/answer", params).await;
         self.tell(called).await;
     }
-
-    /// Asks what to do with a task that its agents gave up on.
-    async fn decide(self, task: Task, on_task: Value) {
-        let title = format!("{}: its agents gave up", task.id);
-        let last = task.closed().last().map(|closed| closed.agent.clone());
-        let mut choices = vec![(NOTHING, "Nothing now")];
-        if last.is_some() {
-            choices.push((OPEN, "Read what the last one did"));
-        }
-        choices.push((RETRY, "Try with a new agent"));
-        let question = question(&title, &story(&task), &choices);
-        match self.ask(question).await.as_deref() {
-            Some(OPEN) => self.open(last).await,
-            Some(RETRY) => {
-                let called = self.call("team/retry", on_task).await;
-                self.tell(called).await;
-            }
-            _ => {}
-        }
-    }
 }
 
 impl Plugin {
@@ -290,6 +248,9 @@ impl Plugin {
             }
             return;
         }
+        if let Some(access) = self.waits.find_access(&id) {
+            return self.answer_access(access, map);
+        }
         let Some(waits) = self.waits.find(&id) else {
             return self.tell_user(Level::Info, NOT_WAITING);
         };
@@ -316,6 +277,33 @@ impl Plugin {
             action: action.to_owned(),
             text: String::new(),
         }));
+    }
+
+    /// Opens the chat of the agent on its request for `access`, or shows the
+    /// `map` it is on.
+    fn answer_access(&self, access: Access, map: bool) {
+        let agent = (access.repo_root, access.id);
+        if map {
+            match self.waits.about(&agent) {
+                Some(about) => self.show_card(about),
+                None => self.open_map(),
+            }
+            return;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let target = Target {
+            id: agent.1,
+            project_root: agent.0,
+            socket: session.socket(),
+        };
+        let start = self.chat_start();
+        let in_chats = (self.chats.clone(), self.waits.clone());
+        let host = self.host.clone();
+        tokio::spawn(async move {
+            open_asking(host, in_chats, target, start, &access.request).await;
+        });
     }
 
     /// Takes a `chat/map`: shows the map, on the card of the chat's agent
@@ -417,6 +405,8 @@ fn accept_task(client: &DaemonClient, root: &Path, agent: &str) -> Result<(), St
 
 #[path = "plugin_plan.rs"]
 mod plan;
+#[path = "plugin_stuck.rs"]
+mod stuck;
 
 #[cfg(test)]
 #[path = "plugin_team_tests.rs"]
