@@ -63,6 +63,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 **1.4 MCP**
 - [x] One MCP socket for each agent
 - [ ] Capsules, code graph, explanations and test results for outside tools
+- [ ] Offer agents `collective_read_capsule` again, with the change that writes capsules after each turn. Until then it would only fail, so no agent gets it
 - [ ] README and demo GIF for v1
 
 ## v2: agents working together

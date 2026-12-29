@@ -35,7 +35,6 @@ pub(crate) const TOOLS_CALL: &str = "tools/call";
 /// Tools an agent may see and call: an allowlist, so a tool added to
 /// [`McpHandler`] stays hidden from agents until it is reviewed for them.
 pub const AGENT_TOOLS: &[&str] = &[
-    TOOL_READ_CAPSULE,
     TOOL_OUTPUT_READ,
     TOOL_SHELL_CARGO,
     TOOL_SHELL_GIT,
@@ -86,8 +85,8 @@ pub trait AgentToolService: Send + Sync {
     fn handle(&self, caller: &McpCaller, message: &Value) -> Option<Value>;
 }
 
-/// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`], and
-/// only its own task capsule; plus `output_read` over this agent's own
+/// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`];
+/// plus `output_read` over this agent's own
 /// command outputs, and `shell_cargo`, `shell_git`, `verify`,
 /// `lsp_diagnostics`, `chat_read` and `propose_team` when given. One instance serves one agent.
 #[derive(Debug)]
@@ -447,19 +446,21 @@ fn is_agent_tool(name: &str) -> bool {
     AGENT_TOOLS.contains(&name)
 }
 
-/// Refuses a tool outside [`AGENT_TOOLS`] and another task's capsule.
+/// Refuses another task's capsule and a tool outside [`AGENT_TOOLS`]. The
+/// capsule tool is not offered while nothing writes capsules; its check comes
+/// first so that offering it again never opens another task's.
 fn check_call(caller: &McpCaller, message: &Value) -> Result<(), (i64, String)> {
     let params = message.get("params").unwrap_or(&Value::Null);
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-    if !is_agent_tool(name) {
-        return Err((METHOD_NOT_FOUND, format!("unknown tool `{name}`")));
-    }
     let task = params.pointer("/arguments/task_id").and_then(Value::as_str);
     if name == TOOL_READ_CAPSULE && task != Some(caller.agent_id()) {
         return Err((
             INVALID_PARAMS,
             "an agent may read only its own task capsule".to_owned(),
         ));
+    }
+    if !is_agent_tool(name) {
+        return Err((METHOD_NOT_FOUND, format!("unknown tool `{name}`")));
     }
     Ok(())
 }
