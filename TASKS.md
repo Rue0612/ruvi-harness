@@ -106,5 +106,8 @@ No version yet.
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
 - [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. No design yet. It gets a second view, a board (kanban) beside the map, that shows what each agent is doing. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`). A task can carry an optional source and its id in an outside service
 - [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
-- [ ] The architecture map is an automatic C4 drawn from the code, with its flow, and you switch between its four levels. Study and drawings first
+- [ ] The architecture map is drawn from the code and zooms through levels, like a better C4. In order:
+  - [ ] Fix the call links that the code map shows as certain and are wrong. Approved, starting on 2026-12-29
+  - [ ] The map in levels taken from the code: projects, programs, parts and functions. Its drawing is being redone and waits for approval
+  - [ ] Follow an action across the levels. Its drawing is being redone and waits for approval
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet
