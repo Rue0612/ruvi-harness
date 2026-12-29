@@ -4,7 +4,8 @@
 //! can't approve a plan, accept work or ask for another agent.
 //!
 //! `supervisor_team_run` opens the agents and `supervisor_team_test` runs
-//! the tests that judge them.
+//! the tests that judge them. `supervisor_team_decide` has what the user does
+//! with a stuck task.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -85,9 +86,9 @@ struct ReadParams {
 }
 
 #[derive(Deserialize)]
-struct TaskParams {
-    goal: String,
-    task: String,
+pub(crate) struct TaskParams {
+    pub goal: String,
+    pub task: String,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +113,8 @@ impl Supervisor {
             "team/read" => self.handle_team_read(params),
             "team/accept" => self.handle_team_accept(params),
             "team/retry" => self.handle_team_retry(params),
+            "team/change_task" => self.handle_team_change_task(params),
+            "team/leave_out" => self.handle_team_leave_out(params),
             "team/allow" => self.handle_team_allow(params),
             "team/answer" => self.handle_team_answer(params),
             "team/areas" => self.handle_team_areas(params),
@@ -277,13 +280,6 @@ impl Supervisor {
         Ok(json!({}))
     }
 
-    fn handle_team_retry(&self, params: Value) -> RpcResult {
-        let req: TaskParams = parse_params(params)?;
-        self.change_goal(&req.goal, |goal| goal.team.retry(&req.task))?
-            .map_err(refused)?;
-        Ok(json!({}))
-    }
-
     /// The user asks for changes in a task under review: its agent opens
     /// again with its memory, and its test judges it again.
     fn handle_team_answer(&self, params: Value) -> RpcResult {
@@ -320,7 +316,7 @@ impl Supervisor {
     }
 }
 
-fn no_goal(id: &str) -> RpcError {
+pub(crate) fn no_goal(id: &str) -> RpcError {
     let id = show_hidden(id);
     (INVALID_PARAMS, format!("no goal `{id}` that still runs"))
 }

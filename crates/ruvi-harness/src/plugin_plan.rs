@@ -37,11 +37,11 @@ fn wants(id: &str, words: &str) -> String {
 }
 
 impl Doing {
-    async fn warn(&self, message: String) {
+    pub(super) async fn warn(&self, message: String) {
         show(&self.host, true, Level::Warn, message).await;
     }
 
-    async fn plan(&self) -> Result<Plan, String> {
+    pub(super) async fn plan(&self) -> Result<Plan, String> {
         let plan = self.call("team/plan", json!({ "goal": self.about.goal }));
         serde_json::from_value(plan.await?).map_err(|err| err.to_string())
     }
@@ -63,6 +63,9 @@ impl Doing {
     /// Each `:w` there sends it.
     pub(super) async fn edit_plan(self) {
         let Some(draft) = &self.about.draft else {
+            if let Some(task) = self.about.task.clone() {
+                self.edit_task(task).await;
+            }
             return;
         };
         let plan = match self.plan().await {
@@ -75,12 +78,17 @@ impl Doing {
         if hash != draft.hash {
             return self.warn(CHANGED.to_owned()).await;
         }
-        let edit = Edit {
+        self.open_text(Edit {
             socket: self.socket.clone(),
             goal: self.about.goal.clone(),
+            task: None,
             hash,
             text,
-        };
+        })
+        .await;
+    }
+
+    pub(super) async fn open_text(&self, edit: Edit) {
         let task = self.about.task.as_ref().map(|task| task.id.as_str());
         let place = (self.texts_dir.as_path(), self.config.saved_chats_days);
         let opened = self.texts.open(&self.host, place, edit, task);

@@ -63,6 +63,9 @@ pub struct Closed {
     pub agent: String,
     /// Why it closed.
     pub why: Why,
+    /// The tokens it spent on the task.
+    #[serde(default)]
+    pub tokens: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -91,6 +94,8 @@ pub(super) enum Stage {
     },
     Stuck,
     Done,
+    /// The user wants the goal without it.
+    LeftOut,
 }
 
 /// What happened to one task.
@@ -100,6 +105,9 @@ pub struct Work {
     /// Agents it may still get before the user decides.
     pub(super) agents_left: usize,
     pub(super) tokens: u64,
+    /// Those of the agents before the last one.
+    #[serde(default)]
+    pub(super) counted: u64,
     /// How many times its test failed since the user last sent an agent to it.
     #[serde(default)]
     pub(super) failed: usize,
@@ -124,6 +132,7 @@ impl Default for Work {
             stage: Stage::Open,
             agents_left: MAX_AGENTS,
             tokens: 0,
+            counted: 0,
             failed: 0,
             closed: Vec::new(),
             done_by: None,
@@ -153,7 +162,7 @@ impl Work {
             | Stage::Joining { agent, .. }
             | Stage::Back { agent, .. }
             | Stage::Review { agent } => Some(agent),
-            Stage::Open | Stage::Stuck | Stage::Done => None,
+            Stage::Open | Stage::Stuck | Stage::Done | Stage::LeftOut => None,
         }
     }
 
@@ -212,6 +221,23 @@ impl Work {
         matches!(self.stage, Stage::Done)
     }
 
+    pub(super) const fn is_left_out(&self) -> bool {
+        matches!(self.stage, Stage::LeftOut)
+    }
+
+    /// Whether nothing is left to do.
+    pub(super) const fn is_settled(&self) -> bool {
+        self.is_done() || self.is_left_out()
+    }
+
+    /// Nobody does it any more. Returns its agent when that is open.
+    pub(super) fn leave_out(&mut self) -> Option<String> {
+        let open = self.agent().map(str::to_owned);
+        self.asks.clear();
+        self.stage = Stage::LeftOut;
+        open
+    }
+
     pub(super) fn give(&mut self, agent: &str) {
         self.stage = Stage::Working {
             agent: agent.to_owned(),
@@ -239,7 +265,9 @@ impl Work {
         self.closed.push(Closed {
             agent: agent.to_owned(),
             why,
+            tokens: Some(self.tokens.saturating_sub(self.counted)),
         });
+        self.counted = self.tokens;
         self.agents_left = self.agents_left.saturating_sub(1);
         if decided || self.agents_left == 0 {
             self.stage = Stage::Stuck;

@@ -12,8 +12,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use collective::plan::{LineProblem, Plan, Task};
-use collective::team::Team;
 use collective::team::areas::take_place;
+use collective::team::{Team, TeamError};
 
 use super::list::Others;
 use super::{Goal, Goals, ID_PREFIX, Kept, number};
@@ -52,6 +52,8 @@ pub enum DraftError {
     TooMany,
     #[error("you work on a task of a team: finish it, and leave new plans to the user")]
     HasTask,
+    #[error(transparent)]
+    Team(#[from] TeamError),
 }
 
 /// One text of a plan, with the places of its cards.
@@ -195,7 +197,8 @@ impl Draft {
 
 #[path = "team_drafts_pages.rs"]
 mod pages;
-use pages::{goal_hash, plan_json, task_hash, text_hash};
+pub(super) use pages::text_hash;
+use pages::{goal_hash, plan_json, task_hash};
 
 impl Kept {
     fn draft(&self, id: &str, hash: &str) -> Result<&Draft, DraftError> {
@@ -288,9 +291,9 @@ impl Goals {
         Ok(draft.now.text.clone())
     }
 
-    /// The plan of `id`, for its pages. A draft also has its text, the hash
-    /// that an answer to it must name, and those of its pages, as `agent/list`
-    /// has them.
+    /// The plan of `id`, for its pages, with its text and the hash that an
+    /// answer to it must name. A draft also has those of its pages, as
+    /// `agent/list` has them.
     #[must_use]
     pub fn plan(&self, id: &str) -> Option<Value> {
         let kept = self.lock();
@@ -307,7 +310,13 @@ impl Goals {
             }
             return Some(plan);
         }
-        kept.goals.get(id).map(|goal| plan_json(goal.team.plan()))
+        let goal = kept.goals.get(id)?;
+        let mut plan = plan_json(goal.team.plan());
+        if let Some((text, hash)) = goal.text() {
+            plan["text"] = json!(text);
+            plan["hash"] = json!(hash);
+        }
+        Some(plan)
     }
 
     /// What `look` says of the goal that draft `id` becomes.

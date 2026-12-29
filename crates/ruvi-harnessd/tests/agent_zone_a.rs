@@ -65,6 +65,8 @@ mod team;
 mod team_asks;
 #[path = "agent_zone_a/team_clash.rs"]
 mod team_clash;
+#[path = "agent_zone_a/team_decide.rs"]
+mod team_decide;
 #[path = "agent_zone_a/team_queue.rs"]
 mod team_queue;
 #[path = "agent_zone_a/turn_mode.rs"]
