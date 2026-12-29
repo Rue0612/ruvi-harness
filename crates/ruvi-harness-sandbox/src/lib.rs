@@ -68,6 +68,8 @@ pub mod git_shim;
 pub mod mcp_bridge;
 pub mod path_guard;
 mod place;
+#[cfg(unix)]
+pub mod plain_file;
 mod policy;
 #[cfg(unix)]
 pub mod private_fs;
