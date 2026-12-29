@@ -28,6 +28,11 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] The Antigravity driver, brought forward from 3.2
 - [ ] A page for every screen and each choice on it (Ruvi `T8.5`)
 
+- [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Drawings first. It includes the orchestrator of 1.C part D
+- [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
+
+**Being worked on since 2026-12-29:** memory (1.3, a proposal first; the most important of these), the rest of the Collective (1.C B and C, then the tester and reviewer), agents asking for access (1.2) and a proposal for tool plugins.
+
 **1.0 Agent chat tab:** done.
 
 **1.1 Code maps** ([cartography](./docs/cartography-design.md), [walkthrough](./docs/walkthrough-design.md))
@@ -87,7 +92,7 @@ No version yet.
 - [ ] Time-Travel: go back to earlier states of an agent's work
 - [ ] A/B Duel: two models on the same task
 - [ ] `:harnessteach`: skip what you already know
-- [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first
+- [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
 - [ ] The map of the plan inside Ruvi, next to the architecture map: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. No design yet
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet
