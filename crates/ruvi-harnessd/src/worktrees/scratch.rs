@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use collective::private_fs::create_private_dir;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use super::changes::has_nested_files;
 use super::closed::errors;
@@ -105,7 +105,7 @@ impl WorktreeStore {
     fn make_scratch(&self, dir: &Path, commit: &str) -> Result<Git, WorktreeError> {
         self.delete_scratch(dir)?;
         if let Some(parent) = dir.parent() {
-            create_private_dir(parent)?;
+            ensure_private_dir(parent)?;
         }
         self.add_worktree(dir, Checkout::Detached(commit), || Ok(()))?;
         self.git_at(dir)

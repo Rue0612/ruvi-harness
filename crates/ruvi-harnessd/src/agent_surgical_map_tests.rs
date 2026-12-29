@@ -80,7 +80,7 @@ fn prefix_narrows_the_map() {
 #[test]
 fn a_small_budget_pages_through_every_file() {
     let tools = map();
-    let mut after: Option<String> = None;
+    let mut after = Some(String::new());
     let mut seen = Vec::new();
     for _ in 0..4 {
         let mut arguments = json!({ "max_bytes": 40 });
@@ -102,6 +102,36 @@ fn a_small_budget_pages_through_every_file() {
         }
     }
     assert_eq!(seen, ["src/a.rs", "src/b.rs", "tests/c.rs"]);
+}
+
+/// Forty files of one directory.
+#[derive(Debug)]
+struct Many;
+
+impl MapSource for Many {
+    fn files(&self, _query: MapQuery<'_>) -> Result<MapFiles, String> {
+        let file = |n| FileSymbols::new(format!("src/f{n}.rs"), vec![record("ay", 1, 3)]).unwrap();
+        Ok(MapFiles {
+            files: (10..50).map(file).collect(),
+            unindexed: 1,
+        })
+    }
+}
+
+/// A project too big for the budget is answered whole, with less detail,
+/// and not with its first files.
+#[test]
+fn a_map_that_does_not_fit_names_every_file() {
+    let map = SurgicalMap::new(Box::new(Many));
+    let text = map.repo_map(&json!({ "max_bytes": 600 })).unwrap();
+    for n in 10..50 {
+        assert!(text.contains(&format!("  f{n}.rs 1\n")), "{text}");
+    }
+    assert!(!text.contains("fn ay"), "{text}");
+    assert!(!text.contains(NEXT_PAGE_PREFIX), "{text}");
+    assert!(text.contains("1 Rust files could not be indexed"), "{text}");
+    let part = json!({ "max_bytes": 600, "path_prefix": "src/f4" });
+    assert!(map.repo_map(&part).unwrap().contains("fn ay L1-3"));
 }
 
 /// Bad arguments and a failed index are explained to the agent.

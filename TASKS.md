@@ -10,7 +10,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 **1.C The Collective: teams of agents on one map** ([design](./docs/collective-design.md), [decision 0013](./docs/decisions/0013-collective.md)). After the open chat work and fixes, and before what is left of 1.1 to 1.4.
 - [x] A. Joined reviews: join with your text and accepted work, prove the joined tree, test again when it moves
-- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model. Missing: notifications; for a stuck piece, changing it in the plan or leaving it out; on the map, pausing or stopping one agent, giving its piece to another and writing to all of them
+- [ ] B. One team: a plan with owned pieces, contracts and tests that you approve; an agent for each ready piece; a shared map. Built and reachable, but off by default (`teams`) until a whole team is tried with a real model. Missing: for a stuck piece, changing it in the plan or leaving it out; on the map, pausing or stopping one agent, giving its piece to another and writing to all of them
 - [ ] Benchmark: one agent, uncoordinated agents, a queue and one orchestrator in charge; each role
 - [ ] C. Direct talk in fixed forms; accepted work reaches running agents. Done: both. Missing: the *settle* form for two agents that disagree, which waits for the benchmark
 - [ ] D. Several teams: queue for busy files, background joins, limits, roles, an orchestrator on call for each. Benchmark with and without it. Done: goals take turns on the same code, a warning when two goals fail together, a token limit per goal, teams for areas of the code, stopping a goal. Missing: the tester and reviewer roles, the orchestrator and the benchmark
@@ -58,7 +58,8 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] LSP quickfix step in `verify`, once Ruvi's API can apply code actions
 
 **1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4.
-- [ ] Notes, event log and single writer: the formats are done
+- [x] Notes, event log and single writer, on by default ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md))
+- [ ] The daemon opens each project's memory, with a switch for each project
 - [ ] Trust set by the daemon, promotion, surprise and decay
 - [ ] Quarantine and purge
 - [ ] Stable first-prompt block
@@ -69,7 +70,8 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 **1.4 MCP**
 - [x] One MCP socket for each agent
 - [ ] Capsules, code graph, explanations and test results for outside tools
-- [ ] Offer agents `collective_read_capsule` again, with the change that writes capsules after each turn. Until then it would only fail, so no agent gets it
+- [x] Write each chat's capsule after every turn
+- [ ] Offer agents `collective_read_capsule` again, for their own chat only. Until then no agent gets it
 - [ ] README and demo GIF for v1
 
 ## v2: agents working together

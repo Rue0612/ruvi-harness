@@ -36,7 +36,31 @@ const BELOW: u32 = MAX_PLACE;
 
 /// The number that stands for `place`, for the daemon to keep.
 pub fn number_of(place: Slot) -> Option<u32> {
-    (1..=MAX_PLACE).find(|&number| slot(number) == place)
+    match place {
+        (0, -1) => Some(1),
+        (1, 0) => Some(2),
+        (0, 1) => Some(3),
+        (-1, 0) => Some(4),
+        (1, -1) => Some(5),
+        (1, 1) => Some(6),
+        (-1, -1) => Some(7),
+        (-1, 1) => Some(8),
+        (0, -2) => Some(ABOVE),
+        (0, 2) => Some(BELOW),
+        (column, row) if (column == 1 || column == -1) && row.unsigned_abs() >= 2 => {
+            let ring = u32::from(row.unsigned_abs());
+            let offset = match (column, row.signum()) {
+                (1, -1) => 0,
+                (1, 1) => 1,
+                (-1, -1) => 2,
+                (-1, 1) => 3,
+                _ => return None,
+            };
+            let number = 9 + (ring - 2) * 4 + offset;
+            (number < ABOVE).then_some(number)
+        }
+        _ => None,
+    }
 }
 
 /// The place of card number `number`, which starts at 1.
