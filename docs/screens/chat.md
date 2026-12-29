@@ -155,6 +155,10 @@ The `plugin_*` colors can be set for the harness alone, with a `[plugin.ruvi-har
 | `Build`, `Plan` | `plugin_info_fg`, `plugin_warn_fg` |
 | `N pending` | `statusline_mode_fg` on `statusline_other_bg` |
 
+## Kinds of box
+
+Cards (questions and reviews), panels for blocks, a text box, notices, a popup window with a list (saved chats), a dialog (deleting one) and the pending list.
+
 ## Idea or terminal
 
 **Keep in any front end:**
