@@ -19,6 +19,7 @@ use collective::private_fs::private_options;
 use serde::{Deserialize, Serialize};
 
 use super::{ChatError, ChatKey, Chats, lock};
+use crate::private_store::write_whole;
 
 /// The file, inside the chat's directory.
 const MESSAGES_FILE: &str = "messages.jsonl";
@@ -26,8 +27,6 @@ const MESSAGES_FILE: &str = "messages.jsonl";
 const NEW_MESSAGES_FILE: &str = "messages.jsonl.new";
 /// Clean compaction metadata sidecar recording `(ino, len, lines)`.
 const COMPACT_META_FILE: &str = "messages.compact";
-/// Temporary file used during atomic replacement of [`COMPACT_META_FILE`].
-const NEW_COMPACT_META_FILE: &str = "messages.compact.new";
 /// Most blocks read back, the newest: as many as Ruvi keeps in a chat.
 const MAX_BLOCKS: usize = 2000;
 /// Extra lines allowed above [`MAX_BLOCKS`] (or above active lines) before
@@ -359,16 +358,7 @@ fn read_compact_meta(dir: &Path) -> Option<CompactMeta> {
 }
 
 fn write_compact_meta(dir: &Path, meta: CompactMeta) -> Result<(), ChatError> {
-    let new = dir.join(NEW_COMPACT_META_FILE);
-    let mut file = private_options()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&new)?;
-    file.write_all(&serde_json::to_vec(&meta)?)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(new, dir.join(COMPACT_META_FILE))?;
+    write_whole(dir, COMPACT_META_FILE, &serde_json::to_vec(&meta)?)?;
     Ok(())
 }
 

@@ -7,6 +7,7 @@ pub mod format;
 pub mod note;
 pub mod provenance;
 pub mod scoring;
+pub mod store;
 
 #[cfg(test)]
 mod anchor_tests;

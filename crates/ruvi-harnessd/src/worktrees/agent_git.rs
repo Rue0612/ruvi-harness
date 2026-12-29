@@ -13,8 +13,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use collective::private_fs::create_private_dir;
 use ruvi_harness_sandbox::ZoneGit;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use super::agent_git_hidden::HiddenFiles;
 use super::leftovers::{LOCK_SUFFIX, before_first_use};
@@ -228,7 +228,7 @@ impl WorktreeStore {
     ) -> Result<(), WorktreeError> {
         // What a creation that stopped halfway left was never used.
         git.remove()?;
-        create_private_dir(&git.root)?;
+        ensure_private_dir(&git.root)?;
         let format = real.run(&["rev-parse", "--show-object-format"])?;
         let format = format!("--object-format={format}");
         let root = git.root.to_string_lossy();

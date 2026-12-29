@@ -156,8 +156,8 @@ impl AgentCapsuleTools {
         self
     }
 
-    /// Also serves `allowed_command` through `tool`, in Build turns and once
-    /// the user allowed a command.
+    /// Also serves `allowed_command` through `tool`, once the user allowed a
+    /// command.
     #[must_use]
     pub fn with_allowed(mut self, tool: AllowedCommandTool) -> Self {
         self.allowed = Some(tool);
@@ -215,7 +215,9 @@ impl AgentCapsuleTools {
         self
     }
 
-    /// Also serves `create_file` through `creates`, in Build turns.
+    /// Also serves `create_file` through `creates`, which refuses it in Plan
+    /// turns. It is on the list of every turn: another list would make the
+    /// provider read the whole conversation again (decision 0104).
     #[must_use]
     pub fn with_file_creates(mut self, creates: FileCreates) -> Self {
         self.creates = Some(creates);
@@ -392,7 +394,7 @@ impl AgentToolService for AgentCapsuleTools {
                         tools.push(agent_file_search::list_definition());
                         tools.push(agent_file_search::search_definition());
                     }
-                    if self.creates.as_ref().is_some_and(FileCreates::is_offered) {
+                    if self.creates.is_some() {
                         tools.push(agent_file_create::definition());
                     }
                     if self.teams.is_some() {

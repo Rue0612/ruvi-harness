@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::command::{CommandError, ExactCommand};
 use super::files::{FileError, Named, look};
-use crate::team_files::write_whole;
+use crate::private_store::write_whole;
 use crate::worktrees::project_key;
 
 /// Directory under the data directory that holds the lists.

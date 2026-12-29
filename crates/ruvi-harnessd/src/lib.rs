@@ -116,6 +116,7 @@ pub mod peer;
 #[cfg(unix)]
 pub mod places;
 pub mod plan_limits;
+mod private_store;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;

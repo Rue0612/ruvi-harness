@@ -130,12 +130,12 @@ fn anything_but_an_allowed_text_never_runs() {
 }
 
 #[test]
-fn plan_mode_neither_offers_nor_runs() {
+fn plan_mode_has_the_same_tool_and_refuses_it() {
     let fx = fixture();
     fx.allow(SCRIPT);
     assert!(fx.tool.is_offered());
     fx.mode.set(ExecutionMode::Plan);
-    assert!(!fx.tool.is_offered());
+    assert!(fx.tool.is_offered());
     assert_eq!(fx.run(SCRIPT), Err(PLAN_REFUSAL.to_owned()));
     assert_eq!(fx.ask(&json!({})), Err(PLAN_REFUSAL.to_owned()));
     assert_eq!(fx.ran(), 0);

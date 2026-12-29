@@ -322,8 +322,8 @@ fn lsp_diagnostics_serves_the_store_it_was_given() {
     );
 }
 
-/// The file tools are listed once the supervisor gives them, `create_file`
-/// only in a Build turn, and a long list is read on through its handle.
+/// The file tools are listed once the supervisor gives them, the same ones in
+/// Plan and Build turns (decision 0104), and a long list is read on through its handle.
 #[test]
 fn file_tools_are_served_and_long_lists_have_a_handle() {
     use std::fmt::Write as _;
@@ -379,15 +379,18 @@ fn file_tools_are_served_and_long_lists_have_a_handle() {
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         tools.handle(&McpCaller::new(AGENT), &message).unwrap()
     };
-    let offers = |name: &str| {
-        let list = send("tools/list", json!({}));
-        let listed = list["result"]["tools"].as_array().unwrap().clone();
-        listed.iter().any(|tool| tool["name"] == name)
-    };
-    assert!(offers(TOOL_LIST_FILES) && offers(TOOL_SEARCH_TEXT));
-    assert!(!offers(TOOL_CREATE_FILE));
+    let list = || send("tools/list", json!({}))["result"]["tools"].clone();
+    let in_plan = list();
+    for name in [TOOL_LIST_FILES, TOOL_SEARCH_TEXT, TOOL_CREATE_FILE] {
+        let listed = in_plan.as_array().unwrap();
+        assert!(listed.iter().any(|tool| tool["name"] == name), "{name}");
+    }
+    let new = json!({ "name": TOOL_CREATE_FILE, "arguments": { "path": "a", "text": "x\n" } });
+    let refused = send("tools/call", new);
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(refused.to_string().contains("Plan mode"), "{refused}");
     mode.set(ExecutionMode::Build);
-    assert!(offers(TOOL_CREATE_FILE));
+    assert_eq!(list(), in_plan);
 
     let answer = send("tools/call", json!({ "name": TOOL_LIST_FILES }));
     let text = answer["result"]["content"][0]["text"].as_str().unwrap();

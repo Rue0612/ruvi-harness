@@ -10,8 +10,10 @@ Pure functions: the daemon gives the file's text and the symbols of **that same 
 
 - One line for each file, then one for each symbol: kind, name and lines, indented by depth.
 - Files are sorted by path, symbols by line. You can filter by path prefix.
-- 16 KiB by default, 256 KiB at most. Whole files are left out past that, and the last line names the `after` path of the next page.
+- 16 KiB by default, 256 KiB at most. A project whose symbols don't fit is answered whole, with less detail: every file with its number of symbols, else every directory with its counts. The agent then asks for the part it needs. Only a call with `after` gets a page of files, and its last line names the `after` path of the next one.
 - No hashes: about 70 bytes each, for text the agent hasn't read.
+
+**Rejected:** the first page of files when they don't all fit, as it was before. In this repository it cost 16 KiB and showed 32 of 822 files, the first in the alphabet, and the whole map took 27 pages.
 
 ## 3. `read_symbol` and `read_slice`
 
@@ -59,7 +61,7 @@ For agents that run without a terminal and file tools of their own. All three st
 - `search_text(text, regex?, path?)`: `path:line:text`, found by `git grep` in those same files. The text is literal unless `regex` is true. Binary files and links are skipped, and long lines are cut.
 - `path` is one file or directory, never a pattern. Long answers continue with `output_read`. A search that hits the time or size limit is an error, never a partial answer.
 - `create_file(path, text)`: a new text file and the directories it needs. The text goes to a temporary file, and `ln -T` gives it its name, which fails if anything has that name, even a broken link. It's read back, and the answer has the lines and hash that `edit_slice` takes.
-- `create_file` refuses what the review could not show: a path git ignores, text with a NUL, a name with invisible characters. The daemon's own git judges the path, the one that saves the agent's work, so `.git/info/exclude` counts too. Plan mode doesn't list it or run it.
+- `create_file` refuses what the review could not show: a path git ignores, text with a NUL, a name with invisible characters. The daemon's own git judges the path, the one that saves the agent's work, so `.git/info/exclude` counts too. Plan mode lists it but doesn't run it ([0104](./decisions/0104-plan-mode-has-the-same-tools.md)).
 
 **Rejected:**
 - `create_file` with an overwrite option: `edit_slice` already changes files, and only text the agent has read.

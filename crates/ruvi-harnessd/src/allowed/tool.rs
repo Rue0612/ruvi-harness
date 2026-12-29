@@ -3,7 +3,8 @@
 //!
 //! The agent only picks one by its exact text. A named file that changed
 //! stops it, and the command gets the text that the user allowed, not what is
-//! in the worktree by then. Plan mode neither lists nor runs the tool.
+//! in the worktree by then. Plan mode has the tool too, and refuses
+//! it (decision `0104`).
 
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -87,11 +88,11 @@ impl AllowedCommandTool {
         }
     }
 
-    /// Whether the agent sees the tool now: only in a Build turn, and once
-    /// the user allowed a command.
+    /// Whether the agent sees the tool: once the user allowed a command, in
+    /// Plan and Build turns alike (decision `0104`).
     #[must_use]
     pub fn is_offered(&self) -> bool {
-        self.mode.get() == ExecutionMode::Build && self.list().is_ok_and(|list| !list.is_empty())
+        self.list().is_ok_and(|list| !list.is_empty())
     }
 
     /// Runs the command of `arguments`, or lists all without one.

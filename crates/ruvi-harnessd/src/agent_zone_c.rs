@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use collective::compact::clean_line;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{
     DEFAULT_CONSOLE_FSIZE_BYTES, ResourceLimits, RunStop, Sandboxes, ZoneCSpec,
 };
@@ -172,12 +173,6 @@ impl Drop for FixedFiles {
     }
 }
 
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    collective::private_fs::create_private_dir(dir)?;
-    let private = fs::Permissions::from_mode(collective::private_fs::PRIVATE_DIR_MODE);
-    fs::set_permissions(dir, private)
-}
-
 impl ZoneCCommand {
     /// Runs `setup.program` with `args` under one console lease, in a fresh
     /// temporary directory that is removed afterwards.
@@ -225,14 +220,14 @@ impl ZoneCCommand {
     /// the same parent at the same time, and a daemon that died left some
     /// there.
     fn new_dir(&self, prefix: &str) -> std::io::Result<PathBuf> {
-        create_private_dir(&self.console_dir)?;
+        ensure_private_dir(&self.console_dir)?;
         loop {
             let seq = self.seq.fetch_add(1, Ordering::Relaxed);
             let dir = self.console_dir.join(format!("{prefix}{seq}"));
             match fs::create_dir(&dir) {
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(err) => return Err(err),
-                Ok(()) => return create_private_dir(&dir).map(|()| dir),
+                Ok(()) => return ensure_private_dir(&dir).map(|()| dir),
             }
         }
     }
@@ -275,8 +270,8 @@ impl ZoneCCommand {
         let not_started = |err| format!("{program}{NOT_STARTED}{err}");
         let fixed = self.fix(setup.fixed).map_err(not_started)?;
         let tmp_dir = self.new_dir(COMMAND_DIR_PREFIX).map_err(not_started)?;
-        create_private_dir(&tmp_dir.join(CACHE_DIR))
-            .and_then(|()| setup.target_dir.map_or(Ok(()), create_private_dir))
+        ensure_private_dir(&tmp_dir.join(CACHE_DIR))
+            .and_then(|()| setup.target_dir.map_or(Ok(()), ensure_private_dir))
             .map_err(not_started)?;
         let canary_env_file = self
             .canary_env_file
