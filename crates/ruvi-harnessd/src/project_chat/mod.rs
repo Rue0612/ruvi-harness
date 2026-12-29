@@ -4,7 +4,7 @@
 //! Its agent runs only while it answers, so it takes no place of the other
 //! agents and no memory between two messages. For the user it is one
 //! conversation; the provider gets a new, short one after a pause or when the
-//! old one is big ([`renew`]), and hears then what it has to know ([`told`]).
+//! old one is big (`renew`), and hears then what it has to know (`told`).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
