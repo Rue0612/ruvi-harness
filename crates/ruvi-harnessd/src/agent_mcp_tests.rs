@@ -166,8 +166,8 @@ fn connections_beyond_the_limit_are_closed() {
     drop(held);
 }
 
-/// Nothing writes capsules yet, so an agent reads none, not even its own, and
-/// another task's is refused as such.
+/// An agent reads none, not even its own, and another task's is refused as
+/// such.
 #[test]
 fn an_agent_is_not_offered_capsules() {
     let tmp = tempfile::tempdir().unwrap();

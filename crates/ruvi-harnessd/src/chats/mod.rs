@@ -2,9 +2,10 @@
 //! decision `0024`).
 //!
 //! `<data dir>/chats/<project key>/<agent id>/` holds one chat: what it is
-//! ([`Chat`]), what its tab showed ([`messages`]) and the agent's own memory,
-//! which is mounted in the agent's home while it runs. Only the user can read
-//! it, and no sandbox but that agent's sees any of it.
+//! ([`Chat`]), what its tab showed ([`messages`]), where its work stands
+//! ([`Chats::capsule`]) and the agent's own memory, which is mounted in the
+//! agent's home while it runs. Only the user can read it, and no sandbox but
+//! that agent's sees any of it.
 //!
 //! One [`Hold`] exists for each chat: the running agent has it, or whoever
 //! continues or deletes the chat. So nothing is deleted under an agent, and
@@ -29,6 +30,7 @@ use crate::private_store::write_whole;
 use crate::worktrees::closed::delete;
 use crate::worktrees::{is_agent_id, project_key};
 
+mod capsule;
 mod fs_ops;
 mod handover;
 pub mod messages;
@@ -193,6 +195,8 @@ pub struct Chats {
     logs: messages::LogTracker,
     /// The turns whose blocks no Ruvi saved yet.
     turns: turns::KeptTurns,
+    /// The state of the work in each chat.
+    capsules: capsule::Capsules,
     /// Staged delete directories currently being removed by this process.
     active_deletes: Arc<Mutex<BTreeSet<PathBuf>>>,
     /// Optional test hook invoked just before the deletion runs outside locks.
@@ -211,6 +215,7 @@ impl Chats {
             locks: Arc::default(),
             logs: messages::LogTracker::default(),
             turns: turns::KeptTurns::default(),
+            capsules: capsule::Capsules::default(),
             active_deletes: Arc::default(),
             #[cfg(test)]
             before_remove: RemoveHookSlot::default(),
@@ -363,6 +368,7 @@ impl Chats {
             }
             self.logs.remove(&hold.key);
             self.turns.remove(&hold.key);
+            self.capsules.remove(&hold.key);
         }
         #[cfg(test)]
         self.run_before_remove(&staged);

@@ -72,9 +72,9 @@ Plan mode is read-only because the daemon refuses to write, not because a prompt
 
 ## 5. `TaskCapsule` and running out of quota
 
-Built in the daemon, but agents don't use it yet: no turn writes a capsule, and a provider that runs out just ends the turn. The design:
+The daemon writes each chat's capsule after every turn, but no agent uses it yet, and a provider that runs out just ends the turn. The design:
 
-- A capsule is written after each turn at 0 tokens: goal, limits, Git trees, changed symbols, checklist, test results and each provider's session id.
+- A capsule is written after each turn at 0 tokens: goal, Git trees, changed files and symbols, test results and each provider's session id. It lives and goes with its chat ([0106](./docs/decisions/0106-each-chat-has-a-capsule.md)). Limits and a checklist come later.
 - The prompt prefix never changes during a session, so going back to the same provider keeps its cache.
 - When the plan of a provider runs out, its agents stop where they are and the user is asked once for all of them (`on_quota_exhausted = "ask"`; `wait` and `fallback` are reserved). Nothing uses paid extra usage or another provider without a yes ([decision 0075](./docs/decisions/0075-a-plan-that-ran-out-asks-once.md)).
 - Other tools read capsules over MCP (`collective mcp`).

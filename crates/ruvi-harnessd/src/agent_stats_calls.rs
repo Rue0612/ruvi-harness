@@ -81,7 +81,7 @@ pub fn call_record(
         return Some(wasted(reason, None, None));
     }
     if CONSOLE_TOOLS.contains(&tool) {
-        match result.pointer(&format!("/_meta/{}", EXIT_CODE_META.replace('/', "~1"))) {
+        match exit_code(result) {
             Some(Value::Null) => return Some(wasted(WastedReason::Failed, None, None)),
             Some(code) if tool == TOOL_SHELL_GIT && code.as_i64() == Some(GIT_FATAL_EXIT) => {
                 return Some(wasted(WastedReason::Failed, None, None));
@@ -114,6 +114,12 @@ pub fn call_record(
         seen.0.insert(key);
     }
     None
+}
+
+/// The exit code a command's `result` tells: null when it was stopped, and
+/// none when `result` is of no command.
+pub(crate) fn exit_code(result: &Value) -> Option<&Value> {
+    result.pointer(&format!("/_meta/{}", EXIT_CODE_META.replace('/', "~1")))
 }
 
 /// `text` without its `output_read` handle lines.
