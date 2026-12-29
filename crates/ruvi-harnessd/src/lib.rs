@@ -30,6 +30,7 @@ pub mod agent_confirm;
 pub mod agent_diagnostics;
 pub mod agent_file_create;
 pub mod agent_file_search;
+pub mod agent_find_uses;
 pub mod agent_help;
 mod agent_help_search;
 #[cfg(unix)]
@@ -154,6 +155,8 @@ mod supervisor_chats;
 mod supervisor_drafts;
 #[cfg(unix)]
 mod supervisor_explain;
+#[cfg(unix)]
+mod supervisor_find_uses;
 #[cfg(unix)]
 mod supervisor_handover;
 #[cfg(unix)]
