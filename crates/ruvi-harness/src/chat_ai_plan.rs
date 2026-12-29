@@ -19,6 +19,7 @@ use crate::chat_feed::{Feed, Opens};
 use crate::chat_output;
 use crate::chat_turn::Reached;
 use crate::daemon::Daemon;
+use crate::models_rows::Role;
 use crate::models_view::{For, Who, ask};
 
 /// Shown when the daemon can't say whose plan it was.
@@ -280,12 +281,17 @@ impl Chats {
             .lock()
             .get(&input)
             .map(|chat| (chat.ai.clone(), chat.keys.clone()));
-        if let Some((now, keys)) = of_chat {
+        let Some((now, keys)) = of_chat else {
+            return;
+        };
+        let socket = target.socket.clone();
+        if target.is_project() {
+            let role = Role::Orchestrator;
+            self.models.show_role(host, socket, keys, role).await;
+        } else {
             let who = Who::Chat(input);
             let one = Some(For { who, now });
-            self.models
-                .show(host, target.socket.clone(), keys, one)
-                .await;
+            self.models.show(host, socket, keys, one).await;
         }
     }
 }

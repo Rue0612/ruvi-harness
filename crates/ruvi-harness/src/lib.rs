@@ -5,6 +5,12 @@
 //! stdin/stdout, and bridges `:harness` worktree commands to `ruvi-harnessd`.
 
 #[cfg(unix)]
+mod access_rows;
+#[cfg(unix)]
+mod access_view;
+#[cfg(unix)]
+mod access_waits;
+#[cfg(unix)]
 mod agents_map;
 #[cfg(unix)]
 mod agents_map_cards;
@@ -113,6 +119,8 @@ mod team_map_cards;
 mod team_map_clashes;
 #[cfg(unix)]
 mod team_map_drafts;
+#[cfg(unix)]
+mod team_map_tasks;
 #[cfg(unix)]
 mod team_minimap;
 mod team_places;

@@ -164,6 +164,22 @@ impl ModelsView {
 
     /// Opens the window: on the roles, or on `one` agent's own models.
     pub async fn show(&self, host: &Host, socket: Daemon, keys: KeysConfig, one: Option<For>) {
+        let at = one.as_ref().map(|_| Role::ThisChat);
+        self.show_at(host, socket, keys, (one, at)).await;
+    }
+
+    /// Opens the window on the models of `role`.
+    pub async fn show_role(&self, host: &Host, socket: Daemon, keys: KeysConfig, role: Role) {
+        self.show_at(host, socket, keys, (None, Some(role))).await;
+    }
+
+    async fn show_at(
+        &self,
+        host: &Host,
+        socket: Daemon,
+        keys: KeysConfig,
+        (one, at): (Option<For>, Option<Role>),
+    ) {
         let choices = ask(&socket, "model/list", json!({ "ask": true })).await;
         let choices = match choices.and_then(parse) {
             Ok(choices) => choices,
@@ -172,7 +188,7 @@ impl ModelsView {
         let mut open = Open {
             view: 0,
             cols: None,
-            at: one.as_ref().map(|_| Role::ThisChat),
+            at,
             keys,
             choices,
             one,

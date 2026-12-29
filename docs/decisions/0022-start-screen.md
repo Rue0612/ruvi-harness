@@ -1,6 +1,6 @@
 # 0022. The harness has a start screen
 
-Accepted, 2026-12-24. Uses Ruvi decision 0041.
+Accepted, 2026-12-24. Uses Ruvi decision 0041. Changed by [0110](./0110-one-chat-for-each-project.md): `:Harness` opens the project's chat, and `:HarnessNew` or `<leader>hn` opens this screen for a new agent.
 
 **Decision:**
 - **`:Harness` opens a home tab** with one text box. What you write starts a new agent, in a chat of its own, and is its first message. If the agent can't start, the text goes back to the box and the reason shows under it.

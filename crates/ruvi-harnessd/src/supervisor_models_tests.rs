@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::backend::ModelDescriptor;
-use crate::chats::{Chat, WorksFor, now};
+use crate::chats::{Chat, Talk, WorksFor, now};
 use crate::config::HarnessConfig;
 use crate::config_agents::AgentConfig;
 
@@ -54,6 +54,7 @@ impl Fixture {
             unread: false,
             memory: 0,
             works_for: WorksFor::default(),
+            talk: Talk::default(),
         };
         let hold = sup.chats.hold(&key).unwrap();
         sup.chats.store(&hold, &chat).unwrap();

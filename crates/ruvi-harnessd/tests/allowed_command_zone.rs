@@ -15,6 +15,7 @@ use ruvi_harness_sandbox::ExecutionMode;
 use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_zone_c::ConsoleRun;
 use ruvi_harnessd::allowed::command::ExactCommand;
+use ruvi_harnessd::allowed::requests::{AccessRequests, Who};
 use ruvi_harnessd::allowed::store::AllowedCommands;
 use ruvi_harnessd::allowed::tool::{
     AllowedAnswer, AllowedCommandTool, AllowedIn, CommandRunner, ZoneCAllowed,
@@ -88,7 +89,11 @@ impl Fixture {
         mode.set(ExecutionMode::Build);
         let project = AllowedIn {
             store,
-            root,
+            requests: AccessRequests::default(),
+            who: Who {
+                root,
+                agent: "claude-1".to_owned(),
+            },
             worktree,
         };
         let tool = AllowedCommandTool::new(project, Box::new(runner), mode);

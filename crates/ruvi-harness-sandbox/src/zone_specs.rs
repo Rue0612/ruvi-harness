@@ -169,12 +169,20 @@ impl Sandboxes {
         let mut policy = spec.policy();
         let shims = crate::shim_mounts::shim_mounts(spec, &policy.write)?;
         let mut mounts = BTreeMap::new();
-        let guard = collect_worktree_guards(
+        let mut guard = collect_worktree_guards(
             &mut mounts,
             spec.worktree,
             spec.git.link,
             spec.canary_env_file,
         )?;
+        if spec.read_only_worktree {
+            // The program can't make what isn't there, and neither could the
+            // sandbox, to cover it.
+            for path in guard.absent() {
+                mounts.remove(path);
+            }
+            guard = StubGuard::default();
+        }
         for dir in spec.hidden_dirs {
             mounts.insert(dir.to_path_buf(), Mount::nothing());
         }

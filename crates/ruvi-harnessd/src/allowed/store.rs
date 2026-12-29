@@ -14,10 +14,13 @@ use std::time::{Duration, SystemTime};
 
 use ruvi_harness_sandbox::plain_file::read_small;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use super::command::{CommandError, ExactCommand};
 use super::files::{FileError, Named, look};
 use crate::private_store::write_whole;
+use crate::review::hex;
 use crate::worktrees::project_key;
 
 /// Directory under the data directory that holds the lists.
@@ -81,7 +84,10 @@ struct Saved {
 
 impl Allowed {
     /// Allows `text` with its files as they are in `worktree`.
-    fn new(text: &str, worktree: &Path, since: SystemTime) -> Result<Self, AllowError> {
+    ///
+    /// # Errors
+    /// Why it can't be allowed.
+    pub fn new(text: &str, worktree: &Path, since: SystemTime) -> Result<Self, AllowError> {
         let command = ExactCommand::parse(text)?;
         let mut files = BTreeMap::new();
         for path in command.paths() {
@@ -126,6 +132,11 @@ impl Allowed {
             .collect()
     }
 
+    /// The paths it names.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.keys().map(String::as_str)
+    }
+
     /// The path and the text of each file it names, as the user allowed them.
     #[must_use]
     pub fn texts(&self) -> Vec<(&str, &str)> {
@@ -134,6 +145,14 @@ impl Allowed {
             Named::Missing | Named::Directory => None,
         });
         texts.collect()
+    }
+
+    /// Changes with the command and with any of its files, so an answer is
+    /// about what the user was shown.
+    #[must_use]
+    pub fn seen(&self) -> String {
+        let whole = json!([self.command.text(), self.files]);
+        hex(&Sha256::digest(whole.to_string().as_bytes()))
     }
 
     fn save(&self) -> SavedCommand {
@@ -214,7 +233,14 @@ impl AllowedCommands {
         worktree: &Path,
         now: SystemTime,
     ) -> Result<(), AllowError> {
-        let new = Allowed::new(text, worktree, now)?;
+        self.keep(root, Allowed::new(text, worktree, now)?)
+    }
+
+    /// Like [`Self::allow`], for a command that was looked at before.
+    ///
+    /// # Errors
+    /// When the list can't be changed. It stays as it was.
+    pub fn keep(&self, root: &Path, new: Allowed) -> Result<(), AllowError> {
         self.change(root, |list| {
             list.retain(|old| !old.command.is_same(&new.command));
             list.push(new);

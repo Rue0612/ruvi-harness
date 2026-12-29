@@ -26,6 +26,7 @@ use crate::home_facts::{Place, told};
 use crate::limits_view::Agent;
 use crate::other_ruvis_join::{Elsewhere, join};
 use crate::plan_view::PlanView;
+use crate::team_asks::ASKS_ACCESS;
 use crate::team_list::OnTeam;
 use crate::team_map::Born;
 use crate::team_map_cards::ALL_TEAMS;
@@ -140,7 +141,11 @@ impl Source {
         let root = self.place.root.as_ref();
         let own = root.map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()));
         let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
-        let needs = self.chats.needs();
+        let mut needs = self.chats.needs();
+        for one in &running.teams.access {
+            let agent = (one.repo_root.clone(), one.id.clone());
+            needs.entry(agent).or_insert_with(|| ASKS_ACCESS.to_owned());
+        }
         self.plans.mark(&mut running.teams);
         let others = self.place.others.projects(own.as_deref());
         join(&mut running, others);

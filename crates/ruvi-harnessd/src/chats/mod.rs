@@ -11,7 +11,9 @@
 //! continues or deletes the chat. So nothing is deleted under an agent, and
 //! no two agents share a memory.
 
-pub use record::{Chat, WorksFor};
+pub(crate) use expiry::is_kept;
+pub(crate) use handover::line as handover_line;
+pub use record::{Chat, Talk, WorksFor};
 
 use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]
@@ -31,6 +33,7 @@ use crate::worktrees::closed::delete;
 use crate::worktrees::{is_agent_id, project_key};
 
 mod capsule;
+mod expiry;
 mod fs_ops;
 mod handover;
 pub mod messages;

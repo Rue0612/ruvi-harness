@@ -13,6 +13,7 @@ use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_shell_git::ZoneCGit;
 use ruvi_harnessd::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
+use ruvi_harnessd::allowed::requests::{AccessRequests, Who};
 use ruvi_harnessd::allowed::store::AllowedCommands;
 use ruvi_harnessd::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
 use ruvi_harnessd::config::HarnessConfig;
@@ -70,7 +71,11 @@ pub fn allowed_command(place: &Place) {
     let root = PathBuf::from("/project");
     let project = AllowedIn {
         store: store.clone(),
-        root: root.clone(),
+        requests: AccessRequests::default(),
+        who: Who {
+            root: root.clone(),
+            agent: "claude-1".to_owned(),
+        },
         worktree: zone.worktree.clone(),
     };
     store

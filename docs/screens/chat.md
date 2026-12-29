@@ -92,6 +92,7 @@ Other cards use the same block:
 | --- | --- |
 | `Your <AI> sign-in ended` | `Sign in again`, `Not now`. After signing in, your message goes out by itself ([0060](../decisions/0060-an-ended-sign-in-asks-in-the-chat.md)) |
 | `Your <AI> plan ran out`, or `<AI> has no usage left` | Wait and go on when it renews, try or go on now, pay for extra usage, choose another AI, stop. Which ones show depends on the AI. Paying is never selected at first ([0075](../decisions/0075-a-plan-that-ran-out-asks-once.md)) |
+| `<agent> asks for access` | `Write the command`, `Deny`. The first opens a window ([access.md](access.md)) |
 | `One agent is enough`, when the plan needs no team | `One agent, start now`, `Several agents` |
 
 ![The plan of the AI ran out](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/11-plan-ran-out.png)
@@ -119,6 +120,17 @@ A question, a permission, an open review, unsent reasons and a failed turn count
 `:Harness chat`, or `<leader>hc`, lists the project's chats in a window titled `Chats`, the last used first: the agent, `running` or how long ago, and the first message. `<CR>` goes on with one, also when its agent ended. `d` deletes it, after a question that starts on `Cancel` and that no single letter can confirm ([0024](../decisions/0024-saved-chats.md)).
 
 ![The saved chats](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/08-saved.png)
+
+### 8. The project's chat
+
+`:Harness` goes to it. It is a chat as the others, named `Project chat`, where you ask about the whole project ([0110](../decisions/0110-one-chat-for-each-project.md)). What differs:
+
+- It only reads, so there is no `Build` or `Plan`, no review and no permission. The statusline shows only the AI, and the empty box says `Message the project; <CR> sends`.
+- `<C-a>` chooses the AI of the `Orchestrator`, which answers here.
+- `<CR>` on a tool's line opens your own file.
+- Nothing shows when the AI's conversation starts again: for you it is one chat.
+
+![The project's chat](https://raw.githubusercontent.com/Rue0612/ruvi-media/b836b6f4461a40950c5ef6416be3affeff930178/ruvi-harness/project-chat/chat.png)
 
 ## Actions
 
@@ -191,6 +203,7 @@ Cards (questions and reviews), panels for blocks, a text box, notices, a popup w
 | A tab, never a side panel or split | [0005](../decisions/0005-v1-agent-chat-tab.md) |
 | Typed blocks drawn by Ruvi, modes, pending list | [Ruvi 0032](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0032-harness-chat-blocks-modes-pending.md), [0020](../decisions/0020-chat-blocks-and-pending.md) |
 | Questions in the chat, after you stop typing | [Ruvi 0044](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0044-questions-wait-for-typing.md), [Ruvi 0045](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0045-questions-in-the-chat.md), [0026](../decisions/0026-tool-questions-in-the-chat.md) |
+| One chat for the project, which only reads | [0110](../decisions/0110-one-chat-for-each-project.md) |
 | Messages wait for the turn | [0027](../decisions/0027-messages-wait-for-the-turn.md) |
 | Images | [Ruvi 0060](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0060-images-in-a-plugin-chat.md), [0065](../decisions/0065-images-go-to-the-agent.md) |
 
@@ -198,5 +211,6 @@ Each record lists what was rejected and why.
 
 ## Not built yet
 
+- In the project's chat: agents opened from it, with a line for each, and their questions.
 - A message sent during a turn can't reach the agent in the middle of it ([0027](../decisions/0027-messages-wait-for-the-turn.md)).
 - A Ruvi whose chat is already open doesn't show the turns that another Ruvi starts ([0077](../decisions/0077-a-turn-outlives-its-ruvi.md)).
