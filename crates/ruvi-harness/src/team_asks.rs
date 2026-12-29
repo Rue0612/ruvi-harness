@@ -1,7 +1,7 @@
 //! What an agent of a team asks the user for (harness decision `0049`).
 
 use ruvi_harnessd::agent_team_forms::TOOL_TEAM_FORM;
-use ruvi_plugin_sdk::protocol::{ChatBlockRef, UiConfirmParams};
+use ruvi_plugin_sdk::protocol::{ChatBlockRef, ConfirmKind, UiConfirmParams};
 use serde_json::{Value, json};
 
 use crate::confirm::{self, DENY, TITLE_LIMIT};
@@ -104,6 +104,8 @@ fn about_name(mut params: UiConfirmParams, ask: &Ask) -> UiConfirmParams {
         summary
     };
     params.message = format!("{shown}\nAsked: {}", signature(ask));
+    // A name gives no permission.
+    params.kind = ConfirmKind::Plain;
     for choice in &mut params.choices {
         if choice.id == DENY {
             "No".clone_into(&mut choice.label);

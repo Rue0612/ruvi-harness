@@ -127,6 +127,7 @@ impl Open {
             cursor: None,
             selectable: Some(selectable),
             field: None,
+            copy: None,
             keys: view_keys,
         }
     }
