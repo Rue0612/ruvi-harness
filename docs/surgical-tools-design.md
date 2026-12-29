@@ -10,8 +10,10 @@ Pure functions: the daemon gives the file's text and the symbols of **that same 
 
 - One line for each file, then one for each symbol: kind, name and lines, indented by depth.
 - Files are sorted by path, symbols by line. You can filter by path prefix.
-- 16 KiB by default, 256 KiB at most. Whole files are left out past that, and the last line names the `after` path of the next page.
+- 16 KiB by default, 256 KiB at most. A project whose symbols don't fit is answered whole, with less detail: every file with its number of symbols, else every directory with its counts. The agent then asks for the part it needs. Only a call with `after` gets a page of files, and its last line names the `after` path of the next one.
 - No hashes: about 70 bytes each, for text the agent hasn't read.
+
+**Rejected:** the first page of files when they don't all fit, as it was before. In this repository it cost 16 KiB and showed 32 of 822 files, the first in the alphabet, and the whole map took 27 pages.
 
 ## 3. `read_symbol` and `read_slice`
 
