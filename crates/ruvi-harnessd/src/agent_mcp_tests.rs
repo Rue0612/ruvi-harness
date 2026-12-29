@@ -397,3 +397,75 @@ fn file_tools_are_served_and_long_lists_have_a_handle() {
         "{text}"
     );
 }
+
+/// `allowed_command` appears once the user allows a command, and a run has a
+/// handle and an exit status like any other.
+#[cfg(unix)]
+#[test]
+fn allowed_command_is_served_once_there_is_one() {
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    use crate::agent_shell_cargo::TurnMode;
+    use crate::agent_zone_c::{ConsoleRun, EXIT_CODE_META};
+    use crate::allowed::command::ExactCommand;
+    use crate::allowed::store::AllowedCommands;
+    use crate::allowed::tool::{
+        AllowedCommandTool, AllowedIn, CommandRunner, TOOL_ALLOWED_COMMAND,
+    };
+    use ruvi_harness_sandbox::ExecutionMode;
+
+    #[derive(Debug)]
+    struct Says;
+    impl CommandRunner for Says {
+        fn run(&self, _: &ExactCommand, _: &[(&str, &str)]) -> Result<ConsoleRun, String> {
+            Ok(ConsoleRun {
+                exit_code: Some(0),
+                stdout: "fine\n".to_owned(),
+                ..ConsoleRun::default()
+            })
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let store = AllowedCommands::new(tmp.path());
+    let project = AllowedIn {
+        store: store.clone(),
+        root: PathBuf::from("/project"),
+        worktree: tmp.path().to_path_buf(),
+    };
+    let mode = Arc::new(TurnMode::default());
+    mode.set(ExecutionMode::Build);
+    let tool = AllowedCommandTool::new(project.clone(), Box::new(Says), mode);
+    let data = CollectiveStore::new(tmp.path().join("data"));
+    let tools = AgentCapsuleTools::new(McpHandler::new(data)).with_allowed(tool);
+    let send = |method: &str, params: Value| {
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        tools.handle(&McpCaller::new(AGENT), &message).unwrap()
+    };
+    let offered = || {
+        let list = send("tools/list", json!({}));
+        let listed = list["result"]["tools"].as_array().unwrap().clone();
+        listed
+            .iter()
+            .any(|tool| tool["name"] == TOOL_ALLOWED_COMMAND)
+    };
+    let call = |arguments: Value| {
+        let params = json!({ "name": TOOL_ALLOWED_COMMAND, "arguments": arguments });
+        send("tools/call", params)["result"].clone()
+    };
+    assert!(!offered());
+    let now = SystemTime::now();
+    store
+        .allow(&project.root, "typos docs", tmp.path(), now)
+        .unwrap();
+    assert!(offered());
+    assert_eq!(call(json!({}))["content"][0]["text"], "typos docs");
+    let ran = call(json!({ "command": "typos docs" }));
+    assert_eq!(
+        ran["content"][0]["text"],
+        "fine\ntypos exited with status 0\nfull output: output_read out-1"
+    );
+    assert_eq!(ran["_meta"][EXIT_CODE_META], 0);
+    assert_eq!(call(json!({ "command": "typos" }))["isError"], true);
+}

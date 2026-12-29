@@ -6,12 +6,12 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use collective::compact::outputs::{MAX_READ_BYTES, MAX_READ_LINES, OutputStore};
+use collective::compact::outputs::OutputStore;
 use collective::mcp::{INVALID_PARAMS, METHOD_NOT_FOUND, McpHandler, TOOL_READ_CAPSULE};
 use serde_json::{Value, json};
 
 use crate::agent_chat_read::{self, MarkedMessages, TOOL_CHAT_READ};
-use crate::agent_diagnostics::{self, DiagnosticsAnswer, EditorDiagnostics, TOOL_LSP_DIAGNOSTICS};
+use crate::agent_diagnostics::{self, EditorDiagnostics, TOOL_LSP_DIAGNOSTICS};
 use crate::agent_file_create::{self, FileCreates, TOOL_CREATE_FILE};
 use crate::agent_file_search::{self, FileSearch, TOOL_LIST_FILES, TOOL_SEARCH_TEXT};
 use crate::agent_help::TOOL_RUVI_HELP;
@@ -24,7 +24,9 @@ use crate::agent_surgical_edit::{self, SurgicalEdits, TOOL_EDIT_SLICE, TOOL_EDIT
 use crate::agent_surgical_map::{self, SurgicalMap, TOOL_REPO_MAP};
 use crate::agent_team::{self, TOOL_PROPOSE_TEAM, TeamProposals};
 use crate::agent_verify::{self, TOOL_VERIFY, Verifier};
-use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
+use crate::allowed::tool::{
+    self as allowed_tool, AllowedAnswer, AllowedCommandTool, TOOL_ALLOWED_COMMAND,
+};
 
 /// JSON-RPC version string.
 const JSONRPC_VERSION: &str = "2.0";
@@ -38,6 +40,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_OUTPUT_READ,
     TOOL_SHELL_CARGO,
     TOOL_SHELL_GIT,
+    TOOL_ALLOWED_COMMAND,
     TOOL_VERIFY,
     TOOL_LSP_DIAGNOSTICS,
     TOOL_CHAT_READ,
@@ -95,6 +98,7 @@ pub struct AgentCapsuleTools {
     outputs: Mutex<OutputStore>,
     shell_cargo: Option<Arc<ShellCargo>>,
     shell_git: Option<Arc<ShellGit>>,
+    allowed: Option<AllowedCommandTool>,
     verify: Option<Arc<Verifier>>,
     stats: Option<Arc<AgentStats>>,
     diagnostics: Option<Arc<EditorDiagnostics>>,
@@ -117,6 +121,7 @@ impl AgentCapsuleTools {
             outputs: Mutex::default(),
             shell_cargo: None,
             shell_git: None,
+            allowed: None,
             verify: None,
             stats: None,
             diagnostics: None,
@@ -148,6 +153,14 @@ impl AgentCapsuleTools {
     #[must_use]
     pub fn with_shell_git(mut self, tool: impl Into<Arc<ShellGit>>) -> Self {
         self.shell_git = Some(tool.into());
+        self
+    }
+
+    /// Also serves `allowed_command` through `tool`, in Build turns and once
+    /// the user allowed a command.
+    #[must_use]
+    pub fn with_allowed(mut self, tool: AllowedCommandTool) -> Self {
+        self.allowed = Some(tool);
         self
     }
 
@@ -225,56 +238,6 @@ impl AgentCapsuleTools {
             .insert(text)
     }
 
-    /// A console tool's answer: the compact text and a handle to the full
-    /// output, or its refusal line.
-    fn shell_result(&self, result: Result<ShellAnswer, String>) -> Value {
-        match result {
-            Ok(answer) => {
-                let handle = self.store_output(&answer.full);
-                let mut result =
-                    tool_text(&format!("{}\n{FULL_OUTPUT_PREFIX}{handle}", answer.compact));
-                result["_meta"] = json!({ EXIT_CODE_META: answer.exit_code });
-                result
-            }
-            Err(line) => tool_error(&line),
-        }
-    }
-
-    /// `lsp_diagnostics`' answer: the compact list, with a handle to the full
-    /// one when the compact list leaves some out.
-    fn diagnostics_result(&self, result: Result<DiagnosticsAnswer, String>) -> Value {
-        match result {
-            Ok(DiagnosticsAnswer {
-                compact,
-                full: Some(full),
-            }) => {
-                let handle = self.store_output(&full);
-                tool_text(&format!("{compact}\n{FULL_OUTPUT_PREFIX}{handle}"))
-            }
-            Ok(DiagnosticsAnswer {
-                compact,
-                full: None,
-            }) => tool_text(&compact),
-            Err(line) => tool_error(&line),
-        }
-    }
-
-    /// The answer of `chat_read`, `list_files` or `search_text`: the whole
-    /// text, or its first page with a handle to the rest.
-    fn paged_result(&self, result: Result<String, String>) -> Value {
-        let text = match result {
-            Ok(text) => text,
-            Err(line) => return tool_error(&line),
-        };
-        if text.len() <= MAX_READ_BYTES && text.lines().count() <= MAX_READ_LINES {
-            return tool_text(&text);
-        }
-        let handle = self.store_output(&text);
-        let outputs = self.outputs.lock().unwrap_or_else(PoisonError::into_inner);
-        let page = agent_output_read::first_page(&outputs, &handle);
-        tool_text(&format!("{page}\n{FULL_OUTPUT_PREFIX}{handle}"))
-    }
-
     /// Notes the answered call in the flight recorder, when there is one.
     fn record(&self, message: &Value, result: &Value) {
         if let Some(stats) = &self.stats {
@@ -300,6 +263,14 @@ impl AgentCapsuleTools {
             TOOL_SHELL_GIT => Some(self.shell_git.as_ref().map_or_else(
                 || tool_error("shell_git is not available to this agent"),
                 |tool| self.shell_result(tool.execute(arguments)),
+            )),
+            TOOL_ALLOWED_COMMAND => Some(self.allowed.as_ref().map_or_else(
+                || tool_error("allowed_command is not available to this agent"),
+                |tool| match tool.execute(arguments) {
+                    Ok(AllowedAnswer::List(list)) => self.paged_result(Ok(list)),
+                    Ok(AllowedAnswer::Ran(answer)) => self.shell_result(Ok(answer)),
+                    Err(line) => tool_error(&line),
+                },
             )),
             TOOL_VERIFY => Some(self.verify.as_ref().map_or_else(
                 || tool_error("verify is not available to this agent"),
@@ -390,6 +361,13 @@ impl AgentToolService for AgentCapsuleTools {
                     if self.shell_git.is_some() {
                         tools.push(agent_shell_git::definition());
                     }
+                    if self
+                        .allowed
+                        .as_ref()
+                        .is_some_and(AllowedCommandTool::is_offered)
+                    {
+                        tools.push(allowed_tool::definition());
+                    }
                     if self.verify.is_some() {
                         tools.push(agent_verify::definition());
                     }
@@ -472,6 +450,9 @@ fn error_response(id: &Value, code: i64, message: &str) -> Value {
         "error": { "code": code, "message": message }
     })
 }
+
+#[path = "agent_mcp_answers.rs"]
+mod answers;
 
 #[cfg(test)]
 #[path = "agent_mcp_chat_tests.rs"]

@@ -33,6 +33,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
+use crate::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
 use crate::backend::{AgentBackend, PromptRequest, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
@@ -180,6 +181,16 @@ impl Supervisor {
             timeout: DEFAULT_CONSOLE_TIMEOUT,
             incremental: false,
         };
+        let allowed_in = AllowedIn {
+            store: self.allowed.clone(),
+            root: repo_root.to_path_buf(),
+            worktree: worktree.path.clone(),
+        };
+        let runner = ZoneCAllowed {
+            zone: Arc::clone(&zone),
+            home: cargo.home.clone(),
+        };
+        let allowed = AllowedCommandTool::new(allowed_in, Box::new(runner), Arc::clone(turn_mode));
         let hasher: Box<dyn CommandConsole> = Box::new(ZoneCProgram {
             zone: Arc::clone(&zone),
             program: HASH_PROGRAM,
@@ -228,6 +239,7 @@ impl Supervisor {
             .with_teams(teams)
             .with_shell_cargo(cargo)
             .with_shell_git(git)
+            .with_allowed(allowed)
             .with_verify(Arc::new(verifier))
             .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
             .with_surgical_reads(reads)

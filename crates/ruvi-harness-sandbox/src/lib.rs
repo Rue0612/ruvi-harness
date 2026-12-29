@@ -121,6 +121,7 @@ pub use self::request::{Mount, Network, SandboxRequest};
 pub use self::run_stop::RunStop;
 pub use self::running::{Launch, Output, Pipes, Running};
 pub use self::sign_in_port::SignInPort;
+pub use self::worktree_guards::is_guarded_in_worktree;
 pub use self::zone_specs::{
     COMMAND_TMP, DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
     PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit,
