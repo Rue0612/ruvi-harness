@@ -17,6 +17,7 @@ use std::path::Path;
 use ruvi_harnessd::backend::driver::NOT_SIGNED_IN;
 
 use super::accepted::{is_accepted_prompt, read_code};
+use super::access;
 use super::chat::CHAT_PROMPT;
 use super::contracts::{is_shared_prompt, work_on_shared};
 use super::draft::{PROPOSE_PROMPT, propose};
@@ -105,6 +106,10 @@ pub fn run_fake_driver() {
                     &json!({ "type": "text_delta", "text": format!("decision={decision}") }),
                 );
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
+            }
+            "driver/prompt" if access::needs_access(&msg["params"]["prompt"]) => {
+                access::work(msg["params"]["prompt"].as_str().unwrap_or_default());
+                say(&mut out, &id.unwrap(), "done");
             }
             "driver/prompt" if needs_a_command(&msg["params"]["prompt"]) => {
                 let prompt = msg["params"]["prompt"].as_str().unwrap_or_default();

@@ -5,8 +5,8 @@ How agents run more than the fixed set of commands. Rue approved the screens and
 | Part | State |
 |---|---|
 | 1. No tool runs any command line ([0089](./decisions/0089-no-shell-tool.md)) | Built |
-| 2. The commands you allow ([0101](./decisions/0101-commands-you-allow-are-exact.md)) | Built, but nothing adds one yet |
-| 3. An agent asks for access | Next |
+| 2. The commands you allow ([0101](./decisions/0101-commands-you-allow-are-exact.md)) | Built |
+| 3. An agent asks for access ([0102](./decisions/0102-an-agent-asks-for-a-command.md)) | Built |
 | 4. The list of a project, and the question about a changed file | Next |
 
 ## 1. What an agent can run
@@ -29,10 +29,18 @@ A program with a `/` is a file of the project. A name alone is looked up in the 
 ## 3. Asking for access
 
 - The agent writes one text: why. It never runs, and is never put in the command for you.
-- You write the command, and choose only this time (preselected) or always in this project.
+- You write the command in a window, see it alone with a note on each file that isn't as in your project, and choose only this time (selected at first) or always in this project.
 - The answer to the agent is always the same, that the request was noted. It isn't told of a no.
-- One request can wait for each agent, and three for each task. Both are options. More than that get the same answer and don't reach you.
+- One request can wait for each agent (`access_waiting`), and three for each task or message (`access_each_task`). More than that get the same answer and don't reach you.
 - In a team, a request waits as in [0049](./decisions/0049-a-team-waits-for-your-yes.md).
+
+| Where | What |
+|---|---|
+| `allowed/request_tool.rs` | The tool. Checks the text and always gives the same answer |
+| `allowed/requests.rs` | The requests of chats, and the commands allowed once |
+| `collective`, `team/asks.rs` | The requests of a team, in the team itself |
+| `supervisor_access.rs` | `access/check` reads a command and allows nothing. `access/answer` takes your answer. No agent reaches either |
+| `ruvi-harness`: `chat_access.rs`, `access_view.rs` | The card in the chat, and the window |
 
 ## 4. The project's list
 
