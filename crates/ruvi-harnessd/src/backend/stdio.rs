@@ -254,7 +254,7 @@ impl StdioJsonRpc {
     }
 
     /// [`Self::call_with_handler`] for the prompt of a turn, which has its own
-    /// wall-clock `timeout`. What [`RpcWriter::hold_back`] kept goes after it.
+    /// wall-clock `timeout`. A cancel that waited for it goes right after.
     pub fn call_turn(
         &mut self,
         method: &str,
