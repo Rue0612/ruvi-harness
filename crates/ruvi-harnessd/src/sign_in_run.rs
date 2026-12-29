@@ -1,6 +1,7 @@
 //! Runs one of the driver's sign-in steps, reading what it says as it comes.
 
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader, Read, Write};
+use std::process::ChildStdin;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,20 +30,23 @@ pub(crate) enum Ended {
 }
 
 /// Runs `command` until it ends, `limit` passes or `stop` is asked, passing
-/// each line to `on_line`.
+/// each line to `on_line`. A line that comes from `input` goes to its input,
+/// which is a pipe only then.
 pub(crate) fn follow(
     mut command: impl Launch,
     limit: Duration,
     stop: &RunStop,
+    input: Option<Receiver<String>>,
     on_line: &mut dyn FnMut(&str),
 ) -> io::Result<Ended> {
     let deadline = Instant::now() + limit;
     let mut child = command.launch(Pipes {
-        stdin: false,
+        stdin: input.is_some(),
         stdout: Output::Pipe,
         stderr: Output::Pipe,
     })?;
     let lines = child.stdout.take().map(lines_of);
+    let mut typing = child.stdin.take().zip(input);
     let stderr = child.stderr.take().map(|pipe| {
         thread::spawn(move || {
             let mut said = Vec::new();
@@ -55,8 +59,14 @@ pub(crate) fn follow(
     });
     let mut last = String::new();
     let ended = wait(&mut child, lines, deadline, stop, &mut |line| {
-        on_line(&line);
-        last = line;
+        if let Some(line) = line {
+            on_line(&line);
+            last = line;
+        }
+        // Looked at on every turn, not only when the step says something.
+        if let Some(typing) = &mut typing {
+            type_in(typing);
+        }
     });
     if !matches!(ended, Ok(None)) {
         let _ = child.kill();
@@ -76,7 +86,7 @@ fn wait(
     lines: Option<Receiver<String>>,
     deadline: Instant,
     stop: &RunStop,
-    on_line: &mut dyn FnMut(String),
+    on_line: &mut dyn FnMut(Option<String>),
 ) -> io::Result<Option<Ended>> {
     let mut lines = lines;
     loop {
@@ -87,12 +97,23 @@ fn wait(
             return Ok(Some(Ended::TimedOut));
         }
         match lines.as_ref().map(|lines| lines.recv_timeout(LOOK_EVERY)) {
-            Some(Ok(line)) => on_line(line),
-            Some(Err(RecvTimeoutError::Timeout)) => {}
+            Some(Ok(line)) => on_line(Some(line)),
+            Some(Err(RecvTimeoutError::Timeout)) => on_line(None),
             Some(Err(RecvTimeoutError::Disconnected)) => lines = None,
             None if child.try_wait()?.is_some() => return Ok(None),
-            None => thread::sleep(LOOK_EVERY),
+            None => {
+                on_line(None);
+                thread::sleep(LOOK_EVERY);
+            }
         }
+    }
+}
+
+/// Writes what waits for the step to its input.
+fn type_in((pipe, input): &mut (ChildStdin, Receiver<String>)) {
+    for line in input.try_iter() {
+        // A step that no longer reads says why by how it ends.
+        let _ = writeln!(pipe, "{line}");
     }
 }
 
@@ -130,6 +151,7 @@ mod tests {
             sh("echo one; echo two"),
             LONG,
             &RunStop::default(),
+            None,
             &mut |line| seen.push(line.to_owned()),
         );
         assert_eq!(ended.unwrap(), Ended::Well("two".to_owned()));
@@ -137,9 +159,27 @@ mod tests {
     }
 
     #[test]
+    fn a_line_for_the_step_reaches_its_input() {
+        let (typed, input) = mpsc::channel();
+        let command = sh("echo ask; read -r line; echo \"got $line\"");
+        let ended = follow(
+            command,
+            LONG,
+            &RunStop::default(),
+            Some(input),
+            &mut |line| {
+                if line == "ask" {
+                    typed.send("the-code".to_owned()).unwrap();
+                }
+            },
+        );
+        assert_eq!(ended.unwrap(), Ended::Well("got the-code".to_owned()));
+    }
+
+    #[test]
     fn a_failure_says_why() {
         let step = sh("echo out; echo no account >&2; exit 1");
-        let ended = follow(step, LONG, &RunStop::default(), &mut |_| {});
+        let ended = follow(step, LONG, &RunStop::default(), None, &mut |_| {});
         assert_eq!(ended.unwrap(), Ended::Badly("no account\n".to_owned()));
     }
 
@@ -148,13 +188,13 @@ mod tests {
         let stop = RunStop::default();
         let cancel = stop.clone();
         let command = sh("echo open; exec sleep 60");
-        let ended = follow(command, LONG, &stop, &mut |_| cancel.stop());
+        let ended = follow(command, LONG, &stop, None, &mut |_| cancel.stop());
         assert_eq!(ended.unwrap(), Ended::Cancelled);
 
         let limit = Duration::from_millis(50);
         // Even one that closed its output.
         let command = sh("exec sleep 60 >&- 2>&-");
-        let ended = follow(command, limit, &RunStop::default(), &mut |_| {});
+        let ended = follow(command, limit, &RunStop::default(), None, &mut |_| {});
         assert_eq!(ended.unwrap(), Ended::TimedOut);
     }
 }

@@ -21,6 +21,8 @@ pub(crate) const SIGN_IN_METHODS: &str = "sign_in/";
 
 /// Everything that the harness keeps a login for, and who is signed in.
 const LIST: &str = "sign_in/list";
+/// The code that the sign-in page shows, for a `sign_in/start` with `paste`.
+const CODE: &str = "sign_in/code";
 /// The daemon's notification with the page where the user signs in, sent while
 /// `sign_in/start` runs.
 pub const SIGN_IN_OPEN: &str = "sign_in/open";
@@ -29,6 +31,15 @@ pub const SIGN_IN_OPEN: &str = "sign_in/open";
 struct SignInParams {
     /// Name of the agent in the config.
     agent: String,
+    /// Sign in with a code that the page shows, sent with `sign_in/code`.
+    #[serde(default)]
+    paste: bool,
+}
+
+#[derive(Deserialize)]
+struct CodeParams {
+    agent: String,
+    code: String,
 }
 
 impl Supervisor {
@@ -40,6 +51,13 @@ impl Supervisor {
     ) -> RpcResult {
         if method == LIST {
             return Ok(json!({ "signIns": self.sign_ins() }));
+        }
+        if method == CODE {
+            // Sent while `sign_in/start` runs, so it asks the driver nothing.
+            let req: CodeParams = parse_params(params)?;
+            let given = self.signing_in.code(&req.agent, &req.code);
+            given.map_err(|problem| (AGENT_ERROR, problem))?;
+            return Ok(json!({}));
         }
         let req: SignInParams = parse_params(params)?;
         let config = self.agent_config(&req.agent)?;
@@ -56,7 +74,7 @@ impl Supervisor {
             Some("start") => {
                 let peer = peer.ok_or_else(|| fail("no client to open the page".to_owned()))?;
                 let account = sign_in
-                    .start(&self.signing_in, &mut |page| {
+                    .start(&self.signing_in, req.paste, &mut |page| {
                         peer.notify(SIGN_IN_OPEN, &json!({ "url": page }));
                     })
                     .map_err(|err| match err {
@@ -99,6 +117,7 @@ impl Supervisor {
                 "problem": problem.map(ToString::to_string),
                 "missing": missing,
                 "keptIn": sign_in.kept(),
+                "pasteCode": place.paste_code,
             }))
         };
         self.config.agents.keys().filter_map(of).collect()

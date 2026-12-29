@@ -9,6 +9,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -24,6 +25,10 @@ use crate::sign_in_new::{NewLogin, waits};
 use crate::sign_in_run::{Ended, follow};
 
 const START: &str = "start";
+/// The step that signs in with a code that the user pastes.
+const START_CODE: &str = "start-code";
+/// Longest code the user may paste.
+const MAX_CODE_BYTES: usize = 4096;
 /// The zone of a sign-in, apart from the other steps' so an agent's login can
 /// be renewed meanwhile, and the directory of its callback socket.
 const ZONE_DIR: &str = "zone-start";
@@ -65,6 +70,8 @@ struct Page {
 pub struct SigningIn {
     stop: Mutex<RunStop>,
     one_at_a_time: Mutex<()>,
+    /// Where the code of the user goes, and whose sign-in waits for it.
+    code: Mutex<Option<(String, Sender<String>)>>,
 }
 
 impl SigningIn {
@@ -78,8 +85,38 @@ impl SigningIn {
         let stop = RunStop::default();
         let before = std::mem::replace(&mut *self.lock_stop(), stop.clone());
         before.stop();
+        *self.lock_code() = None;
         let turn = self.one_at_a_time.lock();
         (stop, turn.unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The sign-in of `agent` that runs now takes one code, from here.
+    fn takes_code(&self, agent: &str) -> Receiver<String> {
+        let (typed, input) = mpsc::channel();
+        *self.lock_code() = Some((agent.to_owned(), typed));
+        input
+    }
+
+    /// Gives `code` to the sign-in of `agent` that waits for one.
+    ///
+    /// # Errors
+    /// It isn't a code, or nothing waits for it.
+    pub fn code(&self, agent: &str, code: &str) -> Result<(), String> {
+        let code = code.trim();
+        let plain = code.bytes().all(|byte| byte.is_ascii_graphic());
+        if code.is_empty() || code.len() > MAX_CODE_BYTES || !plain {
+            return Err("that is not a code: copy it again from the page".to_owned());
+        }
+        let waits = self.lock_code().take_if(|(of, _)| of == agent);
+        let sent = waits.map(|(_, typed)| typed.send(code.to_owned()));
+        match sent {
+            Some(Ok(())) => Ok(()),
+            _ => Err(format!("no sign-in of agent `{agent}` waits for a code")),
+        }
+    }
+
+    fn lock_code(&self) -> MutexGuard<'_, Option<(String, Sender<String>)>> {
+        self.code.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock_stop(&self) -> MutexGuard<'_, RunStop> {
@@ -89,16 +126,22 @@ impl SigningIn {
 
 impl SignIn {
     /// Signs in, giving `open` the page for the user's browser, and waits for
-    /// the user to finish there.
+    /// the user to finish there. With `paste`, the browser's answer isn't
+    /// waited for: the page shows a code, which [`SigningIn::code`] gives.
     ///
     /// # Errors
     /// The user cancelled or took too long, or the driver failed.
     pub fn start(
         &self,
         signing_in: &SigningIn,
+        paste: bool,
         open: &mut dyn FnMut(&str),
     ) -> Result<Account, StartError> {
         self.check_sites().map_err(StartError::Failed)?;
+        if paste && !self.takes_pasted_code() {
+            let why = "its driver takes no pasted code";
+            return Err(StartError::Failed(self.problem(why)));
+        }
         let (stop, _turn) = signing_in.next();
         let fail = |why: &str| StartError::Failed(self.problem(why));
         let failed = |err: &dyn std::fmt::Display| fail(&err.to_string());
@@ -112,8 +155,10 @@ impl SignIn {
         let zone = self.zone(ZONE_DIR).map_err(|err| failed(&err))?;
         let callback = self.zones().join(CALLBACK_DIR);
         empty_dir(&callback).map_err(|err| failed(&err))?;
+        let command_step = if paste { START_CODE } else { START };
+        let input = paste.then(|| signing_in.takes_code(self.agent()));
         let (command, _guard) = self
-            .command(START, &zone, (new.dir(), Some(&callback)))
+            .command(command_step, &zone, (new.dir(), Some(&callback)))
             .map_err(|err| failed(&err))?;
 
         let mut answers = None;
@@ -131,7 +176,7 @@ impl SignIn {
             }
             answers = Some(waits);
         };
-        let ended = follow(command, START_TIMEOUT, &stop, &mut on_line);
+        let ended = follow(command, START_TIMEOUT, &stop, input, &mut on_line);
         let answers = answers.transpose().map_err(|err| fail(&err))?.flatten();
         answers
             .map_or(Ok(()), Answers::end)
@@ -222,6 +267,33 @@ mod tests {
             assert_eq!(page_of(&line(page)), None, "{page}");
         }
         assert_eq!(page_of(r#"{"account":null}"#), None);
+    }
+
+    #[test]
+    fn a_pasted_code_goes_once_to_the_sign_in_that_takes_one() {
+        let signing_in = SigningIn::default();
+        assert!(signing_in.code("tool", "early").is_err());
+        let (_stop, turn) = signing_in.next();
+        let input = signing_in.takes_code("tool");
+        for bad in [
+            "",
+            " ",
+            "two words",
+            "a\nb",
+            &"a".repeat(MAX_CODE_BYTES + 1),
+        ] {
+            assert!(signing_in.code("tool", bad).is_err(), "{bad:?}");
+        }
+        assert!(signing_in.code("other", "4/abc").is_err());
+        assert_eq!(signing_in.code("tool", " 4/abc \n"), Ok(()));
+        assert_eq!(input.try_recv().as_deref(), Ok("4/abc"));
+        assert!(signing_in.code("tool", "4/abc").is_err());
+
+        // The next sign-in takes no code that was meant for this one.
+        let _input = signing_in.takes_code("tool");
+        drop(turn);
+        let _next = signing_in.next();
+        assert!(signing_in.code("tool", "4/abc").is_err());
     }
 
     #[test]

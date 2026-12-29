@@ -3,7 +3,10 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
+use ruvi_harnessd::peer::PeerAsk;
+use ruvi_harnessd::supervisor::Supervisor;
 use serde_json::{Value, json};
 
 use super::fixed_files::{install, supervisor};
@@ -17,6 +20,10 @@ const LOGIN_FILE: &str = "login.json";
 const NAME: &str = "someone@example.com";
 /// The provider no longer takes the login of a turn with this prompt.
 pub const ENDED_PROMPT: &str = "ended login";
+
+/// The page and the code of a sign-in with a pasted code.
+const PAGE: &str = "https://tool.example/code";
+const CODE: &str = "4/pasted-code";
 
 /// The driver's side: whether this process was asked for a sign-in step,
 /// which it then does. A login that exists is renewed by replacing its file.
@@ -32,6 +39,13 @@ pub fn answered() -> bool {
     let login = dir.join(LOGIN_FILE);
     if step == "end" {
         fs::remove_file(&login).unwrap();
+    }
+    if step == "start-code" {
+        println!("{}", json!({ "open": PAGE }));
+        let mut code = String::new();
+        std::io::stdin().read_line(&mut code).unwrap();
+        assert_eq!(code, format!("{CODE}\n"));
+        fs::write(&login, LOGIN_TEXT).unwrap();
     }
     let account = login.exists().then(|| {
         fs::write(dir.join("new"), LOGIN_TEXT).unwrap();
@@ -50,7 +64,7 @@ pub fn agents_use_the_login_the_harness_keeps(fx: &Fixture) {
             "[driver]\nenv = {{ {ROLE_ENV} = \"{DRIVER_ROLE}\" }}\n\
              home_writable = [\"{WRITABLE_DIR}\"]\n\
              [driver.sign_in]\nname = \"Tool\"\nprogram = \"Tool CLI\"\ndir_env = \"{DIR_ENV}\"\nfile = \"{LOGIN_FILE}\"\n\
-             target = \"{LOGIN_TARGET}\"\n"
+             target = \"{LOGIN_TARGET}\"\npaste_code = true\n"
         ),
     );
     let sup = supervisor(fx, tmp.path());
@@ -85,5 +99,36 @@ pub fn agents_use_the_login_the_harness_keeps(fx: &Fixture) {
     .unwrap();
     assert_eq!(call(&sup, "sign_in/end", &agent), Ok(nobody));
     assert!(!kept.exists());
+
+    // Signing in with the code that the page shows, sent while it waits.
+    let paste = json!({ "jsonrpc": "2.0", "id": 1, "method": "sign_in/start",
+        "params": { "agent": BACKEND, "paste": true } });
+    let mut window = Paster {
+        sup: &sup,
+        pages: 0,
+    };
+    let answer = sup.handle_request_with(&paste, Some(&mut window)).unwrap();
+    assert_eq!(answer["result"]["account"]["name"], NAME, "{answer}");
+    assert_eq!(window.pages, 1);
+    assert_eq!(fs::read_to_string(&kept).unwrap(), LOGIN_TEXT);
     println!("test agents_use_the_login_the_harness_keeps ... ok");
+}
+
+/// The window of a sign-in: it sends the code once the page is there.
+struct Paster<'a> {
+    sup: &'a Supervisor,
+    pages: usize,
+}
+
+impl PeerAsk for Paster<'_> {
+    fn ask(&mut self, _method: &str, _params: &Value, _timeout: Duration) -> Option<Value> {
+        None
+    }
+
+    fn notify(&mut self, _method: &str, params: &Value) {
+        assert_eq!(params["url"], PAGE);
+        self.pages += 1;
+        let code = json!({ "agent": BACKEND, "code": CODE });
+        call(self.sup, "sign_in/code", &code).unwrap();
+    }
 }

@@ -143,7 +143,8 @@ impl Fixture {
     }
 
     fn start(&self) -> Result<Account, StartError> {
-        self.sign_in().start(&SigningIn::default(), &mut |_| {})
+        self.sign_in()
+            .start(&SigningIn::default(), false, &mut |_| {})
     }
 
     fn put(&self, name: &str) {

@@ -158,7 +158,7 @@ fn the_user_signs_in_with_the_browser() {
 
     let signing_in = SigningIn::default();
     let mut answered = None;
-    let account = sign_in.start(&signing_in, &mut |page| {
+    let account = sign_in.start(&signing_in, false, &mut |page| {
         let port = page.split("%3A").last().unwrap();
         let port: u16 = port.split("%2F").next().unwrap().parse().unwrap();
         answered = Some(thread::spawn(move || {
@@ -177,7 +177,7 @@ fn the_user_signs_in_with_the_browser() {
         "/callback?code=7&state=s%2B1"
     );
 
-    let cancelled = sign_in.start(&signing_in, &mut |_| signing_in.cancel());
+    let cancelled = sign_in.start(&signing_in, false, &mut |_| signing_in.cancel());
     assert_eq!(cancelled, Err(StartError::Cancelled));
 }
 
@@ -197,7 +197,7 @@ fn a_site_the_user_did_not_list_is_named() {
     let tmp = tempfile::tempdir().unwrap();
     let config = config(Path::new("/opt/driver"), tmp.path(), &[]);
     let sign_in = sign_in(tmp.path(), &config);
-    let started = sign_in.start(&SigningIn::default(), &mut |_| {});
+    let started = sign_in.start(&SigningIn::default(), false, &mut |_| {});
     let Err(StartError::Failed(problem)) = started else {
         panic!("{started:?}");
     };
