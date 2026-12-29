@@ -12,17 +12,19 @@ use crate::daemon::DaemonClient;
 use ruvi_harnessd::supervisor::CANCELLED;
 use ruvi_harnessd::supervisor_sign_in::SIGN_IN_OPEN;
 use ruvi_plugin_sdk::protocol::{
-    BrowserOpenParams, BrowserOpenResult, Capability, Level, METHOD_NOT_FOUND, PERMISSION_DENIED,
-    UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef,
-    methods,
+    Level, METHOD_NOT_FOUND, UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View,
+    ViewId, ViewKind, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
-use crate::mode::view_key;
+use crate::mode::{choices, view_key};
 use crate::models_view::ask;
 use crate::sign_in_rows::{Browser, Page, Row, Screen, SignIn, screen};
+
+#[path = "sign_in_browse.rs"]
+mod browse;
 
 /// What the window sends for the key that takes a line.
 const CHOOSE: &str = "choose";
@@ -59,6 +61,7 @@ impl Open {
         let Screen {
             title, lines, rows, ..
         } = self.screen();
+        let selectable = choices(&rows, |row| *row == Row::Text);
         self.rows = rows;
         let mut keys = vec![view_key(CHOOSE_KEY, CHOOSE, "choose")];
         if matches!(self.page, Page::Agent(_)) && self.agents.len() > 1 {
@@ -71,7 +74,9 @@ impl Open {
             width: Some(WIDTH),
             height: Some(HEIGHT),
             list: true,
-            cursor: self.rows.iter().position(|row| *row != Row::Text),
+            cursor: selectable.first().copied(),
+            selectable: Some(selectable),
+            field: None,
             keys,
         }
     }
@@ -391,43 +396,6 @@ impl SignInView {
             if let (Ok(mut answer), Some(one)) = (answer, open.agents.get_mut(at)) {
                 one.account = serde_json::from_value(answer["account"].take()).ok();
                 one.problem = None;
-            }
-        })
-        .await;
-    }
-
-    /// Asks Ruvi to open the page of the sign-in that waits.
-    async fn browse(&self, host: &Host) {
-        let address = self.lock().as_ref().and_then(|open| open.address.clone());
-        let Some(url) = address else { return };
-        self.browser(host, Browser::Asking).await;
-        let params = BrowserOpenParams { url: url.clone() };
-        let answer = host
-            .request::<_, BrowserOpenResult>(methods::BROWSER_OPEN, &params)
-            .await;
-        let browser = match answer {
-            Ok(BrowserOpenResult { opened: true }) => Browser::Opened,
-            Ok(BrowserOpenResult { opened: false }) => Browser::Refused,
-            Err(err) => {
-                let why = match err.code {
-                    METHOD_NOT_FOUND => "this Ruvi can't open it, so update Ruvi".to_owned(),
-                    PERMISSION_DENIED => format!(
-                        "add \"{}\" to allow in [plugin.ruvi-harness]",
-                        Capability::OpenLinks.name()
-                    ),
-                    _ => err.message,
-                };
-                Browser::Failed(why, url)
-            }
-        };
-        self.browser(host, browser).await;
-    }
-
-    /// Shows how the page got to the browser, while the sign-in still waits.
-    async fn browser(&self, host: &Host, now: Browser) {
-        self.change(host, |open| {
-            if let Page::Waiting(_, browser) = &mut open.page {
-                *browser = now;
             }
         })
         .await;
