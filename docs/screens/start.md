@@ -6,7 +6,7 @@ Pictures: Ruvi at `1175f11`, default theme, 100×28 cells, with a scripted test 
 
 ## What it is for
 
-To start an agent by writing what you want, and to reach the harness's other screens. It opens with `:Harness`.
+To start an agent by writing what you want, and to reach the harness's other screens. It opens with `<leader>hn` or `:HarnessNew`. `:Harness` opens it only while the project has no chat, for the first message of that chat.
 
 ## States
 
@@ -21,6 +21,12 @@ The logo, the box, and under its placeholder the mode and the AI. Sending starts
 `<Esc>` in the box puts the menu in its place. Each line has its letter and, on the right, a real count: agents open, what waits for you, worktrees, chats, money spent.
 
 ![The menu of the start screen](https://raw.githubusercontent.com/Rue0612/ruvi-media/8980a0f755eff6431bed7e95a4a989840bc80f34/ruvi-harness/screens-other-2/start-menu.png)
+
+### 3. The project's first message
+
+The same screen, before the project's chat exists ([0110](../decisions/0110-one-chat-for-each-project.md)). Under the box stand `Project chat` and the AI that answers. There is no mode and no other AI to switch to here, and `n` in the menu goes to the screen for a separate agent.
+
+![The start screen for the project's chat](https://raw.githubusercontent.com/Rue0612/ruvi-media/b836b6f4461a40950c5ef6416be3affeff930178/ruvi-harness/project-chat/start.png)
 
 ## Actions
 
@@ -59,6 +65,7 @@ A text box and a menu without a border.
 
 | Decided | Record |
 | --- | --- |
+| `:Harness` goes to the project's chat; a separate agent has its own command | [0110](../decisions/0110-one-chat-for-each-project.md) |
 | A tab with one box; Plan is not remembered | [0022](../decisions/0022-start-screen.md), [Ruvi 0041](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0041-a-home-tab-you-write-in.md) |
 
 ## Not built yet

@@ -11,6 +11,7 @@ use crate::other_ruvis::OtherRuvis;
 use ruvi_harnessd::spend_format::format_usd;
 use serde_json::{Value, json};
 
+use crate::home::{About, project_ai};
 use crate::limits_rows::Limits;
 use crate::models_rows::{Choice, Choices};
 use crate::notices_view::count_on;
@@ -53,6 +54,8 @@ pub(crate) struct Facts {
     pub(crate) notices: Option<String>,
     pub(crate) default_ai: Option<Choice>,
     pub(crate) chats_ai: Option<Choice>,
+    /// Which AI answers in the project's chat, when the home is about it.
+    pub(crate) project_ai: Option<Choice>,
 }
 
 /// `err` in few words: the home has three rows for it.
@@ -64,7 +67,7 @@ pub(crate) fn told(err: &ClientError) -> String {
 }
 
 /// Asks the daemon what the home shows. Blocks.
-pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
+pub(crate) fn facts(place: &Place, about: About) -> Result<Facts, String> {
     let client = DaemonClient::new(&place.socket);
     let backends = client
         .call("backend/list", &Value::Null)
@@ -108,6 +111,9 @@ pub(crate) fn facts(place: &Place) -> Result<Facts, String> {
         spent,
         chats_ai: choices.chats.or_else(|| choices.default.clone()),
         default_ai: choices.default,
+        project_ai: (about == About::Project)
+            .then(|| project_ai(place))
+            .flatten(),
         agents: agents
             .filter(|a| a["kind"] != ACP)
             .filter_map(|a| Some(a["id"].as_str()?.to_owned()))

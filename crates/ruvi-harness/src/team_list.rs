@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use ruvi_harnessd::allowed::request_tool::TOOL_REQUEST_ACCESS;
 use serde::Deserialize;
 
 use crate::ai_plan::AiPlan;
@@ -17,6 +18,24 @@ pub struct Teams {
     pub goals: Vec<Goal>,
     /// The plans of AIs that ran out, of teams and of single agents.
     pub plans: Vec<AiPlan>,
+    /// What agents asked access for, of teams and of any other chat.
+    pub access: Vec<Access>,
+}
+
+/// An agent asked for a command, in words that only the user reads (decision
+/// `0102`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Access {
+    /// The agent's id.
+    pub id: String,
+    pub repo_root: PathBuf,
+    /// The user's answer names it.
+    pub request: String,
+    pub why: String,
+    /// The task it is for, in a team.
+    #[serde(default)]
+    pub task: Option<String>,
 }
 
 /// A permanent team of a project. On the screen it is a "team".
@@ -210,6 +229,13 @@ pub struct Ask {
     pub hash: String,
 }
 
+impl Ask {
+    /// Whether it asks for access, which [`Teams::access`] has too.
+    pub fn is_access(&self) -> bool {
+        self.tool == TOOL_REQUEST_ACCESS
+    }
+}
+
 /// A work of another goal that passes alone, as this task's does, and fails
 /// with it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -259,6 +285,12 @@ impl Task {
 }
 
 impl Teams {
+    /// What `agent` asked access for.
+    pub fn access_of(&self, (root, id): &Agent) -> impl Iterator<Item = &Access> {
+        let its = move |access: &&Access| access.repo_root == *root && access.id == *id;
+        self.access.iter().filter(its)
+    }
+
     /// The task that `agent` has, or gave up on.
     pub fn task_of(&self, (root, id): &Agent) -> Option<(&Goal, &Task)> {
         let has = |task: &&Task| {

@@ -49,6 +49,7 @@ mod porcelain;
 mod records;
 mod remake;
 mod removal;
+mod renew;
 pub mod retention;
 mod review_range;
 mod saved;

@@ -401,17 +401,17 @@ fn file_tools_are_served_and_long_lists_have_a_handle() {
     );
 }
 
-/// `allowed_command` appears once the user allows a command, and a run has a
-/// handle and an exit status like any other.
+/// `allowed_command` is always there, and a run has a handle and an exit status like any other.
 #[cfg(unix)]
 #[test]
-fn allowed_command_is_served_once_there_is_one() {
+fn allowed_command_lists_and_runs() {
     use std::path::PathBuf;
     use std::time::SystemTime;
 
     use crate::agent_shell_cargo::TurnMode;
     use crate::agent_zone_c::{ConsoleRun, EXIT_CODE_META};
     use crate::allowed::command::ExactCommand;
+    use crate::allowed::requests::{AccessRequests, Who};
     use crate::allowed::store::AllowedCommands;
     use crate::allowed::tool::{
         AllowedCommandTool, AllowedIn, CommandRunner, TOOL_ALLOWED_COMMAND,
@@ -434,7 +434,11 @@ fn allowed_command_is_served_once_there_is_one() {
     let store = AllowedCommands::new(tmp.path());
     let project = AllowedIn {
         store: store.clone(),
-        root: PathBuf::from("/project"),
+        requests: AccessRequests::default(),
+        who: Who {
+            root: PathBuf::from("/project"),
+            agent: "claude-1".to_owned(),
+        },
         worktree: tmp.path().to_path_buf(),
     };
     let mode = Arc::new(TurnMode::default());
@@ -457,12 +461,11 @@ fn allowed_command_is_served_once_there_is_one() {
         let params = json!({ "name": TOOL_ALLOWED_COMMAND, "arguments": arguments });
         send("tools/call", params)["result"].clone()
     };
-    assert!(!offered());
+    assert!(offered(), "the tools never change");
     let now = SystemTime::now();
     store
-        .allow(&project.root, "typos docs", tmp.path(), now)
+        .allow(&project.who.root, "typos docs", tmp.path(), now)
         .unwrap();
-    assert!(offered());
     assert_eq!(call(json!({}))["content"][0]["text"], "typos docs");
     let ran = call(json!({ "command": "typos docs" }));
     assert_eq!(

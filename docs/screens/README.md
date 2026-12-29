@@ -18,6 +18,7 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | Worktrees | [worktrees.md](worktrees.md) |
 | Questions | [questions.md](questions.md) |
 | Pending list | [pending.md](pending.md) |
+| An agent asks for a command | [access.md](access.md) |
 
 Sign-in, the map of teams and the pages of a plan have no page yet.
 
