@@ -124,6 +124,8 @@ impl Open {
             height: Some(HEIGHT),
             list: true,
             field: None,
+            selectable: None,
+            copy: None,
             cursor: None,
             keys: view_keys,
         }

@@ -52,7 +52,8 @@ struct Open {
 impl Open {
     fn screen(&self) -> Screen {
         let problem = self.problem.as_deref();
-        screen(&self.agents, &self.page, problem, self.cols)
+        let address = self.address.as_deref();
+        screen(&self.agents, &self.page, problem, self.cols, address)
     }
 
     fn view(&mut self) -> View {
@@ -61,7 +62,7 @@ impl Open {
             lines,
             rows,
             field,
-            address,
+            copy,
             ..
         } = self.screen();
         self.rows = rows;
@@ -70,7 +71,11 @@ impl Open {
             title: Some(title),
             lines,
             width: Some(WIDTH),
-            height: Some(if address { ADDRESS_HEIGHT } else { HEIGHT }),
+            height: Some(if copy.is_some() {
+                ADDRESS_HEIGHT
+            } else {
+                HEIGHT
+            }),
             list: true,
             field: field.map(|at| ViewField {
                 label: CODE_LABEL.to_owned(),
@@ -78,6 +83,8 @@ impl Open {
                 at: Some(at),
             }),
             cursor: self.rows.iter().position(|row| *row != Row::Text),
+            copy,
+            selectable: None,
             keys: vec![view_key(CHOOSE_KEY, CHOOSE, "choose")],
         }
     }
@@ -215,14 +222,13 @@ impl SignInView {
     /// changed.
     pub async fn take(&self, host: &Host, row: Row) -> bool {
         match row {
-            Row::Text => {}
+            Row::Text | Row::Copy => {}
             Row::Show(at) => self.change(host, |open| open.page = Page::Agent(at)).await,
             Row::Start(at) => {
                 self.start(host, at, false).await;
                 return true;
             }
             Row::OpenAgain => self.browse(host).await,
-            Row::ShowAddress => self.show_address(host).await,
             Row::PasteCode(at) => {
                 // Starting again ends the sign-in that waits for the browser.
                 self.start(host, at, true).await;
@@ -372,19 +378,12 @@ impl SignInView {
         .await;
     }
 
-    async fn show_address(&self, host: &Host) {
-        let address = self.lock().as_ref().and_then(|open| open.address.clone());
-        if let Some(address) = address {
-            self.browser(host, Browser::ByHand(address)).await;
-        }
-    }
-
     /// Asks Ruvi to open the page of the sign-in that waits.
     async fn browse(&self, host: &Host) {
         let address = self.lock().as_ref().and_then(|open| open.address.clone());
         let Some(url) = address else { return };
         self.browser(host, Browser::Asking).await;
-        let params = BrowserOpenParams { url: url.clone() };
+        let params = BrowserOpenParams { url };
         let answer = host
             .request::<_, BrowserOpenResult>(methods::BROWSER_OPEN, &params)
             .await;
@@ -400,7 +399,7 @@ impl SignInView {
                     ),
                     _ => err.message,
                 };
-                Browser::Failed(why, url)
+                Browser::Failed(why)
             }
         };
         self.browser(host, browser).await;

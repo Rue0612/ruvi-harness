@@ -63,6 +63,8 @@ impl Open {
             height: Some(WHOLE),
             list: false,
             field: None,
+            selectable: None,
+            copy: None,
             cursor: None,
             keys,
         }

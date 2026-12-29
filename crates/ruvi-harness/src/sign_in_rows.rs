@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ruvi_plugin_sdk::protocol::{Span, Style};
+use ruvi_plugin_sdk::protocol::{Span, Style, ViewCopy};
 use serde::Deserialize;
 
 use crate::chat_output::clean;
@@ -13,7 +13,6 @@ use crate::mode::span;
 /// Columns of the names of an account's facts, and of an agent's.
 const NAME_COLUMNS: usize = 15;
 /// Most columns of a line of an address, which the window doesn't wrap.
-const ADDRESS_COLUMNS: usize = 60;
 /// Most columns of a path, and the parts of a longer one that stay.
 const PATH_COLUMNS: usize = 50;
 const PATH_START: usize = 4;
@@ -79,10 +78,8 @@ pub enum Browser {
     Opened,
     /// The user said no.
     Refused,
-    /// It can't open: why, and the address to open by hand.
-    Failed(String, String),
-    /// Ruvi says it opened, the user saw nothing and asked for the address.
-    ByHand(String),
+    /// It can't open, and why.
+    Failed(String),
 }
 
 /// What the window shows.
@@ -108,8 +105,8 @@ pub enum Row {
     Show(usize),
     Start(usize),
     OpenAgain,
-    /// Shows the address of the page, to open by hand.
-    ShowAddress,
+    /// Copies the address of the page. Ruvi does it, not the harness.
+    Copy,
     /// Signs in with a code in place of the browser's answer.
     PasteCode(usize),
     /// Closes the window, which also cancels.
@@ -125,8 +122,9 @@ pub struct Screen {
     pub rows: Vec<Row>,
     /// How many lines go above the field to write in, when there is one.
     pub field: Option<usize>,
-    /// Whether it shows an address to open by hand, which needs more room.
-    pub address: bool,
+    /// The address of the page and the choice that copies it, which need
+    /// more room.
+    pub copy: Option<ViewCopy>,
     /// The columns of the window, when Ruvi says them.
     cols: Option<u16>,
 }
@@ -180,15 +178,21 @@ impl Screen {
 }
 
 /// The lines of `page`, in a window of `cols` columns when Ruvi says them.
-/// `problem` is what went wrong last.
+/// `problem` is what went wrong last, and `address` the page to sign in at.
 #[must_use]
-pub fn screen(agents: &[SignIn], page: &Page, problem: Option<&str>, cols: Option<u16>) -> Screen {
+pub fn screen(
+    agents: &[SignIn],
+    page: &Page,
+    problem: Option<&str>,
+    cols: Option<u16>,
+    address: Option<&str>,
+) -> Screen {
     let one = |at: usize| agents.get(at);
     let shown = match page {
         Page::Agents => None,
         Page::Agent(at) => one(*at).map(|one| agent(one, *at, problem, cols)),
-        Page::Waiting(at, browser) => one(*at).map(|one| waiting(one, *at, browser, cols)),
-        Page::Code(at, browser) => one(*at).map(|one| code(one, browser, problem, cols)),
+        Page::Waiting(at, browser) => one(*at).map(|one| waiting(one, *at, browser, cols, address)),
+        Page::Code(at, browser) => one(*at).map(|one| code(one, browser, problem, cols, address)),
         Page::Checking(at) => one(*at).map(|one| checking(one, cols)),
     };
     shown.unwrap_or_else(|| list(agents, cols))
@@ -265,26 +269,26 @@ fn never_sees(screen: &mut Screen, one: &SignIn) {
     screen.blank();
 }
 
-fn waiting(one: &SignIn, at: usize, browser: &Browser, cols: Option<u16>) -> Screen {
+fn waiting(
+    one: &SignIn,
+    at: usize,
+    browser: &Browser,
+    cols: Option<u16>,
+    address: Option<&str>,
+) -> Screen {
     let mut screen = Screen::new(format!("Sign in to {}", clean(&one.name)), cols);
-    // The address is long, so what else there is to read makes room for it.
-    let by_address = matches!(browser, Browser::ByHand(_));
-    if !by_address {
-        screen.text(says(one, browser), Style::Normal);
-        screen.blank();
-    }
-    by_hand(&mut screen, browser);
+    screen.text(says(one, browser), Style::Normal);
+    screen.blank();
+    let line = address.map(|address| by_hand(&mut screen, address));
     if *browser == Browser::Refused {
         screen.text("Nobody is signed in yet.", Style::Warn);
     } else {
         screen.text("Waiting for you to finish…", Style::Warn);
     }
     screen.blank();
-    if !by_address {
-        never_sees(&mut screen, one);
-    }
+    never_sees(&mut screen, one);
     if *browser != Browser::NoPage {
-        again(&mut screen, browser);
+        again(&mut screen, line);
         if one.paste_code {
             screen.choice("Paste a code instead", Row::PasteCode(at));
         }
@@ -293,11 +297,16 @@ fn waiting(one: &SignIn, at: usize, browser: &Browser, cols: Option<u16>) -> Scr
     screen
 }
 
-/// The choices about a page that Ruvi was asked to open.
-fn again(screen: &mut Screen, browser: &Browser) {
+/// The choices about a page that Ruvi was asked to open. `line` is where its
+/// address is.
+fn again(screen: &mut Screen, line: Option<usize>) {
     screen.choice("Open the browser again", Row::OpenAgain);
-    if *browser == Browser::Opened {
-        screen.choice("Nothing opened: show the address", Row::ShowAddress);
+    if let Some(text) = line {
+        screen.copy = Some(ViewCopy {
+            text,
+            choice: Some(screen.lines.len()),
+        });
+        screen.choice("Copy the address", Row::Copy);
     }
 }
 
@@ -307,43 +316,41 @@ fn says(one: &SignIn, browser: &Browser) -> String {
     match browser {
         Browser::NoPage => format!("{program} is getting its page ready."),
         Browser::Asking => format!("Ruvi asks if it may open the page of {program}."),
-        Browser::Opened | Browser::ByHand(_) => {
+        Browser::Opened => {
             format!("The page of {program} is open in your browser. Sign in there.")
         }
         Browser::Refused => "The browser was not opened.".to_owned(),
-        Browser::Failed(why, _) => format!("The browser did not open: {}", clean(why)),
+        Browser::Failed(why) => format!("The browser did not open: {}", clean(why)),
     }
 }
 
-/// The address to open by hand, when the browser didn't open.
-fn by_hand(screen: &mut Screen, browser: &Browser) {
-    let (Browser::Failed(_, address) | Browser::ByHand(address)) = browser else {
-        return;
-    };
-    screen.address = true;
-    screen.text("Open this address yourself, as one line:", Style::Normal);
-    let address: Vec<char> = clean(address).chars().collect();
-    let columns = screen.room(0).clamp(1, ADDRESS_COLUMNS);
-    for part in address.chunks(columns) {
-        screen.text(part.iter().collect::<String>(), Style::Accent);
-    }
+/// The address, to open by hand, in one line that Ruvi wraps. Returns which.
+fn by_hand(screen: &mut Screen, address: &str) -> usize {
+    screen.text("Or open this address yourself:", Style::Normal);
+    let line = screen.lines.len();
+    screen.text(clean(address), Style::Accent);
     screen.blank();
+    line
 }
 
-fn code(one: &SignIn, browser: &Browser, problem: Option<&str>, cols: Option<u16>) -> Screen {
+fn code(
+    one: &SignIn,
+    browser: &Browser,
+    problem: Option<&str>,
+    cols: Option<u16>,
+    address: Option<&str>,
+) -> Screen {
     let title = format!("Sign in to {} with a code", clean(&one.name));
     let mut screen = Screen::new(title, cols);
     if let Some(problem) = problem {
         screen.problem(problem);
     }
-    let opened = matches!(browser, Browser::Opened | Browser::ByHand(_));
-    if opened {
-        by_hand(&mut screen, browser);
-    } else {
+    let opened = *browser == Browser::Opened;
+    if !opened {
         screen.text(says(one, browser), Style::Normal);
         screen.blank();
-        by_hand(&mut screen, browser);
     }
+    let line = address.map(|address| by_hand(&mut screen, address));
     let page = if opened {
         "that opened in your browser"
     } else {
@@ -356,7 +363,7 @@ fn code(one: &SignIn, browser: &Browser, problem: Option<&str>, cols: Option<u16
     screen.field = Some(screen.lines.len());
     screen.blank();
     if *browser != Browser::NoPage {
-        again(&mut screen, browser);
+        again(&mut screen, line);
     }
     screen.choice("Cancel", Row::Close);
     screen

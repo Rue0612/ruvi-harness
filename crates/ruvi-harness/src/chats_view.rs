@@ -182,6 +182,8 @@ fn list(chats: &[Saved], source: &Source, cols: Option<u16>) -> View {
         height: Some(HEIGHT),
         list: true,
         field: None,
+        selectable: None,
+        copy: None,
         cursor: None,
         lines: lines(chats, now(), cols),
         keys: vec![
