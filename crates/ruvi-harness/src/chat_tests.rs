@@ -399,6 +399,90 @@ async fn closing_an_idle_chat_calls_nobody() {
     assert!(chats.lock().is_empty());
 }
 
+/// An image-only prompt submits cleanly, emits a `ChatBlockKind::Image` card
+/// without an empty user text block, and forwards `images` to `agent/prompt`.
+#[tokio::test]
+async fn image_only_submit_sends_prompt_and_renders_image_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = daemon(
+        dir.path(),
+        vec![(
+            "agent/prompt",
+            Box::new(|request, writer| {
+                assert_eq!(request["params"]["prompt"], "");
+                assert_eq!(request["params"]["images"], json!(["/tmp/shot.png"]));
+                reply(
+                    writer,
+                    request,
+                    &json!({ "report": { "stop_reason": "end_turn" } }),
+                );
+            }),
+        )],
+    );
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(
+        &host,
+        json!({ "input": INPUT, "text": "   ", "images": ["/tmp/shot.png"] }),
+    );
+    let mut image_block = None;
+    for _ in 0..2 {
+        let message = rx.recv().await.unwrap();
+        if message["method"] == methods::EDITOR_DIAGNOSTICS {
+            answer(&host, &message, &json!({ "diagnostics": [] }));
+        } else {
+            assert_eq!(message["method"], methods::CHAT_APPEND, "{message}");
+            answer(&host, &message, &Value::Null);
+            let block = &message["params"]["blocks"][0];
+            assert_eq!(block["kind"], "image");
+            image_block = block["text"].as_str().map(str::to_owned);
+        }
+    }
+    assert_eq!(image_block.as_deref(), Some("/tmp/shot.png"));
+    assert_eq!(block(&host, &mut rx, "turn_meta").await, "a-1 · turn ended");
+    served.join().unwrap();
+}
+
+/// `chat::open` reads `supportsImages` from `agent/list` and gates
+/// `UiInputOpenParams.images` accordingly.
+#[tokio::test]
+async fn open_gates_input_images_by_backend_capability() {
+    let dir = tempfile::tempdir().unwrap();
+    let served = daemon(
+        dir.path(),
+        vec![(
+            "agent/list",
+            Box::new(|request, writer| {
+                let agent = json!({
+                    "id": ID,
+                    "backend": "acp-bot",
+                    "repoRoot": "/p",
+                    "supportsImages": false,
+                });
+                reply(writer, request, &json!({ "agents": [agent] }));
+            }),
+        )],
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (host, chats) = (Host::new(tx), Chats::default());
+    let mut s = start();
+    s.keys.change_model = "<C-a>".to_owned();
+    let opening = tokio::spawn({
+        let (host, chats, target) = (host.clone(), chats.clone(), target(dir.path()));
+        let worktree = dir.path().join("wt");
+        async move { open(&host, &chats, target, worktree, s).await }
+    });
+    let tab = expect(&mut rx, methods::TAB_OPEN).await;
+    answer(&host, &tab, &json!({ "tab": TAB }));
+    let input = expect(&mut rx, methods::UI_INPUT_OPEN).await;
+    assert_eq!(input["params"].get("images"), None);
+    answer(&host, &input, &json!({ "input": INPUT }));
+    let probe = expect(&mut rx, methods::CHAT_PENDING).await;
+    answer(&host, &probe, &Value::Null);
+    assert_eq!(opening.await.unwrap().unwrap(), INPUT);
+    assert_eq!(mode_shown(&host, &mut rx).await, "Build");
+    served.join().unwrap();
+}
+
 #[path = "chat_ai_plan_tests.rs"]
 mod ai_plans;
 #[path = "chat_locate_tests.rs"]

@@ -96,6 +96,12 @@ Other cards use the same block:
 
 ![The plan of the AI ran out](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/11-plan-ran-out.png)
 
+While it waits, the block has no options and says so. Opening it offers `Keep waiting`, `Try again now`, `Choose another AI` and `Stop waiting`; `Esc` keeps waiting.
+
+![Waiting for the plan to renew](https://raw.githubusercontent.com/Rue0612/ruvi-media/8f03fcbd8e11a6db5c8ed04e2209701c4851dfdf/ruvi-harness/stitch-2026-12-29/waiting.png)
+
+![The choices of the opened block](https://raw.githubusercontent.com/Rue0612/ruvi-media/8f03fcbd8e11a6db5c8ed04e2209701c4851dfdf/ruvi-harness/stitch-2026-12-29/choices.png)
+
 ### 5. Review
 
 A turn that changed files ends with a review block, and the review opens in tabs behind the chat. The block waits in the pending list until the review ends. The review itself is a screen of Ruvi ([review.md](https://github.com/Rue0612/ruvi/blob/main/docs/screens/review.md)).
