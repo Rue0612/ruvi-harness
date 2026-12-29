@@ -71,7 +71,6 @@ mod place;
 #[cfg(unix)]
 pub mod plain_file;
 mod policy;
-#[cfg(unix)]
 pub mod private_fs;
 mod request;
 mod run_capped;

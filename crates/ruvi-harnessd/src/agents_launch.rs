@@ -153,7 +153,7 @@ pub enum LaunchError {
     #[error(transparent)]
     SignIn(#[from] SignInError),
     /// Nobody is signed in with the agents' own login.
-    #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
+    #[error("agent `{0}` is not signed in: run :Harness sign-in")]
     NotSignedIn(String),
     /// The user doesn't list a site that the agent needs.
     #[error("{0}")]
@@ -218,8 +218,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let path_var = config.search_path();
     let tools: Vec<PathBuf> = tool_paths(config);
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
-    let ro_refs = path_pairs(&home.read_only);
-    let writable_refs = path_pairs(&home.writable);
+    let (ro_refs, writable_refs) = (path_pairs(&home.read_only), path_pairs(&home.writable));
     let helper_dir = shim::git_helper_dir()?;
     let home_str = dirs.home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
@@ -267,6 +266,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     }
     let slot = AgentSlot {
         info: agent_info(input, session.session_id, log),
+        kind: caps.kind,
         images_dir: agent_images::dir_in(&dirs.home, &caps),
         git: input.git.clone(),
         backend: Arc::new(Mutex::new(backend)),
