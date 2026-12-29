@@ -61,7 +61,7 @@ For agents that run without a terminal and file tools of their own. All three st
 - `search_text(text, regex?, path?)`: `path:line:text`, found by `git grep` in those same files. The text is literal unless `regex` is true. Binary files and links are skipped, and long lines are cut.
 - `path` is one file or directory, never a pattern. Long answers continue with `output_read`. A search that hits the time or size limit is an error, never a partial answer.
 - `create_file(path, text)`: a new text file and the directories it needs. The text goes to a temporary file, and `ln -T` gives it its name, which fails if anything has that name, even a broken link. It's read back, and the answer has the lines and hash that `edit_slice` takes.
-- `create_file` refuses what the review could not show: a path git ignores, text with a NUL, a name with invisible characters. The daemon's own git judges the path, the one that saves the agent's work, so `.git/info/exclude` counts too. Plan mode doesn't list it or run it.
+- `create_file` refuses what the review could not show: a path git ignores, text with a NUL, a name with invisible characters. The daemon's own git judges the path, the one that saves the agent's work, so `.git/info/exclude` counts too. Plan mode lists it but doesn't run it ([0104](./decisions/0104-plan-mode-has-the-same-tools.md)).
 
 **Rejected:**
 - `create_file` with an overwrite option: `edit_slice` already changes files, and only text the agent has read.
