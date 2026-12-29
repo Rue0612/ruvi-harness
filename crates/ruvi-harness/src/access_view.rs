@@ -32,7 +32,7 @@ const SHORTCUTS: [(&str, &str, &str, Row); 3] = [
 ];
 /// Size of the window, in percent of the screen.
 const WIDTH: u8 = 72;
-const HEIGHT: u8 = 60;
+const HEIGHT: u8 = 80;
 
 /// What the user did with a request.
 #[derive(Clone, Debug, PartialEq, Eq)]

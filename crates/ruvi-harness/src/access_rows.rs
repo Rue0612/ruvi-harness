@@ -121,6 +121,7 @@ pub fn screen(access: &Access, page: &Page) -> Screen {
                 screen.blank();
             }
             screen.field = Some(screen.lines.len());
+            screen.blank();
             screen.text(LIMITS, Style::Muted);
             screen.blank();
             screen.choice("Deny", Row::Deny);
@@ -143,10 +144,13 @@ fn allow(screen: &mut Screen, checked: &Checked) {
     screen.blank();
     for path in &checked.differs {
         let note = format!(
-            "{} is not the one in your project. The agent wrote or changed it.",
+            "{} is not the same in your project. Read it before you allow it.",
             clean(path)
         );
         screen.text(note, Style::Warn);
+    }
+    if !checked.differs.is_empty() {
+        screen.blank();
     }
     screen.text(LIMITS, Style::Muted);
     screen.blank();

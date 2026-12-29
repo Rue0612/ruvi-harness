@@ -53,7 +53,7 @@ fn the_exact_command_is_shown_before_it_is_allowed() {
 #[test]
 fn a_file_that_is_not_the_users_is_named_and_allows_nothing_by_accident() {
     let screen = allow_page(&["gen.sh"]);
-    assert!(text(&screen).contains("gen.sh is not the one in your project"));
+    assert!(text(&screen).contains("gen.sh is not the same in your project"));
     assert_eq!(screen.rows[screen.cursor.unwrap()], Row::Change);
 }
 
