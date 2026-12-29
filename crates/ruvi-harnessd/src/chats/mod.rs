@@ -16,15 +16,16 @@ use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]
 use std::fmt;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use collective::private_fs::{private_options, process_tag};
+use collective::private_fs::process_tag;
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
+use crate::private_store::write_whole;
 use crate::worktrees::closed::delete;
 use crate::worktrees::{is_agent_id, project_key};
 
@@ -42,8 +43,6 @@ pub const CHATS_DIR: &str = "chats";
 pub const DEFAULT_SAVED_CHATS_DAYS: u32 = 30;
 /// What the chat is, inside its directory.
 const CHAT_FILE: &str = "chat.json";
-/// A new [`CHAT_FILE`], before it takes the place of the old one.
-const NEW_CHAT_FILE: &str = "chat.json.new";
 /// The agent's memory, inside the chat's directory.
 const MEMORY_DIR: &str = "memory";
 /// Prefix for a chat directory staged for deletion outside all locks.
@@ -323,16 +322,7 @@ impl Chats {
         ensure_private_dir(&self.root)?;
         ensure_private_dir(&self.root.join(&key.project))?;
         let dir = self.dir(key);
-        ensure_private_dir(&dir)?;
-        let new = dir.join(NEW_CHAT_FILE);
-        let mut file = private_options()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&new)?;
-        file.write_all(&serde_json::to_vec(chat)?)?;
-        file.sync_all()?;
-        fs::rename(new, dir.join(CHAT_FILE))?;
+        write_whole(&dir, CHAT_FILE, &serde_json::to_vec(chat)?)?;
         Ok(())
     }
 
