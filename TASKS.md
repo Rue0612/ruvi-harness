@@ -35,6 +35,12 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Diagnostics from Ruvi's LSP
 - [x] Walkthrough of each review
 - [x] Explanations and their cache, in the daemon
+- [x] A call by a name that the standard library has too is not a sure link ([decision 0108](./docs/decisions/0108-a-common-name-proves-no-link.md))
+- [ ] The review map tells an unsure link from a sure one
+- [ ] Whose method a call is, from the types written in the code
+- [ ] Code map in levels: programs, then their parts, then functions. The drawing comes first
+- [ ] Follow an action step by step, for you and for agents
+- [ ] The map of all projects, and the messages between programs
 - [ ] Ask for explanations from the map. The agent already explains every node when a review opens ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)). Missing: asking for one; the service answers, but nothing asks it
 
 **1.2 Tools and checks**
