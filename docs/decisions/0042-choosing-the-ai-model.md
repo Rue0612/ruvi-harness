@@ -20,4 +20,4 @@ Accepted, 2026-12-26. Details [0003](./0003-agent-launch-and-login.md) and [0024
 - A model per role in `config.toml`: Rue wants to change it at any time, without leaving the harness.
 - Letting an agent choose its own model: it could choose the expensive one.
 
-**Not here:** the orchestrator, which nothing starts yet. Its choice is kept for it.
+**The orchestrator's choice** is the AI of the project's chat ([0110](./0110-one-chat-for-each-project.md)).

@@ -123,6 +123,8 @@ pub mod places;
 pub mod plan_limits;
 mod private_store;
 #[cfg(unix)]
+pub mod project_chat;
+#[cfg(unix)]
 pub mod project_memory;
 pub mod proofs;
 pub mod quotas;
@@ -148,6 +150,7 @@ pub mod spend_format;
 pub mod supervisor;
 #[cfg(unix)]
 mod supervisor_accepted;
+mod supervisor_access;
 mod supervisor_agent;
 mod supervisor_capsule;
 #[cfg(unix)]
@@ -170,6 +173,8 @@ mod supervisor_models;
 mod supervisor_mutants;
 #[cfg(unix)]
 mod supervisor_plan;
+#[cfg(unix)]
+mod supervisor_project_chat;
 #[cfg(unix)]
 mod supervisor_proofs;
 mod supervisor_proofs_cleanup;

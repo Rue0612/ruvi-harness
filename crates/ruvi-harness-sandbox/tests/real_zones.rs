@@ -439,6 +439,7 @@ mod linux {
             paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
             let path_var = std::env::join_paths(paths).unwrap();
             let spec = ZoneASpec {
+                read_only_worktree: false,
                 worktree: &f.worktree,
                 git: f.git(),
                 tmp_dir: &f.agent_tmp,

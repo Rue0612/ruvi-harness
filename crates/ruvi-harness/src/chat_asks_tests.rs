@@ -30,20 +30,26 @@ fn teams(root: &Path, hashes: &[&str]) -> Teams {
     .unwrap()
 }
 
-struct Rig {
-    ruvi: Ruvi,
-    chats: Chats,
-    root: PathBuf,
-    asked: Arc<Mutex<Vec<Value>>>,
+pub struct Rig {
+    pub ruvi: Ruvi,
+    pub chats: Chats,
+    pub root: PathBuf,
+    pub asked: Arc<Mutex<Vec<Value>>>,
     dir: tempfile::TempDir,
 }
 
 impl Rig {
     /// An open chat with `c-5`. The daemon takes an answer when it `allows`.
-    async fn new(allows: bool) -> Self {
+    pub async fn new(allows: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let saved = json!({ "chats": [{ "id": "c-5" }] });
-        let answers = [("team/allow", json!({})), ("chat/list", saved)];
+        let checked = json!({ "command": "./gen.sh", "seen": "abc", "differs": [] });
+        let answers = [
+            ("team/allow", json!({})),
+            ("chat/list", saved),
+            ("access/check", checked),
+            ("access/answer", json!({})),
+        ];
         let asked = fake_calls(dir.path(), &answers[usize::from(!allows)..]);
         let mut rig = Self {
             ruvi: Ruvi::new(),
@@ -68,7 +74,7 @@ impl Rig {
         rig
     }
 
-    fn target(&self) -> Target {
+    pub fn target(&self) -> Target {
         Target {
             id: "c-5".to_owned(),
             project_root: self.root.clone(),
@@ -82,7 +88,7 @@ impl Rig {
     }
 
     /// The next call of `method`. Answers those before it.
-    async fn until(&mut self, method: &str) -> Value {
+    pub async fn until(&mut self, method: &str) -> Value {
         loop {
             let call = self.ruvi.call().await;
             if call["method"] == method {

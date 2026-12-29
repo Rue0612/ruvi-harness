@@ -136,7 +136,10 @@ impl Rig {
             },
         };
         let (home, host, place) = (rig.home.clone(), rig.host.clone(), rig.place.clone());
-        let opening = tokio::spawn(async move { home.open(&host, place, &config(), true).await });
+        let opening = tokio::spawn(async move {
+            home.open(&host, place, &config(), (About::Agent, true))
+                .await
+        });
         let tab = rig.take(methods::TAB_OPEN, &json!({ "tab": TAB })).await;
         assert_eq!(
             (&tab["home"], &tab["atStart"]),

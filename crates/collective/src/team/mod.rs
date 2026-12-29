@@ -23,6 +23,8 @@ mod together;
 mod work;
 
 #[cfg(test)]
+mod access_tests;
+#[cfg(test)]
 mod areas_tests;
 #[cfg(test)]
 mod asks_tests;
@@ -45,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::plan::{Plan, Problem, Task};
 
-pub use self::asks::{Asked, Call, MAX_ASKS};
+pub use self::asks::{AccessLimits, Asked, Call, MAX_ASKS, TOOL_REQUEST_ACCESS};
 pub use self::brief::{brief, keep_contracts, try_again};
 use self::saved::SavedTeam;
 pub use self::start_map::{START_MAP_BYTES, start_map};

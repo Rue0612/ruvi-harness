@@ -74,6 +74,8 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] One MCP socket for each agent
 - [ ] Capsules, code graph, explanations and test results for outside tools
 - [x] Write each chat's capsule after every turn
+- [x] One chat for each project that answers questions, with short conversations for the AI ([decision 0110](./docs/decisions/0110-one-chat-for-each-project.md))
+- [ ] The project's chat opens agents, shows a line for each, and answers their questions
 - [ ] Offer agents `collective_read_capsule` again, for their own chat only. Until then no agent gets it
 - [ ] README and demo GIF for v1
 
