@@ -1,5 +1,5 @@
 //! `roadmap/*` JSON-RPC handlers on [`Supervisor`]: the user's own plan of a
-//! project (decision `0106`).
+//! project (decision `0107`).
 //!
 //! `<data dir>/roadmaps/<project key>.toml` holds the one of one project.
 //! Only a client of the daemon's socket can read or change it, and no sandbox

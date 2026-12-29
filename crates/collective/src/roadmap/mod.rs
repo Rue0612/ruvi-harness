@@ -1,5 +1,5 @@
 //! The roadmap of a project: its tasks, what each needs and who has it
-//! (decision `0106`). It is what the user calls the plan. In the code,
+//! (decision `0107`). It is what the user calls the plan. In the code,
 //! [`crate::plan`] is the work of one team.
 //!
 //! Pure data and functions, with no I/O. Names and stages are free text:
