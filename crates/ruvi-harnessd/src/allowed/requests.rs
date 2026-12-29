@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use collective::team::AccessLimits;
+use collective::team::{AccessLimits, Call};
 
 use super::store::Allowed;
 
@@ -40,8 +40,8 @@ impl Who {
 pub struct Request {
     /// Never used again for another one.
     pub id: String,
-    /// The agent's words.
-    pub why: String,
+    /// What it is about.
+    pub call: Call,
 }
 
 /// A command the user allowed once.
@@ -79,22 +79,19 @@ impl AccessRequests {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `who` asks for access, and says `why`. Whether it reaches the user,
-    /// which the agent must not know.
+    /// `who` needs the user for a command, as `call` says. Whether it reaches
+    /// the user, which the agent must not know.
     #[must_use]
-    pub fn ask(&self, who: &Who, why: &str, limits: AccessLimits) -> bool {
+    pub fn ask(&self, who: &Who, call: Call, limits: AccessLimits) -> bool {
         let mut state = self.lock();
         let id = format!("{ID_PREFIX}{}", state.ids + 1);
         let access = state.agents.entry(who.clone()).or_default();
-        let known = access.waiting.iter().any(|request| request.why == why);
+        let known = access.waiting.iter().any(|request| request.call == call);
         if known || access.waiting.len() >= limits.waiting || access.asked >= limits.each_task {
             return false;
         }
         access.asked += 1;
-        access.waiting.push(Request {
-            id,
-            why: why.to_owned(),
-        });
+        access.waiting.push(Request { id, call });
         state.ids += 1;
         true
     }
@@ -111,12 +108,13 @@ impl AccessRequests {
         state.agents.iter().flat_map(of_agent).collect()
     }
 
-    /// Whether the request `id` of `who` waits.
+    /// What the request `id` of `who` is about, while it waits.
     #[must_use]
-    pub fn waits(&self, who: &Who, id: &str) -> bool {
+    pub fn waits(&self, who: &Who, id: &str) -> Option<Call> {
         let state = self.lock();
-        let access = state.agents.get(who);
-        access.is_some_and(|access| access.waiting.iter().any(|request| request.id == id))
+        let mut waiting = state.agents.get(who)?.waiting.iter();
+        let request = waiting.find(|request| request.id == id)?;
+        Some(request.call.clone())
     }
 
     /// The request `id` of `who` has its answer. `false` when it did not

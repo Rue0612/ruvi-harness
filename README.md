@@ -120,7 +120,7 @@ Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`
 - **Teams:** a team is a name and the folders and files it looks after. `:harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Once confirmed, each card says how many goals it has. A task that waits because another goal works on the same code says `Waits for:` and that goal. When works of two goals pass alone and fail together, both cards say `Fails with:` and the other goal ([decision 0048](./docs/decisions/0048-works-of-two-goals-that-fail-together.md)). The map of teams shows only teams with a goal; `t` on its project card opens this screen, and closing it goes back (`q`, or `-` with a Ruvi that has `back`). Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text and be a folder.
 - **Build and Plan:** in Plan the agent only reads. `<Tab>` switches them in a chat too, for your next message.
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. There is no tool that runs any command line ([decision 0089](./docs/decisions/0089-no-shell-tool.md)).
-- **Commands you allow:** an agent that needs another command says why, and you write it. Allow it once or always in the project. It runs exactly as you wrote it, with no network, and changes only the agent's worktree ([decision 0102](./docs/decisions/0102-an-agent-asks-for-a-command.md)). Needs a Ruvi whose windows have a text field.
+- **Commands you allow:** an agent that needs another command says why, and you write it. Allow it once or always in the project. It runs exactly as you wrote it, with no network, and changes only the agent's worktree ([decision 0102](./docs/decisions/0102-an-agent-asks-for-a-command.md)). `r` in the menu lists the project's commands, to add and remove. When a file of one changed, it stops and you see the change first ([decision 0112](./docs/decisions/0112-you-see-and-remove-what-you-allowed.md)). Needs a Ruvi whose windows have a text field.
 - **Chat:** each one is a tab, and closing it stops the current turn. `<CR>` on a review opens it, and on a tool's line the file it names. Open reviews, questions, reject reasons not sent yet and failed turns wait in the pending list (`<leader>hp`). A review you did not finish before closing Ruvi opens again with its chat.
 - **Writing while it works:** a message sent during a turn waits in the chat and goes when the turn finishes. If the turn is cancelled or fails, or its agent is stopped, it isn't sent: the chat says so and the text goes back to the box.
 - **Marked messages:** press `v` on messages in the chat, then `i` to reply to them. The agent is told which ones they are, and reads their text with its `chat_read` tool. It can't read the rest of the chat.
@@ -199,6 +199,7 @@ new_agent = "n"         # on the map too, if a letter or digit
 map = "m"
 pending = "p"
 worktrees = "w"
+commands = "r"          # what agents may run
 chats = "c"
 models = "a"
 sign_ins = "s"
@@ -214,6 +215,9 @@ back = "<BS>"           # in the start screen's window: back, or use the default
 # The saved chats.
 open_chats = "<C-o>"    # while you write
 delete_chat = "d"       # in the list
+# The commands that agents may run.
+add_command = "a"
+remove_command = "d"
 # The map of teams: letters or digits. `a` on a card lists what it can do.
 pause_goal = "P"        # or go on with it
 stop_goal = "X"         # asks first

@@ -76,6 +76,7 @@ pub(crate) struct State {
     /// Which AI answers in the project's chat.
     project_ai: Option<Choice>,
     worktrees: Option<usize>,
+    commands: Option<usize>,
     chats: Option<usize>,
     running: Option<usize>,
     default_ai: Option<Choice>,
@@ -145,6 +146,7 @@ impl State {
                 self.agent = at.unwrap_or(0);
                 self.agents = Some(facts.agents);
                 self.worktrees = facts.worktrees;
+                self.commands = facts.commands;
                 self.chats = facts.chats;
                 self.running = facts.running;
                 self.default_ai = facts.default_ai;
@@ -283,6 +285,7 @@ impl Home {
             about,
             project_ai: None,
             worktrees: None,
+            commands: None,
             chats: None,
             running: None,
             default_ai: None,

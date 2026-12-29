@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::super::asks::tests::Rig;
 use super::*;
+use crate::access_rows::ITS_WORDS;
 
 const VIEW: u64 = 5;
 
@@ -97,4 +98,27 @@ async fn a_request_that_is_over_closes_its_window() {
     let said = format!("c-5 asks for access\n“icons”\n{OVER}");
     assert_eq!(update["params"]["text"], said);
     assert_eq!(answers(&rig), [] as [Value; 0]);
+}
+
+/// The question about a changed file says which command, and quotes nobody.
+#[tokio::test]
+async fn a_changed_command_asks_to_look() {
+    let mut rig = Rig::new(true).await;
+    let access = json!({
+        "id": "c-5", "repoRoot": rig.root, "request": "r", "why": "", "command": "./gen.sh"
+    });
+    let teams = serde_json::from_value(json!({ "access": [access] })).unwrap();
+    rig.chats.show_access(&rig.ruvi.host, &teams);
+    let question = rig.until(methods::UI_CONFIRM).await;
+    assert_eq!(
+        question["params"]["title"],
+        "A command you allowed has changed"
+    );
+    let said = question["params"]["message"].as_str().unwrap();
+    assert!(
+        said.starts_with("./gen.sh\n") && !said.contains(ITS_WORDS),
+        "{said}"
+    );
+    assert_eq!(question["params"]["choices"][0]["label"], "See the change");
+    assert_eq!(question["params"].get("approveId"), None);
 }

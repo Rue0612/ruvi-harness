@@ -32,7 +32,12 @@ pub struct Access {
     pub repo_root: PathBuf,
     /// The user's answer names it.
     pub request: String,
+    /// Its words. Empty when it asks about `command`.
     pub why: String,
+    /// The command that the user allowed and that stopped, since a file of it
+    /// changed (decision `0112`).
+    #[serde(default)]
+    pub command: Option<String>,
     /// The task it is for, in a team.
     #[serde(default)]
     pub task: Option<String>,

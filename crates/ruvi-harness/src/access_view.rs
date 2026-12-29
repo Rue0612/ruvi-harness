@@ -1,6 +1,9 @@
 //! The window where the user writes the command for an agent that asked for
 //! access (harness decision `0102`). The agent's words are only shown: no
 //! part of them gets to the field, to a choice or to the daemon.
+//!
+//! For a command that stopped because a file of it changed, the window shows
+//! the change at once (decision `0112`).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -24,6 +27,7 @@ const LABEL: &str = "Command you allow";
 const CHOOSE_KEY: &str = "<CR>";
 const ON_WRITE: &str = "write";
 const ON_ALLOW: &str = "allow";
+const ON_STOPPED: &str = "stopped";
 /// The keys of the last page's choices, and what they send.
 const SHORTCUTS: [(&str, &str, &str, Row); 3] = [
     ("1", "once", "only this time", Row::Once),
@@ -91,6 +95,7 @@ impl Open {
         match self.page {
             Page::Write { .. } => vec![choose(ON_WRITE)],
             Page::Busy(_) => Vec::new(),
+            Page::Stopped(_) => vec![choose(ON_STOPPED)],
             Page::Allow(_) => {
                 let more = SHORTCUTS.iter();
                 let more = more.map(|(key, action, desc, _)| view_key(*key, action, desc));
@@ -108,6 +113,7 @@ impl Open {
         let row = match self.page {
             Page::Write { .. } if action == ON_WRITE => on_line(),
             Page::Allow(_) if action == ON_ALLOW => on_line(),
+            Page::Stopped(_) if action == ON_STOPPED => on_line(),
             Page::Allow(_) => {
                 let its = SHORTCUTS.iter().find(|(_, name, ..)| *name == action);
                 its.map(|(.., row)| *row)
@@ -116,6 +122,13 @@ impl Open {
         };
         row.unwrap_or(Row::Text)
     }
+}
+
+/// What a key does after the page is drawn.
+enum Then {
+    Draw,
+    Look,
+    Answer(Page, Row),
 }
 
 /// The window, when it is open.
@@ -128,6 +141,12 @@ pub async fn send(socket: &Daemon, access: &Access, allow: Option<Value>) -> Res
     params["request"] = json!(access.request);
     params["allow"] = json!(allow);
     ask(socket, "access/answer", params).await.map(|_| ())
+}
+
+/// What the daemon says of a command, and of its files.
+async fn checked(socket: &Daemon, method: &'static str, params: Value) -> Result<Checked, String> {
+    let answer = ask(socket, method, params).await?;
+    serde_json::from_value(answer).map_err(|err| err.to_string())
 }
 
 fn named(access: &Access) -> Value {
@@ -145,22 +164,29 @@ impl AccessView {
     pub async fn ask(&self, host: &Host, socket: Daemon, access: Access) -> Answer {
         self.close(host, None).await;
         let (answered, answer) = oneshot::channel();
+        let command = access.command.clone();
+        let write = Page::Write {
+            problem: None,
+            wrote: None,
+        };
         let mut open = Open {
             view: 0,
             socket,
             access,
-            page: Page::Write {
-                problem: None,
-                wrote: None,
-            },
+            page: command.map_or(write, Page::Busy),
             answered,
         };
+        let changed = open.access.command.is_some();
         let view = open.view();
         let opened = host.request::<_, UiOpenResult>(methods::UI_OPEN, &view);
         match opened.await {
             Ok(opened) => {
-                open.view = opened.view.0;
+                let view = opened.view.0;
+                open.view = view;
                 *self.lock() = Some(open);
+                if changed {
+                    self.look(host, view).await;
+                }
             }
             Err(err) => {
                 crate::plugin::show(host, true, Level::Error, err.message).await;
@@ -223,7 +249,7 @@ impl AccessView {
         else {
             return false;
         };
-        let send = {
+        let then = {
             let mut open = self.lock();
             let Some(open) = open.as_mut().filter(|open| open.view == view) else {
                 return false;
@@ -232,29 +258,35 @@ impl AccessView {
             let before = open.page.clone();
             let command = match &before {
                 Page::Allow(checked) => checked.command.clone(),
-                Page::Write { .. } | Page::Busy(_) => String::new(),
+                Page::Write { .. } | Page::Busy(_) | Page::Stopped(_) => String::new(),
             };
             match row {
-                Row::Text => return true,
+                Row::Text | Row::Read => return true,
+                Row::Again => {
+                    open.page = Page::Busy(open.access.command.clone().unwrap_or_default());
+                    Then::Look
+                }
                 Row::Change => {
                     open.page = Page::Write {
                         problem: None,
                         wrote: Some(command),
                     };
-                    None
+                    Then::Draw
                 }
                 // Nothing can be chosen while the answer is on its way.
                 Row::Once | Row::Always | Row::Deny => {
                     open.page = Page::Busy(command);
-                    Some((before, row))
+                    Then::Answer(before, row)
                 }
             }
         };
         let (this, host) = (self.clone(), host.clone());
         tokio::spawn(async move {
             this.draw(&host, view).await;
-            if let Some((page, row)) = send {
-                this.answer(&host, view, page, row).await;
+            match then {
+                Then::Draw => {}
+                Then::Look => this.look(&host, view).await,
+                Then::Answer(page, row) => this.answer(&host, view, page, row).await,
             }
         });
         true
@@ -299,17 +331,25 @@ impl AccessView {
         self.draw(host, view).await;
         let mut params = named(&access);
         params["command"] = json!(text);
-        let answer = ask(&socket, "access/check", params).await;
-        let checked = answer.and_then(|answer| {
-            serde_json::from_value::<Checked>(answer).map_err(|err| err.to_string())
-        });
-        let page = match checked {
+        let page = match checked(&socket, "access/check", params).await {
             Ok(checked) => Page::Allow(checked),
             Err(problem) => Page::Write {
                 problem: Some(problem),
                 wrote: Some(text),
             },
         };
+        self.show(host, view, page).await;
+    }
+
+    /// Asks the daemon what changed in the files of the command that stopped.
+    async fn look(&self, host: &Host, view: u64) {
+        let Some((socket, access)) = self.about(view) else {
+            return;
+        };
+        let mut params = named(&access);
+        params["request"] = json!(access.request);
+        let checked = checked(&socket, "access/changed", params).await;
+        let page = checked.map_or_else(Page::Stopped, Page::Allow);
         self.show(host, view, page).await;
     }
 
@@ -337,6 +377,9 @@ impl AccessView {
                 Answer::Once(command) | Answer::Always(command) => Some(command),
                 Answer::Denied | Answer::Back => None,
             };
+            if access.command.is_some() {
+                return self.show(host, view, Page::Stopped(problem)).await;
+            }
             let problem = Some(problem);
             return self.show(host, view, Page::Write { problem, wrote }).await;
         }

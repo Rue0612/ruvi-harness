@@ -77,6 +77,7 @@ pub fn allowed_command(place: &Place) {
             agent: "claude-1".to_owned(),
         },
         worktree: zone.worktree.clone(),
+        asks: Arc::new(Nobody),
     };
     store
         .allow(&root, "./gen.sh --all", &zone.worktree, SystemTime::now())
@@ -346,4 +347,11 @@ fn call(supervisor: &Supervisor, method: &str, params: &Value) -> Result<Value, 
         Some(error) => Err(error["message"].to_string()),
         None => Ok(answer["result"].clone()),
     }
+}
+
+/// Nothing changes here, so nobody is asked.
+struct Nobody;
+
+impl ruvi_harnessd::allowed::request_tool::AskAccess for Nobody {
+    fn ask(&self, _: collective::team::Call) {}
 }

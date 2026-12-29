@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use collective::team::Call;
 pub use collective::team::TOOL_REQUEST_ACCESS;
 use ruvi_harness_sandbox::ExecutionMode;
 use serde_json::{Value, json};
@@ -32,9 +33,9 @@ const BAD_ARGUMENTS: &str = "request_access takes only `why`, a text";
 
 /// Where the requests of one agent go.
 pub trait AskAccess: Send + Sync {
-    /// Keeps `why` for the user, unless too much waits already. The agent
+    /// Keeps `call` for the user, unless too much waits already. The agent
     /// isn't told which.
-    fn ask(&self, why: &str);
+    fn ask(&self, call: Call);
 }
 
 /// Checks the arguments of one call and passes the request on.
@@ -56,7 +57,7 @@ fn request(asks: &dyn AskAccess, mode: ExecutionMode, arguments: &Value) -> Resu
     if why.chars().count() > MAX_WHY {
         return Err(format!("`why` can have {MAX_WHY} characters"));
     }
-    asks.ask(&why);
+    asks.ask(Call::access(&why));
     Ok(())
 }
 

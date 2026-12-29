@@ -80,7 +80,7 @@ pub fn a_team_goes_on_with_the_command_the_user_wrote() {
         call(&sup, method, &params)
     };
     let checked = ask("access/check", json!({ "command": COMMAND })).unwrap();
-    assert_eq!(checked["differs"], json!([SCRIPT]));
+    assert_eq!(checked["changes"][0]["path"], SCRIPT);
     let allow = json!({ "command": COMMAND, "seen": checked["seen"], "always": false });
     ask("access/answer", json!({ "allow": allow })).unwrap();
     assert!(ask("access/answer", json!({ "allow": allow })).is_err());
