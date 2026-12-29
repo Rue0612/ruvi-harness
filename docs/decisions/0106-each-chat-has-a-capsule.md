@@ -8,7 +8,7 @@ Accepted, 2026-12-29
 - **Accepted code** is in both trees, so the changed paths are only what is still to review.
 - **It is the chat's.** It is `capsule.json` in the chat's private directory, and it goes with the chat. With `saved_chats_days = 0` it is only in memory.
 - **No agent can read it,** and `collective_read_capsule` stays hidden: a capsule has the goals and files of another chat.
-- **Its `task_id` is never used again.** An agent's id is free again once its chat is gone, and what a task leaves behind, such as a note, must not pass to the next one.
+- **Its `task_id` is never used again.** An agent's id is free again once its chat is gone, and what a task leaves behind, such as a note, must not pass to the next one. The chat gets it when its first turn starts, so what the agent leaves behind during that turn can name it too.
 - **Nothing of the files is kept.** Git has to write objects to know the tree, so it writes them in a directory that is deleted at once. The harness's repository is never cleaned, and would keep what an agent wrote and took back. So the tree's id can be compared, but its files are in Git only after a checkpoint.
 - **A problem never fails the turn.** The daemon logs it, and the next turn tries again.
 

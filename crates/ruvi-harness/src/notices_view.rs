@@ -152,6 +152,9 @@ impl Open {
             height: Some(HEIGHT),
             list: true,
             cursor: None,
+            // The rows; the notes under them take no cursor.
+            selectable: Some((0..ROWS.len()).collect()),
+            field: None,
             keys: vec![view_key(CHANGE_KEY, CHANGE, "change")],
         }
     }

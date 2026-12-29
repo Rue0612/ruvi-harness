@@ -23,6 +23,15 @@ const ASKING: &str = r#"read -r _
 echo '{"jsonrpc":"2.0","id":"a","method":"driver/request_permission","params":{"tool":"Bash","summary":"ls","input":{}}}'
 exec sleep 600"#;
 
+/// An agent whose turn ends only when it is cancelled. Like the real ones, it
+/// ignores a cancel between turns.
+const CANCELLABLE: &str = r#"turn=
+while read -r line; do case $line in
+*driver/prompt*) turn=1 ;;
+*driver/cancel*) [ -z "$turn" ] ||
+  { turn=; echo '{"jsonrpc":"2.0","id":1,"result":{"stopReason":"cancelled"}}'; } ;;
+esac; done"#;
+
 /// Hooks of a user who sees each question and answers when told to.
 struct SlowUser {
     asked: mpsc::Sender<()>,
@@ -149,6 +158,33 @@ fn a_cancel_is_bounded_and_does_not_kill() {
     assert!(!turn.is_finished(), "a cancel does not kill the agent");
     stop_in_time(&backend, &cancel);
     assert!(turn.join().unwrap().is_err());
+}
+
+/// Before, the agent got it before the prompt and worked on.
+#[test]
+fn a_cancel_while_the_turn_starts_is_not_lost() {
+    let (backend, cancel) = agent(CANCELLABLE);
+    let _starting = cancel.turn_starts();
+    cancel_turn(&cancel).unwrap();
+    let (user, _asked, _answer) = slow_user();
+    let turn = start_turn(&backend, "hi".to_owned(), user);
+    in_time(move || turn.join().unwrap()).unwrap();
+}
+
+/// A turn that ended before its prompt takes the cancel along.
+#[test]
+fn a_cancel_does_not_reach_the_next_turn() {
+    let (backend, cancel) = agent(CANCELLABLE);
+    let refused = cancel.turn_starts();
+    cancel_turn(&cancel).unwrap();
+    drop(refused);
+    let _starting = cancel.turn_starts();
+    let (user, _asked, _answer) = slow_user();
+    let turn = start_turn(&backend, "hi".to_owned(), user);
+    thread::sleep(FILL_TIME);
+    assert!(!turn.is_finished());
+    cancel_turn(&cancel).unwrap();
+    in_time(move || turn.join().unwrap()).unwrap();
 }
 
 /// A cancel that cannot reach the agent says so.

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::*;
 use crate::test_daemon::{Ruvi, serve};
-use ruvi_plugin_sdk::protocol::methods as host_methods;
+use ruvi_plugin_sdk::protocol::{PERMISSION_DENIED, methods as host_methods};
 
 const VIEW: u64 = 5;
 const PAGE: &str = "https://claude.com/authorize?code=true";
@@ -57,6 +57,10 @@ async fn open(dir: &Path, ruvi: &mut Ruvi) -> (SignInView, usize) {
         .take(host_methods::UI_OPEN, &json!({ "view": VIEW }))
         .await;
     assert_eq!(opened["title"], "Set up Claude for the agents");
+    // Only the lines that do something take the cursor.
+    let can = opened["selectable"].as_array().unwrap();
+    assert_eq!(can.first(), Some(&opened["cursor"]));
+    assert!(can.len() < opened["lines"].as_array().unwrap().len());
     opening.await.unwrap();
     let start = opened["cursor"].as_u64().unwrap();
     (view, usize::try_from(start).unwrap())

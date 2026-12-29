@@ -90,7 +90,7 @@ pub(super) fn tree() -> Vec<(FileSymbols, FileRefs)> {
             reference(0, RefKind::Calls, &["println"]),
             reference(0, RefKind::ReferencesType, &["Store"]),
             reference(4, RefKind::Calls, &["run"]),
-            reference(4, RefKind::Calls, &["open"]),
+            reference(4, RefKind::Calls, &["begin"]),
         ],
         imports: vec![
             import("", "save", &["crate", "store", "save"]),
@@ -102,7 +102,7 @@ pub(super) fn tree() -> Vec<(FileSymbols, FileRefs)> {
         STORE,
         &[
             ("save", SymbolKind::Fn, "save"),
-            ("open", SymbolKind::Fn, "open"),
+            ("begin", SymbolKind::Fn, "begin"),
             ("Disk", SymbolKind::Struct, "store-disk"),
             ("Disk", SymbolKind::Impl, "impl-disk"),
             ("Disk::flush", SymbolKind::Method, "flush"),
@@ -161,7 +161,7 @@ fn names_resolve_in_file_then_imports_then_crate() {
         targets(&graph, check, EdgeKind::Calls),
         vec![
             (format!("{LIB}:run"), false),
-            (format!("{STORE}:open"), false),
+            (format!("{STORE}:begin"), false),
         ]
     );
     let sync = node(&graph, STORE, "Disk::sync");
@@ -169,9 +169,9 @@ fn names_resolve_in_file_then_imports_then_crate() {
         targets(&graph, sync, EdgeKind::Calls),
         vec![(format!("{STORE}:Disk::flush"), false)]
     );
-    let open = node(&graph, STORE, "open");
+    let begin = node(&graph, STORE, "begin");
     assert_eq!(
-        targets(&graph, open, EdgeKind::Calls),
+        targets(&graph, begin, EdgeKind::Calls),
         vec![(format!("{LIB}:helper"), false)]
     );
 }
@@ -219,8 +219,8 @@ fn nesting_gives_contains_edges() {
 
 #[test]
 fn blast_radius_follows_users_within_depth() {
-    // Verifies reverse reachability: `helper`'s callers (`run`, `open`) at
-    // one hop, `run`'s caller (`tests::check`) and `open`'s caller at two,
+    // Verifies reverse reachability: `helper`'s callers (`run`, `begin`) at
+    // one hop, `run`'s caller (`tests::check`) and `begin`'s caller at two,
     // the change itself excluded, and the depth bound respected.
     let graph = build(&tree());
     let helper = node(&graph, LIB, "helper");
@@ -235,7 +235,7 @@ fn blast_radius_follows_users_within_depth() {
         vec![
             ("run".to_owned(), 1),
             ("tests::check".to_owned(), 2),
-            ("open".to_owned(), 1),
+            ("begin".to_owned(), 1),
         ]
     );
     assert_eq!(radius.uncertain, 0);
@@ -385,7 +385,7 @@ fn synthetic_multi_crate_ubiquitous_new_stress() {
                     lines: LineSpan { start: 2, end: 2 },
                 });
                 let method_idx = u32::try_from(syms.len() - 1).unwrap();
-                refs.push(reference(method_idx, RefKind::Calls, &["new"]));
+                refs.push(reference(method_idx, RefKind::Calls, &["Self", "new"]));
                 refs.push(reference(
                     method_idx,
                     RefKind::Calls,

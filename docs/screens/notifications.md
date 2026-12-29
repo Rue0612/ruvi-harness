@@ -38,6 +38,8 @@ One line at the bottom, once, when it happens. Several of a kind are one message
 
 The numbers of tries are `notify_after_tries` in `config.toml`.
 
+`j` and `k` stop only on lines that can be changed, and a click selects one.
+
 ## Colors
 
 | On screen | Theme key |

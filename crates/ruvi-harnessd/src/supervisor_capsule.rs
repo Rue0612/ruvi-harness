@@ -43,16 +43,35 @@ struct TaskResumeParams {
 }
 
 impl Supervisor {
-    /// Writes what the turn that just ended changed in the capsule of its
-    /// chat. Spends no tokens. `report` is `None` for a turn that failed. A
-    /// problem here is told in the log and never fails the turn.
-    pub(crate) fn keep_capsule(&self, slot: &AgentSlot, report: Option<&TurnReport>) {
+    /// Gives the chat its capsule when its first turn starts, so what the
+    /// agent leaves behind during that turn can name the task.
+    pub(crate) fn start_capsule(&self, slot: &AgentSlot) {
+        if self.chats.capsule(&slot.chat).is_none() {
+            self.change_capsule_of(slot, |_| {});
+        }
+    }
+
+    /// Changes the capsule of the agent's chat. A problem is told in the log
+    /// and never fails the turn.
+    fn change_capsule_of(&self, slot: &AgentSlot, change: impl FnOnce(&mut TaskCapsule)) {
         // Every turn has a message, but one of spaces is no task.
         let Some(goal) = slot.activity.doing().task else {
             return;
         };
-        let told = |err: &str| eprintln!("ruvi-harnessd: capsule of `{}`: {err}", slot.chat.id());
-        let files = self.work_files(slot).inspect_err(|(_, err)| told(err)).ok();
+        let on_disk = self.config.saved_chats_days > 0;
+        if let Err(err) = self
+            .chats
+            .change_capsule(&slot.chat, &goal, on_disk, change)
+        {
+            tell(slot, &err);
+        }
+    }
+
+    /// Writes what the turn that just ended changed in the capsule of its
+    /// chat. Spends no tokens. `report` is `None` for a turn that failed.
+    pub(crate) fn keep_capsule(&self, slot: &AgentSlot, report: Option<&TurnReport>) {
+        let files = self.work_files(slot);
+        let files = files.inspect_err(|(_, err)| tell(slot, err)).ok();
         let facts = slot.stats.take_facts();
         let now = current_epoch_secs();
         let update = TurnUpdate {
@@ -65,26 +84,20 @@ impl Supervisor {
             ..TurnUpdate::default()
         };
         let root = &slot.info.repo_root;
-        let on_disk = self.config.saved_chats_days > 0;
-        let kept = self
-            .chats
-            .change_capsule(&slot.chat, &goal, on_disk, |capsule| {
-                capsule.apply_turn_update(&update);
-                if let Some((base, work)) = files {
-                    capsule.attached_repos = vec![AttachedRepo {
-                        repo_id: project_key(root),
-                        root: root.clone(),
-                        base_tree: Some(base),
-                        current_tree: Some(work.tree),
-                    }];
-                }
-                if let Some(out) = report.and_then(|report| report.quota_exhausted.as_ref()) {
-                    capsule.freeze_for_quota(&out.reason, now);
-                }
-            });
-        if let Err(err) = kept {
-            told(&err.to_string());
-        }
+        self.change_capsule_of(slot, |capsule| {
+            capsule.apply_turn_update(&update);
+            if let Some((base, work)) = files {
+                capsule.attached_repos = vec![AttachedRepo {
+                    repo_id: project_key(root),
+                    root: root.clone(),
+                    base_tree: Some(base),
+                    current_tree: Some(work.tree),
+                }];
+            }
+            if let Some(out) = report.and_then(|report| report.quota_exhausted.as_ref()) {
+                capsule.freeze_for_quota(&out.reason, now);
+            }
+        });
     }
 
     /// The tree the agent's work is on, and that work. Accepted code is in both
@@ -156,6 +169,10 @@ impl Supervisor {
             "providerSessionId": session,
         }))
     }
+}
+
+fn tell(slot: &AgentSlot, err: &impl std::fmt::Display) {
+    eprintln!("ruvi-harnessd: capsule of `{}`: {err}", slot.chat.id());
 }
 
 fn current_epoch_secs() -> u64 {

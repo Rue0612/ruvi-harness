@@ -33,6 +33,8 @@ From a chat, the roles are tabs on top of the models and `This chat` comes first
 | Next role, from a chat | `<Tab>` | `next_role` |
 | Close | `q`, `<Esc>` | Ruvi |
 
+`j` and `k` stop only on lines that can be chosen, and a click chooses one.
+
 ## Colors
 
 | On screen | Theme key |
