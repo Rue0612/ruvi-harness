@@ -11,26 +11,26 @@ use super::*;
 const REPO: &str = "/work/project";
 const PERMISSION_BITS: u32 = 0o777;
 /// Longer than any test takes, in days.
-const LONG: u32 = 30;
+pub(super) const LONG: u32 = 30;
 
-struct Fixture {
-    dir: tempfile::TempDir,
-    chats: Chats,
+pub(super) struct Fixture {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) chats: Chats,
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let chats = Chats::new(dir.path());
     Fixture { dir, chats }
 }
 
-fn key(id: &str) -> ChatKey {
+pub(super) fn key(id: &str) -> ChatKey {
     ChatKey::new(Path::new(REPO), id).unwrap()
 }
 
 impl Fixture {
     /// Keeps a chat used `days` ago, as an agent that ended leaves it.
-    fn chat(&self, id: &str, days: u64) -> ChatKey {
+    pub(super) fn chat(&self, id: &str, days: u64) -> ChatKey {
         let key = key(id);
         let chat = Chat {
             id: id.to_owned(),

@@ -347,6 +347,7 @@ impl Supervisor {
         });
         // Recorded whatever happened, so a failed turn still counts.
         slot.stats.record(recorded.records());
+        self.keep_capsule(slot, result.as_ref().ok());
         let usage = recorded.hooks().usage();
         let ended_normally = result.as_ref().is_ok_and(ended_normally);
         let agent_problem = slot.spend().record(&usage, ended_normally);

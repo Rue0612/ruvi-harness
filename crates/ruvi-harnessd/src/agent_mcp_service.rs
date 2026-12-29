@@ -447,8 +447,8 @@ fn is_agent_tool(name: &str) -> bool {
 }
 
 /// Refuses another task's capsule and a tool outside [`AGENT_TOOLS`]. The
-/// capsule tool is not offered while nothing writes capsules; its check comes
-/// first so that offering it again never opens another task's.
+/// capsule tool is not offered (decision 0106); its check comes first so that
+/// offering it again never opens another task's.
 fn check_call(caller: &McpCaller, message: &Value) -> Result<(), (i64, String)> {
     let params = message.get("params").unwrap_or(&Value::Null);
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
