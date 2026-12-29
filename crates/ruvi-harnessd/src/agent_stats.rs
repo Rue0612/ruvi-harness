@@ -219,7 +219,7 @@ impl<H: TurnHooks> TurnHooks for Recorded<H> {
 }
 
 /// Unix time in milliseconds; 0 if the clock is before 1970.
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))

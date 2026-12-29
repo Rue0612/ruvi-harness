@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use collective::capsule::{Check, TaskCapsule};
 use serde_json::{Value, json};
@@ -109,6 +110,22 @@ fn a_turn_leaves_its_files_symbols_and_checks() {
         panic!("{:?}", next.attached_repos);
     };
     assert_eq!(project.base_tree, project.current_tree);
+}
+
+/// A note the agent writes during its first turn already names the task.
+#[test]
+fn the_task_has_its_id_from_the_start_of_the_first_turn() {
+    let fx = fixture();
+    let (sup, started) = (fx.sup.clone(), Arc::new(Mutex::new(None)));
+    let seen = Arc::clone(&started);
+    let ended = turn(&fx, move |slot| {
+        *seen.lock().unwrap() = sup.chats.capsule(&slot.chat);
+        Ok(TurnReport::default())
+    })
+    .unwrap();
+    let started = started.lock().unwrap().take().unwrap();
+    assert_eq!((started.goal.as_str(), started.turn_count), (TITLE, 0));
+    assert_eq!((ended.task_id, ended.turn_count), (started.task_id, 1));
 }
 
 #[test]

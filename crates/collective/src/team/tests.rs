@@ -153,6 +153,22 @@ fn a_task_that_two_agents_left_waits_for_the_user() {
 }
 
 #[test]
+fn the_failures_of_every_agent_count_until_the_user_sends_one() {
+    let mut team = working();
+    for agent in ["claude-1", "claude-2"] {
+        if agent == "claude-2" {
+            team.start("store", agent).unwrap();
+        }
+        for _ in 0..3 {
+            team.failed("store", agent, failure("same")).unwrap();
+        }
+    }
+    assert_eq!(team.work("store").unwrap().failed(), 6);
+    team.retry("store").unwrap();
+    assert_eq!(team.work("store").unwrap().failed(), 0);
+}
+
+#[test]
 fn a_new_agent_starts_with_no_tries() {
     let mut team = working();
     team.failed("store", "claude-1", failure("a")).unwrap();

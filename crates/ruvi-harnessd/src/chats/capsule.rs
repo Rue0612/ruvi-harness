@@ -32,7 +32,7 @@ impl Capsules {
 }
 
 impl Chats {
-    /// The state of the work in the chat, once it had a turn. One that can't
+    /// The state of the work in the chat, once a turn started in it. One that can't
     /// be read counts as none, so the next turn starts another.
     #[must_use]
     pub fn capsule(&self, key: &ChatKey) -> Option<TaskCapsule> {
