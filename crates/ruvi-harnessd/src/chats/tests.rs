@@ -1,6 +1,7 @@
 //! Tests for the saved chats.
 
 use std::fs::Permissions;
+use std::io::Write as _;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use collective::private_fs::{PRIVATE_DIR_MODE, PRIVATE_FILE_MODE};
