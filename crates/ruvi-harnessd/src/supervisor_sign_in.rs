@@ -1,6 +1,9 @@
 //! `sign_in/*`: who the agents of the config are signed in as, and signing
 //! them in and out (harness ADR `0058`).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -8,7 +11,7 @@ use crate::backend::BackendError;
 use crate::backend::driver;
 use crate::config_backends::BackendConfig;
 use crate::peer::PeerAsk;
-use crate::sign_in::{SignIn, SignInError};
+use crate::sign_in::{Account, SignIn, SignInError};
 use crate::sign_in_start::StartError;
 use crate::supervisor::end::restarting;
 use crate::supervisor::{
@@ -21,6 +24,8 @@ pub(crate) const SIGN_IN_METHODS: &str = "sign_in/";
 
 /// Everything that the harness keeps a login for, and who is signed in.
 const LIST: &str = "sign_in/list";
+/// Maximum number of agent sign-in probes run concurrently during `sign_in/list`.
+const MAX_CONCURRENT_SIGN_IN_PROBES: usize = 4;
 /// The daemon's notification with the page where the user signs in, sent while
 /// `sign_in/start` runs.
 pub const SIGN_IN_OPEN: &str = "sign_in/open";
@@ -81,27 +86,56 @@ impl Supervisor {
     /// The agents of the config with a login that the harness keeps. A driver
     /// that isn't installed yet can't say it has one.
     fn sign_ins(&self) -> Vec<Value> {
-        let of = |id: &String| {
-            let config = self.agent_config(id).ok()?;
-            let place = config.sign_in.as_ref()?;
-            let sign_in = self.sign_in_of(id, &config)?;
-            let account = sign_in.account();
-            // Who is signed in needs no new site to look at the account. The
-            // sites come first otherwise: without them the driver fails too.
-            let signed_in = matches!(account, Ok(Some(_)));
-            let missing = config.sites_to_list().filter(|_| !signed_in);
-            let problem = account.as_ref().err().filter(|_| missing.is_none());
-            Some(json!({
-                "agent": id,
-                "name": place.name,
-                "program": place.program,
-                "account": account.as_ref().ok(),
-                "problem": problem.map(ToString::to_string),
-                "missing": missing,
-                "keptIn": sign_in.kept(),
-            }))
-        };
-        self.config.agents.keys().filter_map(of).collect()
+        self.sign_ins_with(SignIn::account)
+    }
+
+    fn sign_ins_with<F>(&self, probe: F) -> Vec<Value>
+    where
+        F: Fn(&SignIn) -> ProbeResult + Sync,
+    {
+        let entries: Vec<SignInEntry<'_>> = self
+            .config
+            .agents
+            .keys()
+            .filter_map(|id| self.resolve_sign_in_entry(id))
+            .collect();
+        let accounts = probe_entries(&entries, &probe);
+        entries
+            .into_iter()
+            .zip(accounts)
+            .map(|(entry, account)| {
+                // Who is signed in needs no new site to look at the account. The
+                // sites come first otherwise: without them the driver fails too.
+                let signed_in = matches!(account, Ok(Some(_)));
+                let missing = entry.missing.filter(|_| !signed_in);
+                let problem = account.as_ref().err().filter(|_| missing.is_none());
+                json!({
+                    "agent": entry.id,
+                    "name": entry.name,
+                    "program": entry.program,
+                    "account": account.as_ref().ok(),
+                    "problem": problem.map(ToString::to_string),
+                    "missing": missing,
+                    "keptIn": entry.sign_in.kept(),
+                })
+            })
+            .collect()
+    }
+
+    fn resolve_sign_in_entry<'a>(&self, id: &'a str) -> Option<SignInEntry<'a>> {
+        let config = self.agent_config(id).ok()?;
+        let place = config.sign_in.as_ref()?;
+        let sign_in = self.sign_in_of(id, &config)?;
+        let missing = config
+            .sites_to_list()
+            .map(|sites| sites.into_iter().cloned().collect());
+        Some(SignInEntry {
+            id,
+            name: place.name.clone(),
+            program: place.program.clone(),
+            sign_in,
+            missing,
+        })
     }
 
     /// Why a turn of an agent of `backend` failed. When its login ended, and
@@ -133,5 +167,204 @@ fn refused(why: SignInError) -> RpcError {
     match why {
         SignInError::Leaves => restarting(),
         SignInError::Failed(why) => (AGENT_ERROR, why),
+    }
+}
+
+struct SignInEntry<'a> {
+    id: &'a str,
+    name: String,
+    program: String,
+    sign_in: SignIn,
+    missing: Option<Vec<String>>,
+}
+
+type ProbeResult = Result<Option<Account>, SignInError>;
+
+/// Probes resolved sign-in entries in parallel up to [`MAX_CONCURRENT_SIGN_IN_PROBES`],
+/// preserving input order.
+fn probe_entries<F>(entries: &[SignInEntry<'_>], probe: &F) -> Vec<ProbeResult>
+where
+    F: Fn(&SignIn) -> ProbeResult + Sync,
+{
+    if entries.len() <= 1 {
+        return entries.iter().map(|entry| probe(&entry.sign_in)).collect();
+    }
+    let mut accounts: Vec<ProbeResult> = (0..entries.len()).map(|_| Ok(None)).collect();
+    let workers = entries.len().min(MAX_CONCURRENT_SIGN_IN_PROBES);
+    let next = AtomicUsize::new(0);
+    let batches: Vec<Vec<(usize, ProbeResult)>> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(entry) = entries.get(index) else {
+                            break;
+                        };
+                        done.push((index, probe(&entry.sign_in)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    for batch in batches {
+        for (index, account) in batch {
+            accounts[index] = account;
+        }
+    }
+    accounts
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::config::HarnessConfig;
+    use crate::config_agents::AgentConfig;
+    use crate::trusted_config::HARNESS_PLUGIN_NAME;
+
+    const LOGIN_HOST: &str = "login.example.com";
+
+    fn install_sidecar(sidecars: &Path, id: &str, url: &str) {
+        let dir = sidecars.join(HARNESS_PLUGIN_NAME).join(id);
+        fs::create_dir_all(dir.join("source")).unwrap();
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::write(
+            dir.join("installed.toml"),
+            format!("url = \"{url}\"\nexecutable = \"driver\"\n"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("source/ruvi-sidecar.toml"),
+            format!(
+                "[driver.sign_in]\n\
+                 name = \"{id} Account\"\n\
+                 program = \"{id} CLI\"\n\
+                 dir_env = \"TOOL_DIR\"\n\
+                 file = \"login\"\n\
+                 target = \".tool/login\"\n\
+                 hosts = [\"{LOGIN_HOST}\"]\n"
+            ),
+        )
+        .unwrap();
+        fs::write(dir.join("bin/driver"), "#!/bin/sh\n").unwrap();
+    }
+
+    fn supervisor_with_agents(tmp: &Path, agents: &[(&str, bool)]) -> Supervisor {
+        let sidecars = tmp.join("sidecars");
+        let mut config = HarnessConfig::default();
+        for &(id, has_host) in agents {
+            let url = format!("https://example.invalid/{id}");
+            install_sidecar(&sidecars, id, &url);
+            let hosts: Vec<&str> = if has_host { vec![LOGIN_HOST] } else { vec![] };
+            let agent: AgentConfig = serde_json::from_value(json!({
+                "kind": "driver",
+                "url": url,
+                "version": "0.1",
+                "sites": hosts,
+            }))
+            .unwrap();
+            config.agents.insert(id.to_owned(), agent);
+        }
+        Supervisor::with_config(tmp.join("data"), config).with_sidecars_dir(sidecars)
+    }
+
+    #[test]
+    fn sign_ins_probes_in_parallel_preserves_order_and_reports_missing_sites() {
+        let tmp = tempfile::tempdir().unwrap();
+        let supervisor = supervisor_with_agents(
+            tmp.path(),
+            &[
+                ("gamma", true),
+                ("alpha", true),
+                ("missing-site", false),
+                ("beta", true),
+            ],
+        );
+        let probed = AtomicUsize::new(0);
+        let start = Instant::now();
+        let list = supervisor.sign_ins_with(|sign_in| {
+            probed.fetch_add(1, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(200));
+            let name = sign_in
+                .dir()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_owned();
+            if name == "agent-missing-site" {
+                return Err(SignInError::Failed("site not allowed".to_owned()));
+            }
+            Ok(Some(Account {
+                name: Some(name),
+                plan: Some("pro".to_owned()),
+                ends_at: None,
+            }))
+        });
+        let elapsed = start.elapsed();
+
+        assert_eq!(probed.load(Ordering::SeqCst), 4);
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "expected parallel probes (~200ms), got {elapsed:?}"
+        );
+
+        let ids: Vec<&str> = list
+            .iter()
+            .map(|item| item["agent"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["alpha", "beta", "gamma", "missing-site"]);
+        assert_eq!(list[0]["account"]["name"], "agent-alpha");
+        assert_eq!(list[1]["account"]["name"], "agent-beta");
+        assert_eq!(list[2]["account"]["name"], "agent-gamma");
+        assert!(list[3]["account"].is_null());
+        assert!(list[3]["problem"].is_null());
+        assert_eq!(list[3]["missing"], json!([LOGIN_HOST]));
+    }
+
+    #[test]
+    fn sign_ins_bounds_concurrent_probes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let supervisor = supervisor_with_agents(
+            tmp.path(),
+            &[
+                ("a1", true),
+                ("a2", true),
+                ("a3", true),
+                ("a4", true),
+                ("a5", true),
+                ("a6", true),
+            ],
+        );
+        let in_flight = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+
+        let list = supervisor.sign_ins_with(|_| {
+            let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(80));
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+            Ok(None)
+        });
+
+        assert_eq!(list.len(), 6);
+        let max_seen = peak.load(Ordering::SeqCst);
+        assert!(
+            (2..=MAX_CONCURRENT_SIGN_IN_PROBES).contains(&max_seen),
+            "expected 2..={MAX_CONCURRENT_SIGN_IN_PROBES} concurrent probes, saw {max_seen}"
+        );
     }
 }
