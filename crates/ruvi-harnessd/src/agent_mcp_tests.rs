@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 
 use collective::capsule::TaskCapsule;
-use collective::mcp::{McpHandler, TOOL_READ_CAPSULE};
+use collective::mcp::{INVALID_PARAMS, METHOD_NOT_FOUND, McpHandler, TOOL_READ_CAPSULE};
 use collective::store::CollectiveStore;
 use serde_json::{Value, json};
 
@@ -102,7 +102,7 @@ fn tools_list_over_the_socket() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, [TOOL_READ_CAPSULE, TOOL_OUTPUT_READ]);
+    assert_eq!(names, [TOOL_OUTPUT_READ]);
 }
 
 /// A message over the size bound is answered with an error and the
@@ -166,10 +166,10 @@ fn connections_beyond_the_limit_are_closed() {
     drop(held);
 }
 
-/// An agent reads its own task capsule, never another task's, whatever id it
-/// asks for.
+/// Nothing writes capsules yet, so an agent reads none, not even its own, and
+/// another task's is refused as such.
 #[test]
-fn an_agent_reads_only_its_own_capsule() {
+fn an_agent_is_not_offered_capsules() {
     let tmp = tempfile::tempdir().unwrap();
     let store = CollectiveStore::new(tmp.path());
     for id in [AGENT, OTHER_AGENT] {
@@ -188,11 +188,8 @@ fn an_agent_reads_only_its_own_capsule() {
             )
             .unwrap()
     };
-    assert!(read(AGENT).get("result").is_some(), "own capsule");
-    assert!(
-        read(OTHER_AGENT).get("error").is_some(),
-        "another task's capsule"
-    );
+    assert_eq!(read(AGENT)["error"]["code"], METHOD_NOT_FOUND);
+    assert_eq!(read(OTHER_AGENT)["error"]["code"], INVALID_PARAMS);
     let list = tools
         .handle(
             &caller,
