@@ -286,6 +286,8 @@ impl Supervisor {
             .backend
             .lock()
             .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+        // From here on, a cancel is for this turn.
+        let _starting = slot.cancel.turn_starts();
         // A prompt queued behind the last turn must not start the agent again.
         if slot.is_stopped() {
             return Err(stopped_agent(&req.id));
