@@ -33,6 +33,8 @@ const CODE_LABEL: &str = "Code";
 /// Size of the window, in percent of the screen.
 const WIDTH: u8 = 72;
 const HEIGHT: u8 = 60;
+/// Its height when it shows an address.
+const ADDRESS_HEIGHT: u8 = 90;
 
 struct Open {
     view: u64,
@@ -59,6 +61,7 @@ impl Open {
             lines,
             rows,
             field,
+            address,
             ..
         } = self.screen();
         self.rows = rows;
@@ -67,7 +70,7 @@ impl Open {
             title: Some(title),
             lines,
             width: Some(WIDTH),
-            height: Some(HEIGHT),
+            height: Some(if address { ADDRESS_HEIGHT } else { HEIGHT }),
             list: true,
             field: field.map(|at| ViewField {
                 label: CODE_LABEL.to_owned(),
@@ -219,6 +222,7 @@ impl SignInView {
                 return true;
             }
             Row::OpenAgain => self.browse(host).await,
+            Row::ShowAddress => self.show_address(host).await,
             Row::PasteCode(at) => {
                 // Starting again ends the sign-in that waits for the browser.
                 self.start(host, at, true).await;
@@ -366,6 +370,13 @@ impl SignInView {
             }
         })
         .await;
+    }
+
+    async fn show_address(&self, host: &Host) {
+        let address = self.lock().as_ref().and_then(|open| open.address.clone());
+        if let Some(address) = address {
+            self.browser(host, Browser::ByHand(address)).await;
+        }
     }
 
     /// Asks Ruvi to open the page of the sign-in that waits.

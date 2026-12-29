@@ -81,6 +81,8 @@ pub enum Browser {
     Refused,
     /// It can't open: why, and the address to open by hand.
     Failed(String, String),
+    /// Ruvi says it opened, the user saw nothing and asked for the address.
+    ByHand(String),
 }
 
 /// What the window shows.
@@ -106,6 +108,8 @@ pub enum Row {
     Show(usize),
     Start(usize),
     OpenAgain,
+    /// Shows the address of the page, to open by hand.
+    ShowAddress,
     /// Signs in with a code in place of the browser's answer.
     PasteCode(usize),
     /// Closes the window, which also cancels.
@@ -121,6 +125,8 @@ pub struct Screen {
     pub rows: Vec<Row>,
     /// How many lines go above the field to write in, when there is one.
     pub field: Option<usize>,
+    /// Whether it shows an address to open by hand, which needs more room.
+    pub address: bool,
     /// The columns of the window, when Ruvi says them.
     cols: Option<u16>,
 }
@@ -261,8 +267,12 @@ fn never_sees(screen: &mut Screen, one: &SignIn) {
 
 fn waiting(one: &SignIn, at: usize, browser: &Browser, cols: Option<u16>) -> Screen {
     let mut screen = Screen::new(format!("Sign in to {}", clean(&one.name)), cols);
-    screen.text(says(one, browser), Style::Normal);
-    screen.blank();
+    // The address is long, so what else there is to read makes room for it.
+    let by_address = matches!(browser, Browser::ByHand(_));
+    if !by_address {
+        screen.text(says(one, browser), Style::Normal);
+        screen.blank();
+    }
     by_hand(&mut screen, browser);
     if *browser == Browser::Refused {
         screen.text("Nobody is signed in yet.", Style::Warn);
@@ -270,9 +280,11 @@ fn waiting(one: &SignIn, at: usize, browser: &Browser, cols: Option<u16>) -> Scr
         screen.text("Waiting for you to finish…", Style::Warn);
     }
     screen.blank();
-    never_sees(&mut screen, one);
+    if !by_address {
+        never_sees(&mut screen, one);
+    }
     if *browser != Browser::NoPage {
-        screen.choice("Open the browser again", Row::OpenAgain);
+        again(&mut screen, browser);
         if one.paste_code {
             screen.choice("It did not work: paste a code instead", Row::PasteCode(at));
         }
@@ -281,13 +293,21 @@ fn waiting(one: &SignIn, at: usize, browser: &Browser, cols: Option<u16>) -> Scr
     screen
 }
 
+/// The choices about a page that Ruvi was asked to open.
+fn again(screen: &mut Screen, browser: &Browser) {
+    screen.choice("Open the browser again", Row::OpenAgain);
+    if *browser == Browser::Opened {
+        screen.choice("Nothing opened: show the address", Row::ShowAddress);
+    }
+}
+
 /// How the sign-in page got to the browser, in words.
 fn says(one: &SignIn, browser: &Browser) -> String {
     let program = clean(&one.program);
     match browser {
         Browser::NoPage => format!("{program} is getting its page ready."),
         Browser::Asking => format!("Ruvi asks if it may open the page of {program}."),
-        Browser::Opened => {
+        Browser::Opened | Browser::ByHand(_) => {
             format!("The page of {program} is open in your browser. Sign in there.")
         }
         Browser::Refused => "The browser was not opened.".to_owned(),
@@ -297,9 +317,10 @@ fn says(one: &SignIn, browser: &Browser) -> String {
 
 /// The address to open by hand, when the browser didn't open.
 fn by_hand(screen: &mut Screen, browser: &Browser) {
-    let Browser::Failed(_, address) = browser else {
+    let (Browser::Failed(_, address) | Browser::ByHand(address)) = browser else {
         return;
     };
+    screen.address = true;
     screen.text("Open this address yourself, as one line:", Style::Normal);
     let address: Vec<char> = clean(address).chars().collect();
     let columns = screen.room(0).clamp(1, ADDRESS_COLUMNS);
@@ -315,8 +336,10 @@ fn code(one: &SignIn, browser: &Browser, problem: Option<&str>, cols: Option<u16
     if let Some(problem) = problem {
         screen.problem(problem);
     }
-    let opened = *browser == Browser::Opened;
-    if !opened {
+    let opened = matches!(browser, Browser::Opened | Browser::ByHand(_));
+    if opened {
+        by_hand(&mut screen, browser);
+    } else {
         screen.text(says(one, browser), Style::Normal);
         screen.blank();
         by_hand(&mut screen, browser);
@@ -333,7 +356,7 @@ fn code(one: &SignIn, browser: &Browser, problem: Option<&str>, cols: Option<u16
     screen.field = Some(screen.lines.len());
     screen.blank();
     if *browser != Browser::NoPage {
-        screen.choice("Open the browser again", Row::OpenAgain);
+        again(&mut screen, browser);
     }
     screen.choice("Cancel", Row::Close);
     screen

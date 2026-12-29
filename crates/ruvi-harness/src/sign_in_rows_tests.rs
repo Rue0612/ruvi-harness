@@ -138,7 +138,8 @@ fn a_code_can_be_pasted_when_the_driver_takes_one() {
         above.contains("3. Paste it here and press Enter."),
         "{above}"
     );
-    assert_eq!(&shown.rows[at..], [Row::Text, Row::OpenAgain, Row::Close]);
+    let below = [Row::Text, Row::OpenAgain, Row::ShowAddress, Row::Close];
+    assert_eq!(&shown.rows[at..], below);
 
     let shown = screen(&[one], &Page::Checking(0), None, None);
     assert_eq!(shown.field, None);
@@ -148,3 +149,21 @@ fn a_code_can_be_pasted_when_the_driver_takes_one() {
         text(&shown)
     );
 }
+
+/// Ruvi may say that it opened a page that never showed up.
+#[test]
+fn the_address_can_be_asked_for_when_the_browser_shows_nothing() {
+    let mut one = claude();
+    one.paste_code = true;
+    for page in [Page::Waiting, Page::Code] {
+        let shown = screen(&[one.clone()], &page(0, Browser::Opened), None, None);
+        assert!(shown.rows.contains(&Row::ShowAddress), "{}", text(&shown));
+        let asked = page(0, Browser::ByHand(ADDRESS.to_owned()));
+        let shown = screen(&[one.clone()], &asked, None, None);
+        assert!(text(&shown).contains(ADDRESS), "{}", text(&shown));
+        assert!(!text(&shown).contains("did not open"), "{}", text(&shown));
+        assert!(!shown.rows.contains(&Row::ShowAddress));
+    }
+}
+
+const ADDRESS: &str = "https://claude.com/authorize?code=true";
