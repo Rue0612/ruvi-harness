@@ -54,6 +54,8 @@ Console commands have three tiers:
 - **Tier 1:** allowlisted offline commands, in Zone C: `cargo check`, `test`, `clippy`, `fmt`, read-only Git, `pytest`.
 - **Tier 2:** anything else, including the network. It needs your approval, which shows the exact command. No tool of an agent gets here ([0089](./docs/decisions/0089-no-shell-tool.md)).
 
+Besides these, agents can run the exact commands you allowed in a project, in Zone C ([0101](./docs/decisions/0101-commands-you-allow-are-exact.md)). Nothing adds one yet.
+
 Plan mode is read-only because the daemon refuses to write, not because a prompt says so.
 
 ## 4. Tasks and repositories

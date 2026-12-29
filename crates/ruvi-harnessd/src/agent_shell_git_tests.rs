@@ -9,6 +9,8 @@ use ruvi_harness_sandbox::git_shim::{
 };
 use serde_json::json;
 
+use std::fmt::Write as _;
+
 use super::*;
 
 /// A console that records each run and answers with a canned result.

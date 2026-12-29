@@ -63,6 +63,8 @@ pub mod agent_zone_c;
 pub mod agents;
 #[cfg(unix)]
 mod agents_launch;
+#[cfg(unix)]
+pub mod allowed;
 pub mod backend;
 mod bare_zone;
 pub mod cartography;
