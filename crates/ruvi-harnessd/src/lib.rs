@@ -111,6 +111,7 @@ mod log;
 mod model_probe;
 pub mod models;
 pub mod mutation;
+pub mod notices;
 #[cfg(unix)]
 mod optional_mode;
 pub mod peer;

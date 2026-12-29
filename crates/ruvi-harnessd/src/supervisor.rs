@@ -21,6 +21,7 @@ use crate::explain::PendingExplains;
 use crate::lifetime::Lifetime;
 use crate::limits::Limits;
 use crate::models::Models;
+use crate::notices::Notices;
 use crate::peer::PeerAsk;
 use crate::plan_limits::PlanLimits;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
@@ -106,6 +107,8 @@ pub struct Supervisor {
     pub(crate) allowed: AllowedCommands,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
+    /// What the user wants to be told of.
+    pub(crate) notices: Notices,
     /// The plans that ran out.
     pub(crate) plans: PlanLimits,
     /// The AI models the user chose.
@@ -170,6 +173,7 @@ impl Supervisor {
             chats: Chats::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),
+            notices: Notices::of(&shared),
             // Each project asks for itself, so a yes to pay never counts in another.
             plans: PlanLimits::new(collective.data_dir()),
             repo_cache: RepoRootCache::default(),
@@ -323,6 +327,8 @@ impl Supervisor {
             _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
             "plan/answer" => self.handle_plan_answer(params),
             "limit/list" => self.handle_limit_list(params),
+            "notice/list" => self.handle_notice_list(),
+            "notice/set" => self.handle_notice_set(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
             _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
@@ -385,6 +391,8 @@ pub(crate) mod end;
 pub(crate) mod leases;
 #[path = "supervisor_limits.rs"]
 mod limits;
+#[path = "supervisor_notices.rs"]
+mod notices;
 #[path = "supervisor_tasks.rs"]
 mod tasks;
 
