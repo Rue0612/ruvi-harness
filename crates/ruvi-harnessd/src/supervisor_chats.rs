@@ -218,6 +218,7 @@ impl Supervisor {
         if let Err(err) = kept {
             eprintln!("ruvi-harnessd: chat `{}`: {err}", slot.chat.id());
         }
+        self.start_capsule(slot);
     }
 
     /// Notes that the agent of `key` does a task of a team.

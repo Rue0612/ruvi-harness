@@ -100,6 +100,9 @@ pub struct Work {
     /// Agents it may still get before the user decides.
     pub(super) agents_left: usize,
     pub(super) tokens: u64,
+    /// How many times its test failed since the user last sent an agent to it.
+    #[serde(default)]
+    pub(super) failed: usize,
     closed: Vec<Closed>,
     /// The agent whose work the user accepted.
     #[serde(default)]
@@ -124,6 +127,7 @@ impl Default for Work {
             stage: Stage::Open,
             agents_left: MAX_AGENTS,
             tokens: 0,
+            failed: 0,
             closed: Vec::new(),
             done_by: None,
             code: None,
@@ -187,6 +191,13 @@ impl Work {
             | Stage::Back { failures, .. } => failures.len(),
             _ => 0,
         }
+    }
+
+    /// How many times its test failed, with all its agents, since the user
+    /// last sent one to it.
+    #[must_use]
+    pub const fn failed(&self) -> usize {
+        self.failed
     }
 
     /// The agents that gave up, the first one first.

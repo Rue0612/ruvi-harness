@@ -85,7 +85,7 @@ fn tools(root: &Path, indexer: PathBuf) -> AgentCapsuleTools {
     let checks = VerifyTools {
         cargo: Arc::new(cargo()),
         git: Arc::new(git()),
-        hasher: program("sha256sum"),
+        hasher: Arc::new(Program("sha256sum", root.to_path_buf())),
         reader: source.clone(),
         indexer: None,
     };

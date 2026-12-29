@@ -16,6 +16,7 @@ use crate::agents_map::{GROUPED, OnMap, RETRY, running, running_after};
 use crate::ai_plan::AiPlan;
 use crate::chat::{Chats, one_line, team_place};
 use crate::home_facts::Place;
+use crate::notices::Told;
 use crate::other_ruvis_join::{Elsewhere, pending, said};
 use crate::other_ruvis_said::{self, Kind};
 use crate::outcome::Agent;
@@ -69,6 +70,7 @@ impl TeamWaits {
         place.root = root.map(|root| root.canonicalize().unwrap_or(root));
         let mut heard = chats.news().listen();
         let (mut seen, mut pause) = (None, Duration::ZERO);
+        let mut told = Told::default();
         loop {
             let next = running_after(pause, &place.socket, seen);
             tokio::pin!(next);
@@ -94,6 +96,9 @@ impl TeamWaits {
                         }
                     };
                 }
+                if with_teams {
+                    self.tell(&host, &chats, &place, &mut told).await;
+                }
                 tokio::time::sleep(GROUPED).await;
                 Duration::ZERO
             } else {
@@ -104,6 +109,18 @@ impl TeamWaits {
                 RETRY
             };
         }
+    }
+
+    /// Tells the user what happened to the teams since the last time.
+    async fn tell(&self, host: &Host, chats: &Chats, place: &Place, told: &mut Told) {
+        let Some(root) = place.root.as_deref() else {
+            return;
+        };
+        let teams = self.lock().teams.clone();
+        let mut happened = told.take(&teams, root, list(&teams, root));
+        // An open chat shows what its agent wants.
+        happened.waits = not_in_chats(happened.waits, chats);
+        happened.tell(host, &place.socket).await;
     }
 
     async fn show(&self, host: &Host, chats: &Chats, place: &Place) {

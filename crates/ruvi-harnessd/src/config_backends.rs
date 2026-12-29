@@ -15,7 +15,7 @@ use crate::spend::SpendCap;
 use crate::trusted_config::HOME_ENV;
 
 /// Prefix of a config path relative to the user's home directory.
-const HOME_PREFIX: &str = "~/";
+pub(crate) const HOME_PREFIX: &str = "~/";
 /// Environment variables the harness sets itself in Zone A.
 const RESERVED_ENV: &[&str] = &[
     "HOME",

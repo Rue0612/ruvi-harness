@@ -3,17 +3,20 @@
 //! reaches these methods: an agent has no way to the daemon but its tools.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent_shell_cargo::TurnMode;
+use crate::agent_zone_c::ZoneCCommand;
 use crate::agents::AgentSlot;
 use crate::allowed::files::look;
 use crate::allowed::request_tool::AskAccess;
 use crate::allowed::requests::Who;
 use crate::allowed::store::Allowed;
-use crate::allowed::tool::TOOL_ALLOWED_COMMAND;
+use crate::allowed::tool::{AllowedCommandTool, AllowedIn, TOOL_ALLOWED_COMMAND, ZoneCAllowed};
 use crate::supervisor::{
     INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
@@ -169,6 +172,26 @@ impl Supervisor {
         let worktree = store.get(&params.id).map_err(err_code(WORKTREE_ERROR))?;
         let who = Who::new(store.repo_root(), &params.id);
         Ok((who, worktree.path))
+    }
+
+    /// The `allowed_command` tool of `who`, whose commands run in `zone` with
+    /// the user's `home` of Cargo.
+    pub(crate) fn allowed_tool(
+        &self,
+        who: Who,
+        zone: &Arc<ZoneCCommand>,
+        home: Option<PathBuf>,
+        mode: &Arc<TurnMode>,
+    ) -> AllowedCommandTool {
+        let allowed_in = AllowedIn {
+            store: self.allowed.clone(),
+            requests: self.requests.clone(),
+            who,
+            worktree: zone.worktree.clone(),
+        };
+        let zone = Arc::clone(zone);
+        let runner = Box::new(ZoneCAllowed { zone, home });
+        AllowedCommandTool::new(allowed_in, runner, Arc::clone(mode))
     }
 
     /// Every request that waits, for `agent/list`.

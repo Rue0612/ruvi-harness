@@ -184,6 +184,9 @@ pub struct Task {
     pub agent: Option<String>,
     #[serde(default)]
     pub tokens: Option<u64>,
+    /// How many times its test failed, with all its agents.
+    #[serde(default)]
+    pub failed: Option<usize>,
     /// The agents that gave up on it.
     #[serde(default)]
     pub closed: Option<Vec<Closed>>,
