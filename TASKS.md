@@ -67,6 +67,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 
 **1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4. Always on; being built.
 - [ ] Notes, event log and single writer: the formats are done
+- [ ] A note with a command that worked, or a name that doesn't match the code, can pass to other tasks, each only after your yes. No note when the code map already answers
 - [ ] Trust set by the daemon, promotion, surprise and decay
 - [ ] Quarantine and purge
 - [ ] Stable first-prompt block
@@ -101,8 +102,9 @@ No version yet.
 - [ ] Time-Travel: go back to earlier states of an agent's work
 - [ ] A/B Duel: two models on the same task
 - [ ] `:harnessteach`: skip what you already know
-- [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs
+- [ ] Tool plugins, like the agent ones: engines, tools and others, for example to test in a browser or take screenshots of what an agent is testing in its sandbox. Needs its own proposal first. The proposal starts with letting agents test terminal programs. Plugins speak MCP, and the terminal tool comes first, in five pull requests: two in Ruvi, two here and one in a new repository. Its screens are still to be approved
 - [ ] History mode of the team map: finished goals, search in them, ask the AI about them, and let the AI build a map from old ones. How long they are kept is decided then
 - [ ] The map of the plan, next to the architecture map. The plan lives in the harness: drawn by code from the plan, with no AI, so it costs no tokens and updates by itself. No design yet. It gets a second view, a board (kanban) beside the map, that shows what each agent is doing. The board is approved: a columns layout of Ruvi's map (Ruvi `T8.20`). A task can carry an optional source and its id in an outside service
 - [ ] One connection plugin for each outside service, Jira first: it brings its tasks to the board and, if you allow it, sends the state back
+- [ ] Candidate, not approved: better links of who calls whom in the code map
 - [ ] A warning for text that is not real English, as one more layer against prompt injection. No design yet
