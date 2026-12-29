@@ -16,7 +16,7 @@ use crate::cartography::find_indexer;
 use crate::chats::now;
 use crate::day_spend::today;
 use crate::lifetime::{Attached, Busy, Kind, Leaving, Teams};
-use crate::team_files::write_whole;
+use crate::private_store::write_whole;
 use crate::trusted_config::load_trusted_config;
 
 /// Tells the next daemon that it takes the place of this one.

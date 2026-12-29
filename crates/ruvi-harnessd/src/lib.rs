@@ -64,6 +64,8 @@ pub mod agent_zone_c;
 pub mod agents;
 #[cfg(unix)]
 mod agents_launch;
+#[cfg(unix)]
+pub mod allowed;
 pub mod backend;
 mod bare_zone;
 pub mod cartography;
@@ -115,6 +117,7 @@ pub mod peer;
 #[cfg(unix)]
 pub mod places;
 pub mod plan_limits;
+mod private_store;
 pub mod proofs;
 pub mod quotas;
 pub mod registry;

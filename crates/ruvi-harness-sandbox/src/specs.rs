@@ -127,6 +127,9 @@ pub struct ZoneCSpec<'a> {
     pub cargo_target_dir: Option<&'a Path>,
     /// Optional canary `.env` overlay mounted read-only over `<worktree>/.env`.
     pub canary_env_file: Option<&'a Path>,
+    /// Files that stand read-only at a path of the worktree, in place of what
+    /// is there (`(source, destination)`).
+    pub fixed_files: &'a [(PathBuf, PathBuf)],
     /// Host `$PATH` directories made readable and executable.
     pub path_var: Option<&'a OsStr>,
     /// Optional `$HOME` for `.cargo` and `.rustup` read/execute access.

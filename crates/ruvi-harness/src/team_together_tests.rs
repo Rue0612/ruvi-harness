@@ -96,3 +96,75 @@ fn a_card_goes_further_out_when_the_near_places_are_taken() {
     let alone = full.add_team("c", &[]).expect("a team place");
     assert_eq!(alone.1.abs(), 5);
 }
+
+#[test]
+fn multi_goal_add_goal_and_tidied_match_golden_placements() {
+    let mut board = Board::default();
+    for goal in [
+        ["t0", "t1", "t2"],
+        ["t1", "t2", "t3"],
+        ["t2", "t3", "t4"],
+        ["t3", "t4", "t5"],
+        ["t4", "t5", "t0"],
+        ["t5", "t0", "t1"],
+    ] {
+        board.add_goal(&ids(&goal)).unwrap();
+    }
+    let added = board.add_goal(&ids(&["t6", "t7", "t8"]));
+    assert_eq!(added, Some((1, -3)));
+    let expected_teams: BTreeMap<String, Slot> = [
+        ("t0", (0, -1)),
+        ("t1", (-1, 0)),
+        ("t2", (-1, -2)),
+        ("t3", (0, 1)),
+        ("t4", (1, 2)),
+        ("t5", (-1, 2)),
+        ("t6", (1, -2)),
+        ("t7", (-1, -3)),
+        ("t8", (1, -4)),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect();
+    assert_eq!(board.teams, expected_teams);
+
+    let mut twelve = Board::default();
+    for goal in [
+        ["t0", "t1", "t2"],
+        ["t1", "t2", "t3"],
+        ["t2", "t3", "t4"],
+        ["t3", "t4", "t5"],
+        ["t4", "t5", "t6"],
+        ["t5", "t6", "t7"],
+        ["t6", "t7", "t8"],
+        ["t7", "t8", "t9"],
+        ["t8", "t9", "t0"],
+        ["t9", "t0", "t1"],
+        ["t0", "t3", "t6"],
+        ["t1", "t4", "t7"],
+    ] {
+        twelve.add_goal(&ids(&goal)).unwrap();
+    }
+    let expected_goals = vec![
+        (-1, -1),
+        (-1, 1),
+        (1, 1),
+        (0, 2),
+        (1, 3),
+        (-1, 4),
+        (1, -1),
+        (1, -2),
+        (0, -2),
+        (1, -4),
+        (-1, -4),
+        (-1, -3),
+    ];
+    let goal_slots: Vec<Slot> = twelve.goals.iter().map(|g| g.1).collect();
+    assert_eq!(goal_slots, expected_goals);
+
+    let tidied = twelve.tidied();
+    assert_eq!(tidied.teams["t1"], (-1, -2));
+    assert_eq!(tidied.teams["t2"], (-1, 0));
+    let tidied_goals: Vec<Slot> = tidied.goals.iter().map(|g| g.1).collect();
+    assert_eq!(tidied_goals, expected_goals);
+}

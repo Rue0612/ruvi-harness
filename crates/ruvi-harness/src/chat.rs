@@ -16,12 +16,11 @@
 //! keeps running; `:harness chat` lists the chats, and opening one starts its
 //! agent again if it ended (harness decision `0024`).
 
-use crate::daemon::Daemon;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::daemon::DaemonClient;
+use crate::daemon::{Daemon, DaemonClient};
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
     ChatBlockKind, ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
@@ -33,7 +32,7 @@ use serde_json::{Value, json};
 
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::Saver;
-use crate::chat_output::{self, TurnEnd};
+use crate::chat_output::{self, ChatOut, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
 use crate::help::HelpAccess;
@@ -89,6 +88,8 @@ struct Chat {
     keys: KeysConfig,
     /// What it shows of the team its agent is in.
     team: InTeam,
+    /// Signals an active plan-wait loop on block open and tab close.
+    plan_wait: ai_plan::PlanWait,
 }
 
 /// The open chats, by input box.
@@ -190,7 +191,7 @@ impl Chats {
         let Some(chat) = chats.get(&input) else {
             return;
         };
-        if text.is_empty() {
+        if text.is_empty() && images.is_empty() {
             return;
         }
         let message = Message {
@@ -213,7 +214,7 @@ impl Chats {
         let wakes = chat.team.asleep || target.socket.generation() != chat.daemons_gone;
         let limit_key = chat.keys.change_limit.clone();
         // Shown here, so it comes before anything else the chat is sent.
-        show_sent(&feed, &message.text);
+        show_sent(&feed, &message);
         tokio::spawn(async move {
             let mut message = message;
             loop {
@@ -254,7 +255,7 @@ impl Chats {
                 let Some(next) = next else {
                     break;
                 };
-                show_sent(&feed, &next.text);
+                show_sent(&feed, &next);
                 message = next;
             }
         });
@@ -291,9 +292,8 @@ impl Chats {
         let (host, worktree) = (host.clone(), chat.worktree.clone());
         match opens {
             Opens::FailedTurn => chat.feed.settle(p.block),
-            Opens::Reasons => {
-                tokio::spawn(async move { tell(&host, REASONS_HINT).await });
-            }
+            Opens::PlanWait => chat.plan_wait.open(p.block),
+            Opens::Reasons => drop(tokio::spawn(async move { tell(&host, REASONS_HINT).await })),
             Opens::Review(review) => {
                 tokio::spawn(async move {
                     let focus = json!({ "review": review });
@@ -303,9 +303,9 @@ impl Chats {
                     }
                 });
             }
-            Opens::File(words) => {
-                tokio::spawn(async move { open_file(&host, &worktree, &words).await });
-            }
+            Opens::File(words) => drop(tokio::spawn(async move {
+                open_file(&host, &worktree, &words).await;
+            })),
         }
     }
 
@@ -318,6 +318,7 @@ impl Chats {
         let Some(chat) = self.lock().remove(&p.input.0) else {
             return;
         };
+        chat.plan_wait.close();
         self.news.tell();
         if chat.outbox.close() {
             let target = chat.target;
@@ -334,9 +335,14 @@ impl Chats {
 }
 
 /// Shows a message as its turn starts.
-fn show_sent(feed: &Feed, text: &str) {
+fn show_sent(feed: &Feed, message: &Message) {
     feed.settle_failed_turns();
-    feed.show(chat_output::user_text(text));
+    if !message.text.is_empty() {
+        feed.show(chat_output::user_text(&message.text));
+    }
+    for path in &message.images {
+        feed.show(ChatOut::Block(ChatBlockKind::Image, path.clone()));
+    }
 }
 
 /// How a chat starts.
@@ -384,12 +390,13 @@ pub async fn open(
         .await?
         .tab
         .0;
+    let (ai, images) = ai::open_info(&target, &start).await;
     let input_params = UiInputOpenParams {
         tab: TabRef(tab),
         prompt: Some(INPUT_PROMPT.to_owned()),
         placeholder: Some(INPUT_PLACEHOLDER.to_owned()),
         keys: ai::box_keys(&start),
-        images: true,
+        images,
     };
     let input = host
         .request::<_, UiInputOpenResult>(methods::UI_INPUT_OPEN, &input_params)
@@ -416,13 +423,7 @@ pub async fn open(
         feed = feed.saved(saver.clone(), target.clone(), history.unwrap_or_default());
     }
     chats.outcomes.reopened(&target, &feed);
-    // Asked only where the chat can change it.
-    let ai = if start.keys.change_model.is_empty() {
-        None
-    } else {
-        ai::runs(&target).await
-    };
-    let shown = ai.clone();
+    ai::show_status(host, input, start.mode, ai.as_ref());
     let chat = Chat {
         daemons_gone: target.socket.generation(),
         target,
@@ -433,10 +434,10 @@ pub async fn open(
         ai,
         keys: start.keys,
         team: InTeam::new(start.asleep),
+        plan_wait: ai_plan::PlanWait::default(),
     };
     chats.lock().insert(input, chat);
     chats.news.tell();
-    ai::show_status(host, input, start.mode, shown.as_ref());
     chats.catch_up(host, input, missed, earlier);
     Ok(input)
 }

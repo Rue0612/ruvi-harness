@@ -120,3 +120,57 @@ async fn closing_mid_turn_cancels_and_sends_nothing_more() {
     served.join().unwrap();
     assert!(rx.is_empty());
 }
+
+/// Queued messages with images show an attachment indicator and preserve their
+/// images in `ui/input/restore` when the running turn does not finish.
+#[tokio::test]
+async fn waiting_messages_show_image_indicator_and_restore_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, one) = held("first", ended("cancelled"));
+    let served = daemon(dir.path(), vec![one]);
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(&host, json!({ "input": INPUT, "text": "first" }));
+    assert_eq!(turn_start(&host, &mut rx, &json!([])).await, "first");
+    chats.submit(
+        &host,
+        json!({ "input": INPUT, "text": "", "images": ["/tmp/a.png"] }),
+    );
+    assert_eq!(block(&host, &mut rx, "notice").await, "waiting: [1 image]");
+    chats.submit(
+        &host,
+        json!({ "input": INPUT, "text": "check", "images": ["/tmp/b.png", "/tmp/c.png"] }),
+    );
+    assert_eq!(
+        block(&host, &mut rx, "notice").await,
+        "waiting: check [2 images]"
+    );
+    first.send(()).unwrap();
+    block(&host, &mut rx, "turn_meta").await;
+    let (mut updates, mut back) = (Vec::new(), Value::Null);
+    for _ in 0..3 {
+        let message = rx.recv().await.unwrap();
+        answer(&host, &message, &Value::Null);
+        if message["method"] == methods::UI_INPUT_RESTORE {
+            back = message["params"].clone();
+        } else {
+            updates.push(message["params"]["text"].clone());
+        }
+    }
+    let why = "not sent, the turn was cancelled";
+    assert_eq!(
+        updates,
+        [
+            format!("{why}: [1 image]"),
+            format!("{why}: check [2 images]")
+        ]
+    );
+    assert_eq!(
+        back,
+        json!({
+            "input": INPUT,
+            "text": "check",
+            "images": ["/tmp/a.png", "/tmp/b.png", "/tmp/c.png"],
+        })
+    );
+    served.join().unwrap();
+}

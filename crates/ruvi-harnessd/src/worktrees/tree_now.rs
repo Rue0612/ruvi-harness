@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use collective::private_fs::create_private_dir;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use super::agent_git::OBJECTS_DIR;
 use super::checkpoint::{NextIndex, alone};
@@ -75,10 +75,10 @@ impl Look {
         let dir = record.join(LOOK_DIR);
         // Of a look that was stopped.
         clear(&dir)?;
-        create_private_dir(&dir)?;
+        ensure_private_dir(&dir)?;
         let look = Self(dir);
         let line = alternates_line(lender).map_err(io::Error::other)?;
-        create_private_dir(&look.0.join(INFO_DIR))?;
+        ensure_private_dir(&look.0.join(INFO_DIR))?;
         fs::write(look.0.join(ALTERNATES_FILE), line)?;
         Ok(look)
     }
