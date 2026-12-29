@@ -66,7 +66,7 @@ impl Plugin {
             Some(home::WORKTREES) => self.list_worktrees(),
             Some(home::CHATS) => self.list_chats(),
             Some(home::MODELS) => self.show_models(None),
-            Some(SIGN_INS) => self.show_sign_ins(),
+            Some(SIGN_INS) => self.show_sign_ins(None),
             Some(home::LIMITS) => self.show_limits(None),
             _ => {}
         }
@@ -94,6 +94,15 @@ impl Plugin {
         self.windows.limits.closed(&params);
         self.teams.view_closed(&params);
         self.worktrees.closed(params);
+    }
+
+    /// Takes a `ui/resized`: each window draws again only its own.
+    pub(super) fn view_resized(&self, params: &Value) {
+        self.windows.models.resized(&self.host, params);
+        self.windows.limits.resized(&self.host, params);
+        self.saved.resized(&self.host, params);
+        self.home.sign_ins.resized(&self.host, params);
+        self.teams.resized(&self.host, params);
     }
 
     /// Takes a `ui/input/closed`.
@@ -153,14 +162,14 @@ impl Plugin {
         }
     }
 
-    /// Opens the window of sign-ins.
-    fn show_sign_ins(&self) {
-        let Some(session) = self.session.as_ref().filter(|_| self.needs_ui("sign-ins")) else {
+    /// Opens the window of sign-ins, optionally on `agent`.
+    pub(super) fn show_sign_ins(&self, agent: Option<String>) {
+        let Some(session) = self.session.as_ref().filter(|_| self.needs_ui("sign-in")) else {
             return;
         };
         let (view, host) = (self.home.sign_ins.clone(), self.host.clone());
         let socket = session.socket();
-        tokio::spawn(async move { view.show(&host, socket, None).await });
+        tokio::spawn(async move { view.show(&host, socket, agent.as_deref()).await });
     }
 
     /// Opens the window of AI models, from the home or from a chat.
@@ -278,6 +287,7 @@ impl Plugin {
             Some(Chosen::Tidy) => self.tidy_map(false),
             Some(Chosen::Untidy) => self.tidy_map(true),
             Some(Chosen::Agent(agent)) => self.open_agent(agent),
+            Some(Chosen::Elsewhere(it)) => self.tell_user(Level::Info, &it.to_string()),
             Some(Chosen::Model(card)) => self.show_card_models(card),
             Some(Chosen::Limit(agent)) => self.show_limits(Some(agent)),
             Some(Chosen::Team(about, wish)) => self.team_action(*about, wish),

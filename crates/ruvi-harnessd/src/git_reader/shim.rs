@@ -12,7 +12,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use collective::private_fs::{create_private_dir, process_tag};
+use collective::private_fs::process_tag;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use sha2::{Digest, Sha256};
 
 /// `HEAD` of the shim: an unborn branch (the shim has no refs).
@@ -57,16 +58,16 @@ pub enum ShimError {
 /// Creates or refreshes the shim for `objects_dir` under `shim_root`; returns
 /// the shim's directory and the canonical objects directories it names.
 ///
-/// `lender` is the directory that `objects_dir` borrows from, when it belongs
+/// `lenders` are the directories that `objects_dir` borrows from, when it belongs
 /// to a repository the daemon made. Any other one that borrows is refused.
 pub fn prepare(
     shim_root: &Path,
     objects_dir: &Path,
-    lender: Option<&Path>,
+    lenders: &[PathBuf],
 ) -> Result<(PathBuf, Vec<PathBuf>), ShimError> {
     let objects = canonical_dir(objects_dir)?;
     let mut named = vec![objects.clone()];
-    if let Some(lender) = lender {
+    for lender in lenders {
         named.push(canonical_dir(lender)?);
     }
     // The last one borrows from none.
@@ -80,10 +81,10 @@ pub fn prepare(
         lines.extend(alternates_line(dir)?);
     }
     let shim = shim_root.join(shim_name(&objects));
-    create_private_dir(shim_root)?;
-    create_private_dir(&shim)?;
+    ensure_private_dir(shim_root)?;
+    ensure_private_dir(&shim)?;
     for dir in SHIM_DIRS {
-        create_private_dir(&shim.join(dir))?;
+        ensure_private_dir(&shim.join(dir))?;
     }
     write_atomically(&shim.join(HEAD_FILE), SHIM_HEAD.as_bytes())?;
     write_atomically(&shim.join(CONFIG_FILE), SHIM_CONFIG.as_bytes())?;
@@ -126,7 +127,7 @@ pub(crate) fn alternates_line(objects: &Path) -> Result<Vec<u8>, ShimError> {
 /// Writes `contents` to a temporary file of its own and renames it over
 /// `path`, so a reader or another writer running concurrently never sees a
 /// half-written file.
-fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let number = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
     let mut temp = path.as_os_str().to_owned();
     temp.push(format!(".{}-{number}{TEMP_SUFFIX}", process_tag()));

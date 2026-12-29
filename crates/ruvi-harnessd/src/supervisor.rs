@@ -9,7 +9,9 @@ use collective::store::CollectiveStore;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent_help::HelpStore;
 use crate::agents::AgentTable;
+use crate::allowed::store::AllowedCommands;
 use crate::cartography::CartographyState;
 use crate::chats::Chats;
 use crate::config::HarnessConfig;
@@ -30,6 +32,7 @@ use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
+use crate::supervisor_turns::TURN_METHODS;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 use crate::team_goals::Goals;
@@ -86,7 +89,7 @@ pub struct Supervisor {
     pub(crate) quotas: Arc<QuotaEnforcer>,
     state: Arc<Mutex<SupervisorState>>,
     pub(crate) agents: AgentTable,
-    pub(crate) trampoline: Option<PathBuf>,
+    pub(crate) own_program: Option<PathBuf>,
     /// Ruvi's plugin sidecar directory, where agent drivers are installed.
     pub(crate) sidecars_dir: PathBuf,
     /// Shared blob/tree symbol caches and per-repository git readers.
@@ -99,6 +102,8 @@ pub struct Supervisor {
     pub(crate) repo_cache: RepoRootCache,
     /// What teams of agents work on.
     pub(crate) goals: Goals,
+    /// The commands the user allowed in each project.
+    pub(crate) allowed: AllowedCommands,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
     /// The plans that ran out.
@@ -107,6 +112,8 @@ pub struct Supervisor {
     pub(crate) models: Models,
     /// The sign-in that waits for the user.
     pub(crate) signing_in: Arc<SigningIn>,
+    /// Ruvi's help, for every agent.
+    pub(crate) help: HelpStore,
     /// What keeps the daemon alive.
     pub(crate) life: Lifetime,
     /// What the services of all projects share.
@@ -159,6 +166,7 @@ impl Supervisor {
             life: Lifetime::new(Arc::clone(agents.changes())),
             config_file: None,
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
+            allowed: AllowedCommands::new(collective.data_dir()),
             chats: Chats::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),
@@ -172,19 +180,20 @@ impl Supervisor {
             quotas: Arc::new(quotas),
             state: Arc::new(Mutex::new(state)),
             agents,
-            trampoline: std::env::current_exe().ok(),
+            own_program: std::env::current_exe().ok(),
             sidecars_dir: default_sidecars_dir(),
             cartography: CartographyState::default(),
             explains: PendingExplains::default(),
             signing_in: Arc::default(),
+            help: HelpStore::default(),
         }
     }
 
-    /// Uses `trampoline` as the `sandbox-exec` executable for agents
-    /// (default: this process's own executable).
+    /// Uses `own_program` as this program, for what sandboxes run of it
+    /// (default: the executable of this process).
     #[must_use]
-    pub fn with_trampoline(mut self, trampoline: PathBuf) -> Self {
-        self.trampoline = Some(trampoline);
+    pub fn with_own_program(mut self, own_program: PathBuf) -> Self {
+        self.own_program = Some(own_program);
         self
     }
 
@@ -236,7 +245,8 @@ impl Supervisor {
 
     /// Like [`Self::handle_request`], with the client end of the connection
     /// so a request can ask the client a question while it runs (harness ADR
-    /// `0004`). Only `agent/prompt` with `confirm: true` does.
+    /// `0004`). Only `agent/prompt` with `confirm: true` does, and the
+    /// `turn/watch` that shows its turn.
     pub fn handle_request_with(
         &self,
         message: &Value,
@@ -262,7 +272,12 @@ impl Supervisor {
         })
     }
 
-    fn dispatch(&self, method: &str, params: Value, peer: Option<&mut dyn PeerAsk>) -> RpcResult {
+    fn dispatch(
+        &self,
+        method: &str,
+        mut params: Value,
+        peer: Option<&mut dyn PeerAsk>,
+    ) -> RpcResult {
         self.note_use(method);
         match method {
             "daemon/retire" => self.handle_retire(params),
@@ -294,7 +309,10 @@ impl Supervisor {
             "review/words" => self.handle_review_words(params),
             "review/explain_cancel" => self.handle_review_explain_cancel(&params),
             "agent/start" => self.handle_agent_start(params),
-            "agent/prompt" => self.handle_agent_prompt(params, peer),
+            "agent/prompt" => {
+                self.help.take(&mut params);
+                self.handle_agent_prompt(params, peer)
+            }
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
             "agent/accepted" => self.handle_agent_accepted(params),
@@ -307,6 +325,7 @@ impl Supervisor {
             "limit/list" => self.handle_limit_list(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
+            _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),

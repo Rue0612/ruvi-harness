@@ -31,10 +31,10 @@ fn driver_session_open_carries_the_mcp_field_exactly() {
             r#""resumeSessionId":null,"capsuleContext":null,"#,
             r#""mcp_servers":[{"args":["mcp-bridge"],"#,
             r#""command":"/opt/ruvi/bin/ruvi-harnessd","name":"ruvi-harness","#,
-            r#""non_edit_tools":["collective_read_capsule","output_read","#,
-            r#""shell_cargo","shell_git","shell","verify","lsp_diagnostics","#,
+            r#""non_edit_tools":["output_read","#,
+            r#""shell_cargo","shell_git","allowed_command","verify","lsp_diagnostics","#,
             r#""chat_read","read_slice","read_symbol","repo_map","#,
-            r#""list_files","search_text","propose_team"]}]}"#
+            r#""list_files","search_text","propose_team","ruvi_help"]}]}"#
         )
     );
 }
@@ -78,10 +78,10 @@ fn mcp_config_bytes_are_stable() {
     assert_eq!(first, second);
 }
 
-/// Verifies a relative trampoline yields no server, so an agent is never
+/// Verifies a relative path yields no server, so an agent is never
 /// told to run a command looked up through its own `PATH`.
 #[test]
-fn relative_trampoline_gives_no_server() {
+fn relative_own_program_gives_no_server() {
     assert_eq!(
         McpServerSpec::harness_bridge(Path::new("ruvi-harnessd")),
         None

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use crate::backend::ModelDescriptor;
 use crate::shared::{SharedDir, SharedValue};
 
 /// The file, in the shared folder.
@@ -58,6 +59,9 @@ struct Saved {
     team: Option<ModelChoice>,
     /// The models of each agent.
     seen: BTreeMap<String, Vec<String>>,
+    /// The exact model behind each name of `seen`, for each agent. Apart, so
+    /// that an older service sharing the file still reads it.
+    resolved: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Saved {
@@ -127,10 +131,20 @@ impl Models {
         models
     }
 
-    /// Whether `agent` ever said which models it has, also none.
+    /// The exact model behind each name that `agent` told one for.
+    #[must_use]
+    pub fn resolved(&self, agent: &str) -> BTreeMap<String, String> {
+        let mut resolved = self.saved.get().resolved.remove(agent).unwrap_or_default();
+        resolved.retain(|name, exact| is_model_name(name) && is_model_name(exact));
+        resolved.into_iter().take(MAX_MODELS).collect()
+    }
+
+    /// Whether `agent` ever said which models it has, also none, and what is
+    /// behind them. A file from before the second counts as not.
     #[must_use]
     pub fn has_seen(&self, agent: &str) -> bool {
-        self.saved.get().seen.contains_key(agent)
+        let saved = self.saved.get();
+        saved.seen.contains_key(agent) && saved.resolved.contains_key(agent)
     }
 
     /// Held by who asks a driver for its models, one at a time.
@@ -152,15 +166,18 @@ impl Models {
     /// # Errors
     ///
     /// When they can't be written.
-    pub fn learn<'a>(
-        &self,
-        agent: &str,
-        models: impl IntoIterator<Item = &'a str>,
-    ) -> io::Result<()> {
-        let names = models.into_iter().filter(|name| is_model_name(name));
-        let names: Vec<String> = names.take(MAX_MODELS).map(str::to_owned).collect();
+    pub fn learn(&self, agent: &str, models: &[ModelDescriptor]) -> io::Result<()> {
+        let known = models.iter().filter(|model| is_model_name(&model.id));
+        let known: Vec<&ModelDescriptor> = known.take(MAX_MODELS).collect();
+        let names: Vec<String> = known.iter().map(|model| model.id.clone()).collect();
+        let resolved = known.iter().filter_map(|model| {
+            let exact = model.resolved_model.as_ref()?;
+            is_model_name(exact).then(|| (model.id.clone(), exact.clone()))
+        });
+        let resolved: BTreeMap<String, String> = resolved.collect();
         self.saved.change(|saved| {
             saved.seen.insert(agent.to_owned(), names);
+            saved.resolved.insert(agent.to_owned(), resolved);
         })
     }
 }

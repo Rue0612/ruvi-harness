@@ -9,6 +9,7 @@ use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use serde_json::json;
 
 use super::*;
+use crate::other_ruvis::OtherRuvis;
 
 const TAB: u64 = 7;
 const BOX: u64 = 8;
@@ -43,7 +44,7 @@ fn daemon(dir: &Path, answers: Vec<(&'static str, Result<Value, &'static str>)>)
     let mut answers = answers;
     std::thread::spawn(move || {
         while !answers.is_empty() {
-            let (stream, _) = listener.accept_verified().unwrap();
+            let stream = listener.accept().unwrap();
             let mut line = String::new();
             BufReader::new(stream.try_clone().unwrap())
                 .read_line(&mut line)
@@ -130,6 +131,7 @@ impl Rig {
                 root: Some(dir.to_owned()),
                 data_dir: dir.to_owned(),
                 socket: dir.join(DEFAULT_SOCKET_NAME).into(),
+                others: OtherRuvis::default(),
             },
         };
         let (home, host, place) = (rig.home.clone(), rig.host.clone(), rig.place.clone());

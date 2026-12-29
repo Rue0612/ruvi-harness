@@ -10,12 +10,12 @@
 use std::cmp::Ordering;
 use std::io;
 use std::mem;
-use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::computer;
 use crate::shared::{Changing, SharedDir, say};
 
 /// The file, in the shared folder.
@@ -31,14 +31,53 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const ERA_DAYS: u64 = 146_097;
 const DAYS_BEFORE_1970: u64 = 719_468;
 
+/// What an agent spent at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Amount {
+    /// Tokens that count towards a limit.
+    pub tokens: u64,
+    /// Tokens read again from the provider's cache. They only count in the
+    /// cost (decision `0094`).
+    pub cached_tokens: u64,
+    /// The cost, in millionths of a dollar.
+    pub cost_micros: u64,
+}
+
+impl Amount {
+    /// An amount with nothing from a cache.
+    #[must_use]
+    pub const fn new(tokens: u64, cost_micros: u64) -> Self {
+        Self {
+            tokens,
+            cached_tokens: 0,
+            cost_micros,
+        }
+    }
+
+    /// Adds `more`; a figure that would not fit stays at the highest.
+    pub const fn add(&mut self, more: Self) {
+        self.tokens = self.tokens.saturating_add(more.tokens);
+        self.cached_tokens = self.cached_tokens.saturating_add(more.cached_tokens);
+        self.cost_micros = self.cost_micros.saturating_add(more.cost_micros);
+    }
+
+    const fn is_nothing(self) -> bool {
+        self.tokens == 0 && self.cached_tokens == 0 && self.cost_micros == 0
+    }
+}
+
 /// What was spent since the first use of `day`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Spent {
     /// `YYYY-MM-DD`, or empty before the first use.
     pub day: String,
-    /// Tokens of all agents.
+    /// Tokens of all agents, without those read again from a cache.
     pub tokens: u64,
+    /// Those read again from a cache. A daemon from before they were counted
+    /// apart writes none.
+    #[serde(default)]
+    pub cached_tokens: u64,
     /// Their cost, in millionths of a dollar.
     pub cost_micros: u64,
 }
@@ -52,15 +91,33 @@ impl Spent {
             Ordering::Less => other,
             Ordering::Equal => Self {
                 tokens: self.tokens.max(other.tokens),
+                cached_tokens: self.cached_tokens.max(other.cached_tokens),
                 cost_micros: self.cost_micros.max(other.cost_micros),
                 day: self.day,
             },
         }
     }
 
-    const fn add(&mut self, (tokens, cost_micros): (u64, u64)) {
-        self.tokens = self.tokens.saturating_add(tokens);
-        self.cost_micros = self.cost_micros.saturating_add(cost_micros);
+    /// Its day, when that is still to come everywhere: the clock was wrong when
+    /// it began. It is never dated back by itself. A clock that jumps back and
+    /// is then put right would clear the limit.
+    #[must_use]
+    pub fn day_ahead(&self) -> Option<String> {
+        // Somewhere it is already tomorrow.
+        let latest = utc_day(days_since_1970() + 1);
+        (self.day > latest).then(|| self.day.clone())
+    }
+
+    const fn add(&mut self, more: Amount) {
+        let mut amount = Amount {
+            tokens: self.tokens,
+            cached_tokens: self.cached_tokens,
+            cost_micros: self.cost_micros,
+        };
+        amount.add(more);
+        self.tokens = amount.tokens;
+        self.cached_tokens = amount.cached_tokens;
+        self.cost_micros = amount.cost_micros;
     }
 }
 
@@ -69,8 +126,8 @@ impl Spent {
 struct Known {
     /// The count it saw last. It holds also when the file is deleted.
     seen: Spent,
-    /// Tokens and cost that could not be written yet.
-    unwritten: (u64, u64),
+    /// What could not be written yet.
+    unwritten: Amount,
     /// Whether the user was told that the file can't be read.
     told: bool,
 }
@@ -150,19 +207,15 @@ impl DaySpend {
         day.clone_into(&mut new.day);
         self.write(&changing, &new)?;
         known.seen = new;
-        known.unwritten = (0, 0);
+        known.unwritten = Amount::default();
         Ok(!first)
     }
 
     /// Adds what an agent spent. What can't be written still counts here,
     /// and is written with the next.
-    pub fn add(&self, tokens: u64, cost_micros: u64) {
+    pub fn add(&self, amount: Amount) {
         // Before the wait for the lock, so a turn that ends meanwhile knows.
-        {
-            let unwritten = &mut self.known().unwritten;
-            unwritten.0 = unwritten.0.saturating_add(tokens);
-            unwritten.1 = unwritten.1.saturating_add(cost_micros);
-        }
+        self.known().unwritten.add(amount);
         if let Err(err) = self.keep() {
             say(format_args!("what was spent today is not kept yet: {err}"));
         }
@@ -171,7 +224,7 @@ impl DaySpend {
     /// Whether something could not be written yet.
     #[must_use]
     pub fn is_unwritten(&self) -> bool {
-        self.known().unwritten != (0, 0)
+        !self.known().unwritten.is_nothing()
     }
 
     /// Writes what could not be written before.
@@ -184,14 +237,14 @@ impl DaySpend {
         }
         let changing = self.dir.change()?;
         let mut known = self.known();
-        if known.unwritten == (0, 0) {
+        if known.unwritten.is_nothing() {
             return Ok(());
         }
         self.look(&mut known)?;
         let new = known.all();
         self.write(&changing, &new)?;
         known.seen = new;
-        known.unwritten = (0, 0);
+        known.unwritten = Amount::default();
         Ok(())
     }
 
@@ -237,15 +290,18 @@ impl DaySpend {
 /// doesn't tell.
 #[must_use]
 pub fn today() -> String {
-    let told = Command::new(DATE_PROGRAM).arg(ISO_DAY).output().ok();
+    let told = computer::program(DATE_PROGRAM).ok();
+    let told = told.and_then(|mut date| date.arg(ISO_DAY).output().ok());
     let told = told.filter(|told| told.status.success());
     let day = told.and_then(|told| String::from_utf8(told.stdout).ok());
     day.map(|day| day.trim().to_owned())
         .filter(|day| is_day(day))
-        .unwrap_or_else(|| {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            utc_day(now.unwrap_or_default().as_secs() / DAY.as_secs())
-        })
+        .unwrap_or_else(|| utc_day(days_since_1970()))
+}
+
+fn days_since_1970() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default().as_secs() / DAY.as_secs()
 }
 
 fn is_day(text: &str) -> bool {

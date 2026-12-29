@@ -10,7 +10,6 @@
 
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,7 +17,7 @@ use std::time::Duration;
 
 use collective::cartography::arch_diff::ArchDiff;
 use collective::cartography::graph::SymbolGraph;
-use ruvi_harness_sandbox::{RunStop, ZoneLauncher};
+use ruvi_harness_sandbox::{RunStop, Sandboxes};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -38,6 +37,7 @@ use crate::supervisor::{
 use crate::supervisor_joined::{Held, Work};
 use crate::supervisor_proofs_cleanup::remove_proofs;
 use crate::walkthrough::Status;
+use crate::worktrees::closed::delete;
 use crate::worktrees::photo::{OpenText, Photo};
 use crate::worktrees::scratch::{Overlay, scratch_git};
 use crate::worktrees::{WorktreeStore, project_key};
@@ -97,12 +97,9 @@ pub(crate) struct Builds(pub(crate) Vec<PathBuf>);
 impl Drop for Builds {
     fn drop(&mut self) {
         for dir in &self.0 {
-            match std::fs::remove_dir_all(dir) {
-                Err(err) if err.kind() != ErrorKind::NotFound => {
-                    let dir = dir.display();
-                    eprintln!("ruvi-harnessd: the build in {dir} is not removed: {err}");
-                }
-                _ => {}
+            if let Err(err) = delete(dir) {
+                let dir = dir.display();
+                eprintln!("ruvi-harnessd: the build in {dir} is not removed: {err}");
             }
         }
     }
@@ -279,15 +276,17 @@ impl Supervisor {
         (worktree, target): (&str, &str),
         timeout: Duration,
     ) -> Result<ZoneCCargo, RpcError> {
-        let trampoline = self
-            .trampoline
-            .clone()
-            .ok_or_else(|| (REVIEW_ERROR, "no sandbox trampoline".to_owned()))?;
+        let own_program = self.own_program.clone().ok_or_else(|| {
+            (
+                REVIEW_ERROR,
+                "the harness cannot find its own program".to_owned(),
+            )
+        })?;
         let path_var = std::env::var_os(PATH_ENV);
         let home = std::env::var_os(HOME_ENV).map(PathBuf::from);
         Ok(ZoneCCargo {
             zone: Arc::new(ZoneCCommand {
-                launcher: ZoneLauncher::new(trampoline, path_var.as_deref()),
+                sandboxes: Sandboxes::new(own_program),
                 leases: Arc::new(self.clone()),
                 task_id: id.to_owned(),
                 worktree: dir.join(worktree),

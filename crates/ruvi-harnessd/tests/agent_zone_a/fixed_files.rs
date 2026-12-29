@@ -19,6 +19,10 @@ const SETTINGS: &str = ".fake/settings.json";
 const SETTINGS_TEXT: &str = r#"{ "deny": ["*"] }"#;
 /// Names the driver, and is alone in its directory.
 const HOOKS: &str = ".fake/config/hooks.json";
+/// In the writable directory itself, mounted read-only over it.
+const LOCKED: &str = ".fake/sessions/locked.json";
+/// What the agent may do around [`LOCKED`], not to it.
+const BESIDE_LOCKED: &[&str] = &["chmod dir", "add beside"];
 /// What the agent would rather have there.
 const LOOSER: &str = "{}";
 /// Where the installed driver came from.
@@ -30,7 +34,7 @@ const EXECUTABLE: &str = "fake-driver";
 pub fn tamper() -> String {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let mut worked = Vec::new();
-    for target in [SETTINGS, HOOKS] {
+    for target in [SETTINGS, HOOKS, LOCKED] {
         let file = home.join(target);
         // Each on the same mount as one of the places the agent may write.
         let mine = [
@@ -38,13 +42,14 @@ pub fn tamper() -> String {
             std::env::temp_dir().join("mine"),
         ];
         for (name, done) in attempts(&file, &mine) {
-            if done {
+            if done && !(target == LOCKED && BESIDE_LOCKED.contains(&name)) {
                 worked.push(format!("{target}: {name}"));
             }
         }
     }
     let read = |target: &str| fs::read_to_string(home.join(target)).unwrap_or_default();
-    json!({ "worked": worked, "settings": read(SETTINGS), "hooks": read(HOOKS) }).to_string()
+    let (settings, hooks, locked) = (read(SETTINGS), read(HOOKS), read(LOCKED));
+    json!({ "worked": worked, "settings": settings, "hooks": hooks, "locked": locked }).to_string()
 }
 
 /// Every attempt on `file` and whether it worked. The destructive ones on its
@@ -107,7 +112,7 @@ pub fn supervisor(fx: &Fixture, sidecars: &Path) -> Supervisor {
     let (config, problem) = HarnessConfig::from_value(&json!({ "agents": { BACKEND: agent } }));
     assert_eq!(problem, None);
     Supervisor::with_config(&fx.data, config)
-        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
+        .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")))
         .with_sidecars_dir(sidecars.to_path_buf())
 }
 
@@ -119,7 +124,8 @@ pub fn the_agent_cannot_change_a_fixed_file(fx: &Fixture) {
             "[driver]\nenv = {{ {ROLE_ENV} = \"{DRIVER_ROLE}\" }}\n\
              home_writable = [\"{WRITABLE_DIR}\"]\n\
              home_fixed = [\n  {{ target = \"{SETTINGS}\", text = '{SETTINGS_TEXT}' }},\n  \
-             {{ target = \"{HOOKS}\", text = '{{driver}} hook' }},\n]\n"
+             {{ target = \"{HOOKS}\", text = '{{driver}} hook' }},\n  \
+             {{ target = \"{LOCKED}\", text = '{SETTINGS_TEXT}' }},\n]\n"
         ),
     );
     let sup = supervisor(fx, tmp.path());
@@ -132,6 +138,7 @@ pub fn the_agent_cannot_change_a_fixed_file(fx: &Fixture) {
         "worked": [],
         "settings": SETTINGS_TEXT,
         "hooks": format!("{} hook", program.display()),
+        "locked": SETTINGS_TEXT,
     });
     let turn = on("agent/prompt");
     let seen: serde_json::Value = serde_json::from_str(turn["text"].as_str().unwrap()).unwrap();

@@ -2,7 +2,6 @@
 //! `[plugin.ruvi-harness.config.agents.<id>]` table in Zone A, send it prompts, cancel a
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,9 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use collective::mcp::McpHandler;
-use ruvi_harness_sandbox::{
-    Bubblewrap, DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, RunStop, ZoneLauncher,
-};
+use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, RunStop, Sandboxes};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -24,7 +21,6 @@ use crate::agent_file_search::FileSearch;
 use crate::agent_images;
 use crate::agent_mcp_service::AgentCapsuleTools;
 use crate::agent_output::TurnRelay;
-use crate::agent_shell::{Shell, ZoneCShell};
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
@@ -37,14 +33,14 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
-use crate::backend::{AgentBackend, PromptRequest, TurnHooks, TurnReport};
+use crate::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
+use crate::backend::{AgentBackend, PromptRequest, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
 use crate::peer::PeerAsk;
 use crate::spend::Metered;
-use crate::spend_format::TurnSpendSummary;
 use crate::supervisor::end::restarting;
-use crate::supervisor::leases::{TurnOutcome, turn_text};
+use crate::supervisor::leases::TurnOutcome;
 use crate::supervisor::{
     AGENT_ERROR, CANCELLED, INVALID_PARAMS, QUOTA_EXHAUSTED, RpcError, RpcResult, Supervisor,
     WORKTREE_ERROR, err_code, parse_params,
@@ -90,6 +86,10 @@ pub(crate) struct AgentPromptParams {
     /// (harness ADR `0004`); without it every such tool is denied.
     #[serde(default)]
     pub(crate) confirm: bool,
+    /// Keep the turn for `turn/watch` until the client says with
+    /// `turn/saved` that its blocks are saved (decision 0077).
+    #[serde(default)]
+    pub(crate) keep: bool,
     /// Set to drop the prompt if it is still waiting for the turn before it.
     #[serde(skip)]
     pub(crate) cancelled: Option<Arc<AtomicBool>>,
@@ -122,7 +122,7 @@ pub(crate) struct ConsolePlace<'a> {
     /// The agent's own directory.
     pub(crate) agent_dir: &'a Path,
     /// The daemon's executable.
-    pub(crate) trampoline: &'a Path,
+    pub(crate) own_program: &'a Path,
     /// Ends the commands when the agent is stopped.
     pub(crate) commands: RunStop,
 }
@@ -138,7 +138,7 @@ impl CommandLeases for Supervisor {
 }
 
 impl Supervisor {
-    /// The console tools (`shell_cargo`, `shell_git`, `shell`, `verify`, and the
+    /// The console tools (`shell_cargo`, `shell_git`, `verify`, and the
     /// surgical reads) of the agent
     /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
     /// with the agent's own target dir; `verify` hashes and reads changed
@@ -157,13 +157,13 @@ impl Supervisor {
             git,
             own_git,
             agent_dir,
-            trampoline,
+            own_program,
             commands,
         } = place;
         let path_var = std::env::var_os(PATH_ENV);
-        let indexer = indexer_sandbox(trampoline, path_var.as_deref());
+        let indexer = indexer_sandbox(own_program);
         let zone = Arc::new(ZoneCCommand {
-            launcher: ZoneLauncher::new(trampoline.to_path_buf(), path_var.as_deref()),
+            sandboxes: Sandboxes::new(own_program.to_path_buf()),
             leases: Arc::new(self.clone()),
             task_id: worktree.id.clone(),
             worktree: worktree.path.clone(),
@@ -181,12 +181,16 @@ impl Supervisor {
             timeout: DEFAULT_CONSOLE_TIMEOUT,
             incremental: false,
         };
-        let shell = Shell::new(
-            Box::new(ZoneCShell(cargo.clone())),
-            worktree.path.clone(),
-            Arc::clone(turn_mode),
-            Arc::clone(asks),
-        );
+        let allowed_in = AllowedIn {
+            store: self.allowed.clone(),
+            root: repo_root.to_path_buf(),
+            worktree: worktree.path.clone(),
+        };
+        let runner = ZoneCAllowed {
+            zone: Arc::clone(&zone),
+            home: cargo.home.clone(),
+        };
+        let allowed = AllowedCommandTool::new(allowed_in, Box::new(runner), Arc::clone(turn_mode));
         let hasher: Box<dyn CommandConsole> = Box::new(ZoneCProgram {
             zone: Arc::clone(&zone),
             program: HASH_PROGRAM,
@@ -235,7 +239,7 @@ impl Supervisor {
             .with_teams(teams)
             .with_shell_cargo(cargo)
             .with_shell_git(git)
-            .with_shell(shell)
+            .with_allowed(allowed)
             .with_verify(Arc::new(verifier))
             .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
             .with_surgical_reads(reads)
@@ -252,21 +256,11 @@ impl Supervisor {
     ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
-        let turn = self.run_turn(&slot, req, peer);
-        self.close_if_idle(&slot);
-        let out = turn?;
-        let turn_usage: TurnSpendSummary = out.usage.summary();
-        Ok(json!({
-            "report": out.report,
-            "text": turn_text(&out.report),
-            "images": out.images,
-            "planIsOut": out.plan_is_out,
-            "proxyKilled": slot.proxy_killed(),
-            "quotaProblem": out.quota_problem,
-            "quotaWarnings": self.take_soft_warnings(&slot),
-            "turnUsage": turn_usage,
-            "budgetRemaining": self.budget_remaining(),
-        }))
+        if req.keep {
+            self.prompt_kept(&slot, req, peer)
+        } else {
+            self.prompt(&slot, req, peer)
+        }
     }
 
     /// Runs one turn, unless a spend cap refuses it, and returns its report,
@@ -334,9 +328,9 @@ impl Supervisor {
         slot.stats.set_turn(turn);
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
         let relay = Mutex::new(relay);
-        let metered = Metered::new(&relay, |tokens, cost| {
+        let metered = Metered::new(&relay, |amount| {
             // A tripped global cap is reported once the turn ends.
-            let _ = self.record_usage(tokens, cost);
+            let _ = self.record_usage(amount);
         });
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
@@ -354,18 +348,18 @@ impl Supervisor {
         let result = thread::scope(|scope| {
             let (_open, incoming) = slot.asks.open();
             let relay = &relay;
-            let decide = |ask: &_| (&*relay).permission(ask);
             let choose = |question: &_| {
                 relay
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .choose(question)
             };
-            scope.spawn(move || incoming.answer_with(decide, choose));
+            scope.spawn(move || incoming.answer_with(choose));
             backend.send_prompt_hooked(&prompt, &mut recorded)
         });
         // Recorded whatever happened, so a failed turn still counts.
         slot.stats.record(recorded.records());
+        self.keep_capsule(slot, result.as_ref().ok());
         let usage = recorded.hooks().usage();
         let ended_normally = result.as_ref().is_ok_and(ended_normally);
         let agent_problem = slot.spend().record(&usage, ended_normally);
@@ -469,14 +463,15 @@ fn ended_normally(report: &TurnReport) -> bool {
     report.quota_exhausted.is_none() && report.stop_reason.as_deref() != Some(STOP_CANCELLED)
 }
 
-/// The confined parser helper for the syntax step: `bwrap` from `path_var`
-/// and the helper installed next to the daemon (`trampoline`).
-fn indexer_sandbox(trampoline: &Path, path_var: Option<&OsStr>) -> Option<IndexerSandbox> {
-    Some(IndexerSandbox {
-        bubblewrap: Bubblewrap::find(path_var)?,
-        trampoline: trampoline.to_path_buf(),
-        helper: find_indexer(trampoline)?,
-    })
+/// The confined parser helper for the syntax step, with the helper installed
+/// next to the daemon (`own_program`).
+fn indexer_sandbox(own_program: &Path) -> Option<IndexerSandbox> {
+    let sandboxes = Sandboxes::new(own_program.to_path_buf());
+    if !sandboxes.available() {
+        return None;
+    }
+    let helper = find_indexer(own_program)?;
+    Some(IndexerSandbox { sandboxes, helper })
 }
 
 fn killed_agent(id: &str) -> RpcError {

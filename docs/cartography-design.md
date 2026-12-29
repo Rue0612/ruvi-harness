@@ -8,7 +8,7 @@ Decided, 2026-12-17, and built. A local index of symbols, their links and their 
 
 - Features: `full`, `parsing`, `printing`, `visit-mut`. `proc-macro2` adds `span-locations`, for line numbers. No new crate in `Cargo.lock`.
 - `syn` doesn't recover from errors. A file that doesn't parse is skipped and keeps its last good map.
-- The helper is `ruvi-harness-indexer` ([decision 0009](./decisions/0009-parser-helper-crate.md)). It runs in `bwrap --unshare-all` and Landlock: no network, no writes, no files but its own, a clean environment, and CPU and open file limits. Without `bwrap` it doesn't run.
+- The helper is `ruvi-harness-indexer` ([decision 0009](./decisions/0009-parser-helper-crate.md)). It runs in a sandbox of Ruvi's service: no network, no writes, no files but its own, a clean environment, and CPU and open file limits. Without one it doesn't run.
 - Limits: input size, bracket depth (checked before `syn`), output size and time. A crash, timeout or limit skips that file, and the rest goes to a new process. A timeout isn't cached.
 - The first file is answered alone, then up to 8 are parsed at once. A crash or timeout after the first answer doesn't show which file caused it, so a new process starts at the first file without an answer. Only a file that fails first in its process is skipped.
 - **Format:** `u32le` length, then the payload. In: file bytes. Out: a JSON hello (`format`, `version`, `scheme`, `parser`; any difference is refused), then one JSON answer per file: `{"status":"ok","symbols":[…]}` or `{"status":"skipped","reason":…}`. JSON reuses `serde_json`, so the daemon has no new decoder.
@@ -39,7 +39,7 @@ Research: [`cartography-git-access.md`](./cartography-git-access.md).
 - The shim holds only `objects/info/alternates`, which points to the real objects.
 - Commands: `cat-file --batch-command`, `ls-tree -r -z`, `diff-tree --raw` and `rev-list`. Never `diff`, `log -p`, `status` or `--textconv`. Always `--no-replace-objects`.
 - Ids must be full SHA-1. Size is checked before reading. Symlinks and submodules are skipped.
-- It runs in `bwrap` and Landlock with the shim, objects and system directories read-only, and no network.
+- It runs in a sandbox with the shim, objects and system directories read-only, and no network.
 - One process per repository, shared by every worktree. A time limit kills it if it hangs, and the next read starts another.
 - **Git version:** it must have the fix for CVE-2026-111760 (2.50.2 to 2.56.1). A distribution that fixed an older version is refused too.
 - SHA-256 repositories and nested alternates are refused.
@@ -52,7 +52,7 @@ The harness starts no language server. The plugin reads Ruvi's `editor/diagnosti
 
 - The daemon keeps only those of files in the agent's worktree, for that turn, checked and limited in size.
 - The agent reads them with `lsp_diagnostics` (optional `path`): errors first, `path:line:col` from 1, up to 50 lines, then an `output_read` handle.
-- No language server runs in a worktree, so the tool's description and every answer say an empty list proves nothing and point to the build or tests through `shell`.
+- No language server runs in a worktree, so the tool's description and every answer say an empty list proves nothing and point to the build or tests through `shell_cargo`.
 - No diagnostics in a prompt means "not available", never the old ones. Files the agent changes in the turn aren't checked again; `verify` does that.
 
 **Rejected:** our own `rust-analyzer`. It runs build scripts and macros, which are repository code.

@@ -9,10 +9,13 @@ use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::protocol::{Capability, InitializeParams, PROTOCOL_VERSION, methods};
 
 use super::{Level, Plugin, REQUIRED_GRANTS};
+use crate::complete::{self, Item, Source};
 #[cfg(unix)]
 use crate::daemon::Daemon;
 #[cfg(unix)]
 use crate::home::Place;
+#[cfg(unix)]
+use crate::other_ruvis::{OtherRuvis, RUVIS_DIR};
 
 /// What `initialize` told the plugin.
 #[derive(Clone, Debug)]
@@ -22,6 +25,9 @@ pub(super) struct Session {
     pub(super) config: Arc<HarnessConfig>,
     #[cfg(unix)]
     pub(super) daemon: Daemon,
+    /// The Ruvis of the other projects.
+    #[cfg(unix)]
+    pub(super) others: OtherRuvis,
 }
 
 impl Session {
@@ -30,12 +36,26 @@ impl Session {
         self.daemon.clone()
     }
 
+    /// The values to complete, from a daemon that runs. Blocks on it.
+    #[cfg(unix)]
+    pub(super) fn complete(&self, source: Source) -> Vec<Item> {
+        let root = self.root.as_deref();
+        root.map(|root| complete::items(source, root, &self.daemon))
+            .unwrap_or_default()
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn complete(&self, _source: Source) -> Vec<Item> {
+        Vec::new()
+    }
+
     #[cfg(unix)]
     pub(super) fn place(&self) -> Place {
         Place {
             root: self.root.clone(),
             data_dir: self.data_dir.clone(),
             socket: self.socket(),
+            others: self.others.clone(),
         }
     }
 }
@@ -52,6 +72,7 @@ pub(super) const USER_ACTS: &[&str] = &[
 ];
 
 impl Plugin {
+    /// Takes `initialize`.
     pub(super) fn initialize(&mut self, params: InitializeParams) {
         if params.protocol_version != PROTOCOL_VERSION {
             eprintln!(
@@ -73,17 +94,15 @@ impl Plugin {
         }
         let (config, problem) = HarnessConfig::from_value(&params.config);
         self.problems.extend(problem);
+        self.help.set(&params.granted);
         self.granted = params.granted;
         #[cfg(unix)]
-        let daemon = Daemon::started_by(
-            self.host.clone(),
-            params
-                .data_dir
-                .join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME),
-        );
+        let daemon = Daemon::started_by(self.host.clone(), params.service_socket);
         self.session = Some(Session {
             #[cfg(unix)]
             daemon,
+            #[cfg(unix)]
+            others: OtherRuvis::new(self.chats.news().clone()),
             root: params.root,
             data_dir: params.data_dir,
             config: Arc::new(config),
@@ -99,9 +118,24 @@ impl Plugin {
         }
         if self.session.as_ref().is_some_and(|s| s.config.teams) {
             self.tell_problems();
-            #[cfg(unix)]
-            self.follow_teams();
         }
+        #[cfg(unix)]
+        self.follow_all();
+    }
+
+    /// Tells the other Ruvis what this one does, and hears them.
+    #[cfg(unix)]
+    fn follow_all(&self) {
+        let Some(session) = self.session.as_ref().filter(|_| self.has_ui()) else {
+            return;
+        };
+        let (others, dir) = (session.others.clone(), session.data_dir.join(RUVIS_DIR));
+        tokio::task::spawn_blocking(move || {
+            if let Err(err) = others.start(&dir) {
+                eprintln!("ruvi-harness: the map has only this Ruvi's project: {err}");
+            }
+        });
+        self.follow_waits(session);
     }
 
     /// A start of the daemon that failed may be tried again.

@@ -88,7 +88,34 @@ fn choices(card: &Value) -> Vec<&str> {
     choices.map(|c| c["id"].as_str().unwrap()).collect()
 }
 
-/// The user waits, and the message goes out by itself once the plan renewed.
+/// Answers calls until `chat/pending` clears, asserting no `ui/confirm` arrives.
+async fn until_settled(host: &Host, rx: &mut mpsc::UnboundedReceiver<Value>) -> String {
+    let mut texts = String::new();
+    loop {
+        let call = rx.recv().await.unwrap();
+        assert_ne!(
+            call["method"],
+            methods::UI_CONFIRM,
+            "unexpected confirm while waiting: {call}"
+        );
+        let params = &call["params"];
+        for text in [&params["text"], &params["blocks"][0]["text"]] {
+            texts.push_str(text.as_str().unwrap_or_default());
+            texts.push('\n');
+        }
+        if !call["id"].is_null() {
+            answer(host, &call, &Value::Null);
+        }
+        if call["method"] == methods::CHAT_PENDING
+            && params["blocks"].as_array().is_some_and(Vec::is_empty)
+        {
+            return texts;
+        }
+    }
+}
+
+/// The user waits, and the message goes out by itself once the plan renewed,
+/// with no second confirmation prompt while waiting.
 #[tokio::test]
 async fn a_chat_that_waits_goes_on_when_the_plan_renews() {
     let (dir, told) = (tempfile::tempdir().unwrap(), Told::new(false));
@@ -107,16 +134,22 @@ async fn a_chat_that_waits_goes_on_when_the_plan_renews() {
     assert_eq!(choices(&card), ["wait", "another", "stop"]);
     answer(&host, &card, &json!({ "choice": "wait" }));
 
-    let (card, texts) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    let texts = until_settled(&host, &mut rx).await;
     assert!(texts.contains("goes on by itself"), "{texts}");
-    assert_eq!(choices(&card), ["now", "another", "stop"]);
+    assert!(texts.contains("Open this block"), "{texts}");
+    tokio::task::yield_now().await;
+    assert!(
+        rx.try_recv().is_err(),
+        "no follow-up ui/confirm while waiting"
+    );
+
     told.change(|plan| plan["answer"] = json!("now"));
     let texts = until_turn_ends(&host, &mut rx).await;
     assert!(texts.contains("The agent goes on."), "{texts}");
 }
 
-/// Paying is never the answer under the cursor, and one yes is enough for
-/// an agent that had started to work.
+/// Paying is never the answer under the cursor, and opening the settled wait
+/// block offers the override choices on demand.
 #[tokio::test]
 async fn paying_takes_a_choice_of_its_own() {
     let (dir, told) = (tempfile::tempdir().unwrap(), Told::new(true));
@@ -130,16 +163,110 @@ async fn paying_takes_a_choice_of_its_own() {
     let (host, mut rx, chats) = open_chat(dir.path()).await;
     chats.submit(&host, json!({ "input": INPUT, "text": "go" }));
     let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    let block = card["params"]["chat"]["block"].as_u64().unwrap();
     assert_eq!(choices(&card), ["wait", "extra", "another", "stop"]);
     assert_eq!(card["params"]["defaultId"], "wait");
     answer(&host, &card, &json!({ "choice": "wait" }));
+
+    let _ = until_settled(&host, &mut rx).await;
+    chats.opened(&host, json!({ "tab": TAB, "block": block }));
+
     let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
-    assert_eq!(choices(&card), ["extra", "another", "stop"]);
-    assert_eq!(card["params"]["defaultId"], "another");
+    assert_eq!(choices(&card), ["keep_waiting", "extra", "another", "stop"]);
+    assert_eq!(card["params"]["defaultId"], "keep_waiting");
+    assert_eq!(card["params"]["cancelId"], "keep_waiting");
+    assert_eq!(card["params"]["approveId"], Value::Null, "no approve key");
     answer(&host, &card, &json!({ "choice": "extra" }));
     let texts = until_turn_ends(&host, &mut rx).await;
     assert!(texts.contains("paid extra usage until"), "{texts}");
     assert_eq!(told.answered(), "extra");
+}
+
+/// Choosing "Keep waiting" or cancelling the on-demand prompt keeps the chat
+/// waiting passively and resumes once the plan renews.
+#[tokio::test]
+async fn cancelling_or_keeping_the_wait_resumes_on_renewal() {
+    let (dir, told) = (tempfile::tempdir().unwrap(), Told::new(false));
+    let calls = vec![
+        ("agent/prompt", cut("")),
+        ("plan/answer", told.answer()),
+        ("agent/prompt", asked("go")),
+    ];
+    told.daemon(dir.path(), calls);
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(&host, json!({ "input": INPUT, "text": "go" }));
+    let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    let block = card["params"]["chat"]["block"].as_u64().unwrap();
+    answer(&host, &card, &json!({ "choice": "wait" }));
+    let _ = until_settled(&host, &mut rx).await;
+
+    chats.opened(&host, json!({ "tab": TAB, "block": block }));
+    let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    assert_eq!(choices(&card), ["keep_waiting", "now", "another", "stop"]);
+    assert_eq!(card["params"]["defaultId"], "keep_waiting");
+    assert_eq!(card["params"]["cancelId"], "keep_waiting");
+    answer(&host, &card, &json!({ "choice": "keep_waiting" }));
+    let (updated, _) = until(&host, &mut rx, methods::CHAT_UPDATE).await;
+    answer(&host, &updated, &Value::Null);
+    assert_eq!(told.answered(), "wait");
+
+    chats.opened(&host, json!({ "tab": TAB, "block": block }));
+    let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    answer(&host, &card, &json!({ "choice": null }));
+    let (updated, _) = until(&host, &mut rx, methods::CHAT_UPDATE).await;
+    answer(&host, &updated, &Value::Null);
+    assert_eq!(told.answered(), "wait");
+
+    told.change(|plan| plan["answer"] = json!("now"));
+    let texts = until_turn_ends(&host, &mut rx).await;
+    assert!(texts.contains("The agent goes on."), "{texts}");
+}
+
+/// Choosing "Stop waiting" on the on-demand prompt stops both the daemon and
+/// the chat together.
+#[tokio::test]
+async fn stopping_from_the_wait_block_stops_the_daemon_too() {
+    let (dir, told) = (tempfile::tempdir().unwrap(), Told::new(false));
+    let calls = vec![
+        ("agent/prompt", cut("")),
+        ("plan/answer", told.answer()),
+        ("plan/answer", told.answer()),
+    ];
+    told.daemon(dir.path(), calls);
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(&host, json!({ "input": INPUT, "text": "go" }));
+    let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    let block = card["params"]["chat"]["block"].as_u64().unwrap();
+    answer(&host, &card, &json!({ "choice": "wait" }));
+    let _ = until_settled(&host, &mut rx).await;
+
+    chats.opened(&host, json!({ "tab": TAB, "block": block }));
+    let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    answer(&host, &card, &json!({ "choice": "stop" }));
+    let (back, _) = until(&host, &mut rx, methods::UI_INPUT_RESTORE).await;
+    assert_eq!(back["params"]["text"], "go");
+    assert_eq!(told.answered(), "stop");
+    assert!(!chats.lock()[&INPUT].outbox.is_running());
+}
+
+/// Closing the chat tab while waiting ends local waiting cleanly without
+/// sending `plan/answer` to the daemon.
+#[tokio::test]
+async fn closing_a_waiting_chat_leaves_the_daemon_waiting() {
+    let (dir, told) = (tempfile::tempdir().unwrap(), Told::new(false));
+    let calls = vec![("agent/prompt", cut("")), ("plan/answer", told.answer())];
+    told.daemon(dir.path(), calls);
+    let (host, mut rx, chats) = open_chat(dir.path()).await;
+    chats.submit(&host, json!({ "input": INPUT, "text": "go" }));
+    let (card, _) = until(&host, &mut rx, methods::UI_CONFIRM).await;
+    answer(&host, &card, &json!({ "choice": "wait" }));
+    let _ = until_settled(&host, &mut rx).await;
+
+    chats.closed(json!({ "input": INPUT }));
+    let (updated, _) = until(&host, &mut rx, methods::CHAT_UPDATE).await;
+    answer(&host, &updated, &Value::Null);
+    assert!(chats.lock().is_empty());
+    assert_eq!(told.answered(), "wait");
 }
 
 /// "Stop here" gives the message back, and nothing more is sent.

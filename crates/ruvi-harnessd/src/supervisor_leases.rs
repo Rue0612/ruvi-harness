@@ -9,6 +9,7 @@ use super::{NOT_NOW, RpcError, RpcResult, Supervisor, map_quota_error, parse_par
 use crate::agents::AgentSlot;
 #[cfg(unix)]
 use crate::backend::{AgentEvent, TurnReport};
+use crate::day_spend::Amount;
 use crate::quotas::{LeaseKind, QuotaError, QuotaSnapshot};
 #[cfg(unix)]
 use crate::spend::TurnUsage;
@@ -84,7 +85,7 @@ impl Supervisor {
 
     pub(super) fn handle_quota_record(&self, params: Value) -> RpcResult {
         let req: RecordUsageParams = parse_params(params)?;
-        match self.record_usage(req.tokens, req.cost_micros) {
+        match self.record_usage(Amount::new(req.tokens, req.cost_micros)) {
             // It is counted, and written later.
             Ok(()) | Err((NOT_NOW, _)) => {}
             Err(err) => return Err(err),
@@ -147,9 +148,9 @@ impl Supervisor {
         self.quotas.check_session_budgets().map_err(map_quota_error)
     }
 
-    pub(crate) fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), RpcError> {
+    pub(crate) fn record_usage(&self, amount: Amount) -> Result<(), RpcError> {
         // On disk at once, so not even a crash gives a second budget.
-        let recorded = self.quotas.record_usage(tokens, cost_micros);
+        let recorded = self.quotas.record_usage(amount);
         recorded.map_err(map_quota_error)
     }
 

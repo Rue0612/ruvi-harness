@@ -7,10 +7,12 @@
 //! child; [`Watchdog::finish`] waits for it to exit (still under the
 //! deadline) and answers its status.
 
-use std::process::{Child, ExitStatus};
+use std::process::ExitStatus;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use ruvi_harness_sandbox::Running;
 
 /// How often [`Watchdog::finish`] checks whether the child exited.
 const EXIT_POLL: Duration = Duration::from_millis(1);
@@ -62,7 +64,7 @@ pub struct Watchdog {
 
 impl Watchdog {
     /// Starts watching `child` (disarmed).
-    pub fn spawn(child: Child) -> Self {
+    pub fn spawn(child: Running) -> Self {
         let shared = Arc::new(Shared::default());
         let watcher = Arc::clone(&shared);
         let thread = std::thread::spawn(move || watch(&watcher, child));
@@ -113,7 +115,7 @@ impl Drop for Watchdog {
     }
 }
 
-fn watch(shared: &Shared, mut child: Child) -> Option<ExitStatus> {
+fn watch(shared: &Shared, mut child: Running) -> Option<ExitStatus> {
     let mut guard = shared.lock();
     loop {
         let state = &mut *guard;

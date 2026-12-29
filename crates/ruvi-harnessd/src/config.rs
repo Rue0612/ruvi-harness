@@ -123,6 +123,9 @@ pub struct HarnessConfig {
     pub explain_reviews: bool,
     /// Gives agents `propose_team` (harness decision `0031`). Off until a whole team was tried (`0038`).
     pub teams: bool,
+    /// The user's own rules, told to every agent at the start of a
+    /// conversation (harness decision `0090`).
+    pub rules: String,
     /// Agents `agent/start` can launch, by id
     /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).
     pub agents: BTreeMap<String, AgentConfig>,
@@ -152,6 +155,7 @@ impl Default for HarnessConfig {
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
             explain_reviews: true,
             teams: false,
+            rules: String::new(),
             agents: BTreeMap::new(),
             home: HomeConfig::default(),
             keys: KeysConfig::default(),

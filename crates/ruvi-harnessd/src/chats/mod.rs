@@ -2,9 +2,10 @@
 //! decision `0024`).
 //!
 //! `<data dir>/chats/<project key>/<agent id>/` holds one chat: what it is
-//! ([`Chat`]), what its tab showed ([`messages`]) and the agent's own memory,
-//! which is mounted in the agent's home while it runs. Only the user can read
-//! it, and no sandbox but that agent's sees any of it.
+//! ([`Chat`]), what its tab showed ([`messages`]), where its work stands
+//! ([`Chats::capsule`]) and the agent's own memory, which is mounted in the
+//! agent's home while it runs. Only the user can read it, and no sandbox but
+//! that agent's sees any of it.
 //!
 //! One [`Hold`] exists for each chat: the running agent has it, or whoever
 //! continues or deletes the chat. So nothing is deleted under an agent, and
@@ -16,23 +17,27 @@ use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]
 use std::fmt;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use collective::private_fs::{private_options, process_tag};
+use collective::private_fs::process_tag;
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
+use crate::private_store::write_whole;
+use crate::worktrees::closed::delete;
 use crate::worktrees::{is_agent_id, project_key};
 
+mod capsule;
 mod fs_ops;
 mod handover;
 pub mod messages;
 mod record;
+pub mod turns;
 
-use fs_ops::{names, remove_tree};
+use fs_ops::names;
 
 /// Directory under the data directory that holds every project's chats.
 pub const CHATS_DIR: &str = "chats";
@@ -40,8 +45,6 @@ pub const CHATS_DIR: &str = "chats";
 pub const DEFAULT_SAVED_CHATS_DAYS: u32 = 30;
 /// What the chat is, inside its directory.
 const CHAT_FILE: &str = "chat.json";
-/// A new [`CHAT_FILE`], before it takes the place of the old one.
-const NEW_CHAT_FILE: &str = "chat.json.new";
 /// The agent's memory, inside the chat's directory.
 const MEMORY_DIR: &str = "memory";
 /// Prefix for a chat directory staged for deletion outside all locks.
@@ -190,9 +193,13 @@ pub struct Chats {
     locks: Arc<Mutex<HashMap<ChatKey, Weak<Mutex<()>>>>>,
     /// Per-chat message log state and byte-read counter.
     logs: messages::LogTracker,
+    /// The turns whose blocks no Ruvi saved yet.
+    turns: turns::KeptTurns,
+    /// The state of the work in each chat.
+    capsules: capsule::Capsules,
     /// Staged delete directories currently being removed by this process.
     active_deletes: Arc<Mutex<BTreeSet<PathBuf>>>,
-    /// Optional test hook invoked just before `remove_tree` runs outside locks.
+    /// Optional test hook invoked just before the deletion runs outside locks.
     #[cfg(test)]
     before_remove: RemoveHookSlot,
 }
@@ -207,6 +214,8 @@ impl Chats {
             taking: Arc::default(),
             locks: Arc::default(),
             logs: messages::LogTracker::default(),
+            turns: turns::KeptTurns::default(),
+            capsules: capsule::Capsules::default(),
             active_deletes: Arc::default(),
             #[cfg(test)]
             before_remove: RemoveHookSlot::default(),
@@ -266,7 +275,7 @@ impl Chats {
         let (dir, kept) = (self.dir(key), memory_name(kept));
         for name in names(&dir)? {
             if name.starts_with(MEMORY_DIR) && name != kept {
-                remove_tree(&dir.join(name))?;
+                delete(&dir.join(name))?;
             }
         }
         Ok(())
@@ -318,16 +327,7 @@ impl Chats {
         ensure_private_dir(&self.root)?;
         ensure_private_dir(&self.root.join(&key.project))?;
         let dir = self.dir(key);
-        ensure_private_dir(&dir)?;
-        let new = dir.join(NEW_CHAT_FILE);
-        let mut file = private_options()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&new)?;
-        file.write_all(&serde_json::to_vec(chat)?)?;
-        file.sync_all()?;
-        fs::rename(new, dir.join(CHAT_FILE))?;
+        write_whole(&dir, CHAT_FILE, &serde_json::to_vec(chat)?)?;
         Ok(())
     }
 
@@ -367,21 +367,28 @@ impl Chats {
                 Err(err) => return Err(err.into()),
             }
             self.logs.remove(&hold.key);
+            self.turns.remove(&hold.key);
+            self.capsules.remove(&hold.key);
         }
         #[cfg(test)]
         self.run_before_remove(&staged);
-        remove_tree(&staged)?;
+        delete(&staged)?;
         Ok(())
     }
 
-    /// Deletes the chat when nobody has it and it has no message or was not
-    /// used for `days`.
-    pub fn tidy(&self, key: &ChatKey, days: u32) -> Result<(), ChatError> {
+    /// Deletes the chat when nobody has it and it was not used for `days`, or
+    /// has no message and is not `awaited`: a team goes on with its agent.
+    pub fn tidy(
+        &self,
+        key: &ChatKey,
+        days: u32,
+        awaited: impl FnOnce(&ChatKey) -> bool,
+    ) -> Result<(), ChatError> {
         let Ok(hold) = self.hold(key) else {
             return Ok(());
         };
         let last_used = match self.load(key) {
-            Ok(chat) => chat.title.and(Some(chat.last_used)),
+            Ok(chat) => (chat.title.is_some() || awaited(key)).then_some(chat.last_used),
             // What a start that stopped halfway left.
             Err(ChatError::NotFound(_)) => None,
             // Nobody can list a damaged one, but its time still counts.
@@ -399,7 +406,7 @@ impl Chats {
 
     /// Does [`Self::tidy`] on every chat of every project and sweeps leftover
     /// staged delete directories.
-    pub fn tidy_all(&self, days: u32) -> Result<(), ChatError> {
+    pub fn tidy_all(&self, days: u32, awaited: impl Fn(&ChatKey) -> bool) -> Result<(), ChatError> {
         for project in names(&self.root)? {
             let project_dir = self.root.join(&project);
             for id in names(&project_dir)? {
@@ -411,7 +418,7 @@ impl Chats {
                     project: project.clone(),
                     id,
                 };
-                if let Err(err) = self.tidy(&key, days) {
+                if let Err(err) = self.tidy(&key, days, &awaited) {
                     eprintln!("ruvi-harnessd: chat `{}` is not deleted: {err}", key.id);
                 }
             }
@@ -423,15 +430,11 @@ impl Chats {
         let Some(_active) = self.try_claim_delete(staged) else {
             return;
         };
-        match remove_tree(staged) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => {
-                eprintln!(
-                    "ruvi-harnessd: staged chat `{}` is not deleted: {err}",
-                    staged.display()
-                );
-            }
+        if let Err(err) = delete(staged) {
+            eprintln!(
+                "ruvi-harnessd: staged chat `{}` is not deleted: {err}",
+                staged.display()
+            );
         }
     }
 }

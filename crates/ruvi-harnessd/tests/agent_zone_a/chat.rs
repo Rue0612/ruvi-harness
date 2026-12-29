@@ -11,7 +11,7 @@ pub const CHAT_PROMPT: &str = "read what the user marked";
 /// Answer when the turn's prompt marked nothing.
 const NOTHING_MARKED: &str = "chat_read: the user marked 0 message(s) this turn";
 
-fn start(sup: &Supervisor, fx: &Fixture) -> String {
+pub fn start(sup: &Supervisor, fx: &Fixture) -> String {
     let params = json!({ "repoPath": fx.repo, "backend": BACKEND });
     let started = call(sup, "agent/start", &params).unwrap();
     started["agent"]["id"].as_str().unwrap().to_owned()

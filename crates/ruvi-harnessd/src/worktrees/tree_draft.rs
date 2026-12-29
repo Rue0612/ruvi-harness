@@ -6,18 +6,15 @@
 
 use std::path::{Path, PathBuf};
 
-use collective::private_fs::create_private_dir;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
+use super::leftovers::LOCK_SUFFIX;
 use super::{Identity, WorktreeError, WorktreeStore};
-use crate::git::GitError;
+use crate::git::{Git, GitError, INDEX_ENV};
 use crate::git_reader::ObjectId;
 
 /// Git's global option that turns off pathspec magic and globs.
 const LITERAL_PATHSPECS: &str = "--literal-pathspecs";
-/// Git's variable that names the index file.
-pub(super) const INDEX_ENV: &str = "GIT_INDEX_FILE";
-/// What git adds to an index's name while it writes it.
-const LOCK_SUFFIX: &str = ".lock";
 /// Git's mode of a file that is not executable.
 const REGULAR_FILE_MODE: &str = "100644";
 /// Git's mode of an executable file.
@@ -108,7 +105,7 @@ impl<'a> TreeDraft<'a> {
     /// When the directory of `index` can't be made, or an old one removed.
     pub fn new(store: &'a WorktreeStore, index: PathBuf) -> Result<Self, WorktreeError> {
         if let Some(dir) = index.parent() {
-            create_private_dir(dir)?;
+            ensure_private_dir(dir)?;
         }
         remove_index(&index)?;
         Ok(Self { store, index })
@@ -116,7 +113,9 @@ impl<'a> TreeDraft<'a> {
 
     fn git(&self, args: &[&str]) -> Result<String, GitError> {
         let index = self.index.to_string_lossy();
-        self.store.repo().run_with_env(args, &[(INDEX_ENV, &index)])
+        // Some commands want a directory of files, and touch none.
+        let git = Git::in_worktree(self.store.common_dir(), self.store.repo_root());
+        git.run_with_env(args, &[(INDEX_ENV, &index)])
     }
 
     /// Starts from the files of `commit`.

@@ -51,7 +51,13 @@ impl Daemon {
 
 #[test]
 fn a_retire_waits_for_what_runs_and_takes_no_new_turn() {
-    for kind in [Kind::Turn, Kind::SignIn, Kind::Proof, Kind::Quick] {
+    for kind in [
+        Kind::Turn,
+        Kind::SignIn,
+        Kind::Proof,
+        Kind::Quick,
+        Kind::Login,
+    ] {
         let daemon = Daemon::new(false);
         let _ruvi = daemon.life.attach().unwrap();
         let runs = daemon.life.enter(kind).unwrap();
@@ -212,4 +218,35 @@ fn who_looks_all_the_time_keeps_no_daemon() {
         assert!(start.elapsed() < LONGEST, "it stays");
         thread::sleep(GRACE / 10);
     }
+}
+
+/// Each open agent renews its login again and again.
+#[test]
+fn renewed_logins_keep_no_daemon() {
+    let daemon = Daemon::new(true);
+    let start = Instant::now();
+    while daemon.ended.try_recv().is_err() {
+        assert!(start.elapsed() < LONGEST, "it stays");
+        drop(daemon.life.enter(Kind::Login));
+        thread::sleep(GRACE / 10);
+    }
+}
+
+#[test]
+fn a_turn_is_heard_when_it_starts_and_when_it_ends() {
+    let life = Lifetime::new(Arc::default());
+    let (tell, heard) = channel();
+    let waits = life.clone();
+    thread::spawn(move || {
+        for working in [true, false] {
+            waits.wait_until_working(working);
+            tell.send(working).unwrap();
+        }
+    });
+    assert!(heard.recv_timeout(WATCH).is_err(), "nothing runs yet");
+    let _quick = life.enter(Kind::Quick).unwrap();
+    let turn = life.enter(Kind::Turn).unwrap();
+    assert_eq!(heard.recv_timeout(LONGEST), Ok(true));
+    drop(turn);
+    assert_eq!(heard.recv_timeout(LONGEST), Ok(false));
 }

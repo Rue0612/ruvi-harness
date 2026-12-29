@@ -20,7 +20,7 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Value> {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     let (tx, calls) = unbounded_channel();
     std::thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept_verified() {
+        while let Ok(mut stream) = listener.accept() {
             let mut line = String::new();
             BufReader::new(stream.try_clone().unwrap())
                 .read_line(&mut line)
@@ -137,4 +137,15 @@ async fn accepted_and_undone_code_is_sent() {
     shared.undone(&undo(false));
     let again = json!([{ "path": "open.rs", "before": "old\n", "after": "accepted\n" }]);
     assert_eq!(next(&mut calls).await["files"], again);
+}
+
+/// Only a plain file of a size that a review can carry is read.
+#[tokio::test]
+async fn a_file_too_large_for_a_review_is_not_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.rs");
+    let large = std::fs::File::create(&path).unwrap();
+    large.set_len(MAX_REVIEW_BYTES as u64 + 1).unwrap();
+    let after = text_after(&ruvi(""), &path, &json!({})).await;
+    assert_eq!(after.err().as_deref(), Some("file too large"));
 }

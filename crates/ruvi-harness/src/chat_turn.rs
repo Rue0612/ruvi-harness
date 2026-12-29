@@ -1,28 +1,27 @@
 //! One turn of a chat: a message to the agent, the output it streams back,
 //! and the review of its work (harness decision `0005`).
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::RefCell;
+use std::path::PathBuf;
 
 use crate::daemon::DaemonClient;
-use ruvi_harnessd::agent_team::{AGENT_TEAM, CHOICE, TeamChoice};
-use ruvi_harnessd::peer::{AGENT_CONFIRM, AGENT_OUTPUT};
-use ruvi_plugin_sdk::protocol::{ChatBlockKind, ChatBlockRef, METHOD_NOT_FOUND, TabRef};
+use ruvi_harnessd::peer::TURN_STARTED;
+use ruvi_plugin_sdk::protocol::ChatBlockKind;
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
-use crate::chat::{Target, is_running};
+use crate::chat::Target;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::{REMADE, find, start_again};
 use crate::chat_marks::{Mark, Marked};
-use crate::chat_output::{self, ChatOut, TurnEnd, TurnOutput};
-use crate::confirm;
+use crate::chat_output::{self, TurnEnd};
+use crate::chat_showing::{Showing, plan_is_out};
+use crate::help::HelpAccess;
 use crate::home_launch::signed_out;
 use crate::mode::Mode;
 use crate::outcome::{Feedback, Outcomes};
+use crate::prompt_context::PromptContext;
 use crate::review::{self, Reviews};
-use crate::team_card;
 
 /// Follows the number of marked messages the agent does not get.
 const MARKS_LEFT_OUT: &str =
@@ -60,6 +59,7 @@ pub enum Reached {
 /// One message to the agent and what comes of it.
 pub struct Turn {
     pub host: Host,
+    pub help: HelpAccess,
     pub target: Target,
     pub worktree: PathBuf,
     pub feed: Feed,
@@ -99,18 +99,21 @@ impl Turn {
                 held,
             };
         }
-        let diagnostics = crate::diagnostics::fetch(&self.host).await;
-        let runtime = tokio::runtime::Handle::current();
+        let context = PromptContext::fetch(&self.host, &self.help).await;
         let (host, target, feed) = (self.host.clone(), self.target.clone(), self.feed.clone());
-        let output = TurnOutput::new(&self.target.id, &self.worktree).naming(&self.limit_key);
+        let showing = Showing::new(
+            host,
+            target.clone(),
+            &self.worktree,
+            feed.clone(),
+            &self.limit_key,
+        );
         let feedback = self.feedback.as_ref().map(|f| f.text.as_str());
         let (feedback, text) = (feedback.unwrap_or_default().to_owned(), self.text.clone());
         let (worktree, count) = (self.worktree.clone(), self.marked);
         let mode = self.mode;
         let images = std::mem::take(&mut self.images);
         let marks = std::mem::take(&mut self.marks);
-        let alone = Arc::new(AtomicBool::new(false));
-        let chosen = Arc::clone(&alone);
         let ended = tokio::task::spawn_blocking(move || {
             let marked = Marked::new(&worktree, marks);
             let left_out = count - marked.messages.len();
@@ -124,36 +127,19 @@ impl Turn {
                 "prompt": prompt(&(marked.prompt() + &feedback), &text),
                 "mode": mode,
                 "confirm": true,
+                "keep": true,
             });
             if !images.is_empty() {
                 params["images"] = json!(images);
             }
-            crate::diagnostics::attach(&mut params, diagnostics);
+            context.attach(&mut params);
             marked.attach(&mut params);
-            let mut team = |ask: &Value| {
-                let waits = || is_at_work(&target, &worktree);
-                let choice = choose_team(&runtime, &host, &feed, ask, waits);
-                chosen.store(choice == Some(TeamChoice::OneAgent), Ordering::Release);
-                choice
-            };
-            let mut allow = |ask: &Value| {
-                let words = confirm::question(ask);
-                let block = feed.wait(ChatBlockKind::Permission, &words, None);
-                // Ruvi must have the block before the question names it.
-                feed.wait_shown();
-                let tab = TabRef(feed.tab());
-                let at = Some(ChatBlockRef { tab, block });
-                let outcome = crate::plugin::ask_user(&runtime, &host, ask, at);
-                feed.settle(block);
-                feed.update(block, &format!("{words}\n{}", outcome.status_text()));
-                outcome.is_allowed()
-            };
-            run_turn(&target, &params, output, &feed, &mut allow, &mut team)
+            run_turn(&target, &params, showing)
         })
         .await;
-        let (end, held) = ended.unwrap_or_else(|err| {
+        let (end, held, alone) = ended.unwrap_or_else(|err| {
             eprintln!("ruvi-harness: a chat turn failed: {err}");
-            (TurnEnd::Failed, None)
+            (TurnEnd::Failed, None, false)
         });
         match end {
             TurnEnd::Finished => {
@@ -166,7 +152,7 @@ impl Turn {
         if let Some(reviews) = reviews {
             self.review(reviews, outcomes).await;
         }
-        let alone = self.mode == Mode::Plan && alone.load(Ordering::Acquire);
+        let alone = self.mode == Mode::Plan && alone;
         Ended { end, alone, held }
     }
 
@@ -214,97 +200,34 @@ impl Turn {
     }
 }
 
-/// Whether the agent of `target` still runs. A daemon that doesn't answer
-/// says nothing about it.
-fn is_at_work(target: &Target, worktree: &Path) -> bool {
-    let listed = DaemonClient::new(&target.socket)
-        .quiet()
-        .call("agent/list", &Value::Null);
-    listed.map_or(true, |list| is_running(&list, &target.id, worktree))
-}
-
-/// Shows the card that says one agent is enough, and returns the choice.
-fn choose_team(
-    runtime: &tokio::runtime::Handle,
-    host: &Host,
-    feed: &Feed,
-    ask: &Value,
-    waits: impl FnMut() -> bool,
-) -> Option<TeamChoice> {
-    let block = feed.wait(ChatBlockKind::Question, &team_card::words(ask, None), None);
-    // Ruvi must have the block before the question names it.
-    feed.wait_shown();
-    let tab = TabRef(feed.tab());
-    let choice = team_card::ask(runtime, host, ask, ChatBlockRef { tab, block }, waits);
-    feed.settle(block);
-    feed.update(block, &team_card::words(ask, Some(&choice)));
-    choice.ok()
-}
-
-/// Runs one turn: `agent/prompt` with `params`, its output shown in `feed`.
-/// Tool asks go to `confirm`, and one agent or a team to `team`. Why a turn is
-/// held is left for the caller to show. Blocks on the daemon.
-fn run_turn(
-    target: &Target,
-    params: &Value,
-    mut output: TurnOutput,
-    feed: &Feed,
-    confirm: &mut dyn FnMut(&Value) -> bool,
-    team: &mut dyn FnMut(&Value) -> Option<TeamChoice>,
-) -> (TurnEnd, Option<Held>) {
+/// Runs one turn: `agent/prompt` with `params`, all it tells in `showing`. Why
+/// it is held is left for the caller to show. Blocks on the daemon.
+fn run_turn(target: &Target, params: &Value, showing: Showing) -> (TurnEnd, Option<Held>, bool) {
+    let showing = RefCell::new(showing);
     let answer = DaemonClient::new(&target.socket).call_streaming(
         "agent/prompt",
         params,
-        &mut |method, ask| match method {
-            AGENT_CONFIRM => Ok(json!({ "allow": confirm(ask) })),
-            AGENT_TEAM => Ok(json!({ CHOICE: team(ask).map(TeamChoice::id) })),
-            _ => Err((METHOD_NOT_FOUND, format!("unknown ask `{method}`"))),
-        },
+        &mut |method, ask| showing.borrow_mut().ask(method, ask),
         &mut |method, note| {
-            if method == AGENT_OUTPUT {
-                for shown in output.accept(note) {
-                    feed.show(shown);
-                }
+            let mut showing = showing.borrow_mut();
+            showing.note(method, note);
+            if method == TURN_STARTED {
+                showing.feed().mark_sent();
             }
         },
     );
-    let reached = if output.wrote_any() {
+    let mut showing = showing.into_inner();
+    let alone = showing.chose_one_agent();
+    let reached = if showing.wrote_any() {
         Reached::Midway
     } else {
         Reached::Start
     };
     if answer.as_ref().is_err_and(signed_out) {
-        return (TurnEnd::Failed, Some(Held::SignedOut(reached)));
+        showing.feed().confirm();
+        return (TurnEnd::Failed, Some(Held::SignedOut(reached)), alone);
     }
-    let plan_is_out = answer.as_ref().is_ok_and(|a| a["planIsOut"] == true);
-    let made = answer.as_ref().map(made_images).unwrap_or_default();
-    let (shown, last, end) = output.end(&answer.map_err(|err| err.to_string()));
-    for out in shown {
-        feed.show(out);
-    }
-    match (&end, last) {
-        // The card about the plan says how the turn ended.
-        _ if plan_is_out => {}
-        (TurnEnd::Failed, (kind, text)) => {
-            feed.wait(kind, &text, Some(Opens::FailedTurn));
-        }
-        (_, (kind, text)) => feed.show(ChatOut::Block(kind, text)),
-    }
-    // After the turn's last line: an older Ruvi refuses the kind, and then
-    // only the cards are lost.
-    for path in made {
-        feed.show(ChatOut::Block(ChatBlockKind::Image, path));
-    }
-    if plan_is_out {
-        return (TurnEnd::Failed, Some(Held::PlanIsOut(reached)));
-    }
-    (end, None)
-}
-
-/// The image files the daemon says the turn made.
-fn made_images(answer: &Value) -> Vec<String> {
-    let images = answer["images"].as_array().into_iter().flatten();
-    images
-        .filter_map(|i| i.as_str().map(str::to_owned))
-        .collect()
+    let held = plan_is_out(&answer).then_some(Held::PlanIsOut(reached));
+    // The card about the plan says how the turn ended.
+    (showing.end(answer, None), held, alone)
 }

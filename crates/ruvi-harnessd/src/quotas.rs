@@ -16,7 +16,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use crate::day_spend::DaySpend;
+use crate::day_spend::{Amount, DaySpend};
 use crate::disk::DiskUse;
 use crate::limits::Limits;
 use crate::places::{NoPlace, Place, Places};
@@ -109,27 +109,33 @@ pub enum QuotaError {
     },
     /// Aggregate token circuit-breaker has tripped.
     #[error(
-        "session token budget exceeded ({} of {} tokens); raise the limit of all agents in the spending limits",
+        "session token budget exceeded ({} of {} tokens){}; raise the limit of all agents in the spending limits",
         format_tokens(*.used),
-        format_tokens(*.limit)
+        format_tokens(*.limit),
+        ahead(.day_ahead.as_deref())
     )]
     TokenBudgetExceeded {
         /// Accumulated session tokens.
         used: u64,
         /// Configured cap.
         limit: u64,
+        /// The day of the count, when it is still to come.
+        day_ahead: Option<String>,
     },
     /// Aggregate cost circuit-breaker has tripped.
     #[error(
-        "session cost budget exceeded ({} of {}); raise the limit of all agents in the spending limits",
+        "session cost budget exceeded ({} of {}){}; raise the limit of all agents in the spending limits",
         format_usd(*.used_micros),
-        format_usd(*.limit_micros)
+        format_usd(*.limit_micros),
+        ahead(.day_ahead.as_deref())
     )]
     CostBudgetExceeded {
         /// Accumulated session cost in microdollars.
         used_micros: u64,
         /// Configured cap in microdollars.
         limit_micros: u64,
+        /// The day of the count, when it is still to come.
+        day_ahead: Option<String>,
     },
     /// What all projects share can't be read or locked, so nobody knows what
     /// is left.
@@ -162,8 +168,12 @@ pub struct QuotaUsage {
     pub active_commands: usize,
     /// Disk the agents' files took when a worktree was last made, in bytes.
     pub disk_bytes_used: u64,
-    /// Cumulative tokens recorded since the first use of the day.
+    /// Cumulative tokens recorded since the first use of the day, without
+    /// those read again from a cache.
     pub tokens_used: u64,
+    /// Those read again from a cache, which only count in the cost.
+    #[serde(default)]
+    pub cached_tokens_used: u64,
     /// Cumulative cost recorded since the first use of the day (USD microdollars).
     pub cost_micros_used: u64,
 }
@@ -250,6 +260,7 @@ impl QuotaEnforcer {
                 active_commands: commands.max(self.own_places(LeaseKind::Command)),
                 disk_bytes_used: self.own().disk_bytes_used,
                 tokens_used: spent.tokens,
+                cached_tokens_used: spent.cached_tokens,
                 cost_micros_used: spent.cost_micros,
             },
         }
@@ -320,8 +331,8 @@ impl QuotaEnforcer {
 
     /// Accumulates token and cost consumption and trips the session circuit
     /// breaker once either limit is reached or exceeded.
-    pub fn record_usage(&self, tokens: u64, cost_micros: u64) -> Result<(), QuotaError> {
-        self.spend.add(tokens, cost_micros);
+    pub fn record_usage(&self, amount: Amount) -> Result<(), QuotaError> {
+        self.spend.add(amount);
         self.check_session_budgets()
     }
 
@@ -417,16 +428,28 @@ impl QuotaEnforcer {
             return Err(QuotaError::TokenBudgetExceeded {
                 used: spent.tokens,
                 limit: limits.max_session_tokens,
+                day_ahead: spent.day_ahead(),
             });
         }
         if spent.cost_micros >= limits.max_session_cost_micros {
             return Err(QuotaError::CostBudgetExceeded {
                 used_micros: spent.cost_micros,
                 limit_micros: limits.max_session_cost_micros,
+                day_ahead: spent.day_ahead(),
             });
         }
         Ok(())
     }
+}
+
+/// Says why no new day clears the count, when the clock was wrong once.
+fn ahead(day: Option<&str>) -> String {
+    let why = |day| {
+        format!(
+            ", counted since the computer's clock said {day}, so no new count starts before that day"
+        )
+    };
+    day.map(why).unwrap_or_default()
 }
 
 /// Says how much of the disk use the user finds only in other projects.

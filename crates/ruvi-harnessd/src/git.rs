@@ -15,6 +15,7 @@ use std::process::{Command, Output, Stdio};
 
 pub use ruvi_harness_sandbox::NO_GLOBAL_CONFIG;
 
+use crate::computer;
 use crate::git_config::{LIST_ARGS, ProgramSetting, program_setting};
 
 /// `core.hooksPath` while the harness runs git: repository hooks never run.
@@ -27,6 +28,18 @@ const NO_PAGER_CONFIG: &str = "core.pager=cat";
 /// `protocol.allow` override so local daemon git calls never invoke remote
 /// transport helpers.
 const NO_PROTOCOL: &str = "protocol.allow=never";
+/// Git's cleaning by itself, off: it removes the records of worktrees that this
+/// process can't see, and writes in the `.git` directory itself.
+const NO_AUTO_GC: &str = "gc.auto=0";
+/// The same, for the command that newer versions of git start instead.
+const NO_AUTO_MAINTENANCE: &str = "maintenance.auto=false";
+/// Git's memory of solved conflicts, off: it is a directory of `.git` itself.
+const NO_RERERE: &str = "rerere.enabled=false";
+/// Records of worktrees with whole paths, not relative ones: those make git
+/// change the project's config.
+const NO_RELATIVE_PATHS: &str = "worktree.useRelativePaths=false";
+/// `HEAD` as a file and not a link.
+const NO_SYMLINK_REFS: &str = "core.preferSymlinkRefs=false";
 /// CLI flag disabling git's pager.
 const NO_PAGER_FLAG: &str = "--no-pager";
 /// The git program, looked up in `$PATH`.
@@ -38,6 +51,10 @@ const NO_RECURSE: &str = "submodule.recurse=false";
 const EXIT_IGNORED: i32 = 0;
 /// Exit status of `git check-ignore` for a path that is not ignored.
 const EXIT_NOT_IGNORED: i32 = 1;
+/// Names the index git uses in place of its own.
+pub(crate) const INDEX_ENV: &str = "GIT_INDEX_FILE";
+/// Where git writes objects, and looks for them first.
+const OBJECTS_ENV: &str = "GIT_OBJECT_DIRECTORY";
 /// Start of a path given to `git check-ignore`, so that it never reads one
 /// as a pattern.
 const HERE: &str = "./";
@@ -69,6 +86,10 @@ pub enum Git {
         git_dir: PathBuf,
         /// The worktree's files.
         work_tree: PathBuf,
+        /// Used in place of the index in `git_dir`.
+        index: Option<PathBuf>,
+        /// Used in place of the objects of `git_dir`.
+        objects: Option<PathBuf>,
     },
 }
 
@@ -86,7 +107,28 @@ impl Git {
         Self::Worktree {
             git_dir: git_dir.to_path_buf(),
             work_tree: work_tree.to_path_buf(),
+            index: None,
+            objects: None,
         }
+    }
+
+    /// Like [`Self::in_worktree`], with the index at `index`.
+    pub(crate) fn with_index(git_dir: &Path, work_tree: &Path, index: &Path) -> Self {
+        Self::Worktree {
+            git_dir: git_dir.to_path_buf(),
+            work_tree: work_tree.to_path_buf(),
+            index: Some(index.to_path_buf()),
+            objects: None,
+        }
+    }
+
+    /// The same, but it writes objects only in `dir`, whose alternates name
+    /// where the others are.
+    pub(crate) fn writing_objects_in(mut self, dir: &Path) -> Self {
+        if let Self::Worktree { objects, .. } = &mut self {
+            *objects = Some(dir.to_path_buf());
+        }
+        self
     }
 
     /// Runs `git <args>` like [`Self::start`], unless the repository's config
@@ -145,7 +187,7 @@ impl Git {
         env: &[(&str, &str)],
         input: Option<&str>,
     ) -> Result<Output, GitError> {
-        let mut command = Command::new(GIT_PROGRAM);
+        let mut command = computer::program(GIT_PROGRAM).map_err(|e| could_not_run(args, &e))?;
         command.args(["-c", NO_RECURSE]);
         command.args(self.location_args());
         command
@@ -159,16 +201,27 @@ impl Git {
                 NO_PAGER_CONFIG,
                 "-c",
                 NO_PROTOCOL,
+                "-c",
+                NO_AUTO_GC,
+                "-c",
+                NO_AUTO_MAINTENANCE,
+                "-c",
+                NO_RERERE,
+                "-c",
+                NO_RELATIVE_PATHS,
+                "-c",
+                NO_SYMLINK_REFS,
             ])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG)
-            .envs(env.iter().copied());
-        output_with(&mut command, input).map_err(|e| GitError::Failed {
-            command: args.first().copied().unwrap_or_default().to_owned(),
-            message: format!("could not run git: {e}"),
-        })
+            .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG);
+        if let Self::Worktree { index, objects, .. } = self {
+            command.envs(index.iter().map(|index| (INDEX_ENV, index)));
+            command.envs(objects.iter().map(|objects| (OBJECTS_ENV, objects)));
+        }
+        command.envs(env.iter().copied());
+        output_with(&mut command, input).map_err(|e| could_not_run(args, &e))
     }
 
     /// Runs `git <args>` with extra environment variables; returns its
@@ -184,6 +237,18 @@ impl Git {
         self.execute(args, &[])
     }
 
+    /// Runs `git <args>`; returns its raw stdout, and what it said on stderr
+    /// without translating it.
+    pub(crate) fn run_with_warnings(&self, args: &[&str]) -> Result<(Vec<u8>, String), GitError> {
+        self.check_config()?;
+        let output = self.output(args, &[("LC_ALL", "C")], None)?;
+        if !output.status.success() {
+            return Err(failure(args, &output));
+        }
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        Ok((output.stdout, said))
+    }
+
     /// Runs `git <args>`; returns its trimmed stdout.
     pub fn run(&self, args: &[&str]) -> Result<String, GitError> {
         self.run_with_env(args, &[])
@@ -193,15 +258,27 @@ impl Git {
     /// trimmed stdout. For commands that read all of `input` before they
     /// print.
     pub fn run_with_input(&self, args: &[&str], input: &str) -> Result<String, GitError> {
+        self.run_with_env_and_input(args, &[], input)
+    }
+
+    /// [`Self::run_with_input`] with extra environment variables.
+    pub(crate) fn run_with_env_and_input(
+        &self,
+        args: &[&str],
+        env: &[(&str, &str)],
+        input: &str,
+    ) -> Result<String, GitError> {
         self.check_config()?;
-        let stdout = self.start(args, &[], Some(input))?;
+        let stdout = self.start(args, env, Some(input))?;
         Ok(String::from_utf8_lossy(&stdout).trim().to_owned())
     }
 
     fn location_args(&self) -> Vec<OsString> {
         match self {
             Self::In(dir) => vec!["-C".into(), dir.into()],
-            Self::Worktree { git_dir, work_tree } => {
+            Self::Worktree {
+                git_dir, work_tree, ..
+            } => {
                 let mut git_dir_arg = OsString::from("--git-dir=");
                 git_dir_arg.push(git_dir);
                 let mut work_tree_arg = OsString::from("--work-tree=");
@@ -211,6 +288,13 @@ impl Git {
                 vec!["-C".into(), work_tree.into(), git_dir_arg, work_tree_arg]
             }
         }
+    }
+}
+
+fn could_not_run(args: &[&str], why: &io::Error) -> GitError {
+    GitError::Failed {
+        command: args.first().copied().unwrap_or_default().to_owned(),
+        message: format!("could not run git: {why}"),
     }
 }
 

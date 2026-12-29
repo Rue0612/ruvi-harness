@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::chat::{Start, open, tests::start};
+use crate::help::HelpAccess;
 use crate::models_view::ModelsView;
 use crate::sign_in_view::SignInView;
 use crate::test_daemon::{Ruvi, fake};
@@ -71,6 +72,7 @@ async fn reopened_with(
             ruvi.host.clone(),
             &SignInView::default(),
             &ModelsView::default(),
+            &HelpAccess::default(),
         ),
     );
     tokio::spawn(async move { open(&host, &chats, target, worktree, start).await });
@@ -190,6 +192,7 @@ async fn a_message_sent_while_it_opens_waits() {
             ruvi.host.clone(),
             &SignInView::default(),
             &ModelsView::default(),
+            &HelpAccess::default(),
         ),
     );
     let (opening, worktree) = (chats.clone(), dir.path().join("worktree"));
