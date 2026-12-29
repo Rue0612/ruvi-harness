@@ -1,0 +1,705 @@
+{
+ "commit": "82eb535",
+ "scenarios": {
+  "question": [
+   {
+    "turns": [
+     {
+      "prompt": "How does an agent hear the project's rules?",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__search_text",
+          "input": {
+           "text": "agent_rules::tell"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__read_symbol",
+          "input": {
+           "path": "crates/ruvi-harnessd/src/agent_rules.rs",
+           "qualname": "tell"
+          }
+         }
+        ]
+       },
+       {
+        "text": "The daemon builds the text in agent_rules::tell and gives it once, before the first message of a conversation: your rules from config.toml first, then the project's AGENTS.md as you saved it. The daemon builds the text in agent_rules::tell and gives it once, before the first message of a conversation: your rules from config.toml first, then the project's AGENTS.md as you saved it. "
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "fix": [
+   {
+    "turns": [
+     {
+      "prompt": "The last line of the rules told to agents should be `The user's rules end here.` Change it and run the checks.",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__search_text",
+          "input": {
+           "text": "The rules end here"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__repo_map",
+          "input": {
+           "path_prefix": "crates/ruvi-harnessd/src/agent_"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__read_symbol",
+          "input": {
+           "path": "crates/ruvi-harnessd/src/agent_rules.rs",
+           "qualname": "tell"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_rules.rs"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Edit",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_rules.rs",
+           "old_string": "const END: &str = \"The rules end here.\";",
+           "new_string": "const END: &str = \"The user's rules end here.\";"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_cargo",
+          "input": {
+           "args": [
+            "fmt",
+            "--check"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_git",
+          "input": {
+           "args": [
+            "diff"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_git",
+          "input": {
+           "args": [
+            "log",
+            "--stat",
+            "-n",
+            "5"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "text": "Changed END in agent_rules.rs. The format check passes."
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "long-chat": [
+   {
+    "turns": [
+     {
+      "prompt": "Where is the list of tools an agent may call?",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__search_text",
+          "input": {
+           "text": "AGENT_TOOLS"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_mcp_service.rs"
+          }
+         }
+        ]
+       },
+       {
+        "text": "AGENT_TOOLS in agent_mcp_service.rs, an allowlist."
+       }
+      ]
+     },
+     {
+      "prompt": "And how does the list reach the agent's program?",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__read_symbol",
+          "input": {
+           "path": "crates/ruvi-harnessd/src/backend/mcp_server.rs",
+           "qualname": "non_edit_agent_tools"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/backend/mcp_server.rs"
+          }
+         }
+        ]
+       },
+       {
+        "text": "The daemon hands an MCP server spec at session start."
+       }
+      ]
+     },
+     {
+      "prompt": "What is told to the agent before the first message?",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/supervisor_start.rs"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_rules.rs"
+          }
+         }
+        ]
+       },
+       {
+        "text": "The rules, and what happened to a chat that goes on."
+       }
+      ]
+     },
+     {
+      "prompt": "Which of those tools edit files?",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_mcp_service.rs"
+          }
+         }
+        ]
+       },
+       {
+        "text": "edit_slice, edit_symbol and create_file."
+       }
+      ]
+     },
+     {
+      "prompt": "How is the output of a command made shorter?",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__list_files",
+          "input": {
+           "path": "crates/ruvi-harnessd/src/"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_shell_git.rs"
+          }
+         }
+        ]
+       },
+       {
+        "text": "The first lines, a count of the rest, then the status line."
+       }
+      ]
+     },
+     {
+      "prompt": "Look at the start of the supervisor again. What fails closed there?",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/supervisor_start.rs"
+          }
+         }
+        ]
+       },
+       {
+        "text": "A missing program path or a failed worktree read stops the start."
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "second-chat": [
+   {
+    "turns": [
+     {
+      "prompt": "The last line of the rules told to agents should be `The user's rules end here.` Change it and run the checks.",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__search_text",
+          "input": {
+           "text": "The rules end here"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__repo_map",
+          "input": {
+           "path_prefix": "crates/ruvi-harnessd/src/agent_"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__read_symbol",
+          "input": {
+           "path": "crates/ruvi-harnessd/src/agent_rules.rs",
+           "qualname": "tell"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_rules.rs"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Edit",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_rules.rs",
+           "old_string": "const END: &str = \"The rules end here.\";",
+           "new_string": "const END: &str = \"The user's rules end here.\";"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_cargo",
+          "input": {
+           "args": [
+            "fmt",
+            "--check"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_git",
+          "input": {
+           "args": [
+            "diff"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_git",
+          "input": {
+           "args": [
+            "log",
+            "--stat",
+            "-n",
+            "5"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "text": "Changed END in agent_rules.rs. The format check passes."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "only_count_this": true,
+    "turns": [
+     {
+      "prompt": "Where do I change how the rules are introduced to an agent?",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__search_text",
+          "input": {
+           "text": "The rules end here"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__repo_map",
+          "input": {
+           "path_prefix": "crates/ruvi-harnessd/src/agent_"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__read_symbol",
+          "input": {
+           "path": "crates/ruvi-harnessd/src/agent_rules.rs",
+           "qualname": "tell"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/supervisor_start.rs"
+          }
+         }
+        ]
+       },
+       {
+        "text": "In agent_rules::tell, called from the supervisor when it starts an agent."
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "team": [
+   {
+    "turns": [
+     {
+      "prompt": "Plan a team to make command output shorter.",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__repo_map",
+          "input": {
+           "path_prefix": "crates/ruvi-harnessd/src/agent_shell"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__propose_team",
+          "input": {
+           "plan": "# Shorter command output\n\n## Git\nShorten long `git` output.\n\n## Cargo\nShorten long `cargo` output.\n"
+          }
+         }
+        ]
+       },
+       {
+        "text": "The plan waits for your yes."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "team": true,
+    "turns": [
+     {
+      "prompt": "Your task: shorten long `git` output. The other agent has `cargo`.",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__search_text",
+          "input": {
+           "text": "fn answer",
+           "path": "crates/ruvi-harnessd/src/"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_shell_git.rs"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_git",
+          "input": {
+           "args": [
+            "diff"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "text": "Done."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "team": true,
+    "turns": [
+     {
+      "prompt": "Your task: shorten long `cargo` output. The other agent has `git`.",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__search_text",
+          "input": {
+           "text": "fn answer",
+           "path": "crates/ruvi-harnessd/src/"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_shell_cargo.rs"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_git",
+          "input": {
+           "args": [
+            "diff"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "text": "Done."
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "build-then-plan": [
+   {
+    "turns": [
+     {
+      "prompt": "The last line of the rules told to agents should be `The user's rules end here.` Change it and run the checks.",
+      "steps": [
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__search_text",
+          "input": {
+           "text": "The rules end here"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__repo_map",
+          "input": {
+           "path_prefix": "crates/ruvi-harnessd/src/agent_"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__read_symbol",
+          "input": {
+           "path": "crates/ruvi-harnessd/src/agent_rules.rs",
+           "qualname": "tell"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Read",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_rules.rs"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "Edit",
+          "input": {
+           "file_path": "/tmp/ruvi-token-run/project/crates/ruvi-harnessd/src/agent_rules.rs",
+           "old_string": "const END: &str = \"The rules end here.\";",
+           "new_string": "const END: &str = \"The user's rules end here.\";"
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_cargo",
+          "input": {
+           "args": [
+            "fmt",
+            "--check"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_git",
+          "input": {
+           "args": [
+            "diff"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "tools": [
+         {
+          "name": "mcp__ruvi-harness__shell_git",
+          "input": {
+           "args": [
+            "log",
+            "--stat",
+            "-n",
+            "5"
+           ]
+          }
+         }
+        ]
+       },
+       {
+        "text": "Changed END in agent_rules.rs. The format check passes."
+       }
+      ]
+     },
+     {
+      "prompt": "Explain what you changed.",
+      "steps": [
+       {
+        "text": "The line that ends the rules now says whose they are."
+       }
+      ],
+      "mode": "plan"
+     }
+    ]
+   }
+  ]
+ }
+}

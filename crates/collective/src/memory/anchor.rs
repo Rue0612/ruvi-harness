@@ -145,8 +145,9 @@ pub enum Anchor {
         /// Whitespace- and comment-insensitive hash of the symbol's syntax tree.
         hash: TaggedHash,
     },
-    /// No code anchor; allowed only with decay.
-    Repo,
+    /// No code anchor; allowed only with decay. Braces, so that serde refuses
+    /// unknown fields here too.
+    Repo {},
 }
 
 impl Anchor {
@@ -176,7 +177,7 @@ impl Anchor {
                 }
                 Ok(())
             }
-            Self::Repo => Ok(()),
+            Self::Repo {} => Ok(()),
         }
     }
 
@@ -192,7 +193,7 @@ impl Anchor {
             Self::File { blob: expected, .. } | Self::Symbol { hash: expected, .. } => {
                 current == Some(expected)
             }
-            Self::Repo => true,
+            Self::Repo {} => true,
         }
     }
 }

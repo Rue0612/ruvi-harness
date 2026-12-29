@@ -65,6 +65,7 @@ impl CommandConsole for ZoneCProgram {
             program: self.program,
             target_dir: None,
             home: None,
+            fixed: &[],
             env: &[],
             timeout: DEFAULT_CONSOLE_TIMEOUT,
         };
