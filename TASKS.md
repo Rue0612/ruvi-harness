@@ -52,6 +52,8 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] A call by a name that the standard library has too is not a sure link ([decision 0108](./docs/decisions/0108-a-common-name-proves-no-link.md))
 - [ ] The review map tells an unsure link from a sure one
 - [ ] Whose method a call is, from the types written in the code
+- [ ] The code map next, in this order. First, agents can ask it who uses something and what may break (being built)
+- [ ] Then your own map, opened on what changed since your last look
 - [ ] Code map in levels: programs, then their parts, then functions. The drawing comes first
 - [ ] Follow an action step by step, for you and for agents
 - [ ] The map of all projects, and the messages between programs
