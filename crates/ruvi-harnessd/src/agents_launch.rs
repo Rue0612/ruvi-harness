@@ -67,6 +67,8 @@ pub struct LaunchInputs<'a> {
     pub config: &'a BackendConfig,
     /// The fresh worktree the agent works in.
     pub worktree: &'a AgentWorktree,
+    /// It may not change that worktree.
+    pub only_reads: bool,
     /// The repository's worktrees.
     pub store: &'a WorktreeStore,
     /// The agent's own git directory, inside `agent_dir`, filled by
@@ -215,15 +217,15 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let (proxy, mcp, secrets, canary_env) =
         start_servers(input, &agent_dir, &dirs, Arc::clone(&kill_target))?;
 
-    let path_var = config.search_path();
+    let (path_var, helper_dir) = (config.search_path(), shim::git_helper_dir()?);
     let tools: Vec<PathBuf> = tool_paths(config);
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
     let (ro_refs, writable_refs) = (path_pairs(&home.read_only), path_pairs(&home.writable));
-    let helper_dir = shim::git_helper_dir()?;
     let home_str = dirs.home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let spec = ZoneASpec {
+        read_only_worktree: input.only_reads,
         worktree: &worktree.path,
         git: input.git.zone(),
         tmp_dir: &dirs.tmp_dir,

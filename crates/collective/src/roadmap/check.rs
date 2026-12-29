@@ -12,7 +12,7 @@ const MAX_NEEDS: usize = 40;
 /// Longest id, number, or name of a service, in characters.
 const MAX_ID_CHARS: usize = 60;
 /// Longest name, stage or owner, in characters.
-const MAX_TEXT_CHARS: usize = 200;
+pub(super) const MAX_TEXT_CHARS: usize = 200;
 
 /// One thing wrong with a roadmap. A task is named by its place, from 1.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

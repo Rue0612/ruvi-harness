@@ -6,7 +6,10 @@
 //! whoever shows them must also show their invisible characters.
 
 mod check;
+mod markdown;
 
+#[cfg(test)]
+mod markdown_tests;
 #[cfg(test)]
 mod tests;
 

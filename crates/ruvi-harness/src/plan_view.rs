@@ -65,6 +65,7 @@ impl Open {
             cursor: None,
             selectable: None,
             field: None,
+            copy: None,
             keys,
         }
     }

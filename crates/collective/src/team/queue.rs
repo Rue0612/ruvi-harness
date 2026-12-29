@@ -22,7 +22,7 @@ impl Team {
                 | Stage::Review { .. },
             ) => true,
             Some(Stage::Open) => came_first && self.state(id) == Some(TaskState::Next),
-            Some(Stage::Stuck | Stage::Done) | None => false,
+            Some(Stage::Stuck | Stage::Done | Stage::LeftOut) | None => false,
         };
         self.plan
             .tasks

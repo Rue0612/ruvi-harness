@@ -11,6 +11,7 @@ fn edit(dir: &Path) -> Edit {
     Edit {
         socket: dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME).into(),
         goal: "goal-5".to_owned(),
+        task: None,
         hash: "0123456789abcdef".to_owned(),
         text: TEXT.to_owned(),
     }

@@ -1,6 +1,6 @@
 # 0106. Each turn writes the state of its chat's work
 
-Accepted, 2026-12-29
+Accepted, 2026-12-29. Changed by [0110](./0110-one-chat-for-each-project.md): the agent of the project's chat reads what the capsules say.
 
 **Decision:** when a turn ends, the daemon writes the chat's `TaskCapsule` with code, so it costs no tokens.
 

@@ -9,9 +9,10 @@ Accepted, 2026-12-29. Changes §3 and §8 of the [memory design](../memory-desig
 - **A note says which task found it,** because an agent's note is only for that task until it is promoted (§4).
 - **A place or a command can reach other tasks,** when you say yes to it. The design let a note pass only with a surprising result, which "the daily limit is counted in `day_spend.rs`" never has. It must name an exact place or a command that worked, never give an overview.
 - **A place that the code map already finds is no note.** The daemon checks it, never a model: it searches the map's file and symbol names for the words of the title, without the name of the place itself. When the place is among the first results, the note is refused. What stays is what names don't tell, such as "search is called `picker` here". The map holds symbols of Rust only, so in other files the check sees just file names. It also can't answer who calls what, since many links aren't resolved.
+- **The daemon writes a note by itself** when a test that used to pass fails with a change (§5). It goes to other tasks without your yes, because no model wrote it and it names only code that you accepted. An agent can still fake a failure, by making a test fail on purpose. The worst it gets is a wrong note that names two real places, never a text of its own.
 - **Limits of a note:** 2 KiB of text and 1 to 8 anchors.
 
-**In the event log:** `note_created` can name the observation it is about, `confirmed` is your yes, and a `tombstone` says why. Nothing had written this format yet, so it is still version 1.
+**In the event log:** `note_created` can name the observation it is about and how much of a surprise it was, `observation` has the hashes of the failed tests, `confirmed` is your yes, and a `tombstone` says why. No release has written this format, and a log without the newer fields still reads, so it is still version 1.
 
 **Order of the writes:** the event of a new note goes before its file, and the tombstone of a purge before the deletion. A crash in between leaves an event without a file, which is reported and ignored, or a purge that ends the next time the memory opens.
 

@@ -159,7 +159,8 @@ fn what_the_user_accepted_stays_and_the_other_side_gives_up_in_the_end() {
     let closed = team.work("show").unwrap().closed();
     let why = Why::SameFailure(failure());
     let agent = "show-1".to_owned();
-    assert_eq!(closed, [Closed { agent, why }]);
+    let tokens = Some(0);
+    assert_eq!(closed, [Closed { agent, why, tokens }]);
     assert!(team.ready().contains(&"show"), "a new agent takes it");
     assert_eq!(team.state("count"), Some(TaskState::Done));
 }

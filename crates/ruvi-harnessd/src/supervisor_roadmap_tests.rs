@@ -7,7 +7,7 @@ use collective::private_fs::PRIVATE_FILE_MODE;
 use collective::roadmap::{MAX_ROADMAP_BYTES, MAX_TASKS, Roadmap};
 use serde_json::{Value, json};
 
-use super::ROADMAPS_DIR;
+use super::{ROADMAPS_DIR, TASKS_FILE};
 use crate::supervisor::{GlobalQuotas, INTERNAL_ERROR, INVALID_PARAMS, Supervisor};
 
 struct Fixture {
@@ -147,4 +147,40 @@ fn a_damaged_file_is_named_and_never_replaced() {
     fs::remove_file(&file).unwrap();
     std::os::unix::fs::symlink(&outside, &file).unwrap();
     assert_eq!(all.read("one").unwrap_err().0, INTERNAL_ERROR);
+}
+
+#[test]
+fn an_import_offers_the_new_tasks_and_writes_nothing() {
+    let all = Fixture::new();
+    let first = all.write(Roadmap::EXAMPLE, "").unwrap();
+    let list = all.tmp.path().join("one").join(TASKS_FILE);
+    fs::write(
+        &list,
+        "## Soon\n- [ ] `T8.1` Old\n- [ ] `T8.3` New. Needs `T8.1`.",
+    )
+    .unwrap();
+    let offer = all.ask("one", "roadmap/import", json!({})).unwrap();
+    assert_eq!(offer["added"], 1);
+    assert_eq!(offer["from"], first["text"]);
+    assert_eq!(offer["tasks"][3]["task"]["name"], "New");
+    assert_eq!(offer["tasks"][3]["status"], "waits");
+    assert_eq!(all.read("one").unwrap(), first);
+    let text = |part: &str| offer[part].as_str().unwrap();
+    all.write(text("text"), text("from")).unwrap();
+    let again = all.ask("one", "roadmap/import", json!({})).unwrap();
+    assert_eq!(again["added"], 0);
+}
+
+#[test]
+fn an_import_never_follows_a_link_out_of_the_project() {
+    let all = Fixture::new();
+    let import = || all.ask("one", "roadmap/import", json!({})).unwrap_err();
+    assert!(import().1.contains("not in this project"));
+    let outside = all.tmp.path().join("outside.md");
+    fs::write(&outside, "- [ ] a secret").unwrap();
+    std::os::unix::fs::symlink(&outside, all.tmp.path().join("one").join(TASKS_FILE)).unwrap();
+    let (code, why) = import();
+    assert_eq!(code, INVALID_PARAMS);
+    assert!(why.contains("it is a link"), "{why}");
+    assert!(!why.contains("secret"), "{why}");
 }

@@ -45,6 +45,7 @@ pub(crate) fn models_of(
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &zone.work,
         git: zone.git(),
         tmp_dir: &zone.tmp,

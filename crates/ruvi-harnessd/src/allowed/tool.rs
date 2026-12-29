@@ -14,6 +14,7 @@ use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, ExecutionMode, find_executab
 use serde_json::{Value, json};
 
 use super::command::ExactCommand;
+use super::requests::{AccessRequests, Who};
 use super::store::{Allowed, AllowedCommands};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_shell_cargo_zone::cargo_env;
@@ -33,6 +34,8 @@ const PLAN_REFUSAL: &str = "these commands do not run in Plan mode";
 /// Refusal of a text that isn't on the list.
 const NOT_ALLOWED: &str =
     "the user did not allow this command; call without `command` for the exact texts";
+/// The list, while it is empty.
+const NOTHING: &str = "the user allowed no command yet";
 /// Refusal of any other argument.
 const BAD_ARGUMENTS: &str = "allowed_command takes only `command`, one exact text of its list";
 /// Refusal while the list can't be read.
@@ -53,8 +56,10 @@ pub trait CommandRunner: Send + Sync + Debug {
 pub struct AllowedIn {
     /// The lists of every project.
     pub store: AllowedCommands,
-    /// The agent's project.
-    pub root: PathBuf,
+    /// What each agent may run once.
+    pub requests: AccessRequests,
+    /// The agent, and its project.
+    pub who: Who,
     /// The agent's worktree.
     pub worktree: PathBuf,
 }
@@ -88,13 +93,6 @@ impl AllowedCommandTool {
         }
     }
 
-    /// Whether the agent sees the tool: once the user allowed a command, in
-    /// Plan and Build turns alike (decision `0104`).
-    #[must_use]
-    pub fn is_offered(&self) -> bool {
-        self.list().is_ok_and(|list| !list.is_empty())
-    }
-
     /// Runs the command of `arguments`, or lists all without one.
     ///
     /// # Errors
@@ -105,19 +103,26 @@ impl AllowedCommandTool {
         }
         let asked = asked_command(arguments)?;
         let list = self.list()?;
+        let AllowedIn { requests, who, .. } = &self.project;
+        let once = requests.once(who);
         let Some(asked) = asked else {
-            let lines: Vec<String> = list.iter().map(|allowed| self.line(allowed)).collect();
-            return Ok(AllowedAnswer::List(lines.join("\n")));
+            return Ok(AllowedAnswer::List(self.lines(&list, &once)));
         };
-        let allowed = list
-            .iter()
-            .find(|allowed| allowed.command().text() == asked)
-            .ok_or(NOT_ALLOWED)?;
+        let is_it = |allowed: &&Allowed| allowed.command().text() == asked;
+        let always = list.iter().find(is_it);
+        let allowed = always.or_else(|| once.iter().find(is_it));
+        let allowed = allowed.ok_or(NOT_ALLOWED)?;
         if let Some(changed) = allowed.changed_in(&self.project.worktree).first() {
             return Err(format!(
                 "`{changed}` changed since the user allowed `{asked}`, so it does not run"
             ));
         }
+        // Used up before it runs, so two calls at once don't share it.
+        let used = always.is_none().then(|| requests.use_once(who, asked));
+        let allowed = match &used {
+            None => allowed,
+            Some(once) => once.as_ref().ok_or(NOT_ALLOWED)?,
+        };
         let command = allowed.command();
         let run = self.runner.run(command, &allowed.texts())?;
         let body = first_lines(&run, MAX_LINES);
@@ -129,10 +134,29 @@ impl AllowedCommandTool {
     }
 
     fn list(&self) -> Result<Vec<Allowed>, String> {
-        self.project.store.list(&self.project.root).map_err(|err| {
-            say(format_args!("{err}"));
-            NO_LIST.to_owned()
-        })
+        self.project
+            .store
+            .list(&self.project.who.root)
+            .map_err(|err| {
+                say(format_args!("{err}"));
+                NO_LIST.to_owned()
+            })
+    }
+
+    /// What the agent may run, one on each line.
+    fn lines(&self, always: &[Allowed], once: &[Allowed]) -> String {
+        let not_always = |once: &&Allowed| {
+            let same = |always: &Allowed| always.command().text() == once.command().text();
+            !always.iter().any(same)
+        };
+        let once = once.iter().filter(not_always);
+        let once = once.map(|once| format!("{} [once]", self.line(once)));
+        let always = always.iter().map(|allowed| self.line(allowed));
+        let lines: Vec<String> = always.chain(once).collect();
+        if lines.is_empty() {
+            return NOTHING.to_owned();
+        }
+        lines.join("\n")
     }
 
     fn line(&self, allowed: &Allowed) -> String {

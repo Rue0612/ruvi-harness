@@ -46,6 +46,7 @@ impl Fixture {
             unread: false,
             memory: 0,
             works_for: WorksFor::default(),
+            talk: Talk::default(),
         };
         let hold = self.chats.hold(&key).unwrap();
         self.chats.store(&hold, &chat).unwrap();
@@ -65,6 +66,7 @@ fn block(writer: &str, block: u64, text: &str) -> Block {
         kind: "agent".to_owned(),
         text: text.to_owned(),
         names: None,
+        at: None,
     }
 }
 
@@ -444,6 +446,7 @@ fn leftover_staged_delete_is_hidden_and_swept_without_following_symlinks() {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        talk: Talk::default(),
     };
     fs::write(
         leftover.join(CHAT_FILE),
