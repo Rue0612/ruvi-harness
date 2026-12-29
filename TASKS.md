@@ -60,7 +60,10 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 **1.3 Memory** ([design](./docs/memory-design.md)). Needs the MCP socket from 1.4.
 - [x] Notes, event log and single writer, on by default ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md))
 - [x] The daemon opens each project's memory, with a switch for each project
-- [ ] Trust set by the daemon, promotion, surprise and decay
+- [x] The daemon notes by itself which test failed with which change, with surprise, promotion and decay
+- [ ] Agents get the titles that fit their task and `memory_search`; a note that is used lasts longer
+- [ ] Agents propose notes with `memory_propose`, and you say yes on one card at the end of a task
+- [ ] Surprise of a test outside the blast radius of an edit, once the code graph resolves more links
 - [ ] Quarantine and purge
 - [ ] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`

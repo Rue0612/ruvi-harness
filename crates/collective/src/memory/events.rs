@@ -32,19 +32,21 @@ const SEQ_NAME_WIDTH: usize = 20;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventKind {
-    /// A note's file is about to be written. `evidence` is the `seq` of the
-    /// observation the note is about, whose surprise decides promotion and
-    /// first strength (§5).
+    /// A note's file is about to be written. The surprise of its `evidence`
+    /// decides promotion and first strength (§5).
     NoteCreated {
         note_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        evidence: Option<u64>,
+        evidence: Option<Evidence>,
     },
-    /// A command was observed passing or failing on a tree.
+    /// A command was observed passing or failing on a tree. `failed` has the
+    /// hashes of the tests that failed, when they are known and few.
     Observation {
         key: String,
         pass: bool,
         tree: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        failed: Vec<String>,
     },
     /// A note was served to a task.
     Served { note_id: String, task_id: String },
@@ -62,6 +64,16 @@ pub enum EventKind {
         reason: PurgeReason,
         content_hash: String,
     },
+}
+
+/// The observation a note is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    /// Its `seq`.
+    pub seq: u64,
+    /// How surprising it was when it happened, in thousandths of a bit.
+    pub millibits: u32,
 }
 
 /// Why a note was purged (§4 and §5).
