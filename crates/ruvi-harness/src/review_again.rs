@@ -231,7 +231,7 @@ impl Tests {
             (Arc::clone(&waiting.opened), waiting.flow.clone(), nodes)
         };
         if let Some(flow) = flow.filter(|_| !nodes.is_empty()) {
-            let nodes = opened.mutations.changed(&flow, nodes);
+            let nodes = opened.checks.changed(&flow, nodes);
             update(host, &flow, &json!({ "upsertNodes": nodes })).await;
         }
     }

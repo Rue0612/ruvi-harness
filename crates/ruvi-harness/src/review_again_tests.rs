@@ -158,7 +158,7 @@ impl Fixture {
             nodes: Vec::new(),
             accepted: Accepted::default(),
             outcomes: self.reviews.outcomes.clone(),
-            mutations: self.reviews.mutations.clone(),
+            checks: self.reviews.checks.clone(),
         });
         self.reviews
             .proposed(&target, review, &work.base, work.head.clone())

@@ -30,6 +30,8 @@ pub const DEFAULT_CHECKPOINT_MESSAGE: &str = "Checkpoint";
 
 /// Default most functions one mutation run breaks.
 pub const DEFAULT_MAX_MUTATED_FUNCTIONS: usize = 10;
+/// Default [`HarnessConfig::max_search_tokens`].
+pub const DEFAULT_MAX_SEARCH_TOKENS: usize = 20_000;
 
 /// Default most sensitive values of a worktree's `.env` an agent starts with.
 pub const DEFAULT_MAX_ENV_SECRETS: usize = 1000;
@@ -141,6 +143,9 @@ pub struct HarnessConfig {
     pub max_finished_worktrees: usize,
     /// Most changed functions one mutation run breaks. Each costs a build.
     pub max_mutated_functions: usize,
+    /// About how many tokens of a change one search for problems reads
+    /// (harness decision `0109`).
+    pub max_search_tokens: usize,
     /// Most sensitive values a worktree's `.env` may have. Above it the agent
     /// is not started, as the secret check's memory grows with each one.
     pub max_env_secrets: usize,
@@ -197,6 +202,7 @@ impl Default for HarnessConfig {
             max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
+            max_search_tokens: DEFAULT_MAX_SEARCH_TOKENS,
             max_env_secrets: DEFAULT_MAX_ENV_SECRETS,
             access_waiting: DEFAULT_ACCESS_WAITING,
             access_each_task: DEFAULT_ACCESS_EACH_TASK,

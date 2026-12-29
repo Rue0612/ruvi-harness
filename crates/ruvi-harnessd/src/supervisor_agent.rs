@@ -208,7 +208,7 @@ impl Supervisor {
             }
         })?;
         let quota_problem = self.turn_quota_problem(agent_problem);
-        let plan_is_out = self.note_plan(slot, &report, &paid);
+        let plan_is_out = self.note_plan(&slot.info.backend, &report, &paid);
         Ok(TurnOutcome {
             images: agent_images::made(&before, self.images_of(slot)),
             report,

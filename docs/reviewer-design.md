@@ -1,6 +1,6 @@
 # Reviewer design
 
-Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md), and [0109](./decisions/0109-keys-that-look-for-problems.md) for how it looks). Built: the signals of §1, except the rows marked "later", the pairing of §2, and §3.
+Decided, 2026-12-23 ([decision 0010](./decisions/0010-reviewer-proves-findings.md), and [0109](./decisions/0109-keys-that-look-for-problems.md) for how it looks). Built: the signals of §1, except the rows marked "later", the pairing of §2, §3 and §4.
 
 ## 1. Signals, at 0 tokens
 
@@ -69,10 +69,15 @@ Other references, pointers, `!` and `impl Trait` get none, and neither does a bo
 
 ## 4. The model
 
+Press `f` anywhere on the review map, or choose **Find problems with another AI** in its right-click menu. A question lists the agents, with their models and sites. Nothing is sent before you pick one, and "Not now" is selected.
+
 Each part is one turn, with no tools:
 - **It gets** your goal, the signals, the diff without tests, and the lines that call the changed code. It never gets the author agent's summary, which could argue for its own change.
-- **It answers** with up to five findings: file, line, one sentence and, if possible, a test.
+- **It isn't sent** a part that looks like a secret. The question and the first box say how many were left out.
+- **It answers** with up to five findings: file, line and one sentence. The test of each one comes with section 5, not built yet.
 - **Before each part,** you see the estimated tokens and the hosts the agent can reach.
+- **A long change** is read in parts, the riskiest functions first. `max_search_tokens` limits each part, and `f` then goes on with what was not read.
+- **It can't be stopped** once it began: it is a single turn, with a time limit.
 - **The limit** on what it reads and the single turn bound the cost. The agent's own spend cap (decision 0008) is only checked between turns.
 
 Estimated tokens to read, at 3.5 bytes each, give or take 30%:
@@ -84,9 +89,11 @@ Estimated tokens to read, at 3.5 bytes each, give or take 30%:
 | harness #93 | 3,800 | 8,100 | 26,000 |
 | ruvi #160 | 7,000 | 19,500 | 128,000 |
 
-The agent's own prompt and its answer come on top. Measure them on a real run before building this part.
+The agent's own prompt and its answer come on top, and the question says so. They were not measured with a real model yet.
 
 ## 5. Proof
+
+Not built yet: until then every finding shows as "not proven".
 
 The harness runs each finding's test twice on the old code and twice on the new code.
 
@@ -110,6 +117,6 @@ A finding without a test, or with two different results on the same code, is a s
 
 ## 7. Where findings show
 
-- **Map:** on the box of its function, with a filter for them. A finding outside the changed functions goes on the box of its file, or on the first one.
-- **Code:** a comment on the line (Ruvi decision 0031).
+- **Map:** on the box of its function, after what the author agent says and before what the harness checked, with a filter for them (`AI found 2`). A finding outside the changed functions goes on the box of its file, or on the first one.
+- **Code:** in the note of its function, above the changed lines (Ruvi decision 0031).
 - **The test** opens read-only. Still to check: whether Ruvi can open a file outside the project.

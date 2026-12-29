@@ -324,6 +324,8 @@ impl Supervisor {
             "review/join" => self.handle_review_join(params),
             "review/proofs" => self.handle_review_proofs(params),
             "review/mutants" => self.handle_review_mutants(params),
+            "review/search_plan" => self.handle_search_plan(params),
+            "review/search" => self.handle_search(params),
             "review/explain" => self.handle_review_explain(params),
             "review/words" => self.handle_review_words(params),
             "review/explain_cancel" => self.handle_review_explain_cancel(&params),

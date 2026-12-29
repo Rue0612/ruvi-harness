@@ -157,8 +157,8 @@ fn a_turn_becomes_cohorts_risks_and_links() {
         ]
     );
     let actions = flow["actions"].as_array().unwrap();
-    assert_eq!(actions.len(), 1);
-    assert_eq!(actions[0]["id"], MUTATE_ACTION_ID);
+    let ids: Vec<&Value> = actions.iter().map(|action| &action["id"]).collect();
+    assert_eq!(ids, [MUTATE_ACTION_ID, FIND_ACTION_ID]);
     let disk = node(&flow, "sym:src/store.rs:Disk:struct");
     assert_eq!(disk["group"], "Data / Types");
     assert_eq!(disk["title"], "Disk · L1–3");

@@ -10,11 +10,12 @@ use crate::proofs::PROOFS_TAG;
 
 use super::change_line::{change_card, counted, summary_card, verb};
 use super::hidden::HAS_HIDDEN;
+use super::map_keys::actions;
 use super::runs::{self, HAS_RUNS};
 use super::{
     Cohort, FLOW_TITLE, Item, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_NODE_BODY_CHARS,
-    MAX_NODE_TITLE_CHARS, MUTATE_ACTION_ID, MUTATE_HINT, MUTATE_KEY, SUMMARY_NODE_ID,
-    SYMBOLS_FIELD, SameCode, Status, WalkthroughInput, add_line, clip, file_cohort, node_of,
+    MAX_NODE_TITLE_CHARS, SUMMARY_NODE_ID, SYMBOLS_FIELD, SameCode, Status, WalkthroughInput,
+    add_line, clip, file_cohort, node_of,
 };
 
 /// Whole-change facts for the summary node.
@@ -115,7 +116,7 @@ pub(crate) fn flow(
         "edges": edges,
         "active": SUMMARY_NODE_ID,
         "mode": "map",
-        "actions": mutable.then(mutate_action).into_iter().collect::<Vec<_>>(),
+        "actions": actions(mutable),
         "filters": [
             { "id": Status::Added.tag(), "label": "Added", "style": Status::Added.style() },
             { "id": Status::Changed.tag(), "label": "Changed", "style": Status::Changed.style() },
@@ -124,17 +125,6 @@ pub(crate) fn flow(
             { "id": PROOFS_TAG, "label": "Proofs", "style": "ok" },
         ],
         (SYMBOLS_FIELD): symbols,
-    })
-}
-
-/// The key of the whole map that runs mutation testing
-/// (`docs/reviewer-design.md` §3).
-fn mutate_action() -> Value {
-    json!({
-        "id": MUTATE_ACTION_ID,
-        "label": "Test the tests",
-        "hint": MUTATE_HINT,
-        "key": MUTATE_KEY,
     })
 }
 

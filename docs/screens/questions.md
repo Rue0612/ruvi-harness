@@ -16,6 +16,7 @@ To ask before something that can't be taken back, or that only you may allow.
 | `Delete chat <id>?`, `Stop and delete chat <id>?` | `Cancel`, then `Delete` or `Stop and delete` | `Cancel` | danger |
 | `Restart the harness now?` | `Cancel`, `Restart now` | `Cancel` | caution |
 | `Use <teams> in <project>?` | `Not yet`, `Use them` | `Not yet` | plain |
+| `Which AI looks for problems?`, on a review's map | `Not now`, then one for each agent and model | `Not now` | caution: the changed code goes to that AI's company |
 | About a plan or a task of a team | depends, with `Not now` | `Not now` | plain; `Stop this goal?` is caution |
 
 The kind (`kind` in `ui/confirm`) says what a yes risks: caution for a permission or work that stops, in the warning color, and danger for what is gone for good, in the error color with `Can't be undone`. It changes only the look, and Ruvi 0.3.3 and older ignore it. Ruvi writes `Plugin ruvi-harness` beside every title, so you know who asks. A dialog waits for Normal mode and for you to stop typing, and answers only after all of it was on the screen.

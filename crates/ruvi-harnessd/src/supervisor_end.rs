@@ -63,7 +63,7 @@ struct Restart {
 fn kind_of(method: &str) -> Kind {
     match method {
         "agent/start" | "agent/prompt" | "chat/continue" | "review/explain" | "review/words"
-        | "team/answer" => Kind::Turn,
+        | "review/search" | "team/answer" => Kind::Turn,
         "sign_in/start" => Kind::SignIn,
         "review/proofs" | "review/mutants" => Kind::Proof,
         "agent/list" | "turn/watch" => Kind::Watch,

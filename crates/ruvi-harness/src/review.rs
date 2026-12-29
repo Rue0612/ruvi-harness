@@ -122,7 +122,7 @@ pub async fn after_turn(
         nodes: Vec::new(),
         accepted: reviews.accepted.clone(),
         outcomes: reviews.outcomes.clone(),
-        mutations: reviews.mutations.clone(),
+        checks: reviews.checks.clone(),
     });
     let head = work.head.clone();
     reviews
@@ -138,7 +138,7 @@ pub async fn after_turn(
         Ok(answer) => {
             let id = &answer["flow"];
             reviews
-                .mutations
+                .checks
                 .opened(id, target, (&work.base, &work.head), &flow);
             let nodes = (raw_nodes, nodes_of(&flow));
             reviews.tests.mapped(host, shown.review, id, nodes);

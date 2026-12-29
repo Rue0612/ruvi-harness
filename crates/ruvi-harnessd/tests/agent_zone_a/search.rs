@@ -1,0 +1,67 @@
+//! `review/search` end to end, on the fake driver: the AI that looks for
+//! problems gets the change as text in an empty zone, asked once and paid once.
+
+use serde_json::{Value, json};
+
+use super::explain::{skip, worktree_of};
+use super::{BACKEND, Fixture, PRIVATE_ENV, USAGE_TOKENS, call, start_agent};
+
+/// How the daemon's question starts.
+pub const SEARCH_PROMPT_START: &str = "You are looking for mistakes";
+const LIB: &str = "src/half.rs";
+const NEW_LIB: &str = "pub fn half(n: u32) -> u32 {\n    n / 3\n}\n";
+
+/// What the fake driver answers to it: what it can reach, on the changed line.
+pub fn answer(prompt: &str, mode: &Value) -> String {
+    let entries = |dir| std::fs::read_dir(dir).map_or(0, Iterator::count);
+    let project = std::env::var(PRIVATE_ENV).unwrap_or_default();
+    format!(
+        "{LIB}:2: mode {}, {} files, {} of the project, told the change {}.",
+        mode.as_str().unwrap_or_default(),
+        entries("."),
+        entries(&project),
+        prompt.contains("   2 +    n / 3"),
+    )
+}
+
+pub fn another_ai_gets_only_text_and_is_paid_once(fx: &Fixture) {
+    let sup = fx.supervisor(&std::env::current_exe().unwrap());
+    let id = start_agent(&sup, fx);
+    let worktree = worktree_of(&sup, fx, &id);
+    std::fs::create_dir_all(worktree.join("src")).unwrap();
+    std::fs::write(worktree.join(LIB), NEW_LIB).unwrap();
+    let agent = json!({ "repoPath": fx.repo, "id": id });
+    let prepared = match call(&sup, "review/prepare", &agent) {
+        Ok(prepared) => prepared,
+        Err(why) => return skip(&sup, fx, &id, &why),
+    };
+    let params = json!({
+        "repoPath": fx.repo, "id": id, "agent": BACKEND,
+        "base": prepared["base"], "head": prepared["head"],
+    });
+    let plan = match call(&sup, "review/search_plan", &params) {
+        Ok(plan) => plan,
+        Err(why) => return skip(&sup, fx, &id, &why),
+    };
+    assert_eq!((&plan["read"], &plan["total"]), (&json!(1), &json!(1)));
+    assert!(plan["tokens"].as_u64().unwrap() > 0, "{plan}");
+    assert_eq!(plan["agents"][0]["id"], BACKEND);
+    assert_eq!(plan["agents"][0]["wrote"], true);
+
+    let first = call(&sup, "review/search", &params).unwrap();
+    let finding = &first["findings"][0];
+    assert_eq!(
+        finding["text"],
+        "mode plan, 0 files, 0 of the project, told the change true."
+    );
+    assert_eq!(finding["node"], format!("sym:{LIB}:half:fn"));
+    assert_eq!(first["turnUsage"]["tokens"], USAGE_TOKENS);
+
+    let again = call(&sup, "review/search", &params).unwrap();
+    assert_eq!(again["findings"], first["findings"]);
+    assert_eq!(again["turnUsage"], Value::Null, "nothing is paid twice");
+    let left = std::fs::read_dir(fx.data.join("search")).map_or(0, Iterator::count);
+    assert_eq!(left, 0, "no zone stays");
+    call(&sup, "agent/stop", &agent).unwrap();
+    println!("test another_ai_gets_only_text_and_is_paid_once ... ok");
+}

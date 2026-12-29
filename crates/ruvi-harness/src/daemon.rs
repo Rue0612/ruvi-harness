@@ -31,6 +31,7 @@ const WORK: &[&str] = &[
     "agent/start",
     "chat/continue",
     "review/explain",
+    "review/search",
     "review/words",
     "team/answer",
 ];
