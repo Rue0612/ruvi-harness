@@ -123,6 +123,7 @@ Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`
 - **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `m` goes back to the last chat (and `m` in a chat comes to the map), `q` goes back. Needs a Ruvi with decision 0042.
 - **Notifications:** `o` in the menu, with `teams` on, chooses what Ruvi tells you when it happens: an agent needs you, a plan waits, a goal is done, or a test keeps failing. `<Space>` changes a line. What needs you stays in the pending list in any case ([decision 0097](./docs/decisions/0097-you-choose-what-you-are-told-of.md)).
 - **A stuck task:** when the agents of a task gave up, its card asks what to do: read what the last one did, change the task in the plan, try with a new agent, or leave the task out. `e` on the card opens the text of the plan on that task. Only that task can change, and each `:w` sends it without starting an agent. Leaving it out also takes the tasks that need it, after a second question with their names ([decision 0098](./docs/decisions/0098-what-you-decide-about-a-stuck-task.md)).
+- **One agent of a team:** `a` on its card can pause it (`p`, and again to go on), stop it (`x`) or give its task to a new agent (`t`). The other agents go on. `w` writes to every agent of the goal: they read it before their next turn, and agents that open later read it with their task ([decision 0099](./docs/decisions/0099-what-you-do-with-one-agent-of-a-team.md)).
 - **Teams:** a team is a name and the folders and files it looks after. `:harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Once confirmed, each card says how many goals it has. A task that waits because another goal works on the same code says `Waits for:` and that goal. When works of two goals pass alone and fail together, both cards say `Fails with:` and the other goal ([decision 0048](./docs/decisions/0048-works-of-two-goals-that-fail-together.md)). The map of teams shows only teams with a goal; `t` on its project card opens this screen, and closing it goes back (`q`, or `-` with a Ruvi that has `back`). Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text and be a folder.
 - **Build and Plan:** in Plan the agent only reads. `<Tab>` switches them in a chat too, for your next message.
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. There is no tool that runs any command line ([decision 0089](./docs/decisions/0089-no-shell-tool.md)).
@@ -235,8 +236,11 @@ find_note = "/"
 # The map of teams: letters or digits. `a` on a card lists what it can do.
 pause_goal = "P"        # or go on with it
 stop_goal = "X"         # asks first
+pause_agent = "p"       # one agent, or go on with it
+stop_agent = "x"        # asks first
+write_all = "w"         # to every agent of the goal
 accept_task = "y"       # marks work under review as done: asks first
-retry_task = "t"        # a new agent for a stuck task
+retry_task = "t"        # a new agent for the task
 read_goal = "r"         # takes a finished goal off the map
 read_all = "R"          # takes them all off
 all_teams = "t"         # on the project's card: every team, idle ones too

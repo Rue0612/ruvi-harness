@@ -16,6 +16,7 @@ A page doesn't repeat what [`docs/decisions/`](../decisions/README.md) and the [
 | Spending limits | [limits.md](limits.md) |
 | Notifications | [notifications.md](notifications.md) |
 | A stuck task | [stuck-task.md](stuck-task.md) |
+| An agent of a team | [team-agent.md](team-agent.md) |
 | Worktrees | [worktrees.md](worktrees.md) |
 | Questions | [questions.md](questions.md) |
 | Pending list | [pending.md](pending.md) |

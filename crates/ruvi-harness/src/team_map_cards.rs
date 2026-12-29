@@ -24,6 +24,15 @@ pub const PAUSE: &str = "pause";
 pub const GO_ON: &str = "go_on";
 pub const STOP: &str = "stop";
 pub const ACCEPT: &str = "accept";
+/// What the card of one agent sends.
+pub const PAUSE_AGENT: &str = "pause_agent";
+pub const GO_ON_AGENT: &str = "go_on_agent";
+pub const STOP_AGENT: &str = "stop_agent";
+pub const REPLACE: &str = "replace_agent";
+/// What the user writes to every agent of a goal.
+pub const WRITE: &str = "write";
+/// In that box. Ruvi takes 48 characters.
+const WRITE_HINT: &str = "They read it before their next turn";
 pub const RETRY: &str = "retry";
 pub const DECIDE: &str = "decide";
 pub const READ: &str = "read";
@@ -281,6 +290,14 @@ fn goal_style(goal: &Goal) -> &'static str {
     }
 }
 
+/// The box where the user writes to every agent of a goal.
+fn write_action(keys: &KeysConfig) -> Value {
+    let mut write = action(WRITE, "Write to all its agents", &keys.write_all);
+    write["input"] = json!(true);
+    write["placeholder"] = json!(WRITE_HINT);
+    write
+}
+
 pub fn goal_actions(goal: &Goal, keys: &KeysConfig) -> Vec<Value> {
     match goal.state {
         GoalState::Draft => goal
@@ -292,6 +309,7 @@ pub fn goal_actions(goal: &Goal, keys: &KeysConfig) -> Vec<Value> {
             action(READ_ALL, "Mark every finished goal as read", &keys.read_all),
         ],
         state => vec![
+            write_action(keys),
             if state == GoalState::Paused {
                 action(GO_ON, "Go on with the goal", &keys.pause_goal)
             } else {

@@ -26,7 +26,10 @@ use crate::confirm::choose;
 use crate::outcome::Agent;
 use crate::plan_text::{PLANS_DIR, PlanTexts};
 use crate::team_list::{Access, OnTeam, Task, TaskState, Teams};
-use crate::team_map_cards::{ACCEPT, DECIDE, GO_ON, PAUSE, READ, READ_ALL, RETRY, STOP};
+use crate::team_map_cards::{
+    ACCEPT, DECIDE, GO_ON, GO_ON_AGENT, PAUSE, PAUSE_AGENT, READ, READ_ALL, REPLACE, RETRY, STOP,
+    STOP_AGENT, WRITE,
+};
 use crate::team_map_drafts::{ASK, EDIT, PLAN, REFUSE, START, UNDO};
 use crate::team_waits::TeamWaits;
 
@@ -132,6 +135,11 @@ impl Doing {
                     _ => self.open(task.agent).await,
                 };
             }
+            PAUSE_AGENT | GO_ON_AGENT | STOP_AGENT | REPLACE => match task {
+                Some(task) => return self.steer(&action, task).await,
+                None => return,
+            },
+            WRITE => return self.write_all(&text).await,
             DECIDE => match task {
                 Some(task) => return Box::pin(self.decide(task, on_task)).await,
                 None => return,
@@ -438,6 +446,8 @@ fn accept_task(client: &DaemonClient, root: &Path, agent: &str) -> Result<(), St
 
 #[path = "plugin_plan.rs"]
 mod plan;
+#[path = "plugin_steer.rs"]
+mod steer;
 #[path = "plugin_stuck.rs"]
 mod stuck;
 

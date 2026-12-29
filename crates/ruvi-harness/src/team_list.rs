@@ -189,6 +189,9 @@ pub struct Task {
     pub place: Option<u32>,
     #[serde(default)]
     pub agent: Option<String>,
+    /// Whether the user paused it alone, also while its turn ends.
+    #[serde(default)]
+    pub paused: bool,
     #[serde(default)]
     pub tokens: Option<u64>,
     /// How many times its test failed, with all its agents.
@@ -273,6 +276,13 @@ impl Task {
     /// The agents that gave up on it.
     pub fn closed(&self) -> &[Closed] {
         self.closed.as_deref().unwrap_or_default()
+    }
+
+    /// Whether the user stopped its last agent, so that none gave up.
+    pub fn is_stopped(&self) -> bool {
+        self.closed()
+            .last()
+            .is_some_and(|last| last.why == "stopped")
     }
 
     /// The calls that wait for the user's yes.

@@ -112,6 +112,9 @@ pub struct Work {
     #[serde(default)]
     pub(super) failed: usize,
     closed: Vec<Closed>,
+    /// The user paused it alone.
+    #[serde(default)]
+    pub(super) paused: bool,
     /// The agent whose work the user accepted.
     #[serde(default)]
     pub(super) done_by: Option<String>,
@@ -138,6 +141,7 @@ impl Default for Work {
             counted: 0,
             failed: 0,
             closed: Vec::new(),
+            paused: false,
             done_by: None,
             code: None,
             mail: Mail::default(),
@@ -243,6 +247,7 @@ impl Work {
     }
 
     pub(super) fn give(&mut self, agent: &str) {
+        self.paused = false;
         self.stage = Stage::Working {
             agent: agent.to_owned(),
             failures: Vec::new(),

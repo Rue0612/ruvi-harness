@@ -104,6 +104,7 @@ impl Goal {
             "area": self.task_areas.get(&task.id),
             "place": self.task_places.get(&task.id),
             "agent": work.and_then(|work| work.its_agent().or_else(|| work.done_by())),
+            "paused": work.is_some_and(collective::team::Work::is_paused),
             "tries": work.map(collective::team::Work::tries),
             "failed": work.map(collective::team::Work::failed),
             "tokens": work.map(collective::team::Work::tokens),
