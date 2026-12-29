@@ -112,6 +112,7 @@ mod log;
 mod model_probe;
 pub mod models;
 pub mod mutation;
+pub mod notices;
 #[cfg(unix)]
 mod optional_mode;
 pub mod peer;
@@ -172,6 +173,8 @@ mod supervisor_proofs_cleanup;
 mod supervisor_repo_cache;
 mod supervisor_review;
 mod supervisor_review_start;
+#[cfg(unix)]
+mod supervisor_roadmap;
 mod supervisor_shared;
 #[cfg(unix)]
 pub mod supervisor_sign_in;

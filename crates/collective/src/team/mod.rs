@@ -299,6 +299,7 @@ impl Team {
         let failures = work.failures_of(agent)?;
         failures.push(failure.clone());
         let same = failures.iter().filter(|f| f.is_like(&failure)).count();
+        work.failed += 1;
         if same < MAX_SAME_FAILURES {
             return Ok(AfterFailure::TryAgain);
         }
@@ -383,6 +384,7 @@ impl Team {
         };
         let agent = agent.clone();
         work.give(&agent);
+        work.failed = 0;
         self.doubt_users(task);
         let work = self.work(task).and_then(Work::agent);
         work.ok_or(TeamError::NotItsAgent)
@@ -400,6 +402,7 @@ impl Team {
         }
         work.stage = Stage::Open;
         work.agents_left = 1;
+        work.failed = 0;
         Ok(())
     }
 }

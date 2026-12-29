@@ -31,6 +31,7 @@ The logo, the box, and under its placeholder the mode and the AI. Sending starts
 | Menu, and back to the box | `<Esc>`, `i` | Ruvi |
 | New agent, map, pending | `n`, `m`, `p` | `new_agent`, `map`, `pending` |
 | Worktrees, chats, AI models, limits | `w`, `c`, `a`, `l` | `worktrees`, `chats`, `models`, `limits` |
+| Notifications, with `teams` on | `o` | `notifications` |
 | Move and open a line; close | `j` `k` `<CR>`; `q` | Ruvi |
 
 With a login kept by the harness, the menu has a line for sign-ins too. That screen is changing and has no page yet. `home.animation = false` keeps the logo still.

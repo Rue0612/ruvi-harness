@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::chats::DEFAULT_SAVED_CHATS_DAYS;
@@ -30,6 +31,27 @@ pub const DEFAULT_MAX_MUTATED_FUNCTIONS: usize = 10;
 
 /// Default most sensitive values of a worktree's `.env` an agent starts with.
 pub const DEFAULT_MAX_ENV_SECRETS: usize = 1000;
+
+/// After how many failed tests the user may choose to be told, by default.
+pub const DEFAULT_NOTIFY_AFTER_TRIES: [usize; 4] = [1, 2, 3, 4];
+/// Most of these choices: they are on one line.
+const MAX_NOTIFY_CHOICES: usize = 10;
+/// Largest of them.
+const MAX_NOTIFY_TRIES: usize = 99;
+
+/// Reads the choices, from the fewest tries to the most.
+fn tries<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<usize>, D::Error> {
+    let mut tries = Vec::<usize>::deserialize(deserializer)?;
+    tries.sort_unstable();
+    tries.dedup();
+    let fit = tries.iter().all(|n| (1..=MAX_NOTIFY_TRIES).contains(n));
+    if tries.is_empty() || tries.len() > MAX_NOTIFY_CHOICES || !fit {
+        return Err(D::Error::custom(format!(
+            "notify_after_tries takes 1 to {MAX_NOTIFY_CHOICES} numbers from 1 to {MAX_NOTIFY_TRIES}"
+        )));
+    }
+    Ok(tries)
+}
 
 /// Post-turn write application policy configured in trusted user config
 /// (`docs/decisions/0001-opt-in-write-policy.md`).
@@ -127,6 +149,10 @@ pub struct HarnessConfig {
     pub memory: MemoryConfig,
     /// Gives agents `propose_team` (harness decision `0031`). Off until a whole team was tried (`0038`).
     pub teams: bool,
+    /// After how many failed tests of a task the user may choose to be told
+    /// (harness decision `0097`).
+    #[serde(deserialize_with = "tries")]
+    pub notify_after_tries: Vec<usize>,
     /// The user's own rules, told to every agent at the start of a
     /// conversation (harness decision `0090`).
     pub rules: String,
@@ -160,6 +186,7 @@ impl Default for HarnessConfig {
             explain_reviews: true,
             memory: MemoryConfig::default(),
             teams: false,
+            notify_after_tries: DEFAULT_NOTIFY_AFTER_TRIES.to_vec(),
             rules: String::new(),
             agents: BTreeMap::new(),
             home: HomeConfig::default(),
@@ -232,6 +259,7 @@ mod tests {
             "saved_chats_days": 7,
             "explain_reviews": false,
             "memory": { "off_in": ["/p/secret"] },
+            "notify_after_tries": [5, 2, 5],
         }));
         assert_eq!(problem, None);
         assert_eq!(config.checkpoint_name, "Rue");
@@ -245,6 +273,7 @@ mod tests {
         assert!(!config.explain_reviews);
         assert!(config.memory.on);
         assert_eq!(config.memory.off_in, ["/p/secret"]);
+        assert_eq!(config.notify_after_tries, [2, 5]);
     }
 
     #[test]
@@ -262,6 +291,8 @@ mod tests {
             json!({ "checkpoint_nam": "x" }),
             json!({ "checkpoint_name": 1 }),
             json!({ "write_policy": "unsafe_everything" }),
+            json!({ "notify_after_tries": [] }),
+            json!({ "notify_after_tries": [0] }),
         ] {
             let (config, problem) = HarnessConfig::from_value(&bad);
             assert_eq!(config, HarnessConfig::default());
