@@ -8,6 +8,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
+pub use collective::compact::floor_char_boundary;
 use serde_json::{Value, json};
 
 use crate::agent_confirm::{ConfirmContext, SUMMARY_LIMIT, decide};
@@ -101,11 +102,11 @@ impl<'a, 'p> TurnRelay<'a, 'p> {
             return;
         }
         let left = TURN_OUTPUT_LIMIT_BYTES - self.streamed;
-        let mut rest = &text[..floor_boundary(text, left)];
+        let mut rest = &text[..floor_char_boundary(text, left)];
         self.limited = rest.len() < text.len();
         self.streamed += rest.len();
         while !rest.is_empty() {
-            let (chunk, tail) = rest.split_at(floor_boundary(rest, CHUNK_LIMIT_BYTES));
+            let (chunk, tail) = rest.split_at(floor_char_boundary(rest, CHUNK_LIMIT_BYTES));
             self.notify(kind, chunk);
             rest = tail;
         }
@@ -170,8 +171,10 @@ impl TurnHooks for TurnRelay<'_, '_> {
             AgentEvent::ToolCall { tool, summary } => {
                 self.stream(OutputKind::Tool, &tool_line(tool, summary));
             }
-            AgentEvent::QuotaExhausted(quota) => self.stream(OutputKind::Status, &quota.reason),
-            AgentEvent::Usage { .. } | AgentEvent::Completed { .. } => {}
+            // Who asked for the turn tells that the plan ran out.
+            AgentEvent::QuotaExhausted(_)
+            | AgentEvent::Usage { .. }
+            | AgentEvent::Completed { .. } => {}
         }
     }
 }
@@ -185,16 +188,6 @@ pub(crate) fn tool_line(tool: &str, summary: &str) -> String {
     } else {
         format!("{tool}: {summary}")
     }
-}
-
-/// The longest prefix length of `text`, at most `max`, that ends on a
-/// character boundary.
-fn floor_boundary(text: &str, max: usize) -> usize {
-    let mut end = max.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    end
 }
 
 #[cfg(test)]

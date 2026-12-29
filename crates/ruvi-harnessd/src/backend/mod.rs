@@ -21,7 +21,6 @@ mod error_text_tests;
 pub mod lifecycle;
 pub mod mcp_server;
 pub mod permission;
-pub mod spawner;
 pub mod stdio;
 mod transport;
 
@@ -49,6 +48,9 @@ pub struct ModelDescriptor {
     /// Context window capacity in tokens, if reported.
     #[serde(default)]
     pub context_window: Option<u64>,
+    /// The exact model behind `id`, when the driver knows it.
+    #[serde(default)]
+    pub resolved_model: Option<String>,
 }
 
 /// Capabilities reported during backend initialization.
@@ -127,6 +129,9 @@ pub struct PromptRequest {
     /// Only for a backend that `supports_images`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<PathBuf>,
+    /// The user agreed to usage that costs money after the plan runs out.
+    #[serde(default)]
+    pub extra_usage: bool,
 }
 
 pub(crate) mod execution_mode_serde {
@@ -180,6 +185,9 @@ pub struct QuotaExhaustedEvent {
     /// Whether waiting/retrying on the same provider can recover later.
     #[serde(default = "default_recoverable")]
     pub recoverable: bool,
+    /// The account can go on at once with usage that costs money.
+    #[serde(default)]
+    pub extra_usage: bool,
 }
 
 const fn default_recoverable() -> bool {
@@ -205,9 +213,13 @@ pub enum AgentEvent {
     /// What this turn spent since the last such event: never a running total.
     /// An absent figure is unknown, not zero.
     Usage {
-        /// Input tokens consumed.
+        /// Input tokens consumed, with those read again from a cache.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_tokens: Option<u64>,
+        /// How many of the input tokens the provider read again from its
+        /// cache. Absent, all of them count as new.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cached_input_tokens: Option<u64>,
         /// Output tokens generated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output_tokens: Option<u64>,

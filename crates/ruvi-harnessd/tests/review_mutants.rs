@@ -1,6 +1,6 @@
 //! `review/mutants` end to end: the parser helper suggests broken bodies,
 //! git writes each one into a scratch worktree and Zone C runs the tests that
-//! reach the function (`docs/reviewer-design.md` §3). Needs bwrap and cargo,
+//! reach the function (`docs/reviewer-design.md` §3). Needs Ruvi's service and cargo,
 //! so it runs in Linux CI and is skipped elsewhere.
 #![cfg(target_os = "linux")]
 
@@ -11,29 +11,14 @@ use std::process::Command;
 use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
 use serde_json::{Value, json};
 
+mod service;
+
 const MANIFEST: &str = "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 const LIB_OLD: &str = "#[cfg(test)]\nmod lib_tests;\n";
 /// `is_even` is tested both ways; the test of `is_small` only tries a small
 /// number, so answering `true` goes unnoticed.
 const LIB_NEW: &str = "#![deny(warnings)]\n\npub fn is_even(n: u32) -> bool {\n    n % 2 == 0\n}\n\npub fn is_small(n: u32) -> bool {\n    n < 10\n}\n\n#[cfg(test)]\nmod lib_tests;\n";
 const TESTS_NEW: &str = "use super::{is_even, is_small};\n\n#[test]\nfn evens() {\n    assert!(is_even(2));\n    assert!(!is_even(3));\n}\n\n#[test]\nfn smalls() {\n    assert!(is_small(1));\n}\n";
-
-/// Whether Zone C can run here; Linux CI must be able to, so there a
-/// missing `bwrap` fails the test instead of skipping it.
-fn zone_c_available() -> bool {
-    let works = Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "true"])
-        .status()
-        .is_ok_and(|s| s.success());
-    if !works {
-        assert!(
-            std::env::var_os("GITHUB_ACTIONS").is_none(),
-            "bwrap must work in CI"
-        );
-        println!("skipped review_mutants: bwrap is missing or not permitted");
-    }
-    works
-}
 
 fn git(dir: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -75,7 +60,7 @@ fn builds(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn the_function_whose_test_is_weak_is_the_one_reported() {
-    if !zone_c_available() {
+    if !service::is_there("review_mutants") {
         return;
     }
     let repo_dir = tempfile::tempdir().expect("repo dir");
@@ -87,7 +72,7 @@ fn the_function_whose_test_is_weak_is_the_one_reported() {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "--no-verify", "-m", "base"]);
     let supervisor = Supervisor::new(data_dir.path(), GlobalQuotas::default())
-        .with_trampoline(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
+        .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
     let created = call(
         &supervisor,
         "worktree/new",

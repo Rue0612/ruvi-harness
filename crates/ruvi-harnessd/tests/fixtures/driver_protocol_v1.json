@@ -20,7 +20,8 @@
         {
           "id": "sonnet",
           "label": "Sonnet",
-          "context_window": null
+          "context_window": null,
+          "resolved_model": "claude-sonnet-5"
         }
       ],
       "supportsFork": false,
@@ -45,7 +46,6 @@
             "output_read",
             "shell_cargo",
             "shell_git",
-            "shell",
             "verify",
             "lsp_diagnostics",
             "chat_read",
@@ -54,7 +54,8 @@
             "repo_map",
             "list_files",
             "search_text",
-            "propose_team"
+            "propose_team",
+            "ruvi_help"
           ]
         }
       ]
@@ -95,6 +96,12 @@
       "prompt": "Implement the fix.",
       "mode": "build"
     },
+    "request_extra_usage": {
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "prompt": "Go on.",
+      "mode": "build",
+      "extraUsage": true
+    },
     "response": {
       "stopReason": "end_turn"
     }
@@ -119,6 +126,13 @@
       "type": "usage",
       "input_tokens": 42
     },
+    "usage_cached": {
+      "type": "usage",
+      "input_tokens": 115,
+      "cached_input_tokens": 100,
+      "output_tokens": 7,
+      "cost_micros": 12346
+    },
     "usage_cost_only": {
       "type": "usage",
       "cost_micros": 50000
@@ -132,7 +146,8 @@
       "reason": "Claude Code five_hour limit reached",
       "retry_after_secs": 300,
       "http_status": 429,
-      "recoverable": true
+      "recoverable": true,
+      "extra_usage": true
     },
     "completed": {
       "type": "completed",

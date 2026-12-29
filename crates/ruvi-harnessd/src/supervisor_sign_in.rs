@@ -8,8 +8,9 @@ use crate::backend::BackendError;
 use crate::backend::driver;
 use crate::config_backends::BackendConfig;
 use crate::peer::PeerAsk;
-use crate::sign_in::SignIn;
+use crate::sign_in::{SignIn, SignInError};
 use crate::sign_in_start::StartError;
+use crate::supervisor::end::restarting;
 use crate::supervisor::{
     AGENT_ERROR, CANCELLED, METHOD_NOT_FOUND, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor,
     parse_params,
@@ -49,7 +50,7 @@ impl Supervisor {
         })?;
         match method.strip_prefix(SIGN_IN_METHODS) {
             Some("status") => {
-                let account = sign_in.account().map_err(fail)?;
+                let account = sign_in.account().map_err(refused)?;
                 Ok(json!({ "account": account }))
             }
             Some("start") => {
@@ -60,6 +61,7 @@ impl Supervisor {
                     })
                     .map_err(|err| match err {
                         StartError::Cancelled => (CANCELLED, "cancelled".to_owned()),
+                        StartError::Leaves => restarting(),
                         StartError::Failed(problem) => fail(problem),
                     })?;
                 Ok(json!({ "account": account }))
@@ -69,7 +71,7 @@ impl Supervisor {
                 Ok(json!({}))
             }
             Some("end") => {
-                sign_in.end().map_err(fail)?;
+                sign_in.end().map_err(refused)?;
                 Ok(json!({ "account": null }))
             }
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
@@ -83,17 +85,18 @@ impl Supervisor {
             let config = self.agent_config(id).ok()?;
             let place = config.sign_in.as_ref()?;
             let sign_in = self.sign_in_of(id, &config)?;
-            let missing = config.sign_in_hosts_to_list();
-            let account = match missing {
-                Some(_) => Ok(None),
-                None => sign_in.account(),
-            };
+            let account = sign_in.account();
+            // Who is signed in needs no new site to look at the account. The
+            // sites come first otherwise: without them the driver fails too.
+            let signed_in = matches!(account, Ok(Some(_)));
+            let missing = config.sites_to_list().filter(|_| !signed_in);
+            let problem = account.as_ref().err().filter(|_| missing.is_none());
             Some(json!({
                 "agent": id,
                 "name": place.name,
                 "program": place.program,
                 "account": account.as_ref().ok(),
-                "problem": account.as_ref().err(),
+                "problem": problem.map(ToString::to_string),
                 "missing": missing,
                 "keptIn": sign_in.kept(),
             }))
@@ -119,7 +122,16 @@ impl Supervisor {
 
     /// The login that the harness keeps for `agent`, if it keeps one.
     pub(crate) fn sign_in_of(&self, agent: &str, config: &BackendConfig) -> Option<SignIn> {
-        let trampoline = self.trampoline.as_deref()?;
-        SignIn::new(self.collective.data_dir(), agent, config, trampoline)
+        let own_program = self.own_program.as_deref()?;
+        let data_dir = self.collective.data_dir();
+        let sign_in = SignIn::new(&self.shared, data_dir, agent, config, own_program)?;
+        Some(sign_in.kept_alive_by(&self.life))
+    }
+}
+
+fn refused(why: SignInError) -> RpcError {
+    match why {
+        SignInError::Leaves => restarting(),
+        SignInError::Failed(why) => (AGENT_ERROR, why),
     }
 }

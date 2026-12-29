@@ -6,14 +6,12 @@
 # whole workflow run even when no code is broken (and cannot be caught by
 # `continue-on-error`).
 #
-# Running daily at 06:00 UTC (off-peak) plus on demand keeps macOS test
-# coverage active without poisoning `main` CI or Linux releases.
+# Runs only by hand (Actions, macOS Tests, Run workflow), because only Linux
+# is checked and released for now (Ruvi decision 0080).
 
 name: macOS Tests
 
 on:
-  schedule:
-    - cron: "0 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -43,6 +41,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Workspace tests
         run: cargo test --workspace --locked
       - name: Standalone collective tests

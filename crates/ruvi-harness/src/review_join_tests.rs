@@ -35,7 +35,7 @@ fn join_daemon(dir: &Path, turns: Vec<JoinDaemonTurn>) -> JoinHandle<Vec<Value>>
         let mut seen_joins = Vec::new();
         for turn in turns {
             for _ in 0..CALLS_PER_TURN {
-                let (stream, _) = listener.accept_verified().unwrap();
+                let stream = listener.accept().unwrap();
                 let mut writer = stream.try_clone().unwrap();
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
@@ -125,12 +125,12 @@ async fn two_agents_and_unsaved_edit_in_open_buffer_all_survive() {
     let target_a = Target {
         id: "a-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     let target_b = Target {
         id: "b-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
 
     // Turn A: open buffer holds user's unsaved edit (version 1); disk still has BASE_LIB.
@@ -233,7 +233,7 @@ async fn dual_edited_symbol_is_marked_in_summary_and_walkthrough() {
     let target = Target {
         id: "a-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
@@ -301,7 +301,7 @@ async fn held_join_and_rpc_error_fail_closed() {
     let target = Target {
         id: "a-1".to_owned(),
         project_root: root.path().to_path_buf(),
-        socket: sock.path().join(DEFAULT_SOCKET_NAME),
+        socket: sock.path().join(DEFAULT_SOCKET_NAME).into(),
     };
     let run = tokio::spawn({
         let (host, reviews, target) = (host.clone(), reviews.clone(), target.clone());
@@ -354,4 +354,29 @@ async fn an_unsaved_edit_is_found_when_ruvi_opened_the_file_by_a_relative_path()
         panic!("no text");
     };
     assert_eq!((text.as_str(), buffer), (USER_UNSAVED_LIB, Some((4, 2))));
+}
+
+/// Only a plain file of a size that a review can carry is read.
+#[tokio::test]
+async fn what_is_no_plain_file_or_too_large_is_unreadable() {
+    let root = tempfile::tempdir().unwrap();
+    let pipe = root.path().join("pipe.rs");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let large = std::fs::File::create(root.path().join("large.rs")).unwrap();
+    large.set_len(MAX_REVIEW_BYTES as u64 + 1).unwrap();
+    for path in ["pipe.rs", "large.rs"] {
+        let root = root.path().to_path_buf();
+        // On a thread of its own, so that one that waits fails the test.
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            let host = Host::new(mpsc::unbounded_channel().0);
+            let runtime = tokio::runtime::Builder::new_current_thread().build();
+            let read = runtime.unwrap().block_on(current(&host, &root, &[], path));
+            tx.send(read)
+        });
+        let read = tokio::time::timeout(ANSWER_LIMIT, rx.recv()).await;
+        let read = read.expect("the read waits").unwrap();
+        assert!(matches!(read, Current::Unreadable), "{path}");
+    }
 }

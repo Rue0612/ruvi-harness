@@ -49,7 +49,7 @@ pub fn is_team_prompt(prompt: &str) -> bool {
 /// Does the task as told. Runs in the agent.
 pub fn work(prompt: &str) -> String {
     let done = super::team_queue::work(prompt).or_else(|| super::team_clash::work(prompt));
-    if let Some(done) = done.or_else(|| super::team_asks::work(prompt)) {
+    if let Some(done) = done {
         return done;
     }
     if prompt.starts_with(TEAM_PROMPT_START) {
@@ -328,8 +328,14 @@ pub fn a_team_keeps_its_limits() {
     let sup = fx.supervisor(&exe);
     let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan() });
     call(&sup, "team/start", &start).unwrap();
-    let working = |goal: &Value, task| task_now(goal, task)["state"] == "working";
-    wait_until(&sup, |goal| working(goal, FIRST) && working(goal, NEVER));
+    // Working is not enough: a pause also holds an agent's first turn.
+    let heard = |goal: &Value, task| {
+        let agent = task_now(goal, task)["agent"].clone();
+        let list = call(&sup, "agent/list", &Value::Null).unwrap();
+        let mut agents = list["agents"].as_array().unwrap().iter();
+        agents.any(|its| its["id"] == agent && !its["task"].is_null())
+    };
+    wait_until(&sup, |goal| heard(goal, FIRST) && heard(goal, NEVER));
     on(&sup, "team/pause", &json!({})).unwrap();
     let tried = |goal: &Value, task| task_now(goal, task)["tries"] == 1;
     let goal = wait_until(&sup, |goal| tried(goal, FIRST) && tried(goal, NEVER));
@@ -433,8 +439,23 @@ fn suggests_areas(sup: &Supervisor, fx: &Fixture, areas: &Value) {
     assert_eq!(&call(sup, "team/areas", &project).unwrap(), areas);
 }
 
+/// The saved goal in `file`, once it has what the agent of [`FIRST`] hears
+/// next.
+fn wait_for_held(file: &Path) -> Vec<u8> {
+    let start = Instant::now();
+    loop {
+        let saved = std::fs::read(file).unwrap();
+        let goal: Value = serde_json::from_slice(&saved).unwrap();
+        if goal["held"][FIRST].is_string() {
+            return saved;
+        }
+        assert!(start.elapsed() < LONGEST, "nothing is held: {goal}");
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
 /// After the daemon started again the team waits for the user, and then the
-/// same agent goes on. The plan leaves the disk with the goal.
+/// same agent goes on with what it was to hear next. The plan leaves the disk with the goal.
 pub fn a_team_goes_on_after_the_daemon_started_again() {
     let fx = project();
     let exe = std::env::current_exe().unwrap();
@@ -449,7 +470,7 @@ pub fn a_team_goes_on_after_the_daemon_started_again() {
 
     // Its agents end as with the daemon, and its file stays.
     let file = fx.data.join("teams/goal-1.json");
-    let saved = std::fs::read(&file).unwrap();
+    let saved = wait_for_held(&file);
     on(&sup, "team/stop", &json!({})).unwrap();
     assert!(!file.exists(), "a stopped goal leaves the disk");
     wait_for_no_agent(&sup);
@@ -463,7 +484,7 @@ pub fn a_team_goes_on_after_the_daemon_started_again() {
     let first = wait_for(&sup, FIRST, "needs_review");
     assert_eq!((&first["agent"], &first["closed"]), (&agent, &json!([])));
     let told = read(&sup, &fx, &agent, "told");
-    assert!(told.starts_with(CUT_PROMPT_START), "{told}");
+    assert!(told.starts_with(FAILED_PROMPT_START), "{told}");
     on(&sup, "team/stop", &json!({})).unwrap();
     assert!(!file.exists());
     println!("test a_team_goes_on_after_the_daemon_started_again ... ok");

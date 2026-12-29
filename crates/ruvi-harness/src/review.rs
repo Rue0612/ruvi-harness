@@ -15,10 +15,10 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
 use ruvi_harnessd::join::MarkedSymbol;
 #[cfg(test)]
-use ruvi_harnessd::review::text_sha256;
+use ruvi_harnessd::review::{MAX_REVIEW_BYTES, text_sha256};
 use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, clip};
 use ruvi_harnessd::worktrees::BRANCH_PREFIX;
 #[cfg(test)]

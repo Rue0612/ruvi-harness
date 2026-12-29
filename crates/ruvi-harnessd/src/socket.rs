@@ -1,12 +1,11 @@
-//! Local `0700` Unix domain socket listener with Linux `SO_PEERCRED` same-UID
-//! verification (Ruvi ADR 0015).
+//! Unix domain sockets that only this user can connect to: `0600` files in a
+//! `0700` directory (harness ADR `0086`).
 //!
-//! By default `ruvi-harnessd` binds **zero** TCP ports and accepts only local
-//! Unix connections owned by the same user.
+//! `ruvi-harnessd` binds **zero** TCP ports.
 
 use std::fs::{self, Permissions};
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
@@ -20,18 +19,7 @@ pub const SOCKET_DIR_MODE: u32 = 0o700;
 /// Owner-only permissions enforced on the bound Unix socket file.
 pub const SOCKET_FILE_MODE: u32 = 0o600;
 
-/// Verified peer credentials obtained from the kernel (`SO_PEERCRED` on Linux).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PeerCredentials {
-    /// Peer process id (populated on Linux).
-    pub pid: Option<i32>,
-    /// Peer user id (populated on Linux).
-    pub uid: Option<u32>,
-    /// Peer group id (populated on Linux).
-    pub gid: Option<u32>,
-}
-
-/// Failure binding or authenticating a local daemon socket connection.
+/// Failure binding a local daemon socket.
 #[derive(Debug, thiserror::Error)]
 pub enum SocketError {
     /// Socket path has no parent directory.
@@ -43,14 +31,6 @@ pub enum SocketError {
     /// Another live daemon instance is already listening on the socket.
     #[error("daemon socket `{0}` is already active")]
     AlreadyInUse(PathBuf),
-    /// Connecting peer UID did not match the daemon's effective UID.
-    #[error("rejected peer with uid {peer_uid} (expected {expected_uid})")]
-    PeerUidMismatch {
-        /// UID reported by `SO_PEERCRED`.
-        peer_uid: u32,
-        /// Effective UID of `ruvi-harnessd`.
-        expected_uid: u32,
-    },
     /// Underlying OS I/O error.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -63,6 +43,8 @@ pub enum SocketError {
 pub struct DaemonSocket {
     path: PathBuf,
     listener: UnixListener,
+    /// The device and the number of its file.
+    file: (u64, u64),
 }
 
 impl DaemonSocket {
@@ -84,7 +66,12 @@ impl DaemonSocket {
         })?;
         let listener = unix_socket::bind(&path)?;
         fs::set_permissions(&path, Permissions::from_mode(SOCKET_FILE_MODE))?;
-        Ok(Self { path, listener })
+        let file = file_at(&path)?;
+        Ok(Self {
+            path,
+            listener,
+            file,
+        })
     }
 
     /// Filesystem path of the bound socket.
@@ -93,52 +80,43 @@ impl DaemonSocket {
         &self.path
     }
 
-    /// Accepts one incoming client and verifies same-UID credentials before
-    /// returning the stream.
-    pub fn accept_verified(&self) -> Result<(UnixStream, PeerCredentials), SocketError> {
-        let (stream, _addr) = self.listener.accept()?;
-        let creds = verify_peer(&stream)?;
-        Ok((stream, creds))
+    /// Whether clients still find this socket at its path. `false` only when
+    /// its file is known to be gone or replaced.
+    #[must_use]
+    pub fn is_in_place(&self) -> bool {
+        match file_at(&self.path) {
+            Ok(file) => file == self.file,
+            Err(err) => err.kind() != io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Takes the socket's file away: nobody connects any more. One that took
+    /// its place stays.
+    pub fn remove(&self) {
+        if self.is_in_place() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+
+    /// Accepts one client. The kernel let it connect, so it is of this user
+    /// (harness ADR `0086`).
+    ///
+    /// # Errors
+    /// Nobody can be accepted.
+    pub fn accept(&self) -> io::Result<UnixStream> {
+        self.listener.accept().map(|(stream, _)| stream)
     }
 }
 
 impl Drop for DaemonSocket {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        self.remove();
     }
 }
 
-/// Verifies that the peer connected to `stream` belongs to the same effective
-/// UID as this daemon (`SO_PEERCRED` on Linux).
-pub fn verify_peer(stream: &UnixStream) -> Result<PeerCredentials, SocketError> {
-    #[cfg(target_os = "linux")]
-    {
-        let ucred = rustix::net::sockopt::socket_peercred(stream).map_err(io::Error::from)?;
-        let expected_uid = rustix::process::geteuid().as_raw();
-        let peer_uid = ucred.uid.as_raw();
-        if peer_uid != expected_uid {
-            return Err(SocketError::PeerUidMismatch {
-                peer_uid,
-                expected_uid,
-            });
-        }
-        Ok(PeerCredentials {
-            pid: Some(ucred.pid.as_raw_nonzero().get()),
-            uid: Some(peer_uid),
-            gid: Some(ucred.gid.as_raw()),
-        })
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = stream;
-        // Directory mode 0700 + socket mode 0600 enforce same-user access on
-        // non-Linux Unix systems (macOS).
-        Ok(PeerCredentials {
-            pid: None,
-            uid: None,
-            gid: None,
-        })
-    }
+fn file_at(path: &Path) -> io::Result<(u64, u64)> {
+    let file = fs::symlink_metadata(path)?;
+    Ok((file.dev(), file.ino()))
 }
 
 #[cfg(test)]

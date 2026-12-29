@@ -21,7 +21,7 @@ fn test_target(id: &str, root: &Path, sock_dir: &Path) -> Target {
     Target {
         id: id.to_owned(),
         project_root: root.to_path_buf(),
-        socket: sock_dir.join(DEFAULT_SOCKET_NAME),
+        socket: sock_dir.join(DEFAULT_SOCKET_NAME).into(),
     }
 }
 
@@ -44,7 +44,7 @@ fn review_daemon(dir: &Path, prepared: Value) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut answered = 0;
         while answered < 3 {
-            let (stream, _) = listener.accept_verified().unwrap();
+            let stream = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
             let mut reader = BufReader::new(stream);
             let mut line = String::new();

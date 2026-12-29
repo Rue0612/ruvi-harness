@@ -13,7 +13,7 @@ const VIEW: u64 = 5;
 fn source(daemon: &Daemon) -> Source {
     Source {
         root: daemon.root(),
-        socket: daemon.socket(),
+        socket: daemon.socket().into(),
         delete_key: "d".to_owned(),
     }
 }
@@ -41,7 +41,7 @@ fn scripted_daemon(
     let listener = DaemonSocket::bind(&socket).unwrap();
     let handler = Arc::new(handler);
     std::thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept_verified() {
+        while let Ok(mut stream) = listener.accept() {
             let handler = Arc::clone(&handler);
             std::thread::spawn(move || {
                 let mut line = String::new();
@@ -85,7 +85,7 @@ fn a_line_says_which_chat_it_is() {
         chat("claude-10", Some("Fix\nthe \u{1b}[31mbug"), true),
         chat("b-1", None, false),
     ];
-    let lines = json!({ "lines": lines(&chats, 7200) });
+    let lines = json!({ "lines": lines(&chats, 7200, None) });
     assert_eq!(
         texts(&lines),
         [
@@ -277,7 +277,7 @@ async fn running_chat_prompts_stop_and_delete() {
     let (view, host) = (ChatsView::default(), ruvi.host.clone());
     let src = Source {
         root: dir.path().to_path_buf(),
-        socket,
+        socket: socket.into(),
         delete_key: "d".to_owned(),
     };
     let shown = view.clone();
@@ -344,7 +344,7 @@ async fn post_delete_refresh_failure_warns_and_closes_stale_float() {
     let (view, host) = (ChatsView::default(), ruvi.host.clone());
     let src = Source {
         root: dir.path().to_path_buf(),
-        socket: socket.clone(),
+        socket: socket.clone().into(),
         delete_key: "d".to_owned(),
     };
     let shown = view.clone();
@@ -388,4 +388,18 @@ async fn enter_goes_on_with_the_chat_under_the_cursor() {
     assert_eq!(id.as_deref(), Some("claude-1"));
     ruvi.take(methods::UI_CLOSE, &Value::Null).await;
     assert_eq!(view.key(&ruvi.host, &press(OPEN, 0)), None);
+}
+
+#[test]
+fn a_long_title_is_cut_to_the_window() {
+    let chats = [Saved {
+        id: "claude-1".to_owned(),
+        title: Some("Make the windows of the harness fit half the screen".to_owned()),
+        last_used: 0,
+        running: true,
+    }];
+    let lines = json!({ "lines": lines(&chats, 7200, Some(40)) });
+    let line = &texts(&lines)[0];
+    assert_eq!(line, "claude-1  running  Make the windows of…");
+    assert!(crate::fit::width(line) <= 40);
 }

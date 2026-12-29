@@ -22,17 +22,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use collective::private_fs::private_options;
+use collective::private_fs::{private_options, process_tag};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
+use crate::worktrees::closed::delete;
 use crate::worktrees::{is_agent_id, project_key};
 
 mod fs_ops;
 mod handover;
 pub mod messages;
 mod record;
+pub mod turns;
 
-use fs_ops::{names, remove_tree};
+use fs_ops::names;
 
 /// Directory under the data directory that holds every project's chats.
 pub const CHATS_DIR: &str = "chats";
@@ -190,9 +192,11 @@ pub struct Chats {
     locks: Arc<Mutex<HashMap<ChatKey, Weak<Mutex<()>>>>>,
     /// Per-chat message log state and byte-read counter.
     logs: messages::LogTracker,
+    /// The turns whose blocks no Ruvi saved yet.
+    turns: turns::KeptTurns,
     /// Staged delete directories currently being removed by this process.
     active_deletes: Arc<Mutex<BTreeSet<PathBuf>>>,
-    /// Optional test hook invoked just before `remove_tree` runs outside locks.
+    /// Optional test hook invoked just before the deletion runs outside locks.
     #[cfg(test)]
     before_remove: RemoveHookSlot,
 }
@@ -207,6 +211,7 @@ impl Chats {
             taking: Arc::default(),
             locks: Arc::default(),
             logs: messages::LogTracker::default(),
+            turns: turns::KeptTurns::default(),
             active_deletes: Arc::default(),
             #[cfg(test)]
             before_remove: RemoveHookSlot::default(),
@@ -266,7 +271,7 @@ impl Chats {
         let (dir, kept) = (self.dir(key), memory_name(kept));
         for name in names(&dir)? {
             if name.starts_with(MEMORY_DIR) && name != kept {
-                remove_tree(&dir.join(name))?;
+                delete(&dir.join(name))?;
             }
         }
         Ok(())
@@ -355,11 +360,7 @@ impl Chats {
     pub fn delete(&self, hold: &Hold) -> Result<(), ChatError> {
         let dir = self.dir(&hold.key);
         let nonce = DELETE_NONCE.fetch_add(1, Ordering::Relaxed);
-        let staged_name = format!(
-            "{DELETING_PREFIX}{}-{}-{nonce}",
-            hold.key.id,
-            std::process::id()
-        );
+        let staged_name = format!("{DELETING_PREFIX}{}-{}-{nonce}", hold.key.id, process_tag());
         let staged = self.root.join(&hold.key.project).join(staged_name);
         let _active = self.try_claim_delete(&staged);
         {
@@ -371,21 +372,27 @@ impl Chats {
                 Err(err) => return Err(err.into()),
             }
             self.logs.remove(&hold.key);
+            self.turns.remove(&hold.key);
         }
         #[cfg(test)]
         self.run_before_remove(&staged);
-        remove_tree(&staged)?;
+        delete(&staged)?;
         Ok(())
     }
 
-    /// Deletes the chat when nobody has it and it has no message or was not
-    /// used for `days`.
-    pub fn tidy(&self, key: &ChatKey, days: u32) -> Result<(), ChatError> {
+    /// Deletes the chat when nobody has it and it was not used for `days`, or
+    /// has no message and is not `awaited`: a team goes on with its agent.
+    pub fn tidy(
+        &self,
+        key: &ChatKey,
+        days: u32,
+        awaited: impl FnOnce(&ChatKey) -> bool,
+    ) -> Result<(), ChatError> {
         let Ok(hold) = self.hold(key) else {
             return Ok(());
         };
         let last_used = match self.load(key) {
-            Ok(chat) => chat.title.and(Some(chat.last_used)),
+            Ok(chat) => (chat.title.is_some() || awaited(key)).then_some(chat.last_used),
             // What a start that stopped halfway left.
             Err(ChatError::NotFound(_)) => None,
             // Nobody can list a damaged one, but its time still counts.
@@ -403,7 +410,7 @@ impl Chats {
 
     /// Does [`Self::tidy`] on every chat of every project and sweeps leftover
     /// staged delete directories.
-    pub fn tidy_all(&self, days: u32) -> Result<(), ChatError> {
+    pub fn tidy_all(&self, days: u32, awaited: impl Fn(&ChatKey) -> bool) -> Result<(), ChatError> {
         for project in names(&self.root)? {
             let project_dir = self.root.join(&project);
             for id in names(&project_dir)? {
@@ -415,7 +422,7 @@ impl Chats {
                     project: project.clone(),
                     id,
                 };
-                if let Err(err) = self.tidy(&key, days) {
+                if let Err(err) = self.tidy(&key, days, &awaited) {
                     eprintln!("ruvi-harnessd: chat `{}` is not deleted: {err}", key.id);
                 }
             }
@@ -427,15 +434,11 @@ impl Chats {
         let Some(_active) = self.try_claim_delete(staged) else {
             return;
         };
-        match remove_tree(staged) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => {
-                eprintln!(
-                    "ruvi-harnessd: staged chat `{}` is not deleted: {err}",
-                    staged.display()
-                );
-            }
+        if let Err(err) = delete(staged) {
+            eprintln!(
+                "ruvi-harnessd: staged chat `{}` is not deleted: {err}",
+                staged.display()
+            );
         }
     }
 }

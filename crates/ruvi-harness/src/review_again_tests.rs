@@ -37,7 +37,7 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
     let listener = DaemonSocket::bind(dir.join(DEFAULT_SOCKET_NAME)).unwrap();
     let (tx, rx) = unbounded_channel();
     std::thread::spawn(move || {
-        while let Ok((stream, _)) = listener.accept_verified() {
+        while let Ok(stream) = listener.accept() {
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let mut writer = stream.try_clone().unwrap();
@@ -137,7 +137,7 @@ impl Fixture {
         let target = Target {
             id: agent.to_owned(),
             project_root: self.dir.path().to_path_buf(),
-            socket: self.dir.path().join(DEFAULT_SOCKET_NAME),
+            socket: self.dir.path().join(DEFAULT_SOCKET_NAME).into(),
         };
         let mut changes =
             vec![json!({ "path": "a.rs", "baseSha256": text_sha256(OLD), "text": NEW })];

@@ -5,36 +5,37 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use collective::capsule::TaskCapsule;
 use collective::store::CollectiveStore;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent_help::HelpStore;
 use crate::agents::AgentTable;
 use crate::cartography::CartographyState;
 use crate::chats::Chats;
 use crate::config::HarnessConfig;
 use crate::config_agents::default_sidecars_dir;
+use crate::disk::DiskUse;
 use crate::explain::PendingExplains;
+use crate::lifetime::Lifetime;
 use crate::limits::Limits;
 use crate::models::Models;
 use crate::peer::PeerAsk;
+use crate::plan_limits::PlanLimits;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
-use crate::quotas::{LeaseKind, QuotaEnforcer, QuotaError, QuotaSnapshot};
-use crate::registry::{TaskAttachment, TaskRecord, TaskRepoRegistry};
+use crate::quotas::{QuotaEnforcer, QuotaError, QuotaSnapshot};
+use crate::registry::TaskRepoRegistry;
+use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
 use crate::supervisor_chats::CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
 use crate::supervisor_team::TEAM_METHODS;
+use crate::supervisor_turns::TURN_METHODS;
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 use crate::team_goals::Goals;
-use crate::worktrees::WorktreeStore;
 
-/// Default agent name used when `task/attach_repo` provisions a worktree without
-/// an explicit agent label.
-const DEFAULT_ATTACH_AGENT: &str = "task";
 /// JSON-RPC version string.
 const JSONRPC_VERSION: &str = "2.0";
 /// JSON-RPC error code: method not found.
@@ -43,8 +44,8 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 /// JSON-RPC error code: internal daemon error.
 pub const INTERNAL_ERROR: i64 = -32603;
-/// JSON-RPC error code: global agent, command, disk, token, or cost quota
-/// exhausted.
+/// JSON-RPC error code: global disk, token, or cost quota exhausted, or not
+/// known.
 pub const QUOTA_EXHAUSTED: i64 = -32001;
 /// JSON-RPC error code: task/repository registry validation or confinement
 /// failure.
@@ -61,13 +62,19 @@ pub const CHAT_ERROR: i64 = -32007;
 pub const CANCELLED: i64 = -32006;
 /// Nobody is signed in to the agent's provider.
 pub const NOT_SIGNED_IN: i64 = -32008;
+/// The daemon makes place for another one. The request was not done: send it
+/// again once the next daemon runs.
+pub const RESTARTING: i64 = -32009;
+/// All places for agents or commands are taken, or another project's service
+/// has what all of them share for too long. The request was not done, and may
+/// work in a moment.
+pub const NOT_NOW: i64 = -32010;
 
 pub(crate) type RpcError = (i64, String);
 pub(crate) type RpcResult = Result<Value, RpcError>;
 
 #[derive(Debug)]
 struct SupervisorState {
-    quotas: QuotaEnforcer,
     registry: TaskRepoRegistry,
 }
 
@@ -77,9 +84,11 @@ pub struct Supervisor {
     pub(crate) collective: CollectiveStore,
     pub(crate) config: HarnessConfig,
     initial_quotas: GlobalQuotas,
+    /// Apart from `state`: it may wait for the services of other projects.
+    pub(crate) quotas: Arc<QuotaEnforcer>,
     state: Arc<Mutex<SupervisorState>>,
     pub(crate) agents: AgentTable,
-    pub(crate) trampoline: Option<PathBuf>,
+    pub(crate) own_program: Option<PathBuf>,
     /// Ruvi's plugin sidecar directory, where agent drivers are installed.
     pub(crate) sidecars_dir: PathBuf,
     /// Shared blob/tree symbol caches and per-repository git readers.
@@ -94,57 +103,20 @@ pub struct Supervisor {
     pub(crate) goals: Goals,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
+    /// The plans that ran out.
+    pub(crate) plans: PlanLimits,
     /// The AI models the user chose.
     pub(crate) models: Models,
     /// The sign-in that waits for the user.
     pub(crate) signing_in: Arc<SigningIn>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AcquireParams {
-    task_id: String,
-    kind: LeaseKind,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReleaseParams {
-    lease_id: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RecordUsageParams {
-    tokens: u64,
-    cost_micros: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TaskCreateParams {
-    task_id: String,
-    goal: String,
-    #[serde(default)]
-    constraints: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TaskAttachParams {
-    task_id: String,
-    repo_path: PathBuf,
-    #[serde(default)]
-    create_worktree: bool,
-    #[serde(default)]
-    agent_name: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TaskDetachParams {
-    task_id: String,
-    repo_id: String,
+    /// Ruvi's help, for every agent.
+    pub(crate) help: HelpStore,
+    /// What keeps the daemon alive.
+    pub(crate) life: Lifetime,
+    /// What the services of all projects share.
+    pub(crate) shared: SharedDir,
+    /// The file `config` comes from.
+    config_file: Option<PathBuf>,
 }
 
 impl Supervisor {
@@ -163,43 +135,69 @@ impl Supervisor {
         Self::with_config(data_dir, config)
     }
 
-    /// Creates a new supervisor configured directly from trusted `config`.
+    /// Creates a new supervisor configured directly from trusted `config`,
+    /// which shares nothing with another one.
     #[must_use]
     pub fn with_config(data_dir: impl Into<PathBuf>, config: HarnessConfig) -> Self {
+        let data_dir = data_dir.into();
+        let shared = SharedDir::new(&data_dir);
+        Self::with_shared(data_dir, shared, config)
+    }
+
+    /// Like [`Self::with_config`], for one project of several: `data_dir` is
+    /// its own, and `shared` is that of the services of all projects
+    /// (decision `0081`).
+    #[must_use]
+    pub fn with_shared(data_dir: PathBuf, shared: SharedDir, config: HarnessConfig) -> Self {
         let initial_quotas = config.global_quotas();
+        let disk = DiskUse::new(&shared, &data_dir);
+        let quotas = QuotaEnforcer::new(initial_quotas, &shared, disk);
         let collective = CollectiveStore::new(data_dir);
-        let limits = Limits::new(collective.data_dir());
         let state = SupervisorState {
-            quotas: QuotaEnforcer::new(limits.saved().over(initial_quotas)),
             registry: TaskRepoRegistry::new(),
         };
         let agents = AgentTable::default();
         let areas = ProjectAreas::new(collective.data_dir());
         let team_files = TeamFiles::new(collective.data_dir(), config.saved_chats_days);
         Self {
+            life: Lifetime::new(Arc::clone(agents.changes())),
+            config_file: None,
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             chats: Chats::new(collective.data_dir()),
-            models: Models::new(collective.data_dir()),
-            limits,
+            models: Models::new(&shared),
+            limits: Limits::of(&shared),
+            // Each project asks for itself, so a yes to pay never counts in another.
+            plans: PlanLimits::new(collective.data_dir()),
             repo_cache: RepoRootCache::default(),
+            shared,
             collective,
             config,
             initial_quotas,
+            quotas: Arc::new(quotas),
             state: Arc::new(Mutex::new(state)),
             agents,
-            trampoline: std::env::current_exe().ok(),
+            own_program: std::env::current_exe().ok(),
             sidecars_dir: default_sidecars_dir(),
             cartography: CartographyState::default(),
             explains: PendingExplains::default(),
             signing_in: Arc::default(),
+            help: HelpStore::default(),
         }
     }
 
-    /// Uses `trampoline` as the `sandbox-exec` executable for agents
-    /// (default: this process's own executable).
+    /// Uses `own_program` as this program, for what sandboxes run of it
+    /// (default: the executable of this process).
     #[must_use]
-    pub fn with_trampoline(mut self, trampoline: PathBuf) -> Self {
-        self.trampoline = Some(trampoline);
+    pub fn with_own_program(mut self, own_program: PathBuf) -> Self {
+        self.own_program = Some(own_program);
+        self
+    }
+
+    /// Tells in `daemon/status` when `file`, where the configuration came
+    /// from, says something else.
+    #[must_use]
+    pub fn with_config_file(mut self, file: PathBuf) -> Self {
+        self.config_file = Some(file);
         self
     }
 
@@ -231,8 +229,8 @@ impl Supervisor {
 
     /// Current quota limits and consumption snapshot.
     #[must_use]
-    pub fn quota_snapshot(&self) -> Option<QuotaSnapshot> {
-        self.state.lock().ok().map(|s| s.quotas.snapshot())
+    pub fn quota_snapshot(&self) -> QuotaSnapshot {
+        self.quotas.snapshot()
     }
 
     /// Handles one daemon JSON-RPC request over the verified local socket.
@@ -243,7 +241,8 @@ impl Supervisor {
 
     /// Like [`Self::handle_request`], with the client end of the connection
     /// so a request can ask the client a question while it runs (harness ADR
-    /// `0004`). Only `agent/prompt` with `confirm: true` does.
+    /// `0004`). Only `agent/prompt` with `confirm: true` does, and the
+    /// `turn/watch` that shows its turn.
     pub fn handle_request_with(
         &self,
         message: &Value,
@@ -269,8 +268,16 @@ impl Supervisor {
         })
     }
 
-    fn dispatch(&self, method: &str, params: Value, peer: Option<&mut dyn PeerAsk>) -> RpcResult {
+    fn dispatch(
+        &self,
+        method: &str,
+        mut params: Value,
+        peer: Option<&mut dyn PeerAsk>,
+    ) -> RpcResult {
+        self.note_use(method);
         match method {
+            "daemon/retire" => self.handle_retire(params),
+            "daemon/stop" => Ok(self.handle_stop()),
             "daemon/ping" => Ok(json!({ "ok": true })),
             "daemon/status" => self.handle_status(),
             "quota/acquire" => self.handle_quota_acquire(params),
@@ -289,7 +296,6 @@ impl Supervisor {
             "worktree/get" => self.handle_worktree_get(params),
             "worktree/checkpoint" => self.handle_worktree_checkpoint(params),
             "worktree/remove" => self.handle_worktree_remove(params),
-            "worktree/unlock_stale" => self.handle_unlock_stale(params),
             "worktree/prune_finished" => self.handle_prune_finished(params),
             "review/prepare" => self.handle_review_prepare(params),
             "review/join" => self.handle_review_join(params),
@@ -299,7 +305,10 @@ impl Supervisor {
             "review/words" => self.handle_review_words(params),
             "review/explain_cancel" => self.handle_review_explain_cancel(&params),
             "agent/start" => self.handle_agent_start(params),
-            "agent/prompt" => self.handle_agent_prompt(params, peer),
+            "agent/prompt" => {
+                self.help.take(&mut params);
+                self.handle_agent_prompt(params, peer)
+            }
             "agent/cancel" => self.handle_agent_cancel(params),
             "agent/stop" => self.handle_agent_stop(params),
             "agent/accepted" => self.handle_agent_accepted(params),
@@ -308,9 +317,11 @@ impl Supervisor {
             "model/list" => Ok(self.handle_model_ask(&params)),
             "model/set" => self.handle_model_set(params),
             _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
+            "plan/answer" => self.handle_plan_answer(params),
             "limit/list" => self.handle_limit_list(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
+            _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
@@ -325,11 +336,12 @@ impl Supervisor {
 
     fn handle_status(&self) -> RpcResult {
         let capsules = self.collective.list_capsules().map_or(0, |list| list.len());
+        let quota_snapshot = self.quota_snapshot();
         let state = self.lock_state()?;
-        let quota_snapshot = state.quotas.snapshot();
-        Ok(json!({
+        let mut status = json!({
             "version": env!("CARGO_PKG_VERSION"),
             "dataDir": self.collective.data_dir(),
+            "sharedDir": self.shared.path(),
             "writePolicy": self.config.write_policy,
             "onQuotaExhausted": self.config.on_quota_exhausted,
             "capsules": capsules,
@@ -338,133 +350,10 @@ impl Supervisor {
             "tasks": state.registry.list_tasks().len(),
             "repos": state.registry.list_repos().len(),
             "sharedRepos": state.registry.shared_repos().len(),
-        }))
-    }
-
-    fn handle_quota_acquire(&self, params: Value) -> RpcResult {
-        let req: AcquireParams = parse_params(params)?;
-        let mut state = self.lock_state()?;
-        let lease_id = match req.kind {
-            LeaseKind::Agent => state.quotas.acquire_agent(req.task_id),
-            LeaseKind::Command => state.quotas.acquire_command(req.task_id),
-        }
-        .map_err(map_quota_error)?;
-        Ok(json!({
-            "leaseId": lease_id,
-            "snapshot": state.quotas.snapshot(),
-        }))
-    }
-
-    fn handle_quota_release(&self, params: Value) -> RpcResult {
-        let req: ReleaseParams = parse_params(params)?;
-        let mut state = self.lock_state()?;
-        let kind = state
-            .quotas
-            .release(req.lease_id)
-            .map_err(map_quota_error)?;
-        Ok(json!({
-            "kind": kind,
-            "snapshot": state.quotas.snapshot(),
-        }))
-    }
-
-    fn handle_quota_record(&self, params: Value) -> RpcResult {
-        let req: RecordUsageParams = parse_params(params)?;
-        let mut state = self.lock_state()?;
-        state
-            .quotas
-            .record_usage(req.tokens, req.cost_micros)
-            .map_err(map_quota_error)?;
-        Ok(json!({ "snapshot": state.quotas.snapshot() }))
-    }
-
-    fn handle_task_create(&self, params: Value) -> RpcResult {
-        let req: TaskCreateParams = parse_params(params)?;
-        let mut capsule =
-            TaskCapsule::new(&req.task_id, &req.goal).map_err(err_code(REGISTRY_ERROR))?;
-        capsule.constraints = req.constraints;
-
-        let task_json = {
-            let mut state = self.lock_state()?;
-            if state.registry.get_task(&req.task_id).is_some() {
-                return Err((
-                    REGISTRY_ERROR,
-                    format!("task `{}` already exists", req.task_id),
-                ));
-            }
-            self.collective
-                .save_capsule(&capsule)
-                .map_err(err_code(INTERNAL_ERROR))?;
-            let task = state
-                .registry
-                .create_task(&req.task_id, &req.goal)
-                .map_err(err_code(REGISTRY_ERROR))?;
-            serde_json::to_value(task).map_err(err_code(INTERNAL_ERROR))?
-        };
-        Ok(json!({ "task": task_json }))
-    }
-
-    fn handle_task_list(&self) -> RpcResult {
-        let state = self.lock_state()?;
-        let tasks = state.registry.list_tasks();
-        Ok(json!({ "tasks": tasks }))
-    }
-
-    fn handle_task_attach(&self, params: Value) -> RpcResult {
-        let req: TaskAttachParams = parse_params(params)?;
-        {
-            let state = self.lock_state()?;
-            if state.registry.get_task(&req.task_id).is_none() {
-                return Err((REGISTRY_ERROR, format!("unknown task `{}`", req.task_id)));
-            }
-        }
-        let worktree = if req.create_worktree {
-            let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
-                .map_err(err_code(WORKTREE_ERROR))?;
-            let agent = req.agent_name.as_deref().unwrap_or(DEFAULT_ATTACH_AGENT);
-            let created = store.create(agent).map_err(err_code(WORKTREE_ERROR))?;
-            Some((created.id, created.path))
-        } else {
-            None
-        };
-
-        let (attachment, shared, goal, repos) = {
-            let mut state = self.lock_state()?;
-            let (attachment, shared) = state
-                .registry
-                .attach_repo(&req.task_id, &req.repo_path, worktree)
-                .map_err(err_code(REGISTRY_ERROR))?;
-            let task = state
-                .registry
-                .get_task(&req.task_id)
-                .ok_or_else(|| (REGISTRY_ERROR, format!("unknown task `{}`", req.task_id)))?;
-            (attachment, shared, task.goal.clone(), capsule_repos(task))
-        };
-        self.sync_capsule_repos(&req.task_id, &goal, repos)?;
-        Ok(json!({ "attachment": attachment, "shared": shared }))
-    }
-
-    fn handle_task_detach(&self, params: Value) -> RpcResult {
-        let req: TaskDetachParams = parse_params(params)?;
-        let (removed, goal, repos) = {
-            let mut state = self.lock_state()?;
-            let removed = state
-                .registry
-                .detach_repo(&req.task_id, &req.repo_id)
-                .map_err(err_code(REGISTRY_ERROR))?;
-            let task = state
-                .registry
-                .get_task(&req.task_id)
-                .ok_or_else(|| (REGISTRY_ERROR, format!("unknown task `{}`", req.task_id)))?;
-            (removed, task.goal.clone(), capsule_repos(task))
-        };
-        self.sync_capsule_repos(&req.task_id, &goal, repos)?;
-        Ok(json!({ "removed": removed }))
-    }
-
-    fn handle_repo_list(&self) -> RpcResult {
-        let state = self.lock_state()?;
-        Ok(json!({ "repos": state.registry.list_repos() }))
+        });
+        drop(state);
+        self.add_life(&mut status);
+        Ok(status)
     }
 }
 
@@ -472,28 +361,28 @@ pub(crate) fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Resul
     serde_json::from_value(params).map_err(|e| (INVALID_PARAMS, e.to_string()))
 }
 
-fn map_quota_error(err: QuotaError) -> RpcError {
+pub(crate) fn map_quota_error(err: QuotaError) -> RpcError {
     match err {
+        QuotaError::AgentsExhausted { .. }
+        | QuotaError::CommandsExhausted { .. }
+        | QuotaError::Busy(_) => (NOT_NOW, err.to_string()),
         QuotaError::UnknownLease(_) => (INVALID_PARAMS, err.to_string()),
         other => (QUOTA_EXHAUSTED, other.to_string()),
     }
-}
-
-fn capsule_repos(task: &TaskRecord) -> Vec<collective::capsule::AttachedRepo> {
-    task.attached_repos
-        .values()
-        .map(TaskAttachment::to_capsule_repo)
-        .collect()
 }
 
 pub(crate) fn err_code<E: std::fmt::Display>(code: i64) -> impl FnOnce(E) -> RpcError {
     move |err| (code, err.to_string())
 }
 
+#[path = "supervisor_end.rs"]
+pub(crate) mod end;
 #[path = "supervisor_leases.rs"]
 pub(crate) mod leases;
 #[path = "supervisor_limits.rs"]
 mod limits;
+#[path = "supervisor_tasks.rs"]
+mod tasks;
 
 #[cfg(test)]
 #[path = "supervisor_tests.rs"]

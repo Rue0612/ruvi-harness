@@ -29,6 +29,7 @@ impl TurnHooks for Fake {
 fn usage(input: Option<u64>, output: Option<u64>) -> AgentEvent {
     AgentEvent::Usage {
         input_tokens: input,
+        cached_input_tokens: None,
         output_tokens: output,
         cost_micros: None,
     }
@@ -157,4 +158,29 @@ fn served_calls_are_recorded_with_the_current_turn() {
     let text =
         std::fs::read_to_string(data.path().join("stats").join(format!("{AGENT}.jsonl"))).unwrap();
     assert!(text.contains(&format!("\"turn\":{TURN}")), "{text}");
+}
+
+/// Tokens read again from a cache go to their own figure of the log.
+#[test]
+fn cached_input_is_recorded_apart() {
+    let mut recorded = Recorded::new(fake(PermissionDecision::Allow), AGENT, TURN);
+    recorded.event(&AgentEvent::Usage {
+        input_tokens: Some(1_000),
+        cached_input_tokens: Some(900),
+        output_tokens: Some(50),
+        cost_micros: None,
+    });
+    let records = recorded.records();
+    let [
+        StatsRecord::Turn {
+            input,
+            cache_read,
+            output,
+            ..
+        },
+    ] = records.as_slice()
+    else {
+        panic!("one turn: {records:?}")
+    };
+    assert_eq!((*input, *cache_read, *output), (100, 900, 50));
 }

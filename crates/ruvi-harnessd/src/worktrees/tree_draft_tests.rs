@@ -60,11 +60,17 @@ impl Fixture {
     }
 
     fn text(&self, commit: &str, path: &str) -> String {
-        git(&self.repo(), &["show", &format!("{commit}:{path}")])
+        git(
+            self.store.common_dir(),
+            &["show", &format!("{commit}:{path}")],
+        )
     }
 
     fn files(&self, commit: &str) -> String {
-        git(&self.repo(), &["ls-tree", "-r", "--name-only", commit])
+        git(
+            self.store.common_dir(),
+            &["ls-tree", "-r", "--name-only", commit],
+        )
     }
 }
 
@@ -102,7 +108,7 @@ fn only_what_both_sides_changed_is_contested() {
     assert_eq!(fx.text(&joined, "a"), "a1");
     assert_eq!(fx.text(&joined, "b"), "b\0");
     assert_eq!(fx.text(&joined, "both"), "12");
-    let parent = git(&fx.repo(), &["rev-parse", &format!("{joined}^")]);
+    let parent = git(fx.store.common_dir(), &["rev-parse", &format!("{joined}^")]);
     assert_eq!(parent, ours);
     let after = git(&fx.repo(), &["status", "--porcelain=v2", "--branch"]);
     assert_eq!(after, before);
@@ -144,7 +150,7 @@ fn a_joined_file_stays_executable() {
     let contested = draft.join(&base, &ours, &theirs_x).unwrap();
     draft.put("run.sh", contested[0].mode(), "3").unwrap();
     let joined = draft.commit(&ours, "joined", &identity()).unwrap();
-    let entry = git(&repo, &["ls-tree", &joined]);
+    let entry = git(fx.store.common_dir(), &["ls-tree", &joined]);
     assert!(entry.starts_with("100755 "), "{entry}");
 }
 

@@ -1,12 +1,14 @@
 //! The window of spending limits (harness decision `0057`): opened from the
 //! home, a chat or a card of the map. The daemon keeps the limits.
 
-use std::path::{Path, PathBuf};
+use crate::daemon::Daemon;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
-    Level, UiKeyParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    Level, UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind,
+    ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -43,7 +45,9 @@ pub struct Set {
 
 struct Open {
     view: u64,
-    socket: PathBuf,
+    /// The columns of the window, when Ruvi says them.
+    cols: Option<u16>,
+    socket: Daemon,
     back: String,
     agent: Option<Agent>,
     limits: Limits,
@@ -53,12 +57,16 @@ struct Open {
 }
 
 impl Open {
+    fn screen(&self) -> Screen {
+        match self.at {
+            Some(whose) => pick(&self.limits, whose),
+            None => limits(&self.limits, self.cols),
+        }
+    }
+
     /// The window as it is now, keeping what each line does.
     fn list(&mut self) -> View {
-        let Screen { lines, rows } = match self.at {
-            Some(whose) => pick(&self.limits, whose),
-            None => limits(&self.limits),
-        };
+        let Screen { lines, rows } = self.screen();
         self.rows = rows;
         let mut keys = vec![view_key(CHOOSE_KEY, CHOOSE, "choose")];
         if self.at.is_some() {
@@ -102,7 +110,7 @@ impl LimitsView {
     }
 
     /// Opens the window.
-    pub async fn show(&self, host: &Host, socket: PathBuf, keys: KeysConfig, agent: Option<Agent>) {
+    pub async fn show(&self, host: &Host, socket: Daemon, keys: KeysConfig, agent: Option<Agent>) {
         let limits = ask(&socket, "limit/list", about(agent.as_ref())).await;
         let limits = match limits.and_then(parse) {
             Ok(limits) => limits,
@@ -110,6 +118,7 @@ impl LimitsView {
         };
         let mut open = Open {
             view: 0,
+            cols: None,
             socket,
             back: keys.back,
             agent,
@@ -118,13 +127,54 @@ impl LimitsView {
             rows: Vec::new(),
         };
         let list = open.list();
-        match host.request::<_, ViewRef>(methods::UI_OPEN, &list).await {
-            Ok(ViewRef { view: ViewId(view) }) => {
+        match host
+            .request::<_, UiOpenResult>(methods::UI_OPEN, &list)
+            .await
+        {
+            Ok(UiOpenResult {
+                view: ViewId(view),
+                cols,
+                ..
+            }) => {
                 open.view = view;
                 *self.lock() = Some(open);
+                if let Some(cols) = cols {
+                    self.lay_out(host, view, cols);
+                }
             }
             Err(err) => tell(host, Level::Error, err.message).await,
         }
+    }
+
+    /// Takes a `ui/resized`.
+    pub fn resized(&self, host: &Host, params: &Value) {
+        if let Ok(params) = serde_json::from_value::<UiResizedParams>(params.clone()) {
+            self.lay_out(host, params.view.0, params.cols);
+        }
+    }
+
+    /// Draws the window again for `cols` columns, when `view` is its own and
+    /// that changes a line.
+    fn lay_out(&self, host: &Host, view: u64, cols: u16) {
+        let update = {
+            let mut open = self.lock();
+            let Some(shown) = open.as_mut().filter(|o| o.view == view) else {
+                return;
+            };
+            let before = shown.screen().lines;
+            shown.cols = Some(cols);
+            if shown.screen().lines == before {
+                return;
+            }
+            UiUpdateParams {
+                view: ViewId(view),
+                content: shown.list(),
+            }
+        };
+        let host = host.clone();
+        tokio::spawn(async move {
+            let _ = host.request::<_, Value>(methods::UI_UPDATE, &update).await;
+        });
     }
 
     /// Takes a `ui/key` of this window. `None` when it isn't its own, or
@@ -196,7 +246,7 @@ impl LimitsView {
     }
 }
 
-async fn keep(socket: &Path, params: Value) -> Result<Limits, String> {
+async fn keep(socket: &Daemon, params: Value) -> Result<Limits, String> {
     ask(socket, "limit/set", params).await.and_then(parse)
 }
 

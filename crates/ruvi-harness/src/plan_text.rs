@@ -2,6 +2,7 @@
 //! keeps it in a file of its own, and sends it to the daemon each time the
 //! user writes that file.
 
+use crate::daemon::Daemon;
 use std::collections::HashMap;
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -9,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ruvi_harnessd::client::DaemonClient;
+use crate::daemon::DaemonClient;
+use ruvi_harness_sandbox::plain_file::read_small_text;
 use ruvi_plugin_sdk::protocol::{
     BufferRef, DiagnosticSeverity, EditorDiagnosticsSetParams, SetDiagnostic,
 };
@@ -28,6 +30,9 @@ pub const PLANS_DIR: &str = "plans";
 const DIR_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// Far more than a plan may have, so that the daemon can say what is wrong
+/// with one that is a little too long.
+const MAX_TEXT_BYTES: usize = 1024 * 1024;
 /// Characters of the hash in a file's name.
 const SHORT: usize = 12;
 
@@ -35,7 +40,7 @@ const SHORT: usize = 12;
 #[derive(Clone, Debug)]
 pub struct Edit {
     /// `daemon.sock`.
-    pub socket: PathBuf,
+    pub socket: Daemon,
     /// The draft's id.
     pub goal: String,
     /// Of the text the daemon has.
@@ -217,10 +222,12 @@ impl PlanTexts {
     }
 
     /// Whether the file at `path` has a text of the user that the daemon did
-    /// not take, from before Ruvi closed or from now.
+    /// not take, from before Ruvi closed or from now. One that can't be read
+    /// may be theirs.
     fn has_unsent(&self, path: &Path, edit: &Edit) -> bool {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return false;
+        let text = match read_small_text(path, MAX_TEXT_BYTES) {
+            Err(err) => return err.kind() != io::ErrorKind::NotFound,
+            Ok(text) => text,
         };
         let open = self.lock();
         text != edit.text && open.get(path).is_none_or(|had| had.text != text)
@@ -250,7 +257,7 @@ impl PlanTexts {
         let Some(edit) = self.lock().get(path).cloned() else {
             return;
         };
-        let text = match std::fs::read_to_string(path) {
+        let text = match read_small_text(path, MAX_TEXT_BYTES) {
             // Back to the text the daemon has: nothing is wrong any more.
             Ok(text) if text == edit.text => {
                 mark(host, buffer, &[]).await;
@@ -298,7 +305,8 @@ impl PlanTexts {
     /// text that it did not take stays for `days`.
     pub fn finish(&self, days: u32) {
         for (path, edit) in self.lock().drain() {
-            let is_kept = std::fs::read_to_string(&path).is_ok_and(|text| text == edit.text);
+            let is_kept =
+                read_small_text(&path, MAX_TEXT_BYTES).is_ok_and(|text| text == edit.text);
             if is_kept || days == 0 {
                 let _ = std::fs::remove_file(path);
             }

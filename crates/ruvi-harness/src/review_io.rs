@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ruvi_harness_sandbox::plain_file::read_small_text;
+use ruvi_harnessd::review::MAX_REVIEW_BYTES;
 use ruvi_plugin_sdk::protocol::methods;
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
@@ -145,14 +147,12 @@ async fn fetch_open_buffer(host: &Host, buffer: u64) -> Current {
     }
 }
 
-/// Reads a non-open file from disk, preserving exact `Current` error mapping.
+/// Reads a non-open plain file up to [`MAX_REVIEW_BYTES`] from disk,
+/// preserving exact `Current` error mapping.
 fn read_disk(file: &Path) -> Current {
-    match std::fs::read(file) {
+    match read_small_text(file, MAX_REVIEW_BYTES) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Current::Missing,
         Err(_) => Current::Unreadable,
-        Ok(bytes) => String::from_utf8(bytes).map_or(Current::Unreadable, |text| Current::Text {
-            text,
-            buffer: None,
-        }),
+        Ok(text) => Current::Text { text, buffer: None },
     }
 }

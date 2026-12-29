@@ -24,7 +24,7 @@ const INTERNAL_ERROR: i64 = -32603;
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     /// No daemon is listening at the expected socket path.
-    #[error("ruvi-harnessd is not running on `{0}` (start `ruvi-harnessd` first)")]
+    #[error("the harness's service is not running on `{0}`")]
     NotRunning(PathBuf),
     /// The daemon returned a structured JSON-RPC error response.
     #[error("{message}")]

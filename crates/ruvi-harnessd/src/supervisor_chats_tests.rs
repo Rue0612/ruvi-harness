@@ -1,179 +1,12 @@
 //! Tests for the saved chats over JSON-RPC, without an agent.
 
 use std::path::Path;
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use ruvi_harness_sandbox::{CanaryRegistry, EgressPolicy, EgressProxyServer, RunStop, StubGuard};
 
 use super::*;
-use crate::agent_accepted::{AcceptedCode, AcceptedFile, Deliver, Delivered};
-use crate::agent_activity::{Activity, Changes};
-use crate::agent_chat_read::MarkedMessages;
-use crate::agent_diagnostics::EditorDiagnostics;
-use crate::agent_mcp::AgentMcpServer;
-use crate::agent_mcp_service::{AgentToolService, McpCaller};
-use crate::agent_shell_cargo::TurnMode;
-use crate::agent_stats::AgentStats;
-use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AgentInfo, AgentSlot, Claim, ZoneResources};
-use crate::backend::AgentBackend;
-use crate::backend::driver::DriverBackend;
-use crate::chats::{Chat, WorksFor};
 use crate::config::HarnessConfig;
-use crate::spend::{AgentSpend, SpendCap};
 use crate::supervisor::{AGENT_ERROR, INVALID_PARAMS};
-use crate::supervisor_models::RunningModel;
-use crate::worktrees::{AgentGit, BRANCH_PREFIX};
-
-const ID: &str = "claude-1";
-
-#[derive(Debug)]
-struct NoopTools;
-
-impl AgentToolService for NoopTools {
-    fn handle(&self, _caller: &McpCaller, _message: &Value) -> Option<Value> {
-        None
-    }
-}
-
-impl Deliver for NoopTools {
-    fn deliver(&self, _files: &[AcceptedFile]) -> Delivered {
-        Delivered::default()
-    }
-}
-
-struct Fixture {
-    tmp: tempfile::TempDir,
-    repo: PathBuf,
-    sup: Supervisor,
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    crate::git::Git::in_dir(dir).run(args).unwrap()
-}
-
-/// A repository and a daemon with one saved chat.
-fn fixture() -> Fixture {
-    fixture_with_config(HarnessConfig::default())
-}
-
-fn fixture_with_config(config: HarnessConfig) -> Fixture {
-    let tmp = tempfile::tempdir().unwrap();
-    let repo = tmp.path().join("project");
-    std::fs::create_dir(&repo).unwrap();
-    git(&repo, &["init", "--quiet", "--initial-branch=main"]);
-    let identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
-    let commit = ["commit", "--quiet", "--allow-empty", "-m", "init"];
-    git(&repo, &[&identity[..], &commit].concat());
-    let sup = Supervisor::with_config(tmp.path().join("data"), config);
-    let repo = repo.canonicalize().unwrap();
-    let key = ChatKey::new(&repo, ID).unwrap();
-    let chat = Chat {
-        id: ID.to_owned(),
-        backend: "claude".to_owned(),
-        session_id: "s-1".to_owned(),
-        title: Some("Fix the counter".to_owned()),
-        last_used: now(),
-        remade: false,
-        reviewed: None,
-        reviewed_test: false,
-        model: None,
-        unread: false,
-        memory: 0,
-        works_for: WorksFor::default(),
-    };
-    sup.chats
-        .store(&sup.chats.hold(&key).unwrap(), &chat)
-        .unwrap();
-    Fixture { tmp, repo, sup }
-}
-
-impl Fixture {
-    fn call(&self, method: &str, more: &Value) -> Result<Value, i64> {
-        let mut params = json!({ "repoPath": self.repo, "id": ID });
-        let extra = more.as_object().into_iter().flatten();
-        extra.for_each(|(name, value)| params[name] = value.clone());
-        let ask = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        let answer = self.sup.handle_request(&ask).unwrap();
-        match answer.get("error") {
-            Some(err) => Err(err["code"].as_i64().unwrap()),
-            None => Ok(answer["result"].clone()),
-        }
-    }
-
-    /// Inserts a live running `AgentSlot` holding the chat's `Hold` and a
-    /// real quota lease, without needing `bwrap`.
-    fn attach_running_agent(&self) -> Arc<AgentSlot> {
-        let lease = self
-            .call("quota/acquire", &json!({ "taskId": ID, "kind": "agent" }))
-            .unwrap();
-        let lease_id = lease["leaseId"].as_u64().unwrap();
-        let key = ChatKey::new(&self.repo, ID).unwrap();
-        let claim = Arc::new(Claim::of_chat(self.sup.chats.hold(&key).unwrap()));
-        let agent_dir = self.tmp.path().join("agent-run");
-        std::fs::create_dir_all(&agent_dir).unwrap();
-        let secrets = Arc::new(CanaryRegistry::default());
-        let proxy = EgressProxyServer::start(
-            agent_dir.join("proxy.sock"),
-            EgressPolicy::new([]),
-            Arc::clone(&secrets),
-            None,
-        )
-        .unwrap();
-        let mcp =
-            AgentMcpServer::start(agent_dir.join("mcp.sock"), ID, Arc::new(NoopTools)).unwrap();
-        let mut command = Command::new("sh");
-        command.args(["-c", "exec sleep 60"]);
-        let mut backend = DriverBackend::from_command("claude", command);
-        let cancel = backend.cancel_handle("s-1").unwrap();
-        let slot = AgentSlot {
-            images_dir: None,
-            info: AgentInfo {
-                id: ID.to_owned(),
-                backend: "claude".to_owned(),
-                repo_root: self.repo.clone(),
-                worktree: self.repo.clone(),
-                branch: format!("{BRANCH_PREFIX}{ID}"),
-                session_id: "s-1".to_owned(),
-                log: agent_dir.join("agent.log"),
-            },
-            git: AgentGit::new(agent_dir.join("git")),
-            backend: Arc::new(Mutex::new(Box::new(backend))),
-            cancel,
-            lease_id,
-            permission_timeout: Duration::from_secs(30),
-            turn_mode: Arc::new(TurnMode::default()),
-            asks: Arc::new(TurnAsks::default()),
-            commands: RunStop::default(),
-            editor_diagnostics: Arc::new(EditorDiagnostics::new(self.repo.clone())),
-            marked: Arc::new(MarkedMessages::default()),
-            accepted: Arc::new(AcceptedCode::new(Box::new(NoopTools))),
-            stats: Arc::new(AgentStats::disabled()),
-            activity: Activity::new(
-                Arc::new(Changes::default()),
-                Some("Fix the counter".to_owned()),
-            ),
-            chat: key,
-            secrets,
-            stopped: AtomicBool::new(false),
-            turns: AtomicU64::new(0),
-            spend: Mutex::new(AgentSpend::new(ID, SpendCap::default())),
-            model: Mutex::new(RunningModel::new(None)),
-            resources: Mutex::new(Some(ZoneResources {
-                proxy,
-                mcp,
-                _guard: StubGuard::default(),
-                agent_dir,
-                _renewal: None,
-                _claim: claim,
-            })),
-        };
-        self.sup.agents.insert(slot)
-    }
-}
+use crate::test_agent::{Fixture, ID, fixture, fixture_with_config, git};
+use crate::worktrees::BRANCH_PREFIX;
 
 #[test]
 fn a_chat_is_saved_listed_read_and_deleted() {
@@ -218,7 +51,7 @@ fn the_worktree_and_its_branch_outlive_the_chat() {
     fx.sup.tidy_chats();
     assert!(worktree.path.exists());
     let branch = format!("refs/heads/{BRANCH_PREFIX}{ID}");
-    git(&fx.repo, &["rev-parse", "--verify", &branch]);
+    git(store.common_dir(), &["rev-parse", "--verify", &branch]);
 }
 
 #[test]
@@ -271,14 +104,12 @@ fn a_review_starts_where_the_last_one_the_user_ended_did() {
     assert_eq!(base(&fx, &store), first);
 
     // Merged since: the work before the fork point is the user's by now.
+    let own = store.common_dir().to_string_lossy();
+    let branch = format!("{BRANCH_PREFIX}{ID}");
+    let local = "protocol.file.allow=always";
     git(
         &fx.repo,
-        &[
-            "merge",
-            "--quiet",
-            "--ff-only",
-            &format!("{BRANCH_PREFIX}{ID}"),
-        ],
+        &["-c", local, "pull", "--quiet", "--ff-only", &own, &branch],
     );
     assert_eq!(base(&fx, &store), git(&fx.repo, &["rev-parse", "HEAD"]));
 }
@@ -476,7 +307,7 @@ fn disallowed_git_config_invalidates_cache_and_returns_worktree_error() {
 }
 
 #[test]
-fn tampering_with_worktree_dot_git_invalidates_cache() {
+fn a_project_is_found_again_without_the_git_file_of_a_worktree() {
     let fx = fixture();
     let store = WorktreeStore::open(&fx.repo, fx.sup.collective.data_dir()).unwrap();
     let (worktree, _) = store.get_or_remake(ID, || store.head()).unwrap();
@@ -492,9 +323,10 @@ fn tampering_with_worktree_dot_git_invalidates_cache() {
     assert_eq!(fx.sup.repo_cache.open_count(), 1);
 
     std::fs::write(worktree.path.join(".git"), "gitdir: /nonexistent/path\n").unwrap();
-    assert_eq!(
-        fx.call("chat/list", &json!({ "repoPath": worktree.path })),
-        Err(WORKTREE_ERROR)
-    );
-    assert_eq!(fx.sup.repo_cache.open_count(), 2);
+    let chats = fx.call("chat/list", &json!({ "repoPath": worktree.path }));
+    assert_eq!(chats, fx.call("chat/list", &json!({ "repoPath": fx.repo })));
+    assert_eq!(fx.sup.repo_cache.open_count(), 3);
 }
+
+#[path = "supervisor_team_turn_tests.rs"]
+mod team_turn;

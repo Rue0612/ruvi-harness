@@ -68,7 +68,7 @@ impl Fixture {
 }
 
 fn take(photo: &Photo<'_>, open: &[OpenText]) -> String {
-    photo.take(open, "*.key\n", &identity()).unwrap()
+    photo.take(open, b"*.key\n", &identity()).unwrap()
 }
 
 fn show(photo: &Photo<'_>, commit: &str, path: &str) -> String {
@@ -201,7 +201,10 @@ fn dropping_it_erases_it() {
         }
         let text = fs::read_to_string(fx.dir().join("red/a.rs")).unwrap();
         assert_eq!(text, "old");
-        assert!(super::is_clean(&fx.dir().join(super::REPO_DIR)));
+        assert!(super::is_clean(
+            &fx.dir().join(super::REPO_DIR),
+            &super::lender_line(&fx.store).unwrap()
+        ));
     }
 }
 
@@ -247,6 +250,6 @@ fn open_text_stays_in_the_project() {
             path: path.into(),
             text: "x".into(),
         };
-        assert!(photo.take(&[open], "", &identity()).is_err(), "{path}");
+        assert!(photo.take(&[open], b"", &identity()).is_err(), "{path}");
     }
 }

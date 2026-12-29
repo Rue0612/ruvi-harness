@@ -32,6 +32,7 @@ impl RunningCost {
         };
         Some(AgentEvent::Usage {
             input_tokens: None,
+            cached_input_tokens: None,
             output_tokens: None,
             cost_micros: Some(spent),
         })

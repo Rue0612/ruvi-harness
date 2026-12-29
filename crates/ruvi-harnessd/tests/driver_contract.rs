@@ -55,6 +55,7 @@ fn initialize_contract_matches_model_descriptor() {
             id: "sonnet".to_owned(),
             label: "Sonnet".to_owned(),
             context_window: None,
+            resolved_model: Some("claude-sonnet-5".to_owned()),
         }]
     );
     assert_eq!(
@@ -118,6 +119,7 @@ fn prompt_contract_modes_and_fields_round_trip() {
             session_id: raw["sessionId"].as_str().unwrap().to_owned(),
             prompt: raw["prompt"].as_str().unwrap().to_owned(),
             mode: expected_mode,
+            extra_usage: false,
         };
         let encoded = serde_json::to_value(&req).unwrap();
         assert_eq!(encoded["mode"], raw["mode"]);
@@ -148,6 +150,7 @@ fn driver_events_contract_round_trips_present_and_absent_usage_and_quota() {
             "usage_full",
             AgentEvent::Usage {
                 input_tokens: Some(115),
+                cached_input_tokens: None,
                 output_tokens: Some(7),
                 cost_micros: Some(12_346),
             },
@@ -156,14 +159,25 @@ fn driver_events_contract_round_trips_present_and_absent_usage_and_quota() {
             "usage_partial",
             AgentEvent::Usage {
                 input_tokens: Some(42),
+                cached_input_tokens: None,
                 output_tokens: None,
                 cost_micros: None,
+            },
+        ),
+        (
+            "usage_cached",
+            AgentEvent::Usage {
+                input_tokens: Some(115),
+                cached_input_tokens: Some(100),
+                output_tokens: Some(7),
+                cost_micros: Some(12_346),
             },
         ),
         (
             "usage_cost_only",
             AgentEvent::Usage {
                 input_tokens: None,
+                cached_input_tokens: None,
                 output_tokens: None,
                 cost_micros: Some(50_000),
             },
@@ -172,6 +186,7 @@ fn driver_events_contract_round_trips_present_and_absent_usage_and_quota() {
             "usage_empty",
             AgentEvent::Usage {
                 input_tokens: None,
+                cached_input_tokens: None,
                 output_tokens: None,
                 cost_micros: None,
             },
@@ -184,6 +199,7 @@ fn driver_events_contract_round_trips_present_and_absent_usage_and_quota() {
                 retry_after_secs: Some(300),
                 http_status: Some(429),
                 recoverable: true,
+                extra_usage: true,
             }),
         ),
         (

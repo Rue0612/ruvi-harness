@@ -170,7 +170,7 @@ fn turn_end_formats_turn_spend_and_renders_soft_quota_warnings() {
     let answer = Ok(json!({
         "text": "Done.",
         "report": { "stop_reason": "end_turn" },
-        "turnUsage": { "tokens": 4_200, "costMicros": 80_000 },
+        "turnUsage": { "tokens": 4_200, "cachedTokens": 90_000, "costMicros": 80_000 },
         "quotaWarnings": [
             "All agents: $20.00 of $25.00 used."
         ]
@@ -187,7 +187,7 @@ fn turn_end_formats_turn_spend_and_renders_soft_quota_warnings() {
         last,
         (
             ChatBlockKind::TurnMeta,
-            "a-1 · turn ended · 4.2k tok · $0.08".to_owned()
+            "a-1 · turn ended · 4.2k tok · 90k cached · $0.08".to_owned()
         )
     );
     assert_eq!(end, TurnEnd::Finished, "soft warnings stay non-blocking");

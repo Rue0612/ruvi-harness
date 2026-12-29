@@ -11,12 +11,15 @@
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
+use crate::daemon::Daemon;
 use std::path::{Path, PathBuf};
 
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::worktrees::{AgentWorktree, BRANCH_PREFIX, WorktreeError, WorktreeStore};
 
 use ruvi_plugin_sdk::protocol::{Level, METHOD_NOT_FOUND};
+
+use crate::prompt_context::PromptContext;
 
 /// Name of the command this plugin adds.
 pub const COMMAND_NAME: &str = "Harness";
@@ -29,7 +32,7 @@ pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, teams, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage";
+const SUBCOMMANDS: &str = "map, teams, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -86,6 +89,8 @@ pub enum Subcommand {
     Running,
     /// Show session token and cost usage against configured limits.
     Usage,
+    /// End the daemon now, so that an update applies.
+    Restart,
 }
 
 impl Subcommand {
@@ -105,6 +110,7 @@ impl Subcommand {
                 | Self::Stop(_)
                 | Self::Running
                 | Self::Usage
+                | Self::Restart
         )
     }
 }
@@ -185,6 +191,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
         "stop" => one("an agent id").map(Subcommand::Stop),
         "running" if rest.is_empty() => Ok(Subcommand::Running),
         "usage" if rest.is_empty() => Ok(Subcommand::Usage),
+        "restart" if rest.is_empty() => Ok(Subcommand::Restart),
         _ => Err(format!("unknown subcommand `{args}` ({SUBCOMMANDS})")),
     }
 }
@@ -209,18 +216,18 @@ fn list_text(list: &[AgentWorktree]) -> String {
 
 /// Runs `sub` over `daemon.sock` against `ruvi-harnessd`, using the daemon's
 /// trusted `~/.config/ruvi/config.toml` settings. A prompt carries
-/// `diagnostics`, the editor's `editor/diagnostics` entries, when given.
+/// `context`, what Ruvi knows.
 #[cfg(unix)]
 #[must_use]
 pub fn run_via_daemon(
     sub: &Subcommand,
     project_root: &Path,
-    socket_path: &Path,
+    socket_path: &Daemon,
     confirm: Option<&mut ConfirmAsk<'_>>,
-    diagnostics: Option<serde_json::Value>,
+    context: PromptContext,
 ) -> Outcome {
-    let client = ruvi_harnessd::client::DaemonClient::new(socket_path);
-    run_via_client(&client, sub, project_root, confirm, diagnostics).unwrap_or_else(Outcome::warn)
+    let client = crate::daemon::DaemonClient::new(socket_path);
+    run_via_client(&client, sub, project_root, confirm, context).unwrap_or_else(Outcome::warn)
 }
 
 #[cfg(not(unix))]
@@ -230,7 +237,7 @@ pub fn run_via_daemon(
     _project_root: &Path,
     _socket_path: &Path,
     _confirm: Option<&mut ConfirmAsk<'_>>,
-    _diagnostics: Option<serde_json::Value>,
+    _context: PromptContext,
 ) -> Outcome {
     Outcome::warn("ruvi-harnessd local Unix socket requires Unix (use WSL on Windows)".to_owned())
 }
@@ -242,11 +249,11 @@ fn decode_field<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Res
 
 #[cfg(unix)]
 fn run_via_client(
-    client: &ruvi_harnessd::client::DaemonClient,
+    client: &crate::daemon::DaemonClient,
     sub: &Subcommand,
     project_root: &Path,
     confirm: Option<&mut ConfirmAsk<'_>>,
-    diagnostics: Option<serde_json::Value>,
+    context: PromptContext,
 ) -> Result<Outcome, String> {
     use serde_json::{Value, json};
 
@@ -303,10 +310,7 @@ fn run_via_client(
             let w: AgentWorktree = decode_field(res["worktree"].clone())?;
             match res.get("branchKept").and_then(Value::as_str) {
                 None => Outcome::info(format!("{id}: removed")),
-                Some(_) => Outcome::warn(format!(
-                    "{id}: removed; delete its branch with `git branch -D {}`",
-                    w.branch
-                )),
+                Some(why) => Outcome::warn(branch_stays(id, &w.branch, why)),
             }
         }
         Subcommand::Start(backend) => {
@@ -319,27 +323,15 @@ fn run_via_client(
             Outcome::info(format!("{id}: {backend} started on branch {branch}"))
         }
         Subcommand::Prompt(id, text) => {
-            let prompt = Prompt {
-                id,
-                text,
-                diagnostics,
-            };
+            let prompt = Prompt { id, text, context };
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
-        Subcommand::Home | Subcommand::Map | Subcommand::Teams | Subcommand::Chat => {
-            Outcome::warn(TABS_NEED_RUVI.to_owned())
-        }
-        Subcommand::Cancel(id) => {
-            call(
-                "agent/cancel",
-                &json!({ "repoPath": project_root, "id": id }),
-            )?;
-            Outcome::info(format!("{id}: asked to stop its turn"))
-        }
-        Subcommand::Stop(id) => {
-            call("agent/stop", &json!({ "repoPath": project_root, "id": id }))?;
-            Outcome::info(format!("{id}: stopped; its worktree stays"))
-        }
+        Subcommand::Home
+        | Subcommand::Map
+        | Subcommand::Teams
+        | Subcommand::Chat
+        | Subcommand::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
+        Subcommand::Cancel(id) | Subcommand::Stop(id) => end(client, sub, project_root, id)?,
         Subcommand::Running => {
             let res = call("agent/list", &Value::Null)?;
             Outcome::info(crate::usage::running_text(&res))
@@ -351,19 +343,39 @@ fn run_via_client(
     })
 }
 
-/// One `agent/prompt`: the agent, the text, and the editor's diagnostics.
+/// `cancel` ends the agent's turn, `stop` the agent.
+#[cfg(unix)]
+fn end(
+    client: &crate::daemon::DaemonClient,
+    sub: &Subcommand,
+    project_root: &Path,
+    id: &str,
+) -> Result<Outcome, String> {
+    let (method, done) = if matches!(sub, Subcommand::Stop(_)) {
+        ("agent/stop", "stopped; its worktree stays")
+    } else {
+        ("agent/cancel", "asked to stop its turn")
+    };
+    let params = serde_json::json!({ "repoPath": project_root, "id": id });
+    client
+        .call(method, &params)
+        .map_err(|err| err.to_string())?;
+    Ok(Outcome::info(format!("{id}: {done}")))
+}
+
+/// One `agent/prompt`: the agent, the text, and what Ruvi knows.
 #[cfg(unix)]
 struct Prompt<'a> {
     id: &'a str,
     text: &'a str,
-    diagnostics: Option<serde_json::Value>,
+    context: PromptContext,
 }
 
 /// Sends `agent/prompt`, answering the daemon's `agent/confirm` asks with
 /// `confirm` when there is one; without it the daemon denies every tool.
 #[cfg(unix)]
 fn send_prompt(
-    client: &ruvi_harnessd::client::DaemonClient,
+    client: &crate::daemon::DaemonClient,
     project_root: &Path,
     prompt: Prompt<'_>,
     confirm: Option<&mut ConfirmAsk<'_>>,
@@ -376,7 +388,7 @@ fn send_prompt(
         "prompt": prompt.text,
         "confirm": confirm.is_some(),
     });
-    crate::diagnostics::attach(&mut params, prompt.diagnostics);
+    prompt.context.attach(&mut params);
     match confirm {
         Some(ask_user) => client.call_answering("agent/prompt", &params, &mut |method, ask| {
             if method == AGENT_CONFIRM {
@@ -390,30 +402,8 @@ fn send_prompt(
     .map_err(|err| err.to_string())
 }
 
-/// What an `agent/prompt` answer shows: the agent's reply, or why it ended.
-#[cfg(unix)]
-fn prompt_outcome(id: &str, res: &serde_json::Value) -> Outcome {
-    if res["proxyKilled"].as_bool() == Some(true) {
-        return Outcome::warn(format!(
-            "{id}: the egress proxy cut the agent off because a secret tried to leave the sandbox"
-        ));
-    }
-    let text = res["text"].as_str().unwrap_or_default().trim();
-    let reason = res["report"]["stop_reason"].as_str().unwrap_or("done");
-    let mut outcome = if text.is_empty() {
-        Outcome::info(format!("{id}: turn ended ({reason})"))
-    } else {
-        Outcome::info(format!("{id}: {text}"))
-    };
-    if let Some(problem) = res["quotaProblem"].as_str() {
-        outcome = Outcome::warn(format!("{}; {problem}", outcome.message));
-    }
-    if let Some(warnings) = res["quotaWarnings"].as_array() {
-        for warning in warnings.iter().filter_map(serde_json::Value::as_str) {
-            outcome = Outcome::warn(format!("{}; {warning}", outcome.message));
-        }
-    }
-    outcome
+fn branch_stays(id: &str, branch: &str, why: &str) -> String {
+    format!("{id}: removed, but its branch `{branch}` stays: {why}")
 }
 
 /// Runs `sub` directly against the repository of `project_root`, with
@@ -464,17 +454,17 @@ fn run_in(
             let removed = store.remove(id, matches!(sub, Subcommand::Discard(_)))?;
             match removed.branch_kept {
                 None => Outcome::info(format!("{id}: removed")),
-                // The plugin sandbox cannot delete branches (git rewrites
-                // `.git/packed-refs` for that); git's own message says why.
-                Some(_) => Outcome::warn(format!(
-                    "{id}: removed; delete its branch with `git branch -D {}`",
-                    removed.worktree.branch
-                )),
+                Some(why) => {
+                    let branch = &removed.worktree.branch;
+                    Outcome::warn(branch_stays(id, branch, &why.to_string()))
+                }
             }
         }
-        Subcommand::Home | Subcommand::Map | Subcommand::Teams | Subcommand::Chat => {
-            Outcome::warn(TABS_NEED_RUVI.to_owned())
-        }
+        Subcommand::Home
+        | Subcommand::Map
+        | Subcommand::Teams
+        | Subcommand::Chat
+        | Subcommand::Restart => Outcome::warn(TABS_NEED_RUVI.to_owned()),
         Subcommand::Start(_)
         | Subcommand::Prompt(..)
         | Subcommand::Cancel(_)
@@ -483,6 +473,12 @@ fn run_in(
         | Subcommand::Usage => Outcome::warn(AGENTS_NEED_DAEMON.to_owned()),
     })
 }
+
+#[cfg(unix)]
+#[path = "commands_outcome.rs"]
+mod outcome;
+#[cfg(unix)]
+use outcome::prompt_outcome;
 
 #[cfg(test)]
 #[path = "commands_tests.rs"]

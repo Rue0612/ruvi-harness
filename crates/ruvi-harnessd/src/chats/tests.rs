@@ -232,10 +232,10 @@ fn chats_not_used_in_time_go_and_one_in_use_never_does() {
     fx.chat("claude-2", 30);
     let running = fx.chat("claude-3", 100);
     let hold = fx.chats.hold(&running).unwrap();
-    fx.chats.tidy_all(LONG).unwrap();
+    fx.chats.tidy_all(LONG, |_| false).unwrap();
     assert_eq!(fx.ids(), ["claude-1", "claude-3"]);
     drop(hold);
-    fx.chats.tidy_all(LONG).unwrap();
+    fx.chats.tidy_all(LONG, |_| false).unwrap();
     assert_eq!(fx.ids(), ["claude-1"]);
 }
 
@@ -247,11 +247,11 @@ fn nothing_is_kept_without_days_or_without_a_message() {
     let (new, empty) = (fx.chat("claude-1", 0), fx.chat("claude-2", 0));
     fx.chats.change(&empty, |chat| chat.title = None).unwrap();
     fs::create_dir_all(fx.chats.memory_dir(&key("claude-3"), 0)).unwrap();
-    fx.chats.tidy_all(LONG).unwrap();
+    fx.chats.tidy_all(LONG, |_| false).unwrap();
     assert!(fx.chats.dir(&new).exists());
     assert!(!fx.chats.dir(&empty).exists());
     assert!(!fx.chats.dir(&key("claude-3")).exists());
-    fx.chats.tidy_all(0).unwrap();
+    fx.chats.tidy_all(0, |_| false).unwrap();
     assert!(!fx.chats.dir(&new).exists());
 }
 
@@ -262,9 +262,9 @@ fn a_damaged_chat_goes_in_time() {
     let key = fx.chat("claude-1", 0);
     fs::write(fx.chats.dir(&key).join(CHAT_FILE), "{").unwrap();
     assert_eq!(fx.ids(), [] as [&str; 0]);
-    fx.chats.tidy_all(LONG).unwrap();
+    fx.chats.tidy_all(LONG, |_| false).unwrap();
     assert!(fx.chats.dir(&key).exists());
-    fx.chats.tidy_all(0).unwrap();
+    fx.chats.tidy_all(0, |_| false).unwrap();
     assert!(!fx.chats.dir(&key).exists());
 }
 
@@ -404,7 +404,7 @@ fn saving_an_unrelated_chat_does_not_wait_for_staged_delete() {
         })
         .unwrap();
 
-    // Release chat A's remove_tree and verify cleanup completes cleanly.
+    // Release chat A's deletion and verify cleanup completes cleanly.
     release_tx.send(()).unwrap();
     deleter.join().unwrap().unwrap();
     fx.chats.set_before_remove(None);
@@ -452,7 +452,7 @@ fn leftover_staged_delete_is_hidden_and_swept_without_following_symlinks() {
     fs::set_permissions(&closed, Permissions::from_mode(NO_RIGHTS)).unwrap();
 
     assert_eq!(fx.ids(), ["claude-1"]);
-    fx.chats.tidy_all(LONG).unwrap();
+    fx.chats.tidy_all(LONG, |_| false).unwrap();
     assert!(!leftover.exists());
     assert!(fx.chats.dir(&live).exists());
     assert_eq!(fs::read_to_string(outside.join("file")).unwrap(), "mine");
@@ -466,4 +466,19 @@ fn dropped_per_chat_locks_are_pruned() {
         assert!(fx.chats.save(&key, &[block("a", 1, "hi")]).unwrap());
     }
     assert!(lock(&fx.chats.locks).len() <= 1);
+}
+
+/// In a sandbox every start has the same process number.
+#[test]
+fn what_a_crash_left_does_not_block_a_delete() {
+    let fx = fixture();
+    let key = fx.chat("claude-1", 0);
+    let project_dir = fx.chats.root.join(project_key(Path::new(REPO)));
+    for nonce in 0..64 {
+        let left = format!(".deleting-claude-1-{}-{nonce}", std::process::id());
+        fs::create_dir_all(project_dir.join(left).join("memory")).unwrap();
+    }
+    let hold = fx.chats.hold(&key).unwrap();
+    fx.chats.delete(&hold).unwrap();
+    assert!(!fx.chats.dir(&key).exists());
 }

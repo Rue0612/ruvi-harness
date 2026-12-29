@@ -26,8 +26,12 @@ pub fn format_snapshot(snapshot: &QuotaSnapshot) -> String {
     let remaining_cost = limits
         .max_session_cost_micros
         .saturating_sub(usage.cost_micros_used);
+    let cached = match usage.cached_tokens_used {
+        0 => String::new(),
+        cached => format!(" · {} cached", format_tokens(cached)),
+    };
     format!(
-        "session usage: {} / {} tok ({} left) · {} / {} ({} left) · agents {}/{}",
+        "session usage: {} / {} tok ({} left){cached} · {} / {} ({} left) · agents {}/{}",
         format_tokens(usage.tokens_used),
         format_tokens(limits.max_session_tokens),
         format_tokens(remaining_tokens),
@@ -86,6 +90,7 @@ mod tests {
                     "active_commands": 1,
                     "disk_bytes_used": 0,
                     "tokens_used": 42_500_u64,
+                    "cached_tokens_used": 900_000_u64,
                     "cost_micros_used": 1_250_000_u64
                 }
             }
@@ -93,7 +98,7 @@ mod tests {
         let text = format_status(&status).unwrap();
         assert_eq!(
             text,
-            "session usage: 42.5k / 2M tok (2M left) · $1.25 / $25.00 ($23.75 left) · agents 2/4"
+            "session usage: 42.5k / 2M tok (2M left) · 900k cached · $1.25 / $25.00 ($23.75 left) · agents 2/4"
         );
         assert!(!text.contains("micro-USD"));
     }
