@@ -29,6 +29,13 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [ ] A page for every screen and each choice on it (Ruvi `T8.5`)
 
 - [ ] One chat per project: you talk in one place, it starts the agents and brings back their answers. Each new agent shows as one thin line under the reply. Approved. It includes the orchestrator of 1.C part D
+  1. A capsule of each chat, written after every turn (1.4)
+  2. The project chat that answers and renews its conversation
+  3. Agents opened from it, one line each
+  4. Their questions in the chat
+  5. Team plans
+  6. Notes
+  7. Measuring
 - [ ] Agents read the same code again less often, with a free measurement of where the tokens go that can be run again
 
 - [ ] Plan mode shows the agent the editing tools and refuses each use, instead of leaving them out. The change updates rule 10 of `AGENTS.md` with it
