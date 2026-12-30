@@ -29,7 +29,7 @@ It takes no arguments, so an agent can't point it at other files.
 - A report is kept for each agent, by `(fingerprint, mode)`, and comes back marked `(cached)`.
 - `fingerprint = SHA-256(HEAD, then each changed path in order: path, deleted flag, SHA-256 of its content)`.
 - It's taken before and after the check, and cached only if both match.
-- No cache when a file can't be hashed or there are too many.
+- No cache when a file can't be hashed or there are too many, or when a step couldn't run, such as the check without a downloaded crate.
 - Ignored files don't count, so a build script that reads one can leave an old report. Any edit fixes that.
 
 ## 4. When it runs

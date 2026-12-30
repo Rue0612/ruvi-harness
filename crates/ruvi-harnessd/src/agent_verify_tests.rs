@@ -344,3 +344,33 @@ fn syntax_reads_ten_changed_rust_files_in_one_batch() {
     assert_eq!(batches.len(), 1);
     assert_eq!(batches[0], expected);
 }
+
+/// A crate that is not downloaded is no failure of the change. The report is
+/// not kept, so the next one is right once the user downloads the crate.
+#[test]
+fn a_missing_crate_is_reported_and_not_cached() {
+    let fx = Fixture::new();
+    let stderr = "error: failed to download `itoa v1.0.19`\n\nCaused by:\n  attempting to make \
+                  an HTTP request, but --offline was specified\n";
+    let missing = ConsoleRun {
+        stderr: stderr.to_owned(),
+        ..run(101, "")
+    };
+    fx.answer("check", missing);
+    let first = fx.verifier.run().compact;
+    assert!(
+        first.starts_with("verify: incomplete (check unavailable)\n"),
+        "{first}"
+    );
+    assert!(first.contains("cargo fetch"), "{first}");
+    assert!(
+        first.contains("failed to download `itoa v1.0.19`"),
+        "{first}"
+    );
+    fx.answer(
+        "check",
+        run(0, "{\"reason\":\"build-finished\",\"success\":true}\n"),
+    );
+    let second = fx.verifier.run().compact;
+    assert!(second.starts_with("verify: passed\n"), "{second}");
+}

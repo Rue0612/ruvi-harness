@@ -27,6 +27,9 @@ pub const TESTS_COUNT_LABEL: &str = "Red→Green";
 const GATES_TITLE: &str = "Checks";
 /// What the gates node says of a gate that fails with and without the change.
 const ALREADY_FAILING: &str = "failed, and it also fails without this change";
+/// What a gate says when a crate is not on this computer.
+const MISSING_CRATE: &str =
+    "did not run, because a crate is not downloaded (`cargo fetch` in the project downloads them)";
 /// Title of the node in its place when nothing was tested.
 const UNTESTED_TITLE: &str = "Not tested";
 /// Start of that node's body.
@@ -61,6 +64,11 @@ const fn wording(proof: Proof) -> (&'static str, &'static str) {
         Proof::NotProvable(Unprovable::NotInOldCode) => (
             "Not provable",
             "The old code does not build its module, so there is nothing to fail.",
+        ),
+        Proof::NotProvable(Unprovable::MissingCrate) => (
+            "Not provable",
+            "It did not run, because a crate is not downloaded (`cargo fetch` in \
+             the project downloads them).",
         ),
         Proof::Unfinished => (
             "Unfinished",
@@ -192,6 +200,7 @@ pub fn gate_node(results: &[(Gate, GateResult)]) -> Value {
                 GateResult::Passed => "passed",
                 GateResult::Failed => "failed",
                 GateResult::AlreadyFailing => ALREADY_FAILING,
+                GateResult::MissingCrate => MISSING_CRATE,
                 GateResult::Unfinished => "hit its time limit",
             };
             format!("{}: {word}.", gate.name)

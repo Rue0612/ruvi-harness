@@ -6,10 +6,12 @@ use std::fmt::Write as _;
 
 use collective::cartography::wire::{MAX_BLOB_BYTES, SkipReason as HelperSkip, SourcePosition};
 use collective::compact::cargo::compact_cargo_json;
+use collective::compact::stopped::error_lines;
 use collective::verify::fingerprint::{Content, Fingerprint, parse_sha256sum};
 use collective::verify::status::{STATUS_ARGS, WorktreeStatus, parse_status};
 use collective::verify::{ChangesOutcome, Step, StepResult, StepRunner, StepStatus};
 
+use crate::agent_shell_cargo::{MISSING_CRATE, stopped_without_crate};
 use crate::agent_shell_git::ShellGit;
 use crate::agent_verify::Verifier;
 use crate::agent_zone_c::{CommandConsole, ConsoleRun, plain_lines, status_line};
@@ -249,15 +251,23 @@ impl StepRunner for LoopRunner<'_> {
             Ok(run) => run,
             Err(result) => return result,
         };
-        let rendered = compact_cargo_json(&run.stdout).render();
-        let mut lines = rendered.lines().map(str::to_owned);
-        let summary = lines.next().unwrap_or_default();
+        if stopped_without_crate(&run) {
+            return StepResult::new(Step::Check, StepStatus::Unavailable, MISSING_CRATE)
+                .with_details(error_lines(&run.stderr));
+        }
+        let report = compact_cargo_json(&run.stdout);
+        let rendered = report.render();
+        let mut lines: Vec<String> = rendered.lines().map(str::to_owned).collect();
+        let summary = lines.remove(0);
+        if report.success.is_none() && run.exit_code != Some(EXIT_OK) {
+            lines.extend(error_lines(&run.stderr));
+        }
         let status = if run.exit_code == Some(EXIT_OK) {
             StepStatus::Passed
         } else {
             StepStatus::Failed
         };
-        StepResult::new(Step::Check, status, summary).with_details(lines.collect())
+        StepResult::new(Step::Check, status, summary).with_details(lines)
     }
 }
 
