@@ -103,6 +103,9 @@ pub struct Goal {
     /// What the agent of a task hears next, until its turn starts.
     #[serde(default)]
     held: BTreeMap<String, String>,
+    /// The id of the plan's task it does (decision `0119`).
+    #[serde(default)]
+    pub plan_task: Option<String>,
 }
 
 impl Goal {
@@ -123,6 +126,7 @@ impl Goal {
             task_areas: BTreeMap::new(),
             tests: RunStop::default(),
             held: BTreeMap::new(),
+            plan_task: None,
         }
     }
 

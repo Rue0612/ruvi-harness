@@ -50,6 +50,9 @@ struct AgentStartParams {
     /// The model of this agent alone, instead of the one chosen for chats.
     #[serde(default)]
     model: Option<String>,
+    /// The id of the plan's task it will work on.
+    #[serde(default)]
+    task: Option<String>,
 }
 
 /// What an agent starts with.
@@ -92,8 +95,12 @@ impl Supervisor {
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         self.repo_cache.insert(&req.repo_path, &store);
+        self.check_plan_task(store.repo_root(), req.task.as_deref())?;
         let lease_id = self.acquire_agent_lease(&req.backend)?;
         let started = self.start_new(&store, (&req.backend, &config, model), lease_id, |_| Ok(()));
+        if let (Ok((info, _)), Some(task)) = (&started, req.task) {
+            self.agent_has_task(&info.repo_root, &info.id, task);
+        }
         self.answer(lease_id, started)
     }
 
@@ -442,6 +449,7 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         unread: resume.is_some_and(|chat| chat.unread),
         memory: 0,
         works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
+        plan_task: resume.and_then(|chat| chat.plan_task.clone()),
         talk: resume.map_or_else(Talk::default, |chat| chat.talk),
     }
 }

@@ -88,6 +88,7 @@ pub fn fixture_with_config(config: HarnessConfig) -> Fixture {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        plan_task: None,
         talk: Talk::default(),
     };
     sup.chats
@@ -182,6 +183,7 @@ impl Fixture {
             stats: Arc::new(AgentStats::disabled()),
             activity: Activity::new(Arc::new(Changes::default()), Some(TITLE.to_owned())),
             chat: key,
+            plan_task: Mutex::default(),
             secrets,
             stopped: AtomicBool::new(false),
             turns: AtomicU64::new(0),

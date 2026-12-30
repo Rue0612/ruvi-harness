@@ -100,6 +100,7 @@ impl Daemon {
             unread: false,
             memory: 0,
             works_for: WorksFor::default(),
+            plan_task: None,
             talk: Talk::default(),
         };
         chats.store(&hold.unwrap(), &chat).unwrap();

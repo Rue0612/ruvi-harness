@@ -41,6 +41,9 @@ pub struct Chat {
     /// Who the agent works for.
     #[serde(default)]
     pub works_for: WorksFor,
+    /// The id of the plan's task it works on (decision `0119`).
+    #[serde(default)]
+    pub plan_task: Option<String>,
     /// How big the provider's conversation is. Only the project's chat keeps
     /// it.
     #[serde(default)]

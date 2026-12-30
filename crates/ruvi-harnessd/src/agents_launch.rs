@@ -293,6 +293,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
             input.resume.and_then(|chat| chat.title.clone()),
         ),
         chat: input.claim.chat.key().clone(),
+        plan_task: Mutex::new(input.resume.and_then(|chat| chat.plan_task.clone())),
         model: Mutex::new(RunningModel::new(input.model.clone())),
         secrets,
         stopped: AtomicBool::new(false),

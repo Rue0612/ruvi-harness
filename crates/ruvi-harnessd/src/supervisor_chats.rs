@@ -158,6 +158,7 @@ impl Supervisor {
                 "model": chat.model,
                 "title": chat.title,
                 "lastUsed": chat.last_used,
+                "planTask": chat.plan_task,
                 "running": self.is_running(&root, &chat.id),
             })
         });

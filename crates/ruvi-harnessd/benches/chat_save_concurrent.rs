@@ -78,6 +78,7 @@ mod unix {
             unread: false,
             memory: 0,
             works_for: WorksFor::default(),
+            plan_task: None,
             talk: Talk::default(),
         };
         let hold = chats.hold(&key).expect("hold chat");
