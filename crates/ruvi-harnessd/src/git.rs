@@ -53,8 +53,6 @@ const EXIT_IGNORED: i32 = 0;
 const EXIT_NOT_IGNORED: i32 = 1;
 /// Names the index git uses in place of its own.
 pub(crate) const INDEX_ENV: &str = "GIT_INDEX_FILE";
-/// Where git writes objects, and looks for them first.
-const OBJECTS_ENV: &str = "GIT_OBJECT_DIRECTORY";
 /// Start of a path given to `git check-ignore`, so that it never reads one
 /// as a pattern.
 const HERE: &str = "./";
@@ -88,8 +86,6 @@ pub enum Git {
         work_tree: PathBuf,
         /// Used in place of the index in `git_dir`.
         index: Option<PathBuf>,
-        /// Used in place of the objects of `git_dir`.
-        objects: Option<PathBuf>,
     },
 }
 
@@ -108,7 +104,6 @@ impl Git {
             git_dir: git_dir.to_path_buf(),
             work_tree: work_tree.to_path_buf(),
             index: None,
-            objects: None,
         }
     }
 
@@ -118,17 +113,7 @@ impl Git {
             git_dir: git_dir.to_path_buf(),
             work_tree: work_tree.to_path_buf(),
             index: Some(index.to_path_buf()),
-            objects: None,
         }
-    }
-
-    /// The same, but it writes objects only in `dir`, whose alternates name
-    /// where the others are.
-    pub(crate) fn writing_objects_in(mut self, dir: &Path) -> Self {
-        if let Self::Worktree { objects, .. } = &mut self {
-            *objects = Some(dir.to_path_buf());
-        }
-        self
     }
 
     /// Runs `git <args>` like [`Self::start`], unless the repository's config
@@ -216,9 +201,8 @@ impl Git {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", NO_GLOBAL_CONFIG);
-        if let Self::Worktree { index, objects, .. } = self {
+        if let Self::Worktree { index, .. } = self {
             command.envs(index.iter().map(|index| (INDEX_ENV, index)));
-            command.envs(objects.iter().map(|objects| (OBJECTS_ENV, objects)));
         }
         command.envs(env.iter().copied());
         output_with(&mut command, input).map_err(|e| could_not_run(args, &e))

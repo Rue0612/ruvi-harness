@@ -202,8 +202,12 @@ impl Plugin {
     }
 
     /// Opens the window of what the user is told of.
-    fn show_notices(&self) {
-        let Some(session) = self.session.clone().filter(|_| self.needs_ui("home")) else {
+    pub(super) fn show_notices(&self) {
+        let Some(session) = self
+            .session
+            .clone()
+            .filter(|_| self.needs_ui("notifications"))
+        else {
             return;
         };
         let (view, host) = (self.windows.notices.clone(), self.host.clone());

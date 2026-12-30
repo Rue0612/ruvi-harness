@@ -11,13 +11,13 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use ruvi_plugin_sdk::protocol::{
-    Level, UiKeyParams, UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind,
-    ViewRef, methods,
+    Level, UiKeyParams, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
 
 use crate::agents_map::OnModel;
 use crate::mode::{choices, view_key};
 use crate::models_rows::{CHAT_ROLES, Choice, Choices, Role, Row, Screen, Top, models, roles};
+use crate::singleton_float::{self, FloatState};
 
 /// What the window sends for the key that takes a line.
 const CHOOSE: &str = "choose";
@@ -131,6 +131,28 @@ impl Open {
     }
 }
 
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
+    }
+
+    fn render(&mut self) -> View {
+        self.list()
+    }
+}
+
 /// The window, when it is open.
 #[derive(Clone, Default)]
 pub struct ModelsView {
@@ -183,7 +205,7 @@ impl ModelsView {
             Ok(choices) => choices,
             Err(problem) => return tell(host, Level::Warn, problem).await,
         };
-        let mut open = Open {
+        let open = Open {
             view: 0,
             cols: None,
             at,
@@ -192,23 +214,8 @@ impl ModelsView {
             one,
             rows: Vec::new(),
         };
-        let list = open.list();
-        match host
-            .request::<_, UiOpenResult>(methods::UI_OPEN, &list)
-            .await
-        {
-            Ok(UiOpenResult {
-                view: ViewId(view),
-                cols,
-                ..
-            }) => {
-                open.view = view;
-                *self.lock() = Some(open);
-                if let Some(cols) = cols {
-                    self.lay_out(host, view, cols);
-                }
-            }
-            Err(err) => tell(host, Level::Error, err.message).await,
+        if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
+            self.lay_out(host, view.0, cols);
         }
     }
 

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::complete::{Item, running_items, worktree_items};
 use crate::mode::{span, view_key};
+use crate::singleton_float::{self, FloatState};
 
 /// What the window sends for the key that opens a worktree.
 const OPEN: &str = "open";
@@ -32,6 +33,30 @@ struct Open {
     view: ViewId,
     /// The worktree on each of its lines.
     ids: Vec<String>,
+    lines: Vec<Vec<Span>>,
+}
+
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        self.view
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id;
+    }
+
+    fn render(&mut self) -> View {
+        View {
+            kind: ViewKind::Float,
+            title: Some("Worktrees".to_owned()),
+            width: Some(WIDTH),
+            height: Some(HEIGHT),
+            list: true,
+            lines: self.lines.clone(),
+            keys: vec![view_key(OPEN_KEY, OPEN, "open")],
+            ..View::default()
+        }
+    }
 }
 
 /// The window, when it is open.
@@ -85,23 +110,12 @@ impl WorktreesView {
             Ok(lists) => lists,
             Err(problem) => return crate::plugin::show(host, true, Level::Warn, problem).await,
         };
-        let view = View {
-            kind: ViewKind::Float,
-            title: Some("Worktrees".to_owned()),
-            width: Some(WIDTH),
-            height: Some(HEIGHT),
-            list: true,
+        let open = Open {
+            view: ViewId(0),
             lines: lines(&worktrees, &running),
-            keys: vec![view_key(OPEN_KEY, OPEN, "open")],
-            ..View::default()
+            ids: worktrees.into_iter().map(|w| w.name).collect(),
         };
-        match host.request::<_, ViewRef>(methods::UI_OPEN, &view).await {
-            Ok(ViewRef { view }) => {
-                let ids = worktrees.into_iter().map(|w| w.name).collect();
-                *self.lock() = Some(Open { view, ids });
-            }
-            Err(err) => crate::plugin::show(host, true, Level::Error, err.message).await,
-        }
+        let _ = singleton_float::show(&self.open, host, open).await;
     }
 
     /// Takes a `ui/key`: closes the window and returns the worktree to open.
@@ -143,5 +157,39 @@ mod tests {
         let text = |line: &[Span]| line.iter().map(|s| s.text.as_str()).collect::<String>();
         assert_eq!(text(&lines[0]), "claude-1  ruvi/agent/claude-1");
         assert_eq!(text(&lines[1]), "b-10      b  running on b");
+    }
+
+    #[tokio::test]
+    async fn showing_twice_reuses_the_existing_float() {
+        use crate::test_daemon::{Ruvi, fake};
+        use ruvi_plugin_sdk::protocol::methods as host_methods;
+
+        let dir = tempfile::tempdir().unwrap();
+        let worktrees = json!({
+            "worktrees": [{ "id": "claude-1", "branch": "ruvi/agent/claude-1", "missing": false }]
+        });
+        fake(
+            dir.path(),
+            &[
+                ("worktree/list", worktrees),
+                ("agent/list", json!({ "agents": [] })),
+            ],
+        );
+        let mut ruvi = Ruvi::new();
+        let view = WorktreesView::default();
+
+        let (shown, host, root) = (view.clone(), ruvi.host.clone(), dir.path().to_path_buf());
+        let socket: Daemon = dir.path().join("daemon.sock").into();
+        let first = tokio::spawn(async move { shown.show(&host, root, socket).await });
+        ruvi.take(host_methods::UI_OPEN, &json!({ "view": 8 }))
+            .await;
+        first.await.unwrap();
+
+        let (shown, host, root) = (view.clone(), ruvi.host.clone(), dir.path().to_path_buf());
+        let socket: Daemon = dir.path().join("daemon.sock").into();
+        let second = tokio::spawn(async move { shown.show(&host, root, socket).await });
+        let updated = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+        assert_eq!(updated["view"], 8);
+        second.await.unwrap();
     }
 }
