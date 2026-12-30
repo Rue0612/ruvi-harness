@@ -13,8 +13,7 @@
 //! ([`connection`], [`peer`]), the process and its end ([`daemon`],
 //! [`lifetime`], [`daemon_lock`], [`file_lock`]), per-agent MCP sockets ([`agent_mcp`]), and the supervisor dispatcher ([`supervisor`]), backed by
 //! [`collective`] and [`ruvi_harness_sandbox`]. Also hosts the unified agent
-//! backend layer ([`backend`]) for native ACP, `ruvi-harness-driver`, and
-//! `TaskCapsule` / `QuotaExhausted` lifecycle coordination.
+//! backend layer ([`backend`]) for native ACP and `ruvi-harness-driver`.
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
