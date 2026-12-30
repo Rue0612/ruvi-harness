@@ -12,7 +12,7 @@
 
 AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blazingly fast, with support for swarms and proper cartography of your projects. Each AI works in its own sandbox and Git worktree.
 
-> **Early stage:** expect rough edges. This page describes `main`, which needs Ruvi 0.4.0 or later. What each version brings is in its [release](https://github.com/Rue0612/ruvi-harness/releases).
+> **Early stage:** expect rough edges. This page describes `main`, which needs a Ruvi newer than 0.4.0 (its `main`, until the next release). What each version brings is in its [release](https://github.com/Rue0612/ruvi-harness/releases).
 
 ![Demo GIF: the daemon starts, an agent gets its own worktree, a write outside it is blocked, and the task is read back through collective](./docs/demo.gif)
 
