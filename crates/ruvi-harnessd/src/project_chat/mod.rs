@@ -14,11 +14,14 @@ use crate::agent_stop::cancel_turn;
 use crate::agents::AgentSlot;
 use crate::chats::ChatKey;
 
+pub mod opened;
 pub(crate) mod renew;
 pub(crate) mod status;
 pub(crate) mod told;
 pub(crate) mod tools;
 pub(crate) mod unsaved;
+
+use opened::{Message, OpenedAgents};
 
 /// The id of the project's chat and of its agent. No other agent can get it:
 /// those are numbered from 1.
@@ -32,16 +35,20 @@ pub const TITLE: &str = "Project chat";
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ProjectChats {
     pub(crate) unsaved: unsaved::Unsaved,
+    /// The agents that they opened.
+    pub(crate) agents: OpenedAgents,
     /// One answer at a time in each chat.
     turns: Arc<Mutex<HashMap<ChatKey, Arc<Mutex<()>>>>>,
     answering: Arc<Mutex<HashMap<ChatKey, Answering>>>,
 }
 
 /// The answer that runs in a chat.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Answering {
     /// The user doesn't want it any more. Seen before its turn starts.
     cancelled: Arc<AtomicBool>,
+    /// The user's message.
+    message: Arc<Message>,
     /// Its agent, once that started.
     agent: Option<Arc<AgentSlot>>,
 }
@@ -72,8 +79,12 @@ impl ProjectChats {
     }
 
     /// An answer starts. The caller has the [`Self::turn`].
-    pub(crate) fn answer(&self, key: &ChatKey) -> Answer<'_> {
-        let answering = Answering::default();
+    pub(crate) fn answer(&self, key: &ChatKey, message: Arc<Message>) -> Answer<'_> {
+        let answering = Answering {
+            cancelled: Arc::default(),
+            message,
+            agent: None,
+        };
         let cancelled = Arc::clone(&answering.cancelled);
         lock(&self.answering).insert(key.clone(), answering);
         Answer {
@@ -85,6 +96,14 @@ impl ProjectChats {
 
     fn find(&self, key: &ChatKey) -> Option<Answering> {
         lock(&self.answering).get(key).cloned()
+    }
+
+    /// The message that the chat answers now. `None` when it answers none, or
+    /// the user doesn't want the answer any more.
+    pub(crate) fn message(&self, key: &ChatKey) -> Option<Arc<Message>> {
+        let answering = self.find(key)?;
+        let wanted = !answering.cancelled.load(Ordering::Acquire);
+        wanted.then_some(answering.message)
     }
 
     /// Whether the chat answers now.

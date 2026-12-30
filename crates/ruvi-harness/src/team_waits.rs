@@ -83,6 +83,7 @@ impl TeamWaits {
             };
             pause = if let Ok(now) = answer {
                 seen = Some(now.seen);
+                chats.opened.set(now.opened);
                 {
                     let mut state = self.lock();
                     state.agents = now.agents;
@@ -245,6 +246,7 @@ impl TeamWaits {
         let teams = self.lock().teams.clone();
         chats.show_team(host, &teams);
         chats.show_access(host, &teams);
+        chats.show_opened();
         teams
     }
 }

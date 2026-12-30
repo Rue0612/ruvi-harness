@@ -12,7 +12,8 @@
 //! turn that failed.
 //!
 //! Closing the tab while a turn runs **cancels** the turn (`agent/cancel`):
-//! an agent must not keep working where nobody can see it. The agent itself
+//! an agent must not keep working where nobody can see it. One that the
+//! project's chat opened goes on, as its line there shows it. The agent itself
 //! keeps running; `:harness chat` lists the chats, and opening one starts its
 //! agent again if it ended (harness decision `0024`).
 
@@ -33,6 +34,7 @@ use serde_json::{Value, json};
 use crate::access_view::AccessView;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::Saver;
+use crate::chat_opened::OpenedAgents;
 use crate::chat_output::{self, ChatOut, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
@@ -113,6 +115,8 @@ pub struct Chats {
     models: ModelsView,
     /// Where the user writes a command for an agent.
     pub access: AccessView,
+    /// The agents that the chats of projects opened.
+    pub opened: OpenedAgents,
 }
 
 impl Chats {
@@ -297,6 +301,7 @@ impl Chats {
         match opens {
             Opens::FailedTurn => chat.feed.settle(p.block),
             Opens::PlanWait => chat.plan_wait.open(p.block),
+            Opens::Agent(agent) => self.open_opened(&host, chat, agent),
             Opens::Reasons => drop(tokio::spawn(async move { tell(&host, REASONS_HINT).await })),
             Opens::Review(review) => {
                 tokio::spawn(async move {
@@ -314,7 +319,8 @@ impl Chats {
     }
 
     /// Takes a `ui/input/closed`: the tab is gone. A running turn is
-    /// cancelled, since nobody can watch it any more.
+    /// cancelled, since nobody can watch it any more. That of an agent that
+    /// the project's chat opened goes on: its line there tells of it.
     pub fn closed(&self, params: Value) {
         let Ok(p) = serde_json::from_value::<UiInputRefParams>(params) else {
             return;
@@ -324,7 +330,7 @@ impl Chats {
         };
         chat.plan_wait.close();
         self.news.tell();
-        if chat.outbox.close() {
+        if chat.outbox.close() && !self.is_opened(&chat.target) {
             let target = chat.target;
             tokio::task::spawn_blocking(move || {
                 if let Err(err) = DaemonClient::new(&target.socket).quiet().call(
@@ -418,7 +424,8 @@ pub async fn open(
             },
             _ => err,
         })?;
-    let mut feed = Feed::new(host.clone(), tab, chats.news.clone());
+    let mut feed = Feed::new(host.clone(), tab, chats.news.clone())
+        .knowing(chats.opened.of(&target.project_root));
     if let Err(err) = &history {
         let problem = format!("{}: cannot show the earlier messages: {err}", target.id);
         crate::plugin::show(host, true, Level::Warn, problem).await;
@@ -465,6 +472,8 @@ mod asks;
 mod held;
 #[path = "chat_locate.rs"]
 mod locate;
+#[path = "chat_open_agents.rs"]
+mod open_agents;
 #[path = "chat_project.rs"]
 pub(crate) mod project;
 #[path = "chat_reviews.rs"]

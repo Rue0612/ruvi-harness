@@ -3,7 +3,7 @@
 //! turn and stop it (harness ADRs `0003` and `0006`).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -14,7 +14,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_accepted::AcceptedCode;
-use crate::agent_chat_read::MarkedMessage;
 use crate::agent_confirm::ConfirmContext;
 use crate::agent_file_create::FileCreates;
 use crate::agent_file_search::FileSearch;
@@ -51,6 +50,9 @@ use crate::supervisor_project_chat::is_project_chat;
 use crate::supervisor_surgical_map::WorktreeMap;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
+pub(crate) use crate::supervisor_agent_prompt::AgentPromptParams;
+use crate::supervisor_open_agent::tell_opened;
+
 /// Directory under an agent's own directory holding its console commands'
 /// private temporary directories.
 const CONSOLE_DIR: &str = "console";
@@ -73,39 +75,6 @@ const LIST_WAIT: Duration = Duration::from_secs(30);
 pub(crate) struct AgentIdParams {
     pub(crate) repo_path: PathBuf,
     pub(crate) id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AgentPromptParams {
-    pub(crate) repo_path: PathBuf,
-    pub(crate) id: String,
-    pub(crate) prompt: String,
-    #[serde(default, with = "crate::optional_mode")]
-    pub(crate) mode: Option<ExecutionMode>,
-    /// Ask the client with `agent/confirm` when a tool needs permission
-    /// (harness ADR `0004`); without it every such tool is denied.
-    #[serde(default)]
-    pub(crate) confirm: bool,
-    /// Keep the turn for `turn/watch` until the client says with
-    /// `turn/saved` that its blocks are saved (decision 0077).
-    #[serde(default)]
-    pub(crate) keep: bool,
-    /// Set to drop the prompt if it is still waiting for the turn before it.
-    #[serde(skip)]
-    pub(crate) cancelled: Option<Arc<AtomicBool>>,
-    /// The editor's `editor/diagnostics` entries, read by the client when it
-    /// sent this prompt; the worktree's part is what `lsp_diagnostics` shows
-    /// for the turn. Missing means none this turn.
-    #[serde(default)]
-    pub(crate) diagnostics: Option<Value>,
-    /// The chat messages this prompt replies to: all `chat_read` shows for
-    /// the turn.
-    #[serde(default)]
-    pub(crate) marked: Vec<MarkedMessage>,
-    /// Image files the user sends with the message.
-    #[serde(default)]
-    pub(crate) images: Vec<PathBuf>,
 }
 
 /// Where an agent's console tools work.
@@ -355,6 +324,9 @@ impl Supervisor {
             scope.spawn(move || incoming.answer_with(choose));
             backend.send_prompt_hooked(&prompt, &mut recorded)
         });
+        if let Some(message) = &req.message {
+            tell_opened(message, &relay);
+        }
         // Recorded whatever happened, so a failed turn still counts.
         slot.stats.record(recorded.records());
         self.keep_capsule(slot, result.as_ref().ok());
@@ -442,6 +414,7 @@ impl Supervisor {
             "areas": self.goals.list_areas(),
             "plans": self.list_plans(),
             "access": self.list_access(),
+            "opened": self.project_chats.agents.list(&self.agents),
             "seen": seen,
         })
     }

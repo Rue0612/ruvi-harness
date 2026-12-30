@@ -19,6 +19,7 @@ use crate::backend::permission::{
 use crate::backend::{AgentEvent, TurnHooks};
 use crate::hidden_chars::show_hidden;
 use crate::peer::{AGENT_OUTPUT, PeerAsk};
+use crate::project_chat::opened::OPENED_OUTPUT;
 
 /// Most output text in one `agent/output` notification, in bytes.
 pub const CHUNK_LIMIT_BYTES: usize = 4 * 1024;
@@ -33,6 +34,8 @@ enum OutputKind {
     Text,
     Tool,
     Status,
+    /// An agent that the turn opened.
+    Opened,
 }
 
 impl OutputKind {
@@ -41,6 +44,7 @@ impl OutputKind {
             Self::Text => "text",
             Self::Tool => "tool",
             Self::Status => "status",
+            Self::Opened => OPENED_OUTPUT,
         }
     }
 }
@@ -94,6 +98,12 @@ impl<'a, 'p> TurnRelay<'a, 'p> {
             "timeoutSecs": timeout.as_secs(),
         });
         TeamChoice::read(&peer.ask(AGENT_TEAM, &params, timeout)?)
+    }
+
+    /// Names an agent that the turn opened. Whatever the turn said, its chat
+    /// has to show it.
+    pub fn opened(&mut self, agent: &str) {
+        self.notify(OutputKind::Opened, agent);
     }
 
     /// Sends `text` in chunks, up to what is left of the turn's limit.

@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::project_chat::opened::Opened;
+
 /// A chat, as `chat.json` keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +47,9 @@ pub struct Chat {
     /// it.
     #[serde(default)]
     pub talk: Talk,
+    /// Set when the project's chat opened its agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<Opened>,
 }
 
 impl Chat {

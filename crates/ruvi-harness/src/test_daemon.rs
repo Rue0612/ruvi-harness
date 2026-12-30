@@ -101,6 +101,7 @@ impl Daemon {
             memory: 0,
             works_for: WorksFor::default(),
             talk: Talk::default(),
+            opened: None,
         };
         chats.store(&hold.unwrap(), &chat).unwrap();
         Target {

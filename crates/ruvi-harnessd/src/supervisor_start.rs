@@ -469,6 +469,7 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         memory: 0,
         works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
         talk: resume.map_or_else(Talk::default, |chat| chat.talk),
+        opened: resume.and_then(|chat| chat.opened),
     }
 }
 

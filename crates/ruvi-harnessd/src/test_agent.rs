@@ -86,6 +86,7 @@ pub fn fixture_with_config(config: HarnessConfig) -> Fixture {
         memory: 0,
         works_for: WorksFor::default(),
         talk: Talk::default(),
+        opened: None,
     };
     sup.chats
         .store(&sup.chats.hold(&key).unwrap(), &chat)

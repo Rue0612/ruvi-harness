@@ -152,6 +152,7 @@ pub mod supervisor;
 mod supervisor_accepted;
 mod supervisor_access;
 mod supervisor_agent;
+mod supervisor_agent_prompt;
 mod supervisor_capsule;
 #[cfg(unix)]
 mod supervisor_chats;
@@ -172,6 +173,7 @@ mod supervisor_models;
 #[cfg(unix)]
 mod supervisor_mutants;
 #[cfg(unix)]
+mod supervisor_open_agent;
 mod supervisor_plan;
 #[cfg(unix)]
 mod supervisor_project_chat;
