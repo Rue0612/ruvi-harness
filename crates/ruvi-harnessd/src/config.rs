@@ -17,7 +17,8 @@ use crate::config_tools::ToolConfig;
 
 use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
-    DEFAULT_MAX_SESSION_COST_MICROS, DEFAULT_MAX_SESSION_TOKENS, GlobalQuotas,
+    DEFAULT_MAX_GLOBAL_SMALL_COMMANDS, DEFAULT_MAX_SESSION_COST_MICROS, DEFAULT_MAX_SESSION_TOKENS,
+    GlobalQuotas,
 };
 use crate::worktrees::{DEFAULT_MAX_FINISHED_WORKTREES, Identity};
 
@@ -129,8 +130,11 @@ pub struct HarnessConfig {
     pub fallback_agents: Vec<String>,
     /// Global maximum concurrent agents across all projects and clients.
     pub max_global_agents: usize,
-    /// Global maximum concurrent Zone C console commands across all projects.
+    /// Global maximum concurrent builds and tests across all projects. More
+    /// wait for their turn.
     pub max_global_commands: usize,
+    /// Global maximum concurrent small commands across all projects.
+    pub max_global_small_commands: usize,
     /// Aggregate disk budget across worktrees and caches, in bytes.
     pub max_disk_bytes: u64,
     /// Aggregate session token budget before tripping the circuit breaker.
@@ -192,6 +196,7 @@ impl Default for HarnessConfig {
             fallback_agents: Vec::new(),
             max_global_agents: DEFAULT_MAX_GLOBAL_AGENTS,
             max_global_commands: DEFAULT_MAX_GLOBAL_COMMANDS,
+            max_global_small_commands: DEFAULT_MAX_GLOBAL_SMALL_COMMANDS,
             max_disk_bytes: DEFAULT_MAX_DISK_BYTES,
             max_session_tokens: DEFAULT_MAX_SESSION_TOKENS,
             max_session_cost_micros: DEFAULT_MAX_SESSION_COST_MICROS,
@@ -252,6 +257,7 @@ impl HarnessConfig {
         GlobalQuotas {
             max_global_agents: self.max_global_agents,
             max_global_commands: self.max_global_commands,
+            max_global_small_commands: self.max_global_small_commands,
             max_disk_bytes: self.max_disk_bytes,
             max_session_tokens: self.max_session_tokens,
             max_session_cost_micros: self.max_session_cost_micros,

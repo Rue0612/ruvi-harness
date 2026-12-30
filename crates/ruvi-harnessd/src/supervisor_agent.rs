@@ -182,14 +182,10 @@ impl Supervisor {
         // The agent's tools ask from their own threads while the turn runs.
         let result = thread::scope(|scope| {
             let (_open, incoming) = slot.asks.open();
-            let relay = &relay;
-            let choose = |question: &_| {
-                relay
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .choose(question)
-            };
-            scope.spawn(move || incoming.answer_with(choose));
+            let relay = || relay.lock().unwrap_or_else(PoisonError::into_inner);
+            let choose = move |question: &_| relay().choose(question);
+            let tell = move |line: &str| relay().tell(line);
+            scope.spawn(move || incoming.answer_with(choose, tell));
             backend.send_prompt_hooked(&prompt, &mut recorded)
         });
         // Recorded whatever happened, so a failed turn still counts.
