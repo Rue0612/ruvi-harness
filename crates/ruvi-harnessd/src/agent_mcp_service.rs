@@ -16,6 +16,7 @@ use crate::agent_file_create::{self, FileCreates, TOOL_CREATE_FILE};
 use crate::agent_file_search::{self, FileSearch, TOOL_LIST_FILES, TOOL_SEARCH_TEXT};
 use crate::agent_find_uses::{self, FindUses, TOOL_FIND_USES};
 use crate::agent_help::TOOL_RUVI_HELP;
+use crate::agent_memory_search::TOOL_MEMORY_SEARCH;
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
@@ -59,6 +60,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_CREATE_FILE,
     TOOL_PROPOSE_TEAM,
     TOOL_RUVI_HELP,
+    TOOL_MEMORY_SEARCH,
 ];
 /// File-editing tools in [`AGENT_TOOLS`].
 pub const AGENT_EDIT_TOOLS: &[&str] = &[TOOL_EDIT_SLICE, TOOL_EDIT_SYMBOL, TOOL_CREATE_FILE];

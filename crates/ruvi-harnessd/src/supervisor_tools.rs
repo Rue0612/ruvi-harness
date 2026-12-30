@@ -8,24 +8,21 @@ use std::sync::atomic::AtomicU64;
 use collective::mcp::McpHandler;
 use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, RunStop, Sandboxes};
 
-use crate::agent_accepted::{AcceptedCode, WithAcceptedCode};
+use crate::agent_accepted::AcceptedCode;
 use crate::agent_file_create::FileCreates;
 use crate::agent_file_search::FileSearch;
 use crate::agent_find_uses::FindUses;
-use crate::agent_help::WithHelp;
-use crate::agent_mcp_service::{AgentCapsuleTools, AgentToolService};
+use crate::agent_mcp_service::AgentCapsuleTools;
+use crate::agent_memory_search::AgentNotes;
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
-use crate::agent_stats::AgentStats;
 use crate::agent_surgical::{SurgicalReads, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
-use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
-use crate::allowed::request_tool::WithRequests;
 use crate::allowed::requests::Who;
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::config_tools::{InstalledTool, resolve_all};
@@ -33,7 +30,6 @@ use crate::git::Git;
 use crate::supervisor::{AGENT_ERROR, RpcError, Supervisor, err_code};
 use crate::supervisor_accepted::Delivery;
 use crate::supervisor_surgical_map::WorktreeMap;
-use crate::supervisor_team_talk::AgentTalk;
 use crate::tool_plugins::{ToolPlugins, ZoneCTools};
 use crate::worktrees::{AgentGit, AgentWorktree};
 
@@ -90,23 +86,6 @@ impl Supervisor {
         resolve_all(&self.config.tools, &self.sidecars_dir).map_err(err_code(AGENT_ERROR))
     }
 
-    /// An agent's own `tools`, with what it shares with others: its requests
-    /// for access, accepted code, the talk of its team and Ruvi's help.
-    pub(crate) fn shared_tools(
-        &self,
-        tools: Arc<dyn AgentToolService>,
-        accepted: &Arc<AcceptedCode>,
-        talk: AgentTalk,
-        mode: &Arc<TurnMode>,
-        stats: &Arc<AgentStats>,
-    ) -> Arc<dyn AgentToolService> {
-        let asks = Box::new(talk.clone());
-        let tools = WithRequests::new(tools, asks, Arc::clone(mode), Arc::clone(stats));
-        let tools = Arc::new(WithAcceptedCode::new(Arc::new(tools), Arc::clone(accepted)));
-        let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
-        Arc::new(WithHelp::new(tools, self.help.clone(), Arc::clone(stats)))
-    }
-
     /// The console tools (`shell_cargo`, `shell_git`, `verify`, and the
     /// surgical reads) of the agent
     /// in `worktree`: Zone C runs under this supervisor's console quota, cargo
@@ -118,7 +97,7 @@ impl Supervisor {
         place: ConsolePlace<'_>,
         turn_mode: &Arc<TurnMode>,
         asks: &Arc<TurnAsks>,
-    ) -> (AgentCapsuleTools, AcceptedCode) {
+    ) -> (AgentCapsuleTools, AcceptedCode, Option<Arc<AgentNotes>>) {
         let ConsolePlace {
             repo_root,
             backend,
@@ -188,6 +167,7 @@ impl Supervisor {
         let cargo = Arc::new(cargo.with_test_record(tests));
         let path = worktree.path.clone();
         let map = WorktreeMap::new(self.clone(), path, Arc::clone(&git), Arc::clone(&reads));
+        let notes = self.notes_for(repo_root, map.clone());
         let verify_tools = VerifyTools {
             git: Arc::clone(&git),
             cargo: Arc::clone(&cargo),
@@ -210,7 +190,7 @@ impl Supervisor {
             .with_file_search(search)
             .with_file_creates(creates)
             .with_plugins(plugins);
-        (tools, AcceptedCode::new(Box::new(delivery)))
+        (tools, AcceptedCode::new(Box::new(delivery)), notes)
     }
 }
 

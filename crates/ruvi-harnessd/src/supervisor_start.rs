@@ -21,7 +21,6 @@ use crate::chats::{Chat, ChatKey, Hold, Talk, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
-use crate::project_chat::tools::ProjectChatTools;
 use crate::sign_in::SignInError;
 use crate::supervisor::end::restarting;
 use crate::supervisor::{
@@ -31,10 +30,12 @@ use crate::supervisor::{
 use crate::supervisor_agent::AgentIdParams;
 use crate::supervisor_models::check_name;
 use crate::supervisor_project_chat::{is_project_chat, only_answers};
-use crate::supervisor_team_talk::AgentTalk;
 use crate::supervisor_tools::ConsolePlace;
 use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
+
+#[path = "supervisor_start_tools.rs"]
+mod tools;
 
 /// The agent's own git directory, inside its directory.
 const GIT_DIR: &str = "git";
@@ -72,6 +73,13 @@ struct Start<'a> {
 struct Reads {
     /// What it hears when its conversation starts.
     told: Option<String>,
+}
+
+impl Start<'_> {
+    /// Whether the agent's provider knows nothing of the chat yet.
+    fn is_new_talk(&self) -> bool {
+        !self.resume.is_some_and(Chat::has_session)
+    }
 }
 
 impl Supervisor {
@@ -267,20 +275,11 @@ impl Supervisor {
             .map_err(err_code(AGENT_ERROR))
     }
 
-    /// The forms that the agent in `worktree` can send, once it is in a team.
-    fn agent_talk(&self, store: &WorktreeStore, worktree: &AgentWorktree) -> AgentTalk {
-        AgentTalk {
-            supervisor: self.clone(),
-            root: store.repo_root().to_path_buf(),
-            agent: worktree.id.clone(),
-        }
-    }
-
     /// What the agent hears before anything else: the rules, when its
     /// conversation starts, and what happened to a chat that goes on.
     fn told_at_start(&self, start: &Start<'_>) -> Result<Option<String>, RpcError> {
         let mut told = Vec::new();
-        if !start.resume.is_some_and(Chat::has_session) {
+        if start.is_new_talk() {
             told.extend(self.rules(start.store, start.saved)?);
         }
         if let Some(reads) = &start.reads {
@@ -352,19 +351,14 @@ impl Supervisor {
             commands: commands.clone(),
             plugins,
         };
-        let (tools, accepted) = self.console_tools(place, &turn_mode, &asks);
+        let (tools, accepted, notes) = self.console_tools(place, &turn_mode, &asks);
         let accepted = Arc::new(accepted);
         let tools = tools
             .with_stats(Arc::clone(&stats))
             .with_diagnostics(Arc::clone(&diagnostics))
             .with_marked(Arc::clone(&marked));
-        let talk = self.agent_talk(store, worktree);
-        let tools = Arc::new(tools);
-        let mut tools = self.shared_tools(tools, &accepted, talk, &turn_mode, &stats);
-        if start.reads.is_some() {
-            let (root, chat) = (store.repo_root().to_path_buf(), start.hold.key().clone());
-            tools = Arc::new(ProjectChatTools::new(tools, self.clone(), root, chat));
-        }
+        let shared = (&accepted, notes.as_ref(), &turn_mode, &stats);
+        let tools = self.shared_tools(&start, Arc::new(tools), shared);
         let number = start.resume.map_or(0, |chat| chat.memory);
         let told_first = self.told_at_start(&start)?;
         let claim = Arc::new(claim(store, worktree, start.hold)?);
@@ -387,6 +381,7 @@ impl Supervisor {
             commands,
             editor_diagnostics: diagnostics,
             marked,
+            notes,
             accepted,
             stats,
             changes: Arc::clone(self.agents.changes()),

@@ -24,6 +24,7 @@ use crate::agent_home::{self, AgentHome};
 use crate::agent_images;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::AgentToolService;
+use crate::agent_memory_search::AgentNotes;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_stop::{cut_off, kill_switch};
@@ -97,6 +98,8 @@ pub struct LaunchInputs<'a> {
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The messages the current turn replies to, shared with those tools.
     pub marked: Arc<MarkedMessages>,
+    /// The project's notes those tools give.
+    pub notes: Option<Arc<AgentNotes>>,
     /// The accepted code those tools deliver.
     pub accepted: Arc<AcceptedCode>,
     /// The task's flight recorder.
@@ -266,6 +269,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     if proxy.is_killed() {
         cut_off(&cancel, &input.commands);
     }
+    let spend_cap = input.limits.cap(config.spend_cap());
     let slot = AgentSlot {
         info: agent_info(input, session.session_id, log),
         kind: caps.kind,
@@ -281,6 +285,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         commands: input.commands.clone(),
         editor_diagnostics: Arc::clone(&input.editor_diagnostics),
         marked: Arc::clone(&input.marked),
+        notes: input.notes.clone(),
         accepted: Arc::clone(&input.accepted),
         stats: Arc::clone(&input.stats),
         activity: Activity::new(
@@ -292,10 +297,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
         secrets,
         stopped: AtomicBool::new(false),
         turns: AtomicU64::new(0),
-        spend: Mutex::new(AgentSpend::new(
-            &worktree.id,
-            input.limits.cap(config.spend_cap()),
-        )),
+        spend: Mutex::new(AgentSpend::new(&worktree.id, spend_cap)),
         resources: Mutex::new(Some(ZoneResources {
             proxy,
             mcp,
