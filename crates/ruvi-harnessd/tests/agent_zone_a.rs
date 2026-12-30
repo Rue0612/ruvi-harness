@@ -43,6 +43,8 @@ mod leave;
 mod models;
 #[path = "agent_zone_a/plan.rs"]
 mod plan;
+#[path = "agent_zone_a/project_chat.rs"]
+mod project_chat;
 #[path = "agent_zone_a/rules.rs"]
 mod rules;
 #[cfg(target_os = "linux")]
@@ -132,6 +134,10 @@ fn main() {
         return;
     }
     let fx = Fixture::new();
+    project_chat::it_only_reads_and_takes_no_place();
+    project_chat::a_conversation_goes_on_until_a_pause();
+    project_chat::a_cancel_ends_the_answer();
+    project_chat::without_saved_chats_no_text_stays();
     unknown_backend_is_an_error(&fx);
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
@@ -192,7 +198,7 @@ fn main() {
         leave::a_restart_now_cuts_what_hangs();
         leave::a_team_goes_on_by_itself_only_after_a_retire();
     }
-    println!("agent_zone_a: all 49 checks passed");
+    println!("agent_zone_a: all 53 checks passed");
 }
 
 struct Fixture {

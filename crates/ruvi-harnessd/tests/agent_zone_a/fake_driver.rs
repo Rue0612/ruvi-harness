@@ -29,6 +29,7 @@ use super::help::HELP_PROMPT;
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::plan::{self, PLAN_PROMPT};
+use super::project_chat::{CHANGE_PROMPT, change};
 use super::rules::{TOLD_PROMPT, told};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
@@ -185,6 +186,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(GIT_PROMPT) => look(),
         Some(TAMPER_PROMPT) => tamper(),
         Some(PROPOSE_PROMPT) => propose(),
+        Some(CHANGE_PROMPT) => change(tool_answer),
         Some(REMEMBER_PROMPT) => remember(opened),
         Some(TOLD_PROMPT) => told(opened),
         Some(prompt) if is_form_prompt(prompt) => talk(prompt),

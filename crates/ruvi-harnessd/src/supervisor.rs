@@ -25,6 +25,7 @@ use crate::models::Models;
 use crate::notices::Notices;
 use crate::peer::PeerAsk;
 use crate::plan_limits::PlanLimits;
+use crate::project_chat::ProjectChats;
 use crate::project_memory::ProjectMemories;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{QuotaEnforcer, QuotaError, QuotaSnapshot};
@@ -33,6 +34,7 @@ use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
 use crate::supervisor_access::ACCESS_METHODS;
 use crate::supervisor_chats::CHAT_METHODS;
+use crate::supervisor_project_chat::PROJECT_CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_roadmap::ROADMAP_METHODS;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
@@ -103,6 +105,8 @@ pub struct Supervisor {
     pub(crate) explains: PendingExplains,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
+    /// The project's chat, and its answers that run.
+    pub(crate) project_chats: ProjectChats,
     /// What agents found out about each project.
     pub(crate) memories: ProjectMemories,
     /// Bounded cache of verified `repo_path -> repo_root` resolutions.
@@ -180,6 +184,7 @@ impl Supervisor {
             allowed: AllowedCommands::new(collective.data_dir()),
             requests: AccessRequests::default(),
             chats: Chats::new(collective.data_dir()),
+            project_chats: ProjectChats::default(),
             memories: ProjectMemories::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),
@@ -341,6 +346,9 @@ impl Supervisor {
             "notice/set" => self.handle_notice_set(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
+            _ if method.starts_with(PROJECT_CHAT_METHODS) => {
+                self.dispatch_project_chat(method, params)
+            }
             _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
             _ if method.starts_with(ACCESS_METHODS) => self.dispatch_access(method, params),
