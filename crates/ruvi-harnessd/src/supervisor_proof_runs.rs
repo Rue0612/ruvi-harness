@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::git_reader::ObjectId;
 use crate::proofs::run::ProofReport;
-use crate::proofs::{GateResult, Proof};
+use crate::proofs::{GateResult, Proof, Unprovable};
 use crate::supervisor::{
     CANCELLED, REVIEW_ERROR, RpcError, RpcResult, Supervisor, WORKTREE_ERROR, err_code,
     parse_params,
@@ -195,7 +195,11 @@ impl Proven {
 }
 
 fn is_clean(report: &ProofReport) -> bool {
-    let failed = |proof| matches!(proof, Proof::Failing | Proof::Unfinished);
+    // Once the user downloads a missing crate, the same files can be tested.
+    let failed = |proof| {
+        let missing_crate = Proof::NotProvable(Unprovable::MissingCrate);
+        matches!(proof, Proof::Failing | Proof::Unfinished) || proof == missing_crate
+    };
     report.errors.is_empty()
         && report.gates.iter().all(|(_, r)| *r == GateResult::Passed)
         && !report.proofs.iter().any(|test| failed(test.proof))
@@ -233,10 +237,14 @@ impl Supervisor {
         let look = dir.join(LOOK_DIR);
         let _slot = RunSlot::take(&look)
             .ok_or_else(|| (REVIEW_ERROR, "its files are already compared".to_owned()))?;
-        let done = self.done_before(&store, &agent.id, base.as_str())?;
+        let range = store
+            .review_range(&agent.id)
+            .map_err(err_code(WORKTREE_ERROR))?;
+        let done = self.done_before(&store, &agent.id, &range, base.as_str())?;
         let photo =
             Photo::new(&store, &look, &[], head.as_str()).map_err(err_code(WORKTREE_ERROR))?;
         let work = Work {
+            start: &range.fork,
             done: &done,
             base: base.as_str(),
             head: head.as_str(),

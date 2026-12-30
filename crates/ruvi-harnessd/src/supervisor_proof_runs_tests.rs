@@ -114,6 +114,11 @@ fn only_a_whole_run_that_passed_is_kept() {
     for bad in [
         report(Proof::Failing, GateResult::Passed),
         report(Proof::Unfinished, GateResult::Passed),
+        report(
+            Proof::NotProvable(Unprovable::MissingCrate),
+            GateResult::Passed,
+        ),
+        report(Proof::RedGreen, GateResult::MissingCrate),
         report(Proof::RedGreen, GateResult::Failed),
         report(Proof::RedGreen, GateResult::AlreadyFailing),
         report(Proof::RedGreen, GateResult::Unfinished),

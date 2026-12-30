@@ -100,6 +100,10 @@ Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`
 | `:harness cancel {id}` | Stop the current turn |
 | `:harness stop {id}` | End the agent and its commands, even in the middle of a turn. Its worktree and chat stay |
 | `:harness running` | List running agents |
+| `:harness usage` | What the agents used today, of the limits |
+| `:harness sign-in {agent}` | Who the agents are signed in as, to sign in or out. The name can be left out |
+| `:harness notifications` | Choose what Ruvi tells you when it happens, with `teams` on |
+| `:harness restart` | End the daemon now and start it again, after your yes |
 | `:harness new {name}` | New worktree on `ruvi/agent/{name}-{n}`, from `HEAD`. That branch is in the harness's own repository, not in your project ([decision 0084](./docs/decisions/0084-a-repository-of-the-harness.md)). Names use `a-z`, `0-9` and `-`, up to 32 characters |
 | `:harness list` | List worktrees in a message |
 | `:harness open {id}` | Open the worktree in a tab |
