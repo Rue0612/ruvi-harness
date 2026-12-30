@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ruvi_harnessd::notices::{Choice, Saved};
 use ruvi_plugin_sdk::protocol::{
-    HomeItem, HomeItemKind, Level, Span, Style, UiKeyParams, UiOpenResult, UiResizedParams,
-    UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    HomeItem, HomeItemKind, Level, Span, Style, UiKeyParams, UiResizedParams, UiUpdateParams, View,
+    ViewId, ViewKind, ViewRef, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -15,11 +15,13 @@ use crate::daemon::Daemon;
 use crate::fit;
 use crate::mode::{span, view_key};
 use crate::models_view::ask;
+use crate::singleton_float::{self, FloatState};
 
 /// What the menu sends for its line.
 pub const NOTICES: &str = "notices";
-/// What the window sends for the key that changes a line, and that key.
+/// What the window sends for the keys that change a line, and those keys.
 const CHANGE: &str = "change";
+const CHOOSE_KEY: &str = "<CR>";
 const CHANGE_KEY: &str = "<Space>";
 /// Size of the window, in percent of the screen.
 const WIDTH: u8 = 70;
@@ -101,7 +103,7 @@ fn lines(saved: Saved, tries: &[usize], cols: Option<u16>) -> Vec<Vec<Span>> {
     for text in [
         String::new(),
         format!(
-            "Failing: Space goes through off, {} tries.",
+            "Failing: Enter or Space goes through off, {} tries.",
             choices.join(", ")
         ),
         format!(
@@ -153,7 +155,10 @@ impl Open {
             list: true,
             // The rows; the notes under them take no cursor.
             selectable: Some((0..ROWS.len()).collect()),
-            keys: vec![view_key(CHANGE_KEY, CHANGE, "change")],
+            keys: vec![
+                view_key(CHOOSE_KEY, CHANGE, "change"),
+                view_key(CHANGE_KEY, CHANGE, "change"),
+            ],
             ..View::default()
         }
     }
@@ -163,6 +168,28 @@ impl Open {
             view: ViewId(self.view),
             content: self.list(),
         }
+    }
+}
+
+impl FloatState for Open {
+    fn view_id(&self) -> ViewId {
+        ViewId(self.view)
+    }
+
+    fn set_view_id(&mut self, id: ViewId) {
+        self.view = id.0;
+    }
+
+    fn cols(&self) -> Option<u16> {
+        self.cols
+    }
+
+    fn set_cols(&mut self, cols: Option<u16>) {
+        self.cols = cols;
+    }
+
+    fn render(&mut self) -> View {
+        self.list()
     }
 }
 
@@ -191,30 +218,15 @@ impl NoticesView {
             Ok(saved) => saved,
             Err(problem) => return tell(host, Level::Warn, problem).await,
         };
-        let mut open = Open {
+        let open = Open {
             view: 0,
             cols: None,
             socket,
             tries,
             saved,
         };
-        let list = open.list();
-        match host
-            .request::<_, UiOpenResult>(methods::UI_OPEN, &list)
-            .await
-        {
-            Ok(UiOpenResult {
-                view: ViewId(view),
-                cols,
-                ..
-            }) => {
-                open.view = view;
-                *self.lock() = Some(open);
-                if let Some(cols) = cols {
-                    self.lay_out(host, view, cols);
-                }
-            }
-            Err(err) => tell(host, Level::Error, err.message).await,
+        if let Some((view, cols)) = singleton_float::show(&self.open, host, open).await {
+            self.lay_out(host, view.0, cols);
         }
     }
 

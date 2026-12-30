@@ -117,10 +117,14 @@ impl TeamWaits {
             return;
         };
         let teams = self.lock().teams.clone();
-        let mut happened = told.take(&teams, root, list(&teams, root));
+        let (mut happened, snapshot) = told.diff(&teams, root, list(&teams, root));
         // An open chat shows what its agent wants.
         happened.waits = not_in_chats(happened.waits, chats);
-        happened.tell(host, &place.socket).await;
+        if happened.tell(host, &place.socket).await
+            && let Some(snapshot) = snapshot
+        {
+            told.commit(snapshot);
+        }
     }
 
     async fn show(&self, host: &Host, chats: &Chats, place: &Place) {

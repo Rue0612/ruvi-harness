@@ -80,7 +80,7 @@ fn nothing_goes_through_a_link_or_waits_for_a_pipe() {
     symlink(&own, dir.join(LOCK_FILE)).unwrap();
     assert!(linked.change(|n| *n = 1).is_err());
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         fs::remove_file(dir.join(NAME)).unwrap();
         let made = std::process::Command::new("mkfifo")
