@@ -1,6 +1,8 @@
 //! `review/search` end to end, on the fake driver: the AI that looks for
 //! problems gets the change as text in an empty zone, asked once and paid once.
 
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use super::explain::{skip, worktree_of};
@@ -11,15 +13,26 @@ pub const SEARCH_PROMPT_START: &str = "You are looking for mistakes";
 const LIB: &str = "src/half.rs";
 const NEW_LIB: &str = "pub fn half(n: u32) -> u32 {\n    n / 3\n}\n";
 
+/// How many files under `dir` have something to read. The sandbox lays empty
+/// covers over the names it protects in a work directory, such as `.git`.
+fn readable(dir: &Path) -> usize {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => readable(&entry.path()),
+            _ => usize::from(std::fs::read(entry.path()).is_ok_and(|text| !text.is_empty())),
+        })
+        .sum()
+}
+
 /// What the fake driver answers to it: what it can reach, on the changed line.
 pub fn answer(prompt: &str, mode: &Value) -> String {
-    let entries = |dir| std::fs::read_dir(dir).map_or(0, Iterator::count);
     let project = std::env::var(PRIVATE_ENV).unwrap_or_default();
     format!(
         "{LIB}:2: mode {}, {} files, {} of the project, told the change {}.",
         mode.as_str().unwrap_or_default(),
-        entries("."),
-        entries(&project),
+        readable(Path::new(".")),
+        readable(Path::new(&project)),
         prompt.contains("   2 +    n / 3"),
     )
 }
