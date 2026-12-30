@@ -35,6 +35,9 @@ pub struct SandboxRequest {
     pub mounts: BTreeMap<PathBuf, Mount>,
     /// What it reaches of the network.
     pub network: Network,
+    /// Whether it may open terminals. They are its own: nothing outside sees
+    /// them, and it sees none of outside.
+    pub terminals: bool,
     /// Limits of the kernel on what it uses.
     pub limits: ResourceLimits,
 }

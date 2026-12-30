@@ -8,7 +8,7 @@ use crate::memory::events::PurgeReason;
 use crate::memory::provenance::Provenance;
 use crate::memory::scoring::{
     Layer, Outcome, SURPRISE_FULL_BITS, SURPRISE_PROMOTE_BITS, SURPRISE_WINDOW, initial_strength,
-    should_prune, strength, surprise_bits,
+    reinforce, should_prune, strength, surprise_bits,
 };
 use crate::memory::store::{Memory, MemoryError, StoredNote};
 
@@ -34,6 +34,8 @@ struct Run {
 pub(super) struct History {
     runs: BTreeMap<String, VecDeque<Run>>,
     days: BTreeSet<u64>,
+    /// When each note was read, oldest first.
+    reads: BTreeMap<String, Vec<u64>>,
 }
 
 impl History {
@@ -54,9 +56,26 @@ impl History {
         });
     }
 
+    /// Counts that an agent read the note `id`.
+    pub(super) fn read(&mut self, id: &str, at_ms: u64) {
+        self.active(at_ms);
+        self.reads.entry(id.to_owned()).or_default().push(at_ms);
+    }
+
     /// The days with activity after that of `since_ms`.
     fn active_days_after(&self, since_ms: u64) -> usize {
         self.days.range(since_ms / DAY_MS + 1..).count()
+    }
+
+    /// The days with activity after that of `since_ms`, up to that of
+    /// `until_ms`.
+    fn active_days_between(&self, since_ms: u64, until_ms: u64) -> usize {
+        let (since, until) = (since_ms / DAY_MS, until_ms / DAY_MS);
+        // A clock that went back is no time.
+        if until <= since {
+            return 0;
+        }
+        self.days.range(since + 1..=until).count()
     }
 }
 
@@ -91,8 +110,16 @@ impl Memory {
         surprise_bits(&past, Outcome::Fail)
     }
 
+    /// Whether the last run of the command `key` passed.
+    #[must_use]
+    pub fn last_run_passed(&self, key: &str) -> bool {
+        let last = self.history.runs.get(key).and_then(VecDeque::back);
+        last.is_some_and(|run| run.pass)
+    }
+
     /// How strong `note` is now. It loses strength only on days with
-    /// activity, so a vacation costs nothing.
+    /// activity, so a vacation costs nothing, and gains some each time an
+    /// agent reads it.
     #[must_use]
     pub fn strength(&self, note: &StoredNote) -> f64 {
         // Without an observation it starts as one that just passes.
@@ -104,17 +131,30 @@ impl Memory {
         } else {
             Layer::Short
         };
-        let days = self.history.active_days_after(note.created_at_ms);
-        // Uses and distance in the code graph count from when notes are served.
+        // The code graph resolves too few links to tell what is important.
         let importance = 0.0;
-        #[expect(clippy::cast_precision_loss, reason = "a count of days")]
-        let days = days as f64;
-        strength(
-            initial_strength(bits.min(SURPRISE_FULL_BITS)),
-            importance,
-            days,
-            layer,
-        )
+        let faded = |from: f64, days: usize| {
+            #[expect(clippy::cast_precision_loss, reason = "a count of days")]
+            let days = days as f64;
+            strength(from, importance, days, layer)
+        };
+        let mut now = initial_strength(bits.min(SURPRISE_FULL_BITS));
+        let mut since = note.created_at_ms;
+        for &read in self.reads_of(note) {
+            now = reinforce(faded(now, self.history.active_days_between(since, read)));
+            since = read;
+        }
+        faded(now, self.history.active_days_after(since))
+    }
+
+    fn last_use(&self, note: &StoredNote) -> u64 {
+        let last = self.reads_of(note).last();
+        last.copied().unwrap_or(note.created_at_ms)
+    }
+
+    fn reads_of(&self, note: &StoredNote) -> &[u64] {
+        let reads = self.history.reads.get(&note.frontmatter.id);
+        reads.map_or(&[], Vec::as_slice)
     }
 
     /// Deletes the notes that faded, never the user's own, and returns their
@@ -128,7 +168,7 @@ impl Memory {
             .filter(|note| !matches!(note.frontmatter.provenance, Provenance::User {}))
             .filter(|note| {
                 should_prune(self.strength(note))
-                    || self.history.active_days_after(note.created_at_ms) > MAX_DORMANT_DAYS
+                    || self.history.active_days_after(self.last_use(note)) > MAX_DORMANT_DAYS
             })
             .map(|note| note.frontmatter.id.clone())
             .collect();

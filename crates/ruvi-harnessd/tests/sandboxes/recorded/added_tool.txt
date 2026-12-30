@@ -1,0 +1,61 @@
+--mount-writable $ROOT/tool/console/cmd-0 /tmp
+--mount $ROOT/tool/program/tool $ROOT/tool/program/tool
+--hide $ROOT/tool/worktree/.cargo
+--hide $ROOT/tool/worktree/.claude
+--mount $ROOT/tool/canary.env $ROOT/tool/worktree/.env
+--mount /dev/null $ROOT/tool/worktree/.envrc
+--mount $ROOT/tool/git/gitlink $ROOT/tool/worktree/.git
+--mount /dev/null $ROOT/tool/worktree/.gitattributes
+--mount /dev/null $ROOT/tool/worktree/.gitmodules
+--mount /dev/null $ROOT/tool/worktree/.mcp.json
+--hide $ROOT/tool/worktree/.ruvi
+--chdir $ROOT/tool/worktree
+--setenv CARGO_TARGET_DIR $ROOT/tool/target
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv PATH $ROOT/bin
+--setenv TMPDIR /tmp
+--setenv XDG_CACHE_HOME /tmp/cache
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/tool/git/.git
+--read $ROOT/tool/canary.env
+--read $ROOT/bin
+--read $ROOT/tool/program/tool
+--write /dev/null
+--write $ROOT/tool/worktree
+--write /tmp
+--write $ROOT/tool/target
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute /tmp
+--execute $ROOT/tool/target
+--execute $ROOT/tool/worktree
+--execute $ROOT/bin
+--execute $ROOT/tool/program/tool
+--listen-local /tmp
+--loopback
+--terminals
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- $ROOT/tool/program/tool

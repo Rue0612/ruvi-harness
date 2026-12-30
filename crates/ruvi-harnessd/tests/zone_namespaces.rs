@@ -152,6 +152,7 @@ fn helper(args: &[OsString]) -> Ran {
     execute.extend(paths(LOADER_DIRS));
     let sandboxes = Sandboxes::new(PathBuf::from(DAEMON));
     let output = ran::to_the_end(sandboxes.sandbox(SandboxRequest {
+        terminals: false,
         program: "/bin/sh".into(),
         args: args.to_vec(),
         env: vec![("PATH".into(), "/usr/bin:/bin".into())],

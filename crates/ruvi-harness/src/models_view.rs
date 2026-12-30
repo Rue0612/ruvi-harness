@@ -140,9 +140,8 @@ impl Open {
             list: true,
             cursor: self.initial_cursor(),
             selectable: Some(selectable),
-            field: None,
-            copy: None,
             keys: view_keys,
+            ..View::default()
         }
     }
 }

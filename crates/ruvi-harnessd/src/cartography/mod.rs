@@ -34,7 +34,7 @@ pub use self::tree::{
     FileIndex, Indexer, MAX_BATCH_BYTES, RUST_SOURCE_SUFFIX, TreeIndex, TreeIndexError,
     TreeSymbols, index_tree,
 };
-pub(crate) use self::tree::{index_tree_symbols, index_tree_with};
+pub(crate) use self::tree::{file_index, graph_of, index_tree_symbols, index_tree_with};
 pub use self::tree_cache::{
     DEFAULT_TREE_CACHE_BYTES, RepoTreeSymbolCaches, SharedTreeSymbolCache, TreeSymbolCache,
 };

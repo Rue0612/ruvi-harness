@@ -41,6 +41,7 @@ use crate::mode::{Mode, SWITCH_MODE};
 use crate::models_rows::Choice;
 use crate::models_view::ModelsView;
 use crate::news::News;
+use crate::notes::Notes;
 use crate::outcome::{Agent, Outcomes};
 use crate::review::Reviews;
 use crate::sign_in_view::SignInView;
@@ -50,7 +51,7 @@ const TAB_TITLE_PREFIX: &str = "Chat";
 /// Drawn before the text in the input box.
 const INPUT_PROMPT: &str = "> ";
 /// Shown, dimmed, while the input box is empty.
-const INPUT_PLACEHOLDER: &str = "Message the agent; <CR> sends, <C-j> adds a line";
+const INPUT_PLACEHOLDER: &str = "Message the agent; Enter sends, Ctrl-j adds a line";
 /// Told when the user opens reasons that were not sent yet.
 const REASONS_HINT: &str = "these reasons go to the agent with your next message";
 /// Told when the user opens a review that is over.
@@ -101,6 +102,8 @@ pub struct Chats {
     reviews: Option<Reviews>,
     /// The reviews that wait for the user, and the reasons owed to agents.
     outcomes: Outcomes,
+    /// The notes of agents that wait for the user.
+    pub(crate) notes: Notes,
     /// Told when what waits for the user changes.
     news: News,
     /// Set when the chats are saved.
@@ -162,6 +165,7 @@ impl Chats {
             .collect();
         let failed = failed.into_iter().map(|a| (a, SEE_FAILURE.to_owned()));
         failed
+            .chain(self.notes.needs())
             .chain(self.outcomes.needs())
             .map(|((root, id), what)| ((root.canonicalize().unwrap_or(root), id), what))
             .collect()
@@ -245,6 +249,7 @@ impl Chats {
                     limit_key: limit_key.clone(),
                 };
                 let ended = turn.run(chats.reviews.as_ref(), &chats.outcomes).await;
+                chats.notes.look_aside(&target, &feed);
                 if let Some(held) = ended.held {
                     let place = (&target, &feed, input);
                     if let Some(again) = chats.after_held(&host, place, sent, held).await {
@@ -298,6 +303,7 @@ impl Chats {
             Opens::FailedTurn => chat.feed.settle(p.block),
             Opens::PlanWait => chat.plan_wait.open(p.block),
             Opens::Reasons => drop(tokio::spawn(async move { tell(&host, REASONS_HINT).await })),
+            Opens::Notes => self.open_notes(&host, chat),
             Opens::Review(review) => {
                 tokio::spawn(async move {
                     let focus = json!({ "review": review });
@@ -448,6 +454,7 @@ pub async fn open(
     };
     chats.lock().insert(input, chat);
     chats.news.tell();
+    chats.look_at_notes(input);
     chats.catch_up(host, input, missed, earlier);
     Ok(input)
 }

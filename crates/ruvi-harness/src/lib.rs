@@ -72,6 +72,12 @@ mod models_view;
 #[cfg(unix)]
 mod news;
 #[cfg(unix)]
+mod notes;
+mod notes_edit;
+mod notes_review;
+mod notes_text;
+mod notes_view;
+mod notes_view_rows;
 mod notices;
 #[cfg(unix)]
 mod notices_view;
@@ -104,6 +110,12 @@ mod review_share;
 #[cfg(unix)]
 mod review_wire;
 mod review_words;
+#[cfg(unix)]
+mod roadmap_cards;
+#[cfg(unix)]
+mod roadmap_places;
+#[cfg(unix)]
+mod roadmap_view;
 #[cfg(unix)]
 mod sign_in_rows;
 #[cfg(unix)]
