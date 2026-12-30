@@ -39,9 +39,10 @@ aarch64-macos = "ruvi-harness-indexer-aarch64-macos"
 # `[plugin.ruvi-harness.config.agents.<id>]` are installed by Ruvi as sidecars
 # (Ruvi decision 0025, harness decision 0006). So are the tools for agents in
 # `[plugin.ruvi-harness.config.tools.<id>]` (Ruvi decision 0109, harness
-# decision 0114).
+# decision 0114). An older Ruvi refuses the list and prints its line, so the
+# line itself says what to do.
 [sidecars]
-config = ["agents", "tools"]
+config = ["agents", "tools"] # needs Ruvi 0.4.0 or newer: update Ruvi first
 
 [activation]
 commands = [{ name = "Harness", desc = "Go to the project's chat, and manage coding agents", complete = true, args = [
