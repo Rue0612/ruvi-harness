@@ -160,11 +160,8 @@ mod tests {
                 width: Some(60),
                 height: Some(50),
                 list: true,
-                cursor: None,
-                selectable: None,
-                field: None,
-                copy: None,
                 keys: Vec::new(),
+                ..View::default()
             }
         }
     }
