@@ -5,13 +5,12 @@
 //! Ruvi draws it and moves in it. While it is open, one call at a time waits
 //! in the daemon for something to change, so an idle map costs nothing.
 
-use crate::daemon::Daemon;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use crate::daemon::DaemonClient;
+use crate::daemon::{Daemon, DaemonClient};
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{INVALID_PARAMS, Level, methods};
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
@@ -27,6 +26,7 @@ use crate::home_facts::{Place, told};
 use crate::limits_view::Agent;
 use crate::other_ruvis_join::{Elsewhere, join};
 use crate::plan_view::PlanView;
+use crate::team_asks::ASKS_ACCESS;
 use crate::team_list::OnTeam;
 use crate::team_map::Born;
 use crate::team_map_cards::ALL_TEAMS;
@@ -120,6 +120,7 @@ struct FlowRef {
 }
 
 /// What the map is drawn from, besides the agents.
+#[derive(Clone)]
 struct Source {
     host: Host,
     chats: Chats,
@@ -136,12 +137,15 @@ fn whole(flow: u64, nodes: &[Value], edges: &[Value], summary: &[Value]) -> Valu
 }
 
 impl Source {
-    fn cards(&self, running: &Running) -> Cards {
+    fn cards(&self, mut running: Running) -> Cards {
         let root = self.place.root.as_ref();
         let own = root.map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()));
         let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
-        let needs = self.chats.needs();
-        let mut running = running.clone();
+        let mut needs = self.chats.needs();
+        for one in &running.teams.access {
+            let agent = (one.repo_root.clone(), one.id.clone());
+            needs.entry(agent).or_insert_with(|| ASKS_ACCESS.to_owned());
+        }
         self.plans.mark(&mut running.teams);
         let others = self.place.others.projects(own.as_deref());
         join(&mut running, others);
@@ -150,6 +154,16 @@ impl Source {
         let undo = self.undo.lock().unwrap_or_else(PoisonError::into_inner);
         keys_on(&mut map, &self.keys, !undo.is_empty());
         map
+    }
+
+    /// Runs map placement on a blocking worker thread.
+    async fn cards_async(&self, running: &Running) -> Cards {
+        let (source, running) = (self.clone(), running.clone());
+        match tokio::task::spawn_blocking(move || source.cards(running)).await {
+            Ok(map) => map,
+            Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+            Err(_) => Cards::default(),
+        }
     }
 
     /// Has the daemon keep the places picked for new cards. A thread of its
@@ -285,7 +299,7 @@ impl AgentsMap {
             .ask(Duration::ZERO, None)
             .await
             .map_err(|err| (Level::Warn, err))?;
-        let map = source.cards(&running);
+        let map = source.cards_async(&running).await;
         let params = json!({
             "title": TITLE,
             "layout": "around",
@@ -326,11 +340,7 @@ impl AgentsMap {
         let mut heard = source.chats.news().listen();
         loop {
             {
-                let late = if problem.is_some() {
-                    RETRY
-                } else {
-                    Duration::ZERO
-                };
+                let late = problem.as_ref().map_or(Duration::ZERO, |_| RETRY);
                 let next = source.ask(late, problem.is_none().then_some(running.seen));
                 tokio::pin!(next);
                 // Shows what this Ruvi knows while the daemon has no news.
@@ -369,7 +379,7 @@ impl AgentsMap {
         problem: Option<&str>,
         shown: &mut Shown,
     ) -> bool {
-        let map = source.cards(running);
+        let map = source.cards_async(running).await;
         let summary = problem.map_or(map.summary, |problem| vec![span(problem, WARN)]);
         let update = whole(flow, &map.nodes, &map.edges, &summary);
         {
@@ -418,15 +428,14 @@ impl AgentsMap {
                     in_team: false,
                 }),
                 (MODEL, None, Some(team)) => {
-                    let agent = team.task.as_ref().and_then(|task| task.agent.clone());
-                    match agent {
-                        Some(id) => Chosen::Model(OnModel {
+                    let id = team.task.as_ref().and_then(|task| task.agent.clone());
+                    id.map_or(Chosen::Nothing, |id| {
+                        Chosen::Model(OnModel {
                             root: team.root.clone(),
                             id,
                             in_team: true,
-                        }),
-                        None => Chosen::Nothing,
-                    }
+                        })
+                    })
                 }
                 (LIMIT, Some(agent), _) => Chosen::Limit(Agent {
                     root: agent.repo_root.clone(),

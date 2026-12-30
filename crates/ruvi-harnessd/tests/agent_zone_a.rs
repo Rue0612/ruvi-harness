@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 #[path = "agent_zone_a/accepted.rs"]
 mod accepted;
+#[path = "agent_zone_a/access.rs"]
+mod access;
 #[path = "agent_zone_a/asks.rs"]
 mod asks;
 #[path = "agent_zone_a/chat.rs"]
@@ -30,6 +32,8 @@ mod fixed_files;
 mod forms;
 #[path = "agent_zone_a/git.rs"]
 mod git;
+#[path = "agent_zone_a/help.rs"]
+mod help;
 #[path = "agent_zone_a/home.rs"]
 mod home;
 #[cfg(target_os = "linux")]
@@ -39,6 +43,10 @@ mod leave;
 mod models;
 #[path = "agent_zone_a/plan.rs"]
 mod plan;
+#[path = "agent_zone_a/project_chat.rs"]
+mod project_chat;
+#[path = "agent_zone_a/rules.rs"]
+mod rules;
 #[cfg(target_os = "linux")]
 #[path = "agent_zone_a/ruvi.rs"]
 mod ruvi;
@@ -61,6 +69,8 @@ mod team;
 mod team_asks;
 #[path = "agent_zone_a/team_clash.rs"]
 mod team_clash;
+#[path = "agent_zone_a/team_decide.rs"]
+mod team_decide;
 #[path = "agent_zone_a/team_queue.rs"]
 mod team_queue;
 #[path = "agent_zone_a/turn_mode.rs"]
@@ -126,12 +136,17 @@ fn main() {
         return;
     }
     let fx = Fixture::new();
+    project_chat::it_only_reads_and_takes_no_place();
+    project_chat::a_conversation_goes_on_until_a_pause();
+    project_chat::a_cancel_ends_the_answer();
+    project_chat::without_saved_chats_no_text_stays();
     unknown_backend_is_an_error(&fx);
     failed_start_leaves_nothing_behind(&fx);
     start_prompt_cancel_and_stop(&fx);
     asks::tool_asks_reach_the_client(&fx);
     shell::there_is_no_shell(&fx);
     chat::an_agent_reads_only_its_own_marks(&fx);
+    help::an_agent_asks_ruvis_help(&fx);
     stream::output_streams_before_the_response(&fx);
     stream::a_closed_client_does_not_stall_the_agent(&fx);
     stop::a_stop_does_not_wait_for_the_turn(&fx);
@@ -157,6 +172,7 @@ fn main() {
     models::a_driver_is_asked_for_its_models(&fx);
     models::an_agent_runs_the_model_chosen_for_it(&fx);
     models::another_agent_takes_over(&fx);
+    rules::every_conversation_starts_with_the_rules();
     // No name of a project or a home may keep its agents from starting.
     let long = Fixture::at(&"p".repeat(LONGEST_NAME), &"d".repeat(LONGEST_NAME));
     start_prompt_cancel_and_stop(&long);
@@ -172,6 +188,7 @@ fn main() {
     forms::agents_change_a_contract_between_them();
     forms::a_new_name_waits_for_the_user();
     team_asks::a_call_waits_for_the_user();
+    access::a_team_goes_on_with_the_command_the_user_wrote();
     team_queue::two_goals_need_one_file_and_neither_is_lost();
     team_queue::two_tasks_of_a_plan_change_one_file_in_turn();
     team_clash::works_that_fail_together_are_told_and_can_be_fixed();
@@ -183,7 +200,7 @@ fn main() {
         leave::a_restart_now_cuts_what_hangs();
         leave::a_team_goes_on_by_itself_only_after_a_retire();
     }
-    println!("agent_zone_a: all 47 checks passed");
+    println!("agent_zone_a: all 53 checks passed");
 }
 
 struct Fixture {
@@ -338,7 +355,10 @@ fn start_prompt_cancel_and_stop(fx: &Fixture) {
     assert!(text.contains("proxy=http://127.0.0.1:"), "{text}");
     assert!(text.contains("host_file=denied"), "{text}");
     // `propose_team` is off by default.
-    let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS.len() - 1;
+    let tools = ruvi_harnessd::agent_mcp_service::AGENT_TOOLS
+        .iter()
+        .filter(|tool| **tool != "propose_team")
+        .count();
     assert!(
         text.contains(&format!("mcp_tools={tools}")),
         "the agent reaches its MCP socket through the daemon-named bridge: {text}"

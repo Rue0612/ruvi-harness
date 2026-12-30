@@ -257,6 +257,7 @@ fn shared_index_warms_on_zone_a_and_reuses_in_zone_c() {
         link: Path::new(DEV_NULL),
     };
     let spec_a = ZoneASpec {
+        read_only_worktree: false,
         worktree: &wt,
         git,
         tmp_dir: &agent_tmp,
@@ -290,6 +291,7 @@ fn shared_index_warms_on_zone_a_and_reuses_in_zone_c() {
         tmp_dir: &agent_tmp,
         cargo_target_dir: None,
         canary_env_file: None,
+        fixed_files: &[],
         path_var: None,
         home: None,
         limits: ResourceLimits::console_defaults(),

@@ -76,6 +76,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 tmp_dir: &own_tmp,
                 cargo_target_dir: None,
                 canary_env_file: None,
+                fixed_files: &[],
                 path_var: path_var.as_deref(),
                 home: None,
                 limits: ResourceLimits::console_defaults(),
@@ -94,6 +95,7 @@ fn run_in(zone: Zone, script: &str) -> Vec<String> {
                 std::os::unix::net::UnixListener::bind(proxy.join(DEFAULT_PROXY_SOCKET_NAME))
                     .unwrap();
             let spec = ZoneASpec {
+                read_only_worktree: false,
                 worktree: &worktree,
                 git: ZoneGit {
                     dir: &git,

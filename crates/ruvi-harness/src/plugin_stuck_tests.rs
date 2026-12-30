@@ -1,0 +1,142 @@
+//! What the user decides about a stuck task, against a fake Ruvi and a fake
+//! daemon.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use super::super::super::tests::initialize;
+use super::super::*;
+use super::*;
+use crate::plan_pages::tests::plan;
+use crate::team_map_drafts::EDIT;
+use crate::test_daemon::{Ruvi, fake_calls};
+
+fn about(built_on: &[&str]) -> OnTeam {
+    let task = json!({ "id": "lua", "goal": "Add Lua", "state": "stuck", "test": "lua_works",
+        "builtOn": built_on, "closed": [
+            { "agent": "c-1", "why": "limit" },
+            { "agent": "c-2", "why": "same_failure", "tokens": 88_000 }] });
+    OnTeam {
+        root: "/p".into(),
+        goal: "goal-1".to_owned(),
+        name: "More languages".to_owned(),
+        task: serde_json::from_value(task).unwrap(),
+        draft: None,
+        unread: 0,
+    }
+}
+
+struct Rig {
+    plugin: Plugin,
+    ruvi: Ruvi,
+    calls: Arc<Mutex<Vec<Value>>>,
+    _dir: tempfile::TempDir,
+}
+
+impl Rig {
+    async fn new() -> Self {
+        let (dir, mut ruvi) = (tempfile::tempdir().unwrap(), Ruvi::new());
+        let mut plan = plan();
+        plan["text"] = json!("goal = \"g\"\n\n[[task]]\nid = \"lua\"\n");
+        plan["hash"] = json!("h");
+        let answers = [
+            ("team/plan", plan),
+            ("team/retry", json!({})),
+            ("team/leave_out", json!({})),
+            ("team/change_task", json!({ "hash": "h2", "problems": [] })),
+        ];
+        let calls = fake_calls(dir.path(), &answers);
+        let mut plugin = Plugin::new(ruvi.host.clone());
+        initialize(&mut plugin, &["ui"], dir.path(), &json!("/p"));
+        ruvi.skip().await;
+        Self {
+            plugin,
+            ruvi,
+            calls,
+            _dir: dir,
+        }
+    }
+
+    fn act(&self, about: OnTeam, action: &str) {
+        let action = action.to_owned();
+        let text = String::new();
+        self.plugin.team_action(about, Wish { action, text });
+    }
+
+    async fn asked(&mut self, choice: &str) -> Value {
+        let choice = json!({ "choice": choice });
+        self.ruvi.take("ui/confirm", &choice).await
+    }
+
+    fn named(&self, method: &str) -> Option<Value> {
+        let calls = self.calls.lock().unwrap();
+        let call = calls.iter().find(|call| call["method"] == method);
+        call.map(|call| call["params"].clone())
+    }
+
+    async fn wait_for(&self, method: &str) -> Value {
+        loop {
+            if let Some(params) = self.named(method) {
+                return params;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stuck_task_says_what_happened_and_asks() {
+    let mut rig = Rig::new().await;
+    rig.act(about(&[]), DECIDE);
+    let asked = rig.asked(RETRY).await;
+    let message = asked["message"].as_str().unwrap();
+    assert!(
+        message.contains("c-1: it reached its token limit\n"),
+        "{message}"
+    );
+    assert!(message.contains("too many times, 88k tokens"), "{message}");
+    assert!(message.contains("Failing: lua_works"), "{message}");
+    let ids = asked["choices"].as_array().unwrap().iter();
+    let ids: Vec<_> = ids.map(|choice| choice["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [NOTHING, OPEN, EDIT, RETRY, LEAVE_OUT]);
+    let on = json!({ "goal": "goal-1", "task": "lua" });
+    assert_eq!(rig.wait_for("team/retry").await, on);
+}
+
+#[tokio::test]
+async fn others_are_left_out_only_after_a_second_yes() {
+    let mut rig = Rig::new().await;
+    for second in [NOTHING, LEAVE_OUT] {
+        rig.act(about(&["zig", "docs"]), DECIDE);
+        rig.asked(LEAVE_OUT).await;
+        assert_eq!(rig.named("team/leave_out"), None, "not before the yes");
+        let asked = rig.asked(second).await;
+        assert_eq!(asked["choices"][0]["id"], NOTHING, "selected at first");
+        let message = asked["message"].as_str().unwrap();
+        assert!(message.contains("2 tasks can't be done"), "{message}");
+        assert!(message.contains("zig\ndocs"), "{message}");
+    }
+    let on = json!({ "goal": "goal-1", "task": "lua" });
+    assert_eq!(rig.wait_for("team/leave_out").await, on);
+
+    let mut alone = Rig::new().await;
+    alone.act(about(&[]), DECIDE);
+    alone.asked(LEAVE_OUT).await;
+    alone.wait_for("team/leave_out").await;
+}
+
+#[tokio::test]
+async fn the_plan_opens_at_the_task_and_a_write_changes_only_it() {
+    let mut rig = Rig::new().await;
+    rig.act(about(&[]), EDIT);
+    let opened = rig.ruvi.take("editor/open", &json!({ "buffer": 1 })).await;
+    assert_eq!(opened["line"], 3);
+    let path = opened["path"].as_str().unwrap();
+    std::fs::write(path, "new").unwrap();
+    let written = json!({ "event": "BufWritePost", "path": path, "buffer": 1 });
+    // The file is known once its tab opened.
+    rig.plugin.texts.saved(&rig.ruvi.host.clone(), &written);
+    let sent = rig.wait_for("team/change_task").await;
+    let wanted = json!({ "goal": "goal-1", "task": "lua", "hash": "h", "text": "new" });
+    assert_eq!(sent, wanted);
+}

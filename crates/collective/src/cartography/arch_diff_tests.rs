@@ -40,7 +40,7 @@ fn arch_diff_reports_symbol_and_edge_changes() {
         .iter()
         .map(|edge| (edge.from.qualname.as_str(), edge.to.qualname.as_str()))
         .collect();
-    assert_eq!(removed, vec![("run", "helper"), ("open", "helper")]);
+    assert_eq!(removed, vec![("run", "helper"), ("begin", "helper")]);
 }
 
 #[test]

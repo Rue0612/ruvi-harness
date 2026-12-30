@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::capsule::{CapsuleError, validate_task_id};
+use crate::memory::anchor::{Anchor, AnchorError};
+use crate::memory::provenance::Provenance;
 use crate::private_fs::{create_private_dir, private_options};
 
 /// Subdirectory of the memory directory holding note files.
@@ -17,6 +19,12 @@ pub const NOTES_DIR: &str = "notes";
 const NOTE_EXT: &str = "md";
 /// Line that opens and closes the TOML frontmatter.
 const FENCE: &str = "+++\n";
+/// Longest title, in characters: it must fit in one line of a list.
+pub const MAX_TITLE_CHARS: usize = 100;
+/// Longest text, in bytes. A note is one fact, not a document.
+pub const MAX_BODY_BYTES: usize = 2 * 1024;
+/// Most places in the code one note is tied to.
+pub const MAX_ANCHORS: usize = 8;
 
 /// Failure reading, writing or purging a note file.
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +38,18 @@ pub enum NoteError {
     /// A note with this id already exists; note files are immutable.
     #[error("note `{0}` already exists; note files are immutable")]
     AlreadyExists(String),
+    /// The title is empty, too long or not one plain line.
+    #[error("a note's title must be one line of 1 to {MAX_TITLE_CHARS} characters")]
+    InvalidTitle,
+    /// The text is too long.
+    #[error("a note's text can't be longer than {MAX_BODY_BYTES} bytes")]
+    BodyTooLong,
+    /// No anchor, or too many.
+    #[error("a note must have 1 to {MAX_ANCHORS} anchors")]
+    AnchorCount,
+    /// An anchor is malformed.
+    #[error(transparent)]
+    Anchor(#[from] AnchorError),
     /// The file is not `+++`, TOML, `+++`, body.
     #[error("malformed note file: {0}")]
     Malformed(&'static str),
@@ -55,10 +75,44 @@ pub struct NoteFrontmatter {
     pub id: String,
     /// Event-log sequence number at creation.
     pub created_seq: u64,
-    /// Where the note came from (opaque until the provenance type lands).
-    pub provenance: String,
-    /// Code anchors of the note (opaque until the anchor type lands).
-    pub anchors: Vec<String>,
+    /// The fact in one line, for lists that don't show the text.
+    pub title: String,
+    /// The task it was found in; only its agents see it until it is promoted
+    /// (§4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// Where the note came from, as the daemon saw it.
+    pub provenance: Provenance,
+    /// The code the note is about (§5).
+    pub anchors: Vec<Anchor>,
+}
+
+/// Checks what a new note says, before anything is written.
+///
+/// # Errors
+/// What is wrong with the title, the text, the task or an anchor.
+pub fn validate_note(frontmatter: &NoteFrontmatter, body: &str) -> Result<(), NoteError> {
+    validate_task_id(&frontmatter.id)?;
+    if let Some(task) = &frontmatter.task {
+        validate_task_id(task)?;
+    }
+    let title = &frontmatter.title;
+    if title.trim().is_empty()
+        || title.chars().count() > MAX_TITLE_CHARS
+        || title.chars().any(char::is_control)
+    {
+        return Err(NoteError::InvalidTitle);
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return Err(NoteError::BodyTooLong);
+    }
+    if !(1..=MAX_ANCHORS).contains(&frontmatter.anchors.len()) {
+        return Err(NoteError::AnchorCount);
+    }
+    for anchor in &frontmatter.anchors {
+        anchor.validate()?;
+    }
+    Ok(())
 }
 
 fn note_path(memory_dir: &Path, id: &str) -> Result<PathBuf, NoteError> {
@@ -66,12 +120,14 @@ fn note_path(memory_dir: &Path, id: &str) -> Result<PathBuf, NoteError> {
     Ok(memory_dir.join(NOTES_DIR).join(format!("{id}.{NOTE_EXT}")))
 }
 
-/// Writes a new note file; fails if the id already exists.
+/// Writes a new note file, after [`validate_note`]; fails if the id already
+/// exists.
 pub fn write_note(
     memory_dir: &Path,
     frontmatter: &NoteFrontmatter,
     body: &str,
 ) -> Result<PathBuf, NoteError> {
+    validate_note(frontmatter, body)?;
     let path = note_path(memory_dir, &frontmatter.id)?;
     let text = format!("{FENCE}{}{FENCE}{body}", toml::to_string(frontmatter)?);
     if let Some(dir) = path.parent() {

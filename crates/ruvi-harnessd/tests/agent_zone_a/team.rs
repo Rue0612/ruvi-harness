@@ -12,6 +12,7 @@ use super::explain::assert_unavailable;
 use super::git::git;
 use super::team_asks::is_answer;
 use super::team_clash::FIX_PROMPT;
+use super::team_decide::a_stuck_task_gets_the_users_text;
 use super::{BACKEND, Fixture, call};
 
 /// How the first message of a team's agent starts.
@@ -253,6 +254,7 @@ pub fn a_team_does_its_plan() {
         json!([])
     );
 
+    a_stuck_task_gets_the_users_text(&sup, NEVER);
     // One more agent for the stuck task, and the goal is stopped under it.
     on(&sup, "team/retry", &json!({ "task": NEVER })).unwrap();
     wait_for(&sup, NEVER, "working");
@@ -328,8 +330,14 @@ pub fn a_team_keeps_its_limits() {
     let sup = fx.supervisor(&exe);
     let start = json!({ "repoPath": fx.repo, "backend": BACKEND, "plan": plan() });
     call(&sup, "team/start", &start).unwrap();
-    let working = |goal: &Value, task| task_now(goal, task)["state"] == "working";
-    wait_until(&sup, |goal| working(goal, FIRST) && working(goal, NEVER));
+    // Working is not enough: a pause also holds an agent's first turn.
+    let heard = |goal: &Value, task| {
+        let agent = task_now(goal, task)["agent"].clone();
+        let list = call(&sup, "agent/list", &Value::Null).unwrap();
+        let mut agents = list["agents"].as_array().unwrap().iter();
+        agents.any(|its| its["id"] == agent && !its["task"].is_null())
+    };
+    wait_until(&sup, |goal| heard(goal, FIRST) && heard(goal, NEVER));
     on(&sup, "team/pause", &json!({})).unwrap();
     let tried = |goal: &Value, task| task_now(goal, task)["tries"] == 1;
     let goal = wait_until(&sup, |goal| tried(goal, FIRST) && tried(goal, NEVER));

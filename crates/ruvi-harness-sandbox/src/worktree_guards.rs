@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use crate::env_guards::collect_dot_env_guards;
+use crate::env_guards::{collect_dot_env_guards, is_secret_env_name};
 use crate::path_guard::PathEscapeError;
 use crate::request::Mount;
 use crate::secret_index::WorktreeSecretIndex;
@@ -49,6 +49,47 @@ pub(crate) fn collect_worktree_guards(
     }
     collect_dot_env_guards(mounts, &mut guard, worktree, canary_env_file, secret_index)?;
     Ok(guard)
+}
+
+/// Whether sandboxes hide `path`, relative to the worktree, or keep it from
+/// being changed. What isn't a plain path inside the worktree counts as such.
+#[must_use]
+pub fn is_guarded_in_worktree(path: &Path) -> bool {
+    let mut first = true;
+    for part in path.components() {
+        let Component::Normal(name) = part else {
+            return true;
+        };
+        let Some(name) = name.to_str() else {
+            return true;
+        };
+        let top =
+            PROTECTED_WORKTREE_DIRS.contains(&name) || PROTECTED_WORKTREE_FILES.contains(&name);
+        if name == WORKTREE_DOT_GIT || is_secret_env_name(name) || (first && top) {
+            return true;
+        }
+        first = false;
+    }
+    first
+}
+
+/// Puts `source` read-only at `dest`, which must be in `worktree` and not
+/// under one of its guards.
+pub(crate) fn fix_file(
+    mounts: &mut BTreeMap<PathBuf, Mount>,
+    worktree: &Path,
+    source: &Path,
+    dest: &Path,
+) -> Result<(), SandboxError> {
+    let guarded = dest
+        .strip_prefix(worktree)
+        .map_or(true, is_guarded_in_worktree)
+        || dest.ancestors().any(|path| mounts.contains_key(path));
+    if guarded {
+        return Err(SandboxError::FixedFile(dest.to_path_buf()));
+    }
+    mounts.insert(dest.to_path_buf(), Mount::read_only(source));
+    Ok(())
 }
 
 pub(crate) fn check_not_symlink(worktree: &Path, candidate: &Path) -> Result<bool, SandboxError> {

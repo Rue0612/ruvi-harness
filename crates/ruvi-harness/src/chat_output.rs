@@ -8,8 +8,12 @@
 
 use std::path::Path;
 
-use ruvi_harnessd::agent_output::{CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES};
-use ruvi_harnessd::spend_format::format_turn_spend;
+use ruvi_harnessd::agent_output::{
+    CHUNK_LIMIT_BYTES, TURN_OUTPUT_LIMIT_BYTES, floor_char_boundary,
+};
+use ruvi_harnessd::project_chat::{PROJECT_CHAT, TITLE};
+use ruvi_harnessd::spend_format::{TurnSpendSummary, format_turn_spend};
+use serde::Deserialize;
 use serde_json::Value;
 
 use ruvi_plugin_sdk::protocol::ChatBlockKind;
@@ -42,6 +46,11 @@ pub fn tool(line: &str, worktree: &str) -> ChatOut {
 }
 /// How the daemon names the limits in a message that one can raise.
 const LIMITS_NAME: &str = "spending limits";
+
+/// What the user calls the agent `id`: its id, but for the project's chat.
+fn name(id: &str) -> &str {
+    if id == PROJECT_CHAT { TITLE } else { id }
+}
 
 /// How a turn ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,9 +163,9 @@ impl TurnOutput {
         }
         let kind = params["kind"].as_str()?;
         let raw = params["text"].as_str()?;
-        let chunk = &raw[..floor_boundary(raw, CHUNK_LIMIT_BYTES)];
+        let chunk = &raw[..floor_char_boundary(raw, CHUNK_LIMIT_BYTES)];
         let left = TURN_OUTPUT_LIMIT_BYTES - self.written;
-        let kept = &chunk[..floor_boundary(chunk, left)];
+        let kept = &chunk[..floor_char_boundary(chunk, left)];
         self.limited = kept.len() < chunk.len();
         self.written += kept.len();
         let mut out = vec![match kind {
@@ -191,7 +200,7 @@ impl TurnOutput {
         let mut out = Vec::new();
         if !self.wrote_any() {
             let text = res["text"].as_str().unwrap_or_default();
-            let text = clean(&text[..floor_boundary(text, TURN_OUTPUT_LIMIT_BYTES)]);
+            let text = clean(&text[..floor_char_boundary(text, TURN_OUTPUT_LIMIT_BYTES)]);
             if !text.is_empty() {
                 out.push(ChatOut::Stream(text));
             }
@@ -223,14 +232,11 @@ impl TurnOutput {
             .as_str()
             .unwrap_or(NORMAL_STOPS[0]);
         let normal = NORMAL_STOPS.contains(&reason);
-        let spend = format_turn_spend(
-            res["turnUsage"]["tokens"].as_u64(),
-            res["turnUsage"]["costMicros"].as_u64(),
-        );
+        let spend = turn_spend(&res["turnUsage"]);
         let base = if normal {
-            format!("{} · turn ended", self.id)
+            format!("{} · turn ended", name(&self.id))
         } else {
-            format!("{} · turn ended: {}", self.id, clean(reason))
+            format!("{} · turn ended: {}", name(&self.id), clean(reason))
         };
         let text = match spend {
             Some(spend) => format!("{base} · {spend}"),
@@ -245,22 +251,17 @@ impl TurnOutput {
     }
 }
 
+/// What a `turnUsage` says was spent, when it says something.
+pub fn turn_spend(usage: &Value) -> Option<String> {
+    format_turn_spend(&TurnSpendSummary::deserialize(usage).ok()?)
+}
+
 /// `text` without control characters, except newlines and tabs: no escape
 /// sequence from an agent reaches the editor.
 pub fn clean(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .collect()
-}
-
-/// The longest prefix length of `text`, at most `max`, that ends on a
-/// character boundary.
-fn floor_boundary(text: &str, max: usize) -> usize {
-    let mut end = max.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    end
 }
 
 #[cfg(test)]

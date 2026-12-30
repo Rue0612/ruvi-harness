@@ -4,7 +4,8 @@
 use crate::daemon::Daemon;
 use std::path::PathBuf;
 
-use ruvi_plugin_sdk::protocol::{Level, PERMISSION_DENIED, methods};
+use ruvi_harnessd::project_chat::PROJECT_CHAT;
+use ruvi_plugin_sdk::protocol::{Level, methods};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
@@ -16,11 +17,13 @@ use crate::chat_feed::Feed;
 use crate::chat_history::{find, place};
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
-use crate::home;
+use crate::commands_view::{COMMANDS, CommandsView};
+use crate::home::{self, About};
 use crate::home_sign_ins::SIGN_INS;
 use crate::limits_view::{Agent, LimitsView};
 use crate::models_rows::Choice;
 use crate::models_view::{Asked, For, ModelsView, Who, ask};
+use crate::notices_view::{NOTICES, NoticesView};
 use crate::team_waits::TeamWaits;
 
 /// The windows that change what the harness remembers.
@@ -28,6 +31,8 @@ use crate::team_waits::TeamWaits;
 pub(super) struct Windows {
     pub(super) models: ModelsView,
     limits: LimitsView,
+    notices: NoticesView,
+    pub(super) commands: CommandsView,
 }
 
 impl Plugin {
@@ -40,34 +45,18 @@ impl Plugin {
         }
     }
 
-    /// Opens the home tab. `at_start` answers `home/show`: Ruvi refuses it
-    /// once the user started working, which is no problem to tell.
-    pub(super) fn open_home(&self, at_start: bool) {
-        let Some(session) = self.session.clone().filter(|_| self.needs_ui("home")) else {
-            return;
-        };
-        let (home, host) = (self.home.clone(), self.host.clone());
-        tokio::spawn(async move {
-            let opened = home.open(&host, session.place(), &session.config, at_start);
-            match opened.await {
-                Err(err) if !(at_start && err.code == PERMISSION_DENIED) => {
-                    let message = format!("cannot open the home: {}", err.message);
-                    show(&host, true, Level::Error, message).await;
-                }
-                _ => {}
-            }
-        });
-    }
-
     /// Takes a `home/action`.
     pub(super) fn home_action(&self, params: Value) {
         match self.home.action(params).as_deref() {
+            Some(home::NEW_AGENT) => self.open_home(About::Agent, false),
             Some(home::MAP) => self.open_map(),
             Some(home::WORKTREES) => self.list_worktrees(),
             Some(home::CHATS) => self.list_chats(),
             Some(home::MODELS) => self.show_models(None),
-            Some(SIGN_INS) => self.show_sign_ins(),
+            Some(SIGN_INS) => self.show_sign_ins(None),
             Some(home::LIMITS) => self.show_limits(None),
+            Some(COMMANDS) => self.show_commands(),
+            Some(NOTICES) => self.show_notices(),
             _ => {}
         }
     }
@@ -76,10 +65,13 @@ impl Plugin {
     pub(super) fn input_key(&self, params: Value) {
         if self.home.asks_chats(&params) {
             self.list_chats();
+        } else if self.chats.asks_project_ai(&params) {
+            self.show_project_models();
         } else if let Some(chat) = self.chats.asks_ai(&params) {
             self.show_models(Some(chat));
         } else if let Some(agent) = self.chats.asks_limits(&params) {
-            self.show_limits(Some(agent));
+            // The project's chat has no limit of its own.
+            self.show_limits(Some(agent).filter(|agent| agent.id != PROJECT_CHAT));
         } else if !self.home.key(&params) {
             self.chats.key(&self.host, params);
         }
@@ -88,12 +80,26 @@ impl Plugin {
     /// Takes a `ui/closed`, of whichever list or window it was.
     pub(super) fn view_closed(&self, params: Value) {
         self.map.plans.closed(&params);
+        self.chats.access.closed(&params);
         self.saved.closed(&params);
         self.home.sign_ins.closed(&params);
         self.windows.models.closed(&params);
         self.windows.limits.closed(&params);
+        self.windows.notices.closed(&params);
+        self.commands_closed(&params);
         self.teams.view_closed(&params);
         self.worktrees.closed(params);
+    }
+
+    /// Takes a `ui/resized`: each window draws again only its own.
+    pub(super) fn view_resized(&self, params: &Value) {
+        self.windows.models.resized(&self.host, params);
+        self.windows.limits.resized(&self.host, params);
+        self.windows.notices.resized(&self.host, params);
+        self.windows.commands.resized(&self.host, params);
+        self.saved.resized(&self.host, params);
+        self.home.sign_ins.resized(&self.host, params);
+        self.teams.resized(&self.host, params);
     }
 
     /// Takes a `ui/input/closed`.
@@ -121,10 +127,12 @@ impl Plugin {
 
     /// Takes a `ui/key`, of one of the lists.
     pub(super) fn view_key(&self, params: Value) {
-        if self.teams.key(&self.host, &params) {
+        if self.teams.key(&self.host, &params) || self.chats.access.key(&self.host, &params) {
             return;
         }
-        if self.map.plans.key(&self.host, &self.chats, &params) {
+        let commands = &self.windows.commands;
+        if commands.key(&self.host, &params) || self.map.plans.key(&self.host, &self.chats, &params)
+        {
             return;
         }
         if let Some(asked) = self.windows.models.key(&self.host, &params) {
@@ -144,6 +152,16 @@ impl Plugin {
                     home.choice_changed(place).await;
                 }
             });
+        } else if let Some(choice) = self.windows.notices.key(&params) {
+            let (view, host) = (self.windows.notices.clone(), self.host.clone());
+            let home = self.home.clone();
+            let place = self.session.as_ref().map(super::Session::place);
+            tokio::spawn(async move {
+                view.set(&host, choice).await;
+                if let (Some(tab), Some(place)) = (home.tab(), place) {
+                    let _ = home.ask(tab, place).await;
+                }
+            });
         } else if let Some(id) = self.saved.key(&self.host, &params) {
             if let Some((root, session)) = self.project() {
                 self.chat(id, root, session.socket());
@@ -153,14 +171,14 @@ impl Plugin {
         }
     }
 
-    /// Opens the window of sign-ins.
-    fn show_sign_ins(&self) {
-        let Some(session) = self.session.as_ref().filter(|_| self.needs_ui("sign-ins")) else {
+    /// Opens the window of sign-ins, optionally on `agent`.
+    pub(super) fn show_sign_ins(&self, agent: Option<String>) {
+        let Some(session) = self.session.as_ref().filter(|_| self.needs_ui("sign-in")) else {
             return;
         };
         let (view, host) = (self.home.sign_ins.clone(), self.host.clone());
         let socket = session.socket();
-        tokio::spawn(async move { view.show(&host, socket, None).await });
+        tokio::spawn(async move { view.show(&host, socket, agent.as_deref()).await });
     }
 
     /// Opens the window of AI models, from the home or from a chat.
@@ -181,6 +199,16 @@ impl Plugin {
         let (view, host) = (self.windows.limits.clone(), self.host.clone());
         let (socket, keys) = (session.socket(), session.config.keys.clone());
         tokio::spawn(async move { view.show(&host, socket, keys, agent).await });
+    }
+
+    /// Opens the window of what the user is told of.
+    fn show_notices(&self) {
+        let Some(session) = self.session.clone().filter(|_| self.needs_ui("home")) else {
+            return;
+        };
+        let (view, host) = (self.windows.notices.clone(), self.host.clone());
+        let tries = session.config.notify_after_tries.clone();
+        tokio::spawn(async move { view.show(&host, session.socket(), tries).await });
     }
 
     /// Opens the window of AI models for the agent of a card.
@@ -214,9 +242,11 @@ impl Plugin {
         match asked {
             Asked::Set(role, choice) => {
                 let (view, home) = (self.windows.models.clone(), self.home.clone());
+                let chats = self.chats.clone();
                 tokio::spawn(async move {
                     view.set(&host, &socket, role, choice).await;
                     home.choice_changed(place).await;
+                    chats.project_ai_changed(&host).await;
                 });
             }
             Asked::Change { who, to } => {
@@ -273,7 +303,7 @@ impl Plugin {
         }
         match self.map.action(params) {
             None => self.chats.flow_action(&self.host, params),
-            Some(Chosen::New) => self.open_home(false),
+            Some(Chosen::New) => self.open_home(About::Agent, false),
             Some(Chosen::Teams) => self.open_teams(true),
             Some(Chosen::Tidy) => self.tidy_map(false),
             Some(Chosen::Untidy) => self.tidy_map(true),
@@ -363,7 +393,13 @@ impl Plugin {
 /// Goes to the chat with `target`, or opens it in a tab. An agent that ended
 /// starts again only with a message of the user.
 pub(super) async fn open_chat(host: Host, chats: Chats, target: Target, mut start: chat::Start) {
-    let running = match look(&target, find).await {
+    // The agent of the project's chat only runs while it answers.
+    let running = if target.is_project() {
+        Ok(None)
+    } else {
+        look(&target, find).await
+    };
+    let running = match running {
         Ok(running) => running,
         Err(problem) => return show(&host, true, Level::Warn, problem).await,
     };

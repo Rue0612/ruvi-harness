@@ -1,7 +1,8 @@
 //! The choices of AI models over JSON-RPC, without an agent.
 
 use super::*;
-use crate::chats::{Chat, WorksFor, now};
+use crate::backend::ModelDescriptor;
+use crate::chats::{Chat, Talk, WorksFor, now};
 use crate::config::HarnessConfig;
 use crate::config_agents::AgentConfig;
 
@@ -53,6 +54,7 @@ impl Fixture {
             unread: false,
             memory: 0,
             works_for: WorksFor::default(),
+            talk: Talk::default(),
         };
         let hold = sup.chats.hold(&key).unwrap();
         sup.chats.store(&hold, &chat).unwrap();
@@ -82,7 +84,7 @@ fn a_choice_is_listed_and_outlives_the_daemon() {
     let fx = Fixture::new();
     let sup = fx.daemon();
     let empty = json!({ "default": null, "chats": null, "orchestrator": null, "team": null, "agents": [
-        { "id": "antigravity", "models": [] }, { "id": "claude", "models": [] },
+        { "id": "antigravity", "models": [], "resolved": {} }, { "id": "claude", "models": [], "resolved": {} },
     ] });
     assert_eq!(call(&sup, "model/list", &Value::Null), Ok(empty));
 
@@ -173,7 +175,13 @@ fn a_chat_that_ended_keeps_its_agent() {
 fn only_an_ask_starts_a_driver_and_says_why_it_could_not() {
     let fx = Fixture::new();
     let sup = fx.daemon();
-    sup.models.learn("claude", ["opus"]).unwrap();
+    let opus = ModelDescriptor {
+        id: "opus".to_owned(),
+        label: "Opus".to_owned(),
+        context_window: None,
+        resolved_model: Some("claude-opus-5".to_owned()),
+    };
+    sup.models.learn("claude", &[opus]).unwrap();
     let plain = call(&sup, "model/list", &Value::Null).unwrap();
     assert!(plain["agents"][0].get("problem").is_none(), "{plain}");
 
@@ -184,5 +192,7 @@ fn only_an_ask_starts_a_driver_and_says_why_it_could_not() {
     assert!(!problem.is_empty(), "{asked}");
     assert_eq!(antigravity["models"], json!([]));
     // One that told its models before is not started again.
-    assert_eq!(claude, &json!({ "id": "claude", "models": ["opus"] }));
+    let resolved = json!({ "opus": "claude-opus-5" });
+    let kept = json!({ "id": "claude", "models": ["opus"], "resolved": resolved });
+    assert_eq!(claude, &kept);
 }

@@ -1,16 +1,18 @@
 //! Owner-only private directory helpers.
 
-#![cfg(unix)]
-
-use std::fs::{self, DirBuilder, Permissions};
+#[cfg(unix)]
+use std::fs::Permissions;
+use std::fs::{self, DirBuilder};
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 
-/// Owner-only (`0700`) permissions enforced on private directories.
+/// Owner-only (`0700`) permissions enforced on private directories on Unix.
+#[cfg(unix)]
 pub const PRIVATE_DIR_MODE: u32 = 0o700;
 
-/// Creates `dir` if missing and enforces [`PRIVATE_DIR_MODE`] (`0700`).
+/// Creates `dir` if missing and enforces owner-only (`0700`) permissions on Unix.
 ///
 /// Refuses symlinks and non-directories with [`io::ErrorKind::InvalidInput`].
 pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
@@ -25,7 +27,9 @@ pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             let mut builder = DirBuilder::new();
-            builder.recursive(true).mode(PRIVATE_DIR_MODE);
+            builder.recursive(true);
+            #[cfg(unix)]
+            builder.mode(PRIVATE_DIR_MODE);
             builder.create(dir)?;
             let meta = fs::symlink_metadata(dir)?;
             if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
@@ -37,17 +41,22 @@ pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
         }
         Err(err) => return Err(err),
     }
-    fs::set_permissions(dir, Permissions::from_mode(PRIVATE_DIR_MODE))
+    #[cfg(unix)]
+    fs::set_permissions(dir, Permissions::from_mode(PRIVATE_DIR_MODE))?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
     use super::*;
 
+    #[cfg(unix)]
     const PERMISSION_BITS: u32 = 0o777;
 
+    #[cfg(unix)]
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).unwrap().permissions().mode() & PERMISSION_BITS
     }
@@ -58,9 +67,11 @@ mod tests {
         let nested = tmp.path().join("parent").join("child");
         ensure_private_dir(&nested).unwrap();
         assert!(nested.is_dir());
+        #[cfg(unix)]
         assert_eq!(mode(&nested), PRIVATE_DIR_MODE);
     }
 
+    #[cfg(unix)]
     #[test]
     fn tightens_existing_permissive_dir_to_0700() {
         let tmp = tempfile::tempdir().unwrap();
@@ -73,6 +84,7 @@ mod tests {
         assert_eq!(mode(&dir), PRIVATE_DIR_MODE);
     }
 
+    #[cfg(unix)]
     #[test]
     fn rejects_symlink_with_invalid_input() {
         let tmp = tempfile::tempdir().unwrap();

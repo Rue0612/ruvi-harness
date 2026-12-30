@@ -143,6 +143,7 @@ mod tests {
             verification_notes: vec!["cargo check ok".to_owned()],
             completed_items: Vec::new(),
             updated_at_epoch_secs: 100,
+            ..TurnUpdate::default()
         };
         record_turn(&store, "task-1", &update).unwrap();
         (tmp, store)

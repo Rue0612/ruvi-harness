@@ -20,12 +20,14 @@ use serde_json::Value;
 use ruvi_harness_sandbox::RunStop;
 
 use crate::agent_activity::Changes;
-use crate::chats::now;
+use crate::chats::{ChatKey, now};
 use crate::team_areas::ProjectAreas;
 use crate::team_files::TeamFiles;
 
 #[path = "team_goals_clash.rs"]
 mod clash;
+#[path = "team_goals_decide.rs"]
+mod decide;
 #[path = "team_drafts.rs"]
 mod drafts;
 #[path = "team_goals_end.rs"]
@@ -33,6 +35,7 @@ mod end;
 #[path = "team_goals_list.rs"]
 mod list;
 
+pub use self::access::TeamRequest;
 use self::clash::Clash;
 pub use self::clash::{ClashWhy, Reviewed, Side};
 use self::drafts::Draft;
@@ -395,6 +398,19 @@ impl Goals {
         goals.any(|goal| !goal.is_over() && goal.team.has_agent(agent))
     }
 
+    /// Whether the agent of chat `key` has a task of a goal, so the goal goes
+    /// on with that chat, also when its agent had no turn yet.
+    #[must_use]
+    pub fn await_chat(&self, key: &ChatKey) -> bool {
+        let kept = self.lock();
+        let mut goals = kept.goals.values();
+        goals.any(|goal| {
+            !goal.is_over()
+                && goal.team.has_agent(key.id())
+                && ChatKey::new(&goal.repo_root, key.id()).is_ok_and(|its| its == *key)
+        })
+    }
+
     /// The test that judged the work of `agent` of `root`, while that work
     /// waits for the user's review.
     #[must_use]
@@ -462,6 +478,8 @@ impl Goals {
 fn number(id: &str) -> Option<u64> {
     id.strip_prefix(ID_PREFIX)?.parse().ok()
 }
+#[path = "team_goals_access.rs"]
+mod access;
 #[path = "team_goals_places.rs"]
 mod places;
 #[path = "team_goals_queue.rs"]

@@ -35,6 +35,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
 use crate::agents::AgentSlot;
+use crate::allowed::requests::Who;
 use crate::backend::{AgentBackend, PromptRequest, TurnReport};
 use crate::cartography::{IndexerSandbox, find_indexer};
 use crate::git::Git;
@@ -48,6 +49,7 @@ use crate::supervisor::{
 };
 use crate::supervisor_accepted::Delivery;
 use crate::supervisor_images::copies_of;
+use crate::supervisor_project_chat::is_project_chat;
 use crate::supervisor_surgical_map::WorktreeMap;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
@@ -186,7 +188,9 @@ impl Supervisor {
             timeout: DEFAULT_CONSOLE_TIMEOUT,
             incremental: false,
         };
-        let hasher: Box<dyn CommandConsole> = Box::new(ZoneCProgram {
+        let who = Who::new(repo_root, &worktree.id);
+        let allowed = self.allowed_tool(who, &zone, cargo.home.clone(), turn_mode);
+        let hasher: Arc<dyn CommandConsole> = Arc::new(ZoneCProgram {
             zone: Arc::clone(&zone),
             program: HASH_PROGRAM,
         });
@@ -205,16 +209,18 @@ impl Supervisor {
         let delivery = Delivery::new(self.clone(), worktree.clone(), git.clone(), &zone, &reads);
         let creates = FileCreates::in_zone(&zone, &reads, own_git, turn_mode);
         let git = ZoneCGit { zone };
-        let cargo = Arc::new(ShellCargo::new(
-            Box::new(cargo),
-            worktree.path.clone(),
-            Arc::clone(turn_mode),
-        ));
         let git = Arc::new(ShellGit::new(
             Box::new(git),
             worktree.path.clone(),
             Arc::clone(turn_mode),
         ));
+        let tests = self.test_record((repo_root, &worktree.id), &git, &hasher);
+        let cargo = ShellCargo::new(
+            Box::new(cargo),
+            worktree.path.clone(),
+            Arc::clone(turn_mode),
+        );
+        let cargo = Arc::new(cargo.with_test_record(tests));
         let map = WorktreeMap::new(
             self.clone(),
             worktree.path.clone(),
@@ -234,6 +240,7 @@ impl Supervisor {
             .with_teams(teams)
             .with_shell_cargo(cargo)
             .with_shell_git(git)
+            .with_allowed(allowed)
             .with_verify(Arc::new(verifier))
             .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(map))))
             .with_surgical_reads(reads)
@@ -249,6 +256,9 @@ impl Supervisor {
         peer: Option<&mut dyn PeerAsk>,
     ) -> RpcResult {
         let req: AgentPromptParams = parse_params(params)?;
+        if is_project_chat(&req.id) {
+            return self.answer_in_project_chat(req, peer);
+        }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         if req.keep {
             self.prompt_kept(&slot, req, peer)
@@ -276,6 +286,8 @@ impl Supervisor {
             .backend
             .lock()
             .map_err(|_| (AGENT_ERROR, format!("agent `{}` crashed", req.id)))?;
+        // From here on, a cancel is for this turn.
+        let _starting = slot.cancel.turn_starts();
         // A prompt queued behind the last turn must not start the agent again.
         if slot.is_stopped() {
             return Err(stopped_agent(&req.id));
@@ -306,8 +318,9 @@ impl Supervisor {
         // Before anything of the turn changes, so a refused image only
         // refuses this message.
         let images = copies_of(slot, &req.images)?;
-        let news = slot.accepted.before_turn();
+        let accepted = slot.accepted.before_turn();
         self.make_ready(slot, &mut **backend)?;
+        let news = accepted.into_iter().chain(self.access_news(slot));
         // Under the lock, so a queued prompt cannot replace them mid-turn.
         slot.editor_diagnostics.replace(req.diagnostics.as_ref());
         slot.marked.replace(req.marked);
@@ -322,17 +335,14 @@ impl Supervisor {
         slot.stats.set_turn(turn);
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
         let relay = Mutex::new(relay);
-        let metered = Metered::new(&relay, |tokens, cost| {
+        let metered = Metered::new(&relay, |amount| {
             // A tripped global cap is reported once the turn ends.
-            let _ = self.record_usage(tokens, cost);
+            let _ = self.record_usage(amount);
         });
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
             session_id: slot.info.session_id.clone(),
-            prompt: match news {
-                Some(news) => format!("{news}\n{}", req.prompt),
-                None => req.prompt,
-            },
+            prompt: news.chain([req.prompt]).collect::<Vec<_>>().join("\n"),
             mode,
             images,
             extra_usage: paid.agreed(),
@@ -353,6 +363,7 @@ impl Supervisor {
         });
         // Recorded whatever happened, so a failed turn still counts.
         slot.stats.record(recorded.records());
+        self.keep_capsule(slot, result.as_ref().ok());
         let usage = recorded.hooks().usage();
         let ended_normally = result.as_ref().is_ok_and(ended_normally);
         let agent_problem = slot.spend().record(&usage, ended_normally);
@@ -388,6 +399,11 @@ impl Supervisor {
 
     pub(crate) fn handle_agent_cancel(&self, params: Value) -> RpcResult {
         let req: AgentIdParams = parse_params(params)?;
+        if is_project_chat(&req.id) {
+            let cancelled = self.project_chats.cancel(&self.chat_key(&req)?);
+            cancelled.map_err(err_code(AGENT_ERROR))?;
+            return Ok(json!({ "cancelled": req.id }));
+        }
         let slot = self.agent_slot(&req.repo_path, &req.id)?;
         cancel_turn(&slot.cancel).map_err(err_code(AGENT_ERROR))?;
         Ok(json!({ "cancelled": req.id }))
@@ -431,6 +447,7 @@ impl Supervisor {
             "goals": self.list_goals(),
             "areas": self.goals.list_areas(),
             "plans": self.list_plans(),
+            "access": self.list_access(),
             "seen": seen,
         })
     }

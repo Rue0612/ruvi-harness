@@ -11,15 +11,17 @@ use std::time::Duration;
 use ruvi_plugin_sdk::protocol::{METHOD_NOT_FOUND, UiPendingItem, UiPendingParams, methods};
 use serde_json::Value;
 
+use crate::access_waits;
 use crate::agents_map::{GROUPED, OnMap, RETRY, running, running_after};
 use crate::ai_plan::AiPlan;
 use crate::chat::{Chats, one_line, team_place};
 use crate::home_facts::Place;
+use crate::notices::Told;
 use crate::other_ruvis_join::{Elsewhere, pending, said};
 use crate::other_ruvis_said::{self, Kind};
 use crate::outcome::Agent;
 use crate::team_asks::listed;
-use crate::team_list::{Goal, GoalState, OnTeam, Task, TaskState, Teams};
+use crate::team_list::{Access, Goal, GoalState, OnTeam, Task, TaskState, Teams};
 use ruvi_plugin_sdk::tokio::host::Host;
 
 /// Most items Ruvi takes.
@@ -68,6 +70,7 @@ impl TeamWaits {
         place.root = root.map(|root| root.canonicalize().unwrap_or(root));
         let mut heard = chats.news().listen();
         let (mut seen, mut pause) = (None, Duration::ZERO);
+        let mut told = Told::default();
         loop {
             let next = running_after(pause, &place.socket, seen);
             tokio::pin!(next);
@@ -83,9 +86,18 @@ impl TeamWaits {
                 {
                     let mut state = self.lock();
                     state.agents = now.agents;
-                    if with_teams {
-                        state.teams = now.teams;
-                    }
+                    state.teams = if with_teams {
+                        now.teams
+                    } else {
+                        // Any chat can ask for access.
+                        Teams {
+                            access: now.teams.access,
+                            ..Teams::default()
+                        }
+                    };
+                }
+                if with_teams {
+                    self.tell(&host, &chats, &place, &mut told).await;
                 }
                 tokio::time::sleep(GROUPED).await;
                 Duration::ZERO
@@ -99,18 +111,36 @@ impl TeamWaits {
         }
     }
 
+    /// Tells the user what happened to the teams since the last time.
+    async fn tell(&self, host: &Host, chats: &Chats, place: &Place, told: &mut Told) {
+        let Some(root) = place.root.as_deref() else {
+            return;
+        };
+        let teams = self.lock().teams.clone();
+        let mut happened = told.take(&teams, root, list(&teams, root));
+        // An open chat shows what its agent wants.
+        happened.waits = not_in_chats(happened.waits, chats);
+        happened.tell(host, &place.socket).await;
+    }
+
     async fn show(&self, host: &Host, chats: &Chats, place: &Place) {
         let teams = self.show_in_chats(host, chats);
         let own = place.root.as_deref();
         let all = own.map_or_else(Vec::new, |root| list(&teams, root));
-        self.tell_others(&all, chats, place);
+        let access = own.map_or_else(Vec::new, |root| access_waits::listed(&teams, root));
+        self.tell_others(&all, &access, chats, place);
         let (elsewhere, whose): (Vec<_>, HashMap<_, _>) = pending(&place.others.projects(own))
             .into_iter()
             .map(|(item, it)| (item.clone(), (item.id, it)))
             .unzip();
+        let open: HashSet<Agent> = chats.agents().into_iter().collect();
+        let not_open = |(_, access): &(_, Access)| {
+            !open.contains(&(access.repo_root.clone(), access.id.clone()))
+        };
         let mut items: Vec<UiPendingItem> = not_in_chats(all, chats)
             .into_iter()
             .map(|waits| waits.item)
+            .chain(access.into_iter().filter(not_open).map(|(item, _)| item))
             .chain(elsewhere)
             .collect();
         items.truncate(MAX_ITEMS);
@@ -140,13 +170,26 @@ impl TeamWaits {
 
     /// Tells the other Ruvis about the agents here and `all` that the teams
     /// want: they don't see the chats of this one.
-    fn tell_others(&self, all: &[Waits], chats: &Chats, place: &Place) {
-        let pending = all.iter().filter_map(|waits| {
+    fn tell_others(
+        &self,
+        all: &[Waits],
+        access: &[(UiPendingItem, Access)],
+        chats: &Chats,
+        place: &Place,
+    ) {
+        let of_teams = all.iter().map(|waits| {
+            let task = waits.about.task.as_ref();
+            (&waits.item, task.and_then(|task| task.agent.clone()))
+        });
+        let of_access = access
+            .iter()
+            .map(|(item, one)| (item, Some(one.id.clone())));
+        let pending = of_teams.chain(of_access).filter_map(|(item, agent)| {
             Some(other_ruvis_said::Waits {
-                kind: Kind::named(&waits.item.kind)?,
-                text: waits.item.text.clone(),
-                place: waits.item.place.clone(),
-                agent: waits.about.task.as_ref().and_then(|t| t.agent.clone()),
+                kind: Kind::named(&item.kind)?,
+                text: item.text.clone(),
+                place: item.place.clone(),
+                agent,
             })
         });
         let (own, needs) = (place.root.as_deref(), chats.needs());
@@ -158,6 +201,11 @@ impl TeamWaits {
     /// Ruvi.
     pub fn find_elsewhere(&self, id: &str) -> Option<Elsewhere> {
         self.lock().elsewhere.get(id).cloned()
+    }
+
+    /// The request for access with `id` in the pending list, while it waits.
+    pub fn find_access(&self, id: &str) -> Option<Access> {
+        access_waits::find(&self.lock().teams, id)
     }
 
     /// The thing with `id` in the pending list, while it waits.
@@ -196,6 +244,7 @@ impl TeamWaits {
     fn show_in_chats(&self, host: &Host, chats: &Chats) -> Teams {
         let teams = self.lock().teams.clone();
         chats.show_team(host, &teams);
+        chats.show_access(host, &teams);
         teams
     }
 }
@@ -299,7 +348,8 @@ fn of_task(
     };
     match task.state {
         TaskState::NeedsYes => {
-            let asks = task.asks().iter().map(|ask| {
+            let asks = task.asks().iter().filter(|ask| !ask.is_access());
+            let asks = asks.map(|ask| {
                 let id = format!("{id}/{}", ask.hash);
                 let text = listed(ask);
                 let item = item(id, "permission", text, its(task.agent.as_ref()));

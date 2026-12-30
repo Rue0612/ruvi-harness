@@ -8,20 +8,25 @@ use ruvi_harness_sandbox::{RunStop, WorktreeSecretIndex};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent_accepted::WithAcceptedCode;
+use crate::agent_accepted::{AcceptedCode, WithAcceptedCode};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
+use crate::agent_help::WithHelp;
+use crate::agent_mcp_service::AgentToolService;
+use crate::agent_rules::{self, MAX_PROJECT_RULES_BYTES, PROJECT_RULES_FILE};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AGENTS_DIR, AgentInfo, Claim, LaunchInputs, launch};
+use crate::agents::{AGENTS_DIR, AgentInfo, AgentSlot, Claim, LaunchInputs, launch};
 use crate::agents_launch::LaunchError;
+use crate::allowed::request_tool::WithRequests;
 use crate::backend::BackendCapabilities;
-use crate::chats::{Chat, ChatKey, Hold, WorksFor, now};
+use crate::chats::{Chat, ChatKey, Hold, Talk, WorksFor, now};
 use crate::config_backends::BackendConfig;
 use crate::last_agent;
 use crate::models::ModelUse;
+use crate::project_chat::tools::ProjectChatTools;
 use crate::sign_in::SignInError;
 use crate::supervisor::end::restarting;
 use crate::supervisor::{
@@ -30,12 +35,15 @@ use crate::supervisor::{
 };
 use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
 use crate::supervisor_models::check_name;
+use crate::supervisor_project_chat::{is_project_chat, only_answers};
 use crate::supervisor_team_talk::AgentTalk;
 use crate::worktrees::closed::delete;
 use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
 
 /// The agent's own git directory, inside its directory.
 const GIT_DIR: &str = "git";
+/// The lease of an agent that takes no place. Real ones count from 1.
+const NO_LEASE: u64 = 0;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +66,16 @@ struct Start<'a> {
     hold: Hold,
     /// The chat to go on with.
     resume: Option<&'a Chat>,
+    /// The user's saved files, when they were just looked up.
+    saved: Option<&'a str>,
+    /// It answers in the project's chat, and only reads.
+    reads: Option<Reads>,
+}
+
+/// An agent of the project's chat.
+struct Reads {
+    /// What it hears when its conversation starts.
+    told: Option<String>,
 }
 
 impl Supervisor {
@@ -92,6 +110,8 @@ impl Supervisor {
             .create_at(backend, &start)
             .map_err(err_code(WORKTREE_ERROR))
             .and_then(|worktree| {
+                // An id can come again: what another agent had is not for it.
+                let _ = self.requests.forget(store.repo_root(), &worktree.id);
                 let key = ChatKey::new(store.repo_root(), &worktree.id);
                 let started = key
                     .and_then(move |key| alone.hold(&key))
@@ -107,6 +127,8 @@ impl Supervisor {
                             lease_id,
                             hold,
                             resume: None,
+                            saved: Some(&start),
+                            reads: None,
                         })
                     });
                 started.inspect_err(|_| {
@@ -122,6 +144,10 @@ impl Supervisor {
     /// worktree. One that is gone is made again, which `remade` tells.
     pub(crate) fn handle_chat_continue(&self, params: Value) -> RpcResult {
         let req: AgentIdParams = parse_params(params)?;
+        // It would be an agent that can write.
+        if is_project_chat(&req.id) {
+            return Err(only_answers());
+        }
         let store = WorktreeStore::open(&req.repo_path, self.collective.data_dir())
             .map_err(err_code(WORKTREE_ERROR))?;
         self.repo_cache.insert(&req.repo_path, &store);
@@ -186,7 +212,34 @@ impl Supervisor {
             lease_id,
             hold,
             resume: Some(chat),
+            saved: None,
+            reads: None,
         })
+    }
+
+    /// Starts the agent that answers in the project's chat, told `told` when
+    /// its conversation starts. It is in no list and has no place of the
+    /// other agents, and it is the caller's to end.
+    pub(crate) fn start_reading(
+        &self,
+        (store, worktree, config): (&WorktreeStore, &AgentWorktree, &BackendConfig),
+        hold: Hold,
+        chat: &Chat,
+        (saved, told): (&str, Option<String>),
+    ) -> Result<AgentSlot, RpcError> {
+        let started = self.start_apart(Start {
+            backend: &chat.backend,
+            config,
+            model: chat.model.clone(),
+            store,
+            worktree,
+            lease_id: NO_LEASE,
+            hold,
+            resume: Some(chat),
+            saved: Some(saved),
+            reads: Some(Reads { told }),
+        });
+        started.map(|(slot, _)| slot)
     }
 
     /// Answers with the agent that `started`. One that didn't gives its
@@ -227,17 +280,66 @@ impl Supervisor {
         }
     }
 
-    /// What the agent of a chat that goes on hears before anything else.
+    /// What the agent hears before anything else: the rules, when its
+    /// conversation starts, and what happened to a chat that goes on.
     fn told_at_start(&self, start: &Start<'_>) -> Result<Option<String>, RpcError> {
-        match start.resume {
-            Some(chat) => self.told_first(chat, start.hold.key()),
-            None => Ok(None),
+        let mut told = Vec::new();
+        if !start.resume.is_some_and(Chat::has_session) {
+            told.extend(self.rules(start.store, start.saved)?);
         }
+        if let Some(reads) = &start.reads {
+            told.extend(reads.told.clone());
+        } else if let Some(chat) = start.resume {
+            told.extend(self.told_first(chat, start.hold.key())?);
+        }
+        Ok((!told.is_empty()).then(|| told.join("\n\n")))
     }
 
-    /// Starts the agent in its worktree and keeps its chat. Leaves nothing
-    /// of its own behind when it fails.
+    /// The user's rules and the project's, from the user's `saved` files and
+    /// never from an agent's (decision 0090).
+    fn rules(
+        &self,
+        store: &WorktreeStore,
+        saved: Option<&str>,
+    ) -> Result<Option<String>, RpcError> {
+        let project = saved
+            .map_or_else(|| self.saved_start(store), |saved| Ok(saved.to_owned()))
+            .and_then(|saved| store.text_at(&saved, PROJECT_RULES_FILE, MAX_PROJECT_RULES_BYTES))
+            .map_err(err_code(WORKTREE_ERROR))?;
+        Ok(agent_rules::tell(&self.config.rules, &project))
+    }
+
+    /// An agent's own `tools`, with what it shares with others: its requests
+    /// for access, accepted code, the talk of its team and Ruvi's help.
+    fn shared_tools(
+        &self,
+        tools: Arc<dyn AgentToolService>,
+        accepted: &Arc<AcceptedCode>,
+        talk: AgentTalk,
+        mode: &Arc<TurnMode>,
+        stats: &Arc<AgentStats>,
+    ) -> Arc<dyn AgentToolService> {
+        let asks = Box::new(talk.clone());
+        let tools = WithRequests::new(tools, asks, Arc::clone(mode), Arc::clone(stats));
+        let tools = Arc::new(WithAcceptedCode::new(Arc::new(tools), Arc::clone(accepted)));
+        let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
+        Arc::new(WithHelp::new(tools, self.help.clone(), Arc::clone(stats)))
+    }
+
+    /// Starts the agent in its worktree, keeps its chat and lists it.
     fn start(&self, start: Start<'_>) -> Result<(AgentInfo, BackendCapabilities), RpcError> {
+        let (store, backend) = (start.store, start.backend);
+        let (slot, capabilities) = self.start_apart(start)?;
+        let slot = self.agents.insert(slot);
+        self.clean_worktrees_later(store);
+        // The home only offers another agent first without it.
+        let _ = last_agent::save(&self.shared, backend);
+        Ok((slot.info.clone(), capabilities))
+    }
+
+    /// Starts the agent in its worktree and keeps its chat, but lists it
+    /// nowhere. Leaves nothing of its own behind when it fails.
+    fn start_apart(&self, start: Start<'_>) -> Result<(AgentSlot, BackendCapabilities), RpcError> {
         let (backend, worktree, store) = (start.backend, start.worktree, start.store);
         let own_program = self.own_program.clone().ok_or_else(|| {
             let problem = "cannot find the ruvi-harnessd executable";
@@ -275,11 +377,14 @@ impl Supervisor {
             .with_stats(Arc::clone(&stats))
             .with_diagnostics(Arc::clone(&diagnostics))
             .with_marked(Arc::clone(&marked));
-        let tools = WithAcceptedCode::new(Arc::new(tools), Arc::clone(&accepted));
         let talk = self.agent_talk(store, worktree);
-        let tools = WithTeamForms::new(Arc::new(tools), Box::new(talk), Arc::clone(&stats));
+        let tools = Arc::new(tools);
+        let mut tools = self.shared_tools(tools, &accepted, talk, &turn_mode, &stats);
+        if start.reads.is_some() {
+            let (root, chat) = (store.repo_root().to_path_buf(), start.hold.key().clone());
+            tools = Arc::new(ProjectChatTools::new(tools, self.clone(), root, chat));
+        }
         let number = start.resume.map_or(0, |chat| chat.memory);
-        let memory = self.chats.memory_dir(start.hold.key(), number);
         let told_first = self.told_at_start(&start)?;
         let claim = Arc::new(claim(store, worktree, start.hold)?);
         let sign_in = self.sign_in_of(backend, start.config);
@@ -288,12 +393,13 @@ impl Supervisor {
             backend_id: backend,
             config: start.config,
             worktree,
+            only_reads: start.reads.is_some(),
             store,
             git,
             agent_dir: agent_dir.clone(),
             own_program: &own_program,
             lease_id: start.lease_id,
-            mcp_service: Arc::new(tools),
+            mcp_service: tools,
             turn_mode,
             asks,
             commands,
@@ -303,7 +409,7 @@ impl Supervisor {
             stats,
             changes: Arc::clone(self.agents.changes()),
             claim: Arc::clone(&claim),
-            memory,
+            memory: self.chats.memory_dir(claim.chat.key(), number),
             model: start.model.clone(),
             resume: start.resume,
             told_first,
@@ -330,14 +436,9 @@ impl Supervisor {
         let (slot, capabilities) = kept.inspect_err(|_| {
             let _ = delete(&agent_dir);
         })?;
-        let slot = self.agents.insert(slot);
-        self.clean_worktrees_later(store);
-        // The home only offers another agent first without it.
-        let _ = last_agent::save(&self.shared, backend);
         // The list to choose from only misses them.
-        let models = capabilities.models.iter().map(|model| model.id.as_str());
-        let _ = self.models.learn(backend, models);
-        Ok((slot.info.clone(), capabilities))
+        let _ = self.models.learn(backend, &capabilities.models);
+        Ok((slot, capabilities))
     }
 }
 
@@ -365,6 +466,7 @@ fn chat_of(info: &AgentInfo, resume: Option<&Chat>) -> Chat {
         unread: resume.is_some_and(|chat| chat.unread),
         memory: 0,
         works_for: resume.map_or_else(WorksFor::default, |chat| chat.works_for),
+        talk: resume.map_or_else(Talk::default, |chat| chat.talk),
     }
 }
 

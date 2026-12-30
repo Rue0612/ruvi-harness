@@ -17,9 +17,9 @@ use crate::agents_map_cards::{
 use crate::outcome::Agent;
 use crate::team_list::{Area, Goal, OnTeam, Task, Teams, in_area, uses};
 use crate::team_map_cards::{
-    ACCENT, ALL_TEAMS, Card, MAX_LINES, On, action, goal_card, project_card, small_goal_card,
-    team_card,
+    ACCENT, ALL_TEAMS, Card, MAX_LINES, On, action, goal_card, project_card, team_card,
 };
+use crate::team_map_tasks::small_goal_card;
 use crate::team_places::{Places, Slot, number_of, slot, unnumbered};
 
 /// Most cards over all the maps: Ruvi refuses more (`:help plugin-api`).

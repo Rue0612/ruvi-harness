@@ -19,7 +19,7 @@ use crate::policy::SandboxPolicy;
 use crate::request::{Mount, Network, SandboxRequest};
 use crate::run_capped::wait_with_timeout;
 use crate::run_stop::RunStop;
-use crate::worktree_guards::collect_worktree_guards;
+use crate::worktree_guards::{collect_worktree_guards, fix_file};
 
 pub use crate::run_capped::MAX_ZONE_C_OUTPUT_BYTES;
 pub use crate::specs::{
@@ -65,6 +65,10 @@ pub enum SandboxError {
     /// Command shims cannot hide the real toolchains in a mounted home.
     #[error("command shims cannot run with the toolchain home mounted")]
     ShimWithToolchainHome,
+    /// A fixed file would stand outside the worktree, or uncover what is hidden
+    /// or read-only in it.
+    #[error("cannot put a fixed file at `{}`", .0.display())]
+    FixedFile(PathBuf),
     /// A shimmed program sits where the agent can write, so no mount hides it.
     #[error("cannot cover `{program}` at {}: the agent can write there", path.display())]
     ShimUncoverable {
@@ -165,13 +169,21 @@ impl Sandboxes {
         let mut policy = spec.policy();
         let shims = crate::shim_mounts::shim_mounts(spec, &policy.write)?;
         let mut mounts = BTreeMap::new();
-        let guard = collect_worktree_guards(
+        let mut guard = collect_worktree_guards(
             &mut mounts,
             spec.worktree,
             spec.git.link,
             spec.canary_env_file,
             spec.secret_index,
         )?;
+        if spec.read_only_worktree {
+            // The program can't make what isn't there, and neither could the
+            // sandbox, to cover it.
+            for path in guard.absent() {
+                mounts.remove(path);
+            }
+            guard = StubGuard::default();
+        }
         for dir in spec.hidden_dirs {
             mounts.insert(dir.to_path_buf(), Mount::nothing());
         }
@@ -219,6 +231,9 @@ pub(crate) fn zone_c_request(
         spec.canary_env_file,
         spec.secret_index,
     )?;
+    for (source, dest) in spec.fixed_files {
+        fix_file(&mut mounts, spec.worktree, source, dest)?;
+    }
     let target_dir = spec.cargo_target_dir;
     let tmp_dir = spec.tmp_inside();
     let env = zone_env(spec.path_var, tmp_dir, target_dir, spec.extra_env);

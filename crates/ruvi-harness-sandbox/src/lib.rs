@@ -31,10 +31,14 @@
 
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 
+// Only on Linux does Ruvi make sandboxes to ask for.
+#[cfg(any(target_os = "linux", test))]
 mod ask;
 pub mod bounded_line;
 #[cfg(unix)]
 mod callback;
+#[cfg(any(target_os = "linux", all(unix, test)))]
+mod callback_zone;
 pub mod canary;
 mod canary_matcher;
 mod canary_patterns;
@@ -64,8 +68,9 @@ pub mod git_shim;
 pub mod mcp_bridge;
 pub mod path_guard;
 mod place;
-mod policy;
 #[cfg(unix)]
+pub mod plain_file;
+mod policy;
 pub mod private_fs;
 mod request;
 mod run_capped;
@@ -117,6 +122,7 @@ pub use self::run_stop::RunStop;
 pub use self::running::{Launch, Output, Pipes, Running};
 pub use self::secret_index::WorktreeSecretIndex;
 pub use self::sign_in_port::SignInPort;
+pub use self::worktree_guards::is_guarded_in_worktree;
 pub use self::zone_specs::{
     COMMAND_TMP, DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
     PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit,

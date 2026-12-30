@@ -67,6 +67,8 @@ pub struct LaunchInputs<'a> {
     pub config: &'a BackendConfig,
     /// The fresh worktree the agent works in.
     pub worktree: &'a AgentWorktree,
+    /// It may not change that worktree.
+    pub only_reads: bool,
     /// The repository's worktrees.
     pub store: &'a WorktreeStore,
     /// The agent's own git directory, inside `agent_dir`, filled by
@@ -155,7 +157,7 @@ pub enum LaunchError {
     #[error(transparent)]
     SignIn(#[from] SignInError),
     /// Nobody is signed in with the agents' own login.
-    #[error("agent `{0}` is not signed in: choose Sign-ins in :Harness")]
+    #[error("agent `{0}` is not signed in: run :Harness sign-in")]
     NotSignedIn(String),
     /// The user doesn't list a site that the agent needs.
     #[error("{0}")]
@@ -212,16 +214,15 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     let (proxy, mcp, secrets, canary_env) =
         start_servers(input, &agent_dir, &dirs, Arc::clone(&kill_target))?;
 
-    let path_var = config.search_path();
+    let (path_var, helper_dir) = (config.search_path(), shim::git_helper_dir()?);
     let tools: Vec<PathBuf> = tool_paths(config);
     let tool_refs: Vec<&Path> = tools.iter().map(PathBuf::as_path).collect();
-    let ro_refs = path_pairs(&home.read_only);
-    let writable_refs = path_pairs(&home.writable);
-    let helper_dir = shim::git_helper_dir()?;
+    let (ro_refs, writable_refs) = (path_pairs(&home.read_only), path_pairs(&home.writable));
     let home_str = dirs.home.to_string_lossy().into_owned();
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let spec = ZoneASpec {
+        read_only_worktree: input.only_reads,
         worktree: &worktree.path,
         git: input.git.zone(),
         tmp_dir: &dirs.tmp_dir,
@@ -265,6 +266,7 @@ pub fn launch(input: &LaunchInputs<'_>) -> Result<(AgentSlot, BackendCapabilitie
     }
     let slot = AgentSlot {
         info: agent_info(input, session.session_id, log),
+        kind: caps.kind,
         images_dir: agent_images::dir_in(&dirs.home, &caps),
         git: input.git.clone(),
         backend: Arc::new(Mutex::new(backend)),

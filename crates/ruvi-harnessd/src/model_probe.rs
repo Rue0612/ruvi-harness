@@ -12,6 +12,7 @@ use crate::agent_home;
 use crate::agents_launch::{
     HOME_ENV, LaunchError, agent_limits, path_pairs, program_of, start_backend, tool_paths,
 };
+use crate::backend::ModelDescriptor;
 use crate::bare_zone::BareZone;
 use crate::config_backends::BackendConfig;
 
@@ -28,7 +29,7 @@ pub(crate) fn models_of(
     config: &BackendConfig,
     data_dir: &Path,
     own_program: &Path,
-) -> Result<Vec<String>, LaunchError> {
+) -> Result<Vec<ModelDescriptor>, LaunchError> {
     let dir = data_dir.join(PROBE_DIR);
     // The sandbox wants a proxy. This one lets nothing through.
     let zone = BareZone::new(&dir, EgressPolicy::new([]))?;
@@ -44,6 +45,7 @@ pub(crate) fn models_of(
     let mut env: Vec<(&str, &str)> = vec![(HOME_ENV, home_str.as_str())];
     env.extend(config.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &zone.work,
         git: zone.git(),
         tmp_dir: &zone.tmp,
@@ -69,5 +71,5 @@ pub(crate) fn models_of(
     let mut backend = start_backend(backend_id, config, sandbox, &dir.join(LOG));
     let answered = backend.initialize();
     let _ = backend.shutdown();
-    Ok(answered?.models.into_iter().map(|model| model.id).collect())
+    Ok(answered?.models)
 }

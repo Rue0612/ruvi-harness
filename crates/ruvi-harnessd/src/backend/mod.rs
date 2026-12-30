@@ -48,6 +48,9 @@ pub struct ModelDescriptor {
     /// Context window capacity in tokens, if reported.
     #[serde(default)]
     pub context_window: Option<u64>,
+    /// The exact model behind `id`, when the driver knows it.
+    #[serde(default)]
+    pub resolved_model: Option<String>,
 }
 
 /// Capabilities reported during backend initialization.
@@ -210,9 +213,13 @@ pub enum AgentEvent {
     /// What this turn spent since the last such event: never a running total.
     /// An absent figure is unknown, not zero.
     Usage {
-        /// Input tokens consumed.
+        /// Input tokens consumed, with those read again from a cache.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_tokens: Option<u64>,
+        /// How many of the input tokens the provider read again from its
+        /// cache. Absent, all of them count as new.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cached_input_tokens: Option<u64>,
         /// Output tokens generated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output_tokens: Option<u64>,
@@ -334,11 +341,16 @@ pub struct CancelHandle {
 }
 
 impl CancelHandle {
-    /// Asks the backend to stop the turn in flight.
+    /// Asks the backend to stop the turn in flight. In a turn that starts, it
+    /// goes right after the prompt.
     pub fn send(&self) -> Result<(), BackendError> {
-        self.writer
-            .clone()
-            .send_notification(self.method, &self.params)
+        self.writer.notify_turn(self.method, &self.params)
+    }
+
+    /// A turn starts, and lasts at most until this is dropped.
+    #[must_use]
+    pub fn turn_starts(&self) -> stdio::HeldBack {
+        self.writer.hold_back()
     }
 
     /// Closes the backend's stdin transport immediately (used by the egress

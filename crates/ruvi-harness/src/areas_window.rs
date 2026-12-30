@@ -9,6 +9,7 @@ use ruvi_plugin_sdk::protocol::{Style, View, ViewKind};
 use crate::agents_map_cards::count;
 use crate::areas_cards::Counts;
 use crate::areas_draft::Draft;
+use crate::fit;
 use crate::mode::{span, view_key};
 
 /// What the window sends.
@@ -24,10 +25,14 @@ const MARKED: &str = "● ";
 const NOT_MARKED: &str = "  ";
 /// Columns between a path and its files.
 const GAP: usize = 2;
+/// A path is never cut to less.
+const LEAST_PATH_COLUMNS: usize = 12;
 
 /// The open window.
 pub struct Window {
     pub view: u64,
+    /// The columns of the window, when Ruvi says them.
+    pub cols: Option<u16>,
     /// The team it shows.
     pub team: u64,
     pub marked: BTreeSet<String>,
@@ -36,6 +41,21 @@ pub struct Window {
 }
 
 impl Window {
+    /// The window again, for `cols` columns, when that changes a line.
+    pub fn refit(
+        &mut self,
+        cols: u16,
+        draft: &Draft,
+        counts: Option<&Counts>,
+        keys: &TeamKeys,
+    ) -> Option<View> {
+        let (team, marked) = (self.team, &self.marked);
+        let (before, _) = list(draft, counts, team, marked, keys, self.cols)?;
+        self.cols = Some(cols);
+        let (view, _) = list(draft, counts, team, marked, keys, self.cols)?;
+        (view.lines != before.lines).then_some(view)
+    }
+
     /// Marks the path on `line`, or takes its mark.
     pub fn mark(&mut self, line: usize) {
         if let Some(path) = self.lines.get(line)
@@ -56,27 +76,34 @@ impl Window {
 }
 
 /// The window of team `team`, and the path on each line. `None` when the team
-/// is gone.
+/// is gone. Long paths are cut to `cols` columns, when Ruvi says them.
 pub fn list(
     draft: &Draft,
     counts: Option<&Counts>,
     team: u64,
     marked: &BTreeSet<String>,
     keys: &TeamKeys,
+    cols: Option<u16>,
 ) -> Option<(View, Vec<String>)> {
     let at = draft.teams.iter().position(|one| one.card == team)?;
     let none = Counts::default();
     let paths = counts.unwrap_or(&none).paths(draft, at);
-    let long = paths.iter().map(|(path, _)| path.chars().count()).max();
-    let width = long.unwrap_or(0) + GAP;
-    let line = |(path, files): &(&str, Option<usize>)| {
+    let files = |files: Option<usize>| files.map(|files| count(files, "file")).unwrap_or_default();
+    let long = paths.iter().map(|(path, _)| fit::width(path)).max();
+    let after = paths.iter().map(|(_, n)| fit::width(&files(*n))).max();
+    let most = cols.map_or(usize::MAX, |cols| {
+        let taken = fit::width(MARKED) + GAP + after.unwrap_or(0);
+        let room = usize::from(cols).saturating_sub(taken);
+        room.max(LEAST_PATH_COLUMNS)
+    });
+    let width = long.unwrap_or(0).min(most) + GAP;
+    let line = |(path, n): &(&str, Option<usize>)| {
         let mark = marked.contains(*path);
-        let files = files.map(|files| count(files, "file"));
         let style = if mark { Style::Accent } else { Style::Normal };
         vec![
             span(if mark { MARKED } else { NOT_MARKED }, Style::Warn),
-            span(format!("{path:width$}"), style),
-            span(files.unwrap_or_default(), Style::Muted),
+            span(fit::pad(&fit::cut_start(path, most), width), style),
+            span(files(*n), Style::Muted),
         ]
     };
     let view = View {
@@ -87,6 +114,9 @@ pub fn list(
         height: Some(HEIGHT),
         list: true,
         cursor: None,
+        selectable: None,
+        field: None,
+        copy: None,
         keys: vec![
             view_key(&keys.mark, MARK, "mark"),
             view_key(&keys.split, SPLIT, "split"),

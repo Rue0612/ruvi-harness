@@ -33,6 +33,8 @@ pub struct ZoneGit<'a> {
 pub struct ZoneASpec<'a> {
     /// Isolated Git worktree for this agent.
     pub worktree: &'a Path,
+    /// The program may not change the worktree (harness decision `0110`).
+    pub read_only_worktree: bool,
     /// The worktree's own git directory.
     pub git: ZoneGit<'a>,
     /// Per-agent private `TMPDIR`.
@@ -86,6 +88,10 @@ impl ZoneASpec<'_> {
             ..SandboxPolicy::default()
         };
         populate_base_paths(&mut policy, self.worktree, self.git.dir, self.tmp_dir);
+        if self.read_only_worktree {
+            policy.write.retain(|path| path != self.worktree);
+            policy.read.push(self.worktree.to_path_buf());
+        }
         policy.proxy_socket =
             Some(Path::new(crate::ZONE_A_PROXY_DIR).join(DEFAULT_PROXY_SOCKET_NAME));
         policy.callback_socket = self
@@ -130,6 +136,9 @@ pub struct ZoneCSpec<'a> {
     pub cargo_target_dir: Option<&'a Path>,
     /// Optional canary `.env` overlay mounted read-only over `<worktree>/.env`.
     pub canary_env_file: Option<&'a Path>,
+    /// Files that stand read-only at a path of the worktree, in place of what
+    /// is there (`(source, destination)`).
+    pub fixed_files: &'a [(PathBuf, PathBuf)],
     /// Host `$PATH` directories made readable and executable.
     pub path_var: Option<&'a OsStr>,
     /// Optional `$HOME` for `.cargo` and `.rustup` read/execute access.
@@ -197,6 +206,11 @@ pub struct StubGuard {
 }
 
 impl StubGuard {
+    /// Every path that was not there.
+    pub(crate) fn absent(&self) -> impl Iterator<Item = &PathBuf> {
+        self.absent_dirs.iter().chain(&self.absent_files)
+    }
+
     pub(crate) fn push_absent_dir(&mut self, path: PathBuf) {
         self.absent_dirs.push(path);
     }

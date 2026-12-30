@@ -15,7 +15,7 @@ use crate::spend::SpendCap;
 use crate::trusted_config::HOME_ENV;
 
 /// Prefix of a config path relative to the user's home directory.
-const HOME_PREFIX: &str = "~/";
+pub(crate) const HOME_PREFIX: &str = "~/";
 /// Environment variables the harness sets itself in Zone A.
 const RESERVED_ENV: &[&str] = &[
     "HOME",
@@ -224,6 +224,14 @@ impl BackendConfig {
         Ok(())
     }
 
+    /// The writable directory right around `target`, if any.
+    pub(crate) fn writable_dir_of(&self, target: &str) -> Option<&String> {
+        let parent = Path::new(target).parent()?;
+        self.home_writable
+            .iter()
+            .find(|dir| Path::new(dir) == parent)
+    }
+
     /// Checks that the home's paths stay in it and that the agent can change
     /// no home file.
     fn validate_home(&self, id: &str) -> Result<(), BackendConfigError> {
@@ -240,8 +248,13 @@ impl BackendConfig {
                 target: target.clone(),
             });
         }
-        for target in login.into_iter().chain(fixed()) {
-            if let Some(dir) = self.home_writable.iter().find(|dir| overlap(dir, target)) {
+        let held = login.map(|target| (target, None));
+        let covered = fixed().map(|target| (target, self.writable_dir_of(target)));
+        for (target, around) in held.into_iter().chain(covered) {
+            // A fixed file is mounted read-only over the directory around it.
+            // Further down, the agent could move what is between them.
+            let writable = |dir: &&String| overlap(dir, target) && Some(*dir) != around;
+            if let Some(dir) = self.home_writable.iter().find(writable) {
                 return Err(BackendConfigError::WritableHomeFile {
                     id: id.to_owned(),
                     dir: dir.clone(),

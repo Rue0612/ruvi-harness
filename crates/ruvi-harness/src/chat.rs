@@ -16,12 +16,11 @@
 //! keeps running; `:harness chat` lists the chats, and opening one starts its
 //! agent again if it ended (harness decision `0024`).
 
-use crate::daemon::Daemon;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::daemon::DaemonClient;
+use crate::daemon::{Daemon, DaemonClient};
 use ruvi_harnessd::config::KeysConfig;
 use ruvi_plugin_sdk::protocol::{
     ChatBlockKind, ChatOpenParams, Level, METHOD_NOT_FOUND, TabOpenParams, TabOpenResult, TabRef,
@@ -31,11 +30,13 @@ use ruvi_plugin_sdk::protocol::{
 use ruvi_plugin_sdk::tokio::host::{Host, HostError};
 use serde_json::{Value, json};
 
+use crate::access_view::AccessView;
 use crate::chat_feed::{Feed, Opens};
 use crate::chat_history::Saver;
-use crate::chat_output::{self, TurnEnd};
+use crate::chat_output::{self, ChatOut, TurnEnd};
 use crate::chat_queue::{Message, Outbox};
 use crate::chat_turn::Turn;
+use crate::help::HelpAccess;
 use crate::mode::{Mode, SWITCH_MODE};
 use crate::models_rows::Choice;
 use crate::models_view::ModelsView;
@@ -88,6 +89,8 @@ struct Chat {
     keys: KeysConfig,
     /// What it shows of the team its agent is in.
     team: InTeam,
+    /// Signals an active plan-wait loop on block open and tab close.
+    plan_wait: ai_plan::PlanWait,
 }
 
 /// The open chats, by input box.
@@ -104,14 +107,18 @@ pub struct Chats {
     saver: Option<Saver>,
     /// Signs an agent in again when its sign-in ends.
     sign_ins: SignInView,
+    /// Whether prompts carry Ruvi's help.
+    help: HelpAccess,
     /// Where the user chooses another AI when a plan ran out.
     models: ModelsView,
+    /// Where the user writes a command for an agent.
+    pub access: AccessView,
 }
 
 impl Chats {
     /// Chats that are saved, and whose turns end in a review when the
     /// daemon's write policy is `review`.
-    pub fn new(host: Host, sign_ins: &SignInView, models: &ModelsView) -> Self {
+    pub fn new(host: Host, sign_ins: &SignInView, models: &ModelsView, help: &HelpAccess) -> Self {
         let outcomes = Outcomes::default();
         Self {
             reviews: Some(Reviews::new(outcomes.clone())),
@@ -119,6 +126,7 @@ impl Chats {
             saver: Some(Saver::new(host)),
             sign_ins: sign_ins.clone(),
             models: models.clone(),
+            help: help.clone(),
             ..Self::default()
         }
     }
@@ -130,21 +138,6 @@ impl Chats {
         }
         if let Some(saver) = &self.saver {
             saver.finish().await;
-        }
-    }
-
-    /// Takes a `ui/flow/action` of a review's walkthrough.
-    pub fn flow_action(&self, host: &Host, params: &Value) {
-        if let Some(reviews) = &self.reviews {
-            reviews.mutations.action(host, params);
-        }
-    }
-
-    /// Takes a `ui/flow/closed`.
-    pub fn flow_closed(&self, params: &Value) {
-        if let Some(reviews) = &self.reviews {
-            reviews.mutations.closed(params);
-            reviews.tests.closed(params);
         }
     }
 
@@ -181,22 +174,6 @@ impl Chats {
         Some(chat.feed.clone())
     }
 
-    /// Takes a `review/resolved`. Returns the agent whose work the user
-    /// accepted whole.
-    pub fn review_resolved(&self, host: &Host, params: Value) -> Option<Agent> {
-        if let Some(reviews) = &self.reviews {
-            reviews.resolved(host, &params);
-        }
-        self.outcomes.resolved(params)
-    }
-
-    /// Takes a `review/undone`.
-    pub fn review_undone(&self, host: &Host, params: &Value) {
-        if let Some(reviews) = &self.reviews {
-            reviews.undone(host, params);
-        }
-    }
-
     /// `ui/input/submit`: a new turn, after those the chat still waits for.
     pub fn submit(&self, host: &Host, params: Value) {
         let Ok(p) = serde_json::from_value::<UiInputSubmitParams>(params) else {
@@ -217,7 +194,7 @@ impl Chats {
         let Some(chat) = chats.get(&input) else {
             return;
         };
-        if text.is_empty() {
+        if text.is_empty() && images.is_empty() {
             return;
         }
         let message = Message {
@@ -237,10 +214,11 @@ impl Chats {
         let (host, chats, outbox) = (host.clone(), self.clone(), chat.outbox.clone());
         let (target, worktree) = (chat.target.clone(), chat.worktree.clone());
         let feed = chat.feed.clone();
-        let wakes = chat.team.asleep || target.socket.generation() != chat.daemons_gone;
+        let closed = chat.team.asleep || target.socket.generation() != chat.daemons_gone;
+        let wakes = closed && !target.is_project();
         let limit_key = chat.keys.change_limit.clone();
         // Shown here, so it comes before anything else the chat is sent.
-        show_sent(&feed, &message.text);
+        show_sent(&feed, &message);
         tokio::spawn(async move {
             let mut message = message;
             loop {
@@ -253,6 +231,7 @@ impl Chats {
                 }
                 let turn = Turn {
                     host: host.clone(),
+                    help: chats.help.clone(),
                     target: target.clone(),
                     worktree: worktree.clone(),
                     feed: feed.clone(),
@@ -280,7 +259,7 @@ impl Chats {
                 let Some(next) = next else {
                     break;
                 };
-                show_sent(&feed, &next.text);
+                show_sent(&feed, &next);
                 message = next;
             }
         });
@@ -299,7 +278,7 @@ impl Chats {
             return;
         };
         chat.mode = chat.mode.switched();
-        ai::show_status(host, p.input.0, chat.mode, chat.ai.as_ref());
+        ai::show_status(host, p.input.0, &chat.target, chat.mode, chat.ai.as_ref());
     }
 
     /// Takes a `chat/open`: shows what the block stands for.
@@ -314,12 +293,11 @@ impl Chats {
         let Some(opens) = chat.feed.opens(p.block) else {
             return;
         };
-        let (host, worktree) = (host.clone(), chat.worktree.clone());
+        let (host, worktree) = (host.clone(), chat.target.files(&chat.worktree));
         match opens {
             Opens::FailedTurn => chat.feed.settle(p.block),
-            Opens::Reasons => {
-                tokio::spawn(async move { tell(&host, REASONS_HINT).await });
-            }
+            Opens::PlanWait => chat.plan_wait.open(p.block),
+            Opens::Reasons => drop(tokio::spawn(async move { tell(&host, REASONS_HINT).await })),
             Opens::Review(review) => {
                 tokio::spawn(async move {
                     let focus = json!({ "review": review });
@@ -329,9 +307,9 @@ impl Chats {
                     }
                 });
             }
-            Opens::File(words) => {
-                tokio::spawn(async move { open_file(&host, &worktree, &words).await });
-            }
+            Opens::File(words) => drop(tokio::spawn(async move {
+                open_file(&host, &worktree, &words).await;
+            })),
         }
     }
 
@@ -344,6 +322,7 @@ impl Chats {
         let Some(chat) = self.lock().remove(&p.input.0) else {
             return;
         };
+        chat.plan_wait.close();
         self.news.tell();
         if chat.outbox.close() {
             let target = chat.target;
@@ -360,9 +339,14 @@ impl Chats {
 }
 
 /// Shows a message as its turn starts.
-fn show_sent(feed: &Feed, text: &str) {
+fn show_sent(feed: &Feed, message: &Message) {
     feed.settle_failed_turns();
-    feed.show(chat_output::user_text(text));
+    if !message.text.is_empty() {
+        feed.show(chat_output::user_text(&message.text));
+    }
+    for path in &message.images {
+        feed.show(ChatOut::Block(ChatBlockKind::Image, path.clone()));
+    }
 }
 
 /// How a chat starts.
@@ -397,8 +381,8 @@ pub async fn open(
     // Only an agent that worked before can have work not yet reviewed.
     let earlier = start.goes_on || history.as_ref().is_ok_and(|blocks| !blocks.is_empty());
     let tab_params = TabOpenParams {
-        root: worktree.to_string_lossy().into_owned(),
-        title: Some(format!("{TAB_TITLE_PREFIX} {}", target.id)),
+        root: target.files(&worktree).to_string_lossy().into_owned(),
+        title: Some(target.title()),
         focus: true,
         transcript: false,
         chat: true,
@@ -410,12 +394,13 @@ pub async fn open(
         .await?
         .tab
         .0;
+    let (ai, images) = ai::open_info(&target, &start).await;
     let input_params = UiInputOpenParams {
         tab: TabRef(tab),
         prompt: Some(INPUT_PROMPT.to_owned()),
-        placeholder: Some(INPUT_PLACEHOLDER.to_owned()),
-        keys: ai::box_keys(&start),
-        images: true,
+        placeholder: Some(target.placeholder().to_owned()),
+        keys: ai::box_keys(&target, &start),
+        images,
     };
     let input = host
         .request::<_, UiInputOpenResult>(methods::UI_INPUT_OPEN, &input_params)
@@ -442,31 +427,33 @@ pub async fn open(
         feed = feed.saved(saver.clone(), target.clone(), history.unwrap_or_default());
     }
     chats.outcomes.reopened(&target, &feed);
-    // Asked only where the chat can change it.
-    let ai = if start.keys.change_model.is_empty() {
-        None
+    // The daemon lets it only read, whatever this says.
+    let mode = if target.is_project() {
+        Mode::Plan
     } else {
-        ai::runs(&target).await
+        start.mode
     };
-    let shown = ai.clone();
+    ai::show_status(host, input, &target, mode, ai.as_ref());
     let chat = Chat {
         daemons_gone: target.socket.generation(),
         target,
         worktree,
         feed,
         outbox: Outbox::default(),
-        mode: start.mode,
+        mode,
         ai,
         keys: start.keys,
         team: InTeam::new(start.asleep),
+        plan_wait: ai_plan::PlanWait::default(),
     };
     chats.lock().insert(input, chat);
     chats.news.tell();
-    ai::show_status(host, input, start.mode, shown.as_ref());
     chats.catch_up(host, input, missed, earlier);
     Ok(input)
 }
 
+#[path = "chat_access.rs"]
+mod access;
 #[path = "chat_ai.rs"]
 mod ai;
 pub(crate) use ai::runs as running_ai;
@@ -478,6 +465,10 @@ mod asks;
 mod held;
 #[path = "chat_locate.rs"]
 mod locate;
+#[path = "chat_project.rs"]
+pub(crate) mod project;
+#[path = "chat_reviews.rs"]
+mod reviews;
 #[path = "chat_sign_in.rs"]
 mod sign_in;
 #[path = "chat_team.rs"]

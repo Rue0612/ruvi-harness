@@ -6,12 +6,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use ruvi_harness_sandbox::{RunStop, Sandboxes};
+use ruvi_harness_sandbox::{ExecutionMode, RunStop, Sandboxes};
+use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_shell_git::ZoneCGit;
 use ruvi_harnessd::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
+use ruvi_harnessd::allowed::requests::{AccessRequests, Who};
+use ruvi_harnessd::allowed::store::AllowedCommands;
+use ruvi_harnessd::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_harnessd::config_backends::BackendConfig;
 use ruvi_harnessd::git_reader::{GitReader, GitReaderSpec, ObjectId};
@@ -56,6 +60,37 @@ pub fn command(place: &Place) {
         incremental: true,
     };
     cargo.run(&["check".to_owned()]).unwrap();
+}
+
+/// A command that the user allowed, with a file it names. It has the home of
+/// Cargo, and otherwise only what a plain command has.
+pub fn allowed_command(place: &Place) {
+    let zone = Arc::new(console(place, "allowed"));
+    script(&zone.worktree.join("gen.sh"), "");
+    let store = AllowedCommands::new(&place.dir("allowed/data"));
+    let root = PathBuf::from("/project");
+    let project = AllowedIn {
+        store: store.clone(),
+        requests: AccessRequests::default(),
+        who: Who {
+            root: root.clone(),
+            agent: "claude-1".to_owned(),
+        },
+        worktree: zone.worktree.clone(),
+        asks: Arc::new(Nobody),
+    };
+    store
+        .allow(&root, "./gen.sh --all", &zone.worktree, SystemTime::now())
+        .unwrap();
+    let runner = ZoneCAllowed {
+        zone,
+        home: std::env::var_os("HOME").map(PathBuf::from),
+    };
+    let mode = Arc::new(TurnMode::default());
+    mode.set(ExecutionMode::Build);
+    AllowedCommandTool::new(project, Box::new(runner), mode)
+        .execute(&json!({ "command": "./gen.sh --all" }))
+        .unwrap();
 }
 
 /// Every other command: Git, searches and edits of files get nothing kept and
@@ -313,4 +348,11 @@ fn call(supervisor: &Supervisor, method: &str, params: &Value) -> Result<Value, 
         Some(error) => Err(error["message"].to_string()),
         None => Ok(answer["result"].clone()),
     }
+}
+
+/// Nothing changes here, so nobody is asked.
+struct Nobody;
+
+impl ruvi_harnessd::allowed::request_tool::AskAccess for Nobody {
+    fn ask(&self, _: collective::team::Call) {}
 }

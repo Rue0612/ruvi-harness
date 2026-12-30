@@ -1,6 +1,7 @@
 //! What another agent is told when it goes on with a chat: the messages the
 //! user saw, never the memory of the agent before it.
 
+use collective::compact::floor_char_boundary;
 use serde::Serialize;
 
 use super::messages::Block;
@@ -37,13 +38,7 @@ impl Chats {
     /// The conversation of `key`, for an agent that didn't have it. `None`
     /// when there is none.
     pub fn handover(&self, key: &ChatKey) -> Result<Option<String>, ChatError> {
-        let (mut blocks, mut from) = (Vec::new(), Some(0));
-        while let Some(start) = from {
-            let page = self.read(key, start)?;
-            blocks.extend(page.blocks);
-            from = page.next;
-        }
-        Ok(tell(&blocks))
+        Ok(tell(&self.all_blocks(key)?))
     }
 }
 
@@ -67,13 +62,12 @@ fn tell(blocks: &[Block]) -> Option<String> {
     Some(told.join("\n"))
 }
 
-fn line(block: &Block) -> Option<String> {
+/// `block` as a line that says who said what, when it is part of the
+/// conversation.
+pub(crate) fn line(block: &Block) -> Option<String> {
     let (_, from) = SPEAKERS.iter().find(|(kind, _)| *kind == block.kind)?;
     let text = block.text.trim();
-    let longest = text.len().min(MESSAGE_BYTES);
-    let end = (0..=longest)
-        .rev()
-        .find(|end| text.is_char_boundary(*end))?;
+    let end = floor_char_boundary(text, MESSAGE_BYTES);
     let cut = if end < text.len() { CUT } else { "" };
     let text = format!("{}{cut}", &text[..end]);
     serde_json::to_string(&Message { from, text }).ok()
