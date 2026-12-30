@@ -201,3 +201,33 @@ fn only_the_limits_take_the_cursor() {
         assert_eq!(can.contains(&at), !note, "line {at}: {text:?}");
     }
 }
+
+#[tokio::test]
+async fn showing_twice_reuses_the_existing_float() {
+    let dir = tempfile::tempdir().unwrap();
+    let limits = json!({
+        "all": { "cost": { "used": 0 }, "tokens": { "used": 0 } },
+        "each": { "cost": {}, "tokens": {} }
+    });
+    fake(dir.path(), &[("limit/list", limits)]);
+    let mut ruvi = Ruvi::new();
+    let view = LimitsView::default();
+
+    let (shown, host) = (view.clone(), ruvi.host.clone());
+    let socket: Daemon = dir.path().join("daemon.sock").into();
+    let first = tokio::spawn(async move {
+        shown.show(&host, socket, KeysConfig::default(), None).await;
+    });
+    ruvi.take(host_methods::UI_OPEN, &json!({ "view": 6 }))
+        .await;
+    first.await.unwrap();
+
+    let (shown, host) = (view.clone(), ruvi.host.clone());
+    let socket: Daemon = dir.path().join("daemon.sock").into();
+    let second = tokio::spawn(async move {
+        shown.show(&host, socket, KeysConfig::default(), None).await;
+    });
+    let updated = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], 6);
+    second.await.unwrap();
+}

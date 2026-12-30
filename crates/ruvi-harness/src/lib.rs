@@ -121,6 +121,8 @@ mod sign_in_rows;
 #[cfg(unix)]
 mod sign_in_view;
 #[cfg(unix)]
+mod singleton_float;
+#[cfg(unix)]
 mod team_asks;
 mod team_card;
 #[cfg(unix)]
