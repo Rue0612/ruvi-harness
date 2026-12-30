@@ -6,7 +6,7 @@ Pictures: Ruvi 0.3.3, default theme, 100×28 cells, with a scripted test agent.
 
 ## What it is for
 
-To hear what the teams of the project do while you work on something else. The window opens with `o` in the start screen's menu, which has the line only with `teams` on.
+To hear what the teams of the project do while you work on something else. The window opens with `o` in the start screen's menu (which has the line only with `teams` on), or from any tab with `:Harness notifications`.
 
 ## States
 
@@ -32,8 +32,8 @@ One line at the bottom, once, when it happens. Several of a kind are one message
 
 | Action | Default key | Set in |
 | --- | --- | --- |
-| Open the window | `o` | `notifications` |
-| Change the line: on or off, or the next number of tries | `<Space>` | fixed |
+| Open the window | `o`, `:Harness notifications` | `notifications` |
+| Change the line: on or off, or the next number of tries | `<CR>`, `<Space>` | fixed |
 | Close | `q`, `<Esc>` | Ruvi |
 
 The numbers of tries are `notify_after_tries` in `config.toml`.
