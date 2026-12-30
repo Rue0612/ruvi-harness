@@ -28,8 +28,8 @@ const DENIED: &str = "You denied it.";
 const YES: &str = "You said yes.";
 const NO: &str = "You said no.";
 /// The goal was stopped, or another Ruvi answered.
-const OVER: &str = "It doesn't wait for you any more.";
-const NO_ANSWER: &str = "Not answered. Open this chat again to answer.";
+pub(super) const OVER: &str = "It doesn't wait for you any more.";
+pub(super) const NO_ANSWER: &str = "Not answered. Open this chat again to answer.";
 const TOO_LONG: &str = "It is too long to show whole, so it can't be allowed.";
 
 /// What a chat shows of its agent's team.
@@ -40,12 +40,14 @@ pub(super) struct InTeam {
     place: Option<ChatPlaceParams>,
     /// By the hash of the call.
     asks: HashMap<String, Asked>,
+    /// What it asked access for, by the id of the request.
+    pub(super) access: HashMap<String, Asked>,
 }
 
-struct Asked {
-    block: u64,
+pub(super) struct Asked {
+    pub(super) block: u64,
     /// Ends the question once the call doesn't wait. Dropped with the chat.
-    over: oneshot::Sender<()>,
+    pub(super) over: oneshot::Sender<()>,
 }
 
 impl InTeam {
@@ -155,7 +157,7 @@ impl Question {
 }
 
 impl Chats {
-    fn is_open(&self, feed: &Feed) -> bool {
+    pub(super) fn is_open(&self, feed: &Feed) -> bool {
         let chats = self.lock();
         chats.values().any(|chat| chat.feed.tab() == feed.tab())
     }
@@ -182,12 +184,14 @@ impl Chats {
     }
 
     /// The open chat with `target`, and its block that asks about the call
-    /// with `hash`.
+    /// or the request with `hash`.
     pub fn asking(&self, target: &Target, hash: &str) -> Option<(Feed, Option<u64>)> {
         let input = self.input_of(target)?;
         let chats = self.lock();
         let chat = chats.get(&input)?;
-        let block = chat.team.asks.get(hash).map(|asked| asked.block);
+        let InTeam { asks, access, .. } = &chat.team;
+        let asked = asks.get(hash).or_else(|| access.get(hash));
+        let block = asked.map(|asked| asked.block);
         Some((chat.feed.clone(), block))
     }
 
@@ -217,7 +221,7 @@ impl Chats {
                 // One that was answered doesn't listen any more.
                 let _ = asked.over.send(());
             }
-            for ask in task.asks() {
+            for ask in task.asks().iter().filter(|ask| !ask.is_access()) {
                 if chat.team.asks.contains_key(&ask.hash) {
                     continue;
                 }
@@ -243,7 +247,7 @@ impl Chats {
 }
 
 /// The agent of `target`, as the daemon names its project.
-fn agent_of(target: &Target) -> Agent {
+pub(super) fn agent_of(target: &Target) -> Agent {
     let root = &target.project_root;
     let root = root.canonicalize().unwrap_or_else(|_| root.clone());
     (root, target.id.clone())
@@ -271,4 +275,4 @@ pub fn one_line(text: &str) -> String {
 
 #[cfg(test)]
 #[path = "chat_asks_tests.rs"]
-mod tests;
+pub(super) mod tests;

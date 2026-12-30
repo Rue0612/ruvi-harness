@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use collective::private_fs::create_private_dir;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 
 use super::leftovers::LOCK_SUFFIX;
 use super::{Identity, WorktreeError, WorktreeStore};
@@ -105,7 +105,7 @@ impl<'a> TreeDraft<'a> {
     /// When the directory of `index` can't be made, or an old one removed.
     pub fn new(store: &'a WorktreeStore, index: PathBuf) -> Result<Self, WorktreeError> {
         if let Some(dir) = index.parent() {
-            create_private_dir(dir)?;
+            ensure_private_dir(dir)?;
         }
         remove_index(&index)?;
         Ok(Self { store, index })

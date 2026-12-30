@@ -52,6 +52,8 @@ pub enum Opens {
     FailedTurn,
     /// The reasons that go with the user's next message.
     Reasons,
+    /// A settled plan wait notice; opening it offers to change the choice.
+    PlanWait,
 }
 
 /// Where a saved block came from: the tab that showed it first and its
@@ -168,6 +170,8 @@ impl Feed {
                 Some(Opens::File(names)) => Some(names.clone()),
                 _ => None,
             },
+            // The daemon says when.
+            at: None,
         };
         keep.saver.save(&keep.target, block);
     }
@@ -302,14 +306,34 @@ impl Feed {
     /// Replaces a block's text.
     pub fn update(&self, block: u64, text: &str) {
         let mut state = self.lock();
-        self.change(&mut state, block, text);
+        self.change(&mut state, block, text, false);
         self.keep(&state, block);
     }
 
-    fn change(&self, state: &mut State, block: u64, text: &str) {
+    /// Replaces a block's text even when the feed already holds the same text.
+    pub fn refresh(&self, block: u64, text: &str) {
+        let mut state = self.lock();
+        self.change(&mut state, block, text, true);
+        self.keep(&state, block);
+    }
+
+    /// Sets or clears what opening `block` does.
+    pub fn set_opens(&self, block: u64, opens: Option<Opens>) {
+        let mut state = self.lock();
+        match opens {
+            Some(opens) => {
+                state.opens.insert(block, opens);
+            }
+            None => {
+                state.opens.remove(&block);
+            }
+        }
+    }
+
+    fn change(&self, state: &mut State, block: u64, text: &str, force: bool) {
         let text = cut_chars(text, BLOCK_CHARS);
         if let Some((_, shown)) = state.shown.get_mut(&block) {
-            if *shown == text {
+            if !force && *shown == text {
                 return;
             }
             shown.clone_from(&text);
@@ -401,7 +425,7 @@ impl Feed {
             (NO_BLOCK, _) => return NO_BLOCK,
             (id, true) => id,
             (id, false) => {
-                self.change(state, id, text);
+                self.change(state, id, text, false);
                 id
             }
         };

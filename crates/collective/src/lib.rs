@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod memory;
 pub mod plan;
 pub mod private_fs;
+pub mod roadmap;
 pub mod stats;
 pub mod store;
 pub mod surgical;

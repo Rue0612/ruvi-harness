@@ -42,20 +42,23 @@
           "command": "/opt/ruvi/bin/ruvi-harnessd",
           "name": "ruvi-harness",
           "non_edit_tools": [
-            "collective_read_capsule",
             "output_read",
             "shell_cargo",
             "shell_git",
+            "allowed_command",
+            "request_access",
             "verify",
             "lsp_diagnostics",
             "chat_read",
             "read_slice",
             "read_symbol",
             "repo_map",
+            "find_uses",
             "list_files",
             "search_text",
             "propose_team",
-            "ruvi_help"
+            "ruvi_help",
+            "memory_search"
           ]
         }
       ]
@@ -125,6 +128,13 @@
     "usage_partial": {
       "type": "usage",
       "input_tokens": 42
+    },
+    "usage_cached": {
+      "type": "usage",
+      "input_tokens": 115,
+      "cached_input_tokens": 100,
+      "output_tokens": 7,
+      "cost_micros": 12346
     },
     "usage_cost_only": {
       "type": "usage",

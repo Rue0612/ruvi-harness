@@ -6,6 +6,7 @@
 
 use crate::backend::permission::{PermissionDecision, PermissionRequest};
 use crate::backend::{AgentEvent, TurnHooks};
+use crate::day_spend::Amount;
 use crate::limits::Figure;
 use crate::spend_format::{TurnSpendSummary, format_tokens, format_usd, reached_soft_warning};
 
@@ -23,10 +24,8 @@ pub struct SpendCap {
 /// What one turn has reported spending.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TurnUsage {
-    /// Tokens counted so far.
-    pub tokens: u64,
-    /// Cost counted so far, in USD microdollars.
-    pub cost_micros: u64,
+    /// What was counted so far.
+    pub amount: Amount,
     /// Whether a `usage` event gave both token figures.
     pub has_tokens: bool,
     /// Whether a `usage` event gave the cost.
@@ -34,26 +33,30 @@ pub struct TurnUsage {
 }
 
 impl TurnUsage {
-    /// Adds a `usage` event and returns the `(tokens, cost)` it added; other
-    /// events add nothing.
-    pub fn add(&mut self, event: &AgentEvent) -> Option<(u64, u64)> {
+    /// Adds a `usage` event and returns what it added; other events
+    /// add nothing.
+    pub fn add(&mut self, event: &AgentEvent) -> Option<Amount> {
         let AgentEvent::Usage {
             input_tokens,
+            cached_input_tokens,
             output_tokens,
             cost_micros,
         } = event
         else {
             return None;
         };
-        let tokens = input_tokens
-            .unwrap_or(0)
-            .saturating_add(output_tokens.unwrap_or(0));
-        let cost = cost_micros.unwrap_or(0);
-        self.tokens = self.tokens.saturating_add(tokens);
-        self.cost_micros = self.cost_micros.saturating_add(cost);
+        let input = input_tokens.unwrap_or(0);
+        // Never more than the input they are a part of.
+        let cached_tokens = cached_input_tokens.unwrap_or(0).min(input);
+        let amount = Amount {
+            tokens: (input - cached_tokens).saturating_add(output_tokens.unwrap_or(0)),
+            cached_tokens,
+            cost_micros: cost_micros.unwrap_or(0),
+        };
+        self.amount.add(amount);
         self.has_tokens |= input_tokens.is_some() && output_tokens.is_some();
         self.has_cost |= cost_micros.is_some();
-        Some((tokens, cost))
+        Some(amount)
     }
 
     /// Summary of reported turn usage for JSON-RPC responses, omitting
@@ -62,12 +65,17 @@ impl TurnUsage {
     pub const fn summary(&self) -> TurnSpendSummary {
         TurnSpendSummary {
             tokens: if self.has_tokens {
-                Some(self.tokens)
+                Some(self.amount.tokens)
+            } else {
+                None
+            },
+            cached_tokens: if self.amount.cached_tokens > 0 {
+                Some(self.amount.cached_tokens)
             } else {
                 None
             },
             cost_micros: if self.has_cost {
-                Some(self.cost_micros)
+                Some(self.amount.cost_micros)
             } else {
                 None
             },
@@ -83,8 +91,8 @@ pub struct Metered<H, F> {
     turn: TurnUsage,
 }
 
-impl<H: TurnHooks, F: FnMut(u64, u64)> Metered<H, F> {
-    /// Passes everything on to `hooks` and every `(tokens, cost)` to `charge`.
+impl<H: TurnHooks, F: FnMut(Amount)> Metered<H, F> {
+    /// Passes everything on to `hooks` and every amount spent to `charge`.
     pub fn new(hooks: H, charge: F) -> Self {
         Self {
             hooks,
@@ -99,14 +107,14 @@ impl<H: TurnHooks, F: FnMut(u64, u64)> Metered<H, F> {
     }
 }
 
-impl<H: TurnHooks, F: FnMut(u64, u64)> TurnHooks for Metered<H, F> {
+impl<H: TurnHooks, F: FnMut(Amount)> TurnHooks for Metered<H, F> {
     fn permission(&mut self, request: &PermissionRequest) -> PermissionDecision {
         self.hooks.permission(request)
     }
 
     fn event(&mut self, event: &AgentEvent) {
-        if let Some((tokens, cost)) = self.turn.add(event) {
-            (self.charge)(tokens, cost);
+        if let Some(amount) = self.turn.add(event) {
+            (self.charge)(amount);
         }
         self.hooks.event(event);
     }
@@ -124,8 +132,7 @@ enum Unreported {
 pub struct AgentSpend {
     agent: String,
     cap: SpendCap,
-    tokens: u64,
-    cost_micros: u64,
+    spent: Amount,
     unreported: Option<Unreported>,
     token_warning_emitted: bool,
     cost_warning_emitted: bool,
@@ -138,24 +145,17 @@ impl AgentSpend {
         Self {
             agent: agent.to_owned(),
             cap,
-            tokens: 0,
-            cost_micros: 0,
+            spent: Amount::default(),
             unreported: None,
             token_warning_emitted: false,
             cost_warning_emitted: false,
         }
     }
 
-    /// Tokens counted so far.
+    /// What was counted so far.
     #[must_use]
-    pub const fn tokens(&self) -> u64 {
-        self.tokens
-    }
-
-    /// Cost counted so far, in USD microdollars.
-    #[must_use]
-    pub const fn cost_micros(&self) -> u64 {
-        self.cost_micros
+    pub const fn spent(&self) -> Amount {
+        self.spent
     }
 
     #[must_use]
@@ -199,19 +199,19 @@ impl AgentSpend {
             ));
         }
         let reached = |used: u64, cap: Option<u64>| cap.filter(|cap| used >= *cap);
-        if let Some(cap) = reached(self.tokens, self.cap.tokens) {
+        if let Some(cap) = reached(self.spent.tokens, self.cap.tokens) {
             return Some(format!(
                 "agent `{agent}` reached its token limit ({} of {} tokens); raise it in the \
                  spending limits, or stop it and start a new one",
-                format_tokens(self.tokens),
+                format_tokens(self.spent.tokens),
                 format_tokens(cap),
             ));
         }
-        let cap = reached(self.cost_micros, self.cap.cost_micros)?;
+        let cap = reached(self.spent.cost_micros, self.cap.cost_micros)?;
         Some(format!(
             "agent `{agent}` reached its cost limit ({} of {}); raise it in the spending limits, \
              or stop it and start a new one",
-            format_usd(self.cost_micros),
+            format_usd(self.spent.cost_micros),
             format_usd(cap),
         ))
     }
@@ -225,26 +225,26 @@ impl AgentSpend {
         let mut warnings = Vec::new();
         if let Some(cap) = self.cap.tokens
             && !self.token_warning_emitted
-            && reached_soft_warning(self.tokens, cap)
+            && reached_soft_warning(self.spent.tokens, cap)
         {
             self.token_warning_emitted = true;
             warnings.push(format!(
                 "{}: {} of {} tokens used. At {} it takes no more prompts.",
                 self.agent,
-                format_tokens(self.tokens),
+                format_tokens(self.spent.tokens),
                 format_tokens(cap),
                 format_tokens(cap),
             ));
         }
         if let Some(cap) = self.cap.cost_micros
             && !self.cost_warning_emitted
-            && reached_soft_warning(self.cost_micros, cap)
+            && reached_soft_warning(self.spent.cost_micros, cap)
         {
             self.cost_warning_emitted = true;
             warnings.push(format!(
                 "{}: {} of {} used. At {} it takes no more prompts.",
                 self.agent,
-                format_usd(self.cost_micros),
+                format_usd(self.spent.cost_micros),
                 format_usd(cap),
                 format_usd(cap),
             ));
@@ -256,8 +256,7 @@ impl AgentSpend {
     /// `ended_normally` is false for a failed, cancelled or rate-limited turn,
     /// which may rightly report nothing.
     pub fn record(&mut self, turn: &TurnUsage, ended_normally: bool) -> Option<String> {
-        self.tokens = self.tokens.saturating_add(turn.tokens);
-        self.cost_micros = self.cost_micros.saturating_add(turn.cost_micros);
+        self.spent.add(turn.amount);
         if ended_normally {
             if self.cap.tokens.is_some() && !turn.has_tokens {
                 self.unreported = Some(Unreported::Tokens);

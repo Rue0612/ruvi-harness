@@ -51,6 +51,9 @@ pub struct New {
 pub struct Both<T> {
     pub cost: T,
     pub tokens: T,
+    /// Tokens read again from a cache. No limit counts them, only the cost.
+    #[serde(default)]
+    pub cached: u64,
 }
 
 /// One running agent.
@@ -59,6 +62,8 @@ pub struct Running {
     pub id: String,
     pub cost: Used,
     pub tokens: Used,
+    #[serde(default)]
+    pub cached: u64,
 }
 
 /// The `limit/list` answer.
@@ -186,8 +191,9 @@ fn new_agents(figure: Figure, new: New) -> String {
     }
 }
 
-/// The two lines of one who spends: money and tokens.
-fn spender(name: &'static str, about: &str, whose: Whose, figures: Both<Used>) -> [Entry; 2] {
+/// The lines of one who spends: money, tokens, and those read again from a
+/// cache, when there are any.
+fn spender(name: &'static str, about: &str, whose: Whose, figures: Both<Used>) -> Vec<Entry> {
     let row = Row::Open(whose);
     let entry = |name, about: &str, figure, used| {
         let (value, style) = spent(figure, used);
@@ -199,13 +205,23 @@ fn spender(name: &'static str, about: &str, whose: Whose, figures: Both<Used>) -
             row,
         }
     };
-    [
+    let mut entries = vec![
         entry(name, about, Figure::Cost, figures.cost),
         entry("", "", Figure::Tokens, figures.tokens),
-    ]
+    ];
+    if figures.cached > 0 {
+        entries.push(Entry {
+            name: "",
+            about: String::new(),
+            value: format!("{} cached, not counted", format_tokens(figures.cached)),
+            style: Style::Muted,
+            row,
+        });
+    }
+    entries
 }
 
-fn each_new(each: Both<New>) -> [Entry; 2] {
+fn each_new(each: Both<New>) -> Vec<Entry> {
     let entry = |name, about: &str, figure, new| Entry {
         name,
         about: about.to_owned(),
@@ -213,7 +229,7 @@ fn each_new(each: Both<New>) -> [Entry; 2] {
         style: Style::Muted,
         row: Row::Open(Whose::Each),
     };
-    [
+    vec![
         entry(
             "Each new agent",
             "one limit for each",
@@ -233,12 +249,13 @@ pub fn limits(of: &Limits, cols: Option<u16>) -> Screen {
         let figures = Both {
             cost: agent.cost,
             tokens: agent.tokens,
+            cached: agent.cached,
         };
         let id = clean(&agent.id);
         groups.push(spender("This agent", &id, Whose::Agent, figures));
     }
     let all = "All agents together";
-    groups.push(spender(all, "since it started", Whose::All, of.all));
+    groups.push(spender(all, "today", Whose::All, of.all));
     groups.push(each_new(of.each));
     let values = groups.iter().flatten().map(|e| fit::width(&e.value));
     let (name, about) = columns(cols, values.max().unwrap_or(0));

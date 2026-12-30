@@ -118,6 +118,7 @@ impl CommandConsole for ZoneCSearch {
             program: SEARCH_SHELL_PROGRAM,
             target_dir: None,
             home: None,
+            fixed: &[],
             env: GIT_ENV,
             timeout: DEFAULT_CONSOLE_TIMEOUT,
         };

@@ -215,6 +215,9 @@ pub(crate) async fn open_log_view(host: &Host, review: u64, errors: &[String]) {
         height: Some(LOG_HEIGHT),
         list: false,
         cursor: None,
+        selectable: None,
+        field: None,
+        copy: None,
         lines: log_lines(errors),
         keys: Vec::new(),
     };

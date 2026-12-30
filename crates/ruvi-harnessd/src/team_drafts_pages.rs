@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use crate::hidden_chars::{show_hidden, show_hidden_lines};
 use crate::review::hex;
 
-pub(super) fn text_hash(text: &str) -> String {
+pub(in crate::team_goals) fn text_hash(text: &str) -> String {
     hex(&Sha256::digest(text.as_bytes()))
 }
 

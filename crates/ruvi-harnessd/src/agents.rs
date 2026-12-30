@@ -15,13 +15,14 @@ use crate::agent_activity::{Activity, Changes, Doing};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
+use crate::agent_memory_search::AgentNotes;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_stop::{SharedBackend, end_backend};
 use crate::agent_turn_asks::TurnAsks;
-pub(crate) use crate::agents_launch::harness_mcp_servers;
 pub use crate::agents_launch::{LaunchError, LaunchInputs, launch};
-use crate::backend::CancelHandle;
+use crate::backend::mcp_server::McpServerSpec;
+use crate::backend::{BackendKind, CancelHandle};
 use crate::chats::{ChatKey, Hold};
 use crate::sign_in::Renewal;
 use crate::spend::AgentSpend;
@@ -56,12 +57,15 @@ pub struct AgentInfo {
 
 /// An agent in `agent/list`, with what it does now.
 #[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ListedAgent {
     /// What the agent is.
     #[serde(flatten)]
     pub info: AgentInfo,
     /// The model of its next turn, or `None` for the one it uses by itself.
     pub model: Option<String>,
+    /// Whether the agent's backend accepts image attachments.
+    pub supports_images: bool,
     /// What it does.
     #[serde(flatten)]
     pub doing: Doing,
@@ -104,6 +108,8 @@ impl Claim {
 pub struct AgentSlot {
     /// What the agent is.
     pub info: AgentInfo,
+    /// What kind of backend runs this agent.
+    pub kind: BackendKind,
     /// Where copies of the images sent to the agent go; `None` when its
     /// backend takes none.
     pub images_dir: Option<PathBuf>,
@@ -113,6 +119,8 @@ pub struct AgentSlot {
     pub backend: SharedBackend,
     /// Cancels the turn in flight without the backend lock.
     pub cancel: CancelHandle,
+    /// The MCP servers that each of its sessions gets.
+    pub mcp_servers: Vec<McpServerSpec>,
     /// Quota lease held while the agent runs.
     pub lease_id: u64,
     /// How long a tool-permission ask waits before it counts as a no.
@@ -127,6 +135,8 @@ pub struct AgentSlot {
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The messages the current turn replies to, read by `chat_read`.
     pub marked: Arc<MarkedMessages>,
+    /// What the agent reads of the project's memory, when it is on.
+    pub notes: Option<Arc<AgentNotes>>,
     /// The code the user accepted that waits for the agent's next step.
     pub accepted: Arc<AcceptedCode>,
     /// The task's flight recorder.
@@ -271,6 +281,7 @@ impl AgentTable {
         let listed = |slot: &Arc<AgentSlot>| ListedAgent {
             info: slot.info.clone(),
             model: slot.model().next.clone(),
+            supports_images: slot.images_dir.is_some(),
             doing: slot.activity.doing(),
         };
         self.lock().values().map(listed).collect()

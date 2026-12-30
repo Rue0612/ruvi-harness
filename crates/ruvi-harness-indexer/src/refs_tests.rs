@@ -108,6 +108,31 @@ fn modules_and_macro_definitions_name_nothing() {
     );
 }
 
+#[test]
+fn a_path_that_is_not_called_is_reported() {
+    // Verifies constants, variants and functions given as values, that a
+    // callee isn't reported twice, and that a local variable is left out.
+    let source = r"
+        fn run(size: usize) -> bool {
+            let shape = if size > MAX_SIZE { Shape::Empty } else { Shape::of(size) };
+            size.min(limits::LOWEST);
+            matches!(shape, Shape::Empty) || [size].iter().any(checks::is_odd)
+        }
+    ";
+    let expected = [
+        (RefKind::Calls, "Shape::of"),
+        (RefKind::Calls, "any"),
+        (RefKind::Calls, "iter"),
+        (RefKind::Calls, "min"),
+        (RefKind::ReferencesType, "MAX_SIZE"),
+        (RefKind::ReferencesType, "Shape::Empty"),
+        (RefKind::ReferencesType, "checks::is_odd"),
+        (RefKind::ReferencesType, "limits::LOWEST"),
+    ];
+    let expected = expected.map(|(kind, path)| (kind, path.to_owned()));
+    assert_eq!(refs_from(source, "run"), expected);
+}
+
 fn import(scope: &str, alias: &str, path: &str) -> Import {
     Import {
         scope: scope.to_owned(),

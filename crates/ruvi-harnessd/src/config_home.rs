@@ -68,6 +68,12 @@ pub struct KeysConfig {
     pub pending: String,
     /// The home's menu: the worktrees.
     pub worktrees: String,
+    /// The home's menu: the commands that agents may run.
+    pub commands: String,
+    /// Allows a command, in that list.
+    pub add_command: String,
+    /// Takes the command under the cursor off that list.
+    pub remove_command: String,
     /// The home's menu: the saved chats.
     pub chats: String,
     /// The saved chats, while writing in the home.
@@ -116,6 +122,8 @@ pub struct KeysConfig {
     pub change_model: String,
     /// The home's menu: the spending limits.
     pub limits: String,
+    /// The home's menu: what the user is told of.
+    pub notifications: String,
     /// The map: changes the limit of the agent of the card, in its menu.
     pub map_limit: String,
     /// Changes the spending limits from a chat, while writing in it.
@@ -191,6 +199,9 @@ impl Default for KeysConfig {
             map: "m".to_owned(),
             pending: "p".to_owned(),
             worktrees: "w".to_owned(),
+            commands: "r".to_owned(),
+            add_command: "a".to_owned(),
+            remove_command: "d".to_owned(),
             chats: "c".to_owned(),
             open_chats: "<C-o>".to_owned(),
             delete_chat: "d".to_owned(),
@@ -215,6 +226,7 @@ impl Default for KeysConfig {
             sign_ins: "s".to_owned(),
             change_model: "<C-a>".to_owned(),
             limits: "l".to_owned(),
+            notifications: "o".to_owned(),
             map_limit: "L".to_owned(),
             change_limit: "<C-l>".to_owned(),
             next_role: "<Tab>".to_owned(),

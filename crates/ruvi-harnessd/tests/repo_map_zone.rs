@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
+use ruvi_harnessd::agent_find_uses::FindUses;
 use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_shell_git::{ShellGit, ZoneCGit};
 use ruvi_harnessd::agent_surgical::{SurgicalReads, ZoneCReader};
@@ -54,7 +55,7 @@ fn the_map_shows_the_worktree_as_it_is_now() {
     let worktree = agent.path;
     fs::write(
         worktree.join("src/lib.rs"),
-        "pub fn kept() {}\n\npub fn added() {}\n",
+        "pub fn kept() {}\n\npub fn added() {\n    kept();\n}\n",
     )
     .unwrap();
     fs::write(worktree.join("src/new.rs"), "pub fn fresh() {}\n").unwrap();
@@ -83,7 +84,9 @@ fn the_map_shows_the_worktree_as_it_is_now() {
     ));
     let supervisor = Supervisor::with_config(tmp.path().join("data"), HarnessConfig::default())
         .with_own_program(PathBuf::from(env!("CARGO_BIN_EXE_ruvi-harnessd")));
-    let map = SurgicalMap::new(Box::new(WorktreeMap::new(supervisor, worktree, git, reads)));
+    let source = WorktreeMap::new(supervisor, worktree, git, reads);
+    let uses = FindUses::new(Box::new(source.clone()));
+    let map = SurgicalMap::new(Box::new(source));
 
     let text = map.repo_map(&json!({})).unwrap();
 
@@ -91,7 +94,7 @@ fn the_map_shows_the_worktree_as_it_is_now() {
     for line in [
         "src/lib.rs",
         "  fn kept L1-1",
-        "  fn added L3-3",
+        "  fn added L3-5",
         "src/new.rs",
         "  fn fresh L1-1",
     ] {
@@ -99,6 +102,14 @@ fn the_map_shows_the_worktree_as_it_is_now() {
     }
     assert!(!text.contains("old.rs"), "{text}");
     assert!(!text.contains("gone"), "{text}");
+
+    let answer = uses
+        .answer(&json!({ "path": "src/lib.rs", "qualname": "kept" }))
+        .unwrap();
+    assert_eq!(
+        answer,
+        "USES kept in src/lib.rs: 1 found, 0 not sure\nsrc/lib.rs\n  fn added L3-5\n"
+    );
 }
 
 /// Multi-page walks, prefix filters, and unindexed committed files fixed or

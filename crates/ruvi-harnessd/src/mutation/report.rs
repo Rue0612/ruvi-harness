@@ -20,6 +20,8 @@ pub struct FunctionResult {
     pub sentence: String,
     /// No test notices it broken.
     pub risk: bool,
+    /// A test fails when it is broken.
+    pub caught: bool,
 }
 
 /// `review/mutants`' answer.
@@ -56,6 +58,7 @@ pub fn answer(report: Report, targets: &[Target], limit: usize) -> Answer {
                 name: key.qualname.clone(),
                 sentence,
                 risk: matches!(outcome, Outcome::Survived(_)),
+                caught: outcome == Outcome::Caught,
             })
         })
         .collect();

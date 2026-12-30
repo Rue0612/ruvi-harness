@@ -50,7 +50,7 @@ impl Goal {
             "state": if self.stopped { "stopped" } else { goal_state(self.team.goal_state()) },
             "paused": self.team.paused(),
             "done": count(TaskState::Done),
-            "total": tasks.len(),
+            "total": tasks.len() - count(TaskState::LeftOut),
             "running": count(TaskState::Working),
             "tokens": self.team.tokens(),
             "maxTokens": self.max_tokens,
@@ -88,6 +88,9 @@ impl Goal {
     fn task_json(&self, task: &Task, others: &Others) -> Value {
         let work = self.team.work(&task.id);
         let closed = work.map(|work| work.closed().iter().map(closed_json).collect::<Vec<_>>());
+        // What the user leaves out with it.
+        let is_stuck = self.team.state(&task.id) == Some(TaskState::Stuck);
+        let built_on = is_stuck.then(|| self.team.built_on(&task.id));
         json!({
             "id": task.id,
             "goal": show_hidden(&task.goal),
@@ -101,8 +104,10 @@ impl Goal {
             "place": self.task_places.get(&task.id),
             "agent": work.and_then(|work| work.its_agent().or_else(|| work.done_by())),
             "tries": work.map(collective::team::Work::tries),
+            "failed": work.map(collective::team::Work::failed),
             "tokens": work.map(collective::team::Work::tokens),
             "closed": closed,
+            "builtOn": built_on.unwrap_or_default(),
             "asks": work.map(|work| work.asks().map(call_json).collect::<Vec<_>>()),
             "clashes": others.clashes,
             "waitsFor": others.waits_for,
@@ -130,6 +135,7 @@ const fn task_state(state: TaskState) -> &'static str {
         TaskState::NeedsReview => "needs_review",
         TaskState::Stuck => "stuck",
         TaskState::Done => "done",
+        TaskState::LeftOut => "left_out",
     }
 }
 
@@ -146,6 +152,7 @@ fn closed_json(closed: &Closed) -> Value {
     json!({
         "agent": closed.agent,
         "why": why,
+        "tokens": closed.tokens,
         "failure": failure.map(|f| json!({ "message": f.message, "at": f.at })),
     })
 }

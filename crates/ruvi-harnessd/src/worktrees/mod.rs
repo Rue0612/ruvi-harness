@@ -49,11 +49,13 @@ mod porcelain;
 mod records;
 mod remake;
 mod removal;
+mod renew;
 pub mod retention;
 mod review_range;
 mod saved;
 pub mod scratch;
 pub mod tree_draft;
+pub mod tree_now;
 
 pub use self::accepted::AcceptedCommit;
 pub use self::agent_git::AgentGit;
@@ -80,7 +82,7 @@ pub const MAX_AGENT_NAME_LEN: usize = 32;
 /// Bytes of the project path's SHA-256 kept in the project key (as hex).
 const PROJECT_KEY_HASH_BYTES: usize = 4;
 /// Longest a file name may be, in bytes (`NAME_MAX`).
-const MAX_FILE_NAME_BYTES: usize = 255;
+pub(crate) const MAX_FILE_NAME_BYTES: usize = 255;
 /// Most of a project's name kept in its key, so that with `-` and the hash,
 /// two characters for each byte, it can still name a directory.
 const MAX_PROJECT_KEY_NAME: usize = MAX_FILE_NAME_BYTES - 1 - 2 * PROJECT_KEY_HASH_BYTES;

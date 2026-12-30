@@ -8,8 +8,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ruvi_plugin_sdk::protocol::{ChatBlockKind, InputRef, UiInputRestoreParams, methods};
-use serde_json::Value;
+use ruvi_plugin_sdk::protocol::{ChatBlockKind, InputRef, methods};
+use serde_json::{Value, json};
 
 use crate::chat_feed::Feed;
 use crate::chat_marks::Mark;
@@ -78,7 +78,7 @@ impl Outbox {
             state.running = true;
             return Some(message);
         }
-        let words = format!("{WAITS}{}", clean(&message.text));
+        let words = format!("{WAITS}{}", preview(&message));
         let block = feed.put(ChatBlockKind::Notice, &words);
         state.waiting.push_back((Some(block), message));
         None
@@ -117,17 +117,43 @@ impl Outbox {
             }
         };
         state.running = false;
-        let mut back = Vec::new();
+        let mut texts = Vec::new();
+        let mut images = Vec::new();
         for (block, message) in state.waiting.drain(..) {
             if let Some(block) = block {
-                feed.update(block, &not_sent(why, &clean(&message.text)));
+                feed.update(block, &not_sent(why, &preview(&message)));
             }
-            back.push(message.text);
+            if !message.text.is_empty() {
+                texts.push(message.text);
+            }
+            for image in message.images {
+                if !images.contains(&image) {
+                    images.push(image);
+                }
+            }
         }
-        if !state.closed && !back.is_empty() {
-            give_back(host.clone(), input, back.join("\n"));
+        if !state.closed && (!texts.is_empty() || !images.is_empty()) {
+            give_back(host.clone(), input, &texts.join("\n"), &images);
         }
         None
+    }
+}
+
+fn preview(message: &Message) -> String {
+    let text = clean(&message.text);
+    let count = message.images.len();
+    if count == 0 {
+        return text;
+    }
+    let tag = if count == 1 {
+        "[1 image]".to_owned()
+    } else {
+        format!("[{count} images]")
+    };
+    if text.is_empty() {
+        tag
+    } else {
+        format!("{text} {tag}")
     }
 }
 
@@ -144,16 +170,19 @@ pub fn give_back_left(host: &Host, input: u64, feed: &Feed) {
         back.push(text);
     }
     if !back.is_empty() {
-        give_back(host.clone(), input, back.join("\n"));
+        give_back(host.clone(), input, &back.join("\n"), &[]);
     }
 }
 
-/// Puts `text` back in the box, unless the user writes another by now.
-fn give_back(host: Host, input: u64, text: String) {
-    let params = UiInputRestoreParams {
-        input: InputRef(input),
-        text,
-    };
+/// Puts `text` and `images` back in the box, unless the user writes another by now.
+fn give_back(host: Host, input: u64, text: &str, images: &[String]) {
+    let mut params = json!({
+        "input": InputRef(input),
+        "text": text,
+    });
+    if !images.is_empty() {
+        params["images"] = json!(images);
+    }
     tokio::spawn(async move {
         let restored = host.request::<_, Value>(methods::UI_INPUT_RESTORE, &params);
         if let Err(err) = restored.await {

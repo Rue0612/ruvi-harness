@@ -72,7 +72,7 @@ fn anchors_round_trip_to_exact_json_shape() {
             json!({"kind": "symbol", "path": "src/a.rs", "qualname": "crate::a::run",
                    "symbol_kind": "fn", "hash": sha1('b')}),
         ),
-        (Anchor::Repo, json!({"kind": "repo"})),
+        (Anchor::Repo {}, json!({"kind": "repo"})),
     ];
     for (anchor, expected) in cases {
         assert_eq!(serde_json::to_value(&anchor).unwrap(), expected);
@@ -120,7 +120,7 @@ fn validate_checks_paths_and_qualname() {
         hash: h('a'),
     };
     assert_eq!(no_kind.validate(), Err(AnchorError::EmptySymbolKind));
-    assert!(Anchor::Repo.validate().is_ok());
+    assert!(Anchor::Repo {}.validate().is_ok());
 }
 
 #[test]
@@ -142,6 +142,6 @@ fn is_valid_in_compares_hash_against_queried_tree() {
         assert!(!anchor.is_valid_in(Some(&h('b'))));
         assert!(!anchor.is_valid_in(None));
     }
-    assert!(Anchor::Repo.is_valid_in(None));
-    assert!(Anchor::Repo.is_valid_in(Some(&h('a'))));
+    assert!(Anchor::Repo {}.is_valid_in(None));
+    assert!(Anchor::Repo {}.is_valid_in(Some(&h('a'))));
 }

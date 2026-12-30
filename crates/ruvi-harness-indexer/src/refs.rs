@@ -79,10 +79,24 @@ impl Collector {
 
 impl VisitMut for Collector {
     fn visit_expr_call_mut(&mut self, call: &mut syn::ExprCall) {
-        if let syn::Expr::Path(callee) = &*call.func {
-            self.add(RefKind::Calls, &callee.path);
+        let syn::Expr::Path(callee) = &mut *call.func else {
+            return visit_mut::visit_expr_call_mut(self, call);
+        };
+        self.add(RefKind::Calls, &callee.path);
+        visit_mut::visit_expr_path_mut(self, callee);
+        for arg in &mut call.args {
+            self.visit_expr_mut(arg);
         }
-        visit_mut::visit_expr_call_mut(self, call);
+    }
+
+    /// A path that isn't called, as `MAX_FILES` or `Shape::Empty`. A single
+    /// lower-case name is almost always a local variable, so it is left out.
+    fn visit_expr_path_mut(&mut self, value: &mut syn::ExprPath) {
+        let name = value.path.get_ident().map(ToString::to_string);
+        if name.is_none_or(|name| name.starts_with(char::is_uppercase)) {
+            self.add(RefKind::ReferencesType, &value.path);
+        }
+        visit_mut::visit_expr_path_mut(self, value);
     }
 
     fn visit_expr_method_call_mut(&mut self, call: &mut syn::ExprMethodCall) {

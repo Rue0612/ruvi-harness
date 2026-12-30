@@ -1,6 +1,7 @@
 //! Tests for the saved chats.
 
 use std::fs::Permissions;
+use std::io::Write as _;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use collective::private_fs::{PRIVATE_DIR_MODE, PRIVATE_FILE_MODE};
@@ -11,26 +12,26 @@ use super::*;
 const REPO: &str = "/work/project";
 const PERMISSION_BITS: u32 = 0o777;
 /// Longer than any test takes, in days.
-const LONG: u32 = 30;
+pub(super) const LONG: u32 = 30;
 
-struct Fixture {
-    dir: tempfile::TempDir,
-    chats: Chats,
+pub(super) struct Fixture {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) chats: Chats,
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let chats = Chats::new(dir.path());
     Fixture { dir, chats }
 }
 
-fn key(id: &str) -> ChatKey {
+pub(super) fn key(id: &str) -> ChatKey {
     ChatKey::new(Path::new(REPO), id).unwrap()
 }
 
 impl Fixture {
     /// Keeps a chat used `days` ago, as an agent that ended leaves it.
-    fn chat(&self, id: &str, days: u64) -> ChatKey {
+    pub(super) fn chat(&self, id: &str, days: u64) -> ChatKey {
         let key = key(id);
         let chat = Chat {
             id: id.to_owned(),
@@ -45,6 +46,7 @@ impl Fixture {
             unread: false,
             memory: 0,
             works_for: WorksFor::default(),
+            talk: Talk::default(),
         };
         let hold = self.chats.hold(&key).unwrap();
         self.chats.store(&hold, &chat).unwrap();
@@ -64,6 +66,7 @@ fn block(writer: &str, block: u64, text: &str) -> Block {
         kind: "agent".to_owned(),
         text: text.to_owned(),
         names: None,
+        at: None,
     }
 }
 
@@ -443,6 +446,7 @@ fn leftover_staged_delete_is_hidden_and_swept_without_following_symlinks() {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        talk: Talk::default(),
     };
     fs::write(
         leftover.join(CHAT_FILE),

@@ -319,11 +319,9 @@ impl Tests {
             )
         };
         if let Some(flow) = flow.filter(|_| !nodes.is_empty() || was_stale) {
-            if !nodes.is_empty() {
-                opened.mutations.changed(&flow, &nodes);
-            }
             let mut patch = json!({});
             if !nodes.is_empty() {
+                let nodes = opened.mutations.changed(&flow, nodes);
                 patch["upsertNodes"] = json!(nodes);
             }
             if was_stale {

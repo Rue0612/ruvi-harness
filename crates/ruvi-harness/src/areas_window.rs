@@ -114,6 +114,9 @@ pub fn list(
         height: Some(HEIGHT),
         list: true,
         cursor: None,
+        selectable: None,
+        field: None,
+        copy: None,
         keys: vec![
             view_key(&keys.mark, MARK, "mark"),
             view_key(&keys.split, SPLIT, "split"),

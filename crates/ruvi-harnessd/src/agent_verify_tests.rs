@@ -154,7 +154,7 @@ impl Fixture {
         let tools = VerifyTools {
             git: Arc::new(git),
             cargo: Arc::new(cargo),
-            hasher: Box::new(HashProgram {
+            hasher: Arc::new(HashProgram {
                 root: worktree.clone(),
                 calls: Arc::clone(&file_calls),
             }),

@@ -162,6 +162,7 @@ mod linux {
             let (proxy, mcp) = (dir("proxy"), dir("mcp"));
             let programs = place.own_program().parent().unwrap().to_path_buf();
             let spec = ZoneASpec {
+                read_only_worktree: false,
                 worktree: &worktree,
                 git: ZoneGit {
                     dir: &git,

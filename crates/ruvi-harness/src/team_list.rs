@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use ruvi_harnessd::allowed::request_tool::TOOL_REQUEST_ACCESS;
 use serde::Deserialize;
 
 use crate::ai_plan::AiPlan;
@@ -17,6 +18,29 @@ pub struct Teams {
     pub goals: Vec<Goal>,
     /// The plans of AIs that ran out, of teams and of single agents.
     pub plans: Vec<AiPlan>,
+    /// What agents asked access for, of teams and of any other chat.
+    pub access: Vec<Access>,
+}
+
+/// An agent asked for a command, in words that only the user reads (decision
+/// `0102`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Access {
+    /// The agent's id.
+    pub id: String,
+    pub repo_root: PathBuf,
+    /// The user's answer names it.
+    pub request: String,
+    /// Its words. Empty when it asks about `command`.
+    pub why: String,
+    /// The command that the user allowed and that stopped, since a file of it
+    /// changed (decision `0112`).
+    #[serde(default)]
+    pub command: Option<String>,
+    /// The task it is for, in a team.
+    #[serde(default)]
+    pub task: Option<String>,
 }
 
 /// A permanent team of a project. On the screen it is a "team".
@@ -67,6 +91,8 @@ pub enum TaskState {
     NeedsReview,
     Stuck,
     Done,
+    /// The user wants the goal without it.
+    LeftOut,
     /// One that a newer daemon knows.
     #[serde(other)]
     Other,
@@ -165,9 +191,15 @@ pub struct Task {
     pub agent: Option<String>,
     #[serde(default)]
     pub tokens: Option<u64>,
+    /// How many times its test failed, with all its agents.
+    #[serde(default)]
+    pub failed: Option<usize>,
     /// The agents that gave up on it.
     #[serde(default)]
     pub closed: Option<Vec<Closed>>,
+    /// While it is stuck: the tasks that can't be done without it.
+    #[serde(default)]
+    pub built_on: Vec<String>,
     /// The calls of its agent that wait for the user's yes.
     #[serde(default)]
     pub asks: Option<Vec<Ask>>,
@@ -202,6 +234,13 @@ pub struct Ask {
     pub hash: String,
 }
 
+impl Ask {
+    /// Whether it asks for access, which [`Teams::access`] has too.
+    pub fn is_access(&self) -> bool {
+        self.tool == TOOL_REQUEST_ACCESS
+    }
+}
+
 /// A work of another goal that passes alone, as this task's does, and fails
 /// with it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -225,6 +264,9 @@ pub struct OtherGoal {
 pub struct Closed {
     pub agent: String,
     pub why: String,
+    /// What it spent.
+    #[serde(default)]
+    pub tokens: Option<u64>,
 }
 
 impl Task {
@@ -248,6 +290,12 @@ impl Task {
 }
 
 impl Teams {
+    /// What `agent` asked access for.
+    pub fn access_of(&self, (root, id): &Agent) -> impl Iterator<Item = &Access> {
+        let its = move |access: &&Access| access.repo_root == *root && access.id == *id;
+        self.access.iter().filter(its)
+    }
+
     /// The task that `agent` has, or gave up on.
     pub fn task_of(&self, (root, id): &Agent) -> Option<(&Goal, &Task)> {
         let has = |task: &&Task| {
@@ -295,6 +343,12 @@ impl Goal {
             GoalState::Draft => 1,
             _ => self.tasks.iter().filter(|t| t.needs_user()).count(),
         }
+    }
+
+    /// How many tasks it has, without those that the user left out.
+    pub fn total(&self) -> usize {
+        let is_in = |task: &&Task| task.state != TaskState::LeftOut;
+        self.tasks.iter().filter(is_in).count()
     }
 
     /// Whether nobody works on it any more, for good.

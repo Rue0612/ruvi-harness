@@ -81,6 +81,7 @@ impl FileReader for ZoneCReader {
             program: READ_PROGRAM,
             target_dir: None,
             home: None,
+            fixed: &[],
             env: &[],
             timeout: DEFAULT_CONSOLE_TIMEOUT,
         };

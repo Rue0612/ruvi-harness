@@ -7,6 +7,7 @@ fn block(kind: &str, text: &str) -> Block {
         kind: kind.to_owned(),
         text: text.to_owned(),
         names: None,
+        at: None,
     }
 }
 

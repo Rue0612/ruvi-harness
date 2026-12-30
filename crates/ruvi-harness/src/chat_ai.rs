@@ -9,6 +9,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::project::answers;
 use super::{Chats, Start, Target};
 use crate::chat_output;
 use crate::limits_view::Agent;
@@ -21,19 +22,58 @@ pub(super) const CHANGE_AI: &str = "ai";
 /// What it sends for the key that opens the spending limits.
 const CHANGE_LIMIT: &str = "limit";
 
+/// What the agent of `target` runs and whether it accepts image attachments.
+pub(super) struct Running {
+    pub(super) choice: Option<Choice>,
+    pub(super) supports_images: bool,
+}
+
+/// What the agent of `target` runs, or ran last if it ended, along with
+/// whether its running backend accepts images (defaulting to `true` when
+/// unknown).
+pub(super) async fn running(target: &Target) -> Running {
+    if target.is_project() {
+        return Running {
+            choice: answers(target).await,
+            supports_images: true,
+        };
+    }
+    if let Some(agent) = listed(target).await {
+        return Running {
+            choice: choice(&agent, "backend"),
+            supports_images: agent["supportsImages"].as_bool().unwrap_or(true),
+        };
+    }
+    let params = json!({ "repoPath": target.project_root });
+    let choice = ask(&target.socket, "chat/list", params)
+        .await
+        .ok()
+        .and_then(|list| {
+            let mut chats = list["chats"].as_array()?.iter();
+            choice(
+                chats.find(|c| c["id"].as_str() == Some(&target.id))?,
+                "backend",
+            )
+        });
+    Running {
+        choice,
+        supports_images: true,
+    }
+}
+
+/// Resolves the agent choice and image support for a newly opened chat.
+pub(super) async fn open_info(target: &Target, start: &Start) -> (Option<Choice>, bool) {
+    if start.keys.change_model.is_empty() {
+        return (None, true);
+    }
+    let info = running(target).await;
+    (info.choice, info.supports_images)
+}
+
 /// What the agent of `target` runs, or ran last if it ended, when the daemon
 /// says.
 pub(crate) async fn runs(target: &Target) -> Option<Choice> {
-    if let Some(agent) = listed(target).await {
-        return choice(&agent, "backend");
-    }
-    let params = json!({ "repoPath": target.project_root });
-    let list = ask(&target.socket, "chat/list", params).await.ok()?;
-    let mut chats = list["chats"].as_array()?.iter();
-    choice(
-        chats.find(|c| c["id"].as_str() == Some(&target.id))?,
-        "backend",
-    )
+    running(target).await.choice
 }
 
 /// The agent of `target` in `agent/list`, while it runs.
@@ -47,7 +87,7 @@ async fn listed(target: &Target) -> Option<Value> {
     found.cloned()
 }
 
-fn choice(of: &Value, agent: &str) -> Option<Choice> {
+pub(super) fn choice(of: &Value, agent: &str) -> Option<Choice> {
     Some(Choice {
         agent: of[agent].as_str()?.to_owned(),
         model: of["model"].as_str().map(str::to_owned),
@@ -55,11 +95,22 @@ fn choice(of: &Value, agent: &str) -> Option<Choice> {
 }
 
 /// Shows `mode`, and the agent and model, in the statusline. An older Ruvi
-/// has no place for it.
-pub(super) fn show_status(host: &Host, input: u64, mode: Mode, ai: Option<&Choice>) {
-    let mut status = vec![mode.span()];
+/// has no place for it. The project's chat has no mode.
+pub(super) fn show_status(
+    host: &Host,
+    input: u64,
+    target: &Target,
+    mode: Mode,
+    ai: Option<&Choice>,
+) {
+    let mut status = Vec::new();
+    if !target.is_project() {
+        status.push(mode.span());
+    }
     if let Some(ai) = ai {
-        status.push(span(format!(" · {}", ai.name()), Style::Muted));
+        let between = if status.is_empty() { "" } else { " · " };
+        let ai = format!("{between}{}", ai.name());
+        status.push(span(ai, Style::Muted));
     }
     let host = host.clone();
     tokio::spawn(async move {
@@ -164,14 +215,17 @@ impl Chats {
         let mut chats = self.lock();
         if let Some(chat) = chats.get_mut(&input) {
             chat.ai = Some(to);
-            show_status(host, input, chat.mode, chat.ai.as_ref());
+            show_status(host, input, &chat.target, chat.mode, chat.ai.as_ref());
         }
     }
 }
 
 /// The keys of a chat's text box.
-pub(super) fn box_keys(start: &Start) -> Vec<ViewKey> {
-    let mut keys = vec![Mode::key(&start.keys.switch_mode)];
+pub(super) fn box_keys(target: &Target, start: &Start) -> Vec<ViewKey> {
+    let mut keys = Vec::new();
+    if !target.is_project() {
+        keys.push(Mode::key(&start.keys.switch_mode));
+    }
     if !start.keys.change_model.is_empty() {
         keys.push(view_key(&start.keys.change_model, CHANGE_AI, "AI"));
     }

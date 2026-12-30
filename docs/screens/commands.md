@@ -1,0 +1,58 @@
+# Commands that agents may run
+
+A window with the commands you allowed in this project ([0112](../decisions/0112-you-see-and-remove-what-you-allowed.md)).
+
+Pictures: Ruvi at `c9890e0`, default theme, 100×28 cells, with a scripted test agent.
+
+## What it is for
+
+To see what you allowed, add a command before an agent asks, and take one away. Only you can; an agent can't. It opens with `r` in the start screen's menu, which counts the commands.
+
+## States
+
+### 1. The list
+
+Each command, exactly as it runs, and how long ago you allowed it. Below it is what every agent may run without asking. An empty list says so.
+
+![The commands of a project](https://raw.githubusercontent.com/Rue0612/ruvi-media/70b0e1eadd9459347abb531528ab7b5a01193db8/ruvi-harness/allowed-commands/commands-list.png)
+
+### 2. Adding one
+
+The same field and the same rules as when an agent asks ([access.md](access.md)). A command that can't be allowed leaves the window here and says why.
+
+![A command that can't be allowed](https://raw.githubusercontent.com/Rue0612/ruvi-media/70b0e1eadd9459347abb531528ab7b5a01193db8/ruvi-harness/allowed-commands/commands-refused.png)
+
+### 3. After a removal
+
+The line is gone at once, with no question, since adding it again is as quick. No agent can run it from then on. What already runs goes on to its end.
+
+## Actions
+
+| Action | Default key | Set in |
+| --- | --- | --- |
+| Add a command | `a` | `add_command` |
+| Remove the selected one | `d` | `remove_command` |
+| Send the command | `<CR>` in the field | Ruvi |
+| Go to `Back to the list`, below the field | `<Tab>` | Ruvi |
+| Close | `q`, `<Esc>` | Ruvi |
+
+## Colors
+
+By style: `Muted` for what the harness explains and for the ages, `Error` for a command that can't be allowed. The rest is Ruvi's window.
+
+## Kinds of box
+
+A popup window with a list, and a page with a field.
+
+## Idea or terminal
+
+**Keep in any front end:** the exact command, and the line that says agents and project files can't change the list.
+
+**Only because of the terminal:** the field has a page of its own.
+
+## Choices
+
+| Decided | Record |
+| --- | --- |
+| The list is yours, kept outside the project | [0112](../decisions/0112-you-see-and-remove-what-you-allowed.md) |
+| What a command can do | [0101](../decisions/0101-commands-you-allow-are-exact.md) |

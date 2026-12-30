@@ -9,16 +9,17 @@
 
 use std::fmt::Debug;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use collective::compact::cargo::compact_cargo_json;
 use collective::compact::libtest::compact_test_output;
 use ruvi_harness_sandbox::{
     CargoOutputKind, CargoShimDecision, ConsoleDecision, ConsolePolicyBroker, ConsoleRequest,
-    ExecutionMode, classify_cargo,
+    ExecutionMode, RunStop, classify_cargo,
 };
 use serde_json::{Value, json};
 
+use crate::agent_test_record::TestRecord;
 use crate::agent_zone_c::{
     CommandConsole, ConsoleRun, ShellAnswer, answer_with, plain_lines, string_args,
 };
@@ -36,24 +37,35 @@ pub const DENY_BROKER: &str =
 /// The execution mode of the agent's current turn, read by its tools. It
 /// starts as [`ExecutionMode::Plan`], so nothing builds before a turn says so.
 #[derive(Debug)]
-pub struct TurnMode(Mutex<ExecutionMode>);
+pub struct TurnMode(Mutex<(ExecutionMode, RunStop)>);
 
 impl Default for TurnMode {
     fn default() -> Self {
-        Self(Mutex::new(ExecutionMode::Plan))
+        Self(Mutex::new((ExecutionMode::Plan, RunStop::default())))
     }
 }
 
 impl TurnMode {
     /// Sets the mode of the turn about to run.
     pub fn set(&self, mode: ExecutionMode) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = mode;
+        self.lock().0 = mode;
+    }
+
+    fn lock(&self) -> MutexGuard<'_, (ExecutionMode, RunStop)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The current turn's mode.
     #[must_use]
     pub fn get(&self) -> ExecutionMode {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.lock().0
+    }
+
+    /// The current turn's mode, and what ends the programs that may not
+    /// outlast the turn.
+    #[must_use]
+    pub fn turn(&self) -> (ExecutionMode, RunStop) {
+        self.lock().clone()
     }
 
     /// Sets `mode` for one turn: when the guard drops, however the turn
@@ -61,18 +73,21 @@ impl TurnMode {
     /// never keep a Build turn's rights.
     #[must_use]
     pub fn for_turn(&self, mode: ExecutionMode) -> TurnModeGuard<'_> {
-        self.set(mode);
+        *self.lock() = (mode, RunStop::default());
         TurnModeGuard(self)
     }
 }
 
-/// Puts a [`TurnMode`] back to Plan when the turn it was set for ends.
+/// Puts a [`TurnMode`] back to Plan when the turn it was set for ends, and ends
+/// the programs that the turn left open.
 #[derive(Debug)]
 pub struct TurnModeGuard<'a>(&'a TurnMode);
 
 impl Drop for TurnModeGuard<'_> {
     fn drop(&mut self) {
-        self.0.set(ExecutionMode::Plan);
+        let mut turn = self.0.lock();
+        turn.0 = ExecutionMode::Plan;
+        turn.1.stop();
     }
 }
 
@@ -82,6 +97,7 @@ pub struct ShellCargo {
     console: Box<dyn CommandConsole>,
     worktree: PathBuf,
     mode: std::sync::Arc<TurnMode>,
+    tests: Option<TestRecord>,
 }
 
 impl ShellCargo {
@@ -97,7 +113,15 @@ impl ShellCargo {
             console,
             worktree,
             mode,
+            tests: None,
         }
+    }
+
+    /// Records how the agent's tests end, in the project's memory.
+    #[must_use]
+    pub fn with_test_record(mut self, tests: Option<TestRecord>) -> Self {
+        self.tests = tests;
+        self
     }
 
     /// Classifies and runs `arguments` (`{ "args": [...] }`).
@@ -136,7 +160,14 @@ impl ShellCargo {
         ) {
             return Err(DENY_BROKER.to_owned());
         }
-        Ok((self.console.run(&args)?, output))
+        let tests = self.tests.as_ref();
+        let tests = tests.filter(|_| output == CargoOutputKind::TestText);
+        let before = tests.and_then(TestRecord::files);
+        let run = self.console.run(&args)?;
+        if let Some(tests) = tests {
+            tests.ran(&args, before, &run);
+        }
+        Ok((run, output))
     }
 }
 

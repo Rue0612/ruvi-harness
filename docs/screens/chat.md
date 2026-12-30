@@ -1,0 +1,217 @@
+# Chat
+
+A conversation with one agent, in its own tab, named `Chat <agent>`. The harness sends typed blocks of plain text and Ruvi draws them ([Ruvi 0032](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0032-harness-chat-blocks-modes-pending.md), [0020](../decisions/0020-chat-blocks-and-pending.md)).
+
+Pictures: Ruvi at `1175f11`, default theme, 100×28 cells, with a scripted test agent. The pictures of the cancelled turn and of the plan that ran out are older.
+
+## What it is for
+
+To tell an agent what to do, watch it work, and answer what it needs from you. Everything that waits for you stays here until you deal with it.
+
+It opens when you send a first message from the start screen, from `:Harness chat` or `<leader>hc` (the list of saved chats), and from an agent's card on the map.
+
+## Layout
+
+From top to bottom:
+
+| Part | What it shows |
+| --- | --- |
+| Place line, only for an agent on a map | The way to the agent (`project › team › goal › task`) and the keys to the map and to the next thing that waits. The small map is over the chat, and goes while it would cover text |
+| Blocks | The conversation, oldest first, one empty row between blocks. The chat follows new ones until you move |
+| Text box | `> ` and what you write, from 1 to 8 rows. Empty: `Message the agent; Enter sends, Ctrl-j adds a line`. Pasted or named images are listed under the text |
+| Statusline | The mode (Normal, Insert or Visual), the tab's name, then `Build` or `Plan` and the AI's name. `N pending` at the right end when something waits |
+
+A **panel** has a bar on its left and an empty row above and below. A **plain** block is only indented. The selected block has its own background, `❯` on its first row, and that row in bold. A message marked to reply to has a solid bar (`█`).
+
+## Blocks
+
+| Block | Look | Says | `<CR>` on it |
+| --- | --- | --- | --- |
+| Your message | panel | The text you sent | nothing |
+| Agent's text | plain | Streams in as it is written | nothing |
+| Tool | `∵` | The tool and what it works on, paths from the agent's folder | Opens that file, only if it is inside the agent's folder |
+| End of turn | `■`, muted | `<agent> · turn ended`, what it spent, and why it stopped when that was not normal | nothing |
+| Review | panel, title in bold | `Review N · k files`, what to watch, and whether the agent is explaining or what that cost | Opens the review |
+| Review ended | panel | What you kept, one line per file, and what happens to your reasons | On reasons not sent yet, says that they go with your next message |
+| Question, permission | panel, warning color | What is asked, with its answers below | see [Answering](#4-answering) |
+| Notice | muted | A note of the harness, such as `error: …` or `status: …` | On a failed turn, takes it off the pending list |
+| Warning | warning color | A note not to miss, such as a spending limit and the key that raises it | nothing |
+| Image | panel | The file's name, type and size, and `Enter: open in your viewer` | Opens your viewer |
+
+All text is plain: control characters are dropped, and no block can bring its own color. A chat keeps its last 2000 blocks.
+
+## States
+
+### 1. Ready and working
+
+The text box has the keys when the chat opens. `<CR>` sends, the chat jumps to the end, and the agent's text and tool lines arrive in place. Closing the tab stops the turn. Closing Ruvi doesn't, and the chat shows what happened when you open it again ([0077](../decisions/0077-a-turn-outlives-its-ruvi.md)).
+
+`<Tab>` switches Build and Plan for the next message, not for the turn that runs. In Plan the agent only reads. `<C-a>` changes the AI, and `<C-l>` opens the spending limits.
+
+![The end of a turn, with its review](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/04-review.png)
+
+### 2. A message sent while it works
+
+It waits in the chat, marked `waiting:`, and goes as its own turn when this one finishes. If the turn is cancelled or fails, it is not sent: the chat says so and the text goes back to the box, unless you are writing another ([0027](../decisions/0027-messages-wait-for-the-turn.md)).
+
+![A message waiting for the turn to end](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/07-waiting.png)
+
+![Not sent, because the turn was cancelled](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/09-not-sent.png)
+
+### 3. Reading and marking
+
+`<Esc>` leaves the box. `j` and `k` go from block to block. A block taller than half the chat is walked line by line (`chat_move`). `/` searches as in a file, and `yy` copies the block.
+
+`v` marks a message and `i` writes a reply to the marked ones. The agent is told which ones they are by name, never by quoting them in your words ([0021](../decisions/0021-marked-messages-by-name.md)).
+
+![Two messages marked to reply to](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/05-marked.png)
+
+### 4. Answering
+
+A tool that needs your yes asks in its own block: the tool, the summary and the **whole** input, then `Deny` and `Allow once`. A call too long to show whole is refused without asking ([0019](../decisions/0019-questions-carry-the-whole-call.md), [0026](../decisions/0026-tool-questions-in-the-chat.md)). The block then says what you answered.
+
+No key answers by accident:
+
+- A question never takes the keyboard. Its keys work only while its block is selected and you are not writing.
+- It answers only after the whole of it was on the screen for `question_delay`. Before that it says `Read it from the top to answer`.
+- A window too narrow for the answers says `Widen the window to answer`.
+
+Then: `y` says yes, an answer's letter picks it (`d` denies), `<CR>` starts choosing (`j` `k` move, `<CR>` picks, `<Esc>` goes back), and a click on an answer picks it. The safe answer is first.
+
+No answer in 5 minutes is a no. **An agent of a team is different:** its call waits as long as it takes, and is answered in its chat ([0049](../decisions/0049-a-team-waits-for-your-yes.md)).
+
+![A question before it was read whole](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/01-question.png)
+
+![The selected question](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/02-selected.png)
+
+![Choosing the answer](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/03-choosing.png)
+
+Other cards use the same block:
+
+| Card | Answers |
+| --- | --- |
+| `Your <AI> sign-in ended` | `Sign in again`, `Not now`. After signing in, your message goes out by itself ([0060](../decisions/0060-an-ended-sign-in-asks-in-the-chat.md)) |
+| `Your <AI> plan ran out`, or `<AI> has no usage left` | Wait and go on when it renews, try or go on now, pay for extra usage, choose another AI, stop. Which ones show depends on the AI. Paying is never selected at first ([0075](../decisions/0075-a-plan-that-ran-out-asks-once.md)) |
+| `<agent> asks for access` | `Write the command`, `Deny`. The first opens a window ([access.md](access.md)) |
+| `A command you allowed has changed` | `See the change`, `Deny`. The first opens the same window |
+| `One agent is enough`, when the plan needs no team | `One agent, start now`, `Several agents` |
+
+![The plan of the AI ran out](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/11-plan-ran-out.png)
+
+While it waits, the block has no options and says so. Opening it offers `Keep waiting`, `Try again now`, `Choose another AI` and `Stop waiting`; `Esc` keeps waiting.
+
+![Waiting for the plan to renew](https://raw.githubusercontent.com/Rue0612/ruvi-media/8f03fcbd8e11a6db5c8ed04e2209701c4851dfdf/ruvi-harness/stitch-2026-12-29/waiting.png)
+
+![The choices of the opened block](https://raw.githubusercontent.com/Rue0612/ruvi-media/8f03fcbd8e11a6db5c8ed04e2209701c4851dfdf/ruvi-harness/stitch-2026-12-29/choices.png)
+
+### 5. Review
+
+A turn that changed files ends with a review block, and the review opens in tabs behind the chat. The block waits in the pending list until the review ends. The review itself is a screen of Ruvi ([review.md](https://github.com/Rue0612/ruvi/blob/main/docs/screens/review.md)).
+
+When it ends, the chat says what you kept. Your reject reasons go ahead of your next message. A rejection never starts a turn by itself.
+
+### 6. What waits for you
+
+A question, a permission, an open review, unsent reasons and a failed turn count in `N pending`. `<C-n>` goes to the next one. `p`, `<leader>hp` or a click on the count lists them from every chat; `<CR>` goes to the message, `<C-t>` shows its card on the map ([Ruvi 0052](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0052-the-pending-list-leads-to-the-chat.md)).
+
+![What waits for you](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/06-pending.png)
+
+### 7. Saved chats
+
+`:Harness chat`, or `<leader>hc`, lists the project's chats in a window titled `Chats`, the last used first: the agent, `running` or how long ago, and the first message. `<CR>` goes on with one, also when its agent ended. `d` deletes it, after a question that starts on `Cancel` and that no single letter can confirm ([0024](../decisions/0024-saved-chats.md)).
+
+![The saved chats](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/08-saved.png)
+
+### 8. The project's chat
+
+`:Harness` goes to it. It is a chat as the others, named `Project chat`, where you ask about the whole project ([0110](../decisions/0110-one-chat-for-each-project.md)). What differs:
+
+- It only reads, so there is no `Build` or `Plan`, no review and no permission. The statusline shows only the AI, and the empty box says `Message the project; Enter sends`.
+- `<C-a>` chooses the AI of the `Orchestrator`, which answers here.
+- `<CR>` on a tool's line opens your own file.
+- Nothing shows when the AI's conversation starts again: for you it is one chat.
+
+![The project's chat](https://raw.githubusercontent.com/Rue0612/ruvi-media/b836b6f4461a40950c5ef6416be3affeff930178/ruvi-harness/project-chat/chat.png)
+
+## Actions
+
+In the chat, names are for `[keymaps.chat]`:
+
+| Action | Default key |
+| --- | --- |
+| `chat.insert` | `i`, `a`, `I`, `A` |
+| `chat.next_message`, `chat.prev_message` | `j` `k`, `<Down>` `<Up>` |
+| `chat.first_message`, `chat.last_message` | `gg`, `G` (follows new blocks again) |
+| `chat.open_message` | `<CR>` |
+| `chat.copy_message` | `yy` |
+| `chat.mark_message`, `chat.clear_marks` | `v` `V` `<C-v>`, `<Esc>` |
+| `chat.pending`, `chat.next_pending` | `p` (`<leader>hp` anywhere), `<C-n>` |
+| `chat.map`, `chat.open_map` | `-` (this chat's card), `m` |
+| `chat.scroll_down`, `chat.scroll_up` | `<C-e>`, `<C-y>` |
+| `chat.half_page_down`, `chat.half_page_up` | `<C-d>`, `<C-u>` |
+
+In the text box these are fixed: `<CR>` sends; `<C-j>` or a modified `<CR>` adds a line; `<Esc>`, `<C-[>` or `<C-c>` leaves; `<Up>` and `<Down>` bring back what you sent; `<C-b>` `<C-e>` go to the ends; `<C-w>` and `<C-u>` delete a word or to the start. `<C-v>` pastes an image (`paste_key` in `[images]`). The harness's keys in the box are in its own config: `switch_mode` (`<Tab>`), `change_model` (`<C-a>`), `change_limit` (`<C-l>`); in the list of chats, `delete_chat` (`d`).
+
+The mouse wheel scrolls. A click selects a message, and on a review or an image also opens it. A click in the box writes there.
+
+Options: `chat_move`, `chat_block_max_height`, `question_delay` and `[images]` in Ruvi; `saved_chats_days` and `explain_reviews` in the harness.
+
+## Colors
+
+The `plugin_*` colors can be set for the harness alone, with a `[plugin.ruvi-harness]` table in the theme (`:help theme` in Ruvi).
+
+| On screen | Theme key |
+| --- | --- |
+| Panel background, selected block | `transcript_panel_bg`, `transcript_selected_bg` (without them, mixed from `float_bg` and the text color) |
+| Bar and marks: your message, image | `plugin_info_fg` |
+| Bar, mark, title: review, end of turn's `■` | `plugin_accent_fg` |
+| Review ended, tool's `∵` | `plugin_key_fg` |
+| Question, permission, warning, marked bar | `plugin_warn_fg` |
+| Notices, end of turn's text, hints, placeholder | `plugin_muted_fg` |
+| `❯`, an answer's key; the answer being chosen | `dialog_key_fg`; `dialog_selected_bg` |
+| Search matches | the editor's search colors |
+| Text box; its prompt | `float_bg`, `float_fg`; `plugin_accent_fg` |
+| `Build`, `Plan` | `plugin_info_fg`, `plugin_warn_fg` |
+| `N pending` | `statusline_mode_fg` on `statusline_other_bg` |
+
+## Kinds of box
+
+Cards (questions and reviews), panels for blocks, a text box, notices, a popup window with a list (saved chats), a dialog (deleting one) and the pending list.
+
+## Idea or terminal
+
+**Keep in any front end:**
+
+- The conversation is a list of typed blocks, each one selectable and with its own action. It is not one block of text.
+- What needs you waits in place, is counted, and is never a box that opens over your work.
+- You can answer only what you could read, and no answer comes from a key you were typing.
+- The whole input of a call is shown. Paying and deleting are never the default.
+- The agent's text is plain text. Only the front end decides how a block looks.
+- Color is never the only sign: tools, turn ends and the selection have their own marks.
+- A message you write is never lost: it waits, goes, or comes back to the box.
+
+**Only because of the terminal:**
+
+- Cells: bars, `❯`, `∵` and `■` drawn as characters, and answers that need the window wide enough.
+- Modes. Normal, Insert and Visual come from Vim; a graphical version needs focus and selection, and keeps the keys.
+- The box has at most 8 rows.
+- Images are a card with the file's name, opened in another program. A graphical version can show them in place.
+
+## Choices
+
+| Decided | Record |
+| --- | --- |
+| A tab, never a side panel or split | [0005](../decisions/0005-v1-agent-chat-tab.md) |
+| Typed blocks drawn by Ruvi, modes, pending list | [Ruvi 0032](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0032-harness-chat-blocks-modes-pending.md), [0020](../decisions/0020-chat-blocks-and-pending.md) |
+| Questions in the chat, after you stop typing | [Ruvi 0044](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0044-questions-wait-for-typing.md), [Ruvi 0045](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0045-questions-in-the-chat.md), [0026](../decisions/0026-tool-questions-in-the-chat.md) |
+| One chat for the project, which only reads | [0110](../decisions/0110-one-chat-for-each-project.md) |
+| Messages wait for the turn | [0027](../decisions/0027-messages-wait-for-the-turn.md) |
+| Images | [Ruvi 0060](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0060-images-in-a-plugin-chat.md), [0065](../decisions/0065-images-go-to-the-agent.md) |
+
+Each record lists what was rejected and why.
+
+## Not built yet
+
+- In the project's chat: agents opened from it, with a line for each, and their questions.
+- A message sent during a turn can't reach the agent in the middle of it ([0027](../decisions/0027-messages-wait-for-the-turn.md)).
+- A Ruvi whose chat is already open doesn't show the turns that another Ruvi starts ([0077](../decisions/0077-a-turn-outlives-its-ruvi.md)).

@@ -6,15 +6,17 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use collective::compact::outputs::{MAX_READ_BYTES, MAX_READ_LINES, OutputStore};
+use collective::compact::outputs::OutputStore;
 use collective::mcp::{INVALID_PARAMS, METHOD_NOT_FOUND, McpHandler, TOOL_READ_CAPSULE};
 use serde_json::{Value, json};
 
 use crate::agent_chat_read::{self, MarkedMessages, TOOL_CHAT_READ};
-use crate::agent_diagnostics::{self, DiagnosticsAnswer, EditorDiagnostics, TOOL_LSP_DIAGNOSTICS};
+use crate::agent_diagnostics::{self, EditorDiagnostics, TOOL_LSP_DIAGNOSTICS};
 use crate::agent_file_create::{self, FileCreates, TOOL_CREATE_FILE};
 use crate::agent_file_search::{self, FileSearch, TOOL_LIST_FILES, TOOL_SEARCH_TEXT};
+use crate::agent_find_uses::{self, FindUses, TOOL_FIND_USES};
 use crate::agent_help::TOOL_RUVI_HELP;
+use crate::agent_memory_search::TOOL_MEMORY_SEARCH;
 use crate::agent_output_read::{self, TOOL_OUTPUT_READ, tool_error, tool_text};
 use crate::agent_shell_cargo::{self, ShellCargo, TOOL_SHELL_CARGO};
 use crate::agent_shell_git::{self, ShellGit, TOOL_SHELL_GIT};
@@ -24,7 +26,11 @@ use crate::agent_surgical_edit::{self, SurgicalEdits, TOOL_EDIT_SLICE, TOOL_EDIT
 use crate::agent_surgical_map::{self, SurgicalMap, TOOL_REPO_MAP};
 use crate::agent_team::{self, TOOL_PROPOSE_TEAM, TeamProposals};
 use crate::agent_verify::{self, TOOL_VERIFY, Verifier};
-use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
+use crate::allowed::request_tool::TOOL_REQUEST_ACCESS;
+use crate::allowed::tool::{
+    self as allowed_tool, AllowedAnswer, AllowedCommandTool, TOOL_ALLOWED_COMMAND,
+};
+use crate::tool_plugins::ToolPlugins;
 
 /// JSON-RPC version string.
 const JSONRPC_VERSION: &str = "2.0";
@@ -35,10 +41,11 @@ pub(crate) const TOOLS_CALL: &str = "tools/call";
 /// Tools an agent may see and call: an allowlist, so a tool added to
 /// [`McpHandler`] stays hidden from agents until it is reviewed for them.
 pub const AGENT_TOOLS: &[&str] = &[
-    TOOL_READ_CAPSULE,
     TOOL_OUTPUT_READ,
     TOOL_SHELL_CARGO,
     TOOL_SHELL_GIT,
+    TOOL_ALLOWED_COMMAND,
+    TOOL_REQUEST_ACCESS,
     TOOL_VERIFY,
     TOOL_LSP_DIAGNOSTICS,
     TOOL_CHAT_READ,
@@ -47,11 +54,13 @@ pub const AGENT_TOOLS: &[&str] = &[
     TOOL_EDIT_SLICE,
     TOOL_EDIT_SYMBOL,
     TOOL_REPO_MAP,
+    TOOL_FIND_USES,
     TOOL_LIST_FILES,
     TOOL_SEARCH_TEXT,
     TOOL_CREATE_FILE,
     TOOL_PROPOSE_TEAM,
     TOOL_RUVI_HELP,
+    TOOL_MEMORY_SEARCH,
 ];
 /// File-editing tools in [`AGENT_TOOLS`].
 pub const AGENT_EDIT_TOOLS: &[&str] = &[TOOL_EDIT_SLICE, TOOL_EDIT_SYMBOL, TOOL_CREATE_FILE];
@@ -86,8 +95,8 @@ pub trait AgentToolService: Send + Sync {
     fn handle(&self, caller: &McpCaller, message: &Value) -> Option<Value>;
 }
 
-/// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`], and
-/// only its own task capsule; plus `output_read` over this agent's own
+/// [`McpHandler`] narrowed to what one agent may do: only [`AGENT_TOOLS`];
+/// plus `output_read` over this agent's own
 /// command outputs, and `shell_cargo`, `shell_git`, `verify`,
 /// `lsp_diagnostics`, `chat_read` and `propose_team` when given. One instance serves one agent.
 #[derive(Debug)]
@@ -96,6 +105,7 @@ pub struct AgentCapsuleTools {
     outputs: Mutex<OutputStore>,
     shell_cargo: Option<Arc<ShellCargo>>,
     shell_git: Option<Arc<ShellGit>>,
+    allowed: Option<AllowedCommandTool>,
     verify: Option<Arc<Verifier>>,
     stats: Option<Arc<AgentStats>>,
     diagnostics: Option<Arc<EditorDiagnostics>>,
@@ -103,9 +113,11 @@ pub struct AgentCapsuleTools {
     reads: Option<Arc<SurgicalReads>>,
     edits: Option<Arc<SurgicalEdits>>,
     map: Option<Arc<SurgicalMap>>,
+    uses: Option<FindUses>,
     search: Option<FileSearch>,
     creates: Option<FileCreates>,
     teams: Option<TeamProposals>,
+    plugins: Option<ToolPlugins>,
 }
 
 impl AgentCapsuleTools {
@@ -118,6 +130,7 @@ impl AgentCapsuleTools {
             outputs: Mutex::default(),
             shell_cargo: None,
             shell_git: None,
+            allowed: None,
             verify: None,
             stats: None,
             diagnostics: None,
@@ -125,9 +138,11 @@ impl AgentCapsuleTools {
             reads: None,
             edits: None,
             map: None,
+            uses: None,
             search: None,
             creates: None,
             teams: None,
+            plugins: None,
         }
     }
 
@@ -149,6 +164,15 @@ impl AgentCapsuleTools {
     #[must_use]
     pub fn with_shell_git(mut self, tool: impl Into<Arc<ShellGit>>) -> Self {
         self.shell_git = Some(tool.into());
+        self
+    }
+
+    /// Also serves `allowed_command` through `tool`. It is on the list even
+    /// before the user allowed one, so the list never changes (decision
+    /// 0104).
+    #[must_use]
+    pub fn with_allowed(mut self, tool: AllowedCommandTool) -> Self {
+        self.allowed = Some(tool);
         self
     }
 
@@ -196,6 +220,13 @@ impl AgentCapsuleTools {
         self
     }
 
+    /// Also serves `find_uses` through `uses`.
+    #[must_use]
+    pub fn with_find_uses(mut self, uses: FindUses) -> Self {
+        self.uses = Some(uses);
+        self
+    }
+
     /// Also serves `list_files` and `search_text` through `search`.
     #[must_use]
     pub fn with_file_search(mut self, search: FileSearch) -> Self {
@@ -203,7 +234,9 @@ impl AgentCapsuleTools {
         self
     }
 
-    /// Also serves `create_file` through `creates`, in Build turns.
+    /// Also serves `create_file` through `creates`, which refuses it in Plan
+    /// turns. It is on the list of every turn: another list would make the
+    /// provider read the whole conversation again (decision 0104).
     #[must_use]
     pub fn with_file_creates(mut self, creates: FileCreates) -> Self {
         self.creates = Some(creates);
@@ -217,6 +250,13 @@ impl AgentCapsuleTools {
         self
     }
 
+    /// Also serves the tools that the user added.
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: ToolPlugins) -> Self {
+        self.plugins = Some(plugins);
+        self
+    }
+
     /// Keeps `text` as a full command output and returns the handle that
     /// `output_read` takes.
     pub fn store_output(&self, text: &str) -> String {
@@ -226,56 +266,6 @@ impl AgentCapsuleTools {
             .insert(text)
     }
 
-    /// A console tool's answer: the compact text and a handle to the full
-    /// output, or its refusal line.
-    fn shell_result(&self, result: Result<ShellAnswer, String>) -> Value {
-        match result {
-            Ok(answer) => {
-                let handle = self.store_output(&answer.full);
-                let mut result =
-                    tool_text(&format!("{}\n{FULL_OUTPUT_PREFIX}{handle}", answer.compact));
-                result["_meta"] = json!({ EXIT_CODE_META: answer.exit_code });
-                result
-            }
-            Err(line) => tool_error(&line),
-        }
-    }
-
-    /// `lsp_diagnostics`' answer: the compact list, with a handle to the full
-    /// one when the compact list leaves some out.
-    fn diagnostics_result(&self, result: Result<DiagnosticsAnswer, String>) -> Value {
-        match result {
-            Ok(DiagnosticsAnswer {
-                compact,
-                full: Some(full),
-            }) => {
-                let handle = self.store_output(&full);
-                tool_text(&format!("{compact}\n{FULL_OUTPUT_PREFIX}{handle}"))
-            }
-            Ok(DiagnosticsAnswer {
-                compact,
-                full: None,
-            }) => tool_text(&compact),
-            Err(line) => tool_error(&line),
-        }
-    }
-
-    /// The answer of `chat_read`, `list_files` or `search_text`: the whole
-    /// text, or its first page with a handle to the rest.
-    fn paged_result(&self, result: Result<String, String>) -> Value {
-        let text = match result {
-            Ok(text) => text,
-            Err(line) => return tool_error(&line),
-        };
-        if text.len() <= MAX_READ_BYTES && text.lines().count() <= MAX_READ_LINES {
-            return tool_text(&text);
-        }
-        let handle = self.store_output(&text);
-        let outputs = self.outputs.lock().unwrap_or_else(PoisonError::into_inner);
-        let page = agent_output_read::first_page(&outputs, &handle);
-        tool_text(&format!("{page}\n{FULL_OUTPUT_PREFIX}{handle}"))
-    }
-
     /// Notes the answered call in the flight recorder, when there is one.
     fn record(&self, message: &Value, result: &Value) {
         if let Some(stats) = &self.stats {
@@ -283,6 +273,27 @@ impl AgentCapsuleTools {
             let arguments = message.pointer("/params/arguments").unwrap_or(&Value::Null);
             stats.record_call(tool.unwrap_or_default(), arguments, result);
         }
+    }
+
+    /// Refuses another task's capsule and a tool outside [`AGENT_TOOLS`] that
+    /// the user didn't add. The capsule tool is not offered (decision 0106);
+    /// its check comes first so that offering it again never opens another
+    /// task's.
+    fn check_call(&self, caller: &McpCaller, message: &Value) -> Result<(), (i64, String)> {
+        let params = message.get("params").unwrap_or(&Value::Null);
+        let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+        let task = params.pointer("/arguments/task_id").and_then(Value::as_str);
+        if name == TOOL_READ_CAPSULE && task != Some(caller.agent_id()) {
+            return Err((
+                INVALID_PARAMS,
+                "an agent may read only its own task capsule".to_owned(),
+            ));
+        }
+        let added = self.plugins.as_ref().is_some_and(|tools| tools.has(name));
+        if !is_agent_tool(name) && !added {
+            return Err((METHOD_NOT_FOUND, format!("unknown tool `{name}`")));
+        }
+        Ok(())
     }
 
     /// Answers a call to a tool this service runs itself, or `None` for one
@@ -301,6 +312,14 @@ impl AgentCapsuleTools {
             TOOL_SHELL_GIT => Some(self.shell_git.as_ref().map_or_else(
                 || tool_error("shell_git is not available to this agent"),
                 |tool| self.shell_result(tool.execute(arguments)),
+            )),
+            TOOL_ALLOWED_COMMAND => Some(self.allowed.as_ref().map_or_else(
+                || tool_error("allowed_command is not available to this agent"),
+                |tool| match tool.execute(arguments) {
+                    Ok(AllowedAnswer::List(list)) => self.paged_result(Ok(list)),
+                    Ok(AllowedAnswer::Ran(answer)) => self.shell_result(Ok(answer)),
+                    Err(line) => tool_error(&line),
+                },
             )),
             TOOL_VERIFY => Some(self.verify.as_ref().map_or_else(
                 || tool_error("verify is not available to this agent"),
@@ -343,6 +362,10 @@ impl AgentCapsuleTools {
                         .map_or_else(|line| tool_error(&line), |text| tool_text(&text))
                 },
             )),
+            TOOL_FIND_USES => Some(self.uses.as_ref().map_or_else(
+                || tool_error("find_uses is not available to this agent"),
+                |uses| self.paged_result(uses.answer(arguments)),
+            )),
             name @ (TOOL_LIST_FILES | TOOL_SEARCH_TEXT) => Some(self.search.as_ref().map_or_else(
                 || tool_error(&format!("{name} is not available to this agent")),
                 |search| {
@@ -368,7 +391,10 @@ impl AgentCapsuleTools {
                     answer.map_or_else(|line| tool_error(&line), |text| tool_text(&text))
                 },
             )),
-            _ => None,
+            name => {
+                let answer = self.plugins.as_ref()?.call(name, arguments)?;
+                Some(self.plugin_result(answer))
+            }
         }
     }
 }
@@ -391,6 +417,9 @@ impl AgentToolService for AgentCapsuleTools {
                     if self.shell_git.is_some() {
                         tools.push(agent_shell_git::definition());
                     }
+                    if self.allowed.is_some() {
+                        tools.push(allowed_tool::definition());
+                    }
                     if self.verify.is_some() {
                         tools.push(agent_verify::definition());
                     }
@@ -407,6 +436,9 @@ impl AgentToolService for AgentCapsuleTools {
                     if self.map.is_some() {
                         tools.push(agent_surgical_map::definition());
                     }
+                    if self.uses.is_some() {
+                        tools.push(agent_find_uses::definition());
+                    }
                     if self.edits.is_some() {
                         tools.push(agent_surgical_edit::slice_definition());
                         tools.push(agent_surgical_edit::symbol_definition());
@@ -415,16 +447,18 @@ impl AgentToolService for AgentCapsuleTools {
                         tools.push(agent_file_search::list_definition());
                         tools.push(agent_file_search::search_definition());
                     }
-                    if self.creates.as_ref().is_some_and(FileCreates::is_offered) {
+                    if self.creates.is_some() {
                         tools.push(agent_file_create::definition());
                     }
                     if self.teams.is_some() {
                         tools.push(agent_team::definition());
                     }
+                    let plugins = self.plugins.iter();
+                    tools.extend(plugins.flat_map(ToolPlugins::definitions));
                 }
                 Some(response)
             }
-            Some(TOOLS_CALL) => match check_call(caller, message) {
+            Some(TOOLS_CALL) => match self.check_call(caller, message) {
                 Ok(()) => match self.own_tool(message) {
                     Some(result) => {
                         self.record(message, &result);
@@ -447,23 +481,6 @@ fn is_agent_tool(name: &str) -> bool {
     AGENT_TOOLS.contains(&name)
 }
 
-/// Refuses a tool outside [`AGENT_TOOLS`] and another task's capsule.
-fn check_call(caller: &McpCaller, message: &Value) -> Result<(), (i64, String)> {
-    let params = message.get("params").unwrap_or(&Value::Null);
-    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-    if !is_agent_tool(name) {
-        return Err((METHOD_NOT_FOUND, format!("unknown tool `{name}`")));
-    }
-    let task = params.pointer("/arguments/task_id").and_then(Value::as_str);
-    if name == TOOL_READ_CAPSULE && task != Some(caller.agent_id()) {
-        return Err((
-            INVALID_PARAMS,
-            "an agent may read only its own task capsule".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 fn error_response(id: &Value, code: i64, message: &str) -> Value {
     json!({
         "jsonrpc": JSONRPC_VERSION,
@@ -471,6 +488,9 @@ fn error_response(id: &Value, code: i64, message: &str) -> Value {
         "error": { "code": code, "message": message }
     })
 }
+
+#[path = "agent_mcp_answers.rs"]
+mod answers;
 
 #[cfg(test)]
 #[path = "agent_mcp_chat_tests.rs"]
