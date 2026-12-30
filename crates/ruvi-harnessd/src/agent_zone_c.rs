@@ -150,12 +150,12 @@ pub struct CommandSetup<'a> {
 }
 
 /// Returns its console lease when dropped, whatever happens to the run.
-struct LeaseGuard<'a> {
-    leases: &'a dyn CommandLeases,
+struct LeaseGuard {
+    leases: Arc<dyn CommandLeases>,
     lease_id: u64,
 }
 
-impl Drop for LeaseGuard<'_> {
+impl Drop for LeaseGuard {
     fn drop(&mut self) {
         self.leases.release(self.lease_id);
     }
@@ -261,20 +261,55 @@ impl ZoneCCommand {
         stop: &RunStop,
     ) -> Result<RawRun, String> {
         let program = setup.program;
+        let _lease = self.lease(program)?;
+        let not_started = |err| format!("{program}{NOT_STARTED}{err}");
+        let fixed = self.fix(setup.fixed).map_err(not_started)?;
+        let tmp_dir = self.tmp_dir(setup).map_err(not_started)?;
+        let fixed = fixed.as_ref().map_or(&[][..], |fixed| &fixed.files);
+        let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let program_name = OsStr::new(program);
+        let outcome = self.with_spec(setup, &tmp_dir, fixed, |spec| {
+            self.sandboxes
+                .run_zone_c_until(spec, program_name, &os_args, input, stop)
+        });
+        let _ = delete(&tmp_dir);
+        let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
+        Ok(RawRun {
+            exit_code: outcome.exit_code,
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
+            timed_out: outcome.timed_out,
+        })
+    }
+
+    /// One console lease for `program`, returned when dropped.
+    fn lease(&self, program: &str) -> Result<LeaseGuard, String> {
         let lease_id = self
             .leases
             .acquire(&self.task_id)
             .map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
-        let _lease = LeaseGuard {
-            leases: self.leases.as_ref(),
+        Ok(LeaseGuard {
+            leases: Arc::clone(&self.leases),
             lease_id,
-        };
-        let not_started = |err| format!("{program}{NOT_STARTED}{err}");
-        let fixed = self.fix(setup.fixed).map_err(not_started)?;
-        let tmp_dir = self.new_dir(COMMAND_DIR_PREFIX).map_err(not_started)?;
-        ensure_private_dir(&tmp_dir.join(CACHE_DIR))
-            .and_then(|()| setup.target_dir.map_or(Ok(()), ensure_private_dir))
-            .map_err(not_started)?;
+        })
+    }
+
+    /// A new temporary directory for `setup`, and the directory it keeps.
+    fn tmp_dir(&self, setup: &CommandSetup<'_>) -> std::io::Result<PathBuf> {
+        let tmp_dir = self.new_dir(COMMAND_DIR_PREFIX)?;
+        ensure_private_dir(&tmp_dir.join(CACHE_DIR))?;
+        setup.target_dir.map_or(Ok(()), ensure_private_dir)?;
+        Ok(tmp_dir)
+    }
+
+    /// Gives `start` what `setup` may see and do with `tmp_dir`.
+    fn with_spec<T>(
+        &self,
+        setup: &CommandSetup<'_>,
+        tmp_dir: &Path,
+        fixed_files: &[(PathBuf, PathBuf)],
+        start: impl FnOnce(&ZoneCSpec<'_>) -> T,
+    ) -> T {
         let canary_env_file = self
             .canary_env_file
             .as_deref()
@@ -283,10 +318,10 @@ impl ZoneCCommand {
         let mut spec = ZoneCSpec {
             worktree: &self.worktree,
             git: self.git.zone(),
-            tmp_dir: &tmp_dir,
+            tmp_dir,
             cargo_target_dir: setup.target_dir,
             canary_env_file,
-            fixed_files: fixed.as_ref().map_or(&[], |fixed| &fixed.files),
+            fixed_files,
             path_var: self.path_var.as_deref(),
             home: setup.home,
             limits: ResourceLimits::console_defaults(),
@@ -297,19 +332,7 @@ impl ZoneCCommand {
         let cache_inside = spec.tmp_inside().join(CACHE_DIR);
         env.extend(cache_inside.to_str().map(|dir| (CACHE_ENV, dir)));
         spec.extra_env = &env;
-        let os_args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let program_name = OsStr::new(program);
-        let outcome = self
-            .sandboxes
-            .run_zone_c_until(&spec, program_name, &os_args, input, stop);
-        let _ = delete(&tmp_dir);
-        let outcome = outcome.map_err(|err| format!("{program}{NOT_STARTED}{err}"))?;
-        Ok(RawRun {
-            exit_code: outcome.exit_code,
-            stdout: outcome.stdout,
-            stderr: outcome.stderr,
-            timed_out: outcome.timed_out,
-        })
+        start(&spec)
     }
 }
 
@@ -397,6 +420,9 @@ pub fn string_args(tool: &str, arguments: &serde_json::Value) -> Result<Vec<Stri
         })
         .ok_or_else(|| format!("{tool} requires `args`, an array of strings"))
 }
+
+#[path = "agent_zone_c_open.rs"]
+mod open;
 
 #[cfg(test)]
 mod tests {

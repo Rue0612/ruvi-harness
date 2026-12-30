@@ -3,11 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::agent_memory_search::AgentNotes;
 use crate::agent_shell_git::ShellGit;
 use crate::agent_test_note::{AgentWork, WorkSource};
 use crate::agent_test_record::TestRecord;
 use crate::agent_zone_c::CommandConsole;
+use crate::agents::AgentSlot;
 use crate::supervisor::Supervisor;
+use crate::supervisor_surgical_map::WorktreeMap;
 use crate::worktrees::WorktreeStore;
 
 /// The work of one agent, against the code the user accepted.
@@ -33,6 +36,23 @@ impl WorkSource for WorkOfAgent {
 }
 
 impl Supervisor {
+    /// What an agent reads of the memory of the project at `root`, for the
+    /// files that `map` shows, unless the memory is off there.
+    pub(crate) fn notes_for(&self, root: &Path, map: WorktreeMap) -> Option<Arc<AgentNotes>> {
+        let memory = self.memories.of(root, &self.config.memory)?;
+        Some(Arc::new(AgentNotes::new(memory, Box::new(map))))
+    }
+
+    /// `message` as the agent of `slot` gets it, after the notes that fit it
+    /// when its conversation starts.
+    pub(crate) fn with_notes(&self, slot: &AgentSlot, message: String) -> String {
+        let Some(notes) = &slot.notes else {
+            return message;
+        };
+        let capsule = self.chats.capsule(&slot.chat);
+        notes.before(capsule.map(|capsule| capsule.task_id), message)
+    }
+
     /// Records the test runs of the agent `id` of the project at `root`,
     /// unless the memory is off there.
     pub(crate) fn test_record(

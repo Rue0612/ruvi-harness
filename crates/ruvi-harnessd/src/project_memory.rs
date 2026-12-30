@@ -25,6 +25,12 @@ const MEMORY_DIR: &str = "memory";
 pub struct ProjectMemory(Mutex<Memory>);
 
 impl ProjectMemory {
+    /// One that is already open, for tests.
+    #[cfg(test)]
+    pub(crate) const fn holding(memory: Memory) -> Self {
+        Self(Mutex::new(memory))
+    }
+
     /// Does `work` on the memory, one caller at a time. A failure is only
     /// said in the log.
     pub fn with<T>(&self, work: impl FnOnce(&mut Memory) -> Result<T, MemoryError>) -> Option<T> {

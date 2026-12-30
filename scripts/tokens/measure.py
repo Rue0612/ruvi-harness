@@ -28,7 +28,7 @@ MODEL = "claude-sonnet-5-6"
 PORT = 8765
 TOOLS = (
     "output_read shell_cargo shell_git verify lsp_diagnostics chat_read read_slice "
-    "read_symbol repo_map list_files search_text propose_team ruvi_help"
+    "read_symbol repo_map find_uses list_files search_text propose_team ruvi_help"
 ).split()
 
 

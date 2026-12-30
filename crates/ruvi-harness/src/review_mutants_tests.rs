@@ -1,62 +1,113 @@
+use ruvi_harnessd::walkthrough::MAX_NODE_BODY_CHARS;
 use serde_json::json;
 
 use super::*;
 
-fn mutable() -> Mutable {
-    let nodes = [
-        json!({ "id": "sym:a", "body": "Changed.", "kind": "explain", "tags": ["changed"] }),
-        json!({ "id": MUTATE_NODE_ID, "body": "Press t.", "kind": "question",
-                "actions": [{ "id": MUTATE_ACTION_ID }] }),
-    ];
-    Mutable {
-        target: Target {
-            id: "a-1".to_owned(),
-            project_root: ".".into(),
-            socket: std::path::Path::new("daemon.sock").into(),
-        },
-        base: String::new(),
-        head: String::new(),
-        nodes: nodes
-            .into_iter()
-            .map(|n| (n["id"].as_str().unwrap().to_owned(), n))
-            .collect(),
-        running: false,
+fn target() -> Target {
+    Target {
+        id: "a-1".to_owned(),
+        project_root: ".".into(),
+        socket: std::path::Path::new("daemon.sock").into(),
     }
 }
 
-#[test]
-fn a_result_is_added_to_its_function_and_the_item_keeps_its_action() {
-    let answer = json!({
-        "results": [{ "node": "sym:a", "sentence": "No test notices.", "risk": true }],
-        "summary": "Broke 1.",
-        "errors": ["cargo could not start."],
+fn function(id: &str) -> Value {
+    json!({ "id": id, "body": "Changed.", "kind": "explain", "tags": ["changed"],
+            "card": { "lines": [[{ "text": "~ changed", "style": "warn" }]] } })
+}
+
+/// An open walkthrough of two functions, with id 1.
+fn open() -> Mutations {
+    let mutations = Mutations::default();
+    let flow = json!({
+        "nodes": [{ "id": SUMMARY_NODE_ID, "body": "All of it." }, function("sym:a"), function("sym:b")],
+        "actions": [{ "id": MUTATE_ACTION_ID, "key": "t" }],
     });
+    mutations.opened(&json!(1), &target(), ("b", "h"), &flow);
+    mutations
+}
 
-    let nodes = result_nodes(&mutable(), &answer);
+fn node<'a>(update: &'a Value, id: &str) -> &'a Value {
+    let mut nodes = update["upsertNodes"].as_array().unwrap().iter();
+    nodes.find(|n| n["id"] == id).unwrap()
+}
 
-    assert_eq!(nodes[0]["body"], "Changed.\nNo test notices.");
-    assert_eq!(nodes[0]["kind"], "risk");
-    assert_eq!(nodes[0]["tags"], json!(["changed", "risk"]));
-    assert_eq!(nodes[1]["body"], "Broke 1. cargo could not start.");
-    assert_eq!(nodes[1]["actions"][0]["id"], MUTATE_ACTION_ID);
+fn both() -> Value {
+    json!({
+        "results": [
+            { "node": "sym:a", "sentence": "No test notices.", "risk": true, "caught": false },
+            { "node": "sym:b", "sentence": "A test fails.", "risk": false, "caught": true },
+        ],
+        "summary": "Broke 2.",
+        "errors": ["cargo could not start."],
+    })
 }
 
 #[test]
-fn only_a_walkthrough_with_the_item_is_kept_and_closing_drops_it() {
-    let mutations = Mutations::default();
-    let target = mutable().target;
+fn each_function_says_its_result_and_the_first_box_the_rest() {
+    let ended = open().ended(&json!(1), both()).unwrap();
 
-    mutations.opened(&json!(1), &target, "b", "h", &json!([{ "id": "sym:a" }]));
-    mutations.opened(
-        &json!(2),
-        &target,
-        "b",
-        "h",
-        &json!([{ "id": MUTATE_NODE_ID }]),
-    );
+    let a = node(&ended, "sym:a");
+    assert_eq!(a["body"], "Changed.\nNo test notices.");
+    assert_eq!(a["kind"], "risk");
+    assert_eq!(a["tags"], json!(["changed", "risk"]));
+    assert_eq!(a["card"]["lines"][0][1]["text"], " · no test notices");
+    let b = node(&ended, "sym:b");
+    assert_eq!(b["kind"], "explain");
+    assert_eq!(b["card"]["lines"][0][1]["text"], " · tests protect it");
+    let first = node(&ended, SUMMARY_NODE_ID);
+    assert_eq!(first["body"], "All of it.\nBroke 2. cargo could not start.");
+    assert_eq!(ended["actions"][0]["hint"], MUTATE_HINT);
+    assert_eq!(ended["actions"][0]["key"], "t");
+}
+
+#[test]
+fn another_run_replaces_what_the_one_before_said() {
+    let mutations = open();
+    let _ = mutations.ended(&json!(1), both()).unwrap();
+    let ended = mutations
+        .ended(&json!(1), json!({ "errors": ["No."] }))
+        .unwrap();
+
+    assert_eq!(node(&ended, "sym:a"), &function("sym:a"));
+    assert_eq!(node(&ended, SUMMARY_NODE_ID)["body"], "All of it.\nNo.");
+    assert_eq!(ended["actions"][0]["hint"], NOTHING_HINT);
+}
+
+/// The agent's explanations can come after the results.
+#[test]
+fn a_node_that_changes_later_keeps_its_result() {
+    let mutations = open();
+    let _ = mutations.ended(&json!(1), both()).unwrap();
+    let mut explained = function("sym:a");
+    explained["body"] = json!("The agent says: Why.\n\nChecked:\nChanged.");
+    let other = json!({ "id": "file:b" });
+
+    let shown = mutations.changed(&json!(1), vec![explained, other.clone()]);
+
+    let body = "The agent says: Why.\n\nChecked:\nChanged.\nNo test notices.";
+    assert_eq!(shown[0]["body"], body);
+    assert_eq!(shown[0]["card"]["lines"][0].as_array().unwrap().len(), 2);
+    assert_eq!(shown[1], other);
+}
+
+#[test]
+fn a_full_box_cuts_the_agents_words_and_not_the_result() {
+    let words = "w".repeat(MAX_NODE_BODY_CHARS);
+    let body = with_fact(&format!("{words}\n\nChecked:\nOne."), "No test notices.");
+    assert_eq!(body.chars().count(), MAX_NODE_BODY_CHARS);
+    assert!(body.ends_with("\n\nChecked:\nOne.\nNo test notices."));
+}
+
+#[test]
+fn only_a_map_with_the_key_is_kept_and_closing_drops_it() {
+    let mutations = open();
+    let without = json!({ "nodes": [function("sym:a")], "actions": [] });
+    mutations.opened(&json!(2), &target(), ("b", "h"), &without);
     let kept: Vec<String> = mutations.lock().keys().cloned().collect();
-    mutations.closed(&json!({ "flow": 2 }));
+    assert_eq!(kept, ["1"]);
 
-    assert_eq!(kept, ["2"]);
+    mutations.closed(&json!({ "flow": 1 }));
     assert!(mutations.lock().is_empty());
+    assert!(mutations.ended(&json!(1), both()).is_none());
 }

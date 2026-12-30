@@ -64,6 +64,7 @@ mod env_overlay;
 mod envrc;
 mod envrc_word;
 pub mod git_shim;
+mod long_run;
 #[cfg(unix)]
 pub mod mcp_bridge;
 pub mod path_guard;
@@ -111,6 +112,7 @@ pub use self::env_guards::is_secret_env_name;
 pub use self::env_overlay::HIDDEN_VALUE;
 pub use self::envrc::watch_envrc;
 pub use self::git_shim::{GIT_SHIM_SAFETY_ARGS, GitShimDecision, classify_git};
+pub use self::long_run::LongRun;
 pub use self::path_guard::{MAX_SYMLINK_DEPTH, PathEscapeError, confine_path};
 pub use self::place::{Sandbox, Sandboxes};
 pub use self::policy::{
@@ -126,7 +128,7 @@ pub use self::worktree_guards::is_guarded_in_worktree;
 pub use self::zone_specs::{
     COMMAND_TMP, DEFAULT_CONSOLE_TIMEOUT, MAX_ZONE_C_OUTPUT_BYTES, PROTECTED_WORKTREE_DIRS,
     PROTECTED_WORKTREE_FILES, RunOutcome, SandboxError, StubGuard, ZoneASpec, ZoneCSpec, ZoneGit,
-    is_mount_placeholder,
+    ZoneTool, is_mount_placeholder,
 };
 pub use self::zones::{EgressHost, EgressHostError, Zone};
 pub use run_capped::find_executable;

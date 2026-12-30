@@ -76,16 +76,21 @@ impl TreeIndex {
     /// no nodes; names that pointed into them count as unresolved).
     #[must_use]
     pub fn graph(&self) -> SymbolGraph {
-        let inputs: Vec<_> = self
-            .files
-            .values()
-            .filter_map(|file| match file {
-                FileIndex::Symbols { symbols, refs } => Some((symbols, refs)),
-                FileIndex::Skipped(_) => None,
-            })
-            .collect();
-        SymbolGraph::build_with_crates(&inputs, &self.crates)
+        graph_of(&self.files, &self.crates)
     }
+}
+
+/// The resolved symbol graph of `files`, by path, in the crates `crates`
+/// names.
+pub(crate) fn graph_of(files: &BTreeMap<String, FileIndex>, crates: &CrateNames) -> SymbolGraph {
+    let inputs: Vec<_> = files
+        .values()
+        .filter_map(|file| match file {
+            FileIndex::Symbols { symbols, refs } => Some((symbols, refs)),
+            FileIndex::Skipped(_) => None,
+        })
+        .collect();
+    SymbolGraph::build_with_crates(&inputs, crates)
 }
 
 /// Why a tree could not be indexed.
@@ -384,7 +389,7 @@ const fn should_cache(index: &BlobIndex) -> bool {
 
 /// One file's view of its blob's answer. The path was checked by the tree
 /// listing; [`FileSymbols::new`] checks it again with the records.
-fn file_index(path: String, answer: &BlobIndex) -> FileIndex {
+pub(crate) fn file_index(path: String, answer: &BlobIndex) -> FileIndex {
     match answer {
         BlobIndex::Symbols { symbols, refs } => FileSymbols::new(path, symbols.clone()).map_or(
             FileIndex::Skipped(SkipCause::InvalidSymbols),

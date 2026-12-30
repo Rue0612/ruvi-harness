@@ -185,7 +185,8 @@ impl Replayed {
             }
             // Whether a note is valid is asked of each tree, and its strength
             // is computed from these when it is ranked (§5).
-            EventKind::Served { .. } | EventKind::Invalidated { .. } => {}
+            EventKind::Served { note_id, .. } => self.history.read(&note_id, event.at_ms),
+            EventKind::Invalidated { .. } => {}
         }
     }
 }
@@ -410,7 +411,7 @@ impl Memory {
         Ok(())
     }
 
-    fn mark(
+    pub(super) fn mark(
         &mut self,
         at_ms: u64,
         id: &str,

@@ -18,7 +18,7 @@ use crate::models_view::ask;
 use ruvi_harnessd::client::ClientError;
 
 /// Shown, dimmed, while its box is empty, here and in the start screen.
-pub(crate) const PLACEHOLDER: &str = "Message the project; <CR> sends";
+pub(crate) const PLACEHOLDER: &str = "Message the project; Enter sends";
 
 impl Target {
     /// The chat of the project at `root`.
