@@ -14,8 +14,8 @@ use crate::agent_rules::{self, MAX_PROJECT_RULES_BYTES, PROJECT_RULES_FILE};
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_turn_asks::TurnAsks;
-use crate::agents::{AGENTS_DIR, AgentInfo, AgentSlot, Claim, LaunchInputs, launch};
-use crate::agents_launch::LaunchError;
+use crate::agents::{AgentInfo, AgentSlot, Claim, LaunchInputs, launch};
+use crate::agents_launch::{LaunchError, harness_mcp_servers};
 use crate::backend::BackendCapabilities;
 use crate::chats::{Chat, ChatKey, Hold, Talk, WorksFor, now};
 use crate::config_backends::BackendConfig;
@@ -27,11 +27,12 @@ use crate::supervisor::{
     AGENT_ERROR, CHAT_ERROR, NOT_SIGNED_IN, RpcError, RpcResult, Supervisor, WORKTREE_ERROR,
     err_code, parse_params,
 };
-use crate::supervisor_agent::{AgentIdParams, ConsolePlace};
+use crate::supervisor_agent::AgentIdParams;
 use crate::supervisor_models::check_name;
 use crate::supervisor_project_chat::{is_project_chat, only_answers};
+use crate::supervisor_tools::ConsolePlace;
 use crate::worktrees::closed::delete;
-use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore, project_key};
+use crate::worktrees::{AgentGit, AgentWorktree, WorktreeStore};
 
 #[path = "supervisor_start_tools.rs"]
 mod tools;
@@ -327,18 +328,16 @@ impl Supervisor {
             let problem = "cannot find the ruvi-harnessd executable";
             (AGENT_ERROR, problem.to_owned())
         })?;
-        let data_dir = self.collective.data_dir();
-        let agent_dir = data_dir
-            .join(AGENTS_DIR)
-            .join(project_key(store.repo_root()))
-            .join(&worktree.id);
+        let agent_dir = self.agents_dir(store).join(&worktree.id);
         let git = AgentGit::new(agent_dir.join(GIT_DIR));
+        let plugins = self.installed_tools(start.reads.is_some())?;
+        let mcp_servers = harness_mcp_servers(&own_program, &plugins);
         let turn_mode = Arc::new(TurnMode::default());
         let asks = Arc::new(TurnAsks::default());
         let commands = RunStop::default();
         let diagnostics = Arc::new(EditorDiagnostics::new(worktree.path.clone()));
         let marked = Arc::new(MarkedMessages::default());
-        let stats = Arc::new(AgentStats::open(data_dir, &worktree.id));
+        let stats = Arc::new(AgentStats::open(self.collective.data_dir(), &worktree.id));
         let place = ConsolePlace {
             repo_root: store.repo_root(),
             backend,
@@ -350,6 +349,7 @@ impl Supervisor {
             agent_dir: &agent_dir,
             own_program: &own_program,
             commands: commands.clone(),
+            plugins,
         };
         let (tools, accepted, notes) = self.console_tools(place, &turn_mode, &asks);
         let accepted = Arc::new(accepted);
@@ -375,6 +375,7 @@ impl Supervisor {
             own_program: &own_program,
             lease_id: start.lease_id,
             mcp_service: tools,
+            mcp_servers,
             turn_mode,
             asks,
             commands,

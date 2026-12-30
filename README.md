@@ -91,6 +91,7 @@ Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`
 | `:harness` | The project's chat, where you ask about all of it. The first time, the start screen takes your message |
 | `:harnessnew` | Start screen: write what you want, and a new agent starts on it |
 | `:harness map` | Map of the running agents, in every project with a Ruvi open, and of your teams with their goals |
+| `:harness plan` | The project's plan: a map of its tasks by stage, and a board (`b`). `<CR>` on the plan's card copies the tasks of your `TASKS.md`, after your yes |
 | `:harness teams` | All the project's teams: the harness suggests them from the code, and you change and confirm them |
 | `:harnessworktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:harness start {agent}` | Start an agent in a new worktree |
@@ -128,7 +129,7 @@ Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`
 - **Questions about Ruvi:** ask any agent how to do something in Ruvi. Its `ruvi_help` tool answers from the `:help` of the version you have, with the keys you set and the commands of your plugins. It needs the `help-read` permission, which gives nothing else: without it the agent says how to allow it. What the tool answers goes to the agent's AI provider, but never text you wrote in `config.toml` ([decision 0078](./docs/decisions/0078-an-agent-asks-ruvis-help.md)). Needs Ruvi 0.3.0 or later.
 - **Reject reasons:** what you write when you reject a change goes to the agent with your next message.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. The agent that did the work says there what each change does and why, after what the harness checked, and the chat shows how much that cost (`explain_reviews = false` turns it off). A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. A file the agent deleted has a card too, and goes to the trash only if you accept and finish ([decision 0076](./docs/decisions/0076-a-review-holds-deleted-files.md)). Conflicts, and binary or large files, are listed, for you to copy from the worktree.
-- **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
+- **Test the tests:** press `t` on that map, or right-click it. The harness breaks each changed function on purpose, and its box says whether a test noticed ([design](./docs/reviewer-design.md)).
 - **History:** an agent's `git log` starts at the version it started from ([why](./docs/decisions/0018-git-directory-per-agent.md)).
 - **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out. The exceptions are `.env` and `.envrc`: in the `.env` at the top the agent sees only the names, with fake values and no comments, and the others (`.env.local`, or a `.env` in a folder) and every `.envrc` look empty ([decision 0066](./docs/decisions/0066-an-agent-sees-nothing-of-envrc.md)). Only those that end in `.example`, `.sample` or `.template` show as they are. The Git history the agent sees has no text of these files either ([decision 0067](./docs/decisions/0067-git-shows-no-env-text.md)). Tests the agent runs get the fake values too, even for a port, and may fail because of it. With an API key (`inject`), the agent is also stopped if it sends the model a value of the `.env` or `.envrc` at the top whose name says it is sensitive, or one that looks like a credential, such as an address with a password or long random text ([decision 0064](./docs/decisions/0064-an-agent-sees-no-env-value.md)). With a subscription those requests can't be checked: see [Secrets](#secrets).
 
@@ -145,7 +146,7 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `on_quota_exhausted` | `"ask"` | When the plan of an AI runs out: `"ask"`. `"wait"` and `"fallback"` are reserved and rejected at startup until wired |
 | `fallback_agents` | `[]` | Agent ids to try, in order, with `"fallback"` |
 | `max_global_agents` | `4` | Agents at once, in all projects |
-| `max_global_commands` | `4` | Agent commands at once, in all projects |
+| `max_global_commands` | `4` | Agent commands at once, in all projects. An added tool counts while it is open |
 | `max_disk_bytes` | `10737418240` | Disk that the agents' worktrees and builds may take, in all projects (10 GiB). Above it, the project's finished worktrees go first, and if that is not enough no agent gets a new worktree; those that run go on. ([decision 0071](./docs/decisions/0071-the-disk-limit-counts.md)) |
 | `max_session_tokens` | `2000000` | Tokens for all agents in a day, without those the provider read again from its cache ([decision 0094](./docs/decisions/0094-cached-tokens-count-only-in-the-cost.md)), until you choose another limit in the harness. The count survives closing Ruvi, and goes back to zero with the first thing you ask for on a new day ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)) |
 | `max_session_cost_micros` | `25000000` | Cost for all agents in a day, counted the same way, in millionths of a dollar ($25), until you choose another limit in the harness |
@@ -300,6 +301,18 @@ kind    = "driver"
 command = ["my-agent-driver"]
 sites   = ["api.example.com"]
 ```
+
+### Tools for agents
+
+You can give every agent more tools. Each is a `[plugin.ruvi-harness.config.tools.<id>]` table, and a program that Ruvi installs from its releases as it does a driver ([decision 0114](./docs/decisions/0114-tools-you-add-speak-mcp.md)).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url`, `version` | required | The tool's repository, and which releases |
+| `allow` | `[]` | What it may have: `"terminal"` opens terminals inside its sandbox, and `"run-project"` runs what the agent built, as `cargo test` does |
+| `idle_secs` | `300` | Seconds without use after which it is closed |
+
+A tool runs in a sandbox like the agents' commands: the agent's worktree, no network, no key or login. If a version needs more than you allow, or the tool isn't installed, no agent starts and the message says what to do. In Plan no tool runs. To write one, see [`docs/tools.md`](./docs/tools.md).
 
 ### Spend caps
 

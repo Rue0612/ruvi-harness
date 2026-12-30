@@ -5,7 +5,7 @@
 //! `contains` edges are structure, not use: a changed method does not
 //! change what its siblings do, so they are not followed.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::graph::{Coverage, EdgeKind, NodeId, SymbolGraph};
 
@@ -24,7 +24,7 @@ pub struct BlastRadius {
     pub affected: BTreeMap<NodeId, u32>,
     /// Affected symbols reached only through an ambiguous edge: they may
     /// not depend on the change at all.
-    pub uncertain: usize,
+    pub uncertain: BTreeSet<NodeId>,
     /// The graph's resolution counts, so callers see how much is missing.
     pub coverage: Coverage,
 }
@@ -62,7 +62,11 @@ impl SymbolGraph {
             best.remove(node);
         }
         BlastRadius {
-            uncertain: best.values().filter(|(_, certain)| !certain).count(),
+            uncertain: best
+                .iter()
+                .filter(|(_, (_, certain))| !certain)
+                .map(|(node, _)| *node)
+                .collect(),
             affected: best
                 .into_iter()
                 .map(|(node, (hops, _))| (node, hops))

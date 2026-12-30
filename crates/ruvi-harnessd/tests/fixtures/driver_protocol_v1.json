@@ -53,6 +53,7 @@
             "read_slice",
             "read_symbol",
             "repo_map",
+            "find_uses",
             "list_files",
             "search_text",
             "propose_team",
