@@ -29,7 +29,7 @@ The same thing does not always look or behave the same. A new look starts from t
 
 | Thing | How it differs |
 | --- | --- |
-| Key hints | `<CR> open  q close` in windows, `Enter open · … · Esc close` in the pending list, `j/k move · Enter choose · Esc cancel` in dialogs |
+| Key hints | `Enter open   q close` in windows, `Enter open · … · Esc close` in the pending list, `j/k move · Enter choose · Esc cancel` in dialogs |
 | Moving | Written `j k`, `jk`, `j/k`, `hjkl`, or not at all |
 | Closing | `q close`, `Esc close`, `Esc cancel`, `q back` |
 | Selected line | `❯` in windows, dialogs and cards; a bar on the left in the start screen's menu |
