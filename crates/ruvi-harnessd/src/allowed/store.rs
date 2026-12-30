@@ -6,6 +6,7 @@
 //! of an agent sees the file. It is a setting, not a record of work, so it
 //! stays until the user removes it.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use super::change::{Change, TooMuch, between, fits};
 use super::command::{CommandError, ExactCommand};
 use super::files::{FileError, Named, look};
 use crate::private_store::write_whole;
@@ -132,9 +134,27 @@ impl Allowed {
             .collect()
     }
 
-    /// The paths it names.
-    pub fn paths(&self) -> impl Iterator<Item = &str> {
-        self.files.keys().map(String::as_str)
+    /// How each file it names is other than `old` says of its path. One that
+    /// `old` can't read counts too.
+    ///
+    /// # Errors
+    /// When that is too much for the user to read.
+    pub fn changes_from<'a>(
+        &self,
+        old: impl Fn(&str) -> Option<Cow<'a, Named>>,
+    ) -> Result<Vec<Change>, TooMuch> {
+        let changes = self.files.iter().filter_map(|(path, now)| {
+            let was = old(path);
+            (was.as_deref() != Some(now)).then(|| between(path, was.as_deref(), now))
+        });
+        let changes: Vec<Change> = changes.collect();
+        fits(&changes).then_some(changes).ok_or(TooMuch)
+    }
+
+    /// What stood at `path`, one that it names, when the user allowed it.
+    #[must_use]
+    pub fn named(&self, path: &str) -> Option<&Named> {
+        self.files.get(path)
     }
 
     /// The path and the text of each file it names, as the user allowed them.

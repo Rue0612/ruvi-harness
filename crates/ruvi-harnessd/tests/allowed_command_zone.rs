@@ -27,6 +27,13 @@ use zone_c::{Leases, zone};
 /// What the agent does between the check of the files and the run.
 type Meanwhile = fn(&Path);
 
+/// Hears of the commands that stopped. The user isn't there.
+struct Nobody;
+
+impl ruvi_harnessd::allowed::request_tool::AskAccess for Nobody {
+    fn ask(&self, _: collective::team::Call) {}
+}
+
 #[derive(Debug)]
 struct Hostile {
     zone: ZoneCAllowed,
@@ -95,6 +102,7 @@ impl Fixture {
                 agent: "claude-1".to_owned(),
             },
             worktree,
+            asks: Arc::new(Nobody),
         };
         let tool = AllowedCommandTool::new(project, Box::new(runner), mode);
         let answer = tool.execute(&json!({ "command": command }))?;

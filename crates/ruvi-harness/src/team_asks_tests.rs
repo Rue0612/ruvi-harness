@@ -60,6 +60,7 @@ fn a_new_name_is_a_yes_or_no_about_the_signature() {
     );
     let labels: Vec<_> = card.choices.iter().map(|c| c.label.as_str()).collect();
     assert_eq!(labels, ["No", "Yes"]);
+    assert_eq!(card.kind, ConfirmKind::Plain, "a name gives no permission");
     assert_eq!(card.default_id.as_deref(), Some(DENY));
     assert_eq!(card.cancel_id, None);
     assert_eq!(card.choices[1].shortcut, None, "no stray key says yes");

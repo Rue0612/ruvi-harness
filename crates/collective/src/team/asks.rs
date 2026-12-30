@@ -61,6 +61,23 @@ impl Call {
         }
     }
 
+    /// Asks whether the allowed `command` may run again: a file it names
+    /// changed. The agent wrote none of it.
+    #[must_use]
+    pub fn changed(command: &str) -> Self {
+        Self {
+            tool: TOOL_REQUEST_ACCESS.to_owned(),
+            summary: String::new(),
+            input: command.to_owned(),
+        }
+    }
+
+    /// The command of [`Self::changed`].
+    #[must_use]
+    pub fn changed_command(&self) -> Option<&str> {
+        (self.is_access() && !self.input.is_empty()).then_some(&*self.input)
+    }
+
     /// Whether it asks for access to a command. No yes is enough for it.
     #[must_use]
     pub fn is_access(&self) -> bool {
@@ -164,8 +181,9 @@ impl Team {
         Ok(Asked::Waits)
     }
 
-    /// `agent` asks for access to a command, and says `why`. Whether the
-    /// user is asked, which the agent must not know.
+    /// `agent` needs the user for a command: `call` is a [`Call::access`] or
+    /// a [`Call::changed`]. Whether the user is asked, which the agent must
+    /// not know.
     ///
     /// # Errors
     ///
@@ -173,14 +191,13 @@ impl Team {
     pub fn request_access(
         &mut self,
         agent: &str,
-        why: &str,
+        call: Call,
         limits: AccessLimits,
     ) -> Result<bool, TeamError> {
         let task = self.task_of(agent).ok_or(TeamError::NotItsAgent)?;
         let task = task.to_owned();
         let work = self.work_mut(&task)?;
         let waiting = work.asks().filter(|call| call.is_access()).count();
-        let call = Call::access(why);
         let known = work.asks().any(|open| *open == call);
         if known || waiting >= limits.waiting || work.access_asked >= limits.each_task {
             return Ok(false);

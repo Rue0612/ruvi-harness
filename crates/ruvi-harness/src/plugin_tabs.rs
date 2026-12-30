@@ -17,6 +17,7 @@ use crate::chat_feed::Feed;
 use crate::chat_history::{find, place};
 use crate::chats_view::Source;
 use crate::commands::Subcommand;
+use crate::commands_view::{COMMANDS, CommandsView};
 use crate::home::{self, About};
 use crate::home_sign_ins::SIGN_INS;
 use crate::limits_view::{Agent, LimitsView};
@@ -31,6 +32,7 @@ pub(super) struct Windows {
     pub(super) models: ModelsView,
     limits: LimitsView,
     notices: NoticesView,
+    pub(super) commands: CommandsView,
 }
 
 impl Plugin {
@@ -53,6 +55,7 @@ impl Plugin {
             Some(home::MODELS) => self.show_models(None),
             Some(SIGN_INS) => self.show_sign_ins(None),
             Some(home::LIMITS) => self.show_limits(None),
+            Some(COMMANDS) => self.show_commands(),
             Some(NOTICES) => self.show_notices(),
             _ => {}
         }
@@ -83,6 +86,7 @@ impl Plugin {
         self.windows.models.closed(&params);
         self.windows.limits.closed(&params);
         self.windows.notices.closed(&params);
+        self.commands_closed(&params);
         self.teams.view_closed(&params);
         self.worktrees.closed(params);
     }
@@ -92,6 +96,7 @@ impl Plugin {
         self.windows.models.resized(&self.host, params);
         self.windows.limits.resized(&self.host, params);
         self.windows.notices.resized(&self.host, params);
+        self.windows.commands.resized(&self.host, params);
         self.saved.resized(&self.host, params);
         self.home.sign_ins.resized(&self.host, params);
         self.teams.resized(&self.host, params);
@@ -126,7 +131,9 @@ impl Plugin {
         if self.teams.key(&self.host, &params) || self.chats.access.key(&self.host, &params) {
             return;
         }
-        if self.map.plans.key(&self.host, &self.chats, &params) {
+        let commands = &self.windows.commands;
+        if commands.key(&self.host, &params) || self.map.plans.key(&self.host, &self.chats, &params)
+        {
             return;
         }
         if let Some(asked) = self.windows.models.key(&self.host, &params) {

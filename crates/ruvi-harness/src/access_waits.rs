@@ -11,6 +11,14 @@ use crate::team_list::{Access, Teams};
 /// The kind of the item: something waits for the user's yes.
 const KIND: &str = "permission";
 
+/// What the list says of it.
+fn text(access: &Access) -> String {
+    match &access.command {
+        Some(command) => format!("Changed: {command}"),
+        None => format!("Asks for access: {}", access.why),
+    }
+}
+
 /// Names `access` in the list.
 fn id(access: &Access) -> String {
     let root = access.repo_root.display();
@@ -27,7 +35,7 @@ pub fn listed(teams: &Teams, root: &Path) -> Vec<(UiPendingItem, Access)> {
         UiPendingItem {
             id: id(access),
             kind: KIND.to_owned(),
-            text: one_line(&format!("Asks for access: {}", access.why)),
+            text: one_line(&text(access)),
             place: one_line(&team_place(team, &access.id)),
         }
     };

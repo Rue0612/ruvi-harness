@@ -24,9 +24,7 @@ A window with the reason and an empty field. Nothing the agent wrote gets to the
 
 ### 3. Allowing it
 
-The exact command alone. `Only this time` is selected at first. When a file it names isn't the same in your project, the window says which, and `Change the command` is selected instead.
-
-![Allowing a command whose script the agent wrote](https://raw.githubusercontent.com/Rue0612/ruvi-media/30b83a8140a9e00316165d01d38911d5c28f3e49/ruvi-harness/request-access/3-allow.png)
+The exact command alone. `Only this time` is selected at first. When a file it names isn't the same in your project, the window shows what differs, as in state 5, and nothing is chosen for you.
 
 ### 4. After it
 
@@ -34,11 +32,22 @@ The card says what you allowed. In a chat the agent hears of it with your next m
 
 ![The agent ran it](https://raw.githubusercontent.com/Rue0612/ruvi-media/30b83a8140a9e00316165d01d38911d5c28f3e49/ruvi-harness/request-access/5-ran.png)
 
+### 5. A command you allowed has changed
+
+`Always` stops when a file that the command names changes. The agent hears that it doesn't run, and a card asks you.
+
+![The card](https://raw.githubusercontent.com/Rue0612/ruvi-media/70b0e1eadd9459347abb531528ab7b5a01193db8/ruvi-harness/allowed-commands/changed-card.png)
+
+The window opens on the change: removed lines, added lines, and three lines around them. Nothing is cut. A change too long to read here can't be allowed. `Only this time` runs it once and leaves the list as it was. `Always` keeps the new file.
+
+![What changed in the script](https://raw.githubusercontent.com/Rue0612/ruvi-media/70b0e1eadd9459347abb531528ab7b5a01193db8/ruvi-harness/allowed-commands/changed-window.png)
+
 ## Actions
 
 | Where | Action | Key |
 | --- | --- | --- |
 | Card | Write the command | `w` |
+| Card of a changed command | See the change | `s` |
 | Card | Deny | `d` |
 | Window | Send the command | `<CR>` in the field |
 | Window | Go to `Deny`, below the field | `<Tab>` |
@@ -49,7 +58,7 @@ The request is also in the [pending list](pending.md), as `permission`, and the 
 
 ## Colors
 
-The [chat's](chat.md) for the card. In the window, by style: `Muted` for what the harness explains, `Accent` for the command, `Warn` for a file that differs, `Error` for a command that can't be allowed.
+The [chat's](chat.md) for the card. In the window, by style: `Muted` for what the harness explains, `Accent` for the command, `Warn` for a file that differs, `Ok` and `Error` for its added and removed lines, `Error` for a command that can't be allowed.
 
 ## Kinds of box
 
@@ -66,9 +75,5 @@ A card in the chat, then a window.
 | Decided | Record |
 | --- | --- |
 | The agent never suggests the command | [0102](../decisions/0102-an-agent-asks-for-a-command.md) |
+| A changed file stops it and shows the change; what you allowed is in [a list](commands.md) | [0112](../decisions/0112-you-see-and-remove-what-you-allowed.md) |
 | What a command can do | [0101](../decisions/0101-commands-you-allow-are-exact.md) |
-
-## Not built yet
-
-- The list of what you allowed in a project, to take one away.
-- The change of a file, when a command stops because of it.

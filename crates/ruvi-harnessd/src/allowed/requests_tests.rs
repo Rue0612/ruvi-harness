@@ -27,23 +27,32 @@ fn texts(of: &[Allowed]) -> Vec<&str> {
 fn an_agent_can_only_fill_its_own_places() {
     let requests = AccessRequests::default();
     let (one, two) = (who("claude-1"), who("claude-2"));
-    assert!(requests.ask(&one, "generate", LIMITS));
-    assert!(!requests.ask(&one, "generate", LIMITS), "the same");
-    assert!(!requests.ask(&one, "deploy", LIMITS), "one waits");
-    assert!(requests.ask(&two, "generate", LIMITS));
+    assert!(requests.ask(&one, Call::access("generate"), LIMITS));
+    assert!(
+        !requests.ask(&one, Call::access("generate"), LIMITS),
+        "the same"
+    );
+    assert!(
+        !requests.ask(&one, Call::access("deploy"), LIMITS),
+        "one waits"
+    );
+    assert!(requests.ask(&two, Call::access("generate"), LIMITS));
     let waiting = requests.waiting();
     assert_eq!(waiting.len(), 2);
 
     assert!(!requests.answered(&two, &waiting[0].1.id), "not its own");
     assert!(requests.answered(&one, &waiting[0].1.id));
     assert!(!requests.answered(&one, &waiting[0].1.id), "only once");
-    assert!(requests.ask(&one, "deploy", LIMITS));
+    assert!(requests.ask(&one, Call::access("deploy"), LIMITS));
     let id = requests.waiting()[0].1.id.clone();
     assert_ne!(id, waiting[0].1.id, "an id is not given twice");
     let _ = requests.answered(&one, &id);
-    assert!(!requests.ask(&one, "more", LIMITS), "two each turn");
+    assert!(
+        !requests.ask(&one, Call::access("more"), LIMITS),
+        "two each turn"
+    );
     let _ = requests.turn_starts(&one);
-    assert!(requests.ask(&one, "more", LIMITS));
+    assert!(requests.ask(&one, Call::access("more"), LIMITS));
 }
 
 #[test]
@@ -76,7 +85,7 @@ fn a_command_allowed_once_is_used_up() {
 fn nothing_is_left_for_the_next_agent_of_the_same_id() {
     let requests = AccessRequests::default();
     let one = who("claude-1");
-    let _ = requests.ask(&one, "generate", LIMITS);
+    let _ = requests.ask(&one, Call::access("generate"), LIMITS);
     requests.allow_once(&one, command("typos docs"));
     requests.tell(&one, "news".to_owned());
     assert!(requests.forget(&one.root, &one.agent));

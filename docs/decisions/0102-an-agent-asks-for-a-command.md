@@ -4,7 +4,7 @@ Accepted, 2026-12-29. Follows [0101](./0101-commands-you-allow-are-exact.md) and
 
 **Decision:**
 - **The agent only says why,** with the `request_access` tool: one text of up to 300 characters. It is shown to you as a quote. It never fills the field, runs or decides anything.
-- **You write the command,** then see it alone before you allow it: only this time (selected at first) or always in this project. The harness names each file in it that isn't the same as in your project, and then allowing isn't what is selected.
+- **You write the command,** then see it alone before you allow it: only this time (selected at first) or always in this project. The harness shows how each file in it is not the same as in your project ([0112](./0112-you-see-and-remove-what-you-allowed.md)), and then allowing isn't what is selected.
 - **A yes is for what you read.** When a file of the command changes between the two, the daemon refuses the yes and asks you to look again.
 - **The agent's answer is always the same:** the request was noted. It isn't told whether you saw it, said no, or had too many. What you allow is in the news of its next turn, and in `allowed_command`.
 - **Few reach you:** one waits for each agent (`access_waiting`), and three for each task, or for each message in a chat (`access_each_task`).
@@ -16,7 +16,6 @@ Accepted, 2026-12-29. Follows [0101](./0101-commands-you-allow-are-exact.md) and
 
 **Limits:**
 - You can still copy a command out of the agent's reason. The label over it says who wrote it.
-- The harness tells you that a file differs from yours, and not how. The question about a changed file will show that.
 - A request of a chat is in memory, so it ends with the daemon.
 - The agent of a chat hears of a yes with your next message. Nothing starts its turn but you.
 

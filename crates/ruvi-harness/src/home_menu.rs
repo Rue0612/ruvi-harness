@@ -3,6 +3,7 @@
 use ruvi_plugin_sdk::protocol::{HomeItem, HomeItemKind, Style};
 
 use super::{CHATS, LIMITS, MAP, MODELS, State, WORKTREES};
+use crate::commands_view::COMMANDS;
 use crate::home_sign_ins::line;
 use crate::models_rows::Choice;
 use crate::notices_view;
@@ -37,6 +38,15 @@ impl State {
                 action: CHATS.to_owned(),
                 note: count(self.chats),
                 ..item(&self.keys.chats, "Chats", HomeItemKind::Action)
+            },
+            HomeItem {
+                action: COMMANDS.to_owned(),
+                note: count(self.commands),
+                ..item(
+                    &self.keys.commands,
+                    "Commands agents may run",
+                    HomeItemKind::Action,
+                )
             },
             HomeItem {
                 action: MODELS.to_owned(),

@@ -9,7 +9,8 @@ const LIMITS: AccessLimits = AccessLimits {
 };
 
 fn asks(team: &mut Team, why: &str) -> bool {
-    team.request_access(AGENT, why, LIMITS).unwrap()
+    team.request_access(AGENT, Call::access(why), LIMITS)
+        .unwrap()
 }
 
 /// What the agent hears once it opens again.
@@ -68,6 +69,23 @@ fn only_a_few_requests_reach_the_user() {
     let saved = serde_json::to_string(&team).unwrap();
     team = serde_json::from_str(&saved).unwrap();
     assert!(!asks(&mut team, "four"), "also after a restart");
+}
+
+/// A command that stopped because its file changed fills the same places.
+#[test]
+fn a_changed_command_waits_like_a_request() {
+    let mut team = working();
+    let call = Call::changed("./gen.sh");
+    assert_eq!(call.changed_command(), Some("./gen.sh"));
+    assert_eq!(Call::access("./gen.sh").changed_command(), None);
+    let ask = |team: &mut Team| team.request_access(AGENT, call.clone(), LIMITS);
+    assert_eq!(ask(&mut team), Ok(true));
+    assert_eq!(ask(&mut team), Ok(false), "the same");
+    assert!(!asks(&mut team, "more"));
+    let words = team.answer_access(TASK, &Call::access("./gen.sh"), None);
+    assert_eq!(words, Err(TeamError::NotAsked));
+    team.answer_access(TASK, &call, None).unwrap();
+    assert!(asks(&mut team, "more"));
 }
 
 /// A driver can't make a request look like a call, or a call like a request:
