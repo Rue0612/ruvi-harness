@@ -61,6 +61,7 @@ pub(crate) fn wire(
         sockets,
         mounts: request.mounts.iter().map(mount).collect(),
         loopback: request.network != Network::None,
+        terminals: request.terminals,
         limits: limits(request.limits),
         ..services::SandboxRequest::default()
     })

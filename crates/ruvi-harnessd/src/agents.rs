@@ -19,8 +19,8 @@ use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_stop::{SharedBackend, end_backend};
 use crate::agent_turn_asks::TurnAsks;
-pub(crate) use crate::agents_launch::harness_mcp_servers;
 pub use crate::agents_launch::{LaunchError, LaunchInputs, launch};
+use crate::backend::mcp_server::McpServerSpec;
 use crate::backend::{BackendKind, CancelHandle};
 use crate::chats::{ChatKey, Hold};
 use crate::sign_in::Renewal;
@@ -118,6 +118,8 @@ pub struct AgentSlot {
     pub backend: SharedBackend,
     /// Cancels the turn in flight without the backend lock.
     pub cancel: CancelHandle,
+    /// The MCP servers that each of its sessions gets.
+    pub mcp_servers: Vec<McpServerSpec>,
     /// Quota lease held while the agent runs.
     pub lease_id: u64,
     /// How long a tool-permission ask waits before it counts as a no.

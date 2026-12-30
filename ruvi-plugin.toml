@@ -37,9 +37,11 @@ aarch64-macos = "ruvi-harness-indexer-aarch64-macos"
 
 # Agents that name a driver release (`url` and `version`) in
 # `[plugin.ruvi-harness.config.agents.<id>]` are installed by Ruvi as sidecars
-# (Ruvi decision 0025, harness decision 0006).
+# (Ruvi decision 0025, harness decision 0006). So are the tools for agents in
+# `[plugin.ruvi-harness.config.tools.<id>]` (Ruvi decision 0109, harness
+# decision 0114).
 [sidecars]
-config = "agents"
+config = ["agents", "tools"]
 
 [activation]
 commands = [{ name = "Harness", desc = "Go to the project's chat, and manage coding agents", complete = true, args = [

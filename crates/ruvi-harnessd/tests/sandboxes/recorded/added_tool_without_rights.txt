@@ -1,0 +1,53 @@
+--mount $ROOT/bare-tool/program/tool $ROOT/bare-tool/program/tool
+--hide $ROOT/bare-tool/worktree/.cargo
+--hide $ROOT/bare-tool/worktree/.claude
+--mount $ROOT/bare-tool/canary.env $ROOT/bare-tool/worktree/.env
+--mount /dev/null $ROOT/bare-tool/worktree/.envrc
+--mount $ROOT/bare-tool/git/gitlink $ROOT/bare-tool/worktree/.git
+--mount /dev/null $ROOT/bare-tool/worktree/.gitattributes
+--mount /dev/null $ROOT/bare-tool/worktree/.gitmodules
+--mount /dev/null $ROOT/bare-tool/worktree/.mcp.json
+--hide $ROOT/bare-tool/worktree/.ruvi
+--chdir $ROOT/bare-tool/worktree
+--setenv GIT_CONFIG_GLOBAL /dev/null
+--setenv PATH $ROOT/bin
+--setenv TMPDIR $ROOT/bare-tool/console/cmd-0
+--setenv XDG_CACHE_HOME $ROOT/bare-tool/console/cmd-0/cache
+--read /usr
+--read /lib
+--read /lib32
+--read /lib64
+--read /bin
+--read /sbin
+--read /etc
+--read /opt
+--read /nix/store
+--read /dev/urandom
+--read /dev/random
+--read /dev/zero
+--read /proc/self
+--read $ROOT/bare-tool/git/.git
+--read $ROOT/bare-tool/canary.env
+--read $ROOT/bin
+--read $ROOT/bare-tool/program/tool
+--write /dev/null
+--write $ROOT/bare-tool/worktree
+--write $ROOT/bare-tool/console/cmd-0
+--execute /lib
+--execute /lib32
+--execute /lib64
+--execute /usr/lib
+--execute /usr/lib32
+--execute /usr/lib64
+--execute /nix/store
+--execute /usr
+--execute /bin
+--execute /sbin
+--execute /opt
+--execute $ROOT/bare-tool/worktree
+--execute $ROOT/bin
+--execute $ROOT/bare-tool/program/tool
+--rlimit-cpu 300
+--rlimit-fsize 268435456
+--rlimit-nofile 1024
+-- $ROOT/bare-tool/program/tool
