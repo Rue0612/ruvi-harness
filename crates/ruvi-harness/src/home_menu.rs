@@ -6,6 +6,7 @@ use super::{CHATS, LIMITS, MAP, MODELS, State, WORKTREES};
 use crate::commands_view::COMMANDS;
 use crate::home_sign_ins::line;
 use crate::models_rows::Choice;
+use crate::notes_view::NOTES;
 use crate::notices_view;
 
 impl State {
@@ -45,6 +46,15 @@ impl State {
                 ..item(
                     &self.keys.commands,
                     "Commands agents may run",
+                    HomeItemKind::Action,
+                )
+            },
+            HomeItem {
+                action: NOTES.to_owned(),
+                note: count(self.notes),
+                ..item(
+                    &self.keys.notes,
+                    "Notes of the agents",
                     HomeItemKind::Action,
                 )
             },

@@ -167,7 +167,7 @@ impl Supervisor {
         let cargo = Arc::new(cargo.with_test_record(tests));
         let path = worktree.path.clone();
         let map = WorktreeMap::new(self.clone(), path, Arc::clone(&git), Arc::clone(&reads));
-        let notes = self.notes_for(repo_root, map.clone());
+        let notes = self.notes_for((repo_root, &worktree.id), map.clone(), &reads);
         let verify_tools = VerifyTools {
             git: Arc::clone(&git),
             cargo: Arc::clone(&cargo),

@@ -113,7 +113,7 @@ When it ends, the chat says what you kept. Your reject reasons go ahead of your 
 
 ### 6. What waits for you
 
-A question, a permission, an open review, unsent reasons and a failed turn count in `N pending`. `<C-n>` goes to the next one. `p`, `<leader>hp` or a click on the count lists them from every chat; `<CR>` goes to the message, `<C-t>` shows its card on the map ([Ruvi 0052](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0052-the-pending-list-leads-to-the-chat.md)).
+A question, a permission, an open review, unsent reasons, notes and a failed turn count in `N pending`. `<C-n>` goes to the next one. `p`, `<leader>hp` or a click on the count lists them from every chat; `<CR>` goes to the message, `<C-t>` shows its card on the map ([Ruvi 0052](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0052-the-pending-list-leads-to-the-chat.md)).
 
 ![What waits for you](https://raw.githubusercontent.com/Rue0612/ruvi-media/4c6092dc2ea5ec1a51532b71aac4ce3f436de5bb/ruvi-harness/screens-chat/06-pending.png)
 
@@ -147,6 +147,20 @@ The line says how the agent is doing: `●` `working`, `●` `needs you`, `✓` 
 ![Enter on that line opened the review of its work](https://raw.githubusercontent.com/Rue0612/ruvi-media/174a503a000944c061ef96dac4290f18a969923e/ruvi-harness/agents-from-chat/4-its-review.png)
 
 The agent's own chat starts with your message and, as a notice, the part it got.
+
+### 9. Notes of the agent
+
+An agent can write down a place or a command for the next ones. When it did, the turn ends with a line that waits, `2 notes to look at`. `<CR>` opens them as text, in a review of Ruvi that shows a list ([0103](../decisions/0103-memory-is-on-by-default.md)). Each note has its title, its text and the places it is about, which start with `at`. You change them as any text, and the keys of the review keep or leave out each one.
+
+![Two notes wait](https://raw.githubusercontent.com/Rue0612/ruvi-media/94279b93725039265c3d3f852115123f84f1d3ae/ruvi-harness/agent-notes/chat.png)
+
+![The notes as text, one kept and one being changed](https://raw.githubusercontent.com/Rue0612/ruvi-media/94279b93725039265c3d3f852115123f84f1d3ae/ruvi-harness/agent-notes/notes.png)
+
+When you finish, the line says what was kept. A note you left out is deleted. One with no answer, or that you changed into something that can't be checked, waits again with your text, and the line says why.
+
+![What came of them](https://raw.githubusercontent.com/Rue0612/ruvi-media/94279b93725039265c3d3f852115123f84f1d3ae/ruvi-harness/agent-notes/kept.png)
+
+![A changed note that was refused](https://raw.githubusercontent.com/Rue0612/ruvi-media/94279b93725039265c3d3f852115123f84f1d3ae/ruvi-harness/agent-notes/refused.png)
 
 ## Actions
 
@@ -223,6 +237,7 @@ Cards (questions and reviews), panels for blocks, a text box, notices, a popup w
 | Questions in the chat, after you stop typing | [Ruvi 0044](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0044-questions-wait-for-typing.md), [Ruvi 0045](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0045-questions-in-the-chat.md), [0026](../decisions/0026-tool-questions-in-the-chat.md) |
 | One chat for the project, which only reads and opens agents | [0110](../decisions/0110-one-chat-for-each-project.md), [0117](../decisions/0117-the-projects-chat-opens-agents.md), [Ruvi 0114](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0114-a-chat-shows-tasks-as-lines.md) |
 | Messages wait for the turn | [0027](../decisions/0027-messages-wait-for-the-turn.md) |
+| Notes open as text, to change before you keep them | [0103](../decisions/0103-memory-is-on-by-default.md) |
 | Images | [Ruvi 0060](https://github.com/Rue0612/ruvi/blob/main/docs/decisions/0060-images-in-a-plugin-chat.md), [0065](../decisions/0065-images-go-to-the-agent.md) |
 
 Each record lists what was rejected and why.

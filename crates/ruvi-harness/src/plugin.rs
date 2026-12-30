@@ -333,6 +333,7 @@ impl Plugin {
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
             Subcommand::SignIn(agent) => return self.show_sign_ins(agent),
+            Subcommand::Notifications => return self.show_notices(),
             Subcommand::Restart => return self.restart(),
             _ => {}
         }

@@ -74,6 +74,12 @@ mod models_view;
 #[cfg(unix)]
 mod news;
 #[cfg(unix)]
+mod notes;
+mod notes_edit;
+mod notes_review;
+mod notes_text;
+mod notes_view;
+mod notes_view_rows;
 mod notices;
 #[cfg(unix)]
 mod notices_view;
@@ -116,6 +122,8 @@ mod roadmap_view;
 mod sign_in_rows;
 #[cfg(unix)]
 mod sign_in_view;
+#[cfg(unix)]
+mod singleton_float;
 #[cfg(unix)]
 mod team_asks;
 mod team_card;

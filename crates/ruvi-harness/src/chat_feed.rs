@@ -54,6 +54,8 @@ pub enum Opens {
     File(String),
     /// A turn that failed. Seeing it is all there is to do.
     FailedTurn,
+    /// The notes of the chat's agent that wait.
+    Notes,
     /// The reasons that go with the user's next message.
     Reasons,
     /// A settled plan wait notice; opening it offers to change the choice.

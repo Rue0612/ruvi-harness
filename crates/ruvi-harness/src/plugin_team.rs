@@ -133,15 +133,15 @@ impl Doing {
                 };
             }
             DECIDE => match task {
-                Some(task) => return self.decide(task, on_task).await,
+                Some(task) => return Box::pin(self.decide(task, on_task)).await,
                 None => return,
             },
             ACCEPT => match task {
-                Some(task) => return self.mark_done(task, on_task).await,
+                Some(task) => return Box::pin(self.mark_done(task, on_task)).await,
                 None => return,
             },
             PLAN => return self.read_plan().await,
-            START => return self.start_plan().await,
+            START => return Box::pin(self.start_plan()).await,
             REFUSE => return self.refuse_plan().await,
             EDIT => return self.edit_plan().await,
             ASK => return self.ask_for_changes(&text).await,

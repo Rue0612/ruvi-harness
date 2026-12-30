@@ -84,7 +84,7 @@ The daemon writes each chat's capsule after every turn, and only the project's c
 
 ## 6. Memory
 
-See [`docs/memory-design.md`](./docs/memory-design.md), with its sources in §1. Not built yet beyond the file formats.
+See [`docs/memory-design.md`](./docs/memory-design.md), with its sources in §1. What is built is in [`TASKS.md`](./TASKS.md) (1.3).
 
 ## 7. Threats seen in other tools
 

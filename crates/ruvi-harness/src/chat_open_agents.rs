@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use ruvi_plugin_sdk::tokio::host::Host;
 
-use super::{Chat, Chats, Start, Target, focus_review};
+use super::{Chat, Chats, Start, Target, reviews};
 use crate::outcome::Agent;
 
 impl Chats {
@@ -31,7 +31,7 @@ impl Chats {
             let open = crate::plugin::open_chat(host.clone(), chats.clone(), target.clone(), start);
             open.await;
             if has_review && let Some(review) = chats.review_of(&target).await {
-                focus_review(&host, review).await;
+                reviews::focus(&host, review).await;
             }
         });
     }
