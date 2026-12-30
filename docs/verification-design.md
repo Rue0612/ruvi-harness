@@ -29,8 +29,10 @@ It takes no arguments, so an agent can't point it at other files.
 - A report is kept for each agent, by `(fingerprint, mode)`, and comes back marked `(cached)`.
 - `fingerprint = SHA-256(HEAD, then each changed path in order: path, deleted flag, SHA-256 of its content)`.
 - It's taken before and after the check, and cached only if both match.
-- No cache when a file can't be hashed or there are too many.
+- No cache when a file can't be hashed or there are too many, or when a step couldn't run, such as the check without a downloaded crate.
 - Ignored files don't count, so a build script that reads one can leave an old report. Any edit fixes that.
+
+**Rejected:** one agent using the report or the test results of another, as Ruvi's decision 0016 planned (2026-12-30). The answer is as short either way, so it saves time and no tokens. And an agent could change an ignored file, such as a built one, so that others read a false pass.
 
 ## 4. When it runs
 

@@ -15,6 +15,9 @@ use crate::review::{Work, assemble_review};
 use crate::review_accepted::Accepted;
 use crate::review_heads::Reviews;
 
+#[path = "review_rejoin_tests.rs"]
+mod rejoin;
+
 /// Long enough for a run that should not start to start.
 const QUIET: Duration = Duration::from_millis(100);
 
@@ -56,6 +59,11 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
                             "path": "a.rs", "outcome": "held",
                             "detail": "conflict in a.rs",
                         })
+                    } else if *current == CLASHES {
+                        json!({
+                            "path": "a.rs", "outcome": "held",
+                            "detail": "same lines",
+                        })
                     } else {
                         // Both changed the file: `MOVED` with the agent's line.
                         assert_eq!(*current, MOVED);
@@ -95,6 +103,8 @@ const NEW: &str = "a\nB\n";
 /// The user's file once another review was accepted, and that with `NEW`.
 const MOVED: &str = "top\na\nb\n";
 const JOINED: &str = "top\na\nB\n";
+/// The user's file once the line that the agent changed is another.
+const CLASHES: &str = "a\nother\n";
 /// The user's file when the daemon can't answer a join.
 const UNJOINABLE: &str = "the daemon dies\n";
 /// The user's file when `review/join` holds the only file due to conflict.
@@ -338,44 +348,6 @@ async fn an_out_of_date_run_is_not_shown() {
     let shown = fx.prove_green(1).await;
     assert_eq!(shown["upsertNodes"].as_array().unwrap().len(), 3);
     fx.quiet().await;
-}
-
-/// What the user accepted changed the file of the open review: Ruvi gets it
-/// joined with the new text before it is tested again, and its map says that
-/// both sides changed it.
-#[tokio::test]
-async fn an_accepted_change_to_the_same_file_joins_the_open_review_again() {
-    let mut fx = Fixture::new();
-    fx.open_ready(&[("a", 1), ("b", 2)]).await;
-    std::fs::write(fx.dir.path().join("a.rs"), MOVED).unwrap();
-    fx.end(1, 1);
-    // The user typed meanwhile: it is joined again.
-    let typed = fx.joined(2).await;
-    let error = json!({ "code": -32011, "message": "stale" });
-    fx.host
-        .complete(&json!({ "jsonrpc": "2.0", "id": typed["id"], "error": error }));
-    let update = fx.joined(2).await;
-    let edit = &update["params"]["changes"][0]["edits"][0];
-    assert_eq!(edit["text"], JOINED);
-    assert_eq!(edit["end"]["line"], 3);
-    let description = update["params"]["description"].as_str().unwrap();
-    assert!(
-        description.contains("Edited on both sides"),
-        "{description}"
-    );
-    fx.reply_ok(&update);
-
-    let map = fx.updated(2).await;
-    let nodes = map["upsertNodes"].as_array().unwrap();
-    assert_eq!(nodes.len(), 1);
-    assert_eq!(nodes[0]["kind"], "risk");
-    assert_eq!(nodes[0]["target"]["review"], 2);
-    assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
-    fx.prove_green(2).await;
-    // Accepted again with nothing changed: tested, not joined.
-    fx.open_ready(&[("c", 3)]).await;
-    fx.end(3, 1);
-    assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
 }
 
 #[path = "review_again_stale_tests.rs"]

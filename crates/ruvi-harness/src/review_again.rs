@@ -23,7 +23,7 @@ use crate::review_proofs::{
 };
 use crate::review_rejoin::{
     REJOIN_ACTION_ID, REJOIN_STALE_NODE_ID, RejoinOutcome, StaleReason, changed_nodes, rejoin,
-    stale_chat_note, stale_node, stale_warning,
+    replace_opened, stale_chat_note, stale_node, stale_warning,
 };
 use crate::review_words::{WRITING, ask};
 
@@ -185,12 +185,12 @@ impl Tests {
         let flow = &params["flow"];
         match params["action"].as_str() {
             Some(REJOIN_ACTION_ID) => {
-                if let Some(review) = self.review_of_flow(flow) {
+                if let Some((review, _)) = self.flow_state(flow) {
                     self.again(host, &[review]);
                 }
             }
             Some(PROOF_LOG_ACTION_ID) => {
-                let Some((review, errors)) = self.proof_errors_of_flow(flow) else {
+                let Some((review, errors)) = self.flow_state(flow) else {
                     return;
                 };
                 let host = host.clone();
@@ -216,22 +216,13 @@ impl Tests {
         }
     }
 
-    fn review_of_flow(&self, flow: &Value) -> Option<u64> {
+    fn flow_state(&self, flow: &Value) -> Option<(u64, Vec<String>)> {
         let state = lock(&self.0);
-        state
+        let entry = state
             .open
             .iter()
-            .find(|(_, w)| w.flow.as_ref() == Some(flow))
-            .map(|(&id, _)| id)
-    }
-
-    fn proof_errors_of_flow(&self, flow: &Value) -> Option<(u64, Vec<String>)> {
-        let state = lock(&self.0);
-        state
-            .open
-            .iter()
-            .find(|(_, w)| w.flow.as_ref() == Some(flow))
-            .map(|(&id, w)| (id, w.proof_errors.clone()))
+            .find(|(_, w)| w.flow.as_ref() == Some(flow));
+        entry.map(|(&id, w)| (id, w.proof_errors.clone()))
     }
 
     /// Joins `review` until it is up to date, and has it tested unless rejoin
@@ -250,14 +241,14 @@ impl Tests {
                     self.clear_stale(host, &opened).await;
                     false
                 }
-                RejoinOutcome::AllHeld(files) => {
-                    self.mark_stale(host, &opened, &StaleReason::AllHeld(files))
+                RejoinOutcome::AllHeld(joined) => {
+                    self.mark_stale(host, Some(*joined), &opened, &StaleReason::AllHeld)
                         .await;
                     true
                 }
                 RejoinOutcome::Failed(err) => {
                     eprintln!("ruvi-harness: review {review} was not updated: {err}");
-                    self.mark_stale(host, &opened, &StaleReason::Failed(err))
+                    self.mark_stale(host, None, &opened, &StaleReason::Failed(err))
                         .await;
                     true
                 }
@@ -278,12 +269,8 @@ impl Tests {
     /// Ruvi shows `joined` now: its map and its chat follow.
     async fn joined(&self, host: &Host, joined: OpenedReview) {
         let review = joined.review;
-        self.show_nodes(host, review, true, |now| {
-            let raw_nodes = std::mem::take(&mut now.raw_nodes);
-            *now = joined;
-            now.raw_nodes = raw_nodes;
-        })
-        .await;
+        self.show_nodes(host, review, true, |now| replace_opened(now, joined))
+            .await;
     }
 
     /// Lets `change` change `review` as it is now, and shows the nodes that
@@ -300,16 +287,7 @@ impl Tests {
             let Some(waiting) = state.open.get_mut(&review) else {
                 return;
             };
-            let before = waiting.opened.nodes.clone();
-            let opened = Arc::make_mut(&mut waiting.opened);
-            change(opened);
-            let raw_nodes = std::mem::take(&mut opened.raw_nodes);
-            let mut nodes = changed_nodes(opened, raw_nodes, &before);
-            // The tests put these there.
-            nodes.retain(|node| {
-                let id = node["id"].as_str();
-                !id.is_some_and(|id| waiting.shown.contains(id))
-            });
+            let nodes = apply_change(waiting, change);
             let was_stale = clear_stale && std::mem::replace(&mut waiting.stale, false);
             (
                 Arc::clone(&waiting.opened),
@@ -321,8 +299,7 @@ impl Tests {
         if let Some(flow) = flow.filter(|_| !nodes.is_empty() || was_stale) {
             let mut patch = json!({});
             if !nodes.is_empty() {
-                let nodes = opened.mutations.changed(&flow, nodes);
-                patch["upsertNodes"] = json!(nodes);
+                patch["upsertNodes"] = json!(opened.mutations.changed(&flow, nodes));
             }
             if was_stale {
                 patch["removeNodes"] = json!([REJOIN_STALE_NODE_ID]);
@@ -346,35 +323,41 @@ impl Tests {
         let note = opened.work.note(opened.review, &opened.files);
         opened.outcomes.updated(opened.review, note);
         if let Some(flow) = flow {
-            update(
-                host,
-                &flow,
-                &json!({ "removeNodes": [REJOIN_STALE_NODE_ID] }),
-            )
-            .await;
+            let patch = json!({ "removeNodes": [REJOIN_STALE_NODE_ID] });
+            update(host, &flow, &patch).await;
         }
     }
 
     /// Surfaces a failed or all-held rejoin on the walkthrough map, in the chat
     /// review block, and via `ui/notify` when the map is closed.
-    async fn mark_stale(&self, host: &Host, opened: &OpenedReview, reason: &StaleReason) {
-        let flow = {
+    async fn mark_stale(
+        &self,
+        host: &Host,
+        joined: Option<OpenedReview>,
+        opened: &OpenedReview,
+        reason: &StaleReason,
+    ) {
+        let (opened, flow, mut nodes) = {
             let mut state = lock(&self.0);
             let Some(waiting) = state.open.get_mut(&opened.review) else {
                 return;
             };
             waiting.stale = true;
-            waiting.flow.clone()
+            let nodes = joined.map_or_else(Vec::new, |j| {
+                apply_change(waiting, |n| replace_opened(n, j))
+            });
+            (Arc::clone(&waiting.opened), waiting.flow.clone(), nodes)
         };
         opened
             .outcomes
-            .updated(opened.review, stale_chat_note(opened, reason));
+            .updated(opened.review, stale_chat_note(&opened, reason));
         if let Some(flow) = flow {
-            let node = stale_node(opened, reason);
-            update(host, &flow, &json!({ "upsertNodes": [node] })).await;
+            nodes = opened.mutations.changed(&flow, nodes);
+            nodes.push(stale_node(&opened, reason));
+            update(host, &flow, &json!({ "upsertNodes": nodes })).await;
         } else {
-            let message = stale_warning(opened, reason);
-            crate::plugin::show(host, true, Level::Warn, message).await;
+            let msg = stale_warning(&opened, reason);
+            crate::plugin::show(host, true, Level::Warn, msg).await;
         }
     }
 
@@ -475,6 +458,21 @@ impl Tests {
             !waiting.testing
         })
     }
+}
+
+/// Applies `change` to `waiting.opened` and returns non-proof nodes that changed.
+fn apply_change(waiting: &mut Waiting, change: impl FnOnce(&mut OpenedReview)) -> Vec<Value> {
+    let before = waiting.opened.nodes.clone();
+    let opened = Arc::make_mut(&mut waiting.opened);
+    change(opened);
+    let raw_nodes = std::mem::take(&mut opened.raw_nodes);
+    let mut nodes = changed_nodes(opened, raw_nodes, &before);
+    nodes.retain(|n| {
+        !n["id"]
+            .as_str()
+            .is_some_and(|id| waiting.shown.contains(id))
+    });
+    nodes
 }
 
 /// `agent` with its project's folder without symbolic links.

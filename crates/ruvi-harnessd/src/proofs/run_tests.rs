@@ -204,3 +204,31 @@ fn package_name_accepts_only_plain_names() {
     assert_eq!(package_name("[workspace]\nmembers = []\n"), None);
     assert_eq!(package_name("not toml ["), None);
 }
+
+/// Without its crates Cargo says nothing about the change: no test fails and
+/// no gate failed, but none counts as passed.
+#[test]
+fn a_missing_crate_is_no_failure_of_the_change() {
+    let missing = ConsoleRun {
+        stderr: "error: failed to download `itoa v1.0.19`\n\nCaused by:\n  attempting to make \
+                 an HTTP request, but --offline was specified\n"
+            .to_owned(),
+        ..run("", 101)
+    };
+    let console = FakeConsole {
+        red: missing.clone(),
+        head: missing,
+        calls: RefCell::default(),
+    };
+    let plan = plan_for(&[key("src/store_tests.rs", "saves")]);
+    let report = run_proofs(&plan, &lib_crate(), &console, true);
+    let proof = Proof::NotProvable(Unprovable::MissingCrate);
+    assert_eq!(report.proofs.len(), 1);
+    assert_eq!(report.proofs[0].proof, proof);
+    assert!(proof.is_risk());
+    let missing = |(_, result): &(_, _)| *result == GateResult::MissingCrate;
+    assert!(report.gates.iter().all(missing));
+    let node = super::gate_node(&report.gates);
+    assert_eq!(node["kind"], "risk");
+    assert!(node["body"].as_str().unwrap().contains("cargo fetch"));
+}

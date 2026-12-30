@@ -1,6 +1,30 @@
-//! What a finished turn answers to `:harness prompt`.
+//! Outcome formatting helpers for `:harness` commands.
+
+use ruvi_harnessd::worktrees::AgentWorktree;
 
 use super::Outcome;
+
+/// One-line summary of the agent worktrees.
+pub(super) fn list_text(list: &[AgentWorktree]) -> String {
+    if list.is_empty() {
+        return "no agent worktrees".to_owned();
+    }
+    let items: Vec<String> = list
+        .iter()
+        .map(|w| {
+            if w.missing {
+                format!("{} (worktree gone, branch kept)", w.id)
+            } else {
+                w.id.clone()
+            }
+        })
+        .collect();
+    items.join(", ")
+}
+
+pub(super) fn branch_stays(id: &str, branch: &str, why: &str) -> String {
+    format!("{id}: removed, but its branch `{branch}` stays: {why}")
+}
 
 /// What an `agent/prompt` answer shows: the agent's reply, or why it ended.
 #[cfg(unix)]

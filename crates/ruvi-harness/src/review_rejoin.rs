@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use ruvi_plugin_sdk::protocol::{STALE_VERSION, methods};
 
-use crate::review::{Review, assemble_review, nodes_of, point_into};
+use crate::review::{assemble_review, nodes_of, point_into};
 use crate::review_proofs::OpenedReview;
 
 /// How often a join starts over because the user was typing in the file.
@@ -29,8 +29,9 @@ pub(crate) enum RejoinOutcome {
     Updated(Box<OpenedReview>),
     /// Proposed edits did not change; the existing review is still current.
     Unchanged,
-    /// Concurrent edits left no files eligible for `review/update`.
-    AllHeld(Review),
+    /// Concurrent edits left no files eligible for `review/update`; Ruvi was
+    /// updated with empty edits so the user can end the review cleanly.
+    AllHeld(Box<OpenedReview>),
     /// Reading, joining, or updating the review failed.
     Failed(String),
 }
@@ -38,7 +39,7 @@ pub(crate) enum RejoinOutcome {
 /// Why an open review is stale and cannot run proofs until rejoined.
 pub(crate) enum StaleReason {
     /// Concurrent edits left all files held on the agent branch.
-    AllHeld(Review),
+    AllHeld,
     /// Reading, joining, or updating the review failed.
     Failed(String),
 }
@@ -56,34 +57,57 @@ pub(crate) async fn rejoin(host: &Host, opened: &OpenedReview) -> RejoinOutcome 
             // Without the join the agent's changes would vanish from the tab.
             return RejoinOutcome::Failed(err);
         }
-        if files.proposed.is_empty() {
-            // Ruvi can't show a review of nothing; surface stale state instead.
-            return RejoinOutcome::AllHeld(files);
-        }
-        if files.proposed == opened.files.proposed {
+        let all_held = files.proposed.is_empty();
+        if !all_held && files.proposed == opened.files.proposed {
             return RejoinOutcome::Unchanged;
         }
+        if all_held && opened.files.proposed.is_empty() {
+            return RejoinOutcome::AllHeld(Box::new(OpenedReview {
+                files,
+                ..opened.clone()
+            }));
+        }
+        let changes = if all_held {
+            // Ruvi can't show a review of no file, nor close one.
+            nothing_in(opened)
+        } else {
+            files.proposed.clone()
+        };
         let update = json!({
             "review": opened.review,
             "description": opened.work.summary(&files).unwrap_or_default(),
-            "changes": files.proposed,
+            "changes": changes,
         });
         match host
             .request::<_, Value>(methods::REVIEW_UPDATE, &update)
             .await
         {
             Ok(_) => {
-                let note = opened.work.note(opened.review, &files);
-                opened.outcomes.updated(opened.review, note);
-                return RejoinOutcome::Updated(Box::new(OpenedReview {
+                let joined = OpenedReview {
                     files,
                     ..opened.clone()
-                }));
+                };
+                if all_held {
+                    return RejoinOutcome::AllHeld(Box::new(joined));
+                }
+                let note = joined.work.note(joined.review, &joined.files);
+                joined.outcomes.updated(joined.review, note);
+                return RejoinOutcome::Updated(Box::new(joined));
             }
             Err(err) if err.code == STALE_VERSION && tries < MAX_TRIES => tries += 1,
             Err(err) => return RejoinOutcome::Failed(err.message),
         }
     }
+}
+
+/// Changes that propose nothing for each file of `opened`: its description
+/// says why, and the user can end it.
+fn nothing_in(opened: &OpenedReview) -> Vec<Value> {
+    let root = &opened.work.target.project_root;
+    let paths = opened.files.proposed_paths.iter();
+    paths
+        .map(|path| json!({ "path": root.join(path), "edits": [] }))
+        .collect()
 }
 
 /// Walkthrough risk node shown when rejoining `opened` fails or holds all files.
@@ -97,8 +121,9 @@ pub(crate) fn stale_node(opened: &OpenedReview, reason: &StaleReason) -> Value {
                  Proofs are paused until rejoin succeeds. Press {REJOIN_KEY} to rejoin."
             ),
         ),
-        StaleReason::AllHeld(files) => {
-            let held: Vec<String> = files
+        StaleReason::AllHeld => {
+            let held: Vec<String> = opened
+                .files
                 .held
                 .iter()
                 .map(|(path, why)| format!("{path} ({why})"))
@@ -135,7 +160,7 @@ pub(crate) fn stale_chat_note(opened: &OpenedReview, reason: &StaleReason) -> St
         StaleReason::Failed(err) => {
             format!("Review {} · stale (rejoin failed: {err})", opened.review)
         }
-        StaleReason::AllHeld(files) => match opened.work.summary(files) {
+        StaleReason::AllHeld => match opened.work.summary(&opened.files) {
             Some(summary) => format!(
                 "Review {} · stale (all files held)\n{summary}",
                 opened.review
@@ -155,11 +180,18 @@ pub(crate) fn stale_warning(opened: &OpenedReview, reason: &StaleReason) -> Stri
         StaleReason::Failed(err) => {
             format!("review {} is stale: rejoin failed ({err})", opened.review)
         }
-        StaleReason::AllHeld(_) => format!(
+        StaleReason::AllHeld => format!(
             "review {} is stale: all proposed files are now held on {branch}",
             opened.review
         ),
     }
+}
+
+/// Replaces `now` with `joined` while keeping `now.raw_nodes`.
+pub(crate) fn replace_opened(now: &mut OpenedReview, joined: OpenedReview) {
+    let raw_nodes = std::mem::take(&mut now.raw_nodes);
+    *now = joined;
+    now.raw_nodes = raw_nodes;
 }
 
 /// Points `raw_nodes`, as the daemon sent them, into `joined`, and returns

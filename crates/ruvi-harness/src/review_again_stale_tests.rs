@@ -1,8 +1,12 @@
 use super::*;
 
 fn assert_stale_node(params: &Value) -> &str {
-    let node = &params["upsertNodes"][0];
-    assert_eq!(node["id"], REJOIN_STALE_NODE_ID);
+    let node = params["upsertNodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == REJOIN_STALE_NODE_ID)
+        .expect("rejoin-stale node present");
     assert_eq!(node["kind"], "risk");
     assert_eq!(node["actions"][0]["id"], REJOIN_ACTION_ID);
     node["body"].as_str().unwrap()
@@ -56,6 +60,9 @@ async fn an_all_held_rejoin_skips_proofs_surfaces_risk_and_recovers_on_rejoin() 
     fx.open_ready(&[("a", 1), ("b", 2)]).await;
     std::fs::write(fx.dir.path().join("a.rs"), CONFLICT).unwrap();
     fx.end(1, 1);
+    let empty_update = fx.joined(2).await;
+    assert_eq!(empty_update["params"]["changes"][0]["edits"], json!([]));
+    fx.reply_ok(&empty_update);
     let stale = fx.updated(2).await;
     assert!(assert_stale_node(&stale).contains("conflict in a.rs"));
     fx.quiet().await;
@@ -63,6 +70,9 @@ async fn an_all_held_rejoin_skips_proofs_surfaces_risk_and_recovers_on_rejoin() 
     std::fs::write(fx.dir.path().join("a.rs"), OLD).unwrap();
     let act = json!({ "flow": 2, "action": REJOIN_ACTION_ID });
     fx.reviews.tests.action(&fx.host, &act);
+    let restored = fx.joined(2).await;
+    assert_eq!(restored["params"]["changes"][0]["edits"][0]["text"], NEW);
+    fx.reply_ok(&restored);
     let cleared = fx.updated(2).await;
     assert_eq!(cleared["removeNodes"], json!([REJOIN_STALE_NODE_ID]));
     assert_eq!(fx.updated(2).await["upsertNodes"][0]["title"], AGAIN_TITLE);
@@ -71,6 +81,8 @@ async fn an_all_held_rejoin_skips_proofs_surfaces_risk_and_recovers_on_rejoin() 
     fx.reviews.tests.closed(&json!({ "flow": 2 }));
     std::fs::write(fx.dir.path().join("a.rs"), CONFLICT).unwrap();
     fx.reviews.tests.again(&fx.host, &[2]);
+    let closed_update = fx.joined(2).await;
+    fx.reply_ok(&closed_update);
     let notify = fx.ruvi.recv().await.unwrap();
     assert_eq!(notify["method"], methods::UI_NOTIFY);
     assert_eq!(notify["params"]["level"], "warn");

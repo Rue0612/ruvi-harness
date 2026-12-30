@@ -3,7 +3,7 @@
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::Value;
 
-use super::Chats;
+use super::{Chat, Chats, tell};
 use crate::outcome::Agent;
 
 impl Chats {
@@ -26,10 +26,30 @@ impl Chats {
     /// Takes a `review/resolved`. Returns the agent whose work the user
     /// accepted whole.
     pub fn review_resolved(&self, host: &Host, params: Value) -> Option<Agent> {
+        if self.notes.resolved(&params) {
+            return None;
+        }
         if let Some(reviews) = &self.reviews {
             reviews.resolved(host, &params);
         }
         self.outcomes.resolved(params)
+    }
+
+    /// Opens the notes that `chat`'s agent wrote.
+    pub(super) fn open_notes(&self, host: &Host, chat: &Chat) {
+        let (notes, host, target) = (self.notes.clone(), host.clone(), chat.target.clone());
+        tokio::spawn(async move {
+            if let Err(why) = notes.open(&host, &target).await {
+                tell(&host, &format!("the notes did not open: {why}")).await;
+            }
+        });
+    }
+
+    /// Says in the chat `input` how many notes of its agent wait.
+    pub(super) fn look_at_notes(&self, input: u64) {
+        if let Some(chat) = self.lock().get(&input) {
+            self.notes.look_aside(&chat.target, &chat.feed);
+        }
     }
 
     /// Takes a `review/undone`.

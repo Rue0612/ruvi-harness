@@ -3,7 +3,7 @@
 
 [plugin]
 name        = "ruvi-harness"
-version     = "0.1.7"
+version     = "0.2.0"
 protocol    = 1
 description = "Zero-trust AI coding harness for Ruvi: isolated worktrees, supervisor daemon, and bio-temporal collective memory"
 
@@ -39,9 +39,10 @@ aarch64-macos = "ruvi-harness-indexer-aarch64-macos"
 # `[plugin.ruvi-harness.config.agents.<id>]` are installed by Ruvi as sidecars
 # (Ruvi decision 0025, harness decision 0006). So are the tools for agents in
 # `[plugin.ruvi-harness.config.tools.<id>]` (Ruvi decision 0109, harness
-# decision 0114).
+# decision 0114). An older Ruvi refuses the list and prints its line, so the
+# line itself says what to do.
 [sidecars]
-config = ["agents", "tools"]
+config = ["agents", "tools"] # needs Ruvi 0.4.0 or newer: update Ruvi first
 
 [activation]
 commands = [{ name = "Harness", desc = "Go to the project's chat, and manage coding agents", complete = true, args = [
@@ -49,6 +50,7 @@ commands = [{ name = "Harness", desc = "Go to the project's chat, and manage cod
   { name = "plan", desc = "The project's plan: a map of its tasks, and a board" },
   { name = "teams", desc = "Name, join, split and confirm the project's teams" },
   { name = "sign-in", desc = "Show and manage agent sign-ins" },
+  { name = "notifications", desc = "Choose what team events notify you" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
   { name = "list", desc = "Show the agent worktrees" },
   { name = "open", desc = "Open an agent's worktree in a tab" },
