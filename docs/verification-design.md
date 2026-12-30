@@ -32,6 +32,8 @@ It takes no arguments, so an agent can't point it at other files.
 - No cache when a file can't be hashed or there are too many.
 - Ignored files don't count, so a build script that reads one can leave an old report. Any edit fixes that.
 
+**Rejected:** one agent using the report or the test results of another, as Ruvi's decision 0016 planned (2026-12-30). The answer is as short either way, so it saves time and no tokens. And an agent could change an ignored file, such as a built one, so that others read a false pass.
+
 ## 4. When it runs
 
 Only when the agent calls it, one at a time for each agent.
