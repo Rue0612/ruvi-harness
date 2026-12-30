@@ -22,6 +22,7 @@ use crate::home_sign_ins::SIGN_INS;
 use crate::limits_view::{Agent, LimitsView};
 use crate::models_rows::Choice;
 use crate::models_view::{Asked, For, ModelsView, Who, ask};
+use crate::notes_view::{NOTES, NotesView};
 use crate::notices_view::{NOTICES, NoticesView};
 use crate::team_waits::TeamWaits;
 
@@ -32,6 +33,8 @@ pub(super) struct Windows {
     limits: LimitsView,
     notices: NoticesView,
     pub(super) commands: CommandsView,
+    /// The notes that the project keeps.
+    pub(super) notes: NotesView,
 }
 
 impl Plugin {
@@ -55,6 +58,7 @@ impl Plugin {
             Some(SIGN_INS) => self.show_sign_ins(None),
             Some(home::LIMITS) => self.show_limits(None),
             Some(COMMANDS) => self.show_commands(),
+            Some(NOTES) => self.show_notes(),
             Some(NOTICES) => self.show_notices(),
             _ => {}
         }
@@ -96,6 +100,7 @@ impl Plugin {
         self.windows.limits.resized(&self.host, params);
         self.windows.notices.resized(&self.host, params);
         self.windows.commands.resized(&self.host, params);
+        self.windows.notes.resized(&self.host, params);
         self.saved.resized(&self.host, params);
         self.home.sign_ins.resized(&self.host, params);
         self.teams.resized(&self.host, params);
@@ -109,6 +114,9 @@ impl Plugin {
 
     /// Takes a `review/resolved`.
     pub(super) fn review_resolved(&self, params: Value) {
+        if self.windows.notes.resolved(&self.host, &params) {
+            return;
+        }
         if let Some(agent) = self.chats.review_resolved(&self.host, params) {
             self.accepted(agent);
         }
@@ -120,6 +128,9 @@ impl Plugin {
             return;
         }
         let commands = &self.windows.commands;
+        if self.windows.notes.key(&self.host, &params) {
+            return;
+        }
         if commands.key(&self.host, &params) || self.map.plans.key(&self.host, &self.chats, &params)
         {
             return;

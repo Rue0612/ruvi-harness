@@ -73,7 +73,11 @@ mod models_view;
 mod news;
 #[cfg(unix)]
 mod notes;
+mod notes_edit;
+mod notes_review;
 mod notes_text;
+mod notes_view;
+mod notes_view_rows;
 mod notices;
 #[cfg(unix)]
 mod notices_view;
