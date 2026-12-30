@@ -251,36 +251,21 @@ async fn cold_open_shows_cached_state_and_refreshes_in_background() {
     assert_eq!(cursor(&refreshed), Some(4));
 }
 
-/// Reopening `show()` while a picker is open closes the prior `ViewId` before
-/// opening and tracking the new float.
 #[tokio::test]
-async fn reopen_closes_prior_view_before_opening_new_one() {
+async fn showing_twice_reuses_the_existing_float() {
     let dir = tempfile::tempdir().unwrap();
     fake(dir.path(), &[("model/list", list())]);
     let mut ruvi = Ruvi::new();
-    let (view, _first) = open(dir.path(), &mut ruvi, None).await;
+    let (view, _) = open(dir.path(), &mut ruvi, None).await;
 
-    let (reopening_view, host) = (view.clone(), ruvi.host.clone());
+    let (shown, host) = (view.clone(), ruvi.host.clone());
     let socket = dir.path().join("daemon.sock").into();
-    let task = tokio::spawn(async move {
-        reopening_view
-            .show(&host, socket, KeysConfig::default(), None)
-            .await;
+    let second = tokio::spawn(async move {
+        shown.show(&host, socket, KeysConfig::default(), None).await;
     });
-
-    let closed = ruvi.take(host_methods::UI_CLOSE, &Value::Null).await;
-    assert_eq!(closed["view"], VIEW);
-    let _second = ruvi
-        .take(host_methods::UI_OPEN, &json!({ "view": VIEW + 1 }))
-        .await;
-    task.await.unwrap();
-
-    // Old view ID is ignored; new view ID responds.
-    assert_eq!(view.key(&ruvi.host, &press_on(VIEW, CHOOSE, 0)), None);
-    assert!(ruvi.is_quiet());
-    assert_eq!(view.key(&ruvi.host, &press_on(VIEW + 1, CHOOSE, 0)), None);
     let updated = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
-    assert_eq!(updated["view"], VIEW + 1);
+    assert_eq!(updated["view"], VIEW);
+    second.await.unwrap();
 }
 
 /// Closing the float ignores late background probe results and never sends

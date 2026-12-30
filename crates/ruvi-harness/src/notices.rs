@@ -34,12 +34,34 @@ struct Known {
     failed: HashMap<(String, String), usize>,
 }
 
+/// A snapshot of what is known, ready to commit once alerts are delivered.
+pub struct Snapshot(Known);
+
 /// The test of a task that failed again.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Failed {
+    goal: String,
+    team: Option<String>,
     task: String,
+    test: String,
     before: usize,
     now: usize,
+}
+
+impl Failed {
+    fn format(&self) -> String {
+        let times = if self.now == 1 { "time" } else { "times" };
+        let where_ = match &self.team {
+            Some(team) if !team.trim().is_empty() => format!("{} ({})", self.goal, team.trim()),
+            _ => self.goal.clone(),
+        };
+        let test = self.test.trim();
+        if test.is_empty() {
+            format!("{where_}: {} test failed {} {times}", self.task, self.now)
+        } else {
+            format!("{where_}: test {test} failed {} {times}", self.now)
+        }
+    }
 }
 
 /// What is new since the last time.
@@ -52,9 +74,18 @@ pub struct Happened {
 }
 
 impl Told {
-    /// What is new in the teams of `root`, where `waits` is what waits for
-    /// the user. The first time nothing is.
-    pub fn take(&mut self, teams: &Teams, root: &Path, mut waits: Vec<Waits>) -> Happened {
+    /// Computes what is new in the teams of `root`, where `waits` is what
+    /// waits for the user, without advancing `self` yet.
+    ///
+    /// On the first call, initializes `self` immediately and returns an empty
+    /// [`Happened`] with `None` so events already waiting when Ruvi starts
+    /// are not alerted.
+    pub fn diff(
+        &mut self,
+        teams: &Teams,
+        root: &Path,
+        mut waits: Vec<Waits>,
+    ) -> (Happened, Option<Snapshot>) {
         let goals = || teams.goals.iter().filter(|goal| goal.repo_root == root);
         let name = |waits: &Waits| (waits.item.kind.clone(), waits.item.id.clone());
         let is_done = |goal: &&Goal| goal.state == GoalState::Done;
@@ -68,8 +99,9 @@ impl Told {
             done: goals().filter(is_done).map(|g| g.id.clone()).collect(),
             failed: failed.collect(),
         };
-        let Some(before) = self.0.replace(now) else {
-            return Happened::default();
+        let Some(before) = &self.0 else {
+            self.0 = Some(now);
+            return (Happened::default(), None);
         };
         waits.retain(|waits| !before.waits.contains(&name(waits)));
         let done = goals().filter(|goal| is_done(goal) && !before.done.contains(&goal.id));
@@ -80,25 +112,42 @@ impl Told {
                 let before = before.failed.get(&id).copied().unwrap_or_default();
                 let now = task.failed.unwrap_or_default();
                 if now > before {
-                    let task = task.id.clone();
-                    failed.push(Failed { task, before, now });
+                    failed.push(Failed {
+                        goal: goal.name.clone(),
+                        team: teams.team_of(goal, Some(task)).map(str::to_owned),
+                        task: task.id.clone(),
+                        test: task.test.clone(),
+                        before,
+                        now,
+                    });
                 }
             }
         }
-        Happened {
+        let happened = Happened {
             waits,
             done: done.map(|goal| goal.name.clone()).collect(),
             failed,
-        }
+        };
+        (happened, Some(Snapshot(now)))
+    }
+
+    /// Commits a snapshot returned by [`Self::diff`] after `notice/list`
+    /// succeeded or there was nothing to tell.
+    pub fn commit(&mut self, snapshot: Snapshot) {
+        self.0 = Some(snapshot.0);
     }
 }
 
-/// The first of `all`, and how many more there are.
+/// The first of `all`, and how many more there are, bounded to [`MAX_MESSAGE`].
 fn message(all: &[String]) -> Option<String> {
-    let first = cut_chars(&one_line(all.first()?), MAX_MESSAGE);
+    let first = one_line(all.first()?);
     Some(match all.len() {
-        1 => first,
-        many => format!("{first} (and {} more)", many - 1),
+        1 => cut_chars(&first, MAX_MESSAGE),
+        many => {
+            let more = format!(" (and {} more)", many - 1);
+            let room = MAX_MESSAGE.saturating_sub(more.chars().count());
+            format!("{}{more}", cut_chars(&first, room))
+        }
     })
 }
 
@@ -132,11 +181,7 @@ impl Happened {
                 .failed
                 .iter()
                 .filter(|f| f.before < after && f.now >= after);
-            let texts = reached.map(|failed| {
-                let times = if failed.now == 1 { "time" } else { "times" };
-                format!("{}: its test failed {} {times}", failed.task, failed.now)
-            });
-            let texts: Vec<_> = texts.collect();
+            let texts: Vec<_> = reached.map(Failed::format).collect();
             all.extend(message(&texts).map(|text| (Level::Warn, text)));
         }
         if saved.done {
@@ -148,9 +193,13 @@ impl Happened {
     }
 
     /// Shows the messages that the user chose, if there are any.
-    pub async fn tell(&self, host: &Host, socket: &Daemon) {
+    ///
+    /// Returns `true` when there was nothing to tell or `notice/list`
+    /// succeeded, and `false` when `notice/list` failed so the caller can keep
+    /// the prior [`Told`] watermark and retry on the next poll.
+    pub async fn tell(&self, host: &Host, socket: &Daemon) -> bool {
         if self.is_empty() {
-            return;
+            return true;
         }
         // Asked each time: another Ruvi may have changed it.
         let saved = ask(socket, "notice/list", json!({})).await;
@@ -162,8 +211,12 @@ impl Happened {
                 for (level, text) in self.messages(saved) {
                     crate::plugin::show(host, true, level, text).await;
                 }
+                true
             }
-            Err(problem) => eprintln!("ruvi-harness: cannot tell what happened: {problem}"),
+            Err(problem) => {
+                eprintln!("ruvi-harness: cannot tell what happened: {problem}");
+                false
+            }
         }
     }
 }

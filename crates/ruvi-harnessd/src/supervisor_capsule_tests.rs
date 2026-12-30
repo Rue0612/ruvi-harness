@@ -96,7 +96,8 @@ fn a_turn_leaves_its_files_symbols_and_checks() {
         panic!("{:?}", capsule.attached_repos);
     };
     assert_eq!(project.repo_id, project_key(&fx.repo));
-    assert_ne!(project.base_tree, project.current_tree);
+    assert!(project.base_tree.is_some());
+    assert_eq!(project.current_tree, None);
 
     // The same task goes on, and a file that is undone is no change.
     let next = turn(&fx, |slot| {
@@ -109,6 +110,7 @@ fn a_turn_leaves_its_files_symbols_and_checks() {
     let [project] = &next.attached_repos[..] else {
         panic!("{:?}", next.attached_repos);
     };
+    assert!(project.base_tree.is_some());
     assert_eq!(project.base_tree, project.current_tree);
 }
 

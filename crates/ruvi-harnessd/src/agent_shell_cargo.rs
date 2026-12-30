@@ -151,8 +151,6 @@ impl ShellCargo {
             args: &args,
             cwd: &self.worktree,
             worktree: &self.worktree,
-            writable_paths: &[],
-            wants_network: false,
         };
         if !matches!(
             ConsolePolicyBroker.evaluate(&request),
