@@ -11,6 +11,7 @@ fn edit(dir: &Path) -> Edit {
     Edit {
         socket: dir.join(ruvi_harnessd::socket::DEFAULT_SOCKET_NAME).into(),
         goal: "goal-5".to_owned(),
+        task: None,
         hash: "0123456789abcdef".to_owned(),
         text: TEXT.to_owned(),
     }
@@ -153,4 +154,17 @@ fn an_unmarked_problem_is_told_whole() {
         told(&one, true).unwrap(),
         "the plan did not change: 1 problem, on line 4"
     );
+}
+
+/// A text of the user that can't be read is not lost for that.
+#[tokio::test]
+async fn a_text_that_cannot_be_read_is_not_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ruvi = Ruvi::new();
+    let path = opened(&PlanTexts::default(), &mut ruvi, dir.path()).await;
+    for theirs in [vec![b'#'; MAX_TEXT_BYTES + 1], vec![0xff]] {
+        std::fs::write(&path, &theirs).unwrap();
+        opened(&PlanTexts::default(), &mut ruvi, dir.path()).await;
+        assert!(std::fs::read(&path).unwrap() == theirs);
+    }
 }

@@ -17,7 +17,7 @@ use crate::worktrees::closed::delete;
 /// Answers kept per repository; the least recently used go first.
 pub const MAX_CACHED_EXPLANATIONS: usize = 2048;
 /// Directory of per-repository data under the daemon's data dir.
-const REPOS_DIR: &str = "repos";
+pub(crate) const REPOS_DIR: &str = "repos";
 /// Directory of the answers inside a repository's data.
 const EXPLANATIONS_DIR: &str = "explanations";
 /// Extension of an answer file.

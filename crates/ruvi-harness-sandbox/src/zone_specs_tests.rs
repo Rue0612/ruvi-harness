@@ -80,6 +80,7 @@ fn an_agent_reaches_only_its_proxy_and_a_command_nothing() {
     fs::write(&canary_env, "SECRET=RUVI_CANARY_deadbeef\n").unwrap();
 
     let spec_a = ZoneASpec {
+        read_only_worktree: false,
         worktree: &wt,
         git: no_link(&git_dir),
         tmp_dir: &agent_tmp,
@@ -129,6 +130,7 @@ fn an_agent_reaches_only_its_proxy_and_a_command_nothing() {
         tmp_dir: &agent_tmp,
         cargo_target_dir: None,
         canary_env_file: Some(&canary_env),
+        fixed_files: &[],
         path_var: Some(OsStr::new("/usr/bin")),
         home: None,
         limits: ResourceLimits::console_defaults(),
@@ -218,6 +220,7 @@ fn run_zone_c_fails_closed_with_nobody_to_ask() {
         tmp_dir: tmp.path(),
         cargo_target_dir: None,
         canary_env_file: None,
+        fixed_files: &[],
         path_var: None,
         home: None,
         limits: ResourceLimits::console_defaults(),
@@ -246,6 +249,7 @@ fn zone_a_mounts_tool_paths_and_read_only_files() {
     let login = tmp.path().join("login.json");
     let placed = agent_tmp.join("home/login.json");
     let spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &wt,
         git: no_link(tmp.path()),
         tmp_dir: &agent_tmp,
@@ -286,6 +290,7 @@ fn zone_a_mounts_a_read_only_home_with_a_writable_directory() {
     let (login, placed) = (tmp.path().join("login"), home.join(".agent/login"));
     let kept = tmp.path().join("kept");
     let spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &wt,
         git: no_link(tmp.path()),
         tmp_dir: &agent_tmp,
@@ -329,6 +334,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
         fs::create_dir_all(d).unwrap();
     }
     let mut spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &wt,
         git: no_link(tmp.path()),
         tmp_dir: &agent_tmp,
@@ -365,7 +371,7 @@ fn zone_a_mounts_the_mcp_dir_read_only_at_a_fixed_path() {
 /// preserving offline isolation.
 #[test]
 fn zone_c_cargo_target_dir_is_writable_and_executable() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir_in(COMMAND_TMP).unwrap();
     let wt = tmp.path().join("worktree");
     let git_dir = tmp.path().join("git");
     let cmd_tmp = tmp.path().join("tmp");
@@ -382,6 +388,7 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
         tmp_dir: &cmd_tmp,
         cargo_target_dir: Some(&target_dir),
         canary_env_file: Some(&canary_env),
+        fixed_files: &[],
         path_var: Some(OsStr::new("/usr/bin")),
         home: None,
         limits: ResourceLimits::console_defaults(),
@@ -400,8 +407,80 @@ fn zone_c_cargo_target_dir_is_writable_and_executable() {
 
     let (asked, _guard) = zone_c(&spec, &["test", "--offline"]);
     assert!(asked.write.contains(&target_dir) && asked.execute.contains(&target_dir));
-    assert_eq!(mounted(&asked, &target_dir), None);
+    // The mount over `/tmp` would hide it otherwise.
+    let there = Some((Some(target_dir.as_path()), true));
+    assert_eq!(mounted(&asked, &target_dir), there);
     let set = asked.env.get("CARGO_TARGET_DIR").map(String::as_str);
     assert_eq!(set, target_dir.to_str());
-    assert!(!asked.loopback);
+    // Its own `TMPDIR` is `/tmp`, where it runs programs and creates sockets.
+    let inside = Path::new(COMMAND_TMP);
+    let tmp_mount = mounted(&asked, inside);
+    assert_eq!(tmp_mount, Some((Some(cmd_tmp.as_path()), true)));
+    for list in [&asked.write, &asked.execute, &asked.sockets] {
+        assert!(list.iter().any(|path| path == inside));
+    }
+    assert_eq!(asked.sockets.len(), 1);
+    assert!(asked.loopback);
 }
+
+/// A fixed file stands in the worktree, and never over or under what sandboxes
+/// hide or protect there.
+#[test]
+fn a_fixed_file_uncovers_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wt = tmp.path().join("worktree");
+    fs::create_dir_all(wt.join("sub")).unwrap();
+    fs::write(wt.join("sub/.env"), "KEY=1\n").unwrap();
+    let source = tmp.path().join("fixed");
+    let ask = |dest: PathBuf| {
+        let fixed = [(source.clone(), dest)];
+        let spec = ZoneCSpec {
+            worktree: &wt,
+            git: no_link(tmp.path()),
+            tmp_dir: tmp.path(),
+            cargo_target_dir: None,
+            canary_env_file: None,
+            fixed_files: &fixed,
+            path_var: None,
+            home: None,
+            limits: ResourceLimits::console_defaults(),
+            timeout: DEFAULT_CONSOLE_TIMEOUT,
+            extra_env: &[],
+        };
+        zone_c_request(&spec, OsStr::new("true"), &[]).map(|(request, _guard)| request)
+    };
+    let script = wt.join("scripts/gen.sh");
+    let asked = ask(script.clone()).unwrap();
+    assert_eq!(asked.mounts[&script], Mount::read_only(&source));
+
+    let guarded = [
+        ".git",
+        ".git/config",
+        "sub/.git/config",
+        ".claude/x",
+        ".cargo/config.toml",
+        ".ruvi",
+        ".mcp.json",
+        ".gitattributes",
+        ".gitmodules",
+        ".envrc",
+        ".env",
+        "sub/.env",
+        "sub/.env.d/x",
+        "..",
+        "../fixed",
+        "a/../../b",
+    ];
+    let outside = [
+        wt.clone(),
+        tmp.path().join("other"),
+        PathBuf::from("/etc/passwd"),
+    ];
+    for dest in guarded.map(|path| wt.join(path)).into_iter().chain(outside) {
+        let err = ask(dest.clone()).unwrap_err();
+        assert!(matches!(err, SandboxError::FixedFile(_)), "{dest:?}: {err}");
+    }
+}
+
+#[path = "zone_specs_only_reads_tests.rs"]
+mod only_reads;

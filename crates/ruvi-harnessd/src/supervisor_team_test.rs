@@ -11,8 +11,8 @@ use std::time::Duration;
 use collective::cartography::arch_diff::SymbolKey;
 use collective::cartography::symbol::SymbolKind;
 use collective::plan::{Item, Plan, Task};
-use collective::private_fs::create_private_dir;
 use collective::team::Failure;
+use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use ruvi_harness_sandbox::{CargoShimDecision, RunStop, classify_cargo};
 
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ConsoleRun};
@@ -141,7 +141,7 @@ impl Supervisor {
         test: &Item,
     ) -> Result<(), RpcError> {
         let dir = self.agents_dir(store);
-        create_private_dir(&dir).map_err(err_code(WORKTREE_ERROR))?;
+        ensure_private_dir(&dir).map_err(err_code(WORKTREE_ERROR))?;
         let staging = dir.join(format!("{}{EMPTY_SUFFIX}", worktree.id));
         let left = store.write_scratch(&worktree.path, test.path(), "", &staging);
         let _ = std::fs::remove_file(&staging);

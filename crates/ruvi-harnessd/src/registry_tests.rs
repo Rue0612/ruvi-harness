@@ -76,74 +76,36 @@ fn many_to_many_tasks_share_repo_collective_across_worktrees_and_isolate_same_na
     assert_eq!(shared.len(), 1);
     assert_eq!(shared[0].identity.repo_id, first_att.repo_id);
     assert!(shared[0].is_shared());
-    assert_eq!(reg.tasks_for_repo(&first_att.repo_id).len(), 2);
+    assert_eq!(shared[0].attached_tasks.len(), 2);
 
     // Detaching task-1 drops sharing; detaching task-2 removes collective entry.
     reg.detach_repo("task-1", &first_att.repo_id).unwrap();
     assert_eq!(reg.shared_repos(), [] as [&RepoCollectiveEntry; 0]);
-    assert!(!reg.repo_collective(&first_att.repo_id).unwrap().is_shared());
+    let remaining = reg
+        .list_repos()
+        .into_iter()
+        .find(|entry| entry.identity.repo_id == first_att.repo_id)
+        .unwrap();
+    assert!(!remaining.is_shared());
+    assert_eq!(remaining.attached_tasks.len(), 1);
 
     reg.detach_repo("task-2", &first_att.repo_id).unwrap();
-    assert!(reg.repo_collective(&first_att.repo_id).is_none());
+    assert!(
+        reg.list_repos()
+            .into_iter()
+            .all(|entry| entry.identity.repo_id != first_att.repo_id)
+    );
 }
 
+/// An id that fits stays as it is: notes and explanations on disk are found
+/// by it.
 #[test]
-fn authorize_path_allows_attached_worktree_and_rejects_unattached_or_escapes() {
-    let tmp = tempfile::tempdir().unwrap();
-    let attached = init_repo(&tmp.path().join("attached"));
-    let unattached = init_repo(&tmp.path().join("unattached"));
-    let outside = tmp.path().join("outside-secret.txt");
-    std::fs::write(&outside, "secret").unwrap();
-    let data = tmp.path().join("data");
-
-    let store = WorktreeStore::open(&attached, &data).unwrap();
-    let wt = store.create("claude").unwrap();
-    std::fs::write(wt.path.join("work.rs"), "pub fn x() {}\n").unwrap();
-
-    let mut reg = TaskRepoRegistry::new();
-    reg.create_task("task-safe", "Edit attached worktree")
-        .unwrap();
-    reg.attach_repo(
-        "task-safe",
-        &attached,
-        Some((wt.id.clone(), wt.path.clone())),
-    )
-    .unwrap();
-
-    // Allowed inside assigned worktree.
-    let ok = reg
-        .authorize_path("task-safe", &wt.path.join("work.rs"))
-        .unwrap();
-    assert_eq!(ok.worktree_id.as_deref(), Some(wt.id.as_str()));
-
-    // Unattached repository must be denied without discovery.
-    assert!(matches!(
-        reg.authorize_path("task-safe", &unattached.join("README.md")),
-        Err(RegistryError::UnattachedRepo { .. })
-    ));
-
-    // Relative escape out of attached root must fail closed.
-    assert!(matches!(
-        reg.authorize_path("task-safe", Path::new("../unattached/README.md")),
-        Err(RegistryError::PathEscape(_))
-    ));
-
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&outside, wt.path.join("escape_link")).unwrap();
-        assert!(matches!(
-            reg.authorize_path("task-safe", &wt.path.join("escape_link")),
-            Err(RegistryError::PathEscape(_))
-        ));
-
-        // Simulate macOS `/var -> /private/var`: access through a symlinked ancestor directory.
-        let alias_data = tmp.path().join("data-alias");
-        std::os::unix::fs::symlink(&data, &alias_data).unwrap();
-        let rel_wt = wt.path.strip_prefix(&data).unwrap();
-        let aliased_escape = alias_data.join(rel_wt).join("escape_link");
-        assert!(matches!(
-            reg.authorize_path("task-safe", &aliased_escape),
-            Err(RegistryError::PathEscape(_))
-        ));
-    }
+fn a_repo_id_is_never_too_long_to_name_a_directory() {
+    let id = |len: usize| {
+        let root = Path::new("/p").join("n".repeat(len));
+        canonical_repo_id(&root, &root.join(DOT_GIT))
+    };
+    assert!(id(MAX_REPO_ID_NAME).starts_with(&format!("{}-", "n".repeat(MAX_REPO_ID_NAME))));
+    assert_eq!(id(MAX_REPO_ID_NAME).len(), MAX_FILE_NAME_BYTES);
+    assert_eq!(id(MAX_FILE_NAME_BYTES).len(), MAX_FILE_NAME_BYTES);
 }

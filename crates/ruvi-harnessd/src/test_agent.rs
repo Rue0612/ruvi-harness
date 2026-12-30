@@ -15,13 +15,14 @@ use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
 use crate::agent_mcp_service::{AgentToolService, McpCaller};
+use crate::agent_memory_search::AgentNotes;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AgentInfo, AgentSlot, Claim, ZoneResources};
 use crate::backend::AgentBackend;
 use crate::backend::driver::DriverBackend;
-use crate::chats::{Chat, ChatKey, WorksFor, now};
+use crate::chats::{Chat, ChatKey, Talk, WorksFor, now};
 use crate::config::HarnessConfig;
 use crate::spend::{AgentSpend, SpendCap};
 use crate::supervisor::Supervisor;
@@ -50,6 +51,8 @@ pub struct Fixture {
     pub tmp: tempfile::TempDir,
     pub repo: PathBuf,
     pub sup: Supervisor,
+    /// What the next agent reads of the project's memory.
+    pub notes: Option<Arc<AgentNotes>>,
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> String {
@@ -85,11 +88,17 @@ pub fn fixture_with_config(config: HarnessConfig) -> Fixture {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        talk: Talk::default(),
     };
     sup.chats
         .store(&sup.chats.hold(&key).unwrap(), &chat)
         .unwrap();
-    Fixture { tmp, repo, sup }
+    Fixture {
+        tmp,
+        repo,
+        sup,
+        notes: None,
+    }
 }
 
 impl Fixture {
@@ -146,6 +155,7 @@ impl Fixture {
         let mut backend = DriverBackend::new("claude", command);
         let cancel = backend.cancel_handle("s-1").unwrap();
         let slot = AgentSlot {
+            kind: crate::backend::BackendKind::Driver,
             images_dir: None,
             info: AgentInfo {
                 id: ID.to_owned(),
@@ -159,6 +169,7 @@ impl Fixture {
             git: AgentGit::new(agent_dir.join("git")),
             backend: Arc::new(Mutex::new(works.unwrap_or_else(|| Box::new(backend)))),
             cancel,
+            mcp_servers: Vec::new(),
             lease_id,
             permission_timeout: Duration::from_secs(30),
             turn_mode: Arc::new(TurnMode::default()),
@@ -166,6 +177,7 @@ impl Fixture {
             commands: RunStop::default(),
             editor_diagnostics: Arc::new(EditorDiagnostics::new(self.repo.clone())),
             marked: Arc::new(MarkedMessages::default()),
+            notes: self.notes.clone(),
             accepted: Arc::new(AcceptedCode::new(Box::new(NoopTools))),
             stats: Arc::new(AgentStats::disabled()),
             activity: Activity::new(Arc::new(Changes::default()), Some(TITLE.to_owned())),

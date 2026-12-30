@@ -27,16 +27,19 @@ use crate::chat::Chats;
 #[cfg(unix)]
 use crate::chats_view::ChatsView;
 use crate::commands::{
-    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, Outcome, Subcommand,
-    WORKTREES_COMMAND_NAME,
+    self, CHAT_COMMAND_NAME, COMMAND_NAME, ConfirmAsk, MAP_COMMAND_NAME, NEW_COMMAND_NAME, Outcome,
+    Subcommand, WORKTREES_COMMAND_NAME,
 };
 use crate::complete;
 pub(crate) use crate::confirm::ask_user;
-use crate::diagnostics;
+use crate::help::HelpAccess;
 #[cfg(unix)]
-use crate::home::Home;
+use crate::home::{About, Home};
 #[cfg(unix)]
 use crate::plan_text::{PlanTexts, WRITTEN};
+use crate::prompt_context::PromptContext;
+#[cfg(unix)]
+use crate::roadmap_view::RoadmapView;
 #[cfg(unix)]
 use crate::team_waits::TeamWaits;
 #[cfg(unix)]
@@ -62,8 +65,17 @@ pub(crate) const REQUIRED_GRANTS: &[Capability] = &[
 ];
 
 #[cfg(unix)]
+#[path = "plugin_commands.rs"]
+mod commands_window;
+#[cfg(unix)]
+#[path = "plugin_project.rs"]
+mod project;
+#[cfg(unix)]
 #[path = "plugin_restart.rs"]
 mod restart;
+#[cfg(unix)]
+#[path = "plugin_roadmap.rs"]
+mod roadmap;
 #[cfg(unix)]
 #[path = "plugin_tabs.rs"]
 mod tabs;
@@ -117,6 +129,7 @@ struct Plugin {
     host: Host,
     session: Option<Session>,
     granted: Vec<Capability>,
+    help: HelpAccess,
     /// Problems found in `initialize`, not yet shown (see `plugin_start.rs`).
     problems: Vec<String>,
     /// Ruvi said `initialized`: it may be called.
@@ -131,6 +144,8 @@ struct Plugin {
     home: Home,
     #[cfg(unix)]
     map: AgentsMap,
+    #[cfg(unix)]
+    roadmap: RoadmapView,
     #[cfg(unix)]
     waits: TeamWaits,
     #[cfg(unix)]
@@ -150,9 +165,11 @@ impl Plugin {
     fn new(host: Host) -> Self {
         #[cfg(unix)]
         let (home, windows) = (Home::default(), Windows::default());
+        let help = HelpAccess::default();
         Self {
             #[cfg(unix)]
-            chats: Chats::new(host.clone(), &home.sign_ins, &windows.models),
+            chats: Chats::new(host.clone(), &home.sign_ins, &windows.models, &help),
+            help,
             host,
             session: None,
             granted: Vec::new(),
@@ -163,6 +180,8 @@ impl Plugin {
             home,
             #[cfg(unix)]
             map: AgentsMap::default(),
+            #[cfg(unix)]
+            roadmap: RoadmapView::default(),
             #[cfg(unix)]
             waits: TeamWaits::default(),
             #[cfg(unix)]
@@ -247,7 +266,7 @@ impl Plugin {
             #[cfg(unix)]
             methods::HOME_SHOW => {
                 self.tell_problems();
-                self.open_home(true);
+                self.open_home(About::Agent, true);
             }
             #[cfg(unix)]
             methods::HOME_ACTION => self.home_action(params),
@@ -256,7 +275,11 @@ impl Plugin {
             #[cfg(unix)]
             methods::UI_KEY => self.view_key(params),
             #[cfg(unix)]
+            methods::UI_FIELD_SUBMIT => self.field_submit(&params),
+            #[cfg(unix)]
             methods::UI_CLOSED => self.view_closed(params),
+            #[cfg(unix)]
+            methods::UI_RESIZED => self.view_resized(&params),
             #[cfg(unix)]
             methods::CHAT_OPEN => self.chats.opened(&self.host, params),
             #[cfg(unix)]
@@ -283,6 +306,7 @@ impl Plugin {
         #[cfg(unix)]
         match run.name.as_str() {
             WORKTREES_COMMAND_NAME => return self.list_worktrees(),
+            NEW_COMMAND_NAME => return self.open_home(About::Agent, false),
             MAP_COMMAND_NAME => return self.open_map(),
             CHAT_COMMAND_NAME => return self.list_chats(),
             _ => {}
@@ -302,10 +326,12 @@ impl Plugin {
     fn run_command(&self, sub: Subcommand) {
         #[cfg(unix)]
         match sub {
-            Subcommand::Home => return self.open_home(false),
+            Subcommand::Home => return self.open_project(),
             Subcommand::Map => return self.open_map(),
+            Subcommand::Plan => return self.open_plan(),
             Subcommand::Teams => return self.open_teams(false),
             Subcommand::Chat => return self.list_chats(),
+            Subcommand::SignIn(agent) => return self.show_sign_ins(agent),
             Subcommand::Restart => return self.restart(),
             _ => {}
         }
@@ -319,17 +345,18 @@ impl Plugin {
         }
         let (plugin_host, busy, ui) = (self.host.clone(), self.busy.clone(), self.has_ui());
         let (asker, runtime) = (self.host.clone(), tokio::runtime::Handle::current());
+        let help = self.help.clone();
         tokio::spawn(async move {
-            let diagnostics = match sub {
-                Subcommand::Prompt(..) => diagnostics::fetch(&plugin_host).await,
-                _ => None,
+            let context = match sub {
+                Subcommand::Prompt(..) => PromptContext::fetch(&plugin_host, &help).await,
+                _ => PromptContext::default(),
             };
             let outcome = tokio::task::spawn_blocking(move || {
                 let mut ask =
                     |params: &Value| ask_user(&runtime, &asker, params, None).is_allowed();
                 // Without the ui grant there is no dialog, so tools are denied.
                 let confirm: Option<&mut ConfirmAsk<'_>> = ui.then_some(&mut ask);
-                commands::run_via_daemon(&sub, &root, &socket_path, confirm, diagnostics)
+                commands::run_via_daemon(&sub, &root, &socket_path, confirm, context)
             })
             .await
             .unwrap_or_else(|err| Outcome {
@@ -445,8 +472,7 @@ async fn report(host: &Host, ui: bool, outcome: Outcome) {
 pub(crate) async fn show(host: &Host, ui: bool, level: Level, message: String) {
     let params = MessageParams { message, level };
     if !ui {
-        host.notify(methods::LOG, &params);
-        return;
+        return host.notify(methods::LOG, &params);
     }
     if let Err(err) = host.request::<_, Value>(methods::UI_NOTIFY, &params).await {
         eprintln!("ruvi-harness: cannot show a message: {err}");

@@ -115,7 +115,7 @@ async fn a_text_that_was_cut_goes_on_in_its_block() {
         stream(&turn, piece);
     }
     let shown = calls(&mut ruvi, &again).await;
-    assert_eq!(shown, ["write: lo", "write:  you"]);
+    assert_eq!(shown, ["write: lo you"]);
     turn.at_end();
     turn.put(ChatBlockKind::TurnMeta, "turn ended");
     let texts = saver.read(&target).await.unwrap();
@@ -175,6 +175,7 @@ async fn what_a_full_chat_dropped_stays_dropped() {
         kind: "tool".to_owned(),
         text: format!("tool {block}"),
         names: None,
+        at: None,
     };
     let kept = usize::try_from(KEPT_BLOCKS).unwrap();
     let history: Vec<Block> = (3..).take(kept).map(block).collect();

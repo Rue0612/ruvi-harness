@@ -87,12 +87,14 @@ fn the_release_ships_every_program_of_the_workspace() {
     let text = workflow_text("release.yml");
     // Once for the Linux build and once for the macOS one.
     let builds = 2;
-    let loop_line = text
-        .lines()
-        .find(|line| line.trim().starts_with("for bin in "))
-        .unwrap();
     let programs = programs();
-    assert!(programs.iter().any(|name| name == "ruvi-harness-indexer"));
+    let installed = ["ruvi-harness", "ruvi-harnessd", "ruvi-harness-indexer"];
+    for name in installed {
+        assert!(programs.iter().any(|program| program == name), "{name}");
+    }
+    let service = "for name, files in service.items()";
+    let service_linux = "for file, files in service.items()";
+    assert!(text.contains(service) && text.contains(service_linux));
     for name in &programs {
         let count = |part: String| text.matches(&part).count();
         assert_eq!(
@@ -107,13 +109,60 @@ fn the_release_ships_every_program_of_the_workspace() {
             builds,
             "{name}"
         );
-        assert!(
-            loop_line.split([' ', ';']).any(|word| word == name),
-            "{name} is not checked when the macOS build is attached"
-        );
-        // The plugin's own asset name comes from `ruvi-plugin.toml`.
-        if name != "ruvi-harness" {
+        // The names of what Ruvi installs come from `ruvi-plugin.toml`.
+        if !installed.contains(&name.as_str()) {
             assert_eq!(count(format!("f\"{name}-{{target}}\"")), builds, "{name}");
         }
     }
+}
+
+/// Ruvi puts the daemon and the indexer in one folder, and refuses to install
+/// a plugin that lacks one of them for the computer's platform.
+#[test]
+fn ruvi_installs_the_daemon_and_the_indexer_on_every_platform() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ruvi-plugin.toml");
+    let manifest: toml::Table = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let platforms = manifest["release"]["assets"].as_table().unwrap();
+    let files = manifest["service"]["files"].as_table().unwrap();
+    for name in ["ruvi-harnessd", "ruvi-harness-indexer"] {
+        let assets = files[name].as_table().unwrap();
+        assert_eq!(assets.len(), platforms.len(), "{name}");
+        for platform in platforms.keys() {
+            let asset = format!("{name}-{platform}");
+            assert_eq!(assets[platform].as_str(), Some(asset.as_str()));
+        }
+    }
+    let command = manifest["service"]["command"].as_array().unwrap();
+    assert!(files.contains_key(command[0].as_str().unwrap()));
+}
+
+/// The words of the first `allow` after `section`.
+fn words_after(readme: &str, section: &str) -> Vec<String> {
+    let (_, rest) = readme.split_once(section).unwrap();
+    let line = rest.lines().find(|line| line.starts_with("allow")).unwrap();
+    let table: toml::Table = toml::from_str(line).unwrap();
+    strings(&table["allow"])
+}
+
+fn strings(list: &toml::Value) -> Vec<String> {
+    let words = list.as_array().unwrap().iter();
+    words.map(|w| w.as_str().unwrap().to_owned()).collect()
+}
+
+/// Ruvi starts neither the plugin nor its daemon while a word is missing, so
+/// the lines that the README tells users to copy have what both ask for.
+#[test]
+fn the_readme_allows_what_the_manifest_asks_for() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+    let manifest: toml::Table = toml::from_str(&read("ruvi-plugin.toml")).unwrap();
+    let readme = read("README.md");
+    assert_eq!(
+        words_after(&readme, "\n[plugin.ruvi-harness]\n"),
+        strings(&manifest["permissions"]["request"])
+    );
+    assert_eq!(
+        words_after(&readme, "\n[plugin.ruvi-harness.service]"),
+        strings(&manifest["service"]["request"])
+    );
 }

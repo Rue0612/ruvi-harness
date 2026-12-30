@@ -31,20 +31,20 @@ fn driver_session_open_carries_the_mcp_field_exactly() {
             r#""resumeSessionId":null,"capsuleContext":null,"#,
             r#""mcp_servers":[{"args":["mcp-bridge"],"#,
             r#""command":"/opt/ruvi/bin/ruvi-harnessd","name":"ruvi-harness","#,
-            r#""non_edit_tools":["collective_read_capsule","output_read","#,
-            r#""shell_cargo","shell_git","verify","lsp_diagnostics","#,
-            r#""chat_read","read_slice","read_symbol","repo_map","#,
-            r#""list_files","search_text","propose_team"]}]}"#
+            r#""non_edit_tools":["output_read","#,
+            r#""shell_cargo","shell_git","allowed_command","request_access","verify","lsp_diagnostics","#,
+            r#""chat_read","read_slice","read_symbol","repo_map","find_uses","#,
+            r#""list_files","search_text","propose_team","ruvi_help","memory_search"]}]}"#
         )
     );
 }
 
-/// Verifies `harness_bridge` exposes all 13 non-edit tools from `AGENT_TOOLS`
+/// Verifies `harness_bridge` exposes all 17 non-edit tools from `AGENT_TOOLS`
 /// and excludes file-editing tools.
 #[test]
 fn harness_bridge_lists_all_non_edit_tools_and_excludes_edits() {
     let server = McpServerSpec::harness_bridge(Path::new(TRAMPOLINE)).unwrap();
-    assert_eq!(server.non_edit_tools.len(), 13);
+    assert_eq!(server.non_edit_tools.len(), 17);
     for expected in ["list_files", "search_text", "propose_team"] {
         assert!(
             server.non_edit_tools.iter().any(|tool| tool == expected),

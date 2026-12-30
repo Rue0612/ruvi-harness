@@ -41,6 +41,10 @@ pub struct Chat {
     /// Who the agent works for.
     #[serde(default)]
     pub works_for: WorksFor,
+    /// How big the provider's conversation is. Only the project's chat keeps
+    /// it.
+    #[serde(default)]
+    pub talk: Talk,
 }
 
 impl Chat {
@@ -49,6 +53,23 @@ impl Chat {
     pub const fn has_session(&self) -> bool {
         self.title.is_some() && !self.unread
     }
+
+    /// The provider's id of its conversation, once one started.
+    #[must_use]
+    pub fn session(&self) -> Option<String> {
+        self.has_session().then(|| self.session_id.clone())
+    }
+}
+
+/// The size of the conversation that a provider has (decision `0110`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Talk {
+    /// The answers in it.
+    pub answers: u32,
+    /// About how many tokens the model read last to go on with it, or 0 when
+    /// its agent doesn't say.
+    pub tokens: u64,
 }
 
 /// A team's agent runs only while it is used.

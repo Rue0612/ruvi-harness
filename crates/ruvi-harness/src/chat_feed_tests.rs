@@ -166,3 +166,189 @@ async fn a_question_with_no_answer_waits_again_in_its_block() {
     feed.update(old, "Allow shell? ls\nYou denied it.");
     assert_ne!(feed.ask("Allow shell? ls"), old, "that one was answered");
 }
+
+fn write(block: u64, text: &str) -> (String, Value) {
+    (
+        "chat/write".to_owned(),
+        json!({ "tab": TAB, "block": block, "text": text }),
+    )
+}
+
+fn complete(host: &Host, call: &Value) {
+    host.complete(&json!({ "jsonrpc": "2.0", "id": call["id"], "result": null }));
+}
+
+/// Multiple stream deltas queued while an earlier RPC is in flight collapse
+/// into one `chat/write` RPC with their text concatenated in arrival order.
+#[tokio::test]
+async fn queued_stream_writes_coalesce_into_one_rpc() {
+    let (host, mut rx, feed) = feed();
+    feed.show(ChatOut::Stream("Hel".to_owned()));
+    let first = rx.recv().await.unwrap();
+    assert_eq!(first["method"], "chat/append");
+
+    for chunk in ["lo", ", ", "world", "!"] {
+        feed.show(ChatOut::Stream(chunk.to_owned()));
+    }
+    complete(&host, &first);
+
+    assert_eq!(next(&host, &mut rx).await, write(1, "lo, world!"));
+    assert!(rx.try_recv().is_err(), "expected only one coalesced write");
+}
+
+/// When the drainer is idle, the first streamed write goes out immediately
+/// without waiting for a timer or another chunk.
+#[tokio::test]
+async fn first_stream_write_sends_immediately_when_idle() {
+    let (host, mut rx, feed) = feed();
+    feed.show(ChatOut::Stream("a".to_owned()));
+    assert_eq!(next(&host, &mut rx).await, append(1, "agent", "a"));
+    tokio::task::yield_now().await;
+
+    feed.show(ChatOut::Stream("b".to_owned()));
+    let got = tokio::time::timeout(std::time::Duration::from_secs(1), next(&host, &mut rx))
+        .await
+        .expect("idle write should dispatch immediately");
+    assert_eq!(got, write(1, "b"));
+}
+
+/// `wait_shown` queued behind a burst of stream deltas finishes after a single
+/// coalesced `chat/write` round-trip rather than one round-trip per delta.
+#[tokio::test]
+async fn wait_shown_completes_after_one_coalesced_write_round_trip() {
+    let (host, mut rx, feed) = feed();
+    feed.show(ChatOut::Stream("start:".to_owned()));
+    let first = rx.recv().await.unwrap();
+    assert_eq!(first["method"], "chat/append");
+
+    let mut expected = String::new();
+    for i in 0..50 {
+        let chunk = format!("{i},");
+        expected.push_str(&chunk);
+        feed.show(ChatOut::Stream(chunk));
+    }
+
+    let waiter = {
+        let feed = feed.clone();
+        tokio::task::spawn_blocking(move || feed.wait_shown())
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    complete(&host, &first);
+
+    let coalesced = rx.recv().await.unwrap();
+    assert_eq!(
+        (
+            coalesced["method"].as_str().unwrap().to_owned(),
+            coalesced["params"].clone(),
+        ),
+        write(1, &expected)
+    );
+    assert!(
+        !waiter.is_finished(),
+        "wait_shown must wait until Ruvi answers the coalesced write"
+    );
+
+    complete(&host, &coalesced);
+    tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+        .await
+        .expect("wait_shown should complete after one coalesced write")
+        .unwrap();
+    assert!(rx.try_recv().is_err(), "expected no extra chat/write RPCs");
+}
+
+/// Interleaving `ChatOut::Block`, `update`, `settle`, or a `BLOCK_CHARS`
+/// rollover stops coalescing at the exact boundary and preserves FIFO order.
+#[tokio::test]
+async fn non_write_calls_and_block_rollover_stop_coalescing_in_fifo_order() {
+    let (host, mut rx, feed) = feed();
+    let perm = feed.wait(ChatBlockKind::Permission, "ask", None);
+    assert_eq!(next(&host, &mut rx).await, append(1, "permission", "ask"));
+    assert_eq!(next(&host, &mut rx).await, pending(&[1]));
+
+    feed.show(ChatOut::Stream("s0".to_owned()));
+    let hold = rx.recv().await.unwrap();
+    assert_eq!(hold["method"], "chat/append");
+
+    feed.show(ChatOut::Stream("a".to_owned()));
+    feed.show(ChatOut::Stream("b".to_owned()));
+    feed.update(perm, "ask\nok");
+    feed.show(ChatOut::Stream("c".to_owned()));
+    feed.show(ChatOut::Stream("d".to_owned()));
+    feed.settle(perm);
+    feed.show(ChatOut::Stream("e".to_owned()));
+    feed.show(ChatOut::Stream("f".to_owned()));
+    feed.show(ChatOut::Block(ChatBlockKind::Notice, "mid".to_owned()));
+
+    let near_limit = "x".repeat(BLOCK_CHARS - 2);
+    feed.show(ChatOut::Stream(near_limit.clone()));
+    for chunk in ["1", "2", "3", "4"] {
+        feed.show(ChatOut::Stream(chunk.to_owned()));
+    }
+    complete(&host, &hold);
+
+    assert_eq!(next(&host, &mut rx).await, write(2, "ab"));
+    assert_eq!(
+        next(&host, &mut rx).await,
+        (
+            "chat/update".to_owned(),
+            json!({ "tab": TAB, "block": perm, "text": "ask\nok" }),
+        )
+    );
+    assert_eq!(next(&host, &mut rx).await, write(2, "cd"));
+    assert_eq!(next(&host, &mut rx).await, pending(&[]));
+    assert_eq!(next(&host, &mut rx).await, write(2, "ef"));
+    assert_eq!(next(&host, &mut rx).await, append(3, "notice", "mid"));
+    assert_eq!(next(&host, &mut rx).await, append(4, "agent", &near_limit));
+    assert_eq!(next(&host, &mut rx).await, write(4, "12"));
+    assert_eq!(next(&host, &mut rx).await, append(5, "agent", "3"));
+    assert_eq!(next(&host, &mut rx).await, write(5, "4"));
+    assert!(rx.try_recv().is_err());
+}
+
+/// A 500-delta burst queued under simulated host reply latency collapses from
+/// 500 `chat/write` RPCs down to 1 while delivering every character intact.
+#[tokio::test]
+async fn burst_of_500_deltas_collapses_into_one_chat_write_rpc() {
+    const BURST: usize = 500;
+    const HOST_LATENCY: std::time::Duration = std::time::Duration::from_millis(1);
+
+    let (host, mut rx, feed) = feed();
+    feed.show(ChatOut::Stream("head".to_owned()));
+    let first = rx.recv().await.unwrap();
+    assert_eq!(first["method"], "chat/append");
+
+    for _ in 0..BURST {
+        feed.show(ChatOut::Stream("d".to_owned()));
+    }
+
+    let waiter = {
+        let feed = feed.clone();
+        tokio::task::spawn_blocking(move || feed.wait_shown())
+    };
+    tokio::time::sleep(HOST_LATENCY).await;
+    complete(&host, &first);
+
+    let mut write_rpcs = 0usize;
+    let mut written = String::new();
+    while let Ok(Some(call)) =
+        tokio::time::timeout(std::time::Duration::from_millis(50), rx.recv()).await
+    {
+        if call["method"] == "chat/write" {
+            write_rpcs += 1;
+            written.push_str(call["params"]["text"].as_str().unwrap());
+        }
+        tokio::time::sleep(HOST_LATENCY).await;
+        complete(&host, &call);
+        if waiter.is_finished() {
+            break;
+        }
+    }
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+        .await
+        .expect("wait_shown should finish after coalesced burst")
+        .unwrap();
+    assert_eq!(write_rpcs, 1, "expected {BURST} deltas to coalesce into 1");
+    assert_eq!(written.len(), BURST);
+    assert_eq!(written, "d".repeat(BURST));
+}

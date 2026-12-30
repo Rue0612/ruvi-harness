@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ruvi_harnessd::chats::{Chat, ChatKey, Chats, WorksFor, now};
+use ruvi_harnessd::chats::{Chat, ChatKey, Chats, Talk, WorksFor, now};
 use ruvi_harnessd::socket::{DEFAULT_SOCKET_NAME, DaemonSocket};
 use ruvi_harnessd::supervisor::{GlobalQuotas, Supervisor};
 use serde_json::{Value, json};
@@ -100,6 +100,7 @@ impl Daemon {
             unread: false,
             memory: 0,
             works_for: WorksFor::default(),
+            talk: Talk::default(),
         };
         chats.store(&hold.unwrap(), &chat).unwrap();
         Target {

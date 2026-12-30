@@ -32,13 +32,21 @@ const SEQ_NAME_WIDTH: usize = 20;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventKind {
-    /// A note file was written.
-    NoteCreated { note_id: String },
-    /// A command was observed passing or failing on a tree.
+    /// A note's file is about to be written. The surprise of its `evidence`
+    /// decides promotion and first strength (§5).
+    NoteCreated {
+        note_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evidence: Option<Evidence>,
+    },
+    /// A command was observed passing or failing on a tree. `failed` has the
+    /// hashes of the tests that failed, when they are known and few.
     Observation {
         key: String,
         pass: bool,
         tree: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        failed: Vec<String>,
     },
     /// A note was served to a task.
     Served { note_id: String, task_id: String },
@@ -46,13 +54,40 @@ pub enum EventKind {
     Invalidated { note_id: String, tree: String },
     /// A note moved from L1 to L2.
     Promoted { note_id: String },
+    /// The user said yes to a note, for other tasks too.
+    Confirmed { note_id: String },
     /// Every note of an agent session is quarantined.
     Quarantined { agent_session: String },
-    /// An earlier event's content was purged.
+    /// The note that event `target_seq` created was purged.
     Tombstone {
         target_seq: u64,
+        reason: PurgeReason,
         content_hash: String,
     },
+}
+
+/// The observation a note is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    /// Its `seq`.
+    pub seq: u64,
+    /// How surprising it was when it happened, in thousandths of a bit.
+    pub millibits: u32,
+}
+
+/// Why a note was purged (§4 and §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PurgeReason {
+    /// The user asked to forget it.
+    Forgotten,
+    /// The secret check stopped the agent that wrote it.
+    Canary,
+    /// Its repository was detached or is no longer trusted.
+    Detached,
+    /// It decayed, or went unused for too long.
+    Decayed,
 }
 
 /// One log line. Not `deny_unknown_fields`: serde cannot combine it with
@@ -95,22 +130,17 @@ pub struct EventLog {
     cap: u64,
     next_seq: u64,
     active: Option<(File, u64)>,
-    _lock: File,
+    _lock: WriterLock,
 }
 
-impl EventLog {
-    /// Opens the log for writing, creating `events/` and locking `writer.lock`.
-    ///
-    /// # Errors
-    /// [`EventLogError::Locked`] if another writer exists; corruption or I/O
-    /// errors from replaying existing segments.
-    pub fn open(memory_dir: &Path) -> Result<Self, EventLogError> {
-        Self::open_with_cap(memory_dir, SEGMENT_SIZE_CAP_BYTES)
-    }
+/// The right to write in one memory directory, held until it is dropped.
+#[derive(Debug)]
+pub(crate) struct WriterLock(#[expect(dead_code, reason = "held for its lock")] File);
 
-    fn open_with_cap(memory_dir: &Path, cap: u64) -> Result<Self, EventLogError> {
-        let dir = memory_dir.join(EVENTS_DIR);
-        create_private_dir(&dir)?;
+impl WriterLock {
+    /// Takes the lock without waiting, creating the directory if needed.
+    pub(crate) fn take(memory_dir: &Path) -> Result<Self, EventLogError> {
+        create_private_dir(memory_dir)?;
         let lock = private_options()
             .read(true)
             .write(true)
@@ -121,6 +151,28 @@ impl EventLog {
             fs::TryLockError::WouldBlock => EventLogError::Locked,
             fs::TryLockError::Error(io) => EventLogError::Io(io),
         })?;
+        Ok(Self(lock))
+    }
+}
+
+impl EventLog {
+    /// Opens the log for writing, creating `events/` and locking `writer.lock`.
+    ///
+    /// # Errors
+    /// [`EventLogError::Locked`] if another writer exists; corruption or I/O
+    /// errors from replaying existing segments.
+    pub fn open(memory_dir: &Path) -> Result<Self, EventLogError> {
+        Self::open_locked(memory_dir, WriterLock::take(memory_dir)?)
+    }
+
+    /// Like [`Self::open`], for a caller that already is the writer.
+    pub(crate) fn open_locked(memory_dir: &Path, lock: WriterLock) -> Result<Self, EventLogError> {
+        Self::open_with_cap(memory_dir, SEGMENT_SIZE_CAP_BYTES, lock)
+    }
+
+    fn open_with_cap(memory_dir: &Path, cap: u64, lock: WriterLock) -> Result<Self, EventLogError> {
+        let dir = memory_dir.join(EVENTS_DIR);
+        create_private_dir(&dir)?;
         let scan = scan(&dir)?;
         let active = match scan.last_segment {
             Some((path, valid_len)) => {
@@ -140,6 +192,12 @@ impl EventLog {
             active,
             _lock: lock,
         })
+    }
+
+    /// The sequence number the next event gets.
+    #[must_use]
+    pub fn next_seq(&self) -> u64 {
+        self.next_seq
     }
 
     /// Appends one event, assigning and returning its sequence number.

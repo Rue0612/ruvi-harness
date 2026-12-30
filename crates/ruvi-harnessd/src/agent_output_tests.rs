@@ -105,6 +105,7 @@ fn tool_lines_are_cut_and_usage_and_empty_text_send_nothing() {
     let notes = relay(&[
         AgentEvent::Usage {
             input_tokens: Some(1),
+            cached_input_tokens: None,
             output_tokens: Some(1),
             cost_micros: Some(1),
         },

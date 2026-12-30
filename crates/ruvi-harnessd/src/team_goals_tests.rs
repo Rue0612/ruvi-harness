@@ -85,7 +85,7 @@ fn a_goal_is_listed_with_its_tasks() {
     assert_eq!(task["test"], "a_chat_adds_up_the_tokens_of_its_turns");
     assert_eq!(
         task["closed"],
-        json!([{ "agent": "claude-1", "why": "same_failure",
+        json!([{ "agent": "claude-1", "why": "same_failure", "tokens": 30,
             "failure": { "message": "left: 1", "at": "src/a.rs:1:2" } }])
     );
     assert_eq!(goal["tasks"][1]["needs"], json!(["ChatTokens"]));

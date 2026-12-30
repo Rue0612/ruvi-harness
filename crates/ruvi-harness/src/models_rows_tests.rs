@@ -2,6 +2,24 @@
 
 use super::*;
 
+#[test]
+fn a_model_shows_the_exact_one_behind_its_name() {
+    let mut choices = choices();
+    let exact = [("sonnet", "claude-sonnet-5"), ("opus", "opus")];
+    let exact = exact.map(|(name, model)| (name.to_owned(), model.to_owned()));
+    choices.agents[0].resolved = BTreeMap::from(exact);
+
+    let listed = texts(&roles(&choices, None));
+    assert!(
+        listed[0].ends_with("claude · claude-sonnet-5"),
+        "{listed:?}"
+    );
+    let listed = texts(&models(&choices, Role::Team, None, &Top::Role));
+    assert!(listed.contains(&"  sonnet  claude-sonnet-5".to_owned()));
+    // A name that says it already isn't repeated.
+    assert!(listed.contains(&"  opus".to_owned()), "{listed:?}");
+}
+
 fn choice(agent: &str, model: Option<&str>) -> Choice {
     Choice {
         agent: agent.to_owned(),
@@ -17,11 +35,13 @@ fn choices() -> Choices {
             AgentModels {
                 id: "claude".to_owned(),
                 models: vec!["opus".to_owned(), "sonnet".to_owned()],
+                resolved: BTreeMap::new(),
                 problem: None,
             },
             AgentModels {
                 id: "antigravity".to_owned(),
                 models: Vec::new(),
+                resolved: BTreeMap::new(),
                 problem: None,
             },
         ],
@@ -44,7 +64,7 @@ fn picks(screen: &Screen) -> Vec<Option<Choice>> {
 
 #[test]
 fn every_role_shows_its_choice_or_the_default() {
-    let screen = roles(&choices());
+    let screen = roles(&choices(), None);
     let lines = texts(&screen);
     assert!(lines[0].starts_with("Default") && lines[0].ends_with("claude · sonnet"));
     assert!(lines[1].starts_with("Chats") && lines[1].ends_with("default"));
@@ -124,4 +144,25 @@ fn an_agent_without_models_says_why() {
             .join("\n")
             .contains("Its models can't be listed: no sandbox")
     );
+}
+
+#[test]
+fn a_narrow_window_cuts_what_a_role_is_about_before_its_model() {
+    let choices = choices();
+    let wide = texts(&roles(&choices, Some(100)));
+    assert_eq!(wide, texts(&roles(&choices, None)));
+
+    // 14 for the name and 15 for `claude · sonnet` leave 21 of 50.
+    let half = texts(&roles(&choices, Some(50)));
+    assert_eq!(
+        half[0],
+        "Default       used by all the ot…  claude · sonnet"
+    );
+    assert!(
+        half[..4].iter().all(|line| line.chars().count() <= 50),
+        "{half:?}"
+    );
+
+    let narrow = texts(&roles(&choices, Some(32)));
+    assert_eq!(narrow[0], "Default       claude · sonnet");
 }

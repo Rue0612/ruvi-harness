@@ -12,6 +12,10 @@ use crate::policy::{
     populate_base_paths,
 };
 
+/// Where a command that builds sees its private `TMPDIR`: short enough for the
+/// path of a socket, and where programs that ignore `TMPDIR` write.
+pub const COMMAND_TMP: &str = "/tmp";
+
 /// The git directory of one sandboxed worktree. It holds only what the
 /// sandbox may read: never the directory the repository's worktrees share.
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +32,8 @@ pub struct ZoneGit<'a> {
 pub struct ZoneASpec<'a> {
     /// Isolated Git worktree for this agent.
     pub worktree: &'a Path,
+    /// The program may not change the worktree (harness decision `0110`).
+    pub read_only_worktree: bool,
     /// The worktree's own git directory.
     pub git: ZoneGit<'a>,
     /// Per-agent private `TMPDIR`.
@@ -79,6 +85,10 @@ impl ZoneASpec<'_> {
             ..SandboxPolicy::default()
         };
         populate_base_paths(&mut policy, self.worktree, self.git.dir, self.tmp_dir);
+        if self.read_only_worktree {
+            policy.write.retain(|path| path != self.worktree);
+            policy.read.push(self.worktree.to_path_buf());
+        }
         policy.proxy_socket =
             Some(Path::new(crate::ZONE_A_PROXY_DIR).join(DEFAULT_PROXY_SOCKET_NAME));
         policy.callback_socket = self
@@ -114,12 +124,18 @@ pub struct ZoneCSpec<'a> {
     pub worktree: &'a Path,
     /// The worktree's own git directory.
     pub git: ZoneGit<'a>,
-    /// Per-command private `TMPDIR`.
+    /// Per-command private `TMPDIR`. A command that builds sees it at
+    /// [`COMMAND_TMP`].
     pub tmp_dir: &'a Path,
-    /// Optional isolated `CARGO_TARGET_DIR` mounted read-write.
+    /// Optional isolated `CARGO_TARGET_DIR` mounted read-write. A command with
+    /// one builds programs and runs them, tests above all, so it may also run
+    /// programs and create sockets in its `TMPDIR`, and use its own loopback.
     pub cargo_target_dir: Option<&'a Path>,
     /// Optional canary `.env` overlay mounted read-only over `<worktree>/.env`.
     pub canary_env_file: Option<&'a Path>,
+    /// Files that stand read-only at a path of the worktree, in place of what
+    /// is there (`(source, destination)`).
+    pub fixed_files: &'a [(PathBuf, PathBuf)],
     /// Host `$PATH` directories made readable and executable.
     pub path_var: Option<&'a OsStr>,
     /// Optional `$HOME` for `.cargo` and `.rustup` read/execute access.
@@ -132,7 +148,26 @@ pub struct ZoneCSpec<'a> {
     pub extra_env: &'a [(&'a str, &'a str)],
 }
 
+/// A program from outside the project that stays open in Zone C.
+#[derive(Clone, Copy, Debug)]
+pub struct ZoneTool<'a> {
+    /// The program, which the sandbox may read and run.
+    pub program: &'a Path,
+    /// Whether it may open terminals of its own.
+    pub terminals: bool,
+}
+
 impl ZoneCSpec<'_> {
+    /// Where the command sees [`Self::tmp_dir`].
+    #[must_use]
+    pub fn tmp_inside(&self) -> &Path {
+        if self.cargo_target_dir.is_some() {
+            Path::new(COMMAND_TMP)
+        } else {
+            self.tmp_dir
+        }
+    }
+
     /// Builds the [`SandboxPolicy`] for Zone C.
     #[must_use]
     pub fn policy(&self) -> SandboxPolicy {
@@ -140,8 +175,10 @@ impl ZoneCSpec<'_> {
             limits: self.limits,
             ..SandboxPolicy::default()
         };
-        populate_base_paths(&mut policy, self.worktree, self.git.dir, self.tmp_dir);
+        let tmp_dir = self.tmp_inside();
+        populate_base_paths(&mut policy, self.worktree, self.git.dir, tmp_dir);
         if let Some(target_dir) = self.cargo_target_dir {
+            policy.execute.push(tmp_dir.to_path_buf());
             policy.write.push(target_dir.to_path_buf());
             // Compiled test binaries, build scripts, and proc-macros run from
             // `CARGO_TARGET_DIR`; Landlock strips `AccessFs::Execute` from `write`.
@@ -173,6 +210,11 @@ pub struct StubGuard {
 }
 
 impl StubGuard {
+    /// Every path that was not there.
+    pub(crate) fn absent(&self) -> impl Iterator<Item = &PathBuf> {
+        self.absent_dirs.iter().chain(&self.absent_files)
+    }
+
     pub(crate) fn push_absent_dir(&mut self, path: PathBuf) {
         self.absent_dirs.push(path);
     }
