@@ -54,10 +54,10 @@ fn daemon(dir: &Path) -> UnboundedReceiver<Call> {
                         return;
                     }
                     if request["params"]["files"][0]["current"] == CLASHES {
-                        let held = json!({
+                        let clash = json!({
                             "path": "a.rs", "outcome": "held", "detail": "same lines",
                         });
-                        let result = json!({ "results": [held] });
+                        let result = json!({ "results": [clash] });
                         let id = &request["id"];
                         let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
                         let _ = writeln!(writer, "{reply}");
