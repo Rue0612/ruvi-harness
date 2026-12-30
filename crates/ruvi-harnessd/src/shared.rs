@@ -8,16 +8,15 @@
 //! plain file is opened, and only so much of it is read.
 
 use std::fmt::Display;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
+use std::fs::{self, File};
+use std::io::{self, Write as _};
 use std::os::unix::fs::MetadataExt;
-#[cfg(target_os = "linux")]
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use collective::private_fs::private_options;
+use ruvi_harness_sandbox::plain_file::{LastLink, open_plain_with, read_small_with};
 use ruvi_harness_sandbox::private_fs::ensure_private_dir;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -97,16 +96,16 @@ impl SharedDir {
     /// # Errors
     /// When it is no plain file, too long, or can't be read.
     pub fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
-        let file = match open_plain(&self.0.join(name), OpenOptions::new().read(true)) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-            file => file?,
-        };
-        let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-        if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_BYTES) {
-            return Err(invalid("it is too long"));
+        let limit = usize::try_from(MAX_BYTES).unwrap_or(usize::MAX);
+        match read_small_with(&self.0.join(name), LastLink::Refuse, limit) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) if err.kind() == io::ErrorKind::FileTooLarge => Err(invalid("it is too long")),
+            Err(err) if err.kind() == io::ErrorKind::InvalidInput => {
+                Err(invalid("it is no plain file"))
+            }
+            Err(err) => Err(err),
         }
-        Ok(Some(bytes))
     }
 
     /// `err` of reading the file `name`, with what the user can do.
@@ -152,7 +151,7 @@ pub(crate) fn open_or_make(path: &Path) -> io::Result<File> {
     let made = private_options().create_new(true).write(true).open(path);
     let file = match made {
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-            open_plain(path, private_options().write(true))
+            open_plain_with(path, private_options().write(true), LastLink::Refuse)
         }
         made => made,
     };
@@ -160,29 +159,6 @@ pub(crate) fn open_or_make(path: &Path) -> io::Result<File> {
         let why = format!("`{}` can't be used: {err}", path.display());
         io::Error::new(err.kind(), why)
     })
-}
-
-/// Opens `path` only when it is a plain file itself, no link to one. A pipe
-/// there never makes the caller wait.
-pub(crate) fn open_plain(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
-    let seen = fs::symlink_metadata(path)?;
-    if !seen.is_file() {
-        return Err(invalid("it is no plain file"));
-    }
-    #[cfg(target_os = "linux")]
-    options.custom_flags(
-        (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK)
-            .bits()
-            .cast_signed(),
-    );
-    let file = options.open(path)?;
-    // Swapped between the two looks, or replaced by a new one: either way
-    // only a plain file is used.
-    if file.metadata()?.is_file() {
-        Ok(file)
-    } else {
-        Err(invalid("it is no plain file"))
-    }
 }
 
 fn id_of(meta: &fs::Metadata) -> (u64, u64) {

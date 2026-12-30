@@ -1,9 +1,9 @@
 //! What Ruvi installed for the harness beside it (Ruvi decision 0025): the
 //! drivers of agents and the tools for them.
 
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+use ruvi_harness_sandbox::plain_file;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -22,7 +22,7 @@ const SOURCE_DIR: &str = "source";
 /// Manifest at the root of a sidecar's repository.
 const SIDECAR_MANIFEST: &str = "ruvi-sidecar.toml";
 /// Largest `installed.toml` or `ruvi-sidecar.toml` read, in bytes.
-const MAX_MANIFEST_LEN: u64 = 64 * 1024;
+const MAX_MANIFEST_LEN: usize = 64 * 1024;
 
 /// What is wrong with what Ruvi installed.
 #[derive(Debug, PartialEq, Eq)]
@@ -104,20 +104,15 @@ pub(crate) fn installed_sidecar(
 
 /// Reads a small text file; `None` when it does not exist.
 pub(crate) fn read_small(path: &Path) -> Result<Option<String>, InstallProblem> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(InstallProblem::bad(path, err.to_string())),
-    };
-    let mut text = String::new();
-    file.take(MAX_MANIFEST_LEN + 1)
-        .read_to_string(&mut text)
-        .map_err(|err| InstallProblem::bad(path, err.to_string()))?;
-    if text.len() as u64 > MAX_MANIFEST_LEN {
-        let reason = format!("larger than {MAX_MANIFEST_LEN} bytes");
-        return Err(InstallProblem::bad(path, reason));
+    match plain_file::read_small_text(path, MAX_MANIFEST_LEN) {
+        Ok(text) => Ok(Some(text)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::FileTooLarge => {
+            let reason = format!("larger than {MAX_MANIFEST_LEN} bytes");
+            Err(InstallProblem::bad(path, reason))
+        }
+        Err(err) => Err(InstallProblem::bad(path, err.to_string())),
     }
-    Ok(Some(text))
 }
 
 /// ASCII letters, digits, `_` and `-`, as Ruvi names sidecars; never a path.
