@@ -8,8 +8,7 @@
 //! `[driver]` defaults, then checks the result like any agent.
 
 use std::collections::BTreeMap;
-use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -21,25 +20,13 @@ use crate::config_backends::{
     default_turn_timeout_secs,
 };
 use crate::config_program::installed_program;
+use crate::config_sidecar::{InstallProblem, installed_sidecar, is_plain_name};
 use crate::config_sign_in::SignInConfig;
-use crate::trusted_config::HARNESS_PLUGIN_NAME;
 
-/// Directory under Ruvi's data home holding every plugin's sidecars.
-pub const SIDECARS_DIR: &str = "plugin-sidecars";
-/// File Ruvi writes in an installed sidecar, naming its URL and executable.
-pub(crate) const INSTALLED_FILE: &str = "installed.toml";
-/// Directory of an installed sidecar holding its executable.
-pub(crate) const BIN_DIR: &str = "bin";
-/// Directory of an installed sidecar holding its source at the release.
-const SOURCE_DIR: &str = "source";
-/// Manifest at the root of a driver's repository.
-const SIDECAR_MANIFEST: &str = "ruvi-sidecar.toml";
-/// Largest `installed.toml` or `ruvi-sidecar.toml` read, in bytes.
-const MAX_MANIFEST_LEN: u64 = 64 * 1024;
+pub use crate::config_sidecar::{SIDECARS_DIR, SYNC_HINT, default_sidecars_dir};
+
 /// In the text of a driver's fixed file, stands for the driver's executable.
 const DRIVER_MARK: &str = "{driver}";
-/// What to run to install or fix a driver.
-const SYNC_HINT: &str = "run `ruvi --sync`";
 
 /// Why an agent with `tool_paths` doesn't start.
 const NO_TOOL_PATHS: &str = "`tool_paths` doesn't work: agents run only the programs in PATH and \
@@ -144,13 +131,6 @@ struct SidecarManifest {
     driver: DriverDefaults,
 }
 
-/// The part of Ruvi's `installed.toml` the daemon reads.
-#[derive(Debug, Deserialize)]
-struct InstalledSidecar {
-    url: String,
-    executable: String,
-}
-
 /// Why an agent table cannot be started.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AgentConfigError {
@@ -190,6 +170,17 @@ pub enum AgentConfigError {
     /// The resolved settings are unsafe.
     #[error(transparent)]
     Backend(#[from] BackendConfigError),
+}
+
+impl AgentConfigError {
+    /// `problem` with what is installed for agent `id`.
+    pub(crate) fn of(id: &str, problem: InstallProblem) -> Self {
+        let id = id.to_owned();
+        match problem {
+            InstallProblem::NotInstalled(message) => Self::NotInstalled { id, message },
+            InstallProblem::Bad { path, reason } => Self::BadInstall { id, path, reason },
+        }
+    }
 }
 
 impl AgentConfig {
@@ -275,48 +266,19 @@ fn installed_driver(
             message: "an agent with `url` needs a name of ASCII letters, digits, `_` or `-`",
         });
     }
-    let dir = sidecars_dir.join(HARNESS_PLUGIN_NAME).join(id);
-    let installed_path = dir.join(INSTALLED_FILE);
-    let Some(text) = read_small(&installed_path, id)? else {
-        return Err(AgentConfigError::NotInstalled {
-            id: id.to_owned(),
-            message: format!("no driver installed at {}", dir.display()),
-        });
-    };
-    let bad = |path: &Path, reason: String| AgentConfigError::BadInstall {
-        id: id.to_owned(),
-        path: path.display().to_string(),
-        reason,
-    };
-    let installed: InstalledSidecar =
-        toml::from_str(&text).map_err(|e| bad(&installed_path, e.to_string()))?;
-    if installed.url != url {
-        return Err(AgentConfigError::NotInstalled {
-            id: id.to_owned(),
-            message: format!("the installed driver came from `{}`", installed.url),
-        });
-    }
-    if !is_plain_name(&installed.executable) {
-        return Err(bad(
-            &installed_path,
-            "`executable` is not a file name".into(),
-        ));
-    }
-    let manifest_path = dir.join(SOURCE_DIR).join(SIDECAR_MANIFEST);
-    let manifest_text =
-        read_small(&manifest_path, id)?.ok_or_else(|| bad(&manifest_path, "missing".into()))?;
-    let mut manifest: SidecarManifest =
-        toml::from_str(&manifest_text).map_err(|e| bad(&manifest_path, e.to_string()))?;
-    let program_path = dir.join(BIN_DIR).join(&installed.executable);
-    let program = program_path
+    let problem = |problem| AgentConfigError::of(id, problem);
+    let installed = installed_sidecar("driver", id, url, sidecars_dir).map_err(problem)?;
+    let mut manifest: SidecarManifest = installed.manifest().map_err(problem)?;
+    let path = &installed.program;
+    let program = path
         .to_str()
-        .ok_or_else(|| bad(&program_path, "the path is not UTF-8".into()))?
+        .ok_or_else(|| problem(InstallProblem::bad(path, "the path is not UTF-8")))?
         .to_owned();
     for file in &mut manifest.driver.home_fixed {
         if file.text.contains(DRIVER_MARK) {
             if !is_plain_text(&program) {
-                let reason = "a quote, `\\` or control character in the path".into();
-                return Err(bad(&program_path, reason));
+                let reason = "a quote, `\\` or control character in the path";
+                return Err(problem(InstallProblem::bad(path, reason)));
             }
             file.text = file.text.replace(DRIVER_MARK, &program);
         }
@@ -326,52 +288,11 @@ fn installed_driver(
     Ok((command, manifest.driver))
 }
 
-/// Reads a small text file; `None` when it does not exist.
-pub(crate) fn read_small(path: &Path, id: &str) -> Result<Option<String>, AgentConfigError> {
-    let bad = |reason: String| AgentConfigError::BadInstall {
-        id: id.to_owned(),
-        path: path.display().to_string(),
-        reason,
-    };
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(bad(e.to_string())),
-    };
-    let mut text = String::new();
-    file.take(MAX_MANIFEST_LEN + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| bad(e.to_string()))?;
-    if text.len() as u64 > MAX_MANIFEST_LEN {
-        return Err(bad(format!("larger than {MAX_MANIFEST_LEN} bytes")));
-    }
-    Ok(Some(text))
-}
-
 /// Whether `text` stays one quoted word in JSON, TOML and a shell.
 fn is_plain_text(text: &str) -> bool {
     !text
         .chars()
         .any(|c| c.is_control() || matches!(c, '\'' | '"' | '\\'))
-}
-
-/// ASCII letters, digits, `_` and `-`, as Ruvi names sidecars; never a path.
-pub(crate) fn is_plain_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
-        && matches!(
-            Path::new(name).components().collect::<Vec<_>>().as_slice(),
-            [Component::Normal(_)]
-        )
-}
-
-/// Ruvi's sidecar directory: `$XDG_DATA_HOME/ruvi/plugin-sidecars` or
-/// `$HOME/.local/share/ruvi/plugin-sidecars`.
-#[must_use]
-pub fn default_sidecars_dir() -> PathBuf {
-    crate::trusted_config::default_ruvi_data_dir().join(SIDECARS_DIR)
 }
 
 #[cfg(test)]

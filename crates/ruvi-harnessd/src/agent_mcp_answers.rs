@@ -10,6 +10,7 @@ use super::{AgentCapsuleTools, FULL_OUTPUT_PREFIX};
 use crate::agent_diagnostics::DiagnosticsAnswer;
 use crate::agent_output_read::{self, tool_error, tool_text};
 use crate::agent_zone_c::{EXIT_CODE_META, ShellAnswer};
+use crate::tool_plugins::mcp::{PNG, ToolAnswer};
 
 impl AgentCapsuleTools {
     /// A console tool's answer: the compact text and a handle to the full
@@ -46,7 +47,32 @@ impl AgentCapsuleTools {
         }
     }
 
-    /// The answer of `chat_read`, `list_files` or `search_text`: the whole
+    /// An added tool's answer: its text as [`Self::paged_result`] gives it, and
+    /// its images.
+    pub(super) fn plugin_result(&self, result: Result<ToolAnswer, String>) -> Value {
+        let ToolAnswer {
+            text,
+            images,
+            failed,
+        } = match result {
+            Ok(answer) => answer,
+            Err(line) => return tool_error(&line),
+        };
+        let mut result = self.paged_result(Ok(text));
+        if let Some(content) = result["content"].as_array_mut() {
+            content.extend(
+                images
+                    .into_iter()
+                    .map(|data| json!({ "type": "image", "mimeType": PNG, "data": data })),
+            );
+        }
+        if failed {
+            result["isError"] = json!(true);
+        }
+        result
+    }
+
+    /// The answer of `chat_read`, `find_uses`, `list_files` or `search_text`: the whole
     /// text, or its first page with a handle to the rest.
     pub(super) fn paged_result(&self, result: Result<String, String>) -> Value {
         let text = match result {

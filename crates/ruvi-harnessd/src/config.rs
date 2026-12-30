@@ -13,6 +13,7 @@ use crate::chats::DEFAULT_SAVED_CHATS_DAYS;
 use crate::config_agents::AgentConfig;
 pub use crate::config_home::{HomeConfig, KeysConfig, TeamKeys};
 pub use crate::config_memory::MemoryConfig;
+use crate::config_tools::ToolConfig;
 
 use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
@@ -171,6 +172,9 @@ pub struct HarnessConfig {
     /// Agents `agent/start` can launch, by id
     /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).
     pub agents: BTreeMap<String, AgentConfig>,
+    /// Tools that agents get besides the harness's own, by id
+    /// (`[plugin.ruvi-harness.config.tools.<id>]`, harness ADR `0114`).
+    pub tools: BTreeMap<String, ToolConfig>,
     /// The home tab's logo animation (harness ADR `0022`).
     pub home: HomeConfig,
     /// Keys of the home tab and of the chat's text box.
@@ -203,6 +207,7 @@ impl Default for HarnessConfig {
             notify_after_tries: DEFAULT_NOTIFY_AFTER_TRIES.to_vec(),
             rules: String::new(),
             agents: BTreeMap::new(),
+            tools: BTreeMap::new(),
             home: HomeConfig::default(),
             keys: KeysConfig::default(),
         }

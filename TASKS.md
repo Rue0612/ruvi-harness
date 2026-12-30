@@ -50,6 +50,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Walkthrough of each review
 - [x] Explanations and their cache, in the daemon
 - [x] A call by a name that the standard library has too is not a sure link ([decision 0108](./docs/decisions/0108-a-common-name-proves-no-link.md))
+- [x] Links follow a module's `use`, and a path through a type uses the type ([decision 0109](./docs/decisions/0109-links-through-use-and-types.md))
 - [ ] The review map tells an unsure link from a sure one
 - [ ] Whose method a call is, from the types written in the code
 - [ ] The code map next, in this order. First, agents can ask it who uses something and what may break (being built)
@@ -67,6 +68,7 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Wasted calls in the flight recorder ([design](./docs/flight-recorder-design.md))
 - [x] Surgical reads and edits for agents ([design](./docs/surgical-tools-design.md))
 - [x] `repo_map` for agents, of the code as it is now ([design](./docs/surgical-tools-design.md))
+- [x] `find_uses` for agents: who uses a symbol, asked before changing it ([design](./docs/surgical-tools-design.md))
 - [x] `list_files`, `search_text` and `create_file` for agents without a terminal ([design](./docs/surgical-tools-design.md))
 - [x] Red→Green proofs and gate badges in the review ([design](./docs/test-proofs-design.md))
 - [x] Review signals without a model: untested functions, new use of processes, network and files ([design](./docs/reviewer-design.md))
@@ -77,12 +79,12 @@ Daemon, three zones, quotas, worktrees, driver agents, tool permission dialog, `
 - [x] Notes, event log and single writer, on by default ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md))
 - [x] The daemon opens each project's memory, with a switch for each project
 - [x] The daemon notes by itself which test failed with which change, with surprise, promotion and decay
-- [ ] Agents get the titles that fit their task and `memory_search`; a note that is used lasts longer
+- [x] Agents get the titles that fit their task and `memory_search`; a note that is used lasts longer
 - [ ] Agents propose notes with `memory_propose`, and you say yes on one card at the end of a task
 - [ ] Surprise of a test outside the blast radius of an edit, once the code graph resolves more links
 - [ ] A note with a command that worked, or a name that doesn't match the code, can pass to other tasks, each only after your yes. No note when the code map already answers
 - [ ] Quarantine and purge
-- [ ] Stable first-prompt block
+- [x] Stable first-prompt block
 - [ ] Export notes, and read committed ones as `repo`
 - [ ] `:harnessstats`
 - [ ] Benchmark gates (§8 of the design)

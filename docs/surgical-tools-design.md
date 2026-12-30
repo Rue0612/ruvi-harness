@@ -1,6 +1,6 @@
 # Surgical tools design
 
-Built in `collective::surgical`. Agents call `repo_map`, `read_symbol`, `read_slice`, `edit_symbol` and `edit_slice`. `list_files`, `search_text` and `create_file` (§7) are in the daemon. Code cites the section numbers.
+Built in `collective::surgical`. Agents call `repo_map`, `read_symbol`, `read_slice`, `edit_symbol` and `edit_slice`. `find_uses` (§8) is built there from the graph of the [cartography](./cartography-design.md). `list_files`, `search_text` and `create_file` (§7) are in the daemon. Code cites the section numbers.
 
 ## 1. Shape
 
@@ -69,3 +69,19 @@ For agents that run without a terminal and file tools of their own. All three st
 - `git grep --untracked` alone: it skips tracked files that match an ignore rule.
 
 **Left to do:** counting `UNCHANGED` in the flight recorder.
+
+## 8. `find_uses`
+
+"Who uses this?", for before a change. The review asks the same graph the same question after it.
+
+- `find_uses(path, qualname, kind?, depth?)`: the file and lines of each function or type that uses the symbol, without its text. `depth` is 1 by default and 3 at most, as far as a review looks.
+- It answers for the files as they are now, the agent's own uncommitted work included: the links of the last commit, with every changed file read again. If git's list of changes was cut, it refuses, because an old use could look current.
+- A user found only through a guess ends in ` ?`. No user found "proves nothing", and the answer says so. Files that could not be indexed are counted.
+- `use` lines aren't listed: they belong to no symbol.
+- Measured on 130 symbols of each project, only names defined once: the answer has 128 of the 133 files that name the symbol in ruvi-harness, and 155 of 164 in Ruvi. Half of the answers are under 200 bytes, 90% are under 650, and one takes about 0.3 s with nothing cached.
+
+This says nothing yet about the tokens an agent saves. Only a run with a model can.
+
+**Rejected:**
+- The lines of code of each use: `read_symbol` gives those that matter, and `search_text` gives all.
+- `rust-analyzer`: it runs build scripts and macros, which are repository code ([cartography](./cartography-design.md) §3).
