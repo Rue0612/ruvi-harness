@@ -3,8 +3,10 @@
 use ruvi_plugin_sdk::protocol::{HomeItem, HomeItemKind, Style};
 
 use super::{CHATS, LIMITS, MAP, MODELS, State, WORKTREES};
+use crate::commands_view::COMMANDS;
 use crate::home_sign_ins::line;
 use crate::models_rows::Choice;
+use crate::notes_view::NOTES;
 use crate::notices_view;
 
 impl State {
@@ -20,7 +22,7 @@ impl State {
         let open = self.running.map(|n| format!("{n} open"));
         let count = |n: Option<usize>| n.map(|n| n.to_string()).unwrap_or_default();
         let mut menu = vec![
-            item(&self.keys.new_agent, "New agent", HomeItemKind::Write),
+            self.new_agent(item(&self.keys.new_agent, "New agent", HomeItemKind::Write)),
             HomeItem {
                 action: MAP.to_owned(),
                 note: open.unwrap_or_default(),
@@ -37,6 +39,24 @@ impl State {
                 action: CHATS.to_owned(),
                 note: count(self.chats),
                 ..item(&self.keys.chats, "Chats", HomeItemKind::Action)
+            },
+            HomeItem {
+                action: COMMANDS.to_owned(),
+                note: count(self.commands),
+                ..item(
+                    &self.keys.commands,
+                    "Commands agents may run",
+                    HomeItemKind::Action,
+                )
+            },
+            HomeItem {
+                action: NOTES.to_owned(),
+                note: count(self.notes),
+                ..item(
+                    &self.keys.notes,
+                    "Notes of the agents",
+                    HomeItemKind::Action,
+                )
             },
             HomeItem {
                 action: MODELS.to_owned(),

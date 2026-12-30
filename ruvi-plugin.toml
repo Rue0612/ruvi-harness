@@ -3,7 +3,7 @@
 
 [plugin]
 name        = "ruvi-harness"
-version     = "0.1.7"
+version     = "0.2.0"
 protocol    = 1
 description = "Zero-trust AI coding harness for Ruvi: isolated worktrees, supervisor daemon, and bio-temporal collective memory"
 
@@ -37,13 +37,17 @@ aarch64-macos = "ruvi-harness-indexer-aarch64-macos"
 
 # Agents that name a driver release (`url` and `version`) in
 # `[plugin.ruvi-harness.config.agents.<id>]` are installed by Ruvi as sidecars
-# (Ruvi decision 0025, harness decision 0006).
+# (Ruvi decision 0025, harness decision 0006). So are the tools for agents in
+# `[plugin.ruvi-harness.config.tools.<id>]` (Ruvi decision 0109, harness
+# decision 0114). An older Ruvi refuses the list and prints its line, so the
+# line itself says what to do.
 [sidecars]
-config = "agents"
+config = ["agents", "tools"] # needs Ruvi 0.4.0 or newer: update Ruvi first
 
 [activation]
-commands = [{ name = "Harness", desc = "Start and manage coding agents, with their map", complete = true, args = [
+commands = [{ name = "Harness", desc = "Go to the project's chat, and manage coding agents", complete = true, args = [
   { name = "map", desc = "Map of the running agents in every open project" },
+  { name = "plan", desc = "The project's plan: a map of its tasks, and a board" },
   { name = "teams", desc = "Name, join, split and confirm the project's teams" },
   { name = "sign-in", desc = "Show and manage agent sign-ins" },
   { name = "new", desc = "Create a worktree and branch for an agent name" },
@@ -61,10 +65,11 @@ commands = [{ name = "Harness", desc = "Start and manage coding agents, with the
   { name = "usage", desc = "Show session token and cost usage against limits" },
   { name = "restart", desc = "Restart the harness now, stopping what agents do" },
 ] },
+{ name = "HarnessNew", desc = "Start a separate agent, in a chat of its own" },
 { name = "HarnessMap", desc = "Map of the running agents in every open project" },
 { name = "HarnessWorktrees", desc = "List the agent worktrees and open one" },
 { name = "HarnessChat", desc = "List the chats and go on with one" }]
-keys = [{ mode = "n", lhs = "<leader>hn", command = "Harness", desc = "[H]arness [N]ew agent" },
+keys = [{ mode = "n", lhs = "<leader>hn", command = "HarnessNew", desc = "[H]arness [N]ew agent" },
         { mode = "n", lhs = "<leader>hm", command = "HarnessMap", desc = "[H]arness [M]ap" },
         { mode = "n", lhs = "<leader>hw", command = "HarnessWorktrees", desc = "[H]arness [W]orktrees" },
         { mode = "n", lhs = "<leader>hc", command = "HarnessChat", desc = "[H]arness [C]hats" }]

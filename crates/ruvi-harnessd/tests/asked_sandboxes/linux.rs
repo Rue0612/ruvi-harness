@@ -54,6 +54,7 @@ pub fn main() -> ExitCode {
 
 fn request(dir: &Path, program: &str, args: &[&str]) -> SandboxRequest {
     SandboxRequest {
+        terminals: false,
         program: program.into(),
         args: args.iter().map(Into::into).collect(),
         env: vec![("PATH".into(), std::env::var_os("PATH").unwrap())],

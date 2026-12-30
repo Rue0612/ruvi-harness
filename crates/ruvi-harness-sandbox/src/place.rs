@@ -122,6 +122,7 @@ mod tests {
             execute: vec![PathBuf::from("/")],
             mounts: BTreeMap::new(),
             network: Network::None,
+            terminals: false,
             limits: ResourceLimits::default(),
         };
         let pipes = Pipes {

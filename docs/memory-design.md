@@ -94,17 +94,19 @@ A purge really deletes. The log keeps only the `seq`, the reason and a hash.
 **Valid** means every anchor's hash matches in the tree being asked about. There's no time range, because Git history is a graph. A mismatch adds an `invalidated` event, and the note can be valid again on another branch.
 
 **Surprise** is how unlikely a result was: `-log2 P`, with `P = (same results + 1) / (all results + 2)`, over the last 32 for that key. The daemon measures it, never an agent:
-- A test: key `(cmd, anchors)`. The log has the hash of the command and of the files (`HEAD` and every change). A run that tested nothing, didn't end or saw the files change isn't recorded. After 20 passes, a failure is about 4.5 bits.
-- An edit that breaks a test outside its blast radius.
-- You reject a proposal: always above the limit.
+- A test: key `(cmd, anchors)`. The log has the hash of the command and of the files (`HEAD` and every change). A run that tested nothing, didn't end or saw the files change isn't recorded. After 20 passes, a failure is about 4.5 bits. A failed run also logs the hash of each failed test's name, up to 32 of them; with more, everything broke and it tells nothing of one test.
+- An edit that breaks a test outside its blast radius. Not built: many links of the code graph aren't resolved, so "outside" would often be wrong.
+- You reject a proposal: always above the limit. Not built: a note you leave out is deleted, with nothing kept of its text.
+
+**The note of a broken test** is written by the daemon, with no model, when a test that used to pass fails with 3 bits or more. It says which tests failed with a change in which 1 to 3 files. It never says that the change is the cause, since code accepted before may be. It is anchored to the tests and promoted at once. What a test run prints is under the agent's control, so the note names only files and functions of the code you accepted. A test in a file that the agent changed is left out, and so is a name that fits two functions.
 
 **Promotion** to other tasks needs a linked event with 3 bits or more, and anchors that match now. An `agent` note also needs you to confirm it. One that gives an exact place or a command that worked needs only your yes and anchors that match, never the 3 bits ([decision 0103](./decisions/0103-memory-is-on-by-default.md)). An overview never passes this way, and neither does a place that the code map finds by name.
 
 **Decay** follows FadeMem: `v = v0·exp(-λ·t^β)`, `λ = λ_base·exp(-μ·I)`, and each use adds `Δv·(1 - v)`.
 - `v0 = min(1, surprise / 8 bits)`.
 - Time is days with activity. Code gets old when it changes, not when you're on vacation.
-- Importance `I` comes from distance in the code graph, uses and recency.
-- A note goes away below `ε`, or after `T_max` unused days. `user` notes only rank lower.
+- Importance `I` comes from distance in the code graph, uses and recency. It is 0 for now, because the code graph resolves too few links. Each time an agent reads a note counts as a use.
+- A note goes away below `ε`, or after `T_max` unused days (90). The daemon looks when it opens the memory. `user` notes only rank lower.
 - Decay never makes a note valid or invalid.
 
 Memory on or off, the token budget and the disk limit are in your config, for each repository. The rest are constants, changed only when the benchmark says so. Nothing comes from a client, an agent or a repository.
@@ -112,10 +114,12 @@ Memory on or off, the token budget and the disk limit are in your config, for ea
 ## 6. How agents read memory
 
 - Each agent has its own MCP socket in Zone A, so it never says who it is.
-- `memory_search { query, anchors? }`: valid notes for the current tree, within the budget.
-- `memory_propose { text, anchors, evidence? }`: adds an `agent` note.
+- `memory_search { query }`: valid notes for the current tree, up to 4 KiB. A path, a symbol or a note's id also goes in `query`, so there is no `anchors`: one parameter costs fewer tokens in every conversation. Words only, and a word that few notes have counts more.
+- `memory_propose { title, text, at, command? }`: adds an `agent` note, in Build only. `at` names 1 to 8 places, each a path or a path and a symbol. `command` is a `cargo` test command that the daemon saw passing. The daemon refuses a secret, a place that isn't there and a sixth note while five wait.
 - `output_read { handle, range? }`: the full text of a compacted output (§7).
-- One small block of notes goes in the first prompt of a task, sorted and with no dates. Never during a session.
+- One small block of titles goes before the first message of a conversation, after the rules, up to 2 KiB and with no dates. Never during a session. Only notes that fit the message: it names their file or symbol, or has at least two words and half of such a name. With none, the agent hears nothing about notes.
+- "Valid" is checked in the agent's files as they are now, its changes included. When they can't be read, no note is given.
+- You read them all in a window, where you also change and delete them ([decision 0103](./decisions/0103-memory-is-on-by-default.md)). None of that is a tool of an agent.
 - Tool schemas are sorted and fixed, so the prompt prefix doesn't change.
 
 **Rejected:**

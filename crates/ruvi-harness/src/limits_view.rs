@@ -100,8 +100,8 @@ impl Open {
             list: true,
             cursor,
             selectable: Some(selectable),
-            field: None,
             keys,
+            ..View::default()
         }
     }
 }

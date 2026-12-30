@@ -197,7 +197,7 @@ async fn an_unknown_chat_is_said_to_be_one() {
 #[tokio::test]
 async fn both_keys_of_the_home_list_the_chats() {
     let mut rig = Rig::new(&[], &[]).await;
-    rig.plugin.open_home(false);
+    rig.plugin.open_home(About::Agent, false);
     let mut input = 0;
     while input == 0 {
         let answer = json!({ "tab": TAB, "input": 8 });

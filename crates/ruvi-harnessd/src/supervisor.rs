@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::agent_help::HelpStore;
 use crate::agents::AgentTable;
+use crate::allowed::requests::AccessRequests;
 use crate::allowed::store::AllowedCommands;
 use crate::cartography::CartographyState;
 use crate::chats::Chats;
@@ -24,13 +25,16 @@ use crate::models::Models;
 use crate::notices::Notices;
 use crate::peer::PeerAsk;
 use crate::plan_limits::PlanLimits;
+use crate::project_chat::ProjectChats;
 use crate::project_memory::ProjectMemories;
 pub use crate::quotas::{DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS, GlobalQuotas};
 use crate::quotas::{QuotaEnforcer, QuotaError, QuotaSnapshot};
 use crate::registry::TaskRepoRegistry;
 use crate::shared::SharedDir;
 use crate::sign_in_start::SigningIn;
+use crate::supervisor_access::ACCESS_METHODS;
 use crate::supervisor_chats::CHAT_METHODS;
+use crate::supervisor_project_chat::PROJECT_CHAT_METHODS;
 use crate::supervisor_repo_cache::RepoRootCache;
 use crate::supervisor_roadmap::ROADMAP_METHODS;
 use crate::supervisor_sign_in::SIGN_IN_METHODS;
@@ -101,6 +105,8 @@ pub struct Supervisor {
     pub(crate) explains: PendingExplains,
     /// The chats kept on disk.
     pub(crate) chats: Chats,
+    /// The project's chat, and its answers that run.
+    pub(crate) project_chats: ProjectChats,
     /// What agents found out about each project.
     pub(crate) memories: ProjectMemories,
     /// Bounded cache of verified `repo_path -> repo_root` resolutions.
@@ -109,6 +115,8 @@ pub struct Supervisor {
     pub(crate) goals: Goals,
     /// The commands the user allowed in each project.
     pub(crate) allowed: AllowedCommands,
+    /// What agents asked access for, and what they may run once.
+    pub(crate) requests: AccessRequests,
     /// The spending limits the user chose.
     pub(crate) limits: Limits,
     /// What the user wants to be told of.
@@ -174,7 +182,9 @@ impl Supervisor {
             config_file: None,
             goals: Goals::new(Arc::clone(agents.changes()), team_files, areas),
             allowed: AllowedCommands::new(collective.data_dir()),
+            requests: AccessRequests::default(),
             chats: Chats::new(collective.data_dir()),
+            project_chats: ProjectChats::default(),
             memories: ProjectMemories::new(collective.data_dir()),
             models: Models::new(&shared),
             limits: Limits::of(&shared),
@@ -331,13 +341,22 @@ impl Supervisor {
             "model/set" => self.handle_model_set(params),
             _ if method.starts_with(SIGN_IN_METHODS) => self.dispatch_sign_in(method, params, peer),
             "plan/answer" => self.handle_plan_answer(params),
+            "memory/waiting" => self.handle_memory_waiting(params),
+            "memory/notes" => self.handle_memory_notes(params),
+            "memory/change" => self.handle_memory_change(params),
+            "memory/forget" => self.handle_memory_forget(params),
+            "memory/answer" => self.handle_memory_answer(params),
             "limit/list" => self.handle_limit_list(params),
             "notice/list" => self.handle_notice_list(),
             "notice/set" => self.handle_notice_set(params),
             "limit/set" => self.handle_limit_set(params),
             _ if method.starts_with(CHAT_METHODS) => self.dispatch_chat(method, params),
+            _ if method.starts_with(PROJECT_CHAT_METHODS) => {
+                self.dispatch_project_chat(method, params)
+            }
             _ if method.starts_with(TURN_METHODS) => self.dispatch_turn(method, params, peer),
             _ if method.starts_with(TEAM_METHODS) => self.dispatch_team(method, params),
+            _ if method.starts_with(ACCESS_METHODS) => self.dispatch_access(method, params),
             _ if method.starts_with(ROADMAP_METHODS) => self.dispatch_roadmap(method, params),
             "backend/list" => Ok(self.handle_backend_list()),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),

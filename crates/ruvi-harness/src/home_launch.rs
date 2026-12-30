@@ -74,19 +74,22 @@ impl Launch {
             socket,
         };
         match chat::open(&self.host, &self.chats, target, worktree, start).await {
-            Ok(chat) => {
-                self.chats.send(&self.host, chat, &self.text, &[]);
-                let close = json!({ "tab": self.tab });
-                let _ = self
-                    .host
-                    .request::<_, Value>(methods::HOME_CLOSE, &close)
-                    .await;
-            }
+            Ok(chat) => self.send(chat).await,
             Err(err) => self.fail(format!(
                 "{id} started, but its chat did not open: {}. Try :harness chat",
                 err.message
             )),
         }
+    }
+
+    /// Sends the text in the box of the new `chat`, and closes the home.
+    pub(crate) async fn send(self, chat: u64) {
+        self.chats.send(&self.host, chat, &self.text, &[]);
+        let close = json!({ "tab": self.tab });
+        let _ = self
+            .host
+            .request::<_, Value>(methods::HOME_CLOSE, &close)
+            .await;
     }
 
     /// Says why the text wasn't used, and puts it back in the box. With the

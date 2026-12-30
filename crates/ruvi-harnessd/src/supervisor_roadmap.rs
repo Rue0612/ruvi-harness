@@ -5,6 +5,9 @@
 //! Only a client of the daemon's socket can read or change it, and no sandbox
 //! has that socket. It stays until the user changes it: it is what the user
 //! wrote, not a record of what was done.
+//!
+//! `roadmap/import` offers the tasks of the project's [`TASKS_FILE`] and
+//! writes nothing (decision `0111`).
 
 use std::hash::{BuildHasher, RandomState};
 use std::io;
@@ -14,6 +17,7 @@ use collective::roadmap::Roadmap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::allowed::files::{self, Named};
 use crate::hidden_chars::show_hidden_lines;
 use crate::shared::SharedDir;
 use crate::supervisor::{
@@ -28,6 +32,9 @@ pub(crate) const ROADMAP_METHODS: &str = "roadmap/";
 const ROADMAPS_DIR: &str = "roadmaps";
 /// How the file of a project ends.
 const FILE_SUFFIX: &str = ".toml";
+
+/// The project's list of tasks for people, at its top.
+const TASKS_FILE: &str = "TASKS.md";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +57,7 @@ impl Supervisor {
         match method {
             "roadmap/read" => self.handle_roadmap_read(params),
             "roadmap/write" => self.handle_roadmap_write(params),
+            "roadmap/import" => self.handle_roadmap_import(params),
             _ => Err((METHOD_NOT_FOUND, format!("unknown method `{method}`"))),
         }
     }
@@ -81,6 +89,37 @@ impl Supervisor {
         file.replace(&req.from, &text)?;
         Ok(answer(&text, &roadmap))
     }
+
+    /// The roadmap with the tasks of [`TASKS_FILE`] it doesn't have yet, for
+    /// the user to read. `roadmap/write` takes its `text` and `from`.
+    fn handle_roadmap_import(&self, params: Value) -> RpcResult {
+        let req: ReadParams = parse_params(params)?;
+        let root = self.repo_root_of(&req.repo_path)?;
+        let file = RoadmapFile::new(self.collective.data_dir(), &root);
+        let from = file.read()?;
+        let mut roadmap = parse(&from).map_err(|(_, why)| (INTERNAL_ERROR, file.damaged(&why)))?;
+        let added = roadmap.add_new(Roadmap::from_markdown(&tasks_text(&root)?));
+        let text = roadmap.to_toml().map_err(err_code(INTERNAL_ERROR))?;
+        let roadmap = parse(&text)?;
+        let mut offer = answer(&text, &roadmap);
+        offer["from"] = json!(from);
+        offer["added"] = json!(added);
+        Ok(offer)
+    }
+}
+
+/// The text of the project's [`TASKS_FILE`]. A link is never followed.
+fn tasks_text(root: &Path) -> Result<String, RpcError> {
+    let why = match files::look(root, TASKS_FILE) {
+        Ok(Named::File(text)) => return Ok(text),
+        Ok(Named::Missing) => "it is not in this project".to_owned(),
+        Ok(Named::Directory) => "it is a directory".to_owned(),
+        Err(err) => err.to_string(),
+    };
+    Err((
+        INVALID_PARAMS,
+        format!("`{TASKS_FILE}` can't be read: {why}"),
+    ))
 }
 
 /// The file with the roadmap of one project.

@@ -76,8 +76,8 @@ impl Open {
             list: true,
             cursor: selectable.first().copied(),
             selectable: Some(selectable),
-            field: None,
             keys,
+            ..View::default()
         }
     }
 }

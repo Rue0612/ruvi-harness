@@ -62,10 +62,8 @@ impl Open {
             width: Some(WHOLE),
             height: Some(WHOLE),
             list: false,
-            cursor: None,
-            selectable: None,
-            field: None,
             keys,
+            ..View::default()
         }
     }
 }

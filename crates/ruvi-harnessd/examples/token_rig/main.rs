@@ -20,6 +20,7 @@ use ruvi_harnessd::agent_chat_read::MarkedMessages;
 use ruvi_harnessd::agent_diagnostics::EditorDiagnostics;
 use ruvi_harnessd::agent_file_create::FileCreates;
 use ruvi_harnessd::agent_file_search::FileSearch;
+use ruvi_harnessd::agent_find_uses::FindUses;
 use ruvi_harnessd::agent_mcp_service::{
     AGENT_TOOLS, AgentCapsuleTools, AgentToolService, McpCaller,
 };
@@ -112,7 +113,8 @@ fn tools(root: &Path, indexer: PathBuf) -> AgentCapsuleTools {
             mode.clone(),
         ))
         .with_surgical_reads(reads)
-        .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(host))))
+        .with_surgical_map(Arc::new(SurgicalMap::new(Box::new(host.clone()))))
+        .with_find_uses(FindUses::new(Box::new(host)))
         .with_file_search(FileSearch::new(program("git"), root.to_path_buf()))
 }
 
@@ -126,8 +128,11 @@ fn complete(answer: &mut Value, team: bool) -> Result<(), String> {
         return Ok(());
     };
     list.push(ruvi_harnessd::agent_help::definition());
+    list.push(ruvi_harnessd::agent_memory_search::definition());
+    list.push(ruvi_harnessd::agent_memory_propose::definition());
     list.push(ruvi_harnessd::agent_team::definition());
     list.push(ruvi_harnessd::allowed::tool::definition());
+    list.push(ruvi_harnessd::allowed::request_tool::definition());
     let missing = AGENT_TOOLS
         .iter()
         .find(|name| !list.iter().any(|tool| tool["name"] == **name));

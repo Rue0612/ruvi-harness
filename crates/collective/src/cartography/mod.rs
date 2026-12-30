@@ -35,6 +35,7 @@ pub mod join_check;
 mod lookup;
 pub mod names;
 pub mod reach;
+mod reexports;
 pub mod refs;
 mod std_names;
 pub mod stubs;
@@ -48,7 +49,7 @@ mod arch_diff_tests;
 #[cfg(test)]
 mod ast1_tests;
 #[cfg(test)]
-mod graph_tests;
+pub(crate) mod graph_tests;
 #[cfg(test)]
 mod index_tests;
 #[cfg(test)]
@@ -57,6 +58,8 @@ mod join_check_tests;
 mod lookup_tests;
 #[cfg(test)]
 mod names_tests;
+#[cfg(test)]
+mod reexports_tests;
 #[cfg(test)]
 mod refs_tests;
 #[cfg(test)]

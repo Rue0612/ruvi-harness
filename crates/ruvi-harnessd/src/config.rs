@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use collective::team::AccessLimits;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -12,6 +13,7 @@ use crate::chats::DEFAULT_SAVED_CHATS_DAYS;
 use crate::config_agents::AgentConfig;
 pub use crate::config_home::{HomeConfig, KeysConfig, TeamKeys};
 pub use crate::config_memory::MemoryConfig;
+use crate::config_tools::ToolConfig;
 
 use crate::quotas::{
     DEFAULT_MAX_DISK_BYTES, DEFAULT_MAX_GLOBAL_AGENTS, DEFAULT_MAX_GLOBAL_COMMANDS,
@@ -31,6 +33,11 @@ pub const DEFAULT_MAX_MUTATED_FUNCTIONS: usize = 10;
 
 /// Default most sensitive values of a worktree's `.env` an agent starts with.
 pub const DEFAULT_MAX_ENV_SECRETS: usize = 1000;
+
+/// Default most requests for access of one agent that wait at once.
+pub const DEFAULT_ACCESS_WAITING: usize = 1;
+/// Default most requests for access that reach the user for one task.
+pub const DEFAULT_ACCESS_EACH_TASK: usize = 3;
 
 /// After how many failed tests the user may choose to be told, by default.
 pub const DEFAULT_NOTIFY_AFTER_TRIES: [usize; 4] = [1, 2, 3, 4];
@@ -137,6 +144,12 @@ pub struct HarnessConfig {
     /// Most sensitive values a worktree's `.env` may have. Above it the agent
     /// is not started, as the secret check's memory grows with each one.
     pub max_env_secrets: usize,
+    /// Requests for access of one agent that may wait for the user at once
+    /// (harness decision `0102`). With `0` none reaches them.
+    pub access_waiting: usize,
+    /// Requests for access that may reach the user for one task of a team,
+    /// or for one message in a chat.
+    pub access_each_task: usize,
     /// Days a chat is kept after its last use. `0` deletes it when its agent
     /// ends (harness decision `0024`). An idle team is kept as long, and with
     /// `0` none is written to disk (`0033`).
@@ -159,6 +172,9 @@ pub struct HarnessConfig {
     /// Agents `agent/start` can launch, by id
     /// (`[plugin.ruvi-harness.config.agents.<id>]`, harness ADR `0006`).
     pub agents: BTreeMap<String, AgentConfig>,
+    /// Tools that agents get besides the harness's own, by id
+    /// (`[plugin.ruvi-harness.config.tools.<id>]`, harness ADR `0114`).
+    pub tools: BTreeMap<String, ToolConfig>,
     /// The home tab's logo animation (harness ADR `0022`).
     pub home: HomeConfig,
     /// Keys of the home tab and of the chat's text box.
@@ -182,6 +198,8 @@ impl Default for HarnessConfig {
             max_finished_worktrees: DEFAULT_MAX_FINISHED_WORKTREES,
             max_mutated_functions: DEFAULT_MAX_MUTATED_FUNCTIONS,
             max_env_secrets: DEFAULT_MAX_ENV_SECRETS,
+            access_waiting: DEFAULT_ACCESS_WAITING,
+            access_each_task: DEFAULT_ACCESS_EACH_TASK,
             saved_chats_days: DEFAULT_SAVED_CHATS_DAYS,
             explain_reviews: true,
             memory: MemoryConfig::default(),
@@ -189,6 +207,7 @@ impl Default for HarnessConfig {
             notify_after_tries: DEFAULT_NOTIFY_AFTER_TRIES.to_vec(),
             rules: String::new(),
             agents: BTreeMap::new(),
+            tools: BTreeMap::new(),
             home: HomeConfig::default(),
             keys: KeysConfig::default(),
         }
@@ -215,6 +234,15 @@ impl HarnessConfig {
         Identity {
             name: self.checkpoint_name.clone(),
             email: self.checkpoint_email.clone(),
+        }
+    }
+
+    /// How many requests for access reach the user.
+    #[must_use]
+    pub const fn access_limits(&self) -> AccessLimits {
+        AccessLimits {
+            waiting: self.access_waiting,
+            each_task: self.access_each_task,
         }
     }
 
@@ -257,6 +285,8 @@ mod tests {
             "max_global_agents": 8,
             "max_finished_worktrees": 3,
             "saved_chats_days": 7,
+            "access_waiting": 2,
+            "access_each_task": 5,
             "explain_reviews": false,
             "memory": { "off_in": ["/p/secret"] },
             "notify_after_tries": [5, 2, 5],
@@ -270,6 +300,8 @@ mod tests {
         assert_eq!(config.global_quotas().max_global_agents, 8);
         assert_eq!(config.max_finished_worktrees, 3);
         assert_eq!(config.saved_chats_days, 7);
+        let limits = config.access_limits();
+        assert_eq!((limits.waiting, limits.each_task), (2, 5));
         assert!(!config.explain_reviews);
         assert!(config.memory.on);
         assert_eq!(config.memory.off_in, ["/p/secret"]);

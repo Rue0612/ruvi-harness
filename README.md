@@ -12,7 +12,7 @@
 
 AI agents for [Ruvi](https://github.com/Rue0612/ruvi), blazingly secure and blazingly fast, with support for swarms and proper cartography of your projects. Each AI works in its own sandbox and Git worktree.
 
-> **Early stage:** expect rough edges. This page describes `main`. The last release, v0.1.4, doesn't have the chat, the review map or the driver install yet, so the config below needs the next one.
+> **Early stage:** expect rough edges. This page describes `main`, which needs a Ruvi newer than 0.4.0 (its `main`, until the next release). What each version brings is in its [release](https://github.com/Rue0612/ruvi-harness/releases).
 
 ![Demo GIF: the daemon starts, an agent gets its own worktree, a write outside it is blocked, and the task is read back through collective](./docs/demo.gif)
 
@@ -57,7 +57,7 @@ You need Linux 5.13+ with Landlock, bubblewrap 0.12 or newer, and a Git with the
 ```toml
 [plugin.ruvi-harness]
 url     = "https://github.com/Rue0612/ruvi-harness"
-version = "0.1"
+version = "0.2"
 allow   = ["ui", "review", "editor-read", "project-read", "listen-local", "open-links", "help-read"]
 
 [plugin.ruvi-harness.service] # the daemon, which runs the agents
@@ -82,14 +82,16 @@ On macOS, agents don't start yet, because there's no sandbox for them. The plugi
 
 Agents don't work in Git LFS projects yet, or where the project's own `.git/config` names a program, like `core.sshCommand` or `gpg.program`. Move those settings to `~/.gitconfig` ([why](./docs/decisions/0012-git-config-that-names-programs.md)).
 
-Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`. Only Linux is checked and released for now. To build it yourself, use Rust 1.89+: pin a commit with `rev` instead of `version`, and run `cargo build --workspace --release --locked` in `~/.local/share/ruvi/plugins/ruvi-harness/source`.
+Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`. Only Linux is checked and released for now. To build it yourself, use Rust 1.90+: pin a commit with `rev` instead of `version`, and run `cargo build --workspace --release --locked` in `~/.local/share/ruvi/plugins/ruvi-harness/source`.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `:harness` | Start screen: write what you want, and a new agent starts on it |
+| `:harness` | The project's chat, where you ask about all of it. The first time, the start screen takes your message |
+| `:harnessnew` | Start screen: write what you want, and a new agent starts on it |
 | `:harness map` | Map of the running agents, in every project with a Ruvi open, and of your teams with their goals |
+| `:harness plan` | The project's plan: a map of its tasks by stage, and a board (`b`). `<CR>` on the plan's card copies the tasks of your `TASKS.md`, after your yes |
 | `:harness teams` | All the project's teams: the harness suggests them from the code, and you change and confirm them |
 | `:harnessworktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:harness start {agent}` | Start an agent in a new worktree |
@@ -107,24 +109,27 @@ Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`
 
 `<Tab>` completes subcommands, ids and agent names.
 
-- **Start screen:** `<leader>hn` opens it, and `home = "ruvi-harness"` in your `config.toml` makes it Ruvi's first screen. `<CR>` starts the agent, `<Tab>` switches Build and Plan, `<C-a>` the agent. `<Esc>` shows the menu and `i` goes back to the text.
+- **Project chat:** `:Harness` goes to the one chat where you ask about the whole project: the code, how to do something, or how the agents are doing. It only reads: it can't edit, run commands, or approve, accept or merge anything, and it takes no place of an agent. For you it is one conversation. Its AI starts a new one after a pause of an hour or when it is long, with your last messages, so an old talk doesn't cost tokens again. `<C-a>` chooses its AI. Each message goes by itself after `saved_chats_days` ([decision 0110](./docs/decisions/0110-one-chat-for-each-project.md)).
+- **Start screen:** `<leader>hn` (`:HarnessNew`) opens it for a separate agent, and `home = "ruvi-harness"` in your `config.toml` makes it Ruvi's first screen. `<CR>` starts the agent, `<Tab>` switches Build and Plan, `<C-a>` the agent. `<Esc>` shows the menu and `i` goes back to the text.
 - **Sign-ins:** `s` in the menu shows who the agents are signed in as and where that login is kept, and signs in or out. The agents have a login of their own, apart from the one you already use. Ruvi asks before it opens the sign-in page, with the `open-links` permission, and only the provider's own program sees the login ([decision 0058](./docs/decisions/0058-a-login-only-for-the-agents.md)). When a login ends, the chat asks you to sign in again, and your message goes out by itself after that ([decision 0060](./docs/decisions/0060-an-ended-sign-in-asks-in-the-chat.md)). The window gives the line to add to `config.toml` when a site is missing there. Needs a driver with a `[driver.sign_in]` table and a Ruvi with decision 0056.
 - **When the plan of your AI runs out:** its agents stop where they are and keep their memory and files. One question, in the chat and in the pending list, counts for all of them: wait and go on when the plan renews, go on with paid extra usage if your account has it, choose another AI, or stop. Nothing is paid without your yes, except that some providers say that they charge only after the first paid request ([decision 0075](./docs/decisions/0075-a-plan-that-ran-out-asks-once.md)). Needs a driver that reports it; the one for Claude Code does since 0.1.5.
 - **Spending limits:** `l` in the menu shows what was spent and changes the limit of all agents together and of each new agent. `<C-l>` in a chat, or `L` on a card of the map, also changes the limit of that agent. A change counts at once ([decision 0057](./docs/decisions/0057-spending-limits-are-changed-in-the-harness.md)).
-- **AI models:** `a` in the menu chooses one agent and model for everything, and another for chats, the orchestrator or the agents of a team. `<C-a>` in a chat changes that chat: another model of the same agent keeps its memory, and another agent reads the chat again, which costs tokens ([decision 0042](./docs/decisions/0042-choosing-the-ai-model.md)). Nothing starts an orchestrator yet. An agent that never ran is started to list its models, with no network and without your login. On the map, `a` on a card with an agent and `m` change that agent's model; an agent of a team stays the same agent.
+- **AI models:** `a` in the menu chooses one agent and model for everything, and another for chats, the orchestrator or the agents of a team. `<C-a>` in a chat changes that chat: another model of the same agent keeps its memory, and another agent reads the chat again, which costs tokens ([decision 0042](./docs/decisions/0042-choosing-the-ai-model.md)). The orchestrator answers in the project's chat. An agent that never ran is started to list its models, with no network and without your login. On the map, `a` on a card with an agent and `m` change that agent's model; an agent of a team stays the same agent.
 - **Saved chats:** `<leader>hc`, `<C-o>` on the start screen or `c` in its menu lists this project's chats. `<CR>` opens one, even if its agent ended or its worktree is gone; the agent starts again with your next message. `d` deletes it for good after a question that starts on Cancel, and stops its agent first if it runs. A chat not used for 30 days goes by itself ([decision 0024](./docs/decisions/0024-saved-chats.md)).
 - **Map:** `<leader>hm`, or `m` in the menu. Each project is in the middle of its agents. A card says what its agent was asked, what it does now and whether it needs you. `hjkl` move, `<CR>` opens the chat, `n` starts an agent, `m` goes back to the last chat (and `m` in a chat comes to the map), `q` goes back. Needs a Ruvi with decision 0042.
 - **Notifications:** `o` in the menu, with `teams` on, chooses what Ruvi tells you when it happens: an agent needs you, a plan waits, a goal is done, or a test keeps failing. `<Space>` changes a line. What needs you stays in the pending list in any case ([decision 0097](./docs/decisions/0097-you-choose-what-you-are-told-of.md)).
+- **A stuck task:** when the agents of a task gave up, its card asks what to do: read what the last one did, change the task in the plan, try with a new agent, or leave the task out. `e` on the card opens the text of the plan on that task. Only that task can change, and each `:w` sends it without starting an agent. Leaving it out also takes the tasks that need it, after a second question with their names ([decision 0098](./docs/decisions/0098-what-you-decide-about-a-stuck-task.md)).
 - **Teams:** a team is a name and the folders and files it looks after. `:harness teams` shows those the code suggests, with no model. `r` renames, `J` joins, `p` adds a folder or file, `n` makes a team, `x` removes one and `u` undoes. `<CR>` opens a team: mark paths with `<Space>`, then `s` makes a new team with them, `m` sends them to another and `x` takes them out. Once confirmed, each card says how many goals it has. A task that waits because another goal works on the same code says `Waits for:` and that goal. When works of two goals pass alone and fail together, both cards say `Fails with:` and the other goal ([decision 0048](./docs/decisions/0048-works-of-two-goals-that-fail-together.md)). The map of teams shows only teams with a goal; `t` on its project card opens this screen, and closing it goes back (`q`, or `-` with a Ruvi that has `back`). Nothing counts until `y` and your yes, and the list stays on your computer ([decision 0044](./docs/decisions/0044-the-screen-that-confirms-teams.md)). Needs a Ruvi whose map cards can ask for text and be a folder.
 - **Build and Plan:** in Plan the agent only reads. `<Tab>` switches them in a chat too, for your next message.
 - **Tools:** when an agent asks to run one, Ruvi asks you: Deny or Allow once. No answer means no. The question shows the whole call; one too long for it is refused. There is no tool that runs any command line ([decision 0089](./docs/decisions/0089-no-shell-tool.md)).
+- **Commands you allow:** an agent that needs another command says why, and you write it. Allow it once or always in the project. It runs exactly as you wrote it, with no network, and changes only the agent's worktree ([decision 0102](./docs/decisions/0102-an-agent-asks-for-a-command.md)). `r` in the menu lists the project's commands, to add and remove. When a file of one changed, it stops and you see the change first ([decision 0112](./docs/decisions/0112-you-see-and-remove-what-you-allowed.md)). Needs a Ruvi whose windows have a text field.
 - **Chat:** each one is a tab, and closing it stops the current turn. `<CR>` on a review opens it, and on a tool's line the file it names. Open reviews, questions, reject reasons not sent yet and failed turns wait in the pending list (`<leader>hp`). A review you did not finish before closing Ruvi opens again with its chat.
 - **Writing while it works:** a message sent during a turn waits in the chat and goes when the turn finishes. If the turn is cancelled or fails, or its agent is stopped, it isn't sent: the chat says so and the text goes back to the box.
 - **Marked messages:** press `v` on messages in the chat, then `i` to reply to them. The agent is told which ones they are, and reads their text with its `chat_read` tool. It can't read the rest of the chat.
 - **Questions about Ruvi:** ask any agent how to do something in Ruvi. Its `ruvi_help` tool answers from the `:help` of the version you have, with the keys you set and the commands of your plugins. It needs the `help-read` permission, which gives nothing else: without it the agent says how to allow it. What the tool answers goes to the agent's AI provider, but never text you wrote in `config.toml` ([decision 0078](./docs/decisions/0078-an-agent-asks-ruvis-help.md)). Needs Ruvi 0.3.0 or later.
 - **Reject reasons:** what you write when you reject a change goes to the agent with your next message.
 - **Review:** each chat turn ends in a Ruvi review with a map of the change. The agent that did the work says there what each change does and why, after what the harness checked, and the chat shows how much that cost (`explain_reviews = false` turns it off). A file you also changed is joined with your text first, even if it isn't saved, and functions both sides changed are marked. A file the agent deleted has a card too, and goes to the trash only if you accept and finish ([decision 0076](./docs/decisions/0076-a-review-holds-deleted-files.md)). Conflicts, and binary or large files, are listed, for you to copy from the worktree.
-- **Test the tests:** press `t` on that node of the map. The harness breaks each changed function on purpose and shows the ones no test notices ([design](./docs/reviewer-design.md)).
+- **Test the tests:** press `t` on that map, or right-click it. The harness breaks each changed function on purpose, and its box says whether a test noticed ([design](./docs/reviewer-design.md)).
 - **History:** an agent's `git log` starts at the version it started from ([why](./docs/decisions/0018-git-directory-per-agent.md)).
 - **Ignored files:** `.worktreeinclude` lists the ones to copy into new worktrees, like a `.gitignore`. The agent can read them, so leave secrets out. The exceptions are `.env` and `.envrc`: in the `.env` at the top the agent sees only the names, with fake values and no comments, and the others (`.env.local`, or a `.env` in a folder) and every `.envrc` look empty ([decision 0066](./docs/decisions/0066-an-agent-sees-nothing-of-envrc.md)). Only those that end in `.example`, `.sample` or `.template` show as they are. The Git history the agent sees has no text of these files either ([decision 0067](./docs/decisions/0067-git-shows-no-env-text.md)). Tests the agent runs get the fake values too, even for a port, and may fail because of it. With an API key (`inject`), the agent is also stopped if it sends the model a value of the `.env` or `.envrc` at the top whose name says it is sensitive, or one that looks like a credential, such as an address with a password or long random text ([decision 0064](./docs/decisions/0064-an-agent-sees-no-env-value.md)). With a subscription those requests can't be checked: see [Secrets](#secrets).
 
@@ -141,14 +146,16 @@ Everything is in `[plugin.ruvi-harness.config]`. The daemon reads your config fi
 | `on_quota_exhausted` | `"ask"` | When the plan of an AI runs out: `"ask"`. `"wait"` and `"fallback"` are reserved and rejected at startup until wired |
 | `fallback_agents` | `[]` | Agent ids to try, in order, with `"fallback"` |
 | `max_global_agents` | `4` | Agents at once, in all projects |
-| `max_global_commands` | `4` | Agent commands at once, in all projects |
+| `max_global_commands` | `4` | Agent commands at once, in all projects. An added tool counts while it is open |
 | `max_disk_bytes` | `10737418240` | Disk that the agents' worktrees and builds may take, in all projects (10 GiB). Above it, the project's finished worktrees go first, and if that is not enough no agent gets a new worktree; those that run go on. ([decision 0071](./docs/decisions/0071-the-disk-limit-counts.md)) |
 | `max_session_tokens` | `2000000` | Tokens for all agents in a day, without those the provider read again from its cache ([decision 0094](./docs/decisions/0094-cached-tokens-count-only-in-the-cost.md)), until you choose another limit in the harness. The count survives closing Ruvi, and goes back to zero with the first thing you ask for on a new day ([decision 0074](./docs/decisions/0074-one-daemon-that-ends-cleanly.md)) |
 | `max_session_cost_micros` | `25000000` | Cost for all agents in a day, counted the same way, in millionths of a dollar ($25), until you choose another limit in the harness |
 | `max_finished_worktrees` | `8` | Finished worktrees kept for each repository: the agent does not run, no goal needs it and you reviewed all its work. Above it, the next agent to start removes the ones used longest ago. The chat stays, and so does a branch with commits your project lacks ([decision 0070](./docs/decisions/0070-finished-worktrees-are-cleaned.md)) |
-| `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk, so they are gone when the daemon ends. An answer that goes on after Ruvi closes is then kept in memory only |
+| `access_waiting` | `1` | Requests for a command of one agent that wait for you at once. More get the same answer and don't reach you. `0` lets none reach you |
+| `access_each_task` | `3` | Requests for a command that reach you for one task of a team, or for one message in a chat |
+| `saved_chats_days` | `30` | Days a chat is kept after its last message, an idle team after its last change, and an agent's explanations after you last saw them. `0` deletes a chat when its agent ends, and never writes a team or an explanation to disk, so they are gone when the daemon ends. In the project's chat each message counts its own days, and with `0` they stay in memory for up to a day. An answer that goes on after Ruvi closes is then kept in memory only |
 | `explain_reviews` | `true` | The agent explains each review once, when it opens, and the chat says how much that cost. `false` spends nothing: the map keeps what the harness checked ([decision 0068](./docs/decisions/0068-the-agent-explains-its-review.md)) |
-| `memory` | `{ on = true, off_in = [] }` | What agents find out about a project is kept for the next ones, on your computer only. `off_in` lists the projects without it, as whole paths or from `~/`, and a folder counts for every project inside it. `on = false` turns it off everywhere. For now the harness records which test runs passed, as hashes, and no agent reads it yet ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md)) |
+| `memory` | `{ on = true, off_in = [] }` | What agents find out about a project is kept for the next ones, on your computer only. `off_in` lists the projects without it, as whole paths or from `~/`, and a folder counts for every project inside it. `on = false` turns it off everywhere. For now the harness records which test runs passed, as hashes, and notes which change a test that used to pass failed with. A new conversation starts with the titles of the notes that fit your message, and every agent can search them with its `memory_search` tool. An agent can also write a note with `memory_propose`: a place, or a test command that it saw pass. Only its own task sees it until you say yes. The chat then says `2 notes to look at`: `<CR>` opens them as text, where you change, keep or leave out each one. `t` in the menu lists the notes that the project keeps, to read, change and delete them. Notes go to the agent's AI provider like the rest of the conversation ([decision 0103](./docs/decisions/0103-memory-is-on-by-default.md)) |
 | `teams` | `false` | Lets agents propose a team, in Plan or in Build. The harness checks the plan and keeps it as a draft until you answer ([decision 0038](./docs/decisions/0038-a-plan-waits-as-a-draft.md)). Off until a whole team was tried. With it on, what the teams wait for is in Ruvi's pending list as soon as a window opens ([decision 0053](./docs/decisions/0053-the-plugin-starts-with-ruvi.md)) |
 | `notify_after_tries` | `[1, 2, 3, 4]` | After how many failed tests of a task you can choose to be told, in `Notifications` ([decision 0097](./docs/decisions/0097-you-choose-what-you-are-told-of.md)) |
 | `rules` | `""` | Your own rules for every agent, in all projects, up to 32 KiB (see [Rules for agents](#rules-for-agents)) |
@@ -194,6 +201,8 @@ new_agent = "n"         # on the map too, if a letter or digit
 map = "m"
 pending = "p"
 worktrees = "w"
+commands = "r"          # what agents may run
+notes = "t"             # what the project keeps for its agents
 chats = "c"
 models = "a"
 sign_ins = "s"
@@ -209,6 +218,13 @@ back = "<BS>"           # in the start screen's window: back, or use the default
 # The saved chats.
 open_chats = "<C-o>"    # while you write
 delete_chat = "d"       # in the list
+# The commands that agents may run.
+add_command = "a"
+remove_command = "d"
+# The notes of the project.
+edit_note = "e"         # as text
+delete_note = "d"       # asks first
+find_note = "/"
 # The map of teams: letters or digits. `a` on a card lists what it can do.
 pause_goal = "P"        # or go on with it
 stop_goal = "X"         # asks first
@@ -290,6 +306,18 @@ kind    = "driver"
 command = ["my-agent-driver"]
 sites   = ["api.example.com"]
 ```
+
+### Tools for agents
+
+You can give every agent more tools. Each is a `[plugin.ruvi-harness.config.tools.<id>]` table, and a program that Ruvi installs from its releases as it does a driver ([decision 0114](./docs/decisions/0114-tools-you-add-speak-mcp.md)).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url`, `version` | required | The tool's repository, and which releases |
+| `allow` | `[]` | What it may have: `"terminal"` opens terminals inside its sandbox, and `"run-project"` runs what the agent built, as `cargo test` does |
+| `idle_secs` | `300` | Seconds without use after which it is closed |
+
+A tool runs in a sandbox like the agents' commands: the agent's worktree, no network, no key or login. If a version needs more than you allow, or the tool isn't installed, no agent starts and the message says what to do. In Plan no tool runs. To write one, see [`docs/tools.md`](./docs/tools.md).
 
 ### Spend caps
 

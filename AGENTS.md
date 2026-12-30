@@ -36,7 +36,7 @@ Read `ARCHITECTURE.md` and `docs/decisions/` before changing an area. Code cites
 ## Checks
 
 - `./scripts/check.sh --fast`: formatting, 500-line file-size limit, and strict Clippy. `.githooks/pre-commit` runs the same; its header says how to install a copy. If you previously enabled `core.hooksPath`, clear it first with `git config --unset core.hooksPath`.
-- `./scripts/check.sh`: full CI parity. In default `--strict` mode it requires Rust 1.89, `cargo-deny`, and on Linux `bwrap` (`bubblewrap`) 0.12 or newer with unprivileged user namespace access (probed via `bwrap --unshare-all --ro-bind / / true`; on Ubuntu 24.04+, enable with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`). It runs the tests beside Ruvi's service, which makes the real sandboxes (`scripts/with-ruvi-service.sh`). Pass `--allow-missing-tools` to warn and exit 0 when optional local prerequisites are unavailable.
+- `./scripts/check.sh`: full CI parity. In default `--strict` mode it requires Rust 1.90, `cargo-deny`, and on Linux `bwrap` (`bubblewrap`) 0.12 or newer with unprivileged user namespace access (probed via `bwrap --unshare-all --ro-bind / / true`; on Ubuntu 24.04+, enable with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`). It runs the tests beside Ruvi's service, which makes the real sandboxes (`scripts/with-ruvi-service.sh`). Pass `--allow-missing-tools` to warn and exit 0 when optional local prerequisites are unavailable.
 - Only Linux is checked and released for now (Ruvi decision 0080). macOS CI (`.github/workflows/macos.yml`: strict Clippy, `-D warnings`, then the tests) and the macOS jobs of `release.yml` run only by hand. Locally on macOS, run `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 
 Hooks remain strictly opt-in for human developers; per rule 10, `ruvi-harness` never enables or executes repository hooks inside agent worktrees.
@@ -50,6 +50,6 @@ Individual CI gates:
 - Parser isolation check: `cargo tree -p ruvi-harnessd -e normal,no-proc-macro --target all --locked --prefix none` must never list `syn` or `ruvi-harness-indexer`
 - `./scripts/with-ruvi-service.sh cargo test --workspace --locked`
 - `cargo test -p collective --locked`
-- `RUSTUP_TOOLCHAIN=1.89 cargo check --workspace --locked` (MSRV from `Cargo.toml`)
+- `RUSTUP_TOOLCHAIN=1.90 cargo check --workspace --locked` (MSRV from `Cargo.toml`)
 - `cargo deny --locked check licenses bans sources` and `cargo deny --locked check advisories`
 - `cargo build --workspace --release --locked` and `--version`/`--help` smoke tests for `ruvi-harness`, `ruvi-harnessd`, `collective`, and `ruvi-harness-indexer`

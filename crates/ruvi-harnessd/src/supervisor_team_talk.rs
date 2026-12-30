@@ -41,6 +41,7 @@ enum Written {
 }
 
 /// The forms of one agent.
+#[derive(Clone)]
 pub(crate) struct AgentTalk {
     pub supervisor: Supervisor,
     pub root: PathBuf,

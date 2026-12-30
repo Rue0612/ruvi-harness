@@ -68,6 +68,20 @@ pub struct KeysConfig {
     pub pending: String,
     /// The home's menu: the worktrees.
     pub worktrees: String,
+    /// The home's menu: the commands that agents may run.
+    pub commands: String,
+    /// Allows a command, in that list.
+    pub add_command: String,
+    /// Takes the command under the cursor off that list.
+    pub remove_command: String,
+    /// The home's menu: the notes that the project keeps for its agents.
+    pub notes: String,
+    /// Opens the note under the cursor as text, in that list.
+    pub edit_note: String,
+    /// Deletes the note under the cursor, after a question.
+    pub delete_note: String,
+    /// Looks for a word in the notes.
+    pub find_note: String,
     /// The home's menu: the saved chats.
     pub chats: String,
     /// The saved chats, while writing in the home.
@@ -193,6 +207,13 @@ impl Default for KeysConfig {
             map: "m".to_owned(),
             pending: "p".to_owned(),
             worktrees: "w".to_owned(),
+            commands: "r".to_owned(),
+            add_command: "a".to_owned(),
+            remove_command: "d".to_owned(),
+            notes: "t".to_owned(),
+            edit_note: "e".to_owned(),
+            delete_note: "d".to_owned(),
+            find_note: "/".to_owned(),
             chats: "c".to_owned(),
             open_chats: "<C-o>".to_owned(),
             delete_chat: "d".to_owned(),

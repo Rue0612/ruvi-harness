@@ -5,7 +5,8 @@ use std::path::Path;
 
 use serde_json::json;
 
-use super::{AgentConfig, AgentConfigError, HARNESS_PLUGIN_NAME};
+use super::{AgentConfig, AgentConfigError};
+use crate::trusted_config::HARNESS_PLUGIN_NAME;
 
 const URL: &str = "https://github.com/o/claude-driver";
 

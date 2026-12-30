@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use collective::memory::store::{Memory, MemoryError};
 
+use crate::agent_stats::now_ms;
 use crate::config_memory::MemoryConfig;
 use crate::explain::REPOS_DIR;
 use crate::log::say;
@@ -24,6 +25,12 @@ const MEMORY_DIR: &str = "memory";
 pub struct ProjectMemory(Mutex<Memory>);
 
 impl ProjectMemory {
+    /// One that is already open, for tests.
+    #[cfg(test)]
+    pub(crate) const fn holding(memory: Memory) -> Self {
+        Self(Mutex::new(memory))
+    }
+
     /// Does `work` on the memory, one caller at a time. A failure is only
     /// said in the log.
     pub fn with<T>(&self, work: impl FnOnce(&mut Memory) -> Result<T, MemoryError>) -> Option<T> {
@@ -75,9 +82,12 @@ impl ProjectMemories {
             .join(REPOS_DIR)
             .join(&repo.repo_id)
             .join(MEMORY_DIR);
-        let memory = Memory::open(&dir).map_err(|err| err.to_string())?;
+        let mut memory = Memory::open(&dir).map_err(|err| err.to_string())?;
         for problem in memory.problems() {
             say(&format!("left out of the memory: {problem:?}"));
+        }
+        if let Err(err) = memory.forget_faded(now_ms()) {
+            say(&format!("old notes stay in the memory: {err}"));
         }
         let memory = Arc::new(ProjectMemory(Mutex::new(memory)));
         open.insert(repo.repo_id, Arc::clone(&memory));

@@ -31,8 +31,8 @@ pub enum ModelUse {
     Default,
     /// The agents the user talks to.
     Chats,
-    /// The one that splits the work of a team. Nothing starts it yet: its
-    /// choice waits for it.
+    /// The one that knows the whole project: it answers in the project's
+    /// chat.
     Orchestrator,
     /// The agents that each do a task of a plan.
     Team,

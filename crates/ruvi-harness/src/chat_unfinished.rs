@@ -89,6 +89,9 @@ impl Chats {
         }) else {
             return;
         };
+        if target.is_project() {
+            return;
+        }
         let asked = target.clone();
         let free = tokio::task::spawn_blocking(move || no_turn_runs(&asked, &worktree)).await;
         if !free.unwrap_or(false) {
@@ -104,6 +107,8 @@ impl Chats {
         if let Some(note) = note {
             feed.show(chat_output::note("review", &note));
         }
+        // The turn that ended may have written some.
+        self.notes.look_aside(&target, &feed);
     }
 }
 

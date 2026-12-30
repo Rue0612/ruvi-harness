@@ -15,9 +15,10 @@ use sha2::{Digest, Sha256};
 
 use crate::memory::anchor::{Anchor, SHA256_ALGO, tagged_sha256};
 use crate::memory::events::{
-    Event, EventKind, EventLog, EventLogError, PurgeReason, WriterLock, replay,
+    Event, EventKind, EventLog, EventLogError, Evidence, PurgeReason, WriterLock, replay,
 };
 use crate::memory::format::{FormatError, ensure_format};
+use crate::memory::history::History;
 use crate::memory::note::{
     NOTES_DIR, NoteError, NoteFrontmatter, purge_note, read_note, validate_note, write_note,
 };
@@ -59,8 +60,21 @@ pub struct NewNote {
     pub provenance: Provenance,
     /// The code it is about.
     pub anchors: Vec<Anchor>,
-    /// `seq` of the observation it is about.
-    pub evidence: Option<u64>,
+    /// The observation it is about.
+    pub evidence: Option<Evidence>,
+}
+
+/// How a command ended. Hashes only ([`command_key`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Observed {
+    /// The command.
+    pub key: String,
+    /// Whether it passed.
+    pub pass: bool,
+    /// The files it ran on.
+    pub tree: String,
+    /// The tests that failed, when they are known and few.
+    pub failed: Vec<String>,
 }
 
 /// A note and what the log says of it.
@@ -72,8 +86,8 @@ pub struct StoredNote {
     pub body: String,
     /// Unix milliseconds when it was written.
     pub created_at_ms: u64,
-    /// `seq` of the observation it is about.
-    pub evidence: Option<u64>,
+    /// The observation it is about.
+    pub evidence: Option<Evidence>,
     /// Promoted, confirmed or quarantined.
     pub status: NoteStatus,
 }
@@ -101,6 +115,7 @@ pub struct Memory {
     notes: BTreeMap<String, StoredNote>,
     observations: BTreeSet<u64>,
     quarantined: BTreeSet<String>,
+    pub(super) history: History,
     problems: Vec<Problem>,
 }
 
@@ -111,12 +126,13 @@ struct Replayed {
     purged: BTreeSet<String>,
     observations: BTreeSet<u64>,
     quarantined: BTreeSet<String>,
+    history: History,
 }
 
 struct Created {
     seq: u64,
     at_ms: u64,
-    evidence: Option<u64>,
+    evidence: Option<Evidence>,
     promoted: bool,
     confirmed: bool,
 }
@@ -131,6 +147,7 @@ impl Replayed {
     }
 
     fn add(&mut self, event: Event) {
+        self.history.active(event.at_ms);
         match event.kind {
             EventKind::NoteCreated { note_id, evidence } => {
                 let created = Created {
@@ -160,12 +177,16 @@ impl Replayed {
                 self.created.remove(&id);
                 self.purged.insert(id);
             }
-            EventKind::Observation { .. } => {
+            EventKind::Observation {
+                key, pass, failed, ..
+            } => {
+                self.history.ran(&key, pass, &failed);
                 self.observations.insert(event.seq);
             }
             // Whether a note is valid is asked of each tree, and its strength
             // is computed from these when it is ranked (§5).
-            EventKind::Served { .. } | EventKind::Invalidated { .. } => {}
+            EventKind::Served { note_id, .. } => self.history.read(&note_id, event.at_ms),
+            EventKind::Invalidated { .. } => {}
         }
     }
 }
@@ -206,6 +227,7 @@ impl Memory {
             notes: BTreeMap::new(),
             observations: replayed.observations,
             quarantined: replayed.quarantined,
+            history: replayed.history,
             problems: Vec::new(),
         };
         memory.sweep_files(&replayed.created, &replayed.purged)?;
@@ -297,20 +319,27 @@ impl Memory {
         &self.problems
     }
 
-    /// Records that a command passed or failed on a tree, and returns its
-    /// `seq`, for a note's evidence.
+    /// Records how a command ended on a tree, and returns its `seq`, for a
+    /// note's evidence. Ask [`Self::surprise_of_failure`] before.
     ///
     /// # Errors
     /// The log can't be written.
-    pub fn observe(
-        &mut self,
-        at_ms: u64,
-        key: String,
-        pass: bool,
-        tree: String,
-    ) -> Result<u64, MemoryError> {
-        let kind = EventKind::Observation { key, pass, tree };
+    pub fn observe(&mut self, at_ms: u64, seen: Observed) -> Result<u64, MemoryError> {
+        let Observed {
+            key,
+            pass,
+            tree,
+            failed,
+        } = seen;
+        self.history.ran(&key, pass, &failed);
+        let kind = EventKind::Observation {
+            key,
+            pass,
+            tree,
+            failed,
+        };
         let seq = self.log.append(at_ms, kind)?;
+        self.history.active(at_ms);
         self.observations.insert(seq);
         Ok(seq)
     }
@@ -322,7 +351,7 @@ impl Memory {
     /// The note breaks a limit, names an observation that isn't there, or
     /// can't be written.
     pub fn add(&mut self, at_ms: u64, new: NewNote) -> Result<String, MemoryError> {
-        if let Some(seq) = new.evidence
+        if let Some(Evidence { seq, .. }) = new.evidence
             && !self.observations.contains(&seq)
         {
             return Err(MemoryError::UnknownEvidence(seq));
@@ -382,7 +411,7 @@ impl Memory {
         Ok(())
     }
 
-    fn mark(
+    pub(super) fn mark(
         &mut self,
         at_ms: u64,
         id: &str,
