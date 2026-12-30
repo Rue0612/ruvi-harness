@@ -267,6 +267,7 @@ fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str)
 fn format_client_error(err: &ClientError) -> String {
     match err {
         ClientError::NotRunning(_) => "the harness's service is not running".to_owned(),
+        ClientError::Stopped => "the harness's service stopped before it answered".to_owned(),
         ClientError::DaemonError { message, .. } => message.clone(),
         ClientError::MalformedResponse | ClientError::Io(_) | ClientError::Json(_) => {
             "could not communicate with the harness's service".to_owned()
