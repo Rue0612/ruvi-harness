@@ -21,10 +21,6 @@ fn proposed(title: &str, task: &str) -> NewNote {
     }
 }
 
-fn set(ids: &[&str]) -> BTreeSet<String> {
-    ids.iter().map(|&id| id.to_owned()).collect()
-}
-
 fn found_by(memory: &Memory, task: &str) -> usize {
     memory.find(task, "picker").len()
 }
@@ -57,9 +53,10 @@ fn a_note_reaches_other_tasks_only_with_a_yes() {
     assert_eq!(memory.waiting(TASK).len(), 2);
     assert_eq!((found_by(&memory, TASK), found_by(&memory, "t-9")), (2, 0));
 
-    let shown = set(&[&yes, &no, &others]);
-    let kept = memory.answer(4, TASK, &shown, &set(&[&yes, &others]));
-    assert_eq!(kept.unwrap(), 1);
+    memory.keep(4, TASK, &yes, None).unwrap();
+    memory.leave_out(5, TASK, &no).unwrap();
+    assert!(memory.keep(6, TASK, &others, None).is_err());
+    assert!(memory.leave_out(6, TASK, &others).is_err());
     assert_eq!(memory.waiting(TASK).len(), 0);
     assert!(memory.note(&no).is_none(), "a no deletes it");
     assert_eq!(
@@ -75,16 +72,29 @@ fn a_note_reaches_other_tasks_only_with_a_yes() {
 }
 
 #[test]
-fn a_note_the_user_did_not_see_goes_on_waiting() {
+fn an_edited_note_takes_the_place_of_the_old_and_stays_the_agents() {
     let tmp = tempfile::tempdir().unwrap();
     let mut memory = Memory::open(tmp.path()).unwrap();
-    let seen = memory.add(1, proposed("One", TASK)).unwrap();
-    let late = memory.add(2, proposed("Two", TASK)).unwrap();
-    memory
-        .answer(3, TASK, &set(&[&seen]), &set(&[&seen, &late]))
-        .unwrap();
-    assert_eq!(memory.waiting(TASK).len(), 1);
-    assert_eq!(found_by(&memory, "t-9"), 1);
+    let old = memory.add(1, proposed("One", TASK)).unwrap();
+    let edited = |title: &str| EditedNote {
+        title: title.to_owned(),
+        body: "Look at the picker.".to_owned(),
+        anchors: vec![at("src/picker.rs")],
+    };
+    assert!(memory.keep(2, TASK, &old, Some(edited(""))).is_err());
+    assert_eq!(memory.waiting(TASK).len(), 1, "it still waits");
+
+    memory.keep(3, TASK, &old, Some(edited("Better"))).unwrap();
+    assert!(memory.note(&old).is_none());
+    let found = memory.find("t-9", "picker");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].frontmatter.title, "Better");
+    let from = &found[0].frontmatter.provenance;
+    assert!(matches!(from, Provenance::Agent { .. }), "never the user's");
+    assert!(
+        memory.keep(4, TASK, &old, None).is_err(),
+        "answered already"
+    );
 }
 
 #[test]

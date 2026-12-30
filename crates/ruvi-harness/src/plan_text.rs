@@ -93,13 +93,13 @@ fn file(dir: &Path, edit: &Edit) -> PathBuf {
 
 /// Makes `dir`. Ruvi names files in its events without links in the path, so
 /// this does too.
-fn place(dir: &Path) -> io::Result<PathBuf> {
+pub(crate) fn place(dir: &Path) -> io::Result<PathBuf> {
     ensure_private_dir(dir)?;
     dir.canonicalize()
 }
 
 /// Writes `text` to a new file at `path`. A link there is not followed.
-fn write(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write(path: &Path, text: &str) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
         _ => {}

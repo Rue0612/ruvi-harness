@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::chat_output::ChatOut;
+use crate::test_daemon::next_call;
 use ruvi_plugin_sdk::protocol::ChatBlockKind;
 
 const ID: &str = "a-1";
@@ -98,13 +99,9 @@ fn daemon(dir: &Path, handlers: Vec<(&'static str, Handler)>) -> JoinHandle<()> 
         let count = handlers.lock().unwrap().len();
         let served: Vec<JoinHandle<()>> = (0..count)
             .map(|_| {
-                let stream = listener.accept().unwrap();
+                let (request, mut writer, _) = next_call(&listener);
                 let handlers = Arc::clone(&handlers);
                 std::thread::spawn(move || {
-                    let mut writer = stream.try_clone().unwrap();
-                    let mut line = String::new();
-                    BufReader::new(stream).read_line(&mut line).unwrap();
-                    let request: Value = serde_json::from_str(&line).unwrap();
                     let method = request["method"].as_str().unwrap().to_owned();
                     let handler = {
                         let mut pending = handlers.lock().unwrap();

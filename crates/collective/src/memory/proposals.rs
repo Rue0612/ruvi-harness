@@ -2,8 +2,6 @@
 //! no, and what is no note because the code map tells it already
 //! (`docs/memory-design.md` §5).
 
-use std::collections::BTreeSet;
-
 use sha2::{Digest, Sha256};
 
 use crate::cartography::symbol::FileSymbols;
@@ -11,7 +9,7 @@ use crate::memory::anchor::{Anchor, SHA256_ALGO, TaggedHash, tagged_sha256};
 use crate::memory::events::PurgeReason;
 use crate::memory::provenance::Provenance;
 use crate::memory::search::words;
-use crate::memory::store::{Memory, MemoryError, StoredNote};
+use crate::memory::store::{Memory, MemoryError, NewNote, StoredNote};
 
 /// An agent that searches the map reads about this many answers.
 const FIRST_RESULTS: usize = 5;
@@ -34,36 +32,68 @@ impl Memory {
         waiting
     }
 
-    /// The user's answer to the notes of `task` that wait: those in `keep`
-    /// reach every task, and the others in `shown` are deleted. One that came
-    /// after the user looked goes on waiting. Answers how many are kept.
+    /// The user's yes to note `id` of `task`, which waits: it reaches every
+    /// task from now on. With `edited`, what the user made of it takes its
+    /// place. It stays the agent's note: the user read it, and that is all
+    /// the yes says.
     ///
     /// # Errors
-    /// The memory can't be written. What was done before stays done.
-    pub fn answer(
+    /// No such note waits, `edited` breaks a limit, or the memory can't be
+    /// written. What was done before stays done.
+    pub fn keep(
         &mut self,
         at_ms: u64,
         task: &str,
-        shown: &BTreeSet<String>,
-        keep: &BTreeSet<String>,
-    ) -> Result<usize, MemoryError> {
-        let waiting = self.waiting(task).into_iter();
-        let ids: Vec<String> = waiting
-            .map(|note| note.frontmatter.id.clone())
-            .filter(|id| shown.contains(id))
-            .collect();
-        let mut kept = 0;
-        for id in ids {
-            if keep.contains(&id) {
-                self.confirm(at_ms, &id)?;
-                self.promote(at_ms, &id)?;
-                kept += 1;
-            } else {
-                self.purge(at_ms, &id, PurgeReason::Forgotten)?;
+        id: &str,
+        edited: Option<EditedNote>,
+    ) -> Result<(), MemoryError> {
+        let old = self.waits(task, id)?;
+        let id = match edited {
+            Some(edited) => {
+                let new = NewNote {
+                    title: edited.title,
+                    body: edited.body,
+                    task: old.frontmatter.task.clone(),
+                    provenance: old.frontmatter.provenance.clone(),
+                    anchors: edited.anchors,
+                    evidence: old.evidence,
+                };
+                let new = self.add(at_ms, new)?;
+                self.purge(at_ms, id, PurgeReason::Forgotten)?;
+                new
             }
-        }
-        Ok(kept)
+            None => id.to_owned(),
+        };
+        self.confirm(at_ms, &id)?;
+        self.promote(at_ms, &id)
     }
+
+    /// The user's no to note `id` of `task`, which waits: it is deleted.
+    ///
+    /// # Errors
+    /// No such note waits, or the memory can't be written.
+    pub fn leave_out(&mut self, at_ms: u64, task: &str, id: &str) -> Result<(), MemoryError> {
+        self.waits(task, id)?;
+        self.purge(at_ms, id, PurgeReason::Forgotten)
+    }
+
+    fn waits(&self, task: &str, id: &str) -> Result<&StoredNote, MemoryError> {
+        let mut waiting = self.waiting(task).into_iter();
+        waiting
+            .find(|note| note.frontmatter.id == id)
+            .ok_or_else(|| MemoryError::Unknown(id.to_owned()))
+    }
+}
+
+/// What the user made of a note before saying yes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditedNote {
+    /// The title.
+    pub title: String,
+    /// The text.
+    pub body: String,
+    /// The places it is about.
+    pub anchors: Vec<Anchor>,
 }
 
 /// The anchor of the file at `path` with this `text`. Its hash is the one Git

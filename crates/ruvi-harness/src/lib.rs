@@ -72,6 +72,8 @@ mod models_view;
 #[cfg(unix)]
 mod news;
 #[cfg(unix)]
+mod notes;
+mod notes_text;
 mod notices;
 #[cfg(unix)]
 mod notices_view;

@@ -29,6 +29,8 @@ pub const TOOL_MEMORY_PROPOSE: &str = "memory_propose";
 pub const MAX_WAITING: usize = 5;
 /// The program of a command that a note may give.
 const CARGO: &str = "cargo";
+/// Starts the first line of a note about a command.
+pub(crate) const COMMAND_START: &str = "Command: ";
 /// Between a file and a symbol in it.
 const SYMBOL_JOIN: char = ' ';
 const NOTED: &str = "Noted. The user decides whether other tasks get it. Go on with your work.";
@@ -57,24 +59,11 @@ impl AgentNotes {
         let asked = Proposal::deserialize(arguments).map_err(|err| err.to_string())?;
         let task = self.task.get().ok_or(NOT_READY)?;
         self.refuse_secrets(task, arguments)?;
-        if asked.title.chars().any(is_hidden) {
-            return Err("`title` must be one plain line".to_owned());
-        }
-        let mut body = show_hidden_lines(asked.text.trim());
-        if body.is_empty() {
-            return Err("`text` is empty".to_owned());
-        }
+        let mut body = plain(&asked.title, &asked.text)?;
         if let Some(command) = &asked.command {
-            body = format!("Command: {}\n{body}", self.passed(command)?);
+            body = format!("{COMMAND_START}{}\n{body}", self.passed(command)?);
         }
-        let (anchors, files) = self.places(&asked.at)?;
-        let known = |place: &Anchor| map_finds(&files, &asked.title, place);
-        if asked.command.is_none() && anchors.iter().any(known) {
-            return Err(
-                "not noted: a search for the words of the title already finds this place"
-                    .to_owned(),
-            );
-        }
+        let anchors = self.new_places(&asked.title, &asked.at, asked.command.is_some())?;
         self.write(
             task,
             NewNote {
@@ -100,7 +89,27 @@ impl AgentNotes {
         }
     }
 
-    fn refuse_secrets(&self, task: &NotesTask, arguments: &Value) -> Result<(), String> {
+    /// The anchors of the places `at`, when the title says something that a
+    /// search of the code map doesn't. A note about a `command` tells the
+    /// command, whatever the map finds.
+    pub(crate) fn new_places(
+        &self,
+        title: &str,
+        at: &[String],
+        command: bool,
+    ) -> Result<Vec<Anchor>, String> {
+        let (anchors, files) = self.places(at)?;
+        let known = |place: &Anchor| map_finds(&files, title, place);
+        if !command && anchors.iter().any(known) {
+            return Err(
+                "not noted: a search for the words of the title already finds this place"
+                    .to_owned(),
+            );
+        }
+        Ok(anchors)
+    }
+
+    pub(crate) fn refuse_secrets(&self, task: &NotesTask, arguments: &Value) -> Result<(), String> {
         let found = SecretScanner::new(&task.secrets).scan_str(&arguments.to_string());
         if found == ScanVerdict::Clean {
             return Ok(());
@@ -113,7 +122,7 @@ impl AgentNotes {
     }
 
     /// `command` on one line, when its last run in this project passed.
-    fn passed(&self, command: &str) -> Result<String, String> {
+    pub(crate) fn passed(&self, command: &str) -> Result<String, String> {
         let words: Vec<&str> = command.split_whitespace().collect();
         // The memory knows a run by the arguments that `shell_cargo` gave it.
         let run = words
@@ -211,6 +220,27 @@ impl AgentNotes {
             (Some(()), None) => Ok(NOTED.to_owned()),
             (None, None) => Err(NOT_READY.to_owned()),
         }
+    }
+}
+
+/// `text` as a note keeps it, under `title`.
+pub(crate) fn plain(title: &str, text: &str) -> Result<String, String> {
+    if title.chars().any(is_hidden) {
+        return Err("`title` must be one plain line".to_owned());
+    }
+    let body = show_hidden_lines(text.trim());
+    if body.is_empty() {
+        return Err("`text` is empty".to_owned());
+    }
+    Ok(body)
+}
+
+/// `anchor` as `at` names it, and as the user reads it.
+pub(crate) fn place_of(anchor: &Anchor) -> String {
+    match anchor {
+        Anchor::File { path, .. } => path.clone(),
+        Anchor::Symbol { path, qualname, .. } => format!("{path}{SYMBOL_JOIN}{qualname}"),
+        Anchor::Repo {} => String::new(),
     }
 }
 
