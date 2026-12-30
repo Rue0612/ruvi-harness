@@ -15,6 +15,7 @@ use crate::agent_activity::{Activity, Changes, Doing};
 use crate::agent_chat_read::MarkedMessages;
 use crate::agent_diagnostics::EditorDiagnostics;
 use crate::agent_mcp::AgentMcpServer;
+use crate::agent_memory_search::AgentNotes;
 use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::AgentStats;
 use crate::agent_stop::{SharedBackend, end_backend};
@@ -132,6 +133,8 @@ pub struct AgentSlot {
     pub editor_diagnostics: Arc<EditorDiagnostics>,
     /// The messages the current turn replies to, read by `chat_read`.
     pub marked: Arc<MarkedMessages>,
+    /// What the agent reads of the project's memory, when it is on.
+    pub notes: Option<Arc<AgentNotes>>,
     /// The code the user accepted that waits for the agent's next step.
     pub accepted: Arc<AcceptedCode>,
     /// The task's flight recorder.

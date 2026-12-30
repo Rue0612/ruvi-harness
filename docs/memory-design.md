@@ -105,7 +105,7 @@ A purge really deletes. The log keeps only the `seq`, the reason and a hash.
 **Decay** follows FadeMem: `v = v0·exp(-λ·t^β)`, `λ = λ_base·exp(-μ·I)`, and each use adds `Δv·(1 - v)`.
 - `v0 = min(1, surprise / 8 bits)`.
 - Time is days with activity. Code gets old when it changes, not when you're on vacation.
-- Importance `I` comes from distance in the code graph, uses and recency. It is 0, and no use counts, until agents read notes.
+- Importance `I` comes from distance in the code graph, uses and recency. It is 0 for now, because the code graph resolves too few links. Each time an agent reads a note counts as a use.
 - A note goes away below `ε`, or after `T_max` unused days (90). The daemon looks when it opens the memory. `user` notes only rank lower.
 - Decay never makes a note valid or invalid.
 
@@ -114,10 +114,11 @@ Memory on or off, the token budget and the disk limit are in your config, for ea
 ## 6. How agents read memory
 
 - Each agent has its own MCP socket in Zone A, so it never says who it is.
-- `memory_search { query, anchors? }`: valid notes for the current tree, within the budget.
+- `memory_search { query }`: valid notes for the current tree, up to 4 KiB. A path, a symbol or a note's id also goes in `query`, so there is no `anchors`: one parameter costs fewer tokens in every conversation. Words only, and a word that few notes have counts more.
 - `memory_propose { text, anchors, evidence? }`: adds an `agent` note.
 - `output_read { handle, range? }`: the full text of a compacted output (§7).
-- One small block of notes goes in the first prompt of a task, sorted and with no dates. Never during a session.
+- One small block of titles goes before the first message of a conversation, after the rules, up to 2 KiB and with no dates. Never during a session. Only notes that fit the message: it names their file or symbol, or has at least two words and half of such a name. With none, the agent hears nothing about notes.
+- "Valid" is checked in the agent's files as they are now, its changes included. When they can't be read, no note is given.
 - Tool schemas are sorted and fixed, so the prompt prefix doesn't change.
 
 **Rejected:**

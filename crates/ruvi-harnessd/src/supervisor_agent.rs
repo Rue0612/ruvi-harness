@@ -20,6 +20,7 @@ use crate::agent_file_create::FileCreates;
 use crate::agent_file_search::FileSearch;
 use crate::agent_images;
 use crate::agent_mcp_service::AgentCapsuleTools;
+use crate::agent_memory_search::AgentNotes;
 use crate::agent_output::TurnRelay;
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
@@ -150,7 +151,7 @@ impl Supervisor {
         place: ConsolePlace<'_>,
         turn_mode: &Arc<TurnMode>,
         asks: &Arc<TurnAsks>,
-    ) -> (AgentCapsuleTools, AcceptedCode) {
+    ) -> (AgentCapsuleTools, AcceptedCode, Option<Arc<AgentNotes>>) {
         let ConsolePlace {
             repo_root,
             backend,
@@ -221,6 +222,7 @@ impl Supervisor {
             Arc::clone(&git),
             Arc::clone(&reads),
         );
+        let notes = self.notes_for(repo_root, map.clone());
         let verify_tools = VerifyTools {
             git: Arc::clone(&git),
             cargo: Arc::clone(&cargo),
@@ -241,7 +243,7 @@ impl Supervisor {
             .with_surgical_edits(Arc::new(edits))
             .with_file_search(search)
             .with_file_creates(creates);
-        (tools, AcceptedCode::new(Box::new(delivery)))
+        (tools, AcceptedCode::new(Box::new(delivery)), notes)
     }
 
     pub(crate) fn handle_agent_prompt(
@@ -325,6 +327,7 @@ impl Supervisor {
         // Numbered under the lock, so numbers follow the order turns run.
         let _working = slot.activity.turn(&req.prompt);
         self.chat_goes_on(slot);
+        let message = self.with_notes(slot, req.prompt);
         let turn = slot.next_turn();
         slot.stats.set_turn(turn);
         let relay = TurnRelay::new(ctx, turn, peer, req.confirm);
@@ -336,7 +339,7 @@ impl Supervisor {
         let mut recorded = Recorded::new(metered, &slot.info.id, turn);
         let prompt = PromptRequest {
             session_id: slot.info.session_id.clone(),
-            prompt: news.chain([req.prompt]).collect::<Vec<_>>().join("\n"),
+            prompt: news.chain([message]).collect::<Vec<_>>().join("\n"),
             mode,
             images,
             extra_usage: paid.agreed(),

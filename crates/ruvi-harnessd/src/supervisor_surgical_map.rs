@@ -43,7 +43,7 @@ pub(crate) trait MapBackend {
 }
 
 /// The map of one agent's worktree.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct WorktreeMap {
     supervisor: Supervisor,
     worktree: PathBuf,
