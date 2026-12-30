@@ -158,7 +158,7 @@ impl Supervisor {
         for work in works {
             let tip = work.tip.as_deref().ok_or("a work has no commit")?;
             let draft = TreeDraft::new(store, dir.join(INDEX_FILE)).map_err(|e| e.to_string())?;
-            let held = join_into(&draft, &mut joiner, &current, (&work.base, tip))
+            let held = join_into(&draft, &mut joiner, &current, None, (&work.base, tip))
                 .map_err(|(_, err)| err)?;
             if !held.is_empty() {
                 return Ok(Err(held));

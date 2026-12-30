@@ -224,9 +224,29 @@ impl GitReader {
     /// changed, newest first. Merges and the first commit are left out: they
     /// change everything at once.
     pub fn history(&mut self, commit: ObjectId) -> Result<Vec<TreeDiff>, GitReadError> {
+        self.changes_of(&[commit.as_str()])
+    }
+
+    /// What each commit after `start`, up to `tip`, changed, newest first.
+    /// Behind a merge only the first parent counts.
+    pub fn history_since(
+        &mut self,
+        start: ObjectId,
+        tip: ObjectId,
+    ) -> Result<Vec<TreeDiff>, GitReadError> {
+        let not_start = format!("^{start}");
+        self.changes_of(&["--first-parent", tip.as_str(), &not_start])
+    }
+
+    /// What each commit that `rev-list` answers for `which` changed. Merges
+    /// are left out.
+    fn changes_of(&mut self, which: &[&str]) -> Result<Vec<TreeDiff>, GitReadError> {
         let count = format!("--max-count={MAX_HISTORY_COMMITS}");
-        let args = ["rev-list", "--no-merges", &count, commit.as_str()];
+        let args = [&["rev-list", "--no-merges", &count], which].concat();
         let commits = self.run("rev-list", &args)?;
+        if commits.is_empty() {
+            return Ok(Vec::new());
+        }
         // Only ids of git's own go back to it.
         for id in commits
             .split(|&byte| byte == b'\n')

@@ -378,6 +378,7 @@ fn join_diverged(
 ) -> Result<Vec<JoinFileResult>, String> {
     let params = json!({
         "repoPath": target.project_root,
+        "id": target.id,
         "base": base,
         "head": head,
         "files": files,
