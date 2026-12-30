@@ -56,7 +56,8 @@
             "list_files",
             "search_text",
             "propose_team",
-            "ruvi_help"
+            "ruvi_help",
+            "memory_search"
           ]
         }
       ]
