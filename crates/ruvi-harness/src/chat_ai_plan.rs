@@ -4,7 +4,8 @@
 
 use ruvi_harnessd::plan_limits::Answer;
 use ruvi_plugin_sdk::protocol::{
-    ChatBlockKind, ChatBlockRef, ConfirmChoice, TabRef, UiConfirmParams, UiConfirmResult, methods,
+    ChatBlockKind, ChatBlockRef, ConfirmChoice, ConfirmKind, TabRef, UiConfirmParams,
+    UiConfirmResult, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -358,6 +359,7 @@ async fn choose(host: &Host, tab: u64, block: u64, plan: &AiPlan) -> Option<Stri
     let card = UiConfirmParams {
         title: plan.title(),
         message: asks_prompt(plan),
+        kind: ConfirmKind::Plain,
         default_id,
         choices,
         cancel_id,

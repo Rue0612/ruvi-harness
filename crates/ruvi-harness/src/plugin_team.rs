@@ -11,7 +11,7 @@ use crate::daemon::DaemonClient;
 use ruvi_harnessd::backend::permission::cut_chars;
 use ruvi_harnessd::config::HarnessConfig;
 use ruvi_plugin_sdk::protocol::{
-    ChatMapParams, ConfirmChoice, Level, UiConfirmParams, UiPendingOpenParams,
+    ChatMapParams, ConfirmChoice, ConfirmKind, Level, UiConfirmParams, UiPendingOpenParams,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
@@ -66,6 +66,7 @@ fn question(title: &str, message: &str, choices: &[(&str, &str)]) -> UiConfirmPa
         title: cut_chars(title, MAX_TEXT),
         message: cut_chars(message, MESSAGE_LIMIT),
         choices: choices.collect(),
+        kind: ConfirmKind::Plain,
         cancel_id: Some(NOTHING.to_owned()),
         default_id: None,
         approve_id: None,
@@ -168,7 +169,7 @@ impl Doing {
     }
 
     async fn sure_to_stop(&self) -> bool {
-        let question = question(
+        let mut question = question(
             "Stop this goal?",
             &format!(
                 "{}\n\nIts agents end, and no other opens. What they did stays in their chats.",
@@ -176,6 +177,7 @@ impl Doing {
             ),
             &[(NOTHING, "Not now"), (STOP, "Stop the goal")],
         );
+        question.kind = ConfirmKind::Caution;
         self.ask(question).await.as_deref() == Some(STOP)
     }
 

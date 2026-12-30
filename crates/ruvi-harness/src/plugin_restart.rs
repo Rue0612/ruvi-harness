@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use ruvi_plugin_sdk::protocol::{ConfirmChoice, Level, UiConfirmParams};
+use ruvi_plugin_sdk::protocol::{ConfirmChoice, ConfirmKind, Level, UiConfirmParams};
 use serde_json::{Value, json};
 
 use super::{Plugin, show};
@@ -90,6 +90,7 @@ fn question(listed: &Value) -> UiConfirmParams {
             choice(CANCEL, "Cancel", Some('c')),
             choice(RESTART, "Restart now", None),
         ],
+        kind: ConfirmKind::Caution,
         cancel_id: Some(CANCEL.to_owned()),
         default_id: Some(CANCEL.to_owned()),
         approve_id: None,

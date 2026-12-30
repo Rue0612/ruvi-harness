@@ -94,6 +94,7 @@ impl WorktreesView {
             cursor: None,
             selectable: None,
             field: None,
+            copy: None,
             lines: lines(&worktrees, &running),
             keys: vec![view_key(OPEN_KEY, OPEN, "open")],
         };

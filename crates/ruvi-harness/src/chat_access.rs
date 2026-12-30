@@ -3,7 +3,7 @@
 //! opens the window where the user writes the command.
 
 use ruvi_plugin_sdk::protocol::{
-    ChatBlockRef, ConfirmChoice, TabRef, UiConfirmParams, UiConfirmResult, methods,
+    ChatBlockRef, ConfirmChoice, ConfirmKind, TabRef, UiConfirmParams, UiConfirmResult, methods,
 };
 use ruvi_plugin_sdk::tokio::host::Host;
 use tokio::sync::oneshot;
@@ -47,6 +47,7 @@ fn card(access: &Access, at: ChatBlockRef) -> UiConfirmParams {
         // approve yet.
         approve_id: None,
         chat: Some(at),
+        kind: ConfirmKind::Caution,
     }
 }
 
