@@ -175,6 +175,7 @@ async fn what_a_full_chat_dropped_stays_dropped() {
         kind: "tool".to_owned(),
         text: format!("tool {block}"),
         names: None,
+        at: None,
     };
     let kept = usize::try_from(KEPT_BLOCKS).unwrap();
     let history: Vec<Block> = (3..).take(kept).map(block).collect();

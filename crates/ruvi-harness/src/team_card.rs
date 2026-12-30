@@ -3,7 +3,7 @@
 //! the numbers on it, and its answers only call a function: no model runs.
 
 use ruvi_harnessd::agent_team::TeamChoice;
-use ruvi_plugin_sdk::protocol::{ChatBlockRef, ConfirmChoice, UiConfirmParams};
+use ruvi_plugin_sdk::protocol::{ChatBlockRef, ConfirmChoice, ConfirmKind, UiConfirmParams};
 use serde_json::Value;
 
 use crate::confirm::{AskOutcome, choose_while, wait};
@@ -55,10 +55,10 @@ pub fn card(ask: &Value, at: ChatBlockRef) -> UiConfirmParams {
         shortcut: None,
     };
     UiConfirmParams {
-        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         title: TITLE.to_owned(),
         message: message(ask),
         choices: TeamChoice::ALL.map(choice).to_vec(),
+        kind: ConfirmKind::Plain,
         cancel_id: None,
         default_id: Some(TeamChoice::OneAgent.id().to_owned()),
         approve_id: Some(TeamChoice::OneAgent.id().to_owned()),

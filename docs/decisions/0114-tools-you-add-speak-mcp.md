@@ -14,6 +14,7 @@ Accepted, 2026-12-29. Follows [0089](./0089-no-shell-tool.md) and [0101](./0101-
 - **It runs in Zone C,** as commands do: the agent's worktree, no network, no key or login. It can't change its own program.
 - **It stays open between calls,** so it can keep a terminal running. It ends with the agent's turn, with the agent, or after `idle_secs` without use. While open it counts in `max_global_commands`. One that takes too long, or answers something else than MCP, is ended too.
 - **Plan mode** refuses it; it stays on the list ([0104](./0104-plan-mode-has-the-same-tools.md)).
+- **The project's chat has none** ([0110](./0110-one-chat-for-each-project.md)): it only reads, and a tool can change files.
 
 **Why:** agents need to try programs with a screen, and the parts for that, such as reading a terminal and drawing a picture, don't belong in the harness. MCP is what agents already speak, so a tool can be tested with any of them.
 

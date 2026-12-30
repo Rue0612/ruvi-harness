@@ -145,7 +145,6 @@ struct Open {
 impl Open {
     fn list(&self) -> View {
         View {
-            copy: None,
             kind: ViewKind::Float,
             title: Some(TITLE.to_owned()),
             lines: lines(self.saved, &self.tries, self.cols),
@@ -156,6 +155,7 @@ impl Open {
             // The rows; the notes under them take no cursor.
             selectable: Some((0..ROWS.len()).collect()),
             field: None,
+            copy: None,
             keys: vec![view_key(CHANGE_KEY, CHANGE, "change")],
         }
     }

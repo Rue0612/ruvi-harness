@@ -1,7 +1,7 @@
 //! What an agent of a team asks the user for (harness decision `0049`).
 
 use ruvi_harnessd::agent_team_forms::TOOL_TEAM_FORM;
-use ruvi_plugin_sdk::protocol::{ChatBlockRef, UiConfirmParams};
+use ruvi_plugin_sdk::protocol::{ChatBlockRef, ConfirmKind, UiConfirmParams};
 use serde_json::{Value, json};
 
 use crate::confirm::{self, DENY, TITLE_LIMIT};
@@ -9,6 +9,8 @@ use crate::team_list::Ask;
 
 /// Stands between the names and the contract in the summary of a new name.
 const IN_CONTRACT: &str = " in contract ";
+/// What the user owes an agent that asked for access.
+pub const ASKS_ACCESS: &str = "answer its request for access";
 /// Title of a question about new names that don't fit in one.
 const NEW_NAME_TITLE: &str = "Allow a new name?";
 
@@ -45,6 +47,9 @@ pub fn listed(ask: &Ask) -> String {
 
 /// `use a tool`, `use 2 tools`: what the calls of `asks` would do.
 pub fn asked(asks: &[Ask]) -> String {
+    if !asks.is_empty() && asks.iter().all(Ask::is_access) {
+        return ASKS_ACCESS.to_owned();
+    }
     if !asks.is_empty() && asks.iter().all(is_new_name) {
         return match asks.len() {
             1 => "add a new name".to_owned(),
@@ -104,6 +109,8 @@ fn about_name(mut params: UiConfirmParams, ask: &Ask) -> UiConfirmParams {
         summary
     };
     params.message = format!("{shown}\nAsked: {}", signature(ask));
+    // A name gives no permission.
+    params.kind = ConfirmKind::Plain;
     for choice in &mut params.choices {
         if choice.id == DENY {
             "No".clone_into(&mut choice.label);

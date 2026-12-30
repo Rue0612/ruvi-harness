@@ -67,6 +67,7 @@ pub(super) const USER_ACTS: &[&str] = &[
     methods::HOME_SHOW,
     methods::HOME_ACTION,
     methods::UI_KEY,
+    methods::UI_FIELD_SUBMIT,
     methods::UI_PENDING_OPEN,
     methods::CHAT_OPEN,
 ];

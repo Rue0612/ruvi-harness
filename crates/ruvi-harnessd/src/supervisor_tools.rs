@@ -8,27 +8,31 @@ use std::sync::atomic::AtomicU64;
 use collective::mcp::McpHandler;
 use ruvi_harness_sandbox::{DEFAULT_CONSOLE_TIMEOUT, RunStop, Sandboxes};
 
-use crate::agent_accepted::AcceptedCode;
+use crate::agent_accepted::{AcceptedCode, WithAcceptedCode};
 use crate::agent_file_create::FileCreates;
 use crate::agent_file_search::FileSearch;
-use crate::agent_mcp_service::AgentCapsuleTools;
+use crate::agent_help::WithHelp;
+use crate::agent_mcp_service::{AgentCapsuleTools, AgentToolService};
 use crate::agent_shell_cargo::{ShellCargo, TurnMode};
 use crate::agent_shell_cargo_zone::ZoneCCargo;
 use crate::agent_shell_git::{ShellGit, ZoneCGit};
+use crate::agent_stats::AgentStats;
 use crate::agent_surgical::{SurgicalReads, ZoneCReader};
 use crate::agent_surgical_edit::{SurgicalEdits, ZoneCWriter};
 use crate::agent_surgical_map::SurgicalMap;
-use crate::agent_test_record::TestRecord;
+use crate::agent_team_forms::WithTeamForms;
 use crate::agent_turn_asks::TurnAsks;
 use crate::agent_verify::{HASH_PROGRAM, Verifier, VerifyTools, ZoneCProgram};
 use crate::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
-use crate::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
+use crate::allowed::request_tool::WithRequests;
+use crate::allowed::requests::Who;
 use crate::cartography::{IndexerSandbox, find_indexer};
-use crate::config_tools::InstalledTool;
+use crate::config_tools::{InstalledTool, resolve_all};
 use crate::git::Git;
-use crate::supervisor::Supervisor;
+use crate::supervisor::{AGENT_ERROR, RpcError, Supervisor, err_code};
 use crate::supervisor_accepted::Delivery;
 use crate::supervisor_surgical_map::WorktreeMap;
+use crate::supervisor_team_talk::AgentTalk;
 use crate::tool_plugins::{ToolPlugins, ZoneCTools};
 use crate::worktrees::{AgentGit, AgentWorktree};
 
@@ -75,23 +79,31 @@ impl CommandLeases for Supervisor {
 }
 
 impl Supervisor {
-    /// The commands that the user allowed in the project, run where `cargo` is.
-    fn allowed_tool(
+    /// The tools that the user added. One that can't be used stops the agent, so
+    /// nobody finds out later that it worked without it. They can change files,
+    /// so an agent that `only_reads` has none.
+    pub(crate) fn installed_tools(&self, only_reads: bool) -> Result<Vec<InstalledTool>, RpcError> {
+        if only_reads {
+            return Ok(Vec::new());
+        }
+        resolve_all(&self.config.tools, &self.sidecars_dir).map_err(err_code(AGENT_ERROR))
+    }
+
+    /// An agent's own `tools`, with what it shares with others: its requests
+    /// for access, accepted code, the talk of its team and Ruvi's help.
+    pub(crate) fn shared_tools(
         &self,
-        repo_root: &Path,
-        cargo: &ZoneCCargo,
-        turn_mode: &Arc<TurnMode>,
-    ) -> AllowedCommandTool {
-        let project = AllowedIn {
-            store: self.allowed.clone(),
-            root: repo_root.to_path_buf(),
-            worktree: cargo.zone.worktree.clone(),
-        };
-        let runner = ZoneCAllowed {
-            zone: Arc::clone(&cargo.zone),
-            home: cargo.home.clone(),
-        };
-        AllowedCommandTool::new(project, Box::new(runner), Arc::clone(turn_mode))
+        tools: Arc<dyn AgentToolService>,
+        accepted: &Arc<AcceptedCode>,
+        talk: AgentTalk,
+        mode: &Arc<TurnMode>,
+        stats: &Arc<AgentStats>,
+    ) -> Arc<dyn AgentToolService> {
+        let asks = Box::new(talk.clone());
+        let tools = WithRequests::new(tools, asks, Arc::clone(mode), Arc::clone(stats));
+        let tools = Arc::new(WithAcceptedCode::new(Arc::new(tools), Arc::clone(accepted)));
+        let tools = Arc::new(WithTeamForms::new(tools, Box::new(talk), Arc::clone(stats)));
+        Arc::new(WithHelp::new(tools, self.help.clone(), Arc::clone(stats)))
     }
 
     /// The console tools (`shell_cargo`, `shell_git`, `verify`, and the
@@ -138,7 +150,8 @@ impl Supervisor {
             timeout: DEFAULT_CONSOLE_TIMEOUT,
             incremental: false,
         };
-        let allowed = self.allowed_tool(repo_root, &cargo, turn_mode);
+        let who = Who::new(repo_root, &worktree.id);
+        let allowed = self.allowed_tool(who, &zone, cargo.home.clone(), turn_mode);
         let runner = Box::new(ZoneCTools(cargo.clone()));
         let plugins = ToolPlugins::new(plugins, runner, Arc::clone(turn_mode));
         let hasher: Arc<dyn CommandConsole> = Arc::new(ZoneCProgram {
@@ -165,8 +178,7 @@ impl Supervisor {
             worktree.path.clone(),
             Arc::clone(turn_mode),
         ));
-        let memory = self.memories.of(repo_root, &self.config.memory);
-        let tests = memory.map(|memory| TestRecord::new(memory, &git, &hasher));
+        let tests = self.test_record((repo_root, &worktree.id), &git, &hasher);
         let cargo = ShellCargo::new(
             Box::new(cargo),
             worktree.path.clone(),

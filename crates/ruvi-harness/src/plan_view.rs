@@ -56,7 +56,6 @@ impl Open {
             keys.push(view_key(&self.keys.previous_page, PREVIOUS, "previous"));
         }
         View {
-            copy: None,
             kind: ViewKind::Float,
             title: Some(format!("{} › {}", self.name, self.plan.title(self.page))),
             lines: self.plan.lines(self.page),
@@ -66,6 +65,7 @@ impl Open {
             cursor: None,
             selectable: None,
             field: None,
+            copy: None,
             keys,
         }
     }

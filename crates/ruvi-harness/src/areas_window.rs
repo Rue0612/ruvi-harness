@@ -107,7 +107,6 @@ pub fn list(
         ]
     };
     let view = View {
-        copy: None,
         kind: ViewKind::Float,
         title: Some(format!("Team {}", draft.teams[at].name)),
         lines: paths.iter().map(line).collect(),
@@ -117,6 +116,7 @@ pub fn list(
         cursor: None,
         selectable: None,
         field: None,
+        copy: None,
         keys: vec![
             view_key(&keys.mark, MARK, "mark"),
             view_key(&keys.split, SPLIT, "split"),

@@ -17,6 +17,7 @@ use std::path::Path;
 use ruvi_harnessd::backend::driver::NOT_SIGNED_IN;
 
 use super::accepted::{is_accepted_prompt, read_code};
+use super::access;
 use super::chat::CHAT_PROMPT;
 use super::contracts::{is_shared_prompt, work_on_shared};
 use super::draft::{PROPOSE_PROMPT, propose};
@@ -28,6 +29,7 @@ use super::help::HELP_PROMPT;
 use super::models::BARE_ENV;
 use super::models::{REFUSED, capabilities};
 use super::plan::{self, PLAN_PROMPT};
+use super::project_chat::{CHANGE_PROMPT, change};
 use super::rules::{TOLD_PROMPT, told};
 use super::saved_chats::{REMEMBER_PROMPT, remember};
 use super::shell::{SHELL_COMMAND, SHELL_PROMPT};
@@ -106,6 +108,10 @@ pub fn run_fake_driver() {
                 );
                 reply(&mut out, &id.unwrap(), json!({ "stopReason": "end_turn" }));
             }
+            "driver/prompt" if access::needs_access(&msg["params"]["prompt"]) => {
+                access::work(msg["params"]["prompt"].as_str().unwrap_or_default());
+                say(&mut out, &id.unwrap(), "done");
+            }
             "driver/prompt" if needs_a_command(&msg["params"]["prompt"]) => {
                 let prompt = msg["params"]["prompt"].as_str().unwrap_or_default();
                 team_asks::work(prompt, &mut || ask_permission(&mut out, &mut lines));
@@ -180,6 +186,7 @@ fn answer(msg: &Value, opened: &Value) -> String {
         Some(GIT_PROMPT) => look(),
         Some(TAMPER_PROMPT) => tamper(),
         Some(PROPOSE_PROMPT) => propose(),
+        Some(CHANGE_PROMPT) => change(tool_answer),
         Some(REMEMBER_PROMPT) => remember(opened),
         Some(TOLD_PROMPT) => told(opened),
         Some(prompt) if is_form_prompt(prompt) => talk(prompt),

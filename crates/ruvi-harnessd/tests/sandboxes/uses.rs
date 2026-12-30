@@ -13,6 +13,7 @@ use ruvi_harnessd::agent_shell_cargo::TurnMode;
 use ruvi_harnessd::agent_shell_cargo_zone::ZoneCCargo;
 use ruvi_harnessd::agent_shell_git::ZoneCGit;
 use ruvi_harnessd::agent_zone_c::{CommandConsole, CommandLeases, ZoneCCommand};
+use ruvi_harnessd::allowed::requests::{AccessRequests, Who};
 use ruvi_harnessd::allowed::store::AllowedCommands;
 use ruvi_harnessd::allowed::tool::{AllowedCommandTool, AllowedIn, ZoneCAllowed};
 use ruvi_harnessd::config::HarnessConfig;
@@ -72,8 +73,13 @@ pub fn allowed_command(place: &Place) {
     let root = PathBuf::from("/project");
     let project = AllowedIn {
         store: store.clone(),
-        root: root.clone(),
+        requests: AccessRequests::default(),
+        who: Who {
+            root: root.clone(),
+            agent: "claude-1".to_owned(),
+        },
         worktree: zone.worktree.clone(),
+        asks: Arc::new(Nobody),
     };
     store
         .allow(&root, "./gen.sh --all", &zone.worktree, SystemTime::now())
@@ -377,4 +383,11 @@ fn call(supervisor: &Supervisor, method: &str, params: &Value) -> Result<Value, 
         Some(error) => Err(error["message"].to_string()),
         None => Ok(answer["result"].clone()),
     }
+}
+
+/// Nothing changes here, so nobody is asked.
+struct Nobody;
+
+impl ruvi_harnessd::allowed::request_tool::AskAccess for Nobody {
+    fn ask(&self, _: collective::team::Call) {}
 }

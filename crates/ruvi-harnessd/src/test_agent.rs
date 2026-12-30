@@ -21,7 +21,7 @@ use crate::agent_turn_asks::TurnAsks;
 use crate::agents::{AgentInfo, AgentSlot, Claim, ZoneResources};
 use crate::backend::AgentBackend;
 use crate::backend::driver::DriverBackend;
-use crate::chats::{Chat, ChatKey, WorksFor, now};
+use crate::chats::{Chat, ChatKey, Talk, WorksFor, now};
 use crate::config::HarnessConfig;
 use crate::spend::{AgentSpend, SpendCap};
 use crate::supervisor::Supervisor;
@@ -85,6 +85,7 @@ pub fn fixture_with_config(config: HarnessConfig) -> Fixture {
         unread: false,
         memory: 0,
         works_for: WorksFor::default(),
+        talk: Talk::default(),
     };
     sup.chats
         .store(&sup.chats.hold(&key).unwrap(), &chat)

@@ -113,6 +113,7 @@ fn known() -> Vec<(&'static str, Result<Value, &'static str>)> {
         ("limit/list", Ok(limits())),
         ("worktree/list", Ok(worktrees)),
         ("chat/list", Ok(json!({ "chats": [{}, {}, {}, {}] }))),
+        ("access/list", Ok(json!({ "commands": [{}] }))),
         ("agent/list", Ok(json!({ "agents": [{}, {}, {}] }))),
         ("sign_in/list", Ok(sign_ins())),
         ("notice/list", Ok(json!({ "done": false }))),
@@ -136,7 +137,10 @@ impl Rig {
             },
         };
         let (home, host, place) = (rig.home.clone(), rig.host.clone(), rig.place.clone());
-        let opening = tokio::spawn(async move { home.open(&host, place, &config(), true).await });
+        let opening = tokio::spawn(async move {
+            home.open(&host, place, &config(), (About::Agent, true))
+                .await
+        });
         let tab = rig.take(methods::TAB_OPEN, &json!({ "tab": TAB })).await;
         assert_eq!(
             (&tab["home"], &tab["atStart"]),
@@ -208,17 +212,18 @@ async fn it_offers_the_last_agent_and_real_counts() {
     let keys = menu.as_array().unwrap().iter().map(|line| &line["key"]);
     assert_eq!(
         keys.collect::<Vec<_>>(),
-        ["n", "m", "p", "w", "c", "a", "l", "o"]
+        ["n", "m", "p", "w", "c", "r", "a", "l", "o"]
     );
     assert_eq!(
         (&menu[1]["note"], &menu[3]["note"], &menu[4]["note"]),
         (&json!("3 open"), &json!("2"), &json!("4"))
     );
-    assert_eq!(menu[5]["note"], "claude · sonnet");
-    assert_eq!(menu[6]["note"], "$3.10 of $25.00");
-    assert_eq!(menu[7]["note"], "3 of 4 on");
-    let update = rig.shows(|u| !u["menu"][8].is_null()).await;
-    let line = &update["menu"][8];
+    assert_eq!(menu[6]["note"], "claude · sonnet");
+    assert_eq!(menu[7]["note"], "$3.10 of $25.00");
+    assert_eq!(menu[5]["note"], "1");
+    assert_eq!(menu[8]["note"], "3 of 4 on");
+    let update = rig.shows(|u| !u["menu"][9].is_null()).await;
+    let line = &update["menu"][9];
     assert_eq!(
         (&line["key"], &line["note"]),
         (&json!("s"), &json!("claude · me"))

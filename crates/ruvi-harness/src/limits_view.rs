@@ -74,7 +74,6 @@ impl Open {
             keys.push(view_key(&self.back, BACK, "back"));
         }
         View {
-            copy: None,
             kind: ViewKind::Float,
             title: Some(self.at.map_or(TITLE, title).to_owned()),
             lines,
@@ -84,6 +83,7 @@ impl Open {
             cursor: None,
             selectable: Some(selectable),
             field: None,
+            copy: None,
             keys,
         }
     }

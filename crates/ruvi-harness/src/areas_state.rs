@@ -10,7 +10,9 @@ use ruvi_harnessd::client::ClientError;
 
 use crate::daemon::DaemonClient;
 use ruvi_harnessd::config::TeamKeys;
-use ruvi_plugin_sdk::protocol::{ConfirmChoice, INVALID_PARAMS, Level, UiConfirmParams};
+use ruvi_plugin_sdk::protocol::{
+    ConfirmChoice, ConfirmKind, INVALID_PARAMS, Level, UiConfirmParams,
+};
 use ruvi_plugin_sdk::tokio::host::Host;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -207,10 +209,10 @@ pub fn question(state: &State) -> UiConfirmParams {
         shortcut: None,
     };
     UiConfirmParams {
-        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         title: cut_chars(&format!("Use {teams} in {project}?"), TITLE_CHARS),
         message: lines.join("\n"),
         choices: vec![choice(NOT_YET, "Not yet"), choice(USE, "Use them")],
+        kind: ConfirmKind::Plain,
         cancel_id: Some(NOT_YET.to_owned()),
         default_id: None,
         approve_id: Some(USE.to_owned()),

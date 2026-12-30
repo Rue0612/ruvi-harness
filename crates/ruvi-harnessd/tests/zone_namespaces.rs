@@ -120,6 +120,7 @@ fn agent(args: &[OsString]) -> Ran {
     let _proxy =
         std::os::unix::net::UnixListener::bind(dirs.proxy.join(DEFAULT_PROXY_SOCKET_NAME)).unwrap();
     let spec = ZoneASpec {
+        read_only_worktree: false,
         worktree: &dirs.worktree,
         git: ZoneGit {
             dir: &dirs.git,

@@ -12,8 +12,8 @@ use ruvi_harnessd::client::ClientError;
 
 use crate::daemon::DaemonClient;
 use ruvi_plugin_sdk::protocol::{
-    ConfirmChoice, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams, UiOpenResult,
-    UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
+    ConfirmChoice, ConfirmKind, Level, Span, Style, UiConfirmParams, UiConfirmResult, UiKeyParams,
+    UiOpenResult, UiResizedParams, UiUpdateParams, View, ViewId, ViewKind, ViewRef, methods,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -109,7 +109,7 @@ pub struct ChatsView {
 }
 
 /// How long ago `used` was, in seconds since 1970.
-fn age(used: u64, now: u64) -> String {
+pub(crate) fn age(used: u64, now: u64) -> String {
     const MINUTE: u64 = 60;
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;
@@ -169,14 +169,13 @@ fn lines(chats: &[Saved], now: u64, cols: Option<u16>) -> Vec<Vec<Span>> {
 }
 
 /// Seconds since 1970.
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.unwrap_or_default().as_secs()
 }
 
 fn list(chats: &[Saved], source: &Source, cols: Option<u16>) -> View {
     View {
-        copy: None,
         kind: ViewKind::Float,
         title: Some("Chats".to_owned()),
         width: Some(WIDTH),
@@ -185,6 +184,7 @@ fn list(chats: &[Saved], source: &Source, cols: Option<u16>) -> View {
         cursor: None,
         selectable: None,
         field: None,
+        copy: None,
         lines: lines(chats, now(), cols),
         keys: vec![
             view_key(OPEN_KEY, OPEN, "continue"),
@@ -220,7 +220,6 @@ fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str)
         DIALOG_MESSAGE_LIMIT,
     );
     let params = UiConfirmParams {
-        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         title: cut_chars(&title_text, DIALOG_TITLE_LIMIT),
         message,
         choices: vec![
@@ -237,6 +236,7 @@ fn delete_dialog(chat: &Saved, running: bool) -> (UiConfirmParams, &'static str)
                 shortcut: None,
             },
         ],
+        kind: ConfirmKind::Danger,
         cancel_id: Some(CANCEL_CHOICE.to_owned()),
         default_id: Some(CANCEL_CHOICE.to_owned()),
         // No key says yes to a delete: it takes `j` and `<CR>`.

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use ruvi_harnessd::agent_confirm::DIALOG_MESSAGE_LIMIT;
 use ruvi_harnessd::backend::permission::{DEFAULT_PERMISSION_TIMEOUT, TOO_LONG_MESSAGE, cut_chars};
 use ruvi_plugin_sdk::protocol::{
-    ChatBlockRef, ConfirmChoice, UiConfirmParams, UiConfirmResult, methods,
+    ChatBlockRef, ConfirmChoice, ConfirmKind, UiConfirmParams, UiConfirmResult, methods,
 };
 use serde_json::Value;
 
@@ -85,7 +85,6 @@ pub fn dialog(ask: &Value) -> Option<UiConfirmParams> {
         return None;
     }
     Some(UiConfirmParams {
-        kind: ruvi_plugin_sdk::protocol::ConfirmKind::default(),
         // The message names the whole tool, so the title may be cut.
         title: cut_chars(&format!("Agent {id}: allow {tool}?"), TITLE_LIMIT),
         message,
@@ -103,6 +102,7 @@ pub fn dialog(ask: &Value) -> Option<UiConfirmParams> {
                 shortcut: None,
             },
         ],
+        kind: ConfirmKind::Caution,
         cancel_id: Some(DENY.to_owned()),
         default_id: None,
         // Once: there is no "always" to approve.

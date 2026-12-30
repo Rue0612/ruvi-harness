@@ -19,6 +19,13 @@ fn from(session: &str) -> NewNote {
     }
 }
 
+fn about(seq: u64) -> Evidence {
+    Evidence {
+        seq,
+        millibits: 4459,
+    }
+}
+
 fn open(dir: &Path) -> Memory {
     let memory = Memory::open(dir).unwrap();
     assert_eq!(memory.problems(), []);
@@ -55,10 +62,18 @@ fn everything_is_the_same_after_opening_again() {
     let dir = tmp.path().join("memory");
     let mut memory = open(&dir);
     let seen = memory
-        .observe(1, "cargo test".into(), false, "tree".into())
+        .observe(
+            1,
+            Observed {
+                key: "cargo test".into(),
+                pass: false,
+                tree: "tree".into(),
+                failed: vec!["one".into()],
+            },
+        )
         .unwrap();
     let new = NewNote {
-        evidence: Some(seen),
+        evidence: Some(about(seen)),
         ..from("s1")
     };
     let kept = memory.add(2, new).unwrap();
@@ -75,7 +90,7 @@ fn everything_is_the_same_after_opening_again() {
     assert_eq!(memory.notes().cloned().collect::<Vec<_>>(), before);
 
     let kept = memory.note(&kept).unwrap();
-    assert_eq!(kept.evidence, Some(seen));
+    assert_eq!(kept.evidence, Some(about(seen)));
     assert_eq!(kept.created_at_ms, 2);
     assert!(kept.status.promoted && kept.status.user_confirmed && !kept.status.quarantined);
     for id in [held, later] {
@@ -160,7 +175,7 @@ fn a_refused_note_leaves_no_trace() {
     };
     assert!(matches!(memory.add(1, wrong), Err(MemoryError::Note(_))));
     let unseen = NewNote {
-        evidence: Some(9),
+        evidence: Some(about(9)),
         ..from("s1")
     };
     assert!(matches!(

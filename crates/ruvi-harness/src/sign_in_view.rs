@@ -68,7 +68,6 @@ impl Open {
             keys.push(view_key(BACK_KEY, BACK, "back"));
         }
         View {
-            copy: None,
             kind: ViewKind::Float,
             title: Some(title),
             lines,
@@ -78,6 +77,7 @@ impl Open {
             cursor: selectable.first().copied(),
             selectable: Some(selectable),
             field: None,
+            copy: None,
             keys,
         }
     }
