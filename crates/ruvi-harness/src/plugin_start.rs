@@ -99,6 +99,8 @@ impl Plugin {
         self.granted = params.granted;
         #[cfg(unix)]
         let daemon = Daemon::started_by(self.host.clone(), params.service_socket);
+        self.chats.notes.files.keep_in(&params.data_dir);
+        self.windows.notes.files.keep_in(&params.data_dir);
         self.session = Some(Session {
             #[cfg(unix)]
             daemon,

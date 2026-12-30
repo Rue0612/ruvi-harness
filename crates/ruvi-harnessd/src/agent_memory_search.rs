@@ -7,21 +7,26 @@
 //! the same in the agent's files are given.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
+use std::fmt::{Debug, Write as _};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use collective::cartography::symbol::FileSymbols;
 use collective::compact::clean_line;
-use collective::memory::anchor::Anchor;
+use collective::memory::anchor::{Anchor, TaggedHash};
+use collective::memory::proposals::file_hash;
 use collective::memory::provenance::label;
 use collective::memory::store::StoredNote;
+use ruvi_harness_sandbox::CanaryRegistry;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent_mcp_service::{AgentToolService, McpCaller, TOOLS_CALL, TOOLS_LIST};
+use crate::agent_memory_propose::{self, TOOL_MEMORY_PROPOSE};
 use crate::agent_output_read::{tool_error, tool_text};
+use crate::agent_shell_cargo::TurnMode;
 use crate::agent_stats::{AgentStats, now_ms};
+use crate::agent_surgical::SurgicalReads;
 use crate::agent_surgical_map::{MapQuery, MapSource};
 use crate::log::say;
 use crate::project_memory::ProjectMemory;
@@ -36,24 +41,56 @@ const MAX_ANSWER_BYTES: usize = 4 * 1024;
 const MAX_CHECKED: usize = 16;
 const NOTHING: &str = "No note about this. The notes hold only what earlier work found out.";
 
+/// Gives the text of the agent's files.
+pub trait TextSource: Send + Sync + Debug {
+    /// Each of `paths` as the repository names it, and its text now.
+    fn texts(&self, paths: &[&str]) -> Vec<Result<(String, String), String>>;
+}
+
+impl TextSource for Arc<SurgicalReads> {
+    fn texts(&self, paths: &[&str]) -> Vec<Result<(String, String), String>> {
+        self.files(paths)
+    }
+}
+
+/// The task an agent works on, and the secrets it must not write down.
+#[derive(Clone, Debug)]
+pub struct NotesTask {
+    /// Its `task_id`.
+    pub id: String,
+    /// What the agent's proxy watches for.
+    pub secrets: Arc<CanaryRegistry>,
+}
+
 /// One agent's view of the memory of its project.
 #[derive(Debug)]
 pub struct AgentNotes {
-    memory: Arc<ProjectMemory>,
-    map: Box<dyn MapSource>,
+    pub(crate) memory: Arc<ProjectMemory>,
+    pub(crate) map: Box<dyn MapSource>,
+    pub(crate) texts: Box<dyn TextSource>,
+    /// The agent's id.
+    pub(crate) agent: String,
     /// Known once the first turn started.
-    task: OnceLock<String>,
+    pub(crate) task: OnceLock<NotesTask>,
     /// Whether the next message is the first of a conversation.
     begins: AtomicBool,
 }
 
 impl AgentNotes {
-    /// The notes of `memory` that hold in the files that `map` shows.
+    /// The notes of `memory` for `agent`, that hold in the files that `map`
+    /// and `texts` show.
     #[must_use]
-    pub fn new(memory: Arc<ProjectMemory>, map: Box<dyn MapSource>) -> Self {
+    pub fn new(
+        memory: Arc<ProjectMemory>,
+        map: Box<dyn MapSource>,
+        texts: Box<dyn TextSource>,
+        agent: String,
+    ) -> Self {
         Self {
             memory,
             map,
+            texts,
+            agent,
             task: OnceLock::new(),
             begins: AtomicBool::new(false),
         }
@@ -69,7 +106,7 @@ impl AgentNotes {
     /// conversation comes after the titles of the notes that fit it. Never a
     /// later one, which would make the provider read everything again.
     #[must_use]
-    pub fn before(&self, task: Option<String>, message: String) -> String {
+    pub fn before(&self, task: Option<NotesTask>, message: String) -> String {
         if let Some(task) = task {
             let _ = self.task.set(task);
         }
@@ -119,31 +156,45 @@ impl AgentNotes {
     }
 
     fn task(&self) -> &str {
-        self.task.get().map_or("", String::as_str)
+        self.task.get().map_or("", |task| task.id.as_str())
     }
 
     /// The first of `notes` whose code is the same in the agent's files.
     fn valid(&self, mut notes: Vec<StoredNote>) -> Result<Vec<StoredNote>, String> {
         notes.truncate(MAX_CHECKED);
-        let paths: Vec<&str> = notes.iter().flat_map(paths_of).collect();
-        let Some(prefix) = shared_start(&paths) else {
-            // Nothing to look up. What is about no code always holds.
-            return Ok(notes);
+        let of_symbols: Vec<&str> = notes.iter().flat_map(|note| paths_of(note, true)).collect();
+        let files = match shared_start(&of_symbols) {
+            Some(path_prefix) => {
+                let after = None;
+                self.map.files(MapQuery { path_prefix, after })?.files
+            }
+            None => Vec::new(),
         };
-        let query = MapQuery {
-            path_prefix: prefix,
-            after: None,
-        };
-        let files = self.map.files(query)?.files;
-        let files: BTreeMap<&str, &FileSymbols> =
+        let symbols: BTreeMap<&str, &FileSymbols> =
             files.iter().map(|file| (file.path(), file)).collect();
+        let mut of_files: Vec<&str> = notes
+            .iter()
+            .flat_map(|note| paths_of(note, false))
+            .collect();
+        of_files.sort_unstable();
+        of_files.dedup();
+        // Nothing starts in the sandbox when there is no file to look at.
+        let texts = if of_files.is_empty() {
+            Vec::new()
+        } else {
+            self.texts.texts(&of_files)
+        };
+        let hashes: BTreeMap<String, TaggedHash> = texts
+            .into_iter()
+            .flatten()
+            .map(|(path, text)| (path, file_hash(&text)))
+            .collect();
         let holds = |anchor: &Anchor| match anchor {
             Anchor::Symbol { path, .. } => {
-                let file = files.get(path.as_str());
+                let file = symbols.get(path.as_str());
                 anchor.is_valid_in(file.and_then(|file| file.current_hash(anchor)))
             }
-            // Nothing writes one yet, so it can't be checked.
-            Anchor::File { .. } => false,
+            Anchor::File { path, .. } => anchor.is_valid_in(hashes.get(path)),
             Anchor::Repo {} => true,
         };
         let same: Vec<bool> = notes
@@ -156,14 +207,14 @@ impl AgentNotes {
     }
 }
 
-fn paths_of(note: &StoredNote) -> impl Iterator<Item = &str> {
-    note.frontmatter
-        .anchors
-        .iter()
-        .filter_map(|anchor| match anchor {
-            Anchor::Symbol { path, .. } | Anchor::File { path, .. } => Some(path.as_str()),
-            Anchor::Repo {} => None,
-        })
+/// The paths of a note's symbols, or of its whole files.
+fn paths_of(note: &StoredNote, of_symbols: bool) -> impl Iterator<Item = &str> {
+    let anchors = note.frontmatter.anchors.iter();
+    anchors.filter_map(move |anchor| match anchor {
+        Anchor::Symbol { path, .. } if of_symbols => Some(path.as_str()),
+        Anchor::File { path, .. } if !of_symbols => Some(path.as_str()),
+        _ => None,
+    })
 }
 
 /// What all of `paths` start with, so one look at the files is enough.
@@ -226,24 +277,27 @@ struct Search {
     query: String,
 }
 
-/// An agent's tools, with `memory_search`.
+/// An agent's tools, with `memory_search` and `memory_propose`.
 pub struct WithNotes {
     tools: Arc<dyn AgentToolService>,
     notes: Arc<AgentNotes>,
+    mode: Arc<TurnMode>,
     stats: Arc<AgentStats>,
 }
 
 impl WithNotes {
-    /// `tools`, and the tool that answers from `notes`.
+    /// `tools`, and those that read and write `notes`, in the turn's `mode`.
     #[must_use]
     pub fn new(
         tools: Arc<dyn AgentToolService>,
         notes: Arc<AgentNotes>,
+        mode: Arc<TurnMode>,
         stats: Arc<AgentStats>,
     ) -> Self {
         Self {
             tools,
             notes,
+            mode,
             stats,
         }
     }
@@ -251,24 +305,32 @@ impl WithNotes {
 
 impl AgentToolService for WithNotes {
     fn handle(&self, caller: &McpCaller, message: &Value) -> Option<Value> {
-        if message["method"] != TOOLS_CALL || message["params"]["name"] != TOOL_MEMORY_SEARCH {
+        let tool = message["params"]["name"].as_str();
+        let its = [TOOL_MEMORY_SEARCH, TOOL_MEMORY_PROPOSE];
+        let its = its.into_iter().find(|&name| Some(name) == tool);
+        let Some(name) = its.filter(|_| message["method"] == TOOLS_CALL) else {
             let mut answer = self.tools.handle(caller, message)?;
             if message["method"] == TOOLS_LIST
                 && let Some(tools) = answer.pointer_mut("/result/tools")
                 && let Some(tools) = tools.as_array_mut()
             {
                 tools.push(definition());
+                tools.push(agent_memory_propose::definition());
             }
             return Some(answer);
-        }
+        };
         let id = message.get("id")?;
         let arguments = &message["params"]["arguments"];
-        let result = match self.notes.search(arguments) {
+        let answer = if name == TOOL_MEMORY_SEARCH {
+            self.notes.search(arguments)
+        } else {
+            self.notes.propose(self.mode.get(), arguments)
+        };
+        let result = match answer {
             Ok(text) => tool_text(&text),
             Err(line) => tool_error(&line),
         };
-        self.stats
-            .record_call(TOOL_MEMORY_SEARCH, arguments, &result);
+        self.stats.record_call(name, arguments, &result);
         Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
     }
 }

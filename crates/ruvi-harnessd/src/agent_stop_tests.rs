@@ -205,7 +205,7 @@ fn the_kill_switch_ends_an_agent_that_reads_nothing() {
     thread::sleep(FILL_TIME);
     let commands = RunStop::default();
     let target = Arc::new(Mutex::new(Some(cancel)));
-    let trip = kill_switch("a-1".to_owned(), target, commands.clone());
+    let trip = kill_switch("a-1".to_owned(), target, commands.clone(), None);
     in_time(move || {
         // A guess at a secret only cancels, and must not hold up the next.
         trip(&ScanVerdict::SecretPattern { kind: "token" });

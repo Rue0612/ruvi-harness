@@ -123,6 +123,14 @@ where
     fn history(&mut self, commit: ObjectId) -> Result<Vec<TreeDiff>, GitReadError> {
         self.request(|reader| reader.history(commit))
     }
+
+    fn history_since(
+        &mut self,
+        start: ObjectId,
+        tip: ObjectId,
+    ) -> Result<Vec<TreeDiff>, GitReadError> {
+        self.request(|reader| reader.history_since(start, tip))
+    }
 }
 
 /// Whether a [`GitReadError`] means the reader process itself failed or timed
@@ -236,6 +244,14 @@ mod tests {
                 skipped: Skipped::default(),
             }])
         }
+
+        fn history_since(
+            &mut self,
+            _start: ObjectId,
+            tip: ObjectId,
+        ) -> Result<Vec<TreeDiff>, GitReadError> {
+            self.history(tip)
+        }
     }
 
     impl BlobSource for FakeReader {
@@ -311,6 +327,12 @@ mod tests {
             1
         );
         assert_eq!(ObjectReader::history(&mut reader, commit).unwrap().len(), 1);
+        assert_eq!(
+            ObjectReader::history_since(&mut reader, commit, commit)
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(opens.load(Ordering::SeqCst), 1);
 
         // NotFound keeps the warm reader alive.

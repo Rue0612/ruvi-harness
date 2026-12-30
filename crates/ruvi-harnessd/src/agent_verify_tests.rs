@@ -344,3 +344,54 @@ fn syntax_reads_ten_changed_rust_files_in_one_batch() {
     assert_eq!(batches.len(), 1);
     assert_eq!(batches[0], expected);
 }
+
+/// A crate that is not downloaded is no failure of the change. The report is
+/// not kept, so the next one is right once the user downloads the crate.
+#[test]
+fn a_missing_crate_is_reported_and_not_cached() {
+    let fx = Fixture::new();
+    let stderr = "error: failed to download `itoa v1.0.19`\n\nCaused by:\n  attempting to make \
+                  an HTTP request, but --offline was specified\n";
+    let missing = ConsoleRun {
+        stderr: stderr.to_owned(),
+        ..run(101, "")
+    };
+    fx.answer("check", missing);
+    let first = fx.verifier.run().compact;
+    assert!(
+        first.starts_with("verify: incomplete (check unavailable)\n"),
+        "{first}"
+    );
+    assert!(first.contains("cargo fetch"), "{first}");
+    assert!(
+        first.contains("failed to download `itoa v1.0.19`"),
+        "{first}"
+    );
+    fx.answer(
+        "check",
+        run(0, "{\"reason\":\"build-finished\",\"success\":true}\n"),
+    );
+    let second = fx.verifier.run().compact;
+    assert!(second.starts_with("verify: passed\n"), "{second}");
+}
+
+/// The empty files that the sandbox covers are not the agent's changes; one
+/// that somebody may write is.
+#[test]
+fn what_the_sandbox_covers_is_no_change() {
+    let fx = Fixture::new();
+    for name in [".mcp.json", ".envrc"] {
+        fs::write(fx.dir.path().join(name), "").unwrap();
+    }
+    let covered = fx.dir.path().join(".mcp.json");
+    let mut perms = fs::metadata(&covered).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&covered, perms).unwrap();
+    let status = format!("# branch.oid {OID}\0? .envrc\0? .mcp.json\0? Cargo.toml\0");
+    fx.answer("status", run(0, &status));
+    let answer = fx.verifier.run().compact;
+    assert!(
+        answer.contains("changes: passed, 2 changed paths"),
+        "{answer}"
+    );
+}

@@ -77,6 +77,7 @@ pub(crate) struct State {
     project_ai: Option<Choice>,
     worktrees: Option<usize>,
     commands: Option<usize>,
+    notes: Option<usize>,
     chats: Option<usize>,
     running: Option<usize>,
     default_ai: Option<Choice>,
@@ -147,6 +148,7 @@ impl State {
                 self.agents = Some(facts.agents);
                 self.worktrees = facts.worktrees;
                 self.commands = facts.commands;
+                self.notes = facts.notes;
                 self.chats = facts.chats;
                 self.running = facts.running;
                 self.default_ai = facts.default_ai;
@@ -286,6 +288,7 @@ impl Home {
             project_ai: None,
             worktrees: None,
             commands: None,
+            notes: None,
             chats: None,
             running: None,
             default_ai: None,

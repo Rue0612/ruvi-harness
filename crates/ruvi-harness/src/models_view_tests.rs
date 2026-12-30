@@ -120,3 +120,20 @@ async fn the_chat_window_changes_the_chat_or_a_role() {
     ruvi.take(host_methods::UI_CLOSE, &Value::Null).await;
     assert_eq!(view.key(&ruvi.host, &press(CHOOSE, 3)), None);
 }
+
+#[tokio::test]
+async fn showing_twice_reuses_the_existing_float() {
+    let dir = tempfile::tempdir().unwrap();
+    fake(dir.path(), &[("model/list", list())]);
+    let mut ruvi = Ruvi::new();
+    let (view, _) = open(dir.path(), &mut ruvi, None).await;
+
+    let (shown, host) = (view.clone(), ruvi.host.clone());
+    let socket = dir.path().join("daemon.sock").into();
+    let second = tokio::spawn(async move {
+        shown.show(&host, socket, KeysConfig::default(), None).await;
+    });
+    let updated = ruvi.take(host_methods::UI_UPDATE, &Value::Null).await;
+    assert_eq!(updated["view"], VIEW);
+    second.await.unwrap();
+}
