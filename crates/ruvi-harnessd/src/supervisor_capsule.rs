@@ -69,7 +69,7 @@ impl Supervisor {
                     repo_id: project_key(root),
                     root: root.clone(),
                     base_tree: Some(base),
-                    current_tree: Some(work.tree),
+                    current_tree: work.tree,
                 }];
             }
             if let Some(out) = report.and_then(|report| report.quota_exhausted.as_ref()) {
