@@ -91,6 +91,7 @@ Releases have binaries for `x86_64-linux` and `aarch64-linux`, with `SHA256SUMS`
 | `:harness` | The project's chat, where you ask about all of it. The first time, the start screen takes your message |
 | `:harnessnew` | Start screen: write what you want, and a new agent starts on it |
 | `:harness map` | Map of the running agents, in every project with a Ruvi open, and of your teams with their goals |
+| `:harness plan` | The project's plan: a map of its tasks by stage, and a board (`b`). `<CR>` on the plan's card copies the tasks of your `TASKS.md`, after your yes |
 | `:harness teams` | All the project's teams: the harness suggests them from the code, and you change and confirm them |
 | `:harnessworktrees` | Worktrees in a window. `<CR>` opens one in a tab |
 | `:harness start {agent}` | Start an agent in a new worktree |

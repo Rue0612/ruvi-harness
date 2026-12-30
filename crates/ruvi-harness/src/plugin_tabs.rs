@@ -10,8 +10,7 @@ use ruvi_plugin_sdk::tokio::host::Host;
 use serde_json::{Value, json};
 
 use super::{Plugin, Session, show};
-use crate::agents_map::{Chosen, OnMap, OnModel};
-use crate::areas_state;
+use crate::agents_map::OnModel;
 use crate::chat::{self, Chats, Target};
 use crate::chat_feed::Feed;
 use crate::chat_history::{find, place};
@@ -106,16 +105,6 @@ impl Plugin {
     pub(super) fn input_closed(&self, params: Value) {
         self.home.closed(&params);
         self.chats.closed(params);
-    }
-
-    /// Takes a `ui/flow/closed`, of whichever map it was.
-    pub(super) fn flow_closed(&self, params: &Value) {
-        self.map.closed(params);
-        if self.teams.flow_closed(params) {
-            let (map, host) = (self.map.clone(), self.host.clone());
-            tokio::spawn(async move { map.focus(&host).await });
-        }
-        self.chats.flow_closed(params);
     }
 
     /// Takes a `review/resolved`.
@@ -265,80 +254,6 @@ impl Plugin {
                 });
             }
         }
-    }
-
-    /// Opens the map of agents, or goes to the open one.
-    pub(super) fn open_map(&self) {
-        let Some(session) = self.session.clone().filter(|_| self.needs_ui("map")) else {
-            return;
-        };
-        let (map, host, chats) = (self.map.clone(), self.host.clone(), self.chats.clone());
-        let keys = session.config.keys.clone();
-        tokio::spawn(async move {
-            if let Err((level, problem)) = map.open(&host, chats, session.place(), &keys).await {
-                show(&host, true, level, problem).await;
-            }
-        });
-    }
-
-    /// Opens the teams of the project, to change and confirm them. Closing
-    /// them goes back to the map when they were opened `from_map`.
-    pub(super) fn open_teams(&self, from_map: bool) {
-        let Some((root, session)) = self.project().filter(|_| self.needs_ui("teams")) else {
-            return;
-        };
-        let source = areas_state::Source {
-            root,
-            socket: session.socket(),
-            keys: session.config.keys.teams.clone(),
-        };
-        let (screen, host) = (self.teams.clone(), self.host.clone());
-        tokio::spawn(async move { screen.open(&host, source, from_map).await });
-    }
-
-    /// Takes a `ui/flow/action`, of a map or of a review's.
-    pub(super) fn flow_action(&self, params: &Value) {
-        if self.teams.action(&self.host, params) {
-            return;
-        }
-        match self.map.action(params) {
-            None => self.chats.flow_action(&self.host, params),
-            Some(Chosen::New) => self.open_home(About::Agent, false),
-            Some(Chosen::Teams) => self.open_teams(true),
-            Some(Chosen::Tidy) => self.tidy_map(false),
-            Some(Chosen::Untidy) => self.tidy_map(true),
-            Some(Chosen::Agent(agent)) => self.open_agent(agent),
-            Some(Chosen::Elsewhere(it)) => self.tell_user(Level::Info, &it.to_string()),
-            Some(Chosen::Model(card)) => self.show_card_models(card),
-            Some(Chosen::Limit(agent)) => self.show_limits(Some(agent)),
-            Some(Chosen::Team(about, wish)) => self.team_action(*about, wish),
-            Some(Chosen::Nothing) => {}
-        }
-    }
-
-    /// Tidies the map, or puts it back.
-    fn tidy_map(&self, back: bool) {
-        let (map, host) = (self.map.clone(), self.host.clone());
-        tokio::spawn(async move {
-            if back {
-                map.untidy(&host).await;
-            } else {
-                map.tidy(&host).await;
-            }
-        });
-    }
-
-    /// Goes to the chat with an agent of the map, or opens one.
-    fn open_agent(&self, agent: OnMap) {
-        let Some(session) = self.session.as_ref() else {
-            return;
-        };
-        let socket = session.socket();
-        let Some(chat) = self.chats.with(&agent.worktree) else {
-            return self.chat(agent.id, agent.repo_root, socket);
-        };
-        let host = self.host.clone();
-        tokio::spawn(async move { go_to(&host, &chat, None).await });
     }
 
     /// Lists the project's saved chats in a window.
@@ -494,6 +409,9 @@ async fn look<T: Send + 'static>(
     let asked = tokio::task::spawn_blocking(move || ask(&target));
     asked.await.unwrap_or_else(|err| Err(err.to_string()))
 }
+
+#[path = "plugin_maps.rs"]
+mod maps;
 
 #[cfg(test)]
 #[path = "plugin_tabs_tests.rs"]
