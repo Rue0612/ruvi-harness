@@ -102,11 +102,12 @@ pub struct ChangedFile {
     pub same_text: Option<String>,
 }
 
-/// Id of the node that runs mutation testing.
-pub const MUTATE_NODE_ID: &str = "mutate";
-/// Id of its action, as `ui/flow/action` names it.
+/// Id of the map's action that runs mutation testing, as `ui/flow/action`
+/// names it.
 pub const MUTATE_ACTION_ID: &str = "mutate";
-/// Key of its action.
+/// What the bar under the map says that it does.
+pub const MUTATE_HINT: &str = "test the tests";
+/// Its key.
 const MUTATE_KEY: &str = "t";
 
 /// What a walkthrough is built from.

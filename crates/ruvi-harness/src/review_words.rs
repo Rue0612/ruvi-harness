@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::daemon::DaemonClient;
 use ruvi_harnessd::proofs::PROOFS_TAG;
-use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, MUTATE_NODE_ID, SUMMARY_NODE_ID, clip};
+use ruvi_harnessd::walkthrough::{MAX_NODE_BODY_CHARS, SUMMARY_NODE_ID, clip};
 use serde_json::{Value, json};
 
 use crate::chat_output::{clean, turn_spend};
@@ -69,11 +69,11 @@ fn no_words(why: &str) -> Words {
     }
 }
 
-/// The nodes the agent can explain: its work, not the harness's tests of it.
+/// The nodes the agent can explain: its work, not the harness's proofs.
 fn questions(nodes: &[Value]) -> Vec<Value> {
     let is_work = |node: &&Value| {
         let tags = node["tags"].as_array().into_iter().flatten();
-        node["id"] != MUTATE_NODE_ID && !tags.into_iter().any(|tag| tag == PROOFS_TAG)
+        !tags.into_iter().any(|tag| tag == PROOFS_TAG)
     };
     let question = |node: &Value| json!({ "id": node["id"], "title": node["title"], "path": node["target"]["file"] });
     nodes.iter().filter(is_work).map(question).collect()
@@ -112,6 +112,22 @@ pub(crate) fn with_line(body: &str, line: &str) -> String {
         "\n"
     };
     format!("{body}{gap}{line}")
+}
+
+/// `body` with the checked fact `line` after it. When a node has no room for
+/// both, what the agent says is cut, and the facts stay.
+pub(crate) fn with_fact(body: &str, line: &str) -> String {
+    let whole = with_line(body, line);
+    if whole.chars().count() <= MAX_NODE_BODY_CHARS {
+        return whole;
+    }
+    let (words, facts) = body.split_once("\n\n").unwrap_or((body, ""));
+    let facts = with_line(facts, line);
+    let room = MAX_NODE_BODY_CHARS.saturating_sub(facts.chars().count() + 2);
+    if room < LEAST_ROOM {
+        return clip(&facts, MAX_NODE_BODY_CHARS);
+    }
+    format!("{}\n\n{facts}", clip(words, room))
 }
 
 /// What the agent says, cut to the room `facts` leave in a node, then them.
