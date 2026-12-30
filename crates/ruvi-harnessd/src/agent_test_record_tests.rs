@@ -82,6 +82,11 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with(true)
+    }
+
+    /// `remembers` is whether the project has a memory.
+    fn with(remembers: bool) -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("project");
         let init = Command::new("git").args(["init", "-q"]).arg(&root).status();
@@ -102,13 +107,12 @@ impl Fixture {
         let git = Head(Arc::clone(&head));
         let git = ShellGit::new(Box::new(git), root.clone(), mode.clone());
         let hasher: Arc<dyn CommandConsole> = Arc::new(Head(Arc::clone(&head)));
-        let record = TestRecord::new(
-            Arc::clone(&memory),
-            &Arc::new(git),
-            &hasher,
-            Box::new(Change),
-        );
-        let cargo = ShellCargo::new(Box::new(console), root, mode).with_test_record(Some(record));
+        let writes = TestMemory {
+            memory: Arc::clone(&memory),
+            work: Box::new(Change),
+        };
+        let record = TestRecord::new(&Arc::new(git), &hasher, remembers.then_some(writes));
+        let cargo = ShellCargo::new(Box::new(console), root, mode).with_test_record(record);
         Self {
             memory,
             tmp,
@@ -119,8 +123,15 @@ impl Fixture {
         }
     }
 
-    fn cargo(&self, args: &[&str]) {
-        self.cargo.execute(&json!({ "args": args })).unwrap();
+    fn cargo(&self, args: &[&str]) -> String {
+        let answer = self.cargo.execute(&json!({ "args": args })).unwrap();
+        answer.compact
+    }
+
+    /// The agent changes a file.
+    fn edits(&self) {
+        let mut head = self.head.lock().unwrap();
+        *head = HEADS[usize::from(*head == HEADS[0])];
     }
 
     fn answers(&self, run: ConsoleRun) {
@@ -148,14 +159,16 @@ fn memory_dir(tmp: &Path) -> PathBuf {
 #[test]
 fn each_test_run_is_an_observation_of_its_command_and_files() {
     let fx = Fixture::new();
-    fx.cargo(&["test"]);
     fx.answers(ran(101, FAILED));
     fx.cargo(&["test"]);
-    *fx.head.lock().unwrap() = HEADS[1];
+    fx.answers(ran(0, PASSED));
+    fx.cargo(&["test"]);
+    fx.edits();
+    fx.answers(ran(101, FAILED));
     fx.cargo(&["test", "-p", "one"]);
     let seen = fx.seen();
     let passed: Vec<bool> = seen.iter().map(|(_, pass, _)| *pass).collect();
-    assert_eq!(passed, [true, false, false]);
+    assert_eq!(passed, [false, true, false]);
     assert_eq!(seen[0].0, seen[1].0, "the same command");
     assert_ne!(seen[1].0, seen[2].0, "another command");
     assert_eq!(seen[0].2, seen[1].2, "the same files");
@@ -216,8 +229,10 @@ fn a_test_that_breaks_after_passing_becomes_one_promoted_note() {
     assert_eq!(notes(&fx), [], "a first failure is no surprise");
     fx.answers(ran(0, PASSED));
     for _ in 0..20 {
+        fx.edits();
         fx.cargo(&["test"]);
     }
+    fx.edits();
     fx.answers(ran(101, FAILED));
     for _ in 0..3 {
         fx.cargo(&["test"]);
@@ -227,4 +242,51 @@ fn a_test_that_breaks_after_passing_becomes_one_promoted_note() {
     let title = "`a` in `tests/life.rs` failed with a change in `src/spend.rs`";
     assert_eq!(notes[0].frontmatter.title, title);
     assert!(notes[0].status.promoted);
+}
+
+/// Whether `cargo` ran is told by its answer, which the test just changed.
+#[test]
+fn tests_that_passed_run_again_only_when_something_changed() {
+    let fx = Fixture::new();
+    assert!(fx.cargo(&["test"]).contains("1 passed"));
+    fx.answers(ran(101, FAILED));
+    let again = fx.cargo(&["test"]);
+    assert!(
+        again.starts_with("1 passed when you last ran this."),
+        "{again}"
+    );
+    assert_eq!(fx.seen().len(), 1, "what did not run is no observation");
+
+    // Other tests, and the same ones after an edit.
+    assert!(fx.cargo(&["test", "-p", "one"]).contains("1 failed"));
+    fx.edits();
+    assert!(fx.cargo(&["test"]).contains("1 failed"));
+    // A failure is never answered from before.
+    fx.answers(ran(0, PASSED));
+    let fixed = fx.cargo(&["test"]);
+    assert!(!fixed.contains("last ran"), "{fixed}");
+    // Back at the first files, whose pass is forgotten by now.
+    fx.edits();
+    fx.answers(ran(101, FAILED));
+    assert!(fx.cargo(&["test"]).contains("1 failed"));
+}
+
+#[test]
+fn a_pass_that_says_nothing_about_the_files_runs_again() {
+    let fx = Fixture::new();
+    *fx.moves_to.lock().unwrap() = Some(HEADS[1]);
+    fx.cargo(&["test"]);
+    fx.answers(ran(0, NONE_RAN));
+    fx.cargo(&["test"]);
+    let again = fx.cargo(&["test"]);
+    assert!(!again.contains("last ran"), "{again}");
+}
+
+#[test]
+fn a_project_without_memory_also_runs_what_passed_once() {
+    let fx = Fixture::with(false);
+    fx.cargo(&["test"]);
+    let again = fx.cargo(&["test"]);
+    assert!(again.contains("last ran"), "{again}");
+    assert_eq!(fx.seen(), []);
 }
