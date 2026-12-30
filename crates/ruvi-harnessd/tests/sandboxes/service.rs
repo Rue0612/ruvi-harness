@@ -77,6 +77,9 @@ fn written(request: &SandboxRequest) -> Vec<String> {
     if request.loopback {
         text.push("--loopback".to_owned());
     }
+    if request.terminals {
+        text.push("--terminals".to_owned());
+    }
     let limits = &request.limits;
     for (option, limit) in [
         ("--rlimit-cpu", limits.cpu_seconds),

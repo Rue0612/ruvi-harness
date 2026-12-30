@@ -1,9 +1,17 @@
 //! What the memory is told of an agent's work, from a real worktree.
 
 use std::fs;
+use std::sync::mpsc::{Sender, channel};
+
+use serde_json::json;
 
 use super::*;
+use crate::agent_memory_search::tests as search;
 use crate::agent_test_note::tests::work;
+use crate::backend::{
+    AgentBackend, BackendCapabilities, BackendError, CancelHandle, PromptRequest, SessionHandle,
+    SessionOpenRequest, TurnHooks, TurnReport,
+};
 use crate::cartography::TreeSymbols;
 use crate::test_agent::{ID, fixture};
 use crate::worktrees::WorktreeStore;
@@ -28,4 +36,56 @@ fn the_work_is_the_agents_change_against_the_accepted_code() {
     let now = agent.work().unwrap();
     assert_eq!(now.changed, ["counter.rs"]);
     assert!(now.accepted.files.keys().eq(known.files.keys()));
+}
+
+/// An agent that tells what it was sent.
+struct Hears(Sender<String>);
+
+impl AgentBackend for Hears {
+    fn provider_id(&self) -> &'static str {
+        "hears"
+    }
+
+    fn initialize(&mut self) -> Result<BackendCapabilities, BackendError> {
+        Err(BackendError::TransportClosed)
+    }
+
+    fn open_session(&mut self, _: &SessionOpenRequest) -> Result<SessionHandle, BackendError> {
+        Err(BackendError::TransportClosed)
+    }
+
+    fn cancel_handle(&mut self, _: &str) -> Result<CancelHandle, BackendError> {
+        Err(BackendError::TransportClosed)
+    }
+
+    fn shutdown(&mut self) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn send_prompt_hooked(
+        &mut self,
+        prompt: &PromptRequest,
+        _: &mut dyn TurnHooks,
+    ) -> Result<TurnReport, BackendError> {
+        self.0.send(prompt.prompt.clone()).unwrap();
+        Ok(TurnReport::default())
+    }
+}
+
+#[test]
+fn only_the_first_message_of_a_conversation_comes_after_the_titles() {
+    let kept = search::fixture(search::limits(), Ok(search::files(&["src/limits.rs"])));
+    kept.notes.begin();
+    let mut fx = fixture();
+    fx.notes = Some(Arc::new(kept.notes));
+    let (tell, sent) = channel();
+    fx.attach_working_agent(Box::new(Hears(tell)));
+    let message = "Look at src/limits.rs";
+    for has_titles in [true, false] {
+        fx.call("agent/prompt", &json!({ "prompt": message }))
+            .unwrap();
+        let heard = sent.recv().unwrap();
+        assert!(heard.ends_with(message), "{heard}");
+        assert_eq!(heard.contains("The limit is odd"), has_titles, "{heard}");
+    }
 }

@@ -7,7 +7,8 @@
 //! configured agent in its own worktree, inside the Zone A
 //! sandbox; `:harness prompt {id} {text}`, `:harness cancel {id}`,
 //! `:harness stop {id}` and `:harness running` drive it, `:harness chat`
-//! lists the chats, and `:harness map` shows the agents. In plugin mode, commands
+//! lists the chats, `:harness map` shows the agents, and
+//! `:harness plan` the project's plan. In plugin mode, commands
 //! forward over `daemon.sock` to [`ruvi_harnessd`]; [`run`] remains available
 //! for direct in-process callers and tests, without agents.
 
@@ -35,7 +36,7 @@ pub const CHAT_COMMAND_NAME: &str = "HarnessChat";
 /// Title prefix of the tab that `open` shows an agent's worktree in.
 const TAB_TITLE_PREFIX: &str = "Agent";
 /// The subcommands, in the order the usage message lists them.
-const SUBCOMMANDS: &str = "map, teams, sign-in, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
+const SUBCOMMANDS: &str = "map, plan, teams, sign-in, new, list, open, checkpoint, remove, discard, start, prompt, chat, cancel, stop, running, usage, restart";
 
 /// Asks you whether an agent may run a tool: gets the daemon's
 /// `agent/confirm` params, returns `true` to allow it once (harness ADR
@@ -53,7 +54,7 @@ const AGENTS_NEED_DAEMON: &str = "agents run only through ruvi-harnessd";
 const TABS_NEED_RUVI: &str = "the home, the map and chats open only inside Ruvi";
 
 /// `chat` took an agent id once.
-const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and <CR> opens one";
+const CHAT_TAKES_NO_ID: &str = "chat takes no id: it lists the chats, and Enter opens one";
 
 /// One `:harness` subcommand.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +63,8 @@ pub enum Subcommand {
     Home,
     /// Open the map of the running agents (harness decision `0023`).
     Map,
+    /// Open the plan of the project (harness decision `0113`).
+    Plan,
     /// Open the project's teams (harness decision `0044`).
     Teams,
     /// Open the window of sign-ins, optionally on one configured agent.
@@ -108,6 +111,7 @@ impl Subcommand {
             self,
             Self::Home
                 | Self::Map
+                | Self::Plan
                 | Self::Teams
                 | Self::SignIn(_)
                 | Self::Prompt(..)
@@ -166,6 +170,7 @@ pub fn parse(args: &str) -> Result<Subcommand, String> {
     match sub.to_ascii_lowercase().as_str() {
         "" => Ok(Subcommand::Home),
         "map" if rest.is_empty() => Ok(Subcommand::Map),
+        "plan" if rest.is_empty() => Ok(Subcommand::Plan),
         "teams" if rest.is_empty() => Ok(Subcommand::Teams),
         "sign-in" if rest.is_empty() => Ok(Subcommand::SignIn(None)),
         "sign-in" => one("an agent name").map(|agent| Subcommand::SignIn(Some(agent))),
@@ -336,7 +341,7 @@ fn run_via_client(
             let prompt = Prompt { id, text, context };
             prompt_outcome(id, &send_prompt(client, project_root, prompt, confirm)?)
         }
-        S::Home | S::Map | S::Teams | S::SignIn(_) | S::Chat | S::Restart => {
+        S::Home | S::Map | S::Plan | S::Teams | S::SignIn(_) | S::Chat | S::Restart => {
             Outcome::warn(TABS_NEED_RUVI.to_owned())
         }
         S::Cancel(id) | S::Stop(id) => end(client, sub, project_root, id)?,
@@ -469,6 +474,7 @@ fn run_in(
             }
         }
         Subcommand::Home
+        | Subcommand::Plan
         | Subcommand::Map
         | Subcommand::Teams
         | Subcommand::SignIn(_)

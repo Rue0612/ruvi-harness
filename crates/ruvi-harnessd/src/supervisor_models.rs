@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agents::{AgentSlot, harness_mcp_servers};
+use crate::agents::AgentSlot;
 use crate::backend::{AgentBackend, BackendKind, ModelDescriptor, SessionOpenRequest};
 use crate::chats::ChatKey;
 use crate::hidden_chars::show_hidden;
@@ -247,14 +247,13 @@ impl Supervisor {
         if wanted.next == wanted.now {
             return Ok(());
         }
-        let own_program = self.own_program.as_deref();
         let opened = backend.open_session(&SessionOpenRequest {
             task_id: slot.info.id.clone(),
             cwd: slot.info.worktree.clone(),
             model: wanted.next.clone(),
             resume_session_id: Some(slot.info.session_id.clone()),
             capsule_context: None,
-            mcp_servers: own_program.map(harness_mcp_servers).unwrap_or_default(),
+            mcp_servers: slot.mcp_servers.clone(),
         });
         let problem = match opened {
             Ok(session) if session.session_id == slot.info.session_id => {

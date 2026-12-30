@@ -139,7 +139,7 @@ pub async fn after_turn(
             let id = &answer["flow"];
             reviews
                 .mutations
-                .opened(id, target, &work.base, &work.head, &flow["nodes"]);
+                .opened(id, target, (&work.base, &work.head), &flow);
             let nodes = (raw_nodes, nodes_of(&flow));
             reviews.tests.mapped(host, shown.review, id, nodes);
             if explain {

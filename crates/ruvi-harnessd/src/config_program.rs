@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::agents_launch::PATH_ENV;
-use crate::config_agents::{AgentConfigError, BIN_DIR, INSTALLED_FILE, is_plain_name, read_small};
+use crate::config_agents::AgentConfigError;
 use crate::config_backends::BackendConfig;
+use crate::config_sidecar::{BIN_DIR, INSTALLED_FILE, InstallProblem, is_plain_name, read_small};
 use crate::trusted_config::HARNESS_PLUGIN_NAME;
 
 /// Ruvi's directory of the programs that drivers run, next to the drivers'.
@@ -31,17 +32,15 @@ pub(crate) fn installed_program(
         .join(HARNESS_PLUGIN_NAME)
         .join(id);
     let path = dir.join(INSTALLED_FILE);
-    let Some(text) = read_small(&path, id)? else {
+    let problem = |problem| AgentConfigError::of(id, problem);
+    let Some(text) = read_small(&path).map_err(problem)? else {
         return Ok(None);
     };
-    let bad = |reason: String| AgentConfigError::BadInstall {
-        id: id.to_owned(),
-        path: path.display().to_string(),
-        reason,
-    };
-    let installed: InstalledProgram = toml::from_str(&text).map_err(|e| bad(e.to_string()))?;
+    let installed: InstalledProgram = toml::from_str(&text)
+        .map_err(|err| problem(InstallProblem::bad(&path, err.to_string())))?;
     if !is_plain_name(&installed.executable) {
-        return Err(bad("`executable` is not a file name".into()));
+        let reason = "`executable` is not a file name";
+        return Err(problem(InstallProblem::bad(&path, reason)));
     }
     Ok(Some(dir.join(BIN_DIR)))
 }
